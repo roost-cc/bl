@@ -2,11 +2,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "log-entry.schema.json",
   "title": "One line of an item's log.jsonl",
-  "description": "A log entry: one of the six events of history.md, \"Log entry shapes\" (D-617; `reset`, F-139 Decision A3), with its fields; `event` selects the shape (F-137 D8). Whether each id in `items` names an existing item is the store's check (history.md, \"References in the log\"), not the schema's.",
+  "description": "A log entry: one of the seven events of history.md, \"Log entry shapes\" (D-617; `reset`, F-139 Decision A3; `signature`, F-155 D2), with its fields; `event` selects the shape (F-137 D8). Whether each id in `items` names an existing item is the store's check (history.md, \"References in the log\"), not the schema's.",
   "type": "object",
   "required": ["event"],
   "properties": {
-    "event": { "enum": ["created", "flow_start", "flow_end", "force", "outcome", "reset"] }
+    "event": { "enum": ["created", "flow_start", "flow_end", "force", "outcome", "reset", "signature"] }
   },
   "allOf": [
     {
@@ -32,6 +32,10 @@
     {
       "if": { "required": ["event"], "properties": { "event": { "const": "reset" } } },
       "then": { "$ref": "#/$defs/Reset" }
+    },
+    {
+      "if": { "required": ["event"], "properties": { "event": { "const": "signature" } } },
+      "then": { "$ref": "#/$defs/Signature" }
     }
   ],
   "$defs": {
@@ -170,6 +174,32 @@
           "description": "The status before the reset; present only when the reset changed it."
         },
         "note": { "$ref": "#/$defs/Note", "description": "What no longer exists in the flow." }
+      }
+    },
+    "Signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at", "event", "section", "principal", "sha256", "sig"],
+      "description": "A signature of one section's text by `bl sign` (flows.md, \"Signatures\", D-14; F-155 D2). It has no `by`: `principal` names who signed. It is not a state event (history.md, \"Reading the log\").",
+      "properties": {
+        "at": { "$ref": "#/$defs/At" },
+        "event": { "const": "signature" },
+        "section": { "type": "string", "minLength": 1, "description": "The name of the signed section." },
+        "principal": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The principal of the key's line in `config/allowed_signers`."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The SHA-256 of the section's signed text, in lowercase hex (D-16)."
+        },
+        "sig": {
+          "type": "string",
+          "pattern": "^-----BEGIN SSH SIGNATURE-----\\n[\\s\\S]*\\n-----END SSH SIGNATURE-----\\n?$",
+          "description": "The armored signature that `ssh-keygen -Y sign` writes, from `-----BEGIN SSH SIGNATURE-----` to `-----END SSH SIGNATURE-----`."
+        }
       }
     }
   }

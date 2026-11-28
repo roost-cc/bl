@@ -485,13 +485,50 @@ test('a w.log that breaks the status and log rule changes no file and makes no c
     storeWrite(ctx, { message: 'm' }, (w) => w.log('S-1', START)),
     (error) => {
       assert.deepEqual(findingsOf(error), [['S-1', 'state.json', undefined, 'status-and-log', '/run']]);
-      assert.match(error.message, /S-1 state\.json: status-and-log at \/run: after the last log entry, a flow_start/);
+      assert.match(
+        error.message,
+        /S-1 state\.json: status-and-log at \/run: after the newest state entry, a flow_start/,
+      );
       return true;
     },
   );
   assert.equal(read(ctx, 'stories/S1-one/log.jsonl'), line(CREATED));
   assert.equal(head(ctx), before);
   assert.deepEqual(status(ctx), []);
+});
+
+test('a signature appended after a flow_end leaves the status and log rule on the flow_end (F-155 A2)', async () => {
+  const GATED = { status: 'draft', run: 'gated before: implement' };
+  const END = { at: AT, event: 'flow_end', ended: 'gated before: implement', status: 'draft', commits: [] };
+  const SIGNATURE = {
+    at: AT,
+    event: 'signature',
+    section: 'Summary',
+    principal: 'senior-eng',
+    sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    sig: '-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQ==\n-----END SSH SIGNATURE-----\n',
+  };
+  const gated = backlog({
+    'stories/S1-one/state.json': `${JSON.stringify(GATED)}\n`,
+    'stories/S1-one/log.jsonl': line(CREATED) + line(END),
+  });
+  await storeWrite(gated, { message: 'm' }, (w) => w.log('S-1', SIGNATURE));
+  assert.equal(read(gated, 'stories/S1-one/log.jsonl'), line(CREATED) + line(END) + line(SIGNATURE));
+
+  const idle = backlog({
+    'stories/S1-one/state.json': `${JSON.stringify(DRAFT)}\n`,
+    'stories/S1-one/log.jsonl': line(CREATED) + line(END),
+  });
+  const before = head(idle);
+  await assert.rejects(
+    storeWrite(idle, { message: 'm' }, (w) => w.log('S-1', SIGNATURE)),
+    (error) => {
+      assert.deepEqual(findingsOf(error), [['S-1', 'state.json', undefined, 'status-and-log', '/run']]);
+      assert.match(error.message, /after the newest state entry, a flow_end with ended "gated before: implement"/);
+      return true;
+    },
+  );
+  assert.equal(head(idle), before);
 });
 
 test('a log line that is not JSON, an entry that fails its schema and an unknown item each name the file and the line', async () => {

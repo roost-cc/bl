@@ -3,12 +3,15 @@
  * (F-137 D8).
  *
  * Both files hold one JSON object per line. A log entry is checked against
- * `schemas/log-entry.schema.json` (the six events of D-617), and each id in
- * its `items` must name an existing item (history.md, "References in the
- * log"). A usage entry is checked against `schemas/usage-entry.schema.json`.
- * The status and log rule (D-612) compares `state.json` with the last log
- * entry. Every schema check runs on `checkValue` of `config/check.js` (D9
- * item 3) and gives its faults, whose `file` the caller names.
+ * `schemas/log-entry.schema.json` (the seven events of D-617 and F-155 D2),
+ * and each id in its `items` must name an existing item (history.md,
+ * "References in the log"). A usage entry is checked against
+ * `schemas/usage-entry.schema.json`. A reader of the log finds entries by
+ * event type with `newest`, never by the file's last line (history.md,
+ * "Reading the log"); the status and log rule (D-612) compares `state.json`
+ * with the newest state entry, `lastState`. Every schema check runs on
+ * `checkValue` of `config/check.js` (D9 item 3) and gives its faults, whose
+ * `file` the caller names.
  */
 
 import { checkValue } from '../config/check.js';
@@ -29,6 +32,34 @@ import USAGE_ENTRY_SCHEMA from './schemas/usage-entry.schema.json' with { type: 
 /** The file names of the item log and the usage log. */
 export const LOG = 'log.jsonl';
 export const USAGE = 'usage.jsonl';
+
+/**
+ * The state events: the events that set or name the status or the run state
+ * (history.md, "Reading the log"; F-155 Decision A2). A `signature` is not
+ * one.
+ */
+export const STATE_EVENTS = Object.freeze(['created', 'flow_start', 'flow_end', 'force', 'outcome', 'reset']);
+
+/**
+ * The newest entry whose `event` is in `events` and that passes `where` when
+ * it is given, or `undefined`. Each reader of the log names the events it
+ * reads, so a new event type changes no reader (history.md, "Reading the
+ * log"; F-155 Decision A2).
+ * @param {Entry[]} entries  the log's entries, in file order
+ * @param {readonly string[]} events
+ * @param {(entry: Entry) => boolean} [where]
+ * @returns {Entry|undefined}
+ */
+export const newest = (entries, events, where = () => true) =>
+  entries.findLast((entry) => events.includes(entry.event) && where(entry));
+
+/**
+ * The item's newest state entry: `newest` of the state events (F-155
+ * Decision A2).
+ * @param {Entry[]} entries  the log's entries, in file order
+ * @returns {Entry|undefined}
+ */
+export const lastState = (entries) => newest(entries, STATE_EVENTS);
 
 /**
  * The lines of a JSON Lines text: each line's number (from 1) and its value,
@@ -152,7 +183,8 @@ export function checkLogItems(entry, idPrefixes, exists) {
 
 /**
  * The faults of the status and log rule (D-612, F-137 D8): `state.json` must
- * agree with the item's last log entry.
+ * agree with the item's newest state entry (`lastState`, F-155 Decision A2),
+ * so an entry of another event, such as a `signature`, changes nothing here.
  *
  * - After a `flow_end`, a `force` or a `reset`, `status` equals the entry's
  *   `status`.
@@ -165,7 +197,7 @@ export function checkLogItems(entry, idPrefixes, exists) {
  * A `created` entry, or no entry, sets no rule. Each fault has the rule
  * `status-and-log` and the path of the `state.json` value it names.
  * @param {{ status: string, run: string }} state  a state that passed its schema
- * @param {Entry|undefined} last  the last log entry, which passed its schema
+ * @param {Entry|undefined} last  the newest state entry, which passed its schema
  * @returns {Fault[]}
  */
 export function checkStatusAndLog(state, last) {
@@ -173,7 +205,7 @@ export function checkStatusAndLog(state, last) {
   const faults = [];
   const fault = (/** @type {string} */ path, /** @type {string} */ message) =>
     faults.push({ file: '', path, rule: 'status-and-log', message });
-  const after = `after the last log entry, a ${last?.event}`;
+  const after = `after the newest state entry, a ${last?.event}`;
   if (['flow_end', 'force', 'reset'].includes(last?.event) && state.status !== last?.status) {
     fault('/status', `${after}, status must be "${last?.status}", not "${state.status}"`);
   }
