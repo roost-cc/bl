@@ -1334,6 +1334,32 @@ test('resume on interrupted: <box> with a last outcome entry for the box follows
   assert.deepEqual(stateOf(ctx, id), { status: 'done', run: 'idle' });
 });
 
+/** A `signature` entry, as `bl sign` writes it (F-155 D2): no state entry. */
+const SIGNATURE = {
+  event: 'signature',
+  section: 'Implementation Plan',
+  principal: 'senior-eng',
+  sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+  sig: '-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQ==\n-----END SSH SIGNATURE-----\n',
+};
+
+test('resume on interrupted: <box> and on waiting: <box> follows an outcome entry for the box that a signature entry comes after, and runs no step there (F-155 A2)', async () => {
+  const ctx = backlog();
+  const interrupted = await story(ctx, { status: 'implemented', run: 'active: close', host: hostname() });
+  await appendLog(ctx, interrupted, outcomeEntry('close'), SIGNATURE);
+  const { catalogue, ran } = fakeSteps();
+  assert.deepEqual(await resume(ctx, interrupted, catalogue), { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.deepEqual(ran, [], 'close does not run again');
+  assert.deepEqual(eventsOf(ctx, interrupted), ['outcome', 'signature', 'flow_start', 'flow_end']);
+
+  const waiting = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+  await appendLog(ctx, waiting, outcomeEntry('wait_implement', 'failure'), SIGNATURE);
+  const { catalogue: steps, ran: runs } = fakeSteps();
+  assert.deepEqual(await resume(ctx, waiting, steps), { ended: 'stop', status: 'in_progress', outcome: 'failure' });
+  assert.deepEqual(runs, [], 'the wait box runs no step, and its failure arrow ends the flow');
+  assert.deepEqual(eventsOf(ctx, waiting), ['outcome', 'signature', 'flow_start', 'flow_end']);
+});
+
 test('resume on gated: <to> whose gate now passes makes the held transition with no step, and goes on', async () => {
   const ctx = backlog();
   const id = await story(ctx, {

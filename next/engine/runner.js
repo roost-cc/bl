@@ -13,8 +13,8 @@
  * on a `waiting`, `gated` or `interrupted` item drops its run state, `held`
  * and `next`, and its `flow_start` names the stored run state in `replaced`.
  * A resumed invocation takes no entry:
- * `wayOn` gives where it goes on from the stored run state and the last log
- * entry (F-152 D2), or that the item is still held, or the entries of an item
+ * `wayOn` gives where it goes on from the stored run state and the newest
+ * state entry (F-152 D2, F-155 A2), or that the item is still held, or the entries of an item
  * with nothing to continue; then `runFlow` gives that and commits nothing.
  * After each commit, `runFlow` gives `emit` each log entry and each usage
  * entry of the item that the commit wrote, with `item_id` (D-462).
@@ -101,7 +101,7 @@ import { sendAlert } from '../steps/notify.js';
 import { repoContexts as itemRepoContexts, snapshot as takeSnapshot } from '../steps/worktrees.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
-import { LOG, readJsonl } from '../store/jsonl.js';
+import { LOG, lastState, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
 import { now, storeWrite } from '../store/write.js';
 import { bindConditions, engineRecord, hasTerminal } from './conditions.js';
@@ -337,7 +337,7 @@ export async function runFlow(
  */
 
 /**
- * `wayOn` of the item from its state `stored` and its last log entry (F-152 D2).
+ * `wayOn` of the item from its state `stored` and its newest state entry (F-152 D2, F-155 A2).
  * @param {EngineContext} ctx
  * @param {Item} item
  * @param {import('./run-state.js').State} stored
@@ -345,7 +345,7 @@ export async function runFlow(
  *   catalogue: Readonly<Record<string, Step>> }} invocation
  */
 const wayNow = async (ctx, item, stored, { repoContexts, overrides, catalogue }) =>
-  await wayOn(ctx, item, stored, readJsonl(ctx, item, LOG).at(-1), {
+  await wayOn(ctx, item, stored, lastState(readJsonl(ctx, item, LOG)), {
     repos: repoContexts({ ...ctx, id: item.id }),
     overrides,
     catalogue,
@@ -652,7 +652,7 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
         stepNote = typeof result === 'string' ? undefined : result.note;
         if (stepNote !== undefined) notes.push(stepNote);
         // An outcome that `bl outcome` logged for the box while the step ran wins (D-9).
-        const logged = outcomeFor(readJsonl(ctx, item, LOG).at(-1), box);
+        const logged = outcomeFor(lastState(readJsonl(ctx, item, LOG)), box);
         if (logged !== undefined) {
           outcome = logged;
           // The commit of its arrow logs a flow_start after it, as a resume that follows a logged

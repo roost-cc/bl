@@ -39,19 +39,21 @@ import { lockedRunState, parseRun } from './run-state.js';
  */
 
 /**
- * Where the item `item` goes on from its stored state `state` and its last
- * log entry `last` (F-152 D2). The caller holds the item lock, so a stored
+ * Where the item `item` goes on from its stored state `state` and its newest
+ * state entry `newestState` (F-152 D2, F-155 A2). The caller holds the item lock, so a stored
  * `active` of this host is a box that no process runs: it reads as
- * `interrupted` (`lockedRunState`, D-50). A last `outcome` entry for the box of `interrupted`
- * or `waiting` is that box's outcome (D-51); a `force` entry after it makes
- * it no longer last, so it is not used (D-613). Gates are evaluated, never
+ * `interrupted` (`lockedRunState`, D-50). A newest state entry that is an `outcome` for the
+ * box of `interrupted` or `waiting` is that box's outcome (D-51); a `force` entry after it
+ * makes it no longer the newest, so it is not used (D-613). A `signature` entry is no state
+ * entry, so it leaves the outcome usable. Gates are evaluated, never
  * written: the status gate of a `gated` item's `to`, and the step gate of a
  * `gated before` box with every entry gate, as at an invocation's first node
  * (F-139 Decision A4).
  * @param {EngineContext} ctx
  * @param {Item} item
  * @param {State} state  the item's stored state, after the flow-change reset
- * @param {{ event: string, box?: string, outcome?: string } | undefined} last  the item's last log entry
+ * @param {{ event: string, box?: string, outcome?: string } | undefined} newestState  the item's
+ *   newest state entry (`lastState`)
  * @param {{ repos?: import('./gates.js').Worktrees['repos'],
  *   overrides?: readonly import('./overrides.js').Override[],
  *   catalogue?: import('./overrides.js').Catalogue }} [options]  the repo contexts, and the
@@ -60,7 +62,7 @@ import { lockedRunState, parseRun } from './run-state.js';
  * @returns {Promise<Continuation>}
  * @throws {Error} with no write, for `active` on another host
  */
-export async function wayOn(ctx, item, state, last, { repos, overrides = [], catalogue = {} } = {}) {
+export async function wayOn(ctx, item, state, newestState, { repos, overrides = [], catalogue = {} } = {}) {
   const flow = ctx.flowSet.flows[item.type];
   const { kind, arg } = parseRun(lockedRunState(state));
   if (kind === 'active') {
@@ -70,7 +72,7 @@ export async function wayOn(ctx, item, state, last, { repos, overrides = [], cat
     );
   }
   const record = () => engineRecord(ctx, ctx.flowSet, readRecord(ctx, item.id));
-  const given = outcomeFor(last, arg);
+  const given = outcomeFor(newestState, arg);
   const logged = given === undefined ? {} : { outcome: given };
   switch (kind) {
     case 'interrupted':
@@ -100,14 +102,16 @@ export async function wayOn(ctx, item, state, last, { repos, overrides = [], cat
 }
 
 /**
- * The outcome that the log entry `last` records for the box `box`: its
+ * The outcome that the log entry `newestState` records for the box `box`: its
  * `outcome` when it is an `outcome` entry for that box, else undefined
  * (D-9, D-51). `wayOn` reads it at a resume, and the runner after a step.
- * @param {{ event: string, box?: string, outcome?: string } | undefined} last  the item's last log entry
+ * @param {{ event: string, box?: string, outcome?: string } | undefined} newestState  the item's
+ *   newest state entry (`lastState`)
  * @param {string} box
  * @returns {string|undefined}
  */
-export const outcomeFor = (last, box) => (last?.event === 'outcome' && last.box === box ? last.outcome : undefined);
+export const outcomeFor = (newestState, box) =>
+  newestState?.event === 'outcome' && newestState.box === box ? newestState.outcome : undefined;
 
 /**
  * The names of the entries of `flow` whose `from` holds `status`.
