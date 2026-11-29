@@ -544,7 +544,7 @@ test('bl-next exits 1 on a rank box when backlog.yaml has no graph of the engine
 // the agent box check (F-141 D5)
 // ---------------------------------------------------------------------------
 
-test('bl-next exits 1 with one fault each on an agent box that names no profile, no prompt, no schema, or a replay profile with a model', async () => {
+test('bl-next exits 1 with one fault each on an agent box that names no profile, no prompt, no schema, a replay profile with a model, or an unknown effort', async () => {
   const box = (/** @type {string} */ args) =>
     `{ use: agent, with: { ${args}, mode: headless }, success: stop, failure: stop }`;
   const files = (/** @type {string} */ args) => ({
@@ -577,6 +577,15 @@ test('bl-next exits 1 with one fault each on an agent box that names no profile,
   const fine = await runBlNext(files('agents: [replay], prompt: work.md, schema: work.json'), { argv: ['--help'] });
   assert.equal(fine.stderr, '');
   assert.equal(fine.status, 0);
+  // An effort outside EFFORT_LEVELS is one fault at the box's with (F-154 A2).
+  const huge = await runBlNext(files('agents: [replay], prompt: work.md, schema: work.json, effort: huge'), {
+    argv: ['--help'],
+  });
+  assert.equal(
+    huge.stderr,
+    `config/flows/story.yaml: /flows/story/steps/tag/with/effort: enum: must be equal to one of the allowed values\n${DOES_NOT_LOAD}`,
+  );
+  assert.equal(huge.status, 1);
 });
 
 test('bl-next with no backlog to find exits 1 with bl-next: and the error', async () => {

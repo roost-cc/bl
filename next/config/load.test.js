@@ -100,6 +100,18 @@ test("signing_key (F-155 D4) in the operator's config.yaml loads, and a value th
   assert.deepEqual(faultLines(bad), ['~/.config/bl/config.yaml: /signing_key: type: must be string']);
 });
 
+test('locale and surface (F-154 A4) come through scope(null), and a value that is no string is a fault', () => {
+  const shop = 'color_scheme: mocha\nlanguage: en\nrepos: {}\n';
+  const dirs = fixture({ 'backlog/backlog.yaml': `${shop}locale: de_CH\nsurface: claude-code\n` });
+  const scope = load(dirs).scope(null);
+  assert.deepEqual([scope.locale, scope.surface], ['de_CH', 'claude-code']);
+  const bad = fixture({ 'backlog/backlog.yaml': shop, '.config/bl/config.yaml': 'locale: 3\nsurface: [x]\n' });
+  assert.deepEqual(faultLines(bad), [
+    '~/.config/bl/config.yaml: /locale: type: must be string',
+    '~/.config/bl/config.yaml: /surface: type: must be string',
+  ]);
+});
+
 test('work_types and graphs (F-148 D1) come through scope(null)', () => {
   const dirs = fixture({
     'backlog/backlog.yaml': `color_scheme: mocha

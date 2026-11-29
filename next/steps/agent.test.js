@@ -12,7 +12,7 @@ import { fixture, load } from '../test/helpers/config-fixture.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
 import { faultLines, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { tempRepo } from '../test/helpers/git.js';
-import { agent, agentRunOf, checkAgentBoxes } from './agent.js';
+import { agent, agentRunOf, checkAgentBoxes, EFFORT_LEVELS, renderPrompt } from './agent.js';
 import { STEPS } from './index.js';
 
 /** A story flow whose one box runs the agent step with the `with:` text `args`. */
@@ -101,6 +101,7 @@ test('agentRunOf gives the adapter the permissions and dirs of permissionsOf, in
     backlogDir: dirs.backlogDir,
     repos: [utop],
     id: 'S-1',
+    record: {},
     session: async (/** @type {{ profile: string, id: string|null }} */ kept) => {
       sessions.push(kept);
     },
@@ -121,6 +122,7 @@ test('agentRunOf gives the adapter the permissions and dirs of permissionsOf, in
     mode: 'headless',
     schemaPath: '/s.json',
     resultPath: '/r.json',
+    effort: null,
     cwd: utop.worktree_path,
     backlogDir: dirs.backlogDir,
     permissions: { allow: ['git:*'], deny: ['rm:*'] },
@@ -130,4 +132,94 @@ test('agentRunOf gives the adapter the permissions and dirs of permissionsOf, in
   });
   await onSession('abc');
   assert.deepEqual(sessions, [{ profile: 'replay', id: 'abc' }]);
+});
+
+test("agentRunOf's effort is the box's effort, else the item's effort attribute, else null", () => {
+  const dirs = fixture({ 'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n' });
+  const config = load(
+    dirs,
+    KINDS.filter((kind) => kind.name === 'backlog' || kind.name === 'permissions'),
+  );
+  const effortOf = (/** @type {Record<string, unknown>} */ record, /** @type {string|undefined} */ effort) =>
+    agentRunOf(/** @type {any} */ ({ config, backlogDir: dirs.backlogDir, repos: [], id: 'S-1', record }), {
+      entry: { adapter: 'replay' },
+      profile: 'replay',
+      prompt: 'go',
+      mode: 'headless',
+      session: null,
+      schemaPath: '/s.json',
+      resultPath: '/r.json',
+      effort,
+    }).effort;
+  assert.equal(effortOf({ effort: 'low' }, 'high'), 'high');
+  assert.equal(effortOf({ effort: 'low' }, undefined), 'low');
+  assert.equal(effortOf({}, undefined), null);
+});
+
+test('the with schema takes an effort of EFFORT_LEVELS only', () => {
+  assert.deepEqual(EFFORT_LEVELS, ['low', 'medium', 'high', 'xhigh', 'max']);
+  const at = 'config/flows/story.yaml: /flows/story/steps/work/with';
+  const lines = (/** @type {string} */ effort) =>
+    faultLines(story(`{ agents: [replay], prompt: p.md, schema: s.json, mode: headless, effort: ${effort} }`), {
+      agent,
+    }).filter((line) => line.startsWith('config/flows/story.yaml'));
+  for (const effort of EFFORT_LEVELS) assert.deepEqual(lines(effort), [], effort);
+  assert.deepEqual(lines('huge'), [`${at}/effort: enum: must be equal to one of the allowed values`]);
+});
+
+test("renderPrompt picks each partial's variant for the profile's adapter and the locale, the operator's over the shop's, and adds session and surface", async () => {
+  const dirs = fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nlocale: de_CH.UTF-8\nsurface: VSCode\nrepos: {}\n',
+    'backlog/config/prompts/p.md': '{{item_id}} {{> p}} {{surface}} {{session.result_path}} {{session.schema_path}}',
+    'backlog/config/partials/p.mustache': 'plain',
+    'backlog/config/partials/p.replay.mustache': 'shop replay',
+    'backlog/config/partials/p.de.mustache': 'de',
+    '.config/bl/partials/p.replay.mustache': 'operator replay',
+  });
+  const ctx = /** @type {any} */ ({
+    config: load(
+      dirs,
+      KINDS.filter((kind) => kind.name === 'backlog'),
+    ),
+    type: 'story',
+    box: 'work',
+    record: { item_id: 'S-1' },
+  });
+  const paths = { dir: '/d', schemaPath: '/d/s.json', resultPath: '/d/result.json' };
+  const rendered = (/** @type {string} */ adapter) =>
+    renderPrompt(
+      ctx,
+      { agents: [adapter], prompt: 'p.md', schema: 's.json', mode: 'headless' },
+      {},
+      {
+        paths,
+        profile: { adapter },
+      },
+    );
+  assert.equal(await rendered('replay'), 'S-1 operator replay vscode /d/result.json /d/s.json');
+  // No p.claude: the language of de_CH comes next.
+  assert.equal(await rendered('claude'), 'S-1 de vscode /d/result.json /d/s.json');
+});
+
+test('renderPrompt gives p for an adapter and a locale that no variant names', async () => {
+  const dirs = fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nlocale: de_CH\nrepos: {}\n',
+    'backlog/config/prompts/p.md': '{{> p}}',
+    'backlog/config/partials/p.mustache': 'plain',
+    'backlog/config/partials/p.replay.mustache': 'replay',
+    'backlog/config/partials/p.replay.de_CH.mustache': 'replay de_CH',
+  });
+  const ctx = /** @type {any} */ ({
+    config: load(
+      dirs,
+      KINDS.filter((kind) => kind.name === 'backlog'),
+    ),
+    type: 'story',
+    box: 'work',
+    record: {},
+  });
+  const args = { agents: ['codex'], prompt: 'p.md', schema: 's.json', mode: /** @type {const} */ ('headless') };
+  const paths = { dir: '/d', schemaPath: '/d/s.json', resultPath: '/d/result.json' };
+  assert.equal(await renderPrompt(ctx, args, {}, { paths, profile: { adapter: 'codex' } }), 'plain');
+  assert.equal(await renderPrompt(ctx, args, {}, { paths, profile: { adapter: 'replay' } }), 'replay de_CH');
 });
