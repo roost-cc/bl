@@ -21,6 +21,7 @@ import { homedir } from 'os';
 import { join } from 'path';
 import { NO_USAGE, notOnPath, programOf, resumeSession, runSession, startSession } from './launch.js';
 import { CLAUDE_CAPACITY_TIMEOUT_MS, CLAUDE_USAGE_URL, claudeWindows, readClaudeUsage } from './claude-capacity.js';
+import { toolRule } from './patterns.js';
 import { profileCommand } from './profile.js';
 import { unknownCapacity, windowsCapacity } from './quota.js';
 
@@ -56,35 +57,14 @@ export function transcriptPath(env, cwd, id) {
   return join(claudeConfigDir(env), 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'), `${id}.jsonl`);
 }
 
-/** The CLI-neutral tool patterns that name a Claude Code tool. */
-const TOOLS = Object.freeze({
-  'fs:read': 'Read',
-  'fs:write': 'Write',
-  'fs:edit': 'Edit',
-  'fs:glob': 'Glob',
-  'fs:grep': 'Grep',
-  'agent:spawn': 'Agent',
-  'plan:exit': 'ExitPlanMode',
-});
-const TOOL_NAMES = new Set(Object.values(TOOLS));
-
 /**
- * Claude Code's rule for each CLI-neutral pattern (A1): `fs:read` is `Read`,
- * `fs:read(<arg>)` is `Read(<arg>)`, and so on; a rule that is already a tool
- * call (`Tool(…)`) or a tool name stays; any other pattern is a command,
- * `Bash(<pattern>)`.
+ * Claude Code's rule for each CLI-neutral pattern (A1): the tool rule of a
+ * pattern that names a tool (`toolRule`), else `Bash(<pattern>)`, a command.
  * @param {readonly string[]} patterns
  * @returns {string[]}
  */
 export function claudeTools(patterns) {
-  return patterns.map((p) => {
-    if (Object.hasOwn(TOOLS, p)) return TOOLS[/** @type {keyof TOOLS} */ (p)];
-    for (const [neutral, tool] of Object.entries(TOOLS)) {
-      if (p.startsWith(`${neutral}(`) && p.endsWith(')')) return `${tool}(${p.slice(neutral.length + 1)}`;
-    }
-    if ((p.includes('(') && p.endsWith(')')) || TOOL_NAMES.has(p)) return p;
-    return `Bash(${p})`;
-  });
+  return patterns.map((p) => toolRule(p) ?? `Bash(${p})`);
 }
 
 /**

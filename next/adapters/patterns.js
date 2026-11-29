@@ -1,0 +1,47 @@
+/**
+ * patterns.js — the CLI-neutral tool patterns of `config/permissions.yaml`
+ * (F-154 A1): which ones name a tool, and which ones are commands. Each
+ * adapter translates them into its CLI's own form: `claude` into tool rules,
+ * `codex` into approved command prefixes.
+ */
+
+/** The CLI-neutral tool patterns that name a Claude Code tool. */
+const TOOLS = Object.freeze({
+  'fs:read': 'Read',
+  'fs:write': 'Write',
+  'fs:edit': 'Edit',
+  'fs:glob': 'Glob',
+  'fs:grep': 'Grep',
+  'agent:spawn': 'Agent',
+  'plan:exit': 'ExitPlanMode',
+});
+const TOOL_NAMES = new Set(Object.values(TOOLS));
+
+/**
+ * Claude Code's tool rule of the pattern `p`, or `null` when `p` is a
+ * command: `fs:read` is `Read`, `fs:read(<arg>)` is `Read(<arg>)`, and so on;
+ * a rule that is already a tool call (`Tool(…)`, `Bash(…)` included) or a
+ * tool name stays.
+ * @param {string} p
+ * @returns {string|null}
+ */
+export function toolRule(p) {
+  if (Object.hasOwn(TOOLS, p)) return TOOLS[/** @type {keyof TOOLS} */ (p)];
+  for (const [neutral, tool] of Object.entries(TOOLS)) {
+    if (p.startsWith(`${neutral}(`) && p.endsWith(')')) return `${tool}(${p.slice(neutral.length + 1)}`;
+  }
+  if ((p.includes('(') && p.endsWith(')')) || TOOL_NAMES.has(p)) return p;
+  return null;
+}
+
+/**
+ * The command of the pattern `p` (for example `git status:*`): the inside of
+ * `Bash(<command>)`, `p` itself when it names no tool (`toolRule`), else
+ * `null`.
+ * @param {string} p
+ * @returns {string|null}
+ */
+export function commandOf(p) {
+  if (p.startsWith('Bash(') && p.endsWith(')')) return p.slice('Bash('.length, -1).trim();
+  return toolRule(p) === null ? p : null;
+}
