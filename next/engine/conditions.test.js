@@ -251,6 +251,15 @@ test('signed() of a current signature throws when the backlog has no config/allo
   await assert.rejects(check(SIGNED), { message: `${SIGNED}: signed(): no config/allowed_signers in the backlog` });
 });
 
+test('signed() reads config/allowed_signers at each check: after a commit removes the signer, it is false (Decision A4)', async () => {
+  const { ctx, id, check } = await signedStory();
+  await blSign(ctx, id, PLAN);
+  assert.equal(await check(SIGNED), true);
+  writeFileSync(join(ctx.backlogDir, ALLOWED_SIGNERS), `junior ${stranger.pub}\n`);
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'remove senior-eng', '--', ALLOWED_SIGNERS);
+  assert.equal(await check(SIGNED), false);
+});
+
 // ---- shop predicates (F-140 D7) ----
 
 const PREDICATES = [
