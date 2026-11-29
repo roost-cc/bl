@@ -11,9 +11,16 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { STAGING_DIR } from './staging.js';
-import { ALLOWED_SIGNERS as ALLOWED, principalsOf, sign, signingKeyFile, verify } from './ssh-signature.js';
+import {
+  ALLOWED_SIGNERS as ALLOWED,
+  hasAllowedSigners,
+  principalsOf,
+  sign,
+  signingKeyFile,
+  verify,
+} from './ssh-signature.js';
 import { git, initRepo } from '../test/helpers/git.js';
-import { keyPair } from '../test/helpers/signing.js';
+import { ALLOWED_SIGNERS_PATHS, keyPair } from '../test/helpers/signing.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
@@ -65,6 +72,32 @@ test('principalsOf gives the principals of the key lines, and [] for a key on no
   assert.deepEqual(staged(dir), []);
   assert.deepEqual(staged(both), []);
 });
+
+for (const { name, make, file } of ALLOWED_SIGNERS_PATHS) {
+  test(`principals_of_missing_allowed_signers_throws, verify_missing_allowed_signers_throws: allowed_signers as ${name} ${file ? 'is read' : 'throws, naming the path'}`, () => {
+    const dir = backlog([`senior-eng ${signer.pub}`]);
+    // Signed before the path changes, as by a caller that checked the path first.
+    const signature = sign(dir, signer.key, MESSAGE);
+    const other = sign(dir, stranger.key, MESSAGE);
+    make(dir);
+    assert.equal(hasAllowedSigners(dir), file);
+    for (const path of [ALLOWED, join(dir, ALLOWED)]) {
+      if (file) {
+        assert.deepEqual(principalsOf(dir, signature, path), ['senior-eng']);
+        assert.deepEqual(principalsOf(dir, other, path), []);
+        assert.equal(verify(dir, signature, path, 'senior-eng', MESSAGE), true);
+        assert.equal(verify(dir, other, path, 'senior-eng', MESSAGE), false);
+        continue;
+      }
+      const missing = { message: `no ${path} in the backlog (ssh-keygen -Y find-principals)` };
+      assert.throws(() => principalsOf(dir, signature, path), missing);
+      assert.throws(() => verify(dir, signature, path, 'senior-eng', MESSAGE), {
+        message: `no ${path} in the backlog (ssh-keygen -Y verify)`,
+      });
+    }
+    assert.deepEqual(staged(dir), []);
+  });
+}
 
 test('ssh-keygen that is not on the PATH makes each function throw a message that names it', () => {
   const dir = backlog([`senior-eng ${signer.pub}`]);

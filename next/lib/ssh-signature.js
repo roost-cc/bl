@@ -17,13 +17,15 @@
  *   function does not read throws `describeExit`'s message. No function
  *   returns `false` or `[]` for it.
  *
- * `bl` never reads or checks `config/allowed_signers` (Decision A4): each call
- * gives `ssh-keygen` its path, and `ssh-keygen` reads it.
+ * `bl` never reads `config/allowed_signers` or checks its format (Decision A4):
+ * each call gives `ssh-keygen` its path, and `ssh-keygen` reads it. `bl` only
+ * checks that the path is a file (`isFile`), because `ssh-keygen` exits 255 for
+ * a path that is not one, as it does for a signature that does not match.
  */
 
-import { existsSync, rmSync, writeFileSync } from 'fs';
+import { rmSync, statSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
-import { join } from 'path';
+import { join, resolve } from 'path';
 import { describeExit, gitOut, runChild } from './child.js';
 import { makeStagingDir } from './staging.js';
 
@@ -37,11 +39,27 @@ export const NAMESPACE = 'bl-section';
 export const ALLOWED_SIGNERS = 'config/allowed_signers';
 
 /**
- * Whether the backlog `backlogDir` has `ALLOWED_SIGNERS`. `bl sign` refuses
- * without it, and `signed()` throws (Decision A4); neither reads the file.
+ * Whether `path` is a file, after links: a relative path is a path in the
+ * backlog `backlogDir`. A directory, a link to one, a link to nothing and a
+ * missing path are not.
+ * @param {string} backlogDir
+ * @param {string} path
+ */
+function isFile(backlogDir, path) {
+  try {
+    return statSync(resolve(backlogDir, path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the backlog `backlogDir` has `ALLOWED_SIGNERS` as a file
+ * (`isFile`). `bl sign` refuses without it, and `signed()` throws (Decision
+ * A4); neither reads the file.
  * @param {string} backlogDir
  */
-export const hasAllowedSigners = (backlogDir) => existsSync(join(backlogDir, ALLOWED_SIGNERS));
+export const hasAllowedSigners = (backlogDir) => isFile(backlogDir, ALLOWED_SIGNERS);
 
 /** The `user.signingKey` prefix of a literal public key, as git reads it. */
 const KEY_PREFIX = 'key::';
@@ -91,6 +109,7 @@ export function sign(backlogDir, keyFile, message) {
 /**
  * The principals of `allowedSigners` whose key made `signature`, in the order
  * that `ssh-keygen -Y find-principals` prints them; `[]` for a key on no line.
+ * It throws when `allowedSigners` is not a file (`nonmatch`).
  * @param {string} backlogDir
  * @param {string} signature  the armored signature
  * @param {string} allowedSigners  the path of the `allowed_signers` file
@@ -100,7 +119,7 @@ export function principalsOf(backlogDir, signature, allowedSigners) {
   return withSignatureFile(backlogDir, signature, (file) => {
     const r = sshKeygen(backlogDir, ['find-principals', '-s', file, '-f', allowedSigners]);
     const out = String(r.stdout ?? '');
-    if (r.status === 255 && !r.error && !r.signal && out.trim() === '') return [];
+    if (nonmatch(backlogDir, r, allowedSigners, 'find-principals') && out.trim() === '') return [];
     if (r.status !== 0) throw failure(r, 'find-principals');
     // OpenSSH 10 prints each principal on its own line; an older one prints a
     // line's principals as the file has them, split by commas.
@@ -113,7 +132,8 @@ export function principalsOf(backlogDir, signature, allowedSigners) {
 
 /**
  * Whether `signature` is a good signature of `message` by `principal`, by
- * `allowedSigners`: `true` for exit 0, `false` for exit 255.
+ * `allowedSigners`: `true` for exit 0, `false` for exit 255. It throws when
+ * `allowedSigners` is not a file (`nonmatch`).
  * @param {string} backlogDir
  * @param {string} signature  the armored signature
  * @param {string} allowedSigners  the path of the `allowed_signers` file
@@ -126,7 +146,7 @@ export function verify(backlogDir, signature, allowedSigners, principal, message
     const args = ['verify', '-f', allowedSigners, '-I', principal, '-n', NAMESPACE, '-s', file];
     const r = sshKeygen(backlogDir, args, message);
     if (r.status === 0) return true;
-    if (r.status === 255 && !r.error && !r.signal) return false;
+    if (nonmatch(backlogDir, r, allowedSigners, 'verify')) return false;
     throw failure(r, 'verify');
   });
 }
@@ -149,6 +169,25 @@ function sshKeygen(backlogDir, args, input) {
     encoding: 'utf8',
     ...(input === undefined ? { stdio: ['ignore', 'pipe', 'pipe'] } : { input }),
   });
+}
+
+/**
+ * Whether the `ssh-keygen -Y <verb>` result `r` is exit 255, which `ssh-keygen`
+ * gives for a signature that does not match. It also gives 255 when
+ * `allowedSigners` is not a file, also when the path changed after a caller
+ * checked it, so for that this throws an error that names the file (Decision
+ * A4).
+ * @param {string} backlogDir
+ * @param {import('./child.js').ChildResult} r
+ * @param {string} allowedSigners
+ * @param {string} verb
+ */
+function nonmatch(backlogDir, r, allowedSigners, verb) {
+  if (r.status !== 255 || r.error || r.signal) return false;
+  if (!isFile(backlogDir, allowedSigners)) {
+    throw new Error(`no ${allowedSigners} in the backlog (ssh-keygen -Y ${verb})`);
+  }
+  return true;
 }
 
 /** The error of the failed `ssh-keygen -Y <verb>` result `r`. */

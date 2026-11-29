@@ -2,7 +2,7 @@
 // the `sign` op and its mock, and `signed()`. Importing this module removes `SSH_AUTH_SOCK` from the
 // process, so no `ssh-keygen` child reaches the developer's SSH agent.
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { dispatch } from '../../commands/dispatch.js';
 import { OPS } from '../../commands/ops/index.js';
@@ -31,6 +31,50 @@ export function keyPair(dir, name) {
   assert.equal(r.status, 0, String(r.stderr));
   return { key, pub: readFileSync(`${key}.pub`, 'utf8').trim() };
 }
+
+/**
+ * Each class of path at `config/allowed_signers`: its name, `make(dir)`, which turns the file that the
+ * backlog `dir` holds into it, and whether it is a file after links. `bl sign` and `signed()` take only
+ * a file (Decision A4).
+ * @type {Array<{ name: string, make: (dir: string) => void, file: boolean }>}
+ */
+export const ALLOWED_SIGNERS_PATHS = [
+  { name: 'a file', make: () => {}, file: true },
+  {
+    name: 'a link to a file',
+    make: (dir) => {
+      renameSync(join(dir, ALLOWED_SIGNERS), join(dir, 'config/real'));
+      symlinkSync('real', join(dir, ALLOWED_SIGNERS));
+    },
+    file: true,
+  },
+  { name: 'a missing path', make: (dir) => rmSync(join(dir, ALLOWED_SIGNERS)), file: false },
+  {
+    name: 'a directory',
+    make: (dir) => {
+      rmSync(join(dir, ALLOWED_SIGNERS));
+      mkdirSync(join(dir, ALLOWED_SIGNERS));
+    },
+    file: false,
+  },
+  {
+    name: 'a link to a directory',
+    make: (dir) => {
+      rmSync(join(dir, ALLOWED_SIGNERS));
+      mkdirSync(join(dir, 'config/real'));
+      symlinkSync('real', join(dir, ALLOWED_SIGNERS));
+    },
+    file: false,
+  },
+  {
+    name: 'a link to nothing',
+    make: (dir) => {
+      rmSync(join(dir, ALLOWED_SIGNERS));
+      symlinkSync('missing', join(dir, ALLOWED_SIGNERS));
+    },
+    file: false,
+  },
+];
 
 /** The story type of a signing backlog: three sections, one of them `Implementation Plan`. */
 const STORY = [

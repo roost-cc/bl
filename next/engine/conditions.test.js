@@ -19,7 +19,7 @@ import { git, tempRepo } from '../test/helpers/git.js';
 import { withEnv } from '../test/helpers/env.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { noReplayPath, replayEnv } from '../test/helpers/replay.js';
-import { blSign, editDocument, keyPair, signingBacklog } from '../test/helpers/signing.js';
+import { ALLOWED_SIGNERS_PATHS, blSign, editDocument, keyPair, signingBacklog } from '../test/helpers/signing.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { snapshot } from '../steps/worktrees.js';
 import { bindConditions, engineRecord } from './conditions.js';
@@ -271,6 +271,25 @@ test('signed() of a current signature throws when the backlog has no config/allo
   git(ctx.backlogDir, 'commit', '-q', '-m', 'drop allowed_signers');
   await assert.rejects(check(SIGNED), { message: `${SIGNED}: signed(): no config/allowed_signers in the backlog` });
 });
+
+for (const { name, make, file } of ALLOWED_SIGNERS_PATHS) {
+  test(`allowed_signers_requires_file_for_sign_and_signed: with config/allowed_signers as ${name}, ${file ? 'bl-next sign commits and signed() is true' : 'bl-next sign refuses and signed() throws'}`, async () => {
+    const { ctx, id, check } = await signedStory();
+    await blSign(ctx, id, PLAN);
+    make(ctx.backlogDir);
+    if (file) {
+      assert.equal(await check(SIGNED), true);
+      await blSign(ctx, id, PLAN);
+      return;
+    }
+    const base = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+    await assert.rejects(blSign(ctx, id, PLAN), {
+      message: "no config/allowed_signers in the backlog: bl sign finds the signer's principal there",
+    });
+    assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), base);
+    await assert.rejects(check(SIGNED), { message: `${SIGNED}: signed(): no config/allowed_signers in the backlog` });
+  });
+}
 
 test('signed() reads config/allowed_signers at each check: after a commit removes the signer, it is false (Decision A4)', async () => {
   const { ctx, id, check } = await signedStory();
