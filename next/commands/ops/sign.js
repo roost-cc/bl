@@ -17,7 +17,9 @@
  *    names one.
  *
  * Then one store write appends `{ at, event: 'signature', section,
- * principal, sha256, sig }` (D2) to the item's log, with the message
+ * principal, sha256, sig }` (D2) to the item's log. It reads the section
+ * again under the backlog lock first, and refuses when its signed text is no
+ * longer the text that `ssh-keygen` signed. The commit has the message
  * `sign: <id> "<section>" by <principal>`; the store write adds `Bl-Item`. It
  * writes no `state.json`: a signature sets no status (D-14). The record is the
  * entry with `item_id` (D-462). The commit changes the `HEAD` reflog, so a
@@ -102,7 +104,8 @@ export const sign = {
     const item = existingItem(ctx, /** @type {string} */ (id));
     const section = /** @type {string} */ (name);
     defined(itemDefinition(ctx, item.type), section);
-    const signed = signedText(backlogText(ctx, `${item.path}/${DOCUMENT}`) ?? '', section);
+    const readSigned = () => signedText(backlogText(ctx, `${item.path}/${DOCUMENT}`) ?? '', section);
+    const signed = readSigned();
     if (signed === null) throw new Error(`${item.id}: the document has no section "${section}"`);
     const value = /** @type {string|undefined} */ (ctx.config.scope(null).signing_key);
     if (value === undefined) {
@@ -120,7 +123,11 @@ export const sign = {
     }
     const principal = principalOf(ctx.backlogDir, sig, signed, /** @type {string|undefined} */ (wanted));
     const entry = { at: now(), event: 'signature', section, principal, sha256: digest(signed), sig };
-    await storeWrite(ctx, { message: `sign: ${item.id} "${section}" by ${principal}` }, (w) => w.log(item.id, entry));
+    await storeWrite(ctx, { message: `sign: ${item.id} "${section}" by ${principal}` }, (w) => {
+      // Under the backlog lock: a store write that changed the section after the read above ends here.
+      if (readSigned() !== signed) throw new Error(`${item.id}: "${section}" changed while bl sign signed it`);
+      w.log(item.id, entry);
+    });
     return { item_id: item.id, ...entry };
   },
 };

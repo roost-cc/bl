@@ -2,13 +2,14 @@
 // backlog with the uTop flow set.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 import { checkValue } from '../config/check.js';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
 import { itemLockPath } from '../lib/lock.js';
 import { ALLOWED_SIGNERS } from '../lib/ssh-signature.js';
+import { DOCUMENT } from '../store/document.js';
 import { itemDir } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
@@ -241,6 +242,26 @@ test("signed() of a signature that is not current runs no ssh-keygen: with no ss
     [false],
   );
   assert.equal(await withEnv(noSshKeygen, () => check(SIGNED)), false);
+});
+
+test('signed_rechecks_section_after_verify: a section edit that ends while ssh-keygen -Y verify runs makes signed() false', async () => {
+  const { ctx, id, check } = await signedStory();
+  await blSign(ctx, id, PLAN);
+  const real = (process.env.PATH ?? '')
+    .split(':')
+    .map((dir) => join(dir, 'ssh-keygen'))
+    .find((file) => existsSync(file));
+  assert.ok(real, 'ssh-keygen is on the PATH');
+  // An ssh-keygen that changes a word of the section, then runs the real one.
+  const bin = mkTempDir('bl-editing-ssh-keygen-');
+  const document = join(ctx.backlogDir, itemDir(ctx, id).path, DOCUMENT);
+  writeFileSync(
+    join(bin, 'ssh-keygen'),
+    `#!/bin/sh\n[ "$2" = verify ] && sed -i 's/Write it/Read it/' '${document}'\nexec '${real}' "$@"\n`,
+    { mode: 0o755 },
+  );
+  assert.equal(await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => check(SIGNED)), false);
+  assert.match(readFileSync(document, 'utf8'), /Read it/, 'the edit ran during verify');
 });
 
 test('signed() of a current signature throws when the backlog has no config/allowed_signers', async () => {

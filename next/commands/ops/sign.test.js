@@ -13,6 +13,7 @@ import { STAGING_DIR } from '../../lib/staging.js';
 import { DOCUMENT } from '../../store/document.js';
 import { itemDir } from '../../store/items.js';
 import { digest, signedText } from '../../store/signatures.js';
+import { storeWrite } from '../../store/write.js';
 import { createItems } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
 import { blSign as sign, editDocument, keyPair, signingBacklog } from '../../test/helpers/signing.js';
@@ -220,6 +221,33 @@ for (const { name, options, argv, edit, reason } of REFUSALS) {
     assert.deepEqual(staged(ctx), []);
   });
 }
+
+test('sign_rechecks_section_under_lock_before_log_append: a section edit that commits while bl-next sign signs makes it refuse, with no signature entry', async () => {
+  const { ctx, id } = await backlog();
+  /** @type {() => void} */
+  let entered = () => {};
+  const started = new Promise((resolve) => (entered = () => resolve(undefined)));
+  /** @type {() => void} */
+  let release = () => {};
+  const held = new Promise((resolve) => (release = () => resolve(undefined)));
+  // The edit holds the backlog lock until bl-next sign has read the section and signed it.
+  const edit = storeWrite(ctx, { message: 'edit while bl sign signs' }, async (w) => {
+    entered();
+    await held;
+    w.set(id, 'Implementation Plan', '1. Read it.');
+  });
+  await started;
+  const signing = sign(ctx, id, 'Implementation Plan');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  release();
+  await edit;
+  await assert.rejects(signing, { message: `${id}: "Implementation Plan" changed while bl sign signed it` });
+  assert.deepEqual(
+    logOf(ctx, id).filter(({ event }) => event === 'signature'),
+    [],
+  );
+  assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
+});
 
 test('bl-next sign on an item that does not exist names it, with no commit', async () => {
   const { ctx } = await backlog();

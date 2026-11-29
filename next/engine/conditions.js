@@ -23,7 +23,8 @@
  *     is not current for the document's text now (`currentText`, D-16), it is
  *     false and runs no `ssh-keygen`. Otherwise it throws when the backlog has
  *     no `config/allowed_signers` (Decision A4, D-496), and else is the result
- *     of `ssh-keygen -Y verify` (`verify`), which reads that file anew.
+ *     of `ssh-keygen -Y verify` (`verify`), which reads that file anew, while
+ *     the signature is still current when `verify` returns.
  *     A shop predicate runs its top-level plugin with `runPredicate`, in the
  *     backlog root, with the item's command view plus `args`: `0`, `1`, … to
  *     the call's arguments as plain JSON (`fromCelValue`; F-140 D7, Decision
@@ -153,10 +154,12 @@ export function bindConditions(ctx, id, { tty, current, repos = [], snapshot, ag
         (signature) => signature.section === section && signature.principal === principal,
       );
       if (entry === undefined) return false;
-      const signed = currentText(entry, backlogText(ctx, `${item.path}/${DOCUMENT}`) ?? '');
+      const current = () => currentText(entry, backlogText(ctx, `${item.path}/${DOCUMENT}`) ?? '');
+      const signed = current();
       if (signed === null) return false;
       if (!hasAllowedSigners(ctx.backlogDir)) throw new Error(`signed(): no ${ALLOWED_SIGNERS} in the backlog`);
-      return verify(ctx.backlogDir, String(entry.sig), ALLOWED_SIGNERS, principal, signed);
+      // A section edit that ends while ssh-keygen runs makes the signature stale: read the document again.
+      return verify(ctx.backlogDir, String(entry.sig), ALLOWED_SIGNERS, principal, signed) && current() !== null;
     },
     predicate: (name, args) => {
       const itemCtx = { ...ctx, id, record: itemRecord(ctx, id, current) };
