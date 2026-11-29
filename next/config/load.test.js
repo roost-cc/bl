@@ -5,7 +5,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { KINDS } from './kinds.js';
+import { readPartial } from './load.js';
 import { render } from './template.js';
 import {
   faultLines as fixtureFaultLines,
@@ -631,6 +633,32 @@ test("partial(name): the operator's partial replaces the shop's; a shop-only par
 
 test('with no partials directory, partial(name) is undefined', () => {
   assert.equal(load(fixture(SHOP_ONLY)).partial('p'), undefined);
+});
+
+// readPartial reads one partial outside a load, for the Bash guard hook (F-154 D7).
+test("readPartial gives the operator's partial over the shop's, or undefined, as partial(name) does", () => {
+  const dirs = fixture({
+    ...SHOP_ONLY,
+    'backlog/config/partials/p.mustache': 'shop p',
+    'backlog/config/partials/q.mustache': 'shop q',
+    'backlog/config/partials/notes.txt': 'not a partial',
+    '.config/bl/partials/p.mustache': 'operator p',
+    '.config/bl/partials/r.mustache': 'operator r',
+  });
+  const one = (name) => readPartial(dirs.backlogDir, dirs.operatorDir, name);
+  const config = load(dirs);
+  for (const [name, text] of [
+    ['p', 'operator p'],
+    ['q', 'shop q'],
+    ['r', 'operator r'],
+    ['notes', undefined],
+    ['missing', undefined],
+  ]) {
+    assert.equal(one(name), text, name);
+    assert.equal(config.partial(name), text, name);
+  }
+  assert.equal(readPartial(dirs.backlogDir, join(dirs.home, 'nowhere'), 'p'), 'shop p');
+  assert.equal(readPartial(join(dirs.home, 'nowhere'), dirs.operatorDir, 'q'), undefined);
 });
 
 test('a partial with an unclosed section is a fault that names its file', () => {

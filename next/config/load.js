@@ -153,9 +153,38 @@ const filesOf = (dir, suffix = '') =>
     : [];
 
 /**
- * The partials (D7): `config/partials/<name>.mustache`, which the operator's
- * `<operatorDir>/partials/<name>.mustache` replaces by name (D-441). Each file
- * is parsed with `Mustache.parse`, and a parse error is a fault with the file.
+ * The directories of the partials (D7), lowest first: the shop's
+ * `config/partials/`, then the operator's `<operatorDir>/partials/`, whose
+ * file replaces the shop's of the same name (D-441).
+ * @param {string} backlogDir
+ * @param {string} operatorDir
+ */
+const partialDirs = (backlogDir, operatorDir) => [
+  join(backlogDir, 'config', 'partials'),
+  join(operatorDir, 'partials'),
+];
+
+/**
+ * The text of one partial, `<name>.mustache`, the operator's over the shop's,
+ * or `undefined` when neither directory holds it. The Bash guard hook reads
+ * its messages with it, outside a load (F-154 D7).
+ * @param {string} backlogDir
+ * @param {string} operatorDir
+ * @param {string} name
+ * @returns {string|undefined}
+ */
+export function readPartial(backlogDir, operatorDir, name) {
+  const file = partialDirs(backlogDir, operatorDir)
+    .map((dir) => join(dir, `${name}${PARTIAL}`))
+    .findLast(isFile);
+  return file === undefined ? undefined : readFileSync(file, 'utf8');
+}
+
+/**
+ * The partials (D7): every partial of `partialDirs`, the operator's over the
+ * shop's, as `readPartial` gives it. Each file, also one that the operator's
+ * replaces, is parsed with `Mustache.parse`, and a parse error is a fault with
+ * the file.
  * @param {string} backlogDir
  * @param {string} operatorDir
  * @param {Fault[]} faults
@@ -163,7 +192,7 @@ const filesOf = (dir, suffix = '') =>
  */
 function readPartials(backlogDir, operatorDir, faults) {
   const partials = new Map();
-  for (const dir of [join(backlogDir, 'config', 'partials'), join(operatorDir, 'partials')]) {
+  for (const dir of partialDirs(backlogDir, operatorDir)) {
     for (const [name, file] of filesOf(dir, PARTIAL)) {
       const text = readFileSync(file, 'utf8');
       try {

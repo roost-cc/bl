@@ -104,6 +104,31 @@ test('rule 1: a layer may import its own files and the layers its row names', ()
   assert.deepEqual(layerViolations(root), [{ file: 'next/bin/d.js', line: 2, specifier: '../lib/a.js', rule: 1 }]);
 });
 
+// hooks/ holds the scripts an agent CLI runs (F-154 D7): they read config/ and
+// lib/, and no layer imports them; an adapter names a script by its path.
+test('rule 1: hooks/ imports config/ and lib/, and no other layer imports hooks/', () => {
+  const root = fixture({
+    'next/lib/a.js': 'export const a = 1;\n',
+    'next/config/c.js': 'export const c = 1;\n',
+    'next/store/s.js': 'export const s = 1;\n',
+    'next/hooks/h.js': [
+      "import { a } from '../lib/a.js';",
+      "import { c } from '../config/c.js';",
+      "import { s } from '../store/s.js';",
+      '',
+    ].join('\n'),
+    'next/steps/x.js': "import { h } from '../hooks/h.js';\n",
+    'next/adapters/y.js': "const script = new URL('../hooks/h.js', import.meta.url);\n",
+  });
+  assert.deepEqual(
+    layerViolations(root).sort((x, y) => x.file.localeCompare(y.file)),
+    [
+      { file: 'next/hooks/h.js', line: 3, specifier: '../store/s.js', rule: 1 },
+      { file: 'next/steps/x.js', line: 1, specifier: '../hooks/h.js', rule: 1 },
+    ],
+  );
+});
+
 test('rule 2: a next/ file that imports ../src/…', () => {
   const root = fixture({
     'src/config.js': 'export const info = 1;\n',
