@@ -35,6 +35,24 @@ export function replayEnv(script) {
 }
 
 /**
+ * A replay script in a new temporary directory, with the lines `head` first and one entry per
+ * `[match, turns]` of `entries`, each turn as YAML flow text; give its path.
+ * @param {Array<[string, string[]]>} entries
+ * @param {string[]} [head]
+ * @returns {string}
+ */
+export function scriptOf(entries, head = []) {
+  const path = join(mkTempDir('bl-replay-script-'), 'script.yaml');
+  const lines = entries.flatMap(([match, turns]) => [
+    `  - match: '${match}'`,
+    '    turns:',
+    ...turns.map((turn) => `      - ${turn}`),
+  ]);
+  writeFileSync(path, [...head, 'entries:', ...lines, ''].join('\n'));
+  return path;
+}
+
+/**
  * The variables of `replayEnv(script)`, with a `replay` first on the `PATH`
  * that stands for an agent which takes a new prompt when a finished session
  * resumes, as the step-gate check of a wait box's session needs (D-416, F-156

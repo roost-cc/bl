@@ -14,7 +14,7 @@ import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
 import { underPty } from '../test/helpers/pty.js';
-import { replayEnv, repromptingReplay } from '../test/helpers/replay.js';
+import { replayEnv, repromptingReplay, scriptOf } from '../test/helpers/replay.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { recordOutcome } from './outcome.js';
 import { flowWrite, runFlow } from './runner.js';
@@ -81,21 +81,6 @@ async function waitingTask(list = 'replay', flow = taskFlow(list)) {
   const ctx = { ...base, bl: async (/** @type {string} */ line) => `[${line}]` };
   const [id] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'waiting: hold' } }]);
   return { ctx, id };
-}
-
-/**
- * A replay script with one entry per `[match, turns]` of `entries`, each turn as YAML flow text.
- * @param {Array<[string, string[]]>} entries
- */
-function scriptOf(entries) {
-  const path = join(mkTempDir('bl-session-script-'), 'script.yaml');
-  const lines = entries.flatMap(([match, turns]) => [
-    `  - match: '${match}'`,
-    '    turns:',
-    ...turns.map((turn) => `      - ${turn}`),
-  ]);
-  writeFileSync(path, ['entries:', ...lines, ''].join('\n'));
-  return path;
 }
 
 /** The usage entry of one replay session at `hold`, without its `at`: replay counts no tokens. */

@@ -15,7 +15,7 @@ import { withEnv } from '../test/helpers/env.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git, tempRepo } from '../test/helpers/git.js';
 import { underPty } from '../test/helpers/pty.js';
-import { noReplayPath, REPLAY_BIN, replayEnv } from '../test/helpers/replay.js';
+import { noReplayPath, REPLAY_BIN, replayEnv, scriptOf } from '../test/helpers/replay.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -54,23 +54,6 @@ const PROMPT =
  * @param {string[]} [before]
  */
 const script = (match, result, before = []) => scriptOf([[match, [...before, `result: ${result}`]]]);
-
-/**
- * A replay script with one entry per `[match, turns]` of `entries`, each turn as YAML flow text,
- * and the top-level `head` lines before them (for example a `capacity`).
- * @param {Array<[string, string[]]>} entries
- * @param {string[]} [head]
- */
-function scriptOf(entries, head = []) {
-  const path = join(mkTempDir('bl-agent-script-'), 'script.yaml');
-  const lines = entries.flatMap(([match, turns]) => [
-    `  - match: '${match}'`,
-    '    turns:',
-    ...turns.map((turn) => `      - ${turn}`),
-  ]);
-  writeFileSync(path, [...head, 'entries:', ...lines, ''].join('\n'));
-  return path;
-}
 
 /**
  * A backlog with the task flow of `args`, `files` beside it, and one task with `state`; its context
