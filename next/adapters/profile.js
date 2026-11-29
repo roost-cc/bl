@@ -9,7 +9,18 @@
  * own CLI's form.
  */
 
+import { homedir } from 'os';
+
 /** @typedef {import('./index.js').Profile} Profile */
+
+/**
+ * The home directory of an agent command's environment `env`: its `HOME`
+ * when it is set and not blank, else `bl`'s own home directory. A path that
+ * a CLI finds under `~` (its config directory) comes from it, so a profile's
+ * `HOME` moves that path as it moves the CLI's.
+ * @param {NodeJS.ProcessEnv} env
+ */
+export const homeOf = (env) => (env.HOME?.trim() ? env.HOME : homedir());
 
 /**
  * The arguments and environment of an agent command: `base`, `bl`'s own

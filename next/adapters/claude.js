@@ -17,14 +17,13 @@
  */
 
 import { existsSync, readFileSync } from 'fs';
-import { homedir } from 'os';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { shellWord } from '../lib/shell-word.js';
 import { NO_USAGE, notOnPath, programOf, resumeSession, runSession, startSession } from './launch.js';
 import { CLAUDE_CAPACITY_TIMEOUT_MS, CLAUDE_USAGE_URL, claudeWindows, readClaudeUsage } from './claude-capacity.js';
 import { toolRule } from './patterns.js';
-import { profileCommand } from './profile.js';
+import { homeOf, profileCommand } from './profile.js';
 import { unknownCapacity, windowsCapacity } from './quota.js';
 
 /** @typedef {import('./index.js').Adapter} Adapter */
@@ -39,12 +38,12 @@ const PROGRAM = 'claude';
 
 /**
  * Claude Code's config directory, as the CLI finds it: `CLAUDE_CONFIG_DIR`
- * when it is set and not blank, else `~/.claude`.
+ * when it is set and not blank, else `.claude` in the home of `env` (`homeOf`).
  * @param {NodeJS.ProcessEnv} env
  */
 export function claudeConfigDir(env) {
   const dir = env.CLAUDE_CONFIG_DIR;
-  return dir && dir.trim() ? dir : join(homedir(), '.claude');
+  return dir && dir.trim() ? dir : join(homeOf(env), '.claude');
 }
 
 /**

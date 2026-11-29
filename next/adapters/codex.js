@@ -22,7 +22,6 @@
  */
 
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'fs';
-import { homedir } from 'os';
 import { dirname, join, resolve } from 'path';
 import { git } from '../lib/child.js';
 import { followJsonl } from '../lib/follow.js';
@@ -30,7 +29,7 @@ import { isWithin } from '../lib/real-path.js';
 import { CODEX_CAPACITY_TIMEOUT_MS, codexWindows, readCodexRateLimits } from './codex-capacity.js';
 import { NO_USAGE, launchOf, notOnPath, notStarted, programOf, resumeSession, runSession } from './launch.js';
 import { commandOf } from './patterns.js';
-import { profileCommand } from './profile.js';
+import { homeOf, profileCommand } from './profile.js';
 import { unknownCapacity, windowsCapacity } from './quota.js';
 
 /** @typedef {import('./index.js').Adapter} Adapter */
@@ -133,11 +132,12 @@ export function codexPrefixes(allow) {
 
 /**
  * Codex's rules file under the profile's environment:
- * `<CODEX_HOME or ~/.codex>/rules/default.rules`.
+ * `<CODEX_HOME or ~/.codex>/rules/default.rules`, where `~` is the home of
+ * `env` (`homeOf`).
  * @param {NodeJS.ProcessEnv} env
  */
 export function codexRulesPath(env) {
-  return join(env.CODEX_HOME || join(homedir(), '.codex'), 'rules', 'default.rules');
+  return join(env.CODEX_HOME || join(homeOf(env), '.codex'), 'rules', 'default.rules');
 }
 
 /**

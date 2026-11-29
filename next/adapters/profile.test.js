@@ -4,8 +4,39 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { homedir } from 'node:os';
 import { withEnv } from '../test/helpers/env.js';
-import { profileCommand } from './profile.js';
+import { claudeConfigDir } from './claude.js';
+import { codexRulesPath } from './codex.js';
+import { homeOf, profileCommand } from './profile.js';
+
+// Each child path that a CLI finds under `~`, from the explicit variable, else the env's HOME.
+const HOME_PATHS = [
+  { name: 'claudeConfigDir', path: claudeConfigDir, own: 'CLAUDE_CONFIG_DIR', under: ['.claude'] },
+  { name: 'codexRulesPath', path: codexRulesPath, own: 'CODEX_HOME', under: ['.codex', 'rules', 'default.rules'] },
+];
+
+for (const { name, path, own, under } of HOME_PATHS) {
+  test(`${name}UsesProfileHome: the explicit variable, else the env's HOME, else bl's home`, () => {
+    withEnv({ HOME: '/tmp/process-home', CLAUDE_CONFIG_DIR: undefined, CODEX_HOME: undefined }, () => {
+      assert.equal(path({ HOME: '/tmp/profile-home' }), ['/tmp/profile-home', ...under].join('/'));
+      assert.equal(
+        path(profileCommand([], { env: { HOME: '/tmp/profile-home' } }).env),
+        ['/tmp/profile-home', ...under].join('/'),
+      );
+      for (const env of [{}, { HOME: '' }, { HOME: '  ' }]) {
+        assert.equal(path(env), [homedir(), ...under].join('/'), JSON.stringify(env));
+      }
+      const explicit = path({ HOME: '/tmp/profile-home', [own]: '/tmp/own' });
+      assert.ok(explicit.startsWith('/tmp/own'), explicit);
+    });
+  });
+}
+
+test('homeOf gives the env HOME, and bl home when it is absent or blank', () => {
+  assert.equal(homeOf({ HOME: '/h' }), '/h');
+  for (const env of [{}, { HOME: '' }, { HOME: ' ' }]) assert.equal(homeOf(env), homedir());
+});
 
 test("a profile's args come after bl's own, and its env goes over process.env", () => {
   withEnv({ A: '0', BL_PROFILE_TEST_KEPT: 'kept' }, () => {
