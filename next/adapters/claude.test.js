@@ -5,14 +5,18 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { delimiter, dirname, join } from 'path';
-import { pathToFileURL } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { findOnPath, runChild } from '../lib/child.js';
+import { spawnSyncFiles } from '../lib/child-stdio.js';
+import { shellWord } from '../lib/shell-word.js';
 import { answer, credentialsFile, usageFixture, usageServer } from '../test/helpers/claude-usage.js';
+import { withEnv } from '../test/helpers/env.js';
 import { fakeAgent } from '../test/helpers/fake-agent.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
+  GUARD_SETTINGS,
   claude,
   claudeArgs,
   claudeCapacity,
@@ -74,16 +78,20 @@ function setup({ stdout = PRINTED, exit = 0, result = { outcome: 'success' } } =
   return { dir, cwd, backlog, fake, run, ids };
 }
 
-/** The arguments that `claudeArgs` gives a headless session of `setup()` before its `--session-id <id>`'s flag. */
+/**
+ * The arguments that `claudeArgs` gives a session of `setup()`, with `flag`
+ * (`--session-id` or `--resume`) and `id`: in headless mode with
+ * `-p --output-format json` first and the guard's `--settings` last before the prompt.
+ */
 function expectedArgs(
   /** @type {ReturnType<typeof setup>} */ { cwd, backlog },
   /** @type {string} */ flag,
   /** @type {string} */ id,
+  /** @type {'headless'|'interactive'} */ mode = 'headless',
 ) {
+  const headless = mode === 'headless';
   return [
-    '-p',
-    '--output-format',
-    'json',
+    ...(headless ? ['-p', '--output-format', 'json'] : []),
     flag,
     id,
     '--permission-mode',
@@ -108,6 +116,7 @@ function expectedArgs(
     `Bash(git -C ${backlog}:*)`,
     '--disallowedTools',
     'Bash(git push:*)',
+    ...(headless ? ['--settings', GUARD_SETTINGS] : []),
     '--',
     'implement S-1',
   ];
@@ -138,11 +147,49 @@ test('claudeArgs: a headless start, a resume, and an interactive session', () =>
   const resumed = claudeArgs({ ...s.run, session: 'kept' }, { id: 'kept' });
   assert.deepEqual([...resumed.args, ...resumed.tail], expectedArgs(s, '--resume', 'kept'));
   // Interactive: no -p --output-format json, and no --settings.
-  const interactive = claudeArgs({ ...s.run, mode: 'interactive' }, { id: 'id-1', settings: '{}' });
-  assert.deepEqual([...interactive.args, ...interactive.tail], expectedArgs(s, '--session-id', 'id-1').slice(3));
-  // Headless, --settings goes after the permissions.
-  const set = claudeArgs(s.run, { id: 'id-1', settings: '{"hooks":{}}' });
-  assert.deepEqual(set.args.slice(-2), ['--settings', '{"hooks":{}}']);
+  const interactive = claudeArgs({ ...s.run, mode: 'interactive' }, { id: 'id-1' });
+  assert.deepEqual([...interactive.args, ...interactive.tail], expectedArgs(s, '--session-id', 'id-1', 'interactive'));
+  assert.ok(!interactive.args.includes('--settings'));
+});
+
+test('the headless settings hold one PreToolUse hook for Bash, which runs node on next/hooks/bash-guard.js', () => {
+  const script = fileURLToPath(new URL('../hooks/bash-guard.js', import.meta.url));
+  assert.deepEqual(JSON.parse(GUARD_SETTINGS), {
+    hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `node ${shellWord(script)}` }] }] },
+  });
+});
+
+// F-154 D7 and Decision A5: the guard runs per headless session, from --settings, with its
+// messages in the backlog's partials guard-<rule>; nothing is written under ~/.claude/.
+test("a headless session's guard hook denies cd x && git status with guard-cd-git, and allows it with no partial", async () => {
+  const s = setup();
+  const home = mkTempDir('bl-claude-home-');
+  const run = { ...s.run, profile: { ...s.run.profile, env: { ...s.run.profile.env, HOME: home } } };
+  await withEnv({ HOME: home }, async () => await claude.start(run));
+  const [call] = s.fake.calls();
+  const settings = JSON.parse(call.argv[call.argv.indexOf('--settings') + 1]);
+  const [{ matcher, hooks }] = settings.hooks.PreToolUse;
+  assert.equal(matcher, 'Bash');
+  // Claude Code runs the hook's command through a shell, in the session's environment.
+  const hook = () =>
+    spawnSyncFiles('sh', ['-c', hooks[0].command], {
+      input: JSON.stringify({ tool_name: 'Bash', cwd: s.cwd, tool_input: { command: 'cd x && git status' } }),
+      encoding: 'utf8',
+      env: { ...call.env, XDG_CONFIG_HOME: join(home, 'xdg') },
+      stdio: 'pipe',
+    });
+  const allowed = hook();
+  assert.deepEqual([allowed.status, allowed.stdout, allowed.stderr], [0, '', '']);
+  mkdirSync(join(s.backlog, 'config', 'partials'), { recursive: true });
+  writeFileSync(join(s.backlog, 'config', 'partials', 'guard-cd-git.mustache'), 'Use git -C {{backlog_dir}}.\n');
+  const denied = hook();
+  assert.equal(denied.status, 0);
+  assert.deepEqual(JSON.parse(String(denied.stdout)).hookSpecificOutput, {
+    hookEventName: 'PreToolUse',
+    permissionDecision: 'deny',
+    permissionDecisionReason: `Use git -C ${s.backlog}.`,
+  });
+  assert.deepEqual(readdirSync(home), [], 'nothing is written under HOME');
 });
 
 test('claudeArgs leaves out --model, --effort, --add-dir and --disallowedTools when the run has none', () => {
@@ -167,6 +214,8 @@ test('claudeArgs leaves out --model, --effort, --add-dir and --disallowedTools w
       'acceptEdits',
       '--allowedTools',
       `Bash(git -C ${s.cwd}:*)`,
+      '--settings',
+      GUARD_SETTINGS,
       '--',
       'implement S-1',
     ],
@@ -306,7 +355,7 @@ test('an interactive session runs on the terminal, and its usage is the sum over
   });
   const [call] = s.fake.calls();
   assert.equal(call.tty, true);
-  assert.deepEqual(call.argv, expectedArgs(s, '--session-id', ids[0]).slice(3));
+  assert.deepEqual(call.argv, expectedArgs(s, '--session-id', ids[0], 'interactive'));
   assert.equal(call.env.BL_HEADLESS, undefined);
   assert.equal(
     dirname(transcriptPath(run.profile.env, s.cwd, ids[0])),

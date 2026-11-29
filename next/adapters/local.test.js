@@ -6,11 +6,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'http';
-import { mkdirSync } from 'fs';
+import { mkdirSync, readdirSync } from 'fs';
 import { delimiter, join } from 'path';
+import { withEnv } from '../test/helpers/env.js';
 import { fakeAgent, fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { claudeArgs } from './claude.js';
+import { GUARD_SETTINGS, claudeArgs } from './claude.js';
 import { ADAPTERS } from './index.js';
 import { healthUrl, local, localCapacity, probeLocalServer } from './local.js';
 
@@ -105,6 +106,43 @@ test("a session gets claude's command line, with the adapter's env under the pro
   const resumed = fake.calls()[1];
   assert.deepEqual(resumed.argv.slice(3, 5), ['--resume', 'kept']);
   assert.equal(resumed.env.ANTHROPIC_API_KEY, 'k', "the profile's env wins");
+});
+
+// F-154 D7 and Decision A5: a headless local session runs the Bash guard from --settings, an
+// interactive one runs none, and nothing is written under ~/.claude/.
+test('a headless session passes the guard hook in --settings; an interactive one passes none', async () => {
+  const dir = mkTempDir('bl-local-guard-');
+  const home = join(dir, 'home');
+  mkdirSync(home);
+  const resultPath = join(dir, 'result.json');
+  const fake = fakeAgent('claude', { writeResult: { path: resultPath, value: { outcome: 'success' } } });
+  const run = {
+    profile: {
+      adapter: /** @type {const} */ ('local'),
+      model: 'qwen',
+      env: { ...SERVER, HOME: home, PATH: `${fake.dir}${delimiter}${process.env.PATH}` },
+    },
+    prompt: 'implement S-1',
+    mode: /** @type {'headless'|'interactive'} */ ('headless'),
+    schemaPath: join(dir, 'schema.json'),
+    resultPath,
+    cwd: dir,
+    backlogDir: dir,
+    effort: null,
+    dirs: { read: [], write: [dir] },
+    permissions: { allow: [], deny: [] },
+    session: /** @type {string|null} */ (null),
+    unit: 'T-local',
+    onSession: async () => {},
+  };
+  assert.equal((await withEnv({ HOME: home }, async () => await local.start(run))).error, null);
+  const { argv } = fake.calls()[0];
+  assert.deepEqual(argv.slice(argv.indexOf('--settings'), argv.indexOf('--settings') + 2), [
+    '--settings',
+    GUARD_SETTINGS,
+  ]);
+  assert.ok(!claudeArgs({ ...run, mode: 'interactive' }, { id: 'id-1' }).args.includes('--settings'));
+  assert.deepEqual(readdirSync(home), [], 'nothing is written under HOME');
 });
 
 test('capacity: 200 is available, a refused connection is not, any other answer is unknown', async () => {

@@ -19,6 +19,8 @@
 import { existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
+import { fileURLToPath } from 'url';
+import { shellWord } from '../lib/shell-word.js';
 import { NO_USAGE, notOnPath, programOf, resumeSession, runSession, startSession } from './launch.js';
 import { CLAUDE_CAPACITY_TIMEOUT_MS, CLAUDE_USAGE_URL, claudeWindows, readClaudeUsage } from './claude-capacity.js';
 import { toolRule } from './patterns.js';
@@ -85,6 +87,25 @@ export function claudeScopeRules({ read, write }) {
   return [...new Set(rules)];
 }
 
+/** The Bash guard hook (D7). No layer imports `hooks/`: an adapter names the script by its path. */
+const GUARD_SCRIPT = new URL('../hooks/bash-guard.js', import.meta.url);
+
+/**
+ * The settings of a headless session (D7, Decision A5): a `PreToolUse` hook
+ * for `Bash` that runs the Bash guard. Claude Code reads them from
+ * `--settings`, so nothing is written under `~/.claude/`.
+ */
+export const GUARD_SETTINGS = JSON.stringify({
+  hooks: {
+    PreToolUse: [
+      {
+        matcher: 'Bash',
+        hooks: [{ type: 'command', command: `node ${shellWord(fileURLToPath(GUARD_SCRIPT))}` }],
+      },
+    ],
+  },
+});
+
 /**
  * The command line of a session of `run` (carried from `buildClaudeArgs`):
  * in headless mode `-p --output-format json`; `--session-id <id>` for a new
@@ -92,18 +113,17 @@ export function claudeScopeRules({ read, write }) {
  * `--model` and `--effort` when the run has them; one `--add-dir` for each
  * write directory but `cwd`; `--allowedTools` with the translated `allow` and
  * the directory rules; `--disallowedTools` with the translated `deny`; in
- * headless mode, `--settings <settings>` when it is given. The prompt goes in
+ * headless mode, `--settings` with `GUARD_SETTINGS`. The prompt goes in
  * `tail`, after the profile's `args`.
  *
  * acceptEdits approves the file writes inside the write directories without a
  * prompt. Without it, print mode denies every shell redirection (`cmd > file`),
  * even into the worktree. Writes outside the write directories stay denied.
  * @param {AgentRun} run
- * @param {{ id: string, settings?: string|null }} session  `id` is the session's id;
- *   `settings` is the JSON of `--settings`
+ * @param {{ id: string }} session  `id` is the session's id
  * @returns {{ args: string[], tail: string[] }}
  */
-export function claudeArgs(run, { id, settings = null }) {
+export function claudeArgs(run, { id }) {
   const headless = run.mode === 'headless';
   const dirs = run.dirs ?? { read: [], write: [] };
   const { allow, deny } = run.permissions ?? { allow: [], deny: [] };
@@ -115,7 +135,7 @@ export function claudeArgs(run, { id, settings = null }) {
   const allowed = [...new Set([...claudeTools(allow), ...claudeScopeRules(dirs)])];
   if (allowed.length > 0) args.push('--allowedTools', ...allowed);
   if (deny.length > 0) args.push('--disallowedTools', ...claudeTools(deny));
-  if (headless && settings !== null) args.push('--settings', settings);
+  if (headless) args.push('--settings', GUARD_SETTINGS);
   return { args, tail: ['--', run.prompt] };
 }
 
@@ -193,17 +213,17 @@ export function transcriptUsage(path) {
 }
 
 /**
- * The runner of the session `id` of `run`, with `settings` for `--settings`
- * and `env`, the adapter's own variables under the profile's (`local`). The
- * usage of a session that launched is the CLI's: from stdout in headless
- * mode, from the transcript in interactive mode.
+ * The runner of the session `id` of `run`, with `env`, the adapter's own
+ * variables under the profile's (`local`). The usage of a session that
+ * launched is the CLI's: from stdout in headless mode, from the transcript in
+ * interactive mode.
  * @param {AgentRun} run
- * @param {{ settings?: string|null, env?: Record<string, string> }} [own]
+ * @param {{ env?: Record<string, string> }} [own]
  * @returns {(launch: Launch, id: string) => Promise<import('./launch.js').Session>}
  */
-export function claudeSession(run, { settings = null, env = {} } = {}) {
+export function claudeSession(run, { env = {} } = {}) {
   return async (launch, id) => {
-    const session = await runSession(PROGRAM, run, launch, { ...claudeArgs(run, { id, settings }), env });
+    const session = await runSession(PROGRAM, run, launch, { ...claudeArgs(run, { id }), env });
     if (!session.launched) return session;
     const usage =
       run.mode === 'headless'
