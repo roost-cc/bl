@@ -1,13 +1,18 @@
 // SSH key pairs and fixture backlogs for the tests of signatures (F-155): `lib/ssh-signature.js`,
-// the `sign` op and its mock. Importing this module removes `SSH_AUTH_SOCK` from the process, so no
-// `ssh-keygen` child reaches the developer's SSH agent.
+// the `sign` op and its mock, and `signed()`. Importing this module removes `SSH_AUTH_SOCK` from the
+// process, so no `ssh-keygen` child reaches the developer's SSH agent.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { dispatch } from '../../commands/dispatch.js';
+import { OPS } from '../../commands/ops/index.js';
 import { runChild } from '../../lib/child.js';
 import { ALLOWED_SIGNERS } from '../../lib/ssh-signature.js';
+import { DOCUMENT } from '../../store/document.js';
+import { itemDir } from '../../store/items.js';
 import { load } from './config-fixture.js';
 import { engineBacklog } from './engine-backlog.js';
+import { git } from './git.js';
 
 delete process.env.SSH_AUTH_SOCK;
 
@@ -43,11 +48,12 @@ const STORY = [
  * A committed engine backlog (`engineBacklog`) with a `sign` line in `commands.yaml`, a story type
  * with an `Implementation Plan` section, `config/allowed_signers` holding `allowed` (none when it is
  * null), and `signing_key: <signingKey>` in the operator's `config.yaml` (none when it is null).
- * @param {{ allowed: string[]|null, signingKey: string|null }} options
+ * `flows` adds or replaces flow files, as in `engineBacklog`.
+ * @param {{ allowed: string[]|null, signingKey: string|null, flows?: Record<string, string> }} options
  * @returns {{ backlogDir: string, config: any, flowSet: import('../../engine/flow-set.js').FlowSet }}
  */
-export function signingBacklog({ allowed, signingKey }) {
-  const ctx = engineBacklog({}, undefined, undefined, {
+export function signingBacklog({ allowed, signingKey, flows = {} }) {
+  const ctx = engineBacklog(flows, undefined, undefined, {
     'config/commands.yaml': 'sign: { op: sign, help: sign a section }\n',
     'config/items/story.yaml': STORY,
     ...(allowed === null ? {} : { [ALLOWED_SIGNERS]: allowed.map((line) => `${line}\n`).join('') }),
@@ -59,3 +65,30 @@ export function signingBacklog({ allowed, signingKey }) {
   writeFileSync(join(operatorDir, 'config.yaml'), `signing_key: ${JSON.stringify(signingKey)}\n`);
   return { ...ctx, config: load({ home, backlogDir: ctx.backlogDir, operatorDir }) };
 }
+
+/**
+ * Replace the document of the item `id` with `edit` of its text, and commit it. An edit that
+ * changes nothing fails the test.
+ * @param {any} ctx
+ * @param {string} id
+ * @param {(text: string) => string} edit
+ */
+export function editDocument(ctx, id, edit) {
+  const path = join(
+    ctx.backlogDir,
+    /** @type {import('../../store/items.js').Item} */ (itemDir(ctx, id)).path,
+    DOCUMENT,
+  );
+  const text = readFileSync(path, 'utf8');
+  const edited = edit(text);
+  assert.notEqual(edited, text, 'the edit changes the document');
+  writeFileSync(path, edited);
+  git(ctx.backlogDir, 'commit', '-q', '-m', `edit ${id}`, '--', path);
+}
+
+/**
+ * Run `bl-next sign <argv>` through `dispatch`, so a test of any layer can sign.
+ * @param {any} ctx  a signing backlog's context
+ * @param {...string} argv
+ */
+export const blSign = (ctx, ...argv) => dispatch(['sign', ...argv], { ...ctx, ops: OPS });

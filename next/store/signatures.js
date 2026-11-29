@@ -68,18 +68,30 @@ export function newestSignatures(entries) {
 }
 
 /**
+ * The signed text of the signature entry's section in the document `text`,
+ * when the entry's `sha256` is its digest: the signature is current (D-16).
+ * Otherwise `null`; a section that the document no longer has is never
+ * current. The record's `current` and `signed()` both read it.
+ * @param {Entry} entry  a `signature` entry
+ * @param {string} text  the document's text
+ * @returns {string|null}
+ */
+export function currentText({ section, sha256 }, text) {
+  const signed = signedText(text, section);
+  return signed !== null && digest(signed) === sha256 ? signed : null;
+}
+
+/**
  * The record's `signatures` field (Decision A3): for each pair of section and
  * principal, its newest signature's `section`, `principal` and `at`, and
- * `current`, true when the signature's `sha256` is the digest of the
- * section's signed text in `text` now. A section that the document no longer
- * has is never current.
+ * `current`, true when the signature is current in `text` (`currentText`).
  * @param {Entry[]} entries  the log's entries, in file order
  * @param {string} text  the document's text
  * @returns {SignatureFact[]}
  */
 export function signatureFacts(entries, text) {
-  return newestSignatures(entries).map(({ section, principal, at, sha256 }) => {
-    const signed = signedText(text, section);
-    return { section, principal, at, current: signed !== null && digest(signed) === sha256 };
+  return newestSignatures(entries).map((entry) => {
+    const { section, principal, at } = entry;
+    return { section, principal, at, current: currentText(entry, text) !== null };
   });
 }

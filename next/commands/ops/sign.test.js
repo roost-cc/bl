@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, writeFileSync } from 'fs';
+import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { STAGING_DIR } from '../../lib/staging.js';
 import { DOCUMENT } from '../../store/document.js';
@@ -14,12 +14,10 @@ import { itemDir } from '../../store/items.js';
 import { digest, signedText } from '../../store/signatures.js';
 import { createItems } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
-import { keyPair, signingBacklog } from '../../test/helpers/signing.js';
+import { blSign as sign, editDocument, keyPair, signingBacklog } from '../../test/helpers/signing.js';
 import { recorder } from '../../test/helpers/streams.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
-import { dispatch } from '../dispatch.js';
 import { writeOutput } from '../output.js';
-import { OPS } from './index.js';
 
 const keys = mkTempDir('bl-sign-keys-');
 const signer = keyPair(keys, 'signer');
@@ -31,9 +29,6 @@ async function backlog({ allowed = [`senior-eng ${signer.pub}`], signingKey = si
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle' } }]);
   return { ctx, id };
 }
-
-/** Run `bl-next sign <argv>` through `dispatch`. */
-const sign = (ctx, ...argv) => dispatch(['sign', ...argv], { ...ctx, ops: OPS });
 
 const head = (ctx) => git(ctx.backlogDir, 'rev-parse', 'HEAD');
 const documentOf = (ctx, id) => readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, DOCUMENT), 'utf8');
@@ -145,11 +140,7 @@ const REFUSALS = [
 for (const { name, options, argv, edit, reason } of REFUSALS) {
   test(`bl-next sign refuses ${name}, with the reason and no commit`, async () => {
     const { ctx, id } = await backlog(options);
-    if (edit !== undefined) {
-      const path = join(itemDir(ctx, id).path, DOCUMENT);
-      writeFileSync(join(ctx.backlogDir, path), edit(documentOf(ctx, id)));
-      git(ctx.backlogDir, 'commit', '-q', '-m', 'drop a section', '--', path);
-    }
+    if (edit !== undefined) editDocument(ctx, id, edit);
     const base = head(ctx);
     await assert.rejects(sign(ctx, id, ...argv), { message: reason(id) });
     assert.equal(head(ctx), base);

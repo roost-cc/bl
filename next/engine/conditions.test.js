@@ -8,12 +8,17 @@ import { join } from 'path';
 import { checkValue } from '../config/check.js';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
 import { itemLockPath } from '../lib/lock.js';
+import { ALLOWED_SIGNERS } from '../lib/ssh-signature.js';
+import { itemDir } from '../store/items.js';
+import { LOG, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
+import { storeWrite } from '../store/write.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { git, tempRepo } from '../test/helpers/git.js';
 import { withEnv } from '../test/helpers/env.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { noReplayPath, replayEnv } from '../test/helpers/replay.js';
+import { blSign, editDocument, keyPair, signingBacklog } from '../test/helpers/signing.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { snapshot } from '../steps/worktrees.js';
 import { bindConditions, engineRecord } from './conditions.js';
@@ -171,11 +176,79 @@ test('an absent key, an unbound function, and an unknown item throw an error tha
     ['!attributes.owner.startsWith("x")', 'No such key: owner'],
     ['has_capacity()', 'has_capacity() needs an agent box'],
     ['!conflict_free()', 'not bound: conflict_free'],
-    ['signed("Design", "operator")', 'not bound: signed'],
     ['item("S-9").closed', 'there is no item S-9 in the backlog'],
   ]) {
     await assert.rejects(async () => conditions.evaluate(expr, story), { message: `${expr}: ${message}` }, expr);
   }
+  assert.equal(await conditions.evaluate('signed("Design", "operator")', story), false, 'signed() is bound');
+});
+
+// ---- signed() (F-155 D6) ----
+
+const keys = mkTempDir('bl-signed-keys-');
+const signer = keyPair(keys, 'signer');
+const stranger = keyPair(keys, 'stranger');
+const PLAN = 'Implementation Plan';
+const SIGNED = `signed("${PLAN}", "senior-eng")`;
+
+/**
+ * A signing backlog whose `config/allowed_signers` gives the signer's key to senior-eng and the
+ * stranger's key to junior, with one story signed by the signer, and `check(expr)`, which
+ * evaluates `expr` over the story's record.
+ */
+async function signedStory() {
+  const ctx = signingBacklog({
+    allowed: [`senior-eng ${signer.pub}`, `junior ${stranger.pub}`],
+    signingKey: signer.key,
+  });
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle' } }]);
+  const check = (/** @type {string} */ expr) =>
+    bindConditions(ctx, id).evaluate(expr, engineRecord(ctx, ctx.flowSet, recordReader(ctx)(id)));
+  return { ctx, id, check };
+}
+
+test('signed() is true after bl-next sign by the principal, and false with no signature, for another principal, with a forged principal, and after a word changes; a rewrap keeps it true', async () => {
+  const { ctx, id, check } = await signedStory();
+  assert.equal(await check(SIGNED), false, 'no signature');
+  await blSign(ctx, id, PLAN);
+  assert.equal(await check(SIGNED), true, 'signed by senior-eng');
+  assert.equal(await check(`signed("${PLAN}", "junior")`), false, 'junior did not sign');
+  assert.equal(await check('signed("Summary", "senior-eng")'), false, 'another section');
+
+  // An entry that names junior but holds the signer's signature: ssh-keygen -Y verify says no.
+  const [entry] = readJsonl(ctx, itemDir(ctx, id), LOG).filter(({ event }) => event === 'signature');
+  await storeWrite(ctx, { message: 'chore: forge' }, (w) => w.log(id, { ...entry, principal: 'junior' }));
+  assert.equal(await check(`signed("${PLAN}", "junior")`), false, 'a signature by another key');
+
+  editDocument(ctx, id, (text) => text.replace('1. Write it.', '1.  Write\n    it.\n'));
+  assert.equal(await check(SIGNED), true, 'only line breaks and spaces changed');
+  editDocument(ctx, id, (text) => text.replace('Write', 'Read'));
+  assert.equal(await check(SIGNED), false, 'a word changed');
+});
+
+test("signed() of a signature that is not current runs no ssh-keygen: with no ssh-keygen on the PATH it is false, and a current one throws ssh-keygen's error", async () => {
+  const { ctx, id, check } = await signedStory();
+  await blSign(ctx, id, PLAN);
+  const noSshKeygen = { PATH: mkTempDir('bl-no-ssh-keygen-') };
+  await assert.rejects(
+    withEnv(noSshKeygen, () => check(SIGNED)),
+    /ssh-keygen/,
+    'a current signature runs ssh-keygen',
+  );
+  editDocument(ctx, id, (text) => text.replace('Write', 'Read'));
+  assert.deepEqual(
+    recordReader(ctx)(id).signatures.map(({ current }) => current),
+    [false],
+  );
+  assert.equal(await withEnv(noSshKeygen, () => check(SIGNED)), false);
+});
+
+test('signed() of a current signature throws when the backlog has no config/allowed_signers', async () => {
+  const { ctx, id, check } = await signedStory();
+  await blSign(ctx, id, PLAN);
+  git(ctx.backlogDir, 'rm', '-q', ALLOWED_SIGNERS);
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'drop allowed_signers');
+  await assert.rejects(check(SIGNED), { message: `${SIGNED}: signed(): no config/allowed_signers in the backlog` });
 });
 
 // ---- shop predicates (F-140 D7) ----

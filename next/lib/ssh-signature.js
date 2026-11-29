@@ -21,7 +21,7 @@
  * gives `ssh-keygen` its path, and `ssh-keygen` reads it.
  */
 
-import { rmSync, writeFileSync } from 'fs';
+import { existsSync, rmSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
 import { describeExit, gitOut, runChild } from './child.js';
@@ -35,6 +35,13 @@ export const NAMESPACE = 'bl-section';
  * `signed()` give to `ssh-keygen` (Decision A4).
  */
 export const ALLOWED_SIGNERS = 'config/allowed_signers';
+
+/**
+ * Whether the backlog `backlogDir` has `ALLOWED_SIGNERS`. `bl sign` refuses
+ * without it, and `signed()` throws (Decision A4); neither reads the file.
+ * @param {string} backlogDir
+ */
+export const hasAllowedSigners = (backlogDir) => existsSync(join(backlogDir, ALLOWED_SIGNERS));
 
 /** The `user.signingKey` prefix of a literal public key, as git reads it. */
 const KEY_PREFIX = 'key::';

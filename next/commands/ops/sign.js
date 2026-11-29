@@ -22,9 +22,14 @@
  * process suspended at a gate on the item wakes (F-152 D3).
  */
 
-import { existsSync, rmSync } from 'fs';
-import { join } from 'path';
-import { ALLOWED_SIGNERS, principalsOf, sign as sshSign, signingKeyFile } from '../../lib/ssh-signature.js';
+import { rmSync } from 'fs';
+import {
+  ALLOWED_SIGNERS,
+  hasAllowedSigners,
+  principalsOf,
+  sign as sshSign,
+  signingKeyFile,
+} from '../../lib/ssh-signature.js';
 import { makeStagingDir } from '../../lib/staging.js';
 import { DOCUMENT } from '../../store/document.js';
 import { backlogText, existingItem, itemDefinition } from '../../store/items.js';
@@ -81,7 +86,7 @@ export const sign = {
     if (value === undefined) {
       throw new Error('no signing_key is set: set signing_key in ~/.config/bl/config.yaml, to a key path or git');
     }
-    if (!existsSync(join(ctx.backlogDir, ALLOWED_SIGNERS))) {
+    if (!hasAllowedSigners(ctx.backlogDir)) {
       throw new Error(`no ${ALLOWED_SIGNERS} in the backlog: bl sign finds the signer's principal there`);
     }
     const dir = makeStagingDir(ctx.backlogDir, 'sign-');

@@ -8,6 +8,7 @@ import { join } from 'path';
 import { parse, stringify } from 'yaml';
 import { holderOf } from '../lib/kernel-lock.js';
 import { itemLockPath } from '../lib/lock.js';
+import { ALLOWED_SIGNERS } from '../lib/ssh-signature.js';
 import { itemDir } from '../store/items.js';
 import { STEPS } from '../steps/index.js';
 import { storeWrite } from '../store/write.js';
@@ -18,7 +19,9 @@ import { git, tempRepo } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
 import { channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { sendUsr2 } from '../test/helpers/sigusr2.js';
+import { blSign, editDocument, keyPair, signingBacklog } from '../test/helpers/signing.js';
 import { recordingWake, suspending } from '../test/helpers/suspending.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
 import { readRunState } from './run-state.js';
 import { FlowCrash, runFlow } from './runner.js';
@@ -1732,6 +1735,75 @@ test('SIGTERM to a suspended process ends it; the item keeps gated: <to>, and th
   const { event, ended } = logOf(ctx, id).at(-1);
   assert.deepEqual({ event, ended }, { event: 'flow_end', ended: 'gated: done' });
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '', 'nothing is left to write');
+});
+
+// ---- a step gate that waits for a signature (F-155 D6) ----
+
+const signer = keyPair(mkTempDir('bl-runner-keys-'), 'signer');
+const SIGNED_PLAN = 'signed("Implementation Plan", "senior-eng")';
+
+/**
+ * A signing backlog whose step gate of implement is `SIGNED_PLAN`, and its story in_progress with
+ * implement next.
+ */
+async function signGatedStory() {
+  const ctx = signingBacklog({
+    allowed: [`senior-eng ${signer.pub}`],
+    signingKey: signer.key,
+    flows: { 'defined-steps.yaml': definedSteps(), 'gates.yaml': `step_gates:\n  implement: ['${SIGNED_PLAN}']\n` },
+  });
+  return { ctx, id: await story(ctx, { status: 'in_progress', run: 'idle', next: 'implement' }) };
+}
+
+test('a step gate signed("Implementation Plan", "senior-eng") ends at gated before: implement; after bl-next sign a resume starts implement, and after a word changes the gate fails again', async () => {
+  const { ctx, id } = await signGatedStory();
+  const { catalogue, ran } = fakeSteps({ implement: 'failure', wait_implement: 'failure' });
+  const gated = { ended: 'gated before: implement', status: 'in_progress' };
+  assert.deepEqual(await resume(ctx, id, catalogue), gated);
+  assert.deepEqual(stateOf(ctx, id), { status: 'in_progress', run: 'gated before: implement' });
+  assert.deepEqual(ran, []);
+
+  await blSign(ctx, id, 'Implementation Plan');
+  editDocument(ctx, id, (text) => text.replace('Write', 'Read'));
+  const base = head(ctx);
+  assert.deepEqual(await resume(ctx, id, catalogue), { held: [{ entry: SIGNED_PLAN, text: SIGNED_PLAN }] });
+  assert.equal(head(ctx), base, 'the gate fails again, with no commit');
+
+  await blSign(ctx, id, 'Implementation Plan');
+  const signedAt = head(ctx);
+  assert.deepEqual(await resume(ctx, id, catalogue), { ended: 'stop', status: 'in_progress', outcome: 'failure' });
+  assert.deepEqual(ran, ['implement', 'notify_implement', 'wait_implement']);
+  assert.equal(commitsSince(ctx, signedAt)[0].subject, `${id}: resumed at implement`);
+});
+
+test('a suspended process at gated before: implement wakes at the commit of bl-next sign, and starts implement', async (t) => {
+  const { ctx, id } = await signGatedStory();
+  const { catalogue, ran } = fakeSteps({ implement: 'failure', wait_implement: 'failure' });
+  const { runs, wake } = recordingWake();
+  const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
+  await until('the suspend', () => runs.length === 1);
+  assert.deepEqual(runs, ['gated before: implement']);
+  assert.deepEqual(ran, []);
+
+  await blSign(ctx, id, 'Implementation Plan');
+  const result = await run.pending;
+  t.mock.restoreAll();
+  assert.deepEqual(result, { ended: 'stop', status: 'in_progress', outcome: 'failure' });
+  assert.deepEqual(ran, ['implement', 'notify_implement', 'wait_implement']);
+  assert.deepEqual(runs, ['gated before: implement'], 'it did not suspend again');
+  assert.ok(run.lines().includes(`${id}: suspended at gated before: implement: ${SIGNED_PLAN}`));
+});
+
+test('a step gate signed() with a current signature and no config/allowed_signers is a FlowCrash that names the file', async () => {
+  const { ctx, id } = await signGatedStory();
+  await blSign(ctx, id, 'Implementation Plan');
+  git(ctx.backlogDir, 'rm', '-q', ALLOWED_SIGNERS);
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'drop allowed_signers');
+  const { catalogue, ran } = fakeSteps();
+  const crash = await resume(ctx, id, catalogue).catch((e) => e);
+  assert.ok(crash instanceof FlowCrash);
+  assert.equal(crash.message, `implement: ${SIGNED_PLAN}: signed(): no config/allowed_signers in the backlog`);
+  assert.deepEqual(ran, []);
 });
 
 // ---- wait boxes (F-152 D5) ----
