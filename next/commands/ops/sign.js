@@ -11,8 +11,10 @@
  * 2. `signing_key` is set in the top-level scope, and the backlog has
  *    `config/allowed_signers` (Decision A4);
  * 3. `ssh-keygen` signs the section's signed text (`signedText`, D-16) with
- *    the key, and gives the principals of the key's lines; the key must be on
- *    a line, and with several principals `--principal` names one.
+ *    the key, and gives the principals of the key's lines for which
+ *    `ssh-keygen -Y verify` accepts the signature, as `signed()` checks it; the
+ *    key must be on such a line, and with several principals `--principal`
+ *    names one.
  *
  * Then one store write appends `{ at, event: 'signature', section,
  * principal, sha256, sig }` (D2) to the item's log, with the message
@@ -26,9 +28,11 @@ import { rmSync } from 'fs';
 import {
   ALLOWED_SIGNERS,
   hasAllowedSigners,
+  NAMESPACE,
   principalsOf,
   sign as sshSign,
   signingKeyFile,
+  verify,
 } from '../../lib/ssh-signature.js';
 import { makeStagingDir } from '../../lib/staging.js';
 import { DOCUMENT } from '../../store/document.js';
@@ -48,20 +52,38 @@ const SCHEMA = Object.freeze({
 });
 
 /**
- * The principal of the signature `signature`: the one principal of the key's
- * lines in `config/allowed_signers`, or `wanted` among several.
+ * The principal of the signature `signature` of `message`: `wanted` when
+ * `verify` accepts the signature for it, or else the one principal of the
+ * key's line in `config/allowed_signers` for which `verify` accepts it.
+ * `verify` is the check of `signed()`, so a line that `-Y find-principals`
+ * matches but `-Y verify` refuses (its `namespaces`, `valid-after` or
+ * `valid-before`) gives no principal. `-Y find-principals` can give only the
+ * first line of the key, so a `wanted` principal is checked with `verify`
+ * alone.
  * @param {string} backlogDir
  * @param {string} signature
+ * @param {string} message  the signed text
  * @param {string|undefined} wanted  the `--principal`
  */
-function principalOf(backlogDir, signature, wanted) {
-  const principals = principalsOf(backlogDir, signature, ALLOWED_SIGNERS);
-  if (principals.length === 0) throw new Error(`the key of signing_key is on no line of ${ALLOWED_SIGNERS}`);
-  const listed = principals.join(', ');
+function principalOf(backlogDir, signature, message, wanted) {
+  const found = principalsOf(backlogDir, signature, ALLOWED_SIGNERS);
+  if (found.length === 0) throw new Error(`the key of signing_key is on no line of ${ALLOWED_SIGNERS}`);
+  const accepts = (/** @type {string} */ principal) =>
+    verify(backlogDir, signature, ALLOWED_SIGNERS, principal, message);
+  const refused = (/** @type {string} */ names) =>
+    new Error(
+      `ssh-keygen -Y verify refuses the signature for ${names} in the namespace ${NAMESPACE}: see the options of the key's line of ${ALLOWED_SIGNERS}`,
+    );
   if (wanted != null) {
-    if (principals.includes(wanted)) return wanted;
-    throw new Error(`--principal ${wanted} is not on the key's line of ${ALLOWED_SIGNERS}, which names ${listed}`);
+    if (accepts(wanted)) return wanted;
+    if (found.includes(wanted)) throw refused(wanted);
+    throw new Error(
+      `--principal ${wanted} is not on the key's line of ${ALLOWED_SIGNERS}, which names ${found.join(', ')}`,
+    );
   }
+  const principals = found.filter(accepts);
+  if (principals.length === 0) throw refused(found.join(', '));
+  const listed = principals.join(', ');
   if (principals.length > 1) {
     throw new Error(`the key's line of ${ALLOWED_SIGNERS} names ${listed}: name one with --principal`);
   }
@@ -96,7 +118,7 @@ export const sign = {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-    const principal = principalOf(ctx.backlogDir, sig, /** @type {string|undefined} */ (wanted));
+    const principal = principalOf(ctx.backlogDir, sig, signed, /** @type {string|undefined} */ (wanted));
     const entry = { at: now(), event: 'signature', section, principal, sha256: digest(signed), sig };
     await storeWrite(ctx, { message: `sign: ${item.id} "${section}" by ${principal}` }, (w) => w.log(item.id, entry));
     return { item_id: item.id, ...entry };

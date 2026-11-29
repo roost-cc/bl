@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
+import { ALLOWED_SIGNERS, verify } from '../../lib/ssh-signature.js';
 import { STAGING_DIR } from '../../lib/staging.js';
 import { DOCUMENT } from '../../store/document.js';
 import { itemDir } from '../../store/items.js';
@@ -88,6 +89,77 @@ test("with two principals on the key's line, --principal b records b", async () 
   assert.equal(/** @type {any} */ (done.result).principal, 'b');
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `sign: ${id} "Implementation Plan" by b`);
 });
+
+/**
+ * sign_rejects_principal_not_authorized_for_bl_section: each class of line in config/allowed_signers,
+ * and the principal that bl sign records, or none for a refusal. A recorded principal is one for
+ * which `verify`, the check of signed(), accepts the committed signature; a refusal matches `refusal`.
+ */
+const AUTHORIZATION = [
+  { name: 'an unrestricted line', allowed: [`senior-eng ${signer.pub}`], principal: 'senior-eng' },
+  {
+    name: 'a line restricted to bl-section',
+    allowed: [`senior-eng namespaces="bl-section" ${signer.pub}`],
+    principal: 'senior-eng',
+  },
+  {
+    name: 'a line restricted to another namespace',
+    allowed: [`senior-eng namespaces="other" ${signer.pub}`],
+    refusal: /ssh-keygen -Y verify refuses the signature for senior-eng in the namespace bl-section/,
+  },
+  {
+    name: '--principal of a line restricted to another namespace',
+    allowed: [`senior-eng namespaces="other" ${signer.pub}`],
+    argv: ['--principal', 'senior-eng'],
+    refusal: /ssh-keygen -Y verify refuses the signature for senior-eng in the namespace bl-section/,
+  },
+  {
+    name: 'a line that is valid only from 2999',
+    allowed: [`senior-eng valid-after="29990101" ${signer.pub}`],
+    refusal: /on no line|refuses the signature/,
+  },
+  {
+    name: 'an unrestricted line before a line restricted to another namespace',
+    allowed: [`b ${signer.pub}`, `a namespaces="other" ${signer.pub}`],
+    principal: 'b',
+  },
+  {
+    name: '--principal of an unrestricted line after a line restricted to another namespace',
+    allowed: [`a namespaces="other" ${signer.pub}`, `b ${signer.pub}`],
+    argv: ['--principal', 'b'],
+    principal: 'b',
+  },
+  {
+    name: '--principal of a line restricted to another namespace, before an unrestricted line',
+    allowed: [`a namespaces="other" ${signer.pub}`, `b ${signer.pub}`],
+    argv: ['--principal', 'a'],
+    refusal: /ssh-keygen -Y verify refuses the signature for a in the namespace bl-section/,
+  },
+  {
+    name: 'two principals on one line, one named by --principal',
+    allowed: [`a,b ${signer.pub}`],
+    argv: ['--principal', 'a'],
+    principal: 'a',
+  },
+  { name: 'a key on no line', allowed: [`senior-eng ${stranger.pub}`], refusal: /on no line/ },
+];
+
+for (const { name, allowed, argv = [], principal, refusal } of AUTHORIZATION) {
+  test(`bl-next sign with ${name} ${principal ? `records ${principal}, whose signature verify accepts` : 'refuses, with no commit'}`, async () => {
+    const { ctx, id } = await backlog({ allowed });
+    const base = head(ctx);
+    if (principal === undefined) {
+      await assert.rejects(sign(ctx, id, 'Implementation Plan', ...argv), refusal);
+      assert.equal(head(ctx), base);
+      assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
+      return;
+    }
+    const done = /** @type {any} */ (await sign(ctx, id, 'Implementation Plan', ...argv));
+    assert.equal(done.result.principal, principal);
+    const text = /** @type {string} */ (signedText(documentOf(ctx, id), 'Implementation Plan'));
+    assert.equal(verify(ctx.backlogDir, done.result.sig, ALLOWED_SIGNERS, principal, text), true);
+  });
+}
 
 /**
  * Each refusal of D5: the backlog it runs on, the arguments after the id, and its reason. `id` in a
