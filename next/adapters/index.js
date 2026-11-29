@@ -5,10 +5,11 @@
  * Every agent CLI is reached through one interface. An adapter imports only
  * `lib/`: it gets the profile, the prompt text and the file paths as
  * arguments, never the configuration. F-141 registers `replay`; F-154 adds
- * `claude`, then `codex` and `local`.
+ * `claude`, `local` and `codex`.
  */
 
 import { claude } from './claude.js';
+import { local } from './local.js';
 import { replay } from './replay.js';
 
 /**
@@ -66,7 +67,7 @@ import { replay } from './replay.js';
  */
 
 /** @type {Readonly<Record<string, Adapter>>} Each built adapter, by its name in a profile. */
-export const ADAPTERS = Object.freeze({ claude, replay });
+export const ADAPTERS = Object.freeze({ claude, local, replay });
 
 /**
  * The adapter of `profile`. Until F-154, a profile whose adapter is not built

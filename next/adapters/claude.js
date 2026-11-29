@@ -213,16 +213,17 @@ export function transcriptUsage(path) {
 }
 
 /**
- * The runner of the session `id` of `run`, with `settings` for `--settings`.
- * The usage of a session that launched is the CLI's: from stdout in headless
+ * The runner of the session `id` of `run`, with `settings` for `--settings`
+ * and `env`, the adapter's own variables under the profile's (`local`). The
+ * usage of a session that launched is the CLI's: from stdout in headless
  * mode, from the transcript in interactive mode.
  * @param {AgentRun} run
- * @param {string|null} [settings]
+ * @param {{ settings?: string|null, env?: Record<string, string> }} [own]
  * @returns {(launch: Launch, id: string) => Promise<import('./launch.js').Session>}
  */
-export function claudeSession(run, settings = null) {
+export function claudeSession(run, { settings = null, env = {} } = {}) {
   return async (launch, id) => {
-    const session = await runSession(PROGRAM, run, launch, claudeArgs(run, { id, settings }));
+    const session = await runSession(PROGRAM, run, launch, { ...claudeArgs(run, { id, settings }), env });
     if (!session.launched) return session;
     const usage =
       run.mode === 'headless'
@@ -237,7 +238,7 @@ export function claudeSession(run, settings = null) {
  * @param {Profile} profile
  * @returns {string[]}
  */
-function faults(profile) {
+export function claudeFaults(profile) {
   return programOf(PROGRAM, profile) === undefined ? [notOnPath(PROGRAM)] : [];
 }
 
@@ -260,7 +261,7 @@ export async function claudeCapacity(profile, { url = CLAUDE_USAGE_URL, timeoutM
 
 /** @type {Adapter} */
 export const claude = Object.freeze({
-  faults,
+  faults: claudeFaults,
   capacity: async (/** @type {Profile} */ profile) => await claudeCapacity(profile),
   start: async (/** @type {AgentRun} */ run) => await startSession(PROGRAM, run, claudeSession(run)),
   resume: async (/** @type {AgentRun} */ run) => await resumeSession(PROGRAM, run, claudeSession(run)),
