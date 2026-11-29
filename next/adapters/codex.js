@@ -1,0 +1,364 @@
+/**
+ * codex.js — the `codex` adapter (agents.md, "Adapters"; F-154 D6). It runs
+ * the Codex CLI through `launch.js` (D4), like every adapter.
+ *
+ * - `faults` gives one fault when `codex` is not on the profile's `PATH`
+ *   (D-479).
+ * - `capacity` reads the account's quota windows over `codex app-server`
+ *   (`codex-capacity.js`). A read that fails gives `capacity unknown: …` (D4).
+ * - Codex makes the session id (its thread id). A headless session writes its
+ *   `--json` event stream to `events.jsonl` in the session directory, and
+ *   `start` follows the file (`lib/follow.js`) to give the id of the
+ *   `thread.started` event to `run.onSession` while the session runs. An
+ *   interactive session gives no id, so the box keeps no session (D-417).
+ * - `resume` passes `resume <id>`.
+ * - Codex has no deny form, so `deny` does not reach it. The `allow` patterns
+ *   that are commands become approved prefix rules in
+ *   `<CODEX_HOME or ~/.codex>/rules/default.rules`, which `bl` only adds to
+ *   (A1).
+ * - The result is the JSON of the result file (A3). The usage is the sum of
+ *   the `turn.completed` usage in the events of a headless session, and zeros
+ *   for an interactive one.
+ */
+
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { homedir } from 'os';
+import { dirname, isAbsolute, join, relative, resolve } from 'path';
+import { git } from '../lib/child.js';
+import { followJsonl } from '../lib/follow.js';
+import { CODEX_CAPACITY_TIMEOUT_MS, codexWindows, readCodexRateLimits } from './codex-capacity.js';
+import { NO_USAGE, launchOf, notOnPath, notStarted, programOf, resumeSession, runSession } from './launch.js';
+import { commandOf } from './patterns.js';
+import { profileCommand } from './profile.js';
+import { unknownCapacity, windowsCapacity } from './quota.js';
+
+/** @typedef {import('./index.js').Adapter} Adapter */
+/** @typedef {import('./index.js').AgentRun} AgentRun */
+/** @typedef {import('./index.js').Capacity} Capacity */
+/** @typedef {import('./index.js').Ended} Ended */
+/** @typedef {import('./index.js').Profile} Profile */
+/** @typedef {import('./index.js').Usage} Usage */
+/** @typedef {import('./launch.js').Launch} Launch */
+/** @typedef {import('./launch.js').Session} Session */
+
+const PROGRAM = 'codex';
+
+/** The file in the session directory that a headless session's event stream goes to. */
+export const EVENTS_FILE = 'events.jsonl';
+
+/**
+ * Whether `path` is `root` or inside it.
+ * @param {string} root
+ * @param {string} path
+ */
+function isInside(root, path) {
+  const rel = relative(root, path);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/**
+ * The git common directory of each write directory that is a git worktree
+ * (it holds a `.git`), when it lies outside every write directory (carried
+ * from `resolveCodexWritableGitRoots`). A linked worktree's git files are in
+ * the main checkout's `.git`, so codex's sandbox must let the session write
+ * there for a `git commit`. A worktree's own git directory is inside its
+ * common directory, so the common directory covers it.
+ * @param {readonly string[]} write
+ * @returns {string[]}
+ */
+export function codexGitDirs(write) {
+  /** @type {string[]} */
+  const found = [];
+  for (const dir of write) {
+    if (!existsSync(join(dir, '.git'))) continue;
+    const r = git(dir, ['rev-parse', '--git-common-dir']);
+    const out = String(r.stdout ?? '').trim();
+    if (r.error || r.status !== 0 || !out) continue;
+    const common = resolve(dir, out);
+    if (!statSync(common, { throwIfNoEntry: false })?.isDirectory()) continue;
+    if ([...write, ...found].some((root) => isInside(root, common))) continue;
+    found.push(common);
+  }
+  return found;
+}
+
+/**
+ * The command line of a session of `run` (carried from `buildCodexArgs`):
+ * `-C <cwd>`; `-m <model>` and `-c model_reasoning_effort=<level>` when the
+ * run has them; one `--add-dir` for each write directory but `cwd` and for
+ * each git common directory that `codexGitDirs` gives; `--sandbox
+ * workspace-write`. Headless, `exec` comes first, because codex takes only
+ * `-c` from before the subcommand, and `--skip-git-repo-check --json` follow
+ * the options. Interactive, `--ask-for-approval on-request` follows them, and
+ * a resume starts with `resume`. The session id (with `resume` when headless)
+ * and the prompt go in `tail`, after the profile's `args`.
+ * @param {AgentRun} run
+ * @returns {{ args: string[], tail: string[] }}
+ */
+export function codexArgs(run) {
+  const headless = run.mode === 'headless';
+  const write = [...new Set(run.dirs?.write ?? [])];
+  const options = ['-C', run.cwd];
+  if (run.profile.model !== undefined) options.push('-m', run.profile.model);
+  if (run.effort != null) options.push('-c', `model_reasoning_effort=${run.effort}`);
+  for (const dir of write) if (dir !== run.cwd) options.push('--add-dir', dir);
+  for (const dir of codexGitDirs(write)) options.push('--add-dir', dir);
+  options.push('--sandbox', 'workspace-write');
+  const id = run.session === null ? [] : [run.session];
+  if (headless) {
+    return {
+      args: ['exec', ...options, '--skip-git-repo-check', '--json'],
+      tail: [...(id.length > 0 ? ['resume', ...id] : []), run.prompt],
+    };
+  }
+  options.push('--ask-for-approval', 'on-request');
+  return { args: id.length > 0 ? ['resume', ...options] : options, tail: [...id, run.prompt] };
+}
+
+/** The characters that make a command more than a plain prefix of words. */
+const SHELL_CHARS = /[*?[\]{}<>|;&$`\\\n()]/;
+
+/**
+ * The approved command prefixes of the `allow` patterns (carried from
+ * `translateCodexPermissions`): each pattern that is a command (`commandOf`)
+ * gives its words, without a trailing `:*`. A command with shell characters
+ * left, or one that starts with a variable assignment (`VAR=val cmd`), gives
+ * none: a prefix rule matches words, not a shell line. Each prefix comes once.
+ * @param {readonly string[]} allow
+ * @returns {string[][]}
+ */
+export function codexPrefixes(allow) {
+  const prefixes = new Map();
+  for (const pattern of allow) {
+    const command = commandOf(pattern);
+    if (command === null) continue;
+    const leader = command.replace(/:\*$/, '').trim();
+    if (!leader || SHELL_CHARS.test(leader) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(leader)) continue;
+    const words = leader.split(/\s+/);
+    prefixes.set(JSON.stringify(words), words);
+  }
+  return [...prefixes.values()];
+}
+
+/**
+ * Codex's rules file under the profile's environment:
+ * `<CODEX_HOME or ~/.codex>/rules/default.rules`.
+ * @param {NodeJS.ProcessEnv} env
+ */
+export function codexRulesPath(env) {
+  return join(env.CODEX_HOME || join(homedir(), '.codex'), 'rules', 'default.rules');
+}
+
+/**
+ * The prefix of each `prefix_rule(pattern=[…], decision="allow")` line in
+ * `text`. A line that cannot be read is left out, and stays in the file.
+ * @param {string} text
+ * @returns {string[][]}
+ */
+export function parseCodexPrefixRules(text) {
+  const prefixes = [];
+  for (const match of text.matchAll(/^prefix_rule\(pattern=(\[[^\n]*?\]),\s*decision="allow"\)\s*$/gm)) {
+    try {
+      const parsed = JSON.parse(match[1]);
+      if (Array.isArray(parsed)) prefixes.push(parsed.map(String));
+    } catch {
+      // Not readable: it stays in the file as it is.
+    }
+  }
+  return prefixes;
+}
+
+/**
+ * `text` with a `prefix_rule(…, decision="allow")` line added for each of
+ * `prefixes` that it does not hold yet (carried from
+ * `mergeCodexApprovedCommandPrefixes`). The lines already there stay.
+ * @param {string} text
+ * @param {readonly string[][]} prefixes
+ * @returns {{ text: string, added: number }}
+ */
+export function mergeCodexPrefixRules(text, prefixes) {
+  const seen = new Set(parseCodexPrefixRules(text).map((p) => JSON.stringify(p)));
+  const lines = [];
+  for (const prefix of prefixes) {
+    const key = JSON.stringify(prefix);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    lines.push(`prefix_rule(pattern=${key}, decision="allow")`);
+  }
+  if (lines.length === 0) return { text, added: 0 };
+  const separator = text && !text.endsWith('\n') ? '\n' : '';
+  return { text: `${text}${separator}${lines.join('\n')}\n`, added: lines.length };
+}
+
+/**
+ * Add the prefixes of `run.permissions.allow` to codex's rules file (carried
+ * from `ensureCodexApprovedCommandPrefixes`). Codex has no flag for them, so
+ * this is the one write outside the session's directories; it grants command
+ * approvals, never directory access. A file that cannot be written gives one
+ * line on stderr, and the session runs without the new rules.
+ * @param {AgentRun} run
+ */
+export function addPrefixRules(run) {
+  const prefixes = codexPrefixes(run.permissions?.allow ?? []);
+  if (prefixes.length === 0) return;
+  const path = codexRulesPath(profileCommand([], run.profile).env);
+  try {
+    const merged = mergeCodexPrefixRules(existsSync(path) ? readFileSync(path, 'utf8') : '', prefixes);
+    if (merged.added === 0) return;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, merged.text);
+  } catch (e) {
+    process.stderr.write(`could not add codex's approved command prefixes to ${path}: ${e.message}\n`);
+  }
+}
+
+/**
+ * The usage of a `codex exec --json` event stream (carried from
+ * `parseCodexJsonEvents`): the sum of the `usage` of each `turn.completed`
+ * event. Codex's `input_tokens` holds the cached part too; `input` here is
+ * the part that was not cached, as for `claude`. A line that is not JSON is
+ * left out.
+ * @param {string} text
+ * @returns {Usage}
+ */
+export function codexUsage(text) {
+  const total = { ...NO_USAGE };
+  for (const line of text.split('\n')) {
+    let event;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const u = event?.type === 'turn.completed' ? event.usage : null;
+    if (u === null || typeof u !== 'object') continue;
+    const cached = Number(u.cached_input_tokens) || 0;
+    total.input += Math.max(0, (Number(u.input_tokens) || 0) - cached);
+    total.output += Number(u.output_tokens) || 0;
+    total.cache_read += cached;
+  }
+  return total;
+}
+
+/**
+ * The thread id of a `thread.started` record, as a list of one, for
+ * `followJsonl`; else none.
+ * @param {any} record
+ * @returns {{ id: string }[]}
+ */
+const threadStarted = (record) =>
+  record?.type === 'thread.started' && typeof record.thread_id === 'string' && record.thread_id
+    ? [{ id: record.thread_id }]
+    : [];
+
+/**
+ * Follow the event stream at `path` until its first `thread.started` event,
+ * and give that event's thread id to `run.onSession`; or until `signal`
+ * aborts.
+ * @param {string} path
+ * @param {AgentRun} run
+ * @param {AbortSignal} signal
+ */
+async function recordThread(path, run, signal) {
+  for await (const event of followJsonl(path, threadStarted, { fromStart: true, signal })) {
+    await run.onSession(/** @type {{ id: string }} */ (event).id);
+    return;
+  }
+}
+
+/**
+ * Run a session of `run`. Headless, the child writes its event stream to
+ * `events.jsonl` beside the result file; a new session's thread id goes to
+ * `run.onSession` while it runs (`recordThread`), and the usage comes from
+ * the events. When `onSession` throws, the session still runs to its end,
+ * and then the error is thrown.
+ * @param {AgentRun} run
+ * @param {Launch} launch
+ * @returns {Promise<Session>}
+ */
+async function codexSession(run, launch) {
+  addPrefixRules(run);
+  if (run.mode !== 'headless') return await runSession(PROGRAM, run, launch, codexArgs(run));
+  const events = join(dirname(run.resultPath), EVENTS_FILE);
+  const stdout = openSync(events, 'w');
+  const ended = new AbortController();
+  const launched = async () => {
+    try {
+      return await runSession(PROGRAM, run, launch, { ...codexArgs(run), stdout });
+    } finally {
+      closeSync(stdout);
+      ended.abort();
+    }
+  };
+  const [session, thread] = await Promise.allSettled([
+    launched(),
+    run.session === null ? recordThread(events, run, ended.signal) : Promise.resolve(),
+  ]);
+  if (session.status === 'rejected') throw session.reason;
+  if (thread.status === 'rejected') throw thread.reason;
+  if (!session.value.launched) return session.value;
+  return { ...session.value, ended: { ...session.value.ended, usage: codexUsage(readFileSync(events, 'utf8')) } };
+}
+
+/**
+ * A new session of `run`. A session that cannot launch (`launchOf`) gives no
+ * id; a launched one gives codex's id when codex makes it known.
+ * @param {AgentRun} run
+ * @returns {Promise<Ended>}
+ */
+async function codexStart(run) {
+  const launch = launchOf(PROGRAM, run);
+  if ('why' in launch) return notStarted(PROGRAM, launch.why);
+  return (await codexSession(run, launch)).ended;
+}
+
+/**
+ * One fault when `codex` is not on the profile's `PATH` (D-479).
+ * @param {Profile} profile
+ * @returns {string[]}
+ */
+function faults(profile) {
+  return programOf(PROGRAM, profile) === undefined ? [notOnPath(PROGRAM)] : [];
+}
+
+/**
+ * The capacity of `profile`: the quota windows that `codex app-server`
+ * reports for the account, under the profile's environment. Codex keeps one
+ * quota for every model, so the model is not asked about. A spend cap
+ * (`spendControlReached`) is not available, with no reset. A read that fails,
+ * or an answer with no window that can be read, gives `capacity unknown: …`.
+ * Never rejects.
+ * @param {Profile} profile
+ * @param {{ timeoutMs?: number }} [opts]
+ * @returns {Promise<Capacity>}
+ */
+export async function codexCapacity(profile, { timeoutMs = CODEX_CAPACITY_TIMEOUT_MS } = {}) {
+  const program = programOf(PROGRAM, profile);
+  if (program === undefined) return unknownCapacity(notOnPath(PROGRAM));
+  let result;
+  try {
+    result = await readCodexRateLimits({ program, env: profileCommand([], profile).env, timeoutMs });
+  } catch (e) {
+    return unknownCapacity(e.message);
+  }
+  const quota = codexWindows(result);
+  if ('why' in quota) return unknownCapacity(quota.why);
+  if (quota.spent.length > 0) {
+    return {
+      available: false,
+      resets_at: null,
+      message: `spend cap reached (${quota.spent.join(', ')})`,
+      windows: quota.windows,
+    };
+  }
+  return windowsCapacity(quota.windows);
+}
+
+/** @type {Adapter} */
+export const codex = Object.freeze({
+  faults,
+  capacity: async (/** @type {Profile} */ profile) => await codexCapacity(profile),
+  start: codexStart,
+  resume: async (/** @type {AgentRun} */ run) =>
+    await resumeSession(PROGRAM, run, async (launch) => await codexSession(run, launch)),
+});

@@ -357,8 +357,8 @@ const WITH_UTOP_STEPS = fileURLToPath(new URL('../test/helpers/bl-next-utop-step
 /** The fixture's outcome schema, the text of each schema file of an agent box. */
 const OUTCOME_SCHEMA = fixtureText('schemas/implement.json');
 
-/** A fake claude on the PATH, which the start check needs for the uTop profiles claude and claude-opus (D-479). */
-const UTOP_AGENTS = { PATH: fakeAgentPath('claude') };
+/** A fake claude and codex on the PATH, which the start check needs for the uTop profiles claude, claude-opus and codex (D-479). */
+const UTOP_AGENTS = { PATH: fakeAgentPath('claude', 'codex') };
 
 /** A rank graph, which uTop's rank boxes need at start (F-140 D8): it ends the graphs list. */
 const RANK_GRAPH = '  - { name: order, engine: rank, nodes: [feature, story] }\nrepos: {}\n';

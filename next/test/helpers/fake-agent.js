@@ -4,8 +4,9 @@
  *
  * The fake is a node script named like the CLI. Each call appends one JSON
  * line to `calls.jsonl` in its directory: its arguments, environment, working
- * directory and stdin. Then it writes the result file and the stdout that the
- * test gives, and exits with the test's code.
+ * directory and stdin. Then it writes the stdout that the test gives; with
+ * `waitFor`, it waits until that file exists and writes more stdout. Last, it
+ * writes the result file, and exits with the test's code.
  */
 
 import { existsSync, readFileSync, writeFileSync } from 'fs';
@@ -24,15 +25,17 @@ import { mkTempDir } from './tempdir.js';
 /**
  * A temp dir with an executable `name` that records each call.
  * @param {string} name  the program's name, for example `claude`
- * @param {{ stdout?: string, exit?: number, writeResult?: { path: string, value: unknown } }} [behaviour]
- *   `writeResult` makes each call write the JSON of `value` to `path`
+ * @param {{ stdout?: string, exit?: number, writeResult?: { path: string, value: unknown },
+ *   waitFor?: { path: string, stdout: string } }} [behaviour]  `writeResult` makes each call
+ *   write the JSON of `value` to `path`; `waitFor` makes it wait for the file `path` after its
+ *   first stdout, and then write `waitFor.stdout`
  * @returns {{ dir: string, program: string, calls: () => FakeCall[] }}
  */
-export function fakeAgent(name, { stdout = '', exit = 0, writeResult } = {}) {
+export function fakeAgent(name, { stdout = '', exit = 0, writeResult, waitFor } = {}) {
   const dir = mkTempDir(`bl-fake-${name}-`);
   const program = join(dir, name);
   const record = join(dir, 'calls.jsonl');
-  const config = { record, stdout, exit, writeResult };
+  const config = { record, stdout, exit, writeResult, waitFor };
   writeFileSync(
     program,
     [
@@ -42,8 +45,12 @@ export function fakeAgent(name, { stdout = '', exit = 0, writeResult } = {}) {
       "const stdin = process.stdin.isTTY ? '' : fs.readFileSync(0, 'utf8');",
       'const call = { argv: process.argv.slice(2), env: process.env, cwd: process.cwd(), stdin, tty: !!process.stdout.isTTY };',
       "fs.appendFileSync(c.record, JSON.stringify(call) + '\\n');",
+      'fs.writeSync(1, c.stdout);',
+      'if (c.waitFor) {',
+      '  while (!fs.existsSync(c.waitFor.path)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);',
+      '  fs.writeSync(1, c.waitFor.stdout);',
+      '}',
       'if (c.writeResult) fs.writeFileSync(c.writeResult.path, JSON.stringify(c.writeResult.value));',
-      'process.stdout.write(c.stdout);',
       'process.exitCode = c.exit;',
       '',
     ].join('\n'),

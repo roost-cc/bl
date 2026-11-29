@@ -9,6 +9,7 @@
  */
 
 import { claude } from './claude.js';
+import { codex } from './codex.js';
 import { local } from './local.js';
 import { replay } from './replay.js';
 
@@ -67,11 +68,11 @@ import { replay } from './replay.js';
  */
 
 /** @type {Readonly<Record<string, Adapter>>} Each built adapter, by its name in a profile. */
-export const ADAPTERS = Object.freeze({ claude, local, replay });
+export const ADAPTERS = Object.freeze({ claude, codex, local, replay });
 
 /**
- * The adapter of `profile`. Until F-154, a profile whose adapter is not built
- * is a crash when a step reaches it (F-141 D3).
+ * The adapter of `profile`. Every adapter that the profile schema names is
+ * built (F-154 D4), so the throw is for a name that the schema refuses.
  * @param {Profile} profile
  * @returns {Adapter}
  * @throws {Error} `the <adapter> adapter is not built yet`

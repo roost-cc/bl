@@ -349,9 +349,9 @@ const filesOf = (value) => (typeof value === 'string' ? [value] : Object.values(
  * The start faults of the `agent` boxes of `flowSet` (F-141 D5): one for each
  * profile that `config/agents.yaml` does not define, each prompt or schema
  * file that does not exist, and each fault that a profile's adapter gives
- * (`faults`). Each is at the box's file and path, once. A profile whose
- * adapter is not built yet is a crash when the step reaches it, not a fault
- * here (F-141 D3). `main.js` calls it right after `buildFlowSet`.
+ * (`faults`), so a missing program is a fault at start (F-154 D2, D-479).
+ * Each is at the box's file and path, once. `main.js` calls it right after
+ * `buildFlowSet`.
  * @param {Configuration} config
  * @param {import('../engine/flow-set.js').FlowSet} flowSet
  * @returns {Fault[]}

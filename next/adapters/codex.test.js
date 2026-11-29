@@ -1,0 +1,331 @@
+/**
+ * The `codex` adapter of `next/adapters/codex.js` (F-154 D6), against a fake
+ * `codex` on the `PATH` (`fake-agent.js`, and `fake-codex.js` for
+ * `codex app-server`).
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { delimiter, join } from 'path';
+import { pathToFileURL } from 'url';
+import { findOnPath, runChild } from '../lib/child.js';
+import { fakeAgent } from '../test/helpers/fake-agent.js';
+import { PRIMARY_RESET, SECONDARY_RESET, fakeCodexAppServer } from '../test/helpers/fake-codex.js';
+import { git, tempRepo } from '../test/helpers/git.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
+import {
+  EVENTS_FILE,
+  codex,
+  codexArgs,
+  codexCapacity,
+  codexPrefixes,
+  codexUsage,
+  mergeCodexPrefixRules,
+} from './codex.js';
+import { ADAPTERS } from './index.js';
+
+const ZERO = { input: 0, output: 0, cache_creation: 0, cache_read: 0 };
+const THREAD = 'thread-1';
+const STARTED = `${JSON.stringify({ type: 'thread.started', thread_id: THREAD })}\n`;
+const TURN = (/** @type {number} */ n) =>
+  `${JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 10 * n, cached_input_tokens: 4 * n, output_tokens: 3 * n } })}\n`;
+
+/**
+ * A main checkout with a linked worktree (the session's `cwd`), a backlog, a session directory, a
+ * fake `codex`, and an AgentRun of them. `ids` records each id given to `onSession`, with the
+ * number of calls the fake had then.
+ * @param {Parameters<typeof fakeAgent>[1] & { result?: unknown }} [behaviour]
+ */
+function setup({ result = { outcome: 'success' }, ...behaviour } = {}) {
+  const dir = mkTempDir('bl-codex-');
+  const main = tempRepo('main').worktree_path;
+  const cwd = join(dir, 'wt');
+  git(main, 'worktree', 'add', '-q', '-b', 'f1', cwd);
+  const backlog = join(dir, 'backlog');
+  mkdirSync(backlog);
+  const session = join(dir, 'session');
+  mkdirSync(session);
+  const resultPath = join(session, 'result.json');
+  const fake = fakeAgent('codex', {
+    ...behaviour,
+    writeResult: result === null ? undefined : { path: resultPath, value: result },
+  });
+  /** @type {{ id: string|null, calls: number }[]} */
+  const ids = [];
+  const run = {
+    profile: {
+      adapter: /** @type {const} */ ('codex'),
+      model: 'gpt-5',
+      env: { PATH: `${fake.dir}${delimiter}${process.env.PATH}`, CODEX_HOME: join(dir, 'codex-home') },
+    },
+    prompt: 'implement S-1',
+    mode: /** @type {'headless'|'interactive'} */ ('headless'),
+    schemaPath: join(session, 'schema.json'),
+    resultPath,
+    cwd,
+    backlogDir: backlog,
+    effort: /** @type {string|null} */ ('high'),
+    dirs: { read: ['/r'], write: ['/extra', cwd, backlog] },
+    permissions: { allow: ['fs:read', 'git status:*', 'npm test'], deny: ['git push:*'] },
+    session: /** @type {string|null} */ (null),
+    unit: 'T-codex',
+    onSession: async (/** @type {string|null} */ id) => {
+      ids.push({ id, calls: fake.calls().length });
+    },
+  };
+  return { dir, main, cwd, backlog, session, fake, run, ids };
+}
+
+/** The options that `codexArgs` gives every session of `setup()`. */
+const optionsOf = (/** @type {ReturnType<typeof setup>} */ s) => [
+  '-C',
+  s.cwd,
+  '-m',
+  'gpt-5',
+  '-c',
+  'model_reasoning_effort=high',
+  '--add-dir',
+  '/extra',
+  '--add-dir',
+  s.backlog,
+  '--add-dir',
+  join(s.main, '.git'),
+  '--sandbox',
+  'workspace-write',
+];
+
+test('ADAPTERS holds codex', () => {
+  assert.equal(ADAPTERS.codex, codex);
+});
+
+test("codexArgs: a headless start and resume, and an interactive start and resume; the worktree's git common dir is a write directory", () => {
+  const s = setup();
+  const all = (/** @type {{ args: string[], tail: string[] }} */ { args, tail }) => [...args, ...tail];
+  const headless = ['exec', ...optionsOf(s), '--skip-git-repo-check', '--json'];
+  assert.deepEqual(all(codexArgs(s.run)), [...headless, 'implement S-1']);
+  assert.deepEqual(all(codexArgs({ ...s.run, session: 'kept' })), [...headless, 'resume', 'kept', 'implement S-1']);
+  const interactive = [...optionsOf(s), '--ask-for-approval', 'on-request'];
+  assert.deepEqual(all(codexArgs({ ...s.run, mode: 'interactive' })), [...interactive, 'implement S-1']);
+  assert.deepEqual(all(codexArgs({ ...s.run, mode: 'interactive', session: 'kept' })), [
+    'resume',
+    ...interactive,
+    'kept',
+    'implement S-1',
+  ]);
+  // No model, no effort, and a main checkout as the only write directory: its .git is inside it.
+  const bare = codexArgs({
+    ...s.run,
+    profile: { adapter: 'codex' },
+    effort: null,
+    dirs: { read: [], write: [s.main] },
+    cwd: s.main,
+  });
+  assert.deepEqual(all(bare), [
+    'exec',
+    '-C',
+    s.main,
+    '--sandbox',
+    'workspace-write',
+    '--skip-git-repo-check',
+    '--json',
+    'implement S-1',
+  ]);
+});
+
+test('codexPrefixes gives the words of each allow pattern that is a command, once each', () => {
+  assert.deepEqual(
+    codexPrefixes([
+      'fs:read',
+      'fs:write(//a/**)',
+      'Edit',
+      'WebFetch(domain:x)',
+      'git status:*',
+      'Bash(git status:*)',
+      'npm test',
+      'bl:*',
+      'VAR=1 make:*',
+      'ls | head',
+      'git -C *:*',
+    ]),
+    [['git', 'status'], ['npm', 'test'], ['bl']],
+  );
+});
+
+test('the allow prefixes go once each into <CODEX_HOME>/rules/default.rules; the lines already there stay', async () => {
+  const s = setup();
+  const rules = join(s.dir, 'codex-home', 'rules', 'default.rules');
+  mkdirSync(join(s.dir, 'codex-home', 'rules'), { recursive: true });
+  writeFileSync(rules, '# mine\nprefix_rule(pattern=["npm", "test"], decision="allow")');
+  await codex.start(s.run);
+  await codex.start(s.run);
+  assert.equal(
+    readFileSync(rules, 'utf8'),
+    '# mine\nprefix_rule(pattern=["npm", "test"], decision="allow")\nprefix_rule(pattern=["git","status"], decision="allow")\n',
+  );
+  assert.deepEqual(mergeCodexPrefixRules('', [['a', 'b']]), {
+    text: 'prefix_rule(pattern=["a","b"], decision="allow")\n',
+    added: 1,
+  });
+});
+
+test("a headless start gives onSession the thread id while codex runs, and reads the result and the events' usage", async () => {
+  const s = setup();
+  const go = join(s.dir, 'go');
+  const fake = fakeAgent('codex', {
+    stdout: `${STARTED}${TURN(1)}`,
+    waitFor: { path: go, stdout: `not json\n${TURN(2)}` },
+    writeResult: { path: s.run.resultPath, value: { outcome: 'success' } },
+  });
+  const ids = [];
+  const run = {
+    ...s.run,
+    profile: { ...s.run.profile, env: { ...s.run.profile.env, PATH: `${fake.dir}${delimiter}${process.env.PATH}` } },
+    onSession: async (/** @type {string|null} */ id) => {
+      ids.push(id);
+      // The fake waits for this file, so the id arrives while codex still runs.
+      writeFileSync(go, '');
+    },
+  };
+  const ended = await codex.start(run);
+  assert.deepEqual(ids, [THREAD]);
+  assert.deepEqual(ended, {
+    result: { outcome: 'success' },
+    error: null,
+    usage: { input: 18, output: 9, cache_creation: 0, cache_read: 12 },
+  });
+  const events = readFileSync(join(s.session, EVENTS_FILE), 'utf8');
+  assert.equal(events, `${STARTED}${TURN(1)}not json\n${TURN(2)}`);
+  const [call] = fake.calls();
+  assert.deepEqual(call.argv, ['exec', ...optionsOf(s), '--skip-git-repo-check', '--json', 'implement S-1']);
+  assert.equal(call.cwd, s.cwd);
+  assert.equal(call.env.BL_HEADLESS, '1');
+});
+
+test("resume passes exec … resume <id> <prompt>, after the profile's args, and gives no id", async () => {
+  const s = setup({ stdout: `${STARTED}${TURN(1)}` });
+  const run = { ...s.run, session: 'kept', profile: { ...s.run.profile, args: ['-c', 'x=1'] } };
+  const ended = await codex.resume(run);
+  assert.equal(ended.error, null);
+  assert.deepEqual(ended.usage, { input: 6, output: 3, cache_creation: 0, cache_read: 4 });
+  assert.deepEqual(s.ids, []);
+  const headless = ['exec', ...optionsOf(s), '--skip-git-repo-check', '--json'];
+  assert.deepEqual(s.fake.calls()[0].argv, [...headless, '-c', 'x=1', 'resume', 'kept', 'implement S-1']);
+});
+
+test('a session that exits non-zero gives the error and still the usage of its events', async () => {
+  const s = setup({ stdout: `${STARTED}${TURN(1)}`, exit: 2, result: null });
+  const ended = await codex.start(s.run);
+  assert.equal(ended.error, 'codex exited 2');
+  assert.deepEqual(ended.usage, { input: 6, output: 3, cache_creation: 0, cache_read: 4 });
+  assert.deepEqual(
+    s.ids.map(({ id }) => id),
+    [THREAD],
+  );
+});
+
+test('codex not on the PATH: faults gives one fault, start gives no id, and capacity is unknown', async () => {
+  const s = setup();
+  const empty = { adapter: /** @type {const} */ ('codex'), env: { PATH: mkTempDir('bl-empty-path-') } };
+  assert.deepEqual(codex.faults(empty), ['codex is not on the PATH']);
+  assert.deepEqual(codex.faults(s.run.profile), []);
+  const ended = await codex.start({ ...s.run, profile: empty });
+  assert.deepEqual(ended, { result: null, error: 'codex could not start: codex is not on the PATH', usage: ZERO });
+  assert.deepEqual(s.ids, []);
+  assert.deepEqual(await codex.capacity(empty), {
+    available: true,
+    resets_at: null,
+    message: 'capacity unknown: codex is not on the PATH',
+    windows: [],
+  });
+});
+
+test('codexUsage sums the usage of the turn.completed events only', () => {
+  const other = JSON.stringify({ type: 'item.completed', item: { usage: { input_tokens: 99 } } });
+  assert.deepEqual(codexUsage(`${STARTED}${TURN(1)}${other}\n${TURN(1)}`), {
+    input: 12,
+    output: 6,
+    cache_creation: 0,
+    cache_read: 8,
+  });
+  assert.deepEqual(codexUsage(''), ZERO);
+});
+
+test('an interactive session runs on the terminal with --ask-for-approval on-request, gives no id and zero usage', async (t) => {
+  if (findOnPath('script', process.env.PATH) === undefined) return t.skip('no script (util-linux) for a terminal');
+  const s = setup({ stdout: `on the terminal\n${STARTED}${TURN(1)}` });
+  const out = join(s.dir, 'out.json');
+  const probe = join(s.dir, 'probe.mjs');
+  const run = { ...s.run, mode: 'interactive', onSession: undefined };
+  writeFileSync(
+    probe,
+    [
+      "import { writeFileSync } from 'fs';",
+      `import { codex } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'codex.js')).href)};`,
+      'const ids = [];',
+      `const run = { ...${JSON.stringify(run)}, onSession: async (id) => { ids.push(id); } };`,
+      'const ended = await codex.start(run);',
+      `writeFileSync(${JSON.stringify(out)}, JSON.stringify({ ids, ended }));`,
+    ].join('\n'),
+  );
+  const { BL_HEADLESS: _headless, ...env } = process.env;
+  const r = runChild('script', ['-qec', `${process.execPath} ${probe}`, '/dev/null'], {
+    encoding: 'utf8',
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  assert.match(String(r.stdout), /on the terminal/, "codex's stdout goes to the terminal");
+  const { ids, ended } = JSON.parse(readFileSync(out, 'utf8'));
+  assert.deepEqual(ids, []);
+  assert.deepEqual(ended, { result: { outcome: 'success' }, error: null, usage: ZERO });
+  const [call] = s.fake.calls();
+  assert.equal(call.tty, true);
+  assert.deepEqual(call.argv, [...optionsOf(s), '--ask-for-approval', 'on-request', 'implement S-1']);
+  assert.equal(existsSync(join(s.session, EVENTS_FILE)), false);
+});
+
+/** The capacity of a profile whose `codex` is the fake app-server in `mode`. */
+const capacityIn = async (/** @type {string} */ mode, timeoutMs = 5_000) =>
+  await codexCapacity(
+    {
+      adapter: 'codex',
+      env: { PATH: `${fakeCodexAppServer()}${delimiter}${process.env.PATH}`, FAKE_CODEX_MODE: mode },
+    },
+    { timeoutMs },
+  );
+
+const OPEN = [
+  { name: 'codex 5h', remaining_percent: 80, resets_at: new Date(PRIMARY_RESET * 1000).toISOString() },
+  { name: 'codex 7d', remaining_percent: 87, resets_at: new Date(SECONDARY_RESET * 1000).toISOString() },
+];
+
+test('capacity maps the account/rateLimits/read answer to available, resets_at and windows', async () => {
+  assert.deepEqual(await capacityIn('open'), { available: true, resets_at: null, message: null, windows: OPEN });
+  assert.deepEqual(await capacityIn('legacy'), { available: true, resets_at: null, message: null, windows: OPEN });
+  assert.deepEqual(await capacityIn('exhausted'), {
+    available: false,
+    resets_at: OPEN[0].resets_at,
+    message: 'no quota left in codex 5h',
+    windows: [{ ...OPEN[0], remaining_percent: 0 }, OPEN[1]],
+  });
+  assert.deepEqual(await capacityIn('spend'), {
+    available: false,
+    resets_at: null,
+    message: 'spend cap reached (codex)',
+    windows: OPEN,
+  });
+});
+
+test('capacity of a child that fails, times out or gives no windows is capacity unknown', async () => {
+  const unknown = (/** @type {string} */ reason) => ({
+    available: true,
+    resets_at: null,
+    message: `capacity unknown: ${reason}`,
+    windows: [],
+  });
+  assert.deepEqual(await capacityIn('error'), unknown('codex app-server: not logged in'));
+  assert.deepEqual(await capacityIn('hang', 300), unknown('codex app-server did not answer within 0.3s'));
+  assert.deepEqual(await capacityIn('empty'), unknown('codex app-server reported no rate limits for this account'));
+  assert.match(String((await capacityIn('exit')).message), /^capacity unknown: codex app-server exited before/);
+});

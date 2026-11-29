@@ -74,20 +74,21 @@ test('inherited profile names are configuration faults for boxes', () => {
   );
 });
 
-test("checkAgentBoxes gives each fault of a profile's adapter, and none for an adapter that is not built yet", () => {
-  // The uTop flow set lists claude, claude-opus and codex; codex is not built yet, so the step crashes on it.
+test("checkAgentBoxes gives each fault of a profile's adapter", () => {
+  // The uTop flow set lists claude, claude-opus and codex.
   const { config, flowSet } = engineBacklog({}, undefined, { ...UTOP_STEPS, agent });
   const profileFaults = () =>
     checkAgentBoxes(config, flowSet).filter(
       ({ message }) => !/^the (prompt|schema) file config\/(prompts|schemas)\/\S+ does not exist$/.test(message),
     );
-  assert.deepEqual(withEnv({ PATH: fakeAgentPath('claude') }, profileFaults), []);
-  // With no claude on the PATH, each claude profile is a fault at start (D-479).
+  assert.deepEqual(withEnv({ PATH: fakeAgentPath('claude', 'codex') }, profileFaults), []);
+  // With no claude or codex on the PATH, each of their profiles is a fault at start (D-479).
   const missing = withEnv({ PATH: mkTempDir('bl-empty-path-') }, profileFaults);
   assert.ok(missing.length > 0);
   assert.deepEqual([...new Set(missing.map(({ message }) => message))].sort(), [
     "the profile 'claude': claude is not on the PATH",
     "the profile 'claude-opus': claude is not on the PATH",
+    "the profile 'codex': codex is not on the PATH",
   ]);
 });
 

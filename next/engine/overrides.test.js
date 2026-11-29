@@ -8,6 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { agent } from '../steps/agent.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
+import { withEnv } from '../test/helpers/env.js';
+import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { applyOverrides, overrideFaults } from './overrides.js';
 
@@ -55,7 +57,10 @@ test('overrideFaults refuses a with that fails the step schema, and an undefined
       (f) => `${f.file === file ? '' : f.file}${f.path}: ${f.rule}: ${f.message}`,
     );
   const at = `${path}: override: the override of with.agents`;
-  assert.deepEqual(faultsOf(['replay', 'codex']), []);
+  assert.deepEqual(
+    withEnv({ PATH: fakeAgentPath('codex') }, () => faultsOf(['replay', 'codex'])),
+    [],
+  );
   assert.deepEqual(faultsOf([]), [`${at}: with/agents: minItems: must NOT have fewer than 1 items`]);
   assert.deepEqual(faultsOf('replay'), [`${at}: with/agents: type: must be array`]);
   // Only an own key names a profile (F-141 D7).
