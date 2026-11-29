@@ -9,6 +9,7 @@
 import { force } from './force.js';
 import { outcome } from './outcome.js';
 import { resume } from './resume.js';
+import { sign } from './sign.js';
 import { stop } from './stop.js';
 
 /**
@@ -35,4 +36,4 @@ import { stop } from './stop.js';
  */
 
 /** @type {Readonly<Record<string, Op>>} op name → op */
-export const OPS = Object.freeze({ force, outcome, resume, stop });
+export const OPS = Object.freeze({ force, outcome, resume, sign, stop });

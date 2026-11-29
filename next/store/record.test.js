@@ -7,6 +7,7 @@ import { checkValue } from '../config/check.js';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { record, recordReader } from './record.js';
+import { digest, signedText } from './signatures.js';
 
 const IDLE = '{ "status": "draft", "run": "idle" }\n';
 
@@ -80,6 +81,7 @@ const FIELDS = [
   'sections',
   'body',
   'checkboxes',
+  'signatures',
   'path',
   'dir',
   'parents',
@@ -124,6 +126,7 @@ test("a story in a feature: its unit is the feature, it has no rank, and change 
         { checked: false, text: 'two **bold**' },
       ],
     },
+    signatures: [],
     path: join(dir, 'index.md'),
     dir,
     parents: { unit: 'F-1' },
@@ -166,6 +169,48 @@ test('with empty graphs, each item of a work type has no parents, is its own wor
       { parents: {}, unit: 'S-1', rank: null, change: 'not the work unit, so not read\n' },
     ],
   );
+});
+
+/** A `signature` entry of `section` by `principal` at `at`, of the signed text `signed`. */
+const signature = (section, principal, at, signed) =>
+  JSON.stringify({
+    at,
+    event: 'signature',
+    section,
+    principal,
+    sha256: digest(signed),
+    sig: '-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQ==\n-----END SSH SIGNATURE-----\n',
+  });
+
+test('signatures holds the newer of two signatures of one section by one principal, current until a word changes (F-155 A3)', () => {
+  const path = 'stories/S1-in-the-feature';
+  const body = FILES[`${path}/index.md`];
+  const signed = /** @type {string} */ (signedText(body, 'Acceptance Criteria'));
+  const log = [
+    '{"at":"2026-11-01T00:00:00Z","event":"created","by":"operator"}',
+    signature('Acceptance Criteria', 'senior-eng', '2026-11-02T00:00:00Z', 'an older text'),
+    signature('Acceptance Criteria', 'senior-eng', '2026-11-03T00:00:00Z', signed),
+    '',
+  ].join('\n');
+  const signatures = (/** @type {string} */ text) =>
+    record(context({ [`${path}/log.jsonl`]: log, [`${path}/index.md`]: text }), 'S-1').signatures;
+  assert.deepEqual(signatures(body), [
+    { section: 'Acceptance Criteria', principal: 'senior-eng', at: '2026-11-03T00:00:00Z', current: true },
+  ]);
+  assert.deepEqual(checkValue(RECORD_SCHEMA, record(context({ [`${path}/log.jsonl`]: log }), 'S-1')), []);
+  assert.equal(signatures(body.replace('- [ ] two', '- [ ] three'))[0].current, false);
+  assert.equal(
+    signatures(body.replace('- [x] one\n', '-   [x]   one\n\n\n').replace(/\n$/, '\n\n  \n'))[0].current,
+    true,
+  );
+});
+
+test('an item with no signature, or with no log.jsonl, has signatures: []', () => {
+  const ctx = context({
+    'stories/S2-loose/log.jsonl': '{"at":"2026-11-01T00:00:00Z","event":"created","by":"operator"}\n',
+  });
+  assert.deepEqual(record(ctx, 'S-2').signatures, []);
+  assert.deepEqual(record(ctx, 'E-1').signatures, []);
 });
 
 test('an unknown id or a missing item file is an error that names it', () => {

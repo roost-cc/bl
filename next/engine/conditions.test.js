@@ -2,18 +2,25 @@
 // backlog with the uTop flow set.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 import { checkValue } from '../config/check.js';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
 import { itemLockPath } from '../lib/lock.js';
+import { ALLOWED_SIGNERS, sign as sshSign } from '../lib/ssh-signature.js';
+import { DOCUMENT } from '../store/document.js';
+import { itemDir } from '../store/items.js';
+import { LOG, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
+import { signedText } from '../store/signatures.js';
+import { storeWrite } from '../store/write.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { git, tempRepo } from '../test/helpers/git.js';
 import { withEnv } from '../test/helpers/env.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { noReplayPath, replayEnv } from '../test/helpers/replay.js';
+import { ALLOWED_SIGNERS_PATHS, blSign, editDocument, keyPair, signingBacklog } from '../test/helpers/signing.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { snapshot } from '../steps/worktrees.js';
 import { bindConditions, engineRecord } from './conditions.js';
@@ -171,11 +178,173 @@ test('an absent key, an unbound function, and an unknown item throw an error tha
     ['!attributes.owner.startsWith("x")', 'No such key: owner'],
     ['has_capacity()', 'has_capacity() needs an agent box'],
     ['!conflict_free()', 'not bound: conflict_free'],
-    ['signed("Design", "operator")', 'not bound: signed'],
     ['item("S-9").closed', 'there is no item S-9 in the backlog'],
   ]) {
     await assert.rejects(async () => conditions.evaluate(expr, story), { message: `${expr}: ${message}` }, expr);
   }
+  assert.equal(await conditions.evaluate('signed("Design", "operator")', story), false, 'signed() is bound');
+});
+
+// ---- signed() (F-155 D6) ----
+
+const keys = mkTempDir('bl-signed-keys-');
+const signer = keyPair(keys, 'signer');
+const stranger = keyPair(keys, 'stranger');
+const PLAN = 'Implementation Plan';
+const SIGNED = `signed("${PLAN}", "senior-eng")`;
+
+/**
+ * A signing backlog whose `config/allowed_signers` gives the signer's key to senior-eng and the
+ * stranger's key to junior, with one story signed by the signer, and `check(expr)`, which
+ * evaluates `expr` over the story's record.
+ */
+async function signedStory() {
+  const ctx = signingBacklog({
+    allowed: [`senior-eng ${signer.pub}`, `junior ${stranger.pub}`],
+    signingKey: signer.key,
+  });
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle' } }]);
+  const check = (/** @type {string} */ expr) =>
+    bindConditions(ctx, id).evaluate(expr, engineRecord(ctx, ctx.flowSet, recordReader(ctx)(id)));
+  return { ctx, id, check };
+}
+
+test('signed() is true after bl-next sign by the principal, and false with no signature, for another principal, with a forged principal, and after a word changes; a rewrap keeps it true', async () => {
+  const { ctx, id, check } = await signedStory();
+  assert.equal(await check(SIGNED), false, 'no signature');
+  await blSign(ctx, id, PLAN);
+  assert.equal(await check(SIGNED), true, 'signed by senior-eng');
+  assert.equal(await check(`signed("${PLAN}", "junior")`), false, 'junior did not sign');
+  assert.equal(await check('signed("Summary", "senior-eng")'), false, 'another section');
+
+  // An entry that names junior but holds the signer's signature: ssh-keygen -Y verify says no.
+  const [entry] = readJsonl(ctx, itemDir(ctx, id), LOG).filter(({ event }) => event === 'signature');
+  await storeWrite(ctx, { message: 'chore: forge' }, (w) => w.log(id, { ...entry, principal: 'junior' }));
+  assert.equal(await check(`signed("${PLAN}", "junior")`), false, 'a signature by another key');
+
+  editDocument(ctx, id, (text) => text.replace('1. Write it.', '1.  Write\n    it.\n'));
+  assert.equal(await check(SIGNED), true, 'only line breaks and spaces changed');
+  editDocument(ctx, id, (text) => text.replace('Write', 'Read'));
+  assert.equal(await check(SIGNED), false, 'a word changed');
+});
+
+test("signed() of a signature that is not current runs no ssh-keygen: with no ssh-keygen on the PATH it is false, and a current one throws ssh-keygen's error", async () => {
+  const { ctx, id, check } = await signedStory();
+  await blSign(ctx, id, PLAN);
+  const noSshKeygen = { PATH: mkTempDir('bl-no-ssh-keygen-') };
+  await assert.rejects(
+    withEnv(noSshKeygen, () => check(SIGNED)),
+    /ssh-keygen/,
+    'a current signature runs ssh-keygen',
+  );
+  editDocument(ctx, id, (text) => text.replace('Write', 'Read'));
+  assert.deepEqual(
+    recordReader(ctx)(id).signatures.map(({ current }) => current),
+    [false],
+  );
+  assert.equal(await withEnv(noSshKeygen, () => check(SIGNED)), false);
+});
+
+/**
+ * The changes that end while `ssh-keygen -Y verify` runs: `change` gives a file of the story
+ * (`DOCUMENT` or `LOG`) and its new text, from the document, the log, the pair's signature entry
+ * and its signed text; `signed` is signed()'s result.
+ * @typedef {{ document: string, log: string, entry: Record<string, unknown>, plan: string, dir: string }} Now
+ * @type {{ name: string, change: (now: Now) => { file: string, text: string } | null, signed: boolean }[]}
+ */
+const DURING_VERIFY = [
+  { name: 'no change', change: () => null, signed: true },
+  {
+    name: 'a section edit',
+    change: ({ document }) => ({ file: DOCUMENT, text: document.replace('Write it', 'Read it') }),
+    signed: false,
+  },
+  {
+    name: 'a newer signature of the pair with a stale digest',
+    change: ({ log, entry }) => appended(log, { ...entry, sha256: '0'.repeat(64) }),
+    signed: false,
+  },
+  {
+    name: 'a newer signature of the pair by another key',
+    change: ({ log, entry, plan, dir }) => appended(log, { ...entry, sig: sshSign(dir, stranger.key, plan) }),
+    signed: false,
+  },
+  {
+    name: 'a newer signature of the pair with the same signature',
+    change: ({ log, entry }) => appended(log, entry),
+    signed: true,
+  },
+  {
+    name: 'a newer signature of another pair',
+    change: ({ log, entry }) => appended(log, { ...entry, principal: 'junior', sha256: '0'.repeat(64) }),
+    signed: true,
+  },
+];
+
+/** The log `log` with `entry` appended as a newer entry. */
+function appended(log, entry) {
+  return { file: LOG, text: `${log}${JSON.stringify({ ...entry, at: '2999-01-01T00:00:00Z' })}\n` };
+}
+
+for (const { name, change, signed } of DURING_VERIFY) {
+  test(`signed_rechecks_newest_entry_after_verify, signed_rechecks_section_after_verify: with ${name} while ssh-keygen -Y verify runs, signed() is ${signed}`, async () => {
+    const { ctx, id, check } = await signedStory();
+    await blSign(ctx, id, PLAN);
+    const real = (process.env.PATH ?? '')
+      .split(':')
+      .map((dir) => join(dir, 'ssh-keygen'))
+      .find((file) => existsSync(file));
+    assert.ok(real, 'ssh-keygen is on the PATH');
+    const target = (/** @type {string} */ file) => join(ctx.backlogDir, itemDir(ctx, id).path, file);
+    const [entry] = readJsonl(ctx, itemDir(ctx, id), LOG).filter(({ event }) => event === 'signature');
+    const document = readFileSync(target(DOCUMENT), 'utf8');
+    const plan = /** @type {string} */ (signedText(document, PLAN));
+    const changed = change({ document, log: readFileSync(target(LOG), 'utf8'), entry, plan, dir: ctx.backlogDir });
+    // An ssh-keygen that writes the change, then runs the real one.
+    const bin = mkTempDir('bl-changing-ssh-keygen-');
+    const staged = join(bin, 'staged');
+    const copy = changed ? `[ "$2" = verify ] && cp '${staged}' '${target(changed.file)}'\n` : '';
+    if (changed) writeFileSync(staged, changed.text);
+    writeFileSync(join(bin, 'ssh-keygen'), `#!/bin/sh\n${copy}exec '${real}' "$@"\n`, { mode: 0o755 });
+    assert.equal(await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => check(SIGNED)), signed);
+    if (changed) assert.equal(readFileSync(target(changed.file), 'utf8'), changed.text, 'the change ran during verify');
+  });
+}
+
+test('signed() of a current signature throws when the backlog has no config/allowed_signers', async () => {
+  const { ctx, id, check } = await signedStory();
+  await blSign(ctx, id, PLAN);
+  git(ctx.backlogDir, 'rm', '-q', ALLOWED_SIGNERS);
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'drop allowed_signers');
+  await assert.rejects(check(SIGNED), { message: `${SIGNED}: signed(): no config/allowed_signers in the backlog` });
+});
+
+for (const { name, make, file } of ALLOWED_SIGNERS_PATHS) {
+  test(`allowed_signers_requires_file_for_sign_and_signed: with config/allowed_signers as ${name}, ${file ? 'bl-next sign commits and signed() is true' : 'bl-next sign refuses and signed() throws'}`, async () => {
+    const { ctx, id, check } = await signedStory();
+    await blSign(ctx, id, PLAN);
+    make(ctx.backlogDir);
+    if (file) {
+      assert.equal(await check(SIGNED), true);
+      await blSign(ctx, id, PLAN);
+      return;
+    }
+    const base = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+    await assert.rejects(blSign(ctx, id, PLAN), {
+      message: "no config/allowed_signers in the backlog: bl sign finds the signer's principal there",
+    });
+    assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), base);
+    await assert.rejects(check(SIGNED), { message: `${SIGNED}: signed(): no config/allowed_signers in the backlog` });
+  });
+}
+
+test('signed() reads config/allowed_signers at each check: after a commit removes the signer, it is false (Decision A4)', async () => {
+  const { ctx, id, check } = await signedStory();
+  await blSign(ctx, id, PLAN);
+  assert.equal(await check(SIGNED), true);
+  writeFileSync(join(ctx.backlogDir, ALLOWED_SIGNERS), `junior ${stranger.pub}\n`);
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'remove senior-eng', '--', ALLOWED_SIGNERS);
+  assert.equal(await check(SIGNED), false);
 });
 
 // ---- shop predicates (F-140 D7) ----

@@ -46,6 +46,9 @@ const RECORD_REF = { $ref: `${DEF_REF}Record` };
 const BOOL = { type: 'boolean' };
 const TIMESTAMP = 'google.protobuf.Timestamp';
 
+/** The string formats that CEL reads as a timestamp: JSON Schema's, and the store's (`config/check.js`). */
+const TIMESTAMP_FORMATS = ['date-time', 'utc-timestamp'];
+
 /** A map's values, each through `f`. */
 const mapValues = (object, f) => Object.fromEntries(Object.entries(object).map(([k, v]) => [k, f(v)]));
 
@@ -81,7 +84,7 @@ function shapeOf(node) {
   }
   switch (node.type) {
     case 'string':
-      return { kind: node.format === 'date-time' ? 'timestamp' : 'string' };
+      return { kind: TIMESTAMP_FORMATS.includes(node.format) ? 'timestamp' : 'string' };
     case 'integer':
       return { kind: 'int' };
     case 'number':
@@ -104,7 +107,7 @@ function shapeOf(node) {
 const SCALAR_TYPES = { string: 'string', timestamp: TIMESTAMP, int: 'int', double: 'double', bool: 'bool', dyn: 'dyn' };
 
 /**
- * The CEL type of a schema node (D6): `string`, a `date-time` string as
+ * The CEL type of a schema node (D6): `string`, a `date-time` or `utc-timestamp` string as
  * `google.protobuf.Timestamp`, `int`, `double`, `bool`, `list<T>`, a `$ref`
  * as the `$defs` entry's name, an object with schema-typed
  * `additionalProperties` as `map<string, T>`, and anything else as `dyn`.
@@ -133,7 +136,7 @@ function dynValue(value) {
 
 /**
  * A JSON value as CEL takes it, by the schema node it has: an integer
- * becomes a `BigInt`, a `date-time` string a `Date`, and a named object an
+ * becomes a `BigInt`, a timestamp string a `Date`, and a named object an
  * instance of its class. `null` stays `null`.
  * @param {SchemaNode} node
  * @param {unknown} value
@@ -356,6 +359,7 @@ const SELF_TEST_RECORD = {
   deferred: [],
   checkboxes: {},
   gates: [],
+  signatures: [],
   change: '',
 };
 

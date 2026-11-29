@@ -51,7 +51,16 @@ import {
 import { dirName, formatId, parseId } from './ids.js';
 import { ATTRIBUTES, STATE, checkAttributes, checkState, faultText, jsonFile, jsonText } from './item-json.js';
 import { backlogText, idPrefixes, itemDefinition, itemDir, nextNumber, typeDir } from './items.js';
-import { LOG, USAGE, appendLine, checkLogLine, checkStatusAndLog, checkUsageEntry, jsonlFile } from './jsonl.js';
+import {
+  LOG,
+  USAGE,
+  appendLine,
+  checkLogLine,
+  checkStatusAndLog,
+  checkUsageEntry,
+  jsonlFile,
+  lastState,
+} from './jsonl.js';
 import * as sections from './sections.js';
 
 /**
@@ -322,7 +331,7 @@ function checkItem(ctx, item, read, exists) {
   const rule =
     state.value === undefined || log.entries === undefined
       ? []
-      : findingsOf(STATE, checkStatusAndLog(state.value, log.entries.at(-1)));
+      : findingsOf(STATE, checkStatusAndLog(state.value, lastState(log.entries)));
   return [
     ...missing,
     ...documentFindings,

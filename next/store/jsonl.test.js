@@ -8,8 +8,11 @@ import {
   checkLogItems,
   checkStatusAndLog,
   checkUsageEntry,
+  lastState,
+  newest,
   parseJsonl,
   readJsonl,
+  STATE_EVENTS,
 } from './jsonl.js';
 
 const AT = '2026-11-14T13:08:57Z';
@@ -47,6 +50,14 @@ const EVENTS = {
     from_status: 'checked',
     note: "no longer in the story flow: the status 'checked', the status 'review'",
   },
+  signature: {
+    at: AT,
+    event: 'signature',
+    section: 'Implementation Plan',
+    principal: 'senior-eng',
+    sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    sig: '-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQ==\n-----END SSH SIGNATURE-----\n',
+  },
 };
 
 /** The usage entry of `examples/backlog/features/F131-…/usage.jsonl`. */
@@ -63,7 +74,7 @@ const USAGE = {
 /** The rule and path of each fault. */
 const rules = (faults) => faults.map(({ rule, path }) => `${rule} ${path}`);
 
-test('log-entry.schema.json accepts each of the six events with its fields, and the optional fields left out', () => {
+test('log-entry.schema.json accepts each of the seven events with its fields, and the optional fields left out', () => {
   for (const [event, entry] of Object.entries(EVENTS)) assert.deepEqual(checkLogEntry(entry), [], event);
   const minimal = [
     { at: AT, event: 'created', by: 'S-12' },
@@ -86,6 +97,7 @@ test('log-entry.schema.json rejects an unknown event, a missing required field, 
     force: 'note',
     outcome: 'box',
     reset: 'note',
+    signature: 'sig',
   };
   for (const [event, field] of Object.entries(missing)) {
     const { [field]: _dropped, ...entry } = EVENTS[/** @type {keyof EVENTS} */ (event)];
@@ -99,6 +111,55 @@ test('log-entry.schema.json rejects an unknown event, a missing required field, 
   const { entry: _entry, ...neither } = EVENTS.flow_start;
   assert.ok(rules(checkLogEntry(neither)).includes('oneOf '));
   assert.ok(rules(checkLogEntry({ ...EVENTS.flow_start, resume: true })).includes('oneOf '));
+});
+
+test('a signature entry needs each field of F-155 D2, no other field, and a sha256 of 64 lowercase hex digits', () => {
+  for (const field of ['at', 'section', 'principal', 'sha256', 'sig']) {
+    const { [field]: _dropped, ...entry } = EVENTS.signature;
+    assert.deepEqual(rules(checkLogEntry(entry)), [`required /${field}`], `without ${field}`);
+  }
+  assert.deepEqual(rules(checkLogEntry({ ...EVENTS.signature, by: 'operator' })), ['additionalProperties /by']);
+  const hex = EVENTS.signature.sha256;
+  for (const sha256 of [hex.toUpperCase(), hex.slice(1), `${hex}0`, `${hex.slice(1)}g`, '']) {
+    assert.deepEqual(rules(checkLogEntry({ ...EVENTS.signature, sha256 })), ['pattern /sha256'], sha256);
+  }
+  for (const field of ['section', 'principal']) {
+    assert.deepEqual(rules(checkLogEntry({ ...EVENTS.signature, [field]: '' })), [`minLength /${field}`], field);
+  }
+  assert.deepEqual(rules(checkLogEntry({ ...EVENTS.signature, sig: 'not armored' })), ['pattern /sig']);
+  const [fault] = checkLogEntry({ ...EVENTS.signature, sha256: 'x' });
+  assert.equal(fault.path, '/sha256');
+  assert.match(fault.message, /pattern/);
+});
+
+test('newest gives the newest entry of the named events that passes where, or undefined', () => {
+  const sign = (section, principal) => ({ ...EVENTS.signature, section, principal });
+  const a = sign('Plan', 'alice');
+  const b = sign('Plan', 'bob');
+  const a2 = sign('Plan', 'alice');
+  const entries = [EVENTS.created, a, EVENTS.flow_start, b, a2, EVENTS.outcome];
+  assert.equal(newest(entries, ['signature']), a2);
+  assert.equal(
+    newest(entries, ['signature'], (entry) => entry.principal === 'bob'),
+    b,
+  );
+  assert.equal(newest(entries, ['created', 'flow_start']), EVENTS.flow_start);
+  assert.equal(
+    newest(entries, ['signature'], (entry) => entry.principal === 'chad'),
+    undefined,
+  );
+  assert.equal(newest(entries, ['reset']), undefined);
+  assert.equal(newest([], STATE_EVENTS), undefined);
+});
+
+test('lastState is newest of the six state events, so a signature entry after them changes nothing', () => {
+  assert.deepEqual([...STATE_EVENTS], ['created', 'flow_start', 'flow_end', 'force', 'outcome', 'reset']);
+  for (const event of STATE_EVENTS) {
+    const entry = EVENTS[/** @type {keyof EVENTS} */ (event)];
+    assert.equal(lastState([EVENTS.created, entry, EVENTS.signature, EVENTS.signature]), entry, event);
+  }
+  assert.equal(lastState([EVENTS.signature]), undefined);
+  assert.equal(lastState([]), undefined);
 });
 
 /** Timestamps that are not a real moment in UTC, or not in the ISO 8601 UTC form. */
@@ -286,5 +347,5 @@ test('the status and log rule fails for each case of D8', () => {
     'status-and-log /run',
   ]);
   const [fault] = checkStatusAndLog({ status: 'review', run: 'idle' }, stop);
-  assert.equal(fault.message, 'after the last log entry, a flow_end, status must be "done", not "review"');
+  assert.equal(fault.message, 'after the newest state entry, a flow_end, status must be "done", not "review"');
 });

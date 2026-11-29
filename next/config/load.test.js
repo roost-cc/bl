@@ -92,6 +92,14 @@ test('an unknown top-level key in backlog.yaml is a fault that names backlog.yam
   ]);
 });
 
+test("signing_key (F-155 D4) in the operator's config.yaml loads, and a value that is no string is a fault", () => {
+  const shop = 'color_scheme: mocha\nlanguage: en\nrepos: {}\n';
+  const dirs = fixture({ 'backlog/backlog.yaml': shop, '.config/bl/config.yaml': 'signing_key: git\n' });
+  assert.equal(load(dirs).scope(null).signing_key, 'git');
+  const bad = fixture({ 'backlog/backlog.yaml': shop, '.config/bl/config.yaml': 'signing_key: 3\n' });
+  assert.deepEqual(faultLines(bad), ['~/.config/bl/config.yaml: /signing_key: type: must be string']);
+});
+
 test('work_types and graphs (F-148 D1) come through scope(null)', () => {
   const dirs = fixture({
     'backlog/backlog.yaml': `color_scheme: mocha

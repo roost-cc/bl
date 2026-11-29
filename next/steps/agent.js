@@ -25,12 +25,12 @@
  *   configuration does not have.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { adapterOf } from '../adapters/index.js';
 import { AGENT_OUTCOMES } from '../config/load.js';
 import { renderAsync } from '../config/template.js';
-import { STAGING_DIR } from '../lib/staging.js';
+import { makeStagingDir } from '../lib/staging.js';
 import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { now } from '../store/write.js';
@@ -96,9 +96,7 @@ function fileFor(value, type, what, box) {
 export async function runSession(ctx, { profile, prompt, schema, mode, session = null }) {
   const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
   const outcomeSchema = /** @type {import('../config/load.js').OutcomeSchema} */ (ctx.config.schema(schema));
-  const staging = join(ctx.backlogDir, STAGING_DIR);
-  mkdirSync(staging, { recursive: true });
-  const dir = mkdtempSync(join(staging, 'agent-'));
+  const dir = makeStagingDir(ctx.backlogDir, 'agent-');
   try {
     const promptPath = join(dir, 'prompt.md');
     const schemaPath = join(dir, schema);

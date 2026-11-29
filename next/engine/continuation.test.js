@@ -13,7 +13,7 @@ import { wayOn } from './continuation.js';
 /** An `outcome` log entry for `box`. */
 const outcome = (box, value = 'success') => ({ event: 'outcome', box, outcome: value });
 
-/** A story with `state`, its item, and wayOn of it after the last log entry `last`. */
+/** A story with `state`, its item, and wayOn of it after the newest state entry `last`. */
 async function way(ctx, state, last = undefined) {
   const [id] = await createItems(ctx, [{ type: 'story', state }]);
   return wayOn(ctx, itemDir(ctx, id), state, last);

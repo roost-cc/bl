@@ -18,6 +18,13 @@
  *     snapshot, as in a gate, `worktree_unchanged()` throws.
  *     `has_capacity()` is true when an entry of the box's `agents` has
  *     capacity (`firstWithCapacity`, F-141 D7); outside an agent box it throws.
+ *     `signed(section, principal)` takes the pair's newest `signature` entry
+ *     of the item's log (`newestSignatures`, F-155 D6): with none, or one that
+ *     is not current for the document's text now (`currentText`, D-16), it is
+ *     false and runs no `ssh-keygen`. Otherwise it throws when the backlog has
+ *     no `config/allowed_signers` (Decision A4, D-496), and else is the result
+ *     of `ssh-keygen -Y verify` (`verify`), which reads that file anew, while
+ *     the entry is still the pair's newest and current when `verify` returns.
  *     A shop predicate runs its top-level plugin with `runPredicate`, in the
  *     backlog root, with the item's command view plus `args`: `0`, `1`, … to
  *     the call's arguments as plain JSON (`fromCelValue`; F-140 D7, Decision
@@ -32,14 +39,18 @@
 
 import { closeSync, openSync } from 'fs';
 import { bindCel, fromCelValue, UNBOUND } from '../config/cel.js';
+import { ALLOWED_SIGNERS, hasAllowedSigners, verify } from '../lib/ssh-signature.js';
 import { firstWithCapacity } from '../steps/capacity.js';
 import { runPredicate } from '../steps/plugin.js';
 import { commandView } from '../steps/view.js';
 import { changed, clean } from '../steps/worktrees.js';
+import { DOCUMENT } from '../store/document.js';
 import { childrenOf, graphValues } from '../store/graphs.js';
 import { readState } from '../store/item-json.js';
-import { itemDir, printedType } from '../store/items.js';
+import { backlogText, existingItem, itemDir, printedType } from '../store/items.js';
+import { LOG, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
+import { currentText, newestSignatures } from '../store/signatures.js';
 import { readRunState } from './run-state.js';
 
 /**
@@ -137,6 +148,25 @@ export function bindConditions(ctx, id, { tty, current, repos = [], snapshot, ag
         .filter((child) => printedType(ctx, child) === type)
         .map((child) => itemRecord(ctx, child, current)),
     has_terminal: () => hasTerminal(tty),
+    signed: (section, principal) => {
+      const item = existingItem(ctx, id);
+      // The pair's newest signature entry (undefined for none) and its current text (null when it is not current).
+      const read = () => {
+        const newest = newestSignatures(readJsonl(ctx, item, LOG)).find(
+          (signature) => signature.section === section && signature.principal === principal,
+        );
+        const text = newest && currentText(newest, backlogText(ctx, `${item.path}/${DOCUMENT}`) ?? '');
+        return { entry: newest, signed: text ?? null };
+      };
+      const { entry, signed } = read();
+      if (entry === undefined || signed === null) return false;
+      if (!hasAllowedSigners(ctx.backlogDir)) throw new Error(`signed(): no ${ALLOWED_SIGNERS} in the backlog`);
+      if (!verify(ctx.backlogDir, String(entry.sig), ALLOWED_SIGNERS, principal, signed)) return false;
+      // A commit that ends while ssh-keygen runs (a section edit, a newer signature) can make the result stale:
+      // read again, and keep it only for the same signature of the same text.
+      const after = read();
+      return after.entry?.sig === entry.sig && after.signed === signed;
+    },
     predicate: (name, args) => {
       const itemCtx = { ...ctx, id, record: itemRecord(ctx, id, current) };
       const plugin = ctx.config.scope(null).plugin_registry.predicates[name];
