@@ -34,7 +34,7 @@ const ctx = {
       busy: { adapter: 'replay', env: { REPLAY_SCRIPT: scriptWith('{ available: false, message: quota }') } },
       quiet: { adapter: 'replay', env: { REPLAY_SCRIPT: scriptWith('{ available: false }') } },
       open: { adapter: 'replay', env: { REPLAY_SCRIPT: scriptWith(undefined) } },
-      unbuilt: { adapter: 'claude' },
+      unbuilt: { adapter: 'nope' },
     }),
   },
 };
@@ -50,7 +50,7 @@ test('capacityOf gives the capacity that the profile adapter gives', async () =>
     windows: [],
   });
   assert.equal(/** @type {any} */ (await withReplay(() => capacityOf(ctx, 'open'))).available, true);
-  await assert.rejects(async () => capacityOf(ctx, 'unbuilt'), { message: 'the claude adapter is not built yet' });
+  await assert.rejects(async () => capacityOf(ctx, 'unbuilt'), { message: 'the nope adapter is not built yet' });
 });
 
 test('firstWithCapacity stops at the first entry with capacity, and gives the reason for each entry it passed', async () => {

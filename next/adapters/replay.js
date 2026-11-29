@@ -80,19 +80,21 @@ async function capacity(profile) {
  * @param {'--session-id'|'--resume'} flag
  * @returns {(launch: Launch, id: string) => Promise<import('./launch.js').Session>}
  */
-const session = (run, flag) => async (launch, id) =>
-  await runSession(PROGRAM, run, launch, {
-    args: [
-      flag,
-      id,
-      '--schema',
-      run.schemaPath,
-      '--result',
-      run.resultPath,
-      ...(launch.tty === null ? [] : ['--interactive']),
-    ],
-    input: run.prompt,
-  });
+function replaySession(run, flag) {
+  return async (launch, id) =>
+    await runSession(PROGRAM, run, launch, {
+      args: [
+        flag,
+        id,
+        '--schema',
+        run.schemaPath,
+        '--result',
+        run.resultPath,
+        ...(launch.tty === null ? [] : ['--interactive']),
+      ],
+      input: run.prompt,
+    });
+}
 
 /**
  * A new session: its id is made here and given to `run.onSession` before
@@ -100,14 +102,14 @@ const session = (run, flag) => async (launch, id) =>
  * @param {AgentRun} run
  * @returns {Promise<Ended>}
  */
-const start = async (run) => await startSession(PROGRAM, run, session(run, '--session-id'));
+const start = async (run) => await startSession(PROGRAM, run, replaySession(run, '--session-id'));
 
 /**
  * The session `run.session`, continued after its last finished turn.
  * @param {AgentRun} run
  * @returns {Promise<Ended>}
  */
-const resume = async (run) => await resumeSession(PROGRAM, run, session(run, '--resume'));
+const resume = async (run) => await resumeSession(PROGRAM, run, replaySession(run, '--resume'));
 
 /** @type {Adapter} */
 export const replay = Object.freeze({ faults, capacity, start, resume });

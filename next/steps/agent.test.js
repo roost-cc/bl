@@ -10,8 +10,11 @@ import assert from 'node:assert/strict';
 import { KINDS } from '../config/kinds.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
+import { withEnv } from '../test/helpers/env.js';
+import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { faultLines, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { tempRepo } from '../test/helpers/git.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
 import { agent, agentRunOf, checkAgentBoxes, EFFORT_LEVELS, renderPrompt } from './agent.js';
 import { STEPS } from './index.js';
 
@@ -71,17 +74,21 @@ test('inherited profile names are configuration faults for boxes', () => {
   );
 });
 
-test('checkAgentBoxes gives no fault for a profile whose adapter is not built yet: the step crashes on it', () => {
-  // The uTop flow set lists claude, claude-opus and codex, whose adapters F-154 builds.
+test("checkAgentBoxes gives each fault of a profile's adapter, and none for an adapter that is not built yet", () => {
+  // The uTop flow set lists claude, claude-opus and codex; codex is not built yet, so the step crashes on it.
   const { config, flowSet } = engineBacklog({}, undefined, { ...UTOP_STEPS, agent });
-  const faults = checkAgentBoxes(config, flowSet);
-  assert.ok(faults.length > 0, 'the fixture has no file for most of the uTop prompts');
-  assert.deepEqual(
-    faults.filter(
+  const profileFaults = () =>
+    checkAgentBoxes(config, flowSet).filter(
       ({ message }) => !/^the (prompt|schema) file config\/(prompts|schemas)\/\S+ does not exist$/.test(message),
-    ),
-    [],
-  );
+    );
+  assert.deepEqual(withEnv({ PATH: fakeAgentPath('claude') }, profileFaults), []);
+  // With no claude on the PATH, each claude profile is a fault at start (D-479).
+  const missing = withEnv({ PATH: mkTempDir('bl-empty-path-') }, profileFaults);
+  assert.ok(missing.length > 0);
+  assert.deepEqual([...new Set(missing.map(({ message }) => message))].sort(), [
+    "the profile 'claude': claude is not on the PATH",
+    "the profile 'claude-opus': claude is not on the PATH",
+  ]);
 });
 
 test('agentRunOf gives the adapter the permissions and dirs of permissionsOf, in the first worktree', async () => {

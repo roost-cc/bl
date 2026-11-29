@@ -76,7 +76,9 @@ test('ADAPTERS holds replay, and an adapter that is not built is a crash', () =>
   assert.equal(ADAPTERS.replay, replay);
   assert.ok(Object.isFrozen(ADAPTERS));
   assert.equal(adapterOf({ adapter: 'replay' }), replay);
-  assert.throws(() => adapterOf({ adapter: 'claude' }), { message: 'the claude adapter is not built yet' });
+  assert.throws(() => adapterOf(/** @type {any} */ ({ adapter: 'nope' })), {
+    message: 'the nope adapter is not built yet',
+  });
 });
 
 test('faults gives one fault for a model, none without one', () => {
