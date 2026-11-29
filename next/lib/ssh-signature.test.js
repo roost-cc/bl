@@ -63,14 +63,17 @@ test('sign gives an armored signature that verify accepts for its principal and 
   assert.deepEqual(staged(dir), []);
 });
 
-test('principalsOf gives the principals of the key lines, and [] for a key on no line', () => {
+test('principalsOf gives the principals of the first line of the key, and [] for a key on no line', () => {
   const dir = backlog([`senior-eng namespaces="bl-section" ${signer.pub}`]);
   assert.deepEqual(principalsOf(dir, sign(dir, signer.key, MESSAGE), ALLOWED), ['senior-eng']);
   assert.deepEqual(principalsOf(dir, sign(dir, stranger.key, MESSAGE), ALLOWED), []);
   const both = backlog([`a,b ${signer.pub}`]);
   assert.deepEqual(principalsOf(both, sign(both, signer.key, MESSAGE), ALLOWED), ['a', 'b']);
+  const lines = backlog([`a namespaces="other" ${signer.pub}`, `b ${signer.pub}`]);
+  assert.deepEqual(principalsOf(lines, sign(lines, signer.key, MESSAGE), ALLOWED), ['a']);
   assert.deepEqual(staged(dir), []);
   assert.deepEqual(staged(both), []);
+  assert.deepEqual(staged(lines), []);
 });
 
 for (const { name, make, file } of ALLOWED_SIGNERS_PATHS) {

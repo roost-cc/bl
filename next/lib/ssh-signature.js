@@ -107,8 +107,10 @@ export function sign(backlogDir, keyFile, message) {
 }
 
 /**
- * The principals of `allowedSigners` whose key made `signature`, in the order
- * that `ssh-keygen -Y find-principals` prints them; `[]` for a key on no line.
+ * The principals of the first line of `allowedSigners` that has the key that
+ * made `signature`, in the order that `ssh-keygen -Y find-principals` prints
+ * them; `[]` for a key on no line. A later line of the same key does not
+ * count, and the line's `namespaces` and validity options are not checked.
  * It throws when `allowedSigners` is not a file (`nonmatch`).
  * @param {string} backlogDir
  * @param {string} signature  the armored signature

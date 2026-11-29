@@ -95,7 +95,15 @@ test("with two principals on the key's line, --principal b records b", async () 
  * sign_rejects_principal_not_authorized_for_bl_section: each class of line in config/allowed_signers,
  * and the principal that bl sign records, or none for a refusal. A recorded principal is one for
  * which `verify`, the check of signed(), accepts the committed signature; a refusal matches `refusal`.
+ *
+ * sign_takes_first_key_line_without_principal (Decision A5): without --principal, only the first
+ * line of the key counts. Two lines that verify accepts sign as the first; a first line that verify
+ * refuses makes bl sign refuse and name --principal, also when a later line is valid.
  */
+const FIRST_LINE_REFUSAL = (/** @type {string} */ names) =>
+  new RegExp(
+    `the first line of the key in config/allowed_signers \\(${names}\\) is not valid for the namespace bl-section: name the principal with --principal$`,
+  );
 const AUTHORIZATION = [
   { name: 'an unrestricted line', allowed: [`senior-eng ${signer.pub}`], principal: 'senior-eng' },
   {
@@ -106,7 +114,22 @@ const AUTHORIZATION = [
   {
     name: 'a line restricted to another namespace',
     allowed: [`senior-eng namespaces="other" ${signer.pub}`],
-    refusal: /ssh-keygen -Y verify refuses the signature for senior-eng in the namespace bl-section/,
+    refusal: FIRST_LINE_REFUSAL('senior-eng'),
+  },
+  {
+    name: 'two unrestricted lines of the key, as the first line',
+    allowed: [`a ${signer.pub}`, `b ${signer.pub}`],
+    principal: 'a',
+  },
+  {
+    name: 'a first line restricted to another namespace before an unrestricted line, naming --principal',
+    allowed: [`a namespaces="other" ${signer.pub}`, `b ${signer.pub}`],
+    refusal: FIRST_LINE_REFUSAL('a'),
+  },
+  {
+    name: 'a first line with two principals restricted to another namespace, naming both and --principal',
+    allowed: [`a,b namespaces="other" ${signer.pub}`],
+    refusal: FIRST_LINE_REFUSAL('a, b'),
   },
   {
     name: '--principal of a line restricted to another namespace',
@@ -117,7 +140,7 @@ const AUTHORIZATION = [
   {
     name: 'a line that is valid only from 2999',
     allowed: [`senior-eng valid-after="29990101" ${signer.pub}`],
-    refusal: /on no line|refuses the signature/,
+    refusal: /on no line|is not valid for the namespace bl-section/,
   },
   {
     name: 'an unrestricted line before a line restricted to another namespace',

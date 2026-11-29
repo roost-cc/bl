@@ -188,7 +188,7 @@
         "principal": {
           "type": "string",
           "minLength": 1,
-          "description": "The principal of the key's line in `config/allowed_signers`."
+          "description": "A principal of a line of the key in `config/allowed_signers`: of the first line, or the one that `--principal` names (F-155 Decision A5)."
         },
         "sha256": {
           "type": "string",

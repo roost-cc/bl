@@ -11,10 +11,11 @@
  * 2. `signing_key` is set in the top-level scope, and the backlog has
  *    `config/allowed_signers` (Decision A4);
  * 3. `ssh-keygen` signs the section's signed text (`signedText`, D-16) with
- *    the key, and gives the principals of the key's lines for which
- *    `ssh-keygen -Y verify` accepts the signature, as `signed()` checks it; the
- *    key must be on such a line, and with several principals `--principal`
- *    names one.
+ *    the key. Without `--principal`, the principal is one of the first line
+ *    of the key in `config/allowed_signers` for which `ssh-keygen -Y verify`
+ *    accepts the signature, as `signed()` checks it (Decision A5); with
+ *    several, `--principal` names one. A `--principal` is checked with
+ *    `-Y verify` alone.
  *
  * Then one store write appends `{ at, event: 'signature', section,
  * principal, sha256, sig }` (D2) to the item's log. It reads the section
@@ -56,12 +57,13 @@ const SCHEMA = Object.freeze({
 /**
  * The principal of the signature `signature` of `message`: `wanted` when
  * `verify` accepts the signature for it, or else the one principal of the
- * key's line in `config/allowed_signers` for which `verify` accepts it.
- * `verify` is the check of `signed()`, so a line that `-Y find-principals`
- * matches but `-Y verify` refuses (its `namespaces`, `valid-after` or
- * `valid-before`) gives no principal. `-Y find-principals` can give only the
- * first line of the key, so a `wanted` principal is checked with `verify`
- * alone.
+ * first line of the key in `config/allowed_signers` for which `verify`
+ * accepts it (Decision A5). `-Y find-principals` gives only that first line,
+ * and `bl` does not read the file's lines (Decision A4), so a later line of
+ * the key counts only through `--principal`. `verify` is the check of
+ * `signed()`, so a first line that `-Y verify` refuses (its `namespaces`,
+ * `valid-after` or `valid-before`) gives no principal, and the refusal names
+ * `--principal`.
  * @param {string} backlogDir
  * @param {string} signature
  * @param {string} message  the signed text
@@ -84,7 +86,11 @@ function principalOf(backlogDir, signature, message, wanted) {
     );
   }
   const principals = found.filter(accepts);
-  if (principals.length === 0) throw refused(found.join(', '));
+  if (principals.length === 0) {
+    throw new Error(
+      `the first line of the key in ${ALLOWED_SIGNERS} (${found.join(', ')}) is not valid for the namespace ${NAMESPACE}: name the principal with --principal`,
+    );
+  }
   const listed = principals.join(', ');
   if (principals.length > 1) {
     throw new Error(`the key's line of ${ALLOWED_SIGNERS} names ${listed}: name one with --principal`);
@@ -97,7 +103,10 @@ export const sign = {
   args: {
     id: { help: 'the item' },
     section: { help: 'the section to sign' },
-    '--principal': { metavar: 'name', help: "the principal, when the key's line names several" },
+    '--principal': {
+      metavar: 'name',
+      help: 'the principal, when the first line of the key names several or is not valid',
+    },
   },
   schema: SCHEMA,
   run: async ({ id, section: name, principal: wanted }, ctx) => {
