@@ -6,6 +6,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'child_process';
+import { once } from 'events';
 import { readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { dirname, join } from 'path';
@@ -332,6 +334,26 @@ test('bl-next resume of a session with no outcome says the item waits, and the n
     'the second run went on after the exit',
   );
   assert.deepEqual(stored(ctx, id).state, { status: 'done', run: 'idle' });
+});
+
+test('bl-next resume of a waiting item in a process with no terminal refuses and commits nothing', async () => {
+  const { ctx, id } = await sessionBacklog({ status: 'draft', run: 'waiting: hold' });
+  const base = head(ctx);
+  const home = dirname(ctx.backlogDir);
+  // A detached child is the leader of a new session, so it has no controlling terminal.
+  const child = spawn(process.execPath, [WITH_UTOP_STEPS, 'resume', id], {
+    env: blNextEnv(home, { BL_BACKLOG_DIR: ctx.backlogDir }),
+    cwd: home,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (data) => (stderr += data));
+  const [code] = await once(child, 'close');
+  assert.notEqual(code, 0, stderr);
+  assert.ok(stderr.includes(`${id}: waits at hold; the session needs a terminal`), stderr);
+  assert.equal(head(ctx), base);
+  assert.deepEqual(stored(ctx, id).state, { status: 'draft', run: 'waiting: hold' });
 });
 
 test('bl-next resume --agent <profile> opens the session with that profile', async () => {
