@@ -33,7 +33,7 @@
  *      `has_capacity()` reads the list that the step runs (`agentList`);
  *      a box whose step `waits` (`wait`) runs no step: the invocation ends at
  *      `waiting: <box>`, and the process suspends until an `outcome` entry for
- *      the box is the last log entry (D-32, F-152 D5);
+ *      the box is the newest state entry (D-32, F-152 D5, F-155 A2);
  *   3. an interactive step with no terminal does not start: the invocation
  *      ends `idle` with that box `next` (D-29, F-141 D9);
  *   4. the step from the catalogue (D2), with that `with`, and with
@@ -43,7 +43,7 @@
  *      session id at once (F-141 D8); a note it
  *      gives is printed as `<box>: <note>` and goes first in the box's notes,
  *      so a `flow_end` at this box holds it (F-140 Decision A2);
- *   5. when the item's last log entry is an `outcome` for the box that
+ *   5. when the item's newest state entry is an `outcome` for the box that
  *      `bl outcome` wrote while the step ran, that outcome wins over the
  *      step's, with no post-conditions (D-9); the box's commit then logs a
  *      `flow_start` with `resume` after it, as a resume that follows a logged
