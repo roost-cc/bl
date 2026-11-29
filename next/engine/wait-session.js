@@ -17,7 +17,13 @@
  *      so a second `bl resume` refuses.
  *   3. A new agent session's id goes into `state.json` beside `waiting:
  *      <box>` in a commit of its own, while the run state is still that.
- *   4. The end is one store write: the usage entry of the session, and with
+ *   4. After a `success`, while the item still waits, `bl` checks the step
+ *      gate of the box that the box's `success` arrow leads to (D-416,
+ *      Decision A3). While it fails, the same agent session goes on, with the
+ *      prompt rendered again with `gate: { box, failing }`. Its next result
+ *      decides; a run with no valid result keeps the earlier `success`, and
+ *      the flow then ends at `gated before: <box>`.
+ *   5. The end is one store write: the usage entry of each run, and with
  *      an outcome an `outcome` entry for the box by the operator
  *      (`recordOutcome`) and `state.json` without `session`. An outcome is
  *      recorded only while the run state is still `waiting: <box>` and the
@@ -42,9 +48,11 @@ import { readState } from '../store/item-json.js';
 import { LOG, lastState, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
 import { now } from '../store/write.js';
+import { arrowsFrom, previousOf } from './arrows.js';
 import { engineRecord, hasTerminal } from './conditions.js';
 import { outcomeFor } from './continuation.js';
-import { OUTCOMES } from './flow-set.js';
+import { OUTCOMES, STOP } from './flow-set.js';
+import { stepGate } from './gates.js';
 import { recordOutcome } from './outcome.js';
 import { applyOverrides } from './overrides.js';
 import { parseRun, readRunState } from './run-state.js';
@@ -107,6 +115,8 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       return session === undefined ? rest : { ...rest, session };
     };
     const waiting = () => /** @type {State} */ (readState(ctx, item)).run === `waiting: ${box}`;
+    /** @type {string|null} the agent session: the kept one, or the one that `session` commits */
+    let sessionId = null;
     /** @type {StepContext} */
     const step = /** @type {StepContext} */ ({
       id,
@@ -118,10 +128,12 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       backlogDir: ctx.backlogDir,
       bl: ctx.bl,
       // Its own commit, as the runner's (F-141 D8), and only while the item still waits at the box.
-      session: async ({ profile, id: session }) =>
-        flowWrite(ctx, type, `${id}: ${box} session ${session ?? `of ${profile} did not launch`}`, box, (w) => {
+      session: async ({ profile, id: session }) => {
+        sessionId = session;
+        await flowWrite(ctx, type, `${id}: ${box} session ${session ?? `of ${profile} did not launch`}`, box, (w) => {
           if (waiting()) w.state(id, stateWith(session === null ? undefined : { box, profile, id: session }));
-        }),
+        });
+      },
     });
     const text = await renderPrompt(step, args);
     await preAgent(step);
@@ -136,26 +148,45 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       profile = name;
     }
     const schema = fileFor(args.schema, type, 'schema', box);
-    const ended = await runSession(step, {
-      profile,
-      prompt: text,
-      schema,
-      mode: 'interactive',
-      session: kept?.id ?? null,
-    });
-    const { outcome } = ended;
+    sessionId = kept?.id ?? null;
+    /** @type {import('../adapters/index.js').Usage[]} the usage of each run, in order */
+    const usages = [];
+    /** Run the agent session, a new one or the session `sessionId`, with the prompt `prompt`. */
+    const run = async (/** @type {string} */ prompt) => {
+      const ended = await runSession(step, { profile, prompt, schema, mode: 'interactive', session: sessionId });
+      usages.push(ended.usage);
+      return ended.outcome;
+    };
+    /**
+     * Whether the item still waits at the box for an outcome. The rule of `wayOn` and the runner:
+     * an outcome logged for the box is the newest state entry.
+     */
+    const awaitsOutcome = () => waiting() && outcomeFor(lastState(readJsonl(ctx, item, LOG)), box) === undefined;
+    /** The failing step gate after a `success` of the session, while the item still waits. */
+    const gateAfter = async (/** @type {string|null} */ result) =>
+      result === 'success' && awaitsOutcome()
+        ? await nextGate(ctx, item, flow, box, { catalogue, overrides, repoContexts })
+        : null;
+    let outcome = await run(text);
+    // D-416 (Decision A3): while the step gate after the success arrow fails, the same session goes
+    // on with the failing entries in its prompt. A run with no valid result keeps the earlier success.
+    for (let gate = await gateAfter(outcome); gate !== null;) {
+      const again = await run(await renderPrompt(step, args, { gate }));
+      if (again === null) break;
+      outcome = again;
+      gate = await gateAfter(again);
+    }
     /** @type {Record<string, unknown>[]} */
     const records = [];
     let recorded = false;
     const message = `${id}: ${box} ${outcome ?? 'no outcome'} (the interactive session)`;
     await flowWrite(ctx, type, message, box, (w) => {
-      const usage = { at: now(), step: box, agent: profile, ...ended.usage };
-      w.usage(id, usage);
-      records.push(usage);
-      // The rule of `wayOn` and the runner: an outcome logged for the box is the newest state entry.
-      if (outcome === null || !waiting() || outcomeFor(lastState(readJsonl(ctx, item, LOG)), box) !== undefined) {
-        return;
+      for (const used of usages) {
+        const usage = { at: now(), step: box, agent: profile, ...used };
+        w.usage(id, usage);
+        records.push(usage);
       }
+      if (outcome === null || !awaitsOutcome()) return;
       records.push(recordOutcome(w, id, box, outcome, `the interactive session (${profile})`));
       w.state(id, stateWith(undefined));
       recorded = true;
@@ -166,6 +197,40 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
   } finally {
     release(lock.taken);
   }
+}
+
+/**
+ * The failing step gate of the box that the `success` arrow of the wait box
+ * `box` leads to, through any return nodes (`arrowsFrom`; D-416, F-156 D4), or
+ * `null` when it passes or when that arrow leads to `stop`. A missing arrow is
+ * `null` too: the runner crashes on it when it follows the outcome. As the
+ * runner evaluates the gate: over the committed record with the status that
+ * the walked arrows set (its `current()`), with the entry gates of the
+ * subflows that the arrow enters (`previousOf`), and with the `agents` list of
+ * the box after the overrides (`agentList`, `applyOverrides`). The status gate
+ * of an arrow is not checked here: the runner holds on it (`gated: <to>`).
+ * @param {EngineContext} ctx
+ * @param {Item} item
+ * @param {import('./flow-set.js').Flow} flow
+ * @param {string} box
+ * @param {{ catalogue: Readonly<Record<string, Step>>,
+ *   overrides: readonly import('./overrides.js').Override[], repoContexts: typeof itemRepoContexts }} options
+ * @returns {Promise<{ box: string, failing: string[] }|null>}  the box and its failing entries' texts,
+ *   the `gate` view of the prompt
+ */
+async function nextGate(ctx, item, flow, box, { catalogue, overrides, repoContexts }) {
+  const walked = [...arrowsFrom(flow, box, 'success')];
+  const { from, arrow } = walked[walked.length - 1];
+  if (arrow === undefined || arrow.next === STOP) return null;
+  const node = flow.nodes[arrow.next];
+  const record = readRecord(ctx, item.id);
+  const status = walked.reduce((at, { arrow: walk }) => walk?.status ?? at, record.status);
+  const current = engineRecord(ctx, ctx.flowSet, { ...record, status });
+  const failing = await stepGate(ctx, current, node, previousOf(flow, from), {
+    repos: repoContexts({ ...ctx, id: item.id }),
+    agents: agentList(node, applyOverrides(node, overrides, catalogue)),
+  });
+  return failing.length === 0 ? null : { box: arrow.next, failing: failing.map(({ text }) => text) };
 }
 
 /**

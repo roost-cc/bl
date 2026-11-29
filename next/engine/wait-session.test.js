@@ -9,14 +9,15 @@ import pty from 'node-pty';
 import { ensureLockDir, sessionLockPath } from '../lib/lock.js';
 import { STEPS } from '../steps/index.js';
 import { existingItem, itemDir } from '../store/items.js';
+import { fixtureText } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
-import { replayEnv } from '../test/helpers/replay.js';
+import { replayEnv, repromptingReplay } from '../test/helpers/replay.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { recordOutcome } from './outcome.js';
-import { flowWrite } from './runner.js';
+import { flowWrite, runFlow } from './runner.js';
 import { openSession } from './wait-session.js';
 
 const CATALOGUE = { ...UTOP_STEPS, ...STEPS };
@@ -37,10 +38,45 @@ const taskFlow = (/** @type {string} */ list) =>
     '',
   ].join('\n');
 
+/** The entry of the gated flow's entry gate that the agent of the session makes true. */
+const FIXED = 'title == "Fixed"';
+
+/**
+ * A task flow whose wait box `hold` runs the session of the fixture `operator-session` files, and
+ * whose `success` arrow sets `ready` and enters the subflow `check` at its agent box `look`, of the
+ * defined step `looking`. The entry gate of `check` holds until the task's title is `Fixed` and
+ * its status is `ready`; the code step `agent` adds `has_capacity()` (uTop's
+ * `step_gates`), which reads the `agents` of `look`.
+ */
+const GATED_FLOW = [
+  'flows:',
+  '  task:',
+  '    initial: draft',
+  '    statuses: { draft: {}, ready: {}, done: {}, superseded: {} }',
+  '    entries:',
+  '      run: { from: [draft], start: hold }',
+  '    steps:',
+  '      hold: { use: wait, with: { agents: [replay], prompt: operator-session.md, schema: operator-session.json }, ' +
+    'success: { status: ready, next: check }, failure: { status: superseded, next: stop } }',
+  '      check: { success: { status: done, next: stop }, failure: { status: superseded, next: stop } }',
+  'subflows:',
+  '  check:',
+  '    start: look',
+  '    steps:',
+  '      look: { use: looking, success: { return: success }, failure: { return: failure } }',
+  'defined_steps:',
+  '  looking: { use: agent, with: { agents: [replay], prompt: implement.md, schema: implement.json, mode: headless } }',
+  'step_gates:',
+  `  check: ['${FIXED}', 'status == "ready"']`,
+  '',
+].join('\n');
+
 /** A backlog with the task flow of `list`, and one task that waits at `hold`. */
-async function waitingTask(list = 'replay') {
-  const base = engineBacklog({ 'task.yaml': taskFlow(list) }, undefined, CATALOGUE, {
+async function waitingTask(list = 'replay', flow = taskFlow(list)) {
+  const base = engineBacklog({ 'task.yaml': flow }, undefined, CATALOGUE, {
     'config/prompts/work.md': 'Work {{item_id}} at the wait box\n',
+    // A profile with no capacity: its PATH holds no replay (D-479).
+    'config/agents.yaml': `${fixtureText('agents.yaml')}offline: { adapter: replay, env: { PATH: /nonexistent } }\n`,
   });
   const ctx = { ...base, bl: async (/** @type {string} */ line) => `[${line}]` };
   const [id] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'waiting: hold' } }]);
@@ -73,12 +109,18 @@ const ASK =
 
 /**
  * Run `session-child.js` on the item `id` under a pseudo-terminal, with the replay variables
- * `env`. `until(text)` resolves once the terminal shows `text`; `ended` gives the exit code, the
- * terminal's output and the child's result.
+ * `env`, and the overrides `overrides`. `until(text)` resolves once the terminal shows `text`;
+ * `ended` gives the exit code, the terminal's output and the child's result.
  */
-function sessionUnderPty(/** @type {any} */ ctx, /** @type {string} */ id, /** @type {Record<string, string>} */ env) {
+function sessionUnderPty(
+  /** @type {any} */ ctx,
+  /** @type {string} */ id,
+  /** @type {Record<string, string>} */ env,
+  /** @type {object[]} */ overrides = [],
+) {
   const resultFile = join(mkTempDir('bl-session-pty-'), 'result.json');
-  const term = pty.spawn(process.execPath, [SESSION_CHILD, ctx.backlogDir, id, resultFile], {
+  const args = [SESSION_CHILD, ctx.backlogDir, id, resultFile, JSON.stringify(overrides)];
+  const term = pty.spawn(process.execPath, args, {
     env: { ...process.env, ...env },
     cols: 200,
   });
@@ -179,7 +221,7 @@ test('openSession refuses an item that does not wait, or whose wait box has an o
   assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), before, 'only the commit of the new item');
 });
 
-test("a session that gives success or failure commits its usage, the box's outcome and state.json without session, in one store write", async () => {
+test("a session that gives success or failure commits its usage, the box's outcome and state.json without session, in one store write; at stop no gate check reopens it", async () => {
   for (const outcome of ['success', 'failure']) {
     const { ctx, id } = await waitingTask();
     const session = sessionUnderPty(ctx, id, replayEnv(scriptOf([['^Work T-1 at the wait box', [result(outcome)]]])));
@@ -269,4 +311,73 @@ test('an outcome that bl outcome records during the session wins: the session re
   assert.deepEqual(outcomes, [{ event: 'outcome', box: 'hold', outcome: 'failure', by: 'operator' }]);
   // The run state stayed waiting: hold; the item goes on from the recorded outcome.
   assert.equal(stateAt(ctx, id).run, 'waiting: hold');
+});
+
+/** The first session's entry of the gated flow: the prompt has no gate section, and the result is `success`. */
+const FIRST = /** @type {[string, string[]]} */ ([
+  '^T-1 waits at a wait box(?![\\s\\S]*still fails)',
+  [result('success')],
+]);
+
+/** The match of the prompt whose gate section names `check/look` and the failing entries `failing`. */
+const gatePrompt = (/** @type {string[]} */ failing) =>
+  `The step gate of check/look still fails:${failing.map((text) => `\\n- ${text.replace(/[()]/g, '\\$&')}`).join('')}\\n?$`;
+
+/** The usage entries of two runs of the session, and then the outcome entry `outcome` of `hold`. */
+const twoRunsThen = (/** @type {string} */ id, /** @type {string} */ outcome) => [
+  { item_id: id, ...USAGE },
+  { item_id: id, ...USAGE },
+  { item_id: id, event: 'outcome', box: 'hold', outcome, note: 'the interactive session (replay)', by: 'operator' },
+];
+const withoutAt = (/** @type {any} */ given) => ({
+  ...given,
+  records: given.records.map((/** @type {any} */ { at, ...rest }) => rest),
+});
+
+test('when the step gate after the success arrow fails, the same session goes on with the failing entries in its prompt, and its next success is recorded once the gate passes', async () => {
+  const { ctx, id } = await waitingTask('replay', GATED_FLOW);
+  // The agent commits the title that the entry gate of check asks for (the gate reads the committed record).
+  const doc = `${itemDir(ctx, id).path}/index.md`;
+  const fix = `run: [sh, -c, 'printf "# Fixed\\n" > ${doc} && git -c user.name=t -c user.email=t@t commit -qam fix']`;
+  // Only the title entry of check's gate fails: the status is ready, as hold's success arrow sets
+  // it, and has_capacity() reads the agents of look.
+  const replay = repromptingReplay(scriptOf([FIRST, [gatePrompt([FIXED]), [fix, result('success')]]]));
+  const { code, output, result: given } = await sessionUnderPty(ctx, id, replay.env).ended();
+  assert.equal(code, 0, output);
+  assert.equal(given.error, undefined, output);
+  assert.deepEqual(withoutAt(given), { outcome: 'success', records: twoRunsThen(id, 'success') });
+  // The same agent session: started once, then resumed with the gate in its prompt.
+  const [started, resumed, ...more] = replay.calls();
+  assert.deepEqual([started.slice(0, 1), resumed.slice(0, 2), more], [['--session-id'], ['--resume', started[1]], []]);
+  // The resumed session's prompt matched its entry, whose turns ran.
+  assert.equal(fileAt(ctx, id, 'index.md'), '# Fixed');
+  assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold' });
+  assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), [USAGE, USAGE]);
+  const { item_id: _, ...entry } = twoRunsThen(id, 'success')[2];
+  assert.deepEqual(linesAt(ctx, id, 'log.jsonl').at(-1), entry);
+});
+
+test("the gate check reads the agents that the overrides give the next box, and the resumed session's failure is recorded", async () => {
+  const { ctx, id } = await waitingTask('replay', GATED_FLOW);
+  const replay = repromptingReplay(scriptOf([FIRST, [gatePrompt([FIXED, 'has_capacity()']), [result('failure')]]]));
+  // The override applies to look only (its defined step), not to hold, whose session still runs replay.
+  const overrides = [{ sets: 'agents', value: ['offline'], steps: ['looking'] }];
+  const { code, output, result: given } = await sessionUnderPty(ctx, id, replay.env, overrides).ended();
+  assert.equal(code, 0, output);
+  assert.deepEqual(withoutAt(given), { outcome: 'failure', records: twoRunsThen(id, 'failure') });
+  assert.equal(linesAt(ctx, id, 'log.jsonl').at(-1).outcome, 'failure');
+});
+
+test('a resumed session with no new result records the earlier success, and the invocation that follows it ends at gated before: <box>', async () => {
+  const { ctx, id } = await waitingTask('replay', GATED_FLOW);
+  const log = join(mkTempDir('bl-session-log-'), 'log');
+  const replay = repromptingReplay(scriptOf([FIRST, [gatePrompt([FIXED]), [logTurn(log, 'resumed'), 'exit: 3']]]));
+  const { code, output, result: given } = await sessionUnderPty(ctx, id, replay.env).ended();
+  assert.equal(code, 0, output);
+  assert.equal(readFileSync(log, 'utf8'), 'resumed\n', 'the resumed session ran, with the gate in its prompt');
+  assert.deepEqual(withoutAt(given), { outcome: 'success', records: twoRunsThen(id, 'success') });
+  // What a holder runs when the outcome commit wakes it (F-152 D3): an invocation with resume.
+  const ended = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue: CATALOGUE });
+  assert.deepEqual(ended, { ended: 'gated before: check/look', status: 'ready', outcome: 'success' });
+  assert.equal(stateAt(ctx, id).run, 'gated before: check/look');
 });

@@ -2,10 +2,11 @@
 // that runs it under a pseudo-terminal (F-156 D3): the session at a wait box is interactive, so it
 // needs the process's terminal, which the test process may not have.
 //
-//   node session-child.js <backlog dir> <item id> <result file>
+//   node session-child.js <backlog dir> <item id> <result file> [<overrides as JSON>]
 //
 // It loads the backlog's configuration with `$HOME` the backlog's parent, as `engineBacklog` does,
-// builds the flow set with the real step catalogue, runs the session, and writes its result, or
+// builds the flow set with the real step catalogue, runs the session with the overrides (none by
+// default, `applyOverrides`), and writes its result, or
 // `{ error: <message> }`, as JSON to the result file: its stdout is the terminal. Its `{{#bl}}`
 // runner gives `[<line>]`, as the tests' runner does.
 import { writeFileSync } from 'fs';
@@ -17,7 +18,7 @@ import { existingItem } from '../../store/items.js';
 import { load } from './config-fixture.js';
 import { UTOP_STEPS } from './flow-fixture.js';
 
-const [backlogDir, id, resultFile] = process.argv.slice(2);
+const [backlogDir, id, resultFile, overrides = '[]'] = process.argv.slice(2);
 const home = dirname(backlogDir);
 const config = load({ home, backlogDir, operatorDir: join(home, '.config', 'bl') });
 const catalogue = { ...UTOP_STEPS, ...STEPS };
@@ -27,7 +28,8 @@ const ctx = {
   flowSet: buildFlowSet(config, catalogue, backlogDir),
   bl: async (/** @type {string} */ line) => `[${line}]`,
 };
-const result = await openSession(ctx, existingItem(ctx, id), { catalogue }).catch((error) => ({
+const options = { catalogue, overrides: JSON.parse(overrides) };
+const result = await openSession(ctx, existingItem(ctx, id), options).catch((error) => ({
   error: error.message,
 }));
 writeFileSync(resultFile, JSON.stringify(result));
