@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { ConfigurationFaults } from '../config/check.js';
 import { ensureLockDir, sessionLockPath } from '../lib/lock.js';
 import { STEPS } from '../steps/index.js';
 import { existingItem, itemDir } from '../store/items.js';
@@ -76,7 +77,10 @@ async function waitingTask(list = 'replay', flow = taskFlow(list)) {
   const base = engineBacklog({ 'task.yaml': flow }, undefined, CATALOGUE, {
     'config/prompts/work.md': 'Work {{item_id}} at the wait box\n',
     // A profile with no capacity: its PATH holds no replay (D-479).
-    'config/agents.yaml': `${fixtureText('agents.yaml')}offline: { adapter: replay, env: { PATH: /nonexistent } }\n`,
+    // A profile with a fault: replay takes no model.
+    'config/agents.yaml':
+      `${fixtureText('agents.yaml')}offline: { adapter: replay, env: { PATH: /nonexistent } }\n` +
+      'modelled: { adapter: replay, model: big }\n',
   });
   const ctx = { ...base, bl: async (/** @type {string} */ line) => `[${line}]` };
   const [id] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'waiting: hold' } }]);
@@ -147,6 +151,61 @@ test('with no terminal, openSession throws how to end the wait and writes nothin
       `${id}: waits at hold; the session needs a terminal: run bl resume ${id} on a terminal, ` +
       `or record the outcome with bl outcome ${id} success|failure`,
   });
+  assert.equal(headOf(ctx), before);
+});
+
+/** A task flow whose wait boxes `hold` and `again` both run the defined step `session_step`. */
+const TWO_BOXES_FLOW = [
+  'flows:',
+  '  task:',
+  '    initial: draft',
+  '    statuses: { draft: {}, done: {}, superseded: {} }',
+  '    entries:',
+  '      run: { from: [draft], start: hold }',
+  '    steps:',
+  '      hold: { use: session_step, success: { status: done, next: again }, failure: { status: superseded, next: stop } }',
+  '      again: { use: session_step, success: { next: stop }, failure: { next: stop } }',
+  'defined_steps:',
+  '  session_step: { use: wait, with: { agents: [replay], prompt: work.md, schema: implement.json } }',
+  '',
+].join('\n');
+
+test('openSession_checks_agent_override_before_capacity: an override fault at any box of the defined step throws ConfigurationFaults before the session takes capacity, and writes nothing', async () => {
+  const { ctx, id } = await waitingTask('replay', TWO_BOXES_FLOW);
+  const before = headOf(ctx);
+  const { nodes } = ctx.flowSet.flows.task;
+  const at = (/** @type {string} */ box, /** @type {string} */ fault) =>
+    `${nodes[box].source.path}: the override of with.agents: ${fault}`;
+  const cases = [
+    ['an unknown profile', 'missing', "the profile 'missing' is not in config/agents.yaml"],
+    [
+      'a configured profile with a fault',
+      'modelled',
+      "the profile 'modelled': the replay adapter takes no model, and this profile gives 'big'",
+    ],
+  ];
+  for (const [name, profile, fault] of cases) {
+    const overrides = [{ sets: 'agents', value: [profile], steps: ['session_step'] }];
+    // No terminal: the override is checked first, so no check of a later step runs.
+    await assert.rejects(
+      openSession(ctx, existingItem(ctx, id), { catalogue: CATALOGUE, overrides, tty: '/nonexistent/tty' }),
+      (/** @type {any} */ error) => {
+        assert.ok(error instanceof ConfigurationFaults, `${name}: ${error.stack}`);
+        assert.deepEqual(
+          error.faults.map((/** @type {any} */ f) => `${f.path}: ${f.message}`).sort(),
+          [at('again', fault), at('hold', fault)].sort(),
+          name,
+        );
+        return true;
+      },
+    );
+  }
+  // A defined profile with no fault passes on to the next check.
+  const overrides = [{ sets: 'agents', value: ['offline'], steps: ['session_step'] }];
+  await assert.rejects(
+    openSession(ctx, existingItem(ctx, id), { catalogue: CATALOGUE, overrides, tty: '/nonexistent/tty' }),
+    { message: new RegExp(`^${id}: waits at hold; the session needs a terminal`) },
+  );
   assert.equal(headOf(ctx), before);
 });
 

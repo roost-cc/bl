@@ -12,7 +12,8 @@
  * functions (`steps/agent.js`). The run state stays `waiting: <box>` while it
  * runs.
  *
- *   1. With no terminal, it refuses and writes nothing.
+ *   1. With an override fault (`overrideFaults`, as `runFlow`), or with no
+ *      terminal, it refuses and writes nothing.
  *   2. It holds the session lock of the item (`sessionLockPath`) to its end,
  *      so a second `bl resume` refuses.
  *   3. A new agent session's id goes into `state.json` beside `waiting:
@@ -38,6 +39,7 @@
  * (F-152 D3, D5).
  */
 
+import { ConfigurationFaults } from '../config/check.js';
 import { ensureLockDir, sessionLockPath } from '../lib/lock.js';
 import { release, tryLockOnce } from '../lib/kernel-lock.js';
 import { info } from '../lib/stderr.js';
@@ -54,7 +56,7 @@ import { outcomeFor } from './continuation.js';
 import { OUTCOMES, STOP } from './flow-set.js';
 import { stepGate } from './gates.js';
 import { recordOutcome } from './outcome.js';
-import { applyOverrides } from './overrides.js';
+import { applyOverrides, overrideFaults } from './overrides.js';
 import { parseRun, readRunState } from './run-state.js';
 import { flowWrite } from './runner.js';
 
@@ -85,13 +87,16 @@ import { flowWrite } from './runner.js';
  *   `steps/worktrees.js` by default, a test seam (F-141 D6)
  * @returns {Promise<{ outcome: 'success'|'failure'|null, records: Record<string, unknown>[] }>}
  * @throws {Error} with no write: the run state is not `waiting` at a wait box, or the box has an
- *   outcome already; no terminal; another process holds the session lock; no entry of `agents`
+ *   outcome already; an override fault (`ConfigurationFaults`); no terminal; another process holds the session lock; no entry of `agents`
  *   has capacity
  */
 export async function openSession(ctx, item, { catalogue, overrides = [], tty, repoContexts = itemRepoContexts }) {
   const { id, type } = item;
   const flow = ctx.flowSet.flows[type];
   const box = waitingBox(ctx, item, flow, catalogue);
+  // As `runFlow`: an override is checked at each box it changes before the session takes capacity.
+  const faults = overrideFaults(ctx.config, flow, catalogue, overrides);
+  if (faults.length > 0) throw new ConfigurationFaults(faults, ctx.backlogDir);
   if (!hasTerminal(tty)) {
     throw new Error(
       `${id}: waits at ${box}; the session needs a terminal: run bl resume ${id} on a terminal, ` +
