@@ -5,7 +5,8 @@
  * A planned wait is a box of its own that runs `wait`. The step has no `run`:
  * the runner checks the box's step gate, then commits `waiting: <box>` and a
  * `flow_end`, and the process suspends (`waits`). The step ends with the
- * outcome of an `outcome` entry for the box (`bl outcome`), which the suspend
+ * outcome of an `outcome` entry for the box (`bl outcome`, or the session
+ * that `bl resume` opens at the box, `openSession`), which the suspend
  * loop finds after a wake (`wayOn`, F-152 D2), and the box's arrows say where
  * the flow goes.
  *
