@@ -15,8 +15,11 @@
  *   stdout (D-30); stdin is the terminal too when no input is given.
  * - A spawn that fails after `run.onSession(id)` drops the id again with
  *   `run.onSession(null)` (`startWith`).
+ * - An adapter whose CLI takes the session id from `bl` starts a session with
+ *   `startSession` and continues one with `resumeSession`.
  */
 
+import { randomUUID } from 'crypto';
 import { closeSync, openSync, readFileSync, statSync } from 'fs';
 import { exitStatus, findOnPath, lastLine } from '../lib/child.js';
 import { runScopedChild } from '../lib/process-scope.js';
@@ -100,18 +103,20 @@ export function agentEnv(run) {
 }
 
 /**
- * Run one session of `name`: `program args…` in `run.cwd`, with `input` on
- * stdin when it is given. It closes `launch.tty`.
+ * Run one session of `name`: `program args… <profile args…> tail…` in
+ * `run.cwd`, with `input` on stdin when it is given. It closes `launch.tty`.
  * @param {string} name
  * @param {AgentRun} run
  * @param {Launch} launch
- * @param {{ args: string[], env?: Record<string, string>, input?: string }} command
- *   `env` is the adapter's own variables, under the profile's `env`
+ * @param {{ args: string[], tail?: string[], env?: Record<string, string>, input?: string }} command
+ *   `tail` comes after the profile's `args`, for example `-- <prompt>`; `env` is the adapter's
+ *   own variables, under the profile's `env`
  * @returns {Promise<Session>}
  * @throws {Error} when the session's process scope cannot be stopped
  */
-export async function runSession(name, run, { program, tty }, { args, env = {}, input }) {
+export async function runSession(name, run, { program, tty }, { args, tail = [], env = {}, input }) {
   const command = profileCommand(args, run.profile, { ...agentEnv(run), ...env });
+  command.args.push(...tail);
   const out = tty ?? 'pipe';
   const stdin = input !== undefined ? 'pipe' : (tty ?? 'ignore');
   let ran;
@@ -176,4 +181,34 @@ export async function startWith(run, launch, id, launchSession) {
   const session = await launchSession();
   if (!session.launched) await run.onSession(null);
   return session;
+}
+
+/**
+ * A new session of `name` whose id `bl` makes: a session that cannot launch
+ * (`launchOf`) gives no id; else the id goes to `run.onSession` before
+ * `sessionOf` launches it (`startWith`).
+ * @param {string} name
+ * @param {AgentRun} run
+ * @param {(launch: Launch, id: string) => Promise<Session>} sessionOf  runs the session `id`
+ * @returns {Promise<Ended>}
+ */
+export async function startSession(name, run, sessionOf) {
+  const launch = launchOf(name, run);
+  if ('why' in launch) return notStarted(name, launch.why);
+  const id = randomUUID();
+  return (await startWith(run, launch, id, async () => await sessionOf(launch, id))).ended;
+}
+
+/**
+ * The session `run.session` of `name`, continued. Its id stays kept when it
+ * cannot launch: the session started before.
+ * @param {string} name
+ * @param {AgentRun} run
+ * @param {(launch: Launch, id: string) => Promise<Session>} sessionOf  runs the session `id`
+ * @returns {Promise<Ended>}
+ */
+export async function resumeSession(name, run, sessionOf) {
+  const launch = launchOf(name, run);
+  if ('why' in launch) return notStarted(name, launch.why);
+  return (await sessionOf(launch, /** @type {string} */ (run.session))).ended;
 }

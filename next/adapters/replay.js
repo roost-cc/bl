@@ -15,9 +15,8 @@
  * - The result is the JSON of the result file; the usage is zeros.
  */
 
-import { randomUUID } from 'crypto';
 import { describeExit, runChild } from '../lib/child.js';
-import { launchOf, notOnPath, notStarted, programOf, runSession, startWith } from './launch.js';
+import { notOnPath, programOf, resumeSession, runSession, startSession } from './launch.js';
 import { profileCommand } from './profile.js';
 
 /** @typedef {import('./index.js').Adapter} Adapter */
@@ -75,16 +74,17 @@ async function capacity(profile) {
 }
 
 /**
- * Run one session: `replay <sessionArgs> --schema … --result … [--interactive]`
- * with the prompt on stdin.
+ * The runner of one session: `replay <flag> <id> --schema … --result …
+ * [--interactive]` with the prompt on stdin.
  * @param {AgentRun} run
- * @param {string[]} sessionArgs  `--session-id <id>` or `--resume <id>`
- * @param {Launch} launch
+ * @param {'--session-id'|'--resume'} flag
+ * @returns {(launch: Launch, id: string) => Promise<import('./launch.js').Session>}
  */
-async function session(run, sessionArgs, launch) {
-  return await runSession(PROGRAM, run, launch, {
+const session = (run, flag) => async (launch, id) =>
+  await runSession(PROGRAM, run, launch, {
     args: [
-      ...sessionArgs,
+      flag,
+      id,
       '--schema',
       run.schemaPath,
       '--result',
@@ -93,33 +93,21 @@ async function session(run, sessionArgs, launch) {
     ],
     input: run.prompt,
   });
-}
 
 /**
  * A new session: its id is made here and given to `run.onSession` before
- * `replay` starts (`startWith`). A session that cannot launch (`launchOf`)
- * gives no id.
+ * `replay` starts (`startSession`).
  * @param {AgentRun} run
  * @returns {Promise<Ended>}
  */
-async function start(run) {
-  const launch = launchOf(PROGRAM, run);
-  if ('why' in launch) return notStarted(PROGRAM, launch.why);
-  const id = randomUUID();
-  return (await startWith(run, launch, id, async () => await session(run, ['--session-id', id], launch))).ended;
-}
+const start = async (run) => await startSession(PROGRAM, run, session(run, '--session-id'));
 
 /**
- * The session `run.session`, continued after its last finished turn. Its id
- * stays kept when it cannot launch: the session started before.
+ * The session `run.session`, continued after its last finished turn.
  * @param {AgentRun} run
  * @returns {Promise<Ended>}
  */
-async function resume(run) {
-  const launch = launchOf(PROGRAM, run);
-  if ('why' in launch) return notStarted(PROGRAM, launch.why);
-  return (await session(run, ['--resume', /** @type {string} */ (run.session)], launch)).ended;
-}
+const resume = async (run) => await resumeSession(PROGRAM, run, session(run, '--resume'));
 
 /** @type {Adapter} */
 export const replay = Object.freeze({ faults, capacity, start, resume });
