@@ -28,10 +28,13 @@
  *   5. The end is one store write: the usage entry of each run, and with
  *      an outcome an `outcome` entry for the box by the operator
  *      (`recordOutcome`) and `state.json` without `session`. An outcome is
- *      recorded only while the run state is still `waiting: <box>` and the
- *      item's newest state entry is no `outcome` for the box (`outcomeFor`):
- *      an outcome that `bl outcome` recorded during the session wins (D-9),
- *      and the end write takes `session` out of `state.json` beside it too.
+ *      recorded only while the run state is still `waiting: <box>` and no
+ *      state entry since the session opened ended the wait (`endsWait`): an
+ *      outcome that `bl outcome` recorded during the session wins (D-9), and
+ *      while it is the last entry that ended the wait, the end write takes
+ *      `session` out of `state.json` beside it too. A later wait at the same
+ *      box, after the item went on, is not the session's: it records nothing
+ *      there, keeps no session id there, and checks no gate for it.
  *      While the item waits for an outcome, a session with no valid result
  *      keeps `session`, so the next `bl resume` continues it (D-10), and
  *      never moves on to the next entry of `agents` (agents.md, "The agent
@@ -50,7 +53,7 @@ import { fileFor, keptSession, preAgent, renderPrompt, runSession } from '../ste
 import { agentList, firstWithCapacity } from '../steps/capacity.js';
 import { repoContexts as itemRepoContexts } from '../steps/worktrees.js';
 import { readState } from '../store/item-json.js';
-import { LOG, lastState, readJsonl } from '../store/jsonl.js';
+import { LOG, STATE_EVENTS, lastState, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
 import { now } from '../store/write.js';
 import { arrowsFrom, previousOf } from './arrows.js';
@@ -111,6 +114,9 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
   const lock = tryLockOnce(path, `the session of ${id} at ${box}`);
   if (!('taken' in lock)) throw new Error(`${id}: a session at ${box} runs in process ${lock.holder}`);
   try {
+    // The log as the session opens, read before the check below: a later entry that ends the wait
+    // (`endsWait`) ends the wait that this session serves, and a later visit of the box comes after it.
+    const opened = readJsonl(ctx, item, LOG).length;
     // A session that ended while this one waited for the lock may have moved the item on.
     waitingBox(ctx, item, flow, catalogue, box);
     const node = flow.nodes[box];
@@ -123,11 +129,10 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       return session === undefined ? rest : { ...rest, session };
     };
     const waiting = () => /** @type {State} */ (readState(ctx, item)).run === `waiting: ${box}`;
-    /**
-     * Whether the item still waits at the box for an outcome. The rule of `wayOn` and the runner:
-     * an outcome logged for the box is the newest state entry.
-     */
-    const awaitsOutcome = () => waiting() && outcomeFor(lastState(readJsonl(ctx, item, LOG)), box) === undefined;
+    /** The log entries since the session opened that end the wait: its outcome first, if it has one. */
+    const endings = () => readJsonl(ctx, item, LOG).slice(opened).filter(endsWait);
+    /** Whether the item still waits at the box for the outcome of the wait that the session serves. */
+    const awaitsOutcome = () => waiting() && endings().length === 0;
     /** @type {string|null} the agent session: the kept one, or the one that `session` commits */
     let sessionId = null;
     /** @type {StepContext} */
@@ -194,14 +199,18 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
         w.usage(id, usage);
         records.push(usage);
       }
-      const open = awaitsOutcome();
-      // The item moved on, or it still waits and keeps `session` for the next `bl resume`.
-      if (!waiting() || (open && outcome === null)) return;
+      const ends = endings();
+      const open = waiting() && ends.length === 0;
+      // It still waits, and keeps `session` for the next `bl resume`.
+      if (open && outcome === null) return;
       if (open) {
         records.push(
           recordOutcome(w, id, box, /** @type {string} */ (outcome), `the interactive session (${profile})`),
         );
         recorded = true;
+      } else if (!waiting() || ends.length > 1 || outcomeFor(ends[0], box) === undefined) {
+        // The item moved on: a later wait at the box is not this session's.
+        return;
       }
       // The box has an outcome, the session's or one that `bl outcome` logged during it: no `session` stays.
       w.state(id, stateWith(undefined));
@@ -247,6 +256,15 @@ async function nextGate(ctx, item, flow, box, { catalogue, overrides, repoContex
   });
   return failing.length === 0 ? null : { box: arrow.next, failing: failing.map(({ text }) => text) };
 }
+
+/**
+ * Whether the log entry `entry` ends a wait at a box: a state entry (`STATE_EVENTS`), such as the
+ * box's `outcome` or a later move of the item, but not a `bl force` of a value other than the run
+ * state, which the wait outlasts.
+ * @param {{ event: string, path?: string }} entry
+ * @returns {boolean}
+ */
+const endsWait = (entry) => STATE_EVENTS.includes(entry.event) && (entry.event !== 'force' || entry.path === '/run');
 
 /**
  * The wait box where the item waits: its run state as `bl` reads it is

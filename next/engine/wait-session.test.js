@@ -378,6 +378,69 @@ const withoutAt = (/** @type {any} */ given) => ({
   records: given.records.map((/** @type {any} */ { at, ...rest }) => rest),
 });
 
+/** A task flow whose wait box `hold` has two arrows that both lead back to `hold`. */
+const LOOP_FLOW = [
+  'flows:',
+  '  task:',
+  '    initial: draft',
+  '    statuses: { draft: {}, done: {}, superseded: {} }',
+  '    entries:',
+  '      run: { from: [draft], start: hold }',
+  '    steps:',
+  '      hold: { use: wait, with: { agents: [replay], prompt: work.md, schema: implement.json }, ' +
+    'success: { next: hold }, failure: { next: hold } }',
+  '',
+].join('\n');
+
+test('openSession_does_not_complete_a_later_wait_at_the_same_box: after bl outcome and the flow bring the item back to the box, the session records no outcome, keeps no session id and checks no gate', async () => {
+  // The gated flow whose failure arrow leads back to hold: a gate check after the session's success
+  // would fail and reopen the session.
+  const gatedLoop = GATED_FLOW.replace(
+    'failure: { status: superseded, next: stop } }\n',
+    'failure: { next: hold } }\n',
+  );
+  const cases = [
+    // [the flow, the match of its prompt, the session's script, its answer, the session's result, bl outcome]
+    [LOOP_FLOW, '^Work', ASK, 'yes', 'success', 'success'],
+    [LOOP_FLOW, '^Work', ASK, 'no', 'failure', 'failure'],
+    [LOOP_FLOW, '^Work', ASK, 'yes', 'success', 'failure'],
+    [LOOP_FLOW, '^Work', ASK_NONE, 'yes', null, 'success'],
+    [LOOP_FLOW, '^Work', ASK_NONE, 'yes', null, 'failure'],
+    [gatedLoop, FIRST[0], ASK, 'yes', 'success', 'failure'],
+  ];
+  for (const [flow, prompt, script, answer, outcome, logged] of cases) {
+    const name = `${flow === LOOP_FLOW ? 'loop' : 'gated loop'}: session ${outcome}, bl outcome ${logged}`;
+    const { ctx, id } = await waitingTask('replay', /** @type {string} */ (flow));
+    const replay = repromptingReplay(scriptOf([[/** @type {string} */ (prompt), [/** @type {string} */ (script)]]]));
+    const session = sessionUnderPty(ctx, id, replay.env);
+    await session.until('Ship it? [yes/no]');
+    await flowWrite(ctx, 'task', `${id}: hold ${logged} (bl outcome)`, 'hold', (w) =>
+      recordOutcome(w, id, 'hold', /** @type {string} */ (logged)),
+    );
+    // What the holder runs when the outcome commit wakes it: the arrow leads back to hold.
+    const again = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue: CATALOGUE });
+    assert.equal(/** @type {any} */ (again).ended, 'waiting: hold', name);
+    const later = headOf(ctx);
+    session.term.write(`${answer}\r`);
+    const { code, output, result: given } = await session.ended();
+    assert.equal(code, 0, output);
+    assert.equal(given.error, undefined, `${name}: ${output}`);
+    assert.equal(replay.calls().length, 1, `${name}: no gate check reopened the session`);
+    assert.deepEqual(withoutAt(given), { outcome, records: [{ item_id: id, ...USAGE }] }, name);
+    assert.equal(
+      output.includes(`${id}: the item moved on during the session; nothing recorded`),
+      outcome !== null,
+      `${name}: ${output}`,
+    );
+    // One commit after the later wait began: the usage only, so the later wait keeps its state.
+    assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), later, name);
+    assert.deepEqual(changedAt(ctx, id), ['usage.jsonl'], name);
+    assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold' }, name);
+    const outcomes = linesAt(ctx, id, 'log.jsonl').filter(({ event }) => event === 'outcome');
+    assert.deepEqual(outcomes, [{ event: 'outcome', box: 'hold', outcome: logged, by: 'operator' }], name);
+  }
+});
+
 test('when the step gate after the success arrow fails, the same session goes on with the failing entries in its prompt, and its next success is recorded once the gate passes', async () => {
   const { ctx, id } = await waitingTask('replay', GATED_FLOW);
   // The agent commits the title that the entry gate of check asks for (the gate reads the committed record).
