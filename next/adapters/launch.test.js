@@ -157,7 +157,7 @@ test('a spawn that fails after onSession(id) calls onSession(null)', async () =>
 const START_CASES = [
   ['launched', 'launch', [false, false], 'id-1', null],
   ['spawn failed, rollback', 'not-launched', [false, false], null, null],
-  ['launch rejected, rollback', 'reject', [false, false], null, /^launch failed$/],
+  ['launch rejected: the id stays', 'reject', [false, false], 'id-1', /^launch failed$/],
   ['initial record failed', 'launch', [true, false], null, /^record failed$/],
   [
     'spawn failed, rollback failed',
@@ -166,7 +166,7 @@ const START_CASES = [
     'id-1',
     /^the session id-1 did not start, and its id/,
   ],
-  ['launch rejected, rollback failed', 'reject', [false, true], 'id-1', /^the session id-1 did not start, and its id/],
+  ['launch rejected, a drop would fail: no drop is tried', 'reject', [false, true], 'id-1', /^launch failed$/],
 ];
 
 for (const [name, launches, [recordFails, dropFails], stored, rejection] of START_CASES) {
@@ -198,11 +198,35 @@ for (const [name, launches, [recordFails, dropFails], stored, rejection] of STAR
         (/** @type {Error} */ e) => e,
       );
       assert.match(error.message, rejection);
-      // A failed drop after a rejected launch keeps the launch's error as its cause.
-      if (launches === 'reject' && dropFails) assert.equal(error.cause, launchError);
+      // A rejected launch is thrown as it is.
+      if (launches === 'reject') assert.equal(error, launchError);
     }
     assert.equal(kept, stored, 'the id that the next invocation would resume');
     assert.equal(calls, recordFails ? 0 : 1, 'a failed record launches nothing');
+  });
+}
+
+// A failure after the child started keeps the id; only a failed spawn (`launched: false`) drops it.
+for (const [name, after] of /** @type {const} */ ([
+  ['the child ran, then the launch threw (a scope that cannot be stopped)', 'ran'],
+  ['the launch threw with no session', 'threw'],
+])) {
+  test(`startWith_keeps_id_after_post_spawn_failure: ${name}`, async () => {
+    const s = setup();
+    s.run.profile.env = { ...s.run.profile.env, FAKE_ENV_OUT: s.envOut };
+    const launch = /** @type {import('./launch.js').Launch} */ (launchOf(NAME, s.run));
+    const failure = new Error('could not stop what fake-agent left in x.scope');
+    await assert.rejects(
+      startWith(s.run, launch, 'id-1', async () => {
+        if (after === 'ran') {
+          const session = await runSession(NAME, s.run, launch, { args: [s.run.resultPath] });
+          assert.equal(session.launched, true);
+        }
+        throw failure;
+      }),
+      (e) => e === failure,
+    );
+    assert.deepEqual(s.ids, ['id-1'], 'onSession(null) is never called');
   });
 }
 

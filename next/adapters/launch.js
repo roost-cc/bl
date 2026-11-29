@@ -13,8 +13,9 @@
  * - Headless, the child's stdout and stderr are kept, and stderr is written
  *   to `bl`'s stderr. Interactive, they go to `/dev/tty`, never to `bl`'s
  *   stdout (D-30); stdin is the terminal too when no input is given.
- * - A spawn that fails or a launch that rejects after `run.onSession(id)`
- *   drops the id again with `run.onSession(null)` (`startWith`).
+ * - A spawn that fails after `run.onSession(id)` drops the id again with
+ *   `run.onSession(null)`; a launch that rejects after the spawn keeps it
+ *   (`startWith`).
  * - An adapter whose CLI takes the session id from `bl` starts a session with
  *   `startSession` and continues one with `resumeSession`.
  */
@@ -133,8 +134,8 @@ export function agentEnv(run) {
  *   `-- <prompt>`; `env` is the adapter's own variables, under the profile's `env`; `stdout`
  *   is an open file that the child writes its stdout to, which the caller closes (the event
  *   stream of a headless `codex`)
- * @returns {Promise<Session>}
- * @throws {Error} when the session's process scope cannot be stopped
+ * @returns {Promise<Session>}  a spawn that fails gives `launched: false`
+ * @throws {Error} when the session's process scope cannot be stopped, after the child ran
  */
 export async function runSession(name, run, { program, tty }, { args, tail = [], env = {}, input, stdout }) {
   const command = profileCommand(args, run.profile, { ...agentEnv(run), ...env });
@@ -184,11 +185,13 @@ function endedOf(name, run, r) {
 
 /**
  * A new session whose id `bl` makes: `run.onSession(id)` first, then
- * `launchSession()`. When the spawn fails or `launchSession` rejects, the id
- * is dropped again with `run.onSession(null)` (`dropId`), so no later
- * invocation resumes a session that never started; a rejection is then
- * thrown again. When the first `onSession` throws, `launch.tty` is closed and
- * nothing launches.
+ * `launchSession()`. When the spawn fails (`launched: false`), the id is
+ * dropped again with `run.onSession(null)` (`dropId`), so no later invocation
+ * resumes a session that never started. A rejection of `launchSession` keeps
+ * the id and is thrown again: `startWith` cannot tell whether the child
+ * started (a process scope that cannot be stopped, an adapter's error after
+ * the run), and a session that started stays resumable. When the first
+ * `onSession` throws, `launch.tty` is closed and nothing launches.
  * @param {AgentRun} run
  * @param {Launch} launch
  * @param {string} id
@@ -202,13 +205,7 @@ export async function startWith(run, launch, id, launchSession) {
     if (launch.tty !== null) closeSync(launch.tty);
     throw e;
   }
-  let session;
-  try {
-    session = await launchSession();
-  } catch (e) {
-    await dropId(run, id, e);
-    throw e;
-  }
+  const session = await launchSession();
   if (!session.launched) await dropId(run, id);
   return session;
 }
@@ -217,18 +214,15 @@ export async function startWith(run, launch, id, launchSession) {
  * Drop the id of the session `id`, which did not start: `run.onSession(null)`.
  * When that throws, the store still holds the id, and only the operator can
  * tell the next invocation not to resume it. So the error names the id, with
- * `cause` (the launch's rejection) or the drop's own error as its cause.
+ * the drop's own error as its cause.
  * @param {AgentRun} run
  * @param {string} id
- * @param {unknown} [cause]
  */
-async function dropId(run, id, cause) {
+async function dropId(run, id) {
   try {
     await run.onSession(null);
   } catch (e) {
-    throw new Error(`the session ${id} did not start, and its id could not be dropped: ${e.message}`, {
-      cause: cause ?? e,
-    });
+    throw new Error(`the session ${id} did not start, and its id could not be dropped: ${e.message}`, { cause: e });
   }
 }
 
