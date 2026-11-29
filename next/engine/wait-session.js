@@ -1,0 +1,194 @@
+/**
+ * wait-session.js — the interactive session at a `wait` box (F-156 D3,
+ * Decision A2; flow-config.md, "Interactive session at a `wait` box", D-28,
+ * and "When an interactive session at a `wait` box ends", D-31).
+ *
+ * `bl resume` on a `waiting: <box>` item runs `openSession` in its own
+ * terminal, outside the flow process: a suspended flow process may hold the
+ * item lock meanwhile. The session is the box's `wait` step `with`: its
+ * `agents`, `prompt` and `schema` (Decision A1), after the overrides
+ * (`applyOverrides`). It renders the prompt, runs `bl.pre-agent`, finds the
+ * kept session, and runs the agent as the `agent` step does, through the same
+ * functions (`steps/agent.js`). The run state stays `waiting: <box>` while it
+ * runs.
+ *
+ *   1. With no terminal, it refuses and writes nothing.
+ *   2. It holds the session lock of the item (`sessionLockPath`) to its end,
+ *      so a second `bl resume` refuses.
+ *   3. A new agent session's id goes into `state.json` beside `waiting:
+ *      <box>` in a commit of its own, while the run state is still that.
+ *   4. The end is one store write: the usage entry of the session, and with
+ *      an outcome an `outcome` entry for the box by the operator
+ *      (`recordOutcome`) and `state.json` without `session`. An outcome is
+ *      recorded only while the run state is still `waiting: <box>` and the
+ *      item's newest state entry is no `outcome` for the box (`outcomeFor`):
+ *      an outcome that `bl outcome` recorded during the session wins (D-9).
+ *      A session with no valid result keeps `session`, so the next `bl
+ *      resume` continues it (D-10), and never moves on to the next entry of
+ *      `agents` (agents.md, "The agent step").
+ *
+ * Each commit changes the `HEAD` reflog, so a suspended holder wakes; it
+ * suspends again until the `outcome` entry, then follows the box's arrow
+ * (F-152 D3, D5).
+ */
+
+import { ensureLockDir, sessionLockPath } from '../lib/lock.js';
+import { release, tryLockOnce } from '../lib/kernel-lock.js';
+import { info } from '../lib/stderr.js';
+import { fileFor, keptSession, preAgent, renderPrompt, runSession } from '../steps/agent.js';
+import { agentList, firstWithCapacity } from '../steps/capacity.js';
+import { repoContexts as itemRepoContexts } from '../steps/worktrees.js';
+import { readState } from '../store/item-json.js';
+import { LOG, lastState, readJsonl } from '../store/jsonl.js';
+import { record as readRecord } from '../store/record.js';
+import { now } from '../store/write.js';
+import { engineRecord, hasTerminal } from './conditions.js';
+import { outcomeFor } from './continuation.js';
+import { OUTCOMES } from './flow-set.js';
+import { recordOutcome } from './outcome.js';
+import { applyOverrides } from './overrides.js';
+import { parseRun, readRunState } from './run-state.js';
+import { flowWrite } from './runner.js';
+
+/**
+ * @typedef {import('./conditions.js').EngineContext} EngineContext
+ * @typedef {import('./run-state.js').State} State
+ * @typedef {import('../steps/index.js').Step} Step
+ * @typedef {import('../steps/index.js').StepContext} StepContext
+ * @typedef {import('../store/items.js').Item} Item
+ */
+
+/**
+ * Run the interactive session at the `wait` box where the item `item` waits
+ * (F-156 D3), and give its result and the log and usage entries that its end
+ * commit wrote, each with `item_id`, for `bl resume`'s stream (D-462).
+ * `outcome` is the session's result, `success` or `failure`, or `null` when
+ * the session gave no valid result. A result that the item moved past during
+ * the session is given too, though it is not recorded: the item then goes on
+ * from the outcome that was recorded.
+ * @param {EngineContext} ctx
+ * @param {Item} item
+ * @param {object} options
+ * @param {Readonly<Record<string, Step>>} options.catalogue  the step catalogue (D2)
+ * @param {readonly import('./overrides.js').Override[]} [options.overrides]  the overrides of
+ *   `bl resume --agent` (`applyOverrides`, F-152 D4)
+ * @param {string} [options.tty]  the terminal the session needs (`hasTerminal`), a test seam
+ * @param {typeof itemRepoContexts} [options.repoContexts]  gives the item's repo contexts;
+ *   `steps/worktrees.js` by default, a test seam (F-141 D6)
+ * @returns {Promise<{ outcome: 'success'|'failure'|null, records: Record<string, unknown>[] }>}
+ * @throws {Error} with no write: the run state is not `waiting` at a wait box, or the box has an
+ *   outcome already; no terminal; another process holds the session lock; no entry of `agents`
+ *   has capacity
+ */
+export async function openSession(ctx, item, { catalogue, overrides = [], tty, repoContexts = itemRepoContexts }) {
+  const { id, type } = item;
+  const flow = ctx.flowSet.flows[type];
+  const box = waitingBox(ctx, item, flow, catalogue);
+  if (!hasTerminal(tty)) {
+    throw new Error(
+      `${id}: waits at ${box}; the session needs a terminal: run bl resume ${id} on a terminal, ` +
+        `or record the outcome with bl outcome ${id} ${OUTCOMES.join('|')}`,
+    );
+  }
+  const path = sessionLockPath(ctx.backlogDir, id);
+  ensureLockDir(ctx.backlogDir);
+  const lock = tryLockOnce(path, `the session of ${id} at ${box}`);
+  if (!('taken' in lock)) throw new Error(`${id}: a session at ${box} runs in process ${lock.holder}`);
+  try {
+    // A session that ended while this one waited for the lock may have moved the item on.
+    waitingBox(ctx, item, flow, catalogue, box);
+    const node = flow.nodes[box];
+    const args = /** @type {{ agents: string[], prompt: string|Record<string, string>,
+      schema: string|Record<string, string> }} */ (applyOverrides(node, overrides, catalogue));
+    const agents = /** @type {string[]} */ (agentList(node, args));
+    /** The state the session's commits write: the stored one, with `session` or without it. */
+    const stateWith = (/** @type {State['session']} */ session) => {
+      const { session: _, ...rest } = /** @type {State} */ (readState(ctx, item));
+      return session === undefined ? rest : { ...rest, session };
+    };
+    const waiting = () => /** @type {State} */ (readState(ctx, item)).run === `waiting: ${box}`;
+    /** @type {StepContext} */
+    const step = /** @type {StepContext} */ ({
+      id,
+      type,
+      box,
+      record: engineRecord(ctx, ctx.flowSet, readRecord(ctx, id)),
+      repos: repoContexts({ ...ctx, id }),
+      config: ctx.config,
+      backlogDir: ctx.backlogDir,
+      bl: ctx.bl,
+      // Its own commit, as the runner's (F-141 D8), and only while the item still waits at the box.
+      session: async ({ profile, id: session }) =>
+        flowWrite(ctx, type, `${id}: ${box} session ${session ?? `of ${profile} did not launch`}`, box, (w) => {
+          if (waiting()) w.state(id, stateWith(session === null ? undefined : { box, profile, id: session }));
+        }),
+    });
+    const text = await renderPrompt(step, args);
+    await preAgent(step);
+    const kept = keptSession(step, agents);
+    let profile = kept?.profile;
+    if (profile === undefined) {
+      const { name, passed } = await firstWithCapacity(ctx, agents);
+      if (name === null) {
+        const reasons = passed.map(({ name: other, reason }) => `${other}: ${reason}`).join('; ');
+        throw new Error(`${id}: no entry of agents has capacity: ${reasons}`);
+      }
+      profile = name;
+    }
+    const schema = fileFor(args.schema, type, 'schema', box);
+    const ended = await runSession(step, {
+      profile,
+      prompt: text,
+      schema,
+      mode: 'interactive',
+      session: kept?.id ?? null,
+    });
+    const { outcome } = ended;
+    /** @type {Record<string, unknown>[]} */
+    const records = [];
+    let recorded = false;
+    const message = `${id}: ${box} ${outcome ?? 'no outcome'} (the interactive session)`;
+    await flowWrite(ctx, type, message, box, (w) => {
+      const usage = { at: now(), step: box, agent: profile, ...ended.usage };
+      w.usage(id, usage);
+      records.push(usage);
+      // The rule of `wayOn` and the runner: an outcome logged for the box is the newest state entry.
+      if (outcome === null || !waiting() || outcomeFor(lastState(readJsonl(ctx, item, LOG)), box) !== undefined) {
+        return;
+      }
+      records.push(recordOutcome(w, id, box, outcome, `the interactive session (${profile})`));
+      w.state(id, stateWith(undefined));
+      recorded = true;
+    });
+    if (outcome !== null && !recorded) info(`${id}: the item moved on during the session; nothing recorded`);
+    // The JSON round trip drops the fields that are undefined, as the file does.
+    return { outcome, records: records.map((entry) => ({ item_id: id, ...JSON.parse(JSON.stringify(entry)) })) };
+  } finally {
+    release(lock.taken);
+  }
+}
+
+/**
+ * The wait box where the item waits: its run state as `bl` reads it is
+ * `waiting: <box>` (of `expected`, when given), the box's step `waits`, and
+ * the item's newest state entry is no `outcome` for it.
+ * @param {EngineContext} ctx
+ * @param {Item} item
+ * @param {import('./flow-set.js').Flow} flow
+ * @param {Readonly<Record<string, Step>>} catalogue
+ * @param {string} [expected]
+ * @returns {string}
+ * @throws {Error} that names the run state, or the outcome the box has
+ */
+function waitingBox(ctx, item, flow, catalogue, expected) {
+  const run = readRunState(ctx, item.id, /** @type {State} */ (readState(ctx, item)));
+  const { kind, arg: box } = parseRun(run);
+  const node = flow.nodes[box];
+  const waits = kind === 'waiting' && node !== undefined && catalogue[/** @type {string} */ (node.step)]?.waits;
+  if (!waits || (expected !== undefined && box !== expected)) {
+    throw new Error(`${item.id}: the run state is ${run}; a session opens only at the wait box an item waits at`);
+  }
+  const logged = outcomeFor(lastState(readJsonl(ctx, item, LOG)), box);
+  if (logged !== undefined) throw new Error(`${item.id}: ${box} has the outcome ${logged}; no session opens`);
+  return box;
+}

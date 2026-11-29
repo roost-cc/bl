@@ -78,7 +78,7 @@ export async function wayOn(ctx, item, state, newestState, { repos, overrides = 
     case 'interrupted':
       return { start: arg, ...logged };
     case 'waiting':
-      // The interactive session at the wait box is F-156's; until then, only an outcome ends the wait.
+      // Only an outcome ends the wait: `bl outcome`'s, or the one the session at the box records (`openSession`).
       return 'outcome' in logged ? { start: arg, ...logged } : { held: [] };
     case 'gated': {
       if (state.held === undefined) return { entries: entriesFrom(flow, state.status) };
