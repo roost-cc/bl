@@ -46,22 +46,44 @@ const PROGRAM = 'codex';
 /** The file in the session directory that a headless session's event stream goes to. */
 export const EVENTS_FILE = 'events.jsonl';
 
+/** @type {string[]|undefined} */
+let repoVars;
+
+/**
+ * `env` without git's repository variables (`git rev-parse --local-env-vars`:
+ * `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, …). An inherited one selects
+ * its repository over the directory that a git command runs in.
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {NodeJS.ProcessEnv}
+ */
+function withoutRepoVars(env) {
+  if (repoVars === undefined) {
+    const r = git(undefined, ['rev-parse', '--local-env-vars']);
+    repoVars = r.error || r.status !== 0 ? [] : String(r.stdout).split('\n').filter(Boolean);
+  }
+  const out = { ...env };
+  for (const name of repoVars) delete out[name];
+  return out;
+}
+
 /**
  * The git common directory of each write directory that is a git worktree
  * (it holds a `.git`), when it lies outside every write directory (carried
  * from `resolveCodexWritableGitRoots`). A linked worktree's git files are in
  * the main checkout's `.git`, so codex's sandbox must let the session write
  * there for a `git commit`. A worktree's own git directory is inside its
- * common directory, so the common directory covers it.
+ * common directory, so the common directory covers it. Git's repository
+ * variables in `bl`'s environment do not reach the probe (`withoutRepoVars`).
  * @param {readonly string[]} write
  * @returns {string[]}
  */
 export function codexGitDirs(write) {
   /** @type {string[]} */
   const found = [];
+  const env = withoutRepoVars(process.env);
   for (const dir of write) {
     if (!existsSync(join(dir, '.git'))) continue;
-    const r = git(dir, ['rev-parse', '--git-common-dir']);
+    const r = git(dir, ['rev-parse', '--git-common-dir'], { env });
     const out = String(r.stdout ?? '').trim();
     if (r.error || r.status !== 0 || !out) continue;
     const common = resolve(dir, out);

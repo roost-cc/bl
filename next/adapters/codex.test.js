@@ -12,6 +12,7 @@ import { pathToFileURL } from 'url';
 import { findOnPath, runChild } from '../lib/child.js';
 import { fakeAgent } from '../test/helpers/fake-agent.js';
 import { PRIMARY_RESET, SECONDARY_RESET, fakeCodexAppServer } from '../test/helpers/fake-codex.js';
+import { withEnv } from '../test/helpers/env.js';
 import { git, tempRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
@@ -19,6 +20,7 @@ import {
   codex,
   codexArgs,
   codexCapacity,
+  codexGitDirs,
   codexPrefixes,
   codexUsage,
   mergeCodexPrefixRules,
@@ -131,6 +133,22 @@ test("codexArgs: a headless start and resume, and an interactive start and resum
     '--json',
     'implement S-1',
   ]);
+});
+
+test('codexGitDirsIgnoresInheritedGitSelectors: GIT_DIR, GIT_WORK_TREE and GIT_COMMON_DIR do not change the answer', () => {
+  const s = setup();
+  const other = tempRepo('other').worktree_path;
+  const selectors = [
+    { GIT_DIR: join(other, '.git') },
+    { GIT_WORK_TREE: other },
+    { GIT_COMMON_DIR: join(other, '.git') },
+    { GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other, GIT_COMMON_DIR: join(other, '.git') },
+  ];
+  for (const vars of selectors) {
+    withEnv(vars, () => {
+      assert.deepEqual(codexGitDirs([s.cwd]), [join(s.main, '.git')], JSON.stringify(vars));
+    });
+  }
 });
 
 test('codexPrefixes gives the words of each allow pattern that is a command, once each', () => {
