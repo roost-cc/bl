@@ -6,10 +6,23 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { delimiter, join } from 'path';
+import { spawn } from 'child_process';
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'fs';
+import { delimiter, dirname, join } from 'path';
 import { pathToFileURL } from 'url';
 import { findOnPath, runChild } from '../lib/child.js';
+import { shellWord } from '../lib/shell-word.js';
 import { fakeAgent } from '../test/helpers/fake-agent.js';
 import { PRIMARY_RESET, SECONDARY_RESET, fakeCodexAppServer } from '../test/helpers/fake-codex.js';
 import { withEnv } from '../test/helpers/env.js';
@@ -24,6 +37,7 @@ import {
   codexPrefixes,
   codexUsage,
   mergeCodexPrefixRules,
+  parseCodexPrefixRules,
 } from './codex.js';
 import { ADAPTERS } from './index.js';
 
@@ -185,6 +199,81 @@ test('the allow prefixes go once each into <CODEX_HOME>/rules/default.rules; the
     text: 'prefix_rule(pattern=["a","b"], decision="allow")\n',
     added: 1,
   });
+});
+
+/**
+ * Run `addPrefixRules` in a child for the allow pattern `echo <word>:*`, under `<home>` as
+ * `CODEX_HOME`, with a file size limit of `limitKb` KB when it is given.
+ * @param {string} home
+ * @param {string} word
+ * @param {number} [limitKb]
+ * @returns {Promise<{ code: number|null, stderr: string }>}
+ */
+function addInChild(home, word, limitKb) {
+  const module = pathToFileURL(join(import.meta.dirname, 'codex.js')).href;
+  const code = `import { addPrefixRules } from ${JSON.stringify(module)}; await addPrefixRules({ profile: { env: { CODEX_HOME: ${JSON.stringify(home)} } }, permissions: { allow: [${JSON.stringify(`echo ${word}:*`)}] } });`;
+  const node = `${shellWord(process.execPath)} --input-type=module -e ${shellWord(code)}`;
+  // `ulimit -f` counts blocks of 512 bytes.
+  const line = limitKb === undefined ? `exec ${node}` : `ulimit -f ${limitKb * 2}; exec ${node}`;
+  // The child's stderr goes to a file, never a pipe (child-stdio-guard.test.js).
+  const errPath = join(mkTempDir('bl-codex-child-'), 'stderr');
+  const err = openSync(errPath, 'w');
+  return new Promise((done, fail) => {
+    const child = spawn('sh', ['-c', line], { stdio: ['ignore', 'ignore', err] });
+    child.on('error', fail);
+    child.on('exit', (exit) => {
+      closeSync(err);
+      done({ code: exit, stderr: readFileSync(errPath, 'utf8') });
+    });
+  });
+}
+
+test('addPrefixRules_preserves_rules_on_race_and_write_failure: concurrent writers keep every rule', async () => {
+  const home = mkTempDir('bl-codex-race-');
+  const rules = join(home, 'rules', 'default.rules');
+  mkdirSync(dirname(rules));
+  // A large file widens the window between one writer's read and its write.
+  const mine = `# ${'x'.repeat(2_000_000)}\n`;
+  writeFileSync(rules, mine);
+  const words = Array.from({ length: 8 }, (_, i) => `w${i}`);
+  const exits = await Promise.all(words.map((word) => addInChild(home, word)));
+  assert.deepEqual(
+    exits.map((x) => x.code),
+    words.map(() => 0),
+    JSON.stringify(exits),
+  );
+  const text = readFileSync(rules, 'utf8');
+  assert.ok(text.startsWith(mine), 'the lines already there stay');
+  const found = parseCodexPrefixRules(text).map((p) => p[1]);
+  assert.deepEqual(found.sort(), words);
+  assert.deepEqual(readdirSync(dirname(rules)).sort(), ['default.rules', 'default.rules.lock']);
+});
+
+test('addPrefixRules_preserves_rules_on_race_and_write_failure: a failed write keeps the old file whole', async () => {
+  const home = mkTempDir('bl-codex-efbig-');
+  const rules = join(home, 'rules', 'default.rules');
+  mkdirSync(dirname(rules));
+  const old = `prefix_rule(pattern=["echo","${'x'.repeat(2000)}"], decision="allow")\n`;
+  writeFileSync(rules, old);
+  // A 1 KB file size limit: the new text cannot be written (EFBIG).
+  const r = await addInChild(home, 'new', 1);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stderr, /could not add codex's approved command prefixes to /);
+  assert.equal(readFileSync(rules, 'utf8'), old);
+  assert.deepEqual(readdirSync(dirname(rules)).sort(), ['default.rules', 'default.rules.lock'], 'no staging file');
+});
+
+test('addPrefixRules writes through a symlink, and keeps the mode of the file', async () => {
+  const home = mkTempDir('bl-codex-link-');
+  const real = join(home, 'mine.rules');
+  writeFileSync(real, '# mine\n', { mode: 0o600 });
+  mkdirSync(join(home, 'rules'));
+  symlinkSync(real, join(home, 'rules', 'default.rules'));
+  const r = await addInChild(home, 'linked');
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(lstatSync(join(home, 'rules', 'default.rules')).isSymbolicLink(), true);
+  assert.equal(readFileSync(real, 'utf8'), '# mine\nprefix_rule(pattern=["echo","linked"], decision="allow")\n');
+  assert.equal(statSync(real).mode & 0o777, 0o600);
 });
 
 test("a headless start gives onSession the thread id while codex runs, and reads the result and the events' usage", async () => {

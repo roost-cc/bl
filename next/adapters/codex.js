@@ -21,11 +21,25 @@
  *   for an interactive one.
  */
 
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'fs';
 import { dirname, join, resolve } from 'path';
 import { git } from '../lib/child.js';
 import { followJsonl } from '../lib/follow.js';
+import { release, tryLock } from '../lib/kernel-lock.js';
+import { LOCK_WAIT_MS, awaitLock } from '../lib/lock-wait.js';
 import { isWithin } from '../lib/real-path.js';
+import { warn } from '../lib/stderr.js';
 import { CODEX_CAPACITY_TIMEOUT_MS, codexWindows, readCodexRateLimits } from './codex-capacity.js';
 import { NO_USAGE, launchOf, notOnPath, notStarted, programOf, resumeSession, runSession } from './launch.js';
 import { commandOf } from './patterns.js';
@@ -207,21 +221,59 @@ export function mergeCodexPrefixRules(text, prefixes) {
  * Add the prefixes of `run.permissions.allow` to codex's rules file (carried
  * from `ensureCodexApprovedCommandPrefixes`). Codex has no flag for them, so
  * this is the one write outside the session's directories; it grants command
- * approvals, never directory access. A file that cannot be written gives one
- * line on stderr, and the session runs without the new rules.
+ * approvals, never directory access. Sessions of several `bl` processes share
+ * the file, so the read and the write happen under the lock
+ * `default.rules.lock` beside it, and the new text replaces the file
+ * atomically (`replaceFile`). A file that cannot be written gives one line on
+ * stderr, keeps its old text, and the session runs without the new rules.
  * @param {AgentRun} run
  */
-export function addPrefixRules(run) {
+export async function addPrefixRules(run) {
   const prefixes = codexPrefixes(run.permissions?.allow ?? []);
   if (prefixes.length === 0) return;
   const path = codexRulesPath(profileCommand([], run.profile).env);
+  const lock = `${path}.lock`;
   try {
-    const merged = mergeCodexPrefixRules(existsSync(path) ? readFileSync(path, 'utf8') : '', prefixes);
-    if (merged.added === 0) return;
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, merged.text);
+    const { taken } = await awaitLock(lock, () => tryLock(lock, 'codex prefix rules'), {
+      deadlineMs: LOCK_WAIT_MS,
+      pollMs: PREFIX_LOCK_POLL_MS,
+      announce: warn,
+    });
+    try {
+      const merged = mergeCodexPrefixRules(existsSync(path) ? readFileSync(path, 'utf8') : '', prefixes);
+      if (merged.added > 0) replaceFile(path, merged.text);
+    } finally {
+      release(taken);
+    }
   } catch (e) {
     process.stderr.write(`could not add codex's approved command prefixes to ${path}: ${e.message}\n`);
+  }
+}
+
+/** How often a wait for the prefix rules' lock tries again, in ms: a holder keeps it for one read and one write. */
+const PREFIX_LOCK_POLL_MS = 20;
+
+/**
+ * Replace the file `path` with `text` in one rename: the text goes to a
+ * staging file beside the file that `path` resolves to (a symlink stays a
+ * symlink), with that file's mode, and the staging file is renamed over it.
+ * A write that fails removes the staging file, and the file keeps its old
+ * text. Not `atomicWriteFile`, which stages in the backlog's `.bl/tmp/`: codex's
+ * home may be on another filesystem, where a rename fails.
+ * @param {string} path
+ * @param {string} text
+ */
+function replaceFile(path, text) {
+  const target = existsSync(path) ? realpathSync(path) : path;
+  const mode = statSync(target, { throwIfNoEntry: false })?.mode;
+  const staging = `${target}.${process.pid}.tmp`;
+  try {
+    writeFileSync(staging, text, mode === undefined ? {} : { mode: mode & 0o7777 });
+    renameSync(staging, target);
+  } catch (e) {
+    rmSync(staging, { force: true });
+    throw e;
   }
 }
 
@@ -295,7 +347,7 @@ async function recordThread(path, run, signal) {
  * @returns {Promise<Session>}
  */
 async function codexSession(run, launch) {
-  addPrefixRules(run);
+  await addPrefixRules(run);
   if (run.mode !== 'headless') return await runSession(PROGRAM, run, launch, codexArgs(run));
   const events = join(dirname(run.resultPath), EVENTS_FILE);
   const stdout = openSync(events, 'w');
