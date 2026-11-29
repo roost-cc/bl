@@ -79,6 +79,31 @@ test('newestSignatures gives the newest entry of each pair of section and princi
   assert.deepEqual(newestSignatures(entries.filter(({ event }) => event !== 'signature')), []);
 });
 
+test('newestSignatures reads each log entry once, for any number of pairs and signatures per pair', () => {
+  const entries = ['Plan', 'Notes', 'Summary'].flatMap((section) =>
+    ['ann', 'bob'].flatMap((principal) =>
+      [1, 2, 3].map((day) => signature(section, principal, `2026-11-0${day}T00:00:00Z`)),
+    ),
+  );
+  /** @type {Map<string, number>} */
+  const reads = new Map();
+  const counted = new Proxy(entries, {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) reads.set(key, (reads.get(key) ?? 0) + 1);
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const newest = newestSignatures(counted);
+  assert.deepEqual(
+    newest.map(({ section, principal, at }) => [section, principal, at]),
+    ['Plan', 'Notes', 'Summary'].flatMap((section) =>
+      ['ann', 'bob'].map((principal) => [section, principal, '2026-11-03T00:00:00Z']),
+    ),
+  );
+  assert.deepEqual([...new Set(reads.values())], [1], 'each entry is read once');
+  assert.equal(reads.size, entries.length);
+});
+
 test('signatureFacts: current while the newest signature matches the text, never for a section that is gone', () => {
   const sha = digest(/** @type {string} */ (signedText(DOCUMENT, 'Plan')));
   const entries = [

@@ -10,7 +10,6 @@
 
 import { createHash } from 'node:crypto';
 import { parseDocument } from './document.js';
-import { newest } from './jsonl.js';
 
 /**
  * @typedef {import('./jsonl.js').Entry} Entry
@@ -48,23 +47,18 @@ export const digest = (signed) => createHash('sha256').update(signed, 'utf8').di
 /**
  * The newest `signature` entry of each pair of section and principal, in the
  * order of each pair's first signature in the log. Every other event is
- * ignored. The record and `signed()` both read signatures through it.
+ * ignored. The record and `signed()` both read signatures through it. It
+ * reads the log once: a `Map` keeps a key where it was first set, and each
+ * later entry of the pair replaces the value.
  * @param {Entry[]} entries  the log's entries, in file order
  * @returns {Entry[]}
  */
 export function newestSignatures(entries) {
   const pairs = new Map();
   for (const entry of entries) {
-    if (entry.event !== 'signature') continue;
-    const key = JSON.stringify([entry.section, entry.principal]);
-    if (!pairs.has(key)) pairs.set(key, entry);
+    if (entry.event === 'signature') pairs.set(JSON.stringify([entry.section, entry.principal]), entry);
   }
-  return [...pairs.values()].map(
-    ({ section, principal }) =>
-      /** @type {Entry} */ (
-        newest(entries, ['signature'], (entry) => entry.section === section && entry.principal === principal)
-      ),
-  );
+  return [...pairs.values()];
 }
 
 /**
