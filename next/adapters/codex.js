@@ -228,9 +228,11 @@ export function addPrefixRules(run) {
 /**
  * The usage of a `codex exec --json` event stream (carried from
  * `parseCodexJsonEvents`): the sum of the `usage` of each `turn.completed`
- * event. Codex's `input_tokens` holds the cached part too; `input` here is
- * the part that was not cached, as for `claude`. A line that is not JSON is
- * left out.
+ * event, which is the event's own `usage`, else that of its `turn`,
+ * `payload` or `item`. Codex's `input_tokens` holds the cached part too
+ * (`cached_input_tokens`, or `cache_read_input_tokens`); `input` here is the
+ * part that was not cached, as for `claude`. A line that is not JSON is left
+ * out.
  * @param {string} text
  * @returns {Usage}
  */
@@ -243,9 +245,12 @@ export function codexUsage(text) {
     } catch {
       continue;
     }
-    const u = event?.type === 'turn.completed' ? event.usage : null;
-    if (u === null || typeof u !== 'object') continue;
-    const cached = Number(u.cached_input_tokens) || 0;
+    if (event?.type !== 'turn.completed') continue;
+    const u = [event.usage, event.turn?.usage, event.payload?.usage, event.item?.usage].find(
+      (c) => c !== null && typeof c === 'object',
+    );
+    if (u === undefined) continue;
+    const cached = Number(u.cached_input_tokens ?? u.cache_read_input_tokens) || 0;
     total.input += Math.max(0, (Number(u.input_tokens) || 0) - cached);
     total.output += Number(u.output_tokens) || 0;
     total.cache_read += cached;

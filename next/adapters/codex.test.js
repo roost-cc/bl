@@ -269,6 +269,24 @@ test('codexUsage sums the usage of the turn.completed events only', () => {
   assert.deepEqual(codexUsage(''), ZERO);
 });
 
+test('codexUsageAcceptsBothCacheFields: either cache field, in the event usage or a nested turn, payload or item', () => {
+  const tokens = { input: 7, output: 2, cache_creation: 0, cache_read: 3 };
+  for (const cache of ['cached_input_tokens', 'cache_read_input_tokens']) {
+    const usage = { input_tokens: 10, [cache]: 3, output_tokens: 2 };
+    for (const event of [{ usage }, { turn: { usage } }, { payload: { usage } }, { item: { usage } }]) {
+      const line = JSON.stringify({ type: 'turn.completed', ...event });
+      assert.deepEqual(codexUsage(line), tokens, line);
+    }
+  }
+  // The event's own usage counts once, also when a nested one is there too.
+  const both = JSON.stringify({
+    type: 'turn.completed',
+    usage: { input_tokens: 1 },
+    turn: { usage: { input_tokens: 5 } },
+  });
+  assert.deepEqual(codexUsage(both), { ...ZERO, input: 1 });
+});
+
 test('an interactive session runs on the terminal with --ask-for-approval on-request, gives no id and zero usage', async (t) => {
   if (findOnPath('script', process.env.PATH) === undefined) return t.skip('no script (util-linux) for a terminal');
   const s = setup({ stdout: `on the terminal\n${STARTED}${TURN(1)}` });
