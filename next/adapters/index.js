@@ -17,7 +17,14 @@ import { replay } from './replay.js';
  * @property {string[]} [args]  arguments after `bl`'s own (`profileCommand`)
  * @property {Record<string, string>} [env]  variables over `bl`'s environment
  */
-/** @typedef {{ available: boolean, resets_at: string|null, message: string|null }} Capacity */
+/**
+ * @typedef {object} Capacity
+ * @property {boolean} available
+ * @property {string|null} resets_at
+ * @property {string|null} message
+ * @property {{ name: string, remaining_percent: number, resets_at: string|null }[]} windows  the quota
+ *   windows of the account (D-74); `[]` when the adapter reads none
+ */
 /** @typedef {{ input: number, output: number, cache_creation: number, cache_read: number }} Usage */
 /**
  * @typedef {object} AgentRun
@@ -27,6 +34,12 @@ import { replay } from './replay.js';
  * @property {string} schemaPath  the outcome schema the result must pass
  * @property {string} resultPath  where the agent writes its result
  * @property {string} cwd
+ * @property {string} backlogDir  the backlog root, for the agent's `BL_BACKLOG_DIR` (F-154 D4)
+ * @property {string|null} [effort]  the session's effort level, or `null` for the CLI's own (F-154 A2)
+ * @property {{ read: string[], write: string[] }} [dirs]  absolute directories the agent may
+ *   read and write (F-154 D3)
+ * @property {{ allow: string[], deny: string[] }} [permissions]  CLI-neutral tool patterns;
+ *   each adapter translates them (F-154 A1)
  * @property {string|null} session  the session that `resume` continues
  * @property {string} unit  the work unit's id, for the name of the session's process scope
  * @property {(id: string|null) => Promise<void>} onSession  records the session id;

@@ -1,0 +1,134 @@
+/**
+ * The shared launch of `next/adapters/launch.js` (F-154 D4), against a fake
+ * program on the `PATH` that records its environment and writes a result.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, rmSync, writeFileSync } from 'fs';
+import { delimiter, join } from 'path';
+import { withEnv } from '../test/helpers/env.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
+import { agentEnv, launchOf, runSession, startWith } from './launch.js';
+
+const NAME = 'fake-agent';
+
+/** A fake program that writes its environment to `$FAKE_ENV_OUT` and `{"ok":true}` to its first argument. */
+const FAKE = '#!/bin/sh\nenv > "$FAKE_ENV_OUT"\nprintf \'{"ok":true}\' > "$1"\n';
+
+/** A directory with the fake program, a working directory, and an AgentRun of it. */
+function setup(extra = {}) {
+  const dir = mkTempDir('bl-launch-');
+  const bin = mkTempDir('bl-launch-bin-', dir);
+  const program = join(bin, NAME);
+  writeFileSync(program, FAKE, { mode: 0o755 });
+  const envOut = join(dir, 'env.txt');
+  /** @type {(string|null)[]} */
+  const ids = [];
+  const run = {
+    profile: { adapter: /** @type {const} */ ('claude'), env: { PATH: `${bin}${delimiter}${process.env.PATH}` } },
+    prompt: 'p',
+    mode: /** @type {const} */ ('headless'),
+    schemaPath: join(dir, 'schema.json'),
+    resultPath: join(dir, 'result.json'),
+    cwd: dir,
+    backlogDir: join(dir, 'backlog'),
+    session: null,
+    unit: 'T-launch',
+    onSession: async (/** @type {string|null} */ id) => {
+      ids.push(id);
+    },
+    ...extra,
+  };
+  return { dir, program, envOut, ids, run };
+}
+
+/** The `KEY=value` lines of `path` as an object. */
+const envOf = (/** @type {string} */ path) =>
+  Object.fromEntries(
+    readFileSync(path, 'utf8')
+      .split('\n')
+      .filter((line) => line.includes('='))
+      .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
+  );
+
+test("a session's child gets the agent environment, under the adapter's env and the profile's", async () => {
+  const s = setup();
+  s.run.profile.env = { ...s.run.profile.env, FAKE_ENV_OUT: s.envOut, LAYER_A: 'profile' };
+  await withEnv({ LAYER_A: 'process', LAYER_B: 'process', LAYER_C: 'process', BL_HEADLESS: undefined }, async () => {
+    const launch = launchOf(NAME, s.run);
+    assert.ok(!('why' in launch));
+    const session = await runSession(NAME, s.run, launch, {
+      args: [s.run.resultPath],
+      env: { LAYER_A: 'adapter', LAYER_B: 'adapter' },
+    });
+    assert.equal(session.launched, true);
+    assert.deepEqual(session.ended, {
+      result: { ok: true },
+      error: null,
+      usage: { input: 0, output: 0, cache_creation: 0, cache_read: 0 },
+    });
+    const env = envOf(s.envOut);
+    assert.equal(env.BL_TAB_TITLE, '');
+    assert.equal(env.BL_BACKLOG_DIR, s.run.backlogDir);
+    assert.equal(env.BL_HEADLESS, '1');
+    assert.equal(env.LAYER_A, 'profile', "the profile's env wins over the adapter's");
+    assert.equal(env.LAYER_B, 'adapter', "the adapter's env wins over process.env");
+    assert.equal(env.LAYER_C, 'process');
+  });
+});
+
+test('agentEnv gives BL_HEADLESS=1 in headless mode only', () => {
+  const { run } = setup();
+  assert.deepEqual(agentEnv(run), { BL_TAB_TITLE: '', BL_BACKLOG_DIR: run.backlogDir, BL_HEADLESS: '1' });
+  assert.deepEqual(agentEnv({ ...run, mode: 'interactive' }), { BL_TAB_TITLE: '', BL_BACKLOG_DIR: run.backlogDir });
+});
+
+test('launchOf names a program that is not on the PATH, and a working directory that does not exist', () => {
+  const s = setup();
+  assert.deepEqual(launchOf('no-such-agent', s.run), { why: 'no-such-agent is not on the PATH' });
+  const gone = join(s.dir, 'gone');
+  assert.deepEqual(launchOf(NAME, { ...s.run, cwd: gone }), { why: `the working directory ${gone} does not exist` });
+});
+
+test('a spawn that fails after onSession(id) calls onSession(null)', async () => {
+  const s = setup();
+  // A PATH of the fake alone holds no systemd-run, so a process scope cannot spawn its launcher
+  // either; without scopes, the program itself goes away between the check and the spawn.
+  s.run.profile.env = { PATH: join(s.program, '..'), FAKE_ENV_OUT: s.envOut };
+  const launch = launchOf(NAME, s.run);
+  assert.ok(!('why' in launch));
+  const run = {
+    ...s.run,
+    onSession: async (/** @type {string|null} */ id) => {
+      s.ids.push(id);
+      if (id !== null) rmSync(s.program);
+    },
+  };
+  const session = await startWith(run, launch, 'id-1', () => runSession(NAME, run, launch, { args: [run.resultPath] }));
+  assert.equal(session.launched, false);
+  assert.match(String(session.ended.error), /^fake-agent could not start: /);
+  assert.deepEqual(s.ids, ['id-1', null]);
+});
+
+test('a session that launches keeps its id, and one whose onSession throws does not launch', async () => {
+  const s = setup();
+  s.run.profile.env = { ...s.run.profile.env, FAKE_ENV_OUT: s.envOut };
+  const launch = /** @type {import('./launch.js').Launch} */ (launchOf(NAME, s.run));
+  const session = await startWith(s.run, launch, 'id-2', () =>
+    runSession(NAME, s.run, launch, { args: [s.run.resultPath] }),
+  );
+  assert.equal(session.launched, true);
+  assert.deepEqual(s.ids, ['id-2']);
+
+  let launched = false;
+  const failing = { ...s.run, onSession: async () => Promise.reject(new Error('no state')) };
+  await assert.rejects(
+    startWith(failing, launch, 'id-3', async () => {
+      launched = true;
+      return runSession(NAME, failing, launch, { args: [s.run.resultPath] });
+    }),
+    { message: 'no state' },
+  );
+  assert.equal(launched, false);
+});

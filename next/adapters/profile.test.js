@@ -17,6 +17,15 @@ test("a profile's args come after bl's own, and its env goes over process.env", 
   });
 });
 
+test("the adapter's env goes over process.env, and the profile's env over the adapter's", () => {
+  withEnv({ A: '0', B: '0', C: '0' }, () => {
+    const { env } = profileCommand([], { env: { A: 'profile' } }, { A: 'adapter', B: 'adapter' });
+    assert.equal(env.A, 'profile');
+    assert.equal(env.B, 'adapter');
+    assert.equal(env.C, '0');
+  });
+});
+
 test('a profile with no args and no env gives the base arguments and process.env', () => {
   const { args, env } = profileCommand(['capacity'], {});
   assert.deepEqual(args, ['capacity']);

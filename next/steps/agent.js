@@ -110,6 +110,7 @@ export async function runSession(ctx, { profile, prompt, schema, mode, session =
       schemaPath,
       resultPath: join(dir, 'result.json'),
       cwd: ctx.repos[0]?.worktree_path ?? ctx.backlogDir,
+      backlogDir: ctx.backlogDir,
       session,
       unit: ctx.id,
       onSession: async (/** @type {string|null} */ id) => {

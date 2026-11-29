@@ -47,6 +47,7 @@ test('capacityOf gives the capacity that the profile adapter gives', async () =>
     available: false,
     resets_at: null,
     message: 'quota',
+    windows: [],
   });
   assert.equal(/** @type {any} */ (await withReplay(() => capacityOf(ctx, 'open'))).available, true);
   await assert.rejects(async () => capacityOf(ctx, 'unbuilt'), { message: 'the claude adapter is not built yet' });
