@@ -76,13 +76,13 @@ function principalOf(backlogDir, signature, message, wanted) {
     verify(backlogDir, signature, ALLOWED_SIGNERS, principal, message);
   const refused = (/** @type {string} */ names) =>
     new Error(
-      `ssh-keygen -Y verify refuses the signature for ${names} in the namespace ${NAMESPACE}: see the options of the key's line of ${ALLOWED_SIGNERS}`,
+      `ssh-keygen -Y verify refuses the signature for ${names} in the namespace ${NAMESPACE}: see the options of its line of ${ALLOWED_SIGNERS}`,
     );
   if (wanted != null) {
     if (accepts(wanted)) return wanted;
     if (found.includes(wanted)) throw refused(wanted);
     throw new Error(
-      `--principal ${wanted} is not on the key's line of ${ALLOWED_SIGNERS}, which names ${found.join(', ')}`,
+      `--principal ${wanted} is not on the first line of the key in ${ALLOWED_SIGNERS}, which names ${found.join(', ')}, and ssh-keygen -Y verify refuses the signature for it in the namespace ${NAMESPACE}`,
     );
   }
   const principals = found.filter(accepts);
@@ -93,7 +93,7 @@ function principalOf(backlogDir, signature, message, wanted) {
   }
   const listed = principals.join(', ');
   if (principals.length > 1) {
-    throw new Error(`the key's line of ${ALLOWED_SIGNERS} names ${listed}: name one with --principal`);
+    throw new Error(`the first line of the key in ${ALLOWED_SIGNERS} names ${listed}: name one with --principal`);
   }
   return principals[0];
 }

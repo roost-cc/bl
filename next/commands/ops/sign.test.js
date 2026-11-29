@@ -82,7 +82,7 @@ test('bl-next sign <id> "Implementation Plan" commits one signature entry by the
   assert.equal(chunks.join(''), `${JSON.stringify(done.result)}\n`);
 });
 
-test("with two principals on the key's line, --principal b records b", async () => {
+test('with two principals on the first line of the key, --principal b records b', async () => {
   const { ctx, id } = await backlog({ allowed: [`a,b ${signer.pub}`] });
   const done = /** @type {import('../dispatch.js').Run} */ (
     await sign(ctx, id, 'Implementation Plan', '--principal', 'b')
@@ -223,13 +223,21 @@ const REFUSALS = [
     name: 'a line with two principals and no --principal, listing both',
     options: { allowed: [`a,b ${signer.pub}`] },
     argv: ['Implementation Plan'],
-    reason: () => "the key's line of config/allowed_signers names a, b: name one with --principal",
+    reason: () => 'the first line of the key in config/allowed_signers names a, b: name one with --principal',
   },
   {
-    name: "a --principal that is not on the key's line",
+    name: 'a --principal that is on no line of the key',
     options: { allowed: [`a,b ${signer.pub}`] },
     argv: ['Implementation Plan', '--principal', 'c'],
-    reason: () => "--principal c is not on the key's line of config/allowed_signers, which names a, b",
+    reason: () =>
+      '--principal c is not on the first line of the key in config/allowed_signers, which names a, b, and ssh-keygen -Y verify refuses the signature for it in the namespace bl-section',
+  },
+  {
+    name: 'a --principal of a later line of the key restricted to another namespace',
+    options: { allowed: [`a ${signer.pub}`, `b namespaces="other" ${signer.pub}`] },
+    argv: ['Implementation Plan', '--principal', 'b'],
+    reason: () =>
+      '--principal b is not on the first line of the key in config/allowed_signers, which names a, and ssh-keygen -Y verify refuses the signature for it in the namespace bl-section',
   },
 ];
 
