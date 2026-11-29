@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import pty from 'node-pty';
 import { ensureLockDir, sessionLockPath } from '../lib/lock.js';
 import { STEPS } from '../steps/index.js';
 import { existingItem, itemDir } from '../store/items.js';
@@ -14,6 +13,7 @@ import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
+import { underPty } from '../test/helpers/pty.js';
 import { replayEnv, repromptingReplay } from '../test/helpers/replay.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { recordOutcome } from './outcome.js';
@@ -120,30 +120,10 @@ function sessionUnderPty(
 ) {
   const resultFile = join(mkTempDir('bl-session-pty-'), 'result.json');
   const args = [SESSION_CHILD, ctx.backlogDir, id, resultFile, JSON.stringify(overrides)];
-  const term = pty.spawn(process.execPath, args, {
-    env: { ...process.env, ...env },
-    cols: 200,
-  });
-  let output = '';
-  /** @type {Array<() => void>} */
-  const checks = [];
-  term.onData((data) => {
-    output += data;
-    for (const check of checks) check();
-  });
-  const exited = new Promise((resolve) => term.onExit(({ exitCode }) => resolve(exitCode)));
+  const session = underPty(args, { env: { ...process.env, ...env } });
   return {
-    term,
-    until: (/** @type {string} */ text) =>
-      new Promise((resolve) => {
-        const check = () => output.includes(text) && resolve(undefined);
-        checks.push(check);
-        check();
-      }),
-    ended: async () => {
-      const code = await exited;
-      return { code, output, result: JSON.parse(readFileSync(resultFile, 'utf8')) };
-    },
+    ...session,
+    ended: async () => ({ ...(await session.ended()), result: JSON.parse(readFileSync(resultFile, 'utf8')) }),
   };
 }
 

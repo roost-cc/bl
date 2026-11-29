@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { delimiter, join } from 'path';
-import pty from 'node-pty';
 import { ConfigurationFaults } from '../config/check.js';
 import { STEPS } from '../steps/index.js';
 import { itemDir } from '../store/items.js';
@@ -15,6 +14,7 @@ import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git, tempRepo } from '../test/helpers/git.js';
+import { underPty } from '../test/helpers/pty.js';
 import { noReplayPath, REPLAY_BIN, replayEnv } from '../test/helpers/replay.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
@@ -665,25 +665,14 @@ test('under a pseudo-terminal, an interactive agent box on replay answers a scri
   ].join(' ');
   const scriptPath = scriptOf([['Work (?<id>T-\\d+)', ["say: 'Looking at {{id}}.'", ask]]]);
   const resultFile = join(mkTempDir('bl-agent-pty-'), 'result.json');
-  const term = pty.spawn(process.execPath, [FLOW_CHILD, ctx.backlogDir, id, 'run', resultFile], {
+  const session = underPty([FLOW_CHILD, ctx.backlogDir, id, 'run', resultFile], {
     env: { ...process.env, ...replayEnv(scriptPath) },
-    cols: 200,
   });
-  let output = '';
-  /** @type {() => void} */
-  let check = () => {};
-  term.onData((data) => {
-    output += data;
-    check();
-  });
-  const exited = new Promise((resolve) => term.onExit(({ exitCode }) => resolve(exitCode)));
-  await new Promise((resolve) => {
-    check = () => output.includes('Ship T-1? [yes/no]') && resolve(undefined);
-    check();
-  });
+  await session.until('Ship T-1? [yes/no]');
+  session.term.write('no\r');
+  const { code, output } = await session.ended();
   assert.match(output, /Looking at T-1\./);
-  term.write('no\r');
-  assert.equal(await exited, 0, output);
+  assert.equal(code, 0, output);
   assert.deepEqual(JSON.parse(readFileSync(resultFile, 'utf8')), {
     ended: 'stop',
     status: 'superseded',
