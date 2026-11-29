@@ -69,7 +69,8 @@
  * gate or a wait box has committed its gated or waiting run state and its
  * `flow_end`. With a `wake` option, `runFlow` then keeps the item lock and
  * suspends: it prints `<id>: suspended at <run state>: <failing entries>`
- * (at a wait box, the `bl outcome` that ends the wait), waits for `wake`
+ * (at a wait box, the `bl resume` and the `bl outcome` that end the wait,
+ * F-156 Decision A4), waits for `wake`
  * (`waitForWake`), and runs a new invocation with `resume: true` and the
  * first `by`. The wake checks the item once after its watchers start
  * (`open`), so a change before them wakes the process at once. That
@@ -289,7 +290,12 @@ export async function runFlow(
     while (suspend !== undefined) {
       const { run, failing } = suspend;
       // The failing entries are printed again only when they changed (D3). A wait box has none.
-      const why = failing.length > 0 ? texts(failing) : `waiting for bl outcome ${item.id} ${OUTCOMES.join('|')}`;
+      // At a wait box, the two ways to end the wait (F-156 Decision A4).
+      const why =
+        failing.length > 0
+          ? texts(failing)
+          : `bl resume ${item.id} on a terminal opens a session, ` +
+            `or bl outcome ${item.id} ${OUTCOMES.join('|')} records the outcome`;
       const report = `${item.id}: suspended at ${run}: ${why}`;
       if (report !== shown) info(report);
       shown = report;
