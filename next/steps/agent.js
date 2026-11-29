@@ -70,7 +70,7 @@ const FILE = {
  * @param {string} box
  * @throws {Error} when a map does not name the type (D-73)
  */
-function fileFor(value, type, what, box) {
+export function fileFor(value, type, what, box) {
   if (typeof value === 'string') return value;
   if (!Object.hasOwn(value, type)) {
     throw new Error(`the ${what} map of ${box} names no file for the item type ${type}`);
@@ -134,12 +134,32 @@ export async function runSession(ctx, { profile, prompt, schema, mode, session =
 }
 
 /**
+ * The prompt of a session at the step's box: the file that `prompt` names for
+ * the item's type (D-73), rendered over the record with `choices` and the
+ * keys of `view`, with `{{#bl}}`, the partials and the configuration as
+ * `config` (D-494). The `agent` step and the session at a `wait` box render
+ * through it (F-156 D3).
+ * @param {StepContext} ctx
+ * @param {{ prompt: string|Record<string, string>, choices?: string[] }} args  the box's `with`
+ * @param {Record<string, unknown>} [view]  more keys the prompt sees
+ * @returns {Promise<string>}
+ */
+export async function renderPrompt(ctx, { prompt, choices }, view = {}) {
+  const file = fileFor(prompt, ctx.type, 'prompt', ctx.box);
+  return await renderAsync(
+    /** @type {string} */ (ctx.config.prompt(file)),
+    { ...ctx.record, ...(choices === undefined ? {} : { choices }), ...view },
+    { partial: ctx.config.partial, bl: ctx.bl, config: ctx.config.scope(null) },
+  );
+}
+
+/**
  * Run `bl.pre-agent` once for the item's repos (steps.md, "The stages `bl`
- * calls").
+ * calls"). The `agent` step and the session at a `wait` box run it.
  * @param {StepContext} ctx
  * @throws {Error} when the stage fails, naming the repo and the note
  */
-async function preAgent(ctx) {
+export async function preAgent(ctx) {
   const ran = await runStage(ctx, 'bl.pre-agent', 'pre-agent', ctx.repos);
   if (ran.outcome === 'failure') {
     throw new Error(`bl.pre-agent failed in ${ran.repo}${ran.note === undefined ? '' : `: ${ran.note}`}`);
@@ -149,12 +169,13 @@ async function preAgent(ctx) {
 /**
  * The agent session that `state.json` keeps for the step's box, when its
  * profile is in `agents`; else `null`, and the step starts as for a new box
- * (D-417, F-141 D8).
+ * (D-417, F-141 D8). The session at a `wait` box finds its kept session
+ * through it too (F-156 D3).
  * @param {StepContext} ctx
  * @param {readonly string[]} agents
  * @returns {{ profile: string, id: string }|null}
  */
-function keptSession(ctx, agents) {
+export function keptSession(ctx, agents) {
   const { session } = /** @type {{ session?: { box: string, profile: string, id: string } }} */ (
     readState(ctx, /** @type {import('../store/items.js').Item} */ (itemDir(ctx, ctx.id)))
   );
@@ -177,14 +198,10 @@ export const agent = Object.freeze({
     required: ['agents', 'prompt', 'schema', 'mode'],
     additionalProperties: false,
   },
-  run: async (ctx, /** @type {AgentArgs} */ { agents, prompt, schema, mode, choices }) => {
-    const promptFile = fileFor(prompt, ctx.type, 'prompt', ctx.box);
+  run: async (ctx, /** @type {AgentArgs} */ args) => {
+    const { agents, schema, mode } = args;
     const schemaFile = fileFor(schema, ctx.type, 'schema', ctx.box);
-    const text = await renderAsync(
-      /** @type {string} */ (ctx.config.prompt(promptFile)),
-      { ...ctx.record, ...(choices === undefined ? {} : { choices }) },
-      { partial: ctx.config.partial, bl: ctx.bl, config: ctx.config.scope(null) },
-    );
+    const text = await renderPrompt(ctx, args);
     await preAgent(ctx);
     // The rule of D-120 (F-141 D7): each entry tried adds `<profile>: <error>`
     // to `tried`, and is not tried again. The rule never reads an error.
