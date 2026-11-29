@@ -64,7 +64,7 @@ import { stepGate } from './gates.js';
 import { recordOutcome } from './outcome.js';
 import { applyOverrides, overrideFaults } from './overrides.js';
 import { parseRun, readRunState } from './run-state.js';
-import { flowWrite } from './runner.js';
+import { flowOf, flowWrite } from './runner.js';
 
 /**
  * @typedef {import('./conditions.js').EngineContext} EngineContext
@@ -99,13 +99,14 @@ import { flowWrite } from './runner.js';
  *   `steps/worktrees.js` by default, a test seam (F-141 D6)
  * @returns {Promise<{ outcome: 'success'|'failure'|null, ended: string|null, pending: boolean, run: string,
  *   records: Record<string, unknown>[] }>}
- * @throws {Error} with no write: the run state is not `waiting` at a wait box, or the box has an
- *   outcome already; an override fault (`ConfigurationFaults`); no terminal; another process holds
- *   the session lock; no entry of `agents` has capacity
+ * @throws {Error} with no write: the item's type has no flow (`flowOf`); the run state is not
+ *   `waiting` at a wait box, or the box has an outcome already; an override fault
+ *   (`ConfigurationFaults`); no terminal; another process holds the session lock; no entry of
+ *   `agents` has capacity
  */
 export async function openSession(ctx, item, { catalogue, overrides = [], tty, repoContexts = itemRepoContexts }) {
   const { id, type } = item;
-  const flow = ctx.flowSet.flows[type];
+  const flow = flowOf(ctx, item);
   const box = waitingBox(ctx, item, flow, catalogue);
   // As `runFlow`: an override is checked at each box it changes before the session takes capacity.
   const faults = overrideFaults(ctx.config, flow, catalogue, overrides);

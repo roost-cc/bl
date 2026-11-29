@@ -437,6 +437,15 @@ test('bl-next resume of a waiting item in a process with no terminal refuses and
   assert.deepEqual(stored(ctx, id).state, { status: 'draft', run: 'waiting: hold' });
 });
 
+test('bl-next resume of a waiting item whose flow the configuration no longer has names the item type, and commits nothing', async () => {
+  const { ctx, id } = await sessionBacklog({ status: 'draft', run: 'waiting: hold' });
+  const base = head(ctx);
+  const { flows } = ctx.flowSet;
+  const removed = { ...ctx, flowSet: { ...ctx.flowSet, flows: { story: flows.story } } };
+  await assert.rejects(resume(removed, id), { message: `${id}: the item type task has no flow` });
+  assert.equal(head(ctx), base);
+});
+
 test('bl-next resume --agent <profile> opens the session with that profile', async () => {
   const { ctx, id } = await sessionBacklog({ status: 'draft', run: 'waiting: hold' });
   const env = replayEnv(scriptOf([[PROMPT, [result('success')]]]));

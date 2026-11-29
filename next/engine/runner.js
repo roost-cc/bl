@@ -208,6 +208,21 @@ export async function flowWrite(ctx, type, message, box, fn) {
 }
 
 /**
+ * The flow of the item's type in the flow set. `runFlow` and the session at a
+ * wait box (`openSession`) read it through here, so a configuration that no
+ * longer has the flow gives one error.
+ * @param {EngineContext} ctx
+ * @param {{ id: string, type: string }} item
+ * @returns {import('./flow-set.js').Flow}
+ * @throws {Error} that names the item type, when the flow set has no flow for it
+ */
+export function flowOf(ctx, item) {
+  const flow = ctx.flowSet.flows[item.type];
+  if (flow === undefined) throw new Error(`${item.id}: the item type ${item.type} has no flow`);
+  return flow;
+}
+
+/**
  * Run one flow invocation of the item `id` (D8): from the start box of the
  * entry `entry`, or from where `wayOn` says for a resume (F-152 D2); with
  * `wake`, the invocations after each suspend too (F-152 D3). Give how the last one
@@ -256,8 +271,7 @@ export async function runFlow(
   },
 ) {
   const item = existingItem(ctx, id);
-  const flow = ctx.flowSet.flows[item.type];
-  if (flow === undefined) throw new Error(`${item.id}: the item type ${item.type} has no flow`);
+  const flow = flowOf(ctx, item);
   if (!resume && !Object.hasOwn(flow.entries, /** @type {string} */ (entry))) {
     throw new Error(`${item.id}: the ${item.type} flow has no entry '${entry}'`);
   }

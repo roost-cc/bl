@@ -209,6 +209,18 @@ test('openSession_checks_agent_override_before_capacity: an override fault at an
   assert.equal(headOf(ctx), before);
 });
 
+test('openSession_reports_missing_flow: when the configuration no longer has the flow of a waiting item, openSession names it and writes nothing', async () => {
+  const { ctx, id } = await waitingTask();
+  const before = headOf(ctx);
+  const tty = join(mkTempDir('bl-session-tty-'), 'tty');
+  writeFileSync(tty, '');
+  const removed = { ...ctx, flowSet: { ...ctx.flowSet, flows: {} } };
+  await assert.rejects(openSession(removed, existingItem(ctx, id), { catalogue: CATALOGUE, tty }), {
+    message: `${id}: the item type task has no flow`,
+  });
+  assert.equal(headOf(ctx), before);
+});
+
 test('with the session lock held by another process, openSession throws its pid and writes nothing', async () => {
   const { ctx, id } = await waitingTask();
   const before = headOf(ctx);
