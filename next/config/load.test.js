@@ -686,6 +686,22 @@ test("an operator agents.yaml layers a profile's args over the shop's, and adds 
   });
 });
 
+test('an operator permissions.yaml adds an entry with true and removes one with null (F-154 D3)', () => {
+  const config = load(
+    fixture({
+      ...SHOP_ONLY,
+      'backlog/config/permissions.yaml': "allow: { 'git:*': true, 'npm:*': true }\nread: { docs: true }\n",
+      '.config/bl/permissions.yaml': "allow: { 'npm:*': null, 'pnpm:*': true }\nwrite: { /tmp/x: true }\n",
+    }),
+    KINDS.filter((kind) => kind.name === 'backlog' || kind.name === 'permissions'),
+  );
+  assert.deepEqual(config.file('permissions'), {
+    allow: { 'git:*': true, 'pnpm:*': true },
+    read: { docs: true },
+    write: { '/tmp/x': true },
+  });
+});
+
 test("prompt(name) gives a shop prompt's text, and undefined for an unknown name or an operator's file (F-141 D2)", () => {
   const config = load(
     fixture({

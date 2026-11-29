@@ -1,15 +1,18 @@
 /**
- * The `with` schema of the `agent` step and `checkAgentBoxes` (F-141 D5). The
- * step's runs are in `engine/agent-step.test.js`, because only `engine/` may
- * import the runner; the start check through `bl-next` is in
- * `commands/main.test.js`.
+ * The `with` schema of the `agent` step, `checkAgentBoxes` (F-141 D5) and the
+ * `AgentRun` of `agentRunOf` (F-154 D2, D3). The step's runs are in
+ * `engine/agent-step.test.js`, because only `engine/` may import the runner;
+ * the start check through `bl-next` is in `commands/main.test.js`.
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { KINDS } from '../config/kinds.js';
+import { fixture, load } from '../test/helpers/config-fixture.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
 import { faultLines, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { agent, checkAgentBoxes } from './agent.js';
+import { tempRepo } from '../test/helpers/git.js';
+import { agent, agentRunOf, checkAgentBoxes } from './agent.js';
 import { STEPS } from './index.js';
 
 /** A story flow whose one box runs the agent step with the `with:` text `args`. */
@@ -79,4 +82,52 @@ test('checkAgentBoxes gives no fault for a profile whose adapter is not built ye
     ),
     [],
   );
+});
+
+test('agentRunOf gives the adapter the permissions and dirs of permissionsOf, in the first worktree', async () => {
+  const utop = tempRepo('utop');
+  const dirs = fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
+    'backlog/config/permissions.yaml': "allow: { 'git:*': true, 'rm:*': true }\ndeny: { 'rm:*': true }\n",
+    '.config/bl/permissions.yaml': "read: { '/opt/ref': true }\n",
+  });
+  /** @type {{ profile: string, id: string|null }[]} */
+  const sessions = [];
+  const ctx = {
+    config: load(
+      dirs,
+      KINDS.filter((kind) => kind.name === 'backlog' || kind.name === 'permissions'),
+    ),
+    backlogDir: dirs.backlogDir,
+    repos: [utop],
+    id: 'S-1',
+    session: async (/** @type {{ profile: string, id: string|null }} */ kept) => {
+      sessions.push(kept);
+    },
+  };
+  const entry = { adapter: 'replay' };
+  const { onSession, ...fields } = agentRunOf(/** @type {any} */ (ctx), {
+    entry,
+    profile: 'replay',
+    prompt: 'go',
+    mode: 'headless',
+    session: null,
+    schemaPath: '/s.json',
+    resultPath: '/r.json',
+  });
+  assert.deepEqual(fields, {
+    profile: entry,
+    prompt: 'go',
+    mode: 'headless',
+    schemaPath: '/s.json',
+    resultPath: '/r.json',
+    cwd: utop.worktree_path,
+    backlogDir: dirs.backlogDir,
+    permissions: { allow: ['git:*'], deny: ['rm:*'] },
+    dirs: { read: ['/opt/ref'], write: [utop.worktree_path, dirs.backlogDir] },
+    session: null,
+    unit: 'S-1',
+  });
+  await onSession('abc');
+  assert.deepEqual(sessions, [{ profile: 'replay', id: 'abc' }]);
 });

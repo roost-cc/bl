@@ -35,6 +35,7 @@ import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { now } from '../store/write.js';
 import { AGENT, firstWithCapacity, profileFaults, profileOf } from './capacity.js';
+import { permissionsOf } from './permissions.js';
 import { runStage } from './stage.js';
 import { changed } from './worktrees.js';
 
@@ -79,13 +80,42 @@ function fileFor(value, type, what, box) {
 }
 
 /**
+ * The `AgentRun` that `runSession` gives the adapter: the session runs in the
+ * first repo's worktree, or in the backlog root when the item has no repo
+ * context (Decision A1), with the permission set of `permissionsOf` (F-154 D3).
+ * @param {StepContext} ctx
+ * @param {{ entry: Profile, profile: string, prompt: string, mode: 'headless'|'interactive',
+ *   session: string|null, schemaPath: string, resultPath: string }} run  `entry` is the profile
+ *   `profile` names
+ * @returns {import('../adapters/index.js').AgentRun}
+ */
+export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaPath, resultPath }) {
+  const { allow, deny, read, write } = permissionsOf(ctx);
+  return {
+    profile: entry,
+    prompt,
+    mode,
+    schemaPath,
+    resultPath,
+    cwd: ctx.repos[0]?.worktree_path ?? ctx.backlogDir,
+    backlogDir: ctx.backlogDir,
+    permissions: { allow, deny },
+    dirs: { read, write },
+    session,
+    unit: ctx.id,
+    onSession: async (/** @type {string|null} */ id) => {
+      await ctx.session({ profile, id });
+    },
+  };
+}
+
+/**
  * Run one agent session and check its result (F-141 D5): `start` a new
  * session, whose id the adapter gives to `ctx.session` (D8), or `resume` the
  * session `session` when it is given. The prompt
  * and the schema go into a fresh directory under `<backlog>/.bl/tmp/`, with
- * the result path, and the directory is removed afterwards. The session
- * runs in the first repo's worktree, or in the backlog root when the item
- * has no repo context (Decision A1).
+ * the result path, and the directory is removed afterwards. The adapter gets
+ * the `AgentRun` of `agentRunOf`.
  * @param {StepContext} ctx
  * @param {{ profile: string, prompt: string, schema: string, mode: 'headless'|'interactive', session?: string|null }} run
  *   `profile` names a profile of `config/agents.yaml`; `prompt` is the rendered text; `schema` names a file of
@@ -103,20 +133,8 @@ export async function runSession(ctx, { profile, prompt, schema, mode, session =
     writeFileSync(promptPath, prompt);
     writeFileSync(schemaPath, JSON.stringify(outcomeSchema.schema));
     const adapter = adapterOf(entry);
-    const agentRun = {
-      profile: entry,
-      prompt,
-      mode,
-      schemaPath,
-      resultPath: join(dir, 'result.json'),
-      cwd: ctx.repos[0]?.worktree_path ?? ctx.backlogDir,
-      backlogDir: ctx.backlogDir,
-      session,
-      unit: ctx.id,
-      onSession: async (/** @type {string|null} */ id) => {
-        await ctx.session({ profile, id });
-      },
-    };
+    const resultPath = join(dir, 'result.json');
+    const agentRun = agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaPath, resultPath });
     const ended = await (session === null ? adapter.start(agentRun) : adapter.resume(agentRun));
     if (ended.result === null) return { outcome: null, error: ended.error, usage: ended.usage };
     const [fault] = outcomeSchema.validate(ended.result);

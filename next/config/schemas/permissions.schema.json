@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "config/permissions.yaml and the operator's permissions.yaml",
+  "description": "The agent permissions (F-154 Decision A1, D3): `allow` and `deny` are CLI-neutral tool patterns, and deny wins; `read` and `write` are extra directories, and a relative path resolves against the backlog root. Each is a map from a value to `true`, so the operator's file, patched over the shop's, adds an entry with `true` and removes one with `null`. Each adapter translates the set into its CLI's form.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "allow": { "$ref": "#/$defs/set" },
+    "deny": { "$ref": "#/$defs/set" },
+    "read": { "$ref": "#/$defs/set" },
+    "write": { "$ref": "#/$defs/set" }
+  },
+  "$defs": {
+    "set": {
+      "type": "object",
+      "propertyNames": { "minLength": 1 },
+      "additionalProperties": { "const": true }
+    }
+  }
+}
