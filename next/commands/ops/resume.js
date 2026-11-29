@@ -120,7 +120,10 @@ export const resume = {
           return;
         }
         const holder = itemHolder(ctx.backlogDir, item.id);
-        if (holder === null) return continueFlow(emit, list);
+        if (holder === null) {
+          await continueFlow(emit, list);
+          return;
+        }
         // The recorded outcome is the session's, or the one that `bl outcome` logged during it.
         info(`${item.id}: ${logged() ?? outcome} recorded for ${box}; process ${holder} goes on`);
       });
@@ -131,6 +134,6 @@ export const resume = {
       return [];
     }
     const list = overrides();
-    return flowRecords((emit) => continueFlow(emit, list));
+    return flowRecords(async (emit) => await continueFlow(emit, list));
   },
 };
