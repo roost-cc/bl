@@ -15,6 +15,7 @@
  */
 
 import { readFile } from 'fs/promises';
+import { remainingPercent } from './quota.js';
 
 /** @typedef {import('./quota.js').Window} Window */
 
@@ -196,7 +197,7 @@ export function claudeWindows(body, model) {
     if (at !== null && !Number.isFinite(at.getTime())) return unreadable('a reset that is not a time', name, r);
     windows.push({
       name,
-      remaining_percent: Math.min(100, Math.max(0, 100 - limit.percent)),
+      remaining_percent: remainingPercent(limit.percent),
       resets_at: at === null ? null : at.toISOString(),
     });
   }

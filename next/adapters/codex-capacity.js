@@ -20,6 +20,7 @@
  */
 
 import { spawn } from 'child_process';
+import { remainingPercent } from './quota.js';
 
 /** @typedef {import('./index.js').Capacity} Capacity */
 /** @typedef {Capacity['windows'][number]} Window */
@@ -129,8 +130,8 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
  * `codexCapacity`, F-64 D5), or why there are none. The buckets are
  * `rateLimitsByLimitId`, else `rateLimits` as one. Each bucket's `primary`
  * and `secondary` windows become windows named `<bucket> <length>`
- * (`codex 5h`), with `remaining_percent` 100 minus `usedPercent`, at least 0,
- * and `resets_at` from epoch seconds. `spent` names each bucket with
+ * (`codex 5h`), with `remaining_percent` 100 minus `usedPercent`, from 0 to
+ * 100 (`remainingPercent`), and `resets_at` from epoch seconds. `spent` names each bucket with
  * `spendControlReached`. A reset that no Date can hold, or a result with no
  * bucket and no window, gives `why`.
  * @param {unknown} result
@@ -165,7 +166,7 @@ export function codexWindows(result) {
       }
       windows.push({
         name: `${name} ${windowLabel(w.windowDurationMins, key)}`,
-        remaining_percent: Math.max(0, 100 - w.usedPercent),
+        remaining_percent: remainingPercent(w.usedPercent),
         resets_at: at === null ? null : at.toISOString(),
       });
     }

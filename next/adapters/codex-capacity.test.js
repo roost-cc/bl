@@ -48,6 +48,28 @@ test('codexWindows maps buckets, windows and resets', () => {
   );
 });
 
+// [usedPercent, remaining_percent]: a used part out of range gives a remaining part within 0 to 100.
+const BOUNDS = [
+  [-10, 100],
+  [0, 100],
+  [40, 60],
+  [100, 0],
+  [150, 0],
+];
+
+for (const [used, remaining] of BOUNDS) {
+  test(`codexWindowsBoundsPercent: usedPercent ${used} in either window of any bucket gives ${remaining}`, () => {
+    for (const key of ['primary', 'secondary']) {
+      const bucket = { [key]: w(used, 300, null) };
+      for (const result of [{ rateLimits: bucket }, { rateLimitsByLimitId: { a: bucket, b: bucket } }]) {
+        const quota = /** @type {any} */ (codexWindows(result));
+        assert.ok(quota.windows.length > 0, JSON.stringify(result));
+        for (const window of quota.windows) assert.equal(window.remaining_percent, remaining, JSON.stringify(result));
+      }
+    }
+  });
+}
+
 test('codexWindows gives why for an answer with nothing to read, or a reset that is not a time', () => {
   for (const r of [null, 'x', [], {}, { rateLimitsByLimitId: {} }, { rateLimits: { primary: null } }]) {
     assert.ok('why' in codexWindows(r), JSON.stringify(r));
