@@ -316,10 +316,10 @@ const isTokenUsage = (usage) =>
  * `parseCodexJsonEvents`): the sum of the `usage` of each `turn.completed`
  * event, which is the first of the event's own `usage` and that of its
  * `turn`, `payload` or `item` that holds a token count (`isTokenUsage`), so
- * an empty or malformed `usage` gives way to a nested one. Codex's `input_tokens` holds the cached part too
- * (`cached_input_tokens`, or `cache_read_input_tokens`); `input` here is the
- * part that was not cached, as for `claude`. A line that is not JSON is left
- * out.
+ * an empty or malformed `usage` gives way to a nested one. Codex's
+ * `input_tokens` holds the cached part too (`cached_input_tokens`, or
+ * `cache_read_input_tokens`); `input` here is the part that was not cached,
+ * as for `claude`. A line that is not JSON is left out.
  * @param {string} text
  * @returns {Usage}
  */

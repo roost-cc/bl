@@ -62,8 +62,9 @@ import { replay } from './replay.js';
  * @property {(profile: Profile) => Promise<Capacity>} capacity
  * @property {(run: AgentRun) => Promise<Ended>} start  a new session; it calls
  *   `run.onSession(id)` as soon as it knows the id, before the agent can change anything,
- *   and never for a session that it knows cannot launch. When the launch fails after that,
- *   it calls `run.onSession(null)`, so no id of a session that never started is kept
+ *   and never for a session that it knows cannot launch. When the spawn fails after that,
+ *   it calls `run.onSession(null)`, so no id of a session that never started is kept; a
+ *   launch that rejects after the spawn keeps the id, so the session stays resumable
  * @property {(run: AgentRun) => Promise<Ended>} resume  the session `run.session`
  */
 
