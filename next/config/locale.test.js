@@ -45,6 +45,14 @@ test("surfaceOf takes backlog.yaml's surface, else BL_SURFACE, else claude-code 
   assert.equal(surfaceOf({}, {}), null);
 });
 
+// Every value that normalizes to null turns the surface off, from either source, under BL_SURFACE and Claude Code.
+for (const value of ['none', 'NONE', 'null', '', '  ', 'no spaces', 'a/b']) {
+  test(`surfaceOfHonorsConfiguredNone: ${JSON.stringify(value)}`, () => {
+    assert.equal(surfaceOf({ surface: value }, { BL_SURFACE: 'zed', CLAUDECODE: '1' }), null, 'backlog.yaml');
+    assert.equal(surfaceOf({}, { BL_SURFACE: value, CLAUDECODE: '1' }), null, 'BL_SURFACE');
+  });
+}
+
 test('variantPartial gives the first defined of the adapter and locale variants, then the plain name', () => {
   const names = ['p.replay.de_CH', 'p.replay.de', 'p.replay', 'p.de_CH', 'p.de', 'p'];
   // With every variant defined but the first n, the lookup gives the n-th.

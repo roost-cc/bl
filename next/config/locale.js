@@ -66,17 +66,18 @@ function normalizeSurface(input) {
 }
 
 /**
- * The host surface of a session: `scope.surface`, else `BL_SURFACE` (also when
- * it gives `null`, so `BL_SURFACE=none` turns the surface off), else
- * `claude-code` when `CLAUDECODE=1`, else `null`.
+ * The host surface of a session: `scope.surface`, else `BL_SURFACE`, else
+ * `claude-code` when `CLAUDECODE=1`, else `null`. The first of the two that
+ * is set decides, also when it gives `null`, so `surface: none` or
+ * `BL_SURFACE=none` turns the surface off.
  * @param {{ surface?: string }|undefined} scope  the top-level scope of `backlog.yaml`
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {string|null}
  */
 export function surfaceOf(scope, env = process.env) {
-  const configured = normalizeSurface(scope?.surface);
-  if (configured !== null) return configured;
-  if (typeof env.BL_SURFACE === 'string') return normalizeSurface(env.BL_SURFACE);
+  for (const value of [scope?.surface, env.BL_SURFACE]) {
+    if (typeof value === 'string') return normalizeSurface(value);
+  }
   return env.CLAUDECODE === '1' ? 'claude-code' : null;
 }
 
