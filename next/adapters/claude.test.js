@@ -21,6 +21,7 @@ import {
   claudeArgs,
   claudeCapacity,
   claudeScopeRules,
+  claudeSession,
   claudeTools,
   transcriptPath,
   transcriptUsage,
@@ -362,6 +363,29 @@ test('an interactive session runs on the terminal, and its usage is the sum over
     join(s.dir, 'config', 'projects', s.cwd.replace(/[^A-Za-z0-9]/g, '-')),
   );
 });
+
+// A transcript that is gone, is a directory, or cannot be read: the result stays, the usage is zeros.
+const TRANSCRIPTS = [
+  ['removed', () => {}],
+  ['a directory', (/** @type {string} */ path) => mkdirSync(path, { recursive: true })],
+  [
+    'unreadable',
+    (/** @type {string} */ path) => {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '{}\n', { mode: 0o000 });
+    },
+  ],
+];
+
+for (const [name, make] of TRANSCRIPTS) {
+  test(`claudeSession_keeps_result_when_transcript_unreadable: ${name}`, async () => {
+    const s = setup();
+    const run = { ...s.run, mode: /** @type {const} */ ('interactive') };
+    make(transcriptPath(run.profile.env, run.cwd, 'id-1'));
+    const session = await claudeSession(run)({ program: s.fake.program, tty: null }, 'id-1');
+    assert.deepEqual(session.ended, { result: { outcome: 'success' }, error: null, usage: ZERO });
+  });
+}
 
 test('capacity maps a used-up window to no capacity until its latest reset, with every window', async () => {
   const body = JSON.parse(usageFixture('2026-10-29'));

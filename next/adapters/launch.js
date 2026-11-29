@@ -23,6 +23,7 @@ import { randomUUID } from 'crypto';
 import { closeSync, openSync, readFileSync, statSync } from 'fs';
 import { exitStatus, findOnPath, lastLine } from '../lib/child.js';
 import { runScopedChild } from '../lib/process-scope.js';
+import { warn } from '../lib/stderr.js';
 import { profileCommand } from './profile.js';
 
 /** @typedef {import('./index.js').AgentRun} AgentRun */
@@ -56,6 +57,23 @@ export const notOnPath = (name) => `${name} is not on the PATH`;
  * @param {Profile} profile
  */
 export const programOf = (name, profile) => findOnPath(name, profileCommand([], profile).env.PATH);
+
+/**
+ * The usage that `read` gives from a session's CLI record (its stdout, a
+ * transcript, an event file), or zeros when the read throws, with one line on
+ * stderr. The usage is optional: a session's result never fails for it.
+ * @param {string} name
+ * @param {() => Usage} read
+ * @returns {Usage}
+ */
+export function optionalUsage(name, read) {
+  try {
+    return read();
+  } catch (e) {
+    warn(`could not read the usage of the ${name} session: ${e.message}`);
+    return NO_USAGE;
+  }
+}
 
 /**
  * An `Ended` for a session of `name` that could not start, and why.

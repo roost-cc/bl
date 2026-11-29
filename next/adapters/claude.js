@@ -20,7 +20,7 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { shellWord } from '../lib/shell-word.js';
-import { NO_USAGE, notOnPath, programOf, resumeSession, runSession, startSession } from './launch.js';
+import { NO_USAGE, notOnPath, optionalUsage, programOf, resumeSession, runSession, startSession } from './launch.js';
 import { CLAUDE_CAPACITY_TIMEOUT_MS, CLAUDE_USAGE_URL, claudeWindows, readClaudeUsage } from './claude-capacity.js';
 import { toolRule } from './patterns.js';
 import { homeOf, profileCommand } from './profile.js';
@@ -215,7 +215,8 @@ export function transcriptUsage(path) {
  * The runner of the session `id` of `run`, with `env`, the adapter's own
  * variables under the profile's (`local`). The usage of a session that
  * launched is the CLI's: from stdout in headless mode, from the transcript in
- * interactive mode.
+ * interactive mode. A transcript that cannot be read gives zeros
+ * (`optionalUsage`), and the result stays.
  * @param {AgentRun} run
  * @param {{ env?: Record<string, string> }} [own]
  * @returns {(launch: Launch, id: string) => Promise<import('./launch.js').Session>}
@@ -224,10 +225,11 @@ export function claudeSession(run, { env = {} } = {}) {
   return async (launch, id) => {
     const session = await runSession(PROGRAM, run, launch, { ...claudeArgs(run, { id }), env });
     if (!session.launched) return session;
-    const usage =
+    const usage = optionalUsage(PROGRAM, () =>
       run.mode === 'headless'
         ? usageOf(String(session.child.stdout))
-        : transcriptUsage(transcriptPath(profileCommand([], run.profile).env, run.cwd, id));
+        : transcriptUsage(transcriptPath(profileCommand([], run.profile).env, run.cwd, id)),
+    );
     return { ...session, ended: { ...session.ended, usage } };
   };
 }

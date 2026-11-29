@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'child_process';
 import {
+  appendFileSync,
   closeSync,
   existsSync,
   lstatSync,
@@ -274,6 +275,35 @@ test('addPrefixRules writes through a symlink, and keeps the mode of the file', 
   assert.equal(lstatSync(join(home, 'rules', 'default.rules')).isSymbolicLink(), true);
   assert.equal(readFileSync(real, 'utf8'), '# mine\nprefix_rule(pattern=["echo","linked"], decision="allow")\n');
   assert.equal(statSync(real).mode & 0o777, 0o600);
+});
+
+// [case, start or resume, what the fake does to the event file after it writes the result]
+const AFTER_RESULT = [
+  ['removed, on a resume', 'resume', 'fs.unlinkSync(e);'],
+  ['removed, on a start', 'start', 'fs.unlinkSync(e);'],
+  ['a directory, so the follow fails too', 'start', 'fs.unlinkSync(e); fs.mkdirSync(e);'],
+];
+
+for (const [name, how, after] of AFTER_RESULT) {
+  test(`codexSession_keeps_result_when_events_unreadable: ${name}`, async () => {
+    const s = setup();
+    const events = join(s.session, EVENTS_FILE);
+    appendFileSync(s.fake.program, `\n{ const e = ${JSON.stringify(events)}; ${after} }\n`);
+    const run = how === 'resume' ? { ...s.run, session: 'kept' } : s.run;
+    const ended = await codex[how](run);
+    assert.deepEqual(ended, { result: { outcome: 'success' }, error: null, usage: ZERO });
+    assert.deepEqual(s.ids, [], 'no thread.started, so no id');
+  });
+}
+
+test('codexSession_keeps_result_when_events_unreadable: an event file that cannot be opened starts no session', async () => {
+  const s = setup();
+  mkdirSync(join(s.session, EVENTS_FILE));
+  const ended = await codex.start(s.run);
+  assert.equal(ended.result, null);
+  assert.match(String(ended.error), /^codex could not start: cannot open .*events\.jsonl: EISDIR/);
+  assert.deepEqual(s.fake.calls(), []);
+  assert.deepEqual(s.ids, []);
 });
 
 test("a headless start gives onSession the thread id while codex runs, and reads the result and the events' usage", async () => {

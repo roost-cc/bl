@@ -41,7 +41,16 @@ import { LOCK_WAIT_MS, awaitLock } from '../lib/lock-wait.js';
 import { isWithin } from '../lib/real-path.js';
 import { warn } from '../lib/stderr.js';
 import { CODEX_CAPACITY_TIMEOUT_MS, codexWindows, readCodexRateLimits } from './codex-capacity.js';
-import { NO_USAGE, launchOf, notOnPath, notStarted, programOf, resumeSession, runSession } from './launch.js';
+import {
+  NO_USAGE,
+  launchOf,
+  notOnPath,
+  notStarted,
+  optionalUsage,
+  programOf,
+  resumeSession,
+  runSession,
+} from './launch.js';
 import { commandOf } from './patterns.js';
 import { homeOf, profileCommand } from './profile.js';
 import { unknownCapacity, windowsCapacity } from './quota.js';
@@ -324,24 +333,34 @@ const threadStarted = (record) =>
 /**
  * Follow the event stream at `path` until its first `thread.started` event,
  * and give that event's thread id to `run.onSession`; or until `signal`
- * aborts.
+ * aborts. A follow that fails (the file cannot be read) gives one line on
+ * stderr, and the session keeps no id; it does not fail the session.
  * @param {string} path
  * @param {AgentRun} run
  * @param {AbortSignal} signal
  */
 async function recordThread(path, run, signal) {
-  for await (const event of followJsonl(path, threadStarted, { fromStart: true, signal })) {
-    await run.onSession(/** @type {{ id: string }} */ (event).id);
-    return;
+  /** @type {string|undefined} */
+  let id;
+  try {
+    for await (const event of followJsonl(path, threadStarted, { fromStart: true, signal })) {
+      id = /** @type {{ id: string }} */ (event).id;
+      break;
+    }
+  } catch (e) {
+    warn(`could not follow the codex events ${path}, so the session keeps no id: ${e.message}`);
   }
+  if (id !== undefined) await run.onSession(id);
 }
 
 /**
  * Run a session of `run`. Headless, the child writes its event stream to
  * `events.jsonl` beside the result file; a new session's thread id goes to
  * `run.onSession` while it runs (`recordThread`), and the usage comes from
- * the events. When `onSession` throws, the session still runs to its end,
- * and then the error is thrown.
+ * the events (`optionalUsage`: an event file that cannot be read gives zeros,
+ * and the result stays). An event file that cannot be opened starts no
+ * session. When `onSession` throws, the session still runs to its end, and
+ * then the error is thrown.
  * @param {AgentRun} run
  * @param {Launch} launch
  * @returns {Promise<Session>}
@@ -350,7 +369,12 @@ async function codexSession(run, launch) {
   await addPrefixRules(run);
   if (run.mode !== 'headless') return await runSession(PROGRAM, run, launch, codexArgs(run));
   const events = join(dirname(run.resultPath), EVENTS_FILE);
-  const stdout = openSync(events, 'w');
+  let stdout;
+  try {
+    stdout = openSync(events, 'w');
+  } catch (e) {
+    return { launched: false, ended: notStarted(PROGRAM, `cannot open ${events}: ${e.message}`) };
+  }
   const ended = new AbortController();
   const launched = async () => {
     try {
@@ -367,7 +391,8 @@ async function codexSession(run, launch) {
   if (session.status === 'rejected') throw session.reason;
   if (thread.status === 'rejected') throw thread.reason;
   if (!session.value.launched) return session.value;
-  return { ...session.value, ended: { ...session.value.ended, usage: codexUsage(readFileSync(events, 'utf8')) } };
+  const usage = optionalUsage(PROGRAM, () => codexUsage(readFileSync(events, 'utf8')));
+  return { ...session.value, ended: { ...session.value.ended, usage } };
 }
 
 /**
