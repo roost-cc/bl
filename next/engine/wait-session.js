@@ -90,8 +90,8 @@ import { flowWrite } from './runner.js';
  *   `steps/worktrees.js` by default, a test seam (F-141 D6)
  * @returns {Promise<{ outcome: 'success'|'failure'|null, records: Record<string, unknown>[] }>}
  * @throws {Error} with no write: the run state is not `waiting` at a wait box, or the box has an
- *   outcome already; an override fault (`ConfigurationFaults`); no terminal; another process holds the session lock; no entry of `agents`
- *   has capacity
+ *   outcome already; an override fault (`ConfigurationFaults`); no terminal; another process holds
+ *   the session lock; no entry of `agents` has capacity
  */
 export async function openSession(ctx, item, { catalogue, overrides = [], tty, repoContexts = itemRepoContexts }) {
   const { id, type } = item;
