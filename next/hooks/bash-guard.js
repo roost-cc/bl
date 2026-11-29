@@ -1,0 +1,651 @@
+#!/usr/bin/env node
+/**
+ * bash-guard.js — the Bash guard hook (F-154 D7, Decision A5; carried from
+ * `src/hooks/bash-guard.js`, D-486). Claude Code runs it before each Bash call
+ * of a headless `claude` or `local` session, which the adapter starts with
+ * `--settings` naming this script (`next/adapters/claude.js`). Nothing is
+ * written to `~/.claude/`, and an interactive session runs no guard.
+ *
+ * It denies the Bash command shapes that a headless session can never get
+ * approved, with a message that says what to do instead. The rules
+ * (`checkCommand`), in the order their messages are given:
+ *
+ *   - `cd`: `cd <dir>` and then another command;
+ *   - `cd-git`: `cd <dir>` and then `git`;
+ *   - `cd-search`: `cd <dir>` and then a search tool (`SEARCH_TOOLS`);
+ *   - `env-prefix`: a bare `VAR=val cmd`;
+ *   - `shell-construct`: a shell variable assigned and then used
+ *     (`W=…; git -C $W …`), a `for`, `while` or `until` loop, or a `$(…)` or
+ *     backtick command substitution;
+ *   - `backlog-commit`: a `git commit` that uses the backlog's index
+ *     (`git -C <backlog> commit …`, or `git commit …` in the backlog) with no
+ *     pathspec, or with `-a` / `--all` or `-i` / `--include`. The backlog's
+ *     index is shared by every session, so such a commit takes along what
+ *     others have staged. "Uses the backlog's index" means that the Git
+ *     directory the command selects (`--git-dir`, else found from its
+ *     directory as git does) is the backlog's own, read from disk;
+ *   - `docker`: `docker restart|stop|start|exec|inspect|run|kill|rm …`, also
+ *     as `docker container <verb>`.
+ *
+ * A rule's message is the backlog's partial `guard-<rule>` (`readPartial`, the
+ * operator's over the shop's), rendered with `roost_dir` (the backlog's
+ * parent) and `backlog_dir` as shell words. A rule with no partial allows, so
+ * the docker rule works only where the shop gives `guard-docker`.
+ *
+ * The parser tracks quoting, heredoc bodies and comments, and when it cannot
+ * make sense of a command it allows it. A missed shape costs one ordinary
+ * permission denial; a false positive blocks a command that works, so every
+ * rule errs towards allowing. For the same reason a failure of the script (a
+ * bad stdin, no `BL_BACKLOG_DIR`, a throw) allows, with one line on stderr.
+ */
+
+import { existsSync, readFileSync, statSync } from 'fs';
+import { dirname, isAbsolute, join, resolve } from 'path';
+import { fileURLToPath } from 'url';
+import { operatorDir } from '../config/files.js';
+import { readPartial } from '../config/load.js';
+import { render } from '../config/template.js';
+import { realOrResolved } from '../lib/real-path.js';
+import { shellWord } from '../lib/shell-word.js';
+import { warn } from '../lib/stderr.js';
+
+/** The rules, in the order their messages are given (D7). */
+export const RULES = Object.freeze([
+  'cd',
+  'cd-git',
+  'cd-search',
+  'env-prefix',
+  'shell-construct',
+  'backlog-commit',
+  'docker',
+]);
+
+/** The search tools of the `cd-search` rule (today's cd-then-search hook). */
+const SEARCH_TOOLS = new Set(['rg', 'fdfind', 'fd', 'ast-grep', 'grep', 'find', 'ls', 'ack']);
+
+/** The separators after which a `cd` moves the next command's directory. */
+const CD_SEPARATORS = new Set(['&&', ';', '\n']);
+
+const DOCKER_VERBS = new Set(['restart', 'stop', 'start', 'exec', 'inspect', 'run', 'kill', 'rm']);
+
+const LOOP_KEYWORDS = new Set(['for', 'while', 'until']);
+
+const ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=/;
+
+/** Git global options whose value may be the next word. */
+const GIT_VALUE_OPTS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env']);
+
+/** `git commit` long options whose value may be the next word. */
+const COMMIT_VALUE_LONG = new Set([
+  '--message',
+  '--file',
+  '--author',
+  '--date',
+  '--template',
+  '--reuse-message',
+  '--reedit-message',
+  '--fixup',
+  '--squash',
+  '--cleanup',
+  '--trailer',
+  '--pathspec-from-file',
+]);
+
+/** `git commit` short options that take a value (attached or the next word). */
+const COMMIT_VALUE_SHORT = new Set(['m', 'F', 'C', 'c', 't']);
+
+/** `git commit` short options whose optional value can only be attached. */
+const COMMIT_OPTIONAL_SHORT = new Set(['S', 'u']);
+
+/** A redirection word: `>f`, `2>&1`, `>>f`, `<f`, `&>f`, `<<`. */
+const REDIRECT = /^(\d*(>>|>\||>&|>|<<<|<&|<)|&>>|&>)/;
+
+/**
+ * Split a shell command into simple commands. Returns `null` when the command
+ * cannot be parsed confidently (unterminated quote, unterminated heredoc…).
+ *
+ * Each segment is `{ words: string[], raw: string[], sep: string }`: `words`
+ * are the unquoted word texts, `raw` the source text of each word (quotes
+ * kept, so `"A=b"` is not mistaken for an assignment), and `sep` the operator
+ * that ended the segment (`&&`, `||`, `;`, `|`, `&`, `\n`, or `""` at the end).
+ *
+ * Also reports every command substitution (`$(` or a backtick outside single
+ * quotes) and every `$NAME` / `${NAME}` reference outside single quotes, with
+ * the index of the segment it occurs in.
+ *
+ * @param {string} src
+ * @returns {{ segments: {words: string[], raw: string[], sep: string}[],
+ *             substitutions: number, refs: {name: string, seg: number}[] } | null}
+ */
+function parseShell(src) {
+  const segments = [];
+  const refs = [];
+  let substitutions = 0;
+  let words = [];
+  let raw = [];
+  let word = null; // current word text, or null when between words
+  let wordRaw = '';
+  let pendingHeredocs = []; // delimiters whose bodies start at the next newline
+  let i = 0;
+  const n = src.length;
+
+  const startWord = () => {
+    if (word === null) {
+      word = '';
+      wordRaw = '';
+    }
+  };
+  const endWord = () => {
+    if (word !== null) {
+      words.push(word);
+      raw.push(wordRaw);
+      word = null;
+      wordRaw = '';
+    }
+  };
+  const endSegment = (sep) => {
+    endWord();
+    if (words.length > 0 || sep !== '\n') {
+      segments.push({ words, raw, sep });
+    }
+    words = [];
+    raw = [];
+  };
+  const noteDollar = (at) => {
+    // `src[at]` is `$`. Records a substitution or a variable reference.
+    const next = src[at + 1];
+    if (next === '(') {
+      if (src[at + 2] !== '(') substitutions++; // `$((` is arithmetic
+      return;
+    }
+    const m = /^\{?([A-Za-z_][A-Za-z0-9_]*)/.exec(src.slice(at + 1));
+    if (m) refs.push({ name: m[1], seg: segments.length });
+  };
+  const skipHeredocBodies = () => {
+    // `i` points just past a newline. Consume each pending heredoc body.
+    for (const { delim, stripTabs } of pendingHeredocs) {
+      for (;;) {
+        if (i >= n) return false; // unterminated heredoc
+        let end = src.indexOf('\n', i);
+        if (end < 0) end = n;
+        let line = src.slice(i, end);
+        if (stripTabs) line = line.replace(/^\t+/, '');
+        i = end + 1;
+        if (line === delim) break;
+      }
+    }
+    pendingHeredocs = [];
+    return true;
+  };
+
+  while (i < n) {
+    const c = src[i];
+
+    if (c === '\\') {
+      startWord();
+      if (src[i + 1] === '\n') {
+        i += 2; // line continuation
+        continue;
+      }
+      word += src[i + 1] ?? '';
+      wordRaw += src.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+
+    if (c === "'") {
+      const end = src.indexOf("'", i + 1);
+      if (end < 0) return null;
+      startWord();
+      word += src.slice(i + 1, end);
+      wordRaw += src.slice(i, end + 1);
+      i = end + 1;
+      continue;
+    }
+
+    if (c === '"') {
+      startWord();
+      let j = i + 1;
+      let text = '';
+      for (;;) {
+        if (j >= n) return null;
+        const d = src[j];
+        if (d === '"') break;
+        if (d === '\\' && j + 1 < n) {
+          text += src[j + 1];
+          j += 2;
+          continue;
+        }
+        if (d === '`') substitutions++;
+        if (d === '$') noteDollar(j);
+        text += d;
+        j++;
+      }
+      word += text;
+      wordRaw += src.slice(i, j + 1);
+      i = j + 1;
+      continue;
+    }
+
+    if (c === '`') {
+      substitutions++;
+      const end = src.indexOf('`', i + 1);
+      if (end < 0) return null;
+      startWord();
+      word += src.slice(i, end + 1);
+      wordRaw += src.slice(i, end + 1);
+      i = end + 1;
+      continue;
+    }
+
+    if (c === '$') {
+      noteDollar(i);
+      startWord();
+      word += c;
+      wordRaw += c;
+      i++;
+      continue;
+    }
+
+    if (c === '#' && word === null) {
+      const end = src.indexOf('\n', i);
+      i = end < 0 ? n : end; // comment runs to end of line
+      continue;
+    }
+
+    if (c === '\n') {
+      endSegment('\n');
+      i++;
+      if (pendingHeredocs.length > 0 && !skipHeredocBodies()) return null;
+      continue;
+    }
+
+    if (c === ' ' || c === '\t') {
+      endWord();
+      i++;
+      continue;
+    }
+
+    if (c === '<' && src[i + 1] === '<' && src[i + 2] !== '<') {
+      // Heredoc: `<<DELIM`, `<<-DELIM`, `<<'DELIM'`, `<<"DELIM"`.
+      endWord();
+      let j = i + 2;
+      const stripTabs = src[j] === '-';
+      if (stripTabs) j++;
+      while (src[j] === ' ' || src[j] === '\t') j++;
+      const m = /^(['"]?)([A-Za-z0-9_.-]+)\1/.exec(src.slice(j));
+      if (!m) return null;
+      pendingHeredocs.push({ delim: m[2], stripTabs });
+      words.push('<<');
+      raw.push('<<');
+      i = j + m[0].length;
+      continue;
+    }
+
+    if (c === '&' || c === '|' || c === ';') {
+      const prev = wordRaw.slice(-1);
+      // Redirections: `2>&1`, `>&2`, `<&0`, `&>file`, `&>>file`.
+      if (c === '&' && word !== null && (prev === '>' || prev === '<')) {
+        word += c;
+        wordRaw += c;
+        i++;
+        continue;
+      }
+      // Noclobber override: `>|file`.
+      if (c === '|' && word !== null && prev === '>') {
+        word += c;
+        wordRaw += c;
+        i++;
+        continue;
+      }
+      if (c === '&' && src[i + 1] === '>') {
+        startWord();
+        word += c;
+        wordRaw += c;
+        i++;
+        continue;
+      }
+      const two = src.slice(i, i + 2);
+      if (two === '&&' || two === '||' || two === ';;' || two === '|&') {
+        endSegment(two);
+        i += 2;
+        continue;
+      }
+      endSegment(c);
+      i++;
+      continue;
+    }
+
+    startWord();
+    word += c;
+    wordRaw += c;
+    i++;
+  }
+
+  if (pendingHeredocs.length > 0) return null; // heredoc body never started
+  endSegment('');
+  return { segments, substitutions, refs };
+}
+
+/** Skip leading grouping tokens so `( for …)` and `{ cd x; …}` are seen. */
+function commandWords(seg) {
+  let k = 0;
+  while (k < seg.raw.length && (seg.raw[k] === '(' || seg.raw[k] === '{')) k++;
+  return { words: seg.words.slice(k), raw: seg.raw.slice(k) };
+}
+
+/**
+ * Drop redirections (and a detached redirection's target) from `words`.
+ * `raw` is each word's source text: a quoted `"<msg>"` is a word, not a
+ * redirection.
+ */
+function withoutRedirects(words, raw = words) {
+  const out = [];
+  for (let k = 0; k < words.length; k++) {
+    const w = raw[k] ?? words[k];
+    if (w === '<<') continue; // heredoc: the parser keeps no delimiter word
+    const m = REDIRECT.exec(w);
+    if (!m) {
+      out.push(words[k]);
+      continue;
+    }
+    // `2>&1` and `>f` carry their target; a bare `>` takes the next word.
+    if (m[0] === w && !w.endsWith('&')) k++;
+  }
+  return out;
+}
+
+/**
+ * The working directory of a `git …` command, the Git directory it names
+ * with `--git-dir` (if any) and the words after its verb, or null when it is
+ * not a git command or its directory can't be known. `-C` moves the working
+ * directory (cumulatively); the last `--git-dir` picks the repository,
+ * resolved against the final directory. `--work-tree` alone does not change
+ * the repository: git still finds it from the working directory.
+ *
+ * @param {string[]} words
+ * @param {string[]} raw  each word's source text
+ * @param {string | undefined} cwd
+ * @returns {{ dir: string, gitDir?: string, verb: string, args: string[], rawArgs: string[] } | null}
+ */
+function gitInvocation(words, raw, cwd) {
+  if (words[0] !== 'git') return null;
+  let dir = cwd;
+  let gitDir;
+  let k = 1;
+  while (k < words.length && words[k].startsWith('-')) {
+    const w = words[k];
+    if (w === '-C') {
+      const to = words[k + 1];
+      if (to === undefined) return null;
+      if (isAbsolute(to)) dir = to;
+      else if (dir) dir = resolve(dir, to);
+      else return null;
+      k += 2;
+    } else if (w === '--git-dir') {
+      gitDir = words[k + 1];
+      if (gitDir === undefined) return null;
+      k += 2;
+    } else if (w.startsWith('--git-dir=')) {
+      gitDir = w.slice('--git-dir='.length);
+      k++;
+    } else if (GIT_VALUE_OPTS.has(w)) {
+      k += 2;
+    } else {
+      k++;
+    }
+  }
+  if (!dir && gitDir !== undefined && isAbsolute(gitDir)) dir = gitDir;
+  if (!dir || k >= words.length) return null;
+  return {
+    dir: resolve(dir),
+    gitDir: gitDir === undefined ? undefined : resolve(dir, gitDir),
+    verb: words[k],
+    args: words.slice(k + 1),
+    rawArgs: raw.slice(k + 1),
+  };
+}
+
+/**
+ * True when `git commit <args>` commits the whole index: no pathspec,
+ * `-a` / `--all`, or `-i` / `--include` (which commits the paths on top of
+ * what is staged). A `--pathspec-from-file` counts as a pathspec.
+ *
+ * @param {string[]} args  the words after `commit`
+ * @param {string[]} [rawArgs]  their source text, quotes kept
+ */
+export function commitTakesWholeIndex(args, rawArgs = args) {
+  const words = withoutRedirects(args, rawArgs);
+  let pathspec = false;
+  for (let k = 0; k < words.length; k++) {
+    const w = words[k];
+    if (w === '--') {
+      if (k + 1 < words.length) pathspec = true;
+      break;
+    }
+    if (w === '-a' || w === '--all' || w === '-i' || w === '--include') {
+      return true;
+    }
+    if (w.startsWith('--')) {
+      const eq = w.indexOf('=');
+      const name = eq === -1 ? w : w.slice(0, eq);
+      if (name === '--pathspec-from-file') pathspec = true;
+      if (eq === -1 && COMMIT_VALUE_LONG.has(name)) k++;
+      continue;
+    }
+    if (w.startsWith('-') && w !== '-') {
+      // A short cluster (`-am`, `-qam`, `-im`): `a` and `i` count until a
+      // value option takes the rest of the word (`-ma` is the message "a").
+      for (let c = 1; c < w.length; c++) {
+        const ch = w[c];
+        if (ch === 'a' || ch === 'i') return true;
+        if (COMMIT_OPTIONAL_SHORT.has(ch)) break;
+        if (COMMIT_VALUE_SHORT.has(ch)) {
+          if (c === w.length - 1) k++; // the value is the next word
+          break;
+        }
+      }
+      continue;
+    }
+    pathspec = true;
+  }
+  return !pathspec;
+}
+
+/** True when `dir` is `root` or inside it. */
+function within(dir, root) {
+  return dir === root || dir.startsWith(`${root}/`);
+}
+
+/** True when `path` holds a Git directory (a `HEAD`, and objects or a linked worktree's `commondir`). */
+function isGitDir(path) {
+  return existsSync(join(path, 'HEAD')) && (existsSync(join(path, 'objects')) || existsSync(join(path, 'commondir')));
+}
+
+/**
+ * The Git directory `path` stands for: `path` itself when it is a directory,
+ * where its `gitdir:` line points when it is a file (a linked worktree's or
+ * a submodule's `.git`), or null when it does not exist.
+ */
+function gitDirAt(path) {
+  let stat;
+  try {
+    stat = statSync(path);
+  } catch {
+    return null;
+  }
+  if (stat.isDirectory()) return path;
+  const m = /^gitdir: *(.+)$/m.exec(readFileSync(path, 'utf8'));
+  return m ? resolve(dirname(path), m[1].trim()) : null;
+}
+
+/**
+ * The Git directory git finds from `dir`: in each directory up from it, a
+ * `.git` (directory or `gitdir:` file), else the directory itself when it is
+ * a Git directory (a bare repository, or inside `.git`). Null when there is
+ * none on disk.
+ */
+function discoverGitDir(dir) {
+  for (let d = dir; ; d = dirname(d)) {
+    const dotGit = join(d, '.git');
+    if (existsSync(dotGit) && (statSync(dotGit).isFile() || isGitDir(dotGit))) {
+      return gitDirAt(dotGit);
+    }
+    if (isGitDir(d)) return d;
+    if (d === dirname(d)) return null;
+  }
+}
+
+/**
+ * True when a git command commits through the backlog's index: the Git
+ * directory it selects (which holds the index) is the backlog's own. When
+ * neither `--git-dir` nor the filesystem names a repository, a directory
+ * inside the backlog counts.
+ *
+ * @param {{ dir: string, gitDir?: string }} git  from `gitInvocation`
+ * @param {string} backlog
+ */
+function usesBacklogIndex(git, backlog) {
+  const own = gitDirAt(join(backlog, '.git')) ?? join(backlog, '.git');
+  let selected;
+  if (git.gitDir !== undefined) {
+    selected = gitDirAt(git.gitDir) ?? git.gitDir;
+  } else {
+    selected = discoverGitDir(git.dir);
+    if (!selected) return within(git.dir, backlog);
+  }
+  return realOrResolved(selected) === realOrResolved(own);
+}
+
+/**
+ * The rule of a `cd` followed by the command `next`: `cd-git` before `git`,
+ * `cd-search` before a search tool, else `cd`.
+ * @param {string} next  the next command's first word
+ */
+const cdRule = (next) => (next === 'git' ? 'cd-git' : SEARCH_TOOLS.has(next) ? 'cd-search' : 'cd');
+
+/**
+ * Classify a Bash command. Returns the rules it breaks, in the order of
+ * `RULES`, or an empty array when the command is fine (or could not be
+ * parsed). `backlog-commit` applies only when `backlogDir` is given; `cwd` is
+ * the directory the command starts in (a `cd` in it moves it).
+ *
+ * @param {string} command
+ * @param {{ backlogDir?: string, cwd?: string }} [where]
+ * @returns {string[]}
+ */
+export function checkCommand(command, { backlogDir, cwd } = {}) {
+  if (typeof command !== 'string' || !command.trim()) return [];
+  const parsed = parseShell(command);
+  if (!parsed) return [];
+  const { segments, substitutions, refs } = parsed;
+  const hits = new Set();
+  const backlog = backlogDir ? resolve(backlogDir) : null;
+  let dir = cwd && isAbsolute(cwd) ? cwd : undefined;
+
+  segments.forEach((seg, idx) => {
+    const { words, raw } = commandWords(seg);
+    if (words.length === 0) return;
+
+    // Follow `cd` so `cd <backlog> && git commit` is seen in the backlog.
+    if (raw[0] === 'cd') {
+      const to = words[1];
+      if (to === undefined || to.startsWith('~') || to === '-') dir = undefined;
+      else if (isAbsolute(to)) dir = to;
+      else if (dir) dir = resolve(dir, to);
+    }
+
+    // A pathspec-less (or -a) git commit in the shared backlog repo.
+    if (backlog) {
+      const git = gitInvocation(words, raw, dir);
+      if (
+        git &&
+        git.verb === 'commit' &&
+        usesBacklogIndex(git, backlog) &&
+        commitTakesWholeIndex(git.args, git.rawArgs)
+      ) {
+        hits.add('backlog-commit');
+      }
+    }
+
+    // cd <path> followed by another command.
+    if (raw[0] === 'cd' && CD_SEPARATORS.has(seg.sep)) {
+      const next = segments[idx + 1];
+      const nextWords = next ? commandWords(next).words : [];
+      if (nextWords.length > 0) hits.add(cdRule(nextWords[0]));
+    }
+
+    // Assignments at the head of the command.
+    let k = 0;
+    while (k < raw.length && ASSIGNMENT.test(raw[k])) k++;
+    if (k > 0 && k < words.length) {
+      hits.add('env-prefix'); // `VAR=val cmd`
+    } else if (k > 0 && k === words.length) {
+      // `W=…` on its own: flag only when a later command uses it.
+      const names = raw.slice(0, k).map((r) => ASSIGNMENT.exec(r)[1]);
+      if (refs.some((r) => r.seg > idx && names.includes(r.name))) {
+        hits.add('shell-construct');
+      }
+    }
+
+    // Loops.
+    if (LOOP_KEYWORDS.has(raw[0])) hits.add('shell-construct');
+
+    // docker <verb> / docker container <verb>.
+    if (raw[0] === 'docker') {
+      const verb = words[1] === 'container' ? words[2] : words[1];
+      if (DOCKER_VERBS.has(verb)) hits.add('docker');
+    }
+  });
+
+  if (substitutions > 0) hits.add('shell-construct');
+
+  return RULES.filter((r) => hits.has(r));
+}
+
+/**
+ * The hook (A5): Claude Code's `PreToolUse` input in, a deny decision or `''`
+ * (allow) out. The backlog is `env.BL_BACKLOG_DIR`, which the launch sets for
+ * every agent (`agentEnv`, `next/adapters/launch.js`); the operator's
+ * directory is `operatorDir()`. The command starts in the input's `cwd`. Each
+ * rule the command breaks gives its partial `guard-<rule>`, rendered with
+ * `roost_dir` (the backlog's parent) and `backlog_dir` as shell words; a rule
+ * with no partial is left out, and with none left the command is allowed.
+ * @param {string} input  the hook's stdin
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string} stdout, `''` to allow
+ * @throws when the input is not JSON or `BL_BACKLOG_DIR` is not set
+ */
+export function runHook(input, env = process.env) {
+  const payload = JSON.parse(input);
+  const backlogDir = env.BL_BACKLOG_DIR;
+  if (!backlogDir) throw new Error('BL_BACKLOG_DIR is not set');
+  if (payload?.tool_name !== 'Bash') return '';
+  const rules = checkCommand(payload.tool_input?.command, {
+    backlogDir,
+    cwd: typeof payload.cwd === 'string' ? payload.cwd : undefined,
+  });
+  const operator = operatorDir();
+  const partial = (/** @type {string} */ name) => readPartial(backlogDir, operator, name);
+  const view = { roost_dir: shellWord(dirname(resolve(backlogDir))), backlog_dir: shellWord(backlogDir) };
+  const messages = rules.flatMap((rule) => {
+    const text = partial(`guard-${rule}`);
+    return text === undefined ? [] : [render(text, view, { partial }).trim()];
+  });
+  if (messages.length === 0) return '';
+  const hookSpecificOutput = {
+    hookEventName: 'PreToolUse',
+    permissionDecision: 'deny',
+    permissionDecisionReason: messages.join('\n\n'),
+  };
+  return `${JSON.stringify({ hookSpecificOutput })}\n`;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  try {
+    process.stdout.write(runHook(readFileSync(0, 'utf8')));
+  } catch (error) {
+    // A broken guard never blocks a session: the command goes on to the normal permission check.
+    warn(`the Bash guard allows the command: ${String(error?.message ?? error).split('\n')[0]}`);
+  }
+}
