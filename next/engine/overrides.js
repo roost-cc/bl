@@ -15,7 +15,7 @@
  *   - `overrideFaults(config, flow, catalogue, overrides)` gives, for each box
  *     of the flow that an override changes, the faults of its `with` after
  *     all its overrides (`applyOverrides`) by the step's `with` schema
- *     (`checkValue`), and for an `agent` box each
+ *     (`checkValue`), and for an `agent` or `wait` box (F-156 D2) each
  *     profile of the new `agents` that `config/agents.yaml` does not define
  *     or that has a fault (`profileFaults`, F-141 D7). `runFlow` throws them
  *     before its first commit.
@@ -24,7 +24,7 @@
  */
 
 import { checkValue } from '../config/check.js';
-import { AGENT, profileFaults } from '../steps/capacity.js';
+import { profileFaults, SESSION_STEPS } from '../steps/capacity.js';
 
 /**
  * @typedef {import('../config/files.js').Fault} Fault
@@ -105,7 +105,7 @@ export function overrideFaults(config, flow, catalogue, overrides) {
     const args = /** @type {Record<string, unknown>} */ (applyOverrides(node, overrides, catalogue));
     const shape = checkValue(schema, args);
     for (const f of shape) add(`with${f.path}: ${f.rule}: ${f.message}`);
-    if (shape.length > 0 || step !== AGENT || !keys.includes('with.agents')) continue;
+    if (shape.length > 0 || !SESSION_STEPS.includes(step) || !keys.includes('with.agents')) continue;
     for (const name of /** @type {string[]} */ (args.agents))
       for (const fault of profileFaults(config, name)) add(fault);
   }

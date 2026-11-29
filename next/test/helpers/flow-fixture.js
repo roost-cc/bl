@@ -11,7 +11,7 @@ import { fixture, load } from './config-fixture.js';
 
 // The code steps whose boxes need agent files at start (F-156 D2), for tests of
 // layers that may not import steps/.
-export { SESSION_STEPS } from '../../steps/agent.js';
+export { SESSION_STEPS } from '../../steps/capacity.js';
 
 const FLOWS = fileURLToPath(new URL('../fixtures/flows/', import.meta.url));
 const BACKLOG = 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n';

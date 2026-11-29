@@ -34,7 +34,7 @@ import { makeStagingDir } from '../lib/staging.js';
 import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { now } from '../store/write.js';
-import { AGENT, firstWithCapacity, profileFaults, profileOf } from './capacity.js';
+import { firstWithCapacity, profileFaults, profileOf, SESSION_STEPS } from './capacity.js';
 import { runStage } from './stage.js';
 import { changed } from './worktrees.js';
 
@@ -255,12 +255,6 @@ export const agent = Object.freeze({
  * @param {string|Record<string, string>} value
  */
 const filesOf = (value) => (typeof value === 'string' ? [value] : Object.values(value));
-
-/**
- * The code steps whose boxes configure an agent session: the `agent` step,
- * and `wait`, whose `with` is the session at the box (F-156, Decision A1).
- */
-export const SESSION_STEPS = Object.freeze([AGENT, 'wait']);
 
 /**
  * The start faults of the `agent` and `wait` boxes of `flowSet` (F-141 D5,
