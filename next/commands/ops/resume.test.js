@@ -1,20 +1,29 @@
 /**
  * The resume op (F-152 D7): the SIGUSR2 to the lock holder, and the continuation of an item with no
- * holder, on stories of the uTop flow set with fake steps.
+ * holder, on stories of the uTop flow set with fake steps. The session at a wait box (F-156 D5):
+ * `bl-next` under pseudo-terminals, on a task flow of the uTop flow set with the replay agent.
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
+import { dirname, join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { STEPS } from '../../engine/flow-set.js';
 import { holderOf } from '../../lib/kernel-lock.js';
 import { itemLockPath } from '../../lib/lock.js';
+import { itemDir } from '../../store/items.js';
 import { now, storeWrite } from '../../store/write.js';
+import { fixtureText } from '../../test/helpers/config-fixture.js';
 import { createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { git } from '../../test/helpers/git.js';
+import { underPty } from '../../test/helpers/pty.js';
+import { replayEnv, scriptOf } from '../../test/helpers/replay.js';
 import { recordingWake, suspending } from '../../test/helpers/suspending.js';
+import { mkTempDir } from '../../test/helpers/tempdir.js';
+import { blNextEnv, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { waitUntil } from '../../test/helpers/wait-until.js';
 import { dispatch } from '../dispatch.js';
 import { ENTRY_RECORD_SCHEMA } from '../entry.js';
@@ -31,16 +40,19 @@ function recordingAgents() {
   return { catalogue: Object.freeze({ ...UTOP_STEPS, agent, wait: STEPS.wait }), seen };
 }
 
-/** A backlog with the uTop flow set, no step gates and a `resume` line, and its op context with `catalogue`. */
-const backlog = (/** @type {Readonly<Record<string, any>>} */ catalogue) => ({
-  ...engineBacklog({ 'defined-steps.yaml': definedSteps() }, 'repos: {}\n', catalogue, {
+/**
+ * A backlog with the uTop flow set, no step gates but those of the flow files `flows`, and a
+ * `resume` line, and its op context with `catalogue`.
+ */
+const backlog = (/** @type {Readonly<Record<string, any>>} */ catalogue, flows = {}) => ({
+  ...engineBacklog({ 'defined-steps.yaml': definedSteps(), ...flows }, 'repos: {}\n', catalogue, {
     'config/commands.yaml': 'resume: { op: resume, help: continue an item }\n',
   }),
   catalogue,
 });
 
-/** Make one story with `state`, and give its id. */
-const story = async (ctx, state) => (await createItems(ctx, [{ type: 'story', state }]))[0];
+/** Make one item of `type`, a story by default, with `state`, and give its id. */
+const story = async (ctx, state, type = 'story') => (await createItems(ctx, [{ type, state }]))[0];
 
 /** Run `bl-next resume <argv>` through `dispatch`, and give its records. */
 const resume = async (ctx, ...argv) => {
@@ -58,25 +70,47 @@ const stderrLines = (t) => {
   return () => printed.join('').split('\n').filter(Boolean);
 };
 
-test('bl-next resume of an item that a suspended process holds sends it SIGUSR2, prints that, gives no records, and the process checks its gate again', async (t) => {
+test('bl-next resume of an item that a process suspended at a gate holds sends it SIGUSR2, prints that, gives no records, and the process checks its gate again', async (t) => {
   const { catalogue } = recordingAgents();
-  const ctx = backlog(catalogue);
-  const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+  // A step gate of implement that the story's title fails. A holder at a wait box with no
+  // outcome gets a session instead of the signal (F-156 D5).
+  const ctx = backlog(catalogue, { 'gates.yaml': `step_gates:\n  implement: ['title == "Ready"']\n` });
+  const id = await story(ctx, { status: 'in_progress', run: 'idle', next: 'implement' });
   const { runs, wake } = recordingWake();
   const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
-  await waitUntil(() => (runs.length === 1 ? true : undefined), 'the suspend at the wait box');
+  await waitUntil(() => (runs.length === 1 ? true : undefined), 'the suspend at the gate');
+  assert.deepEqual(runs, ['gated before: implement']);
   const base = head(ctx);
 
   assert.deepEqual(await resume(ctx, id), []);
   assert.ok(run.lines().includes(`${id}: woke process ${process.pid}`), run.lines().join('\n'));
-  // The wake reads the run state again, finds no outcome for the wait box, and suspends again.
+  // The wake evaluates the gate again, finds it still failing, and suspends again.
   await waitUntil(() => (runs.length === 2 ? true : undefined), 'the check after the wake');
   assert.equal(head(ctx), base);
   assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), process.pid);
 
-  const outcome = { at: now(), event: 'outcome', box: 'wait_implement', outcome: 'failure', by: 'operator' };
+  // A commit that opens the gate wakes the process, and it goes on to stop.
+  const doc = join(ctx.backlogDir, itemDir(ctx, id).path, 'index.md');
+  writeFileSync(doc, '# Ready\n');
+  git(ctx.backlogDir, 'commit', '-qam', 'ready');
+  assert.equal((await run.pending).ended, 'stop');
+});
+
+test('bl-next resume of a waiting item whose wait box has a logged outcome opens no session and follows the arrow of that outcome', async (t) => {
+  stderrLines(t);
+  const { catalogue, seen } = recordingAgents();
+  const ctx = backlog(catalogue);
+  const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+  const outcome = { at: now(), event: 'outcome', box: 'wait_implement', outcome: 'success', by: 'operator' };
   await storeWrite(ctx, { message: `${id}: outcome` }, (w) => w.log(id, outcome));
-  await run.pending;
+  const records = await resume(ctx, id);
+  // wait_implement's success arrow leads to implement; no session ran, so no usage entry of the box.
+  assert.equal(seen[0][0], 'implement');
+  assert.ok(
+    records.every((record) => record.step !== 'wait_implement'),
+    JSON.stringify(records),
+  );
+  assert.deepEqual([records[0].event, records.at(-1).event], ['flow_start', 'flow_end']);
 });
 
 test('bl-next resume with no holder continues an interrupted item at its box and streams its log entries with item_id', async (t) => {
@@ -135,4 +169,178 @@ test('bl-next resume --agent refuses a start box that runs no defined step, with
 test('bl-next resume of an item that does not exist names it', async () => {
   const ctx = backlog(UTOP_STEPS);
   await assert.rejects(resume(ctx, 'S-99'), { message: 'there is no item S-99 in the backlog' });
+});
+
+// ---- the session at a wait box, bl-next under pseudo-terminals (F-156 D5) ----
+
+/** bl-next with the fake steps of the uTop flow set and the real wait step. */
+const WITH_UTOP_STEPS = join(import.meta.dirname, '..', '..', 'test', 'helpers', 'bl-next-utop-steps.js');
+
+/**
+ * The uTop flow set with its task flow replaced: the entry `run` starts at the wait box `hold` of
+ * the defined step `operator_session`, whose `success` arrow sets `done`.
+ */
+const TASK_FLOW = [
+  'flows:',
+  '  task:',
+  '    initial: draft',
+  '    statuses: { draft: {}, done: {}, superseded: {} }',
+  '    entries:',
+  '      run: { from: [draft], start: hold }',
+  '    steps:',
+  '      hold: { use: operator_session, success: { status: done, next: stop }, failure: { status: superseded, next: stop } }',
+  '',
+].join('\n');
+
+/**
+ * A uTop backlog of `bl-next` with `TASK_FLOW`, the commands `run` and `resume`, and the profile
+ * `replay-b` beside the fixture's, and one task with `state`.
+ */
+async function sessionBacklog(/** @type {Record<string, unknown>} */ state) {
+  const ctx = utopBacklog({
+    flows: { 'task.yaml': TASK_FLOW },
+    commands: 'run: { entry: run, help: run a task }\nresume: { op: resume, help: continue an item }\n',
+    catalogue: { ...UTOP_STEPS, wait: STEPS.wait },
+    files: { 'config/agents.yaml': `${fixtureText('agents.yaml')}replay-b: { adapter: replay }\n` },
+  });
+  return { ctx, id: await story(ctx, state, 'task') };
+}
+
+/** `bl-next <argv>` under a pseudo-terminal of its own, on the backlog of `ctx`, with `env` added. */
+const blNext = (
+  /** @type {any} */ ctx,
+  /** @type {string[]} */ argv,
+  /** @type {Record<string, string>} */ env = {},
+) => {
+  const home = dirname(ctx.backlogDir);
+  return underPty([WITH_UTOP_STEPS, ...argv], {
+    env: blNextEnv(home, { BL_BACKLOG_DIR: ctx.backlogDir, ...env }),
+    cwd: home,
+  });
+};
+
+/**
+ * The JSON Lines records that `--json` printed on the terminal `output`. A record may follow the
+ * agent's last output on its terminal line.
+ */
+const recordsIn = (/** @type {string} */ output) =>
+  output
+    .split(/\r?\n/)
+    .filter((line) => line.includes('{"item_id"'))
+    .map((line) => JSON.parse(line.slice(line.indexOf('{"item_id"'))));
+
+/** The item's state.json and log entries as committed. */
+const stored = (/** @type {any} */ ctx, /** @type {string} */ id) => {
+  const path = itemDir(ctx, id).path;
+  const show = (/** @type {string} */ file) => git(ctx.backlogDir, 'show', `HEAD:${path}/${file}`);
+  return {
+    state: JSON.parse(show('state.json')),
+    log: show('log.jsonl')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line)),
+  };
+};
+
+const result = (/** @type {string} */ outcome) => `result: { outcome: ${outcome}, summary: done }`;
+const ASK =
+  "ask: { question: 'Ship it?', choices: { yes: [{ result: { outcome: success, summary: shipped } }], " +
+  'no: [{ result: { outcome: failure, summary: held } }] } }';
+/** The match of the session's prompt, `operator-session.md` of the fixture. */
+const PROMPT = 'waits at a wait box';
+
+test('bl-next resume in a second terminal opens the session of the wait box where a suspended process holds the item; that process follows the success arrow', async () => {
+  const { ctx, id } = await sessionBacklog({ status: 'draft', run: 'idle' });
+  const first = blNext(ctx, ['run', id]);
+  const suspended =
+    `${id}: suspended at waiting: hold: bl resume ${id} on a terminal opens a session, ` +
+    `or bl outcome ${id} success|failure records the outcome`;
+  await first.until(suspended);
+  const holder = first.term.pid;
+
+  const second = blNext(ctx, ['resume', id], replayEnv(scriptOf([[PROMPT, ["say: 'Looking at it.'", ASK]]])));
+  await second.until('Ship it? [yes/no]');
+  // The run state stays waiting: hold while the session runs, with the session beside it.
+  const during = stored(ctx, id).state;
+  assert.deepEqual({ ...during, session: undefined }, { status: 'draft', run: 'waiting: hold', session: undefined });
+  assert.equal(during.session.profile, 'replay');
+  second.term.write('yes\r');
+  const resumed = await second.ended();
+  assert.equal(resumed.code, 0, resumed.output);
+  assert.ok(resumed.output.includes(`${id}: success recorded for hold; process ${holder} goes on`), resumed.output);
+
+  const ran = await first.ended();
+  assert.equal(ran.code, 0, ran.output);
+  assert.ok(!ran.output.includes('Looking at it.'), 'the session ran in the second terminal only');
+  const { state, log } = stored(ctx, id);
+  assert.deepEqual(state, { status: 'done', run: 'idle' });
+  const outcome = log.find(({ event }) => event === 'outcome');
+  assert.deepEqual(
+    { ...outcome, at: undefined },
+    {
+      at: undefined,
+      event: 'outcome',
+      box: 'hold',
+      outcome: 'success',
+      note: 'the interactive session (replay)',
+      by: 'operator',
+    },
+  );
+  assert.equal(log.at(-1).ended, 'stop');
+});
+
+test('bl-next resume with no holder opens the session, records its outcome, and streams the records of the flow that follows the arrow', async () => {
+  const { ctx, id } = await sessionBacklog({ status: 'draft', run: 'waiting: hold' });
+  const { code, output } = await blNext(
+    ctx,
+    ['resume', id, '--json'],
+    replayEnv(scriptOf([[PROMPT, [result('failure')]]])),
+  ).ended();
+  assert.equal(code, 0, output);
+  const records = recordsIn(output);
+  assert.deepEqual(
+    records.map(({ event, step, outcome, resume: resumed, ended }) => ({ event, step, outcome, resumed, ended })),
+    [
+      { event: undefined, step: 'hold', outcome: undefined, resumed: undefined, ended: undefined },
+      { event: 'outcome', step: undefined, outcome: 'failure', resumed: undefined, ended: undefined },
+      { event: 'flow_start', step: undefined, outcome: undefined, resumed: true, ended: undefined },
+      { event: 'flow_end', step: undefined, outcome: 'failure', resumed: undefined, ended: 'stop' },
+    ],
+  );
+  assert.ok(records.every(({ item_id }) => item_id === id));
+  assert.deepEqual(stored(ctx, id).state, { status: 'superseded', run: 'idle' });
+});
+
+test('bl-next resume of a session with no outcome says the item waits, and the next bl-next resume continues the same session', async () => {
+  const { ctx, id } = await sessionBacklog({ status: 'draft', run: 'waiting: hold' });
+  const log = join(mkTempDir('bl-resume-log-'), 'log');
+  const turn = (/** @type {string} */ text) => `run: [sh, -c, 'echo ${text} >> ${log}']`;
+  // One script and one replay state for both runs, so the second resumes the first session.
+  const env = replayEnv(scriptOf([[PROMPT, [turn('before'), 'exit: 3', turn('after'), result('success')]]]));
+  const first = await blNext(ctx, ['resume', id], env).ended();
+  assert.equal(first.code, 0, first.output);
+  assert.ok(first.output.includes(`${id}: no outcome; the item waits at hold`), first.output);
+  const { session } = stored(ctx, id).state;
+  assert.deepEqual(stored(ctx, id).state, { status: 'draft', run: 'waiting: hold', session });
+  assert.equal(session.profile, 'replay');
+
+  const second = await blNext(ctx, ['resume', id], env).ended();
+  assert.equal(second.code, 0, second.output);
+  assert.deepEqual(
+    readFileSync(log, 'utf8').split('\n'),
+    ['before', 'after', ''],
+    'the second run went on after the exit',
+  );
+  assert.deepEqual(stored(ctx, id).state, { status: 'done', run: 'idle' });
+});
+
+test('bl-next resume --agent <profile> opens the session with that profile', async () => {
+  const { ctx, id } = await sessionBacklog({ status: 'draft', run: 'waiting: hold' });
+  const env = replayEnv(scriptOf([[PROMPT, [result('success')]]]));
+  const { code, output } = await blNext(ctx, ['resume', id, '--agent', 'replay-b', '--json'], env).ended();
+  assert.equal(code, 0, output);
+  const usage = recordsIn(output).find(({ step }) => step === 'hold');
+  assert.equal(usage.agent, 'replay-b');
+  const outcome = stored(ctx, id).log.find(({ event }) => event === 'outcome');
+  assert.equal(outcome.note, 'the interactive session (replay-b)');
 });

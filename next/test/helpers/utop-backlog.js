@@ -48,18 +48,21 @@ const OUTCOME_SCHEMA = fixtureText('schemas/implement.json');
  * A committed backlog of the uTop flow set with no step gates and with the flow files `flows`
  * added or replaced, the commands `commands`, and a prompt and an outcome schema file for each
  * name of an agent or wait box that the fixture lacks, which the start check needs (F-141 D5,
- * F-156 D2). Its context's flow set is built with `catalogue`.
+ * F-156 D2), and the files `files`. Its context's flow set is built with `catalogue`.
  * @param {object} [options]
  * @param {Record<string, string>} [options.flows]  flow file name → YAML text
  * @param {string} [options.commands]  the text of `config/commands.yaml`
  * @param {Readonly<Record<string, any>>} [options.catalogue]
+ * @param {Record<string, string>} [options.files]  more files, path under the backlog → text
  */
 export function utopBacklog({
   flows = {},
   commands = 'run:\n  entry: run\n  help: run a story\n',
   catalogue = UTOP_STEPS,
+  files: more = {},
 } = {}) {
   const files = {
+    ...more,
     'config/commands.yaml': commands,
     'config/color-schemes/mocha.yaml': MOCHA,
     'config/templates/en.yaml': TEMPLATES,

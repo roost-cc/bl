@@ -1,13 +1,23 @@
 /**
- * resume.js — `bl resume <id> [--agent <profile>]`: wake the process that
- * holds the item, or continue the item from its stored run state (F-152 D7;
+ * resume.js — `bl resume <id> [--agent <profile>]`: open the session at the
+ * wait box where the item waits, wake the process that holds the item, or
+ * continue the item from its stored run state (F-152 D7, F-156 D5;
  * flows.md, "Resume", D-49 to D-51, and "Waking a suspended process", D-22;
  * commands.md, D-458).
  *
- *   - When a process holds the item lock (`signalHolder`), the op sends it
- *     SIGUSR2, prints `<id>: woke process <pid>` on stderr, and gives no
- *     records. A suspended process checks its gate again; a running step goes
- *     on (`runFlow` listens for SIGUSR2 while it holds the lock).
+ *   - When the run state is `waiting: <box>` and the item's last log entry is
+ *     no outcome for the box (`outcomeFor`), the op runs the interactive
+ *     session at the box in its own terminal (`openSession`, F-156 Decision
+ *     A2), whether or not a process holds the item, and streams the entries
+ *     that the session committed. With no outcome it prints `<id>: no outcome;
+ *     the item waits at <box>`. With an outcome and a holder it prints `<id>:
+ *     <outcome> recorded for <box>; process <pid> goes on`: the outcome
+ *     commit wakes the holder, which follows the box's arrow. With an outcome
+ *     and no holder it goes on as below, with `runFlow`.
+ *   - Otherwise, when a process holds the item lock (`signalHolder`), the op
+ *     sends it SIGUSR2, prints `<id>: woke process <pid>` on stderr, and gives
+ *     no records. A suspended process checks its gate again; a running step
+ *     goes on (`runFlow` listens for SIGUSR2 while it holds the lock).
  *   - Otherwise it runs `runFlow` with `resume: true`, which goes on where
  *     `wayOn` says (F-152 D2) and suspends at a gate or a wait box with
  *     `waitForWake`. It streams the log and usage entries that the flow
@@ -17,24 +27,32 @@
  *
  * `--agent <profile>` replaces the `agents` of each box that runs the start
  * box's defined step: an override with `steps` set to that defined step
- * (F-152 D4). A start box
+ * (F-152 D4). At a wait box that is the session's list. A start box
  * that runs no defined step has nothing for `steps` to name, so the op refuses
  * `--agent` there.
  */
 
+import { outcomeFor } from '../../engine/continuation.js';
 import { runFlow } from '../../engine/runner.js';
-import { parseRun } from '../../engine/run-state.js';
+import { parseRun, readRunState } from '../../engine/run-state.js';
 import { waitForWake } from '../../engine/wake.js';
+import { openSession } from '../../engine/wait-session.js';
 import { info } from '../../lib/stderr.js';
-import { signalHolder } from '../../lib/lock.js';
+import { itemHolder, signalHolder } from '../../lib/lock.js';
 import { readState } from '../../store/item-json.js';
 import { existingItem } from '../../store/items.js';
+import { LOG, lastState, readJsonl } from '../../store/jsonl.js';
 import { ENTRY_RECORD_SCHEMA, flowRecords } from '../entry.js';
+
+/**
+ * @typedef {import('../../engine/run-state.js').State} State
+ * @typedef {import('../../engine/overrides.js').Override} Override
+ */
 
 /**
  * The box where a resume of the stored state `state` starts, or undefined for
  * `idle` with no `next` and for `gated` with no `held` (`wayOn`'s cases).
- * @param {import('../../engine/run-state.js').State} state
+ * @param {State} state
  * @returns {string|undefined}
  */
 function startBox(state) {
@@ -53,29 +71,32 @@ export const resume = {
   schema: ENTRY_RECORD_SCHEMA,
   run: ({ id, agent }, ctx) => {
     const item = existingItem(ctx, /** @type {string} */ (id));
-    const holder = signalHolder(ctx.backlogDir, item.id, 'SIGUSR2', 'bl resume');
-    if (holder !== null) {
-      info(`${item.id}: woke process ${holder}`);
-      return [];
-    }
-    const state = /** @type {import('../../engine/run-state.js').State} */ (readState(ctx, item));
-    /** @type {import('../../engine/overrides.js').Override[]} */
-    const overrides = [];
+    const state = /** @type {State} */ (readState(ctx, item));
     const box = startBox(state);
-    // A box that the flow no longer has gets the flow-change reset, and the resume starts nowhere.
-    const node = box === undefined ? undefined : ctx.flowSet.flows[item.type]?.nodes[box];
-    if (agent != null && node !== undefined) {
-      if (node.defined === null) {
-        throw new Error(`${item.id}: --agent needs a start box that runs a defined step, and ${box} runs none`);
+    /** The override of `--agent`, built only on the path that uses it. */
+    const overrides = () => {
+      /** @type {Override[]} */
+      const list = [];
+      // A box that the flow no longer has gets the flow-change reset, and the resume starts nowhere.
+      const node = box === undefined ? undefined : ctx.flowSet.flows[item.type]?.nodes[box];
+      if (agent != null && node !== undefined) {
+        if (node.defined === null) {
+          throw new Error(`${item.id}: --agent needs a start box that runs a defined step, and ${box} runs none`);
+        }
+        list.push({ sets: 'agents', value: [agent], steps: [node.defined] });
       }
-      overrides.push({ sets: 'agents', value: [agent], steps: [node.defined] });
-    }
-    return flowRecords(async (emit) => {
+      return list;
+    };
+    /** Continue the item from its stored run state (F-152 D7). */
+    const continueFlow = async (
+      /** @type {(record: Record<string, unknown>) => void} */ emit,
+      /** @type {Override[]} */ list,
+    ) => {
       const result = await runFlow(ctx, {
         id: item.id,
         by: 'operator',
         resume: true,
-        overrides,
+        overrides: list,
         wake: waitForWake,
         emit,
         catalogue: ctx.catalogue,
@@ -84,6 +105,32 @@ export const resume = {
         const { status } = /** @type {{ status: string }} */ (readState(ctx, item));
         info(`${item.id}: nothing to continue; entries from ${status}: ${result.entries.join(', ')}`);
       }
-    });
+    };
+    const { kind } = parseRun(readRunState(ctx, item.id, state));
+    /** The outcome logged for the wait box: the item's last log entry, when it is one (`outcomeFor`). */
+    const logged = () => outcomeFor(lastState(readJsonl(ctx, item, LOG)), /** @type {string} */ (box));
+    if (kind === 'waiting' && logged() === undefined) {
+      // The interactive session at the wait box (F-156 D5).
+      const list = overrides();
+      return flowRecords(async (emit) => {
+        const { outcome, records } = await openSession(ctx, item, { catalogue: ctx.catalogue, overrides: list });
+        for (const record of records) emit(record);
+        if (outcome === null) {
+          info(`${item.id}: no outcome; the item waits at ${box}`);
+          return;
+        }
+        const holder = itemHolder(ctx.backlogDir, item.id);
+        if (holder === null) return continueFlow(emit, list);
+        // The recorded outcome is the session's, or the one that `bl outcome` logged during it.
+        info(`${item.id}: ${logged() ?? outcome} recorded for ${box}; process ${holder} goes on`);
+      });
+    }
+    const holder = signalHolder(ctx.backlogDir, item.id, 'SIGUSR2', 'bl resume');
+    if (holder !== null) {
+      info(`${item.id}: woke process ${holder}`);
+      return [];
+    }
+    const list = overrides();
+    return flowRecords((emit) => continueFlow(emit, list));
   },
 };
