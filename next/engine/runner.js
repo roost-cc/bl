@@ -189,8 +189,8 @@ async function alertOrReport(id, name, send) {
 /**
  * One store write of an item of the type `type` with the message `message`
  * and the trailers of the flow and, when given, of the box (history.md,
- * "Commit trailers"); the store write adds `Bl-Item`. The runner and
- * `bl outcome` commit through it.
+ * "Commit trailers"); the store write adds `Bl-Item`. The runner,
+ * `bl outcome` and the session at a wait box (`openSession`) commit through it.
  * @template T
  * @param {import('../store/items.js').StoreContext} ctx
  * @param {string} type  the item's type, which names its flow
