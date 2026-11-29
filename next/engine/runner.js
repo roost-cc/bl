@@ -104,6 +104,7 @@ import { existingItem } from '../store/items.js';
 import { LOG, lastState, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
 import { now, storeWrite } from '../store/write.js';
+import { arrowsFrom, previousOf } from './arrows.js';
 import { bindConditions, engineRecord, hasTerminal } from './conditions.js';
 import { outcomeFor, wayOn } from './continuation.js';
 import { OUTCOMES, STOP } from './flow-set.js';
@@ -204,9 +205,6 @@ export async function flowWrite(ctx, type, message, box, fn) {
     fn,
   );
 }
-
-/** The node id a return node `<subflow box>/_return_<outcome>` stands for: its subflow box. */
-const subflowBox = (/** @type {string} */ id) => id.slice(0, id.lastIndexOf('/'));
 
 /**
  * Run one flow invocation of the item `id` (D8): from the start box of the
@@ -685,14 +683,14 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
       // Follow the outcome's arrow, and through each return node the arrow of
       // the caller (D-43): a return node is never `active`.
       let from = box;
-      let followed = outcome;
       /** @type {{ ended: string, held?: { box: string, outcome: string }, gated?: FailingEntry[] } | null} */
       let end = null;
       /** @type {string} */
       let next = STOP;
-      for (;;) {
-        const arrow = flow.nodes[from].arrows[followed];
-        if (arrow == null) {
+      for (const walked of arrowsFrom(flow, box, outcome)) {
+        const { arrow, outcome: followed } = walked;
+        ({ from } = walked);
+        if (arrow === undefined) {
           await boxCommit(`${id}: ${box} ${outcome}`, (w) => {
             setState(w, status, `active: ${box}`, { host }, staged);
             w.log(id, { at: now(), event: 'outcome', box, outcome, note: notes.join('; ') || undefined, by });
@@ -715,17 +713,9 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
           }
           status = arrow.status;
         }
-        if (arrow.next === STOP) {
-          end = { ended: STOP };
-          break;
-        }
-        const target = flow.nodes[arrow.next];
-        if (target.kind !== 'return') {
-          next = arrow.next;
-          break;
-        }
-        from = arrow.next;
-        followed = target.outcomes[0];
+        // The walk ends after an arrow to `stop` or to a step node; an arrow to a return node goes on.
+        if (arrow.next === STOP) end = { ended: STOP };
+        else next = arrow.next;
       }
 
       const note = notes.join('; ') || undefined;
@@ -755,9 +745,8 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
         return { result, suspend: { run: ended, failing: gated } };
       }
       // The arrow out of a return node is its caller's arrow, so the flow
-      // comes from the subflow box, outside the subflow: an arrow back to the
-      // subflow's first node enters it again (Decision A4).
-      previous = flow.nodes[from].kind === 'return' ? subflowBox(from) : from;
+      // comes from the subflow box, outside the subflow (Decision A4).
+      previous = previousOf(flow, from);
       last = outcome;
       box = next;
     } catch (error) {
