@@ -16,7 +16,7 @@ subflows:
         success: wait_fix
         failure: wait_fix
       wait_fix: # "The `wait` step" (2026-11-19)
-        use: wait
+        use: operator_session
         success: fix # the operator resolved it: run fix again
         failure: { return: failure } # the operator chose another route: the caller decides
       self_check:

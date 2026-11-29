@@ -105,7 +105,7 @@ flows:
         success: wait_implement
         failure: wait_implement
       wait_implement: # "The `wait` step" (2026-11-19)
-        use: wait
+        use: operator_session
         success: implement # the operator resolved it: run implement again
         failure: stop # the operator chose another route, for example the change by hand, then bl deliver
       prepare_live: # the implement entry (defined-steps.yaml)
@@ -119,7 +119,7 @@ flows:
         success: wait_implement_live
         failure: wait_implement_live
       wait_implement_live:
-        use: wait
+        use: operator_session
         success: implement_live
         failure: stop
       self_check: # the implement entry's tests and self-review (self_check.yaml)
@@ -177,7 +177,7 @@ flows:
         success: wait_triage_resolution
         failure: wait_triage_resolution
       wait_triage_resolution:
-        use: wait
+        use: operator_session
         success: triage_resolution
         failure: stop
       open_pr: # the review entry: open the PR, or find it and push
@@ -201,6 +201,6 @@ flows:
         success: wait_supersede_tasks
         failure: wait_supersede_tasks
       wait_supersede_tasks:
-        use: wait
+        use: operator_session
         success: supersede_tasks
         failure: stop

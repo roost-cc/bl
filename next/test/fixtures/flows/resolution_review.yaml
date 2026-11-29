@@ -19,7 +19,7 @@ subflows:
         success: wait_resolution_verify
         failure: wait_resolution_verify
       wait_resolution_verify:
-        use: wait
+        use: operator_session
         success: resolution_verify
         failure: { return: failure }
       findings_closed: # a defined step: assert no open Must or Should finding (defined-steps.yaml)

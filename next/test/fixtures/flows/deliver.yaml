@@ -36,7 +36,7 @@ subflows:
         success: wait_fix_test_failure
         failure: wait_fix_test_failure
       wait_fix_test_failure:
-        use: wait
+        use: operator_session
         success: fix_test_failure
         failure: { return: failure }
       peer_review:
@@ -54,6 +54,6 @@ subflows:
         success: wait_fix
         failure: wait_fix
       wait_fix:
-        use: wait
+        use: operator_session
         success: fix
         failure: { return: failure }

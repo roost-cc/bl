@@ -7,6 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { agent } from '../steps/agent.js';
+import { wait } from '../steps/wait.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { applyOverrides, overrideFaults } from './overrides.js';
@@ -34,6 +35,16 @@ test('an override with steps replaces the with key in the boxes of the defined s
   );
   assert.deepEqual(nodes.implement.with.agents, ['replay', 'claude-opus', 'codex'], 'the node is not changed');
   assert.equal(applyOverrides(nodes.refine, only, CATALOGUE), nodes.refine.with, 'another defined step');
+});
+
+test("an override of agents for operator_session replaces the agents of a wait box's session (F-156 D2)", () => {
+  const catalogue = { ...CATALOGUE, wait };
+  const { flowSet } = engineBacklog({}, undefined, catalogue);
+  const node = flowSet.flows.story.nodes['deliver/self_check/wait_fix'];
+  assert.equal(node.defined, 'operator_session');
+  const override = [{ sets: 'agents', value: ['replay'], steps: ['operator_session'] }];
+  assert.deepEqual(applyOverrides(node, override, catalogue), { ...node.with, agents: ['replay'] });
+  assert.deepEqual(node.with.agents, ['replay', 'claude', 'codex'], 'the node is not changed');
 });
 
 test('an override without steps applies to every box whose step has the property in its with schema', () => {

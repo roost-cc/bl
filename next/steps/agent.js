@@ -21,8 +21,8 @@
  *   directory under `<backlog>/.bl/tmp/` that it removes afterwards, and
  *   checks the result with the box's outcome schema. F-152's session at a
  *   `wait` box calls it too (Decision A2).
- * - `checkAgentBoxes` finds, at start, each name in an `agent` box that the
- *   configuration does not have.
+ * - `checkAgentBoxes` finds, at start, each name in an `agent` or `wait` box
+ *   that the configuration does not have.
  */
 
 import { rmSync, writeFileSync } from 'fs';
@@ -240,7 +240,14 @@ export const agent = Object.freeze({
 const filesOf = (value) => (typeof value === 'string' ? [value] : Object.values(value));
 
 /**
- * The start faults of the `agent` boxes of `flowSet` (F-141 D5): one for each
+ * The code steps whose boxes configure an agent session: the `agent` step,
+ * and `wait`, whose `with` is the session at the box (F-156, Decision A1).
+ */
+export const SESSION_STEPS = Object.freeze([AGENT, 'wait']);
+
+/**
+ * The start faults of the `agent` and `wait` boxes of `flowSet` (F-141 D5,
+ * F-156 D2): one for each
  * profile that `config/agents.yaml` does not define, each prompt or schema
  * file that does not exist, and each fault that a profile's adapter gives
  * (`faults`). Each is at the box's file and path, once. A profile whose
@@ -255,10 +262,11 @@ export function checkAgentBoxes(config, flowSet) {
   const faults = new Map();
   for (const flow of Object.values(flowSet.flows)) {
     for (const node of Object.values(flow.nodes)) {
-      if (node.step !== AGENT) continue;
+      const step = /** @type {string} */ (node.step);
+      if (!SESSION_STEPS.includes(step)) continue;
       const { file, path } = node.source;
       const add = (/** @type {string} */ message) =>
-        faults.set(`${file}\0${path}\0${message}`, { file, path, rule: AGENT, message });
+        faults.set(`${file}\0${path}\0${message}`, { file, path, rule: step, message });
       const args = /** @type {AgentArgs} */ (node.with);
       for (const name of args.agents) for (const fault of profileFaults(config, name)) add(fault);
       for (const name of filesOf(args.prompt)) {

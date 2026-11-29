@@ -12,7 +12,7 @@ import { fileURLToPath } from 'url';
 import { ALERTS, ALERTS_PATH, fixtureText, TEMPLATES, TEMPLATES_PATH } from '../test/helpers/config-fixture.js';
 import { createItems, definedSteps, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { fakeTmux, renamedTitles } from '../test/helpers/fake-tmux.js';
-import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
+import { SESSION_STEPS, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -361,8 +361,8 @@ const RANK_GRAPH = '  - { name: order, engine: rank, nodes: [feature, story] }\n
 
 /**
  * A committed backlog of the uTop flow set with no step gates, the command `run` of the entry
- * `run`, and a prompt and an outcome schema file for each name of an agent box, which the start
- * check needs (F-141 D5).
+ * `run`, and a prompt and an outcome schema file for each name of an agent or wait box, which the
+ * start check needs (F-141 D5, F-156 D2).
  */
 function utopBacklog() {
   const files = {
@@ -375,7 +375,7 @@ function utopBacklog() {
     typeof value === 'string' ? [value] : Object.values(value);
   for (const flow of Object.values(ctx.flowSet.flows)) {
     for (const node of Object.values(flow.nodes)) {
-      if (node.step !== 'agent') continue;
+      if (!SESSION_STEPS.includes(/** @type {string} */ (node.step))) continue;
       const { prompt, schema } = /** @type {any} */ (node.with);
       for (const name of namesOf(prompt)) writeFileSync(join(ctx.backlogDir, 'config', 'prompts', name), 'Work\n');
       for (const name of namesOf(schema))
@@ -544,39 +544,70 @@ test('bl-next exits 1 on a rank box when backlog.yaml has no graph of the engine
 // the agent box check (F-141 D5)
 // ---------------------------------------------------------------------------
 
-test('bl-next exits 1 with one fault each on an agent box that names no profile, no prompt, no schema, or a replay profile with a model', async () => {
-  const box = (/** @type {string} */ args) =>
-    `{ use: agent, with: { ${args}, mode: headless }, success: stop, failure: stop }`;
-  const files = (/** @type {string} */ args) => ({
-    'backlog/backlog.yaml': BACKLOG,
-    'backlog/config/commands.yaml': ENTRIES,
-    'backlog/config/flows/story.yaml': shopFiles(box(args))['backlog/config/flows/story.yaml'],
-    'backlog/config/agents.yaml': 'replay: { adapter: replay }\nreplay-x: { adapter: replay, model: x }\n',
-    'backlog/config/prompts/work.md': 'Work {{item_id}}\n',
-    'backlog/config/schemas/work.json':
-      '{ "type": "object", "required": ["outcome"], "properties": { "outcome": { "enum": ["success", "failure"] } } }\n',
+/**
+ * The files of a backlog whose story flow's one box is `box`, with the profiles `replay` and
+ * `replay-x`, the prompt `work.md` and the schema `work.json`.
+ * @param {string} box
+ */
+const sessionBoxFiles = (box) => ({
+  'backlog/backlog.yaml': BACKLOG,
+  'backlog/config/commands.yaml': ENTRIES,
+  'backlog/config/flows/story.yaml': shopFiles(box)['backlog/config/flows/story.yaml'],
+  'backlog/config/agents.yaml': 'replay: { adapter: replay }\nreplay-x: { adapter: replay, model: x }\n',
+  'backlog/config/prompts/work.md': 'Work {{item_id}}\n',
+  'backlog/config/schemas/work.json':
+    '{ "type": "object", "required": ["outcome"], "properties": { "outcome": { "enum": ["success", "failure"] } } }\n',
+});
+
+for (const [step, extra, article] of [
+  ['agent', ', mode: headless', 'an'],
+  ['wait', '', 'a'],
+]) {
+  test(`bl-next exits 1 with one fault each on ${article} ${step} box that names no profile, no prompt, no schema, or a replay profile with a model`, async () => {
+    const files = (/** @type {string} */ args) =>
+      sessionBoxFiles(`{ use: ${step}, with: { ${args}${extra} }, success: stop, failure: stop }`);
+    const { status, stdout, stderr } = await runBlNext(
+      files('agents: [replay, nobody, replay-x], prompt: { story: gone.md }, schema: gone.json'),
+      { argv: ['--help'] },
+    );
+    const at = `config/flows/story.yaml: /flows/story/steps/tag: ${step}:`;
+    assert.equal(
+      stderr,
+      [
+        `${at} the profile 'nobody' is not in config/agents.yaml`,
+        `${at} the profile 'replay-x': the replay adapter takes no model, and this profile gives 'x'`,
+        `${at} the prompt file config/prompts/gone.md does not exist`,
+        `${at} the schema file config/schemas/gone.json does not exist`,
+        DOES_NOT_LOAD,
+      ].join('\n'),
+    );
+    assert.equal(status, 1);
+    assert.equal(stdout, '');
+    // With every name configured, the same command runs.
+    const fine = await runBlNext(files('agents: [replay], prompt: work.md, schema: work.json'), { argv: ['--help'] });
+    assert.equal(fine.stderr, '');
+    assert.equal(fine.status, 0);
   });
-  const { status, stdout, stderr } = await runBlNext(
-    files('agents: [replay, nobody, replay-x], prompt: { story: gone.md }, schema: gone.json'),
-    { argv: ['--help'] },
-  );
-  const at = 'config/flows/story.yaml: /flows/story/steps/tag: agent:';
-  assert.equal(
-    stderr,
-    [
-      `${at} the profile 'nobody' is not in config/agents.yaml`,
-      `${at} the profile 'replay-x': the replay adapter takes no model, and this profile gives 'x'`,
-      `${at} the prompt file config/prompts/gone.md does not exist`,
-      `${at} the schema file config/schemas/gone.json does not exist`,
-      DOES_NOT_LOAD,
-    ].join('\n'),
-  );
-  assert.equal(status, 1);
-  assert.equal(stdout, '');
-  // With every name configured, the same command runs.
-  const fine = await runBlNext(files('agents: [replay], prompt: work.md, schema: work.json'), { argv: ['--help'] });
-  assert.equal(fine.stderr, '');
-  assert.equal(fine.status, 0);
+}
+
+test('bl-next exits 1 with one fault at the box on a wait box whose with lacks agents, prompt or schema', async () => {
+  const all = { agents: 'agents: [replay]', prompt: 'prompt: work.md', schema: 'schema: work.json' };
+  for (const key of Object.keys(all)) {
+    const args = Object.entries(all)
+      .filter(([name]) => name !== key)
+      .map(([, text]) => text)
+      .join(', ');
+    const { status, stdout, stderr } = await runBlNext(
+      sessionBoxFiles(`{ use: wait, with: { ${args} }, success: stop, failure: stop }`),
+      { argv: ['--help'] },
+    );
+    assert.equal(
+      stderr,
+      `config/flows/story.yaml: /flows/story/steps/tag/with/${key}: required: must have required property '${key}'\n${DOES_NOT_LOAD}`,
+    );
+    assert.equal(status, 1);
+    assert.equal(stdout, '');
+  }
 });
 
 test('bl-next with no backlog to find exits 1 with bl-next: and the error', async () => {

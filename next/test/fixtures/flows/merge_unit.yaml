@@ -18,7 +18,7 @@ subflows:
         success: wait_resolve_conflict
         failure: wait_resolve_conflict
       wait_resolve_conflict:
-        use: wait
+        use: operator_session
         success: resolve_conflict
         failure: { return: failure }
       # Cheap mechanical tests before the review ("Reviewing a resolution", 2026-11-20). The boxes
@@ -47,7 +47,7 @@ subflows:
         success: wait_fix_resolution_test
         failure: wait_fix_resolution_test
       wait_fix_resolution_test:
-        use: wait
+        use: operator_session
         success: fix_resolution_test
         failure: { return: failure }
       resolution_review:
@@ -62,7 +62,7 @@ subflows:
         success: wait_fix
         failure: wait_fix
       wait_fix:
-        use: wait
+        use: operator_session
         success: fix
         failure: { return: failure }
       test_merge:
@@ -86,7 +86,7 @@ subflows:
         success: wait_fix_test_failure
         failure: wait_fix_test_failure
       wait_fix_test_failure:
-        use: wait
+        use: operator_session
         success: fix_test_failure
         failure: { return: failure }
       merge:
@@ -101,7 +101,7 @@ subflows:
         success: wait_release
         failure: wait_release
       wait_release:
-        use: wait
+        use: operator_session
         success: release # the operator fixed the push; release completes the tags left
         failure: cleanup
       cleanup:

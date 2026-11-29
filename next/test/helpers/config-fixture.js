@@ -35,12 +35,15 @@ export const fixtureText = (/** @type {string} */ name) =>
 
 /**
  * The agent files of every fixture backlog (F-141 D2): the uTop sample's
- * profiles, a prompt and an outcome schema, path under the home → text.
+ * profiles, and the prompt and outcome schema of `implement` and of the
+ * session at a wait box (F-156 D2), path under the home → text.
  */
 export const AGENT_FILES = Object.freeze({
   'backlog/config/agents.yaml': fixtureText('agents.yaml'),
   'backlog/config/prompts/implement.md': fixtureText('prompts/implement.md'),
   'backlog/config/schemas/implement.json': fixtureText('schemas/implement.json'),
+  'backlog/config/prompts/operator-session.md': fixtureText('prompts/operator-session.md'),
+  'backlog/config/schemas/operator-session.json': fixtureText('schemas/operator-session.json'),
 });
 
 /**
