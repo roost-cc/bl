@@ -7,6 +7,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, rmSync } from 'fs';
+import { join } from 'path';
 import { KINDS } from '../config/kinds.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
@@ -15,7 +17,7 @@ import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { faultLines, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { tempRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { agent, agentRunOf, checkAgentBoxes, EFFORT_LEVELS, renderPrompt } from './agent.js';
+import { agent, agentRunOf, checkAgentBoxes, EFFORT_LEVELS, prepareSession, renderPrompt } from './agent.js';
 import { STEPS } from './index.js';
 
 /** A story flow whose one box runs the agent step with the `with:` text `args`. */
@@ -173,6 +175,22 @@ test('the with schema takes an effort of EFFORT_LEVELS only', () => {
     }).filter((line) => line.startsWith('config/flows/story.yaml'));
   for (const effort of EFFORT_LEVELS) assert.deepEqual(lines(effort), [], effort);
   assert.deepEqual(lines('huge'), [`${at}/effort: enum: must be equal to one of the allowed values`]);
+});
+
+test('prepareSession writes the schema into a new directory, and removes the directory when the write fails', () => {
+  const backlogDir = mkTempDir('bl-prepare-');
+  const ctx = (/** @type {unknown} */ schema) =>
+    /** @type {any} */ ({ backlogDir, config: { schema: () => ({ schema }) } });
+  const paths = prepareSession(ctx({ type: 'object' }), 's.json');
+  assert.deepEqual(JSON.parse(readFileSync(paths.schemaPath, 'utf8')), { type: 'object' });
+  assert.equal(paths.resultPath, join(paths.dir, 'result.json'));
+  rmSync(paths.dir, { recursive: true });
+  // A schema that JSON cannot hold fails the write: no agent- directory is left.
+  assert.throws(() => prepareSession(ctx({ n: 1n }), 's.json'), TypeError);
+  assert.deepEqual(
+    readdirSync(join(backlogDir, '.bl', 'tmp')).filter((name) => name.startsWith('agent-')),
+    [],
+  );
 });
 
 test("renderPrompt picks each partial's variant for the profile's adapter and the locale, the operator's over the shop's, and adds session and surface", async () => {

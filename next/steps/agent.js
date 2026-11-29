@@ -137,7 +137,8 @@ export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaP
  * Make a session's directory under `<backlog>/.bl/tmp/` and write the outcome
  * schema `schemaName` of `config/schemas/` into it (F-154, Decision A3), so
  * that the prompt can name both paths before the session starts. The caller
- * removes `dir` when it is done.
+ * removes `dir` when it is done; when the schema cannot be written, this
+ * function removes `dir` before it throws.
  * @param {StepContext} ctx
  * @param {string} schemaName
  * @returns {SessionPaths}
@@ -146,7 +147,12 @@ export function prepareSession(ctx, schemaName) {
   const outcomeSchema = /** @type {import('../config/load.js').OutcomeSchema} */ (ctx.config.schema(schemaName));
   const dir = makeStagingDir(ctx.backlogDir, 'agent-');
   const schemaPath = join(dir, schemaName);
-  writeFileSync(schemaPath, JSON.stringify(outcomeSchema.schema));
+  try {
+    writeFileSync(schemaPath, JSON.stringify(outcomeSchema.schema));
+  } catch (e) {
+    rmSync(dir, { recursive: true, force: true });
+    throw e;
+  }
   return { dir, schemaPath, resultPath: join(dir, 'result.json') };
 }
 
