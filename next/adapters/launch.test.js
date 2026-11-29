@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'fs';
+import { closeSync, openSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
 import { withEnv } from '../test/helpers/env.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -13,8 +13,11 @@ import { agentEnv, launchOf, runSession, startWith } from './launch.js';
 
 const NAME = 'fake-agent';
 
-/** A fake program that writes its environment to `$FAKE_ENV_OUT` and `{"ok":true}` to its first argument. */
-const FAKE = '#!/bin/sh\nenv > "$FAKE_ENV_OUT"\nprintf \'{"ok":true}\' > "$1"\n';
+/**
+ * A fake program that writes its environment to `$FAKE_ENV_OUT`, `{"ok":true}` to its first
+ * argument, and `printed` to stdout.
+ */
+const FAKE = '#!/bin/sh\nenv > "$FAKE_ENV_OUT"\nprintf \'{"ok":true}\' > "$1"\nprintf printed\n';
 
 /** A directory with the fake program, a working directory, and an AgentRun of it. */
 function setup(extra = {}) {
@@ -76,6 +79,25 @@ test("a session's child gets the agent environment, under the adapter's env and 
     assert.equal(env.LAYER_B, 'adapter', "the adapter's env wins over process.env");
     assert.equal(env.LAYER_C, 'process');
   });
+});
+
+test("a session given a stdout file writes its stdout there; without one, the child's stdout is kept", async () => {
+  const s = setup();
+  s.run.profile.env = { ...s.run.profile.env, FAKE_ENV_OUT: s.envOut };
+  const file = join(s.dir, 'events.jsonl');
+  const stdout = openSync(file, 'w');
+  try {
+    const launch = /** @type {import('./launch.js').Launch} */ (launchOf(NAME, s.run));
+    const session = await runSession(NAME, s.run, launch, { args: [s.run.resultPath], stdout });
+    assert.equal(session.launched, true);
+    assert.equal(session.ended.error, null);
+  } finally {
+    closeSync(stdout);
+  }
+  assert.equal(readFileSync(file, 'utf8'), 'printed');
+  const launch = /** @type {import('./launch.js').Launch} */ (launchOf(NAME, s.run));
+  const kept = await runSession(NAME, s.run, launch, { args: [s.run.resultPath] });
+  assert.equal(kept.launched && String(kept.child.stdout), 'printed');
 });
 
 test('agentEnv gives BL_HEADLESS=1 in headless mode only', () => {

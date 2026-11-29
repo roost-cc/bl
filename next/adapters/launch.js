@@ -108,13 +108,15 @@ export function agentEnv(run) {
  * @param {string} name
  * @param {AgentRun} run
  * @param {Launch} launch
- * @param {{ args: string[], tail?: string[], env?: Record<string, string>, input?: string }} command
- *   `tail` comes after the profile's `args`, for example `-- <prompt>`; `env` is the adapter's
- *   own variables, under the profile's `env`
+ * @param {{ args: string[], tail?: string[], env?: Record<string, string>, input?: string,
+ *   stdout?: number }} command  `tail` comes after the profile's `args`, for example
+ *   `-- <prompt>`; `env` is the adapter's own variables, under the profile's `env`; `stdout`
+ *   is an open file that the child writes its stdout to, which the caller closes (the event
+ *   stream of a headless `codex`)
  * @returns {Promise<Session>}
  * @throws {Error} when the session's process scope cannot be stopped
  */
-export async function runSession(name, run, { program, tty }, { args, tail = [], env = {}, input }) {
+export async function runSession(name, run, { program, tty }, { args, tail = [], env = {}, input, stdout }) {
   const command = profileCommand(args, run.profile, { ...agentEnv(run), ...env });
   command.args.push(...tail);
   const out = tty ?? 'pipe';
@@ -124,7 +126,7 @@ export async function runSession(name, run, { program, tty }, { args, tail = [],
     ran = await runScopedChild(
       program,
       command.args,
-      { cwd: run.cwd, env: command.env, encoding: 'utf8', input, stdio: [stdin, out, out] },
+      { cwd: run.cwd, env: command.env, encoding: 'utf8', input, stdio: [stdin, stdout ?? out, out] },
       run.unit,
     );
   } finally {
