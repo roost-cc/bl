@@ -264,6 +264,75 @@ test('addPrefixRules_preserves_rules_on_race_and_write_failure: a failed write k
   assert.deepEqual(readdirSync(dirname(rules)).sort(), ['default.rules', 'default.rules.lock'], 'no staging file');
 });
 
+/**
+ * A `CODEX_HOME` whose `rules/default.rules` is the file `<shared>/default.rules` by the alias `kind`.
+ * @param {string} root
+ * @param {string} shared
+ * @param {number} i
+ * @param {'dir' | 'file' | 'chain' | 'home'} kind
+ */
+function aliasHome(root, shared, i, kind) {
+  const home = join(root, `home-${i}`);
+  if (kind === 'home') {
+    // CODEX_HOME itself is a symlink to a home whose rules directory is the shared one.
+    const real = aliasHome(root, shared, `${i}-real`, 'dir');
+    symlinkSync(real, home);
+    return home;
+  }
+  mkdirSync(home);
+  if (kind === 'dir') {
+    symlinkSync(shared, join(home, 'rules'));
+    return home;
+  }
+  mkdirSync(join(home, 'rules'));
+  const to = kind === 'file' ? join(shared, 'default.rules') : join(shared, 'alias.rules');
+  symlinkSync(to, join(home, 'rules', 'default.rules'));
+  return home;
+}
+
+for (const [name, kinds, exists] of [
+  [
+    'a file symlink, a symlink chain, a symlinked directory and a symlinked home',
+    ['dir', 'file', 'chain', 'home'],
+    true,
+  ],
+  ['a new file through a symlinked directory and a symlinked home', ['dir', 'home'], false],
+]) {
+  test(`addPrefixRules_preserves_rules_through_symlink_aliases: ${name}`, async () => {
+    const root = mkTempDir('bl-codex-alias-');
+    const shared = join(root, 'shared');
+    mkdirSync(shared);
+    const rules = join(shared, 'default.rules');
+    const mine = exists ? `# ${'x'.repeat(2_000_000)}\n` : '';
+    if (exists) {
+      writeFileSync(rules, mine);
+      symlinkSync(rules, join(shared, 'alias.rules'));
+    }
+    const words = Array.from({ length: 16 }, (_, i) => `w${String(i).padStart(2, '0')}`);
+    const homes = words.map((_, i) => aliasHome(root, shared, i, /** @type {any} */ (kinds[i % kinds.length])));
+    const exits = await Promise.all(words.map((word, i) => addInChild(homes[i], word)));
+    // Every writer succeeds; a writer that waits says so once, for the one lock beside the file.
+    assert.deepEqual(
+      exits.map((x) => [x.code, x.stderr.replace(/^warning: Waiting for lock \((.+)\) held by pid \S+…\n$/, '$1')]),
+      exits.map((x) => [0, x.stderr === '' ? '' : `${rules}.lock`]),
+    );
+    const text = readFileSync(rules, 'utf8');
+    assert.ok(text.startsWith(mine), 'the lines already there stay');
+    assert.deepEqual(
+      parseCodexPrefixRules(text)
+        .map((p) => p[1])
+        .sort(),
+      words,
+    );
+    // One lock, beside the file the aliases resolve to.
+    const expected = exists
+      ? ['alias.rules', 'default.rules', 'default.rules.lock']
+      : ['default.rules', 'default.rules.lock'];
+    assert.deepEqual(readdirSync(shared).sort(), expected);
+    if (exists) assert.equal(lstatSync(join(shared, 'alias.rules')).isSymbolicLink(), true);
+  });
+}
+
 test('addPrefixRules writes through a symlink, and keeps the mode of the file', async () => {
   const home = mkTempDir('bl-codex-link-');
   const real = join(home, 'mine.rules');

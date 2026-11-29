@@ -33,7 +33,7 @@ import {
   statSync,
   writeFileSync,
 } from 'fs';
-import { dirname, join, resolve } from 'path';
+import { basename, dirname, join, resolve } from 'path';
 import { git } from '../lib/child.js';
 import { followJsonl } from '../lib/follow.js';
 import { release, tryLock } from '../lib/kernel-lock.js';
@@ -231,8 +231,9 @@ export function mergeCodexPrefixRules(text, prefixes) {
  * from `ensureCodexApprovedCommandPrefixes`). Codex has no flag for them, so
  * this is the one write outside the session's directories; it grants command
  * approvals, never directory access. Sessions of several `bl` processes share
- * the file, so the read and the write happen under the lock
- * `default.rules.lock` beside it, and the new text replaces the file
+ * the file, and a symlink or a symlinked directory can give one file several
+ * paths. So the read and the write happen under a lock beside the file that
+ * the path resolves to (`<file>.lock`), and the new text replaces that file
  * atomically (`replaceFile`). A file that cannot be written gives one line on
  * stderr, keeps its old text, and the session runs without the new rules.
  * @param {AgentRun} run
@@ -241,17 +242,18 @@ export async function addPrefixRules(run) {
   const prefixes = codexPrefixes(run.permissions?.allow ?? []);
   if (prefixes.length === 0) return;
   const path = codexRulesPath(profileCommand([], run.profile).env);
-  const lock = `${path}.lock`;
   try {
     mkdirSync(dirname(path), { recursive: true });
+    const target = resolvedFile(path);
+    const lock = `${target}.lock`;
     const { taken } = await awaitLock(lock, () => tryLock(lock, 'codex prefix rules'), {
       deadlineMs: LOCK_WAIT_MS,
       pollMs: PREFIX_LOCK_POLL_MS,
       announce: warn,
     });
     try {
-      const merged = mergeCodexPrefixRules(existsSync(path) ? readFileSync(path, 'utf8') : '', prefixes);
-      if (merged.added > 0) replaceFile(path, merged.text);
+      const merged = mergeCodexPrefixRules(existsSync(target) ? readFileSync(target, 'utf8') : '', prefixes);
+      if (merged.added > 0) replaceFile(target, merged.text);
     } finally {
       release(taken);
     }
@@ -264,17 +266,26 @@ export async function addPrefixRules(run) {
 const PREFIX_LOCK_POLL_MS = 20;
 
 /**
- * Replace the file `path` with `text` in one rename: the text goes to a
- * staging file beside the file that `path` resolves to (a symlink stays a
- * symlink), with that file's mode, and the staging file is renamed over it.
- * A write that fails removes the staging file, and the file keeps its old
- * text. Not `atomicWriteFile`, which stages in the backlog's `.bl/tmp/`: codex's
- * home may be on another filesystem, where a rename fails.
- * @param {string} path
+ * The file that `path` resolves to: through a symlink to the file, and
+ * through symlinked directories when the file does not exist yet. A
+ * dangling symlink stays `path`.
+ * @param {string} path  a path whose directory exists
+ */
+function resolvedFile(path) {
+  return existsSync(path) ? realpathSync(path) : join(realpathSync(dirname(path)), basename(path));
+}
+
+/**
+ * Replace the file `target` (no symlink: `resolvedFile`) with `text` in one
+ * rename: the text goes to a staging file beside it, with its mode, and the
+ * staging file is renamed over it. A write that fails removes the staging
+ * file, and the file keeps its old text. Not `atomicWriteFile`, which stages
+ * in the backlog's `.bl/tmp/`: codex's home may be on another filesystem,
+ * where a rename fails.
+ * @param {string} target
  * @param {string} text
  */
-function replaceFile(path, text) {
-  const target = existsSync(path) ? realpathSync(path) : path;
+function replaceFile(target, text) {
   const mode = statSync(target, { throwIfNoEntry: false })?.mode;
   const staging = `${target}.${process.pid}.tmp`;
   try {
