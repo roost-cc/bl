@@ -24,7 +24,7 @@
  *     false and runs no `ssh-keygen`. Otherwise it throws when the backlog has
  *     no `config/allowed_signers` (Decision A4, D-496), and else is the result
  *     of `ssh-keygen -Y verify` (`verify`), which reads that file anew, while
- *     the signature is still current when `verify` returns.
+ *     the entry is still the pair's newest and current when `verify` returns.
  *     A shop predicate runs its top-level plugin with `runPredicate`, in the
  *     backlog root, with the item's command view plus `args`: `0`, `1`, … to
  *     the call's arguments as plain JSON (`fromCelValue`; F-140 D7, Decision
@@ -150,16 +150,22 @@ export function bindConditions(ctx, id, { tty, current, repos = [], snapshot, ag
     has_terminal: () => hasTerminal(tty),
     signed: (section, principal) => {
       const item = existingItem(ctx, id);
-      const entry = newestSignatures(readJsonl(ctx, item, LOG)).find(
-        (signature) => signature.section === section && signature.principal === principal,
-      );
-      if (entry === undefined) return false;
-      const current = () => currentText(entry, backlogText(ctx, `${item.path}/${DOCUMENT}`) ?? '');
-      const signed = current();
-      if (signed === null) return false;
+      // The pair's newest signature entry (undefined for none) and its current text (null when it is not current).
+      const read = () => {
+        const newest = newestSignatures(readJsonl(ctx, item, LOG)).find(
+          (signature) => signature.section === section && signature.principal === principal,
+        );
+        const text = newest && currentText(newest, backlogText(ctx, `${item.path}/${DOCUMENT}`) ?? '');
+        return { entry: newest, signed: text ?? null };
+      };
+      const { entry, signed } = read();
+      if (entry === undefined || signed === null) return false;
       if (!hasAllowedSigners(ctx.backlogDir)) throw new Error(`signed(): no ${ALLOWED_SIGNERS} in the backlog`);
-      // A section edit that ends while ssh-keygen runs makes the signature stale: read the document again.
-      return verify(ctx.backlogDir, String(entry.sig), ALLOWED_SIGNERS, principal, signed) && current() !== null;
+      if (!verify(ctx.backlogDir, String(entry.sig), ALLOWED_SIGNERS, principal, signed)) return false;
+      // A commit that ends while ssh-keygen runs (a section edit, a newer signature) can make the result stale:
+      // read again, and keep it only for the same signature of the same text.
+      const after = read();
+      return after.entry?.sig === entry.sig && after.signed === signed;
     },
     predicate: (name, args) => {
       const itemCtx = { ...ctx, id, record: itemRecord(ctx, id, current) };

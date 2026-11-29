@@ -8,11 +8,12 @@ import { join } from 'path';
 import { checkValue } from '../config/check.js';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
 import { itemLockPath } from '../lib/lock.js';
-import { ALLOWED_SIGNERS } from '../lib/ssh-signature.js';
+import { ALLOWED_SIGNERS, sign as sshSign } from '../lib/ssh-signature.js';
 import { DOCUMENT } from '../store/document.js';
 import { itemDir } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
+import { signedText } from '../store/signatures.js';
 import { storeWrite } from '../store/write.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { git, tempRepo } from '../test/helpers/git.js';
@@ -244,25 +245,71 @@ test("signed() of a signature that is not current runs no ssh-keygen: with no ss
   assert.equal(await withEnv(noSshKeygen, () => check(SIGNED)), false);
 });
 
-test('signed_rechecks_section_after_verify: a section edit that ends while ssh-keygen -Y verify runs makes signed() false', async () => {
-  const { ctx, id, check } = await signedStory();
-  await blSign(ctx, id, PLAN);
-  const real = (process.env.PATH ?? '')
-    .split(':')
-    .map((dir) => join(dir, 'ssh-keygen'))
-    .find((file) => existsSync(file));
-  assert.ok(real, 'ssh-keygen is on the PATH');
-  // An ssh-keygen that changes a word of the section, then runs the real one.
-  const bin = mkTempDir('bl-editing-ssh-keygen-');
-  const document = join(ctx.backlogDir, itemDir(ctx, id).path, DOCUMENT);
-  writeFileSync(
-    join(bin, 'ssh-keygen'),
-    `#!/bin/sh\n[ "$2" = verify ] && sed -i 's/Write it/Read it/' '${document}'\nexec '${real}' "$@"\n`,
-    { mode: 0o755 },
-  );
-  assert.equal(await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => check(SIGNED)), false);
-  assert.match(readFileSync(document, 'utf8'), /Read it/, 'the edit ran during verify');
-});
+/**
+ * The changes that end while `ssh-keygen -Y verify` runs: `change` gives a file of the story
+ * (`DOCUMENT` or `LOG`) and its new text, from the document, the log, the pair's signature entry
+ * and its signed text; `signed` is signed()'s result.
+ * @typedef {{ document: string, log: string, entry: Record<string, unknown>, plan: string, dir: string }} Now
+ * @type {{ name: string, change: (now: Now) => { file: string, text: string } | null, signed: boolean }[]}
+ */
+const DURING_VERIFY = [
+  { name: 'no change', change: () => null, signed: true },
+  {
+    name: 'a section edit',
+    change: ({ document }) => ({ file: DOCUMENT, text: document.replace('Write it', 'Read it') }),
+    signed: false,
+  },
+  {
+    name: 'a newer signature of the pair with a stale digest',
+    change: ({ log, entry }) => appended(log, { ...entry, sha256: '0'.repeat(64) }),
+    signed: false,
+  },
+  {
+    name: 'a newer signature of the pair by another key',
+    change: ({ log, entry, plan, dir }) => appended(log, { ...entry, sig: sshSign(dir, stranger.key, plan) }),
+    signed: false,
+  },
+  {
+    name: 'a newer signature of the pair with the same signature',
+    change: ({ log, entry }) => appended(log, entry),
+    signed: true,
+  },
+  {
+    name: 'a newer signature of another pair',
+    change: ({ log, entry }) => appended(log, { ...entry, principal: 'junior', sha256: '0'.repeat(64) }),
+    signed: true,
+  },
+];
+
+/** The log `log` with `entry` appended as a newer entry. */
+function appended(log, entry) {
+  return { file: LOG, text: `${log}${JSON.stringify({ ...entry, at: '2999-01-01T00:00:00Z' })}\n` };
+}
+
+for (const { name, change, signed } of DURING_VERIFY) {
+  test(`signed_rechecks_newest_entry_after_verify, signed_rechecks_section_after_verify: with ${name} while ssh-keygen -Y verify runs, signed() is ${signed}`, async () => {
+    const { ctx, id, check } = await signedStory();
+    await blSign(ctx, id, PLAN);
+    const real = (process.env.PATH ?? '')
+      .split(':')
+      .map((dir) => join(dir, 'ssh-keygen'))
+      .find((file) => existsSync(file));
+    assert.ok(real, 'ssh-keygen is on the PATH');
+    const target = (/** @type {string} */ file) => join(ctx.backlogDir, itemDir(ctx, id).path, file);
+    const [entry] = readJsonl(ctx, itemDir(ctx, id), LOG).filter(({ event }) => event === 'signature');
+    const document = readFileSync(target(DOCUMENT), 'utf8');
+    const plan = /** @type {string} */ (signedText(document, PLAN));
+    const changed = change({ document, log: readFileSync(target(LOG), 'utf8'), entry, plan, dir: ctx.backlogDir });
+    // An ssh-keygen that writes the change, then runs the real one.
+    const bin = mkTempDir('bl-changing-ssh-keygen-');
+    const staged = join(bin, 'staged');
+    const copy = changed ? `[ "$2" = verify ] && cp '${staged}' '${target(changed.file)}'\n` : '';
+    if (changed) writeFileSync(staged, changed.text);
+    writeFileSync(join(bin, 'ssh-keygen'), `#!/bin/sh\n${copy}exec '${real}' "$@"\n`, { mode: 0o755 });
+    assert.equal(await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => check(SIGNED)), signed);
+    if (changed) assert.equal(readFileSync(target(changed.file), 'utf8'), changed.text, 'the change ran during verify');
+  });
+}
 
 test('signed() of a current signature throws when the backlog has no config/allowed_signers', async () => {
   const { ctx, id, check } = await signedStory();
