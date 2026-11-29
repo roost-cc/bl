@@ -13,8 +13,8 @@
  * - Headless, the child's stdout and stderr are kept, and stderr is written
  *   to `bl`'s stderr. Interactive, they go to `/dev/tty`, never to `bl`'s
  *   stdout (D-30); stdin is the terminal too when no input is given.
- * - A spawn that fails after `run.onSession(id)` drops the id again with
- *   `run.onSession(null)` (`startWith`).
+ * - A spawn that fails or a launch that rejects after `run.onSession(id)`
+ *   drops the id again with `run.onSession(null)` (`startWith`).
  * - An adapter whose CLI takes the session id from `bl` starts a session with
  *   `startSession` and continues one with `resumeSession`.
  */
