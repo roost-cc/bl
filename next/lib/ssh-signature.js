@@ -174,9 +174,9 @@ function sshKeygen(backlogDir, args, input) {
 /**
  * Whether the `ssh-keygen -Y <verb>` result `r` is exit 255, which `ssh-keygen`
  * gives for a signature that does not match. It also gives 255 when
- * `allowedSigners` is not a file, also when the path changed after a caller
- * checked it, so for that this throws an error that names the file (Decision
- * A4).
+ * `allowedSigners` is not a file, even when the path changed after a caller
+ * checked it. For that case this throws an error that names the file
+ * (Decision A4).
  * @param {string} backlogDir
  * @param {import('./child.js').ChildResult} r
  * @param {string} allowedSigners
