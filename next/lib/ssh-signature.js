@@ -30,6 +30,12 @@ import { makeStagingDir } from './staging.js';
 /** The namespace of every signature `bl` makes and checks (D-13). */
 export const NAMESPACE = 'bl-section';
 
+/**
+ * The path in the backlog of SSH's `allowed_signers` file, which `bl sign` and
+ * `signed()` give to `ssh-keygen` (Decision A4).
+ */
+export const ALLOWED_SIGNERS = 'config/allowed_signers';
+
 /** The `user.signingKey` prefix of a literal public key, as git reads it. */
 const KEY_PREFIX = 'key::';
 

@@ -24,8 +24,9 @@ import { parseDocument } from './document.js';
  *
  * @param {ItemDefinition} definition
  * @param {string} name
+ * @returns {SectionDefinition}
  */
-function defined(definition, name) {
+export function defined(definition, name) {
   const found = definition.sections?.find((s) => s.name === name);
   if (found) return found;
   const names = (definition.sections ?? []).map((s) => s.name).join(', ');

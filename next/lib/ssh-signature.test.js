@@ -10,34 +10,16 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { runChild } from './child.js';
 import { STAGING_DIR } from './staging.js';
-import { principalsOf, sign, signingKeyFile, verify } from './ssh-signature.js';
+import { ALLOWED_SIGNERS as ALLOWED, principalsOf, sign, signingKeyFile, verify } from './ssh-signature.js';
 import { git, initRepo } from '../test/helpers/git.js';
+import { keyPair } from '../test/helpers/signing.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
-delete process.env.SSH_AUTH_SOCK;
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 
-const ALLOWED = join('config', 'allowed_signers');
 const MESSAGE = '##ImplementationPlan1.Writeit.';
-
-/**
- * A new key pair in `dir`, as `ssh-keygen -t ed25519 -N ''` makes it.
- * @param {string} dir
- * @param {string} name
- * @returns {{ key: string, pub: string }}  the private key's path and the public key's line
- */
-function keyPair(dir, name) {
-  const key = join(dir, name);
-  const r = runChild('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', name, '-f', key], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  assert.equal(r.status, 0, String(r.stderr));
-  return { key, pub: readFileSync(`${key}.pub`, 'utf8').trim() };
-}
 
 /**
  * A backlog directory with `config/allowed_signers` holding `lines`.

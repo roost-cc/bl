@@ -1,0 +1,166 @@
+/**
+ * The `sign` op (F-155 D5) on fixture backlogs with real `ssh-keygen`
+ * children and key pairs that the tests make. `signing_key` is in the
+ * operator's `config.yaml` of the fixture home (`signingBacklog`).
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, writeFileSync } from 'fs';
+import { join } from 'path';
+import { STAGING_DIR } from '../../lib/staging.js';
+import { DOCUMENT } from '../../store/document.js';
+import { itemDir } from '../../store/items.js';
+import { digest, signedText } from '../../store/signatures.js';
+import { createItems } from '../../test/helpers/engine-backlog.js';
+import { git } from '../../test/helpers/git.js';
+import { keyPair, signingBacklog } from '../../test/helpers/signing.js';
+import { recorder } from '../../test/helpers/streams.js';
+import { mkTempDir } from '../../test/helpers/tempdir.js';
+import { dispatch } from '../dispatch.js';
+import { writeOutput } from '../output.js';
+import { OPS } from './index.js';
+
+const keys = mkTempDir('bl-sign-keys-');
+const signer = keyPair(keys, 'signer');
+const stranger = keyPair(keys, 'stranger');
+
+/** A signing backlog with one story, and the story's id. */
+async function backlog({ allowed = [`senior-eng ${signer.pub}`], signingKey = signer.key } = {}) {
+  const ctx = signingBacklog({ allowed, signingKey });
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle' } }]);
+  return { ctx, id };
+}
+
+/** Run `bl-next sign <argv>` through `dispatch`. */
+const sign = (ctx, ...argv) => dispatch(['sign', ...argv], { ...ctx, ops: OPS });
+
+const head = (ctx) => git(ctx.backlogDir, 'rev-parse', 'HEAD');
+const documentOf = (ctx, id) => readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, DOCUMENT), 'utf8');
+const logOf = (ctx, id) =>
+  readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'log.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+
+/** The entries under the backlog's `.bl/tmp/`, `[]` when it is not there. */
+function staged(ctx) {
+  try {
+    return readdirSync(join(ctx.backlogDir, STAGING_DIR));
+  } catch {
+    return [];
+  }
+}
+
+test('bl-next sign <id> "Implementation Plan" commits one signature entry by the principal of the key\'s line, and prints it with item_id', async () => {
+  const { ctx, id } = await backlog();
+  const base = head(ctx);
+  const done = /** @type {import('../dispatch.js').Run} */ (await sign(ctx, id, 'Implementation Plan'));
+  const { item_id, at, sig, ...entry } = /** @type {any} */ (done.result);
+  assert.equal(item_id, id);
+  assert.match(at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.match(sig, /^-----BEGIN SSH SIGNATURE-----\n[\s\S]+\n-----END SSH SIGNATURE-----$/);
+  assert.deepEqual(entry, {
+    event: 'signature',
+    section: 'Implementation Plan',
+    principal: 'senior-eng',
+    sha256: digest(/** @type {string} */ (signedText(documentOf(ctx, id), 'Implementation Plan'))),
+  });
+  assert.deepEqual({ item_id, ...logOf(ctx, id).at(-1) }, done.result, 'the record is the entry in the log');
+
+  assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
+  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `sign: ${id} "Implementation Plan" by senior-eng`);
+  const trailers = git(ctx.backlogDir, 'log', '-1', '--format=%(trailers:only,unfold)').trim().split('\n');
+  assert.deepEqual(trailers, [`Bl-Item: ${id}`]);
+  assert.deepEqual(
+    git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n'),
+    [`${itemDir(ctx, id).path}/log.jsonl`],
+    'it writes no state.json',
+  );
+  assert.deepEqual(staged(ctx), [], 'it removes its key directory');
+
+  const { stream, chunks } = recorder();
+  const { name, op, args, result } = done;
+  await writeOutput({ command: name, op, args, result, config: ctx.config, stdout: stream });
+  assert.equal(chunks.join(''), `${JSON.stringify(done.result)}\n`);
+});
+
+test("with two principals on the key's line, --principal b records b", async () => {
+  const { ctx, id } = await backlog({ allowed: [`a,b ${signer.pub}`] });
+  const done = /** @type {import('../dispatch.js').Run} */ (
+    await sign(ctx, id, 'Implementation Plan', '--principal', 'b')
+  );
+  assert.equal(/** @type {any} */ (done.result).principal, 'b');
+  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `sign: ${id} "Implementation Plan" by b`);
+});
+
+/**
+ * Each refusal of D5: the backlog it runs on, the arguments after the id, and its reason. `id` in a
+ * reason is the story's id.
+ */
+const REFUSALS = [
+  {
+    name: "an unknown section, listing the type's sections",
+    argv: ['Design'],
+    reason: () => 'unknown section "Design": the type\'s sections are Summary, Implementation Plan, Notes',
+  },
+  {
+    name: 'a defined section that the document does not have',
+    argv: ['Notes'],
+    edit: (/** @type {string} */ text) => text.replace(/## Notes\n[\s\S]*$/, ''),
+    reason: (/** @type {string} */ id) => `${id}: the document has no section "Notes"`,
+  },
+  {
+    name: 'no signing_key',
+    options: { signingKey: null },
+    argv: ['Implementation Plan'],
+    reason: () => 'no signing_key is set: set signing_key in ~/.config/bl/config.yaml, to a key path or git',
+  },
+  {
+    name: 'no config/allowed_signers',
+    options: { allowed: null },
+    argv: ['Implementation Plan'],
+    reason: () => "no config/allowed_signers in the backlog: bl sign finds the signer's principal there",
+  },
+  {
+    name: 'a key on no line',
+    options: { allowed: [`senior-eng ${stranger.pub}`] },
+    argv: ['Implementation Plan'],
+    reason: () => 'the key of signing_key is on no line of config/allowed_signers',
+  },
+  {
+    name: 'a line with two principals and no --principal, listing both',
+    options: { allowed: [`a,b ${signer.pub}`] },
+    argv: ['Implementation Plan'],
+    reason: () => "the key's line of config/allowed_signers names a, b: name one with --principal",
+  },
+  {
+    name: "a --principal that is not on the key's line",
+    options: { allowed: [`a,b ${signer.pub}`] },
+    argv: ['Implementation Plan', '--principal', 'c'],
+    reason: () => "--principal c is not on the key's line of config/allowed_signers, which names a, b",
+  },
+];
+
+for (const { name, options, argv, edit, reason } of REFUSALS) {
+  test(`bl-next sign refuses ${name}, with the reason and no commit`, async () => {
+    const { ctx, id } = await backlog(options);
+    if (edit !== undefined) {
+      const path = join(itemDir(ctx, id).path, DOCUMENT);
+      writeFileSync(join(ctx.backlogDir, path), edit(documentOf(ctx, id)));
+      git(ctx.backlogDir, 'commit', '-q', '-m', 'drop a section', '--', path);
+    }
+    const base = head(ctx);
+    await assert.rejects(sign(ctx, id, ...argv), { message: reason(id) });
+    assert.equal(head(ctx), base);
+    assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
+    assert.deepEqual(staged(ctx), []);
+  });
+}
+
+test('bl-next sign on an item that does not exist names it, with no commit', async () => {
+  const { ctx } = await backlog();
+  const base = head(ctx);
+  await assert.rejects(sign(ctx, 'S-99', 'Implementation Plan'), { message: 'there is no item S-99 in the backlog' });
+  assert.equal(head(ctx), base);
+});

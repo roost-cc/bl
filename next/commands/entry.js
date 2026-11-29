@@ -43,10 +43,11 @@ const ITEM_ID = {
 };
 
 /**
- * The closed object schema `shape` with `item_id` as one more required property.
+ * The closed object schema `shape` with `item_id` as one more required
+ * property: a log entry as a record (D-462), here and in the `sign` op.
  * @param {Record<string, any>} shape
  */
-const withItemId = (shape) => ({
+export const withItemId = (shape) => ({
   ...shape,
   required: [...(shape.required ?? []), 'item_id'],
   properties: { ...shape.properties, item_id: ITEM_ID },
