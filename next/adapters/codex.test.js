@@ -406,6 +406,39 @@ test('codexUsageAcceptsBothCacheFields: either cache field, in the event usage o
   assert.deepEqual(codexUsage(both), { ...ZERO, input: 1 });
 });
 
+test('codexUsageFallsBackFromEmptyDirectUsage: an empty or malformed usage gives way to a later one; a zero count does not', () => {
+  /** Each place a usage can be, in the order codexUsage reads them. */
+  const at = [
+    (u) => ({ usage: u }),
+    (u) => ({ turn: { usage: u } }),
+    (u) => ({ payload: { usage: u } }),
+    (u) => ({ item: { usage: u } }),
+  ];
+  const line = (...parts) => JSON.stringify(Object.assign({ type: 'turn.completed' }, ...parts));
+  const good = { input_tokens: 12, cached_input_tokens: 2, output_tokens: 4 };
+  const counted = { ...ZERO, input: 10, output: 4, cache_read: 2 };
+  const unusable = [{}, [], [good], null, 'x', 5, { input_tokens: '12' }, { input_tokens: null }, { total: 16 }];
+  for (let i = 0; i < at.length; i++) {
+    for (let j = i + 1; j < at.length; j++) {
+      for (const bad of unusable) {
+        const text = line(at[i](bad), at[j](good));
+        assert.deepEqual(codexUsage(text), counted, text);
+      }
+      // A usable usage with zero counts is the event's usage: the later one is not read.
+      for (const zero of [
+        { input_tokens: 0 },
+        { output_tokens: 0 },
+        { cached_input_tokens: 0 },
+        { cache_read_input_tokens: 0 },
+      ]) {
+        const text = line(at[i](zero), at[j](good));
+        assert.deepEqual(codexUsage(text), ZERO, text);
+      }
+    }
+    for (const bad of unusable) assert.deepEqual(codexUsage(line(at[i](bad))), ZERO);
+  }
+});
+
 test('an interactive session runs on the terminal with --ask-for-approval on-request, gives no id and zero usage', async (t) => {
   if (findOnPath('script', process.env.PATH) === undefined) return t.skip('no script (util-linux) for a terminal');
   const s = setup({ stdout: `on the terminal\n${STARTED}${TURN(1)}` });

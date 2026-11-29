@@ -286,11 +286,26 @@ function replaceFile(path, text) {
   }
 }
 
+/** The token count fields of a codex usage. */
+const TOKEN_FIELDS = ['input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_read_input_tokens'];
+
+/**
+ * True when `usage` is an object (not an array) with at least one token count
+ * that is a finite number; a count of 0 is a count.
+ * @param {unknown} usage
+ */
+const isTokenUsage = (usage) =>
+  usage !== null &&
+  typeof usage === 'object' &&
+  !Array.isArray(usage) &&
+  TOKEN_FIELDS.some((f) => Number.isFinite(/** @type {Record<string, unknown>} */ (usage)[f]));
+
 /**
  * The usage of a `codex exec --json` event stream (carried from
  * `parseCodexJsonEvents`): the sum of the `usage` of each `turn.completed`
- * event, which is the event's own `usage`, else that of its `turn`,
- * `payload` or `item`. Codex's `input_tokens` holds the cached part too
+ * event, which is the first of the event's own `usage` and that of its
+ * `turn`, `payload` or `item` that holds a token count (`isTokenUsage`), so
+ * an empty or malformed `usage` gives way to a nested one. Codex's `input_tokens` holds the cached part too
  * (`cached_input_tokens`, or `cache_read_input_tokens`); `input` here is the
  * part that was not cached, as for `claude`. A line that is not JSON is left
  * out.
@@ -307,9 +322,7 @@ export function codexUsage(text) {
       continue;
     }
     if (event?.type !== 'turn.completed') continue;
-    const u = [event.usage, event.turn?.usage, event.payload?.usage, event.item?.usage].find(
-      (c) => c !== null && typeof c === 'object',
-    );
+    const u = [event.usage, event.turn?.usage, event.payload?.usage, event.item?.usage].find(isTokenUsage);
     if (u === undefined) continue;
     const cached = Number(u.cached_input_tokens ?? u.cache_read_input_tokens) || 0;
     total.input += Math.max(0, (Number(u.input_tokens) || 0) - cached);
