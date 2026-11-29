@@ -103,8 +103,28 @@ test("a session given a stdout file writes its stdout there; without one, the ch
 test('agentEnv gives BL_HEADLESS=1 in headless mode only', () => {
   const { run } = setup();
   assert.deepEqual(agentEnv(run), { BL_TAB_TITLE: '', BL_BACKLOG_DIR: run.backlogDir, BL_HEADLESS: '1' });
-  assert.deepEqual(agentEnv({ ...run, mode: 'interactive' }), { BL_TAB_TITLE: '', BL_BACKLOG_DIR: run.backlogDir });
+  assert.deepEqual(agentEnv({ ...run, mode: 'interactive' }), {
+    BL_TAB_TITLE: '',
+    BL_BACKLOG_DIR: run.backlogDir,
+    BL_HEADLESS: undefined,
+  });
 });
+
+// Every adapter (claude, codex, local, replay) builds its child's environment in runSession.
+for (const [mode, expected] of /** @type {const} */ ([
+  ['interactive', undefined],
+  ['headless', '1'],
+])) {
+  test(`interactiveSessionDropsInheritedHeadless: a ${mode} session under BL_HEADLESS=1 gives ${expected}`, async () => {
+    const s = setup({ mode });
+    s.run.profile.env = { ...s.run.profile.env, FAKE_ENV_OUT: s.envOut };
+    await withEnv({ BL_HEADLESS: '1' }, async () => {
+      const session = await runSession(NAME, s.run, { program: s.program, tty: null }, { args: [s.run.resultPath] });
+      assert.equal(session.launched, true);
+    });
+    assert.equal(envOf(s.envOut).BL_HEADLESS, expected);
+  });
+}
 
 test('launchOf names a program that is not on the PATH, and a working directory that does not exist', () => {
   const s = setup();

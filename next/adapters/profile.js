@@ -14,12 +14,16 @@
 /**
  * The arguments and environment of an agent command: `base`, `bl`'s own
  * arguments, then the profile's `args`; `process.env`, then the adapter's
- * `env` over it, then the profile's `env` over both.
+ * `env` over it, then the profile's `env` over both. A variable that the
+ * adapter's `env` gives as `undefined` is removed, so the child does not
+ * inherit it from `process.env`.
  * @param {readonly string[]} base
  * @param {Pick<Profile, 'args'|'env'>} profile
- * @param {Record<string, string>} [env]  the adapter's own variables
+ * @param {Record<string, string|undefined>} [env]  the adapter's own variables
  * @returns {{ args: string[], env: NodeJS.ProcessEnv }}
  */
 export function profileCommand(base, profile, env = {}) {
-  return { args: [...base, ...(profile.args ?? [])], env: { ...process.env, ...env, ...profile.env } };
+  const merged = { ...process.env, ...env, ...profile.env };
+  for (const key of Object.keys(merged)) if (merged[key] === undefined) delete merged[key];
+  return { args: [...base, ...(profile.args ?? [])], env: merged };
 }

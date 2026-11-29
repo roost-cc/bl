@@ -90,15 +90,17 @@ export function launchOf(name, run) {
 
 /**
  * The variables `bl` gives every agent session: `BL_TAB_TITLE=''` (titles
- * off), `BL_BACKLOG_DIR`, and `BL_HEADLESS=1` in headless mode only.
+ * off), `BL_BACKLOG_DIR`, and `BL_HEADLESS=1` in headless mode only. In
+ * interactive mode `BL_HEADLESS` is `undefined`, so `profileCommand` removes
+ * a value that `bl` inherited (a session that a headless session started).
  * @param {AgentRun} run
- * @returns {Record<string, string>}
+ * @returns {Record<string, string|undefined>}
  */
 export function agentEnv(run) {
   return {
     BL_TAB_TITLE: '',
     BL_BACKLOG_DIR: run.backlogDir,
-    ...(run.mode === 'headless' ? { BL_HEADLESS: '1' } : {}),
+    BL_HEADLESS: run.mode === 'headless' ? '1' : undefined,
   };
 }
 

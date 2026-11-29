@@ -26,6 +26,14 @@ test("the adapter's env goes over process.env, and the profile's env over the ad
   });
 });
 
+test("an adapter's undefined variable removes the one in process.env; the profile's env still wins", () => {
+  withEnv({ A: '1', B: '1' }, () => {
+    const { env } = profileCommand([], { env: { B: 'profile' } }, { A: undefined, B: undefined });
+    assert.equal(Object.hasOwn(env, 'A'), false);
+    assert.equal(env.B, 'profile');
+  });
+});
+
 test('a profile with no args and no env gives the base arguments and process.env', () => {
   const { args, env } = profileCommand(['capacity'], {});
   assert.deepEqual(args, ['capacity']);
