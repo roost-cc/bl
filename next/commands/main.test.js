@@ -9,19 +9,18 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { delimiter, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
-import { ALERTS, ALERTS_PATH, fixtureText, TEMPLATES, TEMPLATES_PATH } from '../test/helpers/config-fixture.js';
-import { createItems, definedSteps, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { ALERTS, ALERTS_PATH, TEMPLATES, TEMPLATES_PATH } from '../test/helpers/config-fixture.js';
+import { createItems } from '../test/helpers/engine-backlog.js';
 import { fakeTmux, renamedTitles } from '../test/helpers/fake-tmux.js';
-import { SESSION_STEPS, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { blNextEnv, MOCHA, utopBacklog } from '../test/helpers/utop-backlog.js';
 import { itemDir } from '../store/items.js';
 import { TMUX_TIMEOUT_MS } from './tab-title.js';
 
 const BL_NEXT = fileURLToPath(new URL('../bin/bl-next', import.meta.url));
 const MOCHA_FILE = 'backlog/config/color-schemes/mocha.yaml';
-const MOCHA = 'match: [bold]\n';
 const FLOW_SET_FILE = 'backlog/config/flows/flow-set.yaml';
 const FLOW_SET = 'max_box_visits: 20\ngate_recheck_minutes: 15\n';
 
@@ -59,20 +58,7 @@ async function runBlNext(files, { backlog = true, argv = [], env: extra = {}, bi
  * @param {{ backlog?: boolean, argv?: string[], env?: Record<string, string|undefined>, bin?: string }} [opts]
  */
 async function blNextIn(home, { backlog = true, argv = [], env: extra = {}, bin = BL_NEXT } = {}) {
-  const env = {
-    ...process.env,
-    HOME: home,
-    XDG_CONFIG_HOME: join(home, '.config'),
-    // The walk for a backlog looks no higher than the home.
-    BL_CEILING_DIRECTORIES: dirname(home),
-    TMUX: undefined,
-    BL_TMUX_WINDOW_ID: undefined,
-    BL_TAB_TITLE: undefined,
-    ...extra,
-  };
-  if (backlog) env.BL_BACKLOG_DIR = join(home, 'backlog');
-  else delete env.BL_BACKLOG_DIR;
-  for (const [k, v] of Object.entries(env)) if (v === undefined) delete env[k];
+  const env = blNextEnv(home, { BL_BACKLOG_DIR: backlog ? join(home, 'backlog') : undefined, ...extra });
   return spawnToFiles(process.execPath, [bin, ...argv], { cwd: home, env }).closed;
 }
 
@@ -352,40 +338,6 @@ test('bl-next exits 1 on a flow set with a missing arrow, with the fault on stde
 
 /** bl-next with the fake steps of the uTop flow set; its agent step stages a usage entry. */
 const WITH_UTOP_STEPS = fileURLToPath(new URL('../test/helpers/bl-next-utop-steps.js', import.meta.url));
-
-/** The fixture's outcome schema, the text of each schema file of an agent box. */
-const OUTCOME_SCHEMA = fixtureText('schemas/implement.json');
-
-/** A rank graph, which uTop's rank boxes need at start (F-140 D8): it ends the graphs list. */
-const RANK_GRAPH = '  - { name: order, engine: rank, nodes: [feature, story] }\nrepos: {}\n';
-
-/**
- * A committed backlog of the uTop flow set with no step gates, the command `run` of the entry
- * `run`, and a prompt and an outcome schema file for each name of an agent or wait box, which the
- * start check needs (F-141 D5, F-156 D2).
- */
-function utopBacklog() {
-  const files = {
-    'config/commands.yaml': 'run:\n  entry: run\n  help: run a story\n',
-    'config/color-schemes/mocha.yaml': MOCHA,
-    'config/templates/en.yaml': TEMPLATES,
-  };
-  const ctx = engineBacklog({ 'defined-steps.yaml': definedSteps() }, RANK_GRAPH, UTOP_STEPS, files);
-  const namesOf = (/** @type {string|Record<string, string>} */ value) =>
-    typeof value === 'string' ? [value] : Object.values(value);
-  for (const flow of Object.values(ctx.flowSet.flows)) {
-    for (const node of Object.values(flow.nodes)) {
-      if (!SESSION_STEPS.includes(/** @type {string} */ (node.step))) continue;
-      const { prompt, schema } = /** @type {any} */ (node.with);
-      for (const name of namesOf(prompt)) writeFileSync(join(ctx.backlogDir, 'config', 'prompts', name), 'Work\n');
-      for (const name of namesOf(schema))
-        writeFileSync(join(ctx.backlogDir, 'config', 'schemas', name), OUTCOME_SCHEMA);
-    }
-  }
-  git(ctx.backlogDir, 'add', '.');
-  git(ctx.backlogDir, 'commit', '-q', '-m', 'agent files');
-  return ctx;
-}
 
 test('bl-next run <id> --json on a refined uTop story with fake steps starts at prepare, streams each log and usage entry with item_id as JSON Lines, and stops', async () => {
   const ctx = utopBacklog();

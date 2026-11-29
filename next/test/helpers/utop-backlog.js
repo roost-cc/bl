@@ -1,0 +1,85 @@
+/**
+ * utop-backlog.js — a committed backlog of the uTop flow set that `bl-next` starts on, for the
+ * tests that run `bl-next` as a process on it (`main.test.js`, F-152 D6; `resume.test.js`,
+ * F-156 D5).
+ */
+
+import { existsSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
+import { fixtureText, TEMPLATES } from './config-fixture.js';
+import { definedSteps, engineBacklog } from './engine-backlog.js';
+import { SESSION_STEPS, UTOP_STEPS } from './flow-fixture.js';
+import { git } from './git.js';
+
+/**
+ * The environment of a `bl-next` process in the fixture home `home`: `HOME` and
+ * `XDG_CONFIG_HOME` in it, the walk for a backlog no higher than it, and no tmux, so it never
+ * renames a real window. `extra` adds to it, or removes a variable whose value is undefined.
+ * @param {string} home
+ * @param {Record<string, string|undefined>} [extra]
+ * @returns {Record<string, string>}
+ */
+export function blNextEnv(home, extra = {}) {
+  const env = {
+    ...process.env,
+    HOME: home,
+    XDG_CONFIG_HOME: join(home, '.config'),
+    BL_CEILING_DIRECTORIES: dirname(home),
+    TMUX: undefined,
+    BL_TMUX_WINDOW_ID: undefined,
+    BL_TAB_TITLE: undefined,
+    ...extra,
+  };
+  return /** @type {Record<string, string>} */ (
+    Object.fromEntries(Object.entries(env).filter(([, value]) => value !== undefined))
+  );
+}
+
+/** The color scheme `mocha`, which the start check of `bl-next` needs (D8). */
+export const MOCHA = 'match: [bold]\n';
+
+/** A rank graph, which uTop's rank boxes need at start (F-140 D8): it ends the graphs list. */
+const RANK_GRAPH = '  - { name: order, engine: rank, nodes: [feature, story] }\nrepos: {}\n';
+
+/** The fixture's outcome schema, the text of each missing schema file of an agent or wait box. */
+const OUTCOME_SCHEMA = fixtureText('schemas/implement.json');
+
+/**
+ * A committed backlog of the uTop flow set with no step gates and with the flow files `flows`
+ * added or replaced, the commands `commands`, and a prompt and an outcome schema file for each
+ * name of an agent or wait box that the fixture lacks, which the start check needs (F-141 D5,
+ * F-156 D2). Its context's flow set is built with `catalogue`.
+ * @param {object} [options]
+ * @param {Record<string, string>} [options.flows]  flow file name → YAML text
+ * @param {string} [options.commands]  the text of `config/commands.yaml`
+ * @param {Readonly<Record<string, any>>} [options.catalogue]
+ */
+export function utopBacklog({
+  flows = {},
+  commands = 'run:\n  entry: run\n  help: run a story\n',
+  catalogue = UTOP_STEPS,
+} = {}) {
+  const files = {
+    'config/commands.yaml': commands,
+    'config/color-schemes/mocha.yaml': MOCHA,
+    'config/templates/en.yaml': TEMPLATES,
+  };
+  const ctx = engineBacklog({ 'defined-steps.yaml': definedSteps(), ...flows }, RANK_GRAPH, catalogue, files);
+  const namesOf = (/** @type {string|Record<string, string>} */ value) =>
+    typeof value === 'string' ? [value] : Object.values(value);
+  const missing = (/** @type {string} */ dir, /** @type {string} */ name, /** @type {string} */ text) => {
+    const path = join(ctx.backlogDir, 'config', dir, name);
+    if (!existsSync(path)) writeFileSync(path, text);
+  };
+  for (const flow of Object.values(ctx.flowSet.flows)) {
+    for (const node of Object.values(flow.nodes)) {
+      if (!SESSION_STEPS.includes(/** @type {string} */ (node.step))) continue;
+      const { prompt, schema } = /** @type {any} */ (node.with);
+      for (const name of namesOf(prompt)) missing('prompts', name, 'Work\n');
+      for (const name of namesOf(schema)) missing('schemas', name, OUTCOME_SCHEMA);
+    }
+  }
+  git(ctx.backlogDir, 'add', '.');
+  git(ctx.backlogDir, 'commit', '-q', '--allow-empty', '-m', 'agent files');
+  return ctx;
+}
