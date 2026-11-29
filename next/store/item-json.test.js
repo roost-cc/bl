@@ -61,9 +61,11 @@ test('state.schema.json rejects a missing status or run, interrupted, a counter 
 
 const SESSION = { box: 'implement', profile: 'replay', id: 'a1b2' };
 
-test('state.schema.json accepts host and session with active, next with idle and held with gated (Decision A2)', () => {
+test('state.schema.json accepts host and session with active, session with waiting, next with idle and held with gated (Decision A2)', () => {
   assert.deepEqual(checkState({ status: 'in_progress', run: 'active: deliver/open_pr', host: 'running-man' }), []);
   assert.deepEqual(checkState({ status: 'in_progress', run: 'active: implement', session: SESSION }), []);
+  // The session at a wait box stays beside `waiting: <box>` (F-156 D3).
+  assert.deepEqual(checkState({ status: 'in_progress', run: 'waiting: implement', session: SESSION }), []);
   assert.deepEqual(checkState({ status: 'refined', run: 'idle', next: 'implement' }), []);
   const held = { box: 'deliver/open_pr', outcome: 'success' };
   assert.deepEqual(checkState({ status: 'ready_for_review', run: 'gated: in_review', held }), []);
@@ -71,14 +73,15 @@ test('state.schema.json accepts host and session with active, next with idle and
 
 test('state.schema.json rejects host, next, held and session with any other run state, and held or session with another key', () => {
   const RUNS = ['idle', 'active: x', 'waiting: x', 'gated: done', 'gated before: x'];
+  /** Each field: a value, and the run states it is allowed with. */
   const FIELDS = {
-    host: ['running-man', 'active: x'],
-    next: ['implement', 'idle'],
-    held: [{ box: 'x', outcome: 'success' }, 'gated: done'],
-    session: [SESSION, 'active: x'],
+    host: ['running-man', ['active: x']],
+    next: ['implement', ['idle']],
+    held: [{ box: 'x', outcome: 'success' }, ['gated: done']],
+    session: [{ ...SESSION, box: 'x' }, ['active: x', 'waiting: x']],
   };
   for (const [name, [value, allowed]] of Object.entries(FIELDS)) {
-    for (const run of RUNS.filter((r) => r !== allowed)) {
+    for (const run of RUNS.filter((r) => !allowed.includes(r))) {
       const rule = name === 'next' ? 'const' : 'pattern';
       assert.deepEqual(rules(checkState({ status: 'review', run, [name]: value })), [`${rule} /run`], `${name} ${run}`);
     }
@@ -111,9 +114,12 @@ test('state_rejects_session_for_a_different_active_box', () => {
     ['active: implement', { ...SESSION, box: '' }, ['minLength /session/box']],
     ['active: implement', { ...SESSION, profile: '' }, ['minLength /session/profile']],
     ['active: implement', { ...SESSION, extra: 1 }, ['additionalProperties /session/extra']],
+    ['waiting: implement', SESSION, []],
+    ['waiting: wait_implement', SESSION, ['session /session/box']],
+    ['waiting: implement/x', SESSION, ['session /session/box']],
     ['idle', SESSION, ['pattern /run']],
-    ['waiting: implement', SESSION, ['pattern /run']],
     ['gated before: implement', SESSION, ['pattern /run']],
+    ['gated: implement', SESSION, ['pattern /run']],
   ];
   for (const [run, session, expected] of rows) {
     const label = `${run} ${JSON.stringify(session)}`;
