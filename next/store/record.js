@@ -4,7 +4,8 @@
  * views and prompts read, in the shape of `config/schemas/record.schema.json`.
  *
  * A record comes from the item's own files (`index.md`, `state.json`,
- * `attributes.json`), the graph files (the containment entry, the work unit
+ * `attributes.json`, and `log.jsonl` for `signatures`, F-155 Decision A3),
+ * the graph files (the containment entry, the work unit
  * and the place in the rank chain) and the `change.md` of the item's work
  * unit. `recordReader` reads each graph file once for all the records it
  * builds.
@@ -15,6 +16,8 @@ import { DOCUMENT, parseDocument } from './document.js';
 import { graphValues, workUnit } from './graphs.js';
 import { ATTRIBUTES, STATE, readAttributes, readState } from './item-json.js';
 import { backlogText, existingItem, itemDefinition, itemDir } from './items.js';
+import { LOG, readJsonl } from './jsonl.js';
+import { signatureFacts } from './signatures.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -89,6 +92,7 @@ export function recordReader(ctx) {
       checkboxes: Object.fromEntries(
         sections.map((section) => [section.name, section.checkboxes.map(({ checked, text }) => ({ checked, text }))]),
       ),
+      signatures: signatureFacts(readJsonl(ctx, item, LOG), body),
       path: join(ctx.backlogDir, documentPath),
       dir: join(ctx.backlogDir, item.path),
       parents: Object.hasOwn(containment, item.id) ? containment[item.id] : {},

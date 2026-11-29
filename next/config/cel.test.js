@@ -34,6 +34,7 @@ const plainRecord = (overrides = {}) => ({
   deferred: [{ text: 'later', marked: true }],
   checkboxes: { 'Acceptance Criteria': [{ checked: true, text: 'a' }] },
   gates: [{ entry: 'has_capacity()', text: 'has_capacity()' }],
+  signatures: [{ section: 'Implementation Plan', principal: 'senior-eng', at: '2026-11-28T00:00:00Z', current: false }],
   change: '',
   ...overrides,
 });
@@ -61,7 +62,15 @@ const firstLine = (s) => String(s).split('\n')[0];
 
 test('record.schema.json holds the fields and $defs of D6, and ajv compiles it in strict mode', () => {
   const { $defs } = RECORD_SCHEMA;
-  assert.deepEqual(Object.keys($defs).sort(), ['Attribute', 'Checkbox', 'Deferred', 'Finding', 'Gate', 'Record']);
+  assert.deepEqual(Object.keys($defs).sort(), [
+    'Attribute',
+    'Checkbox',
+    'Deferred',
+    'Finding',
+    'Gate',
+    'Record',
+    'Signature',
+  ]);
   const record = $defs.Record;
   assert.deepEqual(Object.keys(record.properties), [
     'item_id',
@@ -85,6 +94,7 @@ test('record.schema.json holds the fields and $defs of D6, and ajv compiles it i
     'deferred',
     'checkboxes',
     'gates',
+    'signatures',
     'change',
     'depth',
     'closed',
@@ -109,8 +119,9 @@ test('record.schema.json holds the fields and $defs of D6, and ajv compiles it i
   assert.deepEqual(fields('Checkbox'), ['checked', 'text']);
   assert.deepEqual(fields('Gate'), ['entry', 'text']);
   assert.deepEqual(fields('Attribute'), ['name', 'value']);
-  // ajv knows no formats of its own; `date-time` is declared, not checked here.
-  const validate = new Ajv2020({ strict: true, allErrors: true, formats: { 'date-time': true } })
+  assert.deepEqual(fields('Signature'), ['section', 'principal', 'at', 'current']);
+  // ajv knows no formats of its own; `utc-timestamp` is declared, not checked here.
+  const validate = new Ajv2020({ strict: true, allErrors: true, formats: { 'utc-timestamp': true } })
     .addSchema(STATE_SCHEMA)
     .compile(RECORD_SCHEMA);
   assert.ok(validate(plainRecord()), JSON.stringify(validate.errors));
@@ -128,6 +139,7 @@ test('celTypeOf gives the CEL type of each kind of schema node', () => {
   const rows = [
     [{ type: 'string' }, 'string'],
     [{ type: 'string', format: 'date-time' }, 'google.protobuf.Timestamp'],
+    [{ type: 'string', format: 'utc-timestamp' }, 'google.protobuf.Timestamp'],
     [{ type: 'integer' }, 'int'],
     [{ type: 'number' }, 'double'],
     [{ type: 'boolean' }, 'bool'],
@@ -198,6 +210,9 @@ test('celEnvironment type-checks against the record and refuses unknown names an
   assert.equal(env.check('item(unit).status').type, 'string');
   assert.equal(env.check('children("story")').type, 'list<Record>');
   assert.equal(env.check('attributes.?owner.orValue("")').type, 'dyn');
+  // F-155 Decision A3: a stale signature, without ssh-keygen; `at` is a timestamp.
+  assert.equal(env.check('signatures.exists(s, s.section == "Implementation Plan" && !s.current)').type, 'bool');
+  assert.equal(env.check('signatures[0].at').type, 'google.protobuf.Timestamp');
   assert.throws(() => env.evaluate('has_capacity()', {}), { message: 'not bound: has_capacity' });
 });
 
