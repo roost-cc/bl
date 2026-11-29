@@ -56,10 +56,9 @@ function readFrom(path, offset) {
 
 /**
  * Follow the JSON Lines file `path` as it grows: each complete line is parsed
- * and handed to `toEvents(record)`, which returns the normalized events it
- * holds (`{ kind: 'text' | 'tool', at?, text?, tool?, summary? }`, see
- * provider.js `followSession`). An event without `at` gets the time it was
- * read. A line that is not JSON is left out, and a line not yet ended waits
+ * and handed to `toEvents(record)`, which returns the events it holds (for
+ * example the `thread.started` id of a `codex` stream). An event without `at`
+ * gets the time it was read. A line that is not JSON is left out, and a line not yet ended waits
  * for its end.
  *
  * The first read of a file that already exists yields only its last
@@ -113,15 +112,4 @@ export async function* followJsonl(
     if (stopping) return;
     await pause(intervalMs, signal);
   }
-}
-
-/**
- * `text` on one line: every run of whitespace (newlines included) is one
- * space, and the ends are trimmed. A tool summary and a watch line use it.
- * @param {unknown} text
- */
-export function oneLine(text) {
-  return String(text ?? '')
-    .replace(/\s+/g, ' ')
-    .trim();
 }

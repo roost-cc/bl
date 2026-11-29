@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { FOLLOW_LAST, followJsonl, oneLine } from './follow.js';
+import { FOLLOW_LAST, followJsonl } from './follow.js';
 
 /** Each record as one event. */
 const asEvent = (/** @type {any} */ record) => [record];
@@ -96,9 +96,4 @@ test('a file rewritten from the start is read again', async () => {
   controller.abort();
   await loop;
   assert.deepEqual(seen, ['first run, long line', 'new']);
-});
-
-test('oneLine puts text on one line', () => {
-  assert.equal(oneLine('  a\n\tb  c '), 'a b c');
-  assert.equal(oneLine(undefined), '');
 });
