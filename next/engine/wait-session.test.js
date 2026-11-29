@@ -312,29 +312,49 @@ test('a session with no valid result keeps session beside waiting, tries no othe
   assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: hold no outcome (the interactive session)`, 'a resume commits no id');
 });
 
-test('an outcome that bl outcome records during the session wins: the session records none, and says so', async () => {
-  const { ctx, id } = await waitingTask();
-  const session = sessionUnderPty(ctx, id, replayEnv(scriptOf([['^Work', [ASK]]])));
-  await session.until('Ship it? [yes/no]');
-  // What `bl outcome` writes (`commands/ops/outcome.js`), while the session waits for its answer.
-  await flowWrite(ctx, 'task', `${id}: hold failure (bl outcome)`, 'hold', (w) =>
-    recordOutcome(w, id, 'hold', 'failure'),
-  );
-  const outcomeCommit = headOf(ctx);
-  session.term.write('yes\r');
-  const { code, output, result: given } = await session.ended();
-  assert.equal(code, 0, output);
-  assert.match(output, new RegExp(`${id}: the item moved on during the session; nothing recorded`));
-  assert.deepEqual(
-    { ...given, records: given.records.map((/** @type {any} */ { at, ...rest }) => rest) },
-    { outcome: 'success', records: [{ item_id: id, ...USAGE }] },
-  );
-  assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), outcomeCommit);
-  assert.deepEqual(changedAt(ctx, id), ['usage.jsonl']);
-  const outcomes = linesAt(ctx, id, 'log.jsonl').filter(({ event }) => event === 'outcome');
-  assert.deepEqual(outcomes, [{ event: 'outcome', box: 'hold', outcome: 'failure', by: 'operator' }]);
-  // The run state stayed waiting: hold; the item goes on from the recorded outcome.
-  assert.equal(stateAt(ctx, id).run, 'waiting: hold');
+/** An ask whose answer `yes` ends the session with no valid result, and `no` with `failure`. */
+const ASK_NONE =
+  "ask: { question: 'Ship it?', choices: { yes: [{ exit: 3 }], no: [{ result: { outcome: failure, summary: held } }] } }";
+
+test('an outcome that bl outcome records during the session wins: the session records none, says so, and leaves no session beside it', async () => {
+  const cases = [
+    // [the session's script, its answer, the session's result, the outcome of bl outcome]
+    [ASK, 'yes', 'success', 'failure'],
+    [ASK, 'no', 'failure', 'success'],
+    [ASK_NONE, 'yes', null, 'failure'],
+    [ASK_NONE, 'yes', null, 'success'],
+  ];
+  for (const [script, answer, outcome, logged] of cases) {
+    const name = `session ${outcome}, bl outcome ${logged}`;
+    const { ctx, id } = await waitingTask();
+    const session = sessionUnderPty(ctx, id, replayEnv(scriptOf([['^Work', [/** @type {string} */ (script)]]])));
+    await session.until('Ship it? [yes/no]');
+    assert.ok(stateAt(ctx, id).session, `${name}: the session's id is committed`);
+    // What `bl outcome` writes (`commands/ops/outcome.js`), while the session waits for its answer.
+    await flowWrite(ctx, 'task', `${id}: hold ${logged} (bl outcome)`, 'hold', (w) =>
+      recordOutcome(w, id, 'hold', /** @type {string} */ (logged)),
+    );
+    const outcomeCommit = headOf(ctx);
+    session.term.write(`${answer}\r`);
+    const { code, output, result: given } = await session.ended();
+    assert.equal(code, 0, output);
+    assert.equal(
+      output.includes(`${id}: the item moved on during the session; nothing recorded`),
+      outcome !== null,
+      `${name}: ${output}`,
+    );
+    assert.deepEqual(
+      { ...given, records: given.records.map((/** @type {any} */ { at, ...rest }) => rest) },
+      { outcome, records: [{ item_id: id, ...USAGE }] },
+      name,
+    );
+    assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), outcomeCommit, name);
+    assert.deepEqual(changedAt(ctx, id), ['state.json', 'usage.jsonl'], name);
+    const outcomes = linesAt(ctx, id, 'log.jsonl').filter(({ event }) => event === 'outcome');
+    assert.deepEqual(outcomes, [{ event: 'outcome', box: 'hold', outcome: logged, by: 'operator' }], name);
+    // The run state stayed waiting: hold with no session; the item goes on from the recorded outcome.
+    assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold' }, name);
+  }
 });
 
 /** The first session's entry of the gated flow: the prompt has no gate section, and the result is `success`. */

@@ -17,7 +17,8 @@
  *   2. It holds the session lock of the item (`sessionLockPath`) to its end,
  *      so a second `bl resume` refuses.
  *   3. A new agent session's id goes into `state.json` beside `waiting:
- *      <box>` in a commit of its own, while the run state is still that.
+ *      <box>` in a commit of its own, while the item still waits there for
+ *      an outcome.
  *   4. After a `success`, while the item still waits, `bl` checks the step
  *      gate of the box that the box's `success` arrow leads to (D-416,
  *      Decision A3). While it fails, the same agent session goes on, with the
@@ -29,10 +30,12 @@
  *      (`recordOutcome`) and `state.json` without `session`. An outcome is
  *      recorded only while the run state is still `waiting: <box>` and the
  *      item's newest state entry is no `outcome` for the box (`outcomeFor`):
- *      an outcome that `bl outcome` recorded during the session wins (D-9).
- *      A session with no valid result keeps `session`, so the next `bl
- *      resume` continues it (D-10), and never moves on to the next entry of
- *      `agents` (agents.md, "The agent step").
+ *      an outcome that `bl outcome` recorded during the session wins (D-9),
+ *      and the end write takes `session` out of `state.json` beside it too.
+ *      While the item waits for an outcome, a session with no valid result
+ *      keeps `session`, so the next `bl resume` continues it (D-10), and
+ *      never moves on to the next entry of `agents` (agents.md, "The agent
+ *      step").
  *
  * Each commit changes the `HEAD` reflog, so a suspended holder wakes; it
  * suspends again until the `outcome` entry, then follows the box's arrow
@@ -120,6 +123,11 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       return session === undefined ? rest : { ...rest, session };
     };
     const waiting = () => /** @type {State} */ (readState(ctx, item)).run === `waiting: ${box}`;
+    /**
+     * Whether the item still waits at the box for an outcome. The rule of `wayOn` and the runner:
+     * an outcome logged for the box is the newest state entry.
+     */
+    const awaitsOutcome = () => waiting() && outcomeFor(lastState(readJsonl(ctx, item, LOG)), box) === undefined;
     /** @type {string|null} the agent session: the kept one, or the one that `session` commits */
     let sessionId = null;
     /** @type {StepContext} */
@@ -132,11 +140,11 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       config: ctx.config,
       backlogDir: ctx.backlogDir,
       bl: ctx.bl,
-      // Its own commit, as the runner's (F-141 D8), and only while the item still waits at the box.
+      // Its own commit, as the runner's (F-141 D8), and only while the item still waits for an outcome.
       session: async ({ profile, id: session }) => {
         sessionId = session;
         await flowWrite(ctx, type, `${id}: ${box} session ${session ?? `of ${profile} did not launch`}`, box, (w) => {
-          if (waiting()) w.state(id, stateWith(session === null ? undefined : { box, profile, id: session }));
+          if (awaitsOutcome()) w.state(id, stateWith(session === null ? undefined : { box, profile, id: session }));
         });
       },
     });
@@ -162,11 +170,6 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       usages.push(ended.usage);
       return ended.outcome;
     };
-    /**
-     * Whether the item still waits at the box for an outcome. The rule of `wayOn` and the runner:
-     * an outcome logged for the box is the newest state entry.
-     */
-    const awaitsOutcome = () => waiting() && outcomeFor(lastState(readJsonl(ctx, item, LOG)), box) === undefined;
     /** The failing step gate after a `success` of the session, while the item still waits. */
     const gateAfter = async (/** @type {string|null} */ result) =>
       result === 'success' && awaitsOutcome()
@@ -191,10 +194,17 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
         w.usage(id, usage);
         records.push(usage);
       }
-      if (outcome === null || !awaitsOutcome()) return;
-      records.push(recordOutcome(w, id, box, outcome, `the interactive session (${profile})`));
+      const open = awaitsOutcome();
+      // The item moved on, or it still waits and keeps `session` for the next `bl resume`.
+      if (!waiting() || (open && outcome === null)) return;
+      if (open) {
+        records.push(
+          recordOutcome(w, id, box, /** @type {string} */ (outcome), `the interactive session (${profile})`),
+        );
+        recorded = true;
+      }
+      // The box has an outcome, the session's or one that `bl outcome` logged during it: no `session` stays.
       w.state(id, stateWith(undefined));
-      recorded = true;
     });
     if (outcome !== null && !recorded) info(`${id}: the item moved on during the session; nothing recorded`);
     // The JSON round trip drops the fields that are undefined, as the file does.

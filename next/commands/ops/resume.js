@@ -9,11 +9,13 @@
  *     no outcome for the box (`outcomeFor`), the op runs the interactive
  *     session at the box in its own terminal (`openSession`, F-156 Decision
  *     A2), whether or not a process holds the item, and streams the entries
- *     that the session committed. With no outcome it prints `<id>: no outcome;
- *     the item waits at <box>`. With an outcome and a holder it prints `<id>:
- *     <outcome> recorded for <box>; process <pid> goes on`: the outcome
- *     commit wakes the holder, which follows the box's arrow. With an outcome
- *     and no holder it goes on as below, with `runFlow`.
+ *     that the session committed. The outcome is the session's, or one that
+ *     `bl outcome` logged during it. When the item still waits at the box
+ *     with no outcome, it prints `<id>: no outcome; the item waits at <box>`.
+ *     Otherwise, with a holder it prints `<id>: <outcome> recorded for <box>;
+ *     process <pid> goes on`: the outcome commit wakes the holder, which
+ *     follows the box's arrow. With no holder it goes on as below, with
+ *     `runFlow`.
  *   - Otherwise, when a process holds the item lock (`signalHolder`), the op
  *     sends it SIGUSR2, prints `<id>: woke process <pid>` on stderr, and gives
  *     no records. A suspended process checks its gate again; a running step
@@ -113,9 +115,14 @@ export const resume = {
       // The interactive session at the wait box (F-156 D5).
       const list = overrides();
       return flowRecords(async (emit) => {
-        const { outcome, records } = await openSession(ctx, item, { catalogue: ctx.catalogue, overrides: list });
+        const { records } = await openSession(ctx, item, { catalogue: ctx.catalogue, overrides: list });
         for (const record of records) emit(record);
-        if (outcome === null) {
+        // The recorded outcome is the session's, or one that `bl outcome` logged during it. A holder
+        // may have followed it already, so the item no longer waits.
+        const recorded =
+          logged() ?? /** @type {string|undefined} */ (records.find(({ event }) => event === 'outcome')?.outcome);
+        const waits = /** @type {State} */ (readState(ctx, item)).run === `waiting: ${box}`;
+        if (recorded === undefined && waits) {
           info(`${item.id}: no outcome; the item waits at ${box}`);
           return;
         }
@@ -124,8 +131,7 @@ export const resume = {
           await continueFlow(emit, list);
           return;
         }
-        // The recorded outcome is the session's, or the one that `bl outcome` logged during it.
-        info(`${item.id}: ${logged() ?? outcome} recorded for ${box}; process ${holder} goes on`);
+        info(`${item.id}: ${recorded ?? 'an outcome'} recorded for ${box}; process ${holder} goes on`);
       });
     }
     const holder = signalHolder(ctx.backlogDir, item.id, 'SIGUSR2', 'bl resume');

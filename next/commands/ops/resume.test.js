@@ -200,7 +200,9 @@ const TASK_FLOW = [
 async function sessionBacklog(/** @type {Record<string, unknown>} */ state) {
   const ctx = utopBacklog({
     flows: { 'task.yaml': TASK_FLOW },
-    commands: 'run: { entry: run, help: run a task }\nresume: { op: resume, help: continue an item }\n',
+    commands:
+      'run: { entry: run, help: run a task }\nresume: { op: resume, help: continue an item }\n' +
+      'outcome: { op: outcome, help: record an outcome }\n',
     catalogue: { ...UTOP_STEPS, wait: STEPS.wait },
     files: { 'config/agents.yaml': `${fixtureText('agents.yaml')}replay-b: { adapter: replay }\n` },
   });
@@ -333,6 +335,43 @@ test('bl-next resume of a session with no outcome says the item waits, and the n
     'the second run went on after the exit',
   );
   assert.deepEqual(stored(ctx, id).state, { status: 'done', run: 'idle' });
+});
+
+/** An ask whose answer `yes` ends the session with no valid result. */
+const ASK_NONE = "ask: { question: 'Ship it?', choices: { yes: [{ exit: 3 }], no: [{ exit: 3 }] } }";
+
+test('resume_follows_concurrent_outcome_after_null_session: bl-next resume follows an outcome that bl outcome logs during the session, with or without a holder', async () => {
+  const STATUS = { success: 'done', failure: 'superseded' };
+  const cases = [
+    // [the session's script, the outcome of bl outcome, whether a suspended process holds the item]
+    [ASK_NONE, 'failure', false],
+    [ASK_NONE, 'success', false],
+    [ASK, 'failure', false],
+    [ASK_NONE, 'failure', true],
+    [ASK, 'failure', true],
+  ];
+  for (const [script, logged, held] of /** @type {Array<[string, 'success'|'failure', boolean]>} */ (cases)) {
+    const name = `${script === ASK ? 'success' : 'no'} session result, bl outcome ${logged}, holder ${held}`;
+    const { ctx, id } = await sessionBacklog({ status: 'draft', run: held ? 'idle' : 'waiting: hold' });
+    const first = held ? blNext(ctx, ['run', id]) : null;
+    await first?.until(`${id}: suspended at waiting: hold`);
+    const session = blNext(ctx, ['resume', id], replayEnv(scriptOf([[PROMPT, [script]]])));
+    await session.until('Ship it? [yes/no]');
+    const command = await dispatch(['outcome', id, logged], { ...ctx, ops: OPS });
+    await Array.fromAsync(command.result);
+    session.term.write('yes\r');
+    const resumed = await session.ended();
+    assert.equal(resumed.code, 0, `${name}: ${resumed.output}`);
+    assert.ok(!resumed.output.includes('no outcome; the item waits'), `${name}: ${resumed.output}`);
+    if (first !== null) {
+      const ran = await first.ended();
+      assert.equal(ran.code, 0, `${name}: ${ran.output}`);
+    }
+    const { state, log } = stored(ctx, id);
+    assert.deepEqual(state, { status: STATUS[logged], run: 'idle' }, name);
+    const outcomes = log.filter(({ event }) => event === 'outcome').map(({ outcome }) => outcome);
+    assert.deepEqual(outcomes, [logged], `${name}: only the outcome of bl outcome is recorded`);
+  }
 });
 
 test('bl-next resume of a waiting item in a process with no terminal refuses and commits nothing', async () => {
