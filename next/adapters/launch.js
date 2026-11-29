@@ -166,9 +166,11 @@ function endedOf(name, run, r) {
 
 /**
  * A new session whose id `bl` makes: `run.onSession(id)` first, then
- * `launchSession()`. When the spawn fails, the id is dropped again with
- * `run.onSession(null)`, so no later invocation resumes a session that never
- * started. When `onSession` throws, `launch.tty` is closed.
+ * `launchSession()`. When the spawn fails or `launchSession` rejects, the id
+ * is dropped again with `run.onSession(null)` (`dropId`), so no later
+ * invocation resumes a session that never started; a rejection is then
+ * thrown again. When the first `onSession` throws, `launch.tty` is closed and
+ * nothing launches.
  * @param {AgentRun} run
  * @param {Launch} launch
  * @param {string} id
@@ -182,9 +184,34 @@ export async function startWith(run, launch, id, launchSession) {
     if (launch.tty !== null) closeSync(launch.tty);
     throw e;
   }
-  const session = await launchSession();
-  if (!session.launched) await run.onSession(null);
+  let session;
+  try {
+    session = await launchSession();
+  } catch (e) {
+    await dropId(run, id, e);
+    throw e;
+  }
+  if (!session.launched) await dropId(run, id);
   return session;
+}
+
+/**
+ * Drop the id of the session `id`, which did not start: `run.onSession(null)`.
+ * When that throws, the store still holds the id, and only the operator can
+ * tell the next invocation not to resume it. So the error names the id, with
+ * `cause` (the launch's rejection) or the drop's own error as its cause.
+ * @param {AgentRun} run
+ * @param {string} id
+ * @param {unknown} [cause]
+ */
+async function dropId(run, id, cause) {
+  try {
+    await run.onSession(null);
+  } catch (e) {
+    throw new Error(`the session ${id} did not start, and its id could not be dropped: ${e.message}`, {
+      cause: cause ?? e,
+    });
+  }
 }
 
 /**

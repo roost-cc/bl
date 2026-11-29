@@ -9,7 +9,7 @@ import { closeSync, openSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
 import { withEnv } from '../test/helpers/env.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { agentEnv, launchOf, runSession, startWith } from './launch.js';
+import { agentEnv, launchOf, notStarted, runSession, startWith } from './launch.js';
 
 const NAME = 'fake-agent';
 
@@ -152,6 +152,59 @@ test('a spawn that fails after onSession(id) calls onSession(null)', async () =>
   assert.match(String(session.ended.error), /^fake-agent could not start: /);
   assert.deepEqual(s.ids, ['id-1', null]);
 });
+
+// [case, what launchSession does, whether onSession(id) and onSession(null) fail, the stored id, the rejection]
+const START_CASES = [
+  ['launched', 'launch', [false, false], 'id-1', null],
+  ['spawn failed, rollback', 'not-launched', [false, false], null, null],
+  ['launch rejected, rollback', 'reject', [false, false], null, /^launch failed$/],
+  ['initial record failed', 'launch', [true, false], null, /^record failed$/],
+  [
+    'spawn failed, rollback failed',
+    'not-launched',
+    [false, true],
+    'id-1',
+    /^the session id-1 did not start, and its id/,
+  ],
+  ['launch rejected, rollback failed', 'reject', [false, true], 'id-1', /^the session id-1 did not start, and its id/],
+];
+
+for (const [name, launches, [recordFails, dropFails], stored, rejection] of START_CASES) {
+  test(`startWith_clears_id_after_launch_and_rollback_failures: ${name}`, async () => {
+    const s = setup();
+    /** @type {string|null} */
+    let kept = null;
+    const run = {
+      ...s.run,
+      onSession: async (/** @type {string|null} */ id) => {
+        if (id !== null && recordFails) throw new Error('record failed');
+        if (id === null && dropFails) throw new Error('rollback failed');
+        kept = id;
+      },
+    };
+    let calls = 0;
+    const launchError = new Error('launch failed');
+    const started = startWith(run, { program: s.program, tty: null }, 'id-1', async () => {
+      calls++;
+      if (launches === 'reject') throw launchError;
+      return launches === 'launch'
+        ? { launched: true, ended: notStarted(NAME, 'x'), child: /** @type {any} */ ({}) }
+        : { launched: false, ended: notStarted(NAME, 'the spawn failed') };
+    });
+    if (rejection === null) assert.equal((await started).launched, launches === 'launch');
+    else {
+      const error = await started.then(
+        () => assert.fail('startWith resolved'),
+        (/** @type {Error} */ e) => e,
+      );
+      assert.match(error.message, rejection);
+      // A failed drop after a rejected launch keeps the launch's error as its cause.
+      if (launches === 'reject' && dropFails) assert.equal(error.cause, launchError);
+    }
+    assert.equal(kept, stored, 'the id that the next invocation would resume');
+    assert.equal(calls, recordFails ? 0 : 1, 'a failed record launches nothing');
+  });
+}
 
 test('a session that launches keeps its id, and one whose onSession throws does not launch', async () => {
   const s = setup();
