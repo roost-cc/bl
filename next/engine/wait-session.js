@@ -80,8 +80,14 @@ import { flowWrite } from './runner.js';
  * commit wrote, each with `item_id`, for `bl resume`'s stream (D-462).
  * `outcome` is the session's result, `success` or `failure`, or `null` when
  * the session gave no valid result. A result that the item moved past during
- * the session is given too, though it is not recorded: the item then goes on
- * from the outcome that was recorded.
+ * the session is given too, though it is not recorded. `ended` is the outcome
+ * that ended the wait the session served, read in the end write: the session's
+ * when it recorded it, else the outcome that `bl outcome` logged during the
+ * session, or `null` when no outcome ended the wait (it still waits, or
+ * another write moved the item). `pending` is true while nothing has followed
+ * `ended` yet: the item still waits at the box, and no later entry ended the
+ * wait. `run` is the stored run state at the end write. `bl resume` goes on
+ * from these, not from a read after the session lock is released.
  * @param {EngineContext} ctx
  * @param {Item} item
  * @param {object} options
@@ -91,7 +97,8 @@ import { flowWrite } from './runner.js';
  * @param {string} [options.tty]  the terminal the session needs (`hasTerminal`), a test seam
  * @param {typeof itemRepoContexts} [options.repoContexts]  gives the item's repo contexts;
  *   `steps/worktrees.js` by default, a test seam (F-141 D6)
- * @returns {Promise<{ outcome: 'success'|'failure'|null, records: Record<string, unknown>[] }>}
+ * @returns {Promise<{ outcome: 'success'|'failure'|null, ended: string|null, pending: boolean, run: string,
+ *   records: Record<string, unknown>[] }>}
  * @throws {Error} with no write: the run state is not `waiting` at a wait box, or the box has an
  *   outcome already; an override fault (`ConfigurationFaults`); no terminal; another process holds
  *   the session lock; no entry of `agents` has capacity
@@ -192,6 +199,11 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
     /** @type {Record<string, unknown>[]} */
     const records = [];
     let recorded = false;
+    /** @type {string|null} the outcome that ended the wait: the session's, or one logged during it */
+    let ended = null;
+    /** Whether `ended` is still to be followed: the item waits at the box, and no later entry ended the wait. */
+    let pending = false;
+    let runState = '';
     const message = `${id}: ${box} ${outcome ?? 'no outcome'} (the interactive session)`;
     await flowWrite(ctx, type, message, box, (w) => {
       for (const used of usages) {
@@ -201,6 +213,7 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       }
       const ends = endings();
       const open = waiting() && ends.length === 0;
+      runState = /** @type {State} */ (readState(ctx, item)).run;
       // It still waits, and keeps `session` for the next `bl resume`.
       if (open && outcome === null) return;
       if (open) {
@@ -208,16 +221,20 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
           recordOutcome(w, id, box, /** @type {string} */ (outcome), `the interactive session (${profile})`),
         );
         recorded = true;
-      } else if (!waiting() || ends.length > 1 || outcomeFor(ends[0], box) === undefined) {
+        ended = outcome;
+      } else {
+        ended = outcomeFor(ends[0], box) ?? null;
         // The item moved on: a later wait at the box is not this session's.
-        return;
+        if (ended === null || ends.length > 1 || !waiting()) return;
       }
+      pending = true;
       // The box has an outcome, the session's or one that `bl outcome` logged during it: no `session` stays.
       w.state(id, stateWith(undefined));
     });
     if (outcome !== null && !recorded) info(`${id}: the item moved on during the session; nothing recorded`);
     // The JSON round trip drops the fields that are undefined, as the file does.
-    return { outcome, records: records.map((entry) => ({ item_id: id, ...JSON.parse(JSON.stringify(entry)) })) };
+    const given = records.map((entry) => ({ item_id: id, ...JSON.parse(JSON.stringify(entry)) }));
+    return { outcome, ended, pending, run: runState, records: given };
   } finally {
     release(lock.taken);
   }

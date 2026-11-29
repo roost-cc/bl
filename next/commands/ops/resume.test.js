@@ -374,6 +374,51 @@ test('resume_follows_concurrent_outcome_after_null_session: bl-next resume follo
   }
 });
 
+test('resume_reports_state_change_without_outcome: when bl force moves the item during the session, bl-next resume reports the run state and starts no flow, with or without a holder', async () => {
+  const cases = [
+    // [the session's script, the outcome of bl outcome before the move or null, whether a process holds the item]
+    [ASK_NONE, null, false],
+    [ASK_NONE, null, true],
+    [ASK_NONE, 'failure', false],
+    [ASK, 'failure', false],
+  ];
+  for (const [script, logged, held] of /** @type {Array<[string, string|null, boolean]>} */ (cases)) {
+    const name = `${script === ASK ? 'success' : 'no'} session result, bl outcome ${logged}, holder ${held}`;
+    const { ctx, id } = await sessionBacklog({ status: 'draft', run: held ? 'idle' : 'waiting: hold' });
+    const first = held ? blNext(ctx, ['run', id]) : null;
+    await first?.until(`${id}: suspended at waiting: hold`);
+    const session = blNext(ctx, ['resume', id, '--json'], replayEnv(scriptOf([[PROMPT, [script]]])));
+    await session.until('Ship it? [yes/no]');
+    if (logged !== null) await Array.fromAsync((await dispatch(['outcome', id, logged], { ...ctx, ops: OPS })).result);
+    // bl force moves the item: the session's id goes first, because state.json allows it only while it waits.
+    await OPS.force.run({ id, path: '/session', value: 'null' }, ctx);
+    await OPS.force.run({ id, path: '/run', value: 'idle' }, ctx);
+    const moved = head(ctx);
+    session.term.write('yes\r');
+    const resumed = await session.ended();
+    assert.equal(resumed.code, 0, `${name}: ${resumed.output}`);
+    const said = `${id}: ${logged === null ? 'no outcome' : `${logged} recorded for hold`}; the run state is idle`;
+    assert.ok(resumed.output.includes(said), `${name}: ${resumed.output}`);
+    assert.ok(!resumed.output.includes('nothing to continue'), `${name}: no flow starts: ${resumed.output}`);
+    assert.ok(!resumed.output.includes('goes on'), `${name}: ${resumed.output}`);
+    // The session's end commit holds its usage only, and no flow ran after it.
+    assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), moved, name);
+    assert.deepEqual(
+      recordsIn(resumed.output).map(({ step }) => step),
+      ['hold'],
+      `${name}: the usage entry only`,
+    );
+    assert.deepEqual(stored(ctx, id).state, { status: 'draft', run: 'idle' }, name);
+    if (first !== null) {
+      const ran = await first.ended();
+      assert.ok(
+        ran.output.includes(`${id}: the run state changed to idle; this process ends`),
+        `${name}: ${ran.output}`,
+      );
+    }
+  }
+});
+
 test('bl-next resume of a waiting item in a process with no terminal refuses and commits nothing', async () => {
   const { ctx, id } = await sessionBacklog({ status: 'draft', run: 'waiting: hold' });
   const base = head(ctx);

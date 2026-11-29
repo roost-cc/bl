@@ -257,6 +257,9 @@ test("a session that gives success or failure commits its usage, the box's outco
       { ...given, records: given.records.map((/** @type {any} */ { at, ...rest }) => rest) },
       {
         outcome,
+        ended: outcome,
+        pending: true,
+        run: 'waiting: hold',
         records: [
           { item_id: id, ...USAGE },
           { item_id: id, ...entry },
@@ -292,7 +295,7 @@ test('a session with no valid result keeps session beside waiting, tries no othe
   assert.equal(first.code, 0, first.output);
   assert.deepEqual(
     { ...first.result, records: first.result.records.map((/** @type {any} */ { at, ...rest }) => rest) },
-    { outcome: null, records: [{ item_id: id, ...USAGE }] },
+    { outcome: null, ended: null, pending: false, run: 'waiting: hold', records: [{ item_id: id, ...USAGE }] },
   );
   const { session } = stateAt(ctx, id);
   assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold', session });
@@ -345,7 +348,7 @@ test('an outcome that bl outcome records during the session wins: the session re
     );
     assert.deepEqual(
       { ...given, records: given.records.map((/** @type {any} */ { at, ...rest }) => rest) },
-      { outcome, records: [{ item_id: id, ...USAGE }] },
+      { outcome, ended: logged, pending: true, run: 'waiting: hold', records: [{ item_id: id, ...USAGE }] },
       name,
     );
     assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), outcomeCommit, name);
@@ -373,6 +376,13 @@ const twoRunsThen = (/** @type {string} */ id, /** @type {string} */ outcome) =>
   { item_id: id, ...USAGE },
   { item_id: id, event: 'outcome', box: 'hold', outcome, note: 'the interactive session (replay)', by: 'operator' },
 ];
+/** The result fields of a session that recorded `outcome`, and the item still waits with it. */
+const recordedResult = (/** @type {string} */ outcome) => ({
+  outcome,
+  ended: outcome,
+  pending: true,
+  run: 'waiting: hold',
+});
 const withoutAt = (/** @type {any} */ given) => ({
   ...given,
   records: given.records.map((/** @type {any} */ { at, ...rest }) => rest),
@@ -426,7 +436,15 @@ test('openSession_does_not_complete_a_later_wait_at_the_same_box: after bl outco
     assert.equal(code, 0, output);
     assert.equal(given.error, undefined, `${name}: ${output}`);
     assert.equal(replay.calls().length, 1, `${name}: no gate check reopened the session`);
-    assert.deepEqual(withoutAt(given), { outcome, records: [{ item_id: id, ...USAGE }] }, name);
+    // The wait ended with the outcome of bl outcome, and the flow went on from it.
+    const expected = {
+      outcome,
+      ended: logged,
+      pending: false,
+      run: 'waiting: hold',
+      records: [{ item_id: id, ...USAGE }],
+    };
+    assert.deepEqual(withoutAt(given), expected, name);
     assert.equal(
       output.includes(`${id}: the item moved on during the session; nothing recorded`),
       outcome !== null,
@@ -452,7 +470,7 @@ test('when the step gate after the success arrow fails, the same session goes on
   const { code, output, result: given } = await sessionUnderPty(ctx, id, replay.env).ended();
   assert.equal(code, 0, output);
   assert.equal(given.error, undefined, output);
-  assert.deepEqual(withoutAt(given), { outcome: 'success', records: twoRunsThen(id, 'success') });
+  assert.deepEqual(withoutAt(given), { ...recordedResult('success'), records: twoRunsThen(id, 'success') });
   // The same agent session: started once, then resumed with the gate in its prompt.
   const [started, resumed, ...more] = replay.calls();
   assert.deepEqual([started.slice(0, 1), resumed.slice(0, 2), more], [['--session-id'], ['--resume', started[1]], []]);
@@ -471,7 +489,7 @@ test("the gate check reads the agents that the overrides give the next box, and 
   const overrides = [{ sets: 'agents', value: ['offline'], steps: ['looking'] }];
   const { code, output, result: given } = await sessionUnderPty(ctx, id, replay.env, overrides).ended();
   assert.equal(code, 0, output);
-  assert.deepEqual(withoutAt(given), { outcome: 'failure', records: twoRunsThen(id, 'failure') });
+  assert.deepEqual(withoutAt(given), { ...recordedResult('failure'), records: twoRunsThen(id, 'failure') });
   assert.equal(linesAt(ctx, id, 'log.jsonl').at(-1).outcome, 'failure');
 });
 
@@ -482,7 +500,7 @@ test('a resumed session with no new result records the earlier success, and the 
   const { code, output, result: given } = await sessionUnderPty(ctx, id, replay.env).ended();
   assert.equal(code, 0, output);
   assert.equal(readFileSync(log, 'utf8'), 'resumed\n', 'the resumed session ran, with the gate in its prompt');
-  assert.deepEqual(withoutAt(given), { outcome: 'success', records: twoRunsThen(id, 'success') });
+  assert.deepEqual(withoutAt(given), { ...recordedResult('success'), records: twoRunsThen(id, 'success') });
   // What a holder runs when the outcome commit wakes it (F-152 D3): an invocation with resume.
   const ended = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue: CATALOGUE });
   assert.deepEqual(ended, { ended: 'gated before: check/look', status: 'ready', outcome: 'success' });
