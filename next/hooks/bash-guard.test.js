@@ -223,6 +223,8 @@ const ENV_CASES = [
     `--chdir ${BACKLOG}`,
     `-vC ${BACKLOG}`,
     '-C backlog -v',
+    `--chd ${BACKLOG}`, // the start of one long option stands for it
+    `--ch=${BACKLOG}`,
   ].map((opt) => [`env ${opt} git commit -m x`, { backlogDir: BACKLOG, cwd: '/r' }, ['backlog-commit']]),
   [`env -C /tmp -C ${BACKLOG} git commit -m x`, AT_TMP, ['backlog-commit']],
   ['env -C .. -C backlog git commit -m x', { backlogDir: BACKLOG, cwd: '/r/x' }, ['backlog-commit']],
@@ -249,6 +251,7 @@ const ENV_CASES = [
     '-uGIT_DIR',
     '--unset=GIT_DIR',
     '--unset GIT_DIR',
+    '--uns=GIT_DIR',
     '-vu GIT_DIR',
     '-i',
     '--ignore-environment',
@@ -278,7 +281,19 @@ const ENV_CASES = [
   ['env -x git commit -m x', IN_BACKLOG, []],
   ['env --null=1 git commit -m x', IN_BACKLOG, []],
   ['env -C', IN_BACKLOG, []],
-  ['env --block-signal=INT git commit -m x', IN_BACKLOG, ['backlog-commit']],
+  ['env --i git commit -m x', IN_BACKLOG, []], // the start of two long options
+  // The options that change nothing the guard reads.
+  ...[
+    '--block-signal=INT',
+    '--block',
+    '--ignore-signal',
+    '--list-signal-handling',
+    '-a x',
+    '-ax',
+    '-va x',
+    '--argv0=x',
+    '--argv0 x',
+  ].map((opt) => [`env ${opt} git commit -m x`, IN_BACKLOG, ['backlog-commit']]),
 ].flatMap(([cmd, where, expected]) =>
   ['', 'command ', 'exec ', 'nohup '].map((wrapper) => {
     // A wrapper before the first word: after a leading assignment, it still reaches `env`.

@@ -343,9 +343,9 @@ function commandWords(seg) {
 
 /** The `env` short options: those that take no value, and those that take one (attached or the next word). */
 const ENV_SHORT_FLAGS = new Set(['i', '0', 'v']);
-const ENV_SHORT_VALUE = new Set(['u', 'C', 'S']);
+const ENV_SHORT_VALUE = new Set(['u', 'C', 'S', 'a']);
 
-/** The `env` long options, by the short option they stand for. */
+/** The `env` long options, by the short option they stand for (`''`: none, and nothing the guard reads). */
 const ENV_LONG = Object.freeze({
   '--ignore-environment': 'i',
   '--null': '0',
@@ -353,10 +353,25 @@ const ENV_LONG = Object.freeze({
   '--unset': 'u',
   '--chdir': 'C',
   '--split-string': 'S',
+  '--argv0': 'a',
+  '--list-signal-handling': '',
 });
 
 /** The `env` signal options, whose optional value can only be attached; they change nothing the guard reads. */
-const ENV_SIGNAL = /^--(block|default|ignore)-signal(=.*)?$/;
+const ENV_SIGNAL = new Set(['--block-signal', '--default-signal', '--ignore-signal']);
+
+/**
+ * The `env` long option that `name` stands for: `name` itself, or the one
+ * long option that it is the start of (`env` takes `--chd` for `--chdir`).
+ * Undefined when it is no option or the start of several.
+ * @param {string} name
+ */
+function envLong(name) {
+  const all = [...Object.keys(ENV_LONG), ...ENV_SIGNAL];
+  if (all.includes(name)) return name;
+  const starts = all.filter((o) => o.startsWith(name));
+  return starts.length === 1 ? starts[0] : undefined;
+}
 
 /**
  * The command that `words` runs, past its wrappers: leading assignments
@@ -409,10 +424,11 @@ function unwrap({ words, raw }, dir) {
         if (opt === '-') {
           envOption('i');
         } else if (opt.startsWith('--')) {
-          if (ENV_SIGNAL.test(opt)) continue;
           const eq = opt.indexOf('=');
-          const name = ENV_LONG[eq < 0 ? opt : opt.slice(0, eq)];
-          if (name === undefined) return unchanged;
+          const long = envLong(eq < 0 ? opt : opt.slice(0, eq));
+          if (long === undefined) return unchanged;
+          if (ENV_SIGNAL.has(long)) continue;
+          const name = ENV_LONG[long];
           if (!ENV_SHORT_VALUE.has(name)) {
             if (eq >= 0) return unchanged;
             envOption(name);
