@@ -45,7 +45,7 @@ import { fileURLToPath } from 'url';
 import { operatorDir } from '../config/files.js';
 import { readPartial } from '../config/load.js';
 import { render } from '../config/template.js';
-import { realOrResolved } from '../lib/real-path.js';
+import { isWithin, realOrResolved } from '../lib/real-path.js';
 import { shellWord } from '../lib/shell-word.js';
 import { warn } from '../lib/stderr.js';
 
@@ -452,11 +452,6 @@ export function commitTakesWholeIndex(args, rawArgs = args) {
   return !pathspec;
 }
 
-/** True when `dir` is `root` or inside it. */
-function within(dir, root) {
-  return dir === root || dir.startsWith(`${root}/`);
-}
-
 /** True when `path` holds a Git directory (a `HEAD`, and objects or a linked worktree's `commondir`). */
 function isGitDir(path) {
   return existsSync(join(path, 'HEAD')) && (existsSync(join(path, 'objects')) || existsSync(join(path, 'commondir')));
@@ -512,7 +507,7 @@ function usesBacklogIndex(git, backlog) {
     selected = gitDirAt(git.gitDir) ?? git.gitDir;
   } else {
     selected = discoverGitDir(git.dir);
-    if (!selected) return within(git.dir, backlog);
+    if (!selected) return isWithin(backlog, git.dir);
   }
   return realOrResolved(selected) === realOrResolved(own);
 }

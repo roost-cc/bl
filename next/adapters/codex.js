@@ -23,9 +23,10 @@
 
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
-import { dirname, isAbsolute, join, relative, resolve } from 'path';
+import { dirname, join, resolve } from 'path';
 import { git } from '../lib/child.js';
 import { followJsonl } from '../lib/follow.js';
+import { isWithin } from '../lib/real-path.js';
 import { CODEX_CAPACITY_TIMEOUT_MS, codexWindows, readCodexRateLimits } from './codex-capacity.js';
 import { NO_USAGE, launchOf, notOnPath, notStarted, programOf, resumeSession, runSession } from './launch.js';
 import { commandOf } from './patterns.js';
@@ -47,16 +48,6 @@ const PROGRAM = 'codex';
 export const EVENTS_FILE = 'events.jsonl';
 
 /**
- * Whether `path` is `root` or inside it.
- * @param {string} root
- * @param {string} path
- */
-function isInside(root, path) {
-  const rel = relative(root, path);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-}
-
-/**
  * The git common directory of each write directory that is a git worktree
  * (it holds a `.git`), when it lies outside every write directory (carried
  * from `resolveCodexWritableGitRoots`). A linked worktree's git files are in
@@ -76,7 +67,7 @@ export function codexGitDirs(write) {
     if (r.error || r.status !== 0 || !out) continue;
     const common = resolve(dir, out);
     if (!statSync(common, { throwIfNoEntry: false })?.isDirectory()) continue;
-    if ([...write, ...found].some((root) => isInside(root, common))) continue;
+    if ([...write, ...found].some((root) => isWithin(root, common))) continue;
     found.push(common);
   }
   return found;
