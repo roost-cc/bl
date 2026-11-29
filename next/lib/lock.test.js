@@ -16,6 +16,7 @@ import {
   LOCK_FD_ENV,
   LOCK_FILE,
   releaseLock,
+  sessionLockPath,
   withLock,
 } from './lock.js';
 import { holdLock, holdLockInChild } from '../test/helpers/hold-lock.js';
@@ -274,6 +275,23 @@ test('the item lock is .bl/lock/item-<id>.lock, and a take with tryLockOnce is r
     } finally {
       release(got.taken);
     }
+  } finally {
+    await child.kill();
+    cleanup();
+  }
+});
+
+test('the session lock is .bl/lock/session-<id>.lock, apart from the item lock (F-156 D3)', async () => {
+  const { dir, cleanup } = mkBacklogRoot();
+  const path = sessionLockPath(dir, 'S-12');
+  assert.equal(path, join(dir, LOCK_DIR, 'session-S-12.lock'));
+  ensureLockDir(dir);
+  const child = await holdLockInChild(itemLockPath(dir, 'S-12'));
+  try {
+    // A suspended flow process holds the item lock while the session runs.
+    const got = tryLockOnce(path, 'the session of S-12');
+    assert.ok('taken' in got, JSON.stringify(got));
+    release(got.taken);
   } finally {
     await child.kill();
     cleanup();
