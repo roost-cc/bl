@@ -27,6 +27,11 @@
  *   - `docker`: `docker restart|stop|start|exec|inspect|run|kill|rm …`, also
  *     as `docker container <verb>`.
  *
+ * The `cd-git`, `cd-search`, `backlog-commit` and `docker` rules see a
+ * command past its wrappers (`unwrap`: `VAR=val`, `env`, `command`, `exec`,
+ * `nohup`), so `env git commit` is a `git commit`, and a `GIT_DIR` that a
+ * wrapper sets selects the Git directory as `--git-dir` does.
+ *
  * A rule's message is the backlog's partial `guard-<rule>` (`readPartial`, the
  * operator's over the shop's), rendered with `roost_dir` (the backlog's
  * parent) and `backlog_dir` as shell words. A rule with no partial allows, so
@@ -334,6 +339,54 @@ function commandWords(seg) {
   return { words: seg.words.slice(k), raw: seg.raw.slice(k) };
 }
 
+/** The `env` options that take no value: `-i`, `-0`, `-v` (also together), `-`, and their long forms. */
+const ENV_FLAGS = /^(-[i0v]+|-|--ignore-environment|--null|--debug|-u.+|--unset=.+)$/;
+
+/**
+ * The command that `words` runs, past its wrappers: leading assignments
+ * (`VAR=val`), `env` with its options and assignments, `command -p`, `exec`
+ * with `-c`, `-l` or `-a <name>`, and `nohup`. `assigned` holds the variables
+ * that the assignments set (`GIT_DIR`). A wrapper option that the guard
+ * cannot follow (`env -C`, `env -S`, `command -v`) gives the words unchanged,
+ * which no rule matches, so the command is allowed.
+ * @param {{ words: string[], raw: string[] }} command
+ * @returns {{ words: string[], raw: string[], assigned: Record<string, string> }}
+ */
+function unwrap({ words, raw }) {
+  /** @type {Record<string, string>} */
+  const assigned = {};
+  const unchanged = { words, raw, assigned: {} };
+  let k = 0;
+  for (;;) {
+    for (let m; k < raw.length && (m = ASSIGNMENT.exec(raw[k])); k++) {
+      assigned[m[1]] = words[k].slice(m[1].length + 1);
+    }
+    const w = raw[k];
+    if (w === 'env') {
+      for (k++; k < words.length && words[k].startsWith('-'); k++) {
+        if (words[k] === '--') {
+          k++;
+          break;
+        }
+        if (words[k] === '-u' || words[k] === '--unset') k++;
+        else if (!ENV_FLAGS.test(words[k])) return unchanged;
+      }
+    } else if (w === 'command') {
+      for (k++; words[k] === '-p'; k++);
+      if (words[k]?.startsWith('-')) return unchanged;
+    } else if (w === 'exec') {
+      for (k++; k < words.length && words[k].startsWith('-'); k++) {
+        if (words[k] === '-a') k++;
+        else if (!/^-[cl]+$/.test(words[k])) return unchanged;
+      }
+    } else if (w === 'nohup') {
+      k++;
+    } else {
+      return { words: words.slice(k), raw: raw.slice(k), assigned };
+    }
+  }
+}
+
 /**
  * Drop redirections (and a detached redirection's target) from `words`.
  * `raw` is each word's source text: a quoted `"<msg>"` is a word, not a
@@ -361,17 +414,19 @@ function withoutRedirects(words, raw = words) {
  * not a git command or its directory can't be known. `-C` moves the working
  * directory (cumulatively); the last `--git-dir` picks the repository,
  * resolved against the final directory. `--work-tree` alone does not change
- * the repository: git still finds it from the working directory.
+ * the repository: git still finds it from the working directory. A `GIT_DIR`
+ * that the command's wrappers set (`unwrap`) counts as a first `--git-dir`.
  *
  * @param {string[]} words
  * @param {string[]} raw  each word's source text
  * @param {string | undefined} cwd
+ * @param {string} [gitDirVar]  the `GIT_DIR` that the command sets
  * @returns {{ dir: string, gitDir?: string, verb: string, args: string[], rawArgs: string[] } | null}
  */
-function gitInvocation(words, raw, cwd) {
+function gitInvocation(words, raw, cwd, gitDirVar) {
   if (words[0] !== 'git') return null;
   let dir = cwd;
-  let gitDir;
+  let gitDir = gitDirVar;
   let k = 1;
   while (k < words.length && words[k].startsWith('-')) {
     const w = words[k];
@@ -541,6 +596,8 @@ export function checkCommand(command, { backlogDir, cwd } = {}) {
   segments.forEach((seg, idx) => {
     const { words, raw } = commandWords(seg);
     if (words.length === 0) return;
+    // The command past its wrappers: `env git commit` is a git commit.
+    const run = unwrap({ words, raw });
 
     // Follow `cd` so `cd <backlog> && git commit` is seen in the backlog.
     if (raw[0] === 'cd') {
@@ -552,7 +609,7 @@ export function checkCommand(command, { backlogDir, cwd } = {}) {
 
     // A pathspec-less (or -a) git commit in the shared backlog repo.
     if (backlog) {
-      const git = gitInvocation(words, raw, dir);
+      const git = gitInvocation(run.words, run.raw, dir, run.assigned.GIT_DIR);
       if (
         git &&
         git.verb === 'commit' &&
@@ -566,7 +623,7 @@ export function checkCommand(command, { backlogDir, cwd } = {}) {
     // cd <path> followed by another command.
     if (raw[0] === 'cd' && CD_SEPARATORS.has(seg.sep)) {
       const next = segments[idx + 1];
-      const nextWords = next ? commandWords(next).words : [];
+      const nextWords = next ? unwrap(commandWords(next)).words : [];
       if (nextWords.length > 0) hits.add(cdRule(nextWords[0]));
     }
 
@@ -587,8 +644,8 @@ export function checkCommand(command, { backlogDir, cwd } = {}) {
     if (LOOP_KEYWORDS.has(raw[0])) hits.add('shell-construct');
 
     // docker <verb> / docker container <verb>.
-    if (raw[0] === 'docker') {
-      const verb = words[1] === 'container' ? words[2] : words[1];
+    if (run.raw[0] === 'docker') {
+      const verb = run.words[1] === 'container' ? run.words[2] : run.words[1];
       if (DOCKER_VERBS.has(verb)) hits.add('docker');
     }
   });

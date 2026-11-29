@@ -167,6 +167,51 @@ for (const [cmd, where] of BACKLOG_ALLOWED) {
   });
 }
 
+// A wrapper (an assignment, env, command, exec, nohup) does not hide the git or docker command it runs.
+const IN_BACKLOG = { backlogDir: BACKLOG, cwd: BACKLOG };
+const WRAPPED_CASES = [
+  ...[
+    'env',
+    'env -i',
+    'env -u HOME',
+    'env --unset=HOME',
+    'env --',
+    'env A=1',
+    'command',
+    'command -p',
+    'exec',
+    'exec -c',
+  ]
+    .concat(['nohup', 'env command', 'command env A=1'])
+    .map((wrapper) => [`${wrapper} git commit -m x`, IN_BACKLOG, ['backlog-commit']]),
+  [`env GIT_DIR=${BACKLOG}/.git git commit -m x`, AT_BACKLOG, ['backlog-commit']],
+  [`GIT_DIR=${BACKLOG}/.git git commit -m x`, AT_BACKLOG, ['env-prefix', 'backlog-commit']],
+  ['A=1 git commit -m x', IN_BACKLOG, ['env-prefix', 'backlog-commit']],
+  [`cd ${BACKLOG} && env git commit -m x`, AT_BACKLOG, ['cd-git', 'backlog-commit']],
+  [`cd ${BACKLOG} && command git status`, AT_BACKLOG, ['cd-git']],
+  [`cd ${W} && env rg x`, AT_BACKLOG, ['cd-search']],
+  // A GIT_DIR of another repository, a lookup, and a wrapper option the guard cannot follow allow.
+  ['env GIT_DIR=/tmp/other/.git git commit -m x', IN_BACKLOG, []],
+  [`env GIT_DIR=${BACKLOG}/.git git commit -m x -- a.md`, AT_BACKLOG, []],
+  ['command -v git', IN_BACKLOG, []],
+  ['env -C /tmp git commit -m x', IN_BACKLOG, []],
+  ['env -S "git commit -m x"', IN_BACKLOG, []],
+  ...['', 'env ', 'env A=1 ', 'command ', 'command -p ', 'exec ', 'nohup ', 'A=1 '].flatMap((wrapper) =>
+    ['restart', 'stop', 'start', 'exec', 'inspect', 'run', 'kill', 'rm', 'container stop'].map((verb) => [
+      `${wrapper}docker ${verb} x`,
+      {},
+      wrapper.startsWith('A=') ? ['env-prefix', 'docker'] : ['docker'],
+    ]),
+  ),
+  ['env docker logs x', {}, []],
+];
+
+for (const [cmd, where, expected] of WRAPPED_CASES) {
+  test(`guardClassifiesWrappedGitAndDocker: ${JSON.stringify(cmd).slice(0, 80)} ${JSON.stringify(where)}`, () => {
+    assert.deepEqual(checkCommand(String(cmd), /** @type {any} */ (where)), expected);
+  });
+}
+
 test('checkCommand follows a cd into the backlog: the cd-git rule and the backlog-commit rule', () => {
   assert.deepEqual(checkCommand('cd /r/backlog && git commit -m x', AT_BACKLOG), ['cd-git', 'backlog-commit']);
 });
