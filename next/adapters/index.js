@@ -5,9 +5,12 @@
  * Every agent CLI is reached through one interface. An adapter imports only
  * `lib/`: it gets the profile, the prompt text and the file paths as
  * arguments, never the configuration. F-141 registers `replay`; F-154 adds
- * `claude`, `codex` and `local`.
+ * `claude`, `local` and `codex`.
  */
 
+import { claude } from './claude.js';
+import { codex } from './codex.js';
+import { local } from './local.js';
 import { replay } from './replay.js';
 
 /**
@@ -17,7 +20,14 @@ import { replay } from './replay.js';
  * @property {string[]} [args]  arguments after `bl`'s own (`profileCommand`)
  * @property {Record<string, string>} [env]  variables over `bl`'s environment
  */
-/** @typedef {{ available: boolean, resets_at: string|null, message: string|null }} Capacity */
+/**
+ * @typedef {object} Capacity
+ * @property {boolean} available
+ * @property {string|null} resets_at
+ * @property {string|null} message
+ * @property {{ name: string, remaining_percent: number, resets_at: string|null }[]} windows  the quota
+ *   windows of the account (D-74); `[]` when the adapter reads none
+ */
 /** @typedef {{ input: number, output: number, cache_creation: number, cache_read: number }} Usage */
 /**
  * @typedef {object} AgentRun
@@ -27,6 +37,12 @@ import { replay } from './replay.js';
  * @property {string} schemaPath  the outcome schema the result must pass
  * @property {string} resultPath  where the agent writes its result
  * @property {string} cwd
+ * @property {string} backlogDir  the backlog root, for the agent's `BL_BACKLOG_DIR` (F-154 D4)
+ * @property {string|null} [effort]  the session's effort level, or `null` for the CLI's own (F-154 A2)
+ * @property {{ read: string[], write: string[] }} [dirs]  absolute directories the agent may
+ *   read and write (F-154 D3)
+ * @property {{ allow: string[], deny: string[] }} [permissions]  CLI-neutral tool patterns;
+ *   each adapter translates them (F-154 A1)
  * @property {string|null} session  the session that `resume` continues
  * @property {string} unit  the work unit's id, for the name of the session's process scope
  * @property {(id: string|null) => Promise<void>} onSession  records the session id;
@@ -46,17 +62,18 @@ import { replay } from './replay.js';
  * @property {(profile: Profile) => Promise<Capacity>} capacity
  * @property {(run: AgentRun) => Promise<Ended>} start  a new session; it calls
  *   `run.onSession(id)` as soon as it knows the id, before the agent can change anything,
- *   and never for a session that it knows cannot launch. When the launch fails after that,
- *   it calls `run.onSession(null)`, so no id of a session that never started is kept
+ *   and never for a session that it knows cannot launch. When the spawn fails after that,
+ *   it calls `run.onSession(null)`, so no id of a session that never started is kept; a
+ *   launch that rejects after the spawn keeps the id, so the session stays resumable
  * @property {(run: AgentRun) => Promise<Ended>} resume  the session `run.session`
  */
 
 /** @type {Readonly<Record<string, Adapter>>} Each built adapter, by its name in a profile. */
-export const ADAPTERS = Object.freeze({ replay });
+export const ADAPTERS = Object.freeze({ claude, codex, local, replay });
 
 /**
- * The adapter of `profile`. Until F-154, a profile whose adapter is not built
- * is a crash when a step reaches it (F-141 D3).
+ * The adapter of `profile`. Every adapter that the profile schema names is
+ * built (F-154 D4), so the throw is for a name that the schema refuses.
  * @param {Profile} profile
  * @returns {Adapter}
  * @throws {Error} `the <adapter> adapter is not built yet`

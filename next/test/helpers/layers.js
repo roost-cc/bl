@@ -19,6 +19,7 @@ export const LAYERS = Object.freeze({
   config: Object.freeze(['lib']),
   store: Object.freeze(['config', 'lib']),
   adapters: Object.freeze(['lib']),
+  hooks: Object.freeze(['config', 'lib']),
   steps: Object.freeze(['store', 'adapters', 'config', 'lib']),
   engine: Object.freeze(['steps', 'store', 'config', 'lib']),
   commands: Object.freeze(['engine', 'store', 'config', 'lib']),

@@ -295,6 +295,36 @@ test('each refused agent profile is a fault that names its file and path (F-141 
   );
 });
 
+test('permissions.yaml: the who order, and a fault for a stray key or a value other than true (F-154 D3)', () => {
+  assert.deepEqual(
+    (({ shop, operator, order }) => ({ shop, operator, order }))(
+      KINDS.find((kind) => kind.name === 'permissions') ?? {},
+    ),
+    { shop: 'config/permissions.yaml', operator: 'permissions.yaml', order: 'who' },
+  );
+  assert.deepEqual(load({}).file('permissions'), {});
+  const rows = [
+    ['scope: {}\n', 'config/permissions.yaml: /scope: additionalProperties: must NOT have additional properties'],
+    ["allow: { 'git:*': false }\n", 'config/permissions.yaml: /allow/git:*: const: must be equal to constant'],
+    ['deny: [git]\n', 'config/permissions.yaml: /deny: type: must be object'],
+  ];
+  for (const [text, line] of rows) {
+    assert.deepEqual(faultLines({ 'backlog/config/permissions.yaml': text }), [line], text);
+  }
+  assert.deepEqual(faultLines({ 'backlog/config/permissions.yaml': "read: { '': true }\n" }), [
+    'config/permissions.yaml: /read/: minLength: must NOT have fewer than 1 characters',
+    'config/permissions.yaml: /read/: propertyNames: property name must be valid',
+  ]);
+  // An operator layer with a value other than true or null names the operator's file.
+  assert.deepEqual(
+    faultLines({
+      'backlog/config/permissions.yaml': "allow: { 'git:*': true }\n",
+      '.config/bl/permissions.yaml': 'write: { tmp: yes please }\n',
+    }),
+    ['~/.config/bl/permissions.yaml: /write/tmp: const: must be equal to constant'],
+  );
+});
+
 test('no string in views.schema.json carries the cel keyword', () => {
   const views = KINDS.find((kind) => kind.name === 'views')?.schema;
   const hasCel = (node) =>

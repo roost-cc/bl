@@ -514,6 +514,120 @@ test('an override with steps: [fix] runs each fix box with its list, which has_c
   assert.deepEqual(waited, [['replay'], ['replay']]);
 });
 
+// ---- the session directory, the render per try, and partials by adapter and locale (F-154 A3, A4) ----
+
+/** The `agent-` directories under the backlog's `.bl/tmp/`. */
+const sessionDirs = (/** @type {any} */ ctx) =>
+  readdirSync(join(ctx.backlogDir, '.bl', 'tmp')).filter((name) => name.startsWith('agent-'));
+
+/**
+ * Profiles `log-a` and `log-b` whose `PATH` starts replay through a shim that appends the
+ * `--schema` and `--result` arguments of each session to `log`, as `args <schema> <result>`.
+ * @param {string} log
+ */
+function loggedProfiles(log) {
+  const dir = mkTempDir('bl-agent-shim-');
+  const shim = [
+    '#!/bin/sh',
+    'prev=; schema=; result=',
+    'for a in "$@"; do',
+    '  [ "$prev" = --schema ] && schema=$a',
+    '  [ "$prev" = --result ] && result=$a',
+    '  prev=$a',
+    'done',
+    // `replay capacity` has no --result, and is not logged.
+    `[ -z "$result" ] || echo "args $schema $result" >> '${log}'`,
+    `exec '${join(REPLAY_BIN, 'replay')}' "$@"`,
+    '',
+  ];
+  writeFileSync(join(dir, 'replay'), shim.join('\n'), { mode: 0o755 });
+  const path = `${dir}${delimiter}${process.env.PATH}`;
+  return {
+    'config/agents.yaml': ['log-a', 'log-b']
+      .map((name) => `${name}: { adapter: replay, env: { PATH: '${path}' } }`)
+      .join('\n'),
+  };
+}
+
+test('a prompt that names session.result_path and session.schema_path gets the paths the adapter gets, and a result written there ends the box', async () => {
+  const log = join(mkTempDir('bl-agent-log-'), 'log');
+  const { ctx, id } = await task('{ agents: [log-a], prompt: work.md, schema: implement.json, mode: headless }', {
+    files: {
+      ...loggedProfiles(log),
+      'config/prompts/work.md': 'Write {{session.result_path}} by {{session.schema_path}}\n',
+    },
+  });
+  // The session writes its result to the rendered path itself, and ends with exit code 0 and no result turn.
+  const write = `run: [sh, -c, 'echo "rendered {{schema}} {{result}}" >> ${log}; printf %s ''{"outcome":"failure","summary":"by path"}'' > {{result}}']`;
+  const scriptPath = scriptOf([['^Write (?<result>\\S+) by (?<schema>\\S+)\\n$', [write, 'exit: 0']]]);
+  assert.deepEqual(await run(ctx, id, scriptPath), { ended: 'stop', status: 'superseded', outcome: 'failure' });
+  const [args, rendered] = readFileSync(log, 'utf8').trim().split('\n');
+  assert.equal(rendered.replace(/^rendered /, 'args '), args, 'the rendered paths are the --schema and --result paths');
+  const [, schemaPath, resultPath] = args.split(' ');
+  assert.match(resultPath, /\/\.bl\/tmp\/agent-[^/]+\/result\.json$/);
+  assert.equal(join(resultPath, '..', 'implement.json'), schemaPath);
+  assert.deepEqual(sessionDirs(ctx), [], 'the step removes the directory at its end');
+});
+
+test('the next entry runs in the same directory, with result.json gone and the prompt rendered again; the directory is gone after a crash too', async () => {
+  const log = join(mkTempDir('bl-agent-log-'), 'log');
+  const { ctx, id } = await task(
+    '{ agents: [log-a, log-b], prompt: work.md, schema: implement.json, mode: headless }',
+    {
+      files: {
+        ...loggedProfiles(log),
+        'config/prompts/work.md': 'Try {{#bl}}n{{/bl}} {{> p}} {{session.result_path}}\n',
+        'config/partials/p.mustache': 'plain',
+        'config/partials/p.replay.mustache': 'replay',
+      },
+    },
+  );
+  // Each render runs the {{#bl}} line again, and the runner counts the renders.
+  let renders = 0;
+  const counted = { ...ctx, bl: async () => `n${++renders}` };
+  const match = '^Try (?<n>n\\d) (?<p>\\S+) (?<result>\\S+)\\n$';
+  const scriptPath = scriptOf([
+    // The first session leaves a result file and exits 3, so it gives no valid result.
+    [match, [`run: [sh, -c, 'echo try {{n}} {{p}} {{result}} >> ${log}; echo {} > {{result}}']`, 'exit: 3']],
+    [match, [`run: [sh, -c, 'test ! -e {{result}} && echo try {{n}} {{p}} {{result}} >> ${log}']`, SUCCESS]],
+  ]);
+  assert.deepEqual(await run(counted, id, scriptPath), { ended: 'stop', status: 'done', outcome: 'success' });
+  const lines = readFileSync(log, 'utf8').trim().split('\n');
+  const resultPath = lines[0].split(' ')[2];
+  assert.deepEqual(lines, [
+    `args ${join(resultPath, '..', 'implement.json')} ${resultPath}`,
+    `try n1 replay ${resultPath}`,
+    `args ${join(resultPath, '..', 'implement.json')} ${resultPath}`,
+    `try n2 replay ${resultPath}`,
+  ]);
+  assert.deepEqual(agentsAtHead(ctx, id), ['first: log-a', 'first: log-b']);
+  assert.deepEqual(sessionDirs(ctx), []);
+  // A crash: no entry is left after the first session, and the directory is gone.
+  const crashed = await task('{ agents: [log-a], prompt: work.md, schema: implement.json, mode: headless }', {
+    files: loggedProfiles(log),
+  });
+  const crash = await run(crashed.ctx, crashed.id, script('Work', '{ outcome: success, summary: done }', ['exit: 3']));
+  assert.equal(crash.name, 'FlowCrash');
+  assert.deepEqual(sessionDirs(crashed.ctx), []);
+});
+
+test("a replay session's prompt takes the partial of the replay adapter and backlog.yaml's locale, else the next variant", async () => {
+  const partials = {
+    'config/prompts/work.md': 'Work {{> p}}\n',
+    'config/partials/p.mustache': 'plain',
+    'config/partials/p.replay.mustache': 'replay',
+    'config/partials/p.replay.de_CH.mustache': 'replay de_CH',
+  };
+  for (const [locale, want] of [
+    ['de_CH', 'replay de_CH'],
+    ['fr_FR', 'replay'],
+  ]) {
+    const { ctx, id } = await task(undefined, { backlogYaml: `locale: ${locale}\nrepos: {}\n`, files: partials });
+    const result = await run(ctx, id, script(`^Work ${want}\\n$`, '{ outcome: success, summary: done }'));
+    assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' }, locale);
+  }
+});
+
 // ---- sessions and resume (F-141 D8, D-417) ----
 
 /** The task's state.json at the commit `rev`. */

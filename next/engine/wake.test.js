@@ -68,11 +68,13 @@ test('a burst of commits gives one wake, BURST_MS after the last commit', async 
   /** @type {string[]} */
   const sources = [];
   const wake = waitForWake(ctx, { failing: PLAIN }).then((source) => (sources.push(source), source));
+  // The time of the last commit, taken when it returns: the 100 ms sleeps after it are no part of the burst.
+  let last = 0;
   for (let i = 0; i < 3; i++) {
     commit(ctx);
+    last = Date.now();
     await new Promise((done) => setTimeout(done, 100));
   }
-  const last = Date.now();
   assert.equal(await wake, 'reflog');
   assert.ok(Date.now() - last >= BURST_MS - 100, 'it waits for the burst to end');
   // A commit after the wake reaches no watcher of the first wait.

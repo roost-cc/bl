@@ -21,9 +21,9 @@
 // imports `child_process` or `lib/child-stdio.js`, and only lib/child-stdio.js
 // besides it imports `child_process`, so every synchronous child runs through
 // lib/child.js and has its interrupt raised there. `ALLOWED` names each other
-// file of next/ that still imports them, with the names it imports. It is
-// empty: the two src/ files today's list names (`agents/codex-capacity.js`,
-// `verbs.js`) are not carried.
+// file of next/ that still imports them, with the names it imports, each with
+// its reason. Of the two src/ files today's list names, `verbs.js` is not
+// carried.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, symlinkSync } from 'fs';
@@ -588,7 +588,12 @@ const IMPORTERS = {
 
 // The files of next/ that still start a child themselves, with the names each
 // imports (F-124 D7). The test fails on an entry the file no longer imports.
-const ALLOWED = new Map([]);
+const ALLOWED = new Map([
+  // `codex app-server` is a JSON-RPC conversation: it exits when its stdin closes, before it
+  // answers, so it must be held open on pipes until the answer comes, and neither `runChild`
+  // nor `runLongChild` (files) can carry that (F-64 D5, F-128 D6; carried by F-154 D6).
+  ['adapters/codex-capacity.js', ['spawn']],
+]);
 
 /**
  * The imports and re-exports of `child_process` and lib/child-stdio.js in the

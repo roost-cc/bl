@@ -9,6 +9,8 @@ import { checkValue } from '../config/check.js';
 import { STEPS } from '../engine/flow-set.js';
 import { now, storeWrite } from '../store/write.js';
 import { createItems, definedSteps, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { withEnv } from '../test/helpers/env.js';
+import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { ENTRY_RECORD_SCHEMA, entryOp, flowRecords, runEntry } from './entry.js';
 
@@ -36,8 +38,9 @@ test('--agent <profile> on fix reaches the boxes of the defined step fix as an o
   const { catalogue, seen } = recordingAgents();
   const ctx = backlog(catalogue);
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'changes_requested', run: 'idle' } }]);
-  const records = await Array.fromAsync(
-    runEntry('fix', { id, agent: ['claude'], json: true }, /** @type {any} */ (ctx)),
+  // The override's profile is checked at the start: a fake claude is on the PATH (D-479).
+  const records = await withEnv({ PATH: fakeAgentPath('claude') }, () =>
+    Array.fromAsync(runEntry('fix', { id, agent: ['claude'], json: true }, /** @type {any} */ (ctx))),
   );
   const { nodes } = ctx.flowSet.flows.story;
   const fixes = seen.filter(([box]) => nodes[box].defined === 'fix');

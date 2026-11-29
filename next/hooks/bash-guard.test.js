@@ -1,0 +1,548 @@
+/**
+ * The Bash guard hook (F-154 D7, Decision A5), carried from
+ * `test/unit/bash-guard.test.js`: the rules of `checkCommand`, and `runHook`
+ * with each rule's message from the partial `guard-<rule>`, in process and as
+ * the script that Claude Code runs.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { RULES, checkCommand, commitTakesWholeIndex, runHook } from './bash-guard.js';
+import { spawnSyncFiles } from '../lib/child-stdio.js';
+import { shellWord } from '../lib/shell-word.js';
+import { withEnv } from '../test/helpers/env.js';
+import { git, initRepo } from '../test/helpers/git.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
+
+const HOOK = fileURLToPath(new URL('./bash-guard.js', import.meta.url));
+const W = '/home/alice/work/acme/worktrees/app.acme.com/f8-x';
+
+// [command, expected rules]
+const CASES = [
+  // --- denied: the shapes from the F-8 run ---
+  [`cd ${W}/server/instances/account && npm test`, ['cd']],
+  [`cd ${W} && cat client/app/js/roost.js`, ['cd']],
+  [`cd ${W}\nnode scripts/x.js`, ['cd']],
+  ['for f in server/instances/account/config/*/jwt-signer.json; do echo "== $f"; cat "$f"; done', ['shell-construct']],
+  ['while read l; do echo $l; done < f.txt', ['shell-construct']],
+  [`W=${W}; git -C $W add server/src/m.js`, ['shell-construct']],
+  [`B=/b; sed -i 's/x/y/' \${B}/f.md`, ['shell-construct']],
+  ['NODE_ENV=test NODE_NO_WARNINGS=1 node --test test/commsService.unit.test.js 2>&1 | tail -20', ['env-prefix']],
+  ['env PLAYWRIGHT_SESSION_ID=651 TEST_JWT_PRIVATE_KEY="$(node /tmp/key.mjs)" pnpm test', ['shell-construct']],
+  ['rg -n "after `_follow` failures" docs/', ['shell-construct']],
+  ['echo `date`', ['shell-construct']],
+  ['docker restart containers-account-s651-1', ['docker']],
+  ['docker exec -i -e AS=abc -e TEMPLATE=storage-client containers-account-s651-1 node x.js', ['docker']],
+  ["docker inspect containers-account-s651-1 --format '{{json .Mounts}}'", ['docker']],
+  ['docker stop comms-proto', ['docker']],
+  ['docker container stop synapse-s650', ['docker']],
+  ['docker run --rm -d --name comms-proto node:22', ['docker']],
+  ['curl -s localhost && docker start x', ['docker']],
+  ['( for x in a b; do echo $x; done )', ['shell-construct']],
+  [`cd ${W} && NODE_ENV=test node --test`, ['cd', 'env-prefix']],
+  // --- denied: cd before git or a search tool (today's two grep hooks) ---
+  [`cd ${W} && git status`, ['cd-git']],
+  [`cd ${W}; git log -1`, ['cd-git']],
+  [`cd ${W}\ngit diff`, ['cd-git']],
+  [`ls; cd ${W} && git status`, ['cd-git']],
+  [`cd ${W} && rg foo`, ['cd-search']],
+  [`cd ${W}; fdfind x`, ['cd-search']],
+  [`cd ${W}\nls -la`, ['cd-search']],
+  ...['fd', 'ast-grep', 'grep', 'find', 'ack'].map((tool) => [`cd ${W} && ${tool} x`, ['cd-search']]),
+  [`cd ${W} && git status && cd /tmp && rg x && cd /y && npm test`, ['cd', 'cd-git', 'cd-search']],
+
+  // --- allowed: legitimate commands must pass untouched ---
+  ['env NODE_ENV=test NODE_NO_WARNINGS=1 node --test t.js', []],
+  [`git -C ${W} add server/src/m.js`, []],
+  [`pnpm --dir ${W} test`, []],
+  ["rg -n 'after `_follow` failures\\.' docs/", []],
+  ["rg -n '\\$\\(' src/", []],
+  ['git commit -m "set a=b in config; for real"', []],
+  ["echo 'W=x; echo $W'", []],
+  ['echo "cost is \\$5"', []],
+  ['docker compose -f /c/docker-compose.yml restart account', []],
+  ['docker logs containers-account-s651-1 --tail 50', []],
+  ['/r/containers/scripts/session restart 651 account', []],
+  ['npm test 2>&1 | tail -40', []],
+  ['node x.js &> out.log', []],
+  ['npm test >| /tmp/out.log 2>&1', []],
+  ['timeout 60 npm test', []],
+  ['cd /tmp', []],
+  [`cd ${W} || git status`, []],
+  ['echo $((1 + 2))', []],
+  ['W=x', []], // assignment never used
+  ['ls # for f in x; do $(y); done', []],
+  ["node - <<'EOF'\nfor (const x of [1]) console.log(`${x}`);\nEOF", []],
+  ["echo 'unterminated", []], // unparseable → allow
+  ["git log --format='%h %s' -3", []],
+  ['python3 /tmp/scratch/loop.py', []],
+  ["grep -E 'for|while' file.txt", []],
+  ["echo 'cd x && git status'", []],
+];
+
+for (const [cmd, expected] of CASES) {
+  test(`checkCommand: ${JSON.stringify(cmd).slice(0, 90)}`, () => {
+    assert.deepEqual(checkCommand(cmd), expected);
+  });
+}
+
+// The backlog-commit rule (S-867): a whole-index commit in the shared
+// backlog takes along what other sessions have staged.
+const BACKLOG = '/r/backlog';
+const AT_BACKLOG = { backlogDir: BACKLOG, cwd: W };
+const BACKLOG_CASES = [
+  // --- denied ---
+  [`git -C ${BACKLOG} commit -m "chore: S-1 implemented"`, AT_BACKLOG],
+  [`git -C ${BACKLOG} commit -a -m x`, AT_BACKLOG],
+  [`git -C ${BACKLOG} commit --all -m x`, AT_BACKLOG],
+  [`git -C ${BACKLOG} commit -am x`, AT_BACKLOG],
+  [`git -C ${BACKLOG} commit -qam x -- s.md`, AT_BACKLOG],
+  [`git -C ${BACKLOG} commit -i -m x -- s.md`, AT_BACKLOG], // s.md on top of the index
+  [`git -C ${BACKLOG} commit --include -m x s.md`, AT_BACKLOG],
+  [`git -C ${BACKLOG} commit -im x s.md`, AT_BACKLOG],
+  [`git -C ${BACKLOG} commit -m "<msg>"`, AT_BACKLOG],
+  [
+    `git -C ${BACKLOG} add projects/p/S1-x/index.md && git -C ${BACKLOG} commit -m "chore: S-1 implemented"`,
+    AT_BACKLOG,
+  ],
+  [`git -C ${BACKLOG}/projects commit -m x`, AT_BACKLOG],
+  [`git -C /r -C backlog commit -m x`, AT_BACKLOG],
+  ['git commit -m "chore: x"', { backlogDir: BACKLOG, cwd: BACKLOG }],
+  ['git commit -F /tmp/msg 2>&1', { backlogDir: BACKLOG, cwd: BACKLOG }],
+  ['git commit --amend --no-edit', { backlogDir: BACKLOG, cwd: `${BACKLOG}/projects` }],
+  ['git -C backlog commit -m x', { backlogDir: BACKLOG, cwd: '/r' }],
+  // --git-dir selects the repository, whatever the cwd (review 2026-10-15)
+  [`git --git-dir ${BACKLOG}/.git --work-tree ${BACKLOG} commit -m x`, { backlogDir: BACKLOG, cwd: '/tmp/other' }],
+  [`git --git-dir=${BACKLOG}/.git --work-tree=${BACKLOG} commit -m x`, { backlogDir: BACKLOG, cwd: '/tmp/other' }],
+  [`git --git-dir=${BACKLOG}/.git commit -m x`, AT_BACKLOG],
+  ['git --git-dir=.git commit -m x', { backlogDir: BACKLOG, cwd: BACKLOG }],
+  ['git --git-dir .git -C /r/backlog commit -m x', AT_BACKLOG], // relative to the final -C
+  ['git -C /r --git-dir backlog/.git commit -m x', AT_BACKLOG],
+  [`git --git-dir=/tmp/other/.git --git-dir=${BACKLOG}/.git commit -m x`, AT_BACKLOG], // last wins
+  [`git -C ${W} --git-dir=${BACKLOG}/.git commit -am x`, AT_BACKLOG],
+  [`git --work-tree=${W} commit -m x`, { backlogDir: BACKLOG, cwd: BACKLOG }], // the cwd's repo
+];
+const BACKLOG_ALLOWED = [
+  [`git -C ${BACKLOG} commit -m x -- projects/p/S1-x/index.md`, AT_BACKLOG],
+  [`git -C ${BACKLOG} commit --only -m x -- a.md b.md`, AT_BACKLOG],
+  [`git -C ${BACKLOG} commit -m x a.md`, AT_BACKLOG],
+  [`git -C ${BACKLOG} commit -ma -- a.md`, AT_BACKLOG], // message "a", not --all
+  [`git -C ${BACKLOG} commit -m "<msg>" a.md`, AT_BACKLOG], // a quoted message, not a redirection
+  [`git -C ${BACKLOG} commit -m x -- a.md > /tmp/out`, AT_BACKLOG],
+  [`git -C ${BACKLOG} commit -F - -- a.md <<'EOF'\nmsg\nEOF`, AT_BACKLOG],
+  [`git -C ${BACKLOG} commit --pathspec-from-file=/tmp/p -m x`, AT_BACKLOG],
+  [`git -C ${W} commit -m x`, AT_BACKLOG], // another repo
+  [`git -C ${W} commit -am x`, AT_BACKLOG],
+  ['git commit -m x', AT_BACKLOG], // cwd is the code worktree
+  [`git -C ${BACKLOG}-old commit -m x`, AT_BACKLOG], // a sibling, not the backlog
+  [`git -C ${BACKLOG} add a.md`, AT_BACKLOG],
+  [`git -C ${BACKLOG} status`, AT_BACKLOG],
+  [`git -C ${BACKLOG} log -1 --format=%s`, AT_BACKLOG],
+  ['bl sync --commit -m "chore: S-1 implemented" --story S-1', AT_BACKLOG],
+  ['git commit -m x', { backlogDir: BACKLOG }], // no cwd: can't tell
+  ['git -C backlog commit -m x', { backlogDir: BACKLOG }], // relative, no cwd
+  [`git -C ${BACKLOG} commit -m x`, { cwd: W }], // no backlog root
+  // --git-dir aimed at another repository, from the backlog (review 2026-10-15)
+  ['git --git-dir /tmp/other/.git commit -m x', { backlogDir: BACKLOG, cwd: BACKLOG }],
+  ['git --git-dir=/tmp/other/.git commit -m x', { backlogDir: BACKLOG, cwd: BACKLOG }],
+  [`git -C ${BACKLOG} --git-dir=/tmp/other/.git commit -m x`, AT_BACKLOG],
+  [`git --git-dir=${BACKLOG}/.git --git-dir=/tmp/other/.git commit -m x`, AT_BACKLOG], // last wins
+  ['git --git-dir=.git -C /tmp/other commit -m x', { backlogDir: BACKLOG, cwd: BACKLOG }],
+  [`git --work-tree=${BACKLOG} commit -m x`, AT_BACKLOG], // the cwd's repo
+  [`git --git-dir=${BACKLOG}/.git commit -m x -- a.md`, AT_BACKLOG],
+  ['git --git-dir=.git commit -m x', { backlogDir: BACKLOG }], // relative, no cwd
+];
+
+for (const [cmd, where] of BACKLOG_CASES) {
+  test(`checkCommand denies a whole-index backlog commit: ${JSON.stringify(cmd).slice(0, 80)}`, () => {
+    assert.deepEqual(checkCommand(cmd, where), ['backlog-commit']);
+  });
+}
+for (const [cmd, where] of BACKLOG_ALLOWED) {
+  test(`checkCommand allows: ${JSON.stringify(cmd).slice(0, 80)} ${JSON.stringify(where)}`, () => {
+    assert.deepEqual(checkCommand(cmd, where), []);
+  });
+}
+
+// A wrapper (an assignment, env, command, exec, nohup) does not hide the git or docker command it runs.
+const IN_BACKLOG = { backlogDir: BACKLOG, cwd: BACKLOG };
+const WRAPPED_CASES = [
+  ...[
+    'env',
+    'env -i',
+    'env -u HOME',
+    'env --unset=HOME',
+    'env --',
+    'env A=1',
+    'command',
+    'command -p',
+    'exec',
+    'exec -c',
+  ]
+    .concat(['nohup', 'env command', 'command env A=1'])
+    .map((wrapper) => [`${wrapper} git commit -m x`, IN_BACKLOG, ['backlog-commit']]),
+  [`env GIT_DIR=${BACKLOG}/.git git commit -m x`, AT_BACKLOG, ['backlog-commit']],
+  [`GIT_DIR=${BACKLOG}/.git git commit -m x`, AT_BACKLOG, ['env-prefix', 'backlog-commit']],
+  ['A=1 git commit -m x', IN_BACKLOG, ['env-prefix', 'backlog-commit']],
+  [`cd ${BACKLOG} && env git commit -m x`, AT_BACKLOG, ['cd-git', 'backlog-commit']],
+  [`cd ${BACKLOG} && command git status`, AT_BACKLOG, ['cd-git']],
+  [`cd ${W} && env rg x`, AT_BACKLOG, ['cd-search']],
+  // A GIT_DIR of another repository, a lookup, and a wrapper option the guard cannot follow allow.
+  ['env GIT_DIR=/tmp/other/.git git commit -m x', IN_BACKLOG, []],
+  [`env GIT_DIR=${BACKLOG}/.git git commit -m x -- a.md`, AT_BACKLOG, []],
+  ['command -v git', IN_BACKLOG, []],
+  ...['', 'env ', 'env A=1 ', 'command ', 'command -p ', 'exec ', 'nohup ', 'A=1 '].flatMap((wrapper) =>
+    ['restart', 'stop', 'start', 'exec', 'inspect', 'run', 'kill', 'rm', 'container stop'].map((verb) => [
+      `${wrapper}docker ${verb} x`,
+      {},
+      wrapper.startsWith('A=') ? ['env-prefix', 'docker'] : ['docker'],
+    ]),
+  ),
+  ['env docker logs x', {}, []],
+];
+
+for (const [cmd, where, expected] of WRAPPED_CASES) {
+  test(`guardClassifiesWrappedGitAndDocker: ${JSON.stringify(cmd).slice(0, 80)} ${JSON.stringify(where)}`, () => {
+    assert.deepEqual(checkCommand(String(cmd), /** @type {any} */ (where)), expected);
+  });
+}
+
+// The directory and the words that `env -C` and `env -S` select, and the GIT_DIR left after `env -u` or `env -i`,
+// in each form a wrapper can reach `env` (direct, `command`, `exec`, `nohup`).
+const AT_TMP = { backlogDir: BACKLOG, cwd: '/tmp' };
+const SET = `GIT_DIR=${BACKLOG}/.git `;
+const ENV_CASES = [
+  // env -C moves the command's directory.
+  ...[
+    `-C ${BACKLOG}`,
+    `-C${BACKLOG}`,
+    `--chdir=${BACKLOG}`,
+    `--chdir ${BACKLOG}`,
+    `-vC ${BACKLOG}`,
+    '-C backlog -v',
+    `--chd ${BACKLOG}`, // the start of one long option stands for it
+    `--ch=${BACKLOG}`,
+  ].map((opt) => [`env ${opt} git commit -m x`, { backlogDir: BACKLOG, cwd: '/r' }, ['backlog-commit']]),
+  [`env -C /tmp -C ${BACKLOG} git commit -m x`, AT_TMP, ['backlog-commit']],
+  ['env -C .. -C backlog git commit -m x', { backlogDir: BACKLOG, cwd: '/r/x' }, ['backlog-commit']],
+  [`env -C ${BACKLOG} git commit -m x -- a.md`, AT_TMP, []],
+  ['env -C /tmp git commit -m x', IN_BACKLOG, []],
+  ['env -C backlog git commit -m x', { backlogDir: BACKLOG }, []], // relative, no cwd
+  // env -S splits its string into words, and env reads on.
+  ...[
+    `env -S 'git -C ${BACKLOG} commit -m x'`,
+    `env -S'git -C ${BACKLOG} commit -m x'`,
+    `env --split-string='git -C ${BACKLOG} commit -m x'`,
+    `env --split-string 'git -C ${BACKLOG} commit -m x'`,
+    `env -S 'git -C ${BACKLOG}' commit -m x`,
+    `env -S '-C ${BACKLOG} git' commit -m x`,
+    `env -S 'GIT_DIR=${BACKLOG}/.git git' commit -m x`,
+  ].map((cmd) => [cmd, AT_TMP, ['backlog-commit']]),
+  ['env -S \'git commit -m "a b"\'', IN_BACKLOG, ['backlog-commit']],
+  [`env -S 'git -C ${BACKLOG} commit -m x a.md'`, AT_TMP, []],
+  ["env -S 'git commit -m x; ls'", IN_BACKLOG, []], // a shell operator: the guard cannot split it as env does
+  ["env -S 'git commit -m x", IN_BACKLOG, []], // unparseable
+  // env -u and env -i clear a GIT_DIR that a wrapper set; git then finds its repository from its directory.
+  ...[
+    '-u GIT_DIR',
+    '-uGIT_DIR',
+    '--unset=GIT_DIR',
+    '--unset GIT_DIR',
+    '--uns=GIT_DIR',
+    '-vu GIT_DIR',
+    '-i',
+    '--ignore-environment',
+    '-',
+    '-iv',
+  ].flatMap((opt) => [
+    [`${SET}env ${opt} git commit -m x`, AT_TMP, ['env-prefix']],
+    [`env ${SET}env ${opt} git commit -m x`, AT_TMP, []],
+    [`${SET}env ${opt} git commit -m x`, IN_BACKLOG, ['env-prefix', 'backlog-commit']],
+  ]),
+  [`${SET}env -u HOME git commit -m x`, AT_TMP, ['env-prefix', 'backlog-commit']],
+  [`env -u GIT_DIR ${SET}git commit -m x`, AT_TMP, ['backlog-commit']], // set again after the unset
+  [`env -i ${SET}git commit -m x`, AT_TMP, ['backlog-commit']],
+  [`GIT_DIR=/tmp/other/.git env -u GIT_DIR git commit -m x`, IN_BACKLOG, ['env-prefix', 'backlog-commit']],
+  // env -C and env -S reach docker, and the command after a cd.
+  ...['-C /tmp docker run x', '--chdir=/tmp docker run x', "-S 'docker' run x", "-S 'docker run x'"].map((rest) => [
+    `env ${rest}`,
+    {},
+    ['docker'],
+  ]),
+  [`cd /tmp && env -C ${BACKLOG} git status`, AT_TMP, ['cd-git']],
+  ["cd /tmp && env -S 'git status'", AT_TMP, ['cd-git']],
+  ["cd /tmp && env -S 'rg x'", AT_TMP, ['cd-search']],
+  ['cd /tmp && env -C /x rg x', AT_TMP, ['cd-search']],
+  // An env option the guard does not know, or one with no value, allows.
+  ['env --frob git commit -m x', IN_BACKLOG, []],
+  ['env -x git commit -m x', IN_BACKLOG, []],
+  ['env --null=1 git commit -m x', IN_BACKLOG, []],
+  ['env -C', IN_BACKLOG, []],
+  ['env --i git commit -m x', IN_BACKLOG, []], // the start of two long options
+  // The options that change nothing the guard reads.
+  ...[
+    '--block-signal=INT',
+    '--block',
+    '--ignore-signal',
+    '--list-signal-handling',
+    '-a x',
+    '-ax',
+    '-va x',
+    '--argv0=x',
+    '--argv0 x',
+  ].map((opt) => [`env ${opt} git commit -m x`, IN_BACKLOG, ['backlog-commit']]),
+].flatMap(([cmd, where, expected]) =>
+  ['', 'command ', 'exec ', 'nohup '].map((wrapper) => {
+    // A wrapper before the first word: after a leading assignment, it still reaches `env`.
+    const at = String(cmd).startsWith('cd ')
+      ? String(cmd).indexOf('env ')
+      : (/^[A-Za-z_]\w*=\S+ /.exec(String(cmd))?.[0].length ?? 0);
+    return [`${String(cmd).slice(0, at)}${wrapper}${String(cmd).slice(at)}`, where, expected];
+  }),
+);
+
+for (const [cmd, where, expected] of ENV_CASES) {
+  test(`guardClassifiesEnvWrappersAndEffectiveGitDir: ${JSON.stringify(cmd).slice(0, 80)} ${JSON.stringify(where)}`, () => {
+    assert.deepEqual(checkCommand(String(cmd), /** @type {any} */ (where)), expected);
+  });
+}
+
+test('checkCommand follows a cd into the backlog: the cd-git rule and the backlog-commit rule', () => {
+  assert.deepEqual(checkCommand('cd /r/backlog && git commit -m x', AT_BACKLOG), ['cd-git', 'backlog-commit']);
+});
+
+// Repository identity is the index a commit uses, read from disk, not where
+// the selected path sits (review 2026-10-15, round 2).
+function gitRepos() {
+  const root = mkTempDir('bl-s867-repos-');
+  // <root>/main: the backlog's main checkout; <root>/backlog: the backlog as
+  // a linked worktree of it, so its Git directory is outside the backlog.
+  const main = join(root, 'main');
+  git(root, 'init', '-q', main);
+  git(main, 'commit', '--allow-empty', '-qm', 'i');
+  const backlog = join(root, 'backlog');
+  git(main, 'worktree', 'add', '-q', '-b', 'b', backlog);
+  git(main, 'worktree', 'add', '-q', '-b', 'o', join(root, 'other-wt'));
+  // Repositories below the backlog: nested, bare, a submodule-style gitfile.
+  git(root, 'init', '-q', join(backlog, 'vendor/nested'));
+  git(root, 'init', '-q', '--bare', join(backlog, 'vendor/bare.git'));
+  mkdirSync(join(main, '.git/modules'));
+  git(root, 'init', '-q', '--separate-git-dir', join(main, '.git/modules/sub'), join(backlog, 'sub'));
+  // A plain backlog (not a worktree) with a linked worktree inside its .git.
+  const plain = join(root, 'plain');
+  git(root, 'init', '-q', plain);
+  git(plain, 'commit', '--allow-empty', '-qm', 'i');
+  git(plain, 'worktree', 'add', '-q', '-b', 'w', join(root, 'plain-wt'));
+  return { root, main, backlog, plain };
+}
+
+test('checkCommand identifies the selected repository rather than classifying it by lexical containment', () => {
+  const { root, main, backlog, plain } = gitRepos();
+  try {
+    const at = (cwd, dir = backlog) => ({ backlogDir: dir, cwd });
+    const denied = [
+      ['git commit -m x', at(backlog)],
+      ['git commit -m x', at(join(backlog, 'vendor'))],
+      [`git -C ${backlog} commit -am x`, at(root)],
+      [`git --git-dir=${main}/.git/worktrees/backlog --work-tree=${backlog} commit -m x`, at(root)],
+      [`git --work-tree ${backlog} --git-dir ${main}/.git/worktrees/backlog commit -m x`, at(root)],
+      [`git --git-dir=${backlog}/.git commit -m x`, at(root)], // the gitfile
+      ['git --git-dir=../main/.git/worktrees/backlog commit -m x', at(backlog)],
+      [`git --git-dir=/tmp/x/.git --git-dir=${main}/.git/worktrees/backlog commit -m x`, at(root)],
+      ['git commit -m x', at(join(plain, '.git'), plain)], // inside the backlog's .git
+      ['git commit -m x', at(plain, plain)],
+    ];
+    const allowed = [
+      ['git commit -m x', at(join(backlog, 'vendor/nested'))], // nested repository
+      [`git --git-dir=${backlog}/vendor/nested/.git commit -m x`, at(backlog)],
+      [`git -C ${backlog}/vendor/nested commit -m x`, at(root)],
+      ['git commit -m x', at(join(backlog, 'vendor/bare.git'))], // bare repository
+      [`git --git-dir ${backlog}/vendor/bare.git commit -m x`, at(backlog)],
+      ['git commit -m x', at(join(backlog, 'sub'))], // submodule gitfile
+      ['git commit -m x', at(join(main, '.git/modules/sub'))],
+      ['git commit -m x', at(main)], // the common checkout beside the backlog
+      ['git commit -m x', at(join(root, 'other-wt'))], // a sibling linked worktree
+      [`git --git-dir=${main}/.git/worktrees/other-wt --work-tree=${backlog} commit -m x`, at(backlog)],
+      [`git --git-dir=${main}/.git/worktrees/backlog --git-dir=${main}/.git commit -m x`, at(backlog)],
+      [`git --git-dir=${plain}/.git/worktrees/plain-wt commit -m x`, at(plain, plain)], // under <backlog>/.git
+      ['git commit -m x', at(join(plain, '.git/worktrees/plain-wt'), plain)],
+      ['git commit -m x', at(join(root, 'plain-wt'), plain)],
+    ];
+    for (const [cmd, where] of denied) {
+      assert.deepEqual(checkCommand(cmd, where), ['backlog-commit'], `${cmd} in ${where.cwd}`);
+    }
+    for (const [cmd, where] of allowed) {
+      assert.deepEqual(checkCommand(cmd, where), [], `${cmd} in ${where.cwd}`);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("checkCommand allows a whole-index commit through a linked worktree's distinct index", () => {
+  const { root, main } = gitRepos();
+  try {
+    const linked = join(root, 'other-wt');
+    const command = `git --git-dir=${main}/.git/worktrees/other-wt --work-tree=${linked} commit -m x`;
+    assert.deepEqual(checkCommand(command, { backlogDir: main, cwd: root }), []);
+    assert.deepEqual(checkCommand(`git --git-dir=${main}/.git commit -m x`, { backlogDir: main, cwd: linked }), [
+      'backlog-commit',
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('commitTakesWholeIndex: options that take a value never count as a pathspec', () => {
+  assert.equal(commitTakesWholeIndex(['--author', 'A <a@x>', '-m', 'x']), true);
+  assert.equal(commitTakesWholeIndex(['-C', 'HEAD']), true);
+  assert.equal(commitTakesWholeIndex(['-m', 'x', '>', '/tmp/out']), true);
+  assert.equal(commitTakesWholeIndex(['-m', 'x', '--']), true);
+  assert.equal(commitTakesWholeIndex(['-Sabc', '-m', 'x', 'f.md']), false);
+});
+
+// --- runHook: the messages are the backlog's partials guard-<rule> ---
+
+/** A command that breaks each rule, and nothing else. */
+const BREAKS = {
+  cd: `cd ${W} && npm test`,
+  'cd-git': `cd ${W} && git status`,
+  'cd-search': `cd ${W} && rg y`,
+  'env-prefix': 'NODE_ENV=test node --test',
+  'shell-construct': 'echo $(date)',
+  'backlog-commit': 'git commit -m x',
+  docker: 'docker stop x',
+};
+
+/** A partial that names its rule and both paths. */
+const PARTIAL = (rule) => `${rule}: in {{backlog_dir}} under {{roost_dir}}\n`;
+
+/**
+ * A backlog (a git repo) at `<home>/<parent>/<name>`, with the partial
+ * `guard-<rule>` of each of `rules` in `config/partials/`, and an empty
+ * operator directory at `<home>/xdg/bl`.
+ * @param {{ rules?: readonly string[], parent?: string, name?: string }} [shape]
+ */
+function guardBacklog({ rules = RULES, parent = 'ws', name = 'backlog' } = {}) {
+  const home = mkTempDir('bl-bash-guard-');
+  const backlog = join(home, parent, name);
+  const partials = join(backlog, 'config', 'partials');
+  mkdirSync(partials, { recursive: true });
+  initRepo(backlog);
+  for (const rule of rules) writeFileSync(join(partials, `guard-${rule}.mustache`), PARTIAL(rule));
+  const xdg = join(home, 'xdg');
+  mkdirSync(join(xdg, 'bl', 'partials'), { recursive: true });
+  return { home, backlog, roost: dirname(backlog), xdg, operator: join(xdg, 'bl') };
+}
+
+/** The hook's input for `command`, which starts in `cwd`. */
+const input = (command, cwd) => JSON.stringify({ tool_name: 'Bash', cwd, tool_input: { command } });
+
+/** `runHook` in process for the backlog `b`, its operator dir from `XDG_CONFIG_HOME`; the reason, or `''`. */
+function reasonOf(b, command, cwd = b.backlog) {
+  const out = withEnv({ XDG_CONFIG_HOME: b.xdg }, () => runHook(input(command, cwd), { BL_BACKLOG_DIR: b.backlog }));
+  if (out === '') return '';
+  const { hookSpecificOutput } = JSON.parse(out);
+  assert.equal(hookSpecificOutput.hookEventName, 'PreToolUse');
+  assert.equal(hookSpecificOutput.permissionDecision, 'deny');
+  return hookSpecificOutput.permissionDecisionReason;
+}
+
+test('every rule of RULES has a command that breaks it alone', () => {
+  assert.deepEqual(Object.keys(BREAKS), [...RULES]);
+  const b = guardBacklog();
+  for (const [rule, command] of Object.entries(BREAKS)) {
+    assert.deepEqual(checkCommand(command, { backlogDir: b.backlog, cwd: b.backlog }), [rule], rule);
+  }
+});
+
+test('each rule denies its command with its partial, rendered with both paths; with no partial it allows', () => {
+  for (const [rule, command] of Object.entries(BREAKS)) {
+    const b = guardBacklog();
+    assert.equal(reasonOf(b, command), `${rule}: in ${b.backlog} under ${b.roost}`, rule);
+    const none = guardBacklog({ rules: RULES.filter((r) => r !== rule) });
+    assert.equal(reasonOf(none, command), '', `${rule} with no partial`);
+  }
+});
+
+test('several hits give their messages in the order of RULES; a hit with no partial is left out', () => {
+  const command = Object.values(BREAKS).reverse().join('; ');
+  const b = guardBacklog();
+  assert.deepEqual(checkCommand(command, { backlogDir: b.backlog, cwd: b.backlog }), [...RULES]);
+  const message = (rules) => rules.map((r) => `${r}: in ${b.backlog} under ${b.roost}`).join('\n\n');
+  assert.equal(reasonOf(b, command), message(RULES));
+  const some = guardBacklog({ rules: ['cd-git', 'docker'] });
+  assert.equal(
+    reasonOf(some, command),
+    ['cd-git', 'docker'].map((r) => `${r}: in ${some.backlog} under ${some.roost}`).join('\n\n'),
+  );
+});
+
+test("the operator's partial replaces the shop's, and a partial may name another", () => {
+  const b = guardBacklog();
+  writeFileSync(join(b.operator, 'partials', 'guard-docker.mustache'), 'mine: {{> guard-cd}}');
+  assert.equal(reasonOf(b, 'docker stop x'), `mine: cd: in ${b.backlog} under ${b.roost}`);
+});
+
+test('runHook allows a tool other than Bash, and a command that breaks no rule', () => {
+  const b = guardBacklog();
+  const read = JSON.stringify({ tool_name: 'Read', tool_input: { command: 'for x' } });
+  assert.equal(runHook(read, { BL_BACKLOG_DIR: b.backlog }), '');
+  assert.equal(reasonOf(b, `git -C ${b.backlog} status`), '');
+});
+
+// A command that a message names runs as written for any backlog path: both
+// paths are shell words (`next/lib/shell-word.test.js` reads them back).
+for (const name of ['queue', 'acme workspace', 'it$s', "o'brien", 'a;b&c', 'x$&y']) {
+  test(`runHook renders the paths as shell words (${JSON.stringify(name)})`, () => {
+    const b = guardBacklog({ parent: name, name: 'queue' });
+    if (name === 'queue') assert.equal(shellWord(b.backlog), b.backlog);
+    else assert.notEqual(shellWord(b.roost), b.roost);
+    assert.equal(reasonOf(b, 'docker stop x'), `docker: in ${shellWord(b.backlog)} under ${shellWord(b.roost)}`);
+  });
+}
+
+// --- the script, as Claude Code runs it ---
+
+/**
+ * Run the script with `stdin`, `BL_BACKLOG_DIR` the backlog `b` (none with
+ * `null`), and `XDG_CONFIG_HOME` its operator dir.
+ */
+function script(stdin, b) {
+  const env = { ...process.env, XDG_CONFIG_HOME: b?.xdg ?? '/nowhere' };
+  delete env.BL_BACKLOG_DIR;
+  if (b) env.BL_BACKLOG_DIR = b.backlog;
+  return spawnSyncFiles(process.execPath, [HOOK], { input: stdin, encoding: 'utf8', env, stdio: 'pipe' });
+}
+
+test('the script denies on its stdin with the partial, and allows a command that breaks no rule', () => {
+  const b = guardBacklog();
+  const denied = script(input(BREAKS['cd-git'], b.backlog), b);
+  assert.equal(denied.status, 0);
+  assert.equal(denied.stderr, '');
+  const out = JSON.parse(denied.stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, 'deny');
+  assert.equal(out.permissionDecisionReason, `cd-git: in ${b.backlog} under ${b.roost}`);
+  const allowed = script(input('npm test', b.backlog), b);
+  assert.deepEqual([allowed.status, allowed.stdout, allowed.stderr], [0, '', '']);
+});
+
+test('a bad stdin, no BL_BACKLOG_DIR or a throw allows, with one line on stderr', () => {
+  const b = guardBacklog();
+  // A partial that does not parse makes the render throw.
+  writeFileSync(join(b.backlog, 'config', 'partials', 'guard-docker.mustache'), '{{#a}}x');
+  const rows = [
+    ['not json', b],
+    [input(BREAKS['cd-git'], b.backlog), null],
+    [input(BREAKS.docker, b.backlog), b],
+  ];
+  for (const [stdin, backlog] of rows) {
+    const r = script(stdin, backlog);
+    assert.equal(r.status, 0, stdin);
+    assert.equal(r.stdout, '', stdin);
+    assert.match(r.stderr, /^warning: the Bash guard allows the command: [^\n]+\n$/, stdin);
+  }
+});

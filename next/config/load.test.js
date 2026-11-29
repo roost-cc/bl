@@ -5,7 +5,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { KINDS } from './kinds.js';
+import { readPartial } from './load.js';
 import { render } from './template.js';
 import {
   faultLines as fixtureFaultLines,
@@ -98,6 +100,18 @@ test("signing_key (F-155 D4) in the operator's config.yaml loads, and a value th
   assert.equal(load(dirs).scope(null).signing_key, 'git');
   const bad = fixture({ 'backlog/backlog.yaml': shop, '.config/bl/config.yaml': 'signing_key: 3\n' });
   assert.deepEqual(faultLines(bad), ['~/.config/bl/config.yaml: /signing_key: type: must be string']);
+});
+
+test('locale and surface (F-154 A4) come through scope(null), and a value that is no string is a fault', () => {
+  const shop = 'color_scheme: mocha\nlanguage: en\nrepos: {}\n';
+  const dirs = fixture({ 'backlog/backlog.yaml': `${shop}locale: de_CH\nsurface: claude-code\n` });
+  const scope = load(dirs).scope(null);
+  assert.deepEqual([scope.locale, scope.surface], ['de_CH', 'claude-code']);
+  const bad = fixture({ 'backlog/backlog.yaml': shop, '.config/bl/config.yaml': 'locale: 3\nsurface: [x]\n' });
+  assert.deepEqual(faultLines(bad), [
+    '~/.config/bl/config.yaml: /locale: type: must be string',
+    '~/.config/bl/config.yaml: /surface: type: must be string',
+  ]);
 });
 
 test('work_types and graphs (F-148 D1) come through scope(null)', () => {
@@ -621,6 +635,32 @@ test('with no partials directory, partial(name) is undefined', () => {
   assert.equal(load(fixture(SHOP_ONLY)).partial('p'), undefined);
 });
 
+// readPartial reads one partial outside a load, for the Bash guard hook (F-154 D7).
+test("readPartial gives the operator's partial over the shop's, or undefined, as partial(name) does", () => {
+  const dirs = fixture({
+    ...SHOP_ONLY,
+    'backlog/config/partials/p.mustache': 'shop p',
+    'backlog/config/partials/q.mustache': 'shop q',
+    'backlog/config/partials/notes.txt': 'not a partial',
+    '.config/bl/partials/p.mustache': 'operator p',
+    '.config/bl/partials/r.mustache': 'operator r',
+  });
+  const one = (name) => readPartial(dirs.backlogDir, dirs.operatorDir, name);
+  const config = load(dirs);
+  for (const [name, text] of [
+    ['p', 'operator p'],
+    ['q', 'shop q'],
+    ['r', 'operator r'],
+    ['notes', undefined],
+    ['missing', undefined],
+  ]) {
+    assert.equal(one(name), text, name);
+    assert.equal(config.partial(name), text, name);
+  }
+  assert.equal(readPartial(dirs.backlogDir, join(dirs.home, 'nowhere'), 'p'), 'shop p');
+  assert.equal(readPartial(join(dirs.home, 'nowhere'), dirs.operatorDir, 'q'), undefined);
+});
+
 test('a partial with an unclosed section is a fault that names its file', () => {
   const dirs = fixture({
     ...SHOP_ONLY,
@@ -683,6 +723,22 @@ test("an operator agents.yaml layers a profile's args over the shop's, and adds 
     codex: { adapter: 'codex', args: ['--fast', '--search'], env: { A: 'a', B: 'b' } },
     replay: { adapter: 'replay' },
     mine: { adapter: 'replay', args: ['-v'] },
+  });
+});
+
+test('an operator permissions.yaml adds an entry with true and removes one with null (F-154 D3)', () => {
+  const config = load(
+    fixture({
+      ...SHOP_ONLY,
+      'backlog/config/permissions.yaml': "allow: { 'git:*': true, 'npm:*': true }\nread: { docs: true }\n",
+      '.config/bl/permissions.yaml': "allow: { 'npm:*': null, 'pnpm:*': true }\nwrite: { /tmp/x: true }\n",
+    }),
+    KINDS.filter((kind) => kind.name === 'backlog' || kind.name === 'permissions'),
+  );
+  assert.deepEqual(config.file('permissions'), {
+    allow: { 'git:*': true, 'pnpm:*': true },
+    read: { docs: true },
+    write: { '/tmp/x': true },
   });
 });
 

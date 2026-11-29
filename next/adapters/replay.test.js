@@ -76,7 +76,9 @@ test('ADAPTERS holds replay, and an adapter that is not built is a crash', () =>
   assert.equal(ADAPTERS.replay, replay);
   assert.ok(Object.isFrozen(ADAPTERS));
   assert.equal(adapterOf({ adapter: 'replay' }), replay);
-  assert.throws(() => adapterOf({ adapter: 'claude' }), { message: 'the claude adapter is not built yet' });
+  assert.throws(() => adapterOf(/** @type {any} */ ({ adapter: 'nope' })), {
+    message: 'the nope adapter is not built yet',
+  });
 });
 
 test('faults gives one fault for a model, none without one', () => {
@@ -89,7 +91,12 @@ test('faults gives one fault for a model, none without one', () => {
 test("capacity gives replay capacity's object for a valid script, and the script's capacity when it sets one", async () => {
   const { script } = setup();
   await withEnv(replayEnv(script), async () => {
-    assert.deepEqual(await replay.capacity({ adapter: 'replay' }), { available: true, resets_at: null, message: null });
+    assert.deepEqual(await replay.capacity({ adapter: 'replay' }), {
+      available: true,
+      resets_at: null,
+      message: null,
+      windows: [],
+    });
   });
   const limited = setup(`capacity: { available: false, resets_at: '2026-12-01T10:00:00Z' }\n${SCRIPT}`);
   await withEnv(replayEnv(limited.script), async () => {
@@ -97,6 +104,7 @@ test("capacity gives replay capacity's object for a valid script, and the script
       available: false,
       resets_at: '2026-12-01T10:00:00Z',
       message: null,
+      windows: [],
     });
   });
 });
@@ -117,6 +125,7 @@ test('with replay not on the PATH, capacity gives no capacity', async () => {
       available: false,
       resets_at: null,
       message: 'replay is not on the PATH',
+      windows: [],
     });
   });
 });
@@ -146,6 +155,7 @@ test('replay_capacity_rejects_malformed_record', async () => {
     available: false,
     resets_at: null,
     message: 'quota',
+    windows: [],
   });
 });
 

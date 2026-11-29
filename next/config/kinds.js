@@ -16,6 +16,7 @@ import COLOR_SCHEME_SCHEMA from './schemas/color-scheme.schema.json' with { type
 import COMMANDS_SCHEMA from './schemas/commands.schema.json' with { type: 'json' };
 import FLOWS_SCHEMA from './schemas/flows.schema.json' with { type: 'json' };
 import ITEMS_SCHEMA from './schemas/items.schema.json' with { type: 'json' };
+import PERMISSIONS_SCHEMA from './schemas/permissions.schema.json' with { type: 'json' };
 import TEMPLATES_SCHEMA from './schemas/templates.schema.json' with { type: 'json' };
 import VIEWS_SCHEMA from './schemas/views.schema.json' with { type: 'json' };
 
@@ -88,5 +89,13 @@ export const KINDS = Object.freeze([
     operator: 'agents.yaml',
     order: 'who',
     schema: AGENTS_SCHEMA,
+  }),
+  // F-154 A1, D3: the tools and directories of every agent session; the operator adds or removes an entry.
+  Object.freeze({
+    name: 'permissions',
+    shop: 'config/permissions.yaml',
+    operator: 'permissions.yaml',
+    order: 'who',
+    schema: PERMISSIONS_SCHEMA,
   }),
 ]);

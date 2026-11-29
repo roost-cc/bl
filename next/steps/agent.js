@@ -3,24 +3,30 @@
  * boxes (F-141 D5; agents.md, "The agent step", "What a prompt sees").
  *
  * - The step picks the prompt and the schema file for the item's type
- *   (D-73), renders the prompt over the record with `{{#bl}}`, the partials
- *   and the configuration as `config` (D-494), and runs `bl.pre-agent` once
- *   for the item's repos. Then it runs a session with the first entry of
- *   `agents` that has capacity (`firstWithCapacity`). A session with no valid
- *   result moves on to the next entry with capacity while the worktree is
- *   unchanged, and is a crash when the worktree changed or no entry is left
- *   (D-120, F-141 D7). It stages one usage entry per session, so the entries
- *   go into the box's commit (history.md, "Usage log").
+ *   (D-73), makes the session directory with the schema in it
+ *   (`prepareSession`, F-154 A3), and runs `bl.pre-agent` once for the item's
+ *   repos. Then it runs a session with the first entry of `agents` that has
+ *   capacity (`firstWithCapacity`). A session with no valid result moves on to
+ *   the next entry with capacity while the worktree is unchanged, and is a
+ *   crash when the worktree changed or no entry is left (D-120, F-141 D7).
+ *   Every session runs in the one directory, which the step removes at its
+ *   end. It stages one usage entry per session, so the entries go into the
+ *   box's commit (history.md, "Usage log").
+ * - Each session gets the prompt rendered for its profile (`renderPrompt`):
+ *   over the record, with `{{#bl}}`, the partials for the profile's adapter
+ *   and the locale, the configuration as `config` (D-494), the session's paths
+ *   as `session` and the host surface as `surface` (F-154 A3, A4). Its effort
+ *   level is the box's `effort`, else the item's (F-154 A2).
  * - Each new session's id goes into `state.json` through `ctx.session` as
  *   soon as the adapter knows it. A session that `state.json` keeps for the
  *   box, with a profile that is still in the list, is resumed before the
  *   list is tried (D-417, F-141 D8).
  * - The step is interactive in `mode: interactive`, so the runner does not
  *   start it without a terminal (D-29, F-141 D9).
- * - `runSession` runs one session through the profile's adapter, in a fresh
- *   directory under `<backlog>/.bl/tmp/` that it removes afterwards, and
- *   checks the result with the box's outcome schema. F-152's session at a
- *   `wait` box calls it too (Decision A2).
+ * - `runSession` runs one session through the profile's adapter, in the
+ *   directory of `prepareSession`, and checks the result with the box's
+ *   outcome schema. F-152's session at a `wait` box calls it too (Decision
+ *   A2), with `prepareSession` and `renderPrompt`.
  * - `checkAgentBoxes` finds, at start, each name in an `agent` box that the
  *   configuration does not have.
  */
@@ -29,12 +35,14 @@ import { rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { adapterOf } from '../adapters/index.js';
 import { AGENT_OUTCOMES } from '../config/load.js';
+import { localeOf, surfaceOf, variantPartial } from '../config/locale.js';
 import { renderAsync } from '../config/template.js';
 import { makeStagingDir } from '../lib/staging.js';
 import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { now } from '../store/write.js';
 import { AGENT, firstWithCapacity, profileFaults, profileOf } from './capacity.js';
+import { permissionsOf } from './permissions.js';
 import { runStage } from './stage.js';
 import { changed } from './worktrees.js';
 
@@ -54,12 +62,26 @@ const FILE = {
 };
 
 /**
+ * The effort levels a session may take (F-154, Decision A2), lowest first;
+ * each adapter passes the level in its CLI's form.
+ */
+export const EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
+
+/**
  * @typedef {object} AgentArgs  the `with:` of an `agent` box
  * @property {string[]} agents  profile names, in priority order
  * @property {string|Record<string, string>} prompt  a file of `config/prompts/`, or one per item type
  * @property {string|Record<string, string>} schema  a file of `config/schemas/`, or one per item type
  * @property {'headless'|'interactive'} mode
  * @property {string[]} [choices]  the choices the agent may give; the prompt sees them
+ * @property {string} [effort]  one of `EFFORT_LEVELS`; without it, the item's `effort` attribute
+ */
+
+/**
+ * @typedef {object} SessionPaths  the session directory of `prepareSession`
+ * @property {string} dir  a directory under `<backlog>/.bl/tmp/`
+ * @property {string} schemaPath  the outcome schema's file in `dir`
+ * @property {string} resultPath  where the agent writes its result, in `dir`
  */
 
 /**
@@ -79,58 +101,128 @@ function fileFor(value, type, what, box) {
 }
 
 /**
+ * The `AgentRun` that `runSession` gives the adapter: the session runs in the
+ * first repo's worktree, or in the backlog root when the item has no repo
+ * context (Decision A1), with the permission set of `permissionsOf` (F-154 D3).
+ * Its effort level is the box's `effort`, else the item's `effort` attribute,
+ * else `null` (F-154, Decision A2).
+ * @param {StepContext} ctx
+ * @param {{ entry: Profile, profile: string, prompt: string, mode: 'headless'|'interactive',
+ *   session: string|null, schemaPath: string, resultPath: string, effort?: string }} run  `entry`
+ *   is the profile `profile` names; `effort` is the box's
+ * @returns {import('../adapters/index.js').AgentRun}
+ */
+export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaPath, resultPath, effort }) {
+  const { allow, deny, read, write } = permissionsOf(ctx);
+  return {
+    profile: entry,
+    prompt,
+    mode,
+    schemaPath,
+    resultPath,
+    effort: effort ?? /** @type {string|undefined} */ (ctx.record.effort) ?? null,
+    cwd: ctx.repos[0]?.worktree_path ?? ctx.backlogDir,
+    backlogDir: ctx.backlogDir,
+    permissions: { allow, deny },
+    dirs: { read, write },
+    session,
+    unit: ctx.id,
+    onSession: async (/** @type {string|null} */ id) => {
+      await ctx.session({ profile, id });
+    },
+  };
+}
+
+/**
+ * Make a session's directory under `<backlog>/.bl/tmp/` and write the outcome
+ * schema `schemaName` of `config/schemas/` into it (F-154, Decision A3), so
+ * that the prompt can name both paths before the session starts. The caller
+ * removes `dir` when it is done; when the schema cannot be written, this
+ * function removes `dir` before it throws.
+ * @param {StepContext} ctx
+ * @param {string} schemaName
+ * @returns {SessionPaths}
+ */
+export function prepareSession(ctx, schemaName) {
+  const outcomeSchema = /** @type {import('../config/load.js').OutcomeSchema} */ (ctx.config.schema(schemaName));
+  const dir = makeStagingDir(ctx.backlogDir, 'agent-');
+  const schemaPath = join(dir, schemaName);
+  try {
+    writeFileSync(schemaPath, JSON.stringify(outcomeSchema.schema));
+  } catch (e) {
+    rmSync(dir, { recursive: true, force: true });
+    throw e;
+  }
+  return { dir, schemaPath, resultPath: join(dir, 'result.json') };
+}
+
+/**
+ * The box's prompt file for the item's type (D-73), rendered with `{{#bl}}`
+ * and `config` (D-494) over the record, the box's `choices`, `view`, the
+ * session's paths as `session` and the host surface as `surface`. Each
+ * `{{> name}}` takes the variant of the partial for the profile's adapter and
+ * the locale (F-154, Decision A4).
+ * @param {StepContext} ctx
+ * @param {AgentArgs} args
+ * @param {Record<string, unknown>} view  more names for the prompt
+ * @param {{ paths: SessionPaths, profile: Profile }} session  `profile` runs the session
+ * @returns {Promise<string>}
+ * @throws {Error} when the box's prompt map names no file for the item type
+ */
+export async function renderPrompt(ctx, { prompt, choices }, view, { paths, profile }) {
+  const promptFile = fileFor(prompt, ctx.type, 'prompt', ctx.box);
+  const scope = ctx.config.scope(null);
+  return await renderAsync(
+    /** @type {string} */ (ctx.config.prompt(promptFile)),
+    {
+      ...ctx.record,
+      ...(choices === undefined ? {} : { choices }),
+      ...view,
+      session: { result_path: paths.resultPath, schema_path: paths.schemaPath },
+      surface: surfaceOf(scope),
+    },
+    {
+      partial: variantPartial(ctx.config.partial, { adapter: profile.adapter, locale: localeOf(scope) }),
+      bl: ctx.bl,
+      config: scope,
+    },
+  );
+}
+
+/**
  * Run one agent session and check its result (F-141 D5): `start` a new
  * session, whose id the adapter gives to `ctx.session` (D8), or `resume` the
- * session `session` when it is given. The prompt
- * and the schema go into a fresh directory under `<backlog>/.bl/tmp/`, with
- * the result path, and the directory is removed afterwards. The session
- * runs in the first repo's worktree, or in the backlog root when the item
- * has no repo context (Decision A1).
+ * session `session` when it is given. The session runs in the directory of
+ * `paths` (`prepareSession`), with any result of an earlier session there
+ * removed first; the caller removes the directory. The adapter gets the
+ * `AgentRun` of `agentRunOf`.
  * @param {StepContext} ctx
- * @param {{ profile: string, prompt: string, schema: string, mode: 'headless'|'interactive', session?: string|null }} run
- *   `profile` names a profile of `config/agents.yaml`; `prompt` is the rendered text; `schema` names a file of
- *   `config/schemas/`
+ * @param {{ profile: string, prompt: string, schema: string, mode: 'headless'|'interactive',
+ *   session?: string|null, paths: SessionPaths, effort?: string }} run  `profile` names a profile of
+ *   `config/agents.yaml`; `prompt` is the rendered text; `schema` names the file of `config/schemas/`
+ *   that `paths` holds; `effort` is the box's
  * @returns {Promise<{ outcome: 'success'|'failure'|null, error: string|null, usage: Usage }>}
  *   `outcome` is `null` when there is no valid result, and `error` then says why
  */
-export async function runSession(ctx, { profile, prompt, schema, mode, session = null }) {
+export async function runSession(ctx, { profile, prompt, schema, mode, session = null, paths, effort }) {
   const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
   const outcomeSchema = /** @type {import('../config/load.js').OutcomeSchema} */ (ctx.config.schema(schema));
-  const dir = makeStagingDir(ctx.backlogDir, 'agent-');
-  try {
-    const promptPath = join(dir, 'prompt.md');
-    const schemaPath = join(dir, schema);
-    writeFileSync(promptPath, prompt);
-    writeFileSync(schemaPath, JSON.stringify(outcomeSchema.schema));
-    const adapter = adapterOf(entry);
-    const agentRun = {
-      profile: entry,
-      prompt,
-      mode,
-      schemaPath,
-      resultPath: join(dir, 'result.json'),
-      cwd: ctx.repos[0]?.worktree_path ?? ctx.backlogDir,
-      session,
-      unit: ctx.id,
-      onSession: async (/** @type {string|null} */ id) => {
-        await ctx.session({ profile, id });
-      },
+  const { schemaPath, resultPath } = paths;
+  rmSync(resultPath, { force: true });
+  const adapter = adapterOf(entry);
+  const agentRun = agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaPath, resultPath, effort });
+  const ended = await (session === null ? adapter.start(agentRun) : adapter.resume(agentRun));
+  if (ended.result === null) return { outcome: null, error: ended.error, usage: ended.usage };
+  const [fault] = outcomeSchema.validate(ended.result);
+  if (fault !== undefined) {
+    return {
+      outcome: null,
+      error: `the result fails ${schema}: ${fault.path || '/'}: ${fault.message}`,
+      usage: ended.usage,
     };
-    const ended = await (session === null ? adapter.start(agentRun) : adapter.resume(agentRun));
-    if (ended.result === null) return { outcome: null, error: ended.error, usage: ended.usage };
-    const [fault] = outcomeSchema.validate(ended.result);
-    if (fault !== undefined) {
-      return {
-        outcome: null,
-        error: `the result fails ${schema}: ${fault.path || '/'}: ${fault.message}`,
-        usage: ended.usage,
-      };
-    }
-    const { outcome } = /** @type {{ outcome: 'success'|'failure' }} */ (ended.result);
-    return { outcome, error: null, usage: ended.usage };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
   }
+  const { outcome } = /** @type {{ outcome: 'success'|'failure' }} */ (ended.result);
+  return { outcome, error: null, usage: ended.usage };
 }
 
 /**
@@ -173,65 +265,85 @@ export const agent = Object.freeze({
       schema: FILE,
       mode: { enum: ['headless', 'interactive'] },
       choices: { type: 'array', items: { type: 'string' } },
+      effort: { enum: EFFORT_LEVELS },
     },
     required: ['agents', 'prompt', 'schema', 'mode'],
     additionalProperties: false,
   },
-  run: async (ctx, /** @type {AgentArgs} */ { agents, prompt, schema, mode, choices }) => {
-    const promptFile = fileFor(prompt, ctx.type, 'prompt', ctx.box);
-    const schemaFile = fileFor(schema, ctx.type, 'schema', ctx.box);
-    const text = await renderAsync(
-      /** @type {string} */ (ctx.config.prompt(promptFile)),
-      { ...ctx.record, ...(choices === undefined ? {} : { choices }) },
-      { partial: ctx.config.partial, bl: ctx.bl, config: ctx.config.scope(null) },
-    );
-    await preAgent(ctx);
-    // The rule of D-120 (F-141 D7): each entry tried adds `<profile>: <error>`
-    // to `tried`, and is not tried again. The rule never reads an error.
-    /** @type {string[]} */
-    const tried = [];
-    /** @type {Set<string>} */
-    const skip = new Set();
-    /**
-     * Run a session of `profile`, a new one or the session `session`, and give
-     * its outcome, or `null` when it gave no valid result.
-     * @param {string} profile
-     * @param {string|null} [session]
-     */
-    const attempt = async (profile, session = null) => {
-      const ended = await runSession(ctx, { profile, prompt: text, schema: schemaFile, mode, session });
-      ctx.stage((/** @type {import('../store/write.js').Writer} */ w) =>
-        w.usage(ctx.id, { at: now(), step: ctx.box, agent: profile, ...ended.usage }),
-      );
-      // A `failure` is a result too: it ends the step and never moves on.
-      if (ended.outcome !== null) return ended.outcome;
-      tried.push(`${profile}: ${ended.error}`);
-      skip.add(profile);
-      // A second agent never starts on the partial work of the first: `bl resume` reruns the box.
-      if (changed(ctx.snapshot, ctx.repos)) {
-        throw new Error(`the worktree changed after ${profile} gave no valid result: ${tried.join('; ')}`);
-      }
-      return null;
-    };
-    // A session that the box kept continues first, while its profile is in the list (D-417, F-141 D8).
-    const kept = keptSession(ctx, agents);
-    if (kept !== null) {
-      const outcome = await attempt(kept.profile, kept.id);
-      if (outcome !== null) return outcome;
-    }
-    for (;;) {
-      const { name: profile, passed } = await firstWithCapacity(ctx, agents, skip);
-      for (const { name, reason } of passed) {
-        tried.push(`${name}: ${reason}`);
-        skip.add(name);
-      }
-      if (profile === null) throw new Error(`no entry of agents gave a valid result: ${tried.join('; ')}`);
-      const outcome = await attempt(profile);
-      if (outcome !== null) return outcome;
+  run: async (ctx, /** @type {AgentArgs} */ args) => {
+    const schemaFile = fileFor(args.schema, ctx.type, 'schema', ctx.box);
+    // One directory for every try of the box (F-154, Decision A3), removed also after a crash.
+    const paths = prepareSession(ctx, schemaFile);
+    try {
+      return await runTries(ctx, args, schemaFile, paths);
+    } finally {
+      rmSync(paths.dir, { recursive: true, force: true });
     }
   },
   interactive: (/** @type {AgentArgs} */ { mode }) => mode === 'interactive',
 });
+
+/**
+ * The tries of an `agent` box in the session directory `paths`: `bl.pre-agent`,
+ * then the kept session and each entry of `agents` with capacity, until one
+ * gives a valid result (D-120, F-141 D7). Each try renders the prompt for its
+ * profile.
+ * @param {StepContext} ctx
+ * @param {AgentArgs} args
+ * @param {string} schemaFile
+ * @param {SessionPaths} paths
+ * @returns {Promise<'success'|'failure'>}
+ */
+async function runTries(ctx, args, schemaFile, paths) {
+  const { agents, mode, effort } = args;
+  await preAgent(ctx);
+  // The rule of D-120 (F-141 D7): each entry tried adds `<profile>: <error>`
+  // to `tried`, and is not tried again. The rule never reads an error.
+  /** @type {string[]} */
+  const tried = [];
+  /** @type {Set<string>} */
+  const skip = new Set();
+  /**
+   * Run a session of `profile`, a new one or the session `session`, with the
+   * prompt rendered for its adapter, and give its outcome, or `null` when it
+   * gave no valid result.
+   * @param {string} profile
+   * @param {string|null} [session]
+   */
+  const attempt = async (profile, session = null) => {
+    const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
+    const prompt = await renderPrompt(ctx, args, {}, { paths, profile: entry });
+    const ended = await runSession(ctx, { profile, prompt, schema: schemaFile, mode, session, paths, effort });
+    ctx.stage((/** @type {import('../store/write.js').Writer} */ w) =>
+      w.usage(ctx.id, { at: now(), step: ctx.box, agent: profile, ...ended.usage }),
+    );
+    // A `failure` is a result too: it ends the step and never moves on.
+    if (ended.outcome !== null) return ended.outcome;
+    tried.push(`${profile}: ${ended.error}`);
+    skip.add(profile);
+    // A second agent never starts on the partial work of the first: `bl resume` reruns the box.
+    if (changed(ctx.snapshot, ctx.repos)) {
+      throw new Error(`the worktree changed after ${profile} gave no valid result: ${tried.join('; ')}`);
+    }
+    return null;
+  };
+  // A session that the box kept continues first, while its profile is in the list (D-417, F-141 D8).
+  const kept = keptSession(ctx, agents);
+  if (kept !== null) {
+    const outcome = await attempt(kept.profile, kept.id);
+    if (outcome !== null) return outcome;
+  }
+  for (;;) {
+    const { name: profile, passed } = await firstWithCapacity(ctx, agents, skip);
+    for (const { name, reason } of passed) {
+      tried.push(`${name}: ${reason}`);
+      skip.add(name);
+    }
+    if (profile === null) throw new Error(`no entry of agents gave a valid result: ${tried.join('; ')}`);
+    const outcome = await attempt(profile);
+    if (outcome !== null) return outcome;
+  }
+}
 
 /**
  * The files that `value` names: the one file, or each file of the map.
@@ -243,9 +355,9 @@ const filesOf = (value) => (typeof value === 'string' ? [value] : Object.values(
  * The start faults of the `agent` boxes of `flowSet` (F-141 D5): one for each
  * profile that `config/agents.yaml` does not define, each prompt or schema
  * file that does not exist, and each fault that a profile's adapter gives
- * (`faults`). Each is at the box's file and path, once. A profile whose
- * adapter is not built yet is a crash when the step reaches it, not a fault
- * here (F-141 D3). `main.js` calls it right after `buildFlowSet`.
+ * (`faults`), so a missing program is a fault at start (F-154 D2, D-479).
+ * Each is at the box's file and path, once. `main.js` calls it right after
+ * `buildFlowSet`.
  * @param {Configuration} config
  * @param {import('../engine/flow-set.js').FlowSet} flowSet
  * @returns {Fault[]}
