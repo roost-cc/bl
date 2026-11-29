@@ -30,7 +30,9 @@
  * The `cd-git`, `cd-search`, `backlog-commit` and `docker` rules see a
  * command past its wrappers (`unwrap`: `VAR=val`, `env`, `command`, `exec`,
  * `nohup`), so `env git commit` is a `git commit`, and a `GIT_DIR` that a
- * wrapper sets selects the Git directory as `--git-dir` does.
+ * wrapper sets (and no later `env -u` or `env -i` clears) selects the Git
+ * directory as `--git-dir` does. `env -C` moves the command's directory, and
+ * `env -S` splits its string into the command's words.
  *
  * A rule's message is the backlog's partial `guard-<rule>` (`readPartial`, the
  * operator's over the shop's), rendered with `roost_dir` (the backlog's
@@ -339,37 +341,98 @@ function commandWords(seg) {
   return { words: seg.words.slice(k), raw: seg.raw.slice(k) };
 }
 
-/** The `env` options that take no value: `-i`, `-0`, `-v` (also together), `-`, and their long forms. */
-const ENV_FLAGS = /^(-[i0v]+|-|--ignore-environment|--null|--debug|-u.+|--unset=.+)$/;
+/** The `env` short options: those that take no value, and those that take one (attached or the next word). */
+const ENV_SHORT_FLAGS = new Set(['i', '0', 'v']);
+const ENV_SHORT_VALUE = new Set(['u', 'C', 'S']);
+
+/** The `env` long options, by the short option they stand for. */
+const ENV_LONG = Object.freeze({
+  '--ignore-environment': 'i',
+  '--null': '0',
+  '--debug': 'v',
+  '--unset': 'u',
+  '--chdir': 'C',
+  '--split-string': 'S',
+});
+
+/** The `env` signal options, whose optional value can only be attached; they change nothing the guard reads. */
+const ENV_SIGNAL = /^--(block|default|ignore)-signal(=.*)?$/;
 
 /**
  * The command that `words` runs, past its wrappers: leading assignments
  * (`VAR=val`), `env` with its options and assignments, `command -p`, `exec`
  * with `-c`, `-l` or `-a <name>`, and `nohup`. `assigned` holds the variables
- * that the assignments set (`GIT_DIR`). A wrapper option that the guard
- * cannot follow (`env -C`, `env -S`, `command -v`) gives the words unchanged,
- * which no rule matches, so the command is allowed.
+ * that the assignments set (`GIT_DIR`), less those that `env -u` or `env -i`
+ * then clears. `dir` is the directory the command runs in: `dir` moved by
+ * each `env -C`, or undefined when a relative `-C` starts from an unknown
+ * directory. `env -S <string>` splits the string into words, as `env` does,
+ * and reads on. A wrapper option that the guard cannot follow (an unknown
+ * `env` option, an `env -S` string with a shell operator, `command -v`)
+ * gives the words unchanged, which no rule matches, so the command is allowed.
  * @param {{ words: string[], raw: string[] }} command
- * @returns {{ words: string[], raw: string[], assigned: Record<string, string> }}
+ * @param {string} [dir]  the directory the command starts in
+ * @returns {{ words: string[], raw: string[], assigned: Record<string, string>, dir: string | undefined }}
  */
-function unwrap({ words, raw }) {
+function unwrap({ words, raw }, dir) {
   /** @type {Record<string, string>} */
   const assigned = {};
-  const unchanged = { words, raw, assigned: {} };
+  const unchanged = { words, raw, assigned: {}, dir };
   let k = 0;
+  /**
+   * Apply the `env` option `name` (its short letter) with its `value`.
+   * @returns {boolean} false when the guard cannot follow it
+   */
+  const envOption = (name, value) => {
+    if (name === 'i') {
+      for (const v of Object.keys(assigned)) delete assigned[v];
+    } else if (name === 'u') {
+      delete assigned[value];
+    } else if (name === 'C') {
+      dir = isAbsolute(value) ? value : dir && resolve(dir, value);
+    } else if (name === 'S') {
+      const split = parseShell(value);
+      if (!split || split.segments.length !== 1) return false;
+      words = [...words.slice(0, k), ...split.segments[0].words, ...words.slice(k)];
+      raw = [...raw.slice(0, k), ...split.segments[0].raw, ...raw.slice(k)];
+    }
+    return true;
+  };
   for (;;) {
     for (let m; k < raw.length && (m = ASSIGNMENT.exec(raw[k])); k++) {
       assigned[m[1]] = words[k].slice(m[1].length + 1);
     }
     const w = raw[k];
     if (w === 'env') {
-      for (k++; k < words.length && words[k].startsWith('-'); k++) {
-        if (words[k] === '--') {
-          k++;
-          break;
+      for (k++; k < words.length && words[k].startsWith('-');) {
+        const opt = words[k++];
+        if (opt === '--') break;
+        if (opt === '-') {
+          envOption('i');
+        } else if (opt.startsWith('--')) {
+          if (ENV_SIGNAL.test(opt)) continue;
+          const eq = opt.indexOf('=');
+          const name = ENV_LONG[eq < 0 ? opt : opt.slice(0, eq)];
+          if (name === undefined) return unchanged;
+          if (!ENV_SHORT_VALUE.has(name)) {
+            if (eq >= 0) return unchanged;
+            envOption(name);
+            continue;
+          }
+          const value = eq < 0 ? words[k++] : opt.slice(eq + 1);
+          if (value === undefined || !envOption(name, value)) return unchanged;
+        } else {
+          // A short cluster (`-iu GIT_DIR`, `-vC<dir>`): a value option takes the rest of the word, else the next one.
+          for (let c = 1; c < opt.length; c++) {
+            const name = opt[c];
+            if (ENV_SHORT_VALUE.has(name)) {
+              const value = c + 1 < opt.length ? opt.slice(c + 1) : words[k++];
+              if (value === undefined || !envOption(name, value)) return unchanged;
+              break;
+            }
+            if (!ENV_SHORT_FLAGS.has(name)) return unchanged;
+            envOption(name);
+          }
         }
-        if (words[k] === '-u' || words[k] === '--unset') k++;
-        else if (!ENV_FLAGS.test(words[k])) return unchanged;
       }
     } else if (w === 'command') {
       for (k++; words[k] === '-p'; k++);
@@ -382,7 +445,7 @@ function unwrap({ words, raw }) {
     } else if (w === 'nohup') {
       k++;
     } else {
-      return { words: words.slice(k), raw: raw.slice(k), assigned };
+      return { words: words.slice(k), raw: raw.slice(k), assigned, dir };
     }
   }
 }
@@ -597,7 +660,7 @@ export function checkCommand(command, { backlogDir, cwd } = {}) {
     const { words, raw } = commandWords(seg);
     if (words.length === 0) return;
     // The command past its wrappers: `env git commit` is a git commit.
-    const run = unwrap({ words, raw });
+    const run = unwrap({ words, raw }, dir);
 
     // Follow `cd` so `cd <backlog> && git commit` is seen in the backlog.
     if (raw[0] === 'cd') {
@@ -609,7 +672,7 @@ export function checkCommand(command, { backlogDir, cwd } = {}) {
 
     // A pathspec-less (or -a) git commit in the shared backlog repo.
     if (backlog) {
-      const git = gitInvocation(run.words, run.raw, dir, run.assigned.GIT_DIR);
+      const git = gitInvocation(run.words, run.raw, run.dir, run.assigned.GIT_DIR);
       if (
         git &&
         git.verb === 'commit' &&

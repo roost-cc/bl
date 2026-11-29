@@ -194,8 +194,6 @@ const WRAPPED_CASES = [
   ['env GIT_DIR=/tmp/other/.git git commit -m x', IN_BACKLOG, []],
   [`env GIT_DIR=${BACKLOG}/.git git commit -m x -- a.md`, AT_BACKLOG, []],
   ['command -v git', IN_BACKLOG, []],
-  ['env -C /tmp git commit -m x', IN_BACKLOG, []],
-  ['env -S "git commit -m x"', IN_BACKLOG, []],
   ...['', 'env ', 'env A=1 ', 'command ', 'command -p ', 'exec ', 'nohup ', 'A=1 '].flatMap((wrapper) =>
     ['restart', 'stop', 'start', 'exec', 'inspect', 'run', 'kill', 'rm', 'container stop'].map((verb) => [
       `${wrapper}docker ${verb} x`,
@@ -208,6 +206,91 @@ const WRAPPED_CASES = [
 
 for (const [cmd, where, expected] of WRAPPED_CASES) {
   test(`guardClassifiesWrappedGitAndDocker: ${JSON.stringify(cmd).slice(0, 80)} ${JSON.stringify(where)}`, () => {
+    assert.deepEqual(checkCommand(String(cmd), /** @type {any} */ (where)), expected);
+  });
+}
+
+// The directory and the words that `env -C` and `env -S` select, and the GIT_DIR left after `env -u` or `env -i`,
+// in each form a wrapper can reach `env` (direct, `command`, `exec`, `nohup`).
+const AT_TMP = { backlogDir: BACKLOG, cwd: '/tmp' };
+const SET = `GIT_DIR=${BACKLOG}/.git `;
+const ENV_CASES = [
+  // env -C moves the command's directory.
+  ...[
+    `-C ${BACKLOG}`,
+    `-C${BACKLOG}`,
+    `--chdir=${BACKLOG}`,
+    `--chdir ${BACKLOG}`,
+    `-vC ${BACKLOG}`,
+    '-C backlog -v',
+  ].map((opt) => [`env ${opt} git commit -m x`, { backlogDir: BACKLOG, cwd: '/r' }, ['backlog-commit']]),
+  [`env -C /tmp -C ${BACKLOG} git commit -m x`, AT_TMP, ['backlog-commit']],
+  ['env -C .. -C backlog git commit -m x', { backlogDir: BACKLOG, cwd: '/r/x' }, ['backlog-commit']],
+  [`env -C ${BACKLOG} git commit -m x -- a.md`, AT_TMP, []],
+  ['env -C /tmp git commit -m x', IN_BACKLOG, []],
+  ['env -C backlog git commit -m x', { backlogDir: BACKLOG }, []], // relative, no cwd
+  // env -S splits its string into words, and env reads on.
+  ...[
+    `env -S 'git -C ${BACKLOG} commit -m x'`,
+    `env -S'git -C ${BACKLOG} commit -m x'`,
+    `env --split-string='git -C ${BACKLOG} commit -m x'`,
+    `env --split-string 'git -C ${BACKLOG} commit -m x'`,
+    `env -S 'git -C ${BACKLOG}' commit -m x`,
+    `env -S '-C ${BACKLOG} git' commit -m x`,
+    `env -S 'GIT_DIR=${BACKLOG}/.git git' commit -m x`,
+  ].map((cmd) => [cmd, AT_TMP, ['backlog-commit']]),
+  ['env -S \'git commit -m "a b"\'', IN_BACKLOG, ['backlog-commit']],
+  [`env -S 'git -C ${BACKLOG} commit -m x a.md'`, AT_TMP, []],
+  ["env -S 'git commit -m x; ls'", IN_BACKLOG, []], // a shell operator: the guard cannot split it as env does
+  ["env -S 'git commit -m x", IN_BACKLOG, []], // unparseable
+  // env -u and env -i clear a GIT_DIR that a wrapper set; git then finds its repository from its directory.
+  ...[
+    '-u GIT_DIR',
+    '-uGIT_DIR',
+    '--unset=GIT_DIR',
+    '--unset GIT_DIR',
+    '-vu GIT_DIR',
+    '-i',
+    '--ignore-environment',
+    '-',
+    '-iv',
+  ].flatMap((opt) => [
+    [`${SET}env ${opt} git commit -m x`, AT_TMP, ['env-prefix']],
+    [`env ${SET}env ${opt} git commit -m x`, AT_TMP, []],
+    [`${SET}env ${opt} git commit -m x`, IN_BACKLOG, ['env-prefix', 'backlog-commit']],
+  ]),
+  [`${SET}env -u HOME git commit -m x`, AT_TMP, ['env-prefix', 'backlog-commit']],
+  [`env -u GIT_DIR ${SET}git commit -m x`, AT_TMP, ['backlog-commit']], // set again after the unset
+  [`env -i ${SET}git commit -m x`, AT_TMP, ['backlog-commit']],
+  [`GIT_DIR=/tmp/other/.git env -u GIT_DIR git commit -m x`, IN_BACKLOG, ['env-prefix', 'backlog-commit']],
+  // env -C and env -S reach docker, and the command after a cd.
+  ...['-C /tmp docker run x', '--chdir=/tmp docker run x', "-S 'docker' run x", "-S 'docker run x'"].map((rest) => [
+    `env ${rest}`,
+    {},
+    ['docker'],
+  ]),
+  [`cd /tmp && env -C ${BACKLOG} git status`, AT_TMP, ['cd-git']],
+  ["cd /tmp && env -S 'git status'", AT_TMP, ['cd-git']],
+  ["cd /tmp && env -S 'rg x'", AT_TMP, ['cd-search']],
+  ['cd /tmp && env -C /x rg x', AT_TMP, ['cd-search']],
+  // An env option the guard does not know, or one with no value, allows.
+  ['env --frob git commit -m x', IN_BACKLOG, []],
+  ['env -x git commit -m x', IN_BACKLOG, []],
+  ['env --null=1 git commit -m x', IN_BACKLOG, []],
+  ['env -C', IN_BACKLOG, []],
+  ['env --block-signal=INT git commit -m x', IN_BACKLOG, ['backlog-commit']],
+].flatMap(([cmd, where, expected]) =>
+  ['', 'command ', 'exec ', 'nohup '].map((wrapper) => {
+    // A wrapper before the first word: after a leading assignment, it still reaches `env`.
+    const at = String(cmd).startsWith('cd ')
+      ? String(cmd).indexOf('env ')
+      : (/^[A-Za-z_]\w*=\S+ /.exec(String(cmd))?.[0].length ?? 0);
+    return [`${String(cmd).slice(0, at)}${wrapper}${String(cmd).slice(at)}`, where, expected];
+  }),
+);
+
+for (const [cmd, where, expected] of ENV_CASES) {
+  test(`guardClassifiesEnvWrappersAndEffectiveGitDir: ${JSON.stringify(cmd).slice(0, 80)} ${JSON.stringify(where)}`, () => {
     assert.deepEqual(checkCommand(String(cmd), /** @type {any} */ (where)), expected);
   });
 }
