@@ -74,4 +74,7 @@ test("agentList gives the agents of an agent box's with after the overrides, and
   assert.deepEqual(agentList(implement), ['replay', 'claude-opus', 'codex'], "the box's own with");
   assert.deepEqual(agentList(implement, { ...implement.with, agents: ['replay-b'] }), ['replay-b']);
   assert.equal(agentList(nodes.in_unit, { agents: ['replay-b'] }), undefined, 'a box that runs no agent');
+  // A wait box's list runs the session at the box (F-156 D3).
+  const wait = /** @type {any} */ ({ ...implement, step: 'wait', with: { agents: ['replay'] } });
+  assert.deepEqual(agentList(wait), ['replay'], 'a wait box');
 });

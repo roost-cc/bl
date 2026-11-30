@@ -5,7 +5,7 @@
  * Under the backlog lock, the op reads the item's run state as `bl` reads it
  * (`readRunState`). It must be `active`, `interrupted` or `waiting`, at a box.
  * The op then appends `{ at, event: 'outcome', box, outcome, note, by:
- * 'operator' }` to the item's log in one store write, with the `Bl-Flow` and
+ * 'operator' }` (`recordOutcome`) to the item's log in one store write, with the `Bl-Flow` and
  * `Bl-Step` trailers of the box (`flowWrite`), and gives that entry as its
  * record (D-462). It writes nothing in `.bl/`. The store write reads the run
  * state again: when a store write that this process queued before it changed
@@ -18,12 +18,12 @@
  */
 
 import { OUTCOMES } from '../../engine/flow-set.js';
+import { recordOutcome } from '../../engine/outcome.js';
 import { parseRun, readRunState } from '../../engine/run-state.js';
 import { flowWrite } from '../../engine/runner.js';
 import { withLock } from '../../lib/lock.js';
 import { readState } from '../../store/item-json.js';
 import { existingItem } from '../../store/items.js';
-import { now } from '../../store/write.js';
 import LOG_ENTRY_SCHEMA from '../../store/schemas/log-entry.schema.json' with { type: 'json' };
 
 /** The run states, as `readRunState` gives them, that have a box an outcome is for. */
@@ -54,21 +54,12 @@ export const outcome = {
     return withLock(ctx.backlogDir, async () => {
       // The commit message and trailer name the box, so the box is read before the store write.
       const { run, box } = atBox();
-      const entry = {
-        at: now(),
-        event: 'outcome',
-        box,
-        outcome: name,
-        ...(note == null ? {} : { note }),
-        by: 'operator',
-      };
-      await flowWrite(ctx, item.type, `${item.id}: ${box} ${name} (bl outcome)`, box, (w) => {
+      return await flowWrite(ctx, item.type, `${item.id}: ${box} ${name} (bl outcome)`, box, (w) => {
         // A store write that this process queued before this one may have changed the run state.
         const again = atBox().run;
         if (again !== run) throw new Error(`${item.id}: the run state changed to ${again}; no outcome is recorded`);
-        w.log(item.id, entry);
+        return recordOutcome(w, item.id, box, /** @type {string} */ (name), /** @type {string|null} */ (note));
       });
-      return entry;
     });
   },
 };

@@ -2,7 +2,7 @@
  * capacity.js — the `agents` list of a box, and the capacity of its entries
  * (F-141 D7; agents.md, "Agents and capacity", D-74, D-75).
  *
- *   - `agentList(node, args)` gives the list of an `agent` box: `agents` of
+ *   - `agentList(node, args)` gives the list of an `agent` or `wait` box: `agents` of
  *     its `with` after the invocation's overrides (`applyOverrides`,
  *     `engine/overrides.js`, F-152 D4).
  *   - `profileFaults(config, name)` gives the faults of a profile in a list,
@@ -24,6 +24,12 @@ export const AGENT = 'agent';
 const AGENTS = 'agents';
 
 /**
+ * The code steps whose boxes configure an agent session: the `agent` step,
+ * and `wait`, whose `with` is the session at the box (F-156, Decision A1).
+ */
+export const SESSION_STEPS = Object.freeze([AGENT, 'wait']);
+
+/**
  * The profile `name` of `config/agents.yaml`, or `undefined`. Only an own key
  * names a profile, so `constructor` or `__proto__` names none.
  * @param {Configuration} config
@@ -37,13 +43,17 @@ export function profileOf(config, name) {
 
 /**
  * The `agents` list of `node` from `args`, its `with` after the invocation's
- * overrides; `undefined` for a node that runs no agent.
+ * overrides; `undefined` for a node that configures no agent session. An
+ * `agent` box's list runs its step, and a `wait` box's list runs the session
+ * at the box (F-156 D3), so `has_capacity()` in either box's step gate reads it.
  * @param {import('../engine/flow-set.js').Node} node
  * @param {unknown} [args]  the node's `with` as the step gets it; the node's own by default
  * @returns {string[]|undefined}
  */
 export function agentList(node, args = node.with) {
-  return node.step === AGENT ? /** @type {{ agents: string[] }} */ (args).agents : undefined;
+  return SESSION_STEPS.includes(/** @type {string} */ (node.step))
+    ? /** @type {{ agents: string[] }} */ (args).agents
+    : undefined;
 }
 
 /**

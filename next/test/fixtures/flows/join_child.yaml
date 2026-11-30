@@ -18,7 +18,7 @@ subflows:
         success: wait_resolve_conflict
         failure: wait_resolve_conflict
       wait_resolve_conflict:
-        use: wait
+        use: operator_session
         success: resolve_conflict
         failure: { return: failure }
       test_unit:
@@ -38,7 +38,7 @@ subflows:
         success: wait_fix_test_failure
         failure: wait_fix_test_failure
       wait_fix_test_failure:
-        use: wait
+        use: operator_session
         success: fix_test_failure
         failure: { return: failure }
       fast_forward:

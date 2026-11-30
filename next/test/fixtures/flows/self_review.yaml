@@ -31,7 +31,7 @@ subflows:
         success: wait_self_verify
         failure: wait_self_verify
       wait_self_verify: # "The `wait` step" (2026-11-19)
-        use: wait
+        use: operator_session
         success: self_verify # the operator resolved it: run self_verify again
         failure: { return: failure } # the operator chose another route: the caller decides
       findings_closed: # a defined step: assert no open Must or Should finding (defined-steps.yaml)

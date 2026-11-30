@@ -9,9 +9,10 @@
  *   capacity (`firstWithCapacity`). A session with no valid result moves on to
  *   the next entry with capacity while the worktree is unchanged, and is a
  *   crash when the worktree changed or no entry is left (D-120, F-141 D7).
- *   Every session runs in the one directory, which the step removes at its
- *   end. It stages one usage entry per session, so the entries go into the
- *   box's commit (history.md, "Usage log").
+ *   Every session runs in the one directory, which `inSessionDir` removes at
+ *   the step's end; a removal that fails is a warning, not a crash. It stages
+ *   one usage entry per session, so the entries go into the box's commit
+ *   (history.md, "Usage log").
  * - Each session gets the prompt rendered for its profile (`renderPrompt`):
  *   over the record, with `{{#bl}}`, the partials for the profile's adapter
  *   and the locale, the configuration as `config` (D-494), the session's paths
@@ -26,9 +27,9 @@
  * - `runSession` runs one session through the profile's adapter, in the
  *   directory of `prepareSession`, and checks the result with the box's
  *   outcome schema. F-152's session at a `wait` box calls it too (Decision
- *   A2), with `prepareSession` and `renderPrompt`.
- * - `checkAgentBoxes` finds, at start, each name in an `agent` box that the
- *   configuration does not have.
+ *   A2), with `inSessionDir` and `renderPrompt`.
+ * - `checkAgentBoxes` finds, at start, each name in an `agent` or `wait` box
+ *   that the configuration does not have.
  */
 
 import { rmSync, writeFileSync } from 'fs';
@@ -38,10 +39,11 @@ import { AGENT_OUTCOMES } from '../config/load.js';
 import { localeOf, surfaceOf, variantPartial } from '../config/locale.js';
 import { renderAsync } from '../config/template.js';
 import { makeStagingDir } from '../lib/staging.js';
+import { warn } from '../lib/stderr.js';
 import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { now } from '../store/write.js';
-import { AGENT, firstWithCapacity, profileFaults, profileOf } from './capacity.js';
+import { firstWithCapacity, profileFaults, profileOf, SESSION_STEPS } from './capacity.js';
 import { permissionsOf } from './permissions.js';
 import { runStage } from './stage.js';
 import { changed } from './worktrees.js';
@@ -92,7 +94,7 @@ export const EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'm
  * @param {string} box
  * @throws {Error} when a map does not name the type (D-73)
  */
-function fileFor(value, type, what, box) {
+export function fileFor(value, type, what, box) {
   if (typeof value === 'string') return value;
   if (!Object.hasOwn(value, type)) {
     throw new Error(`the ${what} map of ${box} names no file for the item type ${type}`);
@@ -138,7 +140,7 @@ export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaP
  * schema `schemaName` of `config/schemas/` into it (F-154, Decision A3), so
  * that the prompt can name both paths before the session starts. The caller
  * removes `dir` when it is done; when the schema cannot be written, this
- * function removes `dir` before it throws.
+ * function removes `dir` (`removeSessionDir`) before it throws.
  * @param {StepContext} ctx
  * @param {string} schemaName
  * @returns {SessionPaths}
@@ -150,10 +152,44 @@ export function prepareSession(ctx, schemaName) {
   try {
     writeFileSync(schemaPath, JSON.stringify(outcomeSchema.schema));
   } catch (e) {
-    rmSync(dir, { recursive: true, force: true });
+    removeSessionDir(dir);
     throw e;
   }
   return { dir, schemaPath, resultPath: join(dir, 'result.json') };
+}
+
+/**
+ * Remove the session directory `dir`. When the removal fails, it prints a
+ * warning on stderr and does not throw, so the result of the sessions that
+ * ran in `dir`, or the error that ended them, stands (F-156).
+ * @param {string} dir
+ */
+function removeSessionDir(dir) {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch (e) {
+    warn(`bl did not remove the session directory ${dir}: ${/** @type {Error} */ (e).message}`);
+  }
+}
+
+/**
+ * Run `sessions` in a new session directory (`prepareSession`) and give its
+ * result. `removeSessionDir` removes the directory at the end, also after a
+ * crash. The `agent` step and the session at a `wait` box run
+ * their sessions through it (F-154, Decision A3; F-156 D3).
+ * @template T
+ * @param {StepContext} ctx
+ * @param {string} schemaName
+ * @param {(paths: SessionPaths) => Promise<T>} sessions
+ * @returns {Promise<T>}
+ */
+export async function inSessionDir(ctx, schemaName, sessions) {
+  const paths = prepareSession(ctx, schemaName);
+  try {
+    return await sessions(paths);
+  } finally {
+    removeSessionDir(paths.dir);
+  }
 }
 
 /**
@@ -161,9 +197,10 @@ export function prepareSession(ctx, schemaName) {
  * and `config` (D-494) over the record, the box's `choices`, `view`, the
  * session's paths as `session` and the host surface as `surface`. Each
  * `{{> name}}` takes the variant of the partial for the profile's adapter and
- * the locale (F-154, Decision A4).
+ * the locale (F-154, Decision A4). The `agent` step and the session at a
+ * `wait` box render through it (F-156 D3).
  * @param {StepContext} ctx
- * @param {AgentArgs} args
+ * @param {{ prompt: string|Record<string, string>, choices?: string[] }} args  the box's `with`
  * @param {Record<string, unknown>} view  more names for the prompt
  * @param {{ paths: SessionPaths, profile: Profile }} session  `profile` runs the session
  * @returns {Promise<string>}
@@ -227,11 +264,11 @@ export async function runSession(ctx, { profile, prompt, schema, mode, session =
 
 /**
  * Run `bl.pre-agent` once for the item's repos (steps.md, "The stages `bl`
- * calls").
+ * calls"). The `agent` step and the session at a `wait` box run it.
  * @param {StepContext} ctx
  * @throws {Error} when the stage fails, naming the repo and the note
  */
-async function preAgent(ctx) {
+export async function preAgent(ctx) {
   const ran = await runStage(ctx, 'bl.pre-agent', 'pre-agent', ctx.repos);
   if (ran.outcome === 'failure') {
     throw new Error(`bl.pre-agent failed in ${ran.repo}${ran.note === undefined ? '' : `: ${ran.note}`}`);
@@ -241,12 +278,13 @@ async function preAgent(ctx) {
 /**
  * The agent session that `state.json` keeps for the step's box, when its
  * profile is in `agents`; else `null`, and the step starts as for a new box
- * (D-417, F-141 D8).
+ * (D-417, F-141 D8). The session at a `wait` box finds its kept session
+ * through it too (F-156 D3).
  * @param {StepContext} ctx
  * @param {readonly string[]} agents
  * @returns {{ profile: string, id: string }|null}
  */
-function keptSession(ctx, agents) {
+export function keptSession(ctx, agents) {
   const { session } = /** @type {{ session?: { box: string, profile: string, id: string } }} */ (
     readState(ctx, /** @type {import('../store/items.js').Item} */ (itemDir(ctx, ctx.id)))
   );
@@ -272,13 +310,8 @@ export const agent = Object.freeze({
   },
   run: async (ctx, /** @type {AgentArgs} */ args) => {
     const schemaFile = fileFor(args.schema, ctx.type, 'schema', ctx.box);
-    // One directory for every try of the box (F-154, Decision A3), removed also after a crash.
-    const paths = prepareSession(ctx, schemaFile);
-    try {
-      return await runTries(ctx, args, schemaFile, paths);
-    } finally {
-      rmSync(paths.dir, { recursive: true, force: true });
-    }
+    // One directory for every try of the box (F-154, Decision A3).
+    return await inSessionDir(ctx, schemaFile, async (paths) => await runTries(ctx, args, schemaFile, paths));
   },
   interactive: (/** @type {AgentArgs} */ { mode }) => mode === 'interactive',
 });
@@ -352,7 +385,8 @@ async function runTries(ctx, args, schemaFile, paths) {
 const filesOf = (value) => (typeof value === 'string' ? [value] : Object.values(value));
 
 /**
- * The start faults of the `agent` boxes of `flowSet` (F-141 D5): one for each
+ * The start faults of the `agent` and `wait` boxes of `flowSet` (F-141 D5,
+ * F-156 D2): one for each
  * profile that `config/agents.yaml` does not define, each prompt or schema
  * file that does not exist, and each fault that a profile's adapter gives
  * (`faults`), so a missing program is a fault at start (F-154 D2, D-479).
@@ -367,10 +401,11 @@ export function checkAgentBoxes(config, flowSet) {
   const faults = new Map();
   for (const flow of Object.values(flowSet.flows)) {
     for (const node of Object.values(flow.nodes)) {
-      if (node.step !== AGENT) continue;
+      const step = /** @type {string} */ (node.step);
+      if (!SESSION_STEPS.includes(step)) continue;
       const { file, path } = node.source;
       const add = (/** @type {string} */ message) =>
-        faults.set(`${file}\0${path}\0${message}`, { file, path, rule: AGENT, message });
+        faults.set(`${file}\0${path}\0${message}`, { file, path, rule: step, message });
       const args = /** @type {AgentArgs} */ (node.with);
       for (const name of args.agents) for (const fault of profileFaults(config, name)) add(fault);
       for (const name of filesOf(args.prompt)) {

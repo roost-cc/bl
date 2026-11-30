@@ -12,7 +12,8 @@
  * Every lock file bl keeps in a backlog lives under `.bl/` (S-1495), which
  * the backlog's `.gitignore` ignores, so git never sees one: the backlog
  * lock, the session locks, the work unit locks and the report locks in `.bl/lock/` (`LOCK_DIR`,
- * `dirLockPath`), the item locks of the flow engine there too (`itemLockPath`), and the run
+ * `dirLockPath`), the item locks and the item session locks of the flow engine there too
+ * (`itemLockPath`, `sessionLockPath`), and the run
  * locks in `.bl/run/` (`run-lock.js`).
  *
  * It is a kernel lock (`kernel-lock.js`, F-104 K1): the kernel frees it when
@@ -88,6 +89,17 @@ export function dirLockPath(backlogRoot, kind, dir) {
  * @param {string} id
  */
 export const itemLockPath = (backlogRoot, id) => join(backlogRoot, LOCK_DIR, `item-${id}.lock`);
+
+/**
+ * The session lock of the item `id`: `<backlogRoot>/.bl/lock/session-<id>.lock`
+ * (F-156 D3). `bl resume` holds it (`tryLockOnce`) while the interactive
+ * session at the item's wait box runs, so a second `bl resume` refuses. It is
+ * not the item lock: a suspended flow process holds that one meanwhile.
+ *
+ * @param {string} backlogRoot
+ * @param {string} id
+ */
+export const sessionLockPath = (backlogRoot, id) => join(backlogRoot, LOCK_DIR, `session-${id}.lock`);
 
 /**
  * The process that holds the item lock of `id` (F-152 D7): its PID, or

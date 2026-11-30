@@ -3,19 +3,20 @@
 // It is here, not in steps/, because only engine/ may import the runner (the layer rule, F-135 D3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'fs';
+import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { delimiter, join } from 'path';
-import pty from 'node-pty';
 import { ConfigurationFaults } from '../config/check.js';
 import { STEPS } from '../steps/index.js';
 import { itemDir } from '../store/items.js';
 import { fixtureText } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
+import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git, tempRepo } from '../test/helpers/git.js';
-import { noReplayPath, REPLAY_BIN, replayEnv } from '../test/helpers/replay.js';
+import { underPty } from '../test/helpers/pty.js';
+import { noReplayPath, REPLAY_BIN, replayEnv, scriptOf } from '../test/helpers/replay.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -54,23 +55,6 @@ const PROMPT =
  * @param {string[]} [before]
  */
 const script = (match, result, before = []) => scriptOf([[match, [...before, `result: ${result}`]]]);
-
-/**
- * A replay script with one entry per `[match, turns]` of `entries`, each turn as YAML flow text,
- * and the top-level `head` lines before them (for example a `capacity`).
- * @param {Array<[string, string[]]>} entries
- * @param {string[]} [head]
- */
-function scriptOf(entries, head = []) {
-  const path = join(mkTempDir('bl-agent-script-'), 'script.yaml');
-  const lines = entries.flatMap(([match, turns]) => [
-    `  - match: '${match}'`,
-    '    turns:',
-    ...turns.map((turn) => `      - ${turn}`),
-  ]);
-  writeFileSync(path, [...head, 'entries:', ...lines, ''].join('\n'));
-  return path;
-}
 
 /**
  * A backlog with the task flow of `args`, `files` beside it, and one task with `state`; its context
@@ -326,11 +310,16 @@ test("a step gate has_capacity() over a script whose capacity is available: fals
 
 test("a process suspended at a failing has_capacity() step gate wakes at the box's earliest capacity reset (F-152 D3)", async () => {
   const { ctx, id } = await listTask('replay, replay-b', NEXT_FIRST);
-  const resets = new Date(Date.now() + 400).toISOString();
-  const none = scriptOf([['Work', [SUCCESS]]], [`capacity: { available: false, resets_at: '${resets}' }`]);
+  /** The replay script, whose profiles have no capacity, until the reset `resets_at` when it is given. */
+  const noCapacity = (/** @type {string} */ resets_at = 'null') =>
+    scriptOf([['Work', [SUCCESS]]], [`capacity: { available: false, resets_at: ${resets_at} }`]);
+  const none = noCapacity();
   /** @type {any[]} */
   const wakes = [];
   const wake = async (/** @type {any} */ c, /** @type {any} */ suspend) => {
+    // The reset is set at the suspend: the run up to it can take longer than any fixed margin, and
+    // a reset before the start of the wait adds no wake.
+    copyFileSync(noCapacity(`'${new Date(Date.now() + 1000).toISOString()}'`), none);
     wakes.push({ agents: suspend.agents, source: await waitForWake(c, suspend) });
     throw new Error('one wake is enough');
   };
@@ -628,6 +617,40 @@ test("a replay session's prompt takes the partial of the replay adapter and back
   }
 });
 
+test('agent_step_keeps_result_when_cleanup_fails: when the session directory cannot be removed, the box keeps its outcome and usage, a crash keeps its error, and a warning names the directory', async () => {
+  const warning =
+    /^warning: bl did not remove the session directory \S+\/\.bl\/tmp\/agent-\S+: injected removal failure\n$/;
+  const restore = failSessionRemoval();
+  try {
+    for (const [outcome, status] of [
+      ['success', 'done'],
+      ['failure', 'superseded'],
+    ]) {
+      const { ctx, id } = await task();
+      const ran = await stderrOfAsync(() => run(ctx, id, script('Work', `{ outcome: ${outcome}, summary: done }`)));
+      assert.deepEqual(ran.value, { ended: 'stop', status, outcome }, outcome);
+      assert.deepEqual(
+        usageAtHead(ctx, id).map(({ agent }) => agent),
+        ['replay'],
+        outcome,
+      );
+      assert.equal(ran.chunks.filter((line) => line.startsWith('warning:')).length, 1, outcome);
+      assert.match(/** @type {string} */ (ran.chunks.find((line) => line.startsWith('warning:'))), warning);
+      assert.equal(sessionDirs(ctx).length, 1, `${outcome}: the removal failed`);
+    }
+    // A crash: no entry is left after the first session; its error, not the removal's, ends the box.
+    const { ctx, id } = await task();
+    const ran = await stderrOfAsync(() =>
+      run(ctx, id, script('Work', '{ outcome: success, summary: done }', ['exit: 3'])),
+    );
+    assert.equal(/** @type {Error} */ (ran.value).name, 'FlowCrash');
+    assert.match(/** @type {Error} */ (ran.value).message, /no entry of agents gave a valid result/);
+    assert.match(/** @type {string} */ (ran.chunks.find((line) => line.startsWith('warning:'))), warning);
+  } finally {
+    restore();
+  }
+});
+
 // ---- sessions and resume (F-141 D8, D-417) ----
 
 /** The task's state.json at the commit `rev`. */
@@ -779,25 +802,14 @@ test('under a pseudo-terminal, an interactive agent box on replay answers a scri
   ].join(' ');
   const scriptPath = scriptOf([['Work (?<id>T-\\d+)', ["say: 'Looking at {{id}}.'", ask]]]);
   const resultFile = join(mkTempDir('bl-agent-pty-'), 'result.json');
-  const term = pty.spawn(process.execPath, [FLOW_CHILD, ctx.backlogDir, id, 'run', resultFile], {
+  const session = underPty([FLOW_CHILD, ctx.backlogDir, id, 'run', resultFile], {
     env: { ...process.env, ...replayEnv(scriptPath) },
-    cols: 200,
   });
-  let output = '';
-  /** @type {() => void} */
-  let check = () => {};
-  term.onData((data) => {
-    output += data;
-    check();
-  });
-  const exited = new Promise((resolve) => term.onExit(({ exitCode }) => resolve(exitCode)));
-  await new Promise((resolve) => {
-    check = () => output.includes('Ship T-1? [yes/no]') && resolve(undefined);
-    check();
-  });
+  await session.until('Ship T-1? [yes/no]');
+  session.term.write('no\r');
+  const { code, output } = await session.ended();
   assert.match(output, /Looking at T-1\./);
-  term.write('no\r');
-  assert.equal(await exited, 0, output);
+  assert.equal(code, 0, output);
   assert.deepEqual(JSON.parse(readFileSync(resultFile, 'utf8')), {
     ended: 'stop',
     status: 'superseded',

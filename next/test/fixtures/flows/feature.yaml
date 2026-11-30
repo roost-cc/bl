@@ -86,7 +86,7 @@ flows:
         success: wait_deliver_stories
         failure: wait_deliver_stories
       wait_deliver_stories: # "The `wait` step" (2026-11-19)
-        use: wait
+        use: operator_session
         success: deliver_stories # the operator resolved it: run deliver_stories again
         failure: stop # the operator chose another route
       deliver:
@@ -117,7 +117,7 @@ flows:
         success: close_stories
         failure: wait_triage_resolution # the post-condition failed; the operator was in the session
       wait_triage_resolution:
-        use: wait
+        use: operator_session
         success: triage_resolution
         failure: stop
       close_stories:
@@ -132,7 +132,7 @@ flows:
         success: wait_close_stories
         failure: wait_close_stories
       wait_close_stories:
-        use: wait
+        use: operator_session
         success: close_stories
         failure: stop # the feature stays merged
 
@@ -155,7 +155,7 @@ flows:
         success: wait_supersede_stories
         failure: wait_supersede_stories
       wait_supersede_stories:
-        use: wait
+        use: operator_session
         success: supersede_stories
         failure: stop
       supersede_tasks:
@@ -167,6 +167,6 @@ flows:
         success: wait_supersede_tasks
         failure: wait_supersede_tasks
       wait_supersede_tasks:
-        use: wait
+        use: operator_session
         success: supersede_tasks
         failure: stop

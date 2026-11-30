@@ -218,6 +218,16 @@ defined_steps:
 
   # Notify boxes are inline in the flows ("Who sends notifications", bl refactor c60ba84be).
 
+  # ---- every wait box ("The `wait` step"; F-156, Decision A1) ----
+  # The wait step's with: is the interactive session that `bl resume` opens at the box, in its
+  # own terminal (F-156, Decision A2). It is always interactive, so it takes no mode.
+  operator_session:
+    use: wait
+    with:
+      agents: [replay, claude, codex]
+      prompt: operator-session.md
+      schema: operator-session.json
+
 step_gates:
   # "Agents and capacity": a gate on the code step agent holds for every box whose step
   # uses agent ("Where gates are written").

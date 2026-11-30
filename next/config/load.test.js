@@ -768,6 +768,19 @@ test('schema(name) gives the parsed schema and its validate, compiled at load (F
   assert.deepEqual(shown({ outcome: 'failure' }), ['/summary: required']);
 });
 
+test("the fixture backlog has the wait box session's prompt, with its gate section, and schema (F-156 D2)", () => {
+  const config = load(fixture(SHOP_ONLY));
+  assert.match(
+    config.prompt('operator-session.md') ?? assert.fail('no prompt'),
+    /\{\{#gate\}\}[^]*\{\{box\}\}[^]*\{\{#failing\}\}/,
+  );
+  const { validate } = config.schema('operator-session.json') ?? assert.fail('no schema');
+  const shown = (value) => validate(value).map(({ path, rule }) => `${path}: ${rule}`);
+  assert.deepEqual(shown({ outcome: 'failure' }), []);
+  assert.deepEqual(shown({ outcome: 'blocked' }), ['/outcome: enum']);
+  assert.deepEqual(shown({}), ['/outcome: required']);
+});
+
 test('a schema that is not JSON, does not compile, or does not limit a required outcome is a fault that names its file (F-141 D2)', () => {
   const at = (name, text) => ({ ...SHOP_ONLY, [`backlog/config/schemas/${name}`]: text });
   const outcome = (properties, required = ['outcome']) => JSON.stringify({ type: 'object', required, properties });

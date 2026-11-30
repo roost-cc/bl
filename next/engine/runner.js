@@ -69,7 +69,8 @@
  * gate or a wait box has committed its gated or waiting run state and its
  * `flow_end`. With a `wake` option, `runFlow` then keeps the item lock and
  * suspends: it prints `<id>: suspended at <run state>: <failing entries>`
- * (at a wait box, the `bl outcome` that ends the wait), waits for `wake`
+ * (at a wait box, the `bl resume` and the `bl outcome` that end the wait,
+ * F-156 Decision A4), waits for `wake`
  * (`waitForWake`), and runs a new invocation with `resume: true` and the
  * first `by`. The wake checks the item once after its watchers start
  * (`open`), so a change before them wakes the process at once. That
@@ -104,6 +105,7 @@ import { existingItem } from '../store/items.js';
 import { LOG, lastState, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
 import { now, storeWrite } from '../store/write.js';
+import { arrowsFrom, previousOf } from './arrows.js';
 import { bindConditions, engineRecord, hasTerminal } from './conditions.js';
 import { outcomeFor, wayOn } from './continuation.js';
 import { OUTCOMES, STOP } from './flow-set.js';
@@ -187,8 +189,8 @@ async function alertOrReport(id, name, send) {
 /**
  * One store write of an item of the type `type` with the message `message`
  * and the trailers of the flow and, when given, of the box (history.md,
- * "Commit trailers"); the store write adds `Bl-Item`. The runner and
- * `bl outcome` commit through it.
+ * "Commit trailers"); the store write adds `Bl-Item`. The runner,
+ * `bl outcome` and the session at a wait box (`openSession`) commit through it.
  * @template T
  * @param {import('../store/items.js').StoreContext} ctx
  * @param {string} type  the item's type, which names its flow
@@ -205,8 +207,20 @@ export async function flowWrite(ctx, type, message, box, fn) {
   );
 }
 
-/** The node id a return node `<subflow box>/_return_<outcome>` stands for: its subflow box. */
-const subflowBox = (/** @type {string} */ id) => id.slice(0, id.lastIndexOf('/'));
+/**
+ * The flow of the item's type in the flow set. `runFlow` and the session at a
+ * wait box (`openSession`) read it through here, so a configuration that no
+ * longer has the flow gives one error.
+ * @param {EngineContext} ctx
+ * @param {{ id: string, type: string }} item
+ * @returns {import('./flow-set.js').Flow}
+ * @throws {Error} that names the item type, when the flow set has no flow for it
+ */
+export function flowOf(ctx, item) {
+  const flow = ctx.flowSet.flows[item.type];
+  if (flow === undefined) throw new Error(`${item.id}: the item type ${item.type} has no flow`);
+  return flow;
+}
 
 /**
  * Run one flow invocation of the item `id` (D8): from the start box of the
@@ -257,8 +271,7 @@ export async function runFlow(
   },
 ) {
   const item = existingItem(ctx, id);
-  const flow = ctx.flowSet.flows[item.type];
-  if (flow === undefined) throw new Error(`${item.id}: the item type ${item.type} has no flow`);
+  const flow = flowOf(ctx, item);
   if (!resume && !Object.hasOwn(flow.entries, /** @type {string} */ (entry))) {
     throw new Error(`${item.id}: the ${item.type} flow has no entry '${entry}'`);
   }
@@ -291,7 +304,12 @@ export async function runFlow(
     while (suspend !== undefined) {
       const { run, failing } = suspend;
       // The failing entries are printed again only when they changed (D3). A wait box has none.
-      const why = failing.length > 0 ? texts(failing) : `waiting for bl outcome ${item.id} ${OUTCOMES.join('|')}`;
+      // At a wait box, the two ways to end the wait (F-156 Decision A4).
+      const why =
+        failing.length > 0
+          ? texts(failing)
+          : `bl resume ${item.id} on a terminal opens a session, ` +
+            `or bl outcome ${item.id} ${OUTCOMES.join('|')} records the outcome`;
       const report = `${item.id}: suspended at ${run}: ${why}`;
       if (report !== shown) info(report);
       shown = report;
@@ -685,14 +703,14 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
       // Follow the outcome's arrow, and through each return node the arrow of
       // the caller (D-43): a return node is never `active`.
       let from = box;
-      let followed = outcome;
       /** @type {{ ended: string, held?: { box: string, outcome: string }, gated?: FailingEntry[] } | null} */
       let end = null;
       /** @type {string} */
       let next = STOP;
-      for (;;) {
-        const arrow = flow.nodes[from].arrows[followed];
-        if (arrow == null) {
+      for (const walked of arrowsFrom(flow, box, outcome)) {
+        const { arrow, outcome: followed } = walked;
+        ({ from } = walked);
+        if (arrow === undefined) {
           await boxCommit(`${id}: ${box} ${outcome}`, (w) => {
             setState(w, status, `active: ${box}`, { host }, staged);
             w.log(id, { at: now(), event: 'outcome', box, outcome, note: notes.join('; ') || undefined, by });
@@ -715,17 +733,9 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
           }
           status = arrow.status;
         }
-        if (arrow.next === STOP) {
-          end = { ended: STOP };
-          break;
-        }
-        const target = flow.nodes[arrow.next];
-        if (target.kind !== 'return') {
-          next = arrow.next;
-          break;
-        }
-        from = arrow.next;
-        followed = target.outcomes[0];
+        // The walk ends after an arrow to `stop` or to a step node; an arrow to a return node goes on.
+        if (arrow.next === STOP) end = { ended: STOP };
+        else next = arrow.next;
       }
 
       const note = notes.join('; ') || undefined;
@@ -755,9 +765,8 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
         return { result, suspend: { run: ended, failing: gated } };
       }
       // The arrow out of a return node is its caller's arrow, so the flow
-      // comes from the subflow box, outside the subflow: an arrow back to the
-      // subflow's first node enters it again (Decision A4).
-      previous = flow.nodes[from].kind === 'return' ? subflowBox(from) : from;
+      // comes from the subflow box, outside the subflow (Decision A4).
+      previous = previousOf(flow, from);
       last = outcome;
       box = next;
     } catch (error) {

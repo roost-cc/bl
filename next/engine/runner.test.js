@@ -1829,7 +1829,9 @@ test("a flow that reaches self_check's wait_fix commits waiting: <box> and its f
   });
   const { runs, wake } = recordingWake();
   const run = suspending(t, ctx, { id, entry: 'deliver', catalogue, wake });
-  const suspended = `${id}: suspended at waiting: ${WAIT_FIX}: waiting for bl outcome ${id} success|failure`;
+  const suspended =
+    `${id}: suspended at waiting: ${WAIT_FIX}: bl resume ${id} on a terminal opens a session, ` +
+    `or bl outcome ${id} success|failure records the outcome`;
   await until('the wait', () => runs.length === 1);
   assert.deepEqual(stateOf(ctx, id), { status: 'in_progress', run: `waiting: ${WAIT_FIX}` });
   const { at, ...end } = logOf(ctx, id).at(-1);

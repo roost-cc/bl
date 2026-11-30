@@ -27,7 +27,7 @@ subflows:
         success: wait_fix_test_failure
         failure: wait_fix_test_failure
       wait_fix_test_failure:
-        use: wait
+        use: operator_session
         success: fix_test_failure # the operator resolved it: run fix_test_failure again
         failure: { return: failure } # the operator chose another route
       self_review:
@@ -45,6 +45,6 @@ subflows:
         success: wait_fix
         failure: wait_fix
       wait_fix:
-        use: wait
+        use: operator_session
         success: fix # the operator resolved it: run fix again
         failure: { return: failure } # the operator chose another route

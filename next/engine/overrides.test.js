@@ -7,6 +7,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { agent } from '../steps/agent.js';
+import { agentList } from '../steps/capacity.js';
+import { wait } from '../steps/wait.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
@@ -36,6 +38,25 @@ test('an override with steps replaces the with key in the boxes of the defined s
   );
   assert.deepEqual(nodes.implement.with.agents, ['replay', 'claude-opus', 'codex'], 'the node is not changed');
   assert.equal(applyOverrides(nodes.refine, only, CATALOGUE), nodes.refine.with, 'another defined step');
+});
+
+test("an override of agents for operator_session replaces the agents of a wait box's session (F-156 D2)", () => {
+  const catalogue = { ...CATALOGUE, wait };
+  const { config, flowSet } = engineBacklog({}, undefined, catalogue);
+  const flow = flowSet.flows.story;
+  const node = flow.nodes['deliver/self_check/wait_fix'];
+  assert.equal(node.defined, 'operator_session');
+  const override = [{ sets: 'agents', value: ['replay'], steps: ['operator_session'] }];
+  assert.deepEqual(applyOverrides(node, override, catalogue), { ...node.with, agents: ['replay'] });
+  assert.deepEqual(node.with.agents, ['replay', 'claude', 'codex'], 'the node is not changed');
+  assert.deepEqual(agentList(node, applyOverrides(node, override, catalogue)), ['replay'], "the session's list");
+  // The profiles of the override are checked at each wait box as at an agent box.
+  const nobody = [{ sets: 'agents', value: ['nobody'], steps: ['operator_session'] }];
+  const messages = overrideFaults(config, flow, catalogue, nobody).map((f) => f.message);
+  assert.ok(messages.length > 0);
+  for (const message of messages) {
+    assert.equal(message, "the override of with.agents: the profile 'nobody' is not in config/agents.yaml");
+  }
 });
 
 test('an override without steps applies to every box whose step has the property in its with schema', () => {

@@ -174,6 +174,12 @@ test("bl-next outcome on a waiting item wakes its suspended process, which follo
     ['outcome', 'flow_start', 'flow_end'],
   );
   assert.ok(
-    run.lines().includes(`${id}: suspended at waiting: wait_implement: waiting for bl outcome ${id} success|failure`),
+    run
+      .lines()
+      .includes(
+        `${id}: suspended at waiting: wait_implement: bl resume ${id} on a terminal opens a session, ` +
+          `or bl outcome ${id} success|failure records the outcome`,
+      ),
+    run.lines().join('\n'),
   );
 });
