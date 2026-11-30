@@ -3,7 +3,7 @@
 // It is here, not in steps/, because only engine/ may import the runner (the layer rule, F-135 D3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'fs';
+import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { delimiter, join } from 'path';
 import { ConfigurationFaults } from '../config/check.js';
@@ -309,11 +309,16 @@ test("a step gate has_capacity() over a script whose capacity is available: fals
 
 test("a process suspended at a failing has_capacity() step gate wakes at the box's earliest capacity reset (F-152 D3)", async () => {
   const { ctx, id } = await listTask('replay, replay-b', NEXT_FIRST);
-  const resets = new Date(Date.now() + 400).toISOString();
-  const none = scriptOf([['Work', [SUCCESS]]], [`capacity: { available: false, resets_at: '${resets}' }`]);
+  /** The replay script, whose profiles have no capacity, until the reset `resets_at` when it is given. */
+  const noCapacity = (/** @type {string} */ resets_at = 'null') =>
+    scriptOf([['Work', [SUCCESS]]], [`capacity: { available: false, resets_at: ${resets_at} }`]);
+  const none = noCapacity();
   /** @type {any[]} */
   const wakes = [];
   const wake = async (/** @type {any} */ c, /** @type {any} */ suspend) => {
+    // The reset is set at the suspend: the run up to it can take longer than any fixed margin, and
+    // a reset before the start of the wait adds no wake.
+    copyFileSync(noCapacity(`'${new Date(Date.now() + 1000).toISOString()}'`), none);
     wakes.push({ agents: suspend.agents, source: await waitForWake(c, suspend) });
     throw new Error('one wake is enough');
   };
