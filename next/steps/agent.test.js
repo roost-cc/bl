@@ -13,9 +13,11 @@ import { KINDS } from '../config/kinds.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
+import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { faultLines, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { tempRepo } from '../test/helpers/git.js';
+import { stderrOf } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { agent, agentRunOf, checkAgentBoxes, EFFORT_LEVELS, prepareSession, renderPrompt } from './agent.js';
 import { STEPS } from './index.js';
@@ -191,6 +193,22 @@ test('prepareSession writes the schema into a new directory, and removes the dir
     readdirSync(join(backlogDir, '.bl', 'tmp')).filter((name) => name.startsWith('agent-')),
     [],
   );
+});
+
+test('prepareSession_keeps_write_error_when_cleanup_fails: when the directory cannot be removed after the schema write fails, the write error stands and a warning names the directory', () => {
+  const backlogDir = mkTempDir('bl-prepare-');
+  const ctx = /** @type {any} */ ({ backlogDir, config: { schema: () => ({ schema: { n: 1n } }) } });
+  const restore = failSessionRemoval();
+  try {
+    const { chunks } = stderrOf(() => assert.throws(() => prepareSession(ctx, 's.json'), TypeError));
+    assert.equal(chunks.length, 1);
+    assert.match(
+      chunks[0],
+      /^warning: bl did not remove the session directory \S+\/\.bl\/tmp\/agent-\S+: injected removal failure\n$/,
+    );
+  } finally {
+    restore();
+  }
 });
 
 test("renderPrompt picks each partial's variant for the profile's adapter and the locale, the operator's over the shop's, and adds session and surface", async () => {

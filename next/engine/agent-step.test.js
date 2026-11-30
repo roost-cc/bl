@@ -12,6 +12,7 @@ import { itemDir } from '../store/items.js';
 import { fixtureText } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
+import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git, tempRepo } from '../test/helpers/git.js';
 import { underPty } from '../test/helpers/pty.js';
@@ -613,6 +614,40 @@ test("a replay session's prompt takes the partial of the replay adapter and back
     const { ctx, id } = await task(undefined, { backlogYaml: `locale: ${locale}\nrepos: {}\n`, files: partials });
     const result = await run(ctx, id, script(`^Work ${want}\\n$`, '{ outcome: success, summary: done }'));
     assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' }, locale);
+  }
+});
+
+test('agent_step_keeps_result_when_cleanup_fails: when the session directory cannot be removed, the box keeps its outcome and usage, a crash keeps its error, and a warning names the directory', async () => {
+  const warning =
+    /^warning: bl did not remove the session directory \S+\/\.bl\/tmp\/agent-\S+: injected removal failure\n$/;
+  const restore = failSessionRemoval();
+  try {
+    for (const [outcome, status] of [
+      ['success', 'done'],
+      ['failure', 'superseded'],
+    ]) {
+      const { ctx, id } = await task();
+      const ran = await stderrOfAsync(() => run(ctx, id, script('Work', `{ outcome: ${outcome}, summary: done }`)));
+      assert.deepEqual(ran.value, { ended: 'stop', status, outcome }, outcome);
+      assert.deepEqual(
+        usageAtHead(ctx, id).map(({ agent }) => agent),
+        ['replay'],
+        outcome,
+      );
+      assert.equal(ran.chunks.filter((line) => line.startsWith('warning:')).length, 1, outcome);
+      assert.match(/** @type {string} */ (ran.chunks.find((line) => line.startsWith('warning:'))), warning);
+      assert.equal(sessionDirs(ctx).length, 1, `${outcome}: the removal failed`);
+    }
+    // A crash: no entry is left after the first session; its error, not the removal's, ends the box.
+    const { ctx, id } = await task();
+    const ran = await stderrOfAsync(() =>
+      run(ctx, id, script('Work', '{ outcome: success, summary: done }', ['exit: 3'])),
+    );
+    assert.equal(/** @type {Error} */ (ran.value).name, 'FlowCrash');
+    assert.match(/** @type {Error} */ (ran.value).message, /no entry of agents gave a valid result/);
+    assert.match(/** @type {string} */ (ran.chunks.find((line) => line.startsWith('warning:'))), warning);
+  } finally {
+    restore();
   }
 });
 

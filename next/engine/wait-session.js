@@ -8,10 +8,11 @@
  * item lock meanwhile. The session is the box's `wait` step `with`: its
  * `agents`, `prompt` and `schema` (Decision A1), after the overrides
  * (`applyOverrides`). It runs `bl.pre-agent`, finds the kept session or the
- * first entry with capacity, makes the session directory (`prepareSession`),
+ * first entry with capacity, runs in a session directory (`inSessionDir`),
  * renders the prompt for the profile, and runs the agent as the `agent` step
- * does, through the same functions (`steps/agent.js`). It removes the
- * directory at its end. The run state stays `waiting: <box>` while it runs.
+ * does, through the same functions (`steps/agent.js`). `inSessionDir` removes
+ * the directory at the end; a removal that fails is a warning, and the result
+ * stands. The run state stays `waiting: <box>` while it runs.
  *
  *   1. With an override fault (`overrideFaults`, as `runFlow`), or with no
  *      terminal, it refuses and writes nothing.
@@ -46,12 +47,11 @@
  * (F-152 D3, D5).
  */
 
-import { rmSync } from 'fs';
 import { ConfigurationFaults } from '../config/check.js';
 import { ensureLockDir, sessionLockPath } from '../lib/lock.js';
 import { release, tryLockOnce } from '../lib/kernel-lock.js';
 import { info } from '../lib/stderr.js';
-import { fileFor, keptSession, preAgent, prepareSession, renderPrompt, runSession } from '../steps/agent.js';
+import { fileFor, inSessionDir, keptSession, preAgent, renderPrompt, runSession } from '../steps/agent.js';
 import { agentList, firstWithCapacity, profileOf } from '../steps/capacity.js';
 import { repoContexts as itemRepoContexts } from '../steps/worktrees.js';
 import { readState } from '../store/item-json.js';
@@ -180,10 +180,8 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
     /** @type {import('../adapters/index.js').Usage[]} the usage of each run, in order */
     const usages = [];
     // One session directory for every run of the session (F-154, Decision A3), removed also after a crash.
-    const paths = prepareSession(step, schema);
     /** @type {'success'|'failure'|null} */
-    let outcome;
-    try {
+    const outcome = await inSessionDir(step, schema, async (paths) => {
       /** Run the agent session, a new one or the session `sessionId`, with the prompt rendered over `view`. */
       const run = async (/** @type {Record<string, unknown>} */ view) => {
         const prompt = await renderPrompt(step, args, view, { paths, profile: entry });
@@ -203,18 +201,17 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
         result === 'success' && awaitsOutcome()
           ? await nextGate(ctx, item, flow, box, { catalogue, overrides, repoContexts })
           : null;
-      outcome = await run({});
+      let result = await run({});
       // D-416 (Decision A3): while the step gate after the success arrow fails, the same session goes
       // on with the failing entries in its prompt. A run with no valid result keeps the earlier success.
-      for (let gate = await gateAfter(outcome); gate !== null;) {
+      for (let gate = await gateAfter(result); gate !== null;) {
         const again = await run({ gate });
         if (again === null) break;
-        outcome = again;
+        result = again;
         gate = await gateAfter(again);
       }
-    } finally {
-      rmSync(paths.dir, { recursive: true, force: true });
-    }
+      return result;
+    });
     /** @type {Record<string, unknown>[]} */
     const records = [];
     let recorded = false;
