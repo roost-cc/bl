@@ -15,7 +15,7 @@ import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
 import { underPty } from '../test/helpers/pty.js';
-import { replayEnv, repromptingReplay, scriptOf } from '../test/helpers/replay.js';
+import { replayEnv, replaySessions, scriptOf } from '../test/helpers/replay.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { recordOutcome } from './outcome.js';
 import { flowWrite, runFlow } from './runner.js';
@@ -433,8 +433,14 @@ test('openSession_does_not_complete_a_later_wait_at_the_same_box: after bl outco
   for (const [flow, prompt, script, answer, outcome, logged] of cases) {
     const name = `${flow === LOOP_FLOW ? 'loop' : 'gated loop'}: session ${outcome}, bl outcome ${logged}`;
     const { ctx, id } = await waitingTask('replay', /** @type {string} */ (flow));
-    const replay = repromptingReplay(scriptOf([[/** @type {string} */ (prompt), [/** @type {string} */ (script)]]]));
-    const session = sessionUnderPty(ctx, id, replay.env);
+    // The second entry answers any prompt, so a session that bl reopened would answer from it.
+    const env = replayEnv(
+      scriptOf([
+        [/** @type {string} */ (prompt), [/** @type {string} */ (script)]],
+        ['[\\s\\S]', [result('failure')]],
+      ]),
+    );
+    const session = sessionUnderPty(ctx, id, env);
     await session.until('Ship it? [yes/no]');
     await flowWrite(ctx, 'task', `${id}: hold ${logged} (bl outcome)`, 'hold', (w) =>
       recordOutcome(w, id, 'hold', /** @type {string} */ (logged)),
@@ -447,7 +453,8 @@ test('openSession_does_not_complete_a_later_wait_at_the_same_box: after bl outco
     const { code, output, result: given } = await session.ended();
     assert.equal(code, 0, output);
     assert.equal(given.error, undefined, `${name}: ${output}`);
-    assert.equal(replay.calls().length, 1, `${name}: no gate check reopened the session`);
+    const entries = Object.values(replaySessions(env)).map((record) => record?.entry);
+    assert.deepEqual(entries, [0], `${name}: no gate check reopened the session`);
     // The wait ended with the outcome of bl outcome, and the flow went on from it.
     const expected = {
       outcome,
@@ -478,14 +485,16 @@ test('when the step gate after the success arrow fails, the same session goes on
   const fix = `run: [sh, -c, 'printf "# Fixed\\n" > ${doc} && git -c user.name=t -c user.email=t@t commit -qam fix']`;
   // Only the title entry of check's gate fails: the status is ready, as hold's success arrow sets
   // it, and has_capacity() reads the agents of look.
-  const replay = repromptingReplay(scriptOf([FIRST, [gatePrompt([FIXED]), [fix, result('success')]]]));
-  const { code, output, result: given } = await sessionUnderPty(ctx, id, replay.env).ended();
+  const env = replayEnv(scriptOf([FIRST, [gatePrompt([FIXED]), [fix, result('success')]]]));
+  const { code, output, result: given } = await sessionUnderPty(ctx, id, env).ended();
   assert.equal(code, 0, output);
   assert.equal(given.error, undefined, output);
   assert.deepEqual(withoutAt(given), { ...recordedResult('success'), records: twoRunsThen(id, 'success') });
-  // The same agent session: started once, then resumed with the gate in its prompt.
-  const [started, resumed, ...more] = replay.calls();
-  assert.deepEqual([started.slice(0, 1), resumed.slice(0, 2), more], [['--session-id'], ['--resume', started[1]], []]);
+  // The same agent session: one session id, whose record the resume with the gate in its prompt
+  // replaced with a record of the gate entry (the replay README, "Sessions and resume", rule 5).
+  assert.deepEqual(Object.values(replaySessions(env)), [
+    { entry: 1, vars: {}, done: ['0', '1'], answers: {}, result: { outcome: 'success', summary: 'done' } },
+  ]);
   // The resumed session's prompt matched its entry, whose turns ran.
   assert.equal(fileAt(ctx, id, 'index.md'), '# Fixed');
   assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold' });
@@ -496,10 +505,10 @@ test('when the step gate after the success arrow fails, the same session goes on
 
 test("the gate check reads the agents that the overrides give the next box, and the resumed session's failure is recorded", async () => {
   const { ctx, id } = await waitingTask('replay', GATED_FLOW);
-  const replay = repromptingReplay(scriptOf([FIRST, [gatePrompt([FIXED, 'has_capacity()']), [result('failure')]]]));
+  const env = replayEnv(scriptOf([FIRST, [gatePrompt([FIXED, 'has_capacity()']), [result('failure')]]]));
   // The override applies to look only (its defined step), not to hold, whose session still runs replay.
   const overrides = [{ sets: 'agents', value: ['offline'], steps: ['looking'] }];
-  const { code, output, result: given } = await sessionUnderPty(ctx, id, replay.env, overrides).ended();
+  const { code, output, result: given } = await sessionUnderPty(ctx, id, env, overrides).ended();
   assert.equal(code, 0, output);
   assert.deepEqual(withoutAt(given), { ...recordedResult('failure'), records: twoRunsThen(id, 'failure') });
   assert.equal(linesAt(ctx, id, 'log.jsonl').at(-1).outcome, 'failure');
@@ -508,8 +517,8 @@ test("the gate check reads the agents that the overrides give the next box, and 
 test('a resumed session with no new result records the earlier success, and the invocation that follows it ends at gated before: <box>', async () => {
   const { ctx, id } = await waitingTask('replay', GATED_FLOW);
   const log = join(mkTempDir('bl-session-log-'), 'log');
-  const replay = repromptingReplay(scriptOf([FIRST, [gatePrompt([FIXED]), [logTurn(log, 'resumed'), 'exit: 3']]]));
-  const { code, output, result: given } = await sessionUnderPty(ctx, id, replay.env).ended();
+  const env = replayEnv(scriptOf([FIRST, [gatePrompt([FIXED]), [logTurn(log, 'resumed'), 'exit: 3']]]));
+  const { code, output, result: given } = await sessionUnderPty(ctx, id, env).ended();
   assert.equal(code, 0, output);
   assert.equal(readFileSync(log, 'utf8'), 'resumed\n', 'the resumed session ran, with the gate in its prompt');
   assert.deepEqual(withoutAt(given), { ...recordedResult('success'), records: twoRunsThen(id, 'success') });
@@ -561,8 +570,7 @@ test('openSession_records_result_when_cleanup_fails: when the session directory 
   ];
   for (const [name, flow, script, fields, records] of cases) {
     const { ctx, id } = await waitingTask('replay', /** @type {string} */ (flow));
-    const replay = repromptingReplay(scriptOf(/** @type {any} */ (script)));
-    const env = { ...replay.env, BL_TEST_FAIL_SESSION_REMOVAL: '1' };
+    const env = { ...replayEnv(scriptOf(/** @type {any} */ (script))), BL_TEST_FAIL_SESSION_REMOVAL: '1' };
     const { code, output, result: given } = await sessionUnderPty(ctx, id, env).ended();
     assert.equal(code, 0, output);
     assert.equal(given.error, undefined, `${name}: ${output}`);

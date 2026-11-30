@@ -8,8 +8,9 @@
  * then tests against the same `replay`.
  */
 
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, readdirSync, realpathSync, writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
+import { scriptState } from 'replay/src/state.js';
 import { mkTempDir } from './tempdir.js';
 
 /** The directory that `npm ci` installs `replay` in. */
@@ -53,48 +54,23 @@ export function scriptOf(entries, head = []) {
 }
 
 /**
- * The variables of `replayEnv(script)`, with a `replay` first on the `PATH`
- * that stands for an agent which takes a new prompt when a finished session
- * resumes, as the step-gate check of a wait box's session needs (D-416, F-156
- * D4). `replay --resume <id>` of a session that has its result gives that
- * result again and reads no prompt (the `replay` README, "Sessions and
- * resume"). So this `replay` runs each `--resume <id>` as a new session,
- * `--session-id <id>.<n>` with the prompt on stdin, which matches the next
- * entry of the script; it passes every other call through. `calls()` gives
- * the arguments of each session call, in order (`capacity` calls are left out).
- * @param {string} script  the path of the replay script
- * @returns {{ env: ReturnType<typeof replayEnv>, calls: () => string[][] }}
+ * The session records that `replay` keeps for the script of `env`, by session
+ * id: the files `sessions/<id>.json` in the script's state directory (the
+ * `replay` README, "State" and "Sessions and resume"). `scriptState`, the one
+ * module of `replay` that owns that directory, gives its path and reads each
+ * record.
+ * @param {{ REPLAY_STATE: string, REPLAY_SCRIPT: string }} env  the variables of `replayEnv`
+ * @returns {Record<string, import('replay/src/state.js').SessionRecord | null>}
  */
-export function repromptingReplay(script) {
-  const env = replayEnv(script);
-  const dir = mkTempDir('bl-replay-reprompt-');
-  const log = join(dir, 'calls');
-  const program = join(dir, PROGRAM);
-  const body = [
-    `#!${process.execPath}`,
-    "const { appendFileSync, existsSync, readFileSync } = require('fs');",
-    "const { spawnSync } = require('child_process');",
-    `const log = ${JSON.stringify(log)};`,
-    'const args = process.argv.slice(2);',
-    "if (args[0] !== 'capacity') {",
-    "  const n = existsSync(log) ? readFileSync(log, 'utf8').split('\\n').length : 1;",
-    "  appendFileSync(log, JSON.stringify(args) + '\\n');",
-    "  const at = args.indexOf('--resume');",
-    "  if (at !== -1) args.splice(at, 2, '--session-id', `${args[at + 1]}.${n}`);",
-    '}',
-    `const ran = spawnSync(${JSON.stringify(join(REPLAY_BIN, PROGRAM))}, args, { stdio: 'inherit' });`,
-    'process.exitCode = ran.status ?? 1;',
-  ].join('\n');
-  writeFileSync(program, `${body}\n`);
-  chmodSync(program, 0o755);
-  const calls = () =>
-    existsSync(log)
-      ? readFileSync(log, 'utf8')
-          .split('\n')
-          .filter(Boolean)
-          .map((line) => JSON.parse(line))
-      : [];
-  return { env: { ...env, PATH: `${dir}${delimiter}${env.PATH}` }, calls };
+export function replaySessions(env) {
+  const state = scriptState(realpathSync(env.REPLAY_SCRIPT), env);
+  const dir = join(state.dir, 'sessions');
+  const ids = existsSync(dir)
+    ? readdirSync(dir)
+        .filter((name) => name.endsWith('.json'))
+        .map((name) => name.slice(0, -'.json'.length))
+    : [];
+  return Object.fromEntries(ids.map((id) => [id, state.readSession(id)]));
 }
 
 /**
