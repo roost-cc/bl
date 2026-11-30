@@ -7,10 +7,11 @@
  * terminal, outside the flow process: a suspended flow process may hold the
  * item lock meanwhile. The session is the box's `wait` step `with`: its
  * `agents`, `prompt` and `schema` (Decision A1), after the overrides
- * (`applyOverrides`). It renders the prompt, runs `bl.pre-agent`, finds the
- * kept session, and runs the agent as the `agent` step does, through the same
- * functions (`steps/agent.js`). The run state stays `waiting: <box>` while it
- * runs.
+ * (`applyOverrides`). It runs `bl.pre-agent`, finds the kept session or the
+ * first entry with capacity, makes the session directory (`prepareSession`),
+ * renders the prompt for the profile, and runs the agent as the `agent` step
+ * does, through the same functions (`steps/agent.js`). It removes the
+ * directory at its end. The run state stays `waiting: <box>` while it runs.
  *
  *   1. With an override fault (`overrideFaults`, as `runFlow`), or with no
  *      terminal, it refuses and writes nothing.
@@ -45,12 +46,13 @@
  * (F-152 D3, D5).
  */
 
+import { rmSync } from 'fs';
 import { ConfigurationFaults } from '../config/check.js';
 import { ensureLockDir, sessionLockPath } from '../lib/lock.js';
 import { release, tryLockOnce } from '../lib/kernel-lock.js';
 import { info } from '../lib/stderr.js';
-import { fileFor, keptSession, preAgent, renderPrompt, runSession } from '../steps/agent.js';
-import { agentList, firstWithCapacity } from '../steps/capacity.js';
+import { fileFor, keptSession, preAgent, prepareSession, renderPrompt, runSession } from '../steps/agent.js';
+import { agentList, firstWithCapacity, profileOf } from '../steps/capacity.js';
 import { repoContexts as itemRepoContexts } from '../steps/worktrees.js';
 import { readState } from '../store/item-json.js';
 import { LOG, STATE_EVENTS, lastState, readJsonl } from '../store/jsonl.js';
@@ -161,7 +163,6 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
         });
       },
     });
-    const text = await renderPrompt(step, args);
     await preAgent(step);
     const kept = keptSession(step, agents);
     let profile = kept?.profile;
@@ -173,29 +174,46 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       }
       profile = name;
     }
+    const entry = /** @type {import('../adapters/index.js').Profile} */ (profileOf(ctx.config, profile));
     const schema = fileFor(args.schema, type, 'schema', box);
     sessionId = kept?.id ?? null;
     /** @type {import('../adapters/index.js').Usage[]} the usage of each run, in order */
     const usages = [];
-    /** Run the agent session, a new one or the session `sessionId`, with the prompt `prompt`. */
-    const run = async (/** @type {string} */ prompt) => {
-      const ended = await runSession(step, { profile, prompt, schema, mode: 'interactive', session: sessionId });
-      usages.push(ended.usage);
-      return ended.outcome;
-    };
-    /** The failing step gate after a `success` of the session, while the item still waits. */
-    const gateAfter = async (/** @type {string|null} */ result) =>
-      result === 'success' && awaitsOutcome()
-        ? await nextGate(ctx, item, flow, box, { catalogue, overrides, repoContexts })
-        : null;
-    let outcome = await run(text);
-    // D-416 (Decision A3): while the step gate after the success arrow fails, the same session goes
-    // on with the failing entries in its prompt. A run with no valid result keeps the earlier success.
-    for (let gate = await gateAfter(outcome); gate !== null;) {
-      const again = await run(await renderPrompt(step, args, { gate }));
-      if (again === null) break;
-      outcome = again;
-      gate = await gateAfter(again);
+    // One session directory for every run of the session (F-154, Decision A3), removed also after a crash.
+    const paths = prepareSession(step, schema);
+    /** @type {'success'|'failure'|null} */
+    let outcome;
+    try {
+      /** Run the agent session, a new one or the session `sessionId`, with the prompt rendered over `view`. */
+      const run = async (/** @type {Record<string, unknown>} */ view) => {
+        const prompt = await renderPrompt(step, args, view, { paths, profile: entry });
+        const ended = await runSession(step, {
+          profile,
+          prompt,
+          schema,
+          mode: 'interactive',
+          session: sessionId,
+          paths,
+        });
+        usages.push(ended.usage);
+        return ended.outcome;
+      };
+      /** The failing step gate after a `success` of the session, while the item still waits. */
+      const gateAfter = async (/** @type {string|null} */ result) =>
+        result === 'success' && awaitsOutcome()
+          ? await nextGate(ctx, item, flow, box, { catalogue, overrides, repoContexts })
+          : null;
+      outcome = await run({});
+      // D-416 (Decision A3): while the step gate after the success arrow fails, the same session goes
+      // on with the failing entries in its prompt. A run with no valid result keeps the earlier success.
+      for (let gate = await gateAfter(outcome); gate !== null;) {
+        const again = await run({ gate });
+        if (again === null) break;
+        outcome = again;
+        gate = await gateAfter(again);
+      }
+    } finally {
+      rmSync(paths.dir, { recursive: true, force: true });
     }
     /** @type {Record<string, unknown>[]} */
     const records = [];
