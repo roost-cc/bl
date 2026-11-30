@@ -18,6 +18,8 @@ import { itemDir } from '../../store/items.js';
 import { now, storeWrite } from '../../store/write.js';
 import { fixtureText } from '../../test/helpers/config-fixture.js';
 import { createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { withEnv } from '../../test/helpers/env.js';
+import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { git } from '../../test/helpers/git.js';
 import { underPty } from '../../test/helpers/pty.js';
@@ -142,7 +144,8 @@ test('bl-next resume --agent <profile> replaces the agents of the defined step o
   const { catalogue, seen } = recordingAgents();
   const ctx = backlog(catalogue);
   const id = await story(ctx, { status: 'in_progress', run: 'active: implement', host: hostname() });
-  await resume(ctx, id, '--agent', 'claude');
+  // The override's profile is checked at the start: a fake claude is on the PATH (D-479).
+  await withEnv({ PATH: fakeAgentPath('claude') }, () => resume(ctx, id, '--agent', 'claude'));
   const { nodes } = ctx.flowSet.flows.story;
   const implement = seen.filter(([box]) => nodes[box].defined === 'implement');
   assert.deepEqual(

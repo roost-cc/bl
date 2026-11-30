@@ -59,9 +59,8 @@ export function agentList(node, args = node.with) {
 /**
  * The faults of the profile `name` in an `agents` list: one when
  * `config/agents.yaml` does not define it, else each fault that its adapter
- * gives (`faults`). A profile whose adapter is not built yet has none: the
- * step crashes on it (F-141 D3). `checkAgentBoxes` and `overrideFaults` both
- * use it, so a box's list and an override's list take the same faults.
+ * gives (`faults`). `checkAgentBoxes` and `overrideFaults` both use it, so a
+ * box's list and an override's list take the same faults.
  * @param {Configuration} config
  * @param {string} name
  * @returns {string[]}

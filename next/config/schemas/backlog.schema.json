@@ -14,6 +14,14 @@
       "type": "string",
       "description": "The language of the notification texts: `bl` uses `config/templates/<language>.yaml` (views.md, D-473; F-140 D2)."
     },
+    "locale": {
+      "type": "string",
+      "description": "The locale of the agent prompts, for example `de_CH`: a prompt's `{{> name}}` takes `<name>.<adapter>.<locale>` and the other variants first (F-154, Decision A4). Without it, `BL_LOCALE`, `LC_ALL` or `LANG` gives the locale."
+    },
+    "surface": {
+      "type": "string",
+      "description": "The host surface of an agent session, for example `claude-code`: a prompt sees it as `surface` (F-154, Decision A4). Without it, `BL_SURFACE` gives it, else `claude-code` when `CLAUDECODE=1`."
+    },
     "repos": {
       "type": "object",
       "description": "Repo name to the repo's own entry, which the layers apply over the top level for work in that repo. A repo entry's `plugin_registry` defines only stages, and no `bl.notify`: shop steps, shop predicates and channels come from the top-level layers (steps.md, \"Plugins\", D-82; F-140 Decision A1).",

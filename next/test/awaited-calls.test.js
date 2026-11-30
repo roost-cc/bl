@@ -38,6 +38,9 @@ const EXCEPTIONS = new Map([
   ],
   // A suspended process wakes at the first source, while its checks may still run (F-152 D3).
   ['engine/wake.js checks', "waitForWake's checks: Promise.race awaits them with the wake, so the first wake wins"],
+  // A headless codex session's thread id is read from its event stream while it runs (F-154 D6).
+  ['adapters/codex.js launched', 'Promise.allSettled awaits the session with the follower of its event stream'],
+  ['adapters/codex.js recordThread', 'Promise.allSettled awaits the follower of the event stream with the session'],
 ]);
 
 const isFunction = (n) => /Function/.test(n.type);

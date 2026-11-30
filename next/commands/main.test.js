@@ -11,6 +11,7 @@ import { delimiter, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { ALERTS, ALERTS_PATH, TEMPLATES, TEMPLATES_PATH } from '../test/helpers/config-fixture.js';
 import { createItems } from '../test/helpers/engine-backlog.js';
+import { fakeAgent, fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { fakeTmux, renamedTitles } from '../test/helpers/fake-tmux.js';
 import { git } from '../test/helpers/git.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
@@ -339,12 +340,16 @@ test('bl-next exits 1 on a flow set with a missing arrow, with the fault on stde
 /** bl-next with the fake steps of the uTop flow set; its agent step stages a usage entry. */
 const WITH_UTOP_STEPS = fileURLToPath(new URL('../test/helpers/bl-next-utop-steps.js', import.meta.url));
 
+/** A fake claude and codex on the PATH, which the start check needs for the uTop profiles claude, claude-opus and codex (D-479). */
+const UTOP_AGENTS = { PATH: fakeAgentPath('claude', 'codex') };
+
 test('bl-next run <id> --json on a refined uTop story with fake steps starts at prepare, streams each log and usage entry with item_id as JSON Lines, and stops', async () => {
   const ctx = utopBacklog();
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'refined', run: 'idle' } }]);
   const { status, stdout, stderr } = await blNextIn(dirname(ctx.backlogDir), {
     bin: WITH_UTOP_STEPS,
     argv: ['run', id, '--json'],
+    env: UTOP_AGENTS,
   });
   assert.equal(stderr, '');
   assert.equal(status, 0);
@@ -385,6 +390,7 @@ test('bl-next run <id> on a story whose status the entry does not start from exi
   const { status, stdout, stderr } = await blNextIn(dirname(ctx.backlogDir), {
     bin: WITH_UTOP_STEPS,
     argv: ['run', id],
+    env: UTOP_AGENTS,
   });
   assert.equal(stderr, `bl-next: ${id}: the entry run is refused: the status is draft; it starts only from refined\n`);
   assert.equal(status, 1);
@@ -496,16 +502,20 @@ test('bl-next exits 1 on a rank box when backlog.yaml has no graph of the engine
 // the agent box check (F-141 D5)
 // ---------------------------------------------------------------------------
 
+/** The profiles `replay` and `replay-x` of `config/agents.yaml`. */
+const REPLAY_AGENTS = 'replay: { adapter: replay }\nreplay-x: { adapter: replay, model: x }\n';
+
 /**
- * The files of a backlog whose story flow's one box is `box`, with the profiles `replay` and
- * `replay-x`, the prompt `work.md` and the schema `work.json`.
+ * The files of a backlog whose story flow's one box is `box`, with the profiles of `agents`
+ * (`config/agents.yaml`), the prompt `work.md` and the schema `work.json`.
  * @param {string} box
+ * @param {string} [agents]
  */
-const sessionBoxFiles = (box) => ({
+const sessionBoxFiles = (box, agents = REPLAY_AGENTS) => ({
   'backlog/backlog.yaml': BACKLOG,
   'backlog/config/commands.yaml': ENTRIES,
   'backlog/config/flows/story.yaml': shopFiles(box)['backlog/config/flows/story.yaml'],
-  'backlog/config/agents.yaml': 'replay: { adapter: replay }\nreplay-x: { adapter: replay, model: x }\n',
+  'backlog/config/agents.yaml': agents,
   'backlog/config/prompts/work.md': 'Work {{item_id}}\n',
   'backlog/config/schemas/work.json':
     '{ "type": "object", "required": ["outcome"], "properties": { "outcome": { "enum": ["success", "failure"] } } }\n',
@@ -515,17 +525,24 @@ for (const [step, extra, article] of [
   ['agent', ', mode: headless', 'an'],
   ['wait', '', 'a'],
 ]) {
-  test(`bl-next exits 1 with one fault each on ${article} ${step} box that names no profile, no prompt, no schema, or a replay profile with a model`, async () => {
+  test(`bl-next exits 1 with one fault each on ${article} ${step} box that names no profile, no prompt, no schema, a replay profile with a model, or a claude profile with no claude on its PATH`, async () => {
+    // claude-gone finds no claude on its PATH (D-479); claude-here finds a fake one.
+    const agents = [
+      `${REPLAY_AGENTS}claude-gone: { adapter: claude, env: { PATH: '${mkTempDir('bl-empty-path-')}' } }`,
+      `claude-here: { adapter: claude, env: { PATH: '${fakeAgent('claude').dir}' } }`,
+      '',
+    ].join('\n');
     const files = (/** @type {string} */ args) =>
-      sessionBoxFiles(`{ use: ${step}, with: { ${args}${extra} }, success: stop, failure: stop }`);
+      sessionBoxFiles(`{ use: ${step}, with: { ${args}${extra} }, success: stop, failure: stop }`, agents);
     const { status, stdout, stderr } = await runBlNext(
-      files('agents: [replay, nobody, replay-x], prompt: { story: gone.md }, schema: gone.json'),
+      files('agents: [replay, nobody, replay-x, claude-gone], prompt: { story: gone.md }, schema: gone.json'),
       { argv: ['--help'] },
     );
     const at = `config/flows/story.yaml: /flows/story/steps/tag: ${step}:`;
     assert.equal(
       stderr,
       [
+        `${at} the profile 'claude-gone': claude is not on the PATH`,
         `${at} the profile 'nobody' is not in config/agents.yaml`,
         `${at} the profile 'replay-x': the replay adapter takes no model, and this profile gives 'x'`,
         `${at} the prompt file config/prompts/gone.md does not exist`,
@@ -536,11 +553,28 @@ for (const [step, extra, article] of [
     assert.equal(status, 1);
     assert.equal(stdout, '');
     // With every name configured, the same command runs.
-    const fine = await runBlNext(files('agents: [replay], prompt: work.md, schema: work.json'), { argv: ['--help'] });
+    const fine = await runBlNext(files('agents: [replay, claude-here], prompt: work.md, schema: work.json'), {
+      argv: ['--help'],
+    });
     assert.equal(fine.stderr, '');
     assert.equal(fine.status, 0);
   });
 }
+
+test('bl-next exits 1 with one fault at the box on an agent box with an unknown effort', async () => {
+  // An effort outside EFFORT_LEVELS is one fault at the box's with (F-154 A2).
+  const huge = await runBlNext(
+    sessionBoxFiles(
+      '{ use: agent, with: { agents: [replay], prompt: work.md, schema: work.json, effort: huge, mode: headless }, success: stop, failure: stop }',
+    ),
+    { argv: ['--help'] },
+  );
+  assert.equal(
+    huge.stderr,
+    `config/flows/story.yaml: /flows/story/steps/tag/with/effort: enum: must be equal to one of the allowed values\n${DOES_NOT_LOAD}`,
+  );
+  assert.equal(huge.status, 1);
+});
 
 test('bl-next exits 1 with one fault at the box on a wait box whose with lacks agents, prompt or schema', async () => {
   const all = { agents: 'agents: [replay]', prompt: 'prompt: work.md', schema: 'schema: work.json' };

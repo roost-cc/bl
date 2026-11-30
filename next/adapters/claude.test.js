@@ -1,0 +1,464 @@
+/**
+ * The `claude` adapter of `next/adapters/claude.js` (F-154 D5), against a
+ * fake `claude` on the `PATH` (`fake-agent.js`) and a local usage endpoint.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
+import { delimiter, dirname, join } from 'path';
+import { fileURLToPath, pathToFileURL } from 'url';
+import { findOnPath, runChild } from '../lib/child.js';
+import { spawnSyncFiles } from '../lib/child-stdio.js';
+import { shellWord } from '../lib/shell-word.js';
+import { answer, credentialsFile, usageFixture, usageServer } from '../test/helpers/claude-usage.js';
+import { withEnv } from '../test/helpers/env.js';
+import { fakeAgent } from '../test/helpers/fake-agent.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
+import {
+  GUARD_SETTINGS,
+  claude,
+  claudeArgs,
+  claudeCapacity,
+  claudeScopeRules,
+  claudeSession,
+  claudeTools,
+  transcriptPath,
+  transcriptUsage,
+  usageOf,
+} from './claude.js';
+import { ADAPTERS } from './index.js';
+
+const ZERO = { input: 0, output: 0, cache_creation: 0, cache_read: 0 };
+const PRINTED = JSON.stringify({
+  type: 'result',
+  result: 'done',
+  usage: { input_tokens: 10, output_tokens: 20, cache_creation_input_tokens: 30, cache_read_input_tokens: 40 },
+});
+
+/**
+ * A fake `claude`, a worktree, a backlog and an AgentRun of them; `ids` records each id given to
+ * `onSession`, with the number of calls the fake had then.
+ * @param {{ stdout?: string, exit?: number, result?: unknown }} [behaviour]
+ */
+function setup({ stdout = PRINTED, exit = 0, result = { outcome: 'success' } } = {}) {
+  const dir = mkTempDir('bl-claude-');
+  const cwd = join(dir, 'wt');
+  const backlog = join(dir, 'backlog');
+  mkdirSync(cwd);
+  mkdirSync(backlog);
+  const resultPath = join(dir, 'result.json');
+  const fake = fakeAgent('claude', {
+    stdout,
+    exit,
+    writeResult: result === null ? undefined : { path: resultPath, value: result },
+  });
+  /** @type {{ id: string|null, calls: number }[]} */
+  const ids = [];
+  const run = {
+    profile: {
+      adapter: /** @type {const} */ ('claude'),
+      model: 'opus',
+      env: { PATH: `${fake.dir}${delimiter}${process.env.PATH}`, CLAUDE_CONFIG_DIR: join(dir, 'config') },
+    },
+    prompt: 'implement S-1',
+    mode: /** @type {'headless'|'interactive'} */ ('headless'),
+    schemaPath: join(dir, 'schema.json'),
+    resultPath,
+    cwd,
+    backlogDir: backlog,
+    effort: /** @type {string|null} */ ('high'),
+    dirs: { read: ['/r'], write: ['/extra', cwd, backlog] },
+    permissions: { allow: ['fs:read', 'git status:*'], deny: ['git push:*'] },
+    session: /** @type {string|null} */ (null),
+    unit: 'T-claude',
+    onSession: async (/** @type {string|null} */ id) => {
+      ids.push({ id, calls: fake.calls().length });
+    },
+  };
+  return { dir, cwd, backlog, fake, run, ids };
+}
+
+/**
+ * The arguments that `claudeArgs` gives a session of `setup()`, with `flag`
+ * (`--session-id` or `--resume`) and `id`: in headless mode with
+ * `-p --output-format json` first and the guard's `--settings` last before the prompt.
+ */
+function expectedArgs(
+  /** @type {ReturnType<typeof setup>} */ { cwd, backlog },
+  /** @type {string} */ flag,
+  /** @type {string} */ id,
+  /** @type {'headless'|'interactive'} */ mode = 'headless',
+) {
+  const headless = mode === 'headless';
+  return [
+    ...(headless ? ['-p', '--output-format', 'json'] : []),
+    flag,
+    id,
+    '--permission-mode',
+    'acceptEdits',
+    '--model',
+    'opus',
+    '--effort',
+    'high',
+    '--add-dir',
+    '/extra',
+    '--add-dir',
+    backlog,
+    '--allowedTools',
+    'Read',
+    'Bash(git status:*)',
+    'Read(//r/**)',
+    'Glob(//r/**)',
+    'Grep(//r/**)',
+    'Bash(git -C /r:*)',
+    'Bash(git -C /extra:*)',
+    `Bash(git -C ${cwd}:*)`,
+    `Bash(git -C ${backlog}:*)`,
+    '--disallowedTools',
+    'Bash(git push:*)',
+    ...(headless ? ['--settings', GUARD_SETTINGS] : []),
+    '--',
+    'implement S-1',
+  ];
+}
+
+test('ADAPTERS holds claude', () => {
+  assert.equal(ADAPTERS.claude, claude);
+});
+
+test('claudeTools translates the CLI-neutral patterns; claudeScopeRules gives the directory rules', () => {
+  assert.deepEqual(
+    claudeTools(['fs:read', 'fs:write(//a/**)', 'agent:spawn', 'Edit', 'WebFetch(domain:x)', 'git status:*', 'ls']),
+    ['Read', 'Write(//a/**)', 'Agent', 'Edit', 'WebFetch(domain:x)', 'Bash(git status:*)', 'Bash(ls)'],
+  );
+  assert.deepEqual(claudeScopeRules({ read: ['/r'], write: ['/w', '/r'] }), [
+    'Read(//r/**)',
+    'Glob(//r/**)',
+    'Grep(//r/**)',
+    'Bash(git -C /r:*)',
+    'Bash(git -C /w:*)',
+  ]);
+});
+
+test('claudeArgs: a headless start, a resume, and an interactive session', () => {
+  const s = setup();
+  const { args, tail } = claudeArgs(s.run, { id: 'id-1' });
+  assert.deepEqual([...args, ...tail], expectedArgs(s, '--session-id', 'id-1'));
+  const resumed = claudeArgs({ ...s.run, session: 'kept' }, { id: 'kept' });
+  assert.deepEqual([...resumed.args, ...resumed.tail], expectedArgs(s, '--resume', 'kept'));
+  // Interactive: no -p --output-format json, and no --settings.
+  const interactive = claudeArgs({ ...s.run, mode: 'interactive' }, { id: 'id-1' });
+  assert.deepEqual([...interactive.args, ...interactive.tail], expectedArgs(s, '--session-id', 'id-1', 'interactive'));
+  assert.ok(!interactive.args.includes('--settings'));
+});
+
+test('the headless settings hold one PreToolUse hook for Bash, which runs node on next/hooks/bash-guard.js', () => {
+  const script = fileURLToPath(new URL('../hooks/bash-guard.js', import.meta.url));
+  assert.deepEqual(JSON.parse(GUARD_SETTINGS), {
+    hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `node ${shellWord(script)}` }] }] },
+  });
+});
+
+// F-154 D7 and Decision A5: the guard runs per headless session, from --settings, with its
+// messages in the backlog's partials guard-<rule>; nothing is written under ~/.claude/.
+test("a headless session's guard hook denies cd x && git status with guard-cd-git, and allows it with no partial", async () => {
+  const s = setup();
+  const home = mkTempDir('bl-claude-home-');
+  const run = { ...s.run, profile: { ...s.run.profile, env: { ...s.run.profile.env, HOME: home } } };
+  await withEnv({ HOME: home }, async () => await claude.start(run));
+  const [call] = s.fake.calls();
+  const settings = JSON.parse(call.argv[call.argv.indexOf('--settings') + 1]);
+  const [{ matcher, hooks }] = settings.hooks.PreToolUse;
+  assert.equal(matcher, 'Bash');
+  // Claude Code runs the hook's command through a shell, in the session's environment.
+  const hook = () =>
+    spawnSyncFiles('sh', ['-c', hooks[0].command], {
+      input: JSON.stringify({ tool_name: 'Bash', cwd: s.cwd, tool_input: { command: 'cd x && git status' } }),
+      encoding: 'utf8',
+      env: { ...call.env, XDG_CONFIG_HOME: join(home, 'xdg') },
+      stdio: 'pipe',
+    });
+  const allowed = hook();
+  assert.deepEqual([allowed.status, allowed.stdout, allowed.stderr], [0, '', '']);
+  mkdirSync(join(s.backlog, 'config', 'partials'), { recursive: true });
+  writeFileSync(join(s.backlog, 'config', 'partials', 'guard-cd-git.mustache'), 'Use git -C {{backlog_dir}}.\n');
+  const denied = hook();
+  assert.equal(denied.status, 0);
+  assert.deepEqual(JSON.parse(String(denied.stdout)).hookSpecificOutput, {
+    hookEventName: 'PreToolUse',
+    permissionDecision: 'deny',
+    permissionDecisionReason: `Use git -C ${s.backlog}.`,
+  });
+  assert.deepEqual(readdirSync(home), [], 'nothing is written under HOME');
+});
+
+test('claudeArgs leaves out --model, --effort, --add-dir and --disallowedTools when the run has none', () => {
+  const s = setup();
+  const run = {
+    ...s.run,
+    profile: { adapter: /** @type {const} */ ('claude') },
+    effort: null,
+    dirs: { read: [], write: [s.cwd] },
+    permissions: { allow: [], deny: [] },
+  };
+  const { args, tail } = claudeArgs(run, { id: 'id-1' });
+  assert.deepEqual(
+    [...args, ...tail],
+    [
+      '-p',
+      '--output-format',
+      'json',
+      '--session-id',
+      'id-1',
+      '--permission-mode',
+      'acceptEdits',
+      '--allowedTools',
+      `Bash(git -C ${s.cwd}:*)`,
+      '--settings',
+      GUARD_SETTINGS,
+      '--',
+      'implement S-1',
+    ],
+  );
+});
+
+test("a headless start gives onSession the id before the launch, and reads the result file and stdout's usage", async () => {
+  const s = setup();
+  const ended = await claude.start(s.run);
+  assert.deepEqual(ended, {
+    result: { outcome: 'success' },
+    error: null,
+    usage: { input: 10, output: 20, cache_creation: 30, cache_read: 40 },
+  });
+  assert.equal(s.ids.length, 1);
+  const { id } = s.ids[0];
+  assert.match(String(id), /^[0-9a-f-]{36}$/);
+  assert.equal(s.ids[0].calls, 0, 'onSession runs before claude starts');
+  const [call] = s.fake.calls();
+  assert.deepEqual(call.argv, expectedArgs(s, '--session-id', String(id)));
+  assert.equal(call.cwd, s.cwd);
+  assert.equal(call.env.BL_HEADLESS, '1');
+  assert.equal(call.env.BL_BACKLOG_DIR, s.backlog);
+  assert.equal(call.stdin, '');
+});
+
+test("resume passes --resume <id>; the profile's args come before the prompt", async () => {
+  const s = setup();
+  const run = { ...s.run, session: 'kept', profile: { ...s.run.profile, args: ['--verbose'] } };
+  const ended = await claude.resume(run);
+  assert.equal(ended.error, null);
+  assert.deepEqual(s.ids, [], 'a resume gives no id');
+  const argv = s.fake.calls()[0].argv;
+  const expected = expectedArgs(s, '--resume', 'kept');
+  assert.deepEqual(argv, [...expected.slice(0, -2), '--verbose', '--', 'implement S-1']);
+});
+
+test('a session that exits non-zero, or writes no result, gives the error and still the usage', async () => {
+  const failed = setup({ exit: 2, result: null });
+  const ended = await claude.start(failed.run);
+  assert.equal(ended.result, null);
+  assert.equal(ended.error, 'claude exited 2');
+  assert.deepEqual(ended.usage, { input: 10, output: 20, cache_creation: 30, cache_read: 40 });
+  const none = setup({ result: null, stdout: 'not json' });
+  const missing = await claude.start(none.run);
+  assert.match(String(missing.error), /^could not read the result /);
+  assert.deepEqual(missing.usage, ZERO);
+});
+
+test('claude not on the PATH: faults gives one fault, and start gives no id', async () => {
+  const s = setup();
+  const empty = { adapter: /** @type {const} */ ('claude'), env: { PATH: mkTempDir('bl-empty-path-') } };
+  assert.deepEqual(claude.faults(empty), ['claude is not on the PATH']);
+  assert.deepEqual(claude.faults(s.run.profile), []);
+  const ended = await claude.start({ ...s.run, profile: empty });
+  assert.deepEqual(ended, { result: null, error: 'claude could not start: claude is not on the PATH', usage: ZERO });
+  assert.deepEqual(s.ids, []);
+});
+
+test('usageOf reads the printed object, the last object of a noisy stdout, or the last result of a stream', () => {
+  const u = { input_tokens: 1, output_tokens: 2, cache_creation_input_tokens: 3, cache_read_input_tokens: 4 };
+  const four = { input: 1, output: 2, cache_creation: 3, cache_read: 4 };
+  assert.deepEqual(usageOf(JSON.stringify({ usage: u })), four);
+  assert.deepEqual(usageOf(`a warning\n${JSON.stringify({ usage: u })}\n`), four);
+  assert.deepEqual(usageOf(JSON.stringify([{ type: 'system' }, { type: 'result', usage: u }, { type: 'x' }])), four);
+  assert.deepEqual(usageOf(JSON.stringify({ usage: { input_tokens: 'many' } })), ZERO);
+  for (const out of ['', 'not json', '{}', 'null', '[]']) assert.deepEqual(usageOf(out), ZERO, out);
+});
+
+test('transcriptUsage sums the usage of each message once, and is zeros without a transcript', () => {
+  const dir = mkTempDir('bl-claude-transcript-');
+  const path = join(dir, 'id.jsonl');
+  assert.deepEqual(transcriptUsage(path), ZERO);
+  const u = (/** @type {number} */ n) => ({
+    input_tokens: n,
+    output_tokens: n,
+    cache_creation_input_tokens: n,
+    cache_read_input_tokens: n,
+  });
+  writeFileSync(
+    path,
+    [
+      { type: 'user', message: { content: 'hi' } },
+      { type: 'assistant', message: { id: 'm1', usage: u(1) } },
+      { type: 'assistant', message: { id: 'm1', usage: u(1) } },
+      { type: 'assistant', message: { id: 'm2', usage: u(2) } },
+      { usage: u(4) },
+    ]
+      .map((r) => JSON.stringify(r))
+      .concat(['not json', ''])
+      .join('\n'),
+  );
+  assert.deepEqual(transcriptUsage(path), { input: 7, output: 7, cache_creation: 7, cache_read: 7 });
+  assert.equal(
+    transcriptPath({ CLAUDE_CONFIG_DIR: '/c' }, '/home/a/app.x_y', 'id'),
+    '/c/projects/-home-a-app-x-y/id.jsonl',
+  );
+});
+
+test('an interactive session runs on the terminal, and its usage is the sum over its transcript', async (t) => {
+  if (findOnPath('script', process.env.PATH) === undefined) return t.skip('no script (util-linux) for a terminal');
+  const s = setup({ stdout: 'on the terminal\n' });
+  const out = join(s.dir, 'out.json');
+  const usage = { input_tokens: 5, output_tokens: 6, cache_creation_input_tokens: 7, cache_read_input_tokens: 8 };
+  const probe = join(s.dir, 'probe.mjs');
+  const run = { ...s.run, mode: 'interactive', onSession: undefined };
+  writeFileSync(
+    probe,
+    [
+      "import { mkdirSync, writeFileSync } from 'fs';",
+      "import { dirname } from 'path';",
+      `import { claude, transcriptPath } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'claude.js')).href)};`,
+      'const ids = [];',
+      `const run = { ...${JSON.stringify(run)}, onSession: async (id) => {`,
+      '  ids.push(id);',
+      '  const path = transcriptPath(run.profile.env, run.cwd, id);',
+      '  mkdirSync(dirname(path), { recursive: true });',
+      `  writeFileSync(path, JSON.stringify({ type: 'assistant', message: { id: 'm', usage: ${JSON.stringify(usage)} } }) + '\\n');`,
+      '} };',
+      'const ended = await claude.start(run);',
+      `writeFileSync(${JSON.stringify(out)}, JSON.stringify({ ids, ended }));`,
+    ].join('\n'),
+  );
+  const { BL_HEADLESS: _headless, ...env } = process.env;
+  const r = runChild('script', ['-qec', `${process.execPath} ${probe}`, '/dev/null'], {
+    encoding: 'utf8',
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  assert.match(String(r.stdout), /on the terminal/, "claude's stdout goes to the terminal");
+  const { ids, ended } = JSON.parse(readFileSync(out, 'utf8'));
+  assert.deepEqual(ended, {
+    result: { outcome: 'success' },
+    error: null,
+    usage: { input: 5, output: 6, cache_creation: 7, cache_read: 8 },
+  });
+  const [call] = s.fake.calls();
+  assert.equal(call.tty, true);
+  assert.deepEqual(call.argv, expectedArgs(s, '--session-id', ids[0], 'interactive'));
+  assert.equal(call.env.BL_HEADLESS, undefined);
+  assert.equal(
+    dirname(transcriptPath(run.profile.env, s.cwd, ids[0])),
+    join(s.dir, 'config', 'projects', s.cwd.replace(/[^A-Za-z0-9]/g, '-')),
+  );
+});
+
+// A transcript that is gone, is a directory, or cannot be read: the result stays, the usage is zeros.
+const TRANSCRIPTS = [
+  ['removed', () => {}],
+  ['a directory', (/** @type {string} */ path) => mkdirSync(path, { recursive: true })],
+  [
+    'unreadable',
+    (/** @type {string} */ path) => {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '{}\n', { mode: 0o000 });
+    },
+  ],
+];
+
+for (const [name, make] of TRANSCRIPTS) {
+  test(`claudeSession_keeps_result_when_transcript_unreadable: ${name}`, async () => {
+    const s = setup();
+    const run = { ...s.run, mode: /** @type {const} */ ('interactive') };
+    make(transcriptPath(run.profile.env, run.cwd, 'id-1'));
+    const session = await claudeSession(run)({ program: s.fake.program, tty: null }, 'id-1');
+    assert.deepEqual(session.ended, { result: { outcome: 'success' }, error: null, usage: ZERO });
+  });
+}
+
+test('capacity maps a used-up window to no capacity until its latest reset, with every window', async () => {
+  const body = JSON.parse(usageFixture('2026-10-29'));
+  body.limits[0].percent = 100;
+  body.limits[1].percent = 100;
+  const server = await usageServer(answer(200, JSON.stringify(body)));
+  try {
+    const profile = {
+      adapter: /** @type {const} */ ('claude'),
+      env: { CLAUDE_CONFIG_DIR: dirname(credentialsFile()) },
+    };
+    assert.deepEqual(await claudeCapacity(profile, { url: server.url }), {
+      available: false,
+      resets_at: '2026-10-30T13:00:00.371Z',
+      message: 'no quota left in claude 5h, claude 7d',
+      windows: [
+        { name: 'claude 5h', remaining_percent: 0, resets_at: '2026-10-29T19:50:00.371Z' },
+        { name: 'claude 7d', remaining_percent: 0, resets_at: '2026-10-30T13:00:00.371Z' },
+      ],
+    });
+    body.limits[1].resets_at = null;
+    const noReset = await usageServer(answer(200, JSON.stringify(body)));
+    try {
+      const r = await claudeCapacity(profile, { url: noReset.url });
+      assert.deepEqual([r.available, r.resets_at], [false, null], 'a used-up window with no reset');
+    } finally {
+      await noReset.close();
+    }
+    const fine = await usageServer(answer(200, usageFixture('2026-11-10')));
+    try {
+      assert.deepEqual(await claudeCapacity({ ...profile, model: 'fable' }, { url: fine.url }), {
+        available: true,
+        resets_at: null,
+        message: null,
+        windows: [
+          { name: 'claude 7d', remaining_percent: 34, resets_at: '2026-11-13T12:59:59.825Z' },
+          { name: 'claude 7d Fable', remaining_percent: 86, resets_at: '2026-11-13T12:59:59.825Z' },
+        ],
+      });
+    } finally {
+      await fine.close();
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test('capacity with no credentials, a failed request or an unreadable answer is capacity unknown, with capacity', async () => {
+  const unknown = (/** @type {string} */ reason) => ({
+    available: true,
+    resets_at: null,
+    message: `capacity unknown: ${reason}`,
+    windows: [],
+  });
+  const none = mkTempDir('bl-claude-config-');
+  assert.deepEqual(
+    await claude.capacity({ adapter: 'claude', env: { CLAUDE_CONFIG_DIR: none } }),
+    unknown(`no Claude credentials at ${none}/.credentials.json; run claude to log in`),
+  );
+  const profile = { adapter: /** @type {const} */ ('claude'), env: { CLAUDE_CONFIG_DIR: dirname(credentialsFile()) } };
+  const refused = await usageServer(answer(503, ''));
+  const empty = await usageServer(answer(200, '{"limits":[]}'));
+  try {
+    assert.deepEqual(
+      await claudeCapacity(profile, { url: refused.url }),
+      unknown('the Claude usage endpoint answered HTTP 503'),
+    );
+    assert.deepEqual(
+      await claudeCapacity(profile, { url: empty.url }),
+      unknown('the Claude usage endpoint reported no quota windows'),
+    );
+  } finally {
+    await refused.close();
+    await empty.close();
+  }
+});
