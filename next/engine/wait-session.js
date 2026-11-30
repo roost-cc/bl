@@ -179,7 +179,7 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
     sessionId = kept?.id ?? null;
     /** @type {import('../adapters/index.js').Usage[]} the usage of each run, in order */
     const usages = [];
-    // One session directory for every run of the session (F-154, Decision A3), removed also after a crash.
+    // The first run and each gate retry share one session directory (F-154, Decision A3).
     /** @type {'success'|'failure'|null} */
     const outcome = await inSessionDir(step, schema, async (paths) => {
       /** Run the agent session, a new one or the session `sessionId`, with the prompt rendered over `view`. */
