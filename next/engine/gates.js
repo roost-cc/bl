@@ -9,6 +9,9 @@
  *   - `statusGate(ctx, record, to)`: the flow's `statuses.<to>.gate` over the
  *     item's record, then the item's dependency entries under `to`, each over
  *     the named item's record (D-38; graphs.md, "Dependency rule").
+ *   - `failingDependencies(ctx, record, entries)`: that dependency part over
+ *     any list of dependency entries; `statusGate` and `bl next` (F-171 D1)
+ *     call it.
  *   - `stepGate(ctx, record, node, previous, { repos, agents })`: the entry
  *     gates of each subflow that the flow enters at `node` coming from
  *     `previous`, outermost first, then the node's step gate (D-11, D-38,
@@ -88,12 +91,26 @@ async function failing(ctx, record, entries, options = {}) {
 export async function statusGate(ctx, record, to) {
   const flow = ctx.flowSet.flows[record.type];
   const own = await failing(ctx, record, flow.statuses[to]?.gate ?? []);
-  const entries = dependencyEntries(graphValues(ctx), record.item_id, to);
-  const dependencies = await notTrue(entries, async ({ item, expression }) => {
+  const dependencies = await failingDependencies(ctx, record, dependencyEntries(graphValues(ctx), record.item_id, to));
+  return [...own, ...dependencies];
+}
+
+/**
+ * The failing entries of `entries`, dependency entries of the item of
+ * `record`: each entry is evaluated over the record of the item it names
+ * (`itemRecord`), in list order (graphs.md, "Dependency rule"). `statusGate`
+ * and `bl next` (F-171 D1) call it.
+ * @param {EngineContext} ctx
+ * @param {ItemRecord} record  the gated item's record (`engineRecord`)
+ * @param {readonly { item: string, expression: string }[]} entries
+ * @returns {Promise<FailingEntry[]>}
+ */
+export async function failingDependencies(ctx, record, entries) {
+  const failed = await notTrue(entries, async ({ item, expression }) => {
     const named = itemRecord(ctx, item, record);
     return bindConditions(ctx, named.item_id, { current: record }).evaluate(expression, named);
   });
-  return [...own, ...dependencies.map((entry) => ({ entry, text: `${entry.item}: ${entry.expression}` }))];
+  return failed.map((entry) => ({ entry, text: `${entry.item}: ${entry.expression}` }));
 }
 
 /**

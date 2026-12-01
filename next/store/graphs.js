@@ -499,10 +499,11 @@ export function descendantsOf(graphs, id) {
  * The dependency entries of the item `id` under `status` by the dependency
  * graph of `graphs` (`dependency.entriesOf`), each `{ item, expression }`:
  * the item may not take `status` while one of them is false (graphs.md,
- * "Dependency rule"; F-139 D7).
+ * "Dependency rule"; F-139 D7). Without `status`, the entries under every
+ * status (`bl next`, F-171 D1).
  * @param {GraphValues} graphs
  * @param {string} id  an id in its printed form
- * @param {string} status
+ * @param {string} [status]
  */
 export const dependencyEntries = (graphs, id, status) => dependency.entriesOf(graphs('dependency'), id, status);
 

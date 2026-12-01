@@ -62,18 +62,24 @@ export const names = (value, id) =>
 
 /**
  * The entries of the gated item `id` under `status` (graphs.md, "Dependency
- * rule"), each `{ item, expression }`, in the file's order; none when the
+ * rule"), or under every status when `status` is not given (`bl next`,
+ * F-171 D1), each `{ item, expression }`, in the file's order; none when the
  * file holds none.
  * @param {Dependency} value  a value that passes `schema`
  * @param {string} id
- * @param {string} status
+ * @param {string} [status]
  * @returns {Array<{ item: string, expression: string }>}
  */
-export const entriesOf = (value, id, status) =>
-  (Object.hasOwn(value, id) && Object.hasOwn(value[id], status) ? value[id][status] : []).map((entry) => {
-    const [[item, expression]] = Object.entries(entry);
-    return { item, expression };
-  });
+export function entriesOf(value, id, status) {
+  if (!Object.hasOwn(value, id)) return [];
+  const statuses = status === undefined ? Object.keys(value[id]) : Object.hasOwn(value[id], status) ? [status] : [];
+  return statuses.flatMap((s) =>
+    value[id][s].map((entry) => {
+      const [[item, expression]] = Object.entries(entry);
+      return { item, expression };
+    }),
+  );
+}
 
 /**
  * The faults of the whole file by the kind rule (D5): the dependency graph

@@ -99,7 +99,8 @@ function where(expr, record) {
  * @param {Record<string, any>} a
  * @param {Record<string, any>} b
  */
-const byId = (a, b) => (a.id_prefix < b.id_prefix ? -1 : a.id_prefix > b.id_prefix ? 1 : a.id_number - b.id_number);
+export const byId = (a, b) =>
+  a.id_prefix < b.id_prefix ? -1 : a.id_prefix > b.id_prefix ? 1 : a.id_number - b.id_number;
 
 /**
  * `records` ordered by each `--sort` key in turn, as SQL's `ORDER BY a, b`,
@@ -157,11 +158,11 @@ async function gatesOf(ctx, record) {
  * The dependency graph read both ways (D5): each item that has an edge → the
  * items it waits for (`waitsFor`) and the items that wait for it. A
  * self-entry is no edge, so an item with only one has none. A dependency
- * cycle is an error (`acyclic`).
+ * cycle is an error (`acyclic`). `bl next --after` reads it too (F-171 D1).
  * @param {import('../../store/graphs.js').GraphValues} graphs
  * @returns {{ waits: Map<string, string[]>, waitedBy: Map<string, string[]> }}
  */
-function dependencyEdges(graphs) {
+export function dependencyEdges(graphs) {
   /** @type {Map<string, string[]>} */
   const waits = new Map();
   /** @type {Map<string, string[]>} */
