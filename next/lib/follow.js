@@ -66,19 +66,22 @@ function readFrom(path, offset) {
  * FOLLOW_LAST events, unless `fromStart`. A file that does not exist yet is
  * waited for, and everything in it is new. The file is read again every
  * FOLLOW_INTERVAL_MS. When `signal` aborts, the file is read once more, so
- * the session's last events are not lost, and the iteration ends.
+ * the session's last events are not lost, and the iteration ends. `from` is
+ * the byte offset where the follow starts: the `codex` adapter appends each
+ * session of an item to one file, and a session's own events start where the
+ * file ended at its start.
  *
  * @param {string} path
  * @param {(record: any) => object[]} toEvents
- * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} [opts]
+ * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number, from?: number }} [opts]
  * @returns {AsyncGenerator<object>}
  */
 export async function* followJsonl(
   path,
   toEvents,
-  { fromStart = false, signal, intervalMs = FOLLOW_INTERVAL_MS } = {},
+  { fromStart = false, signal, intervalMs = FOLLOW_INTERVAL_MS, from = 0 } = {},
 ) {
-  let offset = 0;
+  let offset = from;
   let pending = Buffer.alloc(0);
   let first = true;
   for (;;) {

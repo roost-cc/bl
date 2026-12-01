@@ -478,7 +478,8 @@ test("followSession reads a claude session's transcript in sessionCwd, and a cod
   const path = codexEventsPath({ backlogDir: ctx.backlogDir, unit: 'S-1' });
   mkdirSync(dirname(path), { recursive: true });
   const message = { type: 'item.completed', item: { id: 'i1', type: 'agent_message', text: 'from codex' } };
-  writeFileSync(path, `${JSON.stringify(message)}\n`);
+  const started = { type: 'thread.started', thread_id: 't-1' };
+  writeFileSync(path, `${JSON.stringify(started)}\n${JSON.stringify(message)}\n`);
   assert.deepEqual(
     (await readOnce(ctx, { profile: 'codex', id: 't-1' })).map((e) => e.text),
     ['from codex'],

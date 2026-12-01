@@ -26,6 +26,7 @@
 import {
   closeSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -73,7 +74,9 @@ const PROGRAM = 'codex';
  * The file that a headless session of the item `unit` writes its event stream
  * to: `<backlog>/.bl/tmp/agent-<item id>.events.jsonl`, outside the session
  * directory, so it stays after bl removes that directory (F-157 Decision A4).
- * Each new session of the item replaces it, and bl never removes it.
+ * Each session of the item appends to it, so a session's events stay until a
+ * follow reads them, and bl never removes it. A session's events start at
+ * its `thread.started` record (`codexStreamEvents`).
  * @param {{ backlogDir: string, unit: string }} session  an `AgentRun` or a `FollowedSession`
  */
 export const codexEventsPath = ({ backlogDir, unit }) => join(backlogDir, STAGING_DIR, `agent-${unit}.events.jsonl`);
@@ -364,19 +367,21 @@ const threadStarted = (record) =>
     : [];
 
 /**
- * Follow the event stream at `path` until its first `thread.started` event,
- * and give that event's thread id to `run.onSession`; or until `signal`
- * aborts. A follow that fails (the file cannot be read) gives one line on
- * stderr, and the session keeps no id; it does not fail the session.
+ * Follow the event stream at `path` from the byte offset `from`, where this
+ * session's events start, until its first `thread.started` event, and give
+ * that event's thread id to `run.onSession`; or until `signal` aborts. A
+ * follow that fails (the file cannot be read) gives one line on stderr, and
+ * the session keeps no id; it does not fail the session.
  * @param {string} path
+ * @param {number} from
  * @param {AgentRun} run
  * @param {AbortSignal} signal
  */
-async function recordThread(path, run, signal) {
+async function recordThread(path, from, run, signal) {
   /** @type {string|undefined} */
   let id;
   try {
-    for await (const event of followJsonl(path, threadStarted, { fromStart: true, signal })) {
+    for await (const event of followJsonl(path, threadStarted, { fromStart: true, signal, from })) {
       id = /** @type {{ id: string }} */ (event).id;
       break;
     }
@@ -426,20 +431,21 @@ function codexToolEvent(item) {
  * tool call or a web search is a `tool` event when it starts, or when it
  * completes if its start was not seen. Reasoning items (thinking), command
  * output and every other record hold none. It keeps the ids of the items it
- * saw start, so each stream gets a reader of its own. The item's next session
- * replaces the event file (Decision A4), so a `thread.started` record of
- * another thread than `id` ends the events: that record and every later one
- * hold none.
+ * saw start, so each stream gets a reader of its own. Every session of the
+ * item appends to one event file (Decision A4), and each starts with its
+ * `thread.started` record (a resumed session too, with the thread it
+ * continues). So the reader gives only the records after a `thread.started`
+ * of `id`, up to the next `thread.started` of another thread.
  * @param {string} id  the thread id of the session that the reader follows
  * @returns {(record: any) => object[]}
  */
 export function codexStreamEvents(id) {
   const started = new Set();
-  let replaced = false;
+  let own = false;
   return (record) => {
     const type = record?.type;
-    if (type === 'thread.started' && record.thread_id !== id) replaced = true;
-    if (replaced) return [];
+    if (type === 'thread.started') own = record.thread_id === id;
+    if (!own) return [];
     const item = record?.item;
     if ((type !== 'item.started' && type !== 'item.completed') || !item || typeof item !== 'object') return [];
     if (item.type === 'agent_message') {
@@ -458,9 +464,9 @@ export function codexStreamEvents(id) {
 /**
  * The messages and tool calls of a headless session, from the item's event
  * file (`codexEventsPath`; F-157 D5, Decision A4). The file stays after the
- * session ends, so a session that ended before the follow gives its events.
- * The events of the item's next session in the same file are not the
- * session's (`codexStreamEvents`).
+ * session ends, and the item's next session appends to it, so a session that
+ * ended before the follow gives its events. The events of the item's other
+ * sessions in the same file are not the session's (`codexStreamEvents`).
  * @param {import('./index.js').FollowedSession} session
  * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} opts
  */
@@ -469,12 +475,12 @@ export function codexFollow(session, opts) {
 }
 
 /**
- * Run a session of `run`. Headless, the child writes its event stream to
+ * Run a session of `run`. Headless, the child appends its event stream to
  * the item's event file (`codexEventsPath`); a new session's thread id goes to
  * `run.onSession` while it runs (`recordThread`), and the usage comes from
- * the events (`optionalUsage`: an event file that cannot be read gives zeros,
- * and the result stays). An event file that cannot be opened starts no
- * session. When `onSession` throws, the session still runs to its end, and
+ * the events that this session appended (`optionalUsage`: an event file that
+ * cannot be read gives zeros, and the result stays). An event file that
+ * cannot be opened starts no session. When `onSession` throws, the session still runs to its end, and
  * then the error is thrown.
  * @param {AgentRun} run
  * @param {Launch} launch
@@ -485,8 +491,11 @@ async function codexSession(run, launch) {
   if (run.mode !== 'headless') return await runSession(PROGRAM, run, launch, codexArgs(run));
   const events = codexEventsPath(run);
   let stdout;
+  /** Where this session's events start: the item's earlier sessions are before it. */
+  let from;
   try {
-    stdout = openSync(events, 'w');
+    stdout = openSync(events, 'a');
+    from = fstatSync(stdout).size;
   } catch (e) {
     return { launched: false, ended: notStarted(PROGRAM, `cannot open ${events}: ${e.message}`) };
   }
@@ -501,12 +510,12 @@ async function codexSession(run, launch) {
   };
   const [session, thread] = await Promise.allSettled([
     launched(),
-    run.session === null ? recordThread(events, run, ended.signal) : Promise.resolve(),
+    run.session === null ? recordThread(events, from, run, ended.signal) : Promise.resolve(),
   ]);
   if (session.status === 'rejected') throw session.reason;
   if (thread.status === 'rejected') throw thread.reason;
   if (!session.value.launched) return session.value;
-  const usage = optionalUsage(PROGRAM, () => codexUsage(readFileSync(events, 'utf8')));
+  const usage = optionalUsage(PROGRAM, () => codexUsage(readFileSync(events).subarray(from).toString('utf8')));
   return { ...session.value, ended: { ...session.value.ended, usage } };
 }
 
