@@ -1,0 +1,209 @@
+/**
+ * The item op (F-150 D7): the five section writes, each one commit, with the text from stdin when
+ * it is not given; the reads `describe`, `sections`, `get` and `search`; and `bl-next item` run as a
+ * process through the view `item: { template: "{{text}}" }`, and the help of one action.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
+import { Readable } from 'stream';
+import { fileURLToPath } from 'url';
+import { itemDir } from '../../store/items.js';
+import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
+import { git } from '../../test/helpers/git.js';
+import { spawnToFiles } from '../../test/helpers/spawn-files.js';
+import { blNextEnv, utopBacklog } from '../../test/helpers/utop-backlog.js';
+import { dispatch } from '../dispatch.js';
+import { recordsOf } from '../output.js';
+import { OPS } from './index.js';
+
+const OPEN = { status: 'draft', run: 'idle' };
+const DONE = { status: 'done', run: 'idle' };
+
+const STORY = `dir: stories
+sections:
+  - { name: Summary, purpose: What the story does., required: true }
+  - { name: Acceptance Criteria, required: true }
+  - { name: Notes, initial: None. }
+`;
+
+const COMMANDS = 'item: { op: item, help: read and write the sections of an item }\n';
+
+/** A backlog whose stories have the sections of `STORY`, with S-1 and S-2 open and S-3 done. */
+async function backlog() {
+  const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
+    'config/items/story.yaml': STORY,
+    'config/commands.yaml': COMMANDS,
+  });
+  await createItems(ctx, [
+    { type: 'story', state: OPEN },
+    { type: 'story', state: OPEN },
+    { type: 'story', state: DONE },
+  ]);
+  return ctx;
+}
+
+/**
+ * Run `bl-next item <argv>` through `dispatch`, with `stdin` as its standard input, and give its
+ * records.
+ * @param {any} ctx
+ * @param {string[]} argv
+ * @param {string} [stdin]
+ */
+const item = async (ctx, argv, stdin) => {
+  const input = stdin === undefined ? {} : { stdin: Readable.from([stdin]) };
+  const run = /** @type {import('../dispatch.js').Run} */ (
+    await dispatch(['item', ...argv], { ...ctx, ...input, ops: OPS })
+  );
+  return Array.fromAsync(recordsOf(run.result));
+};
+
+/** The text of `get <id> <section>`. */
+const get = async (ctx, id, section, ...more) => (await item(ctx, ['get', id, section, ...more]))[0].text;
+
+/** The subject of the backlog's last commit, and the number of commits. */
+const head = (ctx) => ({
+  subject: git(ctx.backlogDir, 'log', '-1', '--format=%s'),
+  count: Number(git(ctx.backlogDir, 'rev-list', '--count', 'HEAD')),
+});
+
+/** Run `bl-next item <argv>` and check that it wrote one commit with the subject `subject`. */
+async function writes(ctx, argv, subject, stdin) {
+  const before = head(ctx).count;
+  assert.deepEqual(await item(ctx, argv, stdin), [], argv.join(' '));
+  assert.deepEqual(head(ctx), { subject, count: before + 1 }, argv.join(' '));
+}
+
+const CRITERIA = '- [ ] one\n- [x] two\n  - [ ] nested\n';
+
+test('bl-next item set and append write the section in one commit each, with the text from stdin when not given', async () => {
+  const ctx = await backlog();
+  await writes(ctx, ['set', 'S-1', 'Summary', 'The first line.'], 'S-1: item set Summary');
+  assert.equal(await get(ctx, 'S-1', 'Summary'), 'The first line.');
+  await writes(ctx, ['append', 's-1', 'Summary'], 'S-1: item append Summary', 'The second line.\n');
+  assert.equal(await get(ctx, 'S-1', 'Summary'), 'The first line.\nThe second line.');
+  await writes(ctx, ['set', 'S-1', 'Notes'], 'S-1: item set Notes', 'From\nstdin\n');
+  assert.equal(await get(ctx, 'S-1', 'Notes'), 'From\nstdin');
+});
+
+test('bl-next item reset, check and uncheck write in one commit each', async () => {
+  const ctx = await backlog();
+  await writes(ctx, ['set', 'S-1', 'Acceptance Criteria', CRITERIA], 'S-1: item set Acceptance Criteria');
+  await writes(ctx, ['check', 'S-1', 'Acceptance Criteria', '3'], 'S-1: item check Acceptance Criteria');
+  assert.equal(await get(ctx, 'S-1', 'Acceptance Criteria', '--raw'), '\n\n- [ ] one\n- [x] two\n  - [x] nested\n\n');
+  await writes(ctx, ['uncheck', 'S-1', 'Acceptance Criteria', '2'], 'S-1: item uncheck Acceptance Criteria');
+  assert.equal(await get(ctx, 'S-1', 'Acceptance Criteria', '2'), '- [ ] two');
+  await writes(ctx, ['set', 'S-1', 'Notes', 'Later.'], 'S-1: item set Notes');
+  await writes(ctx, ['reset', 'S-1', 'Notes'], 'S-1: item reset Notes');
+  assert.equal(await get(ctx, 'S-1', 'Notes'), 'None.');
+});
+
+test('bl-next item: an unknown section lists the sections, a number past the last checkbox gives the count', async () => {
+  const ctx = await backlog();
+  await item(ctx, ['set', 'S-1', 'Acceptance Criteria', CRITERIA]);
+  const before = head(ctx);
+  const unknown = { message: 'unknown section "Plan": the type\'s sections are Summary, Acceptance Criteria, Notes' };
+  await assert.rejects(item(ctx, ['set', 'S-1', 'Plan', 'x']), unknown);
+  await assert.rejects(item(ctx, ['get', 'S-1', 'Plan']), unknown);
+  const past = { message: 'no checkbox 4 in section "Acceptance Criteria": it has 3 checkbox(es)' };
+  await assert.rejects(item(ctx, ['check', 'S-1', 'Acceptance Criteria', '4']), past);
+  await assert.rejects(item(ctx, ['get', 'S-1', 'Acceptance Criteria', '4']), past);
+  await assert.rejects(item(ctx, ['set', 'S-9', 'Summary', 'x']), { message: 'there is no item S-9 in the backlog' });
+  assert.deepEqual(head(ctx), before);
+});
+
+test('bl-next item describe gives one record per section definition; an unknown type lists the types', async () => {
+  const ctx = await backlog();
+  assert.deepEqual(await item(ctx, ['describe', 'story']), [
+    { type: 'story', name: 'Summary', purpose: 'What the story does.', required: true, text: 'Summary' },
+    { type: 'story', name: 'Acceptance Criteria', required: true, text: 'Acceptance Criteria' },
+    { type: 'story', name: 'Notes', initial: 'None.', text: 'Notes' },
+  ]);
+  assert.deepEqual(await item(ctx, ['describe', 'task']), []);
+  await assert.rejects(item(ctx, ['describe', 'epic']), {
+    message: "'epic' is not an item type; the item types are feature, story, task",
+  });
+});
+
+test('bl-next item sections gives one record per section of the document, in order', async () => {
+  const ctx = await backlog();
+  const path = join(ctx.backlogDir, itemDir(ctx, 'S-2').path, 'index.md');
+  writeFileSync(path, '# story 2\n\n## Notes\n\nFirst.\n\n## Summary\n\nSecond.\n');
+  assert.deepEqual(await item(ctx, ['sections', 'S-2']), [
+    { item_id: 'S-2', name: 'Notes', text: 'Notes' },
+    { item_id: 'S-2', name: 'Summary', text: 'Summary' },
+  ]);
+});
+
+test('bl-next item get numbers the checkboxes; with N only that line; --raw as the parser bounds it; a missing section is empty', async () => {
+  const ctx = await backlog();
+  await item(ctx, ['set', 'S-1', 'Acceptance Criteria', `Intro.\n\n${CRITERIA}`]);
+  assert.deepEqual(await item(ctx, ['get', 'S-1', 'Acceptance Criteria']), [
+    {
+      item_id: 'S-1',
+      section: 'Acceptance Criteria',
+      text: 'Intro.\n\n[1] - [ ] one\n[2] - [x] two\n[3]   - [ ] nested',
+    },
+  ]);
+  assert.equal(await get(ctx, 'S-1', 'Acceptance Criteria', '1'), '- [ ] one');
+  assert.equal(await get(ctx, 'S-1', 'Acceptance Criteria', '3'), '  - [ ] nested');
+  assert.equal(await get(ctx, 'S-1', 'Acceptance Criteria', '--raw'), `\n\nIntro.\n\n${CRITERIA}\n`);
+  const path = join(ctx.backlogDir, itemDir(ctx, 'S-2').path, 'index.md');
+  writeFileSync(path, readFileSync(path, 'utf8').replace(/## Notes[^]*$/, ''));
+  assert.equal(await get(ctx, 'S-2', 'Notes'), '');
+});
+
+test('bl-next item search gives one record per matching line, closed items included; --type, --section and --status narrow it', async () => {
+  const ctx = await backlog();
+  await item(ctx, ['set', 'S-1', 'Summary', 'Fix the login.\nThen the logout.']);
+  await item(ctx, ['set', 'S-3', 'Notes', 'The login works.']);
+  assert.deepEqual(await item(ctx, ['search', 'log(in|out)']), [
+    { item_id: 'S-1', section: 'Summary', line: 'Fix the login.', text: 'S-1  Summary  Fix the login.' },
+    { item_id: 'S-1', section: 'Summary', line: 'Then the logout.', text: 'S-1  Summary  Then the logout.' },
+    { item_id: 'S-3', section: 'Notes', line: 'The login works.', text: 'S-3  Notes  The login works.' },
+  ]);
+  const ids = async (argv) => (await item(ctx, ['search', 'login', ...argv])).map((r) => r.item_id);
+  assert.deepEqual(await ids(['--section', 'Notes']), ['S-3']);
+  assert.deepEqual(await ids(['--status', 'draft']), ['S-1']);
+  assert.deepEqual(await ids(['--type', 'task']), []);
+  await assert.rejects(ids(['--type', 'epic']), { message: /^'epic' is not an item type/ });
+  await assert.rejects(item(ctx, ['search', '(']), { message: /^search: Invalid regular expression/ });
+});
+
+// ---------------------------------------------------------------------------
+// bl-next as a process: the view and the help of an action
+// ---------------------------------------------------------------------------
+
+/** bl-next with the fake steps of the uTop flow set, which its flow set needs. */
+const WITH_UTOP_STEPS = fileURLToPath(new URL('../../test/helpers/bl-next-utop-steps.js', import.meta.url));
+
+test('bl-next item prints only the text of each read through the view, nothing for a write, and the help of an action', async () => {
+  const ctx = utopBacklog({
+    commands: COMMANDS,
+    files: { 'config/items/story.yaml': STORY, 'config/views.yaml': 'item: { template: "{{text}}" }\n' },
+  });
+  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  const blNext = async (/** @type {string[]} */ argv) => {
+    const home = dirname(ctx.backlogDir);
+    const env = blNextEnv(home, { BL_BACKLOG_DIR: ctx.backlogDir, PATH: fakeAgentPath('claude', 'codex') });
+    const { status, stdout, stderr } = await spawnToFiles(process.execPath, [WITH_UTOP_STEPS, 'item', ...argv], {
+      cwd: home,
+      env,
+    }).closed;
+    assert.equal(stderr, '', argv.join(' '));
+    assert.equal(status, 0, argv.join(' '));
+    return stdout;
+  };
+  assert.equal(await blNext(['set', 'S-1', 'Acceptance Criteria', '- [ ] one\n- [ ] two']), '');
+  assert.equal(await blNext(['get', 'S-1', 'Acceptance Criteria']), '[1] - [ ] one\n[2] - [ ] two\n');
+  assert.equal(await blNext(['get', 'S-1', 'Acceptance Criteria', '2']), '- [ ] two\n');
+  assert.equal(await blNext(['sections', 'S-1']), 'Summary\nAcceptance Criteria\nNotes\n');
+  assert.equal(await blNext(['describe', 'story']), 'Summary\nAcceptance Criteria\nNotes\n');
+  assert.equal(await blNext(['search', 'two']), 'S-1  Acceptance Criteria  - [ ] two\n');
+  const help = await blNext(['get', '--help']);
+  assert.match(help, /^usage: bl-next item get \[-h\] \[--raw\] \[--json\] id section \[N\]\n/);
+  assert.match(help, /a section with numbered checkboxes, or only its Nth checkbox/);
+});
