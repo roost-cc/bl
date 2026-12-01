@@ -67,6 +67,20 @@ class ParserExit extends Error {
  * gate test parses each mock's `argv` with it.
  */
 export class Parser extends ArgumentParser {
+  /**
+   * The words that the last parse left over. `argparse` gives a parser's own
+   * words first, then those of its subparser, so `dispatch` reads which parser
+   * left each one.
+   * @type {string[]}
+   */
+  leftOver = [];
+
+  parse_known_args(args, namespace) {
+    const [parsed, extras] = super.parse_known_args(args, namespace);
+    this.leftOver = extras;
+    return [parsed, extras];
+  }
+
   print_help() {
     throw new ParserExit({ status: 0, stdout: this.format_help(), stderr: '' });
   }
@@ -306,17 +320,16 @@ export async function dispatch(argv, { ops, ...ctx }) {
   if (op.rest !== undefined) args[op.rest] = [...(args[op.rest] ?? []), ...words];
   const others = op.rest === undefined ? words : [];
   if (unknownOptions.length > 0 || others.length > 0) {
-    // An option before the action is the command's; after it, the action's parser holds the options (F-150 D2).
+    // The action's parser left the last words over; the command's parser the others (F-150 D2).
     const { parser, actions } = parsers.get(name);
-    const at = commandArgv.indexOf(/** @type {string} */ (args.action));
-    const optionsAt = (/** @type {string} */ arg) => {
-      const after = at >= 0 && commandArgv.indexOf(arg) > at;
-      return Object.keys((after ? actions.get(/** @type {string} */ (args.action)) : parser)._option_string_actions);
-    };
+    const actionParser = actions.get(/** @type {string} */ (args.action));
+    const ownCount = extras.length - (actionParser?.leftOver.length ?? 0);
     const lines = [
-      ...unknownOptions.map(
-        (arg) => `${PROG}: '${arg}' is not an option of '${name}'.${didYouMean(suggest(arg, optionsAt(arg)))}\n`,
-      ),
+      ...extras.flatMap((arg, i) => {
+        if (!arg.startsWith('-')) return [];
+        const options = Object.keys((i < ownCount ? parser : actionParser)._option_string_actions);
+        return [`${PROG}: '${arg}' is not an option of '${name}'.${didYouMean(suggest(arg, options))}\n`];
+      }),
       ...(others.length > 0 ? [`${PROG} ${name}: error: unrecognized arguments: ${others.join(' ')}\n`] : []),
     ];
     return usageError(lines.join(''));

@@ -292,6 +292,36 @@ test('action_typo_suggests_command_option: an unknown option gets its suggestion
   }
 });
 
+test('action_typo_uses_each_options_position: each occurrence gets the suggestion of the parser that left it over', async () => {
+  const flagged = { ...acts, args: { '--flag': { action: 'store_true' }, '--label': {} } };
+  const commands = `${ACT_COMMANDS}typo:\n  op: acts\n  help: t\n  args: [--flga, get]\nlabelled:\n  op: acts\n  help: l\n  args: [--label, get]\n`;
+  const context = { ...fixture(commands), ops: Object.freeze({ ...OPS, acts: flagged }) };
+  const error = (option, suggestion) =>
+    `bl-next: '${option}' is not an option of 'item'.${suggestion === null ? '' : ` Did you mean '${suggestion}'?`}\n`;
+  const flga = error('--flga', '--flag');
+  const flgaAfter = error('--flga', null);
+  const rw = error('--rw', '--raw');
+  const rwBefore = error('--rw', null);
+  for (const [label, argv, stderr] of [
+    ['a command option repeated after the action', ['item', '--flga', 'get', 'S-1', '--flga'], flga + flgaAfter],
+    ['an action option repeated before the action', ['item', '--rw', 'get', 'S-1', '--rw'], rwBefore + rw],
+    ['an option value equal to the action', ['item', '--label', 'get', '--flga', 'get', 'S-1'], flga],
+    ['an action option after a value equal to the action', ['item', '--label', 'get', 'get', 'S-1', '--rw'], rw],
+    [
+      'configured arguments before the caller arguments',
+      ['typo', 'S-1', '--flga'],
+      flga.replace("'item'", "'typo'") + flgaAfter.replace("'item'", "'typo'"),
+    ],
+    [
+      'a configured value equal to the action',
+      ['labelled', '--flga', 'get', 'S-1'],
+      flga.replace("'item'", "'labelled'"),
+    ],
+  ]) {
+    assert.deepEqual(await dispatch(argv, context), { status: 2, stdout: '', stderr }, label);
+  }
+});
+
 test('a bad value or no command is an argparse error with the usage, exit 2', async () => {
   const bad = await run(['list', '--limit', 'many']);
   assert.equal(bad.status, 2);
