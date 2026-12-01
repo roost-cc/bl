@@ -6,7 +6,8 @@
  * (D-461) and reads no view: one record is one JSON document and a newline, a
  * record set is JSON Lines, each line written as the set gives it. Without
  * `--json`, a command with no entry in `views.yaml` prints the same structured
- * form (D-466); a command with a view renders it.
+ * form (D-466); a command with a view renders it. A `template` view of an
+ * async iterable prints each record as it arrives, with no pager (F-157 D6).
  */
 
 import { once } from 'events';
@@ -19,8 +20,11 @@ import { viewEnvironment } from './view-cel.js';
 /** @typedef {import('../config/load.js').Configuration} Configuration */
 /** @typedef {import('./ops/index.js').Op} Op */
 
+/** Whether an op's result is a stream: an async iterable that is not an array. */
+const isStream = (result) => !Array.isArray(result) && typeof result?.[Symbol.asyncIterator] === 'function';
+
 /** Whether an op's result is a record set: an array or an async iterable. */
-const isRecordSet = (result) => Array.isArray(result) || typeof result?.[Symbol.asyncIterator] === 'function';
+const isRecordSet = (result) => Array.isArray(result) || isStream(result);
 
 /**
  * The records of an op's result, one at a time: each record of a record set,
@@ -116,10 +120,25 @@ export async function markdownForm({ command, op, args, result, config, bl }) {
  */
 export async function writeOutput({ command, op, args, result, config, stdout, bl }) {
   const view = viewOf(command, args, config);
-  if (view !== undefined) return renderView({ op, args, view, result, config, stdout, bl });
-  for await (const record of recordsOf(result)) {
+  if (view === undefined) return writeEach(recordsOf(result), stdout, async (record) => jsonLine(record));
+  // A template view of a stream renders each record as it arrives, with no pager (F-157 D6).
+  if (isStream(result) && view.template !== undefined && view.columns === undefined) {
+    return writeEach(result, stdout, async (record) => await renderTemplate(view, [record], { config, bl }));
+  }
+  return renderView({ op, args, view, result, config, stdout, bl });
+}
+
+/**
+ * Write the text of each record to `stdout` as the records arrive.
+ * @param {AsyncIterable<unknown>} records
+ * @param {NodeJS.WritableStream} stdout
+ * @param {(record: unknown) => Promise<string>} textOf
+ * @returns {Promise<number>}  0
+ */
+async function writeEach(records, stdout, textOf) {
+  for await (const record of records) {
     // Wait for a full stream to drain, so a long stream is not held in memory.
-    if (!stdout.write(jsonLine(record)) && (await drainOrClose(stdout)) === 'close') return 0;
+    if (!stdout.write(await textOf(record)) && (await drainOrClose(stdout)) === 'close') return 0;
   }
   return 0;
 }

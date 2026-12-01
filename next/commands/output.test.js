@@ -170,6 +170,34 @@ test('writeOutput gives 0, or the status of a pager that ran and failed, for a t
   );
 });
 
+test('a template view of an async iterable prints each record as it arrives, with no pager (F-157 D6)', async () => {
+  const pager = fakePager('pager');
+  const { stream, chunks } = recorder({ terminal: { rows: 5, columns: 80 } });
+  let release;
+  const released = new Promise((resolve) => (release = resolve));
+  async function* records() {
+    yield { id: 'S-1' };
+    await released;
+    yield* recordsFor(10);
+  }
+  const written = withEnv({ PAGER: pager.script, LESS: undefined }, () =>
+    writeOutput({
+      command: 'list',
+      op,
+      args: {},
+      result: records(),
+      config: configWith({ list: { template: '{{id}}' } }),
+      stdout: stream,
+    }),
+  );
+  while (chunks.length === 0) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(chunks, ['S-1\n']);
+  release();
+  assert.equal(await written, 0);
+  assert.deepEqual(chunks, ['S-1\n', ...recordsFor(10).map((r) => `${r.id}\n`)]);
+  assert.equal(pager.input(), null);
+});
+
 test('a 3-line table, or --json, on a 5-row terminal runs no pager', async () => {
   const short = await paged(recordsFor(3));
   assert.equal(short.written, 'ID\nS-1\nS-2\n');
