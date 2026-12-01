@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { delimiter, dirname, join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { findOnPath, runChild } from '../lib/child.js';
@@ -14,6 +14,8 @@ import { shellWord } from '../lib/shell-word.js';
 import { answer, credentialsFile, usageFixture, usageServer } from '../test/helpers/claude-usage.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeAgent } from '../test/helpers/fake-agent.js';
+import { followLive, followOnce, withoutAt } from '../test/helpers/follow.js';
+import { FOLLOW_LAST } from '../lib/follow.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
   GUARD_SETTINGS,
@@ -525,4 +527,86 @@ test('capacity with no credentials, a failed request or an unreadable answer is 
     await refused.close();
     await empty.close();
   }
+});
+
+const TRANSCRIPT_FIXTURE = fileURLToPath(new URL('../test/fixtures/watch/claude-transcript.jsonl', import.meta.url));
+
+/**
+ * A `claude` profile with its own config directory, the transcript path of the session `id` in
+ * `cwd`, and that file's directory made.
+ * @param {string} [id]
+ */
+function followSetup(id = 'sess-1') {
+  const dir = mkTempDir('bl-claude-follow-');
+  const profile = { adapter: /** @type {const} */ ('claude'), env: { CLAUDE_CONFIG_DIR: join(dir, 'config') } };
+  const cwd = join(dir, 'wt');
+  const path = transcriptPath(profile.env, cwd, id);
+  mkdirSync(dirname(path), { recursive: true });
+  return { profile, cwd, path, session: { profile, id, cwd, dir: null } };
+}
+
+/** An assistant transcript record with one text block. */
+const said = (/** @type {string} */ text) =>
+  `${JSON.stringify({ type: 'assistant', timestamp: '2026-11-30T10:00:00.000Z', message: { content: [{ type: 'text', text }] } })}\n`;
+
+test('follow gives the text and tool calls of a recorded transcript, on one line; never thinking, tool output or a subagent', async () => {
+  const { path, session } = followSetup();
+  copyFileSync(TRANSCRIPT_FIXTURE, path);
+  const events = await followOnce((signal) => claude.follow(session, { fromStart: true, signal }));
+  assert.deepEqual(withoutAt(events), [
+    { kind: 'text', text: "I'll read the story first." },
+    { kind: 'tool', tool: 'Read', summary: '/w/backlog/stories/S1-first/index.md' },
+    { kind: 'tool', tool: 'Grep', summary: 'followSession' },
+    { kind: 'tool', tool: 'Bash', summary: 'Run the unit tests' },
+    { kind: 'text', text: 'Done. All unit tests pass.' },
+  ]);
+  assert.deepEqual(
+    events.map((e) => e.at),
+    [
+      '2026-11-12T01:17:34.000Z',
+      '2026-11-12T01:17:35.000Z',
+      '2026-11-12T01:17:40.000Z',
+      '2026-11-12T01:17:50.000Z',
+      '2026-11-12T01:18:25.000Z',
+    ],
+    "each event's time is its record's",
+  );
+  assert.ok(!JSON.stringify(events).includes('MUST-NOT-SHOW'));
+  // `local` runs claude's sessions, so it follows them the same way.
+  const viaLocal = await followOnce((signal) => ADAPTERS.local.follow(session, { fromStart: true, signal }));
+  assert.deepEqual(viaLocal, events);
+});
+
+test('follow starts with the last FOLLOW_LAST events, or all of them from the start', async () => {
+  const { path, session } = followSetup();
+  writeFileSync(path, Array.from({ length: FOLLOW_LAST + 5 }, (_, i) => said(`m${i}`)).join(''));
+  const tail = await followOnce((signal) => claude.follow(session, { signal }));
+  assert.equal(tail.length, FOLLOW_LAST);
+  assert.equal(tail[0].text, 'm5');
+  assert.equal(
+    (await followOnce((signal) => claude.follow(session, { fromStart: true, signal }))).length,
+    FOLLOW_LAST + 5,
+  );
+});
+
+test('follow gives each record appended to the transcript while it runs, and ends when its signal aborts', async () => {
+  const { path, session } = followSetup();
+  const live = followLive((signal) => claude.follow(session, { signal, intervalMs: 10 }));
+  // The transcript appears after the follow started: all of it is new.
+  writeFileSync(path, said('one'));
+  await live.until(1);
+  appendFileSync(path, said('two\nlines'));
+  await live.until(2);
+  // A record written just before the stop is still read.
+  appendFileSync(path, said('three'));
+  await live.stop();
+  assert.deepEqual(
+    live.seen.map((e) => e.text),
+    ['one', 'two lines', 'three'],
+  );
+});
+
+test('follow of a session with no id gives nothing', async () => {
+  const { session } = followSetup();
+  assert.deepEqual(await followOnce((signal) => claude.follow({ ...session, id: null }, { signal })), []);
 });

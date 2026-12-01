@@ -17,11 +17,14 @@
  *   `permission_denials` of that JSON as `Ended.denials` (F-157 D4).
  * - `suggest` gives the CLI-neutral pattern that would allow a logged denial,
  *   for `bl allow` (`claudeSuggest`, F-157 D4).
+ * - `follow` reads a session's messages and tool calls from its transcript,
+ *   for `watch` (`claudeFollow`, F-157 D5).
  */
 
 import { existsSync, readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { followJsonl, noEvents, oneLine } from '../lib/follow.js';
 import { shellWord } from '../lib/shell-word.js';
 import { NO_USAGE, notOnPath, optionalUsage, programOf, resumeSession, runSession, startSession } from './launch.js';
 import { CLAUDE_CAPACITY_TIMEOUT_MS, CLAUDE_USAGE_URL, claudeWindows, readClaudeUsage } from './claude-capacity.js';
@@ -59,6 +62,53 @@ export function claudeConfigDir(env) {
  */
 export function transcriptPath(env, cwd, id) {
   return join(claudeConfigDir(env), 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'), `${id}.jsonl`);
+}
+
+/**
+ * The tool input fields a tool call's summary is taken from, in this order:
+ * Bash has a description and a command, the file tools a path, the search
+ * tools a pattern (and the directory they search, which says less).
+ */
+const SUMMARY_FIELDS = ['description', 'command', 'file_path', 'pattern', 'path'];
+
+/**
+ * The events one transcript record holds (carried from
+ * `claudeTranscriptEvents` in `src/agents/claude.js`; F-157 D5): a text block
+ * of an assistant message is a `text` event, a `tool_use` block a `tool`
+ * event, each on one line (`oneLine`). Thinking blocks, tool results (user
+ * records), a subagent's records (`isSidechain`) and every other record type
+ * hold none. `at` is the record's `timestamp`.
+ * @param {any} record
+ * @returns {object[]}
+ */
+export function claudeTranscriptEvents(record) {
+  if (record?.type !== 'assistant' || record.isSidechain === true) return [];
+  const content = record.message?.content;
+  if (!Array.isArray(content)) return [];
+  const at = typeof record.timestamp === 'string' ? record.timestamp : undefined;
+  const events = [];
+  for (const block of content) {
+    if (block?.type === 'text' && oneLine(block.text)) {
+      events.push({ kind: 'text', at, text: oneLine(block.text) });
+    } else if (block?.type === 'tool_use') {
+      const input = block.input && typeof block.input === 'object' ? block.input : {};
+      const field = SUMMARY_FIELDS.find((k) => oneLine(input[k]));
+      events.push({ kind: 'tool', at, tool: oneLine(block.name), summary: field ? oneLine(input[field]) : '' });
+    }
+  }
+  return events;
+}
+
+/**
+ * The messages and tool calls of the session `id`, from its transcript
+ * (`transcriptPath` under the profile's environment and `cwd`). A session
+ * with no id gives nothing. `local` follows its sessions with it too.
+ * @param {import('./index.js').FollowedSession} session
+ * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} opts
+ */
+export function claudeFollow({ profile, id, cwd }, opts) {
+  if (id === null) return noEvents();
+  return followJsonl(transcriptPath(profileCommand([], profile).env, cwd, id), claudeTranscriptEvents, opts);
 }
 
 /**
@@ -334,4 +384,5 @@ export const claude = Object.freeze({
   start: async (/** @type {AgentRun} */ run) => await startSession(PROGRAM, run, claudeSession(run)),
   resume: async (/** @type {AgentRun} */ run) => await resumeSession(PROGRAM, run, claudeSession(run)),
   suggest: claudeSuggest,
+  follow: claudeFollow,
 });

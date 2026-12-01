@@ -19,6 +19,8 @@
  * - The result is the JSON of the result file (A3). The usage is the sum of
  *   the `turn.completed` usage in the events of a headless session, and zeros
  *   for an interactive one.
+ * - `follow` reads a headless session's messages and tool calls from its
+ *   `events.jsonl`, for `watch` (`codexFollow`, F-157 D5).
  */
 
 import {
@@ -35,7 +37,7 @@ import {
 } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 import { git } from '../lib/child.js';
-import { followJsonl } from '../lib/follow.js';
+import { followJsonl, noEvents, oneLine } from '../lib/follow.js';
 import { release, tryLock } from '../lib/kernel-lock.js';
 import { LOCK_WAIT_MS, awaitLock } from '../lib/lock-wait.js';
 import { isWithin } from '../lib/real-path.js';
@@ -378,6 +380,80 @@ async function recordThread(path, run, signal) {
 }
 
 /**
+ * A `codex exec --json` item as a `tool` event (carried from `codexToolEvent`
+ * in `src/agents/codex.js`), or `null` for an item that is no tool call.
+ * @param {any} item
+ * @returns {{ kind: 'tool', tool: string, summary: string }|null}
+ */
+function codexToolEvent(item) {
+  const tool = (/** @type {unknown} */ name, /** @type {unknown} */ summary) => ({
+    kind: /** @type {const} */ ('tool'),
+    tool: oneLine(name),
+    summary: oneLine(summary),
+  });
+  switch (item.type) {
+    case 'command_execution':
+      return tool('exec_command', item.command);
+    case 'file_change':
+      return tool(
+        'apply_patch',
+        (Array.isArray(item.changes) ? item.changes : [])
+          .map((/** @type {any} */ c) => c?.path)
+          .filter(Boolean)
+          .join(' '),
+      );
+    case 'mcp_tool_call':
+      return tool([item.server, item.tool].filter(Boolean).join('.'), '');
+    case 'web_search':
+      return tool('web_search', item.query);
+    default:
+      return null;
+  }
+}
+
+/**
+ * A reader of the `codex exec --json` event stream (carried from
+ * `codexStreamEvents` in `src/agents/codex.js`; F-157 D5): a function that
+ * gives the events one stream record holds. A completed `agent_message` item
+ * is a `text` event, on one line (`oneLine`); a command, a file change, an MCP
+ * tool call or a web search is a `tool` event when it starts, or when it
+ * completes if its start was not seen. Reasoning items (thinking), command
+ * output and every other record hold none. It keeps the ids of the items it
+ * saw start, so each stream gets a reader of its own.
+ * @returns {(record: any) => object[]}
+ */
+export function codexStreamEvents() {
+  const started = new Set();
+  return (record) => {
+    const type = record?.type;
+    const item = record?.item;
+    if ((type !== 'item.started' && type !== 'item.completed') || !item || typeof item !== 'object') return [];
+    if (item.type === 'agent_message') {
+      return type === 'item.completed' && oneLine(item.text) ? [{ kind: 'text', text: oneLine(item.text) }] : [];
+    }
+    const ev = codexToolEvent(item);
+    if (!ev) return [];
+    if (type === 'item.started') {
+      started.add(item.id);
+      return [ev];
+    }
+    return started.has(item.id) ? [] : [ev];
+  };
+}
+
+/**
+ * The messages and tool calls of a headless session, from `EVENTS_FILE` in
+ * its session directory (F-157 D5, Decision A2). A session with no directory
+ * (`dir: null`) gives nothing: an interactive session writes no events.
+ * @param {import('./index.js').FollowedSession} session
+ * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} opts
+ */
+export function codexFollow({ dir }, opts) {
+  if (dir === null) return noEvents();
+  return followJsonl(join(dir, EVENTS_FILE), codexStreamEvents(), opts);
+}
+
+/**
  * Run a session of `run`. Headless, the child writes its event stream to
  * `events.jsonl` beside the result file; a new session's thread id goes to
  * `run.onSession` while it runs (`recordThread`), and the usage comes from
@@ -480,4 +556,5 @@ export const codex = Object.freeze({
   start: codexStart,
   resume: async (/** @type {AgentRun} */ run) =>
     await resumeSession(PROGRAM, run, async (launch) => await codexSession(run, launch)),
+  follow: codexFollow,
 });

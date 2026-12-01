@@ -2,7 +2,8 @@
  * follow.js — the file tail of a JSON Lines file that another process
  * appends to, carried from `src/agents/follow.js` (S-1272; F-154 D6). The
  * `codex` adapter follows the event stream that bl writes for a headless
- * session, and F-157's `watch` follows a session's stream.
+ * session, and each adapter's `follow` a session's transcript or stream for
+ * `watch` (F-157 D5).
  */
 
 import { closeSync, openSync, readSync, statSync } from 'fs';
@@ -112,4 +113,23 @@ export async function* followJsonl(
     if (stopping) return;
     await pause(intervalMs, signal);
   }
+}
+
+/**
+ * A follow with nothing to read: it ends at once. An adapter's `follow` gives
+ * it for a session it cannot read (F-157 D5).
+ * @returns {AsyncGenerator<never>}
+ */
+export async function* noEvents() {}
+
+/**
+ * `text` on one line: every run of whitespace (newlines included) is one
+ * space, and the ends are trimmed. Each adapter's `follow` gives its `text`
+ * and `summary` through it (F-157 D5).
+ * @param {unknown} text
+ */
+export function oneLine(text) {
+  return String(text ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }

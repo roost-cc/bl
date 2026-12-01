@@ -8,7 +8,7 @@
  *   profile's `env` does not set, one for a missing `model` (the server's
  *   alias), and `claude`'s fault when `claude` is not on the `PATH` (D-479).
  * - A session is a `claude` session (`claudeSession`): the same command line
- *   usage, denials and `suggest`, with the adapter's own variables under the
+ *   usage, denials, `suggest` and `follow`, with the adapter's own variables under the
  *   profile's `env`.
  *   `ANTHROPIC_API_KEY` is empty, so the operator's real key never reaches the
  *   local server, and `ANTHROPIC_SMALL_FAST_MODEL` is the model, so Claude
@@ -18,7 +18,7 @@
  *   is loaded, 503 while it loads.
  */
 
-import { claudeFaults, claudeSession, claudeSuggest } from './claude.js';
+import { claudeFaults, claudeFollow, claudeSession, claudeSuggest } from './claude.js';
 import { resumeSession, startSession } from './launch.js';
 import { unknownCapacity, windowsCapacity } from './quota.js';
 
@@ -119,4 +119,5 @@ export const local = Object.freeze({
   start: async (/** @type {AgentRun} */ run) => await startSession(PROGRAM, run, localSession(run)),
   resume: async (/** @type {AgentRun} */ run) => await resumeSession(PROGRAM, run, localSession(run)),
   suggest: claudeSuggest,
+  follow: claudeFollow,
 });

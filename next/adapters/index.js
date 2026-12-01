@@ -63,6 +63,17 @@ import { replay } from './replay.js';
  *   only a headless `claude` or `local` session gives them (F-157 D4)
  */
 /**
+ * @typedef {object} FollowedSession  a session that `follow` reads (F-157 D5)
+ * @property {Profile} profile  the profile the session runs with, as in `AgentRun`
+ * @property {string|null} id  the session id; `null` when the CLI gave none
+ * @property {string} cwd  the directory the session runs in (`sessionCwd`)
+ * @property {string|null} dir  the newest session directory of the item (`sessionDirOf`), or `null`
+ */
+/**
+ * @typedef {{ kind: 'text', at: string, text: string } | { kind: 'tool', at: string, tool: string, summary: string }}
+ *   FollowEvent  a message or a tool call of a session; `text` and `summary` are on one line (`oneLine`)
+ */
+/**
  * @typedef {object} Adapter
  * @property {(profile: Profile) => string[]} faults  faults of a profile, for example a model the agent cannot take
  * @property {(profile: Profile) => Promise<Capacity>} capacity
@@ -75,6 +86,10 @@ import { replay } from './replay.js';
  * @property {(denial: { tool: string, input: Record<string, any> }, groups: ReadonlySet<string>) => string} [suggest]
  *   the CLI-neutral pattern that would allow a denied tool call of the denial log; `groups`
  *   holds the two-word commands. Only the adapters that give `Ended.denials` have it (F-157 D4)
+ * @property {(session: FollowedSession, opts: { fromStart?: boolean, signal?: AbortSignal, intervalMs?: number })
+ *   => AsyncIterable<FollowEvent>} follow  the messages and tool calls of `session`: the last
+ *   `FOLLOW_LAST`, or every one with `fromStart`, then each one that comes later, until `signal`
+ *   aborts (`followJsonl`, F-157 D5). An adapter with nothing to read gives nothing
  */
 
 /** @type {Readonly<Record<string, Adapter>>} Each built adapter, by its name in a profile. */

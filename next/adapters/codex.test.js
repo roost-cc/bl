@@ -21,10 +21,12 @@ import {
   writeFileSync,
 } from 'fs';
 import { delimiter, dirname, join } from 'path';
-import { pathToFileURL } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { findOnPath, runChild } from '../lib/child.js';
+import { FOLLOW_LAST } from '../lib/follow.js';
 import { shellWord } from '../lib/shell-word.js';
 import { fakeAgent } from '../test/helpers/fake-agent.js';
+import { followLive, followOnce, withoutAt } from '../test/helpers/follow.js';
 import { PRIMARY_RESET, SECONDARY_RESET, fakeCodexAppServer } from '../test/helpers/fake-codex.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git, tempRepo } from '../test/helpers/git.js';
@@ -585,4 +587,66 @@ test('capacity of a child that fails, times out or gives no windows is capacity 
   assert.deepEqual(await capacityIn('hang', 300), unknown('codex app-server did not answer within 0.3s'));
   assert.deepEqual(await capacityIn('empty'), unknown('codex app-server reported no rate limits for this account'));
   assert.match(String((await capacityIn('exit')).message), /^capacity unknown: codex app-server exited before/);
+});
+
+const EVENTS_FIXTURE = fileURLToPath(new URL('../test/fixtures/watch/codex-events.jsonl', import.meta.url));
+
+/** A session directory with its events file at `path`, and the session `follow` reads. */
+function followSetup() {
+  const dir = mkTempDir('bl-codex-follow-');
+  const profile = { adapter: /** @type {const} */ ('codex') };
+  return { path: join(dir, EVENTS_FILE), session: { profile, id: THREAD, cwd: dir, dir } };
+}
+
+/** A completed `agent_message` item of the event stream. */
+const message = (/** @type {string} */ id, /** @type {string} */ text) =>
+  `${JSON.stringify({ type: 'item.completed', item: { id, type: 'agent_message', text } })}\n`;
+
+test('follow gives the messages and tool calls of a recorded event stream, on one line; never reasoning or output', async () => {
+  const { path, session } = followSetup();
+  writeFileSync(path, readFileSync(EVENTS_FIXTURE));
+  const events = await followOnce((signal) => codex.follow(session, { fromStart: true, signal }));
+  assert.deepEqual(withoutAt(events), [
+    { kind: 'tool', tool: 'exec_command', summary: "bash -lc 'rg -n followSession src'" },
+    { kind: 'text', text: 'The adapter has no follow method yet.' },
+    { kind: 'tool', tool: 'apply_patch', summary: '/w/f1-feat/bl/src/agents/provider.js /w/f1-feat/bl/src/watch.js' },
+    { kind: 'tool', tool: 'docs.search', summary: '' },
+    { kind: 'tool', tool: 'web_search', summary: 'codex exec json events' },
+    { kind: 'text', text: 'Done: - the review found nothing.' },
+  ]);
+  assert.ok(
+    events.every((e) => Number.isFinite(Date.parse(e.at))),
+    'an event with no time of its own gets the read time',
+  );
+  assert.ok(!JSON.stringify(events).includes('MUST-NOT-SHOW'));
+});
+
+test('follow starts with the last FOLLOW_LAST events, or all of them from the start', async () => {
+  const { path, session } = followSetup();
+  writeFileSync(path, Array.from({ length: FOLLOW_LAST + 5 }, (_, i) => message(`i${i}`, `m${i}`)).join(''));
+  const tail = await followOnce((signal) => codex.follow(session, { signal }));
+  assert.equal(tail.length, FOLLOW_LAST);
+  assert.equal(tail[0].text, 'm5');
+  assert.equal(
+    (await followOnce((signal) => codex.follow(session, { fromStart: true, signal }))).length,
+    FOLLOW_LAST + 5,
+  );
+});
+
+test('follow gives each event appended while it runs, and ends when its signal aborts', async () => {
+  const { path, session } = followSetup();
+  const live = followLive((signal) => codex.follow(session, { signal, intervalMs: 10 }));
+  writeFileSync(path, message('a', 'one'));
+  await live.until(1);
+  appendFileSync(path, message('b', 'two'));
+  await live.stop();
+  assert.deepEqual(
+    live.seen.map((e) => e.text),
+    ['one', 'two'],
+  );
+});
+
+test('follow of a session with no directory gives nothing', async () => {
+  const { session } = followSetup();
+  assert.deepEqual(await followOnce((signal) => codex.follow({ ...session, dir: null }, { signal })), []);
 });
