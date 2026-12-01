@@ -230,9 +230,9 @@ function treeRecords(trees, { waits, waitedBy }, recordOf, order) {
 export const list = {
   args: {
     pattern: { nargs: '?', help: 'only the records whose printed line matches this JavaScript regex' },
-    '--id': { nargs: '+', help: 'only these items, closed or not' },
+    '--id': { nargs: '+', help: 'only these items, closed or not', complete: 'item' },
     '--type': { nargs: '+', help: 'only the items of these types' },
-    '--under': { nargs: '+', help: 'only the items below one of these items, at any depth' },
+    '--under': { nargs: '+', help: 'only the items below one of these items, at any depth', complete: 'item' },
     '--all': { action: 'store_true', help: 'keep closed items too' },
     '--grep': { help: 'only the items whose index.md matches this JavaScript regex' },
     '--no-gate-check': { action: 'store_true', help: 'evaluate no gate; the records have no gates' },
@@ -242,6 +242,7 @@ export const list = {
       nargs: '?',
       const: true,
       help: 'whole dependency trees, depth-first: of the selected items, or the one tree of this item',
+      complete: 'item',
     },
   },
   // The output layer filters by the pattern over the printed line, and highlights its matches (D6, D-469).

@@ -19,7 +19,7 @@ import { readState } from '../../store/item-json.js';
 import { backlogText, existingItem, itemDefinition, itemType, listItems } from '../../store/items.js';
 import { checkbox, defined } from '../../store/sections.js';
 import { storeWrite } from '../../store/write.js';
-import { regexArg } from '../args.js';
+import { ITEM_ID as ID, regexArg } from '../args.js';
 
 /** The record of every action (D-461): `text` and the fields of the action that gives it. */
 const SCHEMA = Object.freeze({
@@ -41,7 +41,6 @@ const SCHEMA = Object.freeze({
   },
 });
 
-const ID = { id: { help: 'the item' } };
 const SECTION = { section: { help: 'the section' } };
 const TEXT = { text: { nargs: '?', help: 'the text; read from stdin when not given' } };
 const N = { N: { type: 'int', help: 'the checkbox, from 1' } };

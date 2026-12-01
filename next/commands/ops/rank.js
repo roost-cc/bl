@@ -40,11 +40,11 @@ const SCHEMA = Object.freeze({
 /** @type {import('./index.js').Op} */
 export const rank = {
   args: {
-    id: { help: 'the work unit to move' },
+    id: { help: 'the work unit to move', complete: 'item' },
     '--top': { action: 'store_true', help: 'put the unit first' },
     '--bottom': { action: 'store_true', help: 'put the unit last' },
-    '--before': { help: 'put the unit right before this unit' },
-    '--after': { help: 'put the unit right after this unit' },
+    '--before': { help: 'put the unit right before this unit', complete: 'item' },
+    '--after': { help: 'put the unit right after this unit', complete: 'item' },
     '--remove': { action: 'store_true', help: 'take the unit out of the rank chain' },
   },
   schema: SCHEMA,

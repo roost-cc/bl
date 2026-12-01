@@ -76,7 +76,7 @@ function held(backlogDir, record) {
 /** @type {import('./index.js').Op} */
 export const next = {
   args: {
-    '--after': { help: 'only the units that waited for this item or an item below it' },
+    '--after': { help: 'only the units that waited for this item or an item below it', complete: 'item' },
   },
   schema: SCHEMA,
   run: async ({ after }, ctx) => {

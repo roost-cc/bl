@@ -10,6 +10,7 @@
  */
 
 import { watchItem } from '../../engine/watch.js';
+import { ITEM_ID } from '../args.js';
 
 /** The fields of a message or a tool call: the time the session wrote it. */
 const AT = { at: { type: 'string', minLength: 1 } };
@@ -54,7 +55,7 @@ const SCHEMA = Object.freeze({
 /** @type {import('./index.js').Op} */
 export const watch = {
   args: {
-    id: { help: 'the item' },
+    ...ITEM_ID,
     '--from-start': { action: 'store_true', help: 'the first session from its start, not its last events' },
   },
   schema: SCHEMA,

@@ -48,6 +48,7 @@ import { itemHolder, signalHolder } from '../../lib/lock.js';
 import { readState } from '../../store/item-json.js';
 import { existingItem } from '../../store/items.js';
 import { LOG, lastState, readJsonl } from '../../store/jsonl.js';
+import { ITEM_ID } from '../args.js';
 import { ENTRY_RECORD_SCHEMA, flowRecords } from '../entry.js';
 
 /**
@@ -71,7 +72,7 @@ function startBox(state) {
 /** @type {import('./index.js').Op} */
 export const resume = {
   args: {
-    id: { help: 'the item' },
+    ...ITEM_ID,
     '--agent': { metavar: 'profile', help: 'the agent profile for the box where the item goes on' },
   },
   schema: ENTRY_RECORD_SCHEMA,
