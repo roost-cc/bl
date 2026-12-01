@@ -13,9 +13,11 @@
  * - `start` runs `replay --session-id <id> …` with the prompt on stdin, and
  *   `resume` runs `replay --resume <id> …`.
  * - The result is the JSON of the result file; the usage is zeros.
+ * - `follow` gives nothing: `replay` writes no transcript (F-157 D5).
  */
 
 import { describeExit, runChild } from '../lib/child.js';
+import { noEvents } from '../lib/follow.js';
 import { notOnPath, programOf, resumeSession, runSession, startSession } from './launch.js';
 import { profileCommand } from './profile.js';
 
@@ -74,8 +76,9 @@ async function capacity(profile) {
 }
 
 /**
- * The runner of one session: `replay <flag> <id> --schema … --result …
- * [--interactive]` with the prompt on stdin.
+ * The runner of one session: `replay <flag> <id> [--schema …] [--result …]
+ * [--interactive]` with the prompt on stdin. A path that is `null` is not
+ * passed (F-157 D3).
  * @param {AgentRun} run
  * @param {'--session-id'|'--resume'} flag
  * @returns {(launch: Launch, id: string) => Promise<import('./launch.js').Session>}
@@ -86,10 +89,8 @@ function replaySession(run, flag) {
       args: [
         flag,
         id,
-        '--schema',
-        run.schemaPath,
-        '--result',
-        run.resultPath,
+        ...(run.schemaPath === null ? [] : ['--schema', run.schemaPath]),
+        ...(run.resultPath === null ? [] : ['--result', run.resultPath]),
         ...(launch.tty === null ? [] : ['--interactive']),
       ],
       input: run.prompt,
@@ -112,4 +113,4 @@ const start = async (run) => await startSession(PROGRAM, run, replaySession(run,
 const resume = async (run) => await resumeSession(PROGRAM, run, replaySession(run, '--resume'));
 
 /** @type {Adapter} */
-export const replay = Object.freeze({ faults, capacity, start, resume });
+export const replay = Object.freeze({ faults, capacity, start, resume, follow: noEvents });

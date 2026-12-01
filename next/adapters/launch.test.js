@@ -100,6 +100,35 @@ test("a session given a stdout file writes its stdout there; without one, the ch
   assert.equal(kept.launched && String(kept.child.stdout), 'printed');
 });
 
+test('a session with no result path reads no result: exit 0 gives no result and no error, another exit its error', async () => {
+  const s = setup({ resultPath: null });
+  s.run.profile.env = { ...s.run.profile.env, FAKE_ENV_OUT: s.envOut };
+  const launch = /** @type {import('./launch.js').Launch} */ (launchOf(NAME, s.run));
+  const ok = await runSession(NAME, s.run, launch, { args: [join(s.dir, 'ignored.json')] });
+  assert.deepEqual(ok.ended, {
+    result: null,
+    error: null,
+    usage: { input: 0, output: 0, cache_creation: 0, cache_read: 0 },
+  });
+  writeFileSync(s.program, '#!/bin/sh\necho broke >&2\nexit 3\n', { mode: 0o755 });
+  const failed = await runSession(NAME, s.run, launch, { args: [] });
+  assert.equal(failed.ended.error, 'fake-agent exited 3: broke');
+});
+
+test("launchOf opens the run's terminal in interactive mode, and names it when it cannot", () => {
+  const s = setup({ mode: 'interactive' });
+  const tty = join(s.dir, 'tty');
+  writeFileSync(tty, '');
+  const launch = launchOf(NAME, { ...s.run, tty });
+  assert.ok(!('why' in launch) && launch.tty !== null);
+  closeSync(/** @type {number} */ (launch.tty));
+  const gone = join(s.dir, 'no-tty');
+  assert.match(
+    /** @type {{ why: string }} */ (launchOf(NAME, { ...s.run, tty: gone })).why,
+    /^cannot open \S+\/no-tty: ENOENT/,
+  );
+});
+
 test('agentEnv gives BL_HEADLESS=1 in headless mode only', () => {
   const { run } = setup();
   assert.deepEqual(agentEnv(run), { BL_TAB_TITLE: '', BL_BACKLOG_DIR: run.backlogDir, BL_HEADLESS: '1' });

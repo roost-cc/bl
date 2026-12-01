@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { delimiter, dirname, join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { findOnPath, runChild } from '../lib/child.js';
@@ -14,6 +14,8 @@ import { shellWord } from '../lib/shell-word.js';
 import { answer, credentialsFile, usageFixture, usageServer } from '../test/helpers/claude-usage.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeAgent } from '../test/helpers/fake-agent.js';
+import { followLive, followOnce, withoutAt } from '../test/helpers/follow.js';
+import { FOLLOW_LAST } from '../lib/follow.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
   GUARD_SETTINGS,
@@ -22,7 +24,9 @@ import {
   claudeCapacity,
   claudeScopeRules,
   claudeSession,
+  claudeSuggest,
   claudeTools,
+  denialsOf,
   transcriptPath,
   transcriptUsage,
   usageOf,
@@ -230,6 +234,7 @@ test("a headless start gives onSession the id before the launch, and reads the r
     result: { outcome: 'success' },
     error: null,
     usage: { input: 10, output: 20, cache_creation: 30, cache_read: 40 },
+    denials: [],
   });
   assert.equal(s.ids.length, 1);
   const { id } = s.ids[0];
@@ -284,6 +289,162 @@ test('usageOf reads the printed object, the last object of a noisy stdout, or th
   assert.deepEqual(usageOf(JSON.stringify([{ type: 'system' }, { type: 'result', usage: u }, { type: 'x' }])), four);
   assert.deepEqual(usageOf(JSON.stringify({ usage: { input_tokens: 'many' } })), ZERO);
   for (const out of ['', 'not json', '{}', 'null', '[]']) assert.deepEqual(usageOf(out), ZERO, out);
+});
+
+test('denialsOf_keeps_every_denial_with_documented_defaults: a missing or bad tool_name is unknown, a missing or bad tool_input is {}, and such a line gives no pattern (F-157 review 2)', () => {
+  const groups = new Set();
+  // [the permission_denials entry, the logged denial, the pattern that suggest gives for it]
+  const cases = [
+    [
+      { tool_name: 'Bash', tool_use_id: 't1', tool_input: { command: 'touch /etc/x' } },
+      { tool: 'Bash', input: { command: 'touch /etc/x' } },
+      'touch:*',
+    ],
+    [
+      { tool_name: 'Write', tool_input: { file_path: '/outside/a.md' } },
+      { tool: 'Write', input: { file_path: '/outside/a.md' } },
+      'Write(//outside/**)',
+    ],
+    [{ tool_name: 'mcp__srv__fetch', tool_input: {} }, { tool: 'mcp__srv__fetch', input: {} }, 'mcp__srv__fetch(*)'],
+    // an MCP server name may hold a hyphen
+    [
+      { tool_name: 'mcp__my-srv__fetch', tool_input: {} },
+      { tool: 'mcp__my-srv__fetch', input: {} },
+      'mcp__my-srv__fetch(*)',
+    ],
+    // tool_input missing, null, an array or not an object
+    [{ tool_name: 'Bash' }, { tool: 'Bash', input: {} }, null],
+    [{ tool_name: 'Read', tool_input: null }, { tool: 'Read', input: {} }, null],
+    [{ tool_name: 'Bash', tool_input: ['ls'] }, { tool: 'Bash', input: {} }, null],
+    [{ tool_name: 'Bash', tool_input: 'ls' }, { tool: 'Bash', input: {} }, null],
+    // tool_name missing, null or not a string
+    [{ tool_input: { command: 'pwd' } }, { tool: 'unknown', input: { command: 'pwd' } }, null],
+    [{ tool_name: null, tool_input: { command: 'pwd' } }, { tool: 'unknown', input: { command: 'pwd' } }, null],
+    [{ tool_name: 2, tool_input: {} }, { tool: 'unknown', input: {} }, null],
+    [{ tool_name: ['Bash'], tool_input: {} }, { tool: 'unknown', input: {} }, null],
+    // a string that is not a tool name stays as it is, and gives no pattern
+    [{ tool_name: '', tool_input: {} }, { tool: '', input: {} }, null],
+    [{ tool_name: 'Read(x)', tool_input: {} }, { tool: 'Read(x)', input: {} }, null],
+    // an entry that is not an object
+    [null, { tool: 'unknown', input: {} }, null],
+    ['Bash', { tool: 'unknown', input: {} }, null],
+  ];
+  const denials = cases.map(([entry]) => entry);
+  const expected = cases.map(([, denial]) => denial);
+  assert.deepEqual(denialsOf(JSON.stringify({ permission_denials: denials })), expected);
+  for (const [, denial, pattern] of cases) {
+    assert.equal(claudeSuggest(denial, groups), pattern, JSON.stringify(denial));
+    assert.equal(ADAPTERS.local.suggest?.(denial, groups), pattern, JSON.stringify(denial));
+  }
+  assert.deepEqual(denialsOf(`a warning\n${JSON.stringify({ permission_denials: denials })}\n`), expected);
+  const stream = [{ type: 'system' }, { type: 'result', permission_denials: denials }];
+  assert.deepEqual(denialsOf(JSON.stringify(stream)), expected);
+  for (const out of ['', 'not json', '{}', 'null', '[]', '{"permission_denials":"x"}']) {
+    assert.deepEqual(denialsOf(out), [], out);
+  }
+});
+
+test('a headless session gives the denials of its stdout; an interactive one gives none', async () => {
+  const stdout = JSON.stringify({
+    type: 'result',
+    permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'ls /' } }],
+  });
+  const s = setup({ stdout });
+  const ended = await claude.start(s.run);
+  assert.equal(ended.error, null);
+  assert.deepEqual(ended.denials, [{ tool: 'Bash', input: { command: 'ls /' } }]);
+  const interactive = { ...s.run, mode: /** @type {const} */ ('interactive') };
+  const session = await claudeSession(interactive)({ program: s.fake.program, tty: null }, 'id-1');
+  assert.equal(session.ended.denials, undefined);
+});
+
+test('suggest gives the pattern of each kind of denial, with the two-word groups; local suggests as claude does', () => {
+  const groups = new Set(['git push', 'gh pr']);
+  const cases = [
+    [{ tool: 'Read', input: { file_path: '/home/x/notes/a.md' } }, 'Read(//home/x/notes/**)'],
+    [{ tool: 'Edit', input: { file_path: '/etc/hosts' } }, 'Edit(//etc/**)'],
+    [{ tool: 'Grep', input: { pattern: 'x', path: '/srv/data' } }, 'Grep(//srv/**)'],
+    [{ tool: 'Write', input: { file_path: '/srv//data/../logs/a.md' } }, 'Write(//srv/logs/**)'],
+    [{ tool: 'Agent', input: { prompt: 'look' } }, 'agent:spawn'],
+    [{ tool: 'ExitPlanMode', input: {} }, 'plan:exit'],
+    [{ tool: 'WebFetch', input: { url: 'https://x' } }, 'WebFetch(*)'],
+    [{ tool: 'Bash', input: { command: 'FOO=1 make test' } }, 'env:*'],
+    [{ tool: 'Bash', input: { command: 'cd /tmp && ls' } }, 'cd:*'],
+    [{ tool: 'Bash', input: { command: 'git push origin main' } }, 'git push:*'],
+    [{ tool: 'Bash', input: { command: 'gh pr view 3' } }, 'gh pr:*'],
+    [{ tool: 'Bash', input: { command: 'git status --short' } }, 'git:*'],
+    [{ tool: 'Bash', input: { command: 'make' } }, 'make:*'],
+  ];
+  for (const [denial, pattern] of cases) {
+    assert.equal(ADAPTERS.claude.suggest?.(denial, groups), pattern, JSON.stringify(denial));
+    assert.equal(ADAPTERS.local.suggest?.(denial, groups), pattern, JSON.stringify(denial));
+  }
+  // A pattern of the reverse map is one that `claudeTools` maps back to the denied tool.
+  assert.deepEqual(claudeTools(['agent:spawn', 'plan:exit']), ['Agent', 'ExitPlanMode']);
+  assert.equal(ADAPTERS.codex.suggest, undefined);
+  assert.equal(ADAPTERS.replay.suggest, undefined);
+});
+
+test('claudeSuggest normalizes shell words before the group lookup: whitespace never changes a suggestion (F-157 review 1)', () => {
+  const groups = new Set(['git push']);
+  // [the command with one space, the pattern]; each command is also tried with other whitespace.
+  const cases = [
+    ['git push origin', 'git push:*'],
+    ['git push', 'git push:*'],
+    ['git status --short', 'git:*'],
+    ['make', 'make:*'],
+    ['FOO=1 make test', 'env:*'],
+    ['cd /tmp && ls', 'cd:*'],
+  ];
+  const variants = (/** @type {string} */ command) => [
+    command,
+    command.replaceAll(' ', '  '),
+    command.replaceAll(' ', '\t'),
+    command.replaceAll(' ', ' \n '),
+    ` ${command}`,
+    `\t${command}\n`,
+  ];
+  for (const [command, pattern] of cases) {
+    for (const variant of variants(command)) {
+      const denial = { tool: 'Bash', input: { command: variant } };
+      assert.equal(claudeSuggest(denial, groups), pattern, JSON.stringify(variant));
+      assert.equal(ADAPTERS.local.suggest?.(denial, groups), pattern, JSON.stringify(variant));
+    }
+  }
+});
+
+test('suggest gives null for a denial with no usable tool call, and never a wider pattern (F-157 review 1)', () => {
+  const groups = new Set(['git push']);
+  const denials = [
+    // no tool name, or one that is not a tool name
+    { input: { command: 'ls' } },
+    { tool: undefined, input: {} },
+    { tool: '', input: {} },
+    { tool: 12, input: {} },
+    { tool: 'Read(x)', input: {} },
+    // no input object
+    { tool: 'Bash' },
+    { tool: 'Bash', input: null },
+    { tool: 'Bash', input: 'ls' },
+    { tool: 'Bash', input: ['ls'] },
+    // a command that is missing, not a string, or empty
+    { tool: 'Bash', input: {} },
+    { tool: 'Bash', input: { command: 12 } },
+    { tool: 'Bash', input: { command: '' } },
+    { tool: 'Bash', input: { command: ' \t\n' } },
+    // a path tool with no string path, a relative path, or a file in `/`
+    { tool: 'Read', input: {} },
+    { tool: 'Edit', input: { file_path: 12 } },
+    { tool: 'Glob', input: { pattern: '**/*.js' } },
+    { tool: 'Write', input: { file_path: 'rel/a.md' } },
+    { tool: 'Read', input: { file_path: '' } },
+    { tool: 'Read', input: { file_path: '/a.txt' } },
+    { tool: 'Grep', input: { pattern: 'x', path: '/' } },
+  ];
+  for (const denial of denials) {
+    assert.equal(ADAPTERS.claude.suggest?.(denial, groups), null, JSON.stringify(denial));
+    assert.equal(ADAPTERS.local.suggest?.(denial, groups), null, JSON.stringify(denial));
+  }
 });
 
 test('transcriptUsage sums the usage of each message once, and is zeros without a transcript', () => {
@@ -461,4 +622,81 @@ test('capacity with no credentials, a failed request or an unreadable answer is 
     await refused.close();
     await empty.close();
   }
+});
+
+const TRANSCRIPT_FIXTURE = fileURLToPath(new URL('../test/fixtures/watch/claude-transcript.jsonl', import.meta.url));
+
+/**
+ * A `claude` profile with its own config directory, the transcript path of the session `id` in
+ * `cwd`, and that file's directory made.
+ * @param {string} [id]
+ */
+function followSetup(id = 'sess-1') {
+  const dir = mkTempDir('bl-claude-follow-');
+  const profile = { adapter: /** @type {const} */ ('claude'), env: { CLAUDE_CONFIG_DIR: join(dir, 'config') } };
+  const cwd = join(dir, 'wt');
+  const path = transcriptPath(profile.env, cwd, id);
+  mkdirSync(dirname(path), { recursive: true });
+  return { profile, cwd, path, session: { profile, id, cwd, backlogDir: dir, unit: 'S-1' } };
+}
+
+/** An assistant transcript record with one text block. */
+const said = (/** @type {string} */ text) =>
+  `${JSON.stringify({ type: 'assistant', timestamp: '2026-11-30T10:00:00.000Z', message: { content: [{ type: 'text', text }] } })}\n`;
+
+test('follow gives the text and tool calls of a recorded transcript, on one line; never thinking, tool output or a subagent', async () => {
+  const { path, session } = followSetup();
+  copyFileSync(TRANSCRIPT_FIXTURE, path);
+  const events = await followOnce((signal) => claude.follow(session, { fromStart: true, signal }));
+  assert.deepEqual(withoutAt(events), [
+    { kind: 'text', text: "I'll read the story first." },
+    { kind: 'tool', tool: 'Read', summary: '/w/backlog/stories/S1-first/index.md' },
+    { kind: 'tool', tool: 'Grep', summary: 'followSession' },
+    { kind: 'tool', tool: 'Bash', summary: 'Run the unit tests' },
+    { kind: 'text', text: 'Done. All unit tests pass.' },
+  ]);
+  assert.deepEqual(
+    events.map((e) => e.at),
+    [
+      '2026-11-12T01:17:34.000Z',
+      '2026-11-12T01:17:35.000Z',
+      '2026-11-12T01:17:40.000Z',
+      '2026-11-12T01:17:50.000Z',
+      '2026-11-12T01:18:25.000Z',
+    ],
+    "each event's time is its record's",
+  );
+  assert.ok(!JSON.stringify(events).includes('MUST-NOT-SHOW'));
+  // `local` runs claude's sessions, so it follows them the same way.
+  const viaLocal = await followOnce((signal) => ADAPTERS.local.follow(session, { fromStart: true, signal }));
+  assert.deepEqual(viaLocal, events);
+});
+
+test('follow starts with the last FOLLOW_LAST events, or all of them from the start', async () => {
+  const { path, session } = followSetup();
+  writeFileSync(path, Array.from({ length: FOLLOW_LAST + 5 }, (_, i) => said(`m${i}`)).join(''));
+  const tail = await followOnce((signal) => claude.follow(session, { signal }));
+  assert.equal(tail.length, FOLLOW_LAST);
+  assert.equal(tail[0].text, 'm5');
+  assert.equal(
+    (await followOnce((signal) => claude.follow(session, { fromStart: true, signal }))).length,
+    FOLLOW_LAST + 5,
+  );
+});
+
+test('follow gives each record appended to the transcript while it runs, and ends when its signal aborts', async () => {
+  const { path, session } = followSetup();
+  const live = followLive((signal) => claude.follow(session, { signal, intervalMs: 10 }));
+  // The transcript appears after the follow started: all of it is new.
+  writeFileSync(path, said('one'));
+  await live.until(1);
+  appendFileSync(path, said('two\nlines'));
+  await live.until(2);
+  // A record written just before the stop is still read.
+  appendFileSync(path, said('three'));
+  await live.stop();
+  assert.deepEqual(
+    live.seen.map((e) => e.text),
+    ['one', 'two lines', 'three'],
+  );
 });

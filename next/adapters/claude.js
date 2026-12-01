@@ -13,16 +13,22 @@
  *   argument, after `--` (`claudeArgs`).
  * - The result is the JSON of the result file (A3). The usage is the `usage`
  *   of the JSON that a headless session prints, and the sum over the
- *   transcript of an interactive one.
+ *   transcript of an interactive one. A headless session also gives the
+ *   `permission_denials` of that JSON as `Ended.denials` (F-157 D4).
+ * - `suggest` gives the CLI-neutral pattern that would allow a logged denial,
+ *   for `bl allow` (`claudeSuggest`, F-157 D4).
+ * - `follow` reads a session's messages and tool calls from its transcript,
+ *   for `watch` (`claudeFollow`, F-157 D5).
  */
 
 import { existsSync, readFileSync } from 'fs';
-import { join } from 'path';
+import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
+import { followJsonl, oneLine } from '../lib/follow.js';
 import { shellWord } from '../lib/shell-word.js';
 import { NO_USAGE, notOnPath, optionalUsage, programOf, resumeSession, runSession, startSession } from './launch.js';
 import { CLAUDE_CAPACITY_TIMEOUT_MS, CLAUDE_USAGE_URL, claudeWindows, readClaudeUsage } from './claude-capacity.js';
-import { toolRule } from './patterns.js';
+import { neutralTool, TOOL_NAME, toolRule } from './patterns.js';
 import { homeOf, profileCommand } from './profile.js';
 import { unknownCapacity, windowsCapacity } from './quota.js';
 
@@ -59,6 +65,52 @@ export function transcriptPath(env, cwd, id) {
 }
 
 /**
+ * The tool input fields a tool call's summary is taken from, in this order:
+ * Bash has a description and a command, the file tools a path, the search
+ * tools a pattern (and the directory they search, which says less).
+ */
+const SUMMARY_FIELDS = ['description', 'command', 'file_path', 'pattern', 'path'];
+
+/**
+ * The events one transcript record holds (carried from
+ * `claudeTranscriptEvents` in `src/agents/claude.js`; F-157 D5): a text block
+ * of an assistant message is a `text` event, a `tool_use` block a `tool`
+ * event, each on one line (`oneLine`). Thinking blocks, tool results (user
+ * records), a subagent's records (`isSidechain`) and every other record type
+ * hold none. `at` is the record's `timestamp`.
+ * @param {any} record
+ * @returns {object[]}
+ */
+export function claudeTranscriptEvents(record) {
+  if (record?.type !== 'assistant' || record.isSidechain === true) return [];
+  const content = record.message?.content;
+  if (!Array.isArray(content)) return [];
+  const at = typeof record.timestamp === 'string' ? record.timestamp : undefined;
+  const events = [];
+  for (const block of content) {
+    if (block?.type === 'text' && oneLine(block.text)) {
+      events.push({ kind: 'text', at, text: oneLine(block.text) });
+    } else if (block?.type === 'tool_use') {
+      const input = block.input && typeof block.input === 'object' ? block.input : {};
+      const field = SUMMARY_FIELDS.find((k) => oneLine(input[k]));
+      events.push({ kind: 'tool', at, tool: oneLine(block.name), summary: field ? oneLine(input[field]) : '' });
+    }
+  }
+  return events;
+}
+
+/**
+ * The messages and tool calls of the session `id`, from its transcript
+ * (`transcriptPath` under the profile's environment and `cwd`). `local`
+ * follows its sessions with it too.
+ * @param {import('./index.js').FollowedSession} session
+ * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} opts
+ */
+export function claudeFollow({ profile, id, cwd }, opts) {
+  return followJsonl(transcriptPath(profileCommand([], profile).env, cwd, id), claudeTranscriptEvents, opts);
+}
+
+/**
  * Claude Code's rule for each CLI-neutral pattern (A1): the tool rule of a
  * pattern that names a tool (`toolRule`), else `Bash(<pattern>)`, a command.
  * @param {readonly string[]} patterns
@@ -66,6 +118,69 @@ export function transcriptPath(env, cwd, id) {
  */
 export function claudeTools(patterns) {
   return patterns.map((p) => toolRule(p) ?? `Bash(${p})`);
+}
+
+/** The tool of a logged denial whose `tool_name` is missing or not a string (S-1697, as `formatDenial` does). */
+const UNKNOWN_TOOL = 'unknown';
+
+/** Whether `input` is an input object: an object that is not `null` and not an array. */
+const isInput = (/** @type {unknown} */ input) => input !== null && typeof input === 'object' && !Array.isArray(input);
+
+/**
+ * The denied tool call `denial` when a pattern can allow it: a tool name
+ * (`TOOL_NAME`) that is not `UNKNOWN_TOOL`, and an input object. Else `null`.
+ * `claudeSuggest` checks each line of the denial log with it (F-157 D4).
+ * @param {{ tool?: unknown, input?: unknown }} denial
+ * @returns {{ tool: string, input: Record<string, unknown> }|null}
+ */
+function toolCall({ tool, input }) {
+  if (typeof tool !== 'string' || tool === UNKNOWN_TOOL || !TOOL_NAME.test(tool)) return null;
+  if (!isInput(input)) return null;
+  return { tool, input: /** @type {Record<string, unknown>} */ (input) };
+}
+
+/**
+ * The pattern that would allow the denied tool call `denial` (F-157 D4;
+ * carried from `suggestPermission` in `src/agents/claude.js`), or `null` when
+ * the call holds nothing a pattern can allow (`toolCall`):
+ *
+ *   - a file tool (one whose pattern is `fs:…`) gives `<Tool>(//<dir>/**)` for
+ *     the directory of its absolute path. A path that is missing, relative, or
+ *     in `/` itself gives `null`. Never the blanket `fs:read`, which would
+ *     widen the agent's reach far past the one directory it needed;
+ *   - another tool of `TOOLS` gives its pattern (`Agent` is `agent:spawn`);
+ *     any other tool `<Tool>(*)`;
+ *   - a command `VAR=val cmd` gives `env:*`: print mode denies the bare form
+ *     even with a rule for it, and the Bash guard tells the agent to use `env`;
+ *   - a command `cd …` gives `cd:*`;
+ *   - a command whose first two words are in `groups` gives `<a> <b>:*`. Any
+ *     run of whitespace parts two words, and the ends are trimmed;
+ *   - any other command gives `<first word>:*`; an empty command gives `null`.
+ * @param {{ tool?: unknown, input?: unknown }} denial
+ * @param {ReadonlySet<string>} groups  the two-word commands (`twoWordGroups`)
+ * @returns {string|null}
+ */
+export function claudeSuggest(denial, groups) {
+  const call = toolCall(denial);
+  if (call === null) return null;
+  const { tool, input } = call;
+  const neutral = neutralTool(tool);
+  if (neutral?.startsWith('fs:')) {
+    const path = input.file_path ?? input.path;
+    if (typeof path !== 'string' || !path.startsWith('/')) return null;
+    const dir = dirname(resolve(path)).replace(/^\/+/, '');
+    return dir === '' ? null : `${tool}(//${dir}/**)`;
+  }
+  if (tool !== 'Bash') return neutral ?? `${tool}(*)`;
+  if (typeof input.command !== 'string') return null;
+  // Any run of whitespace parts two words, so `git  push`, `git\tpush` and ` git push` are one command.
+  const words = input.command.trim().split(/\s+/);
+  if (words[0] === '') return null;
+  if (words.length > 1 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) return 'env:*';
+  if (words[0] === 'cd') return 'cd:*';
+  const twoWords = words.slice(0, 2).join(' ');
+  if (words.length > 1 && groups.has(twoWords)) return `${twoWords}:*`;
+  return `${words[0]}:*`;
 }
 
 /**
@@ -151,13 +266,13 @@ const usageOfRecord = (u) => ({
 });
 
 /**
- * The usage in the JSON that `claude -p --output-format json` prints: the
- * object's `usage`. A noisy stdout gives its last line that is an object; a
- * stream (a list of events) its last `result` event. Zeros when there is none.
+ * The result object in the JSON that `claude -p --output-format json` prints.
+ * A noisy stdout gives its last line that is an object; a stream (a list of
+ * events) its last `result` event. `usageOf` and `denialsOf` read it.
  * @param {string} stdout
- * @returns {Usage}
+ * @returns {any}  `undefined` or `null` when there is none
  */
-export function usageOf(stdout) {
+function resultObject(stdout) {
   const text = String(stdout ?? '').trim();
   const parse = (/** @type {string} */ s) => {
     try {
@@ -175,8 +290,38 @@ export function usageOf(stdout) {
       .find((o) => o !== null && typeof o === 'object');
   }
   if (Array.isArray(record)) record = record.findLast((o) => o?.type === 'result') ?? record.at(-1);
-  const u = record?.usage;
+  return record;
+}
+
+/**
+ * The usage in the JSON that `claude -p --output-format json` prints: the
+ * result object's `usage` (`resultObject`). Zeros when there is none.
+ * @param {string} stdout
+ * @returns {Usage}
+ */
+export function usageOf(stdout) {
+  const u = resultObject(stdout)?.usage;
   return u !== null && typeof u === 'object' ? usageOfRecord(u) : NO_USAGE;
+}
+
+/**
+ * The denied tool calls in the JSON that `claude -p --output-format json`
+ * prints: each `permission_denials` entry of the result object
+ * (`resultObject`) as `{ tool, input }`, from its `tool_name` and `tool_input`
+ * (F-157 D4). Every entry is a denial and is kept (S-1697): a `tool_name`
+ * that is missing or not a string gives `tool: 'unknown'`, and a `tool_input`
+ * that is not an input object gives `input: {}`. `claudeSuggest` gives no
+ * pattern for such a line (`toolCall`). `[]` when there is none.
+ * @param {string} stdout
+ * @returns {{ tool: string, input: object }[]}
+ */
+export function denialsOf(stdout) {
+  const denials = resultObject(stdout)?.permission_denials;
+  if (!Array.isArray(denials)) return [];
+  return denials.map((d) => ({
+    tool: typeof d?.tool_name === 'string' ? d.tool_name : UNKNOWN_TOOL,
+    input: isInput(d?.tool_input) ? d.tool_input : {},
+  }));
 }
 
 /**
@@ -225,11 +370,13 @@ export function claudeSession(run, { env = {} } = {}) {
   return async (launch, id) => {
     const session = await runSession(PROGRAM, run, launch, { ...claudeArgs(run, { id }), env });
     if (!session.launched) return session;
-    const usage = optionalUsage(PROGRAM, () =>
-      run.mode === 'headless'
-        ? usageOf(String(session.child.stdout))
-        : transcriptUsage(transcriptPath(profileCommand([], run.profile).env, run.cwd, id)),
-    );
+    if (run.mode === 'headless') {
+      const stdout = String(session.child.stdout);
+      const usage = optionalUsage(PROGRAM, () => usageOf(stdout));
+      return { ...session, ended: { ...session.ended, usage, denials: denialsOf(stdout) } };
+    }
+    const transcript = transcriptPath(profileCommand([], run.profile).env, run.cwd, id);
+    const usage = optionalUsage(PROGRAM, () => transcriptUsage(transcript));
     return { ...session, ended: { ...session.ended, usage } };
   };
 }
@@ -266,4 +413,6 @@ export const claude = Object.freeze({
   capacity: async (/** @type {Profile} */ profile) => await claudeCapacity(profile),
   start: async (/** @type {AgentRun} */ run) => await startSession(PROGRAM, run, claudeSession(run)),
   resume: async (/** @type {AgentRun} */ run) => await resumeSession(PROGRAM, run, claudeSession(run)),
+  suggest: claudeSuggest,
+  follow: claudeFollow,
 });

@@ -7,19 +7,32 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, rmSync } from 'fs';
-import { join } from 'path';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { basename, delimiter, dirname, join } from 'path';
+import { codexEventsPath } from '../adapters/codex.js';
 import { KINDS } from '../config/kinds.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
-import { fakeAgentPath } from '../test/helpers/fake-agent.js';
+import { fakeAgent, fakeAgentPath } from '../test/helpers/fake-agent.js';
+import { sayInTranscript } from '../test/helpers/follow.js';
 import { faultLines, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { tempRepo } from '../test/helpers/git.js';
 import { stderrOf } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { agent, agentRunOf, checkAgentBoxes, EFFORT_LEVELS, prepareSession, renderPrompt } from './agent.js';
+import {
+  agent,
+  agentRunOf,
+  checkAgentBoxes,
+  EFFORT_LEVELS,
+  followSession,
+  plainSession,
+  prepareSession,
+  renderPrompt,
+  runSession,
+  sessionCwd,
+} from './agent.js';
 import { STEPS } from './index.js';
 
 /** A story flow whose one box runs the agent step with the `with:` text `args`. */
@@ -168,6 +181,26 @@ test("agentRunOf's effort is the box's effort, else the item's effort attribute,
   assert.equal(effortOf({}, undefined), null);
 });
 
+test("agentRunOf's unit is the item's id, or session with no item", () => {
+  const dirs = fixture({ 'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n' });
+  const config = load(
+    dirs,
+    KINDS.filter((kind) => kind.name === 'backlog' || kind.name === 'permissions'),
+  );
+  const unitOf = (/** @type {string|null} */ id) =>
+    agentRunOf(/** @type {any} */ ({ config, backlogDir: dirs.backlogDir, repos: [], id, record: {} }), {
+      entry: { adapter: 'replay' },
+      profile: 'replay',
+      prompt: 'go',
+      mode: 'interactive',
+      session: null,
+      schemaPath: null,
+      resultPath: null,
+    }).unit;
+  assert.equal(unitOf('S-1'), 'S-1');
+  assert.equal(unitOf(null), 'session');
+});
+
 test('the with schema takes an effort of EFFORT_LEVELS only', () => {
   assert.deepEqual(EFFORT_LEVELS, ['low', 'medium', 'high', 'xhigh', 'max']);
   const at = 'config/flows/story.yaml: /flows/story/steps/work/with';
@@ -179,11 +212,13 @@ test('the with schema takes an effort of EFFORT_LEVELS only', () => {
   assert.deepEqual(lines('huge'), [`${at}/effort: enum: must be equal to one of the allowed values`]);
 });
 
-test('prepareSession writes the schema into a new directory, and removes the directory when the write fails', () => {
+test('prepareSession writes the schema into a new directory named after the item, and removes the directory when the write fails', () => {
   const backlogDir = mkTempDir('bl-prepare-');
   const ctx = (/** @type {unknown} */ schema) =>
-    /** @type {any} */ ({ backlogDir, config: { schema: () => ({ schema }) } });
+    /** @type {any} */ ({ backlogDir, id: 'S-7', config: { schema: () => ({ schema }) } });
   const paths = prepareSession(ctx({ type: 'object' }), 's.json');
+  assert.equal(dirname(paths.dir), join(backlogDir, '.bl', 'tmp'));
+  assert.match(basename(paths.dir), /^agent-S-7-[A-Za-z0-9]{6}$/);
   assert.deepEqual(JSON.parse(readFileSync(paths.schemaPath, 'utf8')), { type: 'object' });
   assert.equal(paths.resultPath, join(paths.dir, 'result.json'));
   rmSync(paths.dir, { recursive: true });
@@ -197,7 +232,7 @@ test('prepareSession writes the schema into a new directory, and removes the dir
 
 test('prepareSession_keeps_write_error_when_cleanup_fails: when the directory cannot be removed after the schema write fails, the write error stands and a warning names the directory', () => {
   const backlogDir = mkTempDir('bl-prepare-');
-  const ctx = /** @type {any} */ ({ backlogDir, config: { schema: () => ({ schema: { n: 1n } }) } });
+  const ctx = /** @type {any} */ ({ backlogDir, id: 'S-7', config: { schema: () => ({ schema: { n: 1n } }) } });
   const restore = failSessionRemoval();
   try {
     const { chunks } = stderrOf(() => assert.throws(() => prepareSession(ctx, 's.json'), TypeError));
@@ -245,6 +280,136 @@ test("renderPrompt picks each partial's variant for the profile's adapter and th
   assert.equal(await rendered('claude'), 'S-1 de vscode /d/result.json /d/s.json');
 });
 
+test('renderPrompt with no paths gives the view no session key', async () => {
+  const dirs = fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
+    'backlog/config/prompts/p.md': '[{{#session}}has session{{/session}}{{^session}}no session{{/session}}]',
+  });
+  const ctx = /** @type {any} */ ({
+    config: load(
+      dirs,
+      KINDS.filter((kind) => kind.name === 'backlog'),
+    ),
+    type: null,
+    box: null,
+    record: {},
+  });
+  assert.equal(
+    await renderPrompt(ctx, { prompt: 'p.md' }, {}, { paths: null, profile: { adapter: 'claude' } }),
+    '[no session]',
+  );
+});
+
+test('plainSession starts one interactive session in the backlog root, with no session directory and no effort', async () => {
+  const fake = fakeAgent('claude');
+  const env = { PATH: `${fake.dir}${delimiter}${process.env.PATH}`, CLAUDE_CONFIG_DIR: mkTempDir('bl-plain-claude-') };
+  const dirs = fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
+    'backlog/config/permissions.yaml': "allow: { 'git status:*': true }\n",
+    'backlog/config/agents.yaml': `talk: { adapter: claude, env: ${JSON.stringify(env)} }\n`,
+  });
+  const ctx = /** @type {any} */ ({
+    config: load(
+      dirs,
+      KINDS.filter((kind) => ['backlog', 'permissions', 'agents'].includes(kind.name)),
+    ),
+    backlogDir: dirs.backlogDir,
+    repos: [],
+    id: null,
+    record: {},
+    session: async () => {},
+  });
+  const tty = join(mkTempDir('bl-plain-tty-'), 'tty');
+  writeFileSync(tty, '');
+  const ended = await plainSession(ctx, { profile: 'talk', prompt: 'hello', tty });
+  assert.deepEqual(ended, {
+    result: null,
+    error: null,
+    usage: { input: 0, output: 0, cache_creation: 0, cache_read: 0 },
+  });
+  const calls = fake.calls();
+  assert.equal(calls.length, 1);
+  const [{ argv, cwd }] = calls;
+  assert.equal(cwd, dirs.backlogDir);
+  assert.ok(!argv.includes('-p'), 'interactive: no print mode');
+  assert.ok(!argv.includes('--add-dir'), 'the backlog root is the cwd, and no session directory is added');
+  assert.ok(!argv.includes('--effort'), 'a session with no item takes no effort');
+  assert.deepEqual(argv.slice(-2), ['--', 'hello']);
+  assert.ok(argv.includes('Bash(git status:*)'), 'the permission set of permissionsOf');
+});
+
+// F-157 D4, Decision A1: bl logs the denials of its own headless sessions for `bl allow`.
+test("runSession appends each denial of a headless claude session to the denial log, with the session's id", async () => {
+  const backlogTmp = mkTempDir('bl-denials-');
+  const resultPath = join(backlogTmp, 'result.json');
+  const denials = [
+    { tool_name: 'Bash', tool_input: { command: 'curl x' } },
+    { tool_name: 'Write', tool_input: { file_path: '/etc/a' } },
+    // A denial with no tool_name is logged too, with the S-1697 default (F-157 review 2).
+    { tool_input: { command: 'pwd' } },
+  ];
+  const fake = fakeAgent('claude', {
+    stdout: JSON.stringify({ type: 'result', permission_denials: denials }),
+    writeResult: { path: resultPath, value: { outcome: 'success' } },
+  });
+  const env = {
+    PATH: `${fake.dir}${delimiter}${process.env.PATH}`,
+    CLAUDE_CONFIG_DIR: mkTempDir('bl-denials-claude-'),
+  };
+  const outcome = {
+    type: 'object',
+    required: ['outcome'],
+    properties: { outcome: { enum: ['success', 'failure'] } },
+  };
+  const dirs = fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
+    'backlog/config/agents.yaml': `worker: { adapter: claude, env: ${JSON.stringify(env)} }\n`,
+    'backlog/config/schemas/s.json': JSON.stringify(outcome),
+  });
+  /** @type {(string|null)[]} */
+  const ids = [];
+  const ctx = /** @type {any} */ ({
+    config: load(
+      dirs,
+      KINDS.filter((kind) => ['backlog', 'permissions', 'agents'].includes(kind.name)),
+    ),
+    backlogDir: dirs.backlogDir,
+    repos: [],
+    id: 'S-1',
+    box: 'work',
+    record: {},
+    session: async (/** @type {{ id: string|null }} */ { id }) => {
+      ids.push(id);
+    },
+  });
+  const paths = { dir: backlogTmp, schemaPath: join(backlogTmp, 's.json'), resultPath };
+  const run = { profile: 'worker', prompt: 'go', schema: 's.json', mode: /** @type {const} */ ('headless'), paths };
+  assert.deepEqual((await runSession(ctx, run)).outcome, 'success');
+  const log = join(dirs.backlogDir, '.bl', 'denials.jsonl');
+  const lines = () =>
+    readFileSync(log, 'utf8')
+      .trimEnd()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+  const [first, ...rest] = lines();
+  assert.match(first.at, /^\d{4}-\d{2}-\d{2}T/);
+  assert.deepEqual(
+    [first, ...rest].map(({ at: _at, ...line }) => line),
+    [
+      { item: 'S-1', box: 'work', profile: 'worker', session: ids[0], tool: 'Bash', input: { command: 'curl x' } },
+      { item: 'S-1', box: 'work', profile: 'worker', session: ids[0], tool: 'Write', input: { file_path: '/etc/a' } },
+      { item: 'S-1', box: 'work', profile: 'worker', session: ids[0], tool: 'unknown', input: { command: 'pwd' } },
+    ],
+  );
+  assert.match(String(ids[0]), /^[0-9a-f-]{36}$/);
+  // A resumed session logs under the id it continues, after the lines already there.
+  await runSession(ctx, { ...run, session: 'kept' });
+  assert.deepEqual(
+    lines().map(({ session }) => session),
+    [ids[0], ids[0], ids[0], 'kept', 'kept', 'kept'],
+  );
+});
+
 test('renderPrompt gives p for an adapter and a locale that no variant names', async () => {
   const dirs = fixture({
     'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nlocale: de_CH\nrepos: {}\n',
@@ -266,4 +431,64 @@ test('renderPrompt gives p for an adapter and a locale that no variant names', a
   const paths = { dir: '/d', schemaPath: '/d/s.json', resultPath: '/d/result.json' };
   assert.equal(await renderPrompt(ctx, args, {}, { paths, profile: { adapter: 'codex' } }), 'plain');
   assert.equal(await renderPrompt(ctx, args, {}, { paths, profile: { adapter: 'replay' } }), 'replay de_CH');
+});
+
+// F-157 D5, Decision A4: `watch` finds an item's session through `sessionCwd` and the item's event file.
+test("sessionCwd is the first repo's worktree, else the backlog root", () => {
+  const utop = tempRepo('utop');
+  assert.equal(sessionCwd(/** @type {any} */ ({ backlogDir: '/b', repos: [utop] })), utop.worktree_path);
+  assert.equal(sessionCwd(/** @type {any} */ ({ backlogDir: '/b', repos: [] })), '/b');
+});
+
+/** A step context of the item S-1 with no repo, whose agents.yaml holds `agents`. */
+function followCtx(/** @type {string} */ agents) {
+  const dirs = fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
+    'backlog/config/agents.yaml': agents,
+  });
+  return /** @type {any} */ ({
+    config: load(
+      dirs,
+      KINDS.filter((kind) => ['backlog', 'agents'].includes(kind.name)),
+    ),
+    backlogDir: dirs.backlogDir,
+    repos: [],
+    id: 'S-1',
+    record: {},
+  });
+}
+
+/** Every event of a follow, read once. */
+const readOnce = async (/** @type {any} */ ctx, /** @type {{ profile: string, id: string|null }} */ session) => {
+  const controller = new AbortController();
+  controller.abort();
+  return await Array.fromAsync(followSession(ctx, session, { fromStart: true, signal: controller.signal }));
+};
+
+test("followSession reads a claude session's transcript in sessionCwd, and a codex session's events in the item's event file", async () => {
+  const env = { CLAUDE_CONFIG_DIR: mkTempDir('bl-follow-claude-') };
+  const ctx = followCtx(`worker: { adapter: claude, env: ${JSON.stringify(env)} }\ncodex: { adapter: codex }\n`);
+  sayInTranscript(env, ctx.backlogDir, 'sess-1', ['hello']);
+  assert.deepEqual(
+    (await readOnce(ctx, { profile: 'worker', id: 'sess-1' })).map((e) => e.text),
+    ['hello'],
+  );
+  // A codex session: no event file yet gives nothing; then the events of the item's file.
+  assert.deepEqual(await readOnce(ctx, { profile: 'codex', id: 't-1' }), []);
+  const path = codexEventsPath({ backlogDir: ctx.backlogDir, unit: 'S-1' });
+  mkdirSync(dirname(path), { recursive: true });
+  const message = { type: 'item.completed', item: { id: 'i1', type: 'agent_message', text: 'from codex' } };
+  const started = { type: 'thread.started', thread_id: 't-1' };
+  writeFileSync(path, `${JSON.stringify(started)}\n${JSON.stringify(message)}\n`);
+  assert.deepEqual(
+    (await readOnce(ctx, { profile: 'codex', id: 't-1' })).map((e) => e.text),
+    ['from codex'],
+  );
+});
+
+test('followSession of a profile that config/agents.yaml does not have throws, naming it', () => {
+  const ctx = followCtx('worker: { adapter: replay }\n');
+  assert.throws(() => followSession(ctx, { profile: 'gone', id: 'x' }, {}), {
+    message: 'the profile gone is not in config/agents.yaml',
+  });
 });

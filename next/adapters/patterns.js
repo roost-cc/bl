@@ -16,6 +16,16 @@ const TOOLS = Object.freeze({
   'plan:exit': 'ExitPlanMode',
 });
 const TOOL_NAMES = new Set(Object.values(TOOLS));
+/** The reverse of `TOOLS`: a Claude Code tool → its CLI-neutral pattern. */
+const NEUTRAL = Object.freeze(Object.fromEntries(Object.entries(TOOLS).map(([neutral, tool]) => [tool, neutral])));
+
+/**
+ * The CLI-neutral pattern of the Claude Code tool `tool` (`Agent` is
+ * `agent:spawn`), or `null` when `TOOLS` does not name it.
+ * @param {string} tool
+ * @returns {string|null}
+ */
+export const neutralTool = (tool) => (Object.hasOwn(NEUTRAL, tool) ? NEUTRAL[tool] : null);
 
 /**
  * Claude Code's tool rule of the pattern `p`, or `null` when `p` is a
@@ -32,6 +42,30 @@ export function toolRule(p) {
   }
   if ((p.includes('(') && p.endsWith(')')) || TOOL_NAMES.has(p)) return p;
   return null;
+}
+
+/** A Claude Code tool name, for example `Bash`, `Read` or `mcp__my-server__tool` (F-157 D4). */
+export const TOOL_NAME = /^[A-Za-z_][\w-]*$/;
+
+/**
+ * Why `p` is not a CLI-neutral pattern, or `null` when it is one (F-157 D4).
+ * A pattern is not empty and has no space at its ends. A tool rule
+ * (`toolRule`) is a tool name (`TOOL_NAME`), with or without an argument in
+ * parentheses that is not empty. A pattern that starts as a tool rule
+ * (`Read(` or `fs:read(`) ends with `)`: else `toolRule` reads it as a
+ * command. A command pattern has a command before its `:*`. `bl allow` checks
+ * each pattern that the operator types with it.
+ * @param {string} p
+ * @returns {string|null}
+ */
+export function patternFault(p) {
+  if (p === '' || p !== p.trim()) return `'${p}' is empty or has a space at an end`;
+  if (/^[\w:-]+\(/.test(p) && !p.endsWith(')')) return `'${p}' is a tool rule with no closing ')'`;
+  const rule = toolRule(p);
+  // `Tool(<argument>)` is a tool name and an argument that is not empty.
+  const tool = rule?.replace(/\(.+\)$/, '');
+  if (tool !== undefined) return TOOL_NAME.test(tool) ? null : `'${p}' is not Tool or Tool(<argument>)`;
+  return p.replace(/:\*$/, '').trim() === '' ? `'${p}' names no command` : null;
 }
 
 /**

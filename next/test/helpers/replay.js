@@ -49,7 +49,7 @@ export function scriptOf(entries, head = []) {
     '    turns:',
     ...turns.map((turn) => `      - ${turn}`),
   ]);
-  writeFileSync(path, [...head, 'entries:', ...lines, ''].join('\n'));
+  writeFileSync(path, [...head, lines.length === 0 ? 'entries: []' : 'entries:', ...lines, ''].join('\n'));
   return path;
 }
 

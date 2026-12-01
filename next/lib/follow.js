@@ -2,7 +2,8 @@
  * follow.js — the file tail of a JSON Lines file that another process
  * appends to, carried from `src/agents/follow.js` (S-1272; F-154 D6). The
  * `codex` adapter follows the event stream that bl writes for a headless
- * session, and F-157's `watch` follows a session's stream.
+ * session, and each adapter's `follow` a session's transcript or stream for
+ * `watch` (F-157 D5).
  */
 
 import { closeSync, openSync, readSync, statSync } from 'fs';
@@ -65,19 +66,22 @@ function readFrom(path, offset) {
  * FOLLOW_LAST events, unless `fromStart`. A file that does not exist yet is
  * waited for, and everything in it is new. The file is read again every
  * FOLLOW_INTERVAL_MS. When `signal` aborts, the file is read once more, so
- * the session's last events are not lost, and the iteration ends.
+ * the session's last events are not lost, and the iteration ends. `from` is
+ * the byte offset where the follow starts: the `codex` adapter appends each
+ * session of an item to one file, and a session's own events start where the
+ * file ended at its start.
  *
  * @param {string} path
  * @param {(record: any) => object[]} toEvents
- * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} [opts]
+ * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number, from?: number }} [opts]
  * @returns {AsyncGenerator<object>}
  */
 export async function* followJsonl(
   path,
   toEvents,
-  { fromStart = false, signal, intervalMs = FOLLOW_INTERVAL_MS } = {},
+  { fromStart = false, signal, intervalMs = FOLLOW_INTERVAL_MS, from = 0 } = {},
 ) {
-  let offset = 0;
+  let offset = from;
   let pending = Buffer.alloc(0);
   let first = true;
   for (;;) {
@@ -112,4 +116,23 @@ export async function* followJsonl(
     if (stopping) return;
     await pause(intervalMs, signal);
   }
+}
+
+/**
+ * A follow with nothing to read: it ends at once. An adapter's `follow` gives
+ * it for a session it cannot read (F-157 D5).
+ * @returns {AsyncGenerator<never>}
+ */
+export async function* noEvents() {}
+
+/**
+ * `text` on one line: every run of whitespace (newlines included) is one
+ * space, and the ends are trimmed. Each adapter's `follow` gives its `text`
+ * and `summary` through it (F-157 D5).
+ * @param {unknown} text
+ */
+export function oneLine(text) {
+  return String(text ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }

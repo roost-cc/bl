@@ -8,6 +8,8 @@
  *   - `profileFaults(config, name)` gives the faults of a profile in a list,
  *     a box's or an override's.
  *   - `capacityOf(ctx, name)` asks the profile's adapter for its capacity.
+ *   - `profileCapacities(ctx)` gives the capacity of each profile, for
+ *     `bl capacity` (F-157 D2).
  *   - `firstWithCapacity(ctx, list, skip)` walks the list in order and stops at
  *     the first entry with capacity, so a later adapter is not called.
  *     `has_capacity()` and the `agent` step's D-120 rule both use it.
@@ -30,6 +32,14 @@ const AGENTS = 'agents';
 export const SESSION_STEPS = Object.freeze([AGENT, 'wait']);
 
 /**
+ * The profiles of `config/agents.yaml` by name, in the file's order after
+ * layering.
+ * @param {Configuration} config
+ * @returns {Record<string, Profile>}
+ */
+export const profilesOf = (config) => /** @type {Record<string, Profile>} */ (config.file(AGENTS) ?? {});
+
+/**
  * The profile `name` of `config/agents.yaml`, or `undefined`. Only an own key
  * names a profile, so `constructor` or `__proto__` names none.
  * @param {Configuration} config
@@ -37,7 +47,7 @@ export const SESSION_STEPS = Object.freeze([AGENT, 'wait']);
  * @returns {Profile|undefined}
  */
 export function profileOf(config, name) {
-  const profiles = /** @type {Record<string, Profile>} */ (config.file(AGENTS) ?? {});
+  const profiles = profilesOf(config);
   return Object.hasOwn(profiles, name) ? profiles[name] : undefined;
 }
 
@@ -80,6 +90,43 @@ export function profileFaults(config, name) {
 export async function capacityOf(ctx, name) {
   const profile = /** @type {Profile} */ (profileOf(ctx.config, name));
   return adapterOf(profile).capacity(profile);
+}
+
+/**
+ * @typedef {object} ProfileCapacity  one record of `bl capacity` (F-157 D2)
+ * @property {string} profile  the key of `config/agents.yaml`
+ * @property {Profile['adapter']} adapter
+ * @property {string|null} model  the profile's model, or `null` without one
+ * @property {boolean} available
+ * @property {string|null} resets_at
+ * @property {Capacity['windows']} windows
+ * @property {string|null} message
+ */
+
+/**
+ * The capacity of each profile of `config/agents.yaml`, in the file's order
+ * after layering. It asks each profile once, in order, as `firstWithCapacity`
+ * does, and shares no answer between profiles of one adapter: two profiles
+ * can carry two accounts in their `env`.
+ * @param {{ config: Configuration }} ctx
+ * @returns {Promise<ProfileCapacity[]>}
+ */
+export async function profileCapacities(ctx) {
+  /** @type {ProfileCapacity[]} */
+  const records = [];
+  for (const [profile, entry] of Object.entries(profilesOf(ctx.config))) {
+    const { available, resets_at, windows, message } = await capacityOf(ctx, profile);
+    records.push({
+      profile,
+      adapter: entry.adapter,
+      model: entry.model ?? null,
+      available,
+      resets_at,
+      windows,
+      message,
+    });
+  }
+  return records;
 }
 
 /**

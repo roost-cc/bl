@@ -34,8 +34,10 @@ import { replay } from './replay.js';
  * @property {Profile} profile
  * @property {string} prompt
  * @property {'headless'|'interactive'} mode
- * @property {string} schemaPath  the outcome schema the result must pass
- * @property {string} resultPath  where the agent writes its result
+ * @property {string|null} schemaPath  the outcome schema the result must pass; `null` for a
+ *   session with no outcome schema (`bl session`, F-157 D3)
+ * @property {string|null} resultPath  where the agent writes its result; `null` for a session
+ *   that gives no result
  * @property {string} cwd
  * @property {string} backlogDir  the backlog root, for the agent's `BL_BACKLOG_DIR` (F-154 D4)
  * @property {string|null} [effort]  the session's effort level, or `null` for the CLI's own (F-154 A2)
@@ -43,8 +45,11 @@ import { replay } from './replay.js';
  *   read and write (F-154 D3)
  * @property {{ allow: string[], deny: string[] }} [permissions]  CLI-neutral tool patterns;
  *   each adapter translates them (F-154 A1)
+ * @property {string} [tty]  the terminal of an interactive session, `/dev/tty` by default; a test
+ *   seam (`bl session`'s, F-157 D3)
  * @property {string|null} session  the session that `resume` continues
- * @property {string} unit  the work unit's id, for the name of the session's process scope
+ * @property {string} unit  the work unit's id, for the name of the session's process scope and of
+ *   a headless `codex` session's event file (`codexEventsPath`, F-157 Decision A4)
  * @property {(id: string|null) => Promise<void>} onSession  records the session id;
  *   `null` drops the id it recorded, for a session that did not launch
  */
@@ -55,6 +60,21 @@ import { replay } from './replay.js';
  *   code and the last line of stderr, why the result could not be read, or why
  *   the session could not start
  * @property {Usage} usage  zeros when the adapter cannot read them
+ * @property {{ tool: string, input: object }[]} [denials]  the tool calls that the CLI denied,
+ *   each with a tool name and an input object; only a headless `claude` or `local` session
+ *   gives them (F-157 D4)
+ */
+/**
+ * @typedef {object} FollowedSession  a session that `follow` reads (F-157 D5)
+ * @property {Profile} profile  the profile the session runs with, as in `AgentRun`
+ * @property {string} id  the session id, as `state.json` keeps it
+ * @property {string} cwd  the directory the session runs in (`sessionCwd`)
+ * @property {string} backlogDir  the backlog root, as in `AgentRun`
+ * @property {string} unit  the item's id, as in `AgentRun`
+ */
+/**
+ * @typedef {{ kind: 'text', at: string, text: string } | { kind: 'tool', at: string, tool: string, summary: string }}
+ *   FollowEvent  a message or a tool call of a session; `text` and `summary` are on one line (`oneLine`)
  */
 /**
  * @typedef {object} Adapter
@@ -66,6 +86,14 @@ import { replay } from './replay.js';
  *   it calls `run.onSession(null)`, so no id of a session that never started is kept; a
  *   launch that rejects after the spawn keeps the id, so the session stays resumable
  * @property {(run: AgentRun) => Promise<Ended>} resume  the session `run.session`
+ * @property {(denial: { tool?: unknown, input?: unknown }, groups: ReadonlySet<string>) => string|null} [suggest]
+ *   the CLI-neutral pattern that would allow a denied tool call of the denial log, or `null`
+ *   when the line holds no tool call that a pattern can allow; `groups` holds the two-word
+ *   commands. Only the adapters that give `Ended.denials` have it (F-157 D4)
+ * @property {(session: FollowedSession, opts: { fromStart?: boolean, signal?: AbortSignal, intervalMs?: number })
+ *   => AsyncIterable<FollowEvent>} follow  the messages and tool calls of `session`: the last
+ *   `FOLLOW_LAST`, or every one with `fromStart`, then each one that comes later, until `signal`
+ *   aborts (`followJsonl`, F-157 D5). An adapter with nothing to read gives nothing
  */
 
 /** @type {Readonly<Record<string, Adapter>>} Each built adapter, by its name in a profile. */

@@ -7,14 +7,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'fs';
-import { join } from 'path';
+import { delimiter, join } from 'path';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
+import { fakeAgent } from '../test/helpers/fake-agent.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { replayEnv } from '../test/helpers/replay.js';
+import { noReplayPath, replayEnv } from '../test/helpers/replay.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { agent } from './agent.js';
-import { agentList, capacityOf, firstWithCapacity } from './capacity.js';
+import { agentList, capacityOf, firstWithCapacity, profileCapacities } from './capacity.js';
 
 /** A replay script with the top-level `capacity` text `capacity`, or none. */
 function scriptWith(/** @type {string|undefined} */ capacity) {
@@ -65,6 +66,28 @@ test('firstWithCapacity stops at the first entry with capacity, and gives the re
     name: null,
     passed: [{ name: 'busy', reason: 'no capacity: quota' }],
   });
+});
+
+test('profileCapacities gives one record per profile in file order, and asks each profile once', async () => {
+  const open = fakeAgent('replay', { stdout: '{ "available": true, "resets_at": null, "message": null }' });
+  const profiles = {
+    open: { adapter: 'replay', model: 'm1', env: { PATH: `${open.dir}${delimiter}${process.env.PATH}` } },
+    absent: { adapter: 'replay', env: noReplayPath() },
+  };
+  const records = await profileCapacities({ config: /** @type {any} */ ({ file: () => profiles }) });
+  assert.deepEqual(records, [
+    { profile: 'open', adapter: 'replay', model: 'm1', available: true, resets_at: null, windows: [], message: null },
+    {
+      profile: 'absent',
+      adapter: 'replay',
+      model: null,
+      available: false,
+      resets_at: null,
+      windows: [],
+      message: 'replay is not on the PATH',
+    },
+  ]);
+  assert.equal(open.calls().length, 1, 'one capacity call for the profile');
 });
 
 test("agentList gives the agents of an agent box's with after the overrides, and nothing for another box", () => {

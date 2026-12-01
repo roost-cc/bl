@@ -60,12 +60,18 @@ test('faults: one each for a missing model, server URL and token, and claude not
   ]);
 });
 
-test("a session gets claude's command line, with the adapter's env under the profile's", async () => {
+test("a session gets claude's command line and denials, with the adapter's env under the profile's", async () => {
   const dir = mkTempDir('bl-local-');
   const cwd = join(dir, 'wt');
   mkdirSync(cwd);
   const resultPath = join(dir, 'result.json');
-  const fake = fakeAgent('claude', { writeResult: { path: resultPath, value: { outcome: 'success' } } });
+  const fake = fakeAgent('claude', {
+    stdout: JSON.stringify({
+      type: 'result',
+      permission_denials: [{ tool_name: 'Edit', tool_input: { file_path: '/x' } }],
+    }),
+    writeResult: { path: resultPath, value: { outcome: 'success' } },
+  });
   /** @type {(string|null)[]} */
   const ids = [];
   const run = {
@@ -92,6 +98,7 @@ test("a session gets claude's command line, with the adapter's env under the pro
   const ended = await local.start(run);
   assert.equal(ended.error, null);
   assert.deepEqual(ended.result, { outcome: 'success' });
+  assert.deepEqual(ended.denials, [{ tool: 'Edit', input: { file_path: '/x' } }], "claude's denials");
   const [call] = fake.calls();
   const { args, tail } = claudeArgs(run, { id: String(ids[0]) });
   assert.deepEqual(call.argv, [...args, ...tail]);

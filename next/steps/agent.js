@@ -28,12 +28,17 @@
  *   directory of `prepareSession`, and checks the result with the box's
  *   outcome schema. F-152's session at a `wait` box calls it too (Decision
  *   A2), with `inSessionDir` and `renderPrompt`.
+ * - `plainSession` runs one interactive session with no item, outcome schema
+ *   or session directory, for `bl session` (F-157 D3).
+ * - `followSession` reads an item's session through its adapter's `follow`,
+ *   in `sessionCwd` or the item's event file (F-157 Decision A4), for
+ *   `watch` (F-157 D5).
  * - `checkAgentBoxes` finds, at start, each name in an `agent` or `wait` box
  *   that the configuration does not have.
  */
 
-import { rmSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
 import { adapterOf } from '../adapters/index.js';
 import { AGENT_OUTCOMES } from '../config/load.js';
 import { localeOf, surfaceOf, variantPartial } from '../config/locale.js';
@@ -44,7 +49,7 @@ import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { now } from '../store/write.js';
 import { firstWithCapacity, profileFaults, profileOf, SESSION_STEPS } from './capacity.js';
-import { permissionsOf } from './permissions.js';
+import { DENIALS_FILE, permissionsOf } from './permissions.js';
 import { runStage } from './stage.js';
 import { changed } from './worktrees.js';
 
@@ -103,15 +108,25 @@ export function fileFor(value, type, what, box) {
 }
 
 /**
- * The `AgentRun` that `runSession` gives the adapter: the session runs in the
- * first repo's worktree, or in the backlog root when the item has no repo
- * context (Decision A1), with the permission set of `permissionsOf` (F-154 D3).
+ * The directory an item's sessions run in: the first repo's worktree, or the
+ * backlog root when the item has no repo context (F-141 Decision A1).
+ * `agentRunOf` and `followSession` both take it, so `watch` reads the
+ * transcript of the directory the session ran in (F-157 D5).
+ * @param {StepContext} ctx
+ * @returns {string}
+ */
+export const sessionCwd = (ctx) => ctx.repos[0]?.worktree_path ?? ctx.backlogDir;
+
+/**
+ * The `AgentRun` that `runSession` gives the adapter: the session runs in
+ * `sessionCwd`, with the permission set of `permissionsOf` (F-154 D3).
  * Its effort level is the box's `effort`, else the item's `effort` attribute,
- * else `null` (F-154, Decision A2).
+ * else `null` (F-154, Decision A2). A session with no item (`plainSession`)
+ * takes `session` as the name of its process scope (F-157 D3).
  * @param {StepContext} ctx
  * @param {{ entry: Profile, profile: string, prompt: string, mode: 'headless'|'interactive',
- *   session: string|null, schemaPath: string, resultPath: string, effort?: string }} run  `entry`
- *   is the profile `profile` names; `effort` is the box's
+ *   session: string|null, schemaPath: string|null, resultPath: string|null, effort?: string }} run
+ *   `entry` is the profile `profile` names; `effort` is the box's
  * @returns {import('../adapters/index.js').AgentRun}
  */
 export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaPath, resultPath, effort }) {
@@ -123,12 +138,12 @@ export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaP
     schemaPath,
     resultPath,
     effort: effort ?? /** @type {string|undefined} */ (ctx.record.effort) ?? null,
-    cwd: ctx.repos[0]?.worktree_path ?? ctx.backlogDir,
+    cwd: sessionCwd(ctx),
     backlogDir: ctx.backlogDir,
     permissions: { allow, deny },
     dirs: { read, write },
     session,
-    unit: ctx.id,
+    unit: ctx.id ?? 'session',
     onSession: async (/** @type {string|null} */ id) => {
       await ctx.session({ profile, id });
     },
@@ -136,9 +151,17 @@ export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaP
 }
 
 /**
- * Make a session's directory under `<backlog>/.bl/tmp/` and write the outcome
- * schema `schemaName` of `config/schemas/` into it (F-154, Decision A3), so
- * that the prompt can name both paths before the session starts. The caller
+ * The `mkdtemp` prefix of the session directories of the item `id`:
+ * `agent-<id>-` (F-157 Decision A2).
+ * @param {string} id
+ */
+const sessionDirPrefix = (id) => `agent-${id}-`;
+
+/**
+ * Make a session's directory `<backlog>/.bl/tmp/agent-<item id>-XXXXXX` and
+ * write the outcome schema `schemaName` of `config/schemas/` into it (F-154,
+ * Decision A3), so that the prompt can name both paths before the session
+ * starts. The name carries the item's id (F-157 Decision A2). The caller
  * removes `dir` when it is done; when the schema cannot be written, this
  * function removes `dir` (`removeSessionDir`) before it throws.
  * @param {StepContext} ctx
@@ -147,7 +170,7 @@ export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaP
  */
 export function prepareSession(ctx, schemaName) {
   const outcomeSchema = /** @type {import('../config/load.js').OutcomeSchema} */ (ctx.config.schema(schemaName));
-  const dir = makeStagingDir(ctx.backlogDir, 'agent-');
+  const dir = makeStagingDir(ctx.backlogDir, sessionDirPrefix(/** @type {string} */ (ctx.id)));
   const schemaPath = join(dir, schemaName);
   try {
     writeFileSync(schemaPath, JSON.stringify(outcomeSchema.schema));
@@ -173,6 +196,27 @@ function removeSessionDir(dir) {
 }
 
 /**
+ * Follow the session `session` of the item of `ctx`, as `state.json` keeps
+ * it: the adapter of its profile reads its messages and tool calls
+ * (`Adapter.follow`) in `sessionCwd`, or in the item's event file under the
+ * backlog root (F-157 Decision A4). `watch` calls it (F-157 D5).
+ * @param {StepContext} ctx
+ * @param {{ profile: string, id: string }} session
+ * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} options
+ * @returns {AsyncIterable<import('../adapters/index.js').FollowEvent>}
+ * @throws {Error} when `config/agents.yaml` has no profile `session.profile`
+ */
+export function followSession(ctx, { profile, id }, options) {
+  const entry = profileOf(ctx.config, profile);
+  if (entry === undefined) throw new Error(`the profile ${profile} is not in config/agents.yaml`);
+  const unit = /** @type {string} */ (ctx.id);
+  return adapterOf(entry).follow(
+    { profile: entry, id, cwd: sessionCwd(ctx), backlogDir: ctx.backlogDir, unit },
+    options,
+  );
+}
+
+/**
  * Run `sessions` in a new session directory (`prepareSession`) and give its
  * result. `removeSessionDir` removes the directory at the end, also after a
  * crash. The `agent` step and the session at a `wait` box run
@@ -195,14 +239,15 @@ export async function inSessionDir(ctx, schemaName, sessions) {
 /**
  * The box's prompt file for the item's type (D-73), rendered with `{{#bl}}`
  * and `config` (D-494) over the record, the box's `choices`, `view`, the
- * session's paths as `session` and the host surface as `surface`. Each
+ * session's paths as `session` and the host surface as `surface`. A session
+ * with no paths (`bl session`, F-157 D3) gets no `session` key. Each
  * `{{> name}}` takes the variant of the partial for the profile's adapter and
- * the locale (F-154, Decision A4). The `agent` step and the session at a
- * `wait` box render through it (F-156 D3).
+ * the locale (F-154, Decision A4). The `agent` step, the session at a `wait`
+ * box and `bl session` render through it (F-156 D3).
  * @param {StepContext} ctx
  * @param {{ prompt: string|Record<string, string>, choices?: string[] }} args  the box's `with`
  * @param {Record<string, unknown>} view  more names for the prompt
- * @param {{ paths: SessionPaths, profile: Profile }} session  `profile` runs the session
+ * @param {{ paths: SessionPaths|null, profile: Profile }} session  `profile` runs the session
  * @returns {Promise<string>}
  * @throws {Error} when the box's prompt map names no file for the item type
  */
@@ -215,7 +260,7 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
       ...ctx.record,
       ...(choices === undefined ? {} : { choices }),
       ...view,
-      session: { result_path: paths.resultPath, schema_path: paths.schemaPath },
+      ...(paths === null ? {} : { session: { result_path: paths.resultPath, schema_path: paths.schemaPath } }),
       surface: surfaceOf(scope),
     },
     {
@@ -232,7 +277,8 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
  * session `session` when it is given. The session runs in the directory of
  * `paths` (`prepareSession`), with any result of an earlier session there
  * removed first; the caller removes the directory. The adapter gets the
- * `AgentRun` of `agentRunOf`.
+ * `AgentRun` of `agentRunOf`. The session's denials go to the denial log
+ * (`logDenials`, F-157 D4).
  * @param {StepContext} ctx
  * @param {{ profile: string, prompt: string, schema: string, mode: 'headless'|'interactive',
  *   session?: string|null, paths: SessionPaths, effort?: string }} run  `profile` names a profile of
@@ -247,8 +293,18 @@ export async function runSession(ctx, { profile, prompt, schema, mode, session =
   const { schemaPath, resultPath } = paths;
   rmSync(resultPath, { force: true });
   const adapter = adapterOf(entry);
-  const agentRun = agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaPath, resultPath, effort });
+  const run = agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaPath, resultPath, effort });
+  // The id the session runs under: the resumed one, or the one the adapter gives a new session.
+  let ranAs = session;
+  const agentRun = {
+    ...run,
+    onSession: async (/** @type {string|null} */ id) => {
+      ranAs = id;
+      await run.onSession(id);
+    },
+  };
   const ended = await (session === null ? adapter.start(agentRun) : adapter.resume(agentRun));
+  logDenials(ctx, { profile, session: ranAs, denials: ended.denials ?? [] });
   if (ended.result === null) return { outcome: null, error: ended.error, usage: ended.usage };
   const [fault] = outcomeSchema.validate(ended.result);
   if (fault !== undefined) {
@@ -260,6 +316,55 @@ export async function runSession(ctx, { profile, prompt, schema, mode, session =
   }
   const { outcome } = /** @type {{ outcome: 'success'|'failure' }} */ (ended.result);
   return { outcome, error: null, usage: ended.usage };
+}
+
+/**
+ * Append one line per denial of a session to the denial log, `DENIALS_FILE`
+ * under the backlog root (F-157 D4): `{ at, item, box, profile, session, tool,
+ * input }`, where `session` is the id the session ran under, or `null`. The
+ * log is optional, like the usage: a write that fails is a warning, and the
+ * session's result stands.
+ * @param {StepContext} ctx
+ * @param {{ profile: string, session: string|null, denials: { tool: string, input: object }[] }} ran
+ */
+function logDenials(ctx, { profile, session, denials }) {
+  if (denials.length === 0) return;
+  const path = join(ctx.backlogDir, DENIALS_FILE);
+  const at = now();
+  const lines = denials.map(({ tool, input }) =>
+    JSON.stringify({ at, item: ctx.id, box: ctx.box, profile, session, tool, input }),
+  );
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    appendFileSync(path, `${lines.join('\n')}\n`);
+  } catch (e) {
+    warn(`bl did not log ${denials.length} denials in ${path}: ${/** @type {Error} */ (e).message}`);
+  }
+}
+
+/**
+ * Run one interactive session of the profile `profile` with the rendered
+ * prompt `prompt`, and no item, outcome schema or result file (`bl session`,
+ * F-157 D3). The adapter gets the `AgentRun` of `agentRunOf` with both paths
+ * `null`, no kept session and no effort, so the session runs in the backlog
+ * root when `ctx` has no repo, with the permission set of `permissionsOf`.
+ * @param {StepContext} ctx
+ * @param {{ profile: string, prompt: string, tty?: string }} run  `profile` names a profile of
+ *   `config/agents.yaml`; `tty` is the session's terminal (`AgentRun.tty`), a test seam
+ * @returns {Promise<import('../adapters/index.js').Ended>}
+ */
+export async function plainSession(ctx, { profile, prompt, tty }) {
+  const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
+  const run = agentRunOf(ctx, {
+    entry,
+    profile,
+    prompt,
+    mode: 'interactive',
+    session: null,
+    schemaPath: null,
+    resultPath: null,
+  });
+  return await adapterOf(entry).start(tty === undefined ? run : { ...run, tty });
 }
 
 /**
@@ -379,6 +484,16 @@ async function runTries(ctx, args, schemaFile, paths) {
 }
 
 /**
+ * The fault of the prompt file `name` when `config/prompts/` does not have it,
+ * else `null`. `checkAgentBoxes` and `bl session` (F-157 D3) both use it.
+ * @param {Configuration} config
+ * @param {string} name
+ * @returns {string|null}
+ */
+export const promptFault = (config, name) =>
+  config.prompt(name) === undefined ? `the prompt file config/prompts/${name} does not exist` : null;
+
+/**
  * The files that `value` names: the one file, or each file of the map.
  * @param {string|Record<string, string>} value
  */
@@ -409,7 +524,8 @@ export function checkAgentBoxes(config, flowSet) {
       const args = /** @type {AgentArgs} */ (node.with);
       for (const name of args.agents) for (const fault of profileFaults(config, name)) add(fault);
       for (const name of filesOf(args.prompt)) {
-        if (config.prompt(name) === undefined) add(`the prompt file config/prompts/${name} does not exist`);
+        const fault = promptFault(config, name);
+        if (fault !== null) add(fault);
       }
       for (const name of filesOf(args.schema)) {
         if (config.schema(name) === undefined) add(`the schema file config/schemas/${name} does not exist`);

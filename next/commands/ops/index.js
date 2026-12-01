@@ -6,11 +6,15 @@
  * prints them. F-138 registers no op: each later feature adds one line here.
  */
 
+import { allow } from './allow.js';
+import { capacity } from './capacity.js';
 import { force } from './force.js';
 import { outcome } from './outcome.js';
 import { resume } from './resume.js';
+import { session } from './session.js';
 import { sign } from './sign.js';
 import { stop } from './stop.js';
+import { watch } from './watch.js';
 
 /**
  * @typedef {object} OpContext
@@ -21,6 +25,10 @@ import { stop } from './stop.js';
  *   catalogue: the code steps and the shop's (F-140 D6), which a command that runs a flow gives it
  * @property {(line: string) => Promise<string>} [bl]  runs a `{{#bl}}` line in
  *   this process (`blIn`); the flow runner gives it to steps (F-141 D5)
+ * @property {string} [tty]  the terminal of an interactive op, `/dev/tty` by default; a test seam
+ *   (`session`, F-157 D3)
+ * @property {import('stream').Readable} [stdin]  the answers of an op that asks, `process.stdin` by
+ *   default; a test seam (`allow`, F-157 D4)
  */
 
 /**
@@ -30,10 +38,12 @@ import { stop } from './stop.js';
  *   `add_argument`, by their own names (D-424)
  * @property {Record<string, unknown>} schema  the JSON Schema of one output record (D-461)
  * @property {string} [pattern]  the argument whose value is a search pattern (D-469)
+ * @property {string} [rest]  the argument that takes the words `argparse` leaves
+ *   over, in order; a leftover option is still a usage error (F-157 D3)
  * @property {(args: Record<string, unknown>, ctx: OpContext) => unknown} run
  *   gives one record (a plain object) or a record set (an array or an async
  *   iterable), or a promise of one
  */
 
 /** @type {Readonly<Record<string, Op>>} op name → op */
-export const OPS = Object.freeze({ force, outcome, resume, sign, stop });
+export const OPS = Object.freeze({ allow, capacity, force, outcome, resume, session, sign, stop, watch });
