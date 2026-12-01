@@ -13,6 +13,7 @@ import { item } from './item.js';
 import { list } from './list.js';
 import { next } from './next.js';
 import { outcome } from './outcome.js';
+import { rank } from './rank.js';
 import { resume } from './resume.js';
 import { session } from './session.js';
 import { sign } from './sign.js';
@@ -65,6 +66,7 @@ export const OPS = Object.freeze({
   list,
   next,
   outcome,
+  rank,
   resume,
   session,
   sign,
