@@ -4,8 +4,9 @@
  * file, the check runner of a store write (`checkGraphs`), the three-way
  * merge of a file (`mergeGraph`), the work unit of an item (`workUnit`), and
  * the reads that conditions make: an item's children (`childrenOf`) and its
- * dependency entries under one status (`dependencyEntries`), and the items
- * below an item at any depth (`descendantsOf`).
+ * dependency entries under one status (`dependencyEntries`), the items
+ * below an item at any depth (`descendantsOf`), and the items that an item
+ * waits for (`waitsFor`).
  *
  * `backlog.yaml` lists the graphs, each with its `name`, its `engine` and the
  * item types of its `nodes`. A graph's file is `graphs/<name>.json` at the
@@ -452,3 +453,16 @@ export function descendantsOf(graphs, id) {
  * @param {string} status
  */
 export const dependencyEntries = (graphs, id, status) => dependency.entriesOf(graphs('dependency'), id, status);
+
+/**
+ * The items that the item `id` waits for by the dependency graph of `graphs`
+ * (F-150 D5, `list --tree`): the ids that its dependency entries name under
+ * any status (`dependency.names`), each once, in the file's order, without
+ * `id` itself, because a self-entry is no edge (graphs.md, "Self-entries").
+ * @param {GraphValues} graphs
+ * @param {string} id  an id in its printed form
+ * @returns {string[]}
+ */
+export const waitsFor = (graphs, id) => [
+  ...new Set(dependency.names(graphs('dependency'), id).filter((item) => item !== id)),
+];

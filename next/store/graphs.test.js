@@ -19,6 +19,7 @@ import {
   graphs,
   mergeGraph,
   readGraph,
+  waitsFor,
   workUnit,
 } from './graphs.js';
 import { printedId } from './ids.js';
@@ -490,4 +491,17 @@ test('descendantsOf gives the items below an item at any depth, through any slot
   assert.deepEqual(descendantsOf(values, 'E-1'), ['F-1', 'S-1', 'T-1']);
   assert.deepEqual(descendantsOf(values, 'F-1'), ['S-1', 'T-1']);
   assert.deepEqual(descendantsOf(values, 'T-1'), []);
+});
+
+test('waitsFor gives the items that the dependency entries of an item name, each once, without the item', () => {
+  /** S-1 names itself (a date-only gate), S-2 under two statuses, and S-3. */
+  const value = {
+    'S-1': {
+      refined: [{ 'S-1': 'true' }, { 'S-2': 'status == "done"' }],
+      done: [{ 'S-2': 'closed' }, { 'S-3': 'closed' }],
+    },
+  };
+  const values = () => value;
+  assert.deepEqual(waitsFor(values, 'S-1'), ['S-2', 'S-3']);
+  assert.deepEqual(waitsFor(values, 'S-2'), []);
 });
