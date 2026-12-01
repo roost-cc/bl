@@ -88,7 +88,8 @@ const lineStart = (text, at) => text.lastIndexOf('\n', at - 1) + 1;
 /**
  * The text of `get` (D7, D-760): the section's content with each checkbox
  * line prefixed `[<n>] `, from 1 in file order; with `n`, that checkbox's line
- * only; with `raw`, the content as the parser bounds it.
+ * only, as the file holds it, with or without `raw`; with `raw` alone, the
+ * content as the parser bounds it.
  * @param {string} text  the document
  * @param {import('../../store/document.js').Section} section
  * @param {number|null} n
@@ -96,13 +97,13 @@ const lineStart = (text, at) => text.lastIndexOf('\n', at - 1) + 1;
  */
 function sectionText(text, section, n, raw) {
   const { start, end } = section.content;
-  if (raw) return text.slice(start, end);
   if (n !== null) {
     const box = checkbox(section.checkboxes, section.name, n);
     const from = lineStart(text, box.start);
     const to = text.indexOf('\n', box.start);
     return text.slice(from, to < 0 ? end : to).trimEnd();
   }
+  if (raw) return text.slice(start, end);
   let out = '';
   let at = start;
   for (const [i, box] of section.checkboxes.entries()) {

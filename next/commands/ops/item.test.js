@@ -177,6 +177,46 @@ test('bl-next item search gives one record per matching line, closed items inclu
   await assert.rejects(item(ctx, ['search', '(']), { message: /^search: Invalid regular expression/ });
 });
 
+test('item_get_raw_checks_checkbox_number: get <N> gives one text or one error, with --raw or without', async () => {
+  const ctx = await backlog();
+  await item(ctx, ['set', 'S-1', 'Acceptance Criteria', `Intro.\n\n${CRITERIA}`]);
+  const path = join(ctx.backlogDir, itemDir(ctx, 'S-2').path, 'index.md');
+  writeFileSync(path, readFileSync(path, 'utf8').replace(/## Notes[^]*$/, ''));
+  const outcome = async (argv) => {
+    try {
+      return { text: await get(ctx, ...argv) };
+    } catch (error) {
+      return { error: /** @type {Error} */ (error).message };
+    }
+  };
+  for (const [label, id, section, n, expected] of [
+    ['a valid N', 'S-1', 'Acceptance Criteria', '2', { text: '- [x] two' }],
+    ['the last N', 'S-1', 'Acceptance Criteria', '3', { text: '  - [ ] nested' }],
+    [
+      'an N past the last',
+      'S-1',
+      'Acceptance Criteria',
+      '99',
+      { error: 'no checkbox 99 in section "Acceptance Criteria": it has 3 checkbox(es)' },
+    ],
+    [
+      'an N in a missing section',
+      'S-2',
+      'Notes',
+      '1',
+      { error: 'no checkbox 1 in section "Notes": it has 0 checkbox(es)' },
+    ],
+  ]) {
+    assert.deepEqual(await outcome([id, section, n]), expected, label);
+    assert.deepEqual(await outcome([id, section, n, '--raw']), expected, `${label}, --raw`);
+  }
+  // check and uncheck refuse the same N.
+  await assert.rejects(item(ctx, ['check', 'S-1', 'Acceptance Criteria', '99']), {
+    message: 'no checkbox 99 in section "Acceptance Criteria": it has 3 checkbox(es)',
+  });
+  await assert.rejects(item(ctx, ['uncheck', 'S-2', 'Notes', '1']), { message: /^no checkbox 1 in section "Notes"/ });
+});
+
 test('item_get_raw_preserves_content_range_on_stdout: each read prints its record text, its newlines at the end too', async () => {
   const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
     'config/items/story.yaml': STORY,
