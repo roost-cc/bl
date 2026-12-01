@@ -60,7 +60,7 @@ export const rank = Object.freeze({
 /**
  * The start fault of a flow set whose boxes use the `rank` step when
  * `backlog.yaml` has no graph of the engine `rank` (Decision A4): one for
- * each such box, at the box's file and path. `main.js` calls it right after
+ * each such box, at the box's file and path. `start.js` calls it right after
  * `buildFlowSet`, because the Step interface has no hook to check the
  * configuration.
  * @param {import('../store/items.js').StoreContext} storeCtx
