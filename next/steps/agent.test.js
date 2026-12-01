@@ -7,9 +7,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'fs';
+import { readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'fs';
 import { basename, delimiter, dirname, join } from 'path';
-import { transcriptPath } from '../adapters/claude.js';
 import { EVENTS_FILE } from '../adapters/codex.js';
 import { KINDS } from '../config/kinds.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
@@ -17,6 +16,7 @@ import { engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
 import { fakeAgent, fakeAgentPath } from '../test/helpers/fake-agent.js';
+import { sayInTranscript } from '../test/helpers/follow.js';
 import { faultLines, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { tempRepo } from '../test/helpers/git.js';
 import { stderrOf } from '../test/helpers/streams.js';
@@ -483,10 +483,7 @@ const readOnce = async (/** @type {any} */ ctx, /** @type {{ profile: string, id
 test("followSession reads a claude session's transcript in sessionCwd, and a codex session's events in the item's newest directory", async () => {
   const env = { CLAUDE_CONFIG_DIR: mkTempDir('bl-follow-claude-') };
   const ctx = followCtx(`worker: { adapter: claude, env: ${JSON.stringify(env)} }\ncodex: { adapter: codex }\n`);
-  const transcript = transcriptPath(env, ctx.backlogDir, 'sess-1');
-  mkdirSync(dirname(transcript), { recursive: true });
-  const said = { type: 'assistant', message: { content: [{ type: 'text', text: 'hello' }] } };
-  writeFileSync(transcript, `${JSON.stringify(said)}\n`);
+  sayInTranscript(env, ctx.backlogDir, 'sess-1', ['hello']);
   assert.deepEqual(
     (await readOnce(ctx, { profile: 'worker', id: 'sess-1' })).map((e) => e.text),
     ['hello'],

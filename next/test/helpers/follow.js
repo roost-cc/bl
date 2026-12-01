@@ -3,6 +3,10 @@
  * while the test appends to the file it follows.
  */
 
+import { appendFileSync, mkdirSync } from 'fs';
+import { dirname } from 'path';
+import { transcriptPath } from '../../adapters/claude.js';
+
 /**
  * Every event that `follow(signal)` gives in one read: the signal is already
  * aborted, so the follow reads its file once and ends.
@@ -42,3 +46,20 @@ export function followLive(follow) {
 
 /** `events` without their `at`. */
 export const withoutAt = (/** @type {any[]} */ events) => events.map(({ at: _at, ...rest }) => rest);
+
+/**
+ * Append one assistant message per text to the `claude` transcript of the
+ * session `id` that runs in `cwd` under `env` (`transcriptPath`), as Claude
+ * Code writes it; the first call makes the file.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {string} cwd
+ * @param {string} id
+ * @param {string[]} texts
+ */
+export function sayInTranscript(env, cwd, id, texts) {
+  const path = transcriptPath(env, cwd, id);
+  mkdirSync(dirname(path), { recursive: true });
+  const line = (/** @type {string} */ text) =>
+    `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text }] } })}\n`;
+  appendFileSync(path, texts.map(line).join(''));
+}
