@@ -93,16 +93,18 @@ test('bl-next allow skips a typed pattern that is not a pattern, names its fault
   const ctx = allowBacklog([
     denialLine('sonnet', 'Bash', { command: 'make' }),
     denialLine('sonnet', 'Bash', { command: 'npm test' }),
+    denialLine('sonnet', 'Bash', { command: 'curl x' }),
   ]);
   const xdg = mkTempDir('bl-xdg-');
   const stderr = stderrText(t);
 
-  const records = await allow(ctx, [], 'm\n:*\nm\nRead()\n', xdg);
+  const records = await allow(ctx, [], 'm\n:*\nm\nRead()\nm\nRead(//srv/**\n', xdg);
   assert.deepEqual(
     records.map(({ added }) => added),
-    [null, null],
+    [null, null, null],
   );
   assert.match(stderr(), /':\*' names no command\n[^]*'Read\(\)' is not Tool or Tool\(<argument>\)\n/);
+  assert.match(stderr(), /'Read\(\/\/srv\/\*\*' is a tool rule with no closing '\)'\n/);
   assert.equal(existsSync(join(xdg, 'bl', 'permissions.yaml')), false);
 });
 

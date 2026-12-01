@@ -49,3 +49,19 @@ test('patternFault passes every pattern of the table, and names each pattern tha
   ];
   for (const [pattern, fault] of faults) assert.equal(patternFault(pattern), fault, pattern);
 });
+
+test('patternFault_rejects_unfinished_tool_rules: a Claude or a CLI-neutral tool rule with no closing parenthesis (F-157 review 2)', () => {
+  const unfinished = [
+    'Read(//srv/**',
+    'Edit(//srv/**',
+    'fs:read(//srv/**',
+    'fs:edit(//srv/**',
+    'Bash(git status:*',
+    'WebFetch(domain:x',
+    'mcp__srv__fetch(',
+    'fs:read(',
+  ];
+  for (const pattern of unfinished) {
+    assert.equal(patternFault(pattern), `'${pattern}' is a tool rule with no closing ')'`, pattern);
+  }
+});

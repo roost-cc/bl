@@ -51,13 +51,16 @@ export const TOOL_NAME = /^[A-Za-z_]\w*$/;
  * Why `p` is not a CLI-neutral pattern, or `null` when it is one (F-157 D4).
  * A pattern is not empty and has no space at its ends. A tool rule
  * (`toolRule`) is a tool name (`TOOL_NAME`), with or without an argument in
- * parentheses that is not empty. A command pattern has a command before its
- * `:*`. `bl allow` checks each pattern that the operator types with it.
+ * parentheses that is not empty. A pattern that starts as a tool rule
+ * (`Read(` or `fs:read(`) ends with `)`: else `toolRule` reads it as a
+ * command. A command pattern has a command before its `:*`. `bl allow` checks
+ * each pattern that the operator types with it.
  * @param {string} p
  * @returns {string|null}
  */
 export function patternFault(p) {
   if (p === '' || p !== p.trim()) return `'${p}' is empty or has a space at an end`;
+  if (/^[\w:]+\(/.test(p) && !p.endsWith(')')) return `'${p}' is a tool rule with no closing ')'`;
   const rule = toolRule(p);
   // `Tool(<argument>)` is a tool name and an argument that is not empty.
   const tool = rule?.replace(/\(.+\)$/, '');
