@@ -208,7 +208,7 @@ const ALLOWED = new Map([
   ['feature-run.js restoreDisk writeFileSync', 'restores a code worktree path after a review pass'],
   ['feature-run.js restoreWorktree renameSync', "moves a review pass's new file out of a code worktree into .bl/run/"],
   ['feature-run.js restoreWorktree rmSync', "removes a review pass's new file from a code worktree"],
-  ['session.js ensureWorktree symlinkSync', "links git-crypt into a code worktree's git directory"],
+  ['git-crypt.js linkGitCryptKeys symlinkSync', "links git-crypt into a linked worktree's git directory"],
   ['session.js workonDue writeFileSync', "writes the workon marker in a code worktree's git directory"],
   ['session.js workonDone unlinkSync', "removes the workon marker from a code worktree's git directory"],
   ['migrate-worktree-layout.js moveWorktree rmdirSync', 'removes an empty directory it made under the worktree root'],

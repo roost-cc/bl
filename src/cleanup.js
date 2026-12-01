@@ -49,6 +49,7 @@ import {
   worktreeChanges,
 } from './story.js';
 import { removeRunFiles } from './gc.js';
+import { linkGitCryptKeys } from './git-crypt.js';
 import { getAllowedTools, loadPrompt } from './session.js';
 import { addGateLine, gateLine, recordMerge } from './change-doc.js';
 import { PUSH_STATUS, shellMerged } from './feature-run.js';
@@ -824,9 +825,17 @@ export async function checkedMerge({ parsed, repoName, repoPath, branchName, plu
   };
   process.once('exit', removeThrowaway);
   try {
-    const add = git(['worktree', 'add', '--detach', wt, 'origin/main'], repoPath);
+    const add = git(['worktree', 'add', '--no-checkout', '--detach', wt, 'origin/main'], repoPath);
     if (add.status !== 0) {
       console.error(`${repoName}: could not add a worktree at origin/main; nothing is pushed:\n${outputOf(add)}`);
+      return false;
+    }
+    linkGitCryptKeys(repoPath, wt);
+    const checkout = git(['checkout'], wt);
+    if (checkout.status !== 0) {
+      console.error(
+        `${repoName}: could not check out origin/main in the worktree; nothing is pushed:\n${outputOf(checkout)}`,
+      );
       return false;
     }
     const merge = git(
