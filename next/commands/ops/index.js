@@ -10,6 +10,7 @@ import { capacity } from './capacity.js';
 import { force } from './force.js';
 import { outcome } from './outcome.js';
 import { resume } from './resume.js';
+import { session } from './session.js';
 import { sign } from './sign.js';
 import { stop } from './stop.js';
 
@@ -22,6 +23,8 @@ import { stop } from './stop.js';
  *   catalogue: the code steps and the shop's (F-140 D6), which a command that runs a flow gives it
  * @property {(line: string) => Promise<string>} [bl]  runs a `{{#bl}}` line in
  *   this process (`blIn`); the flow runner gives it to steps (F-141 D5)
+ * @property {string} [tty]  the terminal of an interactive op, `/dev/tty` by default; a test seam
+ *   (`session`, F-157 D3)
  */
 
 /**
@@ -39,4 +42,4 @@ import { stop } from './stop.js';
  */
 
 /** @type {Readonly<Record<string, Op>>} op name → op */
-export const OPS = Object.freeze({ capacity, force, outcome, resume, sign, stop });
+export const OPS = Object.freeze({ capacity, force, outcome, resume, session, sign, stop });

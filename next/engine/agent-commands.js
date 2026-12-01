@@ -5,12 +5,81 @@
  * `engine/wait-session.js`.
  */
 
-import { profileCapacities } from '../steps/capacity.js';
+import { plainSession, promptFault, renderPrompt } from '../steps/agent.js';
+import { firstWithCapacity, profileCapacities, profileFaults, profileOf, profilesOf } from '../steps/capacity.js';
+import { hasTerminal } from './conditions.js';
+
+/** @typedef {import('../config/load.js').Configuration} Configuration */
 
 /**
  * The records of `bl capacity`: one per profile of `config/agents.yaml`, in
  * the file's order (F-157 D2).
- * @param {{ config: import('../config/load.js').Configuration }} ctx
+ * @param {{ config: Configuration }} ctx
  * @returns {Promise<import('../steps/capacity.js').ProfileCapacity[]>}
  */
 export const capacities = async (ctx) => await profileCapacities(ctx);
+
+/**
+ * Run an interactive agent session with the prompt file `prompt` of
+ * `config/prompts/`, and no item and no outcome schema (`bl session`, F-157
+ * D3). The checks come first, so a session that cannot run starts nothing:
+ *
+ *   1. `agent` is refused with its `profileFaults`.
+ *   2. Without a terminal (`hasTerminal`), it throws.
+ *   3. A prompt file that `config/prompts/` does not have is an error.
+ *   4. The profile is `agent`, else the first profile of `config/agents.yaml`
+ *      with capacity (`firstWithCapacity`, Decision A3); with none, it throws
+ *      each profile's reason.
+ *   5. The prompt is rendered over an empty record with no `session` key
+ *      (`renderPrompt`), and `text`, joined by spaces, follows it after a blank
+ *      line. `plainSession` runs it in the backlog root.
+ *
+ * The capacity reads come after the checks that need no network.
+ * @param {{ config: Configuration, backlogDir: string, bl?: (line: string) => Promise<string> }} ctx
+ * @param {{ prompt: string, text: string[], agent: string|null, tty?: string }} args  `tty` is the
+ *   terminal the session needs (`hasTerminal`) and runs on, a test seam
+ * @throws {Error} one line: the profile's faults, no terminal, no prompt file, no profile with
+ *   capacity, or `<profile>: <error>` when the session ends with an error
+ */
+export async function agentSession(ctx, { prompt, text, agent, tty }) {
+  const { config } = ctx;
+  if (agent != null) {
+    const faults = profileFaults(config, agent);
+    if (faults.length > 0) throw new Error(faults.join('; '));
+  }
+  if (!hasTerminal(tty)) throw new Error('bl session needs a terminal');
+  const fault = promptFault(config, prompt);
+  if (fault !== null) throw new Error(fault);
+  let profile = agent;
+  if (profile == null) {
+    const { name, passed } = await firstWithCapacity(ctx, Object.keys(profilesOf(config)));
+    if (name === null) {
+      const reasons = passed.map(({ name: other, reason }) => `${other}: ${reason}`).join('; ');
+      throw new Error(`no profile of config/agents.yaml has capacity${reasons === '' ? '' : `: ${reasons}`}`);
+    }
+    profile = name;
+  }
+  /** @type {import('../steps/index.js').StepContext} A step context with no item (F-157 D3). */
+  const step = /** @type {any} */ ({
+    id: null,
+    type: null,
+    box: null,
+    record: {},
+    repos: [],
+    snapshot: [],
+    config,
+    backlogDir: ctx.backlogDir,
+    bl: ctx.bl,
+    // A session with no item keeps no session id.
+    session: async () => {},
+  });
+  const entry = /** @type {import('../adapters/index.js').Profile} */ (profileOf(config, profile));
+  const rendered = await renderPrompt(step, { prompt }, {}, { paths: null, profile: entry });
+  const words = text.join(' ');
+  const ended = await plainSession(step, {
+    profile,
+    prompt: words === '' ? rendered : `${rendered.replace(/\n*$/, '')}\n\n${words}`,
+    tty,
+  });
+  if (ended.error !== null) throw new Error(`${profile}: ${ended.error}`);
+}
