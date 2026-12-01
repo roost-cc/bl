@@ -1,8 +1,8 @@
 // The mock of the `next` op: S-2 and S-3 wait for S-1, ranked S-2 then S-3. With --after S-1, S-2
 // is skipped (S-1 is not done) and S-3, whose entry is true, is the answer.
-import { createItems, engineBacklog, setGraph } from '../helpers/engine-backlog.js';
+import { createItems, engineBacklog, setGraph, WITH_RANK } from '../helpers/engine-backlog.js';
 
-const ctx = engineBacklog({}, '  - { name: rank, engine: rank, nodes: [feature, story] }\nrepos: {}\n');
+const ctx = engineBacklog({}, WITH_RANK);
 const OPEN = { status: 'draft', run: 'idle' };
 await createItems(ctx, [
   { type: 'story', state: OPEN },

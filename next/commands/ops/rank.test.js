@@ -8,7 +8,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { graphOfEngine } from '../../store/graphs.js';
-import { createItems, engineBacklog, setGraph } from '../../test/helpers/engine-backlog.js';
+import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { dispatch } from '../dispatch.js';
@@ -16,15 +16,12 @@ import { OPS } from './index.js';
 
 const OPEN = { status: 'draft', run: 'idle' };
 
-/** The end of `backlog.yaml` with a rank graph after the graphs list. */
-const RANK = '  - { name: rank, engine: rank, nodes: [feature, story] }\nrepos: {}\n';
-
 /**
  * A backlog with a `rank` line, a rank graph (unless `withRank` is false), three open features
  * ranked F-1, F-2, F-3, and a bare remote `origin` that holds its `main`.
  */
 async function backlog(withRank = true) {
-  const ctx = engineBacklog({}, withRank ? RANK : undefined, undefined, {
+  const ctx = engineBacklog({}, withRank ? WITH_RANK : undefined, undefined, {
     'config/commands.yaml': 'rank: { op: rank, help: move a unit in the rank chain }\n',
   });
   await createItems(ctx, [

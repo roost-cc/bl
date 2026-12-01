@@ -11,7 +11,7 @@ import { writeFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { itemDir } from '../../store/items.js';
-import { createItems, engineBacklog, setGraph } from '../../test/helpers/engine-backlog.js';
+import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
@@ -196,7 +196,7 @@ test('bl-next list --where with an absent key, or a value that is not a bool, na
 });
 
 test('bl-next list --sort rank --sort id_number orders by rank with null last, then id_number, then the default order', async () => {
-  const ctx = await backlog('  - { name: rank, engine: rank, nodes: [feature, story] }\nrepos: {}\n');
+  const ctx = await backlog(WITH_RANK);
   await setGraph(ctx, 'rank', ['S-5', 'F-1', 'S-3']);
   assert.deepEqual(await ids(ctx, ['--sort', 'rank', '--sort', 'id_number']), [
     ...['S-5', 'F-1', 'S-3'],

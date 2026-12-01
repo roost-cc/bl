@@ -37,6 +37,9 @@ const FILES = {
   '.gitignore': '.bl/\n',
 };
 
+/** An end of `backlog.yaml` for `engineBacklog`: a rank graph `rank` after the graphs list. */
+export const WITH_RANK = '  - { name: rank, engine: rank, nodes: [feature, story] }\nrepos: {}\n';
+
 /**
  * A committed backlog repo whose `config/flows/` holds the uTop flow set with
  * `flows` added or replaced, and its context: the store context and the flow
