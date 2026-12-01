@@ -49,8 +49,9 @@ const jsonLine = (record) => `${JSON.stringify(record)}\n`;
 
 /**
  * The search pattern of a run as a global RegExp, when the op names a
- * `pattern` argument and the run gave it a value (D-469). `dispatch` calls it
- * before the op runs, so an invalid pattern is a usage error.
+ * `pattern` argument and the run gave it a value (D-469), the empty string
+ * too: it matches every line. `dispatch` calls it before the op runs, so an
+ * invalid pattern is a usage error.
  * @param {Op} op
  * @param {Record<string, unknown>} args
  * @returns {RegExp|undefined}
@@ -58,7 +59,7 @@ const jsonLine = (record) => `${JSON.stringify(record)}\n`;
  */
 export function matchOf(op, args) {
   const value = op.pattern === undefined ? undefined : args[op.pattern];
-  return typeof value === 'string' && value !== '' ? new RegExp(value, 'g') : undefined;
+  return typeof value === 'string' ? new RegExp(value, 'g') : undefined;
 }
 
 /**

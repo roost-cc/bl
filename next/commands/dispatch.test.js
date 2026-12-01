@@ -714,6 +714,38 @@ test('dispatch_rejects_invalid_pattern_before_op_run: an invalid search pattern 
   assert.equal(runs, 2);
 });
 
+test('empty_pattern_requires_columns_view: an empty pattern is a pattern, as a nonempty one is; an invalid one is a RegExp error', async () => {
+  const ops = Object.freeze({ ...BL_OPS, rows: { ...rows, pattern: 'flag' } });
+  const needsColumns = (command) =>
+    `bl-next ${command}: error: a search pattern needs a columns view, and '${command}' has none\n`;
+  const invalid = (command) =>
+    `bl-next ${command}: error: Invalid regular expression: /[/g: Unterminated character class\n`;
+  for (const [label, views, command, pattern, stderr] of [
+    ['empty, template view', BL_VIEWS, 'page', '', needsColumns('page')],
+    ['empty, no view', undefined, 'rows', '', needsColumns('rows')],
+    ['nonempty, template view', BL_VIEWS, 'page', 'S', needsColumns('page')],
+    ['nonempty, no view', undefined, 'rows', 'S', needsColumns('rows')],
+    ['invalid, template view', BL_VIEWS, 'page', '[', invalid('page')],
+    ['invalid, columns view', BL_VIEWS, 'rows', '[', invalid('rows')],
+  ]) {
+    const context = { ...fixture(BL_COMMANDS, { views }), ops };
+    assert.deepEqual(await dispatch([command, '--flag', pattern], context), { status: 2, stdout: '', stderr }, label);
+  }
+  // On a columns view, the empty pattern matches every printed line: each record stays, with --json too.
+  const context = { ...fixture(BL_COMMANDS, { views: BL_VIEWS }), ops };
+  for (const json of [[], ['--json']]) {
+    const outcome = /** @type {import('./dispatch.js').Run} */ (
+      await dispatch(['rows', '--flag', '', ...json], context)
+    );
+    const { stream, chunks } = recorder();
+    await writeOutput({ command: outcome.name, ...outcome, config: context.config, stdout: stream });
+    const printed = chunks.join('');
+    assert.equal(printed.split('\n').length - 1, json.length === 0 ? 3 : 2, printed);
+    assert.match(printed, /S-1/);
+    assert.match(printed, /S-2/);
+  }
+});
+
 test('a search pattern given to a command with a template view or no view exits 2 and runs no op, with --json too', async () => {
   let runs = 0;
   const counted = { ...rows, pattern: 'flag', run: (args) => (runs++, rows.run(args)) };
