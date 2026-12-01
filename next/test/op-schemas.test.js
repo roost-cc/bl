@@ -3,8 +3,8 @@
  * data, and each record it gives must hold to the op's `schema`.
  *
  * An op's mock is `next/test/mocks/<op>.js`, whose default export is
- * `{ argv, ctx }`: the arguments as typed, which the op's `args` parse, and
- * the context of the run. A registered op with no mock file fails. A record
+ * `{ argv, ctx }`: the arguments as typed, which the op's parser parses as
+ * `dispatch` builds it (`addOpArgs`, F-150 D2), and the context of the run. A registered op with no mock file fails. A record
  * is checked by `checkValue`, the shape checker of the store's files, so an op
  * whose record is a log entry gives the log entry schema as it is.
  */
@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { existsSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { addArgs } from '../commands/args.js';
+import { addOpArgs } from '../commands/args.js';
 import { Parser } from '../commands/dispatch.js';
 import { OPS } from '../commands/ops/index.js';
 import { recordsOf } from '../commands/output.js';
@@ -41,7 +41,7 @@ async function opFaults(ops, mocksDir) {
     }
     const { argv, ctx } = (await import(pathToFileURL(mock).href)).default;
     const parser = new Parser({ prog: name });
-    addArgs(parser, op.args);
+    addOpArgs(parser, op);
     let args;
     try {
       args = parser.parse_args(argv);

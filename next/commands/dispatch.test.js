@@ -214,6 +214,67 @@ test('an op without rest refuses the words after an option', async () => {
   assert.equal(outcome.stderr, 'bl-next list: error: unrecognized arguments: S-2\n');
 });
 
+/** The fixture op with two actions (F-150 D2): it gives back its arguments. */
+const acts = {
+  args: {},
+  actions: {
+    get: { help: 'read a section', args: { id: { help: 'the item' }, '--raw': { action: 'store_true' } } },
+    check: { help: 'check a box', args: { id: { help: 'the item' }, n: { type: 'int', help: 'the box' } } },
+  },
+  schema: { type: 'object' },
+  run: async (args) => args,
+};
+const ACT_COMMANDS = `${COMMANDS}\nitem:\n  op: acts\n  help: read and write items\n`;
+const runActs = (argv) => dispatch(argv, { ...fixture(ACT_COMMANDS), ops: Object.freeze({ ...OPS, acts }) });
+
+test('an op with actions runs with args.action and the arguments of that action', async () => {
+  assert.deepEqual((await runActs(['item', 'get', 'S-1', '--raw'])).args, {
+    action: 'get',
+    id: 'S-1',
+    raw: true,
+    json: false,
+  });
+  assert.deepEqual((await runActs(['item', 'check', 'S-1', '2', '--json'])).args, {
+    action: 'check',
+    id: 'S-1',
+    n: 2,
+    json: true,
+  });
+});
+
+test("<name> <action> --help shows that action's help and arguments", async () => {
+  const { status, stdout } = await runActs(['item', 'check', '--help']);
+  assert.equal(status, 0);
+  assert.match(stdout, /^usage: bl-next item check \[-h\] \[--json\] id n\n/);
+  assert.match(stdout, /\ncheck a box\n/);
+  assert.match(stdout, /\n {2}n +the box\n/);
+  assert.doesNotMatch(stdout, /--raw/);
+  assert.match((await runActs(['item', '--help'])).stdout, /\n {4}get +read a section\n {4}check +check a box\n/);
+});
+
+test('a missing or unknown action is a usage error, exit 2', async () => {
+  const none = await runActs(['item']);
+  assert.equal(none.status, 2);
+  assert.match(none.stderr, /bl-next item: error: the following arguments are required: action\n$/);
+  const unknown = await runActs(['item', 'put', 'S-1']);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /bl-next item: error: argument action: invalid choice: 'put'/);
+});
+
+test("an unknown option after an action suggests from that action's options; a leftover word is an error", async () => {
+  const outcome = await runActs(['item', 'get', 'S-1', '--rw']);
+  assert.equal(outcome.status, 2);
+  assert.equal(outcome.stderr, "bl-next: '--rw' is not an option of 'item'. Did you mean '--raw'?\n");
+  assert.equal(
+    (await runActs(['item', 'check', 'S-1', '2', '--rw'])).stderr,
+    "bl-next: '--rw' is not an option of 'item'.\n",
+  );
+  assert.equal(
+    (await runActs(['item', 'get', 'S-1', 'more'])).stderr,
+    'bl-next item: error: unrecognized arguments: more\n',
+  );
+});
+
 test('a bad value or no command is an argparse error with the usage, exit 2', async () => {
   const bad = await run(['list', '--limit', 'many']);
   assert.equal(bad.status, 2);

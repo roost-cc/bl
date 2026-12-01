@@ -18,7 +18,7 @@ import { parse } from 'shell-quote';
 import { attribute, compileCel } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
 import { checkNotifications, pluginFaults, stageFaults } from '../engine/flow-set.js';
-import { addArgs } from './args.js';
+import { COMMAND_ARGS, addArgs, addOpArgs } from './args.js';
 import { ENTRY_RECORD_SCHEMA, entryArgs, entryOp } from './entry.js';
 import { commandView, markdownForm, matchOf } from './output.js';
 import { colorScheme, refusedFormats } from './style.js';
@@ -198,12 +198,13 @@ const usageError = (text) => ({ status: 2, stdout: '', stderr: text });
 const opOf = (line, ops, flowSet) => (line.op === undefined ? entryOp(line.entry, flowSet) : ops[line.op]);
 
 /**
- * The parser: one subparser per line, with its op's `args` and `--json` (D3
- * step 2); an `entry` line's `args` are its entry's options (F-152 D6).
+ * The parser: one subparser per line, with its op's arguments and actions
+ * (`addOpArgs`, D3 step 2, F-150 D2); an `entry` line's `args` are its
+ * entry's options (F-152 D6).
  * @param {Record<string, any>} commands
  * @param {Readonly<Record<string, Op>>} ops
  * @param {FlowSet} flowSet
- * @returns {{ root: Parser, parsers: Map<string, Parser> }}
+ * @returns {{ root: Parser, parsers: Map<string, { parser: Parser, actions: Map<string, Parser> }> }}
  */
 function buildParser(commands, ops, flowSet) {
   const root = new Parser({ prog: PROG });
@@ -211,15 +212,10 @@ function buildParser(commands, ops, flowSet) {
   const parsers = new Map();
   for (const [name, line] of Object.entries(commands)) {
     const parser = sub.add_parser(name, { help: line.help, description: line.description });
-    addArgs(parser, opOf(line, ops, flowSet).args);
-    addArgs(parser, COMMAND_ARGS);
-    parsers.set(name, parser);
+    parsers.set(name, { parser, actions: addOpArgs(parser, opOf(line, ops, flowSet)) });
   }
   return { root, parsers };
 }
-
-/** The arguments that `buildParser` gives every command after its op's `args` (D3 step 2). */
-const COMMAND_ARGS = Object.freeze({ '--json': { action: 'store_true', help: 'print the records as JSON' } });
 
 /**
  * The faults of the entry options (F-152 D6, D-424), from the parser of each
@@ -309,7 +305,9 @@ export async function dispatch(argv, { ops, ...ctx }) {
   if (op.rest !== undefined) args[op.rest] = [...(args[op.rest] ?? []), ...words];
   const others = op.rest === undefined ? words : [];
   if (unknownOptions.length > 0 || others.length > 0) {
-    const options = Object.keys(parsers.get(name)._option_string_actions);
+    // After an action, the action's parser holds the options (F-150 D2).
+    const { parser, actions } = parsers.get(name);
+    const options = Object.keys((actions.get(args.action) ?? parser)._option_string_actions);
     const lines = [
       ...unknownOptions.map(
         (arg) => `${PROG}: '${arg}' is not an option of '${name}'.${didYouMean(suggest(arg, options))}\n`,
