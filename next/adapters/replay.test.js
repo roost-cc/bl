@@ -11,6 +11,7 @@ import { pathToFileURL } from 'url';
 import { runChild } from '../lib/child.js';
 import { scopeAvailable } from '../lib/process-scope.js';
 import { withEnv } from '../test/helpers/env.js';
+import { fakeAgent } from '../test/helpers/fake-agent.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import { noReplayPath, replayEnv } from '../test/helpers/replay.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -171,6 +172,23 @@ test('start runs a scripted headless session: onSession gets the id first, then 
     assert.equal(readFileSync(join(s.repo, 'a.txt'), 'utf8'), 'a S-7\n');
     assert.equal(git(s.repo, 'log', '-1', '--format=%s'), 'feat: a (S-7)');
   });
+});
+
+test('a session with no schema and no result path passes neither --schema nor --result, and gives no result', async () => {
+  const s = setup();
+  const fake = fakeAgent('replay');
+  const ids = [];
+  const ended = await replay.start(
+    agentRun(s, 'talk', ids, {
+      profile: { adapter: 'replay', env: { PATH: `${fake.dir}${delimiter}${process.env.PATH}` } },
+      schemaPath: null,
+      resultPath: null,
+    }),
+  );
+  assert.deepEqual(ended, { result: null, error: null, usage: ZERO });
+  const [call] = fake.calls();
+  assert.deepEqual(call.argv, ['--session-id', ids[0].id]);
+  assert.equal(call.stdin, 'talk');
 });
 
 test('failed_replay_launch_does_not_keep_a_resumable_session', async () => {

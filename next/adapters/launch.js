@@ -87,7 +87,7 @@ export const notStarted = (name, why) => ({ result: null, error: `${name} could 
 /**
  * What a session of `run` needs to launch, or why it cannot: `name` is not on
  * the `PATH`, `run.cwd` is not a directory, or an interactive session cannot
- * open `/dev/tty`. A `start` asks before it gives out an id, so each failure
+ * open its terminal, `run.tty` or `/dev/tty`. A `start` asks before it gives out an id, so each failure
  * that can be found before the launch keeps no id.
  * @param {string} name
  * @param {AgentRun} run
@@ -100,10 +100,11 @@ export function launchOf(name, run) {
     return { why: `the working directory ${run.cwd} does not exist` };
   }
   if (run.mode !== 'interactive') return { program, tty: null };
+  const tty = run.tty ?? '/dev/tty';
   try {
-    return { program, tty: openSync('/dev/tty', 'r+') };
+    return { program, tty: openSync(tty, 'r+') };
   } catch (e) {
-    return { why: `cannot open /dev/tty: ${e.message}` };
+    return { why: `cannot open ${tty}: ${e.message}` };
   }
 }
 
@@ -163,8 +164,9 @@ export async function runSession(name, run, { program, tty }, { args, tail = [],
 
 /**
  * The `Ended` of a session that launched: the exit code and the last line of
- * stderr, or the JSON of the result file. The usage is zeros; an adapter that
- * reads its CLI's usage puts it in.
+ * stderr, or the JSON of the result file. A session with no result file
+ * (`run.resultPath` is `null`, F-157 D3) that exits 0 gives no result and no
+ * error. The usage is zeros; an adapter that reads its CLI's usage puts it in.
  * @param {string} name
  * @param {AgentRun} run
  * @param {ChildResult} r
@@ -176,6 +178,7 @@ function endedOf(name, run, r) {
     const line = r.error ? r.error.message : lastLine(r.stderr);
     return { result: null, error: `${name} exited ${code}${line === undefined ? '' : `: ${line}`}`, usage: NO_USAGE };
   }
+  if (run.resultPath === null) return { result: null, error: null, usage: NO_USAGE };
   try {
     return { result: JSON.parse(readFileSync(run.resultPath, 'utf8')), error: null, usage: NO_USAGE };
   } catch (e) {

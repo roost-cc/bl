@@ -74,8 +74,9 @@ async function capacity(profile) {
 }
 
 /**
- * The runner of one session: `replay <flag> <id> --schema … --result …
- * [--interactive]` with the prompt on stdin.
+ * The runner of one session: `replay <flag> <id> [--schema …] [--result …]
+ * [--interactive]` with the prompt on stdin. A path that is `null` is not
+ * passed (F-157 D3).
  * @param {AgentRun} run
  * @param {'--session-id'|'--resume'} flag
  * @returns {(launch: Launch, id: string) => Promise<import('./launch.js').Session>}
@@ -86,10 +87,8 @@ function replaySession(run, flag) {
       args: [
         flag,
         id,
-        '--schema',
-        run.schemaPath,
-        '--result',
-        run.resultPath,
+        ...(run.schemaPath === null ? [] : ['--schema', run.schemaPath]),
+        ...(run.resultPath === null ? [] : ['--result', run.resultPath]),
         ...(launch.tty === null ? [] : ['--interactive']),
       ],
       input: run.prompt,
