@@ -39,16 +39,21 @@ test('with NO_COLOR=1 on a terminal, a styled cell has no escape codes', () => {
   });
 });
 
-test('with FORCE_COLOR=1, each match gets the match style; with NO_COLOR=1, the text stays plain', () => {
+test('with FORCE_COLOR=1, each span gets the match style; with NO_COLOR=1, the text stays plain', () => {
   const text = 'a story about stories';
+  const spans = /** @type {Array<[number, number]>} */ ([
+    [2, 6],
+    [14, 18],
+  ]);
   withEnv(COLOR, () => {
     assert.equal(
-      highlight(text, /stor/g, SCHEME, terminal()),
+      highlight(text, spans, SCHEME, terminal()),
       'a \u001b[1m\u001b[33mstor\u001b[39m\u001b[22my about \u001b[1m\u001b[33mstor\u001b[39m\u001b[22mies',
     );
+    assert.equal(highlight(text, [], SCHEME, terminal()), text);
   });
   withEnv(NO_COLOR, () => {
-    assert.doesNotMatch(highlight(text, /stor/g, SCHEME, terminal()), ESCAPE);
+    assert.doesNotMatch(highlight(text, spans, SCHEME, terminal()), ESCAPE);
   });
 });
 

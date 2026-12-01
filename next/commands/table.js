@@ -148,7 +148,37 @@ function rowCells(columns, record, env) {
  * @param {Environment} env  the view environment of the command's op
  * @returns {string}
  */
-export const printedLine = (view, record, env) => rowCells(view.columns, record, env).join(GAP).trimEnd();
+export const printedLine = (view, record, env) => lineOf(rowCells(view.columns, record, env));
+
+/** The printed line of a row's cells: joined with the table's gap, with no spaces at its end. */
+function lineOf(cells) {
+  return cells.join(GAP).trimEnd();
+}
+
+/**
+ * The parts of each cell that the matches of `match` over the row's printed
+ * line cover (F-150 D6), so the highlight marks what the filter matched. Each
+ * part is `[start, end)` in the cell's text; a match across a gap gives a part
+ * in each cell it reaches, and an empty match none.
+ * @param {string[]} cells  one row's cells, as `rowCells` gives them
+ * @param {RegExp} match  the op's search pattern, a global RegExp
+ * @returns {Array<Array<[number, number]>>}
+ */
+function matchSpans(cells, match) {
+  const matches = [...lineOf(cells).matchAll(match)].map((m) => [m.index, m.index + m[0].length]);
+  let at = 0;
+  return cells.map((cell) => {
+    const start = at;
+    at += cell.length + GAP.length;
+    return matches.flatMap(([from, to]) => {
+      const span = /** @type {[number, number]} */ ([
+        Math.max(from, start) - start,
+        Math.min(to, start + cell.length) - start,
+      ]);
+      return span[0] < span[1] ? [span] : [];
+    });
+  });
+}
 
 /**
  * The styles of a record set's cells (D8): for each record, each column's
@@ -189,17 +219,27 @@ export function renderTable(view, records, { env, width, styling }) {
   const rows = [columns.map((column) => oneLine(column.header)), ...tableCells(columns, records, env)];
   const widths = columnWidths(columns, rows, width);
   const styles = styling === undefined ? [] : recordStyles(view, records, env, styling.scheme);
+  const match = styling?.match;
+  const spans = match === undefined ? [] : rows.slice(1).map((cells) => matchSpans(cells, match));
   /** A body cell, shortened, then its matches highlighted, then styled; the header is plain. */
-  const styled = (text, r, i) => {
+  const styled = (cell, r, i) => {
+    const text = shorten(cell, widths[i]);
     const style = styles[r - 1];
     if (style === undefined) return text;
-    const { scheme, stream, match } = /** @type {Styling} */ (styling);
-    const marked = match === undefined ? text : highlight(text, match, scheme, stream);
+    const { scheme, stream } = /** @type {Styling} */ (styling);
+    // A shortened cell keeps the start of its text, then `…`: a match is marked only in the kept start.
+    const kept = text === cell ? text.length : text.length - ELLIPSIS.length;
+    const marked = highlight(
+      text,
+      (spans[r - 1]?.[i] ?? []).flatMap(([from, to]) => (from < kept ? [[from, Math.min(to, kept)]] : [])),
+      scheme,
+      stream,
+    );
     return styleCell(marked, style.cells[i], style.row, stream);
   };
   const lines = rows.map((row, r) =>
     row
-      .map((cell, i) => pad(styled(shorten(cell, widths[i]), r, i), widths[i], columns[i].justify))
+      .map((cell, i) => pad(styled(cell, r, i), widths[i], columns[i].justify))
       .join(GAP)
       .trimEnd(),
   );
