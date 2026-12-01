@@ -16,6 +16,16 @@ const TOOLS = Object.freeze({
   'plan:exit': 'ExitPlanMode',
 });
 const TOOL_NAMES = new Set(Object.values(TOOLS));
+/** The reverse of `TOOLS`: a Claude Code tool → its CLI-neutral pattern. */
+const NEUTRAL = Object.freeze(Object.fromEntries(Object.entries(TOOLS).map(([neutral, tool]) => [tool, neutral])));
+
+/**
+ * The CLI-neutral pattern of the Claude Code tool `tool` (`Agent` is
+ * `agent:spawn`), or `null` when `TOOLS` does not name it.
+ * @param {string} tool
+ * @returns {string|null}
+ */
+export const neutralTool = (tool) => (Object.hasOwn(NEUTRAL, tool) ? NEUTRAL[tool] : null);
 
 /**
  * Claude Code's tool rule of the pattern `p`, or `null` when `p` is a

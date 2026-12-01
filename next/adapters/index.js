@@ -72,6 +72,9 @@ import { replay } from './replay.js';
  *   it calls `run.onSession(null)`, so no id of a session that never started is kept; a
  *   launch that rejects after the spawn keeps the id, so the session stays resumable
  * @property {(run: AgentRun) => Promise<Ended>} resume  the session `run.session`
+ * @property {(denial: { tool: string, input: Record<string, any> }, groups: ReadonlySet<string>) => string} [suggest]
+ *   the CLI-neutral pattern that would allow a denied tool call of the denial log; `groups`
+ *   holds the two-word commands. Only the adapters that give `Ended.denials` have it (F-157 D4)
  */
 
 /** @type {Readonly<Record<string, Adapter>>} Each built adapter, by its name in a profile. */

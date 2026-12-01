@@ -15,15 +15,17 @@
  *   of the JSON that a headless session prints, and the sum over the
  *   transcript of an interactive one. A headless session also gives the
  *   `permission_denials` of that JSON as `Ended.denials` (F-157 D4).
+ * - `suggest` gives the CLI-neutral pattern that would allow a logged denial,
+ *   for `bl allow` (`claudeSuggest`, F-157 D4).
  */
 
 import { existsSync, readFileSync } from 'fs';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { shellWord } from '../lib/shell-word.js';
 import { NO_USAGE, notOnPath, optionalUsage, programOf, resumeSession, runSession, startSession } from './launch.js';
 import { CLAUDE_CAPACITY_TIMEOUT_MS, CLAUDE_USAGE_URL, claudeWindows, readClaudeUsage } from './claude-capacity.js';
-import { toolRule } from './patterns.js';
+import { neutralTool, toolRule } from './patterns.js';
 import { homeOf, profileCommand } from './profile.js';
 import { unknownCapacity, windowsCapacity } from './quota.js';
 
@@ -67,6 +69,41 @@ export function transcriptPath(env, cwd, id) {
  */
 export function claudeTools(patterns) {
   return patterns.map((p) => toolRule(p) ?? `Bash(${p})`);
+}
+
+/**
+ * The pattern that would allow the denied tool call `denial` (F-157 D4;
+ * carried from `suggestPermission` in `src/agents/claude.js`):
+ *
+ *   - a file tool (one whose pattern is `fs:…`) gives `<Tool>(//<dir>/**)` for
+ *     the directory of its absolute path, and `<Tool>(<path>)` for any other
+ *     path. Never the blanket `fs:read`, which would widen the agent's reach
+ *     far past the one directory it needed;
+ *   - another tool of `TOOLS` gives its pattern (`Agent` is `agent:spawn`);
+ *     any other tool `<Tool>(*)`;
+ *   - a command `VAR=val cmd` gives `env:*`: print mode denies the bare form
+ *     even with a rule for it, and the Bash guard tells the agent to use `env`;
+ *   - a command `cd …` gives `cd:*`;
+ *   - a command whose first two words are in `groups` gives `<a> <b>:*`;
+ *   - any other command gives `<first word>:*`.
+ * @param {{ tool: string, input: Record<string, any> }} denial
+ * @param {ReadonlySet<string>} groups  the two-word commands (`twoWordGroups`)
+ * @returns {string}
+ */
+export function claudeSuggest({ tool, input }, groups) {
+  const neutral = neutralTool(tool);
+  if (neutral?.startsWith('fs:')) {
+    const path = input.file_path ?? input.path;
+    if (typeof path === 'string' && path.startsWith('/')) return `${tool}(//${dirname(path).replace(/^\/+/, '')}/**)`;
+    return `${tool}(${path ?? '*'})`;
+  }
+  if (tool !== 'Bash') return neutral ?? `${tool}(*)`;
+  const command = String(input.command ?? '');
+  if (/^[A-Za-z_][A-Za-z0-9_]*=\S*\s/.test(command)) return 'env:*';
+  if (command.startsWith('cd ')) return 'cd:*';
+  const twoWords = command.match(/^(\S+\s+\S+)/)?.[1];
+  if (twoWords !== undefined && groups.has(twoWords)) return `${twoWords}:*`;
+  return `${command.split(/\s/)[0]}:*`;
 }
 
 /**
@@ -296,4 +333,5 @@ export const claude = Object.freeze({
   capacity: async (/** @type {Profile} */ profile) => await claudeCapacity(profile),
   start: async (/** @type {AgentRun} */ run) => await startSession(PROGRAM, run, claudeSession(run)),
   resume: async (/** @type {AgentRun} */ run) => await resumeSession(PROGRAM, run, claudeSession(run)),
+  suggest: claudeSuggest,
 });

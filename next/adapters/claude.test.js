@@ -322,6 +322,34 @@ test('a headless session gives the denials of its stdout; an interactive one giv
   assert.equal(session.ended.denials, undefined);
 });
 
+test('suggest gives the pattern of each kind of denial, with the two-word groups; local suggests as claude does', () => {
+  const groups = new Set(['git push', 'gh pr']);
+  const cases = [
+    [{ tool: 'Read', input: { file_path: '/home/x/notes/a.md' } }, 'Read(//home/x/notes/**)'],
+    [{ tool: 'Edit', input: { file_path: '/etc/hosts' } }, 'Edit(//etc/**)'],
+    [{ tool: 'Grep', input: { pattern: 'x', path: '/srv/data' } }, 'Grep(//srv/**)'],
+    [{ tool: 'Write', input: { file_path: 'rel/a.md' } }, 'Write(rel/a.md)'],
+    [{ tool: 'Glob', input: { pattern: '**/*.js' } }, 'Glob(*)'],
+    [{ tool: 'Agent', input: { prompt: 'look' } }, 'agent:spawn'],
+    [{ tool: 'ExitPlanMode', input: {} }, 'plan:exit'],
+    [{ tool: 'WebFetch', input: { url: 'https://x' } }, 'WebFetch(*)'],
+    [{ tool: 'Bash', input: { command: 'FOO=1 make test' } }, 'env:*'],
+    [{ tool: 'Bash', input: { command: 'cd /tmp && ls' } }, 'cd:*'],
+    [{ tool: 'Bash', input: { command: 'git push origin main' } }, 'git push:*'],
+    [{ tool: 'Bash', input: { command: 'gh pr view 3' } }, 'gh pr:*'],
+    [{ tool: 'Bash', input: { command: 'git status --short' } }, 'git:*'],
+    [{ tool: 'Bash', input: { command: 'make' } }, 'make:*'],
+  ];
+  for (const [denial, pattern] of cases) {
+    assert.equal(ADAPTERS.claude.suggest?.(denial, groups), pattern, JSON.stringify(denial));
+    assert.equal(ADAPTERS.local.suggest?.(denial, groups), pattern, JSON.stringify(denial));
+  }
+  // A pattern of the reverse map is one that `claudeTools` maps back to the denied tool.
+  assert.deepEqual(claudeTools(['agent:spawn', 'plan:exit']), ['Agent', 'ExitPlanMode']);
+  assert.equal(ADAPTERS.codex.suggest, undefined);
+  assert.equal(ADAPTERS.replay.suggest, undefined);
+});
+
 test('transcriptUsage sums the usage of each message once, and is zeros without a transcript', () => {
   const dir = mkTempDir('bl-claude-transcript-');
   const path = join(dir, 'id.jsonl');
