@@ -7,15 +7,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { hostname } from 'os';
-import { dirname } from 'path';
-import { fileURLToPath } from 'url';
 import { checkValue } from '../../config/check.js';
 import { itemLockPath } from '../../lib/lock.js';
 import { createItems, engineBacklog, setGraph } from '../../test/helpers/engine-backlog.js';
-import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
-import { spawnToFiles } from '../../test/helpers/spawn-files.js';
-import { blNextEnv, utopBacklog } from '../../test/helpers/utop-backlog.js';
+import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
 
@@ -185,19 +181,9 @@ test('bl-next next with no answer gives only the skipped units, and with no cand
 // bl-next as a process: a next line and a fixture template view
 // ---------------------------------------------------------------------------
 
-/** bl-next with the fake steps of the uTop flow set, which its flow set needs. */
-const WITH_UTOP_STEPS = fileURLToPath(new URL('../../test/helpers/bl-next-utop-steps.js', import.meta.url));
-
 const VIEWS = `next:
   records_template: "{{#records}}{{#skipped}}{{rank}}. {{item_id}}  {{title}}  skipped: {{skipped}}\\n{{/skipped}}{{^skipped}}Next: {{item_id}}  {{title}}\\n{{/skipped}}{{/records}}"
 `;
-
-/** Run `bl-next <argv>` on the backlog of `ctx`, with a fake claude and codex for the start check. */
-const blNext = (/** @type {any} */ ctx, /** @type {string[]} */ argv) => {
-  const home = dirname(ctx.backlogDir);
-  const env = blNextEnv(home, { BL_BACKLOG_DIR: ctx.backlogDir, PATH: fakeAgentPath('claude', 'codex') });
-  return spawnToFiles(process.execPath, [WITH_UTOP_STEPS, ...argv], { cwd: home, env }).closed;
-};
 
 test('bl-next next prints each skipped unit with its reason, then Next: <id>  <title>; with no candidate, nothing', async () => {
   const ctx = utopBacklog({
