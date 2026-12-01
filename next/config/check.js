@@ -348,7 +348,7 @@ function shownFile(file, backlogDir) {
 }
 
 /** The text of one fault. */
-const lineOf = (f) => `${f.file}: ${f.path}: ${f.rule}: ${f.message}`;
+export const lineOf = (f) => `${f.file}: ${f.path}: ${f.rule}: ${f.message}`;
 
 /** Order by file, then path, then the rest of the line. */
 const byFileAndPath = (a, b) =>
