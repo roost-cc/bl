@@ -820,6 +820,21 @@ test('buildFlowSet takes an entry option with sets and steps, and refuses a wron
   for (const [what, option, lines] of cases) {
     assert.deepEqual(faultLines(optionFlows(/** @type {object} */ (option)), OPTION_STEPS), lines, String(what));
   }
+  assert.doesNotThrow(
+    () => build(optionFlows({ complete: 'item', choices: ['a', 'b'] }), OPTION_STEPS),
+    "complete: 'item' and a list of choices",
+  );
+  const schemaCases = [
+    // [what, the story's declaration, the start of the one fault line]
+    ['a complete that is not item', { complete: 'nope' }, `${at}/complete: enum`],
+    ['complete: items', { complete: 'items' }, `${at}/complete: enum`],
+    ['choices that are no list', { choices: 'ab' }, `${at}/choices: type`],
+  ];
+  for (const [what, option, start] of schemaCases) {
+    const lines = faultLines(optionFlows(/** @type {object} */ (option)), OPTION_STEPS);
+    assert.equal(lines.length, 1, `${what}:\n${lines.join('\n')}`);
+    assert.ok(lines[0].startsWith(String(start)), `${what}: ${lines[0]}`);
+  }
   assert.deepEqual(faultLines(optionFlows(agent, { ...agent, help: 'another help' }), OPTION_STEPS), [
     "config/flows/task.yaml: /flows/task/entries/fix/args/--agent: args: the entry 'fix' declares --agent differently in story.yaml",
   ]);
