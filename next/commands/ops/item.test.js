@@ -255,6 +255,38 @@ test('item_get_raw_preserves_content_range_on_stdout: each read prints its recor
   }
 });
 
+test('item_get_number_preserves_trailing_spaces: get <N> gives the line as the file holds it, on stdout too', async () => {
+  const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
+    'config/items/story.yaml': STORY,
+    'config/commands.yaml': COMMANDS,
+    'config/views.yaml': 'item: { template: "{{text}}" }\n',
+  });
+  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  const context = { ...ctx, ops: OPS };
+  const path = join(ctx.backlogDir, itemDir(ctx, 'S-1').path, 'index.md');
+  // A Markdown hard break (two spaces), a tab, a CRLF line ending, and a last line with no newline.
+  const content = '- [ ] one  \n- [ ] tab\t\n- [ ] crlf  \r\n- [x] last ';
+  writeFileSync(path, `# s\n\n## Notes\n\n${content}`);
+  assert.equal(await get(ctx, 'S-1', 'Notes', '--raw'), `\n\n${content}`, 'the whole section, --raw');
+  for (const [n, line] of [
+    ['1', '- [ ] one  '],
+    ['2', '- [ ] tab\t'],
+    ['3', '- [ ] crlf  '],
+    ['4', '- [x] last '],
+  ]) {
+    for (const argv of [
+      ['get', 'S-1', 'Notes', n],
+      ['get', 'S-1', 'Notes', n, '--raw'],
+    ]) {
+      assert.equal(await get(ctx, ...argv.slice(1)), line, argv.join(' '));
+      const run = /** @type {import('../dispatch.js').Run} */ (await dispatch(['item', ...argv], context));
+      const { stream, chunks } = recorder();
+      await writeOutput({ command: 'item', ...run, config: ctx.config, stdout: stream });
+      assert.equal(chunks.join(''), `${line}\n`, `stdout: ${argv.join(' ')}`);
+    }
+  }
+});
+
 // ---------------------------------------------------------------------------
 // bl-next as a process: the view and the help of an action
 // ---------------------------------------------------------------------------

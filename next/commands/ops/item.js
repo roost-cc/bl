@@ -101,7 +101,8 @@ function sectionText(text, section, n, raw) {
     const box = checkbox(section.checkboxes, section.name, n);
     const from = lineStart(text, box.start);
     const to = text.indexOf('\n', box.start);
-    return text.slice(from, to < 0 ? end : to).trimEnd();
+    // The line ends before its line ending: `\n`, or `\r\n`.
+    return text.slice(from, to < 0 ? end : to).replace(/\r$/, '');
   }
   if (raw) return text.slice(start, end);
   let out = '';
