@@ -38,7 +38,7 @@
 
 import { engineRecord } from '../../engine/conditions.js';
 import { heldBy } from '../../engine/continuation.js';
-import { acyclic, descendantsOf, graphValues, waitsFor } from '../../store/graphs.js';
+import { acyclic, depthFirst, descendantsOf, graphValues, waitsFor } from '../../store/graphs.js';
 import { readState } from '../../store/item-json.js';
 import { existingItem, itemDir, itemType, listItems } from '../../store/items.js';
 import { recordReader } from '../../store/record.js';
@@ -202,7 +202,7 @@ function treeOf({ waits, waitedBy }, id) {
  * a root. Roots and children follow `order`, the position of each tree item
  * in the order of D4; trees follow the order of their first root. An item
  * that two items wait for appears under each. `dependencyEdges` has refused
- * a cycle, so the walk ends.
+ * a cycle, so the walk (`depthFirst`) ends.
  * @param {Set<string>[]} trees
  * @param {{ waits: Map<string, string[]>, waitedBy: Map<string, string[]> }} edges
  * @param {Map<string, Record<string, any>>} recordOf  each tree item → its record
@@ -214,12 +214,14 @@ function treeRecords(trees, { waits, waitedBy }, recordOf, order) {
   const rootsOf = trees.map((tree) => inOrder([...tree].filter((id) => !waitedBy.has(id))));
   /** @type {Record<string, any>[]} */
   const out = [];
-  const walk = (/** @type {string} */ id, /** @type {number} */ depth) => {
-    out.push({ ...recordOf.get(id), depth });
-    for (const item of inOrder(waits.get(id) ?? [])) walk(item, depth + 1);
+  const walk = (/** @type {string} */ root) => {
+    out.push({ ...recordOf.get(root), depth: 0 });
+    for (const { id, depth } of depthFirst(root, (item) => inOrder(waits.get(item) ?? []))) {
+      out.push({ ...recordOf.get(id), depth });
+    }
   };
   const first = (/** @type {string[]} */ roots) => /** @type {number} */ (order.get(roots[0]));
-  for (const roots of [...rootsOf].sort((a, b) => first(a) - first(b))) for (const root of roots) walk(root, 0);
+  for (const roots of [...rootsOf].sort((a, b) => first(a) - first(b))) for (const root of roots) walk(root);
   return out;
 }
 

@@ -439,27 +439,60 @@ export function acyclic(graphs, engine) {
 }
 
 /**
+ * A depth-first walk from `start` over a graph that has no cycle (`acyclic`):
+ * each id that `next(start)` gives, in its order, each followed by the walk
+ * from it, with its depth, 1 for an id of `next(start)`. `start` itself is
+ * not given. The walk keeps its own stack, not the call stack, so a long
+ * chain cannot overflow it. `next` is read one id at a time, so a generator
+ * can leave out an id that the walk gave before.
+ * @param {string} start
+ * @param {(id: string) => Iterable<string>} next  the ids that the edges of `id` go to
+ * @returns {Generator<{ id: string, depth: number }>}
+ */
+export function* depthFirst(start, next) {
+  const edges = [next(start)[Symbol.iterator]()];
+  while (edges.length > 0) {
+    const step = /** @type {Iterator<string>} */ (edges.at(-1)).next();
+    if (step.done) {
+      edges.pop();
+      continue;
+    }
+    yield { id: step.value, depth: edges.length };
+    edges.push(next(step.value)[Symbol.iterator]());
+  }
+}
+
+/**
  * The items below the item `id` in the containment graph of `graphs`, at any
  * depth and through any slot (F-150 D1, `list --under`): its children
- * (`childrenOf`), their children and so on, depth-first, each id once. The
- * item is not below itself. A containment cycle is an error (`acyclic`).
+ * in the order that `childrenOf` gives them, their children and so on,
+ * depth-first (`depthFirst`), each id once. The item is not below itself. A
+ * containment cycle is an error (`acyclic`). It reads the file once, so a
+ * long chain takes time in proportion to its length.
  * @param {GraphValues} graphs
  * @param {string} id  an id in its printed form
  * @returns {string[]}
  */
 export function descendantsOf(graphs, id) {
-  acyclic(graphs, 'containment');
+  const value = acyclic(graphs, 'containment');
+  /** @type {Map<string, string[]>} each parent → its children, in the order of the file's keys */
+  const children = new Map();
+  for (const child of Object.keys(value)) {
+    for (const parent of new Set(containment.names(value, child).slice(1))) {
+      if (!children.has(parent)) children.set(parent, []);
+      /** @type {string[]} */ (children.get(parent)).push(child);
+    }
+  }
   /** @type {Set<string>} */
   const found = new Set();
-  const walk = (/** @type {string} */ parent) => {
-    for (const child of childrenOf(graphs, parent)) {
+  const unseen = function* (/** @type {string} */ parent) {
+    for (const child of children.get(parent) ?? []) {
       if (found.has(child)) continue;
       found.add(child);
-      walk(child);
+      yield child;
     }
   };
-  walk(id);
-  return [...found];
+  return [...depthFirst(id, unseen)].map((step) => step.id);
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   changedIds,
   configureMergeDrivers,
   acyclic,
+  depthFirst,
   descendantsOf,
   graph,
   graphFaults,
@@ -508,6 +509,34 @@ test('descendantsOf_rejects_containment_cycle: a cycle anywhere in the containme
       );
     }
   }
+});
+
+test('descendantsOf_handles_long_acyclic_chain: list --under and list --tree walk a chain of 10,000 items', () => {
+  const ids = Array.from({ length: 10000 }, (_, i) => `S-${i + 1}`);
+  /** S-1 under F-1, S-2 under S-1, and so on. */
+  const value = Object.fromEntries(ids.map((id, i) => [id, { parent: i === 0 ? 'F-1' : ids[i - 1] }]));
+  assert.deepEqual(
+    descendantsOf(() => value, 'F-1'),
+    ids,
+  );
+  // The walk of `list --tree`: F-1 waits for S-1, S-1 for S-2, and so on.
+  const waits = new Map([['F-1', ids[0]], ...ids.map((id, i) => [id, ids[i + 1]])]);
+  const walked = [...depthFirst('F-1', (id) => (waits.get(id) === undefined ? [] : [waits.get(id)]))];
+  assert.deepEqual(
+    walked,
+    ids.map((id, i) => ({ id, depth: i + 1 })),
+  );
+});
+
+test('depthFirst gives each id before the walk from it, with its depth, an id under each id that leads to it', () => {
+  /** A diamond: A to B and C, both to D, and D to E. */
+  const edges = { A: ['B', 'C'], B: ['D'], C: ['D'], D: ['E'] };
+  const next = (/** @type {string} */ id) => edges[/** @type {keyof typeof edges} */ (id)] ?? [];
+  assert.deepEqual(
+    [...depthFirst('A', next)].map(({ id, depth }) => `${id}@${depth}`),
+    ['B@1', 'D@2', 'E@3', 'C@1', 'D@2', 'E@3'],
+  );
+  assert.deepEqual([...depthFirst('E', next)], []);
 });
 
 test('acyclic gives the value of a graph with no cycle, and refuses a dependency cycle', () => {
