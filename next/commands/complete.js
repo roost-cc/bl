@@ -55,6 +55,16 @@ function slotOf(name, declaration) {
   return { name, declaration, left: 1, stops: false };
 }
 
+/**
+ * `slot` after it took one word: itself, or `null` when it takes no more.
+ * @param {Slot} slot
+ * @returns {Slot|null}
+ */
+function take(slot) {
+  slot.left -= 1;
+  return slot.left === 0 ? null : slot;
+}
+
 /** The positionals of `declarations`, in order: the keys that do not start with `-`. */
 const positionalsOf = (/** @type {Declarations} */ declarations) =>
   Object.keys(declarations).filter((name) => !name.startsWith('-'));
@@ -114,8 +124,7 @@ export function candidates(words, current, ctx) {
   for (const word of [...(line.args ?? []), ...typed]) {
     const dash = !optionsEnded && word.startsWith('-');
     if (slot !== null && !(slot.stops && dash)) {
-      slot.left -= 1;
-      if (slot.left === 0) slot = null;
+      slot = take(slot);
       continue;
     }
     slot = null;
@@ -139,8 +148,7 @@ export function candidates(words, current, ctx) {
         given = new Set();
         slot = null;
       } else if (slot !== null) {
-        slot.left -= 1;
-        if (slot.left === 0) slot = null;
+        slot = take(slot);
       }
     }
   }
