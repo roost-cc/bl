@@ -4,9 +4,10 @@
  *
  * An op's mock is `next/test/mocks/<op>.js`, whose default export is
  * `{ argv, ctx }`: the arguments as typed, which the op's parser parses as
- * `dispatch` builds it (`addOpArgs`, F-150 D2), and the context of the run. A registered op with no mock file fails. A record
- * is checked by `checkValue`, the shape checker of the store's files, so an op
- * whose record is a log entry gives the log entry schema as it is.
+ * `dispatch` builds it (`addOpArgs`, F-150 D2), and the context of the run.
+ * A registered op with no mock file fails. A record is checked by
+ * `checkValue`, the shape checker of the store's files, so an op whose record
+ * is a log entry gives the log entry schema as it is.
  */
 
 import { test } from 'node:test';
