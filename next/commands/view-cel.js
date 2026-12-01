@@ -85,7 +85,7 @@ export function evaluate(env, expr, vars) {
 }
 
 /** The class of a CEL `uint`, which `@marcbachmann/cel-js` does not export: its `valueOf()` is a `BigInt`. */
-const UINT = /** @type {Function} */ (/** @type {object} */ (new Environment().evaluate('0u')).constructor);
+const UINT = /** @type {Function} */ (/** @type {object} */ (new Environment().parse('0u')()).constructor);
 
 /**
  * The kind of a CEL value, as an order and an error name it: an int, a uint
