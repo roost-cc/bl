@@ -13,7 +13,8 @@
  *   argument, after `--` (`claudeArgs`).
  * - The result is the JSON of the result file (A3). The usage is the `usage`
  *   of the JSON that a headless session prints, and the sum over the
- *   transcript of an interactive one.
+ *   transcript of an interactive one. A headless session also gives the
+ *   `permission_denials` of that JSON as `Ended.denials` (F-157 D4).
  */
 
 import { existsSync, readFileSync } from 'fs';
@@ -151,13 +152,13 @@ const usageOfRecord = (u) => ({
 });
 
 /**
- * The usage in the JSON that `claude -p --output-format json` prints: the
- * object's `usage`. A noisy stdout gives its last line that is an object; a
- * stream (a list of events) its last `result` event. Zeros when there is none.
+ * The result object in the JSON that `claude -p --output-format json` prints.
+ * A noisy stdout gives its last line that is an object; a stream (a list of
+ * events) its last `result` event. `usageOf` and `denialsOf` read it.
  * @param {string} stdout
- * @returns {Usage}
+ * @returns {any}  `undefined` or `null` when there is none
  */
-export function usageOf(stdout) {
+function resultObject(stdout) {
   const text = String(stdout ?? '').trim();
   const parse = (/** @type {string} */ s) => {
     try {
@@ -175,8 +176,35 @@ export function usageOf(stdout) {
       .find((o) => o !== null && typeof o === 'object');
   }
   if (Array.isArray(record)) record = record.findLast((o) => o?.type === 'result') ?? record.at(-1);
-  const u = record?.usage;
+  return record;
+}
+
+/**
+ * The usage in the JSON that `claude -p --output-format json` prints: the
+ * result object's `usage` (`resultObject`). Zeros when there is none.
+ * @param {string} stdout
+ * @returns {Usage}
+ */
+export function usageOf(stdout) {
+  const u = resultObject(stdout)?.usage;
   return u !== null && typeof u === 'object' ? usageOfRecord(u) : NO_USAGE;
+}
+
+/**
+ * The denied tool calls in the JSON that `claude -p --output-format json`
+ * prints: each `permission_denials` entry of the result object
+ * (`resultObject`) as `{ tool, input }`, from its `tool_name` and `tool_input`
+ * (F-157 D4). `[]` when there is none.
+ * @param {string} stdout
+ * @returns {{ tool: string, input: object }[]}
+ */
+export function denialsOf(stdout) {
+  const denials = resultObject(stdout)?.permission_denials;
+  if (!Array.isArray(denials)) return [];
+  return denials.map((d) => ({
+    tool: String(d?.tool_name ?? 'unknown'),
+    input: d?.tool_input !== null && typeof d?.tool_input === 'object' ? d.tool_input : {},
+  }));
 }
 
 /**
@@ -225,11 +253,13 @@ export function claudeSession(run, { env = {} } = {}) {
   return async (launch, id) => {
     const session = await runSession(PROGRAM, run, launch, { ...claudeArgs(run, { id }), env });
     if (!session.launched) return session;
-    const usage = optionalUsage(PROGRAM, () =>
-      run.mode === 'headless'
-        ? usageOf(String(session.child.stdout))
-        : transcriptUsage(transcriptPath(profileCommand([], run.profile).env, run.cwd, id)),
-    );
+    if (run.mode === 'headless') {
+      const stdout = String(session.child.stdout);
+      const usage = optionalUsage(PROGRAM, () => usageOf(stdout));
+      return { ...session, ended: { ...session.ended, usage, denials: denialsOf(stdout) } };
+    }
+    const transcript = transcriptPath(profileCommand([], run.profile).env, run.cwd, id);
+    const usage = optionalUsage(PROGRAM, () => transcriptUsage(transcript));
     return { ...session, ended: { ...session.ended, usage } };
   };
 }

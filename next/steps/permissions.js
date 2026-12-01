@@ -8,11 +8,18 @@
  * reads a CLI's form.
  */
 
-import { resolve } from 'path';
+import { join, resolve } from 'path';
 
 /** @typedef {import('./index.js').StepContext} StepContext */
 
 const PERMISSIONS = 'permissions';
+
+/**
+ * The denial log, under the backlog root (F-157 D4, Decision A1): one JSON
+ * line per tool call that a headless session's CLI denied. `runSession`
+ * appends to it; `bl allow` reads it.
+ */
+export const DENIALS_FILE = join('.bl', 'denials.jsonl');
 
 /**
  * @typedef {object} Permissions

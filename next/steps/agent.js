@@ -34,8 +34,8 @@
  *   that the configuration does not have.
  */
 
-import { rmSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
 import { adapterOf } from '../adapters/index.js';
 import { AGENT_OUTCOMES } from '../config/load.js';
 import { localeOf, surfaceOf, variantPartial } from '../config/locale.js';
@@ -46,7 +46,7 @@ import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { now } from '../store/write.js';
 import { firstWithCapacity, profileFaults, profileOf, SESSION_STEPS } from './capacity.js';
-import { permissionsOf } from './permissions.js';
+import { DENIALS_FILE, permissionsOf } from './permissions.js';
 import { runStage } from './stage.js';
 import { changed } from './worktrees.js';
 
@@ -236,7 +236,8 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
  * session `session` when it is given. The session runs in the directory of
  * `paths` (`prepareSession`), with any result of an earlier session there
  * removed first; the caller removes the directory. The adapter gets the
- * `AgentRun` of `agentRunOf`.
+ * `AgentRun` of `agentRunOf`. The session's denials go to the denial log
+ * (`logDenials`, F-157 D4).
  * @param {StepContext} ctx
  * @param {{ profile: string, prompt: string, schema: string, mode: 'headless'|'interactive',
  *   session?: string|null, paths: SessionPaths, effort?: string }} run  `profile` names a profile of
@@ -251,8 +252,18 @@ export async function runSession(ctx, { profile, prompt, schema, mode, session =
   const { schemaPath, resultPath } = paths;
   rmSync(resultPath, { force: true });
   const adapter = adapterOf(entry);
-  const agentRun = agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaPath, resultPath, effort });
+  const run = agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaPath, resultPath, effort });
+  // The id the session runs under: the resumed one, or the one the adapter gives a new session.
+  let ranAs = session;
+  const agentRun = {
+    ...run,
+    onSession: async (/** @type {string|null} */ id) => {
+      ranAs = id;
+      await run.onSession(id);
+    },
+  };
   const ended = await (session === null ? adapter.start(agentRun) : adapter.resume(agentRun));
+  logDenials(ctx, { profile, session: ranAs, denials: ended.denials ?? [] });
   if (ended.result === null) return { outcome: null, error: ended.error, usage: ended.usage };
   const [fault] = outcomeSchema.validate(ended.result);
   if (fault !== undefined) {
@@ -264,6 +275,30 @@ export async function runSession(ctx, { profile, prompt, schema, mode, session =
   }
   const { outcome } = /** @type {{ outcome: 'success'|'failure' }} */ (ended.result);
   return { outcome, error: null, usage: ended.usage };
+}
+
+/**
+ * Append one line per denial of a session to the denial log, `DENIALS_FILE`
+ * under the backlog root (F-157 D4): `{ at, item, box, profile, session, tool,
+ * input }`, where `session` is the id the session ran under, or `null`. The
+ * log is optional, like the usage: a write that fails is a warning, and the
+ * session's result stands.
+ * @param {StepContext} ctx
+ * @param {{ profile: string, session: string|null, denials: { tool: string, input: object }[] }} ran
+ */
+function logDenials(ctx, { profile, session, denials }) {
+  if (denials.length === 0) return;
+  const path = join(ctx.backlogDir, DENIALS_FILE);
+  const at = now();
+  const lines = denials.map(({ tool, input }) =>
+    JSON.stringify({ at, item: ctx.id, box: ctx.box, profile, session, tool, input }),
+  );
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    appendFileSync(path, `${lines.join('\n')}\n`);
+  } catch (e) {
+    warn(`bl did not log ${denials.length} denials in ${path}: ${/** @type {Error} */ (e).message}`);
+  }
 }
 
 /**

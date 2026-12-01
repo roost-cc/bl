@@ -59,6 +59,8 @@ import { replay } from './replay.js';
  *   code and the last line of stderr, why the result could not be read, or why
  *   the session could not start
  * @property {Usage} usage  zeros when the adapter cannot read them
+ * @property {{ tool: string, input: object }[]} [denials]  the tool calls that the CLI denied;
+ *   only a headless `claude` or `local` session gives them (F-157 D4)
  */
 /**
  * @typedef {object} Adapter

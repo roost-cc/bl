@@ -23,6 +23,7 @@ import {
   claudeScopeRules,
   claudeSession,
   claudeTools,
+  denialsOf,
   transcriptPath,
   transcriptUsage,
   usageOf,
@@ -230,6 +231,7 @@ test("a headless start gives onSession the id before the launch, and reads the r
     result: { outcome: 'success' },
     error: null,
     usage: { input: 10, output: 20, cache_creation: 30, cache_read: 40 },
+    denials: [],
   });
   assert.equal(s.ids.length, 1);
   const { id } = s.ids[0];
@@ -284,6 +286,40 @@ test('usageOf reads the printed object, the last object of a noisy stdout, or th
   assert.deepEqual(usageOf(JSON.stringify([{ type: 'system' }, { type: 'result', usage: u }, { type: 'x' }])), four);
   assert.deepEqual(usageOf(JSON.stringify({ usage: { input_tokens: 'many' } })), ZERO);
   for (const out of ['', 'not json', '{}', 'null', '[]']) assert.deepEqual(usageOf(out), ZERO, out);
+});
+
+test('denialsOf reads permission_denials of the result object as { tool, input }, or gives []', () => {
+  const denials = [
+    { tool_name: 'Bash', tool_use_id: 't1', tool_input: { command: 'touch /etc/x' } },
+    { tool_name: 'Write', tool_input: { file_path: '/outside/a.md' } },
+    { tool_name: 'WebFetch' },
+  ];
+  const expected = [
+    { tool: 'Bash', input: { command: 'touch /etc/x' } },
+    { tool: 'Write', input: { file_path: '/outside/a.md' } },
+    { tool: 'WebFetch', input: {} },
+  ];
+  assert.deepEqual(denialsOf(JSON.stringify({ permission_denials: denials })), expected);
+  assert.deepEqual(denialsOf(`a warning\n${JSON.stringify({ permission_denials: denials })}\n`), expected);
+  const stream = [{ type: 'system' }, { type: 'result', permission_denials: denials }];
+  assert.deepEqual(denialsOf(JSON.stringify(stream)), expected);
+  for (const out of ['', 'not json', '{}', 'null', '[]', '{"permission_denials":"x"}']) {
+    assert.deepEqual(denialsOf(out), [], out);
+  }
+});
+
+test('a headless session gives the denials of its stdout; an interactive one gives none', async () => {
+  const stdout = JSON.stringify({
+    type: 'result',
+    permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'ls /' } }],
+  });
+  const s = setup({ stdout });
+  const ended = await claude.start(s.run);
+  assert.equal(ended.error, null);
+  assert.deepEqual(ended.denials, [{ tool: 'Bash', input: { command: 'ls /' } }]);
+  const interactive = { ...s.run, mode: /** @type {const} */ ('interactive') };
+  const session = await claudeSession(interactive)({ program: s.fake.program, tty: null }, 'id-1');
+  assert.equal(session.ended.denials, undefined);
 });
 
 test('transcriptUsage sums the usage of each message once, and is zeros without a transcript', () => {

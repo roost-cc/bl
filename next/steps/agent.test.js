@@ -27,6 +27,7 @@ import {
   plainSession,
   prepareSession,
   renderPrompt,
+  runSession,
 } from './agent.js';
 import { STEPS } from './index.js';
 
@@ -329,6 +330,75 @@ test('plainSession starts one interactive session in the backlog root, with no s
   assert.ok(!argv.includes('--effort'), 'a session with no item takes no effort');
   assert.deepEqual(argv.slice(-2), ['--', 'hello']);
   assert.ok(argv.includes('Bash(git status:*)'), 'the permission set of permissionsOf');
+});
+
+// F-157 D4, Decision A1: bl logs the denials of its own headless sessions for `bl allow`.
+test("runSession appends each denial of a headless claude session to the denial log, with the session's id", async () => {
+  const backlogTmp = mkTempDir('bl-denials-');
+  const resultPath = join(backlogTmp, 'result.json');
+  const denials = [
+    { tool_name: 'Bash', tool_input: { command: 'curl x' } },
+    { tool_name: 'Write', tool_input: { file_path: '/etc/a' } },
+  ];
+  const fake = fakeAgent('claude', {
+    stdout: JSON.stringify({ type: 'result', permission_denials: denials }),
+    writeResult: { path: resultPath, value: { outcome: 'success' } },
+  });
+  const env = {
+    PATH: `${fake.dir}${delimiter}${process.env.PATH}`,
+    CLAUDE_CONFIG_DIR: mkTempDir('bl-denials-claude-'),
+  };
+  const outcome = {
+    type: 'object',
+    required: ['outcome'],
+    properties: { outcome: { enum: ['success', 'failure'] } },
+  };
+  const dirs = fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
+    'backlog/config/agents.yaml': `worker: { adapter: claude, env: ${JSON.stringify(env)} }\n`,
+    'backlog/config/schemas/s.json': JSON.stringify(outcome),
+  });
+  /** @type {(string|null)[]} */
+  const ids = [];
+  const ctx = /** @type {any} */ ({
+    config: load(
+      dirs,
+      KINDS.filter((kind) => ['backlog', 'permissions', 'agents'].includes(kind.name)),
+    ),
+    backlogDir: dirs.backlogDir,
+    repos: [],
+    id: 'S-1',
+    box: 'work',
+    record: {},
+    session: async (/** @type {{ id: string|null }} */ { id }) => {
+      ids.push(id);
+    },
+  });
+  const paths = { dir: backlogTmp, schemaPath: join(backlogTmp, 's.json'), resultPath };
+  const run = { profile: 'worker', prompt: 'go', schema: 's.json', mode: /** @type {const} */ ('headless'), paths };
+  assert.deepEqual((await runSession(ctx, run)).outcome, 'success');
+  const log = join(dirs.backlogDir, '.bl', 'denials.jsonl');
+  const lines = () =>
+    readFileSync(log, 'utf8')
+      .trimEnd()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+  const [first, second] = lines();
+  assert.match(first.at, /^\d{4}-\d{2}-\d{2}T/);
+  assert.deepEqual(
+    [first, second].map(({ at: _at, ...rest }) => rest),
+    [
+      { item: 'S-1', box: 'work', profile: 'worker', session: ids[0], tool: 'Bash', input: { command: 'curl x' } },
+      { item: 'S-1', box: 'work', profile: 'worker', session: ids[0], tool: 'Write', input: { file_path: '/etc/a' } },
+    ],
+  );
+  assert.match(String(ids[0]), /^[0-9a-f-]{36}$/);
+  // A resumed session logs under the id it continues, after the lines already there.
+  await runSession(ctx, { ...run, session: 'kept' });
+  assert.deepEqual(
+    lines().map(({ session }) => session),
+    [ids[0], ids[0], 'kept', 'kept'],
+  );
 });
 
 test('renderPrompt gives p for an adapter and a locale that no variant names', async () => {
