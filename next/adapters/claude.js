@@ -28,7 +28,7 @@ import { followJsonl, oneLine } from '../lib/follow.js';
 import { shellWord } from '../lib/shell-word.js';
 import { NO_USAGE, notOnPath, optionalUsage, programOf, resumeSession, runSession, startSession } from './launch.js';
 import { CLAUDE_CAPACITY_TIMEOUT_MS, CLAUDE_USAGE_URL, claudeWindows, readClaudeUsage } from './claude-capacity.js';
-import { neutralTool, toolRule } from './patterns.js';
+import { neutralTool, TOOL_NAME, toolRule } from './patterns.js';
 import { homeOf, profileCommand } from './profile.js';
 import { unknownCapacity, windowsCapacity } from './quota.js';
 
@@ -119,9 +119,6 @@ export function claudeFollow({ profile, id, cwd }, opts) {
 export function claudeTools(patterns) {
   return patterns.map((p) => toolRule(p) ?? `Bash(${p})`);
 }
-
-/** A Claude Code tool name, for example `Bash`, `Read` or `mcp__server__tool`. */
-const TOOL_NAME = /^[A-Za-z_]\w*$/;
 
 /**
  * The denied tool call `denial` when a pattern can allow it: a tool name
