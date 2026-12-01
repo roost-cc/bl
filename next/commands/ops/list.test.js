@@ -1,6 +1,7 @@
 /**
  * The list op (F-150 D1): candidates, records, the filters `--id`, `--type`, `--under`, `--all` and
- * `--grep`, and the default order, on items of the uTop flow set; and the `--id` command lines
+ * `--grep`, the gates (D3), `--where` and `--sort` (D4) and the default order, on items of the
+ * uTop flow set; and the `--id` command lines
  * `view`, `state`, `which` and `change` run as `bl-next` processes through their views.
  */
 
@@ -24,10 +25,11 @@ const DONE = { status: 'done', run: 'idle' };
 
 /**
  * A backlog with a `list` line and these items: F-1; S-1 to S-10, of which S-2 and S-4 are done;
- * T-1 under S-1, which is under F-1; and T-2, done.
+ * T-1 under S-1, which is under F-1; and T-2, done. `backlogYaml` ends `backlog.yaml`, after its
+ * graphs list.
  */
-async function backlog() {
-  const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
+async function backlog(backlogYaml = 'repos: {}\n') {
+  const ctx = engineBacklog({}, backlogYaml, undefined, {
     'config/commands.yaml': 'list: { op: list, help: list the items }\n',
   });
   const stories = Array.from({ length: 10 }, (_, i) => ({ type: 'story', state: i === 1 || i === 3 ? DONE : OPEN }));
@@ -171,6 +173,73 @@ test('bl-next list gives every other record gates: [], and with --no-gate-check 
 });
 
 // ---------------------------------------------------------------------------
+// --where and --sort (D4)
+// ---------------------------------------------------------------------------
+
+test('bl-next list --where keeps the records for which the value is true, and reads gates', async () => {
+  const ctx = await backlog();
+  assert.deepEqual(await ids(ctx, ['--all', '--where', 'status == "done"']), ['S-2', 'S-4', 'T-2']);
+  assert.deepEqual(await ids(ctx, ['--where', 'record.type != "story" && id_number == 1']), ['F-1', 'T-1']);
+  const gated = await gatedBacklog();
+  assert.deepEqual(await ids(gated, ['--where', 'size(gates) > 0']), ['S-1', 'S-2']);
+});
+
+test('bl-next list --where with an absent key, or a value that is not a bool, names the expression and the item', async () => {
+  const ctx = await backlog();
+  await assert.rejects(ids(ctx, ['--where', 'attributes.owner == "bl"']), {
+    message: '--where attributes.owner == "bl": F-1: No such key: owner',
+  });
+  await assert.rejects(ids(ctx, ['--where', 'title']), {
+    message: '--where title: F-1: the value is a string, not a bool',
+  });
+  // Without gates (--no-gate-check), an expression that reads them fails, never counts as false.
+  await assert.rejects(ids(ctx, ['--no-gate-check', '--where', 'size(gates) == 0']), {
+    message: /^--where size\(gates\) == 0: F-1: /,
+  });
+});
+
+test('bl-next list --sort rank --sort id_number orders by rank with null last, then id_number, then the default order', async () => {
+  const ctx = await backlog('  - { name: rank, engine: rank, nodes: [feature, story] }\nrepos: {}\n');
+  await setGraph(ctx, 'rank', ['S-5', 'F-1', 'S-3']);
+  assert.deepEqual(await ids(ctx, ['--sort', 'rank', '--sort', 'id_number']), [
+    ...['S-5', 'F-1', 'S-3'],
+    ...['S-1', 'T-1', 'S-6', 'S-7', 'S-8', 'S-9', 'S-10'],
+  ]);
+});
+
+test('bl-next list --sort orders strings by code unit and booleans false first', async () => {
+  const ctx = await backlog();
+  assert.deepEqual(await ids(ctx, ['--type', 'story', '--sort', 'title']), [
+    ...['S-1', 'S-10', 'S-3', 'S-5'],
+    ...['S-6', 'S-7', 'S-8', 'S-9'],
+  ]);
+  assert.deepEqual(await ids(ctx, ['--sort', 'record.type == "story"', '--sort', 'id_number * -1']), [
+    ...['F-1', 'T-1'],
+    ...['S-10', 'S-9', 'S-8', 'S-7', 'S-6', 'S-5', 'S-3', 'S-1'],
+  ]);
+  assert.deepEqual(
+    await ids(ctx, [
+      '--type',
+      'story',
+      '--sort',
+      'timestamp("2026-01-01T00:00:00Z") - duration(string(id_number) + "s")',
+    ]),
+    ['S-10', 'S-9', 'S-8', 'S-7', 'S-6', 'S-5', 'S-3', 'S-1'],
+  );
+});
+
+test('bl-next list --sort with values of two kinds, or an evaluation that throws, names the expression', async () => {
+  const ctx = await backlog();
+  await assert.rejects(ids(ctx, ['--sort', 'record.type == "story" ? id_number : dyn(title)']), {
+    message:
+      /^--sort record\.type == "story" \? id_number : dyn\(title\): [A-Z]-\d+, [A-Z]-\d+: cannot order a (number and a string|string and a number)$/,
+  });
+  await assert.rejects(ids(ctx, ['--sort', 'attributes.owner']), {
+    message: '--sort attributes.owner: F-1: No such key: owner',
+  });
+});
+
+// ---------------------------------------------------------------------------
 // bl-next as a process: the --id command lines and their views, and an invalid --grep
 // ---------------------------------------------------------------------------
 
@@ -228,6 +297,20 @@ test('bl-next list --grep with an invalid regex exits 1 with one line that names
   assert.equal(stderr, 'bl-next: --grep: Invalid regular expression: /(/m: Unterminated group\n');
   assert.equal(status, 1);
   assert.equal(stdout, '');
+});
+
+test('bl-next list --where or --sort that does not compile exits 1 with one line that names the argument', async () => {
+  const ctx = utopBacklog({ commands: COMMANDS });
+  for (const [option, expr] of [
+    ['--where', 'nope == 1'],
+    ['--where', 'status =='],
+    ['--sort', 'id_number +'],
+  ]) {
+    const { status, stdout, stderr } = await blNext(ctx, ['list', '--sort', 'rank', option, expr]);
+    assert.match(stderr, new RegExp(`^bl-next: ${option}: [^\\n]+\\n$`), expr);
+    assert.equal(status, 1, expr);
+    assert.equal(stdout, '', expr);
+  }
 });
 
 test('bl-next list exits 1 with one line that names a gate entry whose evaluation throws', async () => {

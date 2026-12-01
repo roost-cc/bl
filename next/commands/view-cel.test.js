@@ -1,12 +1,13 @@
 /**
  * The view environment (F-138 D5, Decision A5): checked by name, evaluated
- * with `undefined` for a failure.
+ * with `undefined` for a failure; `evaluateStrict` and `compareValues` for
+ * `list --where` and `--sort` (F-150 D4).
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
-import { evaluate, recordsVars, recordVars, viewEnvironment } from './view-cel.js';
+import { compareValues, evaluate, evaluateStrict, recordsVars, recordVars, viewEnvironment } from './view-cel.js';
 
 const SCHEMA = { type: 'object', properties: { id: { type: 'string' }, depth: { type: 'integer' }, type: {} } };
 
@@ -53,6 +54,50 @@ test('view_environment_accepts_reserved_record_fields: a field named record or r
     assert.equal(env.check('size(records)').type, 'int', name);
     assert.equal(evaluate(env, 'size(records)', recordsVars([{ [name]: 'x' }, { [name]: 'y' }])), 2n, name);
   }
+});
+
+test('evaluateStrict gives the value, and throws for an absent key and for a parse error', () => {
+  const env = viewEnvironment(SCHEMA);
+  const vars = recordVars({ id: 'S-1' });
+  assert.equal(evaluateStrict(env, 'id + "!"', vars), 'S-1!');
+  assert.equal(evaluateStrict(env, 'has(record.depth)', vars), false);
+  assert.throws(() => evaluateStrict(env, 'depth', vars));
+  assert.throws(() => evaluateStrict(env, 'id.nested', vars));
+  assert.throws(() => evaluateStrict(env, 'id +', vars));
+  // evaluate shares the parse cache, and gives undefined where evaluateStrict throws.
+  assert.equal(evaluate(env, 'id + "!"', vars), 'S-1!');
+  assert.equal(evaluate(env, 'id +', vars), undefined);
+});
+
+test('compareValues orders each kind, null after every other value, and refuses mixed kinds', () => {
+  const sign = (/** @type {unknown} */ a, /** @type {unknown} */ b) => Math.sign(compareValues(a, b));
+  const t = (/** @type {string} */ s) => new Date(s);
+  for (const [a, b, order] of /** @type {[unknown, unknown, number][]} */ ([
+    [1n, 2n, -1],
+    [10n, 9n, 1],
+    [2n, 2n, 0],
+    [1.5, 2n, -1],
+    [-1, 0.5, -1],
+    ['B', 'a', -1],
+    ['story 10', 'story 3', -1],
+    ['a', 'a', 0],
+    [false, true, -1],
+    [true, false, 1],
+    [t('2026-01-02T00:00:00Z'), t('2026-01-01T00:00:00Z'), 1],
+    [t('2026-01-01T00:00:00Z'), t('2026-01-01T00:00:00Z'), 0],
+    [null, 1n, 1],
+    ['a', null, -1],
+    [null, null, 0],
+    [null, [1n], 1],
+  ])) {
+    assert.equal(sign(a, b), order, `${String(a)} ${String(b)}`);
+  }
+  assert.throws(() => compareValues(1n, 'a'), { message: 'cannot order a number and a string' });
+  assert.throws(() => compareValues(true, t('2026-01-01T00:00:00Z')), {
+    message: 'cannot order a bool and a timestamp',
+  });
+  assert.throws(() => compareValues([1n], [2n]), { message: 'cannot order a list' });
+  assert.throws(() => compareValues({}, {}), { message: 'cannot order a map' });
 });
 
 test('a failed evaluation, or an expression that does not compile, gives undefined', () => {

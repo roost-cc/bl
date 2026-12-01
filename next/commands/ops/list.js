@@ -17,10 +17,14 @@
  *    `gated` or `gated before` item (`heldBy`, D3), and `[]` for every other
  *    item. With `--no-gate-check`, no gate is evaluated and no record has
  *    `gates`. An entry whose evaluation throws ends the command (D-496).
- * 5. Order: by `id_prefix`, then `id_number` (D-434).
+ * 5. `--where`: CEL over one record in the view environment (D4); it keeps the
+ *    records for which the value is `true`, and reads `gates`.
+ * 6. Order: by each `--sort` key in turn, `null` last (`compareValues`), then
+ *    by `id_prefix`, then `id_number` (D-434). A `--where` or `--sort`
+ *    evaluation that throws is an error, never false (D-496).
  *
- * The `--grep` regex, each `--type` and each `--under` id are checked before
- * any record is read.
+ * The `--grep` regex, the `--where` and `--sort` expressions, each `--type`
+ * and each `--under` id are checked before any record is read.
  */
 
 import { engineRecord } from '../../engine/conditions.js';
@@ -29,6 +33,8 @@ import { descendantsOf, graphValues } from '../../store/graphs.js';
 import { readState } from '../../store/item-json.js';
 import { existingItem, itemDir, itemType, listItems } from '../../store/items.js';
 import { recordReader } from '../../store/record.js';
+import { compileCel } from '../../config/check.js';
+import { compareValues, evaluateStrict, kindOf, recordVars, viewEnvironment } from '../view-cel.js';
 import RECORD_SCHEMA from '../../config/schemas/record.schema.json' with { type: 'json' };
 
 /**
@@ -44,6 +50,52 @@ function grepRegex(value) {
   }
 }
 
+/** The view environment of the list op's records (D4): the one that views use. */
+const ENV = viewEnvironment(RECORD_SCHEMA);
+
+/**
+ * Check each expression of `option` in the view environment. An expression
+ * that does not compile is an error that names `option`.
+ * @param {string} option  `--where` or `--sort`
+ * @param {string[]} exprs
+ */
+function compiled(option, exprs) {
+  const [fault] = compileCel(
+    exprs.map((expr) => ({ file: '', path: option, expr, type: 'dyn' })),
+    ENV,
+  );
+  if (fault) throw new Error(`${option}: ${fault.message}`);
+}
+
+/**
+ * The value of `expr` over `record`. An evaluation that throws is an error
+ * that names the option, the expression and the item (D-496).
+ * @param {string} option
+ * @param {string} expr
+ * @param {Record<string, any>} record
+ */
+function valueOf(option, expr, record) {
+  try {
+    return evaluateStrict(ENV, expr, recordVars(record));
+  } catch (e) {
+    throw new Error(`${option} ${expr}: ${record.item_id}: ${/** @type {Error} */ (e).message.split('\n')[0]}`);
+  }
+}
+
+/**
+ * Whether `--where <expr>` keeps `record`: only for the value `true`. A
+ * value that is not a boolean is an error that names the expression and the item.
+ * @param {string} expr
+ * @param {Record<string, any>} record
+ */
+function where(expr, record) {
+  const value = valueOf('--where', expr, record);
+  if (typeof value !== 'boolean') {
+    throw new Error(`--where ${expr}: ${record.item_id}: the value is a ${kindOf(value)}, not a bool`);
+  }
+  return value;
+}
+
 /**
  * The default order of records (D-434): by `id_prefix` by code unit, then
  * by `id_number`.
@@ -51,6 +103,30 @@ function grepRegex(value) {
  * @param {Record<string, any>} b
  */
 const byId = (a, b) => (a.id_prefix < b.id_prefix ? -1 : a.id_prefix > b.id_prefix ? 1 : a.id_number - b.id_number);
+
+/**
+ * `records` ordered by each `--sort` key in turn, as SQL's `ORDER BY a, b`,
+ * then by the default order (D4). Each key is evaluated once per record. Two
+ * values that `compareValues` cannot order are an error that names the
+ * expression and the items.
+ * @param {Record<string, any>[]} records
+ * @param {string[]} exprs
+ */
+function sorted(records, exprs) {
+  const keys = new Map(records.map((record) => [record, exprs.map((expr) => valueOf('--sort', expr, record))]));
+  return records.sort((a, b) => {
+    for (const [i, expr] of exprs.entries()) {
+      let order;
+      try {
+        order = compareValues(keys.get(a)[i], keys.get(b)[i]);
+      } catch (e) {
+        throw new Error(`--sort ${expr}: ${a.item_id}, ${b.item_id}: ${/** @type {Error} */ (e).message}`);
+      }
+      if (order !== 0) return order;
+    }
+    return byId(a, b);
+  });
+}
 
 /**
  * The record's `gates` (D3): the failing entries that hold the item, by the
@@ -78,10 +154,16 @@ export const list = {
     '--all': { action: 'store_true', help: 'keep closed items too' },
     '--grep': { help: 'only the items whose index.md matches this JavaScript regex' },
     '--no-gate-check': { action: 'store_true', help: 'evaluate no gate; the records have no gates' },
+    '--where': { help: 'only the records for which this CEL expression is true' },
+    '--sort': { action: 'append', help: 'order by this CEL expression, null last; repeat for more keys' },
   },
   schema: RECORD_SCHEMA,
-  run: async ({ id: ids, type: types, under, all, grep, no_gate_check: noGateCheck }, ctx) => {
+  run: async ({ id: ids, type: types, under, all, grep, no_gate_check: noGateCheck, where: whereExpr, sort }, ctx) => {
     const regex = grep == null ? null : grepRegex(/** @type {string} */ (grep));
+    const condition = /** @type {string | null} */ (whereExpr ?? null);
+    const sortKeys = /** @type {string[]} */ (sort ?? []);
+    compiled('--where', condition === null ? [] : [condition]);
+    compiled('--sort', sortKeys);
     const kept = types == null ? null : new Set(/** @type {string[]} */ (types).map((t) => itemType(ctx, t)));
     const graphs = graphValues(ctx);
     const below =
@@ -103,6 +185,6 @@ export const list = {
           (regex === null || regex.test(record.body)),
       );
     if (!noGateCheck) for (const record of records) record.gates = await gatesOf(ctx, record);
-    return records.sort(byId);
+    return sorted(condition === null ? records : records.filter((record) => where(condition, record)), sortKeys);
   },
 };

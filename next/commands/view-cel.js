@@ -53,19 +53,69 @@ export const recordsVars = (records) => ({ records: toCelValue(UNTYPED, records)
 const parsed = new WeakMap();
 
 /**
- * `expr` in `env` with `vars` (from `recordVars` or `recordsVars`).
+ * `expr` in `env` with `vars` (from `recordVars` or `recordsVars`), for
+ * `list --where` and `--sort` (F-150 D4): a failed evaluation never counts as
+ * a value (D-496).
+ * @param {Environment} env
+ * @param {string} expr
+ * @param {Record<string, unknown>} vars
+ * @returns {unknown} the value
+ * @throws {Error} when `expr` does not parse or its evaluation fails
+ */
+export function evaluateStrict(env, expr, vars) {
+  if (!parsed.has(env)) parsed.set(env, new Map());
+  const cache = parsed.get(env);
+  if (!cache.has(expr)) cache.set(expr, env.parse(expr));
+  return cache.get(expr)(vars);
+}
+
+/**
+ * `expr` in `env` with `vars`, as `evaluateStrict` gives it, for a view.
  * @param {Environment} env
  * @param {string} expr
  * @param {Record<string, unknown>} vars
  * @returns {unknown} the value, or `undefined` when the evaluation fails
  */
 export function evaluate(env, expr, vars) {
-  if (!parsed.has(env)) parsed.set(env, new Map());
-  const cache = parsed.get(env);
   try {
-    if (!cache.has(expr)) cache.set(expr, env.parse(expr));
-    return cache.get(expr)(vars);
+    return evaluateStrict(env, expr, vars);
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The kind of a CEL value, as an order and an error name it: an int, a uint
+ * and a double are each a `number`.
+ * @param {unknown} value
+ */
+export function kindOf(value) {
+  if (value === null) return 'null';
+  if (typeof value === 'bigint' || typeof value === 'number') return 'number';
+  if (typeof value === 'string') return 'string';
+  if (typeof value === 'boolean') return 'bool';
+  if (value instanceof Date) return 'timestamp';
+  if (Array.isArray(value)) return 'list';
+  return 'map';
+}
+
+/** The kinds that `compareValues` orders. */
+const ORDERED = new Set(['number', 'string', 'bool', 'timestamp']);
+
+/**
+ * The order of two CEL values for `list --sort` (F-150 D4): `null` after
+ * every other value, numbers by value, strings by code unit, booleans
+ * `false` first and timestamps by time.
+ * @param {unknown} a
+ * @param {unknown} b
+ * @returns {number} below 0 when `a` comes first, above 0 when `b` does, else 0
+ * @throws {Error} for two values of different kinds, or a kind with no order
+ */
+export function compareValues(a, b) {
+  if (a === null || b === null) return (a === null ? 1 : 0) - (b === null ? 1 : 0);
+  const [ka, kb] = [kindOf(a), kindOf(b)];
+  if (ka !== kb) throw new Error(`cannot order a ${ka} and a ${kb}`);
+  if (!ORDERED.has(ka)) throw new Error(`cannot order a ${ka}`);
+  const [x, y] = ka === 'timestamp' ? [Number(a), Number(b)] : [a, b];
+  return x < y ? -1 : x > y ? 1 : 0;
 }
