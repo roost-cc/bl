@@ -300,10 +300,15 @@ export async function dispatch(argv, { ops, ...ctx }) {
   }
   // With no command, `argparse` has stopped above: help, or the command is required.
   const line = commands[name];
-  if (extras.length > 0) {
+  const op = opOf(line, ops, ctx.flowSet);
+  const unknownOptions = extras.filter((arg) => arg.startsWith('-'));
+  const words = extras.filter((arg) => !arg.startsWith('-'));
+  const args = { ...parsed };
+  // An op's `rest` takes the words that `argparse` leaves over (F-157 D3).
+  if (op.rest !== undefined) args[op.rest] = [...(args[op.rest] ?? []), ...words];
+  const others = op.rest === undefined ? words : [];
+  if (unknownOptions.length > 0 || others.length > 0) {
     const options = Object.keys(parsers.get(name)._option_string_actions);
-    const unknownOptions = extras.filter((arg) => arg.startsWith('-'));
-    const others = extras.filter((arg) => !arg.startsWith('-'));
     const lines = [
       ...unknownOptions.map(
         (arg) => `${PROG}: '${arg}' is not an option of '${name}'.${didYouMean(suggest(arg, options))}\n`,
@@ -312,8 +317,6 @@ export async function dispatch(argv, { ops, ...ctx }) {
     ];
     return usageError(lines.join(''));
   }
-  const op = opOf(line, ops, ctx.flowSet);
-  const args = { ...parsed };
   try {
     matchOf(op, args);
   } catch (error) {

@@ -183,6 +183,37 @@ test("an unknown option exits 2 and suggests from the command's options", async 
   assert.equal((await run(['list', '--frobnicate'])).stderr, "bl-next: '--frobnicate' is not an option of 'list'.\n");
 });
 
+/** The fixture op with `rest` (F-157 D3): it takes the words that `argparse` leaves over. */
+const words = {
+  args: { text: { nargs: '*', help: 'the words' }, '--opt': { help: 'an option' } },
+  rest: 'text',
+  schema: { type: 'object' },
+  run: async (args) => args,
+};
+const REST_COMMANDS = `${COMMANDS}\nsay:\n  op: words\n  help: say the words\n`;
+const runRest = (argv) => dispatch(argv, { ...fixture(REST_COMMANDS), ops: Object.freeze({ ...OPS, words }) });
+
+test("an op's rest takes the words after an option, in order", async () => {
+  assert.deepEqual((await runRest(['say', 'a', '--opt', 'v', 'b', 'c'])).args, {
+    text: ['a', 'b', 'c'],
+    opt: 'v',
+    json: false,
+  });
+  assert.deepEqual((await runRest(['say', '--opt', 'v', 'b', 'c'])).args.text, ['b', 'c']);
+});
+
+test("a leftover option is still a usage error with an op's rest", async () => {
+  const outcome = await runRest(['say', 'a', '--opt', 'v', 'b', '--frob']);
+  assert.equal(outcome.status, 2);
+  assert.equal(outcome.stderr, "bl-next: '--frob' is not an option of 'say'.\n");
+});
+
+test('an op without rest refuses the words after an option', async () => {
+  const outcome = await run(['list', 'F-1', '--limit', '3', 'S-2']);
+  assert.equal(outcome.status, 2);
+  assert.equal(outcome.stderr, 'bl-next list: error: unrecognized arguments: S-2\n');
+});
+
 test('a bad value or no command is an argparse error with the usage, exit 2', async () => {
   const bad = await run(['list', '--limit', 'many']);
   assert.equal(bad.status, 2);
