@@ -9,7 +9,9 @@
  * it. A typed pattern that is not a pattern (`patternFault`) is skipped with
  * its fault. The added patterns go under `allow` of the operator's file
  * (`addOperatorEntries`), which every later session reads through
- * `permissionsOf`. The op gives one record per suggestion. With `--clear`, it
+ * `permissionsOf`, in one write after the last answer. The op writes a
+ * `+ <pattern>` line for each added pattern only after that write succeeds;
+ * a failed write throws. The op gives one record per suggestion. With `--clear`, it
  * deletes the log and gives no records.
  */
 
@@ -69,15 +71,18 @@ export const allow = {
         const fault = answer === 'm' && added !== '' ? patternFault(added) : null;
         if (fault !== null) info(`  ${fault}`);
         added = fault === null && added !== '' ? added : null;
-        info(added === null ? '  - skipped' : `  + ${added}`);
+        info(added === null ? '  - skipped' : `  to add: ${added}`);
         records.push({ pattern, example, count, added });
       }
     } finally {
       lines.close();
     }
     const names = records.flatMap(({ added }) => added ?? []);
-    if (names.length > 0)
-      info(`added ${names.length} to ${addOperatorEntries(operatorDir(), 'permissions', 'allow', names)}`);
+    if (names.length === 0) return records;
+    // The `+` lines follow the write: a write that fails throws, and nothing says a pattern was added.
+    const path = addOperatorEntries(operatorDir(), 'permissions', 'allow', names);
+    for (const name of names) info(`  + ${name}`);
+    info(`added ${names.length} to ${path}`);
     return records;
   },
 };

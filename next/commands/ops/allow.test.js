@@ -106,6 +106,39 @@ test('bl-next allow skips a typed pattern that is not a pattern, names its fault
   assert.equal(existsSync(join(xdg, 'bl', 'permissions.yaml')), false);
 });
 
+test('bl-next allow reports only committed additions: + lines follow the write, and a failed write reports none (F-157 review 1)', async (t) => {
+  const xdg = mkTempDir('bl-xdg-');
+  const operatorDir = join(xdg, 'bl');
+  mkdirSync(operatorDir);
+  const file = join(operatorDir, 'permissions.yaml');
+  const lines = [
+    denialLine('sonnet', 'Bash', { command: 'npm test' }),
+    denialLine('sonnet', 'Bash', { command: 'make' }),
+  ];
+  // [the operator file, the answers, whether the write succeeds]
+  const cases = [
+    ['allow:\n', 'a\nm\nmake all:*\n', false],
+    ['allow: [\n', 'a\ns\n', false],
+    ["allow: { 'x:*': true }\n", 'a\nm\nmake all:*\n', true],
+  ];
+  for (const [before, answers, ok] of cases) {
+    writeFileSync(file, before);
+    const stderr = stderrText(t);
+    const ran = allow(allowBacklog(lines), [], answers, xdg);
+    if (ok) await ran;
+    else await assert.rejects(ran);
+    const written = stderr();
+    t.mock.restoreAll();
+    if (ok) {
+      assert.match(written, /\n {2}\+ npm:\*\n {2}\+ make all:\*\nadded 2 to /);
+      assert.deepEqual(Object.keys(parse(readFileSync(file, 'utf8')).allow), ['x:*', 'npm:*', 'make all:*']);
+    } else {
+      assert.doesNotMatch(written, /\+ |added /, before);
+      assert.equal(readFileSync(file, 'utf8'), before);
+    }
+  }
+});
+
 test('bl-next allow with only skips, or with stdin ended early, writes no operator file', async (t) => {
   const ctx = allowBacklog([
     denialLine('sonnet', 'Bash', { command: 'make' }),
