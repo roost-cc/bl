@@ -16,8 +16,9 @@ import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
 import { git } from '../../test/helpers/git.js';
 import { spawnToFiles } from '../../test/helpers/spawn-files.js';
 import { blNextEnv, utopBacklog } from '../../test/helpers/utop-backlog.js';
-import { dispatch } from '../dispatch.js';
-import { recordsOf } from '../output.js';
+import { recorder } from '../../test/helpers/streams.js';
+import { dispatch, runInProcess } from '../dispatch.js';
+import { recordsOf, writeOutput } from '../output.js';
 import { OPS } from './index.js';
 
 const OPEN = { status: 'draft', run: 'idle' };
@@ -174,6 +175,44 @@ test('bl-next item search gives one record per matching line, closed items inclu
   assert.deepEqual(await ids(['--type', 'task']), []);
   await assert.rejects(ids(['--type', 'epic']), { message: /^'epic' is not an item type/ });
   await assert.rejects(item(ctx, ['search', '(']), { message: /^search: Invalid regular expression/ });
+});
+
+test('item_get_raw_preserves_content_range_on_stdout: each read prints its record text, its newlines at the end too', async () => {
+  const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
+    'config/items/story.yaml': STORY,
+    'config/commands.yaml': COMMANDS,
+    'config/views.yaml': 'item: { template: "{{text}}" }\n',
+  });
+  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  const context = { ...ctx, ops: OPS };
+  const path = join(ctx.backlogDir, itemDir(ctx, 'S-1').path, 'index.md');
+  for (const [label, document, raw] of [
+    ['two newlines at the end', '# s\n\n## Notes\n\nA < B & C\n\n## Summary\n\nx\n', '\n\nA < B & C\n\n'],
+    ['one newline, the last section', '# s\n\n## Notes\n\nA\n', '\n\nA\n'],
+    ['no newline, the last section', '# s\n\n## Notes\n\nA', '\n\nA'],
+    ['no content', '# s\n\n## Notes\n## Summary\n\nx\n', '\n'],
+  ]) {
+    writeFileSync(path, document);
+    assert.equal(await get(ctx, 'S-1', 'Notes', '--raw'), raw, label);
+    for (const argv of [
+      ['get', 'S-1', 'Notes', '--raw'],
+      ['get', 'S-1', 'Notes'],
+      ['sections', 'S-1'],
+    ]) {
+      const run = /** @type {import('../dispatch.js').Run} */ (await dispatch(['item', ...argv], context));
+      const texts = (await Array.fromAsync(recordsOf(run.result))).map((record) => record.text);
+      // Each text as it is, with a newline added when it has none at its end.
+      const expected = texts.map((text) => (text.endsWith('\n') ? text : `${text}\n`)).join('');
+      const { stream, chunks } = recorder();
+      await writeOutput({ command: 'item', ...run, config: ctx.config, stdout: stream });
+      assert.equal(chunks.join(''), expected, `${label}: ${argv.join(' ')}`);
+      assert.equal(
+        await runInProcess(`item ${argv.join(' ')}`, context),
+        expected,
+        `${label}: {{#bl}} ${argv.join(' ')}`,
+      );
+    }
+  }
 });
 
 // ---------------------------------------------------------------------------

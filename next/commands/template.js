@@ -3,7 +3,9 @@
  * (F-138 D7, Decision A6; views.md D-464; commands.md D-442, D-443).
  *
  *   - `template`: Mustache renders it once per record, with the record's
- *     fields as the view; each rendered record ends with one newline.
+ *     fields as the view; each rendered record ends with a newline. The
+ *     template's own newlines at its end give one; a value's newlines at
+ *     the end stay (`item get --raw`, F-150).
  *   - `records_template`: Mustache renders it once, with `{ records }`.
  *   - `markdownTable`: a `columns` view as a Markdown table, for a `{{#bl}}`
  *     lambda: no truncation and no styles.
@@ -38,10 +40,11 @@ export async function renderTemplate(view, records, { config, bl }) {
   // With `bl`, every render reads one copy: a command that `bl` runs can change `records`.
   const snapshot = bl === undefined ? records : structuredClone(records);
   if (view.records_template !== undefined) return renderAsync(view.records_template, { records: snapshot }, options);
+  const template = /** @type {string} */ (view.template).replace(/\n+$/, '');
   let out = '';
   for (const record of snapshot) {
-    const text = await renderAsync(/** @type {string} */ (view.template), /** @type {any} */ (record), options);
-    out += text.replace(/\n*$/, '\n');
+    const text = await renderAsync(template, /** @type {any} */ (record), options);
+    out += text.endsWith('\n') ? text : `${text}\n`;
   }
   return out;
 }
