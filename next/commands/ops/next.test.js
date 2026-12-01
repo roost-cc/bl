@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { hostname } from 'os';
 import { checkValue } from '../../config/check.js';
 import { itemLockPath } from '../../lib/lock.js';
-import { createItems, engineBacklog, setGraph } from '../../test/helpers/engine-backlog.js';
+import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
@@ -19,15 +19,12 @@ const OPEN = { status: 'draft', run: 'idle' };
 const DONE = { status: 'done', run: 'idle' };
 const NOT_DONE = 'status == "done"';
 
-/** The end of `backlog.yaml` with a rank graph after the graphs list. */
-const RANK = '  - { name: rank, engine: rank, nodes: [feature, story] }\nrepos: {}\n';
-
 /**
  * A backlog with a `next` line, a rank graph and the items of `specs`, made in one write.
  * @param {Array<{ type: string, state: Record<string, unknown> }>} specs
  */
 async function backlog(specs) {
-  const ctx = engineBacklog({}, RANK, undefined, {
+  const ctx = engineBacklog({}, WITH_RANK, undefined, {
     'config/commands.yaml': 'next: { op: next, help: the next unit }\n',
   });
   await createItems(ctx, specs);
@@ -165,6 +162,12 @@ test('bl-next next --after goes through the units that waited for the item or an
   ]);
   assert.deepEqual(await picks(ctx, ['--after', 'f-1']), await picks(ctx, ['--after', 'F-1']));
   await assert.rejects(records(ctx, ['--after', 'F-99']), { message: 'there is no item F-99 in the backlog' });
+});
+
+test('bl-next next --after an item that is no work unit goes through the units that wait for it', async () => {
+  const ctx = await backlog([...stories(2), { type: 'task', state: OPEN }]);
+  await setGraph(ctx, 'dependency', { 'S-1': { done: [{ 'T-1': NOT_DONE }] }, 'S-2': { done: [{ 'T-1': 'true' }] } });
+  assert.deepEqual(await picks(ctx, ['--after', 'T-1']), [['S-1', null, 'T-1']]);
 });
 
 test('bl-next next with no answer gives only the skipped units, and with no candidate no record', async () => {

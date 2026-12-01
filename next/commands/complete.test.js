@@ -100,6 +100,20 @@ test('bl-complete gives the choices of a positional, the actions of an op, and n
   assert.deepEqual(wordsAt(ctx, ['list', '']), []);
 });
 
+test("bl-complete gives item ids at rank's and next's id arguments, and counts --option=value as given", async () => {
+  const ctx = utopBacklog({
+    commands: 'rank: { op: rank, help: move a unit }\nnext: { op: next, help: the next unit }\n',
+  });
+  await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  const withOps = { ...ctx, ops: OPS };
+  assert.deepEqual(wordsAt(withOps, ['rank', '']), ['S-1']);
+  assert.deepEqual(wordsAt(withOps, ['rank', 'S-1', '--before', '']), ['S-1']);
+  assert.deepEqual(wordsAt(withOps, ['rank', 'S-1', '--after=S-1', '']), []);
+  assert.deepEqual(wordsAt(withOps, ['next', '--after', 'S']), ['S-1']);
+  const options = wordsAt(withOps, ['next', '--after=S-1', '-']);
+  assert.ok(!options.includes('--after') && options.includes('--json'), options.join(' '));
+});
+
 test("bl-complete completes no option after --, and gives nothing for an op's rest words", async () => {
   const ctx = await backlog();
   assert.deepEqual(wordsAt(ctx, ['list', '--', '--t']), []);
