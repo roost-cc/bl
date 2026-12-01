@@ -85,6 +85,29 @@ function itemCandidates(ctx, prefix) {
     }));
 }
 
+/** The candidates of `list` whose word starts with `prefix`. */
+const startingWith = (/** @type {Candidate[]} */ list, /** @type {string} */ prefix) =>
+  list.filter(({ word }) => word.startsWith(prefix));
+
+/**
+ * The values of an argument whose word starts with `prefix`: its `choices`, or the item ids of
+ * `complete: 'item'`, or none.
+ * @param {Record<string, any>} declaration
+ * @param {string} prefix
+ * @param {import('../store/items.js').StoreContext} ctx
+ * @returns {Candidate[]}
+ */
+function valueCandidates({ choices, complete }, prefix, ctx) {
+  if (choices !== undefined) {
+    return startingWith(
+      choices.map((word) => ({ word: String(word), description: '' })),
+      prefix,
+    );
+  }
+  if (complete === 'item') return itemCandidates(ctx, prefix);
+  return [];
+}
+
 /**
  * The candidates at the cursor whose word starts with `current` (F-171 D4, the walk).
  * @param {string[]} words  the words before the cursor, the command first
@@ -94,7 +117,7 @@ function itemCandidates(ctx, prefix) {
  */
 export function candidates(words, current, ctx) {
   const commands = commandsOf(ctx.config);
-  const fitting = (/** @type {Candidate[]} */ list) => list.filter(({ word }) => word.startsWith(current));
+  const fitting = (/** @type {Candidate[]} */ list) => startingWith(list, current);
   if (words.length === 0) {
     return fitting(Object.entries(commands).map(([word, line]) => ({ word, description: line.help ?? '' })));
   }
@@ -155,6 +178,21 @@ export function candidates(words, current, ctx) {
 
   // The current word (D4 step 4).
   if (!optionsEnded && current.startsWith('-')) {
+    // `--option=<prefix>` gives the option's values as `--option=<value>`. argparse takes one
+    // value after `=`, so an option with a number `nargs` other than 1 gets none.
+    const equals = current.indexOf('=');
+    if (equals !== -1) {
+      const option = current.slice(0, equals);
+      const declaration = declarations[option];
+      const { nargs } = declaration ?? {};
+      if (declaration === undefined || NO_VALUE.has(declaration.action) || (typeof nargs === 'number' && nargs !== 1)) {
+        return [];
+      }
+      return valueCandidates(declaration, current.slice(equals + 1), ctx).map(({ word, description }) => ({
+        word: `${option}=${word}`,
+        description,
+      }));
+    }
     return fitting(
       Object.entries(declarations)
         .filter(([option, { action }]) => option.startsWith('-') && (!given.has(option) || action === 'append'))
@@ -166,10 +204,7 @@ export function candidates(words, current, ctx) {
   if (at.name === ACTION) {
     return fitting(Object.entries(op.actions ?? {}).map(([word, { help }]) => ({ word, description: help })));
   }
-  const { choices, complete } = at.declaration;
-  if (choices !== undefined) return fitting(choices.map((word) => ({ word: String(word), description: '' })));
-  if (complete === 'item') return itemCandidates(ctx, current);
-  return [];
+  return valueCandidates(at.declaration, current, ctx);
 }
 
 /**

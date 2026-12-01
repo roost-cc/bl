@@ -48,10 +48,16 @@ async function runWithStub(shell, script, output) {
   return { args, lines: stdout.split('\n').filter(Boolean) };
 }
 
-/** A bash line that sources the script, sets the words, completes and prints COMPREPLY. */
-const bashLine = (/** @type {string} */ words, /** @type {number} */ cword) =>
+/**
+ * A bash line that sources the script, sets the words as bash splits `line` at COMP_WORDBREAKS,
+ * completes and prints COMPREPLY.
+ * @param {string} words  COMP_WORDS as shell words
+ * @param {number} cword
+ * @param {string} line  COMP_LINE, with no single quote
+ */
+const bashLine = (words, cword, line) =>
   `source '${join(COMPLETIONS, 'bl-next.bash')}'
-COMP_WORDS=(${words}); COMP_CWORD=${cword}
+COMP_WORDS=(${words}); COMP_CWORD=${cword}; COMP_LINE='${line}'
 _bl_next
 for c in "\${COMPREPLY[@]}"; do printf '<%s>\\n' "$c"; done
 complete -p bl-next`;
@@ -67,21 +73,89 @@ _bl_next`;
 const zshMissing = (await spawnToFiles('zsh', ['-c', 'true']).closed).status !== 0;
 
 test('the bash script gives bl-complete the words up to the current word, and fills COMPREPLY with its lines', async () => {
-  const { args, lines } = await runWithStub('bash', bashLine(`bl-next list --t`, 2), '--type\n--tree\n');
+  const { args, lines } = await runWithStub(
+    'bash',
+    bashLine(`bl-next list --t`, 2, 'bl-next list --t'),
+    '--type\n--tree\n',
+  );
   assert.deepEqual(args, ['[--]', '[list]', '[--t]']);
   assert.deepEqual(lines, ['<--type>', '<--tree>', 'complete -F _bl_next bl-next']);
 });
 
 test('the bash script gives an empty current word as an empty last argument', async () => {
-  const { args, lines } = await runWithStub('bash', bashLine(`bl-next list --id ''`, 3), 'S-1\nS-2\n');
+  const { args, lines } = await runWithStub(
+    'bash',
+    bashLine(`bl-next list --id ''`, 3, 'bl-next list --id '),
+    'S-1\nS-2\n',
+  );
   assert.deepEqual(args, ['[--]', '[list]', '[--id]', '[]']);
   assert.deepEqual(lines, ['<S-1>', '<S-2>', 'complete -F _bl_next bl-next']);
 });
 
 test('the bash script leaves COMPREPLY empty when bl-complete prints nothing', async () => {
-  const { args, lines } = await runWithStub('bash', bashLine(`bl-next ''`, 1), '');
+  const { args, lines } = await runWithStub('bash', bashLine(`bl-next ''`, 1, 'bl-next '), '');
   assert.deepEqual(args, ['[--]', '[]']);
   assert.deepEqual(lines, ['complete -F _bl_next bl-next']);
+});
+
+test('the bash script joins the words that COMP_WORDBREAKS split at =, and gives readline only the part after it', async () => {
+  const cases = [
+    // [what, COMP_WORDS, COMP_CWORD, COMP_LINE, the stub's output, its arguments, COMPREPLY]
+    [
+      'a prefix after =',
+      `bl-next next --after = S-`,
+      4,
+      'bl-next next --after=S-',
+      '--after=S-1\n--after=S-2\n',
+      ['[next]', '[--after=S-]'],
+      ['S-1', 'S-2'],
+    ],
+    [
+      'the cursor right after =',
+      `bl-next next --after =`,
+      3,
+      'bl-next next --after=',
+      '--after=S-1\n',
+      ['[next]', '[--after=]'],
+      ['S-1'],
+    ],
+    [
+      'a choice after = in a later word',
+      `bl-next demo --flag --mode = b`,
+      5,
+      'bl-next demo --flag --mode=b',
+      '--mode=beta\n',
+      ['[demo]', '[--flag]', '[--mode=b]'],
+      ['beta'],
+    ],
+    [
+      'a word after a whole --option=value',
+      `bl-next next --after = S-1 ''`,
+      5,
+      'bl-next next --after=S-1 ',
+      '--json\n',
+      ['[next]', '[--after=S-1]', '[]'],
+      ['--json'],
+    ],
+    [
+      'an = typed between spaces',
+      `bl-next demo --mode = b`,
+      4,
+      'bl-next demo --mode = b',
+      'beta\n',
+      ['[demo]', '[--mode]', '[=]', '[b]'],
+      ['beta'],
+    ],
+  ];
+  for (const [what, words, cword, line, out, args, reply] of cases) {
+    const run = await runWithStub('bash', bashLine(String(words), Number(cword), String(line)), String(out));
+    assert.deepEqual(run.args, ['[--]', .../** @type {string[]} */ (args)], String(what));
+    assert.deepEqual(
+      run.lines,
+      [.../** @type {string[]} */ (reply).map((word) => `<${word}>`), 'complete -F _bl_next bl-next'],
+      String(what),
+    );
+  }
 });
 
 test(
@@ -109,6 +183,16 @@ test(
     const { args, lines } = await runWithStub('zsh', zshLine(`bl-next list --id ''`, 4), 'S-1:story one\n');
     assert.deepEqual(args, ['[--describe]', '[--]', '[list]', '[--id]', '[]']);
     assert.deepEqual(lines, ['compdef _bl_next bl-next', 'describe bl-next', '<S-1:story one>']);
+  },
+);
+
+test(
+  'the zsh script gives an --option=prefix word to bl-complete as one word',
+  { skip: zshMissing && 'zsh is not installed' },
+  async () => {
+    const { args, lines } = await runWithStub('zsh', zshLine(`bl-next next --after=S-`, 3), '--after=S-1:story one\n');
+    assert.deepEqual(args, ['[--describe]', '[--]', '[next]', '[--after=S-]']);
+    assert.deepEqual(lines, ['compdef _bl_next bl-next', 'describe bl-next', '<--after=S-1:story one>']);
   },
 );
 

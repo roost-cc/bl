@@ -114,6 +114,45 @@ test("bl-complete gives item ids at rank's and next's id arguments, and counts -
   assert.ok(!options.includes('--after') && options.includes('--json'), options.join(' '));
 });
 
+test('complete offers choices and item ids after an option equals sign', async () => {
+  const ctx = utopBacklog({ commands: 'demo: { op: demo, help: demo }\nnext: { op: next, help: the next unit }\n' });
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+  ]);
+  const demo = {
+    args: {
+      '--mode': { choices: ['alpha', 'beta'], help: 'mode' },
+      '--ids': { nargs: '*', complete: 'item', help: 'ids' },
+      '--pair': { nargs: 2, choices: ['x', 'y'], help: 'two' },
+      '--one': { nargs: 1, choices: ['x', 'y'], help: 'one' },
+      '--flag': { action: 'store_true', help: 'flag' },
+      '--free': { help: 'any value' },
+    },
+    run: () => ({}),
+  };
+  const withOps = { ...ctx, ops: { ...OPS, demo } };
+  const cases = [
+    // [what, the line (the last word is the current word), the words of the candidates]
+    ['choices, as --option value', ['demo', '--mode', 'b'], ['beta']],
+    ['choices, as --option=prefix', ['demo', '--mode=b'], ['--mode=beta']],
+    ['choices, as --option=', ['demo', '--flag', '--mode='], ['--mode=alpha', '--mode=beta']],
+    ['item ids, as --option value', ['next', '--after', 'S-'], ['S-1', 'S-2']],
+    ['item ids, as --option=prefix', ['next', '--after=S-'], ['--after=S-1', '--after=S-2']],
+    ["nargs '*', as --option=prefix", ['demo', '--ids=S-2'], ['--ids=S-2']],
+    ['nargs 1, as --option=prefix', ['demo', '--one='], ['--one=x', '--one=y']],
+    ['nargs 2: argparse refuses --option=value', ['demo', '--pair='], []],
+    ['an option that takes no value', ['demo', '--flag='], []],
+    ['an option with no choices and no complete', ['demo', '--free='], []],
+    ['an option the command does not have', ['demo', '--nope='], []],
+    ['after --, a word with = is no option', ['demo', '--', '--mode='], []],
+  ];
+  for (const [what, line, words] of cases) {
+    assert.deepEqual(wordsAt(withOps, /** @type {string[]} */ (line)), words, String(what));
+  }
+  assert.deepEqual(candidates(['next'], '--after=S-1', withOps), [{ word: '--after=S-1', description: 'story 1' }]);
+});
+
 test("bl-complete completes no option after --, and gives nothing for an op's rest words", async () => {
   const ctx = await backlog();
   assert.deepEqual(wordsAt(ctx, ['list', '--', '--t']), []);
