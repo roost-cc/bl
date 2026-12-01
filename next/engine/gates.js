@@ -21,6 +21,9 @@
  *     `after` (D-35), with the step's repo contexts and their snapshot before
  *     the step (F-141 D6).
  *
+ * `conditionOf(entry)` gives the expression of a configuration gate entry; the
+ * records of `bl flow` (F-171 D3) write gates with it.
+ *
  * The runner and the `list` operation (F-150) both call them, so the rules
  * are in this module only.
  */
@@ -47,7 +50,7 @@ import { bindConditions, itemRecord } from './conditions.js';
  */
 
 /** The expression of a configuration gate entry. */
-const conditionOf = (/** @type {GateEntry} */ entry) => (typeof entry === 'string' ? entry : entry.condition);
+export const conditionOf = (/** @type {GateEntry} */ entry) => (typeof entry === 'string' ? entry : entry.condition);
 
 /**
  * The items of `list` for which `isTrue` does not give `true`, each awaited

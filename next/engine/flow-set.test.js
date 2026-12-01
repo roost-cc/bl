@@ -167,6 +167,48 @@ test('a step_gates entry for a subflow is an entry gate on its first node only, 
   assert.deepEqual(arrowsOf(a).success, { next: 'outer/inner/a' });
 });
 
+test('the flow set gives the levels: a flow with its configured entries, a subflow box run with its step_gates as gate (F-171 D3)', () => {
+  const set = build(
+    {
+      'flow-set.yaml': SETTINGS,
+      'flows.yaml': {
+        step_gates: { outer: ['1 == 1'], a: ['3 == 3'] },
+        subflows: {
+          outer: {
+            start: 'inner',
+            steps: { inner: { success: { return: 'success' }, failure: { return: 'failure' } } },
+          },
+          inner: { start: 'a', steps: { a: { success: { return: 'success' }, failure: { return: 'failure' } } } },
+        },
+        flows: {
+          story: {
+            initial: 'draft',
+            statuses: { draft: {} },
+            entries: { run: { from: ['draft'], start: 'outer' } },
+            steps: { outer: { success: 'stop', failure: 'stop' } },
+          },
+        },
+      },
+    },
+    { a: step() },
+  );
+  assert.deepEqual(Object.keys(set.levels.flows), ['story']);
+  assert.deepEqual(Object.keys(set.levels.subflows), ['outer', 'inner']);
+  const story = set.levels.flows.story;
+  assert.equal(story.kind, 'flow');
+  assert.deepEqual(story.entries, { run: { from: ['draft'], start: 'outer' } });
+  assert.deepEqual(/** @type {any} */ (story.boxes.get('outer')).run, {
+    kind: 'subflow',
+    subflow: 'outer',
+    gate: ['1 == 1'],
+  });
+  const outer = set.levels.subflows.outer;
+  assert.equal(outer.entries, undefined);
+  assert.equal(outer.start, 'inner');
+  assert.deepEqual(/** @type {any} */ (outer.boxes.get('inner')).run, { kind: 'subflow', subflow: 'inner', gate: [] });
+  assert.deepEqual(/** @type {any} */ (set.levels.subflows.inner.boxes.get('a')).run.gate, ['3 == 3']);
+});
+
 /**
  * One case of flow-config.md's "How a `return` is flattened": the subflow
  * `build` (boxes `compile` and `test`) as `subflow` gives it, called from the
