@@ -44,8 +44,8 @@ export function toolRule(p) {
   return null;
 }
 
-/** A Claude Code tool name, for example `Bash`, `Read` or `mcp__server__tool` (F-157 D4). */
-export const TOOL_NAME = /^[A-Za-z_]\w*$/;
+/** A Claude Code tool name, for example `Bash`, `Read` or `mcp__my-server__tool` (F-157 D4). */
+export const TOOL_NAME = /^[A-Za-z_][\w-]*$/;
 
 /**
  * Why `p` is not a CLI-neutral pattern, or `null` when it is one (F-157 D4).

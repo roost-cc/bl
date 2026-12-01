@@ -306,6 +306,12 @@ test('denialsOf_keeps_every_denial_with_documented_defaults: a missing or bad to
       'Write(//outside/**)',
     ],
     [{ tool_name: 'mcp__srv__fetch', tool_input: {} }, { tool: 'mcp__srv__fetch', input: {} }, 'mcp__srv__fetch(*)'],
+    // an MCP server name may hold a hyphen
+    [
+      { tool_name: 'mcp__my-srv__fetch', tool_input: {} },
+      { tool: 'mcp__my-srv__fetch', input: {} },
+      'mcp__my-srv__fetch(*)',
+    ],
     // tool_input missing, null, an array or not an object
     [{ tool_name: 'Bash' }, { tool: 'Bash', input: {} }, null],
     [{ tool_name: 'Read', tool_input: null }, { tool: 'Read', input: {} }, null],

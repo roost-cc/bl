@@ -21,6 +21,7 @@ const PATTERNS = [
   ['fs:write(//b/**)', 'Write(//b/**)', null],
   ['Edit', 'Edit', null],
   ['WebFetch(domain:x)', 'WebFetch(domain:x)', null],
+  ['mcp__my-srv__fetch(*)', 'mcp__my-srv__fetch(*)', null],
   ['Bash(git status:*)', 'Bash(git status:*)', 'git status:*'],
   ['Bash( npm test )', 'Bash( npm test )', 'npm test'],
   ['git status:*', null, 'git status:*'],
