@@ -6,9 +6,11 @@ import { hostname } from 'os';
 import { release, tryLockOnce } from '../lib/kernel-lock.js';
 import { ensureLockDir, itemLockPath } from '../lib/lock.js';
 import { itemDir } from '../store/items.js';
+import { recordReader } from '../store/record.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
-import { wayOn } from './continuation.js';
+import { engineRecord } from './conditions.js';
+import { heldBy, wayOn } from './continuation.js';
 
 /** An `outcome` log entry for `box`. */
 const outcome = (box, value = 'success') => ({ event: 'outcome', box, outcome: value });
@@ -114,4 +116,47 @@ test('a force entry after an outcome entry makes the outcome unused (D-613)', as
   const state = { status: 'implemented', run: 'active: close', host: hostname() };
   const force = { event: 'force', path: '/counters/rounds/threshold', from: 3, to: 6, status: 'implemented' };
   assert.deepEqual(await way(ctx, state, force), { start: 'close' });
+});
+
+// ---------------------------------------------------------------------------
+// heldBy (F-150 D3): the failing entries that hold a suspended item
+// ---------------------------------------------------------------------------
+
+/** A story with `state`, made in `ctx` with an open task under it when `task`, and heldBy of it. */
+async function held(ctx, state, task = false) {
+  const [id] = await createItems(ctx, [{ type: 'story', state }]);
+  if (task) {
+    const [child] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
+    await setGraph(ctx, 'containment', { [child]: { parent: id } });
+  }
+  const record = engineRecord(ctx, ctx.flowSet, recordReader(ctx)(id));
+  return heldBy(ctx, ctx.flowSet.flows.story, state, record);
+}
+
+test('heldBy of gated: <to> gives the failing entries of the status gate of to while the held arrow from holds the status', async () => {
+  const gated = { run: 'gated: done', held: { box: 'close', outcome: 'success' } };
+  const gate = 'children("task").all(c, c.closed)';
+  assert.deepEqual(await held(engineBacklog(), { status: 'implemented', ...gated }, true), [
+    { entry: { condition: gate, class: 'expected' }, text: gate },
+  ]);
+  assert.deepEqual(await held(engineBacklog(), { status: 'implemented', ...gated }), [], 'the gate passes');
+  const left = await held(engineBacklog(), { status: 'draft', ...gated }, true);
+  assert.deepEqual(left, [], 'the status left the arrow from');
+  assert.deepEqual(await held(engineBacklog(), { status: 'implemented', run: 'gated: done' }, true), [], 'no held');
+});
+
+test('heldBy of gated before: <box> gives the failing entries of its step gate with every entry gate', async () => {
+  const ctx = engineBacklog({
+    'gates.yaml': "step_gates:\n  self_check: ['false']\n  test_unit: ['true', '1 == 2']\n",
+  });
+  assert.deepEqual(await held(ctx, { status: 'in_review', run: 'gated before: deliver/self_check/test_unit' }), [
+    { entry: 'false', text: 'false' },
+    { entry: '1 == 2', text: '1 == 2' },
+  ]);
+});
+
+test('heldBy of any other run state gives no entry', async () => {
+  const ctx = engineBacklog({ 'gates.yaml': "step_gates:\n  close: ['false']\n" });
+  assert.deepEqual(await held(ctx, { status: 'implemented', run: 'idle', next: 'close' }), []);
+  assert.deepEqual(await held(ctx, { status: 'in_progress', run: 'waiting: wait_implement' }), []);
 });
