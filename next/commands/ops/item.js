@@ -19,6 +19,7 @@ import { readState } from '../../store/item-json.js';
 import { backlogText, existingItem, itemDefinition, itemType, listItems } from '../../store/items.js';
 import { checkbox, defined } from '../../store/sections.js';
 import { storeWrite } from '../../store/write.js';
+import { regexArg } from '../args.js';
 
 /** The record of every action (D-461): `text` and the fields of the action that gives it. */
 const SCHEMA = Object.freeze({
@@ -112,19 +113,6 @@ function sectionText(text, section, n, raw) {
   return contentText(out + text.slice(at, end));
 }
 
-/**
- * The regex of `search`, as a JavaScript RegExp. A value that does not compile
- * is an error that names `search`.
- * @param {string} value
- */
-function searchRegex(value) {
-  try {
-    return new RegExp(value);
-  } catch (e) {
-    throw new Error(`search: ${/** @type {Error} */ (e).message}`);
-  }
-}
-
 /** @type {import('./index.js').Op} */
 export const item = {
   args: {},
@@ -194,7 +182,7 @@ export const item = {
         return { item_id: found.id, section: name, text: content };
       }
       case 'search': {
-        const regex = searchRegex(/** @type {string} */ (args.regex));
+        const regex = regexArg('search', /** @type {string} */ (args.regex));
         const type = args.type == null ? null : itemType(ctx, /** @type {string} */ (args.type));
         const records = [];
         for (const found of listItems(ctx)) {

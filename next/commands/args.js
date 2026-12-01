@@ -11,6 +11,23 @@
 export const COMMAND_ARGS = Object.freeze({ '--json': { action: 'store_true', help: 'print the records as JSON' } });
 
 /**
+ * The value of the argument `option` as a JavaScript RegExp with `flags`
+ * (`list --grep`, `item search`). A value that does not compile is an error
+ * that names `option`.
+ * @param {string} option
+ * @param {string} value
+ * @param {string} [flags]
+ * @returns {RegExp}
+ */
+export function regexArg(option, value, flags) {
+  try {
+    return new RegExp(value, flags);
+  } catch (e) {
+    throw new Error(`${option}: ${/** @type {Error} */ (e).message}`);
+  }
+}
+
+/**
  * Add each argument of `args` to `parser`, and give the name under which
  * `argparse` stores each one's value (its `dest`).
  * @param {import('argparse').ArgumentParser} parser

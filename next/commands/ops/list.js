@@ -43,21 +43,9 @@ import { readState } from '../../store/item-json.js';
 import { existingItem, itemDir, itemType, listItems } from '../../store/items.js';
 import { recordReader } from '../../store/record.js';
 import { compileCel } from '../../config/check.js';
+import { regexArg } from '../args.js';
 import { compareValues, evaluateStrict, kindOf, recordVars, viewEnvironment } from '../view-cel.js';
 import RECORD_SCHEMA from '../../config/schemas/record.schema.json' with { type: 'json' };
-
-/**
- * The regex of `--grep`, as `new RegExp(value, 'm')` compiles it. A value
- * that does not compile is an error that names `--grep`.
- * @param {string} value
- */
-function grepRegex(value) {
-  try {
-    return new RegExp(value, 'm');
-  } catch (e) {
-    throw new Error(`--grep: ${/** @type {Error} */ (e).message}`);
-  }
-}
 
 /** The view environment of the list op's records (D4): the one that views use. */
 const ENV = viewEnvironment(RECORD_SCHEMA);
@@ -248,7 +236,7 @@ export const list = {
     { id: ids, type: types, under, all, grep, no_gate_check: noGateCheck, where: whereExpr, sort, tree },
     ctx,
   ) => {
-    const regex = grep == null ? null : grepRegex(/** @type {string} */ (grep));
+    const regex = grep == null ? null : regexArg('--grep', /** @type {string} */ (grep), 'm');
     const condition = /** @type {string | null} */ (whereExpr ?? null);
     const sortKeys = /** @type {string[]} */ (sort ?? []);
     compiled('--where', condition === null ? [] : [condition]);
