@@ -2,22 +2,13 @@
  * session.js — shared Agent session launching machinery.
  */
 
-import {
-  existsSync,
-  readFileSync,
-  readdirSync,
-  writeFileSync,
-  unlinkSync,
-  symlinkSync,
-  mkdtempSync,
-  mkdirSync,
-  rmSync,
-} from 'fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync, unlinkSync, mkdtempSync, mkdirSync, rmSync } from 'fs';
 import { join, sep, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { homedir, tmpdir } from 'os';
 import assert from 'node:assert';
 import { exitStatus, gitOut } from './child.js';
+import { linkGitCryptKeys } from './git-crypt.js';
 import { appendTo as logAppendTo } from './log.js';
 import {
   resolvePlugins,
@@ -440,12 +431,6 @@ export async function ensureWorktree(repoPath, branchName, worktreePath, backlog
       }
     })();
 
-    // git-crypt keys live in the main gitdir under git-crypt/keys/. A linked
-    // worktree has its own gitdir, so the smudge filter fails on checkout
-    // unless we link the keys into the worktree's gitdir first.
-    const mainGitCrypt = join(repoPath, '.git', 'git-crypt');
-    const usesGitCrypt = existsSync(join(mainGitCrypt, 'keys', 'default'));
-
     // git's progress and errors go to stderr, as bl's own lines do.
     const toStderr = { stdio: ['ignore', process.stderr, process.stderr] };
     if (branchExists) {
@@ -456,14 +441,7 @@ export async function ensureWorktree(repoPath, branchName, worktreePath, backlog
       gitOut(repoPath, ['worktree', 'add', '--no-checkout', '-b', branchName, worktreePath, 'main'], toStderr);
     }
 
-    if (usesGitCrypt) {
-      const worktreeGitDir = gitOut(worktreePath, ['rev-parse', '--absolute-git-dir']);
-      const linkPath = join(worktreeGitDir, 'git-crypt');
-      if (!existsSync(linkPath)) {
-        symlinkSync(mainGitCrypt, linkPath);
-      }
-    }
-
+    linkGitCryptKeys(repoPath, worktreePath);
     gitOut(worktreePath, ['checkout'], toStderr);
     info('');
   } else {

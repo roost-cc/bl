@@ -575,7 +575,13 @@ function killingGit(dir) {
  * commit when it stops.
  */
 const GIT_KILL_CASES = [
-  { args: 'worktree add *', at: '*', step: 'git worktree add --detach \\S+ origin/main', checks: 0, pushed: false },
+  {
+    args: 'worktree add *',
+    at: '*',
+    step: 'git worktree add --no-checkout --detach \\S+ origin/main',
+    checks: 0,
+    pushed: false,
+  },
   { args: 'merge --no-ff *', at: '*/bl-merge-*', step: 'git merge --no-ff .+', checks: 0, pushed: false },
   { args: 'rev-parse HEAD', at: '*/bl-merge-*', step: 'git rev-parse HEAD', checks: 0, pushed: false },
   {
@@ -683,7 +689,9 @@ test('a git that cannot start in the throwaway removal is a warning: the removal
     const r = runBl(['merge', UNITS[0].id], { cwd: fx.dir, env });
     const why = `${r.stdout}\n${r.stderr}`;
     assert.equal(r.status, 143, why);
-    const wt = r.stderr.match(/^bl: git worktree add --detach (\S+) origin\/main was ended by SIGTERM$/m)?.[1];
+    const wt = r.stderr.match(
+      /^bl: git worktree add --no-checkout --detach (\S+) origin\/main was ended by SIGTERM$/m,
+    )?.[1];
     assert.ok(wt, why);
     assert.match(r.stderr, /^code: warning: could not run git worktree remove: .*ENOENT/m);
     assert.match(r.stderr, /^code: warning: could not run git worktree prune: .*ENOENT/m);
