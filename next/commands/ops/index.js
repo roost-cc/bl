@@ -6,6 +6,7 @@
  * prints them. F-138 registers no op: each later feature adds one line here.
  */
 
+import { capacity } from './capacity.js';
 import { force } from './force.js';
 import { outcome } from './outcome.js';
 import { resume } from './resume.js';
@@ -36,4 +37,4 @@ import { stop } from './stop.js';
  */
 
 /** @type {Readonly<Record<string, Op>>} op name → op */
-export const OPS = Object.freeze({ force, outcome, resume, sign, stop });
+export const OPS = Object.freeze({ capacity, force, outcome, resume, sign, stop });
