@@ -255,6 +255,43 @@ test('item_get_raw_preserves_content_range_on_stdout: each read prints its recor
   }
 });
 
+test('item_get_raw_preserves_newlines_with_crlf_template: the line endings at the end of a template give one, never after a newline', async () => {
+  const document = '# s\n\n## Notes\n\nA\n\n## Summary\n\nx\n';
+  for (const [label, template, ending] of [
+    ['no line ending', '{{text}}', '\n'],
+    ['an LF', '{{text}}\\n', '\n'],
+    ['two LFs', '{{text}}\\n\\n', '\n'],
+    ['a CRLF', '{{text}}\\r\\n', '\r\n'],
+    ['two CRLFs', '{{text}}\\r\\n\\r\\n', '\r\n'],
+  ]) {
+    const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
+      'config/items/story.yaml': STORY,
+      'config/commands.yaml': COMMANDS,
+      'config/views.yaml': `item: { template: "${template}" }\n`,
+    });
+    await createItems(ctx, [{ type: 'story', state: OPEN }]);
+    writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'S-1').path, 'index.md'), document);
+    const context = { ...ctx, ops: OPS };
+    for (const [argv, expected] of [
+      // The value ends with its newlines: nothing is added after them.
+      [['get', 'S-1', 'Notes', '--raw'], '\n\nA\n\n'],
+      // The value ends with no newline: the template's line ending ends it.
+      [['get', 'S-1', 'Notes'], `A${ending}`],
+      [['sections', 'S-1'], `Notes${ending}Summary${ending}`],
+    ]) {
+      const run = /** @type {import('../dispatch.js').Run} */ (await dispatch(['item', ...argv], context));
+      const { stream, chunks } = recorder();
+      await writeOutput({ command: 'item', ...run, config: ctx.config, stdout: stream });
+      assert.equal(chunks.join(''), expected, `${label}: ${argv.join(' ')}`);
+      assert.equal(
+        await runInProcess(`item ${argv.join(' ')}`, context),
+        expected,
+        `${label}: {{#bl}} ${argv.join(' ')}`,
+      );
+    }
+  }
+});
+
 test('item_get_number_preserves_trailing_spaces: get <N> gives the line as the file holds it, on stdout too', async () => {
   const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
     'config/items/story.yaml': STORY,

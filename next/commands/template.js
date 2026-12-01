@@ -40,11 +40,14 @@ export async function renderTemplate(view, records, { config, bl }) {
   // With `bl`, every render reads one copy: a command that `bl` runs can change `records`.
   const snapshot = bl === undefined ? records : structuredClone(records);
   if (view.records_template !== undefined) return renderAsync(view.records_template, { records: snapshot }, options);
-  const template = /** @type {string} */ (view.template).replace(/\n+$/, '');
+  // The template's line endings at its end (`\n` or `\r\n`) give one: the first, or `\n` when it has none.
+  const [, template, ending = '\n'] = /** @type {RegExpMatchArray} */ (
+    /** @type {string} */ (view.template).match(/^([^]*?)(\r?\n)?(?:\r?\n)*$/)
+  );
   let out = '';
   for (const record of snapshot) {
     const text = await renderAsync(template, /** @type {any} */ (record), options);
-    out += text.endsWith('\n') ? text : `${text}\n`;
+    out += text.endsWith('\n') ? text : `${text}${ending}`;
   }
   return out;
 }
