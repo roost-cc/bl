@@ -7,19 +7,27 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, rmSync } from 'fs';
-import { join } from 'path';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { delimiter, join } from 'path';
 import { KINDS } from '../config/kinds.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
-import { fakeAgentPath } from '../test/helpers/fake-agent.js';
+import { fakeAgent, fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { faultLines, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { tempRepo } from '../test/helpers/git.js';
 import { stderrOf } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { agent, agentRunOf, checkAgentBoxes, EFFORT_LEVELS, prepareSession, renderPrompt } from './agent.js';
+import {
+  agent,
+  agentRunOf,
+  checkAgentBoxes,
+  EFFORT_LEVELS,
+  plainSession,
+  prepareSession,
+  renderPrompt,
+} from './agent.js';
 import { STEPS } from './index.js';
 
 /** A story flow whose one box runs the agent step with the `with:` text `args`. */
@@ -168,6 +176,26 @@ test("agentRunOf's effort is the box's effort, else the item's effort attribute,
   assert.equal(effortOf({}, undefined), null);
 });
 
+test("agentRunOf's unit is the item's id, or session with no item", () => {
+  const dirs = fixture({ 'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n' });
+  const config = load(
+    dirs,
+    KINDS.filter((kind) => kind.name === 'backlog' || kind.name === 'permissions'),
+  );
+  const unitOf = (/** @type {string|null} */ id) =>
+    agentRunOf(/** @type {any} */ ({ config, backlogDir: dirs.backlogDir, repos: [], id, record: {} }), {
+      entry: { adapter: 'replay' },
+      profile: 'replay',
+      prompt: 'go',
+      mode: 'interactive',
+      session: null,
+      schemaPath: null,
+      resultPath: null,
+    }).unit;
+  assert.equal(unitOf('S-1'), 'S-1');
+  assert.equal(unitOf(null), 'session');
+});
+
 test('the with schema takes an effort of EFFORT_LEVELS only', () => {
   assert.deepEqual(EFFORT_LEVELS, ['low', 'medium', 'high', 'xhigh', 'max']);
   const at = 'config/flows/story.yaml: /flows/story/steps/work/with';
@@ -243,6 +271,64 @@ test("renderPrompt picks each partial's variant for the profile's adapter and th
   assert.equal(await rendered('replay'), 'S-1 operator replay vscode /d/result.json /d/s.json');
   // No p.claude: the language of de_CH comes next.
   assert.equal(await rendered('claude'), 'S-1 de vscode /d/result.json /d/s.json');
+});
+
+test('renderPrompt with no paths gives the view no session key', async () => {
+  const dirs = fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
+    'backlog/config/prompts/p.md': '[{{#session}}has session{{/session}}{{^session}}no session{{/session}}]',
+  });
+  const ctx = /** @type {any} */ ({
+    config: load(
+      dirs,
+      KINDS.filter((kind) => kind.name === 'backlog'),
+    ),
+    type: null,
+    box: null,
+    record: {},
+  });
+  assert.equal(
+    await renderPrompt(ctx, { prompt: 'p.md' }, {}, { paths: null, profile: { adapter: 'claude' } }),
+    '[no session]',
+  );
+});
+
+test('plainSession starts one interactive session in the backlog root, with no session directory and no effort', async () => {
+  const fake = fakeAgent('claude');
+  const env = { PATH: `${fake.dir}${delimiter}${process.env.PATH}`, CLAUDE_CONFIG_DIR: mkTempDir('bl-plain-claude-') };
+  const dirs = fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
+    'backlog/config/permissions.yaml': "allow: { 'git status:*': true }\n",
+    'backlog/config/agents.yaml': `talk: { adapter: claude, env: ${JSON.stringify(env)} }\n`,
+  });
+  const ctx = /** @type {any} */ ({
+    config: load(
+      dirs,
+      KINDS.filter((kind) => ['backlog', 'permissions', 'agents'].includes(kind.name)),
+    ),
+    backlogDir: dirs.backlogDir,
+    repos: [],
+    id: null,
+    record: {},
+    session: async () => {},
+  });
+  const tty = join(mkTempDir('bl-plain-tty-'), 'tty');
+  writeFileSync(tty, '');
+  const ended = await plainSession(ctx, { profile: 'talk', prompt: 'hello', tty });
+  assert.deepEqual(ended, {
+    result: null,
+    error: null,
+    usage: { input: 0, output: 0, cache_creation: 0, cache_read: 0 },
+  });
+  const calls = fake.calls();
+  assert.equal(calls.length, 1);
+  const [{ argv, cwd }] = calls;
+  assert.equal(cwd, dirs.backlogDir);
+  assert.ok(!argv.includes('-p'), 'interactive: no print mode');
+  assert.ok(!argv.includes('--add-dir'), 'the backlog root is the cwd, and no session directory is added');
+  assert.ok(!argv.includes('--effort'), 'a session with no item takes no effort');
+  assert.deepEqual(argv.slice(-2), ['--', 'hello']);
+  assert.ok(argv.includes('Bash(git status:*)'), 'the permission set of permissionsOf');
 });
 
 test('renderPrompt gives p for an adapter and a locale that no variant names', async () => {

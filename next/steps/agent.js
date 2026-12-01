@@ -28,6 +28,8 @@
  *   directory of `prepareSession`, and checks the result with the box's
  *   outcome schema. F-152's session at a `wait` box calls it too (Decision
  *   A2), with `inSessionDir` and `renderPrompt`.
+ * - `plainSession` runs one interactive session with no item, outcome schema
+ *   or session directory, for `bl session` (F-157 D3).
  * - `checkAgentBoxes` finds, at start, each name in an `agent` or `wait` box
  *   that the configuration does not have.
  */
@@ -107,11 +109,12 @@ export function fileFor(value, type, what, box) {
  * first repo's worktree, or in the backlog root when the item has no repo
  * context (Decision A1), with the permission set of `permissionsOf` (F-154 D3).
  * Its effort level is the box's `effort`, else the item's `effort` attribute,
- * else `null` (F-154, Decision A2).
+ * else `null` (F-154, Decision A2). A session with no item (`plainSession`)
+ * takes `session` as the name of its process scope (F-157 D3).
  * @param {StepContext} ctx
  * @param {{ entry: Profile, profile: string, prompt: string, mode: 'headless'|'interactive',
- *   session: string|null, schemaPath: string, resultPath: string, effort?: string }} run  `entry`
- *   is the profile `profile` names; `effort` is the box's
+ *   session: string|null, schemaPath: string|null, resultPath: string|null, effort?: string }} run
+ *   `entry` is the profile `profile` names; `effort` is the box's
  * @returns {import('../adapters/index.js').AgentRun}
  */
 export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaPath, resultPath, effort }) {
@@ -128,7 +131,7 @@ export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaP
     permissions: { allow, deny },
     dirs: { read, write },
     session,
-    unit: ctx.id,
+    unit: ctx.id ?? 'session',
     onSession: async (/** @type {string|null} */ id) => {
       await ctx.session({ profile, id });
     },
@@ -195,14 +198,15 @@ export async function inSessionDir(ctx, schemaName, sessions) {
 /**
  * The box's prompt file for the item's type (D-73), rendered with `{{#bl}}`
  * and `config` (D-494) over the record, the box's `choices`, `view`, the
- * session's paths as `session` and the host surface as `surface`. Each
+ * session's paths as `session` and the host surface as `surface`. A session
+ * with no paths (`bl session`, F-157 D3) gets no `session` key. Each
  * `{{> name}}` takes the variant of the partial for the profile's adapter and
- * the locale (F-154, Decision A4). The `agent` step and the session at a
- * `wait` box render through it (F-156 D3).
+ * the locale (F-154, Decision A4). The `agent` step, the session at a `wait`
+ * box and `bl session` render through it (F-156 D3).
  * @param {StepContext} ctx
  * @param {{ prompt: string|Record<string, string>, choices?: string[] }} args  the box's `with`
  * @param {Record<string, unknown>} view  more names for the prompt
- * @param {{ paths: SessionPaths, profile: Profile }} session  `profile` runs the session
+ * @param {{ paths: SessionPaths|null, profile: Profile }} session  `profile` runs the session
  * @returns {Promise<string>}
  * @throws {Error} when the box's prompt map names no file for the item type
  */
@@ -215,7 +219,7 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
       ...ctx.record,
       ...(choices === undefined ? {} : { choices }),
       ...view,
-      session: { result_path: paths.resultPath, schema_path: paths.schemaPath },
+      ...(paths === null ? {} : { session: { result_path: paths.resultPath, schema_path: paths.schemaPath } }),
       surface: surfaceOf(scope),
     },
     {
@@ -260,6 +264,31 @@ export async function runSession(ctx, { profile, prompt, schema, mode, session =
   }
   const { outcome } = /** @type {{ outcome: 'success'|'failure' }} */ (ended.result);
   return { outcome, error: null, usage: ended.usage };
+}
+
+/**
+ * Run one interactive session of the profile `profile` with the rendered
+ * prompt `prompt`, and no item, outcome schema or result file (`bl session`,
+ * F-157 D3). The adapter gets the `AgentRun` of `agentRunOf` with both paths
+ * `null`, no kept session and no effort, so the session runs in the backlog
+ * root when `ctx` has no repo, with the permission set of `permissionsOf`.
+ * @param {StepContext} ctx
+ * @param {{ profile: string, prompt: string, tty?: string }} run  `profile` names a profile of
+ *   `config/agents.yaml`; `tty` is the session's terminal (`AgentRun.tty`), a test seam
+ * @returns {Promise<import('../adapters/index.js').Ended>}
+ */
+export async function plainSession(ctx, { profile, prompt, tty }) {
+  const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
+  const run = agentRunOf(ctx, {
+    entry,
+    profile,
+    prompt,
+    mode: 'interactive',
+    session: null,
+    schemaPath: null,
+    resultPath: null,
+  });
+  return await adapterOf(entry).start(tty === undefined ? run : { ...run, tty });
 }
 
 /**
@@ -379,6 +408,16 @@ async function runTries(ctx, args, schemaFile, paths) {
 }
 
 /**
+ * The fault of the prompt file `name` when `config/prompts/` does not have it,
+ * else `null`. `checkAgentBoxes` and `bl session` (F-157 D3) both use it.
+ * @param {Configuration} config
+ * @param {string} name
+ * @returns {string|null}
+ */
+export const promptFault = (config, name) =>
+  config.prompt(name) === undefined ? `the prompt file config/prompts/${name} does not exist` : null;
+
+/**
  * The files that `value` names: the one file, or each file of the map.
  * @param {string|Record<string, string>} value
  */
@@ -409,7 +448,8 @@ export function checkAgentBoxes(config, flowSet) {
       const args = /** @type {AgentArgs} */ (node.with);
       for (const name of args.agents) for (const fault of profileFaults(config, name)) add(fault);
       for (const name of filesOf(args.prompt)) {
-        if (config.prompt(name) === undefined) add(`the prompt file config/prompts/${name} does not exist`);
+        const fault = promptFault(config, name);
+        if (fault !== null) add(fault);
       }
       for (const name of filesOf(args.schema)) {
         if (config.schema(name) === undefined) add(`the schema file config/schemas/${name} does not exist`);

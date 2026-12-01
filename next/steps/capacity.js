@@ -32,6 +32,14 @@ const AGENTS = 'agents';
 export const SESSION_STEPS = Object.freeze([AGENT, 'wait']);
 
 /**
+ * The profiles of `config/agents.yaml` by name, in the file's order after
+ * layering.
+ * @param {Configuration} config
+ * @returns {Record<string, Profile>}
+ */
+export const profilesOf = (config) => /** @type {Record<string, Profile>} */ (config.file(AGENTS) ?? {});
+
+/**
  * The profile `name` of `config/agents.yaml`, or `undefined`. Only an own key
  * names a profile, so `constructor` or `__proto__` names none.
  * @param {Configuration} config
@@ -39,7 +47,7 @@ export const SESSION_STEPS = Object.freeze([AGENT, 'wait']);
  * @returns {Profile|undefined}
  */
 export function profileOf(config, name) {
-  const profiles = /** @type {Record<string, Profile>} */ (config.file(AGENTS) ?? {});
+  const profiles = profilesOf(config);
   return Object.hasOwn(profiles, name) ? profiles[name] : undefined;
 }
 
@@ -106,9 +114,7 @@ export async function capacityOf(ctx, name) {
 export async function profileCapacities(ctx) {
   /** @type {ProfileCapacity[]} */
   const records = [];
-  for (const [profile, entry] of Object.entries(
-    /** @type {Record<string, Profile>} */ (ctx.config.file(AGENTS) ?? {}),
-  )) {
+  for (const [profile, entry] of Object.entries(profilesOf(ctx.config))) {
     const { available, resets_at, windows, message } = await capacityOf(ctx, profile);
     records.push({
       profile,
