@@ -151,7 +151,8 @@ function toolCall({ tool, input }) {
  *   - a command `VAR=val cmd` gives `env:*`: print mode denies the bare form
  *     even with a rule for it, and the Bash guard tells the agent to use `env`;
  *   - a command `cd …` gives `cd:*`;
- *   - a command whose first two words are in `groups` gives `<a> <b>:*`;
+ *   - a command whose first two words are in `groups` gives `<a> <b>:*`. Any
+ *     run of whitespace parts two words, and the ends are trimmed;
  *   - any other command gives `<first word>:*`; an empty command gives `null`.
  * @param {{ tool?: unknown, input?: unknown }} denial
  * @param {ReadonlySet<string>} groups  the two-word commands (`twoWordGroups`)
@@ -169,13 +170,15 @@ export function claudeSuggest(denial, groups) {
     return dir === '' ? null : `${tool}(//${dir}/**)`;
   }
   if (tool !== 'Bash') return neutral ?? `${tool}(*)`;
-  if (typeof input.command !== 'string' || input.command.trim() === '') return null;
-  const command = input.command;
-  if (/^[A-Za-z_][A-Za-z0-9_]*=\S*\s/.test(command)) return 'env:*';
-  if (command.startsWith('cd ')) return 'cd:*';
-  const twoWords = command.match(/^(\S+\s+\S+)/)?.[1];
-  if (twoWords !== undefined && groups.has(twoWords)) return `${twoWords}:*`;
-  return `${command.split(/\s/)[0]}:*`;
+  if (typeof input.command !== 'string') return null;
+  // Any run of whitespace parts two words, so `git  push`, `git\tpush` and ` git push` are one command.
+  const words = input.command.trim().split(/\s+/);
+  if (words[0] === '') return null;
+  if (words.length > 1 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) return 'env:*';
+  if (words[0] === 'cd') return 'cd:*';
+  const twoWords = words.slice(0, 2).join(' ');
+  if (words.length > 1 && groups.has(twoWords)) return `${twoWords}:*`;
+  return `${words[0]}:*`;
 }
 
 /**

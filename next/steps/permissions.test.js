@@ -66,6 +66,16 @@ test('twoWordGroups gives TWO_WORD_GENERIC and the two words of each allow and d
   assert.deepEqual([...twoWordGroups(contextOf({}, []))], TWO_WORD_GENERIC);
 });
 
+test('twoWordGroups joins the two words of a pattern with one space, whatever whitespace parts them', () => {
+  const ctx = contextOf(
+    {
+      'backlog/config/permissions.yaml': "allow: { 'gh  pr:*': true, \"kubectl\\tget:*\": true, ' npm ci :*': true }\n",
+    },
+    [],
+  );
+  assert.deepEqual([...twoWordGroups(ctx)], [...TWO_WORD_GENERIC, 'gh pr', 'kubectl get', 'npm ci']);
+});
+
 test('suggestedPattern asks the adapter of the line profile, and names a profile or an adapter that cannot suggest', () => {
   const ctx = contextOf(
     {

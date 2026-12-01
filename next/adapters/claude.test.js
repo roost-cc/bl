@@ -24,6 +24,7 @@ import {
   claudeCapacity,
   claudeScopeRules,
   claudeSession,
+  claudeSuggest,
   claudeTools,
   denialsOf,
   transcriptPath,
@@ -357,6 +358,34 @@ test('suggest gives the pattern of each kind of denial, with the two-word groups
   assert.deepEqual(claudeTools(['agent:spawn', 'plan:exit']), ['Agent', 'ExitPlanMode']);
   assert.equal(ADAPTERS.codex.suggest, undefined);
   assert.equal(ADAPTERS.replay.suggest, undefined);
+});
+
+test('claudeSuggest normalizes shell words before the group lookup: whitespace never changes a suggestion (F-157 review 1)', () => {
+  const groups = new Set(['git push']);
+  // [the command with one space, the pattern]; each command is also tried with other whitespace.
+  const cases = [
+    ['git push origin', 'git push:*'],
+    ['git push', 'git push:*'],
+    ['git status --short', 'git:*'],
+    ['make', 'make:*'],
+    ['FOO=1 make test', 'env:*'],
+    ['cd /tmp && ls', 'cd:*'],
+  ];
+  const variants = (/** @type {string} */ command) => [
+    command,
+    command.replaceAll(' ', '  '),
+    command.replaceAll(' ', '\t'),
+    command.replaceAll(' ', ' \n '),
+    ` ${command}`,
+    `\t${command}\n`,
+  ];
+  for (const [command, pattern] of cases) {
+    for (const variant of variants(command)) {
+      const denial = { tool: 'Bash', input: { command: variant } };
+      assert.equal(claudeSuggest(denial, groups), pattern, JSON.stringify(variant));
+      assert.equal(ADAPTERS.local.suggest?.(denial, groups), pattern, JSON.stringify(variant));
+    }
+  }
 });
 
 test('suggest gives null for a denial with no usable tool call, and never a wider pattern (F-157 review 1)', () => {

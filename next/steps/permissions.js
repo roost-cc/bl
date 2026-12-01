@@ -95,12 +95,16 @@ export const TWO_WORD_GENERIC = Object.freeze([
 
 /**
  * The two-word commands of `ctx` (F-157 D4): `TWO_WORD_GENERIC`, and the
- * `<a> <b>` of each pattern `<a> <b>:*` of the `allow` and `deny` sets.
+ * `<a> <b>` of each pattern `<a> <b>:*` of the `allow` and `deny` sets, with
+ * one space between the words, as `Adapter.suggest` joins them.
  * @param {{ config: Configuration }} ctx
  * @returns {Set<string>}
  */
 export function twoWordGroups(ctx) {
-  const found = [...grantedPatterns(ctx)].flatMap((pattern) => pattern.match(/^(\S+ \S+):\*$/)?.[1] ?? []);
+  const found = [...grantedPatterns(ctx)].flatMap((pattern) => {
+    const words = pattern.match(/^\s*(\S+)\s+(\S+)\s*:\*$/);
+    return words === null ? [] : `${words[1]} ${words[2]}`;
+  });
   return new Set([...TWO_WORD_GENERIC, ...found]);
 }
 
