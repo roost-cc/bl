@@ -13,15 +13,21 @@
  *    (`descendantsOf`), `--grep` the records whose `body` matches. Without
  *    `--all`, a closed record is left out; with `--id` it stays, because the
  *    caller named it.
- * 4. Order: by `id_prefix`, then `id_number` (D-434).
+ * 4. Gates: each kept record gets `gates`, the failing entries that hold a
+ *    `gated` or `gated before` item (`heldBy`, D3), and `[]` for every other
+ *    item. With `--no-gate-check`, no gate is evaluated and no record has
+ *    `gates`. An entry whose evaluation throws ends the command (D-496).
+ * 5. Order: by `id_prefix`, then `id_number` (D-434).
  *
  * The `--grep` regex, each `--type` and each `--under` id are checked before
  * any record is read.
  */
 
 import { engineRecord } from '../../engine/conditions.js';
+import { heldBy } from '../../engine/continuation.js';
 import { descendantsOf, graphValues } from '../../store/graphs.js';
-import { existingItem, itemType, listItems } from '../../store/items.js';
+import { readState } from '../../store/item-json.js';
+import { existingItem, itemDir, itemType, listItems } from '../../store/items.js';
 import { recordReader } from '../../store/record.js';
 import RECORD_SCHEMA from '../../config/schemas/record.schema.json' with { type: 'json' };
 
@@ -46,6 +52,23 @@ function grepRegex(value) {
  */
 const byId = (a, b) => (a.id_prefix < b.id_prefix ? -1 : a.id_prefix > b.id_prefix ? 1 : a.id_number - b.id_number);
 
+/**
+ * The record's `gates` (D3): the failing entries that hold the item, by the
+ * rule of `heldBy`, with no repos and no overrides; none for an item that is
+ * not `gated` or `gated before`.
+ * @param {import('../../engine/conditions.js').EngineContext} ctx
+ * @param {import('../../store/record.js').ItemRecord} record  a record of `engineRecord`
+ */
+async function gatesOf(ctx, record) {
+  const state = readState(ctx, /** @type {import('../../store/items.js').Item} */ (itemDir(ctx, record.item_id)));
+  return await heldBy(
+    ctx,
+    ctx.flowSet.flows[record.type],
+    /** @type {import('../../engine/run-state.js').State} */ (state),
+    record,
+  );
+}
+
 /** @type {import('./index.js').Op} */
 export const list = {
   args: {
@@ -54,9 +77,10 @@ export const list = {
     '--under': { nargs: '+', help: 'only the items below one of these items, at any depth' },
     '--all': { action: 'store_true', help: 'keep closed items too' },
     '--grep': { help: 'only the items whose index.md matches this JavaScript regex' },
+    '--no-gate-check': { action: 'store_true', help: 'evaluate no gate; the records have no gates' },
   },
   schema: RECORD_SCHEMA,
-  run: ({ id: ids, type: types, under, all, grep }, ctx) => {
+  run: async ({ id: ids, type: types, under, all, grep, no_gate_check: noGateCheck }, ctx) => {
     const regex = grep == null ? null : grepRegex(/** @type {string} */ (grep));
     const kept = types == null ? null : new Set(/** @type {string[]} */ (types).map((t) => itemType(ctx, t)));
     const graphs = graphValues(ctx);
@@ -69,7 +93,7 @@ export const list = {
       ? [...new Map(/** @type {string[]} */ (ids).map((i) => [existingItem(ctx, i).id, null])).keys()]
       : listItems(ctx).map((item) => item.id);
     const read = recordReader(ctx);
-    return candidates
+    const records = candidates
       .map((id) => engineRecord(ctx, ctx.flowSet, read(id)))
       .filter(
         (record) =>
@@ -77,7 +101,8 @@ export const list = {
           (below === null || below.has(record.item_id)) &&
           (named || all || !record.closed) &&
           (regex === null || regex.test(record.body)),
-      )
-      .sort(byId);
+      );
+    if (!noGateCheck) for (const record of records) record.gates = await gatesOf(ctx, record);
+    return records.sort(byId);
   },
 };

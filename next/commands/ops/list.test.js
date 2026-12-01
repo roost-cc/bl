@@ -104,6 +104,73 @@ test('bl-next list --type with an unknown type lists the item types; --under an 
 });
 
 // ---------------------------------------------------------------------------
+// gates (D3) and --no-gate-check
+// ---------------------------------------------------------------------------
+
+/** A gated story's held arrow: close's success, which sets done from implemented. */
+const GATED = { status: 'implemented', run: 'gated: done', held: { box: 'close', outcome: 'success' } };
+
+/**
+ * A backlog with a `list` line and these items: S-1 gated at done, with the open task T-1 under it
+ * and a dependency entry on T-1; S-2 gated before a box of the self_check subflow, whose entry
+ * gate fails; S-3 idle; and the step gate `stepGate` on that box.
+ */
+async function gatedBacklog(stepGate = 'true') {
+  const gates = `step_gates:\n  self_check: ['false']\n  test_unit: ['${stepGate}']\n`;
+  const ctx = engineBacklog({ 'gates.yaml': gates }, 'repos: {}\n', undefined, {
+    'config/commands.yaml': 'list: { op: list, help: list the items }\n',
+  });
+  await createItems(ctx, [
+    { type: 'story', state: GATED },
+    { type: 'story', state: { status: 'in_review', run: 'gated before: deliver/self_check/test_unit' } },
+    { type: 'story', state: OPEN },
+    { type: 'task', state: OPEN },
+  ]);
+  await setGraph(ctx, 'containment', { 'T-1': { parent: 'S-1' } });
+  await setGraph(ctx, 'dependency', { 'S-1': { done: [{ 'T-1': 'status == "done"' }] } });
+  return ctx;
+}
+
+test("bl-next list gives a gated item the failing entries of its status gate, a dependency entry's included", async () => {
+  const ctx = await gatedBacklog();
+  const [gated] = await records(ctx, ['--id', 'S-1']);
+  const gate = 'children("task").all(c, c.closed)';
+  assert.deepEqual(gated.gates, [
+    { entry: { condition: gate, class: 'expected' }, text: gate },
+    { entry: { item: 'T-1', expression: 'status == "done"' }, text: 'T-1: status == "done"' },
+  ]);
+  assert.deepEqual(checkValue(OPS.list.schema, gated), []);
+});
+
+test('bl-next list gives a gated before item the failing entries of its step gate with every entry gate', async () => {
+  const ctx = await gatedBacklog('1 == 2');
+  const [before] = await records(ctx, ['--id', 'S-2']);
+  assert.deepEqual(before.gates, [
+    { entry: 'false', text: 'false' },
+    { entry: '1 == 2', text: '1 == 2' },
+  ]);
+  assert.deepEqual(checkValue(OPS.list.schema, before), []);
+});
+
+test('bl-next list gives every other record gates: [], and with --no-gate-check no record has gates', async () => {
+  const ctx = await gatedBacklog();
+  const all = await records(ctx, []);
+  assert.deepEqual(
+    all.filter((record) => record.gates.length === 0).map((record) => record.item_id),
+    ['S-3', 'T-1'],
+  );
+  // A step gate that throws shows that --no-gate-check evaluates no gate.
+  const throwing = await gatedBacklog('attributes.owner == "bl"');
+  const unchecked = await records(throwing, ['--no-gate-check']);
+  assert.deepEqual(
+    unchecked.map((record) => record.item_id),
+    ['S-1', 'S-2', 'S-3', 'T-1'],
+  );
+  assert.ok(unchecked.every((record) => !('gates' in record)));
+  for (const record of unchecked) assert.deepEqual(checkValue(OPS.list.schema, record), [], record.item_id);
+});
+
+// ---------------------------------------------------------------------------
 // bl-next as a process: the --id command lines and their views, and an invalid --grep
 // ---------------------------------------------------------------------------
 
@@ -159,6 +226,18 @@ test('bl-next list --grep with an invalid regex exits 1 with one line that names
   const ctx = utopBacklog({ commands: COMMANDS });
   const { status, stdout, stderr } = await blNext(ctx, ['list', '--grep', '(']);
   assert.equal(stderr, 'bl-next: --grep: Invalid regular expression: /(/m: Unterminated group\n');
+  assert.equal(status, 1);
+  assert.equal(stdout, '');
+});
+
+test('bl-next list exits 1 with one line that names a gate entry whose evaluation throws', async () => {
+  const flows = { 'throws.yaml': 'step_gates:\n  test_unit: [\'attributes.owner == "bl"\']\n' };
+  const ctx = utopBacklog({ commands: COMMANDS, flows });
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'in_review', run: 'gated before: deliver/self_check/test_unit' } },
+  ]);
+  const { status, stdout, stderr } = await blNext(ctx, ['list']);
+  assert.equal(stderr, 'bl-next: attributes.owner == "bl": No such key: owner\n');
   assert.equal(status, 1);
   assert.equal(stdout, '');
 });
