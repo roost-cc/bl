@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { withEnv } from '../test/helpers/env.js';
 import { ESCAPE, recorder } from '../test/helpers/streams.js';
-import { formatValue, renderTable } from './table.js';
+import { formatValue, printedLine, renderTable } from './table.js';
 import { markdownTable } from './template.js';
 import { viewEnvironment } from './view-cel.js';
 
@@ -30,6 +30,19 @@ test('a record set prints one header line and aligned columns, joined by two spa
     renderTable(view, RECORDS, { env, width: null }),
     'ID    Points  Title\nS-1        3  A story\nS-22      13  Another story\n',
   );
+});
+
+test('printedLine gives the row of a record before truncation and padding, the cells joined with two spaces', () => {
+  const view = {
+    columns: [
+      column('id', 'ID', 'right', { indent: 'depth' }),
+      column('title', 'Title', 'left', { truncate: true, style: '"x"' }),
+      column('record.none', 'Empty'),
+    ],
+  };
+  const record = { id: 'S-1', title: 'A very long title\nover two lines', depth: 1 };
+  assert.equal(renderTable(view, [record], { env, width: 20 }), '   ID  Title   Empty\n  S-1  A ver…\n');
+  assert.equal(printedLine(view, record, env), '  S-1  A very long title over two lines');
 });
 
 test('justify aligns the header and the cells: left, right and center', () => {

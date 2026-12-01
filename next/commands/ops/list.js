@@ -28,6 +28,10 @@
  *    edge that holds a record of step 5. A tree item that the filters left
  *    out gets its record by steps 2 and 4.
  *
+ * The positional pattern is not the op's: the output layer keeps the records
+ * whose printed line through the command's `columns` view matches it, with
+ * `--json` too (D6).
+ *
  * The `--grep` regex, the `--where` and `--sort` expressions, each `--type`,
  * each `--under` id and the `--tree` id are checked before any record is read.
  */
@@ -222,6 +226,7 @@ function treeRecords(trees, { waits, waitedBy }, recordOf, order) {
 /** @type {import('./index.js').Op} */
 export const list = {
   args: {
+    pattern: { nargs: '?', help: 'only the records whose printed line matches this JavaScript regex' },
     '--id': { nargs: '+', help: 'only these items, closed or not' },
     '--type': { nargs: '+', help: 'only the items of these types' },
     '--under': { nargs: '+', help: 'only the items below one of these items, at any depth' },
@@ -236,6 +241,8 @@ export const list = {
       help: 'whole dependency trees, depth-first: of the selected items, or the one tree of this item',
     },
   },
+  // The output layer filters by the pattern over the printed line, and highlights its matches (D6, D-469).
+  pattern: 'pattern',
   schema: RECORD_SCHEMA,
   run: async (
     { id: ids, type: types, under, all, grep, no_gate_check: noGateCheck, where: whereExpr, sort, tree },

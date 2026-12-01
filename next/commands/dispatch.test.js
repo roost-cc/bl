@@ -597,7 +597,8 @@ test('with FORCE_COLOR=1, the Markdown form of {{#bl}} has no escape codes, wher
   const [markdown, page] = await withEnv(color, async () => {
     const outcome = await dispatch(['rows', '--flag', 'S'], context);
     await writeOutput({ command: 'rows', ...outcome, config: at.config, stdout: stream });
-    return [await runInProcess('rows --flag S', context), await runInProcess('page --flag S', context)];
+    // A template view takes no pattern; its own {{#bl}} line gives one.
+    return [await runInProcess('rows --flag S', context), await runInProcess('page', context)];
   });
   assert.match(chunks.join(''), ESCAPE);
   assert.doesNotMatch(markdown, ESCAPE);
@@ -650,6 +651,51 @@ test('dispatch_rejects_invalid_pattern_before_op_run: an invalid search pattern 
   assert.equal((await dispatch(['rows', '--flag', 'S-?'], context)).name, 'rows');
   assert.equal((await dispatch(['rows', '--flag', ''], context)).name, 'rows');
   assert.equal(runs, 2);
+});
+
+test('a search pattern given to a command with a template view or no view exits 2 and runs no op, with --json too', async () => {
+  let runs = 0;
+  const counted = { ...rows, pattern: 'flag', run: (args) => (runs++, rows.run(args)) };
+  const ops = Object.freeze({ ...BL_OPS, rows: counted });
+  const stderr = "bl-next NAME: error: a search pattern needs a columns view, and 'NAME' has none\n";
+  for (const [label, views, command, extra] of [
+    ['template view', BL_VIEWS, 'page', []],
+    ['template view, --json', BL_VIEWS, 'page', ['--json']],
+    ['no view', undefined, 'rows', []],
+    ['no view, --json', undefined, 'rows', ['--json']],
+  ]) {
+    const context = { ...fixture(BL_COMMANDS, { views }), ops };
+    assert.deepEqual(
+      await dispatch([command, '--flag', 'S', ...extra], context),
+      { status: 2, stdout: '', stderr: stderr.replaceAll('NAME', command) },
+      label,
+    );
+  }
+  assert.equal(runs, 0);
+  // With no pattern, the same commands run.
+  assert.equal((await dispatch(['page'], { ...fixture(BL_COMMANDS, { views: BL_VIEWS }), ops })).name, 'page');
+  assert.equal(runs, 1);
+});
+
+test('the search pattern keeps the records whose printed line matches, in the table, with --json and in {{#bl}}', async () => {
+  const ops = Object.freeze({ ...BL_OPS, rows: { ...rows, pattern: 'flag' } });
+  const context = { ...fixture(BL_COMMANDS, { views: BL_VIEWS }), ops };
+  const printed = async (argv) => {
+    const { stream, chunks } = recorder();
+    const outcome = /** @type {import('./dispatch.js').Run} */ (await dispatch(argv, context));
+    await writeOutput({ command: outcome.name, ...outcome, config: context.config, stdout: stream });
+    return chunks.join('');
+  };
+  // `a|b c` is the second record's printed title; `S-2  a` spans the gap between its two cells.
+  for (const flag of ['a\\|b', '^S-2  a']) {
+    assert.equal(await printed(['rows', '--flag', flag]), 'ID   Title\nS-2  a|b c\n', flag);
+    assert.equal(await printed(['rows', '--flag', flag, '--json']), '{"id":"S-2","title":"a|b\\nc"}\n', flag);
+    assert.equal(
+      await runInProcess(`rows --flag '${flag}'`, context),
+      '| ID | Title |\n| :-- | --: |\n| S-2 | a\\|b c |\n',
+      flag,
+    );
+  }
 });
 
 test('template_bl_rejects_recursive_commands: a {{#bl}} line that runs a command of its own chain fails before its op runs', async () => {

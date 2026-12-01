@@ -126,14 +126,29 @@ function columnWidths(columns, rows, width) {
  * @returns {string[][]}
  */
 export function tableCells(columns, records, env) {
-  return records.map((record) => {
-    const vars = recordVars(record);
-    return columns.map((column) => {
-      const indent = column.indent === undefined ? '' : indentOf(evaluate(env, column.indent, vars));
-      return oneLine(indent + formatValue(evaluate(env, column.field, vars)));
-    });
+  return records.map((record) => rowCells(columns, record, env));
+}
+
+/** The cells of one record through `columns`, as `tableCells` gives them. */
+function rowCells(columns, record, env) {
+  const vars = recordVars(record);
+  return columns.map((column) => {
+    const indent = column.indent === undefined ? '' : indentOf(evaluate(env, column.indent, vars));
+    return oneLine(indent + formatValue(evaluate(env, column.field, vars)));
   });
 }
+
+/**
+ * The printed line of a record through a `columns` view (F-150 D6): its row
+ * as `renderTable` builds it, before truncation and padding and with no
+ * style, the cells joined with the table's gap. The search pattern filters
+ * the records over it (D-433).
+ * @param {{ columns: Column[] }} view
+ * @param {unknown} record
+ * @param {Environment} env  the view environment of the command's op
+ * @returns {string}
+ */
+export const printedLine = (view, record, env) => rowCells(view.columns, record, env).join(GAP).trimEnd();
 
 /**
  * The styles of a record set's cells (D8): for each record, each column's

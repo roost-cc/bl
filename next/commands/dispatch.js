@@ -20,7 +20,7 @@ import { pointerToken } from '../config/files.js';
 import { checkNotifications, pluginFaults, stageFaults } from '../engine/flow-set.js';
 import { addArgs } from './args.js';
 import { ENTRY_RECORD_SCHEMA, entryArgs, entryOp } from './entry.js';
-import { markdownForm, matchOf } from './output.js';
+import { commandView, markdownForm, matchOf } from './output.js';
 import { colorScheme, refusedFormats } from './style.js';
 import { suggest } from './suggest.js';
 import { viewEnvironment } from './view-cel.js';
@@ -275,7 +275,8 @@ export function entryArgFaults(config, flowSet) {
 /**
  * Parse `argv` and run its command (D3 steps 2 to 6). A line's `args` go
  * before the caller's arguments, as a git alias does. A search pattern that
- * is not a valid RegExp (`matchOf`) is a usage error, before the op runs.
+ * is not a valid RegExp (`matchOf`), or one given to a command whose view is
+ * not a `columns` view, is a usage error, before the op runs.
  * @param {string[]} argv  the arguments after the program name
  * @param {Context} options
  *   `config` has passed `startFaults` with `ops`
@@ -317,11 +318,16 @@ export async function dispatch(argv, { ops, ...ctx }) {
     ];
     return usageError(lines.join(''));
   }
+  let match;
   try {
-    matchOf(op, args);
+    match = matchOf(op, args);
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     return usageError(`${PROG} ${name}: error: ${error.message}\n`);
+  }
+  // The pattern filters over the printed line of a `columns` view (F-150 D6), with `--json` too.
+  if (match !== undefined && commandView(name, config)?.columns === undefined) {
+    return usageError(`${PROG} ${name}: error: a search pattern needs a columns view, and '${name}' has none\n`);
   }
   return { name, op, args, result: await op.run(args, ctx) };
 }

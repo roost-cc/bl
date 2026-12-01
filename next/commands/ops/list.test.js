@@ -388,6 +388,65 @@ test('bl-next tree prints each child indented two spaces per level through a vie
   assert.equal((await blNext(ctx, ['tree', 'S-3'])).stdout, 'ID\nS-1\n  S-2\n    S-3\n');
 });
 
+test('bl-next list <pattern> prints the rows whose printed line matches, highlighted; --json and {{#bl}} keep the same records', async () => {
+  const commands = `${COMMANDS}page: { op: list, help: a page }\n`;
+  const views = `list:
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false }
+    - { field: title, header: Title, justify: left, truncate: false }
+page: { records_template: "{{#bl}}list 'y 2'{{/bl}}" }
+`;
+  const ctx = utopBacklog({ commands, files: { 'config/views.yaml': views } });
+  await createItems(ctx, [
+    { type: 'story', state: OPEN },
+    { type: 'story', state: OPEN },
+    { type: 'story', state: OPEN },
+  ]);
+  const printed = async (/** @type {string[]} */ argv, /** @type {Record<string, string|undefined>} */ env = {}) => {
+    const home = dirname(ctx.backlogDir);
+    const extra = { BL_BACKLOG_DIR: ctx.backlogDir, PATH: fakeAgentPath('claude', 'codex'), ...env };
+    const { status, stdout, stderr } = await spawnToFiles(process.execPath, [WITH_UTOP_STEPS, ...argv], {
+      cwd: home,
+      env: blNextEnv(home, extra),
+    }).closed;
+    assert.equal(stderr, '', argv.join(' '));
+    assert.equal(status, 0, argv.join(' '));
+    return stdout;
+  };
+  const plain = { NO_COLOR: '1', FORCE_COLOR: undefined };
+  // With no pattern, every row; the pattern matches over the whole line, across the gap of two cells.
+  assert.equal(await printed(['list'], plain), 'ID   Title\nS-1  story 1\nS-2  story 2\nS-3  story 3\n');
+  assert.equal(await printed(['list', 'y 2'], plain), 'ID   Title\nS-2  story 2\n');
+  assert.equal(await printed(['list', '2  s'], plain), 'ID   Title\nS-2  story 2\n');
+  assert.equal(await printed(['list', 'nothing'], plain), 'ID  Title\n');
+  assert.equal(
+    await printed(['list', 'y 2'], { FORCE_COLOR: '1', NO_COLOR: undefined }),
+    'ID   Title\nS-2  stor\x1b[1my 2\x1b[22m\n',
+  );
+  const json = (await printed(['list', 'y 2', '--json']))
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line).item_id);
+  assert.deepEqual(json, ['S-2']);
+  assert.equal(await printed(['page'], plain), '| ID | Title |\n| :-- | :-- |\n| S-2 | story 2 |\n');
+});
+
+test('bl-next list <pattern> with no columns view is a usage error before the op runs', async () => {
+  const commands = `${COMMANDS}titles: { op: list, help: the titles }\n`;
+  const views = `${VIEWS}titles: { template: "{{title}}" }\n`;
+  const ctx = utopBacklog({ commands, files: { 'config/views.yaml': views } });
+  for (const argv of [
+    ['list', 'S-1'],
+    ['titles', 'S-1'],
+    ['titles', 'S-1', '--json'],
+  ]) {
+    const { status, stdout, stderr } = await blNext(ctx, argv);
+    assert.match(stderr, /^bl-next \w+: error: a search pattern needs a columns view, and '\w+' has none\n$/, argv[0]);
+    assert.equal(status, 2, argv[0]);
+    assert.equal(stdout, '', argv[0]);
+  }
+});
+
 test('bl-next list --grep with an invalid regex exits 1 with one line that names --grep', async () => {
   const ctx = utopBacklog({ commands: COMMANDS });
   const { status, stdout, stderr } = await blNext(ctx, ['list', '--grep', '(']);
