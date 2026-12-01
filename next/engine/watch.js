@@ -5,9 +5,10 @@
  * a run's state file.
  *
  * `watchItem` reads `state.json` every `pollMs`. When its `session` (`box`,
- * `profile`, `id`) is another one than the session it follows, it ends that
- * follow once its last events are given, gives a `box` record, and follows
- * the new session through `followSession` (`steps/agent.js`). Only the first
+ * `profile`, `id`) is another one than the session it follows, or is gone,
+ * it ends that follow once its last events are given. For a new session, it
+ * gives a `box` record and follows the session through `followSession`
+ * (`steps/agent.js`). Only the first
  * session can have started before the watch, so only it starts with the last
  * `FOLLOW_LAST` events; every later one is followed from its start. When no
  * process holds the item lock or the item's session lock, the watch ends the
@@ -110,20 +111,24 @@ export async function* watchItem(ctx, id, { fromStart = false, pollMs = WATCH_PO
     };
   };
 
+  // Whether the watch followed a session already: every later one is followed from its start.
+  let followedOne = false;
   try {
     for (let first = true; ; first = false) {
       const holding = held();
       const state = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
       const { session } = state;
+      // A session that `state.json` replaced or cleared ends its follow, once its last events are given.
+      if (current !== null && (session === undefined || !sameSession(session, current.session))) {
+        await current.stop();
+        current = null;
+        yield* queue.take();
+      }
       // At the start, an item that no process holds gives only the end record.
-      if ((holding || !first) && session !== undefined && !sameSession(session, current?.session)) {
-        const followed = current !== null;
-        if (current !== null) {
-          await current.stop();
-          yield* queue.take();
-        }
+      if ((holding || !first) && session !== undefined && current === null) {
         yield { kind: 'box', box: session.box, profile: session.profile, session: session.id };
-        current = follow(session, followed || fromStart);
+        current = follow(session, followedOne || fromStart);
+        followedOne = true;
       }
       if (!holding) {
         if (current !== null) await current.stop();

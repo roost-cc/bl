@@ -137,6 +137,43 @@ test('a session that starts and ends between two polls is still given, before th
   ]);
 });
 
+test('watchItem stops the follow when state.json clears the session, and follows a later session from its start (F-157 review 1)', async () => {
+  const { ctx, id, say, setState } = await watchBacklog();
+  const polls = () => new Promise((resolve) => setTimeout(resolve, POLL_MS * 5));
+  say('sess-1', ['before']);
+  await setState('active: refine', 'sess-1');
+  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const watch = watching(ctx, id);
+  try {
+    await watch.until(2);
+    // Cleared: the follow ends, so a later message of the cleared session is not given.
+    await setState('active: refine', null);
+    await polls();
+    say('sess-1', ['after clear']);
+    await polls();
+    // A later session after the gap, at another box, whose transcript already holds a message.
+    say('sess-2', ['two 1']);
+    await setState('active: implement', 'sess-2');
+    await watch.until(4);
+    // A change of box with a new session, with no gap.
+    say('sess-3', ['three 1']);
+    await setState('active: review', 'sess-3');
+    await watch.until(6);
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  assert.deepEqual(watch.seen, [
+    { kind: 'box', box: 'refine', profile: 'worker', session: 'sess-1' },
+    ...said(['before']),
+    { kind: 'box', box: 'implement', profile: 'worker', session: 'sess-2' },
+    ...said(['two 1']),
+    { kind: 'box', box: 'review', profile: 'worker', session: 'sess-3' },
+    ...said(['three 1']),
+    { kind: 'end', run: 'interrupted: review' },
+  ]);
+});
+
 test('a follow that throws gives one warning line, and the watch goes on to the next session', async () => {
   const { ctx, id, say, setState } = await watchBacklog();
   await setState('active: refine', 'sess-0', 'gone');
