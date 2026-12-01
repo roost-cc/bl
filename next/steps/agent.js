@@ -30,17 +30,20 @@
  *   A2), with `inSessionDir` and `renderPrompt`.
  * - `plainSession` runs one interactive session with no item, outcome schema
  *   or session directory, for `bl session` (F-157 D3).
+ * - `followSession` reads an item's session through its adapter's `follow`,
+ *   in `sessionCwd` and the newest session directory of the item
+ *   (`sessionDirOf`), for `watch` (F-157 D5).
  * - `checkAgentBoxes` finds, at start, each name in an `agent` or `wait` box
  *   that the configuration does not have.
  */
 
-import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'fs';
+import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { adapterOf } from '../adapters/index.js';
 import { AGENT_OUTCOMES } from '../config/load.js';
 import { localeOf, surfaceOf, variantPartial } from '../config/locale.js';
 import { renderAsync } from '../config/template.js';
-import { makeStagingDir } from '../lib/staging.js';
+import { makeStagingDir, STAGING_DIR } from '../lib/staging.js';
 import { warn } from '../lib/stderr.js';
 import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
@@ -105,9 +108,18 @@ export function fileFor(value, type, what, box) {
 }
 
 /**
- * The `AgentRun` that `runSession` gives the adapter: the session runs in the
- * first repo's worktree, or in the backlog root when the item has no repo
- * context (Decision A1), with the permission set of `permissionsOf` (F-154 D3).
+ * The directory an item's sessions run in: the first repo's worktree, or the
+ * backlog root when the item has no repo context (F-141 Decision A1).
+ * `agentRunOf` and `followSession` both take it, so `watch` reads the
+ * transcript of the directory the session ran in (F-157 D5).
+ * @param {StepContext} ctx
+ * @returns {string}
+ */
+export const sessionCwd = (ctx) => ctx.repos[0]?.worktree_path ?? ctx.backlogDir;
+
+/**
+ * The `AgentRun` that `runSession` gives the adapter: the session runs in
+ * `sessionCwd`, with the permission set of `permissionsOf` (F-154 D3).
  * Its effort level is the box's `effort`, else the item's `effort` attribute,
  * else `null` (F-154, Decision A2). A session with no item (`plainSession`)
  * takes `session` as the name of its process scope (F-157 D3).
@@ -126,7 +138,7 @@ export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaP
     schemaPath,
     resultPath,
     effort: effort ?? /** @type {string|undefined} */ (ctx.record.effort) ?? null,
-    cwd: ctx.repos[0]?.worktree_path ?? ctx.backlogDir,
+    cwd: sessionCwd(ctx),
     backlogDir: ctx.backlogDir,
     permissions: { allow, deny },
     dirs: { read, write },
@@ -139,18 +151,27 @@ export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaP
 }
 
 /**
- * Make a session's directory under `<backlog>/.bl/tmp/` and write the outcome
- * schema `schemaName` of `config/schemas/` into it (F-154, Decision A3), so
- * that the prompt can name both paths before the session starts. The caller
- * removes `dir` when it is done; when the schema cannot be written, this
- * function removes `dir` (`removeSessionDir`) before it throws.
+ * The `mkdtemp` prefix of the session directories of the item `id`:
+ * `agent-<id>-` (F-157 Decision A2).
+ * @param {string} id
+ */
+const sessionDirPrefix = (id) => `agent-${id}-`;
+
+/**
+ * Make a session's directory `<backlog>/.bl/tmp/agent-<item id>-XXXXXX` and
+ * write the outcome schema `schemaName` of `config/schemas/` into it (F-154,
+ * Decision A3), so that the prompt can name both paths before the session
+ * starts. The name carries the item's id, so `watch` finds the directory
+ * (`sessionDirOf`, F-157 Decision A2). The caller removes `dir` when it is
+ * done; when the schema cannot be written, this function removes `dir`
+ * (`removeSessionDir`) before it throws.
  * @param {StepContext} ctx
  * @param {string} schemaName
  * @returns {SessionPaths}
  */
 export function prepareSession(ctx, schemaName) {
   const outcomeSchema = /** @type {import('../config/load.js').OutcomeSchema} */ (ctx.config.schema(schemaName));
-  const dir = makeStagingDir(ctx.backlogDir, 'agent-');
+  const dir = makeStagingDir(ctx.backlogDir, sessionDirPrefix(/** @type {string} */ (ctx.id)));
   const schemaPath = join(dir, schemaName);
   try {
     writeFileSync(schemaPath, JSON.stringify(outcomeSchema.schema));
@@ -173,6 +194,54 @@ function removeSessionDir(dir) {
   } catch (e) {
     warn(`bl did not remove the session directory ${dir}: ${/** @type {Error} */ (e).message}`);
   }
+}
+
+/**
+ * The newest session directory of the item `id` (`prepareSession`), by its
+ * modification time, or `null` when there is none (F-157 Decision A2).
+ * @param {StepContext} ctx
+ * @param {string} id
+ * @returns {string|null}
+ */
+export function sessionDirOf(ctx, id) {
+  const staging = join(ctx.backlogDir, STAGING_DIR);
+  const prefix = sessionDirPrefix(id);
+  // `mkdtemp` adds six characters, so the id `S-1` does not take `agent-S-1-2-XXXXXX`.
+  const ours = (/** @type {string} */ name) => name.startsWith(prefix) && name.length === prefix.length + 6;
+  let entries;
+  try {
+    entries = readdirSync(staging, { withFileTypes: true });
+  } catch (e) {
+    if (/** @type {NodeJS.ErrnoException} */ (e).code === 'ENOENT') return null;
+    throw e;
+  }
+  let newest = null;
+  let newestAt = -Infinity;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !ours(entry.name)) continue;
+    const dir = join(staging, entry.name);
+    const at = statSync(dir, { throwIfNoEntry: false })?.mtimeMs;
+    if (at !== undefined && at > newestAt) [newest, newestAt] = [dir, at];
+  }
+  return newest;
+}
+
+/**
+ * Follow the session `session` of the item of `ctx`, as `state.json` keeps
+ * it: the adapter of its profile reads its messages and tool calls
+ * (`Adapter.follow`) in `sessionCwd` and the item's newest session directory
+ * (`sessionDirOf`). `watch` calls it (F-157 D5).
+ * @param {StepContext} ctx
+ * @param {{ profile: string, id: string|null }} session
+ * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} options
+ * @returns {AsyncIterable<import('../adapters/index.js').FollowEvent>}
+ * @throws {Error} when `config/agents.yaml` has no profile `session.profile`
+ */
+export function followSession(ctx, { profile, id }, options) {
+  const entry = profileOf(ctx.config, profile);
+  if (entry === undefined) throw new Error(`the profile ${profile} is not in config/agents.yaml`);
+  const dir = sessionDirOf(ctx, /** @type {string} */ (ctx.id));
+  return adapterOf(entry).follow({ profile: entry, id, cwd: sessionCwd(ctx), dir }, options);
 }
 
 /**

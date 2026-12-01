@@ -7,8 +7,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
-import { delimiter, join } from 'path';
+import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'fs';
+import { basename, delimiter, dirname, join } from 'path';
+import { transcriptPath } from '../adapters/claude.js';
+import { EVENTS_FILE } from '../adapters/codex.js';
 import { KINDS } from '../config/kinds.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
@@ -24,10 +26,13 @@ import {
   agentRunOf,
   checkAgentBoxes,
   EFFORT_LEVELS,
+  followSession,
   plainSession,
   prepareSession,
   renderPrompt,
   runSession,
+  sessionCwd,
+  sessionDirOf,
 } from './agent.js';
 import { STEPS } from './index.js';
 
@@ -208,11 +213,13 @@ test('the with schema takes an effort of EFFORT_LEVELS only', () => {
   assert.deepEqual(lines('huge'), [`${at}/effort: enum: must be equal to one of the allowed values`]);
 });
 
-test('prepareSession writes the schema into a new directory, and removes the directory when the write fails', () => {
+test('prepareSession writes the schema into a new directory named after the item, and removes the directory when the write fails', () => {
   const backlogDir = mkTempDir('bl-prepare-');
   const ctx = (/** @type {unknown} */ schema) =>
-    /** @type {any} */ ({ backlogDir, config: { schema: () => ({ schema }) } });
+    /** @type {any} */ ({ backlogDir, id: 'S-7', config: { schema: () => ({ schema }) } });
   const paths = prepareSession(ctx({ type: 'object' }), 's.json');
+  assert.equal(dirname(paths.dir), join(backlogDir, '.bl', 'tmp'));
+  assert.match(basename(paths.dir), /^agent-S-7-[A-Za-z0-9]{6}$/);
   assert.deepEqual(JSON.parse(readFileSync(paths.schemaPath, 'utf8')), { type: 'object' });
   assert.equal(paths.resultPath, join(paths.dir, 'result.json'));
   rmSync(paths.dir, { recursive: true });
@@ -226,7 +233,7 @@ test('prepareSession writes the schema into a new directory, and removes the dir
 
 test('prepareSession_keeps_write_error_when_cleanup_fails: when the directory cannot be removed after the schema write fails, the write error stands and a warning names the directory', () => {
   const backlogDir = mkTempDir('bl-prepare-');
-  const ctx = /** @type {any} */ ({ backlogDir, config: { schema: () => ({ schema: { n: 1n } }) } });
+  const ctx = /** @type {any} */ ({ backlogDir, id: 'S-7', config: { schema: () => ({ schema: { n: 1n } }) } });
   const restore = failSessionRemoval();
   try {
     const { chunks } = stderrOf(() => assert.throws(() => prepareSession(ctx, 's.json'), TypeError));
@@ -422,4 +429,82 @@ test('renderPrompt gives p for an adapter and a locale that no variant names', a
   const paths = { dir: '/d', schemaPath: '/d/s.json', resultPath: '/d/result.json' };
   assert.equal(await renderPrompt(ctx, args, {}, { paths, profile: { adapter: 'codex' } }), 'plain');
   assert.equal(await renderPrompt(ctx, args, {}, { paths, profile: { adapter: 'replay' } }), 'replay de_CH');
+});
+
+// F-157 D5, Decision A2: `watch` finds an item's session through the directory's name and `sessionCwd`.
+test("sessionCwd is the first repo's worktree, else the backlog root", () => {
+  const utop = tempRepo('utop');
+  assert.equal(sessionCwd(/** @type {any} */ ({ backlogDir: '/b', repos: [utop] })), utop.worktree_path);
+  assert.equal(sessionCwd(/** @type {any} */ ({ backlogDir: '/b', repos: [] })), '/b');
+});
+
+test('sessionDirOf gives the newest session directory of the item, or null; another item never matches', () => {
+  const backlogDir = mkTempDir('bl-session-dir-');
+  const ctx = /** @type {any} */ ({ backlogDir, id: 'S-1', config: { schema: () => ({ schema: {} }) } });
+  assert.equal(sessionDirOf(ctx, 'S-1'), null, 'no .bl/tmp yet');
+  const older = prepareSession(ctx, 's.json').dir;
+  const newer = prepareSession(ctx, 's.json').dir;
+  utimesSync(older, new Date('2026-11-30T10:00:00Z'), new Date('2026-11-30T10:00:00Z'));
+  utimesSync(newer, new Date('2026-11-30T11:00:00Z'), new Date('2026-11-30T11:00:00Z'));
+  // Directories of the items S-12 and S-1-2, made later, are not S-1's.
+  prepareSession({ ...ctx, id: 'S-12' }, 's.json');
+  prepareSession({ ...ctx, id: 'S-1-2' }, 's.json');
+  assert.equal(sessionDirOf(ctx, 'S-1'), newer);
+  utimesSync(older, new Date('2026-11-30T12:00:00Z'), new Date('2026-11-30T12:00:00Z'));
+  assert.equal(sessionDirOf(ctx, 'S-1'), older);
+  assert.equal(sessionDirOf(ctx, 'S-9'), null);
+});
+
+/** A step context of the item S-1 with no repo, whose agents.yaml holds `agents`. */
+function followCtx(/** @type {string} */ agents) {
+  const dirs = fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
+    'backlog/config/agents.yaml': agents,
+  });
+  return /** @type {any} */ ({
+    config: load(
+      dirs,
+      KINDS.filter((kind) => ['backlog', 'agents'].includes(kind.name)),
+    ),
+    backlogDir: dirs.backlogDir,
+    repos: [],
+    id: 'S-1',
+    record: {},
+  });
+}
+
+/** Every event of a follow, read once. */
+const readOnce = async (/** @type {any} */ ctx, /** @type {{ profile: string, id: string|null }} */ session) => {
+  const controller = new AbortController();
+  controller.abort();
+  return await Array.fromAsync(followSession(ctx, session, { fromStart: true, signal: controller.signal }));
+};
+
+test("followSession reads a claude session's transcript in sessionCwd, and a codex session's events in the item's newest directory", async () => {
+  const env = { CLAUDE_CONFIG_DIR: mkTempDir('bl-follow-claude-') };
+  const ctx = followCtx(`worker: { adapter: claude, env: ${JSON.stringify(env)} }\ncodex: { adapter: codex }\n`);
+  const transcript = transcriptPath(env, ctx.backlogDir, 'sess-1');
+  mkdirSync(dirname(transcript), { recursive: true });
+  const said = { type: 'assistant', message: { content: [{ type: 'text', text: 'hello' }] } };
+  writeFileSync(transcript, `${JSON.stringify(said)}\n`);
+  assert.deepEqual(
+    (await readOnce(ctx, { profile: 'worker', id: 'sess-1' })).map((e) => e.text),
+    ['hello'],
+  );
+  // A codex session: no session directory yet gives nothing; then the newest directory's events.
+  assert.deepEqual(await readOnce(ctx, { profile: 'codex', id: 't-1' }), []);
+  const dir = prepareSession({ ...ctx, config: { schema: () => ({ schema: {} }) } }, 's.json').dir;
+  const message = { type: 'item.completed', item: { id: 'i1', type: 'agent_message', text: 'from codex' } };
+  writeFileSync(join(dir, EVENTS_FILE), `${JSON.stringify(message)}\n`);
+  assert.deepEqual(
+    (await readOnce(ctx, { profile: 'codex', id: 't-1' })).map((e) => e.text),
+    ['from codex'],
+  );
+});
+
+test('followSession of a profile that config/agents.yaml does not have throws, naming it', () => {
+  const ctx = followCtx('worker: { adapter: replay }\n');
+  assert.throws(() => followSession(ctx, { profile: 'gone', id: 'x' }, {}), {
+    message: 'the profile gone is not in config/agents.yaml',
+  });
 });
