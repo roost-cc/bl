@@ -6,6 +6,7 @@
  * prints them. F-138 registers no op: each later feature adds one line here.
  */
 
+import { allow } from './allow.js';
 import { capacity } from './capacity.js';
 import { force } from './force.js';
 import { outcome } from './outcome.js';
@@ -25,6 +26,8 @@ import { stop } from './stop.js';
  *   this process (`blIn`); the flow runner gives it to steps (F-141 D5)
  * @property {string} [tty]  the terminal of an interactive op, `/dev/tty` by default; a test seam
  *   (`session`, F-157 D3)
+ * @property {import('stream').Readable} [stdin]  the answers of an op that asks, `process.stdin` by
+ *   default; a test seam (`allow`, F-157 D4)
  */
 
 /**
@@ -42,4 +45,4 @@ import { stop } from './stop.js';
  */
 
 /** @type {Readonly<Record<string, Op>>} op name → op */
-export const OPS = Object.freeze({ capacity, force, outcome, resume, session, sign, stop });
+export const OPS = Object.freeze({ allow, capacity, force, outcome, resume, session, sign, stop });
