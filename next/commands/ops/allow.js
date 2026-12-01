@@ -80,7 +80,7 @@ export const allow = {
     const names = records.flatMap(({ added }) => added ?? []);
     if (names.length === 0) return records;
     // The `+` lines follow the write: a write that fails throws, and nothing says a pattern was added.
-    const path = addOperatorEntries(operatorDir(), 'permissions', 'allow', names);
+    const path = await addOperatorEntries(operatorDir(), 'permissions', 'allow', names);
     for (const name of names) info(`  + ${name}`);
     info(`added ${names.length} to ${path}`);
     return records;

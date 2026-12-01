@@ -8,7 +8,11 @@
  * deadline (F-105 A3) and its own outcome on a timeout.
  */
 
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { release, tryLock } from './kernel-lock.js';
+import { warn } from './stderr.js';
 
 /** How long the backlog lock and the spec lock wait for a live holder (F-104 D2). */
 export const LOCK_WAIT_MS = 60_000;
@@ -73,5 +77,35 @@ export async function awaitLock(name, take, { deadlineMs, pollMs, announce, slee
     const left = deadlineMs == null ? pollMs : deadlineMs - (Date.now() - start);
     if (left <= 0) throw new LockWaitTimeout(name, got.holder, deadlineMs);
     await sleep(Math.min(pollMs, left));
+  }
+}
+
+/** How often a wait for a file's lock tries again, in ms: a holder keeps it for one read and one write. */
+const FILE_LOCK_POLL_MS = 20;
+
+/**
+ * Run `fn` under the lock file `lock` (`tryLock`; its directory is made when
+ * missing), and release the lock when `fn` returns or throws. A caller that
+ * reads a shared file, changes it and writes it back runs those steps in
+ * `fn`, so two callers in two processes never change it at the same time
+ * (F-157 review 2). A wait for another holder prints one line on stderr and
+ * ends after `LOCK_WAIT_MS` with a `LockWaitTimeout`.
+ * @template T
+ * @param {string} lock  the lock file's path
+ * @param {string} info  one line that says what the lock guards
+ * @param {() => T} fn
+ * @returns {Promise<T>}
+ */
+export async function withFileLock(lock, info, fn) {
+  mkdirSync(dirname(lock), { recursive: true });
+  const { taken } = await awaitLock(lock, () => tryLock(lock, info), {
+    deadlineMs: LOCK_WAIT_MS,
+    pollMs: FILE_LOCK_POLL_MS,
+    announce: warn,
+  });
+  try {
+    return fn();
+  } finally {
+    release(taken);
   }
 }

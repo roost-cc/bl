@@ -39,8 +39,7 @@ import {
 import { basename, dirname, join, resolve } from 'path';
 import { git } from '../lib/child.js';
 import { followJsonl, oneLine } from '../lib/follow.js';
-import { release, tryLock } from '../lib/kernel-lock.js';
-import { LOCK_WAIT_MS, awaitLock } from '../lib/lock-wait.js';
+import { withFileLock } from '../lib/lock-wait.js';
 import { isWithin } from '../lib/real-path.js';
 import { STAGING_DIR } from '../lib/staging.js';
 import { warn } from '../lib/stderr.js';
@@ -257,25 +256,14 @@ export async function addPrefixRules(run) {
   try {
     mkdirSync(dirname(path), { recursive: true });
     const target = resolvedFile(path);
-    const lock = `${target}.lock`;
-    const { taken } = await awaitLock(lock, () => tryLock(lock, 'codex prefix rules'), {
-      deadlineMs: LOCK_WAIT_MS,
-      pollMs: PREFIX_LOCK_POLL_MS,
-      announce: warn,
-    });
-    try {
+    await withFileLock(`${target}.lock`, 'codex prefix rules', () => {
       const merged = mergeCodexPrefixRules(existsSync(target) ? readFileSync(target, 'utf8') : '', prefixes);
       if (merged.added > 0) replaceFile(target, merged.text);
-    } finally {
-      release(taken);
-    }
+    });
   } catch (e) {
     process.stderr.write(`could not add codex's approved command prefixes to ${path}: ${e.message}\n`);
   }
 }
-
-/** How often a wait for the prefix rules' lock tries again, in ms: a holder keeps it for one read and one write. */
-const PREFIX_LOCK_POLL_MS = 20;
 
 /**
  * The file that `path` resolves to: through a symlink to the file, and
