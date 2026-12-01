@@ -111,7 +111,8 @@ export function twoWordGroups(ctx) {
  * @param {{ profile?: unknown, tool?: unknown, input?: unknown }} line
  * @param {ReadonlySet<string>} groups  the two-word commands (`twoWordGroups`)
  * @returns {string}
- * @throws {Error} when `config/agents.yaml` does not define the profile, or its adapter suggests nothing
+ * @throws {Error} when `config/agents.yaml` does not define the profile, its adapter suggests
+ *   nothing, or the line holds no tool call that a pattern can allow
  */
 export function suggestedPattern(ctx, line, groups) {
   const name = String(line.profile);
@@ -119,6 +120,9 @@ export function suggestedPattern(ctx, line, groups) {
   if (profile === undefined) throw new Error(`the profile '${name}' is not in config/agents.yaml`);
   const { suggest } = adapterOf(profile);
   if (suggest === undefined) throw new Error(`the ${profile.adapter} adapter suggests no pattern`);
-  const input = line.input !== null && typeof line.input === 'object' ? line.input : {};
-  return suggest({ tool: String(line.tool), input }, groups);
+  const pattern = suggest({ tool: line.tool, input: line.input }, groups);
+  if (pattern === null) throw new Error('the line holds no tool call that a pattern can allow');
+  return pattern;
 }
+
+export { patternFault } from '../adapters/patterns.js';

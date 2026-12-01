@@ -6,7 +6,8 @@
  * For each suggestion of the log (`allowSuggestions`), the op writes the
  * example and the pattern on stderr and reads one answer line: `a` adds the
  * pattern, `m` reads a pattern to add in its place, and anything else skips
- * it. The added patterns go under `allow` of the operator's file
+ * it. A typed pattern that is not a pattern (`patternFault`) is skipped with
+ * its fault. The added patterns go under `allow` of the operator's file
  * (`addOperatorEntries`), which every later session reads through
  * `permissionsOf`. The op gives one record per suggestion. With `--clear`, it
  * deletes the log and gives no records.
@@ -15,7 +16,7 @@
 import { createInterface } from 'readline';
 import { operatorDir } from '../../config/files.js';
 import { addOperatorEntries } from '../../config/operator-file.js';
-import { allowSuggestions, clearDenials, DENIALS_FILE } from '../../engine/allow.js';
+import { allowSuggestions, clearDenials, DENIALS_FILE, patternFault } from '../../engine/allow.js';
 import { info } from '../../lib/stderr.js';
 
 /** The record: a suggestion, and the pattern added for it, or `null`. */
@@ -65,7 +66,9 @@ export const allow = {
         info(`  suggested: ${pattern}  (${count} ${count === 1 ? 'denial' : 'denials'})`);
         const answer = await ask('  [a]dd / [m]odify / [s]kip? ');
         let added = answer === 'a' ? pattern : answer === 'm' ? await ask('  pattern: ') : '';
-        added ||= null;
+        const fault = answer === 'm' && added !== '' ? patternFault(added) : null;
+        if (fault !== null) info(`  ${fault}`);
+        added = fault === null && added !== '' ? added : null;
         info(added === null ? '  - skipped' : `  + ${added}`);
         records.push({ pattern, example, count, added });
       }

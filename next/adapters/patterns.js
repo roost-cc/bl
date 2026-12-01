@@ -45,6 +45,22 @@ export function toolRule(p) {
 }
 
 /**
+ * Why `p` is not a CLI-neutral pattern, or `null` when it is one (F-157 D4).
+ * A pattern is not empty and has no space at its ends. A tool rule
+ * (`toolRule`) is a tool name, with or without an argument in parentheses
+ * that is not empty. A command pattern has a command before its `:*`.
+ * `bl allow` checks each pattern that the operator types with it.
+ * @param {string} p
+ * @returns {string|null}
+ */
+export function patternFault(p) {
+  if (p === '' || p !== p.trim()) return `'${p}' is empty or has a space at an end`;
+  const rule = toolRule(p);
+  if (rule !== null) return /^[A-Za-z_]\w*(\(.+\))?$/.test(rule) ? null : `'${p}' is not Tool or Tool(<argument>)`;
+  return p.replace(/:\*$/, '').trim() === '' ? `'${p}' names no command` : null;
+}
+
+/**
  * The command of the pattern `p` (for example `git status:*`): the inside of
  * `Bash(<command>)`, `p` itself when it names no tool (`toolRule`), else
  * `null`.

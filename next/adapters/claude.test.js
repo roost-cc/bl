@@ -290,16 +290,24 @@ test('usageOf reads the printed object, the last object of a noisy stdout, or th
   for (const out of ['', 'not json', '{}', 'null', '[]']) assert.deepEqual(usageOf(out), ZERO, out);
 });
 
-test('denialsOf reads permission_denials of the result object as { tool, input }, or gives []', () => {
+test('denialsOf reads permission_denials of the result object as { tool, input }, leaves out an entry with no tool name or no input object, or gives []', () => {
   const denials = [
     { tool_name: 'Bash', tool_use_id: 't1', tool_input: { command: 'touch /etc/x' } },
     { tool_name: 'Write', tool_input: { file_path: '/outside/a.md' } },
     { tool_name: 'WebFetch' },
+    { tool_name: 'Bash', tool_input: null },
+    { tool_name: 'Bash', tool_input: ['ls'] },
+    { tool_input: { command: 'ls' } },
+    { tool_name: '', tool_input: {} },
+    { tool_name: 'Read(x)', tool_input: {} },
+    { tool_name: 12, tool_input: {} },
+    null,
+    { tool_name: 'mcp__srv__fetch', tool_input: {} },
   ];
   const expected = [
     { tool: 'Bash', input: { command: 'touch /etc/x' } },
     { tool: 'Write', input: { file_path: '/outside/a.md' } },
-    { tool: 'WebFetch', input: {} },
+    { tool: 'mcp__srv__fetch', input: {} },
   ];
   assert.deepEqual(denialsOf(JSON.stringify({ permission_denials: denials })), expected);
   assert.deepEqual(denialsOf(`a warning\n${JSON.stringify({ permission_denials: denials })}\n`), expected);
@@ -330,8 +338,7 @@ test('suggest gives the pattern of each kind of denial, with the two-word groups
     [{ tool: 'Read', input: { file_path: '/home/x/notes/a.md' } }, 'Read(//home/x/notes/**)'],
     [{ tool: 'Edit', input: { file_path: '/etc/hosts' } }, 'Edit(//etc/**)'],
     [{ tool: 'Grep', input: { pattern: 'x', path: '/srv/data' } }, 'Grep(//srv/**)'],
-    [{ tool: 'Write', input: { file_path: 'rel/a.md' } }, 'Write(rel/a.md)'],
-    [{ tool: 'Glob', input: { pattern: '**/*.js' } }, 'Glob(*)'],
+    [{ tool: 'Write', input: { file_path: '/srv//data/../logs/a.md' } }, 'Write(//srv/logs/**)'],
     [{ tool: 'Agent', input: { prompt: 'look' } }, 'agent:spawn'],
     [{ tool: 'ExitPlanMode', input: {} }, 'plan:exit'],
     [{ tool: 'WebFetch', input: { url: 'https://x' } }, 'WebFetch(*)'],
@@ -350,6 +357,40 @@ test('suggest gives the pattern of each kind of denial, with the two-word groups
   assert.deepEqual(claudeTools(['agent:spawn', 'plan:exit']), ['Agent', 'ExitPlanMode']);
   assert.equal(ADAPTERS.codex.suggest, undefined);
   assert.equal(ADAPTERS.replay.suggest, undefined);
+});
+
+test('suggest gives null for a denial with no usable tool call, and never a wider pattern (F-157 review 1)', () => {
+  const groups = new Set(['git push']);
+  const denials = [
+    // no tool name, or one that is not a tool name
+    { input: { command: 'ls' } },
+    { tool: undefined, input: {} },
+    { tool: '', input: {} },
+    { tool: 12, input: {} },
+    { tool: 'Read(x)', input: {} },
+    // no input object
+    { tool: 'Bash' },
+    { tool: 'Bash', input: null },
+    { tool: 'Bash', input: 'ls' },
+    { tool: 'Bash', input: ['ls'] },
+    // a command that is missing, not a string, or empty
+    { tool: 'Bash', input: {} },
+    { tool: 'Bash', input: { command: 12 } },
+    { tool: 'Bash', input: { command: '' } },
+    { tool: 'Bash', input: { command: ' \t\n' } },
+    // a path tool with no string path, a relative path, or a file in `/`
+    { tool: 'Read', input: {} },
+    { tool: 'Edit', input: { file_path: 12 } },
+    { tool: 'Glob', input: { pattern: '**/*.js' } },
+    { tool: 'Write', input: { file_path: 'rel/a.md' } },
+    { tool: 'Read', input: { file_path: '' } },
+    { tool: 'Read', input: { file_path: '/a.txt' } },
+    { tool: 'Grep', input: { pattern: 'x', path: '/' } },
+  ];
+  for (const denial of denials) {
+    assert.equal(ADAPTERS.claude.suggest?.(denial, groups), null, JSON.stringify(denial));
+    assert.equal(ADAPTERS.local.suggest?.(denial, groups), null, JSON.stringify(denial));
+  }
 });
 
 test('transcriptUsage sums the usage of each message once, and is zeros without a transcript', () => {

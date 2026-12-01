@@ -22,7 +22,7 @@
  */
 
 import { existsSync, readFileSync } from 'fs';
-import { dirname, join } from 'path';
+import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { followJsonl, oneLine } from '../lib/follow.js';
 import { shellWord } from '../lib/shell-word.js';
@@ -120,34 +120,57 @@ export function claudeTools(patterns) {
   return patterns.map((p) => toolRule(p) ?? `Bash(${p})`);
 }
 
+/** A Claude Code tool name, for example `Bash`, `Read` or `mcp__server__tool`. */
+const TOOL_NAME = /^[A-Za-z_]\w*$/;
+
+/**
+ * The denied tool call `denial` when a pattern can allow it: a tool name
+ * (`TOOL_NAME`) and an input object. Else `null`. `denialsOf` keeps only such
+ * calls, and `claudeSuggest` checks each line of the denial log with it
+ * (F-157 D4).
+ * @param {{ tool?: unknown, input?: unknown }} denial
+ * @returns {{ tool: string, input: Record<string, unknown> }|null}
+ */
+function toolCall({ tool, input }) {
+  if (typeof tool !== 'string' || !TOOL_NAME.test(tool)) return null;
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return null;
+  return { tool, input: /** @type {Record<string, unknown>} */ (input) };
+}
+
 /**
  * The pattern that would allow the denied tool call `denial` (F-157 D4;
- * carried from `suggestPermission` in `src/agents/claude.js`):
+ * carried from `suggestPermission` in `src/agents/claude.js`), or `null` when
+ * the call holds nothing a pattern can allow (`toolCall`):
  *
  *   - a file tool (one whose pattern is `fs:…`) gives `<Tool>(//<dir>/**)` for
- *     the directory of its absolute path, and `<Tool>(<path>)` for any other
- *     path. Never the blanket `fs:read`, which would widen the agent's reach
- *     far past the one directory it needed;
+ *     the directory of its absolute path. A path that is missing, relative, or
+ *     in `/` itself gives `null`. Never the blanket `fs:read`, which would
+ *     widen the agent's reach far past the one directory it needed;
  *   - another tool of `TOOLS` gives its pattern (`Agent` is `agent:spawn`);
  *     any other tool `<Tool>(*)`;
  *   - a command `VAR=val cmd` gives `env:*`: print mode denies the bare form
  *     even with a rule for it, and the Bash guard tells the agent to use `env`;
  *   - a command `cd …` gives `cd:*`;
  *   - a command whose first two words are in `groups` gives `<a> <b>:*`;
- *   - any other command gives `<first word>:*`.
- * @param {{ tool: string, input: Record<string, any> }} denial
+ *   - any other command gives `<first word>:*`; an empty command gives `null`.
+ * @param {{ tool?: unknown, input?: unknown }} denial
  * @param {ReadonlySet<string>} groups  the two-word commands (`twoWordGroups`)
- * @returns {string}
+ * @returns {string|null}
  */
-export function claudeSuggest({ tool, input }, groups) {
+export function claudeSuggest(denial, groups) {
+  const call = toolCall(denial);
+  if (call === null) return null;
+  const { tool, input } = call;
   const neutral = neutralTool(tool);
   if (neutral?.startsWith('fs:')) {
     const path = input.file_path ?? input.path;
-    if (typeof path === 'string' && path.startsWith('/')) return `${tool}(//${dirname(path).replace(/^\/+/, '')}/**)`;
-    return `${tool}(${path ?? '*'})`;
+    if (typeof path !== 'string' || !path.startsWith('/')) return null;
+    const dir = dirname(resolve(path)).replace(/^\/+/, '');
+    return dir === '' ? null : `${tool}(//${dir}/**)`;
   }
   if (tool !== 'Bash') return neutral ?? `${tool}(*)`;
-  const command = String(input.command ?? '');
+  if (typeof input.command !== 'string' || input.command.trim() === '') return null;
+  const command = input.command;
   if (/^[A-Za-z_][A-Za-z0-9_]*=\S*\s/.test(command)) return 'env:*';
   if (command.startsWith('cd ')) return 'cd:*';
   const twoWords = command.match(/^(\S+\s+\S+)/)?.[1];
@@ -280,17 +303,15 @@ export function usageOf(stdout) {
  * The denied tool calls in the JSON that `claude -p --output-format json`
  * prints: each `permission_denials` entry of the result object
  * (`resultObject`) as `{ tool, input }`, from its `tool_name` and `tool_input`
- * (F-157 D4). `[]` when there is none.
+ * (F-157 D4). An entry with no tool name or no input object is left out
+ * (`toolCall`): no pattern can allow it. `[]` when there is none.
  * @param {string} stdout
  * @returns {{ tool: string, input: object }[]}
  */
 export function denialsOf(stdout) {
   const denials = resultObject(stdout)?.permission_denials;
   if (!Array.isArray(denials)) return [];
-  return denials.map((d) => ({
-    tool: String(d?.tool_name ?? 'unknown'),
-    input: d?.tool_input !== null && typeof d?.tool_input === 'object' ? d.tool_input : {},
-  }));
+  return denials.flatMap((d) => toolCall({ tool: d?.tool_name, input: d?.tool_input }) ?? []);
 }
 
 /**

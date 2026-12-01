@@ -59,8 +59,9 @@ import { replay } from './replay.js';
  *   code and the last line of stderr, why the result could not be read, or why
  *   the session could not start
  * @property {Usage} usage  zeros when the adapter cannot read them
- * @property {{ tool: string, input: object }[]} [denials]  the tool calls that the CLI denied;
- *   only a headless `claude` or `local` session gives them (F-157 D4)
+ * @property {{ tool: string, input: object }[]} [denials]  the tool calls that the CLI denied,
+ *   each with a tool name and an input object; only a headless `claude` or `local` session
+ *   gives them (F-157 D4)
  */
 /**
  * @typedef {object} FollowedSession  a session that `follow` reads (F-157 D5)
@@ -83,9 +84,10 @@ import { replay } from './replay.js';
  *   it calls `run.onSession(null)`, so no id of a session that never started is kept; a
  *   launch that rejects after the spawn keeps the id, so the session stays resumable
  * @property {(run: AgentRun) => Promise<Ended>} resume  the session `run.session`
- * @property {(denial: { tool: string, input: Record<string, any> }, groups: ReadonlySet<string>) => string} [suggest]
- *   the CLI-neutral pattern that would allow a denied tool call of the denial log; `groups`
- *   holds the two-word commands. Only the adapters that give `Ended.denials` have it (F-157 D4)
+ * @property {(denial: { tool?: unknown, input?: unknown }, groups: ReadonlySet<string>) => string|null} [suggest]
+ *   the CLI-neutral pattern that would allow a denied tool call of the denial log, or `null`
+ *   when the line holds no tool call that a pattern can allow; `groups` holds the two-word
+ *   commands. Only the adapters that give `Ended.denials` have it (F-157 D4)
  * @property {(session: FollowedSession, opts: { fromStart?: boolean, signal?: AbortSignal, intervalMs?: number })
  *   => AsyncIterable<FollowEvent>} follow  the messages and tool calls of `session`: the last
  *   `FOLLOW_LAST`, or every one with `fromStart`, then each one that comes later, until `signal`

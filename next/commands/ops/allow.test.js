@@ -89,6 +89,23 @@ test('bl-next allow --clear deletes the log and gives no records; with no log it
   assert.equal(existsSync(join(xdg, 'bl', 'permissions.yaml')), false);
 });
 
+test('bl-next allow skips a typed pattern that is not a pattern, names its fault, and writes no operator file', async (t) => {
+  const ctx = allowBacklog([
+    denialLine('sonnet', 'Bash', { command: 'make' }),
+    denialLine('sonnet', 'Bash', { command: 'npm test' }),
+  ]);
+  const xdg = mkTempDir('bl-xdg-');
+  const stderr = stderrText(t);
+
+  const records = await allow(ctx, [], 'm\n:*\nm\nRead()\n', xdg);
+  assert.deepEqual(
+    records.map(({ added }) => added),
+    [null, null],
+  );
+  assert.match(stderr(), /':\*' names no command\n[^]*'Read\(\)' is not Tool or Tool\(<argument>\)\n/);
+  assert.equal(existsSync(join(xdg, 'bl', 'permissions.yaml')), false);
+});
+
 test('bl-next allow with only skips, or with stdin ended early, writes no operator file', async (t) => {
   const ctx = allowBacklog([
     denialLine('sonnet', 'Bash', { command: 'make' }),

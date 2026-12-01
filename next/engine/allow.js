@@ -8,12 +8,13 @@
 import { existsSync, readFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { warn } from '../lib/stderr.js';
-import { DENIALS_FILE, grantedPatterns, suggestedPattern, twoWordGroups } from '../steps/permissions.js';
+import { DENIALS_FILE, grantedPatterns, patternFault, suggestedPattern, twoWordGroups } from '../steps/permissions.js';
 
 /** @typedef {import('../config/load.js').Configuration} Configuration */
 
-// The op names the log in its help and its messages; it reaches `steps/` only through this module.
-export { DENIALS_FILE };
+// The op names the log in its help and its messages, and checks the patterns the operator types;
+// it reaches `steps/` only through this module.
+export { DENIALS_FILE, patternFault };
 
 /**
  * @typedef {object} Suggestion  one pattern for the operator to add

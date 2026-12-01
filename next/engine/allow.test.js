@@ -36,6 +36,29 @@ test('allowSuggestions gives one suggestion per new pattern in the order of firs
   ]);
 });
 
+test('allowSuggestions skips malformed denial records with one warning each, and suggests no pattern for them (F-157 review 1)', () => {
+  const malformed = [
+    JSON.stringify({ profile: 'sonnet', tool: 'Bash', input: { command: '' } }),
+    JSON.stringify({ profile: 'sonnet', tool: 'Bash', input: null }),
+    JSON.stringify({ profile: 'sonnet', tool: 'Bash', input: {} }),
+    JSON.stringify({ profile: 'sonnet', tool: 'Read', input: {} }),
+    JSON.stringify({ profile: 'sonnet', tool: 'Edit', input: { file_path: 12 } }),
+    JSON.stringify({ profile: 'sonnet', tool: 'Write', input: { file_path: 'rel/a.md' } }),
+    JSON.stringify({ profile: 'sonnet', input: { command: 'x' } }),
+    JSON.stringify({ profile: 'sonnet', tool: 'Bash' }),
+    'null',
+    '[]',
+  ];
+  const ctx = allowBacklog([...malformed, denialLine('sonnet', 'Bash', { command: 'npm test' })]);
+  const { value, chunks } = stderrOf(() => allowSuggestions(ctx));
+  assert.deepEqual(value, [{ pattern: 'npm:*', example: 'npm test', count: 1 }]);
+  const warnings = chunks.join('').split('\n').filter(Boolean);
+  assert.equal(warnings.length, malformed.length, warnings.join('\n'));
+  for (const [index, warning] of warnings.entries()) {
+    assert.match(warning, new RegExp(`^warning: \\.bl/denials\\.jsonl line ${index + 1} is skipped: `));
+  }
+});
+
 test('with no denial log there is no suggestion; clearDenials deletes the log, and a missing one is no error', () => {
   const ctx = allowBacklog([denialLine('sonnet', 'Bash', { command: 'make' })]);
   assert.equal(existsSync(ctx.log), true);

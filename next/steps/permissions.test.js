@@ -88,4 +88,9 @@ test('suggestedPattern asks the adapter of the line profile, and names a profile
   assert.throws(() => suggestedPattern(ctx, { ...line, profile: 'nobody' }, groups), {
     message: "the profile 'nobody' is not in config/agents.yaml",
   });
+  for (const bad of [{ input: line.input }, { tool: 'Bash', input: null }, { tool: 'Bash', input: { command: '' } }]) {
+    assert.throws(() => suggestedPattern(ctx, { ...bad, profile: 'sonnet' }, groups), {
+      message: 'the line holds no tool call that a pattern can allow',
+    });
+  }
 });
