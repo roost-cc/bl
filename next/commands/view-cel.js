@@ -84,6 +84,9 @@ export function evaluate(env, expr, vars) {
   }
 }
 
+/** The class of a CEL `uint`, which `@marcbachmann/cel-js` does not export: its `valueOf()` is a `BigInt`. */
+const UINT = /** @type {Function} */ (/** @type {object} */ (new Environment().evaluate('0u')).constructor);
+
 /**
  * The kind of a CEL value, as an order and an error name it: an int, a uint
  * and a double are each a `number`.
@@ -91,7 +94,7 @@ export function evaluate(env, expr, vars) {
  */
 export function kindOf(value) {
   if (value === null) return 'null';
-  if (typeof value === 'bigint' || typeof value === 'number') return 'number';
+  if (typeof value === 'bigint' || typeof value === 'number' || value instanceof UINT) return 'number';
   if (typeof value === 'string') return 'string';
   if (typeof value === 'boolean') return 'bool';
   if (value instanceof Date) return 'timestamp';
@@ -116,6 +119,7 @@ export function compareValues(a, b) {
   const [ka, kb] = [kindOf(a), kindOf(b)];
   if (ka !== kb) throw new Error(`cannot order a ${ka} and a ${kb}`);
   if (!ORDERED.has(ka)) throw new Error(`cannot order a ${ka}`);
-  const [x, y] = ka === 'timestamp' ? [Number(a), Number(b)] : [a, b];
+  // A timestamp's and a uint's `valueOf()` is a number or a `BigInt`, which `<` compares by value.
+  const [x, y] = [a, b].map((v) => (v instanceof Date || v instanceof UINT ? v.valueOf() : v));
   return x < y ? -1 : x > y ? 1 : 0;
 }

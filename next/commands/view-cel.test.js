@@ -72,6 +72,7 @@ test('evaluateStrict gives the value, and throws for an absent key and for a par
 test('compareValues orders each kind, null after every other value, and refuses mixed kinds', () => {
   const sign = (/** @type {unknown} */ a, /** @type {unknown} */ b) => Math.sign(compareValues(a, b));
   const t = (/** @type {string} */ s) => new Date(s);
+  const uint = (/** @type {string} */ s) => evaluateStrict(viewEnvironment(SCHEMA), s, {});
   for (const [a, b, order] of /** @type {[unknown, unknown, number][]} */ ([
     [1n, 2n, -1],
     [10n, 9n, 1],
@@ -89,6 +90,9 @@ test('compareValues orders each kind, null after every other value, and refuses 
     ['a', null, -1],
     [null, null, 0],
     [null, [1n], 1],
+    [uint('2u'), uint('10u'), -1],
+    [uint('3u'), 2n, 1],
+    [1.5, uint('1u'), 1],
   ])) {
     assert.equal(sign(a, b), order, `${String(a)} ${String(b)}`);
   }
