@@ -5,6 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
 import { evaluate, recordsVars, recordVars, viewEnvironment } from './view-cel.js';
 
 const SCHEMA = { type: 'object', properties: { id: { type: 'string' }, depth: { type: 'integer' }, type: {} } };
@@ -15,6 +16,12 @@ test('a top-level property name, record and records are known names of type dyn'
     assert.deepEqual([expr, env.check(expr).valid, env.check(expr).type], [expr, true, 'dyn']);
   }
   assert.equal(env.check('size(records)').type, 'int');
+});
+
+test("a schema whose root is a $ref into itself gives the properties of the node it names (record.schema.json's Record)", () => {
+  const env = viewEnvironment(RECORD_SCHEMA);
+  for (const expr of ['status', 'rank', 'gates', 'attributes.owner']) assert.equal(env.check(expr).valid, true, expr);
+  assert.equal(env.check('nope').valid, false);
 });
 
 test('an unknown name and a syntax error do not compile', () => {

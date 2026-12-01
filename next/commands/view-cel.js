@@ -12,21 +12,25 @@
 
 import { Environment } from '@marcbachmann/cel-js';
 import { toCelValue } from '../config/cel.js';
+import { tokensOf } from '../config/check.js';
 
 /** An untyped schema node: `toCelValue` makes each integer a `BigInt` and walks lists and objects. */
 const UNTYPED = {};
 
 /**
  * The view environment of an op's output schema.
- * @param {{ properties?: Record<string, unknown> }} schema  the JSON Schema of one output record
+ * @param {{ properties?: Record<string, unknown>, $ref?: string }} schema  the JSON Schema of one
+ *   output record; a root `$ref` into the schema itself (`record.schema.json`'s `#/$defs/Record`)
+ *   names the node that holds the properties
  * @returns {Environment}
  */
 export function viewEnvironment(schema) {
   const env = new Environment({ enableOptionalTypes: true })
     .registerVariable('record', 'dyn')
     .registerVariable('records', 'list<dyn>');
+  const root = schema.$ref?.startsWith('#') ? tokensOf(schema.$ref.slice(1)).reduce((n, t) => n[t], schema) : schema;
   // A property whose name is declared already (`type`, `record`, `records`) is read as `record.<name>`.
-  for (const name of Object.keys(schema.properties ?? {})) {
+  for (const name of Object.keys(root.properties ?? {})) {
     if (!env.hasVariable(name)) env.registerVariable(name, 'dyn');
   }
   return env;
