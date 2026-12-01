@@ -9,7 +9,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { Document, parseDocument } from 'yaml';
+import { Document, isMap, parseDocument } from 'yaml';
 import { checkValue, lineOf } from './check.js';
 import { readYaml } from './files.js';
 import { KINDS } from './kinds.js';
@@ -39,6 +39,10 @@ export function addOperatorEntries(operatorDir, kind, key, names) {
     if ('faults' in read) throw faultsOf(read.faults);
   }
   const doc = exists ? parseDocument(readFileSync(path, 'utf8')) : new Document({});
+  // `key:` with no entries is `null`, which removes the shop's set; adding to it would bring the set back.
+  if (doc.has(key) && !isMap(doc.get(key, true))) {
+    throw faultsOf([{ file: path, path: `/${key}`, rule: 'type', message: 'must be a mapping to add entries to' }]);
+  }
   for (const name of names) doc.setIn([key, name], true);
   const faults = checkValue(found.schema, applyLayers([{ file: path, pointer: '', patch: doc.toJS() }]));
   if (faults.length > 0) throw faultsOf(faults);

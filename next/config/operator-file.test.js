@@ -66,6 +66,12 @@ test('addOperatorEntries writes nothing when the result fails the schema, or the
     /^Error: .*permissions\.yaml: : yaml: /,
   );
   assert.equal(readFileSync(path, 'utf8'), 'allow: [\n');
+  // `allow:` with no entries is null, which removes the shop's set: adding to it would bring the set back.
+  writeFileSync(path, 'allow:\n# none yet\n');
+  assert.throws(() => addOperatorEntries(dir, 'permissions', 'allow', ['ok:*']), {
+    message: `${path}: /allow: type: must be a mapping to add entries to`,
+  });
+  assert.equal(readFileSync(path, 'utf8'), 'allow:\n# none yet\n');
   const none = join(mkTempDir('bl-operator-'), 'bl');
   mkdirSync(none);
   assert.throws(() => addOperatorEntries(none, 'permissions', 'allow', ['']));
