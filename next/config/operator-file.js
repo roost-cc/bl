@@ -4,28 +4,42 @@
  *
  * The edit goes through the `yaml` package's document API, so the file keeps
  * its other entries, its comments and its layout. The result is checked
- * before the write, and a file with a fault is not written.
+ * before the write, and a file with a fault is not written. The write
+ * replaces the file in one step (`atomicWriteFile`), so a failed write keeps
+ * the file as it was, and a file that another caller changed after the read
+ * is read again, so its change stays.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { Document, isMap, parseDocument } from 'yaml';
+import { atomicWriteFile } from '../lib/atomic-write.js';
 import { checkValue, lineOf } from './check.js';
 import { readYaml } from './files.js';
 import { KINDS } from './kinds.js';
 import { applyLayers } from './layers.js';
+
+/** How many times `addOperatorEntries` reads the file again when another caller changed it. */
+const WRITE_ATTEMPTS = 5;
 
 /**
  * Add each of `names` with `true` under `key` of the operator file of the
  * kind `kind` (`<operatorDir>/<kind.operator>`), and write the file. A
  * missing file is made. The file as written must hold to the kind's schema
  * as a layer of its own, so a `null` that removes a shop entry stays valid.
+ *
+ * The write stages the text under `<operatorDir>/.bl/tmp/` and renames it
+ * over the file (`atomicWriteFile`, which keeps a symlink a symlink). When
+ * another caller changed or made the file after this call read it, the call
+ * reads the file again and adds its names to that, up to `WRITE_ATTEMPTS`
+ * times.
  * @param {string} operatorDir
  * @param {string} kind  the name of a kind with an operator file, for example `permissions`
  * @param {string} key  the top-level key, for example `allow`
  * @param {readonly string[]} names
  * @returns {string} the path of the file
- * @throws {Error} one line per fault of the file as it is or as it would be; nothing is written
+ * @throws {Error} one line per fault of the file as it is or as it would be, or the error of a
+ *   failed write; the file keeps what it was
  */
 export function addOperatorEntries(operatorDir, kind, key, names) {
   const found = KINDS.find((k) => k.name === kind && k.operator !== undefined && !k.operator.endsWith('/'));
@@ -33,20 +47,30 @@ export function addOperatorEntries(operatorDir, kind, key, names) {
   const path = join(operatorDir, /** @type {string} */ (found.operator));
   const faultsOf = (/** @type {import('./files.js').Fault[]} */ faults) =>
     new Error(faults.map((fault) => lineOf({ ...fault, file: path })).join('\n'));
-  const exists = existsSync(path);
-  if (exists) {
-    const read = readYaml(path);
-    if ('faults' in read) throw faultsOf(read.faults);
+  for (let attempt = 1; ; attempt += 1) {
+    const before = existsSync(path) ? readFileSync(path, 'utf8') : null;
+    if (before !== null) {
+      const read = readYaml(path);
+      if ('faults' in read) throw faultsOf(read.faults);
+    }
+    const doc = before !== null ? parseDocument(before) : new Document({});
+    // `key:` with no entries is `null`, which removes the shop's set; adding to it would bring the set back.
+    if (doc.has(key) && !isMap(doc.get(key, true))) {
+      throw faultsOf([{ file: path, path: `/${key}`, rule: 'type', message: 'must be a mapping to add entries to' }]);
+    }
+    for (const name of names) doc.setIn([key, name], true);
+    const faults = checkValue(found.schema, applyLayers([{ file: path, pointer: '', patch: doc.toJS() }]));
+    if (faults.length > 0) throw faultsOf(faults);
+    mkdirSync(operatorDir, { recursive: true });
+    try {
+      // A missing file is made only if nobody made it meanwhile (`exclusive`); an existing one is
+      // replaced only if it still holds `before` (`unchanged`).
+      const guard = before === null ? { exclusive: true } : { unchanged: before };
+      atomicWriteFile(operatorDir, path, doc.toString(), { preserve: true, ...guard });
+      return path;
+    } catch (e) {
+      const code = /** @type {NodeJS.ErrnoException} */ (e).code;
+      if ((code !== 'ECHANGED' && code !== 'EEXIST') || attempt === WRITE_ATTEMPTS) throw e;
+    }
   }
-  const doc = exists ? parseDocument(readFileSync(path, 'utf8')) : new Document({});
-  // `key:` with no entries is `null`, which removes the shop's set; adding to it would bring the set back.
-  if (doc.has(key) && !isMap(doc.get(key, true))) {
-    throw faultsOf([{ file: path, path: `/${key}`, rule: 'type', message: 'must be a mapping to add entries to' }]);
-  }
-  for (const name of names) doc.setIn([key, name], true);
-  const faults = checkValue(found.schema, applyLayers([{ file: path, pointer: '', patch: doc.toJS() }]));
-  if (faults.length > 0) throw faultsOf(faults);
-  mkdirSync(operatorDir, { recursive: true });
-  writeFileSync(path, doc.toString());
-  return path;
 }

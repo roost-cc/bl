@@ -5,9 +5,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { parse } from 'yaml';
+import { _hooks } from '../lib/atomic-write.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { addOperatorEntries } from './operator-file.js';
 
@@ -43,6 +44,55 @@ test('addOperatorEntries makes a missing file and its directory', () => {
   const dir = join(mkTempDir('bl-operator-'), 'bl');
   addOperatorEntries(dir, 'permissions', 'allow', ['x:*']);
   assert.deepEqual(parse(readFileSync(join(dir, 'permissions.yaml'), 'utf8')), { allow: { 'x:*': true } });
+});
+
+test('addOperatorEntries preserves the file on a write failure, and keeps both of two concurrent additions (F-157 review 1)', (t) => {
+  t.after(() => {
+    _hooks.beforeRename = null;
+  });
+  // [the file before, or null for none]
+  for (const before of [KEPT, null]) {
+    const dir = mkTempDir('bl-operator-');
+    const path = join(dir, 'permissions.yaml');
+    if (before !== null) writeFileSync(path, before);
+    const expected = before === null ? {} : parse(before);
+
+    // A write that fails before its rename keeps the file as it was, or makes none.
+    _hooks.beforeRename = () => {
+      throw new Error('injected write failure');
+    };
+    assert.throws(() => addOperatorEntries(dir, 'permissions', 'allow', ['first:*']), {
+      message: 'injected write failure',
+    });
+    assert.equal(existsSync(path) ? readFileSync(path, 'utf8') : null, before);
+    assert.deepEqual(readdirSync(join(dir, '.bl', 'tmp')), []);
+
+    // Another caller adds `second:*` after this call read the file: both additions stay.
+    let interleaved = false;
+    _hooks.beforeRename = () => {
+      if (interleaved) return;
+      interleaved = true;
+      addOperatorEntries(dir, 'permissions', 'allow', ['second:*']);
+    };
+    addOperatorEntries(dir, 'permissions', 'allow', ['first:*']);
+    _hooks.beforeRename = null;
+    const text = readFileSync(path, 'utf8');
+    assert.deepEqual(parse(text), {
+      ...expected,
+      allow: { ...expected.allow, 'second:*': true, 'first:*': true },
+    });
+    if (before !== null) assert.match(text, /# every git command$/m);
+  }
+});
+
+test('addOperatorEntries writes through a symlinked operator file, and keeps the link', () => {
+  const dir = mkTempDir('bl-operator-');
+  const real = join(dir, 'dotfiles.yaml');
+  writeFileSync(real, KEPT);
+  symlinkSync(real, join(dir, 'permissions.yaml'));
+  addOperatorEntries(dir, 'permissions', 'allow', ['make:*']);
+  assert.equal(lstatSync(join(dir, 'permissions.yaml')).isSymbolicLink(), true);
+  assert.equal(parse(readFileSync(real, 'utf8')).allow['make:*'], true);
 });
 
 test('addOperatorEntries writes nothing when the result fails the schema, or the file does not parse', () => {
