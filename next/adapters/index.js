@@ -65,7 +65,7 @@ import { replay } from './replay.js';
 /**
  * @typedef {object} FollowedSession  a session that `follow` reads (F-157 D5)
  * @property {Profile} profile  the profile the session runs with, as in `AgentRun`
- * @property {string|null} id  the session id; `null` when the CLI gave none
+ * @property {string} id  the session id, as `state.json` keeps it
  * @property {string} cwd  the directory the session runs in (`sessionCwd`)
  * @property {string|null} dir  the newest session directory of the item (`sessionDirOf`), or `null`
  */

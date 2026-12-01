@@ -232,7 +232,7 @@ export function sessionDirOf(ctx, id) {
  * (`Adapter.follow`) in `sessionCwd` and the item's newest session directory
  * (`sessionDirOf`). `watch` calls it (F-157 D5).
  * @param {StepContext} ctx
- * @param {{ profile: string, id: string|null }} session
+ * @param {{ profile: string, id: string }} session
  * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} options
  * @returns {AsyncIterable<import('../adapters/index.js').FollowEvent>}
  * @throws {Error} when `config/agents.yaml` has no profile `session.profile`

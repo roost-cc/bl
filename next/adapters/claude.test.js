@@ -605,8 +605,3 @@ test('follow gives each record appended to the transcript while it runs, and end
     ['one', 'two lines', 'three'],
   );
 });
-
-test('follow of a session with no id gives nothing', async () => {
-  const { session } = followSetup();
-  assert.deepEqual(await followOnce((signal) => claude.follow({ ...session, id: null }, { signal })), []);
-});

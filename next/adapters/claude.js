@@ -24,7 +24,7 @@
 import { existsSync, readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
-import { followJsonl, noEvents, oneLine } from '../lib/follow.js';
+import { followJsonl, oneLine } from '../lib/follow.js';
 import { shellWord } from '../lib/shell-word.js';
 import { NO_USAGE, notOnPath, optionalUsage, programOf, resumeSession, runSession, startSession } from './launch.js';
 import { CLAUDE_CAPACITY_TIMEOUT_MS, CLAUDE_USAGE_URL, claudeWindows, readClaudeUsage } from './claude-capacity.js';
@@ -101,13 +101,12 @@ export function claudeTranscriptEvents(record) {
 
 /**
  * The messages and tool calls of the session `id`, from its transcript
- * (`transcriptPath` under the profile's environment and `cwd`). A session
- * with no id gives nothing. `local` follows its sessions with it too.
+ * (`transcriptPath` under the profile's environment and `cwd`). `local`
+ * follows its sessions with it too.
  * @param {import('./index.js').FollowedSession} session
  * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} opts
  */
 export function claudeFollow({ profile, id, cwd }, opts) {
-  if (id === null) return noEvents();
   return followJsonl(transcriptPath(profileCommand([], profile).env, cwd, id), claudeTranscriptEvents, opts);
 }
 
