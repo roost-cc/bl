@@ -122,7 +122,7 @@ export async function writeOutput({ command, op, args, result, config, stdout, b
   const view = viewOf(command, args, config);
   if (view === undefined) return writeEach(recordsOf(result), stdout, async (record) => jsonLine(record));
   // A template view of a stream renders each record as it arrives, with no pager (F-157 D6).
-  if (isStream(result) && view.template !== undefined && view.columns === undefined) {
+  if (isStream(result) && view.template !== undefined) {
     return writeEach(result, stdout, async (record) => await renderTemplate(view, [record], { config, bl }));
   }
   return renderView({ op, args, view, result, config, stdout, bl });
