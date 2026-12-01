@@ -34,6 +34,28 @@ export function idPrefixes(ctx) {
 }
 
 /**
+ * The item types: the values of `id_prefixes`, each once, in its order.
+ *
+ * @param {StoreContext} ctx
+ * @returns {string[]}
+ */
+export const itemTypes = (ctx) => [...new Set(Object.values(idPrefixes(ctx)))];
+
+/**
+ * `type`, checked to be an item type (`itemTypes`). Any other text is an
+ * error that lists the item types (F-150 D1, D7).
+ *
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @returns {string}
+ */
+export function itemType(ctx, type) {
+  const types = itemTypes(ctx);
+  if (!types.includes(type)) throw new Error(`'${type}' is not an item type; the item types are ${types.join(', ')}`);
+  return type;
+}
+
+/**
  * The type of the id `text` when it is an id in its printed form
  * (`printedId`), else undefined. The graph files hold ids only in that form.
  *
@@ -172,8 +194,7 @@ export function existingItem(ctx, text) {
  * @returns {Item[]}
  */
 export function listItems(ctx) {
-  const types = [...new Set(Object.values(idPrefixes(ctx)))];
-  return types.flatMap((type) => itemsOf(ctx, type));
+  return itemTypes(ctx).flatMap((type) => itemsOf(ctx, type));
 }
 
 /**

@@ -4,7 +4,8 @@
  * file, the check runner of a store write (`checkGraphs`), the three-way
  * merge of a file (`mergeGraph`), the work unit of an item (`workUnit`), and
  * the reads that conditions make: an item's children (`childrenOf`) and its
- * dependency entries under one status (`dependencyEntries`).
+ * dependency entries under one status (`dependencyEntries`), and the items
+ * below an item at any depth (`descendantsOf`).
  *
  * `backlog.yaml` lists the graphs, each with its `name`, its `engine` and the
  * item types of its `nodes`. A graph's file is `graphs/<name>.json` at the
@@ -34,7 +35,7 @@ import * as containment from './engines/containment.js';
 import * as dependency from './engines/dependency.js';
 import * as rank from './engines/rank.js';
 import { jsonFile, jsonText, parseJson, throwFaults } from './item-json.js';
-import { backlogText, idPrefixes, printedType } from './items.js';
+import { backlogText, itemTypes, printedType } from './items.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -58,7 +59,7 @@ const ENGINES = { containment, dependency, rank };
  */
 export function graphFaults(ctx) {
   const top = ctx.config.scope(null);
-  const types = new Set(Object.values(idPrefixes(ctx)));
+  const types = new Set(itemTypes(ctx));
   const unknown = (/** @type {string} */ type, /** @type {string} */ where) =>
     types.has(type) ? [] : [`${where} names the type ${type}, which id_prefixes does not give`];
   /** @type {Array<{ name: string, engine: string, nodes: string[] }>} */
@@ -417,6 +418,29 @@ export const workUnit = (ctx, graphs, id) => containment.workUnit(graphs('contai
  * @returns {string[]}
  */
 export const childrenOf = (graphs, id) => containment.childrenOf(graphs('containment'), id);
+
+/**
+ * The items below the item `id` in the containment graph of `graphs`, at any
+ * depth and through any slot (F-150 D1, `list --under`): its children
+ * (`childrenOf`), their children and so on, depth-first, each id once. The
+ * item is not below itself. Containment has no cycle (D5), so the walk ends.
+ * @param {GraphValues} graphs
+ * @param {string} id  an id in its printed form
+ * @returns {string[]}
+ */
+export function descendantsOf(graphs, id) {
+  /** @type {Set<string>} */
+  const found = new Set();
+  const walk = (/** @type {string} */ parent) => {
+    for (const child of childrenOf(graphs, parent)) {
+      if (found.has(child)) continue;
+      found.add(child);
+      walk(child);
+    }
+  };
+  walk(id);
+  return [...found];
+}
 
 /**
  * The dependency entries of the item `id` under `status` by the dependency

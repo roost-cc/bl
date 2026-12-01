@@ -10,6 +10,7 @@ import {
   checkGraphs,
   changedIds,
   configureMergeDrivers,
+  descendantsOf,
   graph,
   graphFaults,
   graphOfEngine,
@@ -475,4 +476,18 @@ test("the engine names of backlog.schema.json are the engines that graphs.js has
       .map((line) => line.split(' ')[0]),
     names.map((name) => `merge.bl-graph-${name}.driver`),
   );
+});
+
+test('descendantsOf gives the items below an item at any depth, through any slot, each once, without the item', () => {
+  /** A story under a feature under an epic, and a task in a list slot under the story and the feature. */
+  const value = {
+    'S-1': { unit: 'F-1' },
+    'F-1': { epic: 'E-1' },
+    'T-1': { parent: ['F-1', 'S-1'] },
+    'S-2': { unit: 'F-2' },
+  };
+  const values = () => value;
+  assert.deepEqual(descendantsOf(values, 'E-1'), ['F-1', 'S-1', 'T-1']);
+  assert.deepEqual(descendantsOf(values, 'F-1'), ['S-1', 'T-1']);
+  assert.deepEqual(descendantsOf(values, 'T-1'), []);
 });
