@@ -48,7 +48,8 @@ import { replay } from './replay.js';
  * @property {string} [tty]  the terminal of an interactive session, `/dev/tty` by default; a test
  *   seam (`bl session`'s, F-157 D3)
  * @property {string|null} session  the session that `resume` continues
- * @property {string} unit  the work unit's id, for the name of the session's process scope
+ * @property {string} unit  the work unit's id, for the name of the session's process scope and of
+ *   a headless `codex` session's event file (`codexEventsPath`, F-157 Decision A4)
  * @property {(id: string|null) => Promise<void>} onSession  records the session id;
  *   `null` drops the id it recorded, for a session that did not launch
  */
@@ -68,7 +69,8 @@ import { replay } from './replay.js';
  * @property {Profile} profile  the profile the session runs with, as in `AgentRun`
  * @property {string} id  the session id, as `state.json` keeps it
  * @property {string} cwd  the directory the session runs in (`sessionCwd`)
- * @property {string|null} dir  the newest session directory of the item (`sessionDirOf`), or `null`
+ * @property {string} backlogDir  the backlog root, as in `AgentRun`
+ * @property {string} unit  the item's id, as in `AgentRun`
  */
 /**
  * @typedef {{ kind: 'text', at: string, text: string } | { kind: 'tool', at: string, tool: string, summary: string }}

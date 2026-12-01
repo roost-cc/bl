@@ -1,6 +1,6 @@
 /**
  * watch.js — the engine side of `bl watch <id>`: follow the agent sessions of
- * an item as its `state.json` names them (F-157 D5, Decision A2; commands.md,
+ * an item as its `state.json` names them (F-157 D5, Decisions A2 and A4; commands.md,
  * the `watch` line). Carried from `watchRun` in `src/watch.js`, which followed
  * a run's state file.
  *

@@ -1,6 +1,7 @@
 /**
  * `watchItem` (F-157 D5): the box record of each session that `state.json`
- * names, the session's events from a fake `claude` transcript, the end when no
+ * names, the session's events from a fake `claude` transcript or a fake
+ * `codex` session's event file, the end when no
  * process holds the item, and a follow that throws. The test holds the item
  * lock or the session lock as another process would (`holdLock`), and writes
  * `state.json` and the transcripts while the watch polls.
@@ -12,7 +13,7 @@ import { itemLockPath, sessionLockPath } from '../lib/lock.js';
 import { FOLLOW_LAST } from '../lib/follow.js';
 import { storeWrite } from '../store/write.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
-import { sayInTranscript, withoutAt } from '../test/helpers/follow.js';
+import { codexSessionEnded, sayInTranscript, withoutAt } from '../test/helpers/follow.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -173,6 +174,43 @@ test('watchItem stops the follow when state.json clears the session, and follows
     { kind: 'end', run: 'interrupted: review' },
   ]);
 });
+
+// F-157 review 1, Must fix 4 (Decision A4): a headless codex session's events outlive its session directory.
+for (const [name, exit] of /** @type {const} */ ([
+  ['succeeds', 0],
+  ['fails', 2],
+])) {
+  test(`watchItem_keeps_codex_events_when_session_directory_is_removed_before_poll: a session that ${name}, then the item's next session`, async () => {
+    const ctx = engineBacklog({}, undefined, undefined, { 'config/agents.yaml': 'worker: { adapter: codex }\n' });
+    const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+    const setState = (/** @type {string} */ box, /** @type {string} */ session) =>
+      storeWrite(ctx, { message: 'chore: state' }, (w) =>
+        w.state(id, { status: 'draft', run: `active: ${box}`, session: { box, profile: 'worker', id: session } }),
+      );
+    const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+    const watch = watching(ctx, id);
+    try {
+      // Each session ends, and its directory is gone, before state.json names it.
+      const first = { thread: 'thread-1', texts: ['one 1', 'one 2'], exit };
+      await setState('refine', await codexSessionEnded(ctx.backlogDir, id, first));
+      await watch.until(3);
+      // The next session replaces the event file while the watch still follows thread-1.
+      const next = { thread: 'thread-2', texts: ['two 1'], exit };
+      await setState('implement', await codexSessionEnded(ctx.backlogDir, id, next));
+      await watch.until(5);
+    } finally {
+      lock.release();
+    }
+    await watch.done;
+    assert.deepEqual(watch.seen, [
+      { kind: 'box', box: 'refine', profile: 'worker', session: 'thread-1' },
+      ...said(['one 1', 'one 2']),
+      { kind: 'box', box: 'implement', profile: 'worker', session: 'thread-2' },
+      ...said(['two 1']),
+      { kind: 'end', run: 'interrupted: implement' },
+    ]);
+  });
+}
 
 test('a follow that throws gives one warning line, and the watch goes on to the next session', async () => {
   const { ctx, id, say, setState } = await watchBacklog();

@@ -1,11 +1,15 @@
 /**
  * follow.js — read an adapter's `follow` in a test (F-157 D5): once, or live
- * while the test appends to the file it follows.
+ * while the test appends to the file it follows. It writes what a follow
+ * reads: a `claude` transcript, or the event file of a fake `codex` session.
  */
 
-import { appendFileSync, mkdirSync } from 'fs';
-import { dirname } from 'path';
+import { appendFileSync, mkdirSync, rmSync } from 'fs';
+import { delimiter, dirname, join } from 'path';
 import { transcriptPath } from '../../adapters/claude.js';
+import { codex } from '../../adapters/codex.js';
+import { makeStagingDir } from '../../lib/staging.js';
+import { fakeAgent } from './fake-agent.js';
 
 /**
  * Every event that `follow(signal)` gives in one read: the signal is already
@@ -62,4 +66,47 @@ export function sayInTranscript(env, cwd, id, texts) {
   const line = (/** @type {string} */ text) =>
     `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text }] } })}\n`;
   appendFileSync(path, texts.map(line).join(''));
+}
+
+/**
+ * Run one headless session of a fake `codex` for the item `id` of the backlog
+ * `backlogDir` as the agent step does: in a new session directory under
+ * `.bl/tmp/`, which is removed when the session ends. The fake prints the
+ * `thread.started` record of `thread` and one message per text of `texts`,
+ * and exits with `exit`.
+ * @param {string} backlogDir
+ * @param {string} id
+ * @param {{ thread: string, texts: string[], exit: number }} session
+ * @returns {Promise<string>} the session's thread id, as `onSession` got it
+ */
+export async function codexSessionEnded(backlogDir, id, { thread, texts, exit }) {
+  const dir = makeStagingDir(backlogDir, 'agent-');
+  const resultPath = join(dir, 'result.json');
+  const records = [
+    { type: 'thread.started', thread_id: thread },
+    ...texts.map((text, i) => ({ type: 'item.completed', item: { id: `i${i}`, type: 'agent_message', text } })),
+  ];
+  const fake = fakeAgent('codex', {
+    stdout: records.map((r) => `${JSON.stringify(r)}\n`).join(''),
+    exit,
+    ...(exit === 0 ? { writeResult: { path: resultPath, value: { outcome: 'success' } } } : {}),
+  });
+  /** @type {(string|null)[]} */
+  const ids = [];
+  await codex.start({
+    profile: { adapter: 'codex', env: { PATH: `${fake.dir}${delimiter}${process.env.PATH}` } },
+    prompt: 'go',
+    mode: 'headless',
+    schemaPath: join(dir, 's.json'),
+    resultPath,
+    cwd: backlogDir,
+    backlogDir,
+    session: null,
+    unit: id,
+    onSession: async (/** @type {string|null} */ session) => {
+      ids.push(session);
+    },
+  });
+  rmSync(dir, { recursive: true });
+  return /** @type {string} */ (ids[0]);
 }

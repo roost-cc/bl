@@ -7,7 +7,7 @@
  * - `capacity` reads the account's quota windows over `codex app-server`
  *   (`codex-capacity.js`). A read that fails gives `capacity unknown: …` (D4).
  * - Codex makes the session id (its thread id). A headless session writes its
- *   `--json` event stream to `events.jsonl` in the session directory, and
+ *   `--json` event stream to the item's event file (`codexEventsPath`), and
  *   `start` follows the file (`lib/follow.js`) to give the id of the
  *   `thread.started` event to `run.onSession` while the session runs. An
  *   interactive session gives no id, so the box keeps no session (D-417).
@@ -19,8 +19,8 @@
  * - The result is the JSON of the result file (A3). The usage is the sum of
  *   the `turn.completed` usage in the events of a headless session, and zeros
  *   for an interactive one.
- * - `follow` reads a headless session's messages and tool calls from its
- *   `events.jsonl`, for `watch` (`codexFollow`, F-157 D5).
+ * - `follow` reads a headless session's messages and tool calls from the
+ *   item's event file, for `watch` (`codexFollow`, F-157 D5, Decision A4).
  */
 
 import {
@@ -37,10 +37,11 @@ import {
 } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 import { git } from '../lib/child.js';
-import { followJsonl, noEvents, oneLine } from '../lib/follow.js';
+import { followJsonl, oneLine } from '../lib/follow.js';
 import { release, tryLock } from '../lib/kernel-lock.js';
 import { LOCK_WAIT_MS, awaitLock } from '../lib/lock-wait.js';
 import { isWithin } from '../lib/real-path.js';
+import { STAGING_DIR } from '../lib/staging.js';
 import { warn } from '../lib/stderr.js';
 import { CODEX_CAPACITY_TIMEOUT_MS, codexWindows, readCodexRateLimits } from './codex-capacity.js';
 import {
@@ -68,8 +69,14 @@ import { unknownCapacity, windowsCapacity } from './quota.js';
 
 const PROGRAM = 'codex';
 
-/** The file in the session directory that a headless session's event stream goes to. */
-export const EVENTS_FILE = 'events.jsonl';
+/**
+ * The file that a headless session of the item `unit` writes its event stream
+ * to: `<backlog>/.bl/tmp/agent-<item id>.events.jsonl`, outside the session
+ * directory, so it stays after bl removes that directory (F-157 Decision A4).
+ * Each new session of the item replaces it, and bl never removes it.
+ * @param {{ backlogDir: string, unit: string }} session  an `AgentRun` or a `FollowedSession`
+ */
+export const codexEventsPath = ({ backlogDir, unit }) => join(backlogDir, STAGING_DIR, `agent-${unit}.events.jsonl`);
 
 /** @type {string[]|undefined} */
 let repoVars;
@@ -419,13 +426,20 @@ function codexToolEvent(item) {
  * tool call or a web search is a `tool` event when it starts, or when it
  * completes if its start was not seen. Reasoning items (thinking), command
  * output and every other record hold none. It keeps the ids of the items it
- * saw start, so each stream gets a reader of its own.
+ * saw start, so each stream gets a reader of its own. The item's next session
+ * replaces the event file (Decision A4), so a `thread.started` record of
+ * another thread than `id` ends the events: that record and every later one
+ * hold none.
+ * @param {string} id  the thread id of the session that the reader follows
  * @returns {(record: any) => object[]}
  */
-export function codexStreamEvents() {
+export function codexStreamEvents(id) {
   const started = new Set();
+  let replaced = false;
   return (record) => {
     const type = record?.type;
+    if (type === 'thread.started' && record.thread_id !== id) replaced = true;
+    if (replaced) return [];
     const item = record?.item;
     if ((type !== 'item.started' && type !== 'item.completed') || !item || typeof item !== 'object') return [];
     if (item.type === 'agent_message') {
@@ -442,20 +456,21 @@ export function codexStreamEvents() {
 }
 
 /**
- * The messages and tool calls of a headless session, from `EVENTS_FILE` in
- * its session directory (F-157 D5, Decision A2). A session with no directory
- * (`dir: null`) gives nothing: an interactive session writes no events.
+ * The messages and tool calls of a headless session, from the item's event
+ * file (`codexEventsPath`; F-157 D5, Decision A4). The file stays after the
+ * session ends, so a session that ended before the follow gives its events.
+ * The events of the item's next session in the same file are not the
+ * session's (`codexStreamEvents`).
  * @param {import('./index.js').FollowedSession} session
  * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} opts
  */
-export function codexFollow({ dir }, opts) {
-  if (dir === null) return noEvents();
-  return followJsonl(join(dir, EVENTS_FILE), codexStreamEvents(), opts);
+export function codexFollow(session, opts) {
+  return followJsonl(codexEventsPath(session), codexStreamEvents(session.id), opts);
 }
 
 /**
  * Run a session of `run`. Headless, the child writes its event stream to
- * `events.jsonl` beside the result file; a new session's thread id goes to
+ * the item's event file (`codexEventsPath`); a new session's thread id goes to
  * `run.onSession` while it runs (`recordThread`), and the usage comes from
  * the events (`optionalUsage`: an event file that cannot be read gives zeros,
  * and the result stays). An event file that cannot be opened starts no
@@ -468,7 +483,7 @@ export function codexFollow({ dir }, opts) {
 async function codexSession(run, launch) {
   await addPrefixRules(run);
   if (run.mode !== 'headless') return await runSession(PROGRAM, run, launch, codexArgs(run));
-  const events = join(dirname(run.resultPath), EVENTS_FILE);
+  const events = codexEventsPath(run);
   let stdout;
   try {
     stdout = openSync(events, 'w');

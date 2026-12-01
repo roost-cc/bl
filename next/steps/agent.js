@@ -31,19 +31,19 @@
  * - `plainSession` runs one interactive session with no item, outcome schema
  *   or session directory, for `bl session` (F-157 D3).
  * - `followSession` reads an item's session through its adapter's `follow`,
- *   in `sessionCwd` and the newest session directory of the item
- *   (`sessionDirOf`), for `watch` (F-157 D5).
+ *   in `sessionCwd` or the item's event file (F-157 Decision A4), for
+ *   `watch` (F-157 D5).
  * - `checkAgentBoxes` finds, at start, each name in an `agent` or `wait` box
  *   that the configuration does not have.
  */
 
-import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs';
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { adapterOf } from '../adapters/index.js';
 import { AGENT_OUTCOMES } from '../config/load.js';
 import { localeOf, surfaceOf, variantPartial } from '../config/locale.js';
 import { renderAsync } from '../config/template.js';
-import { makeStagingDir, STAGING_DIR } from '../lib/staging.js';
+import { makeStagingDir } from '../lib/staging.js';
 import { warn } from '../lib/stderr.js';
 import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
@@ -161,10 +161,9 @@ const sessionDirPrefix = (id) => `agent-${id}-`;
  * Make a session's directory `<backlog>/.bl/tmp/agent-<item id>-XXXXXX` and
  * write the outcome schema `schemaName` of `config/schemas/` into it (F-154,
  * Decision A3), so that the prompt can name both paths before the session
- * starts. The name carries the item's id, so `watch` finds the directory
- * (`sessionDirOf`, F-157 Decision A2). The caller removes `dir` when it is
- * done; when the schema cannot be written, this function removes `dir`
- * (`removeSessionDir`) before it throws.
+ * starts. The name carries the item's id (F-157 Decision A2). The caller
+ * removes `dir` when it is done; when the schema cannot be written, this
+ * function removes `dir` (`removeSessionDir`) before it throws.
  * @param {StepContext} ctx
  * @param {string} schemaName
  * @returns {SessionPaths}
@@ -197,40 +196,10 @@ function removeSessionDir(dir) {
 }
 
 /**
- * The newest session directory of the item `id` (`prepareSession`), by its
- * modification time, or `null` when there is none (F-157 Decision A2).
- * @param {StepContext} ctx
- * @param {string} id
- * @returns {string|null}
- */
-export function sessionDirOf(ctx, id) {
-  const staging = join(ctx.backlogDir, STAGING_DIR);
-  const prefix = sessionDirPrefix(id);
-  // `mkdtemp` adds six characters, so the id `S-1` does not take `agent-S-1-2-XXXXXX`.
-  const ours = (/** @type {string} */ name) => name.startsWith(prefix) && name.length === prefix.length + 6;
-  let entries;
-  try {
-    entries = readdirSync(staging, { withFileTypes: true });
-  } catch (e) {
-    if (/** @type {NodeJS.ErrnoException} */ (e).code === 'ENOENT') return null;
-    throw e;
-  }
-  let newest = null;
-  let newestAt = -Infinity;
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !ours(entry.name)) continue;
-    const dir = join(staging, entry.name);
-    const at = statSync(dir, { throwIfNoEntry: false })?.mtimeMs;
-    if (at !== undefined && at > newestAt) [newest, newestAt] = [dir, at];
-  }
-  return newest;
-}
-
-/**
  * Follow the session `session` of the item of `ctx`, as `state.json` keeps
  * it: the adapter of its profile reads its messages and tool calls
- * (`Adapter.follow`) in `sessionCwd` and the item's newest session directory
- * (`sessionDirOf`). `watch` calls it (F-157 D5).
+ * (`Adapter.follow`) in `sessionCwd`, or in the item's event file under the
+ * backlog root (F-157 Decision A4). `watch` calls it (F-157 D5).
  * @param {StepContext} ctx
  * @param {{ profile: string, id: string }} session
  * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} options
@@ -240,8 +209,11 @@ export function sessionDirOf(ctx, id) {
 export function followSession(ctx, { profile, id }, options) {
   const entry = profileOf(ctx.config, profile);
   if (entry === undefined) throw new Error(`the profile ${profile} is not in config/agents.yaml`);
-  const dir = sessionDirOf(ctx, /** @type {string} */ (ctx.id));
-  return adapterOf(entry).follow({ profile: entry, id, cwd: sessionCwd(ctx), dir }, options);
+  const unit = /** @type {string} */ (ctx.id);
+  return adapterOf(entry).follow(
+    { profile: entry, id, cwd: sessionCwd(ctx), backlogDir: ctx.backlogDir, unit },
+    options,
+  );
 }
 
 /**

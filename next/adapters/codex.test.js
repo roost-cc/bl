@@ -16,6 +16,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -32,10 +33,10 @@ import { withEnv } from '../test/helpers/env.js';
 import { git, tempRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
-  EVENTS_FILE,
   codex,
   codexArgs,
   codexCapacity,
+  codexEventsPath,
   codexGitDirs,
   codexPrefixes,
   codexUsage,
@@ -63,8 +64,8 @@ function setup({ result = { outcome: 'success' }, ...behaviour } = {}) {
   git(main, 'worktree', 'add', '-q', '-b', 'f1', cwd);
   const backlog = join(dir, 'backlog');
   mkdirSync(backlog);
-  const session = join(dir, 'session');
-  mkdirSync(session);
+  const session = join(backlog, '.bl', 'tmp', 'session');
+  mkdirSync(session, { recursive: true });
   const resultPath = join(session, 'result.json');
   const fake = fakeAgent('codex', {
     ...behaviour,
@@ -93,7 +94,7 @@ function setup({ result = { outcome: 'success' }, ...behaviour } = {}) {
       ids.push({ id, calls: fake.calls().length });
     },
   };
-  return { dir, main, cwd, backlog, session, fake, run, ids };
+  return { dir, main, cwd, backlog, session, events: codexEventsPath(run), fake, run, ids };
 }
 
 /** The options that `codexArgs` gives every session of `setup()`. */
@@ -358,8 +359,7 @@ const AFTER_RESULT = [
 for (const [name, how, after] of AFTER_RESULT) {
   test(`codexSession_keeps_result_when_events_unreadable: ${name}`, async () => {
     const s = setup();
-    const events = join(s.session, EVENTS_FILE);
-    appendFileSync(s.fake.program, `\n{ const e = ${JSON.stringify(events)}; ${after} }\n`);
+    appendFileSync(s.fake.program, `\n{ const e = ${JSON.stringify(s.events)}; ${after} }\n`);
     const run = how === 'resume' ? { ...s.run, session: 'kept' } : s.run;
     const ended = await codex[how](run);
     assert.deepEqual(ended, { result: { outcome: 'success' }, error: null, usage: ZERO });
@@ -369,10 +369,10 @@ for (const [name, how, after] of AFTER_RESULT) {
 
 test('codexSession_keeps_result_when_events_unreadable: an event file that cannot be opened starts no session', async () => {
   const s = setup();
-  mkdirSync(join(s.session, EVENTS_FILE));
+  mkdirSync(s.events);
   const ended = await codex.start(s.run);
   assert.equal(ended.result, null);
-  assert.match(String(ended.error), /^codex could not start: cannot open .*events\.jsonl: EISDIR/);
+  assert.match(String(ended.error), /^codex could not start: cannot open .*agent-T-codex\.events\.jsonl: EISDIR/);
   assert.deepEqual(s.fake.calls(), []);
   assert.deepEqual(s.ids, []);
 });
@@ -402,7 +402,7 @@ test("a headless start gives onSession the thread id while codex runs, and reads
     error: null,
     usage: { input: 18, output: 9, cache_creation: 0, cache_read: 12 },
   });
-  const events = readFileSync(join(s.session, EVENTS_FILE), 'utf8');
+  const events = readFileSync(s.events, 'utf8');
   assert.equal(events, `${STARTED}${TURN(1)}not json\n${TURN(2)}`);
   const [call] = fake.calls();
   assert.deepEqual(call.argv, ['exec', ...optionsOf(s), '--skip-git-repo-check', '--json', 'implement S-1']);
@@ -541,7 +541,7 @@ test('an interactive session runs on the terminal with --ask-for-approval on-req
   const [call] = s.fake.calls();
   assert.equal(call.tty, true);
   assert.deepEqual(call.argv, [...optionsOf(s), '--ask-for-approval', 'on-request', 'implement S-1']);
-  assert.equal(existsSync(join(s.session, EVENTS_FILE)), false);
+  assert.equal(existsSync(s.events), false);
 });
 
 /** The capacity of a profile whose `codex` is the fake app-server in `mode`. */
@@ -591,11 +591,13 @@ test('capacity of a child that fails, times out or gives no windows is capacity 
 
 const EVENTS_FIXTURE = fileURLToPath(new URL('../test/fixtures/watch/codex-events.jsonl', import.meta.url));
 
-/** A session directory with its events file at `path`, and the session `follow` reads. */
+/** A backlog root with a `.bl/tmp/`, the session `follow` reads, and its item's event file at `path`. */
 function followSetup() {
   const dir = mkTempDir('bl-codex-follow-');
+  mkdirSync(join(dir, '.bl', 'tmp'), { recursive: true });
   const profile = { adapter: /** @type {const} */ ('codex') };
-  return { path: join(dir, EVENTS_FILE), session: { profile, id: THREAD, cwd: dir, dir } };
+  const session = { profile, id: THREAD, cwd: dir, backlogDir: dir, unit: 'S-1' };
+  return { path: codexEventsPath(session), session };
 }
 
 /** A completed `agent_message` item of the event stream. */
@@ -605,7 +607,9 @@ const message = (/** @type {string} */ id, /** @type {string} */ text) =>
 test('follow gives the messages and tool calls of a recorded event stream, on one line; never reasoning or output', async () => {
   const { path, session } = followSetup();
   writeFileSync(path, readFileSync(EVENTS_FIXTURE));
-  const events = await followOnce((signal) => codex.follow(session, { fromStart: true, signal }));
+  // The fixture's thread.started record names this thread.
+  const recorded = { ...session, id: '0199a213-81c0-7800-8aa1-bbab2a035a53' };
+  const events = await followOnce((signal) => codex.follow(recorded, { fromStart: true, signal }));
   assert.deepEqual(withoutAt(events), [
     { kind: 'tool', tool: 'exec_command', summary: "bash -lc 'rg -n followSession src'" },
     { kind: 'text', text: 'The adapter has no follow method yet.' },
@@ -646,7 +650,47 @@ test('follow gives each event appended while it runs, and ends when its signal a
   );
 });
 
-test('follow of a session with no directory gives nothing', async () => {
+test('follow of an item with no event file yet gives nothing', async () => {
   const { session } = followSetup();
-  assert.deepEqual(await followOnce((signal) => codex.follow({ ...session, dir: null }, { signal })), []);
+  assert.deepEqual(await followOnce((signal) => codex.follow(session, { signal })), []);
+});
+
+// F-157 review 1, Must fix 4 (Decision A4): the item's event file stays after bl removes the session directory.
+for (const [name, behaviour] of [
+  ['succeeded', {}],
+  ['failed', { exit: 2, result: null }],
+]) {
+  test(`follow_keeps_codex_events_when_session_directory_is_removed: a session that ${name}`, async () => {
+    const s = setup({ stdout: `${STARTED}${message('m1', 'kept')}${TURN(1)}`, ...behaviour });
+    await codex.start(s.run);
+    rmSync(s.session, { recursive: true });
+    assert.equal(s.events, join(s.backlog, '.bl', 'tmp', 'agent-T-codex.events.jsonl'));
+    const followed = { profile: s.run.profile, id: THREAD, cwd: s.cwd, backlogDir: s.backlog, unit: s.run.unit };
+    const events = await followOnce((signal) => codex.follow(followed, { fromStart: true, signal }));
+    assert.deepEqual(withoutAt(events), [{ kind: 'text', text: 'kept' }]);
+  });
+}
+
+test("follow ends a session's events at a thread.started of another thread: the item's next session replaced the file", async () => {
+  const { path, session } = followSetup();
+  const started = (/** @type {string} */ id) => `${JSON.stringify({ type: 'thread.started', thread_id: id })}\n`;
+  // A resumed session starts its thread again: its events go on.
+  writeFileSync(path, `${started(THREAD)}${message('a', 'one')}${started(THREAD)}${message('b', 'two')}`);
+  appendFileSync(path, `${started('thread-2')}${message('c', 'next session')}`);
+  const read = await followOnce((signal) => codex.follow(session, { fromStart: true, signal }));
+  assert.deepEqual(
+    read.map((e) => e.text),
+    ['one', 'two'],
+  );
+  // Live: the next session truncates the file and writes its own events.
+  writeFileSync(path, `${started(THREAD)}${message('a', 'one')}`);
+  const live = followLive((signal) => codex.follow(session, { fromStart: true, signal, intervalMs: 10 }));
+  await live.until(1);
+  writeFileSync(path, `${started('thread-2')}${message('c', 'next session')}`);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await live.stop();
+  assert.deepEqual(
+    live.seen.map((e) => e.text),
+    ['one'],
+  );
 });

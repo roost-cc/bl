@@ -612,7 +612,7 @@ function followSetup(id = 'sess-1') {
   const cwd = join(dir, 'wt');
   const path = transcriptPath(profile.env, cwd, id);
   mkdirSync(dirname(path), { recursive: true });
-  return { profile, cwd, path, session: { profile, id, cwd, dir: null } };
+  return { profile, cwd, path, session: { profile, id, cwd, backlogDir: dir, unit: 'S-1' } };
 }
 
 /** An assistant transcript record with one text block. */

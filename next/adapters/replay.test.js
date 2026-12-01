@@ -392,11 +392,13 @@ test("a session's profile env reaches replay: REPLAY_SCRIPT there names the scri
 });
 
 test('follow gives nothing and ends at once: replay writes no transcript (F-157 D5)', async () => {
+  const dir = mkTempDir('bl-replay-');
   const session = {
     profile: { adapter: /** @type {const} */ ('replay') },
     id: 'r-1',
-    cwd: mkTempDir('bl-replay-'),
-    dir: null,
+    cwd: dir,
+    backlogDir: dir,
+    unit: 'S-1',
   };
   // The signal never aborts: a follow that waited would hang the test.
   assert.deepEqual(await Array.fromAsync(replay.follow(session, { signal: new AbortController().signal })), []);

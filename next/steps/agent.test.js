@@ -7,9 +7,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { basename, delimiter, dirname, join } from 'path';
-import { EVENTS_FILE } from '../adapters/codex.js';
+import { codexEventsPath } from '../adapters/codex.js';
 import { KINDS } from '../config/kinds.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
@@ -32,7 +32,6 @@ import {
   renderPrompt,
   runSession,
   sessionCwd,
-  sessionDirOf,
 } from './agent.js';
 import { STEPS } from './index.js';
 
@@ -431,28 +430,11 @@ test('renderPrompt gives p for an adapter and a locale that no variant names', a
   assert.equal(await renderPrompt(ctx, args, {}, { paths, profile: { adapter: 'replay' } }), 'replay de_CH');
 });
 
-// F-157 D5, Decision A2: `watch` finds an item's session through the directory's name and `sessionCwd`.
+// F-157 D5, Decision A4: `watch` finds an item's session through `sessionCwd` and the item's event file.
 test("sessionCwd is the first repo's worktree, else the backlog root", () => {
   const utop = tempRepo('utop');
   assert.equal(sessionCwd(/** @type {any} */ ({ backlogDir: '/b', repos: [utop] })), utop.worktree_path);
   assert.equal(sessionCwd(/** @type {any} */ ({ backlogDir: '/b', repos: [] })), '/b');
-});
-
-test('sessionDirOf gives the newest session directory of the item, or null; another item never matches', () => {
-  const backlogDir = mkTempDir('bl-session-dir-');
-  const ctx = /** @type {any} */ ({ backlogDir, id: 'S-1', config: { schema: () => ({ schema: {} }) } });
-  assert.equal(sessionDirOf(ctx, 'S-1'), null, 'no .bl/tmp yet');
-  const older = prepareSession(ctx, 's.json').dir;
-  const newer = prepareSession(ctx, 's.json').dir;
-  utimesSync(older, new Date('2026-11-30T10:00:00Z'), new Date('2026-11-30T10:00:00Z'));
-  utimesSync(newer, new Date('2026-11-30T11:00:00Z'), new Date('2026-11-30T11:00:00Z'));
-  // Directories of the items S-12 and S-1-2, made later, are not S-1's.
-  prepareSession({ ...ctx, id: 'S-12' }, 's.json');
-  prepareSession({ ...ctx, id: 'S-1-2' }, 's.json');
-  assert.equal(sessionDirOf(ctx, 'S-1'), newer);
-  utimesSync(older, new Date('2026-11-30T12:00:00Z'), new Date('2026-11-30T12:00:00Z'));
-  assert.equal(sessionDirOf(ctx, 'S-1'), older);
-  assert.equal(sessionDirOf(ctx, 'S-9'), null);
 });
 
 /** A step context of the item S-1 with no repo, whose agents.yaml holds `agents`. */
@@ -480,7 +462,7 @@ const readOnce = async (/** @type {any} */ ctx, /** @type {{ profile: string, id
   return await Array.fromAsync(followSession(ctx, session, { fromStart: true, signal: controller.signal }));
 };
 
-test("followSession reads a claude session's transcript in sessionCwd, and a codex session's events in the item's newest directory", async () => {
+test("followSession reads a claude session's transcript in sessionCwd, and a codex session's events in the item's event file", async () => {
   const env = { CLAUDE_CONFIG_DIR: mkTempDir('bl-follow-claude-') };
   const ctx = followCtx(`worker: { adapter: claude, env: ${JSON.stringify(env)} }\ncodex: { adapter: codex }\n`);
   sayInTranscript(env, ctx.backlogDir, 'sess-1', ['hello']);
@@ -488,11 +470,12 @@ test("followSession reads a claude session's transcript in sessionCwd, and a cod
     (await readOnce(ctx, { profile: 'worker', id: 'sess-1' })).map((e) => e.text),
     ['hello'],
   );
-  // A codex session: no session directory yet gives nothing; then the newest directory's events.
+  // A codex session: no event file yet gives nothing; then the events of the item's file.
   assert.deepEqual(await readOnce(ctx, { profile: 'codex', id: 't-1' }), []);
-  const dir = prepareSession({ ...ctx, config: { schema: () => ({ schema: {} }) } }, 's.json').dir;
+  const path = codexEventsPath({ backlogDir: ctx.backlogDir, unit: 'S-1' });
+  mkdirSync(dirname(path), { recursive: true });
   const message = { type: 'item.completed', item: { id: 'i1', type: 'agent_message', text: 'from codex' } };
-  writeFileSync(join(dir, EVENTS_FILE), `${JSON.stringify(message)}\n`);
+  writeFileSync(path, `${JSON.stringify(message)}\n`);
   assert.deepEqual(
     (await readOnce(ctx, { profile: 'codex', id: 't-1' })).map((e) => e.text),
     ['from codex'],
