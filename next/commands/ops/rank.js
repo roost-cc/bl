@@ -21,9 +21,6 @@ import { storeWrite } from '../../store/write.js';
 /** The engine of the rank chain. */
 const RANK = 'rank';
 
-/** The five options, of which a call gives exactly one. */
-const OPTIONS = ['top', 'bottom', 'before', 'after', 'remove'];
-
 /** The record: the unit and its new place. */
 const SCHEMA = Object.freeze({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -37,16 +34,24 @@ const SCHEMA = Object.freeze({
   },
 });
 
+/** The arguments: the unit, and the five options. */
+const ARGS = Object.freeze({
+  id: { help: 'the work unit to move', complete: 'item' },
+  '--top': { action: 'store_true', help: 'put the unit first' },
+  '--bottom': { action: 'store_true', help: 'put the unit last' },
+  '--before': { help: 'put the unit right before this unit', complete: 'item' },
+  '--after': { help: 'put the unit right after this unit', complete: 'item' },
+  '--remove': { action: 'store_true', help: 'take the unit out of the rank chain' },
+});
+
+/** The five options of `ARGS`, without `--`, of which a call gives exactly one. */
+const OPTIONS = Object.keys(ARGS)
+  .filter((name) => name.startsWith('--'))
+  .map((name) => name.slice(2));
+
 /** @type {import('./index.js').Op} */
 export const rank = {
-  args: {
-    id: { help: 'the work unit to move', complete: 'item' },
-    '--top': { action: 'store_true', help: 'put the unit first' },
-    '--bottom': { action: 'store_true', help: 'put the unit last' },
-    '--before': { help: 'put the unit right before this unit', complete: 'item' },
-    '--after': { help: 'put the unit right after this unit', complete: 'item' },
-    '--remove': { action: 'store_true', help: 'take the unit out of the rank chain' },
-  },
+  args: ARGS,
   schema: SCHEMA,
   run: async (args, ctx) => {
     // A store_true option not given is false, and a value option not given is undefined.

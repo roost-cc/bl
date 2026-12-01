@@ -97,6 +97,12 @@ for (const [what, argv, message] of /** @type {const} */ ([
   });
 }
 
+test("bl-next rank's error names exactly the options that rank.args declares", async () => {
+  const { ctx } = await backlog();
+  const declared = Object.keys(OPS.rank.args).filter((name) => name.startsWith('--'));
+  await assert.rejects(rank(ctx, 'F-1'), { message: `give exactly one of ${declared.join(', ')}` });
+});
+
 test('bl-next rank of an item that is no work unit is refused by the not-work-unit check, and nothing is committed', async () => {
   const { ctx } = await backlog();
   await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
