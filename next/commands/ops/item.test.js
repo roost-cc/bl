@@ -154,6 +154,9 @@ test('bl-next item get numbers the checkboxes; with N only that line; --raw as t
   const path = join(ctx.backlogDir, itemDir(ctx, 'S-2').path, 'index.md');
   writeFileSync(path, readFileSync(path, 'utf8').replace(/## Notes[^]*$/, ''));
   assert.equal(await get(ctx, 'S-2', 'Notes'), '');
+  await assert.rejects(get(ctx, 'S-2', 'Notes', '1'), {
+    message: 'no checkbox 1 in section "Notes": it has 0 checkbox(es)',
+  });
 });
 
 test('bl-next item search gives one record per matching line, closed items included; --type, --section and --status narrow it', async () => {
