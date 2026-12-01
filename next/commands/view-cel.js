@@ -105,6 +105,24 @@ export function kindOf(value) {
 /** The kinds that `compareValues` orders. */
 const ORDERED = new Set(['number', 'string', 'bool', 'timestamp']);
 
+/** A timestamp's and a uint's `valueOf()` is a number or a `BigInt`, which `<` compares by value. */
+const plain = (/** @type {unknown} */ v) => (v instanceof Date || v instanceof UINT ? v.valueOf() : v);
+
+/**
+ * Check that `compareValues` can order `value` against a value of its kind:
+ * `null`, or an ordered kind that is not NaN. `list --sort` checks each key
+ * with it, so a key that is never compared is checked too.
+ * @param {unknown} value
+ * @throws {Error} for a kind with no order, or a NaN, which no value is
+ *   below, above or equal to
+ */
+export function checkOrderable(value) {
+  if (value === null) return;
+  const kind = kindOf(value);
+  if (!ORDERED.has(kind)) throw new Error(`cannot order a ${kind}`);
+  if (Number.isNaN(plain(value))) throw new Error(`cannot order a ${kind} that is NaN`);
+}
+
 /**
  * The order of two CEL values for `list --sort` (F-150 D4): `null` after
  * every other value, numbers by value, strings by code unit, booleans
@@ -112,16 +130,19 @@ const ORDERED = new Set(['number', 'string', 'bool', 'timestamp']);
  * @param {unknown} a
  * @param {unknown} b
  * @returns {number} below 0 when `a` comes first, above 0 when `b` does, else 0
- * @throws {Error} for two values of different kinds, a kind with no order,
- *   or a NaN, which no value is below, above or equal to
+ * @throws {Error} for two values of different kinds, or a value that
+ *   `checkOrderable` refuses
  */
 export function compareValues(a, b) {
-  if (a === null || b === null) return (a === null ? 1 : 0) - (b === null ? 1 : 0);
+  if (a === null || b === null) {
+    checkOrderable(a);
+    checkOrderable(b);
+    return (a === null ? 1 : 0) - (b === null ? 1 : 0);
+  }
   const [ka, kb] = [kindOf(a), kindOf(b)];
   if (ka !== kb) throw new Error(`cannot order a ${ka} and a ${kb}`);
-  if (!ORDERED.has(ka)) throw new Error(`cannot order a ${ka}`);
-  // A timestamp's and a uint's `valueOf()` is a number or a `BigInt`, which `<` compares by value.
-  const [x, y] = [a, b].map((v) => (v instanceof Date || v instanceof UINT ? v.valueOf() : v));
-  if (Number.isNaN(x) || Number.isNaN(y)) throw new Error(`cannot order a ${ka} that is NaN`);
+  checkOrderable(a);
+  checkOrderable(b);
+  const [x, y] = [a, b].map(plain);
   return x < y ? -1 : x > y ? 1 : 0;
 }

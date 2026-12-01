@@ -44,7 +44,7 @@ import { existingItem, itemDir, itemType, listItems } from '../../store/items.js
 import { recordReader } from '../../store/record.js';
 import { compileCel } from '../../config/check.js';
 import { regexArg } from '../args.js';
-import { compareValues, evaluateStrict, kindOf, recordVars, viewEnvironment } from '../view-cel.js';
+import { checkOrderable, compareValues, evaluateStrict, kindOf, recordVars, viewEnvironment } from '../view-cel.js';
 import RECORD_SCHEMA from '../../config/schemas/record.schema.json' with { type: 'json' };
 
 /** The view environment of the list op's records (D4): the one that views use. */
@@ -103,14 +103,25 @@ const byId = (a, b) => (a.id_prefix < b.id_prefix ? -1 : a.id_prefix > b.id_pref
 
 /**
  * `records` ordered by each `--sort` key in turn, as SQL's `ORDER BY a, b`,
- * then by the default order (D4). Each key is evaluated once per record. Two
- * values that `compareValues` cannot order are an error that names the
- * expression and the items.
+ * then by the default order (D4). Each key is evaluated once per record. A
+ * key that `checkOrderable` refuses, even one that is never compared, is an
+ * error that names the expression and the item; two values that
+ * `compareValues` cannot order are an error that names the expression and
+ * the items.
  * @param {Record<string, any>[]} records
  * @param {string[]} exprs
  */
 function sorted(records, exprs) {
-  const keys = new Map(records.map((record) => [record, exprs.map((expr) => valueOf('--sort', expr, record))]));
+  const keyOf = (/** @type {string} */ expr, /** @type {Record<string, any>} */ record) => {
+    const value = valueOf('--sort', expr, record);
+    try {
+      checkOrderable(value);
+    } catch (e) {
+      throw new Error(`--sort ${expr}: ${record.item_id}: ${/** @type {Error} */ (e).message}`);
+    }
+    return value;
+  };
+  const keys = new Map(records.map((record) => [record, exprs.map((expr) => keyOf(expr, record))]));
   return records.sort((a, b) => {
     for (const [i, expr] of exprs.entries()) {
       let order;

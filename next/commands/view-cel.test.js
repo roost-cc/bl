@@ -7,7 +7,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
-import { compareValues, evaluate, evaluateStrict, recordsVars, recordVars, viewEnvironment } from './view-cel.js';
+import {
+  checkOrderable,
+  compareValues,
+  evaluate,
+  evaluateStrict,
+  recordsVars,
+  recordVars,
+  viewEnvironment,
+} from './view-cel.js';
 
 const SCHEMA = { type: 'object', properties: { id: { type: 'string' }, depth: { type: 'integer' }, type: {} } };
 
@@ -89,7 +97,6 @@ test('compareValues orders each kind, null after every other value, and refuses 
     [null, 1n, 1],
     ['a', null, -1],
     [null, null, 0],
-    [null, [1n], 1],
     [uint('2u'), uint('10u'), -1],
     [uint('3u'), 2n, 1],
     [1.5, uint('1u'), 1],
@@ -101,6 +108,7 @@ test('compareValues orders each kind, null after every other value, and refuses 
     message: 'cannot order a bool and a timestamp',
   });
   assert.throws(() => compareValues([1n], [2n]), { message: 'cannot order a list' });
+  assert.throws(() => compareValues(null, [1n]), { message: 'cannot order a list' });
   assert.throws(() => compareValues({}, {}), { message: 'cannot order a map' });
 });
 
@@ -116,6 +124,10 @@ test('sort_nan_key_does_not_compare_equal_to_finite_values: a NaN is refused, an
     [nan, inf, 'cannot order a number that is NaN'],
     [uint, nan, 'cannot order a number that is NaN'],
     [t('not a time'), t('2026-01-01T00:00:00Z'), 'cannot order a timestamp that is NaN'],
+    [nan, null, 'cannot order a number that is NaN'],
+    [null, nan, 'cannot order a number that is NaN'],
+    [t('not a time'), null, 'cannot order a timestamp that is NaN'],
+    [null, {}, 'cannot order a map'],
   ])) {
     assert.throws(() => compareValues(a, b), { message }, `${String(a)} ${String(b)}`);
   }
@@ -124,11 +136,13 @@ test('sort_nan_key_does_not_compare_equal_to_finite_values: a NaN is refused, an
     [-inf, 1.5, -1],
     [inf, uint, 1],
     [inf, inf, 0],
-    [nan, null, -1],
-    [null, nan, 1],
+    [inf, null, -1],
+    [null, null, 0],
   ])) {
     assert.equal(Math.sign(compareValues(a, b)), order, `${String(a)} ${String(b)}`);
   }
+  for (const value of [nan, t('not a time'), {}, [1n]]) assert.throws(() => checkOrderable(value), String(value));
+  for (const value of [null, inf, 1n, uint, 'a', true, t('2026-01-01T00:00:00Z')]) checkOrderable(value);
 });
 
 test('a failed evaluation, or an expression that does not compile, gives undefined', () => {

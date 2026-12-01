@@ -237,9 +237,33 @@ test('bl-next list --sort with values of two kinds, or an evaluation that throws
   await assert.rejects(ids(ctx, ['--sort', 'attributes.owner']), {
     message: '--sort attributes.owner: F-1: No such key: owner',
   });
-  await assert.rejects(ids(ctx, ['--sort', 'id_number == 1 ? 0.0 / 0.0 : double(id_number)']), {
-    message: /^--sort id_number == 1 \? .*: [A-Z]-\d+, [A-Z]-\d+: cannot order a number that is NaN$/,
+  await assert.rejects(ids(ctx, ['--sort', 'item_id == "S-1" ? 0.0 / 0.0 : double(id_number)']), {
+    message: /^--sort item_id == "S-1" \? .*: S-1: cannot order a number that is NaN$/,
   });
+});
+
+test('sort_rejects_nan_with_null_and_singleton: every --sort key is checked, compared or not', async () => {
+  const ctx = await treeBacklog();
+  for (const [label, argv, message] of [
+    [
+      'NaN beside null',
+      ['--sort', 'item_id == "S-1" ? 0.0 / 0.0 : dyn(null)'],
+      '--sort item_id == "S-1" ? 0.0 / 0.0 : dyn(null): S-1: cannot order a number that is NaN',
+    ],
+    [
+      'a NaN key in a one-record result',
+      ['--id', 'S-1', '--sort', '0.0 / 0.0'],
+      '--sort 0.0 / 0.0: S-1: cannot order a number that is NaN',
+    ],
+    ['a map key in a one-record result', ['--id', 'S-1', '--sort', '{}'], '--sort {}: S-1: cannot order a map'],
+    [
+      'a NaN key of a tree item that the filters left out',
+      ['--tree', 'S-10', '--sort', 'item_id == "S-2" ? 0.0 / 0.0 : 1.0'],
+      '--sort item_id == "S-2" ? 0.0 / 0.0 : 1.0: S-2: cannot order a number that is NaN',
+    ],
+  ]) {
+    await assert.rejects(ids(ctx, argv), { message }, label);
+  }
 });
 
 // ---------------------------------------------------------------------------
