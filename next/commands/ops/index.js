@@ -11,6 +11,7 @@ import { capacity } from './capacity.js';
 import { force } from './force.js';
 import { item } from './item.js';
 import { list } from './list.js';
+import { next } from './next.js';
 import { outcome } from './outcome.js';
 import { resume } from './resume.js';
 import { session } from './session.js';
@@ -56,4 +57,17 @@ import { watch } from './watch.js';
  */
 
 /** @type {Readonly<Record<string, Op>>} op name → op */
-export const OPS = Object.freeze({ allow, capacity, force, item, list, outcome, resume, session, sign, stop, watch });
+export const OPS = Object.freeze({
+  allow,
+  capacity,
+  force,
+  item,
+  list,
+  next,
+  outcome,
+  resume,
+  session,
+  sign,
+  stop,
+  watch,
+});
