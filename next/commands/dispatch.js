@@ -289,8 +289,9 @@ export async function dispatch(argv, { ops, ...ctx }) {
   const { root, parsers } = buildParser(commands, ops, ctx.flowSet);
   let parsed;
   let extras;
+  const commandArgv = named ? [...(commands[name].args ?? []), ...rest] : [];
   try {
-    [parsed, extras] = root.parse_known_args(named ? [name, ...(commands[name].args ?? []), ...rest] : argv);
+    [parsed, extras] = root.parse_known_args(named ? [name, ...commandArgv] : argv);
   } catch (error) {
     if (error instanceof ParserExit) return error.exit;
     throw error;
@@ -305,12 +306,16 @@ export async function dispatch(argv, { ops, ...ctx }) {
   if (op.rest !== undefined) args[op.rest] = [...(args[op.rest] ?? []), ...words];
   const others = op.rest === undefined ? words : [];
   if (unknownOptions.length > 0 || others.length > 0) {
-    // After an action, the action's parser holds the options (F-150 D2).
+    // An option before the action is the command's; after it, the action's parser holds the options (F-150 D2).
     const { parser, actions } = parsers.get(name);
-    const options = Object.keys((actions.get(args.action) ?? parser)._option_string_actions);
+    const at = commandArgv.indexOf(/** @type {string} */ (args.action));
+    const optionsAt = (/** @type {string} */ arg) => {
+      const after = at >= 0 && commandArgv.indexOf(arg) > at;
+      return Object.keys((after ? actions.get(/** @type {string} */ (args.action)) : parser)._option_string_actions);
+    };
     const lines = [
       ...unknownOptions.map(
-        (arg) => `${PROG}: '${arg}' is not an option of '${name}'.${didYouMean(suggest(arg, options))}\n`,
+        (arg) => `${PROG}: '${arg}' is not an option of '${name}'.${didYouMean(suggest(arg, optionsAt(arg)))}\n`,
       ),
       ...(others.length > 0 ? [`${PROG} ${name}: error: unrecognized arguments: ${others.join(' ')}\n`] : []),
     ];

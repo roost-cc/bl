@@ -275,6 +275,23 @@ test("an unknown option after an action suggests from that action's options; a l
   );
 });
 
+test('action_typo_suggests_command_option: an unknown option gets its suggestion from the parser at its place', async () => {
+  const flagged = { ...acts, args: { '--flag': { action: 'store_true', help: 'a command option' } } };
+  const context = { ...fixture(ACT_COMMANDS), ops: Object.freeze({ ...OPS, acts: flagged }) };
+  assert.equal((await dispatch(['item', '--flag', 'get', 'S-1'], context)).args.flag, true);
+  const error = (option, suggestion) =>
+    `bl-next: '${option}' is not an option of 'item'.${suggestion === null ? '' : ` Did you mean '${suggestion}'?`}\n`;
+  for (const [label, argv, stderr] of [
+    ['a command option before the action', ['item', '--flga', 'get', 'S-1'], error('--flga', '--flag')],
+    ['an action option after the action', ['item', 'get', 'S-1', '--rw'], error('--rw', '--raw')],
+    ['an action option before the action', ['item', '--rw', 'get', 'S-1'], error('--rw', null)],
+    ['a command option after the action', ['item', 'get', 'S-1', '--flga'], error('--flga', null)],
+    ['one of each', ['item', '--flga', 'get', 'S-1', '--rw'], error('--flga', '--flag') + error('--rw', '--raw')],
+  ]) {
+    assert.deepEqual(await dispatch(argv, context), { status: 2, stdout: '', stderr }, label);
+  }
+});
+
 test('a bad value or no command is an argparse error with the usage, exit 2', async () => {
   const bad = await run(['list', '--limit', 'many']);
   assert.equal(bad.status, 2);
