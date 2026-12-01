@@ -51,6 +51,14 @@ const checkRange = {
   },
 };
 
+/**
+ * A section's content as `Section.text` holds it: without its leading blank
+ * lines and its trailing white space.
+ *
+ * @param {string} content
+ */
+export const contentText = (content) => content.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+
 /** @param {any} node @param {(node: any) => void} visit */
 function walk(node, visit) {
   visit(node);
@@ -95,10 +103,7 @@ export function parseDocument(text) {
       name: toString(heading),
       heading: { start: heading.position.start.offset, end: start },
       content: { start, end },
-      text: text
-        .slice(start, end)
-        .replace(/^(?:[ \t]*\r?\n)+/, '')
-        .trimEnd(),
+      text: contentText(text.slice(start, end)),
       checkboxes,
     };
   });
