@@ -104,6 +104,33 @@ test('compareValues orders each kind, null after every other value, and refuses 
   assert.throws(() => compareValues({}, {}), { message: 'cannot order a map' });
 });
 
+test('sort_nan_key_does_not_compare_equal_to_finite_values: a NaN is refused, an infinity ordered', () => {
+  const cel = (/** @type {string} */ s) => evaluateStrict(viewEnvironment(SCHEMA), s, {});
+  const [nan, inf, uint] = [cel('0.0 / 0.0'), cel('1.0 / 0.0'), cel('1u')];
+  const t = (/** @type {string} */ s) => new Date(s);
+  for (const [a, b, message] of /** @type {[unknown, unknown, string][]} */ ([
+    [nan, 1n, 'cannot order a number that is NaN'],
+    [1n, nan, 'cannot order a number that is NaN'],
+    [nan, nan, 'cannot order a number that is NaN'],
+    [nan, 1.5, 'cannot order a number that is NaN'],
+    [nan, inf, 'cannot order a number that is NaN'],
+    [uint, nan, 'cannot order a number that is NaN'],
+    [t('not a time'), t('2026-01-01T00:00:00Z'), 'cannot order a timestamp that is NaN'],
+  ])) {
+    assert.throws(() => compareValues(a, b), { message }, `${String(a)} ${String(b)}`);
+  }
+  for (const [a, b, order] of /** @type {[unknown, unknown, number][]} */ ([
+    [inf, 1n, 1],
+    [-inf, 1.5, -1],
+    [inf, uint, 1],
+    [inf, inf, 0],
+    [nan, null, -1],
+    [null, nan, 1],
+  ])) {
+    assert.equal(Math.sign(compareValues(a, b)), order, `${String(a)} ${String(b)}`);
+  }
+});
+
 test('a failed evaluation, or an expression that does not compile, gives undefined', () => {
   const env = viewEnvironment(SCHEMA);
   const vars = recordVars({ id: 'S-1' });

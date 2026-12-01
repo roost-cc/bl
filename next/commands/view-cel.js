@@ -112,7 +112,8 @@ const ORDERED = new Set(['number', 'string', 'bool', 'timestamp']);
  * @param {unknown} a
  * @param {unknown} b
  * @returns {number} below 0 when `a` comes first, above 0 when `b` does, else 0
- * @throws {Error} for two values of different kinds, or a kind with no order
+ * @throws {Error} for two values of different kinds, a kind with no order,
+ *   or a NaN, which no value is below, above or equal to
  */
 export function compareValues(a, b) {
   if (a === null || b === null) return (a === null ? 1 : 0) - (b === null ? 1 : 0);
@@ -121,5 +122,6 @@ export function compareValues(a, b) {
   if (!ORDERED.has(ka)) throw new Error(`cannot order a ${ka}`);
   // A timestamp's and a uint's `valueOf()` is a number or a `BigInt`, which `<` compares by value.
   const [x, y] = [a, b].map((v) => (v instanceof Date || v instanceof UINT ? v.valueOf() : v));
+  if (Number.isNaN(x) || Number.isNaN(y)) throw new Error(`cannot order a ${ka} that is NaN`);
   return x < y ? -1 : x > y ? 1 : 0;
 }

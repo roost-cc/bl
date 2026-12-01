@@ -237,6 +237,9 @@ test('bl-next list --sort with values of two kinds, or an evaluation that throws
   await assert.rejects(ids(ctx, ['--sort', 'attributes.owner']), {
     message: '--sort attributes.owner: F-1: No such key: owner',
   });
+  await assert.rejects(ids(ctx, ['--sort', 'id_number == 1 ? 0.0 / 0.0 : double(id_number)']), {
+    message: /^--sort id_number == 1 \? .*: [A-Z]-\d+, [A-Z]-\d+: cannot order a number that is NaN$/,
+  });
 });
 
 // ---------------------------------------------------------------------------
