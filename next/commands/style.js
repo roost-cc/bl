@@ -56,17 +56,24 @@ export function styleCell(text, cellFormats, rowFormats, stream) {
 }
 
 /**
- * Each match of `regex` (a global RegExp) in `text`, in the scheme's `match`
- * style (D-469).
+ * The parts `spans` of `text` in the scheme's `match` style (D-469): each
+ * span `[start, end)`, in order and apart, the part of a match of the op's
+ * search pattern (`matchSpans` in `table.js`).
  * @param {string} text
- * @param {RegExp} regex
+ * @param {Array<[number, number]>} spans
  * @param {ColorScheme} scheme
  * @param {NodeJS.WritableStream} stream  the stream the text goes to
  * @returns {string}
  */
-export function highlight(text, regex, scheme, stream) {
+export function highlight(text, spans, scheme, stream) {
   const formats = styleFormats(scheme, MATCH);
-  return text.replace(regex, (match) => styleCell(match, formats, [], stream));
+  let out = '';
+  let at = 0;
+  for (const [start, end] of spans) {
+    out += text.slice(at, start) + styleCell(text.slice(start, end), formats, [], stream);
+    at = end;
+  }
+  return out + text.slice(at);
 }
 
 /**

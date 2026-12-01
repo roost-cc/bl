@@ -4,7 +4,9 @@
  * file, the check runner of a store write (`checkGraphs`), the three-way
  * merge of a file (`mergeGraph`), the work unit of an item (`workUnit`), and
  * the reads that conditions make: an item's children (`childrenOf`) and its
- * dependency entries under one status (`dependencyEntries`).
+ * dependency entries under one status (`dependencyEntries`), the items
+ * below an item at any depth (`descendantsOf`), and the items that an item
+ * waits for (`waitsFor`).
  *
  * `backlog.yaml` lists the graphs, each with its `name`, its `engine` and the
  * item types of its `nodes`. A graph's file is `graphs/<name>.json` at the
@@ -34,7 +36,7 @@ import * as containment from './engines/containment.js';
 import * as dependency from './engines/dependency.js';
 import * as rank from './engines/rank.js';
 import { jsonFile, jsonText, parseJson, throwFaults } from './item-json.js';
-import { backlogText, idPrefixes, printedType } from './items.js';
+import { backlogText, itemTypes, printedType } from './items.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -58,7 +60,7 @@ const ENGINES = { containment, dependency, rank };
  */
 export function graphFaults(ctx) {
   const top = ctx.config.scope(null);
-  const types = new Set(Object.values(idPrefixes(ctx)));
+  const types = new Set(itemTypes(ctx));
   const unknown = (/** @type {string} */ type, /** @type {string} */ where) =>
     types.has(type) ? [] : [`${where} names the type ${type}, which id_prefixes does not give`];
   /** @type {Array<{ name: string, engine: string, nodes: string[] }>} */
@@ -419,6 +421,81 @@ export const workUnit = (ctx, graphs, id) => containment.workUnit(graphs('contai
 export const childrenOf = (graphs, id) => containment.childrenOf(graphs('containment'), id);
 
 /**
+ * The value of the graph of `engine` in `graphs`, for a read that walks its
+ * edges (`descendantsOf`, `list --tree`). A cycle (the engine's `kind` rule,
+ * D5) is an error that gives each cycle: the store write refuses one, but a
+ * file changed by hand can hold one, and a walk over it gives a false result.
+ * @param {GraphValues} graphs
+ * @param {'containment'|'dependency'} engine
+ * @returns {any}
+ */
+export function acyclic(graphs, engine) {
+  const value = graphs(engine);
+  const faults = ENGINES[engine].kind(value);
+  if (faults.length > 0) {
+    throw new Error([`the ${engine} graph has a cycle:`, ...faults.map((f) => f.message)].join('\n  '));
+  }
+  return value;
+}
+
+/**
+ * A depth-first walk from `start` over a graph that has no cycle (`acyclic`):
+ * each id that `next(start)` gives, in its order, each followed by the walk
+ * from it, with its depth, 1 for an id of `next(start)`. `start` itself is
+ * not given. The walk keeps its own stack, not the call stack, so a long
+ * chain cannot overflow it. `next` is read one id at a time, so a generator
+ * can leave out an id that the walk gave before.
+ * @param {string} start
+ * @param {(id: string) => Iterable<string>} next  the ids that the edges of `id` go to
+ * @returns {Generator<{ id: string, depth: number }>}
+ */
+export function* depthFirst(start, next) {
+  const edges = [next(start)[Symbol.iterator]()];
+  while (edges.length > 0) {
+    const step = /** @type {Iterator<string>} */ (edges.at(-1)).next();
+    if (step.done) {
+      edges.pop();
+      continue;
+    }
+    yield { id: step.value, depth: edges.length };
+    edges.push(next(step.value)[Symbol.iterator]());
+  }
+}
+
+/**
+ * The items below the item `id` in the containment graph of `graphs`, at any
+ * depth and through any slot (F-150 D1, `list --under`): its children
+ * in the order that `childrenOf` gives them, their children and so on,
+ * depth-first (`depthFirst`), each id once. The item is not below itself. A
+ * containment cycle is an error (`acyclic`). It reads the file once, so a
+ * long chain takes time in proportion to its length.
+ * @param {GraphValues} graphs
+ * @param {string} id  an id in its printed form
+ * @returns {string[]}
+ */
+export function descendantsOf(graphs, id) {
+  const value = acyclic(graphs, 'containment');
+  /** @type {Map<string, string[]>} each parent → its children, in the order of the file's keys */
+  const children = new Map();
+  for (const child of Object.keys(value)) {
+    for (const parent of new Set(containment.names(value, child).slice(1))) {
+      if (!children.has(parent)) children.set(parent, []);
+      /** @type {string[]} */ (children.get(parent)).push(child);
+    }
+  }
+  /** @type {Set<string>} */
+  const found = new Set();
+  const unseen = function* (/** @type {string} */ parent) {
+    for (const child of children.get(parent) ?? []) {
+      if (found.has(child)) continue;
+      found.add(child);
+      yield child;
+    }
+  };
+  return [...depthFirst(id, unseen)].map((step) => step.id);
+}
+
+/**
  * The dependency entries of the item `id` under `status` by the dependency
  * graph of `graphs` (`dependency.entriesOf`), each `{ item, expression }`:
  * the item may not take `status` while one of them is false (graphs.md,
@@ -428,3 +505,16 @@ export const childrenOf = (graphs, id) => containment.childrenOf(graphs('contain
  * @param {string} status
  */
 export const dependencyEntries = (graphs, id, status) => dependency.entriesOf(graphs('dependency'), id, status);
+
+/**
+ * The items that the item `id` waits for by the dependency graph of `graphs`
+ * (F-150 D5, `list --tree`): the ids that its dependency entries name under
+ * any status (`dependency.names`), each once, in the file's order, without
+ * `id` itself, because a self-entry is no edge (graphs.md, "Self-entries").
+ * @param {GraphValues} graphs
+ * @param {string} id  an id in its printed form
+ * @returns {string[]}
+ */
+export const waitsFor = (graphs, id) => [
+  ...new Set(dependency.names(graphs('dependency'), id).filter((item) => item !== id)),
+];

@@ -9,7 +9,7 @@ import { EventEmitter } from 'node:events';
 import { withEnv } from '../test/helpers/env.js';
 import { fakePager } from '../test/helpers/fake-pager.js';
 import { recorder } from '../test/helpers/streams.js';
-import { writeOutput } from './output.js';
+import { markdownForm, writeOutput } from './output.js';
 
 /** The color scheme `mocha` of every fake configuration. */
 const MOCHA = Object.freeze({ match: ['bold'] });
@@ -205,6 +205,67 @@ test('a 3-line table, or --json, on a 5-row terminal runs no pager', async () =>
   const json = await paged(recordsFor(10), { json: true });
   assert.equal(json.written.split('\n').length - 1, 9);
   assert.equal(json.input, null);
+});
+
+// ---------------------------------------------------------------------------
+// the search pattern (F-150 D6)
+// ---------------------------------------------------------------------------
+
+test('the search pattern keeps the records whose printed line matches: in the table, with --json and in the Markdown form', async () => {
+  const searched = { ...op, pattern: 'p' };
+  const views = {
+    list: {
+      columns: [
+        { field: 'record.id', header: 'ID', justify: 'left', truncate: false },
+        { field: 'record.title', header: 'Title', justify: 'left', truncate: false },
+      ],
+    },
+  };
+  const records = [
+    { id: 'S-1', title: 'one' },
+    { id: 'S-2', title: 'two' },
+    { id: 'S-12', title: 'twelve' },
+  ];
+  const written = async (result, args) => {
+    const { stream, chunks } = recorder();
+    const config = configWith(views);
+    await writeOutput({ command: 'list', op: searched, args, result, config, stdout: stream });
+    return chunks.join('');
+  };
+  // `2  t` spans the gap between two cells.
+  assert.equal(await written(records, { p: '2  t' }), 'ID    Title\nS-2   two\nS-12  twelve\n');
+  assert.equal(
+    await written(records, { p: '2  t', json: true }),
+    '{"id":"S-2","title":"two"}\n{"id":"S-12","title":"twelve"}\n',
+  );
+  // An async iterable is filtered too; a pattern that matches nothing leaves the header.
+  async function* stream() {
+    yield* records;
+  }
+  assert.equal(
+    await written(stream(), { p: 'w', json: true }),
+    '{"id":"S-2","title":"two"}\n{"id":"S-12","title":"twelve"}\n',
+  );
+  assert.equal(await written(records, { p: 'nothing' }), 'ID  Title\n');
+  const markdown = await markdownForm({
+    command: 'list',
+    op: searched,
+    args: { p: 'S-1\\b' },
+    result: records,
+    config: configWith(views),
+  });
+  assert.equal(markdown, '| ID | Title |\n| :-- | :-- |\n| S-1 | one |\n');
+  const json = await markdownForm({
+    command: 'list',
+    op: searched,
+    args: { p: 'S-1\\b', json: true },
+    result: records,
+    config: configWith(views),
+  });
+  assert.equal(json, '{"id":"S-1","title":"one"}\n');
+  // With no pattern, or an empty one, every record.
+  assert.equal(await written(records, { p: '' }), 'ID    Title\nS-1   one\nS-2   two\nS-12  twelve\n');
+  assert.equal(await written(records, {}), 'ID    Title\nS-1   one\nS-2   two\nS-12  twelve\n');
 });
 
 test('--json reads no view: a view that would fail to render does not change the output', async () => {

@@ -18,9 +18,9 @@ import { parse } from 'shell-quote';
 import { attribute, compileCel } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
 import { checkNotifications, pluginFaults, stageFaults } from '../engine/flow-set.js';
-import { addArgs } from './args.js';
+import { COMMAND_ARGS, addArgs, addOpArgs } from './args.js';
 import { ENTRY_RECORD_SCHEMA, entryArgs, entryOp } from './entry.js';
-import { markdownForm, matchOf } from './output.js';
+import { commandView, markdownForm, matchOf } from './output.js';
 import { colorScheme, refusedFormats } from './style.js';
 import { suggest } from './suggest.js';
 import { viewEnvironment } from './view-cel.js';
@@ -67,6 +67,20 @@ class ParserExit extends Error {
  * gate test parses each mock's `argv` with it.
  */
 export class Parser extends ArgumentParser {
+  /**
+   * The words that the last parse left over. `argparse` gives a parser's own
+   * words first, then those of its subparser, so `dispatch` reads which parser
+   * left each one.
+   * @type {string[]}
+   */
+  leftOver = [];
+
+  parse_known_args(args, namespace) {
+    const [parsed, extras] = super.parse_known_args(args, namespace);
+    this.leftOver = extras;
+    return [parsed, extras];
+  }
+
   print_help() {
     throw new ParserExit({ status: 0, stdout: this.format_help(), stderr: '' });
   }
@@ -198,12 +212,13 @@ const usageError = (text) => ({ status: 2, stdout: '', stderr: text });
 const opOf = (line, ops, flowSet) => (line.op === undefined ? entryOp(line.entry, flowSet) : ops[line.op]);
 
 /**
- * The parser: one subparser per line, with its op's `args` and `--json` (D3
- * step 2); an `entry` line's `args` are its entry's options (F-152 D6).
+ * The parser: one subparser per line, with its op's arguments and actions
+ * (`addOpArgs`, D3 step 2, F-150 D2); an `entry` line's `args` are its
+ * entry's options (F-152 D6).
  * @param {Record<string, any>} commands
  * @param {Readonly<Record<string, Op>>} ops
  * @param {FlowSet} flowSet
- * @returns {{ root: Parser, parsers: Map<string, Parser> }}
+ * @returns {{ root: Parser, parsers: Map<string, { parser: Parser, actions: Map<string, Parser> }> }}
  */
 function buildParser(commands, ops, flowSet) {
   const root = new Parser({ prog: PROG });
@@ -211,15 +226,10 @@ function buildParser(commands, ops, flowSet) {
   const parsers = new Map();
   for (const [name, line] of Object.entries(commands)) {
     const parser = sub.add_parser(name, { help: line.help, description: line.description });
-    addArgs(parser, opOf(line, ops, flowSet).args);
-    addArgs(parser, COMMAND_ARGS);
-    parsers.set(name, parser);
+    parsers.set(name, { parser, actions: addOpArgs(parser, opOf(line, ops, flowSet)) });
   }
   return { root, parsers };
 }
-
-/** The arguments that `buildParser` gives every command after its op's `args` (D3 step 2). */
-const COMMAND_ARGS = Object.freeze({ '--json': { action: 'store_true', help: 'print the records as JSON' } });
 
 /**
  * The faults of the entry options (F-152 D6, D-424), from the parser of each
@@ -275,7 +285,8 @@ export function entryArgFaults(config, flowSet) {
 /**
  * Parse `argv` and run its command (D3 steps 2 to 6). A line's `args` go
  * before the caller's arguments, as a git alias does. A search pattern that
- * is not a valid RegExp (`matchOf`) is a usage error, before the op runs.
+ * is not a valid RegExp (`matchOf`), or one given to a command whose view is
+ * not a `columns` view, is a usage error, before the op runs.
  * @param {string[]} argv  the arguments after the program name
  * @param {Context} options
  *   `config` has passed `startFaults` with `ops`
@@ -292,8 +303,9 @@ export async function dispatch(argv, { ops, ...ctx }) {
   const { root, parsers } = buildParser(commands, ops, ctx.flowSet);
   let parsed;
   let extras;
+  const commandArgv = named ? [...(commands[name].args ?? []), ...rest] : [];
   try {
-    [parsed, extras] = root.parse_known_args(named ? [name, ...(commands[name].args ?? []), ...rest] : argv);
+    [parsed, extras] = root.parse_known_args(named ? [name, ...commandArgv] : argv);
   } catch (error) {
     if (error instanceof ParserExit) return error.exit;
     throw error;
@@ -308,20 +320,30 @@ export async function dispatch(argv, { ops, ...ctx }) {
   if (op.rest !== undefined) args[op.rest] = [...(args[op.rest] ?? []), ...words];
   const others = op.rest === undefined ? words : [];
   if (unknownOptions.length > 0 || others.length > 0) {
-    const options = Object.keys(parsers.get(name)._option_string_actions);
+    // The action's parser left the last words over; the command's parser the others (F-150 D2).
+    const { parser, actions } = parsers.get(name);
+    const actionParser = actions.get(/** @type {string} */ (args.action));
+    const ownCount = extras.length - (actionParser?.leftOver.length ?? 0);
     const lines = [
-      ...unknownOptions.map(
-        (arg) => `${PROG}: '${arg}' is not an option of '${name}'.${didYouMean(suggest(arg, options))}\n`,
-      ),
+      ...extras.flatMap((arg, i) => {
+        if (!arg.startsWith('-')) return [];
+        const options = Object.keys((i < ownCount ? parser : actionParser)._option_string_actions);
+        return [`${PROG}: '${arg}' is not an option of '${name}'.${didYouMean(suggest(arg, options))}\n`];
+      }),
       ...(others.length > 0 ? [`${PROG} ${name}: error: unrecognized arguments: ${others.join(' ')}\n`] : []),
     ];
     return usageError(lines.join(''));
   }
+  let match;
   try {
-    matchOf(op, args);
+    match = matchOf(op, args);
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
     return usageError(`${PROG} ${name}: error: ${error.message}\n`);
+  }
+  // The pattern filters over the printed line of a `columns` view (F-150 D6), with `--json` too.
+  if (match !== undefined && commandView(name, config)?.columns === undefined) {
+    return usageError(`${PROG} ${name}: error: a search pattern needs a columns view, and '${name}' has none\n`);
   }
   return { name, op, args, result: await op.run(args, ctx) };
 }

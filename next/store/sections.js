@@ -9,7 +9,7 @@
  * place. The store write calls these functions; they write no file.
  */
 
-import { parseDocument } from './document.js';
+import { contentText, parseDocument } from './document.js';
 
 /**
  * @typedef {{ name: string, initial?: string }} SectionDefinition
@@ -81,7 +81,7 @@ function locate(text, definition, name) {
  */
 function replace(text, section, content) {
   const { start, end } = section.content;
-  const body = content.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+  const body = contentText(content);
   const last = end === text.length;
   const written = (body ? `\n\n${body}\n` : '\n') + (last ? '' : '\n');
   return text.slice(0, start) + written + text.slice(end);
@@ -116,7 +116,7 @@ export function append(text, definition, name, content) {
   const found = locate(text, definition, name);
   const initial = (defined(definition, name).initial ?? '').trim();
   const current = found.section.text;
-  const added = content.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+  const added = contentText(content);
   return replace(found.text, found.section, current === initial ? added : `${current}\n${added}`);
 }
 
@@ -134,8 +134,23 @@ export function reset(text, definition, name) {
 }
 
 /**
- * The text with the Nth checkbox's mark of a section set to `mark`. A
- * number past the last checkbox is an error that gives the count.
+ * The Nth checkbox of section `name`, from 1, of its `checkboxes`. A number
+ * past the last checkbox is an error that gives the count.
+ *
+ * @param {import('./document.js').Checkbox[]} boxes  the section's checkboxes
+ * @param {string} name  the section
+ * @param {number} n
+ * @returns {import('./document.js').Checkbox}
+ */
+export function checkbox(boxes, name, n) {
+  if (!(Number.isInteger(n) && n >= 1 && n <= boxes.length))
+    throw new Error(`no checkbox ${n} in section "${name}": it has ${boxes.length} checkbox(es)`);
+  return boxes[n - 1];
+}
+
+/**
+ * The text with the Nth checkbox's mark of a section set to `mark`
+ * (`checkbox`).
  *
  * @param {string} text
  * @param {ItemDefinition} definition
@@ -145,10 +160,7 @@ export function reset(text, definition, name) {
  */
 function mark(text, definition, name, n, value) {
   const found = locate(text, definition, name);
-  const boxes = found.section.checkboxes;
-  if (!(Number.isInteger(n) && n >= 1 && n <= boxes.length))
-    throw new Error(`no checkbox ${n} in section "${name}": it has ${boxes.length} checkbox(es)`);
-  const box = boxes[n - 1];
+  const box = checkbox(found.section.checkboxes, name, n);
   return found.text.slice(0, box.start) + value + found.text.slice(box.end);
 }
 

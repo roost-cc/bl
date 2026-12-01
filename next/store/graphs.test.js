@@ -10,6 +10,9 @@ import {
   checkGraphs,
   changedIds,
   configureMergeDrivers,
+  acyclic,
+  depthFirst,
+  descendantsOf,
   graph,
   graphFaults,
   graphOfEngine,
@@ -18,6 +21,7 @@ import {
   graphs,
   mergeGraph,
   readGraph,
+  waitsFor,
   workUnit,
 } from './graphs.js';
 import { printedId } from './ids.js';
@@ -475,4 +479,87 @@ test("the engine names of backlog.schema.json are the engines that graphs.js has
       .map((line) => line.split(' ')[0]),
     names.map((name) => `merge.bl-graph-${name}.driver`),
   );
+});
+
+test('descendantsOf gives the items below an item at any depth, through any slot, each once, without the item', () => {
+  /** A story under a feature under an epic, and a task in a list slot under the story and the feature. */
+  const value = {
+    'S-1': { unit: 'F-1' },
+    'F-1': { epic: 'E-1' },
+    'T-1': { parent: ['F-1', 'S-1'] },
+    'S-2': { unit: 'F-2' },
+  };
+  const values = () => value;
+  assert.deepEqual(descendantsOf(values, 'E-1'), ['F-1', 'S-1', 'T-1']);
+  assert.deepEqual(descendantsOf(values, 'F-1'), ['S-1', 'T-1']);
+  assert.deepEqual(descendantsOf(values, 'T-1'), []);
+});
+
+test('descendantsOf_rejects_containment_cycle: a cycle anywhere in the containment graph is an error that gives it', () => {
+  for (const [label, value, cycle] of [
+    ['two items', { 'F-1': { parent: 'S-1' }, 'S-1': { unit: 'F-1' } }, 'F-1 → S-1 → F-1 is a cycle'],
+    ['a self-entry', { 'S-1': { unit: 'S-1' } }, 'S-1 → S-1 is a cycle'],
+    ['apart from the item', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'S-3' }, 'S-3': { unit: 'S-2' } }, 'is a cycle'],
+  ]) {
+    for (const id of ['F-1', 'S-1']) {
+      assert.throws(
+        () => descendantsOf(() => value, id),
+        { message: new RegExp(`^the containment graph has a cycle:\n  .*${cycle}`) },
+        `${label}, ${id}`,
+      );
+    }
+  }
+});
+
+test('descendantsOf_handles_long_acyclic_chain: list --under and list --tree walk a chain of 10,000 items', () => {
+  const ids = Array.from({ length: 10000 }, (_, i) => `S-${i + 1}`);
+  /** S-1 under F-1, S-2 under S-1, and so on. */
+  const value = Object.fromEntries(ids.map((id, i) => [id, { parent: i === 0 ? 'F-1' : ids[i - 1] }]));
+  assert.deepEqual(
+    descendantsOf(() => value, 'F-1'),
+    ids,
+  );
+  // The walk of `list --tree`: F-1 waits for S-1, S-1 for S-2, and so on.
+  const waits = new Map([['F-1', ids[0]], ...ids.map((id, i) => [id, ids[i + 1]])]);
+  const walked = [...depthFirst('F-1', (id) => (waits.get(id) === undefined ? [] : [waits.get(id)]))];
+  assert.deepEqual(
+    walked,
+    ids.map((id, i) => ({ id, depth: i + 1 })),
+  );
+});
+
+test('depthFirst gives each id before the walk from it, with its depth, an id under each id that leads to it', () => {
+  /** A diamond: A to B and C, both to D, and D to E. */
+  const edges = { A: ['B', 'C'], B: ['D'], C: ['D'], D: ['E'] };
+  const next = (/** @type {string} */ id) => edges[/** @type {keyof typeof edges} */ (id)] ?? [];
+  assert.deepEqual(
+    [...depthFirst('A', next)].map(({ id, depth }) => `${id}@${depth}`),
+    ['B@1', 'D@2', 'E@3', 'C@1', 'D@2', 'E@3'],
+  );
+  assert.deepEqual([...depthFirst('E', next)], []);
+});
+
+test('acyclic gives the value of a graph with no cycle, and refuses a dependency cycle', () => {
+  const value = { 'S-1': { done: [{ 'S-1': 'true' }, { 'S-2': 'closed' }] } };
+  assert.equal(
+    acyclic(() => value, 'dependency'),
+    value,
+  );
+  const cycle = { 'S-1': { done: [{ 'S-2': 'closed' }] }, 'S-2': { done: [{ 'S-1': 'closed' }] } };
+  assert.throws(() => acyclic(() => cycle, 'dependency'), {
+    message: 'the dependency graph has a cycle:\n  S-1 → S-2 → S-1 is a cycle',
+  });
+});
+
+test('waitsFor gives the items that the dependency entries of an item name, each once, without the item', () => {
+  /** S-1 names itself (a date-only gate), S-2 under two statuses, and S-3. */
+  const value = {
+    'S-1': {
+      refined: [{ 'S-1': 'true' }, { 'S-2': 'status == "done"' }],
+      done: [{ 'S-2': 'closed' }, { 'S-3': 'closed' }],
+    },
+  };
+  const values = () => value;
+  assert.deepEqual(waitsFor(values, 'S-1'), ['S-2', 'S-3']);
+  assert.deepEqual(waitsFor(values, 'S-2'), []);
 });

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { withEnv } from '../test/helpers/env.js';
 import { ESCAPE, recorder } from '../test/helpers/streams.js';
-import { formatValue, renderTable } from './table.js';
+import { formatValue, printedLine, renderTable } from './table.js';
 import { markdownTable } from './template.js';
 import { viewEnvironment } from './view-cel.js';
 
@@ -30,6 +30,19 @@ test('a record set prints one header line and aligned columns, joined by two spa
     renderTable(view, RECORDS, { env, width: null }),
     'ID    Points  Title\nS-1        3  A story\nS-22      13  Another story\n',
   );
+});
+
+test('printedLine gives the row of a record before truncation and padding, the cells joined with two spaces', () => {
+  const view = {
+    columns: [
+      column('id', 'ID', 'right', { indent: 'depth' }),
+      column('title', 'Title', 'left', { truncate: true, style: '"x"' }),
+      column('record.none', 'Empty'),
+    ],
+  };
+  const record = { id: 'S-1', title: 'A very long title\nover two lines', depth: 1 };
+  assert.equal(renderTable(view, [record], { env, width: 20 }), '   ID  Title   Empty\n  S-1  A ver…\n');
+  assert.equal(printedLine(view, record, env), '  S-1  A very long title over two lines');
 });
 
 test('justify aligns the header and the cells: left, right and center', () => {
@@ -140,6 +153,26 @@ test('with FORCE_COLOR=1, each match in a cell gets the match style, after trunc
   const out = withEnv(COLOR, () => renderTable(view, RECORDS, { env, width: 14, styling: styling(/o/g) }));
   // Title is shortened to 8 columns: "Another…" keeps one o, "A story" its one.
   assert.equal(out, 'ID    Title\nS-1   A st\u001b[1mo\u001b[22mry\nS-22  An\u001b[1mo\u001b[22mther…\n');
+});
+
+test('pattern_across_columns_filters_and_highlights: the highlight marks what the filter matched in the printed line', () => {
+  const view = { columns: [column('id', 'ID', 'left', { indent: 'depth' }), column('title', 'Title')] };
+  const B = (text) => `\u001b[1m${text}\u001b[22m`;
+  for (const [label, record, pattern, line] of [
+    ['one cell', { id: 'S-1', title: 'A story' }, /tor/g, `S-1  A s${B('tor')}y`],
+    ['across the gap', { id: 'S-1', title: 'A story' }, /1 {2}A/g, `S-${B('1')}  ${B('A')} story`],
+    ['the whole line', { id: 'S-1', title: 'A story' }, /S-1 {2}A story/g, `${B('S-1')}  ${B('A story')}`],
+    ['an indented cell', { id: 'S-1', title: 'A story', depth: 1 }, /^ {2}S/g, `${B('  S')}-1  A story`],
+    ['an indent across the gap', { id: 'S-1', title: 'A', depth: 1 }, /1 {2}A$/g, `  S-${B('1')}  ${B('A')}`],
+    ['an empty match', { id: 'S-1', title: 'A story' }, /(?:)/g, 'S-1  A story'],
+    ['no match', { id: 'S-1', title: 'A story' }, /zzz/g, null],
+  ]) {
+    const kept = printedLine(view, record, env).search(pattern) >= 0;
+    assert.equal(kept, line !== null, label);
+    if (!kept) continue;
+    const out = withEnv(COLOR, () => renderTable(view, [record], { env, width: null, styling: styling(pattern) }));
+    assert.equal(out.split('\n')[1], line, label);
+  }
 });
 
 test('with NO_COLOR=1 on a terminal, a styled and highlighted table has no escape codes', () => {

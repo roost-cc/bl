@@ -9,6 +9,8 @@
 import { allow } from './allow.js';
 import { capacity } from './capacity.js';
 import { force } from './force.js';
+import { item } from './item.js';
+import { list } from './list.js';
 import { outcome } from './outcome.js';
 import { resume } from './resume.js';
 import { session } from './session.js';
@@ -36,6 +38,8 @@ import { watch } from './watch.js';
  * @property {Record<string, Record<string, unknown>>} args  the option as it is
  *   typed (`--limit`, or a positional's name) → the options of `argparse`'s
  *   `add_argument`, by their own names (D-424)
+ * @property {Record<string, OpAction>} [actions]  action name → the action, each with a parser of
+ *   its own after the op's `args`; `run` gets the action's name as `args.action` (F-150 D2)
  * @property {Record<string, unknown>} schema  the JSON Schema of one output record (D-461)
  * @property {string} [pattern]  the argument whose value is a search pattern (D-469)
  * @property {string} [rest]  the argument that takes the words `argparse` leaves
@@ -45,5 +49,11 @@ import { watch } from './watch.js';
  *   iterable), or a promise of one
  */
 
+/**
+ * @typedef {object} OpAction  one action of an op (F-150 D2)
+ * @property {string} help  the action's line in its op's help, and its own help's description
+ * @property {Record<string, Record<string, unknown>>} args  the action's arguments, as `Op.args`
+ */
+
 /** @type {Readonly<Record<string, Op>>} op name → op */
-export const OPS = Object.freeze({ allow, capacity, force, outcome, resume, session, sign, stop, watch });
+export const OPS = Object.freeze({ allow, capacity, force, item, list, outcome, resume, session, sign, stop, watch });

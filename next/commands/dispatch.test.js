@@ -214,6 +214,114 @@ test('an op without rest refuses the words after an option', async () => {
   assert.equal(outcome.stderr, 'bl-next list: error: unrecognized arguments: S-2\n');
 });
 
+/** The fixture op with two actions (F-150 D2): it gives back its arguments. */
+const acts = {
+  args: {},
+  actions: {
+    get: { help: 'read a section', args: { id: { help: 'the item' }, '--raw': { action: 'store_true' } } },
+    check: { help: 'check a box', args: { id: { help: 'the item' }, n: { type: 'int', help: 'the box' } } },
+  },
+  schema: { type: 'object' },
+  run: async (args) => args,
+};
+const ACT_COMMANDS = `${COMMANDS}\nitem:\n  op: acts\n  help: read and write items\n`;
+const runActs = (argv) => dispatch(argv, { ...fixture(ACT_COMMANDS), ops: Object.freeze({ ...OPS, acts }) });
+
+test('an op with actions runs with args.action and the arguments of that action', async () => {
+  assert.deepEqual((await runActs(['item', 'get', 'S-1', '--raw'])).args, {
+    action: 'get',
+    id: 'S-1',
+    raw: true,
+    json: false,
+  });
+  assert.deepEqual((await runActs(['item', 'check', 'S-1', '2', '--json'])).args, {
+    action: 'check',
+    id: 'S-1',
+    n: 2,
+    json: true,
+  });
+});
+
+test("<name> <action> --help shows that action's help and arguments", async () => {
+  const { status, stdout } = await runActs(['item', 'check', '--help']);
+  assert.equal(status, 0);
+  assert.match(stdout, /^usage: bl-next item check \[-h\] \[--json\] id n\n/);
+  assert.match(stdout, /\ncheck a box\n/);
+  assert.match(stdout, /\n {2}n +the box\n/);
+  assert.doesNotMatch(stdout, /--raw/);
+  assert.match((await runActs(['item', '--help'])).stdout, /\n {4}get +read a section\n {4}check +check a box\n/);
+});
+
+test('a missing or unknown action is a usage error, exit 2', async () => {
+  const none = await runActs(['item']);
+  assert.equal(none.status, 2);
+  assert.match(none.stderr, /bl-next item: error: the following arguments are required: action\n$/);
+  const unknown = await runActs(['item', 'put', 'S-1']);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /bl-next item: error: argument action: invalid choice: 'put'/);
+});
+
+test("an unknown option after an action suggests from that action's options; a leftover word is an error", async () => {
+  const outcome = await runActs(['item', 'get', 'S-1', '--rw']);
+  assert.equal(outcome.status, 2);
+  assert.equal(outcome.stderr, "bl-next: '--rw' is not an option of 'item'. Did you mean '--raw'?\n");
+  assert.equal(
+    (await runActs(['item', 'check', 'S-1', '2', '--rw'])).stderr,
+    "bl-next: '--rw' is not an option of 'item'.\n",
+  );
+  assert.equal(
+    (await runActs(['item', 'get', 'S-1', 'more'])).stderr,
+    'bl-next item: error: unrecognized arguments: more\n',
+  );
+});
+
+test('action_typo_suggests_command_option: an unknown option gets its suggestion from the parser at its place', async () => {
+  const flagged = { ...acts, args: { '--flag': { action: 'store_true', help: 'a command option' } } };
+  const context = { ...fixture(ACT_COMMANDS), ops: Object.freeze({ ...OPS, acts: flagged }) };
+  assert.equal((await dispatch(['item', '--flag', 'get', 'S-1'], context)).args.flag, true);
+  const error = (option, suggestion) =>
+    `bl-next: '${option}' is not an option of 'item'.${suggestion === null ? '' : ` Did you mean '${suggestion}'?`}\n`;
+  for (const [label, argv, stderr] of [
+    ['a command option before the action', ['item', '--flga', 'get', 'S-1'], error('--flga', '--flag')],
+    ['an action option after the action', ['item', 'get', 'S-1', '--rw'], error('--rw', '--raw')],
+    ['an action option before the action', ['item', '--rw', 'get', 'S-1'], error('--rw', null)],
+    ['a command option after the action', ['item', 'get', 'S-1', '--flga'], error('--flga', null)],
+    ['one of each', ['item', '--flga', 'get', 'S-1', '--rw'], error('--flga', '--flag') + error('--rw', '--raw')],
+  ]) {
+    assert.deepEqual(await dispatch(argv, context), { status: 2, stdout: '', stderr }, label);
+  }
+});
+
+test('action_typo_uses_each_options_position: each occurrence gets the suggestion of the parser that left it over', async () => {
+  const flagged = { ...acts, args: { '--flag': { action: 'store_true' }, '--label': {} } };
+  const commands = `${ACT_COMMANDS}typo:\n  op: acts\n  help: t\n  args: [--flga, get]\nlabelled:\n  op: acts\n  help: l\n  args: [--label, get]\n`;
+  const context = { ...fixture(commands), ops: Object.freeze({ ...OPS, acts: flagged }) };
+  const error = (option, suggestion) =>
+    `bl-next: '${option}' is not an option of 'item'.${suggestion === null ? '' : ` Did you mean '${suggestion}'?`}\n`;
+  const flga = error('--flga', '--flag');
+  const flgaAfter = error('--flga', null);
+  const rw = error('--rw', '--raw');
+  const rwBefore = error('--rw', null);
+  for (const [label, argv, stderr] of [
+    ['a command option repeated after the action', ['item', '--flga', 'get', 'S-1', '--flga'], flga + flgaAfter],
+    ['an action option repeated before the action', ['item', '--rw', 'get', 'S-1', '--rw'], rwBefore + rw],
+    ['an option value equal to the action', ['item', '--label', 'get', '--flga', 'get', 'S-1'], flga],
+    ['an action option after a value equal to the action', ['item', '--label', 'get', 'get', 'S-1', '--rw'], rw],
+    [
+      'configured arguments before the caller arguments',
+      ['typo', 'S-1', '--flga'],
+      flga.replace("'item'", "'typo'") + flgaAfter.replace("'item'", "'typo'"),
+    ],
+    [
+      'a configured value equal to the action',
+      ['labelled', '--flga', 'get', 'S-1'],
+      flga.replace("'item'", "'labelled'"),
+    ],
+  ]) {
+    assert.deepEqual(await dispatch(argv, context), { status: 2, stdout: '', stderr }, label);
+  }
+});
+
 test('a bad value or no command is an argparse error with the usage, exit 2', async () => {
   const bad = await run(['list', '--limit', 'many']);
   assert.equal(bad.status, 2);
@@ -597,7 +705,8 @@ test('with FORCE_COLOR=1, the Markdown form of {{#bl}} has no escape codes, wher
   const [markdown, page] = await withEnv(color, async () => {
     const outcome = await dispatch(['rows', '--flag', 'S'], context);
     await writeOutput({ command: 'rows', ...outcome, config: at.config, stdout: stream });
-    return [await runInProcess('rows --flag S', context), await runInProcess('page --flag S', context)];
+    // A template view takes no pattern; its own {{#bl}} line gives one.
+    return [await runInProcess('rows --flag S', context), await runInProcess('page', context)];
   });
   assert.match(chunks.join(''), ESCAPE);
   assert.doesNotMatch(markdown, ESCAPE);
@@ -650,6 +759,83 @@ test('dispatch_rejects_invalid_pattern_before_op_run: an invalid search pattern 
   assert.equal((await dispatch(['rows', '--flag', 'S-?'], context)).name, 'rows');
   assert.equal((await dispatch(['rows', '--flag', ''], context)).name, 'rows');
   assert.equal(runs, 2);
+});
+
+test('empty_pattern_requires_columns_view: an empty pattern is a pattern, as a nonempty one is; an invalid one is a RegExp error', async () => {
+  const ops = Object.freeze({ ...BL_OPS, rows: { ...rows, pattern: 'flag' } });
+  const needsColumns = (command) =>
+    `bl-next ${command}: error: a search pattern needs a columns view, and '${command}' has none\n`;
+  const invalid = (command) =>
+    `bl-next ${command}: error: Invalid regular expression: /[/g: Unterminated character class\n`;
+  for (const [label, views, command, pattern, stderr] of [
+    ['empty, template view', BL_VIEWS, 'page', '', needsColumns('page')],
+    ['empty, no view', undefined, 'rows', '', needsColumns('rows')],
+    ['nonempty, template view', BL_VIEWS, 'page', 'S', needsColumns('page')],
+    ['nonempty, no view', undefined, 'rows', 'S', needsColumns('rows')],
+    ['invalid, template view', BL_VIEWS, 'page', '[', invalid('page')],
+    ['invalid, columns view', BL_VIEWS, 'rows', '[', invalid('rows')],
+  ]) {
+    const context = { ...fixture(BL_COMMANDS, { views }), ops };
+    assert.deepEqual(await dispatch([command, '--flag', pattern], context), { status: 2, stdout: '', stderr }, label);
+  }
+  // On a columns view, the empty pattern matches every printed line: each record stays, with --json too.
+  const context = { ...fixture(BL_COMMANDS, { views: BL_VIEWS }), ops };
+  for (const json of [[], ['--json']]) {
+    const outcome = /** @type {import('./dispatch.js').Run} */ (
+      await dispatch(['rows', '--flag', '', ...json], context)
+    );
+    const { stream, chunks } = recorder();
+    await writeOutput({ command: outcome.name, ...outcome, config: context.config, stdout: stream });
+    const printed = chunks.join('');
+    assert.equal(printed.split('\n').length - 1, json.length === 0 ? 3 : 2, printed);
+    assert.match(printed, /S-1/);
+    assert.match(printed, /S-2/);
+  }
+});
+
+test('a search pattern given to a command with a template view or no view exits 2 and runs no op, with --json too', async () => {
+  let runs = 0;
+  const counted = { ...rows, pattern: 'flag', run: (args) => (runs++, rows.run(args)) };
+  const ops = Object.freeze({ ...BL_OPS, rows: counted });
+  const stderr = "bl-next NAME: error: a search pattern needs a columns view, and 'NAME' has none\n";
+  for (const [label, views, command, extra] of [
+    ['template view', BL_VIEWS, 'page', []],
+    ['template view, --json', BL_VIEWS, 'page', ['--json']],
+    ['no view', undefined, 'rows', []],
+    ['no view, --json', undefined, 'rows', ['--json']],
+  ]) {
+    const context = { ...fixture(BL_COMMANDS, { views }), ops };
+    assert.deepEqual(
+      await dispatch([command, '--flag', 'S', ...extra], context),
+      { status: 2, stdout: '', stderr: stderr.replaceAll('NAME', command) },
+      label,
+    );
+  }
+  assert.equal(runs, 0);
+  // With no pattern, the same commands run.
+  assert.equal((await dispatch(['page'], { ...fixture(BL_COMMANDS, { views: BL_VIEWS }), ops })).name, 'page');
+  assert.equal(runs, 1);
+});
+
+test('the search pattern keeps the records whose printed line matches, in the table, with --json and in {{#bl}}', async () => {
+  const ops = Object.freeze({ ...BL_OPS, rows: { ...rows, pattern: 'flag' } });
+  const context = { ...fixture(BL_COMMANDS, { views: BL_VIEWS }), ops };
+  const printed = async (argv) => {
+    const { stream, chunks } = recorder();
+    const outcome = /** @type {import('./dispatch.js').Run} */ (await dispatch(argv, context));
+    await writeOutput({ command: outcome.name, ...outcome, config: context.config, stdout: stream });
+    return chunks.join('');
+  };
+  // `a|b c` is the second record's printed title; `S-2  a` spans the gap between its two cells.
+  for (const flag of ['a\\|b', '^S-2  a']) {
+    assert.equal(await printed(['rows', '--flag', flag]), 'ID   Title\nS-2  a|b c\n', flag);
+    assert.equal(await printed(['rows', '--flag', flag, '--json']), '{"id":"S-2","title":"a|b\\nc"}\n', flag);
+    assert.equal(
+      await runInProcess(`rows --flag '${flag}'`, context),
+      '| ID | Title |\n| :-- | --: |\n| S-2 | a\\|b c |\n',
+      flag,
+    );
+  }
 });
 
 test('template_bl_rejects_recursive_commands: a {{#bl}} line that runs a command of its own chain fails before its op runs', async () => {

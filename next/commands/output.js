@@ -8,12 +8,14 @@
  * `--json`, a command with no entry in `views.yaml` prints the same structured
  * form (D-466); a command with a view renders it. A `template` view of an
  * async iterable prints each record as it arrives, with no pager (F-157 D6).
+ * Before any of these, the op's search pattern keeps the records whose
+ * printed line matches, in every form (`matching`, F-150 D6).
  */
 
 import { once } from 'events';
 import { page } from './pager.js';
 import { colorScheme } from './style.js';
-import { renderTable } from './table.js';
+import { printedLine, renderTable } from './table.js';
 import { markdownTable, renderTemplate } from './template.js';
 import { viewEnvironment } from './view-cel.js';
 
@@ -47,8 +49,9 @@ const jsonLine = (record) => `${JSON.stringify(record)}\n`;
 
 /**
  * The search pattern of a run as a global RegExp, when the op names a
- * `pattern` argument and the run gave it a value (D-469). `dispatch` calls it
- * before the op runs, so an invalid pattern is a usage error.
+ * `pattern` argument and the run gave it a value (D-469), the empty string
+ * too: it matches every line. `dispatch` calls it before the op runs, so an
+ * invalid pattern is a usage error.
  * @param {Op} op
  * @param {Record<string, unknown>} args
  * @returns {RegExp|undefined}
@@ -56,7 +59,7 @@ const jsonLine = (record) => `${JSON.stringify(record)}\n`;
  */
 export function matchOf(op, args) {
   const value = op.pattern === undefined ? undefined : args[op.pattern];
-  return typeof value === 'string' && value !== '' ? new RegExp(value, 'g') : undefined;
+  return typeof value === 'string' ? new RegExp(value, 'g') : undefined;
 }
 
 /**
@@ -79,6 +82,14 @@ async function renderView({ op, args, view, result, config, stdout, bl }) {
 }
 
 /**
+ * The entry of a command in `views.yaml`, with or without `--json`.
+ * @param {string} command
+ * @param {Configuration} config
+ * @returns {Record<string, any>|undefined}
+ */
+export const commandView = (command, config) => config.file('views')?.[command];
+
+/**
  * The view of a command, `undefined` with `--json` (which reads no view) or
  * when `views.yaml` has none.
  * @param {string} command
@@ -86,7 +97,29 @@ async function renderView({ op, args, view, result, config, stdout, bl }) {
  * @param {Configuration} config
  * @returns {Record<string, any>|undefined}
  */
-const viewOf = (command, args, config) => (args.json ? undefined : config.file('views')?.[command]);
+const viewOf = (command, args, config) => (args.json ? undefined : commandView(command, config));
+
+/**
+ * The records of an op's result that the search pattern keeps (F-150 D6,
+ * D-433): those whose printed line (`printedLine`) through the command's
+ * `columns` view matches. With `--json` too, so every form of output keeps
+ * the same records. With no pattern, the result as it is. `dispatch` has
+ * checked that a run with a pattern has a `columns` view.
+ * @param {OutputOptions} options
+ * @returns {unknown}
+ */
+function matching({ command, op, args, result, config }) {
+  const match = matchOf(op, args);
+  if (match === undefined) return result;
+  const view = /** @type {Record<string, any>} */ (commandView(command, config));
+  const env = viewEnvironment(op.schema);
+  return (async function* () {
+    for await (const record of recordsOf(result)) {
+      // `search` reads no `lastIndex`, so the global RegExp gives the same answer for each line.
+      if (printedLine(view, record, env).search(match) >= 0) yield record;
+    }
+  })();
+}
 
 /**
  * @typedef {object} OutputOptions
@@ -105,9 +138,10 @@ const viewOf = (command, args, config) => (args.json ? undefined : config.file('
  * @param {OutputOptions} options
  * @returns {Promise<string>}
  */
-export async function markdownForm({ command, op, args, result, config, bl }) {
+export async function markdownForm(options) {
+  const { command, op, args, config, bl } = options;
   const view = viewOf(command, args, config);
-  const records = await Array.fromAsync(recordsOf(result));
+  const records = await Array.fromAsync(recordsOf(matching(options)));
   if (view === undefined) return records.map(jsonLine).join('');
   if (view.columns !== undefined) return markdownTable(view, records, { env: viewEnvironment(op.schema) });
   return renderTemplate(view, records, { config, bl });
@@ -118,7 +152,9 @@ export async function markdownForm({ command, op, args, result, config, bl }) {
  * @param {OutputOptions & { stdout: NodeJS.WritableStream }} options
  * @returns {Promise<number>}  the command's exit status: 0, or that of a pager that failed
  */
-export async function writeOutput({ command, op, args, result, config, stdout, bl }) {
+export async function writeOutput(options) {
+  const { command, op, args, config, stdout, bl } = options;
+  const result = matching(options);
   const view = viewOf(command, args, config);
   if (view === undefined) return writeEach(recordsOf(result), stdout, async (record) => jsonLine(record));
   // A template view of a stream renders each record as it arrives, with no pager (F-157 D6).

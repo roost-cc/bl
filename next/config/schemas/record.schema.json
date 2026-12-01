@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "record.schema.json",
   "title": "The record of an item",
-  "description": "The record that `bl list` gives for an item and that CEL runs over (commands.md D-437, core.md \"Records and CEL\"). `next/config/cel.js` derives the CEL types from it (F-136 D6). `status`, `run` and `counters` refer to `state.schema.json`, so the fields have one list (F-136 A2, D-483). F-148's record builder (`next/store/record.js`) builds the fields of its Decision A1, and `signatures` (F-155 Decision A3). `findings` and `deferred` (F-142) and `gates` (F-150) are not required until the story that builds each one; `depth` (F-150) and `closed` (F-139) are set only where they apply. `run` also takes the `interrupted: <box>` that bl reads (F-139).",
+  "description": "The record that `bl list` gives for an item and that CEL runs over (commands.md D-437, core.md \"Records and CEL\"). `next/config/cel.js` derives the CEL types from it (F-136 D6). `status`, `run` and `counters` refer to `state.schema.json`, so the fields have one list (F-136 A2, D-483). F-148's record builder (`next/store/record.js`) builds the fields of its Decision A1, and `signatures` (F-155 Decision A3). `findings` and `deferred` (F-142) are not required until the story that builds each one; `gates` is not required, because `list --no-gate-check` leaves it out (F-150 D3); `depth` (F-150) and `closed` (F-139) are set only where they apply. `run` also takes the `interrupted: <box>` that bl reads (F-139).",
   "$ref": "#/$defs/Record",
   "$defs": {
     "Record": {
@@ -56,7 +56,11 @@
           "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/Checkbox" } },
           "description": "Section name to its checkboxes."
         },
-        "gates": { "type": "array", "items": { "$ref": "#/$defs/Gate" }, "description": "The failing gate entries." },
+        "gates": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Gate" },
+          "description": "The failing gate entries that hold a `gated` or `gated before` item (`heldBy`), and none for any other item. `list` sets it, except with `--no-gate-check` (F-150 D3)."
+        },
         "signatures": {
           "type": "array",
           "items": { "$ref": "#/$defs/Signature" },
