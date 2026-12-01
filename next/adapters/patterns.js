@@ -60,7 +60,7 @@ export const TOOL_NAME = /^[A-Za-z_]\w*$/;
  */
 export function patternFault(p) {
   if (p === '' || p !== p.trim()) return `'${p}' is empty or has a space at an end`;
-  if (/^[\w:]+\(/.test(p) && !p.endsWith(')')) return `'${p}' is a tool rule with no closing ')'`;
+  if (/^[\w:-]+\(/.test(p) && !p.endsWith(')')) return `'${p}' is a tool rule with no closing ')'`;
   const rule = toolRule(p);
   // `Tool(<argument>)` is a tool name and an argument that is not empty.
   const tool = rule?.replace(/\(.+\)$/, '');

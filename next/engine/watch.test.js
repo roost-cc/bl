@@ -194,7 +194,7 @@ for (const [name, exit] of /** @type {const} */ ([
       const first = { thread: 'thread-1', texts: ['one 1', 'one 2'], exit };
       await setState('refine', await codexSessionEnded(ctx.backlogDir, id, first));
       await watch.until(3);
-      // The next session replaces the event file while the watch still follows thread-1.
+      // The next session appends to the event file while the watch still follows thread-1.
       const next = { thread: 'thread-2', texts: ['two 1'], exit };
       await setState('implement', await codexSessionEnded(ctx.backlogDir, id, next));
       await watch.until(5);

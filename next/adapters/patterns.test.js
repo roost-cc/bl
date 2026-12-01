@@ -59,6 +59,7 @@ test('patternFault_rejects_unfinished_tool_rules: a Claude or a CLI-neutral tool
     'Bash(git status:*',
     'WebFetch(domain:x',
     'mcp__srv__fetch(',
+    'mcp__my-srv__fetch(*',
     'fs:read(',
   ];
   for (const pattern of unfinished) {
