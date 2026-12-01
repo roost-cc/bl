@@ -421,15 +421,34 @@ export const workUnit = (ctx, graphs, id) => containment.workUnit(graphs('contai
 export const childrenOf = (graphs, id) => containment.childrenOf(graphs('containment'), id);
 
 /**
+ * The value of the graph of `engine` in `graphs`, for a read that walks its
+ * edges (`descendantsOf`, `list --tree`). A cycle (the engine's `kind` rule,
+ * D5) is an error that gives each cycle: the store write refuses one, but a
+ * file changed by hand can hold one, and a walk over it gives a false result.
+ * @param {GraphValues} graphs
+ * @param {'containment'|'dependency'} engine
+ * @returns {any}
+ */
+export function acyclic(graphs, engine) {
+  const value = graphs(engine);
+  const faults = ENGINES[engine].kind(value);
+  if (faults.length > 0) {
+    throw new Error([`the ${engine} graph has a cycle:`, ...faults.map((f) => f.message)].join('\n  '));
+  }
+  return value;
+}
+
+/**
  * The items below the item `id` in the containment graph of `graphs`, at any
  * depth and through any slot (F-150 D1, `list --under`): its children
  * (`childrenOf`), their children and so on, depth-first, each id once. The
- * item is not below itself. Containment has no cycle (D5), so the walk ends.
+ * item is not below itself. A containment cycle is an error (`acyclic`).
  * @param {GraphValues} graphs
  * @param {string} id  an id in its printed form
  * @returns {string[]}
  */
 export function descendantsOf(graphs, id) {
+  acyclic(graphs, 'containment');
   /** @type {Set<string>} */
   const found = new Set();
   const walk = (/** @type {string} */ parent) => {

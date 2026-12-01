@@ -318,6 +318,28 @@ test('bl-next list --tree <id> gives the tree that holds the item, also when it 
   await assert.rejects(tree(ctx, ['--tree', 'S-99']), { message: 'there is no item S-99 in the backlog' });
 });
 
+test('list_tree_rejects_cycle_without_root: a cycle in a graph file changed by hand is an error of --tree and --under', async () => {
+  const ctx = await treeBacklog();
+  // The store write refuses a cycle, so the test writes each file as a hand edit does.
+  const write = (name, value) => writeFileSync(join(ctx.backlogDir, `graphs/${name}.json`), JSON.stringify(value));
+  write('dependency', { ...TREES, 'S-5': { done: [{ 'S-1': 'closed' }] } });
+  for (const argv of [['--tree'], ['--tree', 'S-1'], ['--tree', 'S-6'], ['--tree', 'F-1'], ['--tree', '--id', 'S-9']]) {
+    await assert.rejects(records(ctx, argv), {
+      message: 'the dependency graph has a cycle:\n  S-1 → S-3 → S-5 → S-1 is a cycle',
+    });
+  }
+  // A dependency cycle leaves --under and a list without --tree as they are.
+  assert.deepEqual(await ids(ctx, ['--under', 'F-1']), ['S-1', 'T-1']);
+  write('dependency', TREES);
+  write('containment', { 'S-1': { unit: 'F-1' }, 'T-1': { parent: 'S-1' }, 'F-1': { epic: 'T-1' } });
+  for (const under of ['F-1', 'S-3']) {
+    await assert.rejects(ids(ctx, ['--under', under]), {
+      message: /^the containment graph has a cycle:\n {2}.* is a cycle$/,
+    });
+  }
+  assert.ok((await ids(ctx, [])).includes('S-1'));
+});
+
 // ---------------------------------------------------------------------------
 // bl-next as a process: the --id command lines and their views, and an invalid --grep
 // ---------------------------------------------------------------------------

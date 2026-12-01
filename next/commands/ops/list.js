@@ -38,7 +38,7 @@
 
 import { engineRecord } from '../../engine/conditions.js';
 import { heldBy } from '../../engine/continuation.js';
-import { descendantsOf, graphValues, waitsFor } from '../../store/graphs.js';
+import { acyclic, descendantsOf, graphValues, waitsFor } from '../../store/graphs.js';
 import { readState } from '../../store/item-json.js';
 import { existingItem, itemDir, itemType, listItems } from '../../store/items.js';
 import { recordReader } from '../../store/record.js';
@@ -145,7 +145,8 @@ async function gatesOf(ctx, record) {
 /**
  * The dependency graph read both ways (D5): each item that has an edge → the
  * items it waits for (`waitsFor`) and the items that wait for it. A
- * self-entry is no edge, so an item with only one has none.
+ * self-entry is no edge, so an item with only one has none. A dependency
+ * cycle is an error (`acyclic`).
  * @param {import('../../store/graphs.js').GraphValues} graphs
  * @returns {{ waits: Map<string, string[]>, waitedBy: Map<string, string[]> }}
  */
@@ -154,7 +155,7 @@ function dependencyEdges(graphs) {
   const waits = new Map();
   /** @type {Map<string, string[]>} */
   const waitedBy = new Map();
-  for (const id of Object.keys(graphs('dependency'))) {
+  for (const id of Object.keys(acyclic(graphs, 'dependency'))) {
     const items = waitsFor(graphs, id);
     if (items.length > 0) waits.set(id, items);
     for (const item of items) waitedBy.set(item, [...(waitedBy.get(item) ?? []), id]);
@@ -189,8 +190,8 @@ function treeOf({ waits, waitedBy }, id) {
  * (the items that nothing waits for), each record a copy with `depth`, 0 for
  * a root. Roots and children follow `order`, the position of each tree item
  * in the order of D4; trees follow the order of their first root. An item
- * that two items wait for appears under each. The dependency graph has no
- * cycle (F-148 D5), so the walk ends.
+ * that two items wait for appears under each. `dependencyEdges` has refused
+ * a cycle, so the walk ends.
  * @param {Set<string>[]} trees
  * @param {{ waits: Map<string, string[]>, waitedBy: Map<string, string[]> }} edges
  * @param {Map<string, Record<string, any>>} recordOf  each tree item → its record

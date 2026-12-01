@@ -10,6 +10,7 @@ import {
   checkGraphs,
   changedIds,
   configureMergeDrivers,
+  acyclic,
   descendantsOf,
   graph,
   graphFaults,
@@ -491,6 +492,34 @@ test('descendantsOf gives the items below an item at any depth, through any slot
   assert.deepEqual(descendantsOf(values, 'E-1'), ['F-1', 'S-1', 'T-1']);
   assert.deepEqual(descendantsOf(values, 'F-1'), ['S-1', 'T-1']);
   assert.deepEqual(descendantsOf(values, 'T-1'), []);
+});
+
+test('descendantsOf_rejects_containment_cycle: a cycle anywhere in the containment graph is an error that gives it', () => {
+  for (const [label, value, cycle] of [
+    ['two items', { 'F-1': { parent: 'S-1' }, 'S-1': { unit: 'F-1' } }, 'F-1 → S-1 → F-1 is a cycle'],
+    ['a self-entry', { 'S-1': { unit: 'S-1' } }, 'S-1 → S-1 is a cycle'],
+    ['apart from the item', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'S-3' }, 'S-3': { unit: 'S-2' } }, 'is a cycle'],
+  ]) {
+    for (const id of ['F-1', 'S-1']) {
+      assert.throws(
+        () => descendantsOf(() => value, id),
+        { message: new RegExp(`^the containment graph has a cycle:\n  .*${cycle}`) },
+        `${label}, ${id}`,
+      );
+    }
+  }
+});
+
+test('acyclic gives the value of a graph with no cycle, and refuses a dependency cycle', () => {
+  const value = { 'S-1': { done: [{ 'S-1': 'true' }, { 'S-2': 'closed' }] } };
+  assert.equal(
+    acyclic(() => value, 'dependency'),
+    value,
+  );
+  const cycle = { 'S-1': { done: [{ 'S-2': 'closed' }] }, 'S-2': { done: [{ 'S-1': 'closed' }] } };
+  assert.throws(() => acyclic(() => cycle, 'dependency'), {
+    message: 'the dependency graph has a cycle:\n  S-1 → S-2 → S-1 is a cycle',
+  });
 });
 
 test('waitsFor gives the items that the dependency entries of an item name, each once, without the item', () => {
