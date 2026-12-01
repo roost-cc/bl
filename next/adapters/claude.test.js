@@ -291,26 +291,45 @@ test('usageOf reads the printed object, the last object of a noisy stdout, or th
   for (const out of ['', 'not json', '{}', 'null', '[]']) assert.deepEqual(usageOf(out), ZERO, out);
 });
 
-test('denialsOf reads permission_denials of the result object as { tool, input }, leaves out an entry with no tool name or no input object, or gives []', () => {
-  const denials = [
-    { tool_name: 'Bash', tool_use_id: 't1', tool_input: { command: 'touch /etc/x' } },
-    { tool_name: 'Write', tool_input: { file_path: '/outside/a.md' } },
-    { tool_name: 'WebFetch' },
-    { tool_name: 'Bash', tool_input: null },
-    { tool_name: 'Bash', tool_input: ['ls'] },
-    { tool_input: { command: 'ls' } },
-    { tool_name: '', tool_input: {} },
-    { tool_name: 'Read(x)', tool_input: {} },
-    { tool_name: 12, tool_input: {} },
-    null,
-    { tool_name: 'mcp__srv__fetch', tool_input: {} },
+test('denialsOf_keeps_every_denial_with_documented_defaults: a missing or bad tool_name is unknown, a missing or bad tool_input is {}, and such a line gives no pattern (F-157 review 2)', () => {
+  const groups = new Set();
+  // [the permission_denials entry, the logged denial, the pattern that suggest gives for it]
+  const cases = [
+    [
+      { tool_name: 'Bash', tool_use_id: 't1', tool_input: { command: 'touch /etc/x' } },
+      { tool: 'Bash', input: { command: 'touch /etc/x' } },
+      'touch:*',
+    ],
+    [
+      { tool_name: 'Write', tool_input: { file_path: '/outside/a.md' } },
+      { tool: 'Write', input: { file_path: '/outside/a.md' } },
+      'Write(//outside/**)',
+    ],
+    [{ tool_name: 'mcp__srv__fetch', tool_input: {} }, { tool: 'mcp__srv__fetch', input: {} }, 'mcp__srv__fetch(*)'],
+    // tool_input missing, null, an array or not an object
+    [{ tool_name: 'Bash' }, { tool: 'Bash', input: {} }, null],
+    [{ tool_name: 'Read', tool_input: null }, { tool: 'Read', input: {} }, null],
+    [{ tool_name: 'Bash', tool_input: ['ls'] }, { tool: 'Bash', input: {} }, null],
+    [{ tool_name: 'Bash', tool_input: 'ls' }, { tool: 'Bash', input: {} }, null],
+    // tool_name missing, null or not a string
+    [{ tool_input: { command: 'pwd' } }, { tool: 'unknown', input: { command: 'pwd' } }, null],
+    [{ tool_name: null, tool_input: { command: 'pwd' } }, { tool: 'unknown', input: { command: 'pwd' } }, null],
+    [{ tool_name: 2, tool_input: {} }, { tool: 'unknown', input: {} }, null],
+    [{ tool_name: ['Bash'], tool_input: {} }, { tool: 'unknown', input: {} }, null],
+    // a string that is not a tool name stays as it is, and gives no pattern
+    [{ tool_name: '', tool_input: {} }, { tool: '', input: {} }, null],
+    [{ tool_name: 'Read(x)', tool_input: {} }, { tool: 'Read(x)', input: {} }, null],
+    // an entry that is not an object
+    [null, { tool: 'unknown', input: {} }, null],
+    ['Bash', { tool: 'unknown', input: {} }, null],
   ];
-  const expected = [
-    { tool: 'Bash', input: { command: 'touch /etc/x' } },
-    { tool: 'Write', input: { file_path: '/outside/a.md' } },
-    { tool: 'mcp__srv__fetch', input: {} },
-  ];
+  const denials = cases.map(([entry]) => entry);
+  const expected = cases.map(([, denial]) => denial);
   assert.deepEqual(denialsOf(JSON.stringify({ permission_denials: denials })), expected);
+  for (const [, denial, pattern] of cases) {
+    assert.equal(claudeSuggest(denial, groups), pattern, JSON.stringify(denial));
+    assert.equal(ADAPTERS.local.suggest?.(denial, groups), pattern, JSON.stringify(denial));
+  }
   assert.deepEqual(denialsOf(`a warning\n${JSON.stringify({ permission_denials: denials })}\n`), expected);
   const stream = [{ type: 'system' }, { type: 'result', permission_denials: denials }];
   assert.deepEqual(denialsOf(JSON.stringify(stream)), expected);

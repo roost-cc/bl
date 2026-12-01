@@ -120,17 +120,22 @@ export function claudeTools(patterns) {
   return patterns.map((p) => toolRule(p) ?? `Bash(${p})`);
 }
 
+/** The tool of a logged denial whose `tool_name` is missing or not a string (S-1697, as `formatDenial` does). */
+const UNKNOWN_TOOL = 'unknown';
+
+/** Whether `input` is an input object: an object that is not `null` and not an array. */
+const isInput = (/** @type {unknown} */ input) => input !== null && typeof input === 'object' && !Array.isArray(input);
+
 /**
  * The denied tool call `denial` when a pattern can allow it: a tool name
- * (`TOOL_NAME`) and an input object. Else `null`. `denialsOf` keeps only such
- * calls, and `claudeSuggest` checks each line of the denial log with it
- * (F-157 D4).
+ * (`TOOL_NAME`) that is not `UNKNOWN_TOOL`, and an input object. Else `null`.
+ * `claudeSuggest` checks each line of the denial log with it (F-157 D4).
  * @param {{ tool?: unknown, input?: unknown }} denial
  * @returns {{ tool: string, input: Record<string, unknown> }|null}
  */
 function toolCall({ tool, input }) {
-  if (typeof tool !== 'string' || !TOOL_NAME.test(tool)) return null;
-  if (input === null || typeof input !== 'object' || Array.isArray(input)) return null;
+  if (typeof tool !== 'string' || tool === UNKNOWN_TOOL || !TOOL_NAME.test(tool)) return null;
+  if (!isInput(input)) return null;
   return { tool, input: /** @type {Record<string, unknown>} */ (input) };
 }
 
@@ -303,15 +308,20 @@ export function usageOf(stdout) {
  * The denied tool calls in the JSON that `claude -p --output-format json`
  * prints: each `permission_denials` entry of the result object
  * (`resultObject`) as `{ tool, input }`, from its `tool_name` and `tool_input`
- * (F-157 D4). An entry with no tool name or no input object is left out
- * (`toolCall`): no pattern can allow it. `[]` when there is none.
+ * (F-157 D4). Every entry is a denial and is kept (S-1697): a `tool_name`
+ * that is missing or not a string gives `tool: 'unknown'`, and a `tool_input`
+ * that is not an input object gives `input: {}`. `claudeSuggest` gives no
+ * pattern for such a line (`toolCall`). `[]` when there is none.
  * @param {string} stdout
  * @returns {{ tool: string, input: object }[]}
  */
 export function denialsOf(stdout) {
   const denials = resultObject(stdout)?.permission_denials;
   if (!Array.isArray(denials)) return [];
-  return denials.flatMap((d) => toolCall({ tool: d?.tool_name, input: d?.tool_input }) ?? []);
+  return denials.map((d) => ({
+    tool: typeof d?.tool_name === 'string' ? d.tool_name : UNKNOWN_TOOL,
+    input: isInput(d?.tool_input) ? d.tool_input : {},
+  }));
 }
 
 /**

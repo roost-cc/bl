@@ -345,6 +345,8 @@ test("runSession appends each denial of a headless claude session to the denial 
   const denials = [
     { tool_name: 'Bash', tool_input: { command: 'curl x' } },
     { tool_name: 'Write', tool_input: { file_path: '/etc/a' } },
+    // A denial with no tool_name is logged too, with the S-1697 default (F-157 review 2).
+    { tool_input: { command: 'pwd' } },
   ];
   const fake = fakeAgent('claude', {
     stdout: JSON.stringify({ type: 'result', permission_denials: denials }),
@@ -389,13 +391,14 @@ test("runSession appends each denial of a headless claude session to the denial 
       .trimEnd()
       .split('\n')
       .map((line) => JSON.parse(line));
-  const [first, second] = lines();
+  const [first, ...rest] = lines();
   assert.match(first.at, /^\d{4}-\d{2}-\d{2}T/);
   assert.deepEqual(
-    [first, second].map(({ at: _at, ...rest }) => rest),
+    [first, ...rest].map(({ at: _at, ...line }) => line),
     [
       { item: 'S-1', box: 'work', profile: 'worker', session: ids[0], tool: 'Bash', input: { command: 'curl x' } },
       { item: 'S-1', box: 'work', profile: 'worker', session: ids[0], tool: 'Write', input: { file_path: '/etc/a' } },
+      { item: 'S-1', box: 'work', profile: 'worker', session: ids[0], tool: 'unknown', input: { command: 'pwd' } },
     ],
   );
   assert.match(String(ids[0]), /^[0-9a-f-]{36}$/);
@@ -403,7 +406,7 @@ test("runSession appends each denial of a headless claude session to the denial 
   await runSession(ctx, { ...run, session: 'kept' });
   assert.deepEqual(
     lines().map(({ session }) => session),
-    [ids[0], ids[0], 'kept', 'kept'],
+    [ids[0], ids[0], ids[0], 'kept', 'kept', 'kept'],
   );
 });
 
