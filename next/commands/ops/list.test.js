@@ -1,8 +1,8 @@
 /**
  * The list op (F-150 D1): candidates, records, the filters `--id`, `--type`, `--under`, `--all` and
- * `--grep`, the gates (D3), `--where` and `--sort` (D4) and the default order, on items of the
- * uTop flow set; and the `--id` command lines
- * `view`, `state`, `which` and `change` run as `bl-next` processes through their views.
+ * `--grep`, the gates (D3), `--where` and `--sort` (D4), the default order and `--tree` (D5), on
+ * items of the uTop flow set; and the `--id` command lines `view`, `state`, `which` and `change`
+ * and the `tree` line run as `bl-next` processes through their views.
  */
 
 import { test } from 'node:test';
@@ -240,6 +240,82 @@ test('bl-next list --sort with values of two kinds, or an evaluation that throws
 });
 
 // ---------------------------------------------------------------------------
+// --tree (D5)
+// ---------------------------------------------------------------------------
+
+/**
+ * The dependency graph of the tree tests: a chain S-1 → S-3 → S-5; a diamond S-6 → S-7, S-8 → S-9;
+ * S-10 waiting for the done S-2; T-2 (done) waiting for the done S-4; and F-1 with a self-entry only,
+ * which is no edge.
+ */
+const TREES = {
+  'S-1': { done: [{ 'S-3': 'status == "done"' }] },
+  'S-3': { done: [{ 'S-5': 'status == "done"' }] },
+  'S-6': { done: [{ 'S-7': 'status == "done"' }, { 'S-8': 'status == "done"' }] },
+  'S-7': { done: [{ 'S-9': 'status == "done"' }] },
+  'S-8': { done: [{ 'S-9': 'status == "done"' }] },
+  'S-10': { done: [{ 'S-2': 'status == "done"' }] },
+  'T-2': { done: [{ 'S-4': 'status == "done"' }] },
+  'F-1': { done: [{ 'F-1': 'true' }] },
+};
+
+/** The backlog of `backlog` with the dependency graph `TREES`. */
+async function treeBacklog() {
+  const ctx = await backlog();
+  await setGraph(ctx, 'dependency', TREES);
+  return ctx;
+}
+
+/** Run `bl-next list <argv>`, and give each record as `<id>@<depth>`. */
+const tree = async (ctx, argv) => (await records(ctx, argv)).map((record) => `${record.item_id}@${record.depth}`);
+
+test('bl-next list --tree gives a chain and a diamond depth-first, a shared child under each item that waits for it', async () => {
+  const ctx = await treeBacklog();
+  assert.deepEqual(await tree(ctx, ['--tree']), [
+    ...['S-1@0', 'S-3@1', 'S-5@2'],
+    ...['S-6@0', 'S-7@1', 'S-9@2', 'S-8@1', 'S-9@2'],
+    ...['S-10@0', 'S-2@1'],
+  ]);
+  for (const record of await records(ctx, ['--tree'])) {
+    assert.deepEqual(checkValue(OPS.list.schema, record), [], record.item_id);
+  }
+});
+
+test('bl-next list --tree gives every tree that holds a selected record whole, closed and unselected items included', async () => {
+  const ctx = await treeBacklog();
+  // S-5 alone is selected; its tree comes whole. S-2 is done, and its tree holds the open S-10.
+  assert.deepEqual(await tree(ctx, ['--tree', '--id', 'S-5']), ['S-1@0', 'S-3@1', 'S-5@2']);
+  const [closed] = (await records(ctx, ['--tree'])).filter((record) => record.item_id === 'S-2');
+  assert.equal(closed.closed, true);
+  assert.deepEqual(closed.gates, []);
+  // T-2's tree holds only closed items, so it shows only with --all.
+  assert.ok(!(await tree(ctx, ['--tree'])).includes('T-2@0'));
+  assert.deepEqual((await tree(ctx, ['--tree', '--all'])).slice(-2), ['T-2@0', 'S-4@1']);
+  // A record with no edge, F-1's self-entry included, gives no tree.
+  assert.deepEqual(await tree(ctx, ['--tree', '--type', 'feature', 'task']), []);
+  // With --no-gate-check, no record of a tree has gates.
+  assert.ok((await records(ctx, ['--tree', '--no-gate-check'])).every((record) => !('gates' in record)));
+});
+
+test('bl-next list --tree orders roots, children and trees by --sort, then the default order', async () => {
+  const ctx = await treeBacklog();
+  assert.deepEqual(await tree(ctx, ['--tree', '--sort', 'id_number * -1']), [
+    ...['S-10@0', 'S-2@1'],
+    ...['S-6@0', 'S-8@1', 'S-9@2', 'S-7@1', 'S-9@2'],
+    ...['S-1@0', 'S-3@1', 'S-5@2'],
+  ]);
+});
+
+test('bl-next list --tree <id> gives the tree that holds the item, also when it has no edge', async () => {
+  const ctx = await treeBacklog();
+  assert.deepEqual(await tree(ctx, ['--tree', 'S-3']), ['S-1@0', 'S-3@1', 'S-5@2']);
+  assert.deepEqual(await tree(ctx, ['--tree', 'S-4']), ['T-2@0', 'S-4@1']);
+  assert.deepEqual(await tree(ctx, ['--tree', 'F-1']), ['F-1@0']);
+  assert.deepEqual(await tree(ctx, ['--tree', 'T-1']), ['T-1@0']);
+  await assert.rejects(tree(ctx, ['--tree', 'S-99']), { message: 'there is no item S-99 in the backlog' });
+});
+
+// ---------------------------------------------------------------------------
 // bl-next as a process: the --id command lines and their views, and an invalid --grep
 // ---------------------------------------------------------------------------
 
@@ -289,6 +365,27 @@ test('bl-next view, state, which and change S-1 print the item through each view
   assert.equal(await printed(['state', done]), `${done}: done, idle\n`);
   assert.equal(await printed(['which', done]), `${join(ctx.backlogDir, dir, 'index.md')}\n`);
   assert.equal(await printed(['change', done]), '# The change\n');
+});
+
+test('bl-next tree prints each child indented two spaces per level through a view whose id column indents by depth', async () => {
+  const commands = `${COMMANDS}tree: { op: list, args: [--tree], help: the dependency trees }\n`;
+  const views =
+    'tree:\n  columns:\n    - { field: item_id, header: ID, justify: left, truncate: false, indent: depth }\n';
+  const ctx = utopBacklog({ commands, files: { 'config/views.yaml': views } });
+  await createItems(ctx, [
+    { type: 'story', state: OPEN },
+    { type: 'story', state: OPEN },
+    { type: 'story', state: OPEN },
+  ]);
+  await setGraph(ctx, 'dependency', {
+    'S-1': { done: [{ 'S-2': 'status == "done"' }] },
+    'S-2': { done: [{ 'S-3': 'status == "done"' }] },
+  });
+  const { status, stdout, stderr } = await blNext(ctx, ['tree']);
+  assert.equal(stderr, '');
+  assert.equal(status, 0);
+  assert.equal(stdout, 'ID\nS-1\n  S-2\n    S-3\n');
+  assert.equal((await blNext(ctx, ['tree', 'S-3'])).stdout, 'ID\nS-1\n  S-2\n    S-3\n');
 });
 
 test('bl-next list --grep with an invalid regex exits 1 with one line that names --grep', async () => {

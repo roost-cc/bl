@@ -22,14 +22,19 @@
  * 6. Order: by each `--sort` key in turn, `null` last (`compareValues`), then
  *    by `id_prefix`, then `id_number` (D-434). A `--where` or `--sort`
  *    evaluation that throws is an error, never false (D-496).
+ * 7. `--tree [<id>]` (D5): whole dependency trees instead of the records,
+ *    depth-first from each root, each record with `depth`. With `<id>`, the
+ *    tree that holds it, with or without an edge; alone, every tree with an
+ *    edge that holds a record of step 5. A tree item that the filters left
+ *    out gets its record by steps 2 and 4.
  *
- * The `--grep` regex, the `--where` and `--sort` expressions, each `--type`
- * and each `--under` id are checked before any record is read.
+ * The `--grep` regex, the `--where` and `--sort` expressions, each `--type`,
+ * each `--under` id and the `--tree` id are checked before any record is read.
  */
 
 import { engineRecord } from '../../engine/conditions.js';
 import { heldBy } from '../../engine/continuation.js';
-import { descendantsOf, graphValues } from '../../store/graphs.js';
+import { descendantsOf, graphValues, waitsFor } from '../../store/graphs.js';
 import { readState } from '../../store/item-json.js';
 import { existingItem, itemDir, itemType, listItems } from '../../store/items.js';
 import { recordReader } from '../../store/record.js';
@@ -145,6 +150,75 @@ async function gatesOf(ctx, record) {
   );
 }
 
+/**
+ * The dependency graph read both ways (D5): each item that has an edge → the
+ * items it waits for (`waitsFor`) and the items that wait for it. A
+ * self-entry is no edge, so an item with only one has none.
+ * @param {import('../../store/graphs.js').GraphValues} graphs
+ * @returns {{ waits: Map<string, string[]>, waitedBy: Map<string, string[]> }}
+ */
+function dependencyEdges(graphs) {
+  /** @type {Map<string, string[]>} */
+  const waits = new Map();
+  /** @type {Map<string, string[]>} */
+  const waitedBy = new Map();
+  for (const id of Object.keys(graphs('dependency'))) {
+    const items = waitsFor(graphs, id);
+    if (items.length > 0) waits.set(id, items);
+    for (const item of items) waitedBy.set(item, [...(waitedBy.get(item) ?? []), id]);
+  }
+  return { waits, waitedBy };
+}
+
+/**
+ * The items of the tree that holds `id` (D5 step 1): the connected part of
+ * the dependency graph, its edges read both ways. An item with no edge is a
+ * tree of its own.
+ * @param {{ waits: Map<string, string[]>, waitedBy: Map<string, string[]> }} edges
+ * @param {string} id
+ * @returns {Set<string>}
+ */
+function treeOf({ waits, waitedBy }, id) {
+  const found = new Set([id]);
+  const next = [id];
+  while (next.length > 0) {
+    const item = /** @type {string} */ (next.pop());
+    for (const other of [...(waits.get(item) ?? []), ...(waitedBy.get(item) ?? [])]) {
+      if (found.has(other)) continue;
+      found.add(other);
+      next.push(other);
+    }
+  }
+  return found;
+}
+
+/**
+ * The records of `--tree` (D5): each tree whole, depth-first from its roots
+ * (the items that nothing waits for), each record a copy with `depth`, 0 for
+ * a root. Roots and children follow `order`, the position of each tree item
+ * in the order of D4; trees follow the order of their first root. An item
+ * that two items wait for appears under each. The dependency graph has no
+ * cycle (F-148 D5), so the walk ends.
+ * @param {Set<string>[]} trees
+ * @param {{ waits: Map<string, string[]>, waitedBy: Map<string, string[]> }} edges
+ * @param {Map<string, Record<string, any>>} recordOf  each tree item → its record
+ * @param {Map<string, number>} order  each tree item → its position in the order
+ */
+function treeRecords(trees, { waits, waitedBy }, recordOf, order) {
+  const inOrder = (/** @type {Iterable<string>} */ ids) =>
+    [...ids].sort((a, b) => /** @type {number} */ (order.get(a)) - /** @type {number} */ (order.get(b)));
+  const rootsOf = trees.map((tree) => inOrder([...tree].filter((id) => !waitedBy.has(id))));
+  /** @type {Record<string, any>[]} */
+  const out = [];
+  const walk = (/** @type {string} */ id, /** @type {number} */ depth) => {
+    out.push({ ...recordOf.get(id), depth });
+    for (const item of inOrder(waits.get(id) ?? [])) walk(item, depth + 1);
+  };
+  const first = (/** @type {string[]} */ roots) => /** @type {number} */ (order.get(roots[0]));
+  for (const roots of [...rootsOf].sort((a, b) => first(a) - first(b))) for (const root of roots) walk(root, 0);
+  return out;
+}
+
 /** @type {import('./index.js').Op} */
 export const list = {
   args: {
@@ -156,9 +230,17 @@ export const list = {
     '--no-gate-check': { action: 'store_true', help: 'evaluate no gate; the records have no gates' },
     '--where': { help: 'only the records for which this CEL expression is true' },
     '--sort': { action: 'append', help: 'order by this CEL expression, null last; repeat for more keys' },
+    '--tree': {
+      nargs: '?',
+      const: true,
+      help: 'whole dependency trees, depth-first: of the selected items, or the one tree of this item',
+    },
   },
   schema: RECORD_SCHEMA,
-  run: async ({ id: ids, type: types, under, all, grep, no_gate_check: noGateCheck, where: whereExpr, sort }, ctx) => {
+  run: async (
+    { id: ids, type: types, under, all, grep, no_gate_check: noGateCheck, where: whereExpr, sort, tree },
+    ctx,
+  ) => {
     const regex = grep == null ? null : grepRegex(/** @type {string} */ (grep));
     const condition = /** @type {string | null} */ (whereExpr ?? null);
     const sortKeys = /** @type {string[]} */ (sort ?? []);
@@ -174,17 +256,46 @@ export const list = {
     const candidates = named
       ? [...new Map(/** @type {string[]} */ (ids).map((i) => [existingItem(ctx, i).id, null])).keys()]
       : listItems(ctx).map((item) => item.id);
+    const treeId = typeof tree === 'string' ? existingItem(ctx, tree).id : null;
     const read = recordReader(ctx);
-    const records = candidates
-      .map((id) => engineRecord(ctx, ctx.flowSet, read(id)))
-      .filter(
-        (record) =>
-          (kept === null || kept.has(record.type)) &&
-          (below === null || below.has(record.item_id)) &&
-          (named || all || !record.closed) &&
-          (regex === null || regex.test(record.body)),
-      );
-    if (!noGateCheck) for (const record of records) record.gates = await gatesOf(ctx, record);
-    return sorted(condition === null ? records : records.filter((record) => where(condition, record)), sortKeys);
+    const build = (/** @type {string} */ id) => engineRecord(ctx, ctx.flowSet, read(id));
+    const withGates = async (/** @type {Record<string, any>[]} */ records) => {
+      if (!noGateCheck) for (const record of records) record.gates = await gatesOf(ctx, record);
+      return records;
+    };
+    const records = await withGates(
+      candidates
+        .map(build)
+        .filter(
+          (record) =>
+            (kept === null || kept.has(record.type)) &&
+            (below === null || below.has(record.item_id)) &&
+            (named || all || !record.closed) &&
+            (regex === null || regex.test(record.body)),
+        ),
+    );
+    const selected = sorted(
+      condition === null ? records : records.filter((record) => where(condition, record)),
+      sortKeys,
+    );
+    if (tree == null) return selected;
+    const edges = dependencyEdges(graphs);
+    /** @type {Set<string>[]} */
+    const trees = [];
+    for (const id of treeId === null ? selected.map((record) => record.item_id) : [treeId]) {
+      const hasEdge = edges.waits.has(id) || edges.waitedBy.has(id);
+      if ((treeId === null && !hasEdge) || trees.some((t) => t.has(id))) continue;
+      trees.push(treeOf(edges, id));
+    }
+    const recordOf = new Map(selected.map((record) => [record.item_id, record]));
+    const missing = trees.flatMap((t) => [...t]).filter((id) => !recordOf.has(id));
+    for (const record of await withGates(missing.map(build))) recordOf.set(record.item_id, record);
+    const order = new Map(
+      sorted(
+        trees.flatMap((t) => [...t].map((id) => /** @type {Record<string, any>} */ (recordOf.get(id)))),
+        sortKeys,
+      ).map((record, i) => [record.item_id, i]),
+    );
+    return treeRecords(trees, edges, recordOf, order);
   },
 };
