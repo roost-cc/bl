@@ -67,13 +67,15 @@ export async function commitPaths(root, paths, message, trailers) {
  */
 function commitLocked(root, paths, message, trailers) {
   const index = gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]);
-  const add = attempt(root, ['add', '--', ...paths]);
+  const add = gitResult(root, ['add', '--', ...paths]);
+  // A git add that did not start staged nothing: its error goes up as it is.
+  if (add.error && gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]) === index) throw add.error;
   if (add.status === 0 && git(root, ['diff', '--cached', '--quiet', '--', ...paths]).status === 0) return;
   let failure = add.status === 0 ? null : describeExit(add, 'git add');
   if (failure === null) {
     const parent = headOf(root);
     const added = objectIds(gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]));
-    const commit = attempt(root, [
+    const commit = gitResult(root, [
       'commit',
       '-q',
       '-m',
@@ -110,12 +112,12 @@ function commitLocked(root, paths, message, trailers) {
 /**
  * `git …args` in `root`, as a child result also when `git()` throws: before
  * the child starts (the command history recorder could not make its files)
- * or after it ran (its output could not be read back). The caller then puts
- * the index back, or checks whether the commit was made.
+ * or after it ran (its output could not be read back). The caller then
+ * checks whether the add staged anything or the commit was made.
  * @param {string} root
  * @param {readonly string[]} args
  */
-function attempt(root, args) {
+function gitResult(root, args) {
   try {
     return git(root, args);
   } catch (error) {

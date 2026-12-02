@@ -182,7 +182,8 @@ test('commitPaths_restores_state_after_recording_failure', async (t) => {
       },
       true,
     ],
-    ['the git add cannot make its output files', () => failOpen(1), false, /^backlog commit failed: EMFILE/],
+    // Before the git add starts, nothing is staged, and its error goes up as it is.
+    ['the git add cannot make its output files', () => failOpen(1), false, /^EMFILE/],
     ['the git commit cannot make its output files', () => failOpen(2), false, /^backlog commit failed: EMFILE/],
   ];
   for (const [name, breakRecording, commits, error] of CASES) {
