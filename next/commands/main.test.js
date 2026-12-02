@@ -59,11 +59,13 @@ async function runBlNext(files, { backlog = true, argv = [], env: extra = {}, bi
 /**
  * Run `bl-next` as `runBlNext` does, in the home `home` as it is: its backlog is `<home>/backlog`.
  * @param {string} home
- * @param {{ backlog?: boolean, argv?: string[], env?: Record<string, string|undefined>, bin?: string }} [opts]
+ * @param {{ backlog?: boolean, argv?: string[], env?: Record<string, string|undefined>, bin?: string,
+ *   timeout?: number }} [opts]  `timeout`: the ms after which SIGKILL ends the child
+ *   (bl-next handles SIGTERM on its event loop, which a runaway cycle can starve)
  */
-async function blNextIn(home, { backlog = true, argv = [], env: extra = {}, bin = BL_NEXT } = {}) {
+async function blNextIn(home, { backlog = true, argv = [], env: extra = {}, bin = BL_NEXT, timeout } = {}) {
   const env = blNextEnv(home, { BL_BACKLOG_DIR: backlog ? join(home, 'backlog') : undefined, ...extra });
-  return spawnToFiles(process.execPath, [bin, ...argv], { cwd: home, env }).closed;
+  return spawnToFiles(process.execPath, [bin, ...argv], { cwd: home, env, timeout, killSignal: 'SIGKILL' }).closed;
 }
 
 /**
@@ -688,23 +690,32 @@ test('bl-next report writes a page of a burnup chart, a progress table and a cos
 });
 
 test('report refuses a {{#bl}} line that runs report again, directly and through a view', async () => {
+  // The third case starts below report (x's view runs report), so only the chain of an op's own `bl` sees the cycle.
   const cases = [
-    { line: 'report', cycle: 'report → report' },
-    { line: 'wrap', cycle: 'report → wrap → report' },
+    { argv: ['report'], line: 'report', cycle: 'report → report' },
+    { argv: ['report'], line: 'wrap', cycle: 'report → wrap → report' },
+    { argv: ['x'], line: 'wrap', cycle: 'x → report → wrap → report' },
   ];
-  for (const { line, cycle } of cases) {
+  const view = '  records_template: "{{#bl}}report{{/bl}}"\n';
+  for (const { argv, line, cycle } of cases) {
     const ctx = utopBacklog({
-      commands: `${REPORT_LINES}wrap:\n  op: list\n  help: Run the report in a view\n`,
+      commands: `${REPORT_LINES}wrap:\n  op: list\n  help: Run the report in a view\nx:\n  op: list\n  help: Run the report in a view\n`,
       files: {
         ...BURNUP_FILES,
-        'config/views.yaml': `${REPORT_VIEWS}wrap:\n  records_template: "{{#bl}}report{{/bl}}"\n`,
+        'config/views.yaml': `${REPORT_VIEWS}wrap:\n${view}x:\n${view}`,
         'config/partials/report.mustache': `{{#bl}}${line}{{/bl}}\n`,
       },
     });
-    const out = await blNextIn(dirname(ctx.backlogDir), { bin: WITH_UTOP_STEPS, argv: ['report'], env: UTOP_AGENTS });
-    assert.equal(out.status, 2, line);
-    assert.match(out.stderr, new RegExp(`'report' runs itself: ${cycle}`), line);
-    assert.equal(existsSync(join(ctx.backlogDir, 'reports')), false, line);
+    // A cycle that the check misses may not end: the time limit makes it fail.
+    const out = await blNextIn(dirname(ctx.backlogDir), {
+      bin: WITH_UTOP_STEPS,
+      argv,
+      env: UTOP_AGENTS,
+      timeout: 30_000,
+    });
+    assert.equal(out.status, 2, cycle);
+    assert.match(out.stderr, new RegExp(`'report' runs itself: ${cycle}`), cycle);
+    assert.equal(existsSync(join(ctx.backlogDir, 'reports')), false, cycle);
   }
 });
 
