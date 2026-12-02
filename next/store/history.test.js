@@ -2,7 +2,7 @@
 // status timeline, over a backlog repo that store writes and plain git commits build.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { findOnPath } from '../lib/child.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
@@ -226,6 +226,51 @@ test('itemCommits rejects a present state without a valid status', async () => {
       assert.match(e.message, rule, state);
       return true;
     });
+  }
+});
+
+test("itemHistory gives each item's log as the backlog holds it after a merge", async () => {
+  // One side of a merge adds a log entry to S-1, the other changes S-1's state, so the merge
+  // commit, which lists no path, is the only commit whose tree holds both. Each case adds commits
+  // after the merge; S-1's log has the entry from the side in every case.
+  const cases = [
+    { name: 'the merge is the newest commit', after: [] },
+    { name: 'a later commit changes only S-2', after: ['S-2'] },
+    { name: 'a later commit changes S-1 and S-2', after: ['S-1', 'S-2'] },
+  ];
+  for (const { name, after } of cases) {
+    const ctx = engineBacklog();
+    await at('2026-03-01T00:00:00Z', () =>
+      createItems(ctx, [
+        { type: 'story', state: { status: 'draft', run: 'idle' } },
+        { type: 'story', state: { status: 'draft', run: 'idle' } },
+      ]),
+    );
+    const [s1, s2] = items(ctx, ['S-1', 'S-2']);
+    const commitAt = (/** @type {string} */ date, /** @type {string[]} */ args) =>
+      withEnv({ GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date }, () => git(ctx.backlogDir, ...args));
+    git(ctx.backlogDir, 'checkout', '-q', '-b', 'side');
+    const force = { at: '2026-03-02T00:00:00Z', event: 'force', path: '/status', to: 'draft', status: 'draft' };
+    const line = JSON.stringify({ ...force, by: 'operator', note: 'n' });
+    appendFileSync(join(ctx.backlogDir, s1.path, 'log.jsonl'), `${line}\n`);
+    commitAt('2026-03-02T00:00:00Z', ['commit', '-qam', 'side: a log entry']);
+    git(ctx.backlogDir, 'checkout', '-q', 'main');
+    writeFileSync(join(ctx.backlogDir, s1.path, 'state.json'), '{ "status": "refined", "run": "idle" }\n');
+    commitAt('2026-03-03T00:00:00Z', ['commit', '-qam', 'main: a state']);
+    commitAt('2026-03-04T00:00:00Z', ['merge', '-q', '--no-edit', 'side']);
+    if (after.length > 0) {
+      for (const item of items(ctx, after)) writeFileSync(join(ctx.backlogDir, item.path, 'note.txt'), 'x\n');
+      git(ctx.backlogDir, 'add', '.');
+      commitAt('2026-03-05T00:00:00Z', ['commit', '-qm', 'after the merge']);
+    }
+    const history = itemHistory(ctx, [s1, s2]);
+    assert.deepEqual(
+      history.get('S-1')?.log.map(({ event }) => event),
+      ['created', 'force'],
+      name,
+    );
+    assert.deepEqual(history.get('S-1')?.log, itemLogs(ctx, [s1]).get('S-1'), name);
+    assert.deepEqual(history.get('S-2')?.log, itemLogs(ctx, [s2]).get('S-2'), name);
   }
 });
 

@@ -88,9 +88,14 @@ export const itemLogs = (ctx, items) => new Map(items.map((item) => [item.id, re
  * state that `git log` saw: one `git log` and one `git cat-file --batch` for
  * all the items (F-151 D1). A commit that changes several of the items is
  * listed for each, with the status in each item's own `state.json`. The log
- * is the `log.jsonl` of the item's newest commit, checked as `readJsonl`
- * checks it, so a write after `git log` changes neither; an item with no
- * commit has no log. Either child's failure is an error that names it.
+ * is the item's `log.jsonl` in the newest commit that `git log` lists,
+ * checked as `readJsonl` checks it, so a write after `git log` changes
+ * neither. That commit may change only another item, or be a merge that
+ * lists no path, but on the items' directories its tree is the tree that
+ * `git log` started from: each commit that `git log` passes over before it
+ * has the same tree there as its one followed parent. So a merge that brings
+ * in log entries from both sides gives all of them. An item that this commit
+ * does not hold has no log. Either child's failure is an error that names it.
  * @param {StoreContext} ctx
  * @param {Item[]} items
  * @returns {Map<string, { log: Entry[], commits: Commit[] }>}  item id → its log and its commits
@@ -106,10 +111,13 @@ export function itemHistory(ctx, items) {
   ).split('\0');
   /** @type {Array<{ commit: Commit, item: Item }>} */
   const pairs = [];
+  /** @type {{ sha: string } | null}  the newest commit that `git log` lists, a merge with no path too */
+  let tip = null;
   // `fields[i]` is the empty field that starts a commit (FORMAT).
   for (let i = 0; i + FIELDS.length < fields.length;) {
     const [sha, time, subject, ...values] = fields.slice(i + 1, i + 1 + FIELDS.length);
     i += 1 + FIELDS.length;
+    tip = { sha };
     // The first path comes after the newline that `--name-only` adds.
     const names = [];
     for (; i < fields.length && fields[i] !== ''; i += 1) {
@@ -126,10 +134,8 @@ export function itemHistory(ctx, items) {
       pairs.push({ commit: own, item });
     }
   }
-  const logs = items.flatMap((item) => {
-    const newest = history.get(item.id)?.commits.at(-1);
-    return newest === undefined ? [] : [{ item, name: objectName(newest, item, LOG) }];
-  });
+  const newest = tip;
+  const logs = newest === null ? [] : items.map((item) => ({ item, name: objectName(newest, item, LOG) }));
   const texts = catFile(ctx, [
     ...pairs.map(({ commit, item }) => objectName(commit, item, STATE)),
     ...logs.map(({ name }) => name),
@@ -224,7 +230,7 @@ function owners(byPath, names) {
 }
 
 /** The object name of the item's file `file` in the commit: `<sha>:<path>/<file>`. */
-const objectName = (/** @type {Commit} */ commit, /** @type {Item} */ item, /** @type {string} */ file) =>
+const objectName = (/** @type {{ sha: string }} */ commit, /** @type {Item} */ item, /** @type {string} */ file) =>
   `${commit.sha}:${item.path}/${file}`;
 
 /**
