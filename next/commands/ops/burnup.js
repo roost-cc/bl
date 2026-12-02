@@ -20,6 +20,8 @@
  *    has that status. An item before its first entry is in no status, and a status with no item
  *    is not a key. `--since` leaves out the earlier days; their entries still give each item's
  *    status on the first kept day.
+ * 6. Last: with `--last`, only the last kept record, the sums per status as of now (F-174 D2); with
+ *    no kept record, none.
  */
 
 import { withLock } from '../../lib/lock.js';
@@ -73,9 +75,10 @@ export const burnup = {
     '--where': { help: 'only the records for which this CEL expression is true' },
     '--measure': { required: true, help: "the CEL expression over each item's record to sum per status" },
     '--since': { help: 'only the days from this date (YYYY-MM-DD) on' },
+    '--last': { action: 'store_true', help: 'only the last record: the sums as of now' },
   },
   schema: SCHEMA,
-  run: async ({ type: types, under, where, measure, since }, ctx) => {
+  run: async ({ type: types, under, where, measure, since, last }, ctx) => {
     const expr = /** @type {string} */ (measure);
     compiled('--measure', [expr]);
     const from = since == null ? null : sinceArg(/** @type {string} */ (since));
@@ -115,6 +118,6 @@ export const burnup = {
       // `Object.fromEntries` defines each key as an own property, `__proto__` too.
       if (from === null || date >= from) out.push({ date, by_status: Object.fromEntries(byStatus) });
     }
-    return out;
+    return last ? out.slice(-1) : out;
   },
 };

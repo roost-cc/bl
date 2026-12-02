@@ -135,6 +135,12 @@ test('bl-next burnup --since leaves out the earlier days, and the first kept day
   });
 });
 
+test('bl-next burnup --last gives only the last record, and none when --since leaves out every day', async () => {
+  const ctx = await backlog();
+  assert.deepEqual(await burnup(ctx, [...STORIES, '--last']), [DAYS[2]]);
+  assert.deepEqual(await burnup(ctx, [...STORIES, '--last', '--since', '2026-03-05']), []);
+});
+
 test('burnup keeps the latest status after same-second writes', async () => {
   const ctx = await backlog();
   // Three store writes of S-3 in one second: a force to refined, a flow_start, and a flow commit that
