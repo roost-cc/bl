@@ -33,7 +33,8 @@
  * (a shell line is `["sh", "-c", "<line>"]`), `exit` (the status, `null`
  * when the child could not start or a signal ended it), `signal`, `ms` (the
  * wall time), and `items` (the items the command worked for, F-175 Decision
- * A1) only when there are any. The order of lines in a file is not defined:
+ * A1) only when there are any. A `spawn` that throws or rejects gets a line
+ * with `exit` `null` too. The order of lines in a file is not defined:
  * `sort` on the id gives start order. A child that outlives a killed `bl` has
  * output files and no line.
  *
@@ -52,7 +53,8 @@
  *   `spawn(undefined)`.
  *
  * **The sweep** runs in the first `recorded` call of a `withRecorder`, at
- * most once in 24 hours (the `.swept` stamp). It deletes whole day files and
+ * most once in 24 hours (the `.swept` stamp); a sweep that throws stops that
+ * call before the child starts, and the next call tries it again. It deletes whole day files and
  * day directories more than `keepDays` days before today (UTC), never
  * today's. `keepDays` is `backlog.yaml`'s `history.keep_days`, which has no
  * fallback in the code: without it `recorded` stops the command before the
@@ -160,8 +162,9 @@ export function recorded(argv, cwd, spawn) {
   ownerOnlyDir(root);
   const { id, started } = nextId();
   if (!recorder.swept) {
-    recorder.swept = true;
+    // Set after the sweep, so a sweep that throws runs again in the next call.
     sweep(root, /** @type {number} */ (keepDays), started);
+    recorder.swept = true;
   }
   const day = id.slice(0, 10);
   const dir = join(root, day);
@@ -184,8 +187,10 @@ export function recorded(argv, cwd, spawn) {
     writeOwnerOnly(join(root, `${day}.jsonl`), 'a', `${JSON.stringify(line)}\n`);
     return r;
   };
+  // A spawn that throws may have started the child or written output: its
+  // line has exit null, as a child that could not start has.
   const failed = (e) => {
-    dropEmpty(base);
+    finish({ error: e });
     throw e;
   };
 

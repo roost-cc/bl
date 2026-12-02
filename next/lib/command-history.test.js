@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { spawnFiles, spawnSyncFiles } from './child-stdio.js';
 import { historyFiles, recorded, recordingFor, withRecorder } from './command-history.js';
@@ -240,21 +240,52 @@ test('without a positive integer keepDays, recorded throws before spawn runs', (
   }
 });
 
-test('a spawn that throws writes no line and leaves no empty output file', () => {
+test('recorded_retries_failed_sweep_and_accounts_for_started_child: a spawn that throws or rejects has a line', async () => {
+  // A spawn that throws, and one whose promise rejects, after it wrote output.
+  const spawns = [
+    [
+      'throws',
+      (base) => {
+        writeFileSync(`${base}.out`, 'partial');
+        writeFileSync(`${base}.err`, '');
+        throw new Error('bad spawn');
+      },
+    ],
+    [
+      'rejects',
+      async (base) => {
+        writeFileSync(`${base}.out`, 'partial');
+        writeFileSync(`${base}.err`, '');
+        throw new Error('bad spawn');
+      },
+    ],
+  ];
+  for (const [name, spawn] of spawns) {
+    const { recorder, root } = backlog();
+    await assert.rejects(async () => withRecorder(recorder, () => recorded([name], '/', spawn)), /bad spawn/, name);
+    const day = readdirSync(root).find((n) => /^\d{4}-\d{2}-\d{2}$/.test(n));
+    const [line, ...rest] = dayLines(root, day);
+    assert.deepEqual(rest, [], name);
+    assert.deepEqual([line.argv, line.exit, line.signal], [[name], null, null], name);
+    // The output names the line by its id; the empty stderr file is deleted.
+    assert.deepEqual(readdirSync(join(root, day)), [`${line.id}.out`], name);
+  }
+});
+
+test('recorded_retries_failed_sweep_and_accounts_for_started_child: a failed sweep runs again in the next call', () => {
   const { recorder, root } = backlog();
-  assert.throws(
-    () =>
-      withRecorder(recorder, () =>
-        recorded(['bad'], '/', (base) => {
-          writeFileSync(`${base}.out`, '');
-          throw new Error('bad spawn');
-        }),
-      ),
-    /bad spawn/,
-  );
-  const day = readdirSync(root).find((n) => /^\d{4}-\d{2}-\d{2}$/.test(n));
-  assert.deepEqual(readdirSync(join(root, day)), []);
-  assert.ok(!existsSync(join(root, `${day}.jsonl`)));
+  // A directory as the stamp: the sweep's write of the stamp throws.
+  mkdirSync(join(root, '.swept'), { recursive: true });
+  let started = 0;
+  const spawn = () => (started++, ok());
+  withRecorder(recorder, () => {
+    assert.throws(() => recorded(['one'], '/', spawn), { code: 'EISDIR' });
+    assert.equal(started, 0);
+    rmSync(join(root, '.swept'), { recursive: true });
+    recorded(['two'], '/', spawn);
+  });
+  assert.equal(started, 1);
+  assert.ok(existsSync(join(root, '.swept')));
 });
 
 /** Day files and directories for `dates` under `root`. */
