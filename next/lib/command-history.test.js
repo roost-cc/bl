@@ -362,6 +362,42 @@ test('recorded_short_append_preserves_readable_history: a short write of the swe
   assert.equal(readFileSync(join(root, '.swept'), 'utf8'), '2026-11-13T22:41:07.123Z\n');
 });
 
+test('readHistory_accepts_recorded_line_after_clock_step_back: each line recorded passes the reader', async (t) => {
+  let now = T;
+  t.mock.method(Date, 'now', () => now);
+  // The system clock goes back a minute while the child runs.
+  const stepBack = () => ((now = T - 60_000), ok());
+  /** [name, argv, cwd, spawn, the line's argv, exit and signal] */
+  const CASES = [
+    ['a sync child', ['git', 'commit'], '/work', stepBack, [['git', 'commit'], 0, null]],
+    ['an async child', ['sh', '-c', 'x'], '/', async () => stepBack(), [['sh', '-c', 'x'], 0, null]],
+    [
+      'a child a signal ended',
+      ['sleep'],
+      '/',
+      () => (stepBack(), { pid: 1, status: null, signal: 'SIGTERM' }),
+      [['sleep'], null, 'SIGTERM'],
+    ],
+    [
+      'a child that could not start',
+      ['missing'],
+      '/',
+      () => ({ pid: 0, status: null, error: new Error('ENOENT') }),
+      [['missing'], null, null],
+    ],
+    ['an argument that is not a string', ['x', 7], '/', stepBack, [['x', '7'], 0, null]],
+  ];
+  for (const [name, argv, cwd, spawn, want] of CASES) {
+    now = T;
+    const { backlogDir, recorder } = backlog();
+    await withRecorder(recorder, () => recordingFor(['F-1'], () => recorded(argv, cwd, spawn)));
+    const [line, ...rest] = readHistory(backlogDir);
+    assert.deepEqual(rest, [], name);
+    assert.deepEqual([line.argv, line.exit, line.signal], want, name);
+    assert.ok(Number.isInteger(line.ms) && line.ms >= 0, name);
+  }
+});
+
 test('without a positive integer keepDays, recorded throws before spawn runs', () => {
   for (const keepDays of [undefined, null, 0, -1, 1.5, '14']) {
     const { backlogDir } = backlog();

@@ -34,7 +34,7 @@
  * fields, in this order: `id`, `bl` (the top-level `bl` argv), `cwd`, `argv`
  * (a shell line is `["sh", "-c", "<line>"]`), `exit` (the status, `null`
  * when the child could not start or a signal ended it), `signal`, `ms` (the
- * wall time), and `items` (the items the command worked for, F-175 Decision
+ * wall time, from the monotonic clock), and `items` (the items the command worked for, F-175 Decision
  * A1) only when there are any. A `spawn` that throws or rejects gets a line
  * with `exit` `null` too. If the line cannot be written, `bl` says so on
  * stderr, with the output files' base path, and the child's result is
@@ -177,6 +177,9 @@ export function recorded(argv, cwd, spawn) {
   const dir = join(root, day);
   ownerOnlyDir(dir);
   const base = join(dir, id);
+  // The wall time comes from the monotonic clock: a system clock set back
+  // during the child would give a negative `ms`, which the reader rejects.
+  const t0 = performance.now();
 
   const finish = (r) => {
     dropEmpty(base);
@@ -185,10 +188,10 @@ export function recorded(argv, cwd, spawn) {
       id,
       bl: recorder.bl,
       cwd,
-      argv: [...argv],
+      argv: argv.map(String),
       exit: r.error || r.signal ? null : (r.status ?? null),
       signal: r.signal ?? null,
-      ms: Date.now() - started,
+      ms: Math.round(performance.now() - t0),
     };
     if (items.length > 0) line.items = items;
     try {
