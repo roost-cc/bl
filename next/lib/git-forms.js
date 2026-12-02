@@ -66,7 +66,7 @@ export const GIT_READS = new Set([
 ]);
 
 /** Git's global options that take the next argument as their value (`git -C dir status`). */
-export const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
+const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
 
 /**
  * Whether `git …args` changes state, and so is recorded: git's global options
