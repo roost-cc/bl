@@ -50,7 +50,9 @@ export async function commitPaths(root, paths, message, trailers) {
 /**
  * The add and the commit, under the main sync lock. Returns nothing. When
  * the added paths hold what `HEAD` holds (a write that undid an uncommitted
- * edit), there is nothing to commit, and it makes no commit.
+ * edit), there is nothing to commit, and it makes no commit. A `git commit`
+ * that moved `HEAD` made the commit, also when its result says it failed
+ * (bl could not read its output back).
  *
  * A commit hook may change a path after `git add` staged it. When the commit
  * then holds another text for a path than `git add` staged, or the file no
@@ -65,21 +67,24 @@ export async function commitPaths(root, paths, message, trailers) {
  */
 function commitLocked(root, paths, message, trailers) {
   const index = gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]);
-  const add = git(root, ['add', '--', ...paths]);
+  const add = attempt(root, ['add', '--', ...paths]);
   if (add.status === 0 && git(root, ['diff', '--cached', '--quiet', '--', ...paths]).status === 0) return;
   let failure = add.status === 0 ? null : describeExit(add, 'git add');
   if (failure === null) {
-    const parent = git(root, ['rev-parse', '-q', '--verify', 'HEAD']).stdout.trim();
+    const parent = headOf(root);
     const added = objectIds(gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]));
-    let commit;
-    try {
-      commit = git(root, ['commit', '-q', '-m', message, ...trailers.flatMap((t) => ['--trailer', t]), '--', ...paths]);
-    } catch (error) {
-      // The git add staged the paths: a throw before the commit starts (the
-      // command history recorder could not make its files) puts them back too.
-      commit = { status: null, error };
-    }
-    if (commit.status !== 0) failure = describeExit(commit, 'git commit');
+    const commit = attempt(root, [
+      'commit',
+      '-q',
+      '-m',
+      message,
+      ...trailers.flatMap((t) => ['--trailer', t]),
+      '--',
+      ...paths,
+    ]);
+    // A commit whose output could not be read back was made all the same:
+    // HEAD moved, so it is checked as a commit that succeeded.
+    if (commit.status !== 0 && headOf(root) === parent) failure = describeExit(commit, 'git commit');
     else {
       const changed = hookChanges(root, paths, added);
       if (changed.length === 0) return;
@@ -101,6 +106,25 @@ function commitLocked(root, paths, message, trailers) {
   }
   throw new Error(`backlog commit failed: ${failure}${undo}`);
 }
+
+/**
+ * `git …args` in `root`, as a child result also when `git()` throws: before
+ * the child starts (the command history recorder could not make its files)
+ * or after it ran (its output could not be read back). The caller then puts
+ * the index back, or checks whether the commit was made.
+ * @param {string} root
+ * @param {readonly string[]} args
+ */
+function attempt(root, args) {
+  try {
+    return git(root, args);
+  } catch (error) {
+    return { status: null, error };
+  }
+}
+
+/** The commit `HEAD` names in `root`, or `''` before the first commit. */
+const headOf = (root) => git(root, ['rev-parse', '-q', '--verify', 'HEAD']).stdout.trim();
 
 /**
  * Each path → its object id, from `git ls-files -s -z` or `git ls-tree -z`

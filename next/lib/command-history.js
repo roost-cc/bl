@@ -36,7 +36,7 @@
  * A1) only when there are any. A `spawn` that throws or rejects gets a line
  * with `exit` `null` too. If the line cannot be written, `bl` says so on
  * stderr, with the output files' base path, and the child's result is
- * returned as it is. The order of lines in a file is not defined:
+ * returned as it is, also when that warning cannot be written. The order of lines in a file is not defined:
  * `sort` on the id gives start order. A child that outlives a killed `bl` has
  * output files and no line.
  *
@@ -191,7 +191,12 @@ export function recorded(argv, cwd, spawn) {
     } catch (e) {
       // The child ran: a lost line must not change its result, or a caller
       // would undo after a `git add` or report a commit that was made as failed.
-      process.stderr.write(`bl: the command history has no line for ${base}: ${e.message}\n`);
+      // A warning that cannot be written is lost too.
+      try {
+        process.stderr.write(`bl: the command history has no line for ${base}: ${e.message}\n`);
+      } catch {
+        // stderr is closed or broken: the child's result still stands
+      }
     }
     return r;
   };

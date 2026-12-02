@@ -219,6 +219,23 @@ test('recordingFor outside withRecorder only runs fn', () => {
   );
 });
 
+test('recorded_preserves_child_result_when_history_warning_fails: a sync and an async child keep their result', async (t) => {
+  t.mock.method(Date, 'now', () => T);
+  t.mock.method(process.stderr, 'write', () => {
+    throw new Error('EPIPE: broken pipe');
+  });
+  const result = { pid: 1, status: 3, signal: null };
+  for (const [name, spawn] of [
+    ['sync', () => result],
+    ['async', async () => result],
+  ]) {
+    const { recorder, root } = backlog();
+    // A directory as the day file: the line cannot be appended.
+    mkdirSync(join(root, '2026-11-13.jsonl'), { recursive: true });
+    assert.equal(await withRecorder(recorder, () => recorded([name], '/', spawn)), result, name);
+  }
+});
+
 test('without a positive integer keepDays, recorded throws before spawn runs', () => {
   for (const keepDays of [undefined, null, 0, -1, 1.5, '14']) {
     const { backlogDir } = backlog();

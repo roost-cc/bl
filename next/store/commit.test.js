@@ -172,8 +172,17 @@ test('commitPaths_restores_state_after_recording_failure', async (t) => {
       },
       true,
     ],
-    // Before the git add starts, nothing is staged, and its error goes up as it is.
-    ['the git add cannot make its output files', () => failOpen(1), false, /^EMFILE/],
+    [
+      'the line cannot be appended and its warning cannot be written',
+      (root) => {
+        dayFiles(root).forEach((file) => mkdirSync(file, { recursive: true }));
+        t.mock.method(process.stderr, 'write', () => {
+          throw new Error('EPIPE: broken pipe');
+        });
+      },
+      true,
+    ],
+    ['the git add cannot make its output files', () => failOpen(1), false, /^backlog commit failed: EMFILE/],
     ['the git commit cannot make its output files', () => failOpen(2), false, /^backlog commit failed: EMFILE/],
   ];
   for (const [name, breakRecording, commits, error] of CASES) {
@@ -189,9 +198,60 @@ test('commitPaths_restores_state_after_recording_failure', async (t) => {
         await commit;
         assert.notEqual(git(root, 'rev-parse', 'HEAD'), head);
         assert.equal(git(root, 'show', 'HEAD:a.md'), 'a2');
-        assert.ok(stderr.some((line) => line.startsWith('bl: the command history has no line for ')));
+        if (!name.includes('warning')) {
+          assert.ok(stderr.some((line) => line.startsWith('bl: the command history has no line for ')));
+        }
       } else {
         await assert.rejects(commit, { message: error });
+        assert.equal(git(root, 'rev-parse', 'HEAD'), head);
+      }
+      // The index holds what HEAD holds; the file keeps what the caller wrote.
+      assert.equal(git(root, 'show', ':a.md'), git(root, 'show', 'HEAD:a.md'));
+      assert.equal(readFileSync(join(root, 'a.md'), 'utf8'), 'a2\n');
+    });
+  }
+});
+
+test('commitPaths_post_commit_output_failure_keeps_head_and_index_consistent', async (t) => {
+  /** Make the read-back of the `n`th kept stdout file throw: 1 is the `git add`'s, 2 the `git commit`'s. */
+  const failReadBack = (n) => {
+    const readFileSync = fs.readFileSync;
+    let outs = 0;
+    t.mock.method(fs, 'readFileSync', (/** @type {any} */ path, ...rest) => {
+      if (String(path).endsWith('.out') && ++outs === n) {
+        throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+      }
+      return readFileSync(path, ...rest);
+    });
+    syncBuiltinESMExports();
+  };
+  t.afterEach(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+
+  /** [name, which read-back throws, whether the write commits] */
+  const CASES = [
+    // The add ran: its paths are put back, and the write fails.
+    ['the output of the git add cannot be read back', 1, false],
+    // The commit was made: it stays, and the write succeeds.
+    ['the output of the git commit cannot be read back', 2, true],
+  ];
+  for (const [name, n, commits] of CASES) {
+    await t.test(name, async () => {
+      const root = backlog();
+      writeFileSync(join(root, 'a.md'), 'a2\n');
+      const head = git(root, 'rev-parse', 'HEAD');
+      failReadBack(n);
+      const commit = withRecorder({ backlogDir: root, keepDays: 14, bl: ['bl'] }, () =>
+        commitPaths(root, ['a.md'], 'm', []),
+      );
+      if (commits) {
+        await commit;
+        assert.notEqual(git(root, 'rev-parse', 'HEAD'), head);
+        assert.equal(git(root, 'show', 'HEAD:a.md'), 'a2');
+      } else {
+        await assert.rejects(commit, { message: /^backlog commit failed: EIO/ });
         assert.equal(git(root, 'rev-parse', 'HEAD'), head);
       }
       // The index holds what HEAD holds; the file keeps what the caller wrote.
