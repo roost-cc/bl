@@ -145,24 +145,31 @@ export function itemCommits(ctx, items) {
 /**
  * An item's status timeline (F-151 D2): the state entries of its log that
  * have a `status`, and its commits that have one, in time order, each as
- * `{ at, status }`. An entry whose status is the same as the one before it
- * is dropped. On the same `at` (the store writes both in whole seconds), the commits come
- * first, in git's order, then the log entries: a flow that ends within the
- * second it last committed in writes its `flow_end` in that last commit, so
- * the commits before it come first.
+ * `{ at, status }`. Each second keeps one entry, the status of its latest
+ * write, and an entry whose status is the same as the one before it is
+ * dropped.
+ *
+ * The latest write of a second is its last commit, in git's order, or, in a
+ * second with no commit, its last log entry, in file order. A commit's time
+ * is in whole seconds, and every store write commits its log entry with the
+ * state it sets, at or after the entry's `at`. So a second's last commit
+ * holds the newest state of that second, and a log entry written after it
+ * is committed, with its status, in a later second.
  * @param {Entry[]} log  the item's log entries, in file order
  * @param {Commit[]} commits  the item's commits, oldest first
  * @returns {TimelineEntry[]}
  */
 export function statusTimeline(log, commits) {
+  // A stable sort by second keeps the log entries of a second before its commits.
   const entries = [
-    ...commits.filter((commit) => commit.status !== undefined),
     ...log.filter((entry) => STATE_EVENTS.includes(entry.event) && entry.status !== undefined),
+    ...commits.filter((commit) => commit.status !== undefined),
   ]
-    .map(({ at, status }) => ({ at, status, time: Date.parse(at) }))
-    .sort((a, b) => a.time - b.time);
-  return entries
-    .filter((entry, i) => i === 0 || entry.status !== entries[i - 1].status)
+    .map(({ at, status }) => ({ at, status, second: Math.floor(Date.parse(at) / 1000) }))
+    .sort((a, b) => a.second - b.second);
+  const latest = entries.filter((entry, i) => entry.second !== entries[i + 1]?.second);
+  return latest
+    .filter((entry, i) => i === 0 || entry.status !== latest[i - 1].status)
     .map(({ at, status }) => ({ at, status }));
 }
 

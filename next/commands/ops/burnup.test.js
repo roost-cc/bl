@@ -132,6 +132,28 @@ test('bl-next burnup --since leaves out the earlier days, and the first kept day
   });
 });
 
+test('burnup keeps the latest status after same-second writes', async () => {
+  const ctx = await backlog();
+  // Three store writes of S-3 in one second: a force to refined, a flow_start, and a flow commit that
+  // sets in_refinement with no log entry. The two log entries share the second of the later commit.
+  const T = '2026-03-05T12:00:00Z';
+  const run = 'active: deliver/self_check/test_unit';
+  const flow = { trailers: ['Bl-Flow: story'] };
+  await at(T, async () => {
+    await setStatus(ctx, 'S-3', 'refined', T);
+    await storeWrite(ctx, { message: 'refine: start', ...flow }, (w) => {
+      w.state('S-3', { status: 'refined', run });
+      w.log('S-3', { at: T, event: 'flow_start', entry: 'refine', status: 'refined', by: 'operator' });
+    });
+    await storeWrite(ctx, { message: 'refine: write', ...flow }, (w) =>
+      w.state('S-3', { status: 'in_refinement', run }),
+    );
+  });
+  const day = { date: '2026-03-05', by_status: { done: 3, in_refinement: 4 } };
+  assert.deepEqual(await burnup(ctx, STORIES), [...DAYS, day]);
+  assert.deepEqual(await burnup(ctx, [...STORIES, '--since', '2026-03-05']), [day]);
+});
+
 test('bl-next burnup with a measure that is not a number is an error that names the expression and the item', async () => {
   const ctx = await backlog();
   await assert.rejects(burnup(ctx, ['--type', 'story', '--measure', 'title']), {

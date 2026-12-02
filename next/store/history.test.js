@@ -286,21 +286,72 @@ test('statusTimeline merges the state entries and the commits in time order and 
   ]);
 });
 
-test('statusTimeline orders by time, not by text, and on the same at puts the commits first', () => {
-  const log = [
-    { at: '2026-03-01T00:00:01Z', event: 'force', status: 'done' },
-    { at: '2026-03-01T00:00:00.5Z', event: 'reset', status: 'refined' },
+test('statusTimeline keeps the status of the latest write in each second, in time order', () => {
+  const [T0, T1, T2] = ['2026-03-01T00:00:00Z', '2026-03-01T00:00:01Z', '2026-03-01T00:00:02Z'];
+  const commit = (/** @type {string} */ at, /** @type {string} */ status) => ({ sha: 'x', at, subject: 's', status });
+  const entry = (/** @type {string} */ event, /** @type {string} */ at, /** @type {string} */ status) => ({
+    event,
+    at,
+    status,
+  });
+  const cases = [
+    {
+      name: 'a force entry of an earlier commit in the second of a later commit',
+      log: [entry('force', T1, 'draft')],
+      commits: [commit(T0, 'draft'), commit(T1, 'draft'), commit(T1, 'refined')],
+      want: [
+        { at: T0, status: 'draft' },
+        { at: T1, status: 'refined' },
+      ],
+    },
+    {
+      name: 'a reset entry of an earlier commit in the second of a later commit',
+      log: [entry('reset', T1, 'draft')],
+      commits: [commit(T0, 'refined'), commit(T1, 'draft'), commit(T1, 'in_refinement')],
+      want: [
+        { at: T0, status: 'refined' },
+        { at: T1, status: 'in_refinement' },
+      ],
+    },
+    {
+      name: "a flow_end entry in its second's last commit",
+      log: [entry('flow_start', T1, 'draft'), entry('flow_end', T1, 'refined')],
+      commits: [commit(T0, 'draft'), commit(T1, 'draft'), commit(T1, 'in_refinement'), commit(T1, 'refined')],
+      want: [
+        { at: T0, status: 'draft' },
+        { at: T1, status: 'refined' },
+      ],
+    },
+    {
+      name: 'log entries in a second with no commit: the last in file order',
+      log: [entry('force', T1, 'done'), entry('reset', T1, 'refined')],
+      commits: [commit(T0, 'draft')],
+      want: [
+        { at: T0, status: 'draft' },
+        { at: T1, status: 'refined' },
+      ],
+    },
+    {
+      name: "a log entry with a part of a second, in a commit's second",
+      log: [entry('reset', '2026-03-01T00:00:01.5Z', 'refined')],
+      commits: [commit(T0, 'draft'), commit(T1, 'in_progress')],
+      want: [
+        { at: T0, status: 'draft' },
+        { at: T1, status: 'in_progress' },
+      ],
+    },
+    {
+      name: 'log entries out of time order in the file',
+      log: [entry('force', T2, 'done'), entry('reset', '2026-03-01T00:00:01.5Z', 'refined')],
+      commits: [commit(T0, 'draft')],
+      want: [
+        { at: T0, status: 'draft' },
+        { at: '2026-03-01T00:00:01.5Z', status: 'refined' },
+        { at: T2, status: 'done' },
+      ],
+    },
   ];
-  const commits = [
-    { sha: 'a', at: '2026-03-01T00:00:00Z', subject: 's', status: 'draft' },
-    { sha: 'b', at: '2026-03-01T00:00:01Z', subject: 's', status: 'in_progress' },
-  ];
-  assert.deepEqual(statusTimeline(log, commits), [
-    { at: '2026-03-01T00:00:00Z', status: 'draft' },
-    { at: '2026-03-01T00:00:00.5Z', status: 'refined' },
-    { at: '2026-03-01T00:00:01Z', status: 'in_progress' },
-    { at: '2026-03-01T00:00:01Z', status: 'done' },
-  ]);
+  for (const { name, log, commits, want } of cases) assert.deepEqual(statusTimeline(log, commits), want, name);
 });
 
 test('a status that a flow sets between its flow_start and its flow_end, with no log entry, is in the timeline', async () => {
