@@ -141,6 +141,45 @@ test('a state.json with multi-byte characters does not shift the next reply of g
   assert.equal(commits.get('S-2')?.[0].status, 'done');
 });
 
+test('itemCommits decodes quoted paths and preserves subject separators', async () => {
+  const ctx = engineBacklog();
+  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  const [item] = items(ctx, ['S-1']);
+  git(ctx.backlogDir, 'config', 'core.quotePath', 'true');
+  // Each case is one commit of one new file in the item's directory: a path that git quotes, or a
+  // subject or trailer value that holds a character a framing could take for its own.
+  const cases = [
+    { file: 'café.txt', subject: 'a non-ASCII path' },
+    { file: 'tab\there.txt', subject: 'a tab in a path' },
+    { file: 'line\nbreak.txt', subject: 'a newline in a path' },
+    { file: 'quote".txt', subject: 'a quote in a path' },
+    { file: 'back\\slash.txt', subject: 'a backslash in a path' },
+    { file: 'unit\x1fsep.txt', subject: 'a unit separator in a path' },
+    { file: 'a.txt', subject: 'a unit\x1fseparator in a subject' },
+    { file: 'b.txt', subject: 'a record\x1eseparator in a subject' },
+    { file: 'c.txt', subject: 'a comma, in a subject' },
+    {
+      file: 'd.txt',
+      subject: 'separators in trailer values',
+      trailers: ['Bl-Item: S-1', 'Bl-Item: S-2, S-3', 'Bl-Flow: a,b', 'Bl-Step: x\x1fy'],
+      fields: { items: ['S-1', 'S-2, S-3'], flow: 'a,b', step: 'x\x1fy' },
+    },
+  ];
+  for (const { file, subject, trailers = [] } of cases) {
+    writeFileSync(join(ctx.backlogDir, item.path, file), 'x\n');
+    git(ctx.backlogDir, 'add', '.');
+    git(ctx.backlogDir, 'commit', '-q', '-m', subject, ...trailers.flatMap((trailer) => ['--trailer', trailer]));
+  }
+  const commits = itemCommits(ctx, [item]).get('S-1') ?? [];
+  assert.deepEqual(
+    commits.map(({ sha: _sha, at: _at, ...rest }) => rest),
+    [
+      { subject: 'chore: items', items: ['S-1'], status: 'draft' },
+      ...cases.map(({ subject, fields = {} }) => ({ subject, ...fields, status: 'draft' })),
+    ],
+  );
+});
+
 test('a state.json in a commit that is not JSON is an error that names the commit and the file', async () => {
   const ctx = engineBacklog();
   const dir = join(ctx.backlogDir, 'stories', 'S1-legacy');

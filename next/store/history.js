@@ -43,16 +43,22 @@ const TRAILERS = Object.freeze([
 ]);
 
 /**
- * `git log`'s format: `%x1e` starts each commit, and `%x1f` separates its
- * hash, committer time, subject and trailer values. Each trailer needs
- * `separator`: without it, `valueonly` ends the value with a newline.
+ * `git log -z`'s format. A NUL separates every field, and no field holds one:
+ * git refuses a NUL in a commit message, and `-z` gives each path as it is,
+ * not quoted, each ended by a NUL. Each commit starts with an empty field,
+ * then its hash, committer time, subject and trailer values; `-z` ends the
+ * format with a NUL, and `--name-only` adds a newline and the paths. A path is
+ * never empty, so the empty field marks the next commit. A trailer's values
+ * are joined by a newline, which `unfold` keeps out of each value; without
+ * `separator`, `valueonly` ends each value with a newline.
  */
-const FORMAT = `--format=%x1e${[
+const FIELDS = [
   '%H',
   '%cI',
   '%s',
-  ...TRAILERS.map(([, key]) => `%(trailers:key=${key},valueonly,separator=%x2C)`),
-].join('%x1f')}`;
+  ...TRAILERS.map(([, key]) => `%(trailers:key=${key},valueonly,unfold,separator=%x0a)`),
+];
+const FORMAT = `--format=%x00${FIELDS.join('%x00')}`;
 
 /**
  * Each item's log entries, in file order (`readJsonl`).
@@ -77,16 +83,24 @@ export function itemCommits(ctx, items) {
   // With no path, `git log` would list every commit of the backlog.
   if (items.length === 0) return commits;
   const byPath = new Map(items.map((item) => [item.path, item]));
-  const log = String(gitOutput(ctx, ['log', '--reverse', '--name-only', FORMAT, '--', ...byPath.keys()]));
+  const fields = String(
+    gitOutput(ctx, ['log', '--reverse', '-z', '--name-only', FORMAT, '--', ...byPath.keys()]),
+  ).split('\0');
   /** @type {Array<{ commit: Commit, item: Item }>} */
   const pairs = [];
-  for (const chunk of log.split('\x1e').slice(1)) {
-    const [header, ...names] = chunk.split('\n');
-    const [sha, time, subject, ...values] = header.split('\x1f');
+  // `fields[i]` is the empty field that starts a commit (FORMAT).
+  for (let i = 0; i + FIELDS.length < fields.length;) {
+    const [sha, time, subject, ...values] = fields.slice(i + 1, i + 1 + FIELDS.length);
+    i += 1 + FIELDS.length;
+    // The first path comes after the newline that `--name-only` adds.
+    const names = [];
+    for (; i < fields.length && fields[i] !== ''; i += 1) {
+      names.push(names.length === 0 ? fields[i].slice(1) : fields[i]);
+    }
     /** @type {Commit} */
     const commit = { sha, at: atOf(new Date(time)), subject };
-    TRAILERS.forEach(([field], i) => {
-      if (values[i] !== '') commit[field] = field === 'items' ? values[i].split(',') : values[i];
+    TRAILERS.forEach(([field], k) => {
+      if (values[k] !== '') commit[field] = field === 'items' ? values[k].split('\n') : values[k];
     });
     for (const item of owners(byPath, names)) {
       const own = { ...commit };
