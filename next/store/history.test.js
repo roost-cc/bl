@@ -9,7 +9,7 @@ import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { itemHistory, itemLogs, statusTimeline } from './history.js';
+import { itemCommands, itemHistory, itemLogs, statusTimeline } from './history.js';
 import { existingItem } from './items.js';
 import { storeWrite } from './write.js';
 
@@ -56,6 +56,47 @@ test('itemLogs gives each item its log entries in file order', async () => {
     logs.get('S-2')?.map(({ event }) => event),
     ['created', 'force'],
   );
+});
+
+test('itemCommands gives every item its lines of the command history, sorted by id, from every day file', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+  ]);
+  const root = join(ctx.backlogDir, '.bl', 'history');
+  mkdirSync(root, { recursive: true });
+  const line = (/** @type {string} */ id, /** @type {string[] | undefined} */ lineItems) => ({
+    id,
+    bl: ['bl', 'run', 'S-1'],
+    cwd: ctx.backlogDir,
+    argv: ['git', 'commit'],
+    exit: 0,
+    signal: null,
+    ms: 1,
+    ...(lineItems && { items: lineItems }),
+  });
+  const both = line('2026-03-02T00:00:00.000Z-7-00', ['S-1', 'S-2']);
+  const late = line('2026-03-02T00:00:00.001Z-7-00', ['S-1']);
+  const early = line('2026-03-01T00:00:00.000Z-7-00', ['S-1']);
+  const none = line('2026-03-01T00:00:00.001Z-7-00', undefined);
+  // Two processes append to one day file, so a file's lines may be out of id order.
+  const write = (/** @type {string} */ day, /** @type {object[]} */ lines) =>
+    writeFileSync(join(root, `${day}.jsonl`), lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
+  write('2026-03-02', [late, both]);
+  write('2026-03-01', [none, early]);
+  const commands = itemCommands(ctx, items(ctx, ['S-3', 'S-2', 'S-1']));
+  assert.deepEqual([...commands.keys()], ['S-3', 'S-2', 'S-1']);
+  assert.deepEqual(commands.get('S-1'), [early, both, late]);
+  assert.deepEqual(commands.get('S-2'), [both]);
+  assert.deepEqual(commands.get('S-3'), []);
+});
+
+test('itemCommands gives an empty list for each item when there is no command history', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  assert.deepEqual([...itemCommands(ctx, items(ctx, ['S-1']))], [['S-1', []]]);
 });
 
 test('a commit that changes two items is listed for each, with the status in each own state.json and its at in UTC', async () => {

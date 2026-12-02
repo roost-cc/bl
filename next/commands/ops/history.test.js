@@ -1,6 +1,7 @@
 /**
  * The history op (F-151 D3): one record per item, in the order given, with its log and, with
- * `--commits`, its commits from the history reader, through `dispatch` on a fixture backlog.
+ * `--commits`, its commits and, with `--commands`, its lines of the command history (F-175 D6),
+ * from the history reader, through `dispatch` on a fixture backlog.
  */
 
 import { test } from 'node:test';
@@ -11,9 +12,10 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { flowWrite } from '../../engine/runner.js';
 import { findOnPath } from '../../lib/child.js';
+import { readHistory, withRecorder } from '../../lib/command-history.js';
 import { holds } from '../../lib/kernel-lock.js';
 import { LOCK_FILE } from '../../lib/lock.js';
-import { itemHistory, itemLogs } from '../../store/history.js';
+import { itemCommands, itemHistory, itemLogs } from '../../store/history.js';
 import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
@@ -25,25 +27,32 @@ import { OPS } from './index.js';
 
 const COMMANDS = { 'config/commands.yaml': "history: { op: history, help: Show an item's history }\n" };
 
-/** A backlog with the stories S-1 and S-2; S-2 has a force entry in its log after created. */
+/**
+ * A backlog with the stories S-1 and S-2; S-2 has a force entry in its log after created. The
+ * force write runs with the recorder on, so S-2 has its git add and git commit in the command
+ * history, and S-1 has no line.
+ */
 async function backlog() {
   const ctx = engineBacklog({}, undefined, undefined, COMMANDS);
   await createItems(ctx, [
     { type: 'story', state: { status: 'draft', run: 'idle' } },
     { type: 'story', state: { status: 'refined', run: 'idle' } },
   ]);
-  await storeWrite(ctx, { message: 'chore: force' }, (w) => {
-    w.state('S-2', { status: 'done', run: 'idle' });
-    w.log('S-2', {
-      at: '2026-03-01T00:00:00Z',
-      event: 'force',
-      path: '/status',
-      to: 'done',
-      status: 'done',
-      by: 'operator',
-      note: 'n',
-    });
-  });
+  const recorder = { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'force', 'S-2'] };
+  await withRecorder(recorder, () =>
+    storeWrite(ctx, { message: 'chore: force' }, (w) => {
+      w.state('S-2', { status: 'done', run: 'idle' });
+      w.log('S-2', {
+        at: '2026-03-01T00:00:00Z',
+        event: 'force',
+        path: '/status',
+        to: 'done',
+        status: 'done',
+        by: 'operator',
+        note: 'n',
+      });
+    }),
+  );
   return ctx;
 }
 
@@ -72,6 +81,39 @@ test("bl-next history <id> --commits adds the reader's commit entries for the it
     record.commits.map(({ status }) => status),
     ['refined', 'done'],
   );
+});
+
+test("bl-next history <id> --commands adds the item's lines of the command history and no commits key", async () => {
+  const ctx = await backlog();
+  const [record] = await history(ctx, ['S-2', '--commands']);
+  assert.deepEqual(record, {
+    item_id: 'S-2',
+    log: itemLogs(ctx, [existingItem(ctx, 'S-2')]).get('S-2'),
+    commands: itemCommands(ctx, [existingItem(ctx, 'S-2')]).get('S-2'),
+  });
+  assert.deepEqual(
+    record.commands.map(({ argv }) => argv.slice(0, 2)).filter(([, sub]) => sub === 'add' || sub === 'commit'),
+    [
+      ['git', 'add'],
+      ['git', 'commit'],
+    ],
+  );
+  for (const line of record.commands) assert.deepEqual(line.items, ['S-2']);
+});
+
+test('bl-next history <a> <b> --commits --commands gives log, commits and commands for each, an empty list for no line', async () => {
+  const ctx = await backlog();
+  const both = [existingItem(ctx, 'S-1'), existingItem(ctx, 'S-2')];
+  const records = await history(ctx, ['S-1', 'S-2', '--commits', '--commands']);
+  const commits = itemHistory(ctx, both);
+  const commands = itemCommands(ctx, both);
+  assert.deepEqual(
+    records,
+    ['S-1', 'S-2'].map((id) => ({ item_id: id, ...commits.get(id), commands: commands.get(id) })),
+  );
+  assert.deepEqual(records[0].commands, []);
+  assert.equal(records[1].commands.length, readHistory(ctx.backlogDir).length);
+  assert.ok(records[1].commands.length > 0);
 });
 
 test('history concurrent write keeps log and commits together', async () => {
@@ -118,14 +160,15 @@ test('history concurrent write keeps log and commits together', async () => {
   }
 });
 
-test('bl-next history reads under the backlog lock, with and without --commits', async (t) => {
+test('bl-next history reads under the backlog lock, with and without --commits and --commands', async (t) => {
   const ctx = await backlog();
   /** @type {boolean[]} */
   const held = [];
   const readFileSync = fs.readFileSync;
   const log = join(ctx.backlogDir, existingItem(ctx, 'S-1').path, 'log.jsonl');
+  const days = join(ctx.backlogDir, '.bl', 'history');
   t.mock.method(fs, 'readFileSync', (/** @type {any} */ path, ...rest) => {
-    if (path === log) held.push(holds(join(ctx.backlogDir, LOCK_FILE)));
+    if (path === log || String(path).startsWith(days)) held.push(holds(join(ctx.backlogDir, LOCK_FILE)));
     return readFileSync(path, ...rest);
   });
   const spawnSync = childProcess.spawnSync;
@@ -140,7 +183,10 @@ test('bl-next history reads under the backlog lock, with and without --commits',
   });
   await history(ctx, ['S-1']);
   await history(ctx, ['S-1', '--commits']);
-  assert.deepEqual(held, [true, true, true]);
+  await history(ctx, ['S-1', '--commands']);
+  // The log; `git log` and `git cat-file`; the log and each day file (two if the backlog was made
+  // across a UTC midnight).
+  assert.ok(held.length >= 5 && held.every(Boolean), JSON.stringify(held));
 });
 
 test("bl-next history --commits gives the trailers that the store write and the flow runner's write commit", async () => {

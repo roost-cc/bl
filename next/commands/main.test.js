@@ -18,7 +18,7 @@ import { git } from '../test/helpers/git.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { blNextEnv, MOCHA, utopBacklog } from '../test/helpers/utop-backlog.js';
-import { readHistory } from '../lib/command-history.js';
+import { readHistory, withRecorder } from '../lib/command-history.js';
 import { itemHistory, itemLogs } from '../store/history.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
@@ -449,7 +449,7 @@ test('bl-next run <id> on a backlog without history.keep_days exits 1 and names 
 });
 
 // ---------------------------------------------------------------------------
-// the history op and its view (F-151 D3)
+// the history op and its view (F-151 D3, F-175 D6)
 // ---------------------------------------------------------------------------
 
 /** The uTop sample's `history` view, from its `config/views.yaml` in the backlog repo. */
@@ -462,6 +462,9 @@ const HISTORY_VIEW = `history:
     {{#commits}}
       {{at}}  {{sha}}{{#status}}  {{status}}{{/status}}  {{subject}}
     {{/commits}}
+    {{#commands}}
+      {{id}}  exit {{exit}}  {{#argv}}{{.}} {{/argv}}
+    {{/commands}}
 `;
 
 test('bl-next history <id> --commits with the uTop history view prints the item id, then a line per log entry and per commit', async () => {
@@ -493,6 +496,37 @@ test('bl-next history <id> --commits with the uTop history view prints the item 
       '  2026-03-01T00:00:00Z  force  done  by hand',
       `  ${first.at}  ${first.sha}  draft  chore: items`,
       `  ${second.at}  ${second.sha}  done  chore: force`,
+      '',
+    ].join('\n'),
+  );
+});
+
+test('bl-next history <id> --commands with the uTop history view prints a line per command after the log', async () => {
+  const ctx = utopBacklog({
+    commands: "history: { op: history, help: Show an item's history }\n",
+    files: { 'config/views.yaml': HISTORY_VIEW },
+  });
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  await withRecorder({ backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'force', id] }, () =>
+    storeWrite(ctx, { message: 'chore: force' }, (w) => w.state(id, { status: 'done', run: 'idle' })),
+  );
+  const item = itemDir(ctx, id);
+  const [created] = itemLogs(ctx, [item]).get(id) ?? [];
+  const lines = readHistory(ctx.backlogDir).filter(({ items }) => items?.includes(id));
+  assert.ok(lines.some(({ argv }) => argv[0] === 'git' && argv[1] === 'commit'));
+  const { status, stdout, stderr } = await blNextIn(dirname(ctx.backlogDir), {
+    bin: WITH_UTOP_STEPS,
+    argv: ['history', id, '--commands'],
+    env: UTOP_AGENTS,
+  });
+  assert.equal(stderr, '');
+  assert.equal(status, 0);
+  assert.equal(
+    stdout,
+    [
+      id,
+      `  ${created.at}  created`,
+      ...lines.map((line) => `  ${line.id}  exit ${line.exit}  ${line.argv.map((word) => `${word} `).join('')}`),
       '',
     ].join('\n'),
   );
