@@ -18,6 +18,7 @@ import { git } from '../test/helpers/git.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { blNextEnv, MOCHA, utopBacklog } from '../test/helpers/utop-backlog.js';
+import { readHistory } from '../lib/command-history.js';
 import { itemHistory, itemLogs } from '../store/history.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
@@ -401,6 +402,50 @@ test('bl-next run <id> on a story whose status the entry does not start from exi
   assert.equal(status, 1);
   assert.equal(stdout, '');
   assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), base);
+});
+
+// ---------------------------------------------------------------------------
+// the command history (F-175 D3, D4)
+// ---------------------------------------------------------------------------
+
+test('bl-next run <id> records its git add and git commit in the command history, and no git read', async () => {
+  const ctx = utopBacklog();
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'refined', run: 'idle' } }]);
+  const { status, stderr } = await blNextIn(dirname(ctx.backlogDir), {
+    bin: WITH_UTOP_STEPS,
+    argv: ['run', id],
+    env: UTOP_AGENTS,
+  });
+  assert.equal(stderr, '');
+  assert.equal(status, 0);
+  const lines = readHistory(ctx.backlogDir);
+  const gitForms = new Set(lines.filter((l) => l.argv[0] === 'git').map((l) => l.argv[1]));
+  assert.ok(gitForms.has('add') && gitForms.has('commit'), JSON.stringify([...gitForms]));
+  for (const read of ['rev-parse', 'ls-files', 'status', 'log', 'cat-file']) assert.ok(!gitForms.has(read), read);
+  for (const line of lines) {
+    assert.deepEqual(line.bl, ['bl', 'run', id]);
+    assert.deepEqual(Object.keys(line).slice(0, 7), ['id', 'bl', 'cwd', 'argv', 'exit', 'signal', 'ms']);
+  }
+  const commit = lines.find((l) => l.argv[0] === 'git' && l.argv[1] === 'commit');
+  assert.equal(commit?.exit, 0);
+  assert.equal(commit?.cwd, ctx.backlogDir);
+});
+
+test('bl-next run <id> on a backlog without history.keep_days exits 1 and names the key', async () => {
+  const ctx = utopBacklog();
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'refined', run: 'idle' } }]);
+  const file = join(ctx.backlogDir, 'backlog.yaml');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('history:\n  keep_days: 14\n', ''));
+  git(ctx.backlogDir, 'commit', '-q', '-am', 'no history');
+  const { status, stdout, stderr } = await blNextIn(dirname(ctx.backlogDir), {
+    bin: WITH_UTOP_STEPS,
+    argv: ['run', id],
+    env: UTOP_AGENTS,
+  });
+  assert.equal(stderr, 'bl-next: backlog.yaml: history.keep_days is not set\n');
+  assert.equal(status, 1);
+  assert.equal(stdout, '');
+  assert.deepEqual(readHistory(ctx.backlogDir), []);
 });
 
 // ---------------------------------------------------------------------------

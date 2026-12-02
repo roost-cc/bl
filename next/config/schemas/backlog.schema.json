@@ -36,6 +36,19 @@
       "minLength": 1,
       "description": "The key that `bl sign` signs with (flows.md, \"Where a signature lives\", D-15; F-155 D4): a key path (`~/` is the home directory), or `git`, which reads `git config user.signingKey` in the backlog's repo. `bl sign` reads it from the top-level scope."
     },
+    "history": {
+      "type": "object",
+      "description": "The command history (history.md, \"Command history\"; F-175 D4). `bl` reads it from the top-level scope. A command that starts a recorded child stops without it.",
+      "additionalProperties": false,
+      "required": ["keep_days"],
+      "properties": {
+        "keep_days": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many days the sweep keeps the command history's day files and output files (history.md, \"Sweep\")."
+        }
+      }
+    },
     "id_prefixes": {
       "type": "object",
       "description": "Id prefix to item type name, for example `S: story` (items.md, \"Ids\", D-601). The store reads an id's prefix and type from it (F-137 D3).",

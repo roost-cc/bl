@@ -114,6 +114,18 @@ test('locale and surface (F-154 A4) come through scope(null), and a value that i
   ]);
 });
 
+test('history.keep_days (F-175 D4) comes through scope(null); 0 and an unknown key under history are faults', () => {
+  const shop = 'color_scheme: mocha\nlanguage: en\nrepos: {}\n';
+  const dirs = fixture({ 'backlog/backlog.yaml': `${shop}history: { keep_days: 14 }\n` });
+  assert.deepEqual(load(dirs).scope(null).history, { keep_days: 14 });
+  const zero = fixture({ 'backlog/backlog.yaml': `${shop}history: { keep_days: 0 }\n` });
+  assert.deepEqual(faultLines(zero), ['backlog.yaml: /history/keep_days: minimum: must be >= 1']);
+  const unknown = fixture({ 'backlog/backlog.yaml': `${shop}history: { keep_days: 14, keep: 3 }\n` });
+  assert.deepEqual(faultLines(unknown), [
+    'backlog.yaml: /history/keep: additionalProperties: must NOT have additional properties',
+  ]);
+});
+
 test('work_types and graphs (F-148 D1) come through scope(null)', () => {
   const dirs = fixture({
     'backlog/backlog.yaml': `color_scheme: mocha

@@ -26,6 +26,8 @@ const FILES = {
     'language: en',
     'id_prefixes: { F: feature, S: story, T: task }',
     'work_types: [feature, story]',
+    'history:',
+    '  keep_days: 14',
     'graphs:',
     '  - { name: containment, engine: containment, nodes: [feature, story, task] }',
     '  - { name: dependency, engine: dependency, nodes: [feature, story, task] }',
