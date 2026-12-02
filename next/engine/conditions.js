@@ -104,7 +104,7 @@ export function engineRecord(ctx, flowSet, record) {
  * status, and a type with no flow has no property. The expression reads the record through
  * `engineRecord`, so `closed` is derived from the given status, and `item(item_id)` and a shop
  * predicate read that record too. The fields with no logged history (`run`, `attributes`, …)
- * stay current.
+ * stay current. An evaluation that throws is an error that names the item and the expression.
  * @param {EngineContext} ctx
  * @param {ItemRecord} record  a record of `recordReader` or `engineRecord`; its `status` is the one read
  * @param {string} property  for example `closed` or `started`
@@ -115,7 +115,14 @@ export async function statusHas(ctx, record, property) {
   const flow = ctx.flowSet.flows[record.type];
   if (flow === undefined || !Object.hasOwn(flow.properties, property)) return false;
   const current = engineRecord(ctx, ctx.flowSet, record);
-  return (await bindConditions(ctx, record.item_id, { current }).evaluate(flow.properties[property], current)) === true;
+  try {
+    return (
+      (await bindConditions(ctx, record.item_id, { current }).evaluate(flow.properties[property], current)) === true
+    );
+  } catch (error) {
+    // The caller reads a property over many items: the error names the item (D-496).
+    throw new Error(`${record.item_id}: ${/** @type {Error} */ (error).message}`, { cause: error });
+  }
 }
 
 /**

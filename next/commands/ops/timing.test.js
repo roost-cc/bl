@@ -130,6 +130,17 @@ test('bl-next timing gives created from the log when it is earlier than the firs
   assert.equal(record.created, '2026-03-01T00:00:00.500Z');
 });
 
+test('timing names the item whose status property fails to evaluate', async () => {
+  const base = await backlog();
+  const story = base.flowSet.flows.story;
+  const properties = { ...story.properties, started: 'attributes.points > 0' };
+  const ctx = {
+    ...base,
+    flowSet: { ...base.flowSet, flows: { ...base.flowSet.flows, story: { ...story, properties } } },
+  };
+  await assert.rejects(timing(ctx, ['--type', 'story']), /^Error: S-1: attributes\.points > 0: /);
+});
+
 test("timing's code names no item type, attribute or status", () => {
   const code = readFileSync(join(import.meta.dirname, 'timing.js'), 'utf8').replace(/\/\*\*[\s\S]*?\*\//g, '');
   for (const word of ['story', 'feature', 'points', 'draft', 'done', 'in_progress', 'superseded']) {
