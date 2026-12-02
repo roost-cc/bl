@@ -581,6 +581,113 @@ test('bl-next timing with the uTop line and view prints a line per done story; -
 });
 
 // ---------------------------------------------------------------------------
+// the report op: a page of {{#bl}} figures (F-174 D6)
+// ---------------------------------------------------------------------------
+
+const POINTS = "'attributes.?points.orValue(0)'";
+/** The page's commands: a burn-up chart, the progress of one parent and the cost per story. */
+const REPORT_LINES = `report:
+  op: report
+  help: Write the report page
+burnup-chart:
+  op: burnup
+  args: [--type, story, --measure, ${POINTS}]
+  help: Chart the points per status
+progress:
+  op: burnup
+  args: [--type, story, --measure, ${POINTS}, --last]
+  help: Show the points per status as of now
+cost:
+  op: list
+  args: [--type, story]
+  help: Show the output tokens per story
+`;
+const REPORT_VIEWS = `report:
+  template: "{{path}}\\n"
+burnup-chart:
+  records_template: "\`\`\`vega-lite\\n{{{records_json}}}\\n\`\`\`\\n"
+progress:
+  columns:
+    - { field: 'by_status.?draft.orValue(0)', header: Draft, justify: right, truncate: false }
+    - { field: 'by_status.?in_refinement.orValue(0)', header: Refining, justify: right, truncate: false }
+cost:
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false }
+    - { field: 'usage == null ? 0 : usage.output', header: Output, justify: right, truncate: false }
+`;
+const REPORT_PARTIAL = [
+  '# Report',
+  '',
+  '{{#bl}}burnup-chart{{/bl}}',
+  '{{#bl}}progress --under F-1{{/bl}}',
+  '{{#bl}}cost{{/bl}}',
+  '',
+].join('\n');
+
+test('bl-next report writes a page of a burnup chart, a progress table and a cost column, and prints its path', async () => {
+  const ctx = utopBacklog({
+    commands: REPORT_LINES,
+    files: {
+      ...BURNUP_FILES,
+      'config/views.yaml': REPORT_VIEWS,
+      'config/partials/report.mustache': REPORT_PARTIAL,
+    },
+  });
+  await withEnv({ GIT_COMMITTER_DATE: '2026-03-01T09:00:00Z' }, async () => {
+    await createItems(ctx, [
+      { type: 'story', state: { status: 'draft', run: 'idle' } },
+      { type: 'story', state: { status: 'draft', run: 'idle' } },
+      { type: 'feature', state: { status: 'draft', run: 'idle' } },
+    ]);
+    await storeWrite(ctx, { message: 'chore: points' }, (w) => {
+      w.attributes('S-1', { points: 3 });
+      w.attributes('S-2', { points: 5 });
+      w.graph('containment', () => ({ 'S-1': { unit: 'F-1' } }));
+      w.usage('S-1', {
+        at: '2026-03-01T09:00:00Z',
+        step: 'implement',
+        agent: 'headless',
+        input: 1,
+        output: 20,
+        cache_creation: 3,
+        cache_read: 4,
+      });
+    });
+  });
+  await withEnv({ GIT_COMMITTER_DATE: '2026-03-02T09:00:00Z' }, () =>
+    storeWrite(ctx, { message: 'refine: S-1', trailers: ['Bl-Flow: story'] }, (w) =>
+      w.state('S-1', { status: 'in_refinement', run: 'idle' }),
+    ),
+  );
+  const run = (/** @type {string[]} */ argv) =>
+    blNextIn(dirname(ctx.backlogDir), { bin: WITH_UTOP_STEPS, argv: ['report', ...argv], env: UTOP_AGENTS });
+  const path = join(ctx.backlogDir, 'reports', 'index.md');
+  const text = await run([]);
+  assert.equal(text.stderr, '');
+  assert.equal(text.status, 0);
+  assert.equal(text.stdout, `${path}\n`);
+  const json = await run(['--json']);
+  assert.equal(json.stderr, '');
+  assert.deepEqual(JSON.parse(json.stdout), { path });
+  assert.equal(readFileSync(join(ctx.backlogDir, 'reports', '.gitignore'), 'utf8'), '*\n');
+  const page = readFileSync(path, 'utf8');
+  const chart = /```vega-lite\n(.*)\n```/.exec(page);
+  assert.ok(chart, page);
+  assert.deepEqual(JSON.parse(chart[1]), [
+    { date: '2026-03-01', by_status: { draft: 8 } },
+    { date: '2026-03-02', by_status: { draft: 5, in_refinement: 3 } },
+  ]);
+  const progress = page.split('\n').filter((line) => /^\|\s*\d/.test(line) && !line.includes('S-'));
+  assert.deepEqual(
+    progress.map((line) => line.split('|').map((cell) => cell.trim())),
+    [['', '0', '3', '']],
+  );
+  assert.match(page, /\|\s*S-1\s*\|\s*20\s*\|/);
+  assert.match(page, /\|\s*S-2\s*\|\s*0\s*\|/);
+  assert.equal(git(ctx.backlogDir, 'status', '--porcelain', '--untracked-files=all'), '');
+});
+
+// ---------------------------------------------------------------------------
 // shop steps in the catalogue (F-140 D6)
 // ---------------------------------------------------------------------------
 

@@ -3,9 +3,10 @@
 // imports lib/atomic-write.js. The other writers write no backlog file:
 // commands/merge-driver.js (F-148 D6) replaces git's temporary file of ours,
 // `%A`, and git then writes the backlog file; config/operator-file.js (F-157
-// D4) replaces a file of the operator's directory. An import counts in every form
-// the layer rule reads (`fileImports`), and a symlink counts as the file it
-// points to.
+// D4) replaces a file of the operator's directory; commands/ops/report.js
+// (F-174 D6) writes the report page under `reports/`, which is gitignored output
+// and not backlog data. An import counts in every form the layer rule reads
+// (`fileImports`), and a symlink counts as the file it points to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'fs';
@@ -17,20 +18,24 @@ import { mkTempDir } from './helpers/tempdir.js';
 
 const NEXT = fileURLToPath(new URL('../', import.meta.url));
 const ATOMIC_WRITE = join('lib', 'atomic-write.js');
-const WRITER = join('store', 'write.js');
-const MERGE_DRIVER = join('commands', 'merge-driver.js');
-const OPERATOR_FILE = join('config', 'operator-file.js');
+
+/** The modules that may import lib/atomic-write.js: the store write and the writers of no backlog file. */
+const ALLOWED = [
+  join('store', 'write.js'),
+  join('commands', 'merge-driver.js'),
+  join('config', 'operator-file.js'),
+  join('commands', 'ops', 'report.js'),
+];
 
 /**
- * The files of the code of `next`, besides store/write.js,
- * commands/merge-driver.js and config/operator-file.js, that import
+ * The files of the code of `next`, besides the `ALLOWED` modules, that import
  * lib/atomic-write.js: `["<file>:<line>"]`.
  * @param {string} next  a next/ tree
  */
 export function atomicWriteImporters(next) {
   const target = realOrResolved(join(next, ATOMIC_WRITE));
   return codeFiles(next)
-    .filter(({ file }) => file !== WRITER && file !== MERGE_DRIVER && file !== OPERATOR_FILE)
+    .filter(({ file }) => !ALLOWED.includes(file))
     .flatMap(({ file }) =>
       fileImports(join(next, file))
         .filter((i) => i.target === target)
@@ -38,19 +43,18 @@ export function atomicWriteImporters(next) {
     );
 }
 
-test('in the code of next/, only store/write.js, commands/merge-driver.js and config/operator-file.js import lib/atomic-write.js', () => {
+test('in the code of next/, only the allowed modules import lib/atomic-write.js', () => {
   assert.deepEqual(atomicWriteImporters(NEXT), []);
 });
 
-test('the guard finds another module that imports lib/atomic-write.js, and passes its tests, store/write.js, commands/merge-driver.js and config/operator-file.js', () => {
+test('the guard finds another module that imports lib/atomic-write.js, and passes its tests and the allowed modules', () => {
   const next = mkTempDir('bl-store-writes-');
+  const IMPORT = "import { atomicWriteFile } from '../lib/atomic-write.js';\n";
   const files = {
     [ATOMIC_WRITE]: 'export function atomicWriteFile() {}\n',
-    [WRITER]: "import { atomicWriteFile } from '../lib/atomic-write.js';\n",
-    [MERGE_DRIVER]: "import { atomicWriteFile } from '../lib/atomic-write.js';\n",
-    [OPERATOR_FILE]: "import { atomicWriteFile } from '../lib/atomic-write.js';\n",
-    [join('store', 'write.test.js')]: "import { atomicWriteFile } from '../lib/atomic-write.js';\n",
-    [join('steps', 'save.js')]: "const x = 1;\nimport { atomicWriteFile } from '../lib/atomic-write.js';\n",
+    ...Object.fromEntries(ALLOWED.map((file) => [file, IMPORT])),
+    [join('store', 'write.test.js')]: IMPORT,
+    [join('steps', 'save.js')]: `const x = 1;\n${IMPORT}`,
     [join('store', 'items.js')]: "export * from '../lib/atomic-write.js';\n",
     [join('commands', 'new.js')]: "import { withLock } from '../lib/lock.js';\n",
   };

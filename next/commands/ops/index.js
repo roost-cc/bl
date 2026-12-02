@@ -17,6 +17,7 @@ import { list } from './list.js';
 import { next } from './next.js';
 import { outcome } from './outcome.js';
 import { rank } from './rank.js';
+import { report } from './report.js';
 import { resume } from './resume.js';
 import { session } from './session.js';
 import { sign } from './sign.js';
@@ -75,6 +76,7 @@ export const OPS = Object.freeze({
   next,
   outcome,
   rank,
+  report,
   resume,
   session,
   sign,
