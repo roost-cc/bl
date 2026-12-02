@@ -6,10 +6,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import fs, { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
 import { spawnFiles, spawnSyncFiles } from './child-stdio.js';
 import { historyFiles, recorded, recordingFor, withRecorder } from './command-history.js';
+import { readHistory } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
 const BL = ['bl', 'run', 'F-1'];
@@ -234,6 +236,130 @@ test('recorded_preserves_child_result_when_history_warning_fails: a sync and an 
     mkdirSync(join(root, '2026-11-13.jsonl'), { recursive: true });
     assert.equal(await withRecorder(recorder, () => recorded([name], '/', spawn)), result, name);
   }
+});
+
+test('recorded_short_append_preserves_readable_history: after each failed append, the next append gives a readable day file', async (t) => {
+  const ENOSPC = () => Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+  /** Replace `fs[name]` so that its first call for which `when(...args)` holds runs `fail(real, ...args)`. */
+  const breakOnce = (name, when, fail) => {
+    const real = fs[name];
+    let done = false;
+    t.mock.method(fs, name, (...args) => {
+      if (done || !when(...args)) return real(...args);
+      done = true;
+      return fail(real, ...args);
+    });
+    syncBuiltinESMExports();
+  };
+  const isLine = (_fd, buffer) => String(buffer).startsWith('{');
+  /** Write the first half of `buffer`, as a write that ran out of space does. */
+  const half = (real, fd, buffer) => real(fd, buffer, 0, buffer.length >> 1);
+  /** [name, how the first append fails, whether its line is in the file] */
+  const CASES = [
+    ['a short append', () => breakOnce('writeSync', isLine, half), false],
+    [
+      'an append that writes bytes then throws',
+      () =>
+        breakOnce('writeSync', isLine, (real, ...args) => {
+          half(real, ...args);
+          throw ENOSPC();
+        }),
+      false,
+    ],
+    [
+      'an append that throws',
+      () =>
+        breakOnce('writeSync', isLine, () => {
+          throw ENOSPC();
+        }),
+      false,
+    ],
+    [
+      'the open of the day file fails',
+      () =>
+        breakOnce(
+          'openSync',
+          (path) => String(path).endsWith('.jsonl'),
+          () => {
+            throw Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' });
+          },
+        ),
+      false,
+    ],
+    [
+      'the mode change of the day file fails',
+      () =>
+        breakOnce(
+          'fchmodSync',
+          () => true,
+          () => {
+            throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+          },
+        ),
+      false,
+    ],
+    [
+      'the close of the day file fails',
+      () =>
+        breakOnce(
+          'closeSync',
+          () => true,
+          (real, fd) => {
+            real(fd);
+            throw Object.assign(new Error('EIO: i/o error, close'), { code: 'EIO' });
+          },
+        ),
+      true,
+    ],
+  ];
+  t.afterEach(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  for (const [name, breakAppend, kept] of CASES) {
+    await t.test(name, () => {
+      const { backlogDir, recorder, root } = backlog();
+      // A fresh stamp: no sweep runs, so the first file call of a record is the day file's.
+      mkdirSync(root, { recursive: true });
+      writeFileSync(join(root, '.swept'), `${new Date().toISOString()}\n`);
+      const stderr = [];
+      t.mock.method(process.stderr, 'write', (text) => (stderr.push(String(text)), true));
+      withRecorder(recorder, () => {
+        breakAppend();
+        assert.equal(recorded(['first'], '/', ok).status, 0);
+        t.mock.restoreAll();
+        syncBuiltinESMExports();
+        recorded(['second'], '/', ok);
+      });
+      assert.ok(stderr.some((line) => line.startsWith('bl: the command history has no line for ')));
+      assert.deepEqual(
+        readHistory(backlogDir).map((line) => line.argv[0]),
+        kept ? ['first', 'second'] : ['second'],
+      );
+    });
+  }
+});
+
+test('recorded_short_append_preserves_readable_history: a short write of the sweep stamp leaves no part of it', (t) => {
+  t.mock.method(Date, 'now', () => T);
+  const { backlogDir, recorder, root } = backlog();
+  const writeSync = fs.writeSync;
+  let broken = false;
+  t.mock.method(fs, 'writeSync', (fd, buffer, ...rest) => {
+    if (broken || !String(buffer).startsWith('2026')) return writeSync(fd, buffer, ...rest);
+    broken = true;
+    return writeSync(fd, buffer, 0, 10);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  withRecorder(recorder, () => assert.throws(() => recorded(['one'], '/', ok), /wrote 10 of 25 bytes/));
+  assert.equal(readFileSync(join(root, '.swept'), 'utf8'), '');
+  // The next record sweeps again and writes the whole stamp.
+  withRecorder({ backlogDir, keepDays: 14, bl: BL }, () => recorded(['two'], '/', ok));
+  assert.equal(readFileSync(join(root, '.swept'), 'utf8'), '2026-11-13T22:41:07.123Z\n');
 });
 
 test('without a positive integer keepDays, recorded throws before spawn runs', () => {
