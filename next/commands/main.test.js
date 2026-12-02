@@ -11,13 +11,16 @@ import { delimiter, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { ALERTS, ALERTS_PATH, TEMPLATES, TEMPLATES_PATH } from '../test/helpers/config-fixture.js';
 import { createItems } from '../test/helpers/engine-backlog.js';
+import { withEnv } from '../test/helpers/env.js';
 import { fakeAgent, fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { fakeTmux, renamedTitles } from '../test/helpers/fake-tmux.js';
 import { git } from '../test/helpers/git.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { blNextEnv, MOCHA, utopBacklog } from '../test/helpers/utop-backlog.js';
+import { itemHistory, itemLogs } from '../store/history.js';
 import { itemDir } from '../store/items.js';
+import { storeWrite } from '../store/write.js';
 import { TMUX_TIMEOUT_MS } from './tab-title.js';
 
 const BL_NEXT = fileURLToPath(new URL('../bin/bl-next', import.meta.url));
@@ -396,6 +399,126 @@ test('bl-next run <id> on a story whose status the entry does not start from exi
   assert.equal(status, 1);
   assert.equal(stdout, '');
   assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), base);
+});
+
+// ---------------------------------------------------------------------------
+// the history op and its view (F-151 D3)
+// ---------------------------------------------------------------------------
+
+/** The uTop sample's `history` view, from its `config/views.yaml` in the backlog repo. */
+const HISTORY_VIEW = `history:
+  template: |-
+    {{item_id}}
+    {{#log}}
+      {{at}}  {{event}}{{#status}}  {{status}}{{/status}}{{#note}}  {{note}}{{/note}}
+    {{/log}}
+    {{#commits}}
+      {{at}}  {{sha}}{{#status}}  {{status}}{{/status}}  {{subject}}
+    {{/commits}}
+`;
+
+test('bl-next history <id> --commits with the uTop history view prints the item id, then a line per log entry and per commit', async () => {
+  const ctx = utopBacklog({
+    commands: "history: { op: history, help: Show an item's history }\n",
+    files: { 'config/views.yaml': HISTORY_VIEW },
+  });
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  const force = { event: 'force', path: '/status', to: 'done', status: 'done', by: 'operator', note: 'by hand' };
+  await storeWrite(ctx, { message: 'chore: force' }, (w) => {
+    w.state(id, { status: 'done', run: 'idle' });
+    w.log(id, { at: '2026-03-01T00:00:00Z', ...force });
+  });
+  const item = itemDir(ctx, id);
+  const [created] = itemLogs(ctx, [item]).get(id) ?? [];
+  const [first, second] = itemHistory(ctx, [item]).get(id)?.commits ?? [];
+  const { status, stdout, stderr } = await blNextIn(dirname(ctx.backlogDir), {
+    bin: WITH_UTOP_STEPS,
+    argv: ['history', id, '--commits'],
+    env: UTOP_AGENTS,
+  });
+  assert.equal(stderr, '');
+  assert.equal(status, 0);
+  assert.equal(
+    stdout,
+    [
+      id,
+      `  ${created.at}  created`,
+      '  2026-03-01T00:00:00Z  force  done  by hand',
+      `  ${first.at}  ${first.sha}  draft  chore: items`,
+      `  ${second.at}  ${second.sha}  done  chore: force`,
+      '',
+    ].join('\n'),
+  );
+});
+
+// ---------------------------------------------------------------------------
+// the burnup op and its view (F-151 D5)
+// ---------------------------------------------------------------------------
+
+/** The uTop sample's `burnup` line and view, from its `config/` in the backlog repo. */
+const BURNUP_FILES = {
+  'config/views.yaml': `burnup:
+  columns:
+    - { field: date, header: Date, justify: left, truncate: false }
+    - field: 'by_status.map(s, s + ": " + string(by_status[s])).join(", ")'
+      header: Points
+      justify: left
+      truncate: true
+`,
+  'config/items/story.yaml': [
+    'dir: stories',
+    'parents:',
+    '  - { name: unit, types: [feature], min: 0, max: 1 }',
+    'attributes:',
+    '  - { name: points, schema: { type: integer, minimum: 0 } }',
+    '',
+  ].join('\n'),
+};
+const BURNUP_LINE = `burnup:
+  op: burnup
+  args: [--type, story, --measure, 'attributes.?points.orValue(0)']
+  help: Show points per status over time
+`;
+
+test('bl-next burnup with the uTop line and view prints a line per day; --json gives the same records', async () => {
+  const ctx = utopBacklog({ commands: BURNUP_LINE, files: BURNUP_FILES });
+  await withEnv({ GIT_COMMITTER_DATE: '2026-03-01T09:00:00Z' }, async () => {
+    await createItems(ctx, [
+      { type: 'story', state: { status: 'draft', run: 'idle' } },
+      { type: 'story', state: { status: 'draft', run: 'idle' } },
+      { type: 'feature', state: { status: 'draft', run: 'idle' } },
+    ]);
+    await storeWrite(ctx, { message: 'chore: points' }, (w) => {
+      w.attributes('S-1', { points: 3 });
+      w.attributes('S-2', { points: 5 });
+    });
+  });
+  await withEnv({ GIT_COMMITTER_DATE: '2026-03-02T09:00:00Z' }, () =>
+    storeWrite(ctx, { message: 'refine: S-1', trailers: ['Bl-Flow: story'] }, (w) =>
+      w.state('S-1', { status: 'in_refinement', run: 'idle' }),
+    ),
+  );
+  const run = (/** @type {string[]} */ argv) =>
+    blNextIn(dirname(ctx.backlogDir), { bin: WITH_UTOP_STEPS, argv: ['burnup', ...argv], env: UTOP_AGENTS });
+  const text = await run([]);
+  assert.equal(text.stderr, '');
+  assert.equal(text.status, 0);
+  assert.equal(
+    text.stdout,
+    ['Date        Points', '2026-03-01  draft: 8', '2026-03-02  in_refinement: 3, draft: 5', ''].join('\n'),
+  );
+  const json = await run(['--json']);
+  assert.equal(json.stderr, '');
+  assert.deepEqual(
+    json.stdout
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line)),
+    [
+      { date: '2026-03-01', by_status: { draft: 8 } },
+      { date: '2026-03-02', by_status: { draft: 5, in_refinement: 3 } },
+    ],
+  );
 });
 
 // ---------------------------------------------------------------------------

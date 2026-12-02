@@ -3,22 +3,10 @@
  * D-433, D-434, D-436, D-437). `commands.yaml` lines such as
  * `state: { op: list, args: [--id] }` make other read commands of it.
  *
- * 1. Candidates: with `--id`, those items, each through `existingItem`, so an
- *    unknown id is an error that names it; otherwise every item (`listItems`).
- * 2. Records: one `recordReader` for the whole run, each record through
- *    `engineRecord`, so `closed` and the read run state are the engine's
- *    (F-139 Decision A5).
- * 3. Filters: every filter given must match. `--type` keeps those types,
- *    `--under` the items below one of those items at any depth
- *    (`descendantsOf`), `--grep` the records whose `body` matches. Without
- *    `--all`, a closed record is left out; with `--id` it stays, because the
- *    caller named it.
- * 4. Gates: each kept record gets `gates`, the failing entries that hold a
- *    `gated` or `gated before` item (`heldBy`, D3), and `[]` for every other
- *    item. With `--no-gate-check`, no gate is evaluated and no record has
- *    `gates`. An entry whose evaluation throws ends the command (D-496).
- * 5. `--where`: CEL over one record in the view environment (D4); it keeps the
- *    records for which the value is `true`, and reads `gates`.
+ * 1. to 5. The shared selection (`selectRecords` in `../select.js`, F-151 D4):
+ *    the candidates (`--id` or every item), their records, the filters
+ *    `--type`, `--under`, `--grep` and `--all`, the gates (none with
+ *    `--no-gate-check`) and `--where`, which reads `gates`.
  * 6. Order: by each `--sort` key in turn, `null` last (`compareValues`), then
  *    by `id_prefix`, then `id_number` (D-434). A `--where` or `--sort`
  *    evaluation that throws is an error, never false (D-496).
@@ -36,62 +24,11 @@
  * each `--under` id and the `--tree` id are checked before any record is read.
  */
 
-import { engineRecord } from '../../engine/conditions.js';
-import { heldBy } from '../../engine/continuation.js';
-import { acyclic, depthFirst, descendantsOf, graphValues, waitsFor } from '../../store/graphs.js';
-import { readState } from '../../store/item-json.js';
-import { existingItem, itemDir, itemType, listItems } from '../../store/items.js';
-import { recordReader } from '../../store/record.js';
-import { compileCel } from '../../config/check.js';
-import { regexArg } from '../args.js';
-import { checkOrderable, compareValues, evaluateStrict, kindOf, recordVars, viewEnvironment } from '../view-cel.js';
+import { acyclic, depthFirst, graphValues, waitsFor } from '../../store/graphs.js';
+import { existingItem } from '../../store/items.js';
+import { compiled, engineRecords, selectRecords, valueOf, withGates } from '../select.js';
+import { checkOrderable, compareValues } from '../view-cel.js';
 import RECORD_SCHEMA from '../../config/schemas/record.schema.json' with { type: 'json' };
-
-/** The view environment of the list op's records (D4): the one that views use. */
-const ENV = viewEnvironment(RECORD_SCHEMA);
-
-/**
- * Check each expression of `option` in the view environment. An expression
- * that does not compile is an error that names `option`.
- * @param {string} option  `--where` or `--sort`
- * @param {string[]} exprs
- */
-function compiled(option, exprs) {
-  const [fault] = compileCel(
-    exprs.map((expr) => ({ file: '', path: option, expr, type: 'dyn' })),
-    ENV,
-  );
-  if (fault) throw new Error(`${option}: ${fault.message}`);
-}
-
-/**
- * The value of `expr` over `record`. An evaluation that throws is an error
- * that names the option, the expression and the item (D-496).
- * @param {string} option
- * @param {string} expr
- * @param {Record<string, any>} record
- */
-function valueOf(option, expr, record) {
-  try {
-    return evaluateStrict(ENV, expr, recordVars(record));
-  } catch (e) {
-    throw new Error(`${option} ${expr}: ${record.item_id}: ${/** @type {Error} */ (e).message.split('\n')[0]}`);
-  }
-}
-
-/**
- * Whether `--where <expr>` keeps `record`: only for the value `true`. A
- * value that is not a boolean is an error that names the expression and the item.
- * @param {string} expr
- * @param {Record<string, any>} record
- */
-function where(expr, record) {
-  const value = valueOf('--where', expr, record);
-  if (typeof value !== 'boolean') {
-    throw new Error(`--where ${expr}: ${record.item_id}: the value is a ${kindOf(value)}, not a bool`);
-  }
-  return value;
-}
 
 /**
  * The default order of records (D-434): by `id_prefix` by code unit, then
@@ -135,23 +72,6 @@ function sorted(records, exprs) {
     }
     return byId(a, b);
   });
-}
-
-/**
- * The record's `gates` (D3): the failing entries that hold the item, by the
- * rule of `heldBy`, with no repos and no overrides; none for an item that is
- * not `gated` or `gated before`.
- * @param {import('../../engine/conditions.js').EngineContext} ctx
- * @param {import('../../store/record.js').ItemRecord} record  a record of `engineRecord`
- */
-async function gatesOf(ctx, record) {
-  const state = readState(ctx, /** @type {import('../../store/items.js').Item} */ (itemDir(ctx, record.item_id)));
-  return await heldBy(
-    ctx,
-    ctx.flowSet.flows[record.type],
-    /** @type {import('../../engine/run-state.js').State} */ (state),
-    record,
-  );
 }
 
 /**
@@ -252,45 +172,14 @@ export const list = {
     { id: ids, type: types, under, all, grep, no_gate_check: noGateCheck, where: whereExpr, sort, tree },
     ctx,
   ) => {
-    const regex = grep == null ? null : regexArg('--grep', /** @type {string} */ (grep), 'm');
-    const condition = /** @type {string | null} */ (whereExpr ?? null);
     const sortKeys = /** @type {string[]} */ (sort ?? []);
-    compiled('--where', condition === null ? [] : [condition]);
     compiled('--sort', sortKeys);
-    const kept = types == null ? null : new Set(/** @type {string[]} */ (types).map((t) => itemType(ctx, t)));
-    const graphs = graphValues(ctx);
-    const below =
-      under == null
-        ? null
-        : new Set(/** @type {string[]} */ (under).flatMap((u) => descendantsOf(graphs, existingItem(ctx, u).id)));
-    const named = ids != null;
-    const candidates = named
-      ? [...new Map(/** @type {string[]} */ (ids).map((i) => [existingItem(ctx, i).id, null])).keys()]
-      : listItems(ctx).map((item) => item.id);
     const treeId = typeof tree === 'string' ? existingItem(ctx, tree).id : null;
-    const read = recordReader(ctx);
-    const build = (/** @type {string} */ id) => engineRecord(ctx, ctx.flowSet, read(id));
-    const withGates = async (/** @type {Record<string, any>[]} */ records) => {
-      if (!noGateCheck) for (const record of records) record.gates = await gatesOf(ctx, record);
-      return records;
-    };
-    const records = await withGates(
-      candidates
-        .map(build)
-        .filter(
-          (record) =>
-            (kept === null || kept.has(record.type)) &&
-            (below === null || below.has(record.item_id)) &&
-            (named || all || !record.closed) &&
-            (regex === null || regex.test(record.body)),
-        ),
-    );
-    const selected = sorted(
-      condition === null ? records : records.filter((record) => where(condition, record)),
-      sortKeys,
-    );
+    const selection = /** @type {any} */ ({ ids, types, under, all, grep, where: whereExpr });
+    const selected = sorted(await selectRecords(ctx, { ...selection, gates: !noGateCheck }), sortKeys);
     if (tree == null) return selected;
-    const edges = dependencyEdges(graphs);
+    const edges = dependencyEdges(graphValues(ctx));
+    const build = engineRecords(ctx);
     /** @type {Set<string>[]} */
     const trees = [];
     for (const id of treeId === null ? selected.map((record) => record.item_id) : [treeId]) {
@@ -300,7 +189,9 @@ export const list = {
     }
     const recordOf = new Map(selected.map((record) => [record.item_id, record]));
     const missing = trees.flatMap((t) => [...t]).filter((id) => !recordOf.has(id));
-    for (const record of await withGates(missing.map(build))) recordOf.set(record.item_id, record);
+    const built = missing.map(build);
+    if (!noGateCheck) await withGates(ctx, built);
+    for (const record of built) recordOf.set(record.item_id, record);
     const order = new Map(
       sorted(
         trees.flatMap((t) => [...t].map((id) => /** @type {Record<string, any>} */ (recordOf.get(id)))),

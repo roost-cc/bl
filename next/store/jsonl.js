@@ -122,7 +122,21 @@ export function checkLogLine(entry, idPrefixes, exists) {
 export function readJsonl(ctx, item, file) {
   const path = `${item.path}/${file}`;
   const text = backlogText(ctx, path);
-  if (text === null) return [];
+  return text === null ? [] : jsonlEntries(ctx, path, file, text);
+}
+
+/**
+ * The entries of `text`, an item's JSON Lines file `file`, checked as
+ * `readJsonl` checks them. A line that is not JSON or fails its check is an
+ * error that names `path`, the line and each fault. The history reader reads
+ * a log from a commit through it.
+ * @param {StoreContext} ctx
+ * @param {string} path  the name of the text in an error
+ * @param {string} file  `LOG` or `USAGE`
+ * @param {string} text
+ * @returns {Entry[]}
+ */
+export function jsonlEntries(ctx, path, file, text) {
   const prefixes = idPrefixes(ctx);
   const checks = {
     [LOG]: (/** @type {unknown} */ entry) => checkLogLine(entry, prefixes, (id) => itemDir(ctx, id) !== null),

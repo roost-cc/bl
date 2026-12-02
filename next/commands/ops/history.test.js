@@ -1,0 +1,188 @@
+/**
+ * The history op (F-151 D3): one record per item, in the order given, with its log and, with
+ * `--commits`, its commits from the history reader, through `dispatch` on a fixture backlog.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
+import fs, { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+import { flowWrite } from '../../engine/runner.js';
+import { findOnPath } from '../../lib/child.js';
+import { holds } from '../../lib/kernel-lock.js';
+import { LOCK_FILE } from '../../lib/lock.js';
+import { itemHistory, itemLogs } from '../../store/history.js';
+import { existingItem } from '../../store/items.js';
+import { storeWrite } from '../../store/write.js';
+import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { withEnv } from '../../test/helpers/env.js';
+import { commitFile } from '../../test/helpers/git.js';
+import { mkTempDir } from '../../test/helpers/tempdir.js';
+import { dispatch } from '../dispatch.js';
+import { OPS } from './index.js';
+
+const COMMANDS = { 'config/commands.yaml': "history: { op: history, help: Show an item's history }\n" };
+
+/** A backlog with the stories S-1 and S-2; S-2 has a force entry in its log after created. */
+async function backlog() {
+  const ctx = engineBacklog({}, undefined, undefined, COMMANDS);
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+    { type: 'story', state: { status: 'refined', run: 'idle' } },
+  ]);
+  await storeWrite(ctx, { message: 'chore: force' }, (w) => {
+    w.state('S-2', { status: 'done', run: 'idle' });
+    w.log('S-2', {
+      at: '2026-03-01T00:00:00Z',
+      event: 'force',
+      path: '/status',
+      to: 'done',
+      status: 'done',
+      by: 'operator',
+      note: 'n',
+    });
+  });
+  return ctx;
+}
+
+/** The records of `bl-next history <argv>` on `ctx`. */
+async function history(ctx, /** @type {string[]} */ argv) {
+  const run = /** @type {import('../dispatch.js').Run} */ (await dispatch(['history', ...argv], { ...ctx, ops: OPS }));
+  return Array.fromAsync(/** @type {any} */ (run.result));
+}
+
+test('bl-next history <id> gives one record with the item log in file order and no commits key', async () => {
+  const ctx = await backlog();
+  const records = await history(ctx, ['S-2']);
+  assert.deepEqual(records, [{ item_id: 'S-2', log: itemLogs(ctx, [existingItem(ctx, 'S-2')]).get('S-2') }]);
+  assert.deepEqual(
+    records[0].log.map(({ event }) => event),
+    ['created', 'force'],
+  );
+});
+
+test("bl-next history <id> --commits adds the reader's commit entries for the item", async () => {
+  const ctx = await backlog();
+  const [record] = await history(ctx, ['S-2', '--commits']);
+  assert.deepEqual(record, { item_id: 'S-2', ...itemHistory(ctx, [existingItem(ctx, 'S-2')]).get('S-2') });
+  assert.deepEqual(record.log, itemLogs(ctx, [existingItem(ctx, 'S-2')]).get('S-2'));
+  assert.deepEqual(
+    record.commits.map(({ status }) => status),
+    ['refined', 'done'],
+  );
+});
+
+test('history concurrent write keeps log and commits together', async () => {
+  const S2 = { item_id: 'S-2', events: ['created', 'force'], statuses: ['refined', 'done'] };
+  // Each case: the git child before which a write by hand, outside the backlog lock, forces S-1 to
+  // done in a commit of its own, and the S-1 that the reads give: all before the write or all after.
+  const cases = [
+    { child: 'log', S1: { item_id: 'S-1', events: ['created', 'force'], statuses: ['draft', 'done'] } },
+    { child: 'cat-file', S1: { item_id: 'S-1', events: ['created'], statuses: ['draft'] } },
+  ];
+  for (const { child, S1 } of cases) {
+    const ctx = await backlog();
+    const dir = join(ctx.backlogDir, existingItem(ctx, 'S-1').path);
+    const real = findOnPath('git', process.env.PATH);
+    assert.ok(real, 'git is on the PATH');
+    const bin = mkTempDir('bl-writing-git-');
+    const marker = join(bin, 'wrote');
+    const force = { at: '2026-03-02T00:00:00Z', event: 'force', path: '/status', to: 'done', status: 'done' };
+    const line = JSON.stringify({ ...force, by: 'operator', note: 'n' });
+    const script = [
+      '#!/bin/sh',
+      `if [ "$1" = ${child} ] && [ ! -e '${marker}' ]; then`,
+      `  : > '${marker}'`,
+      `  printf '%s\\n' '{ "status": "done", "run": "idle" }' > '${dir}/state.json'`,
+      `  printf '%s\\n' '${line}' >> '${dir}/log.jsonl'`,
+      `  '${real}' add -- '${dir}' && '${real}' commit -q -m 'chore: force' -- '${dir}' || exit 1`,
+      'fi',
+      `exec '${real}' "$@"`,
+    ];
+    writeFileSync(join(bin, 'git'), `${script.join('\n')}\n`, { mode: 0o755 });
+    const records = await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
+      history(ctx, ['S-2', 'S-1', '--commits']),
+    );
+    assert.ok(existsSync(marker), `the write ran before git ${child}`);
+    assert.deepEqual(
+      records.map(({ item_id, log, commits }) => ({
+        item_id,
+        events: log.map(({ event }) => event),
+        statuses: commits.map(({ status }) => status),
+      })),
+      [S2, S1],
+      child,
+    );
+  }
+});
+
+test('bl-next history reads under the backlog lock, with and without --commits', async (t) => {
+  const ctx = await backlog();
+  /** @type {boolean[]} */
+  const held = [];
+  const readFileSync = fs.readFileSync;
+  const log = join(ctx.backlogDir, existingItem(ctx, 'S-1').path, 'log.jsonl');
+  t.mock.method(fs, 'readFileSync', (/** @type {any} */ path, ...rest) => {
+    if (path === log) held.push(holds(join(ctx.backlogDir, LOCK_FILE)));
+    return readFileSync(path, ...rest);
+  });
+  const spawnSync = childProcess.spawnSync;
+  t.mock.method(childProcess, 'spawnSync', (/** @type {string} */ command, /** @type {any} */ args, ...rest) => {
+    if (command === 'git') held.push(holds(join(ctx.backlogDir, LOCK_FILE)));
+    return spawnSync(command, args, ...rest);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  await history(ctx, ['S-1']);
+  await history(ctx, ['S-1', '--commits']);
+  assert.deepEqual(held, [true, true, true]);
+});
+
+test("bl-next history --commits gives the trailers that the store write and the flow runner's write commit", async () => {
+  const ctx = await backlog();
+  const box = 'deliver/self_check/test_unit';
+  const set = (/** @type {string} */ status) => (/** @type {any} */ w) => w.state('S-1', { status, run: 'idle' });
+  // Each case: a write of S-1, and the trailer fields of its commit in the record.
+  const cases = [
+    { write: () => storeWrite(ctx, { message: 'm' }, set('in_refinement')), fields: { items: ['S-1'] } },
+    { write: () => flowWrite(ctx, 'story', 'm', null, set('refined')), fields: { items: ['S-1'], flow: 'story' } },
+    {
+      write: () => flowWrite(ctx, 'story', 'm', box, set('in_progress')),
+      fields: { items: ['S-1'], flow: 'story', step: box },
+    },
+  ];
+  for (const { write } of cases) await write();
+  const [record] = await history(ctx, ['S-1', '--commits']);
+  assert.deepEqual(
+    record.commits.slice(1).map(({ items, flow, step }) => ({ items, ...(flow && { flow }), ...(step && { step }) })),
+    cases.map(({ fields }) => fields),
+  );
+});
+
+test('bl-next history <a> <b> gives two records in the order given', async () => {
+  const ctx = await backlog();
+  const records = await history(ctx, ['S-2', 'S-1']);
+  assert.deepEqual(
+    records.map(({ item_id }) => item_id),
+    ['S-2', 'S-1'],
+  );
+});
+
+test('bl-next history --commits with a committed state.json that has no status is an error that names it', async () => {
+  const ctx = await backlog();
+  const path = `${existingItem(ctx, 'S-1').path}/state.json`;
+  const state = readFileSync(join(ctx.backlogDir, path), 'utf8');
+  commitFile(ctx.backlogDir, path, '{ "run": "idle" }\n', 'docs: no status, by hand');
+  commitFile(ctx.backlogDir, path, state, 'docs: the status back, by hand');
+  await assert.rejects(history(ctx, ['S-1', '--commits']), { message: /:stories\/S1-[^/]+\/state\.json: required/ });
+});
+
+test('bl-next history with an id that names no item is an error that names it', async () => {
+  const ctx = await backlog();
+  await assert.rejects(history(ctx, ['S-1', 'S-9']), { message: 'there is no item S-9 in the backlog' });
+});

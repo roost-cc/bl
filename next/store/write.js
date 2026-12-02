@@ -37,7 +37,7 @@ import { lstatSync, mkdirSync, rmdirSync, unlinkSync } from 'fs';
 import { dirname, join } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { canonical, withLock } from '../lib/lock.js';
-import { commitPaths } from './commit.js';
+import { commitPaths, TRAILER } from './commit.js';
 import { DOCUMENT, checkDocument, parseDocument } from './document.js';
 import {
   GITATTRIBUTES,
@@ -146,10 +146,17 @@ function findItem(ctx, created, text) {
 }
 
 /**
- * The `at` of a log entry written now: an ISO 8601 timestamp in UTC, in
- * whole seconds. The flow runner (`engine/runner.js`) stamps its entries with it.
+ * The `at` of a log entry for the time `date`: an ISO 8601 timestamp in UTC,
+ * in whole seconds. The history reader gives a commit's `at` in it too.
+ * @param {Date} date
  */
-export const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+export const atOf = (date) => date.toISOString().replace(/\.\d+Z$/, 'Z');
+
+/**
+ * The `at` of a log entry written now (`atOf`). The flow runner
+ * (`engine/runner.js`) stamps its entries with it.
+ */
+export const now = () => atOf(new Date());
 
 /**
  * The writer `w` of one store write, which stages into `staged`: the
@@ -517,7 +524,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
     if (edited.length > 0) {
       throw Object.assign(new Error(`${edited.join(', ')} changed while bl wrote it`), { code: 'ECHANGED' });
     }
-    const itemTrailers = [...touched].sort(byId).map((id) => `Bl-Item: ${id}`);
+    const itemTrailers = [...touched].sort(byId).map((id) => `${TRAILER.item}: ${id}`);
     if (graphChanged) configureMergeDrivers(ctx.backlogDir);
     await commitPaths(
       ctx.backlogDir,

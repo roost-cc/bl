@@ -7,9 +7,11 @@
  */
 
 import { allow } from './allow.js';
+import { burnup } from './burnup.js';
 import { capacity } from './capacity.js';
 import { flow } from './flow.js';
 import { force } from './force.js';
+import { history } from './history.js';
 import { item } from './item.js';
 import { list } from './list.js';
 import { next } from './next.js';
@@ -62,9 +64,11 @@ import { watch } from './watch.js';
 /** @type {Readonly<Record<string, Op>>} op name → op */
 export const OPS = Object.freeze({
   allow,
+  burnup,
   capacity,
   flow,
   force,
+  history,
   item,
   list,
   next,

@@ -39,6 +39,20 @@ export function git(cwd, ...args) {
 }
 
 /**
+ * Write `text` to the repo-relative `path` in the repo `dir` and commit it
+ * with `message`, as a change by hand would.
+ * @param {string} dir
+ * @param {string} path
+ * @param {string} text
+ * @param {string} message
+ */
+export function commitFile(dir, path, text, message) {
+  writeFileSync(join(dir, path), text);
+  git(dir, 'add', '--', path);
+  git(dir, 'commit', '-q', '-m', message, '--', path);
+}
+
+/**
  * Make `dir` a git repo on `main` whose own config gives the commit identity
  * and the repo's own hooks (`.git/hooks`), so that a git child that reads the
  * developer's config (`lib/child.js` `git`) commits there as `git` above does.

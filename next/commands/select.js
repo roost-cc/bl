@@ -1,0 +1,167 @@
+/**
+ * select.js — the item selection that `list` and `burnup` share (F-150 D1,
+ * F-151 D4; commands.md D-433, D-436, D-437).
+ *
+ * `selectRecords` runs these steps:
+ *
+ * 1. Checks: the `--grep` regex, the `--where` expression, each `--type`, each
+ *    `--under` id and each `ids` entry, before any record is read.
+ * 2. Candidates: with `ids`, those items, each through `existingItem`, so an
+ *    unknown id is an error that names it; otherwise every item (`listItems`).
+ * 3. Records: one `recordReader` for the whole run, each record through
+ *    `engineRecord`, so `closed` and the read run state are the engine's
+ *    (F-139 Decision A5).
+ * 4. Filters: every filter given must match. `types` keeps those types,
+ *    `under` the items below one of those items at any depth
+ *    (`descendantsOf`), `grep` the records whose `body` matches. Without
+ *    `all`, a closed record is left out; with `ids` it stays, because the
+ *    caller named it.
+ * 5. Gates: with `gates: true`, each kept record gets `gates`, the failing
+ *    entries that hold a `gated` or `gated before` item (`heldBy`, F-150 D3),
+ *    and `[]` for every other item. With `gates: false`, no gate is evaluated
+ *    and no record has `gates`. An entry whose evaluation throws ends the
+ *    command (D-496).
+ * 6. `where`: CEL over one record in the view environment (F-150 D4); it keeps
+ *    the records for which the value is `true`. It reads `gates` only when
+ *    step 5 gave them: otherwise the expression is an error that names it and
+ *    the item (D-496).
+ */
+
+import { engineRecord } from '../engine/conditions.js';
+import { heldBy } from '../engine/continuation.js';
+import { compileCel } from '../config/check.js';
+import { readState } from '../store/item-json.js';
+import { descendantsOf, graphValues } from '../store/graphs.js';
+import { existingItem, itemDir, itemType, listItems } from '../store/items.js';
+import { recordReader } from '../store/record.js';
+import { regexArg } from './args.js';
+import { evaluateStrict, kindOf, recordVars, viewEnvironment } from './view-cel.js';
+import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
+
+/** The view environment of the selected records (F-150 D4): the one that views use. */
+const ENV = viewEnvironment(RECORD_SCHEMA);
+
+/**
+ * Check each expression of `option` in the view environment. An expression
+ * that does not compile is an error that names `option`.
+ * @param {string} option  for example `--where` or `--sort`
+ * @param {string[]} exprs
+ */
+export function compiled(option, exprs) {
+  const [fault] = compileCel(
+    exprs.map((expr) => ({ file: '', path: option, expr, type: 'dyn' })),
+    ENV,
+  );
+  if (fault) throw new Error(`${option}: ${fault.message}`);
+}
+
+/**
+ * The value of `expr` over `record`. An evaluation that throws is an error
+ * that names the option, the expression and the item (D-496).
+ * @param {string} option
+ * @param {string} expr
+ * @param {Record<string, any>} record
+ */
+export function valueOf(option, expr, record) {
+  try {
+    return evaluateStrict(ENV, expr, recordVars(record));
+  } catch (e) {
+    throw new Error(`${option} ${expr}: ${record.item_id}: ${/** @type {Error} */ (e).message.split('\n')[0]}`);
+  }
+}
+
+/**
+ * Whether `--where <expr>` keeps `record`: only for the value `true`. A
+ * value that is not a boolean is an error that names the expression and the item.
+ * @param {string} expr
+ * @param {Record<string, any>} record
+ */
+function where(expr, record) {
+  const value = valueOf('--where', expr, record);
+  if (typeof value !== 'boolean') {
+    throw new Error(`--where ${expr}: ${record.item_id}: the value is a ${kindOf(value)}, not a bool`);
+  }
+  return value;
+}
+
+/**
+ * The record's `gates` (F-150 D3): the failing entries that hold the item, by
+ * the rule of `heldBy`, with no repos and no overrides; none for an item that
+ * is not `gated` or `gated before`.
+ * @param {import('../engine/conditions.js').EngineContext} ctx
+ * @param {import('../store/record.js').ItemRecord} record  a record of `engineRecord`
+ */
+async function gatesOf(ctx, record) {
+  const state = readState(ctx, /** @type {import('../store/items.js').Item} */ (itemDir(ctx, record.item_id)));
+  return await heldBy(
+    ctx,
+    ctx.flowSet.flows[record.type],
+    /** @type {import('../engine/run-state.js').State} */ (state),
+    record,
+  );
+}
+
+/**
+ * Give each of `records` its `gates` (step 5), in place.
+ * @param {import('../engine/conditions.js').EngineContext} ctx
+ * @param {Record<string, any>[]} records  records of `engineRecord`
+ */
+export async function withGates(ctx, records) {
+  for (const record of records) record.gates = await gatesOf(ctx, /** @type {any} */ (record));
+  return records;
+}
+
+/**
+ * A reader of engine records (step 3): one `recordReader` for the whole run.
+ * @param {import('../engine/conditions.js').EngineContext} ctx
+ * @returns {(id: string) => Record<string, any>}
+ */
+export function engineRecords(ctx) {
+  const read = recordReader(ctx);
+  return (id) => engineRecord(ctx, ctx.flowSet, read(id));
+}
+
+/**
+ * @typedef {object} Selection
+ * @property {string[] | null} [ids]  only these items, closed or not
+ * @property {string[] | null} [types]  only the items of these types
+ * @property {string[] | null} [under]  only the items below one of these items, at any depth
+ * @property {boolean} [all]  keep closed items too
+ * @property {string | null} [grep]  only the items whose index.md matches this JavaScript regex
+ * @property {string | null} [where]  only the records for which this CEL expression is true
+ * @property {boolean} gates  give each kept record its `gates`
+ */
+
+/**
+ * The records of the selected items, in the order of `ids` or of `listItems`
+ * (steps 1 to 6 above).
+ * @param {import('../engine/conditions.js').EngineContext} ctx
+ * @param {Selection} selection
+ * @returns {Promise<Record<string, any>[]>}
+ */
+export async function selectRecords(
+  ctx,
+  { ids = null, types = null, under = null, all = false, grep = null, where: condition = null, gates },
+) {
+  const regex = grep == null ? null : regexArg('--grep', grep, 'm');
+  compiled('--where', condition == null ? [] : [condition]);
+  const kept = types == null ? null : new Set(types.map((t) => itemType(ctx, t)));
+  const graphs = graphValues(ctx);
+  const below = under == null ? null : new Set(under.flatMap((u) => descendantsOf(graphs, existingItem(ctx, u).id)));
+  const named = ids != null;
+  const candidates = named
+    ? [...new Map(ids.map((i) => [existingItem(ctx, i).id, null])).keys()]
+    : listItems(ctx).map((item) => item.id);
+  const build = engineRecords(ctx);
+  const records = candidates
+    .map(build)
+    .filter(
+      (record) =>
+        (kept === null || kept.has(record.type)) &&
+        (below === null || below.has(record.item_id)) &&
+        (named || all || !record.closed) &&
+        (regex === null || regex.test(record.body)),
+    );
+  if (gates) await withGates(ctx, records);
+  return condition == null ? records : records.filter((record) => where(condition, record));
+}
