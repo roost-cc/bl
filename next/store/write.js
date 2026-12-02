@@ -37,7 +37,7 @@ import { lstatSync, mkdirSync, rmdirSync, unlinkSync } from 'fs';
 import { dirname, join } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { canonical, withLock } from '../lib/lock.js';
-import { commitPaths } from './commit.js';
+import { commitPaths, TRAILER } from './commit.js';
 import { DOCUMENT, checkDocument, parseDocument } from './document.js';
 import {
   GITATTRIBUTES,
@@ -524,7 +524,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
     if (edited.length > 0) {
       throw Object.assign(new Error(`${edited.join(', ')} changed while bl wrote it`), { code: 'ECHANGED' });
     }
-    const itemTrailers = [...touched].sort(byId).map((id) => `Bl-Item: ${id}`);
+    const itemTrailers = [...touched].sort(byId).map((id) => `${TRAILER.item}: ${id}`);
     if (graphChanged) configureMergeDrivers(ctx.backlogDir);
     await commitPaths(
       ctx.backlogDir,

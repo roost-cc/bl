@@ -22,6 +22,7 @@
 
 import { checkValue } from '../config/check.js';
 import { describeExit, git } from '../lib/child.js';
+import { TRAILER } from './commit.js';
 import { jsonFile, STATE, throwFaults } from './item-json.js';
 import { jsonlEntries, LOG, readJsonl, STATE_EVENTS } from './jsonl.js';
 import { atOf } from './write.js';
@@ -51,9 +52,9 @@ const COMMITTED_STATE = Object.freeze({
 
 /** Each trailer field of a commit entry and its trailer key (history.md, "Commit trailers"). */
 const TRAILERS = Object.freeze([
-  ['items', 'Bl-Item'],
-  ['flow', 'Bl-Flow'],
-  ['step', 'Bl-Step'],
+  ['items', TRAILER.item],
+  ['flow', TRAILER.flow],
+  ['step', TRAILER.step],
 ]);
 
 /**

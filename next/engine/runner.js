@@ -100,6 +100,7 @@ import { info } from '../lib/stderr.js';
 import { agentList } from '../steps/capacity.js';
 import { sendAlert } from '../steps/notify.js';
 import { repoContexts as itemRepoContexts, snapshot as takeSnapshot } from '../steps/worktrees.js';
+import { TRAILER } from '../store/commit.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { LOG, lastState, readJsonl } from '../store/jsonl.js';
@@ -202,7 +203,7 @@ async function alertOrReport(id, name, send) {
 export async function flowWrite(ctx, type, message, box, fn) {
   return await storeWrite(
     ctx,
-    { message, trailers: [`Bl-Flow: ${type}`, ...(box === null ? [] : [`Bl-Step: ${box}`])] },
+    { message, trailers: [`${TRAILER.flow}: ${type}`, ...(box === null ? [] : [`${TRAILER.step}: ${box}`])] },
     fn,
   );
 }

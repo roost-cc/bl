@@ -9,6 +9,7 @@ import childProcess from 'node:child_process';
 import fs, { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
+import { flowWrite } from '../../engine/runner.js';
 import { findOnPath } from '../../lib/child.js';
 import { holds } from '../../lib/kernel-lock.js';
 import { LOCK_FILE } from '../../lib/lock.js';
@@ -140,6 +141,27 @@ test('bl-next history reads under the backlog lock, with and without --commits',
   await history(ctx, ['S-1']);
   await history(ctx, ['S-1', '--commits']);
   assert.deepEqual(held, [true, true, true]);
+});
+
+test("bl-next history --commits gives the trailers that the store write and the flow runner's write commit", async () => {
+  const ctx = await backlog();
+  const box = 'deliver/self_check/test_unit';
+  const set = (/** @type {string} */ status) => (/** @type {any} */ w) => w.state('S-1', { status, run: 'idle' });
+  // Each case: a write of S-1, and the trailer fields of its commit in the record.
+  const cases = [
+    { write: () => storeWrite(ctx, { message: 'm' }, set('in_refinement')), fields: { items: ['S-1'] } },
+    { write: () => flowWrite(ctx, 'story', 'm', null, set('refined')), fields: { items: ['S-1'], flow: 'story' } },
+    {
+      write: () => flowWrite(ctx, 'story', 'm', box, set('in_progress')),
+      fields: { items: ['S-1'], flow: 'story', step: box },
+    },
+  ];
+  for (const { write } of cases) await write();
+  const [record] = await history(ctx, ['S-1', '--commits']);
+  assert.deepEqual(
+    record.commits.slice(1).map(({ items, flow, step }) => ({ items, ...(flow && { flow }), ...(step && { step }) })),
+    cases.map(({ fields }) => fields),
+  );
 });
 
 test('bl-next history <a> <b> gives two records in the order given', async () => {

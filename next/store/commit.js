@@ -19,6 +19,13 @@ import { describeExit, git, gitOut } from '../lib/child.js';
 import { withMainSyncLock } from '../lib/main-sync.js';
 
 /**
+ * The keys of bl's commit trailers (history.md, "Commit trailers"): the item,
+ * the flow and the step. The store write, the flow runner and the history
+ * reader name them only through here.
+ */
+export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: 'Bl-Step' });
+
+/**
  * Commit `paths` in one commit with `message` and one `--trailer` for each of
  * `trailers`, in their order. Throws when the backlog is not a git repo of its
  * own, when another process holds the main sync lock past its wait, when
