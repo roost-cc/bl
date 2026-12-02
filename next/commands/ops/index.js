@@ -10,6 +10,7 @@ import { allow } from './allow.js';
 import { capacity } from './capacity.js';
 import { flow } from './flow.js';
 import { force } from './force.js';
+import { history } from './history.js';
 import { item } from './item.js';
 import { list } from './list.js';
 import { next } from './next.js';
@@ -65,6 +66,7 @@ export const OPS = Object.freeze({
   capacity,
   flow,
   force,
+  history,
   item,
   list,
   next,

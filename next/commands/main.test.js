@@ -17,7 +17,9 @@ import { git } from '../test/helpers/git.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { blNextEnv, MOCHA, utopBacklog } from '../test/helpers/utop-backlog.js';
+import { itemCommits, itemLogs } from '../store/history.js';
 import { itemDir } from '../store/items.js';
+import { storeWrite } from '../store/write.js';
 import { TMUX_TIMEOUT_MS } from './tab-title.js';
 
 const BL_NEXT = fileURLToPath(new URL('../bin/bl-next', import.meta.url));
@@ -396,6 +398,56 @@ test('bl-next run <id> on a story whose status the entry does not start from exi
   assert.equal(status, 1);
   assert.equal(stdout, '');
   assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), base);
+});
+
+// ---------------------------------------------------------------------------
+// the history op and its view (F-151 D3)
+// ---------------------------------------------------------------------------
+
+/** The uTop sample's `history` view, from its `config/views.yaml` in the backlog repo. */
+const HISTORY_VIEW = `history:
+  template: |-
+    {{item_id}}
+    {{#log}}
+      {{at}}  {{event}}{{#status}}  {{status}}{{/status}}{{#note}}  {{note}}{{/note}}
+    {{/log}}
+    {{#commits}}
+      {{at}}  {{sha}}{{#status}}  {{status}}{{/status}}  {{subject}}
+    {{/commits}}
+`;
+
+test('bl-next history <id> --commits with the uTop history view prints the item id, then a line per log entry and per commit', async () => {
+  const ctx = utopBacklog({
+    commands: "history: { op: history, help: Show an item's history }\n",
+    files: { 'config/views.yaml': HISTORY_VIEW },
+  });
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  const force = { event: 'force', path: '/status', to: 'done', status: 'done', by: 'operator', note: 'by hand' };
+  await storeWrite(ctx, { message: 'chore: force' }, (w) => {
+    w.state(id, { status: 'done', run: 'idle' });
+    w.log(id, { at: '2026-03-01T00:00:00Z', ...force });
+  });
+  const item = itemDir(ctx, id);
+  const [created] = itemLogs(ctx, [item]).get(id) ?? [];
+  const [first, second] = itemCommits(ctx, [item]).get(id) ?? [];
+  const { status, stdout, stderr } = await blNextIn(dirname(ctx.backlogDir), {
+    bin: WITH_UTOP_STEPS,
+    argv: ['history', id, '--commits'],
+    env: UTOP_AGENTS,
+  });
+  assert.equal(stderr, '');
+  assert.equal(status, 0);
+  assert.equal(
+    stdout,
+    [
+      id,
+      `  ${created.at}  created`,
+      '  2026-03-01T00:00:00Z  force  done  by hand',
+      `  ${first.at}  ${first.sha}  draft  chore: items`,
+      `  ${second.at}  ${second.sha}  done  chore: force`,
+      '',
+    ].join('\n'),
+  );
 });
 
 // ---------------------------------------------------------------------------
