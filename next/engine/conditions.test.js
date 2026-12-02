@@ -30,9 +30,10 @@ const BOX = 'deliver/self_check/test_unit';
 /**
  * The backlog: F-1 holds the stories S-1 (done), S-2 (superseded) and S-3 (in_progress, active on
  * this host) and the task T-1 (draft); S-1 holds the task T-2 (done).
+ * @param {string} [config]  the backlog's config, as `engineBacklog` takes it
  */
-async function backlog() {
-  const ctx = engineBacklog();
+async function backlog(config) {
+  const ctx = engineBacklog({}, config);
   await createItems(ctx, [
     { type: 'feature', state: { status: 'in_progress', run: 'idle' } },
     { type: 'story', state: { status: 'done', run: 'idle' } },
@@ -90,14 +91,17 @@ test("statusHas: closed for the type's terminal statuses; started by the uTop st
   }
 });
 
-test('statusHas evaluates a property that reads closed or item(item_id) as of the status it is given', async () => {
-  const base = await backlog();
+test('statusHas evaluates a property that reads closed, item(item_id) or a shop predicate as of the status it is given', async () => {
+  const base = await backlog(
+    ['repos: {}', 'plugin_registry:', '  predicates:', `    status_is: 'test {{status}} = {{args.0}}'`, ''].join('\n'),
+  );
   const story = base.flowSet.flows.story;
   const properties = {
     open: '!closed',
     item_status: 'item(item_id).status == status',
     item_closed: 'item(item_id).closed == closed',
     item_run: 'item(item_id).run == "idle"',
+    predicate_status: 'predicates.status_is(status)',
   };
   const ctx = {
     ...base,
@@ -113,7 +117,7 @@ test('statusHas evaluates a property that reads closed or item(item_id) as of th
     ]) {
       const asOf = /** @type {any} */ ({ ...record, status });
       assert.equal(await statusHas(ctx, asOf, 'open'), open, `${name} ${status}: open`);
-      for (const property of ['item_status', 'item_closed', 'item_run']) {
+      for (const property of ['item_status', 'item_closed', 'item_run', 'predicate_status']) {
         assert.equal(await statusHas(ctx, asOf, property), true, `${name} ${status}: ${property}`);
       }
     }
