@@ -334,7 +334,9 @@ test('statusTimeline merges the state entries and the commits in time order and 
   ]);
 });
 
-test('statusTimeline keeps the status of the latest write in each second, in time order', () => {
+test('statusTimeline keeps distinct statuses within one second', () => {
+  // In a second with a commit, every commit stays in git's order and the log entries stay out; in a
+  // second with no commit, every log entry stays in file order. Then a repeated status is dropped.
   const [T0, T1, T2] = ['2026-03-01T00:00:00Z', '2026-03-01T00:00:01Z', '2026-03-01T00:00:02Z'];
   const commit = (/** @type {string} */ at, /** @type {string} */ status) => ({ sha: 'x', at, subject: 's', status });
   const entry = (/** @type {string} */ event, /** @type {string} */ at, /** @type {string} */ status) => ({
@@ -358,25 +360,67 @@ test('statusTimeline keeps the status of the latest write in each second, in tim
       commits: [commit(T0, 'refined'), commit(T1, 'draft'), commit(T1, 'in_refinement')],
       want: [
         { at: T0, status: 'refined' },
+        { at: T1, status: 'draft' },
         { at: T1, status: 'in_refinement' },
       ],
     },
     {
-      name: "a flow_end entry in its second's last commit",
+      name: 'flow_start and flow_end entries in the second of the flow commits',
       log: [entry('flow_start', T1, 'draft'), entry('flow_end', T1, 'refined')],
       commits: [commit(T0, 'draft'), commit(T1, 'draft'), commit(T1, 'in_refinement'), commit(T1, 'refined')],
       want: [
         { at: T0, status: 'draft' },
+        { at: T1, status: 'in_refinement' },
         { at: T1, status: 'refined' },
       ],
     },
     {
-      name: 'log entries in a second with no commit: the last in file order',
+      name: 'several commits in one second, with no log entry',
+      log: [],
+      commits: [commit(T1, 'draft'), commit(T1, 'in_refinement'), commit(T1, 'refined')],
+      want: [
+        { at: T1, status: 'draft' },
+        { at: T1, status: 'in_refinement' },
+        { at: T1, status: 'refined' },
+      ],
+    },
+    {
+      name: 'several commits in one second that return to an earlier status',
+      log: [],
+      commits: [commit(T1, 'draft'), commit(T1, 'refined'), commit(T1, 'draft')],
+      want: [
+        { at: T1, status: 'draft' },
+        { at: T1, status: 'refined' },
+        { at: T1, status: 'draft' },
+      ],
+    },
+    {
+      name: 'log entries in a second with no commit: every one, in file order',
       log: [entry('force', T1, 'done'), entry('reset', T1, 'refined')],
       commits: [commit(T0, 'draft')],
       want: [
         { at: T0, status: 'draft' },
+        { at: T1, status: 'done' },
         { at: T1, status: 'refined' },
+      ],
+    },
+    {
+      name: 'log entries in a second with no commit, the same status twice',
+      log: [entry('force', T1, 'done'), entry('reset', T1, 'done'), entry('force', T1, 'refined')],
+      commits: [commit(T0, 'draft')],
+      want: [
+        { at: T0, status: 'draft' },
+        { at: T1, status: 'done' },
+        { at: T1, status: 'refined' },
+      ],
+    },
+    {
+      name: 'a commit with no status does not keep the log entries of its second out',
+      log: [entry('force', T1, 'done')],
+      commits: [commit(T0, 'draft'), { sha: 'y', at: T1, subject: 'docs: legacy' }],
+      want: [
+        { at: T0, status: 'draft' },
+        { at: T1, status: 'done' },
       ],
     },
     {
@@ -430,5 +474,24 @@ test('a status that a flow sets between its flow_start and its flow_end, with no
     { at: '2026-03-01T00:00:00Z', status: 'draft' },
     { at: '2026-03-01T00:02:00Z', status: 'in_refinement' },
     { at: '2026-03-01T00:03:00Z', status: 'refined' },
+  ]);
+});
+
+test('flow writes of two statuses in one second, with no log entry, both stay in the timeline', async () => {
+  const ctx = engineBacklog();
+  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  const T = '2026-03-02T00:00:00Z';
+  for (const status of ['in_refinement', 'refined']) {
+    await at(T, () =>
+      storeWrite(ctx, { message: `refine: ${status}`, trailers: ['Bl-Flow: story'] }, (w) =>
+        w.state('S-1', { status, run: 'idle' }),
+      ),
+    );
+  }
+  const { log, commits } = itemHistory(ctx, items(ctx, ['S-1'])).get('S-1') ?? { log: [], commits: [] };
+  assert.deepEqual(statusTimeline(log, commits), [
+    { at: '2026-03-01T00:00:00Z', status: 'draft' },
+    { at: T, status: 'in_refinement' },
+    { at: T, status: 'refined' },
   ]);
 });
