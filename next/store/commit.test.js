@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, writeFileSync } from 'fs';
+import fs, { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
+import { withRecorder } from '../lib/command-history.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { commitPaths } from './commit.js';
@@ -126,6 +128,77 @@ test('commitPaths_detects_hook_changes_to_written_paths', async (t) => {
     assert.equal(git(root, 'rev-parse', 'HEAD'), head);
     assert.deepEqual(status(root), []);
   });
+});
+
+test('commitPaths_restores_state_after_recording_failure', async (t) => {
+  // The day files of today and tomorrow (UTC), so a test that runs across midnight finds its day.
+  const dayFiles = (root) =>
+    [0, 1].map((n) =>
+      join(root, '.bl', 'history', `${new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)}.jsonl`),
+    );
+  const recorder = (root) => ({ backlogDir: root, keepDays: 14, bl: ['bl'] });
+  /** Make the open of the `n`th kept stdout file throw: 1 is the `git add`'s, 2 the `git commit`'s. */
+  const failOpen = (n) => {
+    const openSync = fs.openSync;
+    let outs = 0;
+    t.mock.method(fs, 'openSync', (/** @type {any} */ path, ...rest) => {
+      // Only the open that makes the file: `readFileSync` opens it with 'r' to read it back.
+      if (String(path).endsWith('.out') && rest[0] === 'w' && ++outs === n) {
+        throw Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' });
+      }
+      return openSync(path, ...rest);
+    });
+    syncBuiltinESMExports();
+  };
+  t.afterEach(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+
+  /** [name, how the recording fails (before the call), whether the write commits, the error] */
+  const CASES = [
+    [
+      'the line of the git add and the git commit cannot be appended',
+      (root) => dayFiles(root).forEach((file) => mkdirSync(file, { recursive: true })),
+      true,
+    ],
+    [
+      'the line of the git commit cannot be appended',
+      (root) => {
+        const hook = join(root, '.git', 'hooks', 'pre-commit');
+        const script = dayFiles(root).map((file) => `rm -f '${file}' && mkdir -p '${file}'`);
+        writeFileSync(hook, `#!/bin/sh\n${script.join('\n')}\n`);
+        chmodSync(hook, 0o755);
+      },
+      true,
+    ],
+    // Before the git add starts, nothing is staged, and its error goes up as it is.
+    ['the git add cannot make its output files', () => failOpen(1), false, /^EMFILE/],
+    ['the git commit cannot make its output files', () => failOpen(2), false, /^backlog commit failed: EMFILE/],
+  ];
+  for (const [name, breakRecording, commits, error] of CASES) {
+    await t.test(name, async () => {
+      const root = backlog();
+      writeFileSync(join(root, 'a.md'), 'a2\n');
+      const head = git(root, 'rev-parse', 'HEAD');
+      const stderr = [];
+      t.mock.method(process.stderr, 'write', (/** @type {string} */ text) => (stderr.push(String(text)), true));
+      breakRecording(root);
+      const commit = withRecorder(recorder(root), () => commitPaths(root, ['a.md'], 'm', []));
+      if (commits) {
+        await commit;
+        assert.notEqual(git(root, 'rev-parse', 'HEAD'), head);
+        assert.equal(git(root, 'show', 'HEAD:a.md'), 'a2');
+        assert.ok(stderr.some((line) => line.startsWith('bl: the command history has no line for ')));
+      } else {
+        await assert.rejects(commit, { message: error });
+        assert.equal(git(root, 'rev-parse', 'HEAD'), head);
+      }
+      // The index holds what HEAD holds; the file keeps what the caller wrote.
+      assert.equal(git(root, 'show', ':a.md'), git(root, 'show', 'HEAD:a.md'));
+      assert.equal(readFileSync(join(root, 'a.md'), 'utf8'), 'a2\n');
+    });
+  }
 });
 
 test('a backlog that is not a git repo of its own is an error', async () => {

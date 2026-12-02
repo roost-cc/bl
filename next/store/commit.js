@@ -71,15 +71,14 @@ function commitLocked(root, paths, message, trailers) {
   if (failure === null) {
     const parent = git(root, ['rev-parse', '-q', '--verify', 'HEAD']).stdout.trim();
     const added = objectIds(gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]));
-    const commit = git(root, [
-      'commit',
-      '-q',
-      '-m',
-      message,
-      ...trailers.flatMap((t) => ['--trailer', t]),
-      '--',
-      ...paths,
-    ]);
+    let commit;
+    try {
+      commit = git(root, ['commit', '-q', '-m', message, ...trailers.flatMap((t) => ['--trailer', t]), '--', ...paths]);
+    } catch (error) {
+      // The git add staged the paths: a throw before the commit starts (the
+      // command history recorder could not make its files) puts them back too.
+      commit = { status: null, error };
+    }
     if (commit.status !== 0) failure = describeExit(commit, 'git commit');
     else {
       const changed = hookChanges(root, paths, added);

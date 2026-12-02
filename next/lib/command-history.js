@@ -34,7 +34,9 @@
  * when the child could not start or a signal ended it), `signal`, `ms` (the
  * wall time), and `items` (the items the command worked for, F-175 Decision
  * A1) only when there are any. A `spawn` that throws or rejects gets a line
- * with `exit` `null` too. The order of lines in a file is not defined:
+ * with `exit` `null` too. If the line cannot be written, `bl` says so on
+ * stderr, with the output files' base path, and the child's result is
+ * returned as it is. The order of lines in a file is not defined:
  * `sort` on the id gives start order. A child that outlives a killed `bl` has
  * output files and no line.
  *
@@ -184,7 +186,13 @@ export function recorded(argv, cwd, spawn) {
       ms: Date.now() - started,
     };
     if (items.length > 0) line.items = items;
-    writeOwnerOnly(join(root, `${day}.jsonl`), 'a', `${JSON.stringify(line)}\n`);
+    try {
+      writeOwnerOnly(join(root, `${day}.jsonl`), 'a', `${JSON.stringify(line)}\n`);
+    } catch (e) {
+      // The child ran: a lost line must not change its result, or a caller
+      // would undo after a `git add` or report a commit that was made as failed.
+      process.stderr.write(`bl: the command history has no line for ${base}: ${e.message}\n`);
+    }
     return r;
   };
   // A spawn that throws may have started the child or written output: its
