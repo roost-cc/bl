@@ -101,9 +101,12 @@ export function engineRecord(ctx, flowSet, record) {
  * of a status property. `closed` is true when the status is terminal for the record's type, as
  * `engineRecord` derives it (D-65). Any other property is the type's `properties[property]` (D-40)
  * over the record, true only for the value `true`. A property that the flow leaves out matches no
- * status, and a type with no flow has no property.
+ * status, and a type with no flow has no property. The expression reads the record through
+ * `engineRecord`, so `closed` is derived from the given status, and `item(item_id)` and a shop
+ * predicate read that record too. The fields with no logged history (`run`, `attributes`, …)
+ * stay current.
  * @param {EngineContext} ctx
- * @param {ItemRecord} record  a record of `recordReader`; its `status` is the one read
+ * @param {ItemRecord} record  a record of `recordReader` or `engineRecord`; its `status` is the one read
  * @param {string} property  for example `closed` or `started`
  * @returns {Promise<boolean>}
  */
@@ -111,7 +114,8 @@ export async function statusHas(ctx, record, property) {
   if (property === 'closed') return isTerminal(ctx.flowSet, record);
   const flow = ctx.flowSet.flows[record.type];
   if (flow === undefined || !Object.hasOwn(flow.properties, property)) return false;
-  return (await bindConditions(ctx, record.item_id).evaluate(flow.properties[property], record)) === true;
+  const current = engineRecord(ctx, ctx.flowSet, record);
+  return (await bindConditions(ctx, record.item_id, { current }).evaluate(flow.properties[property], current)) === true;
 }
 
 /**

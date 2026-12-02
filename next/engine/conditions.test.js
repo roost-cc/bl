@@ -90,6 +90,36 @@ test("statusHas: closed for the type's terminal statuses; started by the uTop st
   }
 });
 
+test('statusHas evaluates a property that reads closed or item(item_id) as of the status it is given', async () => {
+  const base = await backlog();
+  const story = base.flowSet.flows.story;
+  const properties = {
+    open: '!closed',
+    item_status: 'item(item_id).status == status',
+    item_closed: 'item(item_id).closed == closed',
+    item_run: 'item(item_id).run == "idle"',
+  };
+  const ctx = {
+    ...base,
+    flowSet: { ...base.flowSet, flows: { ...base.flowSet.flows, story: { ...story, properties } } },
+  };
+  const read = recordReader(ctx);
+  // S-1 is done in the store; each input class asks as of draft and as of done.
+  const inputs = { recordReader: read('S-1'), engineRecord: engineRecord(ctx, ctx.flowSet, read('S-1')) };
+  for (const [name, record] of Object.entries(inputs)) {
+    for (const [status, open] of [
+      ['draft', true],
+      ['done', false],
+    ]) {
+      const asOf = /** @type {any} */ ({ ...record, status });
+      assert.equal(await statusHas(ctx, asOf, 'open'), open, `${name} ${status}: open`);
+      for (const property of ['item_status', 'item_closed', 'item_run']) {
+        assert.equal(await statusHas(ctx, asOf, property), true, `${name} ${status}: ${property}`);
+      }
+    }
+  }
+});
+
 test('the records of item(id) and children(type) carry closed and the run state as bl reads it', async () => {
   const ctx = await backlog();
   const feature = engineRecord(ctx, ctx.flowSet, recordReader(ctx)('F-1'));
