@@ -3,12 +3,14 @@
  * commands.md, the `history` line; history.md, "One history reader", D-618).
  *
  * The op checks every id with `existingItem` before it reads, then gives one record per item, in
- * the order given: `{ item_id, log, commits? }`. It reads the logs with one `itemLogs` and, with
- * `--commits`, the commits with one `itemCommits`, so the commits of all the items cost one
- * `git log` and one `git cat-file --batch`.
+ * the order given: `{ item_id, log, commits? }`. It reads the logs with one `itemLogs` or, with
+ * `--commits`, the logs and the commits with one `itemHistory`, so the commits of all the items
+ * cost one `git log` and one `git cat-file --batch`, and each log comes from the same commit as
+ * the item's commits. It reads under the backlog lock, so no store write lands between the reads.
  */
 
-import { itemCommits, itemLogs } from '../../store/history.js';
+import { withLock } from '../../lib/lock.js';
+import { itemHistory, itemLogs } from '../../store/history.js';
 import { existingItem } from '../../store/items.js';
 
 const objects = Object.freeze({ type: 'array', items: { type: 'object' } });
@@ -30,14 +32,14 @@ export const history = {
     '--commits': { action: 'store_true', help: "add each item's commits, with the status in each" },
   },
   schema: SCHEMA,
-  run: ({ ids, commits: withCommits }, ctx) => {
-    const items = /** @type {string[]} */ (ids).map((id) => existingItem(ctx, id));
-    const logs = itemLogs(ctx, items);
-    const commits = withCommits ? itemCommits(ctx, items) : null;
-    return items.map(({ id }) => ({
-      item_id: id,
-      log: logs.get(id),
-      ...(commits === null ? {} : { commits: commits.get(id) }),
-    }));
-  },
+  run: ({ ids, commits: withCommits }, ctx) =>
+    withLock(ctx.backlogDir, () => {
+      const items = /** @type {string[]} */ (ids).map((id) => existingItem(ctx, id));
+      if (withCommits) {
+        const history = itemHistory(ctx, items);
+        return items.map(({ id }) => ({ item_id: id, ...history.get(id) }));
+      }
+      const logs = itemLogs(ctx, items);
+      return items.map(({ id }) => ({ item_id: id, log: logs.get(id) }));
+    }),
 };

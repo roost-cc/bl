@@ -18,7 +18,7 @@ import { git } from '../test/helpers/git.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { blNextEnv, MOCHA, utopBacklog } from '../test/helpers/utop-backlog.js';
-import { itemCommits, itemLogs } from '../store/history.js';
+import { itemHistory, itemLogs } from '../store/history.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { TMUX_TIMEOUT_MS } from './tab-title.js';
@@ -430,7 +430,7 @@ test('bl-next history <id> --commits with the uTop history view prints the item 
   });
   const item = itemDir(ctx, id);
   const [created] = itemLogs(ctx, [item]).get(id) ?? [];
-  const [first, second] = itemCommits(ctx, [item]).get(id) ?? [];
+  const [first, second] = itemHistory(ctx, [item]).get(id)?.commits ?? [];
   const { status, stdout, stderr } = await blNextIn(dirname(ctx.backlogDir), {
     bin: WITH_UTOP_STEPS,
     argv: ['history', id, '--commits'],

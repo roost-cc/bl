@@ -6,9 +6,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'child_process';
-import { readFileSync, writeFileSync } from 'fs';
+import fs, { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { syncBuiltinESMExports } from 'module';
+import { holds } from '../../lib/kernel-lock.js';
+import { LOCK_FILE } from '../../lib/lock.js';
 import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { createItems, engineBacklog, setGraph } from '../../test/helpers/engine-backlog.js';
@@ -193,4 +195,32 @@ test('bl-next burnup runs one git log and one git cat-file for all the selected 
   });
   assert.deepEqual(await burnup(ctx, STORIES), DAYS);
   assert.deepEqual(calls, ['log', 'cat-file']);
+});
+
+test('bl-next burnup reads its records and the history under the backlog lock', async (t) => {
+  const ctx = await backlog();
+  const lock = join(ctx.backlogDir, LOCK_FILE);
+  /** @type {Array<[string, boolean]>} */
+  const reads = [];
+  const readFileSync = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (/** @type {any} */ path, ...rest) => {
+    if (String(path).endsWith('/state.json')) reads.push(['state.json', holds(lock)]);
+    return readFileSync(path, ...rest);
+  });
+  const spawnSync = childProcess.spawnSync;
+  t.mock.method(childProcess, 'spawnSync', (/** @type {string} */ command, /** @type {any} */ args, ...rest) => {
+    if (command === 'git') reads.push([args[0], holds(lock)]);
+    return spawnSync(command, args, ...rest);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  assert.deepEqual(await burnup(ctx, STORIES), DAYS);
+  assert.ok(reads.some(([what]) => what === 'state.json'));
+  assert.deepEqual(
+    reads.filter(([, held]) => !held),
+    [],
+  );
 });

@@ -3,11 +3,12 @@
  * reader", "Per-status timing").
  *
  * - `itemLogs(ctx, items)` gives each item's log, through `readJsonl`.
- * - `itemCommits(ctx, items)` gives each item's commits, oldest first, with
+ * - `itemHistory(ctx, items)` gives each item's commits, oldest first, with
  *   their trailers and the status in each commit's `state.json` (Decision
- *   A1). It starts two git children for any number of items: one `git log`
- *   over the items' directories, and one `git cat-file --batch` for every
- *   pair of a commit and an item it changed. A legacy commit (one from before
+ *   A1), and its log from the same backlog state. It starts two git children
+ *   for any number of items: one `git log` over the items' directories, and
+ *   one `git cat-file --batch` for every pair of a commit and an item it
+ *   changed and for each item's log. A legacy commit (one from before
  *   the trailers, D-618) has no trailer fields, and a commit whose tree holds
  *   no `state.json` for the item has no `status`. A `state.json` that a
  *   commit holds must have a `status` by the state schema (`COMMITTED_STATE`).
@@ -22,7 +23,7 @@
 import { checkValue } from '../config/check.js';
 import { describeExit, git } from '../lib/child.js';
 import { jsonFile, STATE, throwFaults } from './item-json.js';
-import { LOG, readJsonl, STATE_EVENTS } from './jsonl.js';
+import { jsonlEntries, LOG, readJsonl, STATE_EVENTS } from './jsonl.js';
 import { atOf } from './write.js';
 
 /**
@@ -82,19 +83,22 @@ const FORMAT = `--format=%x00${FIELDS.join('%x00')}`;
 export const itemLogs = (ctx, items) => new Map(items.map((item) => [item.id, readJsonl(ctx, item, LOG)]));
 
 /**
- * Each item's commits, oldest first: one `git log` and one
- * `git cat-file --batch` for all the items (F-151 D1). A commit that changes
- * several of the items is listed for each, with the status in each item's
- * own `state.json`. Either child's failure is an error that names it.
+ * Each item's commits, oldest first, and its log, both from the one backlog
+ * state that `git log` saw: one `git log` and one `git cat-file --batch` for
+ * all the items (F-151 D1). A commit that changes several of the items is
+ * listed for each, with the status in each item's own `state.json`. The log
+ * is the `log.jsonl` of the item's newest commit, checked as `readJsonl`
+ * checks it, so a write after `git log` changes neither; an item with no
+ * commit has no log. Either child's failure is an error that names it.
  * @param {StoreContext} ctx
  * @param {Item[]} items
- * @returns {Map<string, Commit[]>}  item id → its commits
+ * @returns {Map<string, { log: Entry[], commits: Commit[] }>}  item id → its log and its commits
  */
-export function itemCommits(ctx, items) {
-  /** @type {Map<string, Commit[]>} */
-  const commits = new Map(items.map((item) => [item.id, []]));
+export function itemHistory(ctx, items) {
+  /** @type {Map<string, { log: Entry[], commits: Commit[] }>} */
+  const history = new Map(items.map((item) => [item.id, { log: [], commits: [] }]));
   // With no path, `git log` would list every commit of the backlog.
-  if (items.length === 0) return commits;
+  if (items.length === 0) return history;
   const byPath = new Map(items.map((item) => [item.path, item]));
   const fields = String(
     gitOutput(ctx, ['log', '--reverse', '-z', '--name-only', FORMAT, '--', ...byPath.keys()]),
@@ -117,29 +121,56 @@ export function itemCommits(ctx, items) {
     });
     for (const item of owners(byPath, names)) {
       const own = { ...commit };
-      commits.get(item.id)?.push(own);
+      history.get(item.id)?.commits.push(own);
       pairs.push({ commit: own, item });
     }
   }
-  const input = pairs.map(({ commit, item }) => `${objectName(commit, item)}\n`).join('');
-  const out = /** @type {Buffer} */ (gitOutput(ctx, ['cat-file', '--batch'], input));
+  const logs = items.flatMap((item) => {
+    const newest = history.get(item.id)?.commits.at(-1);
+    return newest === undefined ? [] : [{ item, name: objectName(newest, item, LOG) }];
+  });
+  const texts = catFile(ctx, [
+    ...pairs.map(({ commit, item }) => objectName(commit, item, STATE)),
+    ...logs.map(({ name }) => name),
+  ]);
+  pairs.forEach(({ commit, item }, i) => {
+    if (texts[i] === null) return;
+    const { faults, value } = jsonFile(texts[i], (state) => checkValue(COMMITTED_STATE, state));
+    throwFaults(objectName(commit, item, STATE), faults);
+    commit.status = /** @type {{ status: string }} */ (value).status;
+  });
+  logs.forEach(({ item, name }, i) => {
+    const text = texts[pairs.length + i];
+    const entry = /** @type {{ log: Entry[] }} */ (history.get(item.id));
+    if (text !== null) entry.log = jsonlEntries(ctx, name, LOG, text);
+  });
+  return history;
+}
+
+/**
+ * The text of each object of `names` (`<rev>:<path>`), in their order, or
+ * `null` for one that is not there: one `git cat-file --batch`.
+ * @param {StoreContext} ctx
+ * @param {string[]} names
+ * @returns {Array<string | null>}
+ */
+function catFile(ctx, names) {
+  const out = /** @type {Buffer} */ (
+    gitOutput(ctx, ['cat-file', '--batch'], names.map((name) => `${name}\n`).join(''))
+  );
   // Each reply is `<oid> <type> <size>`, a newline, `size` bytes and a
   // newline, or `<object> missing` and a newline (`git help cat-file`).
   let at = 0;
-  for (const { commit, item } of pairs) {
+  return names.map(() => {
     const end = out.indexOf(0x0a, at);
     const header = out.toString('utf8', at, end);
     at = end + 1;
-    if (header.endsWith(' missing')) continue;
+    if (header.endsWith(' missing')) return null;
     const size = Number(header.split(' ')[2]);
-    const { faults, value } = jsonFile(out.toString('utf8', at, at + size), (state) =>
-      checkValue(COMMITTED_STATE, state),
-    );
-    throwFaults(objectName(commit, item), faults);
+    const text = out.toString('utf8', at, at + size);
     at += size + 1;
-    commit.status = /** @type {{ status: string }} */ (value).status;
-  }
-  return commits;
+    return text;
+  });
 }
 
 /**
@@ -191,8 +222,9 @@ function owners(byPath, names) {
   return found;
 }
 
-/** The object name of the item's `state.json` in the commit: `<sha>:<path>/state.json`. */
-const objectName = (/** @type {Commit} */ commit, /** @type {Item} */ item) => `${commit.sha}:${item.path}/${STATE}`;
+/** The object name of the item's file `file` in the commit: `<sha>:<path>/<file>`. */
+const objectName = (/** @type {Commit} */ commit, /** @type {Item} */ item, /** @type {string} */ file) =>
+  `${commit.sha}:${item.path}/${file}`;
 
 /**
  * The stdout of `git …args` in the backlog, as text, or as a `Buffer` when

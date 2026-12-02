@@ -9,7 +9,7 @@ import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { itemCommits, itemLogs, statusTimeline } from './history.js';
+import { itemHistory, itemLogs, statusTimeline } from './history.js';
 import { existingItem } from './items.js';
 import { storeWrite } from './write.js';
 
@@ -17,6 +17,9 @@ const BOX = 'deliver/self_check/test_unit';
 
 /** Run `fn` with git's committer date set to `date`, so a commit's `at` is known. */
 const at = (/** @type {string} */ date, /** @type {() => any} */ fn) => withEnv({ GIT_COMMITTER_DATE: date }, fn);
+
+/** Each item's commits, from `itemHistory`. */
+const itemCommits = (ctx, list) => new Map([...itemHistory(ctx, list)].map(([id, { commits }]) => [id, commits]));
 
 /** The items of `ids` in `ctx`. */
 const items = (ctx, ids) => ids.map((id) => existingItem(ctx, id));
