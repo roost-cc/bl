@@ -9,7 +9,8 @@
  *   over the items' directories, and one `git cat-file --batch` for every
  *   pair of a commit and an item it changed. A legacy commit (one from before
  *   the trailers, D-618) has no trailer fields, and a commit whose tree holds
- *   no `state.json` for the item has no `status`.
+ *   no `state.json` for the item has no `status`. A `state.json` that a
+ *   commit holds must have a `status` by the state schema (`COMMITTED_STATE`).
  * - `statusTimeline(log, commits)` merges the statuses of the log's state
  *   entries and of the commits in time order. The log holds no status change
  *   inside a flow (D-616); the commits do, so such a status is in it.
@@ -18,6 +19,7 @@
  * commits that change a file under its one directory (`Item.path`).
  */
 
+import { checkValue } from '../config/check.js';
 import { describeExit, git } from '../lib/child.js';
 import { jsonFile, STATE, throwFaults } from './item-json.js';
 import { LOG, readJsonl, STATE_EVENTS } from './jsonl.js';
@@ -34,6 +36,17 @@ import { atOf } from './write.js';
  *   in the commit's `state.json` of the item
  * @typedef {{ at: string, status: string }} TimelineEntry
  */
+
+/**
+ * The schema of a `state.json` in a commit: an object with a `status` as the
+ * state schema defines it. Its other fields are not checked: an older commit
+ * may hold them in an older shape.
+ */
+const COMMITTED_STATE = Object.freeze({
+  type: 'object',
+  required: ['status'],
+  properties: { status: { $ref: 'state.schema.json#/properties/status' } },
+});
 
 /** Each trailer field of a commit entry and its trailer key (history.md, "Commit trailers"). */
 const TRAILERS = Object.freeze([
@@ -119,11 +132,12 @@ export function itemCommits(ctx, items) {
     at = end + 1;
     if (header.endsWith(' missing')) continue;
     const size = Number(header.split(' ')[2]);
-    const { faults, value } = jsonFile(out.toString('utf8', at, at + size), () => []);
+    const { faults, value } = jsonFile(out.toString('utf8', at, at + size), (state) =>
+      checkValue(COMMITTED_STATE, state),
+    );
     throwFaults(objectName(commit, item), faults);
     at += size + 1;
-    const status = /** @type {{ status?: string } | null} */ (value)?.status;
-    if (status !== undefined) commit.status = status;
+    commit.status = /** @type {{ status: string }} */ (value).status;
   }
   return commits;
 }

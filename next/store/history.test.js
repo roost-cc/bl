@@ -193,6 +193,39 @@ test('a state.json in a commit that is not JSON is an error that names the commi
   });
 });
 
+test('itemCommits rejects a present state without a valid status', async () => {
+  // An older state.json with a status and no other field is valid: only the status is read.
+  const cases = [
+    { state: '{ "run": "idle" }\n', rule: /required.*status/ },
+    { state: '{ "status": null, "run": "idle" }\n', rule: /type at \/status/ },
+    { state: '{ "status": 1, "run": "idle" }\n', rule: /type at \/status/ },
+    { state: '{ "status": { "name": "done" }, "run": "idle" }\n', rule: /type at \/status/ },
+    { state: '["done"]\n', rule: /type/ },
+    { state: 'null\n', rule: /type/ },
+    { state: '"done"\n', rule: /type/ },
+    { state: '{ "status": "done" }\n', rule: null },
+  ];
+  for (const { state, rule } of cases) {
+    const ctx = engineBacklog();
+    const dir = join(ctx.backlogDir, 'stories', 'S1-old');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'state.json'), state);
+    git(ctx.backlogDir, 'add', '.');
+    git(ctx.backlogDir, 'commit', '-q', '-m', 'feat: an old story');
+    const sha = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+    const read = () => itemCommits(ctx, items(ctx, ['S-1']));
+    if (rule === null) {
+      assert.equal(read().get('S-1')?.[0].status, 'done', state);
+      continue;
+    }
+    assert.throws(read, (/** @type {Error} */ e) => {
+      assert.match(e.message, new RegExp(`^${sha}:stories/S1-old/state\\.json: `), state);
+      assert.match(e.message, rule, state);
+      return true;
+    });
+  }
+});
+
 test('itemCommits throws an error that names git log when the backlog is not a git repo', () => {
   const ctx = { ...engineBacklog(), backlogDir: mkTempDir('bl-history-no-repo-') };
   const item = { id: 'S-1', prefix: 'S', number: 1, type: 'story', path: 'stories/S1-x' };

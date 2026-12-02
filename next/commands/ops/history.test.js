@@ -5,10 +5,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { itemCommits, itemLogs } from '../../store/history.js';
 import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { commitFile } from '../../test/helpers/git.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
 
@@ -69,6 +72,15 @@ test('bl-next history <a> <b> gives two records in the order given', async () =>
     records.map(({ item_id }) => item_id),
     ['S-2', 'S-1'],
   );
+});
+
+test('bl-next history --commits with a committed state.json that has no status is an error that names it', async () => {
+  const ctx = await backlog();
+  const path = `${existingItem(ctx, 'S-1').path}/state.json`;
+  const state = readFileSync(join(ctx.backlogDir, path), 'utf8');
+  commitFile(ctx.backlogDir, path, '{ "run": "idle" }\n', 'docs: no status, by hand');
+  commitFile(ctx.backlogDir, path, state, 'docs: the status back, by hand');
+  await assert.rejects(history(ctx, ['S-1', '--commits']), { message: /:stories\/S1-[^/]+\/state\.json: required/ });
 });
 
 test('bl-next history with an id that names no item is an error that names it', async () => {

@@ -6,13 +6,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'child_process';
-import { writeFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { syncBuiltinESMExports } from 'module';
 import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { createItems, engineBacklog, setGraph } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
+import { commitFile } from '../../test/helpers/git.js';
 import { dispatch } from '../dispatch.js';
 import { engineRecords } from '../select.js';
 import { OPS } from './index.js';
@@ -136,6 +137,15 @@ test('bl-next burnup with a measure that is not a number is an error that names 
   await assert.rejects(burnup(ctx, ['--type', 'story', '--measure', 'title']), {
     message: '--measure title: S-1: the value is a string, not a number',
   });
+});
+
+test('bl-next burnup with a committed state.json that has no status is an error that names it', async () => {
+  const ctx = await backlog();
+  const path = `${existingItem(ctx, 'S-3').path}/state.json`;
+  const state = readFileSync(join(ctx.backlogDir, path), 'utf8');
+  commitFile(ctx.backlogDir, path, '{ "status": null, "run": "idle" }\n', 'docs: a null status, by hand');
+  commitFile(ctx.backlogDir, path, state, 'docs: the status back, by hand');
+  await assert.rejects(burnup(ctx, STORIES), { message: /:stories\/S3-[^/]+\/state\.json: type at \/status/ });
 });
 
 test('bl-next burnup with a measure that does not compile fails before any record is read', async () => {
