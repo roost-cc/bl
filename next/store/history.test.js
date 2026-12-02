@@ -124,6 +124,23 @@ test('a legacy commit from before state.json gives no status; the later commits 
   );
 });
 
+test('a state.json with multi-byte characters does not shift the next reply of git cat-file', async () => {
+  const ctx = engineBacklog();
+  for (const [name, status] of [
+    ['S1-first', 'brouillon é ✓'],
+    ['S2-second', 'done'],
+  ]) {
+    const dir = join(ctx.backlogDir, 'stories', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'state.json'), `${JSON.stringify({ status, run: 'idle' })}\n`);
+  }
+  git(ctx.backlogDir, 'add', '.');
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'feat: two stories');
+  const commits = itemCommits(ctx, items(ctx, ['S-1', 'S-2']));
+  assert.equal(commits.get('S-1')?.[0].status, 'brouillon é ✓');
+  assert.equal(commits.get('S-2')?.[0].status, 'done');
+});
+
 test('a state.json in a commit that is not JSON is an error that names the commit and the file', async () => {
   const ctx = engineBacklog();
   const dir = join(ctx.backlogDir, 'stories', 'S1-legacy');
