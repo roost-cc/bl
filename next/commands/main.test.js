@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { delimiter, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { ALERTS, ALERTS_PATH, TEMPLATES, TEMPLATES_PATH } from '../test/helpers/config-fixture.js';
@@ -685,6 +685,27 @@ test('bl-next report writes a page of a burnup chart, a progress table and a cos
   assert.match(page, /\|\s*S-1\s*\|\s*20\s*\|/);
   assert.match(page, /\|\s*S-2\s*\|\s*0\s*\|/);
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain', '--untracked-files=all'), '');
+});
+
+test('report refuses a {{#bl}} line that runs report again, directly and through a view', async () => {
+  const cases = [
+    { line: 'report', cycle: 'report → report' },
+    { line: 'wrap', cycle: 'report → wrap → report' },
+  ];
+  for (const { line, cycle } of cases) {
+    const ctx = utopBacklog({
+      commands: `${REPORT_LINES}wrap:\n  op: list\n  help: Run the report in a view\n`,
+      files: {
+        ...BURNUP_FILES,
+        'config/views.yaml': `${REPORT_VIEWS}wrap:\n  records_template: "{{#bl}}report{{/bl}}"\n`,
+        'config/partials/report.mustache': `{{#bl}}${line}{{/bl}}\n`,
+      },
+    });
+    const out = await blNextIn(dirname(ctx.backlogDir), { bin: WITH_UTOP_STEPS, argv: ['report'], env: UTOP_AGENTS });
+    assert.equal(out.status, 2, line);
+    assert.match(out.stderr, new RegExp(`'report' runs itself: ${cycle}`), line);
+    assert.equal(existsSync(join(ctx.backlogDir, 'reports')), false, line);
+  }
 });
 
 // ---------------------------------------------------------------------------

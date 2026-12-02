@@ -405,7 +405,11 @@ export async function runInProcess(line, context, chain = []) {
     const cycle = [...chain, command].join(' → ');
     throw new CommandFailed(usageError(`${PROG}: {{#bl}} ${line}: '${command}' runs itself: ${cycle}\n`));
   }
-  const outcome = await dispatch(/** @type {string[]} */ (words), context);
+  // The op's own `bl` carries the chain too, so a line that its op renders (`report`) is checked.
+  const outcome = await dispatch(/** @type {string[]} */ (words), {
+    ...context,
+    bl: blIn(context, [...chain, command]),
+  });
   if ('status' in outcome) {
     if (outcome.status === 0) return outcome.stdout;
     throw new CommandFailed(outcome);

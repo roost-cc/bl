@@ -65,8 +65,10 @@ export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
   }
   const { config } = started;
   const context = { ...started, ops, bl: undefined };
-  // A step's prompt runs its {{#bl}} lines in this process, as a view does (F-141 D5).
-  context.bl = blIn(context, []);
+  // A step's prompt runs its {{#bl}} lines in this process, as a view does (F-141 D5). The
+  // command that runs is in the chain, so an op that renders a line (`report`) cannot run itself.
+  const [first] = argv;
+  context.bl = blIn(context, first === undefined || first.startsWith('-') ? [] : [first]);
   const exit = ({ status, stdout, stderr }) => {
     process.stdout.write(stdout);
     process.stderr.write(stderr);

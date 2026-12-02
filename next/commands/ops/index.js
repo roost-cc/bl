@@ -33,7 +33,8 @@ import { watch } from './watch.js';
  * @property {Readonly<Record<string, import('../../steps/index.js').Step>>} catalogue  the step
  *   catalogue: the code steps and the shop's (F-140 D6), which a command that runs a flow gives it
  * @property {(line: string) => Promise<string>} [bl]  runs a `{{#bl}}` line in
- *   this process (`blIn`); the flow runner gives it to steps (F-141 D5)
+ *   this process (`blIn`); the flow runner gives it to steps (F-141 D5). Its chain holds the
+ *   commands that are running, so a line that runs one of them is an error (`runInProcess`)
  * @property {string} [tty]  the terminal of an interactive op, `/dev/tty` by default; a test seam
  *   (`session`, F-157 D3)
  * @property {import('stream').Readable} [stdin]  the answers of an op that asks, `process.stdin` by
