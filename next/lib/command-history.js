@@ -74,6 +74,9 @@ import { AsyncLocalStorage } from 'async_hooks';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { join } from 'path';
 
+/** The history's directory, relative to the backlog clone. */
+const HISTORY_DIR = join('.bl', 'history');
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** A day file (`2026-11-13.jsonl`) or day directory (`2026-11-13`) of the history. */
@@ -140,7 +143,7 @@ export function recorded(argv, cwd, spawn) {
   if (!Number.isInteger(keepDays) || /** @type {number} */ (keepDays) < 1) {
     throw new Error('backlog.yaml: history.keep_days is not set');
   }
-  const root = join(recorder.backlogDir, '.bl', 'history');
+  const root = join(recorder.backlogDir, HISTORY_DIR);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const { id, started } = nextId();
   if (!recorder.swept) {
@@ -192,7 +195,7 @@ export function recorded(argv, cwd, spawn) {
  *   a JSON object
  */
 export function readHistory(backlogDir) {
-  const root = join(backlogDir, '.bl', 'history');
+  const root = join(backlogDir, HISTORY_DIR);
   let names;
   try {
     names = readdirSync(root);
