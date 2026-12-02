@@ -32,8 +32,8 @@ export const history = {
     '--commits': { action: 'store_true', help: "add each item's commits, with the status in each" },
   },
   schema: SCHEMA,
-  run: ({ ids, commits: withCommits }, ctx) =>
-    withLock(ctx.backlogDir, () => {
+  run: async ({ ids, commits: withCommits }, ctx) =>
+    await withLock(ctx.backlogDir, () => {
       const items = /** @type {string[]} */ (ids).map((id) => existingItem(ctx, id));
       if (withCommits) {
         const history = itemHistory(ctx, items);
