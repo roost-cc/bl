@@ -129,3 +129,94 @@ test('recordsGit_skips_read_forms_of_state_subcommands: each read form is not re
     assert.equal(recordsGit(write), true, write.join(' '));
   }
 });
+
+test('recordsGit_skips_read_forms_with_output_options: a listing option keeps a read a read and a write a write', () => {
+  /** [a read form with output options, a write form with the same options] */
+  const PAIRS = [
+    [
+      ['branch', '--sort=refname'],
+      ['branch', '--sort=refname', 'x'],
+    ],
+    [
+      ['branch', '--sort', 'refname'],
+      ['branch', '--sort', 'refname', 'x'],
+    ],
+    [
+      ['branch', '--format=%(refname)'],
+      ['branch', '--format=%(refname)', '-d', 'x'],
+    ],
+    [
+      ['branch', '--format', '%(refname)', '--merged', 'main'],
+      ['branch', '--format', '%(refname)', '-m', 'x', 'y'],
+    ],
+    [
+      ['branch', '-a', '--no-color', '--column'],
+      ['branch', '--no-color', 'x', 'main'],
+    ],
+    [
+      ['branch', '-r', '-v', '--abbrev=7'],
+      ['branch', '-r', '-v', '-d', 'origin/x'],
+    ],
+    [
+      ['tag', '--sort=-creatordate'],
+      ['tag', '--sort=-creatordate', 'v1'],
+    ],
+    [
+      ['tag', '--format=%(refname)'],
+      ['tag', '--format=%(refname)', '-d', 'v1'],
+    ],
+    [
+      ['tag', '--sort', 'version:refname', '-l', 'v*'],
+      ['tag', '--sort', 'version:refname', '-a', 'v1', '-m', 'x'],
+    ],
+    [
+      ['tag', '-v', 'v1'],
+      ['tag', '-f', 'v1'],
+    ],
+    [
+      ['config', '--name-only', '--list'],
+      ['config', '--name-only', 'user.name', 'Ann'],
+    ],
+    [
+      ['config', '--show-origin', '--list'],
+      ['config', '--show-origin', '--unset', 'user.name'],
+    ],
+    [
+      ['config', '--global', '-l'],
+      ['config', '--global', 'user.name', 'Ann'],
+    ],
+    [
+      ['config', '--file', 'x.cfg', '--get', 'a.b'],
+      ['config', '--file', 'x.cfg', 'a.b', 'c'],
+    ],
+    [
+      ['config', '--type=bool', '--get', 'a.b'],
+      ['config', '--type', 'bool', 'a.b', 'true'],
+    ],
+    [
+      ['remote', '-v'],
+      ['remote', '-v', 'add', 'origin', 'url'],
+    ],
+    [
+      ['remote', '--verbose', 'show', 'origin'],
+      ['remote', '--verbose', 'rename', 'origin', 'up'],
+    ],
+    [
+      ['symbolic-ref', '--short', '-q', 'HEAD'],
+      ['symbolic-ref', '--quiet', 'HEAD', 'refs/heads/x'],
+    ],
+    [
+      ['stash', 'show', '-p'],
+      ['stash', 'pop'],
+    ],
+    // The words after `--` are not options.
+    [
+      ['-C', 'dir', 'branch', '--sort=refname', '--list'],
+      ['branch', '--', '-v'],
+    ],
+  ];
+  for (const [read, write] of PAIRS) {
+    assert.equal(recordsGit(read), false, read.join(' '));
+    assert.equal(recordsGit(write), true, write.join(' '));
+  }
+});
