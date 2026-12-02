@@ -522,6 +522,65 @@ test('bl-next burnup with the uTop line and view prints a line per day; --json g
 });
 
 // ---------------------------------------------------------------------------
+// the timing op and its view (F-174 D5)
+// ---------------------------------------------------------------------------
+
+/** The uTop sample's `timing` line and view, from its `config/` in the backlog repo. */
+const TIMING_LINE = `timing:
+  op: timing
+  args: [--type, story, --where, 'status == "done"']
+  help: Show when each done story was created, started and closed
+`;
+const TIMING_VIEW = `timing:
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false }
+    - { field: 'created == null ? "" : created.substring(0, 10)', header: Created, justify: left, truncate: false }
+    - { field: 'started == null ? "" : started.substring(0, 10)', header: Started, justify: left, truncate: false }
+    - { field: 'closed == null ? "" : closed.substring(0, 10)', header: Closed, justify: left, truncate: false }
+    - { field: title, header: Title, justify: left, truncate: true }
+`;
+
+test('bl-next timing with the uTop line and view prints a line per done story; --json gives its times', async () => {
+  const ctx = utopBacklog({ commands: TIMING_LINE, files: { 'config/views.yaml': TIMING_VIEW } });
+  await withEnv({ GIT_COMMITTER_DATE: '2026-03-01T09:00:00Z' }, () =>
+    createItems(ctx, [
+      { type: 'story', state: { status: 'draft', run: 'idle' } },
+      { type: 'story', state: { status: 'draft', run: 'idle' } },
+    ]),
+  );
+  await withEnv({ GIT_COMMITTER_DATE: '2026-03-02T09:00:00Z' }, () =>
+    storeWrite(ctx, { message: 'chore: done' }, (w) => {
+      w.state('S-1', { status: 'done', run: 'idle' });
+      w.log('S-1', {
+        at: '2026-03-02T09:00:00Z',
+        event: 'force',
+        path: '/status',
+        to: 'done',
+        status: 'done',
+        by: 'operator',
+        note: 'n',
+      });
+    }),
+  );
+  const run = (/** @type {string[]} */ argv) =>
+    blNextIn(dirname(ctx.backlogDir), { bin: WITH_UTOP_STEPS, argv: ['timing', ...argv], env: UTOP_AGENTS });
+  const text = await run([]);
+  assert.equal(text.stderr, '');
+  assert.equal(text.status, 0);
+  assert.match(text.stdout, /^ID\s+Created\s+Started\s+Closed\s+Title\nS-1\s+2026-03-01\s+2026-03-02\s+\S.*\n$/);
+  const json = await run(['--json']);
+  assert.equal(json.stderr, '');
+  const records = json.stdout
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    records.map(({ item_id, created, started, closed }) => ({ item_id, created, started, closed })),
+    [{ item_id: 'S-1', created: '2026-03-01T09:00:00Z', started: null, closed: '2026-03-02T09:00:00Z' }],
+  );
+});
+
+// ---------------------------------------------------------------------------
 // shop steps in the catalogue (F-140 D6)
 // ---------------------------------------------------------------------------
 
