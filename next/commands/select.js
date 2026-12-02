@@ -169,6 +169,13 @@ export async function selectRecords(
   return condition == null ? records : records.filter((record) => where(condition, record));
 }
 
+/** The options of the selection that `list`, `burnup` and `timing` share, as an op's `args` declares them. */
+export const SELECTION_ARGS = Object.freeze({
+  '--type': { nargs: '+', help: 'only the items of these types' },
+  '--under': { nargs: '+', help: 'only the items below one of these items, at any depth', complete: 'item' },
+  '--where': { help: 'only the records for which this CEL expression is true' },
+});
+
 /**
  * The selected items, closed ones included, each with its log and its status timeline (F-174 D4):
  * the step that `burnup` and `timing` share. Under the backlog lock, so no store write lands

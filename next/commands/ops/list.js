@@ -26,7 +26,7 @@
 
 import { acyclic, depthFirst, graphValues, waitsFor } from '../../store/graphs.js';
 import { existingItem } from '../../store/items.js';
-import { compiled, engineRecords, selectRecords, valueOf, withGates } from '../select.js';
+import { compiled, engineRecords, selectRecords, SELECTION_ARGS, valueOf, withGates } from '../select.js';
 import { checkOrderable, compareValues } from '../view-cel.js';
 import RECORD_SCHEMA from '../../config/schemas/record.schema.json' with { type: 'json' };
 
@@ -151,12 +151,10 @@ export const list = {
   args: {
     pattern: { nargs: '?', help: 'only the records whose printed line matches this JavaScript regex' },
     '--id': { nargs: '+', help: 'only these items, closed or not', complete: 'item' },
-    '--type': { nargs: '+', help: 'only the items of these types' },
-    '--under': { nargs: '+', help: 'only the items below one of these items, at any depth', complete: 'item' },
+    ...SELECTION_ARGS,
     '--all': { action: 'store_true', help: 'keep closed items too' },
     '--grep': { help: 'only the items whose index.md matches this JavaScript regex' },
     '--no-gate-check': { action: 'store_true', help: 'evaluate no gate; the records have no gates' },
-    '--where': { help: 'only the records for which this CEL expression is true' },
     '--sort': { action: 'append', help: 'order by this CEL expression, null last; repeat for more keys' },
     '--tree': {
       nargs: '?',

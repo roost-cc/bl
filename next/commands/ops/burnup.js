@@ -26,7 +26,7 @@
  *    no kept record, none.
  */
 
-import { compiled, selectTimelines, valueOf } from '../select.js';
+import { compiled, selectTimelines, SELECTION_ARGS, valueOf } from '../select.js';
 import { kindOf } from '../view-cel.js';
 
 /** The record: one UTC day and the measure's sum per status on it. */
@@ -69,9 +69,7 @@ function measureOf(expr, record) {
 /** @type {import('./index.js').Op} */
 export const burnup = {
   args: {
-    '--type': { nargs: '+', help: 'only the items of these types' },
-    '--under': { nargs: '+', help: 'only the items below one of these items, at any depth', complete: 'item' },
-    '--where': { help: 'only the records for which this CEL expression is true' },
+    ...SELECTION_ARGS,
     '--measure': { required: true, help: "the CEL expression over each item's record to sum per status" },
     '--since': { help: 'only the days from this date (YYYY-MM-DD) on' },
     '--last': { action: 'store_true', help: 'only the last record: the sums as of now' },

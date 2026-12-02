@@ -21,7 +21,7 @@
 
 import { statusHas } from '../../engine/conditions.js';
 import { newest } from '../../store/jsonl.js';
-import { selectTimelines } from '../select.js';
+import { selectTimelines, SELECTION_ARGS } from '../select.js';
 import RECORD_SCHEMA from '../../config/schemas/record.schema.json' with { type: 'json' };
 
 /** A UTC ISO 8601 time, or null. */
@@ -63,11 +63,7 @@ async function firstWith(ctx, record, timeline, property) {
 
 /** @type {import('./index.js').Op} */
 export const timing = {
-  args: {
-    '--type': { nargs: '+', help: 'only the items of these types' },
-    '--under': { nargs: '+', help: 'only the items below one of these items, at any depth', complete: 'item' },
-    '--where': { help: 'only the records for which this CEL expression is true' },
-  },
+  args: SELECTION_ARGS,
   schema: SCHEMA,
   run: async ({ type: types, under, where }, ctx) => {
     const selected = await selectTimelines(ctx, /** @type {any} */ ({ types, under, where }));
