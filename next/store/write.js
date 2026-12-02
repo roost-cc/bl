@@ -36,6 +36,7 @@ import { AsyncLocalStorage } from 'async_hooks';
 import { lstatSync, mkdirSync, rmdirSync, unlinkSync } from 'fs';
 import { dirname, join } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
+import { recordingFor } from '../lib/command-history.js';
 import { canonical, withLock } from '../lib/lock.js';
 import { commitPaths, TRAILER } from './commit.js';
 import { DOCUMENT, checkDocument, parseDocument } from './document.js';
@@ -409,7 +410,9 @@ function putBack(ctx, written, made) {
  *    driver in the clone's git config before the commit (F-148 D4);
  * 5. commit exactly those paths in one commit: `message`, then `trailers`,
  *    then one `Bl-Item: <id>` trailer for each item whose files changed and
- *    each graph key that changed (F-148 D4), once each, in id order.
+ *    each graph key that changed (F-148 D4), once each, in id order. The
+ *    command history lines of its `git add` and `git commit` name those ids
+ *    in `items` (`recordingFor`, F-175 Decision A1).
  *
  * If a write or the commit fails, each written file is put back as it was,
  * each directory that the write made is removed, and the error is thrown;
@@ -524,14 +527,18 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
     if (edited.length > 0) {
       throw Object.assign(new Error(`${edited.join(', ')} changed while bl wrote it`), { code: 'ECHANGED' });
     }
-    const itemTrailers = [...touched].sort(byId).map((id) => `${TRAILER.item}: ${id}`);
+    const committed = [...touched].sort(byId);
+    const itemTrailers = committed.map((id) => `${TRAILER.item}: ${id}`);
     if (graphChanged) configureMergeDrivers(ctx.backlogDir);
-    await commitPaths(
-      ctx.backlogDir,
-      changed.map(({ path }) => path),
-      message,
-      [...trailers, ...itemTrailers],
-    );
+    // The history lines of the add and the commit name the items they commit (F-175 Decision A1).
+    await recordingFor(committed, async () => {
+      await commitPaths(
+        ctx.backlogDir,
+        changed.map(({ path }) => path),
+        message,
+        [...trailers, ...itemTrailers],
+      );
+    });
   } catch (e) {
     const failed = putBack(ctx, written, made);
     if (failed.length === 0) throw e;

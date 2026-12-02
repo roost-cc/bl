@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { _hooks } from '../lib/atomic-write.js';
 import { git, initRepo } from '../test/helpers/git.js';
+import { recording } from '../test/helpers/recording.js';
 import { StoreCheckError, storeWrite } from './write.js';
 
 const STORY = [
@@ -121,6 +122,21 @@ test('the Bl-Item trailers name each changed item once, in id order', async () =
   assert.deepEqual(changedIn(ctx, 'HEAD'), ['stories/S10-ten/index.md', S2]);
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%B'), 'm\n\nBl-Item: S-2\nBl-Item: S-10');
   assert.match(read(ctx, S2), /## Notes\n\nb\nc\n$/);
+});
+
+test('inside the recorder, the git add and git commit lines name the items the write commits', async () => {
+  const ctx = backlog();
+  const { lines } = await recording(() =>
+    storeWrite(ctx, { message: 'm' }, (w) => {
+      w.append('S-2', 'Notes', 'b');
+      w.append('S-1', 'Notes', 'a');
+    }),
+  );
+  const forms = lines.map(({ argv, items }) => ({ command: argv.slice(1, 2), items }));
+  assert.deepEqual(forms, [
+    { command: ['add'], items: ['S-1', 'S-2'] },
+    { command: ['commit'], items: ['S-1', 'S-2'] },
+  ]);
 });
 
 test('a file with uncommitted edits is committed as the write leaves it, edits included', async () => {

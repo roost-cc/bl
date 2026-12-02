@@ -18,6 +18,8 @@
  * with nothing to continue; then `runFlow` gives that and commits nothing.
  * After each commit, `runFlow` gives `emit` each log entry and each usage
  * entry of the item that the commit wrote, with `item_id` (D-462).
+ * While it holds the item lock, every child that the command history records
+ * names the item in its line's `items` (`recordingFor`, F-175 Decision A1).
  * Its first commit holds the `flow_start` and `active: <start>`; a
  * resumed invocation keeps there the agent `session` of its start box (F-141
  * D8). A resumed start with an outcome (a logged outcome, or a held
@@ -94,6 +96,7 @@
 import { relative } from 'path';
 import { hostname } from 'os';
 import { ConfigurationFaults } from '../config/check.js';
+import { recordingFor } from '../lib/command-history.js';
 import { release, tryLockOnce } from '../lib/kernel-lock.js';
 import { ensureLockDir, itemLockPath } from '../lib/lock.js';
 import { info } from '../lib/stderr.js';
@@ -299,44 +302,47 @@ export async function runFlow(
   }
   try {
     const invocation = { by, catalogue, repoContexts, overrides, tty, emit };
-    let { result, suspend } = await invoke(ctx, item, flow, { ...invocation, entry, resume });
-    if (wake === undefined) return result;
-    let shown = '';
-    while (suspend !== undefined) {
-      const { run, failing } = suspend;
-      // The failing entries are printed again only when they changed (D3). A wait box has none.
-      // At a wait box, the two ways to end the wait (F-156 Decision A4).
-      const why =
-        failing.length > 0
-          ? texts(failing)
-          : `bl resume ${item.id} on a terminal opens a session, ` +
-            `or bl outcome ${item.id} ${OUTCOMES.join('|')} records the outcome`;
-      const report = `${item.id}: suspended at ${run}: ${why}`;
-      if (report !== shown) info(report);
-      shown = report;
-      // Whether the item can go on now. The wake checks it after its watchers start, so an
-      // outcome, a commit or a signal before them is not lost (D3).
-      const open = async () => {
-        const stored = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
-        if (stored.run !== run) return true;
-        try {
-          return !('held' in (await wayNow(ctx, item, stored, invocation)));
-        } catch {
-          // The error shows again in the invocation that the wake starts.
-          return true;
+    // Every recorded child of the invocations names the item in its history line (F-175 Decision A1).
+    return await recordingFor([item.id], async () => {
+      let { result, suspend } = await invoke(ctx, item, flow, { ...invocation, entry, resume });
+      if (wake === undefined) return result;
+      let shown = '';
+      while (suspend !== undefined) {
+        const { run, failing } = suspend;
+        // The failing entries are printed again only when they changed (D3). A wait box has none.
+        // At a wait box, the two ways to end the wait (F-156 Decision A4).
+        const why =
+          failing.length > 0
+            ? texts(failing)
+            : `bl resume ${item.id} on a terminal opens a session, ` +
+              `or bl outcome ${item.id} ${OUTCOMES.join('|')} records the outcome`;
+        const report = `${item.id}: suspended at ${run}: ${why}`;
+        if (report !== shown) info(report);
+        shown = report;
+        // Whether the item can go on now. The wake checks it after its watchers start, so an
+        // outcome, a commit or a signal before them is not lost (D3).
+        const open = async () => {
+          const stored = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
+          if (stored.run !== run) return true;
+          try {
+            return !('held' in (await wayNow(ctx, item, stored, invocation)));
+          } catch {
+            // The error shows again in the invocation that the wake starts.
+            return true;
+          }
+        };
+        await wake(ctx, { ...suspend, open });
+        const now = /** @type {import('./run-state.js').State} */ (readState(ctx, item)).run;
+        if (now !== run) {
+          // Another command (`bl force`) changed the run state that this process wrote.
+          info(`${item.id}: the run state changed to ${now}; this process ends`);
+          return result;
         }
-      };
-      await wake(ctx, { ...suspend, open });
-      const now = /** @type {import('./run-state.js').State} */ (readState(ctx, item)).run;
-      if (now !== run) {
-        // Another command (`bl force`) changed the run state that this process wrote.
-        info(`${item.id}: the run state changed to ${now}; this process ends`);
-        return result;
+        // A new invocation (Decision A1): it commits nothing while the item is still held.
+        ({ result, suspend } = await invoke(ctx, item, flow, { ...invocation, resume: true }));
       }
-      // A new invocation (Decision A1): it commits nothing while the item is still held.
-      ({ result, suspend } = await invoke(ctx, item, flow, { ...invocation, resume: true }));
-    }
-    return result;
+      return result;
+    });
   } finally {
     process.off('SIGUSR2', nothing);
     release(lock.taken);
