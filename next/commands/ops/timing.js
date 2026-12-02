@@ -21,31 +21,21 @@
 
 import { statusHas } from '../../engine/conditions.js';
 import { newest } from '../../store/jsonl.js';
-import { selectTimelines, SELECTION_ARGS } from '../select.js';
-import RECORD_SCHEMA from '../../config/schemas/record.schema.json' with { type: 'json' };
+import { recordSchemaWith, selectTimelines, SELECTION_ARGS } from '../select.js';
 
 /** A UTC ISO 8601 time, or null. */
 const TIME = { type: ['string', 'null'] };
 
 /** The `list` record with `created`, `started` and `closed` (D5). */
-const { $schema: _schema, $id: _id, ...RECORD } = RECORD_SCHEMA;
-const SCHEMA = Object.freeze({
-  ...RECORD,
-  $id: 'timing-record.schema.json',
-  $defs: {
-    ...RECORD.$defs,
-    Record: {
-      ...RECORD.$defs.Record,
-      required: [...RECORD.$defs.Record.required, 'created', 'started', 'closed'],
-      properties: {
-        ...RECORD.$defs.Record.properties,
-        created: { ...TIME, description: "The earlier of the log's `created` entry and the first status." },
-        started: { ...TIME, description: 'The first status that has the property `started`; null if none.' },
-        closed: { ...TIME, description: 'The first status that has the property `closed`; null if none.' },
-      },
-    },
+const SCHEMA = recordSchemaWith(
+  'timing-record.schema.json',
+  {
+    created: { ...TIME, description: "The earlier of the log's `created` entry and the first status." },
+    started: { ...TIME, description: 'The first status that has the property `started`; null if none.' },
+    closed: { ...TIME, description: 'The first status that has the property `closed`; null if none.' },
   },
-});
+  ['created', 'started', 'closed'],
+);
 
 /**
  * The time of the first entry of `timeline` whose status has `property`, or null.

@@ -34,28 +34,16 @@ import { itemHolder } from '../../lib/lock.js';
 import { dependencyEntries, descendantsOf, graphValues, workUnit } from '../../store/graphs.js';
 import { existingItem, listItems } from '../../store/items.js';
 import { recordReader } from '../../store/record.js';
+import { recordSchemaWith } from '../select.js';
 import { byId, dependencyEdges, list } from './list.js';
-import RECORD_SCHEMA from '../../config/schemas/record.schema.json' with { type: 'json' };
 
 /** The `list` record with `skipped` and `after` (D1, "The records"). */
-const { $schema: _schema, $id: _id, ...RECORD } = RECORD_SCHEMA;
-const SCHEMA = Object.freeze({
-  ...RECORD,
-  $id: 'next-record.schema.json',
-  $defs: {
-    ...RECORD.$defs,
-    Record: {
-      ...RECORD.$defs.Record,
-      properties: {
-        ...RECORD.$defs.Record.properties,
-        skipped: {
-          type: ['string', 'null'],
-          description: 'Why `bl next` skipped the unit: `held: <run state>` or `waits for: <ids>`; null on the answer.',
-        },
-        after: { type: 'string', description: 'On the answer of `bl next --after <id>`: that id.' },
-      },
-    },
+const SCHEMA = recordSchemaWith('next-record.schema.json', {
+  skipped: {
+    type: ['string', 'null'],
+    description: 'Why `bl next` skipped the unit: `held: <run state>` or `waits for: <ids>`; null on the answer.',
   },
+  after: { type: 'string', description: 'On the answer of `bl next --after <id>`: that id.' },
 });
 
 /** The run states whose unit a live process holds only while it holds the item lock (D-500). */

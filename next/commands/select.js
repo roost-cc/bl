@@ -169,6 +169,30 @@ export async function selectRecords(
   return condition == null ? records : records.filter((record) => where(condition, record));
 }
 
+/**
+ * The schema of the selected record (`record.schema.json`, the `list` record) with more fields: an op
+ * whose records are the selection's records plus its own fields (`next`, `timing`) gives its schema so.
+ * @param {string} $id  the op's schema id, for example `timing-record.schema.json`
+ * @param {Record<string, unknown>} properties  the added fields' schemas
+ * @param {string[]} [required]  the added fields that every record has
+ */
+export function recordSchemaWith($id, properties, required = []) {
+  const { $schema: _schema, $id: _id, ...record } = RECORD_SCHEMA;
+  const base = record.$defs.Record;
+  return Object.freeze({
+    ...record,
+    $id,
+    $defs: {
+      ...record.$defs,
+      Record: {
+        ...base,
+        required: [...base.required, ...required],
+        properties: { ...base.properties, ...properties },
+      },
+    },
+  });
+}
+
 /** The options of the selection that `list`, `burnup` and `timing` share, as an op's `args` declares them. */
 export const SELECTION_ARGS = Object.freeze({
   '--type': { nargs: '+', help: 'only the items of these types' },
