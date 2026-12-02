@@ -1,0 +1,177 @@
+/**
+ * history.js — the history reader (F-151 D1, D2; history.md, "One history
+ * reader", "Per-status timing").
+ *
+ * - `itemLogs(ctx, items)` gives each item's log, through `readJsonl`.
+ * - `itemCommits(ctx, items)` gives each item's commits, oldest first, with
+ *   their trailers and the status in each commit's `state.json` (Decision
+ *   A1). It starts two git children for any number of items: one `git log`
+ *   over the items' directories, and one `git cat-file --batch` for every
+ *   pair of a commit and an item it changed. A legacy commit (one from before
+ *   the trailers, D-618) has no trailer fields, and a commit whose tree holds
+ *   no `state.json` for the item has no `status`.
+ * - `statusTimeline(log, commits)` merges the statuses of the log's state
+ *   entries and of the commits in time order. The log holds no status change
+ *   inside a flow (D-616); the commits do, so such a status is in it.
+ *
+ * The store never renames an item directory, so an item's commits are the
+ * commits that change a file under its one directory (`Item.path`).
+ */
+
+import { describeExit, git } from '../lib/child.js';
+import { jsonFile, STATE, throwFaults } from './item-json.js';
+import { LOG, readJsonl, STATE_EVENTS } from './jsonl.js';
+import { atOf } from './write.js';
+
+/**
+ * @typedef {import('./items.js').StoreContext} StoreContext
+ * @typedef {import('./items.js').Item} Item
+ * @typedef {import('./jsonl.js').Entry} Entry
+ * @typedef {{ sha: string, at: string, subject: string, items?: string[], flow?: string,
+ *   step?: string, status?: string }} Commit
+ *   `at` in UTC ISO 8601, as the log's `at`; `items` the `Bl-Item` values;
+ *   `flow` and `step` the `Bl-Flow` and `Bl-Step` values; `status` the status
+ *   in the commit's `state.json` of the item
+ * @typedef {{ at: string, status: string }} TimelineEntry
+ */
+
+/** Each trailer field of a commit entry and its trailer key (history.md, "Commit trailers"). */
+const TRAILERS = Object.freeze([
+  ['items', 'Bl-Item'],
+  ['flow', 'Bl-Flow'],
+  ['step', 'Bl-Step'],
+]);
+
+/**
+ * `git log`'s format: `%x1e` starts each commit, and `%x1f` separates its
+ * hash, committer time, subject and trailer values. Each trailer needs
+ * `separator`: without it, `valueonly` ends the value with a newline.
+ */
+const FORMAT = `--format=%x1e${[
+  '%H',
+  '%cI',
+  '%s',
+  ...TRAILERS.map(([, key]) => `%(trailers:key=${key},valueonly,separator=%x2C)`),
+].join('%x1f')}`;
+
+/**
+ * Each item's log entries, in file order (`readJsonl`).
+ * @param {StoreContext} ctx
+ * @param {Item[]} items
+ * @returns {Map<string, Entry[]>}  item id → its entries
+ */
+export const itemLogs = (ctx, items) => new Map(items.map((item) => [item.id, readJsonl(ctx, item, LOG)]));
+
+/**
+ * Each item's commits, oldest first: one `git log` and one
+ * `git cat-file --batch` for all the items (F-151 D1). A commit that changes
+ * several of the items is listed for each, with the status in each item's
+ * own `state.json`. Either child's failure is an error that names it.
+ * @param {StoreContext} ctx
+ * @param {Item[]} items
+ * @returns {Map<string, Commit[]>}  item id → its commits
+ */
+export function itemCommits(ctx, items) {
+  /** @type {Map<string, Commit[]>} */
+  const commits = new Map(items.map((item) => [item.id, []]));
+  // With no path, `git log` would list every commit of the backlog.
+  if (items.length === 0) return commits;
+  const byPath = new Map(items.map((item) => [item.path, item]));
+  const log = String(gitOutput(ctx, ['log', '--reverse', '--name-only', FORMAT, '--', ...byPath.keys()]));
+  /** @type {Array<{ commit: Commit, item: Item }>} */
+  const pairs = [];
+  for (const chunk of log.split('\x1e').slice(1)) {
+    const [header, ...names] = chunk.split('\n');
+    const [sha, time, subject, ...values] = header.split('\x1f');
+    /** @type {Commit} */
+    const commit = { sha, at: atOf(new Date(time)), subject };
+    TRAILERS.forEach(([field], i) => {
+      if (values[i] !== '') commit[field] = field === 'items' ? values[i].split(',') : values[i];
+    });
+    for (const item of owners(byPath, names)) {
+      const own = { ...commit };
+      commits.get(item.id)?.push(own);
+      pairs.push({ commit: own, item });
+    }
+  }
+  const input = pairs.map(({ commit, item }) => `${objectName(commit, item)}\n`).join('');
+  const out = /** @type {Buffer} */ (gitOutput(ctx, ['cat-file', '--batch'], input));
+  // Each reply is `<oid> <type> <size>`, a newline, `size` bytes and a
+  // newline, or `<object> missing` and a newline (`git help cat-file`).
+  let at = 0;
+  for (const { commit, item } of pairs) {
+    const end = out.indexOf(0x0a, at);
+    const header = out.toString('utf8', at, end);
+    at = end + 1;
+    if (header.endsWith(' missing')) continue;
+    const size = Number(header.split(' ')[2]);
+    const { faults, value } = jsonFile(out.toString('utf8', at, at + size), () => []);
+    throwFaults(objectName(commit, item), faults);
+    at += size + 1;
+    const status = /** @type {{ status?: string } | null} */ (value)?.status;
+    if (status !== undefined) commit.status = status;
+  }
+  return commits;
+}
+
+/**
+ * An item's status timeline (F-151 D2): the state entries of its log that
+ * have a `status`, and its commits that have one, in time order, each as
+ * `{ at, status }`. An entry whose status is the same as the one before it
+ * is dropped. On the same `at` (the store writes both in whole seconds), the commits come
+ * first, in git's order, then the log entries: a flow that ends within the
+ * second it last committed in writes its `flow_end` in that last commit, so
+ * the commits before it come first.
+ * @param {Entry[]} log  the item's log entries, in file order
+ * @param {Commit[]} commits  the item's commits, oldest first
+ * @returns {TimelineEntry[]}
+ */
+export function statusTimeline(log, commits) {
+  const entries = [
+    ...commits.filter((commit) => commit.status !== undefined),
+    ...log.filter((entry) => STATE_EVENTS.includes(entry.event) && entry.status !== undefined),
+  ]
+    .map(({ at, status }) => ({ at, status, time: Date.parse(at) }))
+    .sort((a, b) => a.time - b.time);
+  return entries
+    .filter((entry, i) => i === 0 || entry.status !== entries[i - 1].status)
+    .map(({ at, status }) => ({ at, status }));
+}
+
+/**
+ * The items of `byPath` whose directory holds one of the paths `names`.
+ * @param {Map<string, Item>} byPath  item directory → item
+ * @param {string[]} names  paths relative to the backlog's root
+ * @returns {Set<Item>}
+ */
+function owners(byPath, names) {
+  /** @type {Set<Item>} */
+  const found = new Set();
+  for (const name of names) {
+    for (let slash = name.indexOf('/'); slash > 0; slash = name.indexOf('/', slash + 1)) {
+      const item = byPath.get(name.slice(0, slash));
+      if (item !== undefined) found.add(item);
+    }
+  }
+  return found;
+}
+
+/** The object name of the item's `state.json` in the commit: `<sha>:<path>/state.json`. */
+const objectName = (/** @type {Commit} */ commit, /** @type {Item} */ item) => `${commit.sha}:${item.path}/${STATE}`;
+
+/**
+ * The stdout of `git …args` in the backlog, as text, or as a `Buffer` when
+ * `input` is given as its stdin (a reply's size is in bytes). A child that
+ * fails is an error that names `git <subcommand>`.
+ * @param {StoreContext} ctx
+ * @param {string[]} args
+ * @param {string} [input]
+ * @returns {string | Buffer}
+ */
+function gitOutput(ctx, args, input) {
+  const what = `git ${args[0]}`;
+  const opts = input === undefined ? {} : { input, stdio: ['pipe', 'pipe', 'pipe'], encoding: 'buffer' };
+  const r = git(ctx.backlogDir, args, /** @type {import('../lib/child.js').ChildOptions} */ (opts));
+  if (r.error || r.status !== 0) throw new Error(`${what}: ${describeExit(r, what)}`);
+  return r.stdout;
+}

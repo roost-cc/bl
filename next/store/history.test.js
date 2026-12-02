@@ -1,0 +1,246 @@
+// The history reader (F-151 D1, D2): item logs, commits with their trailers and status, and the
+// status timeline, over a backlog repo that store writes and plain git commits build.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { join } from 'path';
+import { findOnPath } from '../lib/child.js';
+import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { withEnv } from '../test/helpers/env.js';
+import { git } from '../test/helpers/git.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
+import { itemCommits, itemLogs, statusTimeline } from './history.js';
+import { existingItem } from './items.js';
+import { storeWrite } from './write.js';
+
+const BOX = 'deliver/self_check/test_unit';
+
+/** Run `fn` with git's committer date set to `date`, so a commit's `at` is known. */
+const at = (/** @type {string} */ date, /** @type {() => any} */ fn) => withEnv({ GIT_COMMITTER_DATE: date }, fn);
+
+/** The items of `ids` in `ctx`. */
+const items = (ctx, ids) => ids.map((id) => existingItem(ctx, id));
+
+/** Make the story S-1 in draft, committed at `date`. */
+const draftStory = (ctx, /** @type {string} */ date) =>
+  at(date, () => createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]));
+
+test('itemLogs gives each item its log entries in file order', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+    { type: 'story', state: { status: 'refined', run: 'idle' } },
+  ]);
+  await storeWrite(ctx, { message: 'chore: force' }, (w) => {
+    w.state('S-2', { status: 'done', run: 'idle' });
+    w.log('S-2', {
+      at: '2026-03-01T00:00:00Z',
+      event: 'force',
+      path: '/status',
+      to: 'done',
+      status: 'done',
+      by: 'operator',
+      note: 'n',
+    });
+  });
+  const logs = itemLogs(ctx, items(ctx, ['S-1', 'S-2']));
+  assert.deepEqual([...logs.keys()], ['S-1', 'S-2']);
+  assert.deepEqual(
+    logs.get('S-1')?.map(({ event }) => event),
+    ['created'],
+  );
+  assert.deepEqual(
+    logs.get('S-2')?.map(({ event }) => event),
+    ['created', 'force'],
+  );
+});
+
+test('a commit that changes two items is listed for each, with the status in each own state.json and its at in UTC', async () => {
+  const ctx = engineBacklog();
+  await at('2026-03-01T10:00:05+02:00', () =>
+    createItems(ctx, [
+      { type: 'story', state: { status: 'draft', run: 'idle' } },
+      { type: 'story', state: { status: 'refined', run: 'idle' } },
+    ]),
+  );
+  const sha = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+  const commits = itemCommits(ctx, items(ctx, ['S-1', 'S-2']));
+  const entry = { sha, at: '2026-03-01T08:00:05Z', subject: 'chore: items', items: ['S-1', 'S-2'] };
+  assert.deepEqual(commits.get('S-1'), [{ ...entry, status: 'draft' }]);
+  assert.deepEqual(commits.get('S-2'), [{ ...entry, status: 'refined' }]);
+});
+
+test('a commit with Bl-Item, Bl-Flow and Bl-Step gives items, flow and step; a plain commit gives none and is listed', async () => {
+  const ctx = engineBacklog();
+  await draftStory(ctx, '2026-03-01T00:00:01Z');
+  await at('2026-03-01T00:00:02Z', () =>
+    storeWrite(ctx, { message: 'refine: S-1', trailers: ['Bl-Flow: story', `Bl-Step: ${BOX}`] }, (w) =>
+      w.state('S-1', { status: 'in_refinement', run: 'idle' }),
+    ),
+  );
+  const [item] = items(ctx, ['S-1']);
+  writeFileSync(join(ctx.backlogDir, item.path, 'notes.txt'), 'by hand\n');
+  git(ctx.backlogDir, 'add', '.');
+  await at('2026-03-01T00:00:03Z', () => git(ctx.backlogDir, 'commit', '-q', '-m', 'docs: a note by hand'));
+  const commits = itemCommits(ctx, [item]).get('S-1') ?? [];
+  assert.deepEqual(
+    commits.map(({ sha: _sha, ...rest }) => rest),
+    [
+      { at: '2026-03-01T00:00:01Z', subject: 'chore: items', items: ['S-1'], status: 'draft' },
+      {
+        at: '2026-03-01T00:00:02Z',
+        subject: 'refine: S-1',
+        items: ['S-1'],
+        flow: 'story',
+        step: BOX,
+        status: 'in_refinement',
+      },
+      { at: '2026-03-01T00:00:03Z', subject: 'docs: a note by hand', status: 'in_refinement' },
+    ],
+  );
+});
+
+test('a legacy commit from before state.json gives no status; the later commits give theirs', async () => {
+  const ctx = engineBacklog();
+  const dir = join(ctx.backlogDir, 'stories', 'S1-legacy');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'index.md'), '# legacy\n');
+  git(ctx.backlogDir, 'add', '.');
+  await at('2026-01-01T00:00:00Z', () => git(ctx.backlogDir, 'commit', '-q', '-m', 'feat: a legacy story'));
+  // A commit outside the item's directory is not the item's.
+  writeFileSync(join(ctx.backlogDir, 'README.md'), 'x\n');
+  git(ctx.backlogDir, 'add', '.');
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'docs: readme');
+  writeFileSync(join(dir, 'state.json'), '{ "status": "done", "run": "idle" }\n');
+  git(ctx.backlogDir, 'add', '.');
+  await at('2026-01-02T00:00:00Z', () => git(ctx.backlogDir, 'commit', '-q', '-m', 'chore: migrate'));
+  const commits = itemCommits(ctx, items(ctx, ['S-1'])).get('S-1') ?? [];
+  assert.deepEqual(
+    commits.map(({ sha: _sha, ...rest }) => rest),
+    [
+      { at: '2026-01-01T00:00:00Z', subject: 'feat: a legacy story' },
+      { at: '2026-01-02T00:00:00Z', subject: 'chore: migrate', status: 'done' },
+    ],
+  );
+});
+
+test('a state.json in a commit that is not JSON is an error that names the commit and the file', async () => {
+  const ctx = engineBacklog();
+  const dir = join(ctx.backlogDir, 'stories', 'S1-legacy');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'state.json'), '{ not json\n');
+  git(ctx.backlogDir, 'add', '.');
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'feat: a broken story');
+  const sha = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+  assert.throws(() => itemCommits(ctx, items(ctx, ['S-1'])), {
+    message: new RegExp(`^${sha}:stories/S1-legacy/state\\.json`),
+  });
+});
+
+test('itemCommits throws an error that names git log when the backlog is not a git repo', () => {
+  const ctx = { ...engineBacklog(), backlogDir: mkTempDir('bl-history-no-repo-') };
+  const item = { id: 'S-1', prefix: 'S', number: 1, type: 'story', path: 'stories/S1-x' };
+  assert.throws(
+    () => withEnv({ GIT_CEILING_DIRECTORIES: ctx.backlogDir }, () => itemCommits(ctx, [item])),
+    /^Error: git log: /,
+  );
+});
+
+test('itemCommits of no items runs no git and gives an empty map', () => {
+  const ctx = { ...engineBacklog(), backlogDir: mkTempDir('bl-history-no-repo-') };
+  assert.deepEqual(itemCommits(ctx, []), new Map());
+});
+
+test('itemCommits starts exactly two git children for three items: one git log and one git cat-file --batch', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+    { type: 'task', state: { status: 'draft', run: 'idle' } },
+  ]);
+  await storeWrite(ctx, { message: 'chore: refine' }, (w) => {
+    w.state('S-1', { status: 'in_refinement', run: 'idle' });
+    w.state('T-1', { status: 'done', run: 'idle' });
+  });
+  const real = findOnPath('git', process.env.PATH);
+  assert.ok(real, 'git is on the PATH');
+  const bin = mkTempDir('bl-counting-git-');
+  const calls = join(bin, 'calls');
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$1 $2" >> '${calls}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const commits = withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
+    itemCommits(ctx, items(ctx, ['S-1', 'S-2', 'T-1'])),
+  );
+  assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n'), ['log --reverse', 'cat-file --batch']);
+  assert.deepEqual(
+    ['S-1', 'S-2', 'T-1'].map((id) => commits.get(id)?.map(({ status }) => status)),
+    [['draft', 'in_refinement'], ['draft'], ['draft', 'done']],
+  );
+});
+
+test('statusTimeline merges the state entries and the commits in time order and drops a repeated status', () => {
+  const log = [
+    { at: '2026-03-01T00:00:00Z', event: 'created', by: 'operator' },
+    { at: '2026-03-01T00:01:00Z', event: 'flow_start', entry: 'refine', status: 'draft', by: 'operator' },
+    { at: '2026-03-01T00:01:30.5Z', event: 'signature', section: 'Plan', principal: 'p', sha256: 'x', sig: 'y' },
+    { at: '2026-03-01T00:03:00Z', event: 'flow_end', ended: 'stop', status: 'refined', commits: [] },
+  ];
+  const commits = [
+    { sha: 'a', at: '2026-03-01T00:00:00Z', subject: 'chore: items', status: 'draft' },
+    { sha: 'b', at: '2026-03-01T00:02:00Z', subject: 'refine: write', status: 'in_refinement' },
+    { sha: 'c', at: '2026-03-01T00:03:00Z', subject: 'refine: end', status: 'refined' },
+    { sha: 'd', at: '2026-02-01T00:00:00Z', subject: 'docs: legacy' },
+  ];
+  assert.deepEqual(statusTimeline(log, commits), [
+    { at: '2026-03-01T00:00:00Z', status: 'draft' },
+    { at: '2026-03-01T00:02:00Z', status: 'in_refinement' },
+    { at: '2026-03-01T00:03:00Z', status: 'refined' },
+  ]);
+});
+
+test('statusTimeline orders by time, not by text, and on the same at puts the commits first', () => {
+  const log = [
+    { at: '2026-03-01T00:00:01Z', event: 'force', status: 'done' },
+    { at: '2026-03-01T00:00:00.5Z', event: 'reset', status: 'refined' },
+  ];
+  const commits = [
+    { sha: 'a', at: '2026-03-01T00:00:00Z', subject: 's', status: 'draft' },
+    { sha: 'b', at: '2026-03-01T00:00:01Z', subject: 's', status: 'in_progress' },
+  ];
+  assert.deepEqual(statusTimeline(log, commits), [
+    { at: '2026-03-01T00:00:00Z', status: 'draft' },
+    { at: '2026-03-01T00:00:00.5Z', status: 'refined' },
+    { at: '2026-03-01T00:00:01Z', status: 'in_progress' },
+    { at: '2026-03-01T00:00:01Z', status: 'done' },
+  ]);
+});
+
+test('a status that a flow sets between its flow_start and its flow_end, with no log entry, is in the timeline', async () => {
+  const ctx = engineBacklog();
+  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  const flow = { trailers: ['Bl-Flow: story', `Bl-Step: ${BOX}`] };
+  const start = { at: '2026-03-01T00:01:00Z', event: 'flow_start', entry: 'refine', status: 'draft', by: 'operator' };
+  await at('2026-03-01T00:01:00Z', () =>
+    storeWrite(ctx, { message: 'refine: start', ...flow }, (w) => {
+      w.state('S-1', { status: 'draft', run: `active: ${BOX}` });
+      w.log('S-1', start);
+    }),
+  );
+  await at('2026-03-01T00:02:00Z', () =>
+    storeWrite(ctx, { message: 'refine: write', ...flow }, (w) =>
+      w.state('S-1', { status: 'in_refinement', run: `active: ${BOX}` }),
+    ),
+  );
+  await at('2026-03-01T00:03:00Z', () =>
+    storeWrite(ctx, { message: 'refine: end', ...flow }, (w) => {
+      w.state('S-1', { status: 'refined', run: 'idle' });
+      w.log('S-1', { at: '2026-03-01T00:03:00Z', event: 'flow_end', ended: 'stop', status: 'refined', commits: [] });
+    }),
+  );
+  const list = items(ctx, ['S-1']);
+  const timeline = statusTimeline(itemLogs(ctx, list).get('S-1') ?? [], itemCommits(ctx, list).get('S-1') ?? []);
+  assert.deepEqual(timeline, [
+    { at: '2026-03-01T00:00:00Z', status: 'draft' },
+    { at: '2026-03-01T00:02:00Z', status: 'in_refinement' },
+    { at: '2026-03-01T00:03:00Z', status: 'refined' },
+  ]);
+});
