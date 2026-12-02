@@ -188,13 +188,13 @@ function catFile(ctx, names) {
  * `{ at, status }`. An entry whose status is the same as the one before it is
  * dropped; every other status stays, also within one second.
  *
- * In a second with a commit, every commit of that second stays, in git's
- * order, and the log entries of that second stay out. In a second with no
- * commit, every log entry stays, in file order. A commit's time is in whole
- * seconds, and every store write commits its log entry with the state it
- * sets, at or after the entry's `at`. So the commits of a second hold each
- * state of that second in write order, and a log entry in that second could
- * put an older state after a newer one.
+ * In a second with a commit that has a status, every such commit of that
+ * second stays, in git's order, and the log entries of that second stay out.
+ * In a second with no such commit, every log entry stays, in file order. A
+ * commit's time is in whole seconds, and every store write commits its log
+ * entry with the state it sets, at or after the entry's `at`. So the commits
+ * of a second hold each state of that second in write order, and a log entry
+ * in that second could put an older state after a newer one.
  * @param {Entry[]} log  the item's log entries, in file order
  * @param {Commit[]} commits  the item's commits, oldest first
  * @returns {TimelineEntry[]}
