@@ -35,3 +35,72 @@ test('recordsGit: a read form or a subcommand off the list is not recorded', () 
     assert.equal(recordsGit(args), false, args.join(' '));
   }
 });
+
+test('recordsGit_skips_read_forms_of_state_subcommands: each read form is not recorded, its write form is', () => {
+  /** [a read form, a write form of the same subcommand] */
+  const PAIRS = [
+    [['branch'], ['branch', 'x']],
+    [
+      ['branch', '-a'],
+      ['branch', '-d', 'x'],
+    ],
+    [
+      ['branch', '-vv'],
+      ['branch', '-m', 'x', 'y'],
+    ],
+    [
+      ['branch', '--format=%(refname)'],
+      ['branch', '--set-upstream-to=origin/x'],
+    ],
+    [
+      ['branch', '--merged', 'main'],
+      ['branch', '--unset-upstream'],
+    ],
+    [['tag'], ['tag', 'v1']],
+    [
+      ['tag', '-l', 'v*'],
+      ['tag', '-d', 'v1'],
+    ],
+    [
+      ['tag', '--points-at', 'HEAD'],
+      ['tag', '-a', 'v1', '-m', 'x'],
+    ],
+    [['remote'], ['remote', 'add', 'origin', 'url']],
+    [
+      ['remote', 'show', 'origin'],
+      ['remote', 'set-url', 'origin', 'url'],
+    ],
+    [
+      ['remote', '--verbose'],
+      ['remote', 'remove', 'origin'],
+    ],
+    [
+      ['symbolic-ref', 'HEAD'],
+      ['symbolic-ref', 'HEAD', 'refs/heads/x'],
+    ],
+    [
+      ['symbolic-ref', '--short', 'HEAD'],
+      ['symbolic-ref', '-d', 'HEAD'],
+    ],
+    [
+      ['symbolic-ref', '-q', 'HEAD'],
+      ['symbolic-ref', '-m', 'why', 'HEAD', 'refs/heads/x'],
+    ],
+    [
+      ['config', 'get', 'user.name'],
+      ['config', 'set', 'user.name', 'Ann'],
+    ],
+    [
+      ['-C', 'dir', 'branch'],
+      ['-C', 'dir', 'branch', 'x'],
+    ],
+    [
+      ['-C', 'dir', 'symbolic-ref', 'HEAD'],
+      ['-C', 'dir', 'symbolic-ref', 'HEAD', 'refs/heads/x'],
+    ],
+  ];
+  for (const [read, write] of PAIRS) {
+    assert.equal(recordsGit(read), false, read.join(' '));
+    assert.equal(recordsGit(write), true, write.join(' '));
+  }
+});
