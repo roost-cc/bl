@@ -1,6 +1,7 @@
 /**
- * select.js — the item selection that `list` and `burnup` share (F-150 D1,
- * F-151 D4; commands.md D-433, D-436, D-437).
+ * select.js — the item selection that `list`, `burnup` and `timing` share
+ * (F-150 D1, F-151 D4, F-174 D4; commands.md D-433, D-436, D-437).
+ * `selectTimelines` adds each selected item's status timeline to it.
  *
  * `selectRecords` runs these steps:
  *
@@ -30,6 +31,8 @@
 import { engineRecord } from '../engine/conditions.js';
 import { heldBy } from '../engine/continuation.js';
 import { compileCel } from '../config/check.js';
+import { withLock } from '../lib/lock.js';
+import { itemHistory, statusTimeline } from '../store/history.js';
 import { readState } from '../store/item-json.js';
 import { descendantsOf, graphValues } from '../store/graphs.js';
 import { existingItem, itemDir, itemType, listItems } from '../store/items.js';
@@ -164,4 +167,29 @@ export async function selectRecords(
     );
   if (gates) await withGates(ctx, records);
   return condition == null ? records : records.filter((record) => where(condition, record));
+}
+
+/**
+ * The selected items, closed ones included, each with its log and its status timeline (F-174 D4):
+ * the step that `burnup` and `timing` share. Under the backlog lock, so no store write lands
+ * between the record reads and the history reads, it runs `selectRecords` with no gates and one
+ * `itemHistory` for all the selected items. `timeline` is `statusTimeline`, so a status that a
+ * flow sets between its `flow_start` and its `flow_end` counts from its commit (F-151 Decision A1).
+ * @param {import('../engine/conditions.js').EngineContext} ctx
+ * @param {{ types?: string[] | null, under?: string[] | null, where?: string | null }} selection
+ * @returns {Promise<Array<{ record: Record<string, any>, log: import('../store/history.js').Entry[],
+ *   timeline: import('../store/history.js').TimelineEntry[] }>>}  in selection order
+ */
+export async function selectTimelines(ctx, { types = null, under = null, where: condition = null }) {
+  return await withLock(ctx.backlogDir, async () => {
+    const records = await selectRecords(ctx, { types, under, where: condition, all: true, gates: false });
+    const history = itemHistory(
+      ctx,
+      records.map(({ item_id }) => existingItem(ctx, item_id)),
+    );
+    return records.map((record) => {
+      const { log, commits } = /** @type {{ log: any[], commits: any[] }} */ (history.get(record.item_id));
+      return { record, log, timeline: statusTimeline(log, commits) };
+    });
+  });
 }
