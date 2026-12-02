@@ -146,10 +146,17 @@ function findItem(ctx, created, text) {
 }
 
 /**
- * The `at` of a log entry written now: an ISO 8601 timestamp in UTC, in
- * whole seconds. The flow runner (`engine/runner.js`) stamps its entries with it.
+ * The `at` of a log entry for the time `date`: an ISO 8601 timestamp in UTC,
+ * in whole seconds. The history reader gives a commit's `at` in it too.
+ * @param {Date} date
  */
-export const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+export const atOf = (date) => date.toISOString().replace(/\.\d+Z$/, 'Z');
+
+/**
+ * The `at` of a log entry written now (`atOf`). The flow runner
+ * (`engine/runner.js`) stamps its entries with it.
+ */
+export const now = () => atOf(new Date());
 
 /**
  * The writer `w` of one store write, which stages into `staged`: the
