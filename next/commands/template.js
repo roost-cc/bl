@@ -7,6 +7,8 @@
  *     template's own newlines at its end give one; a value's newlines at
  *     the end stay (`item get --raw`, F-150).
  *   - `records_template`: Mustache renders it once, with `{ records }`.
+ *   - Both views also get `records_json`, the command's records as JSON
+ *     text, so a view can write a whole chart spec (F-174 D1).
  *   - `markdownTable`: a `columns` view as a Markdown table, for a `{{#bl}}`
  *     lambda: no truncation and no styles.
  *
@@ -39,14 +41,17 @@ export async function renderTemplate(view, records, { config, bl }) {
   const options = { partial: config.partial, bl };
   // With `bl`, every render reads one copy: a command that `bl` runs can change `records`.
   const snapshot = bl === undefined ? records : structuredClone(records);
-  if (view.records_template !== undefined) return renderAsync(view.records_template, { records: snapshot }, options);
+  const records_json = JSON.stringify(snapshot);
+  if (view.records_template !== undefined) {
+    return renderAsync(view.records_template, { records: snapshot, records_json }, options);
+  }
   // The template's line endings at its end (`\n` or `\r\n`) give one: the first, or `\n` when it has none.
   const [, template, ending = '\n'] = /** @type {RegExpMatchArray} */ (
     /** @type {string} */ (view.template).match(/^([^]*?)(\r?\n)?(?:\r?\n)*$/)
   );
   let out = '';
   for (const record of snapshot) {
-    const text = await renderAsync(template, /** @type {any} */ (record), options);
+    const text = await renderAsync(template, /** @type {any} */ ({ ...record, records_json }), options);
     out += text.endsWith('\n') ? text : `${text}${ending}`;
   }
   return out;
