@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { spawnFiles, spawnSyncFiles } from './child-stdio.js';
 import { historyFiles, recorded, recordingFor, withRecorder } from './command-history.js';
@@ -74,6 +74,18 @@ test('recorded writes one line per child with the fields of D2 in order, and kee
   assert.equal(modeOf(join(root, day)), 0o700);
   assert.equal(modeOf(join(root, `${day}.jsonl`)), 0o600);
   assert.equal(modeOf(join(root, day, `${line.id}.out`)), 0o600);
+});
+
+test('recorded_restricts_existing_history_paths: existing paths with loose modes get 0700 and 0600', (t) => {
+  t.mock.method(Date, 'now', () => T);
+  const { recorder, root } = backlog();
+  const dir = join(root, '2026-11-13');
+  mkdirSync(dir, { recursive: true });
+  const files = [join(root, '2026-11-13.jsonl'), join(root, '.swept')];
+  for (const file of files) writeFileSync(file, '');
+  for (const path of [root, dir, ...files]) chmodSync(path, files.includes(path) ? 0o644 : 0o755);
+  withRecorder(recorder, () => recorded(['true'], '/', ok));
+  assert.deepEqual([root, dir, ...files].map(modeOf), [0o700, 0o700, 0o600, 0o600]);
 });
 
 test('recorded deletes an empty output file', () => {

@@ -11,7 +11,17 @@
 
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'fs';
 import { basename, delimiter, dirname, join } from 'path';
 import { spawnFiles, spawnSyncFiles } from './child-stdio.js';
 import { ignoresSigterm } from '../test/helpers/ignores-sigterm.js';
@@ -376,6 +386,18 @@ for (const [fn, run] of [
     assert.equal(modeOf(`${base}.err`), 0o600);
     // The stdin file's directory is gone; only the keep directory is left.
     assert.deepEqual(leftovers(), [basename(dirname(base))]);
+  });
+
+  test(`keep_restricts_existing_output_files_sync_and_async: ${fn} gives an existing <base>.out and <base>.err mode 0600`, async () => {
+    const base = join(mkTempDir('bl-child-stdio-keep-'), 'cmd');
+    for (const ext of ['out', 'err']) {
+      writeFileSync(`${base}.${ext}`, 'old');
+      chmodSync(`${base}.${ext}`, 0o644);
+    }
+    await run('sh', ['-c', 'echo out; echo err >&2'], { encoding: 'utf8', keep: base });
+    assert.equal(modeOf(`${base}.out`), 0o600);
+    assert.equal(modeOf(`${base}.err`), 0o600);
+    assert.equal(readFileSync(`${base}.out`, 'utf8'), 'out\n');
   });
 
   test(`${fn} with keep makes no file for an 'inherit' or 'ignore' stream`, async () => {

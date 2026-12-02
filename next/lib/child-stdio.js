@@ -22,6 +22,7 @@ import { spawn, spawnSync } from 'child_process';
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { openOwnerOnly } from './command-history.js';
 
 /** @typedef {import('child_process').SpawnSyncOptions & { keep?: string }} SpawnFilesSyncOptions */
 
@@ -48,7 +49,7 @@ import { join } from 'path';
  * - `options.maxBuffer` is ignored: a file has no buffer to overflow.
  * - `options.keep` (a path without extension, F-175 D2) keeps the output: a
  *   captured stdout goes to `<keep>.out` and a captured stderr to
- *   `<keep>.err`, each made with mode 0600 before the child starts, read back
+ *   `<keep>.err`, each given mode 0600 before the child starts, read back
  *   as above, and left in place. The command history recorder
  *   (`command-history.js`) names these files. The stdin file and the files
  *   of descriptors after stderr stay in the temp directory.
@@ -193,7 +194,7 @@ function stdioFiles(args, options) {
   // A kept output file: `<keep>.out` or `<keep>.err`, owner-only (history.md, "Secrets").
   const keptFile = (ext) => {
     const path = `${keep}.${ext}`;
-    const fd = openSync(path, 'w', 0o600);
+    const fd = openOwnerOnly(path, 'w');
     opened.push(fd);
     kept.push(path);
     return { path, fd };

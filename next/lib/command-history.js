@@ -14,11 +14,12 @@
  *   2026-11-13.jsonl          that day's history lines (mode 0600)
  *   2026-11-13/<id>.out       stdout of one recorded command (mode 0600)
  *   2026-11-13/<id>.err       stderr of one recorded command (mode 0600)
- *   .swept                    the time of the last sweep
+ *   .swept                    the time of the last sweep (mode 0600)
  * ```
  *
- * The day directories have mode 0700. An empty output file is deleted after
- * the child exits.
+ * The history directory and the day directories have mode 0700. Each path
+ * gets its mode also when it already exists with another. An empty output
+ * file is deleted after the child exits.
  *
  * **The id** is `<start time, ISO 8601 UTC>-<bl pid>-<nn>`, for example
  * `2026-11-13T22:41:07.123Z-48211-00`. `nn` counts the commands this process
@@ -72,7 +73,18 @@
  */
 
 import { AsyncLocalStorage } from 'async_hooks';
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import {
+  chmodSync,
+  closeSync,
+  fchmodSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from 'fs';
 import { join } from 'path';
 
 /** The history's directory, relative to the backlog clone. */
@@ -145,7 +157,7 @@ export function recorded(argv, cwd, spawn) {
     throw new Error('backlog.yaml: history.keep_days is not set');
   }
   const root = join(recorder.backlogDir, HISTORY_DIR);
-  mkdirSync(root, { recursive: true, mode: 0o700 });
+  ownerOnlyDir(root);
   const { id, started } = nextId();
   if (!recorder.swept) {
     recorder.swept = true;
@@ -153,7 +165,7 @@ export function recorded(argv, cwd, spawn) {
   }
   const day = id.slice(0, 10);
   const dir = join(root, day);
-  mkdirSync(dir, { mode: 0o700, recursive: true });
+  ownerOnlyDir(dir);
   const base = join(dir, id);
 
   const finish = (r) => {
@@ -169,7 +181,7 @@ export function recorded(argv, cwd, spawn) {
       ms: Date.now() - started,
     };
     if (items.length > 0) line.items = items;
-    appendFileSync(join(root, `${day}.jsonl`), `${JSON.stringify(line)}\n`, { mode: 0o600 });
+    writeOwnerOnly(join(root, `${day}.jsonl`), 'a', `${JSON.stringify(line)}\n`);
     return r;
   };
   const failed = (e) => {
@@ -266,5 +278,46 @@ function sweep(root, keepDays, now) {
       rmSync(join(root, name), { recursive: true, force: true });
     }
   }
-  writeFileSync(stamp, `${new Date(now).toISOString()}\n`, { mode: 0o600 });
+  writeOwnerOnly(stamp, 'w', `${new Date(now).toISOString()}\n`);
+}
+
+/**
+ * Open `path` with `flags` and give it mode 0600, also when it already
+ * existed with another mode (history.md, "Secrets"). The kept output files of
+ * `child-stdio.js` are opened through it too.
+ * @param {string} path
+ * @param {string} flags  `openSync`'s flags
+ * @returns {number}  the descriptor
+ */
+export function openOwnerOnly(path, flags) {
+  const fd = openSync(path, flags, 0o600);
+  try {
+    fchmodSync(fd, 0o600);
+  } catch (e) {
+    closeSync(fd);
+    throw e;
+  }
+  return fd;
+}
+
+/** Make the directory `path` and its parents, and give it mode 0700, also when it existed. */
+function ownerOnlyDir(path) {
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  chmodSync(path, 0o700);
+}
+
+/**
+ * Write `text` to `path` in one write, with mode 0600, also when the file
+ * existed with another mode: `flags` `'a'` appends, `'w'` replaces.
+ * @param {string} path
+ * @param {'a' | 'w'} flags
+ * @param {string} text
+ */
+function writeOwnerOnly(path, flags, text) {
+  const fd = openOwnerOnly(path, flags);
+  try {
+    writeSync(fd, text);
+  } finally {
+    closeSync(fd);
+  }
 }
