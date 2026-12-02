@@ -156,20 +156,22 @@ export function itemHistory(ctx, items) {
 
 /**
  * The text of each object of `names` (`<rev>:<path>`), in their order, or
- * `null` for one that is not there: one `git cat-file --batch`.
+ * `null` for one that is not there: one `git cat-file --batch -Z`. A NUL ends
+ * each request and each reply line, because a path may hold a newline and
+ * never holds a NUL.
  * @param {StoreContext} ctx
  * @param {string[]} names
  * @returns {Array<string | null>}
  */
 function catFile(ctx, names) {
   const out = /** @type {Buffer} */ (
-    gitOutput(ctx, ['cat-file', '--batch'], names.map((name) => `${name}\n`).join(''))
+    gitOutput(ctx, ['cat-file', '--batch', '-Z'], names.map((name) => `${name}\0`).join(''))
   );
-  // Each reply is `<oid> <type> <size>`, a newline, `size` bytes and a
-  // newline, or `<object> missing` and a newline (`git help cat-file`).
+  // Each reply is `<oid> <type> <size>`, a NUL, `size` bytes and a NUL, or
+  // `<object> missing` and a NUL (`git help cat-file`, `-Z`).
   let at = 0;
   return names.map(() => {
-    const end = out.indexOf(0x0a, at);
+    const end = out.indexOf(0x00, at);
     const header = out.toString('utf8', at, end);
     at = end + 1;
     if (header.endsWith(' missing')) return null;

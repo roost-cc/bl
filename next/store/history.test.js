@@ -183,6 +183,42 @@ test('itemCommits decodes quoted paths and preserves subject separators', async 
   );
 });
 
+test('itemHistory keeps status and log for a type directory with a newline', async () => {
+  // Each type directory holds a character that a framing of git's input or output could take for
+  // its own: the item's commits keep their status and its log is read, for each.
+  const dirs = [
+    'sto\nries',
+    'sto\rries',
+    'sto\tries',
+    ' stories ',
+    'sto"ries',
+    'sto ries missing',
+    'st*ries',
+    'sto[r]ies',
+  ];
+  for (const dir of dirs) {
+    const ctx = engineBacklog({}, undefined, undefined, { 'config/items/story.yaml': `dir: ${JSON.stringify(dir)}\n` });
+    await draftStory(ctx, '2026-03-01T00:00:00Z');
+    await at('2026-03-02T00:00:00Z', () =>
+      storeWrite(ctx, { message: 'chore: refine' }, (w) => w.state('S-1', { status: 'refined', run: 'idle' })),
+    );
+    const [item] = items(ctx, ['S-1']);
+    assert.ok(item.path.startsWith(`${dir}/`), JSON.stringify(dir));
+    const history = itemHistory(ctx, [item]).get('S-1');
+    assert.deepEqual(
+      history?.commits.map(({ status }) => status),
+      ['draft', 'refined'],
+      JSON.stringify(dir),
+    );
+    assert.deepEqual(history?.log, itemLogs(ctx, [item]).get('S-1'), JSON.stringify(dir));
+    assert.deepEqual(
+      history?.log.map(({ event }) => event),
+      ['created'],
+      JSON.stringify(dir),
+    );
+  }
+});
+
 test('a state.json in a commit that is not JSON is an error that names the commit and the file', async () => {
   const ctx = engineBacklog();
   const dir = join(ctx.backlogDir, 'stories', 'S1-legacy');
