@@ -67,6 +67,15 @@ import { readRunState } from './run-state.js';
  */
 
 /**
+ * Whether the record's status is terminal for its type (D-65): the record's
+ * `closed`. A type with no flow has no terminal status.
+ * @param {FlowSet} flowSet
+ * @param {{ type: string, status: string }} record
+ * @returns {boolean}
+ */
+const isTerminal = (flowSet, { type, status }) => flowSet.flows[type]?.terminal.includes(status) ?? false;
+
+/**
  * F-148's record of an item with `closed` and the run state as `bl` reads it
  * (Decision A5). An item type with no flow has no terminal status, so its
  * items are never `closed`.
@@ -83,7 +92,7 @@ export function engineRecord(ctx, flowSet, record) {
   return {
     ...record,
     run: readRunState(ctx, record.item_id, state),
-    closed: flowSet.flows[record.type]?.terminal.includes(record.status) ?? false,
+    closed: isTerminal(flowSet, record),
   };
 }
 
@@ -99,10 +108,9 @@ export function engineRecord(ctx, flowSet, record) {
  * @returns {Promise<boolean>}
  */
 export async function statusHas(ctx, record, property) {
+  if (property === 'closed') return isTerminal(ctx.flowSet, record);
   const flow = ctx.flowSet.flows[record.type];
-  if (flow === undefined) return false;
-  if (property === 'closed') return flow.terminal.includes(record.status);
-  if (!Object.hasOwn(flow.properties, property)) return false;
+  if (flow === undefined || !Object.hasOwn(flow.properties, property)) return false;
   return (await bindConditions(ctx, record.item_id).evaluate(flow.properties[property], record)) === true;
 }
 
