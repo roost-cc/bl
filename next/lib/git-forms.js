@@ -63,7 +63,8 @@ export const GIT_STATE = new Set([
  * it looks for a read form, so `branch --sort=refname` is the read `branch`
  * and `config --name-only --list` is the read `config --list`. An option in
  * `valued` takes the next word as its value unless it has `=value`
- * (`--sort refname`).
+ * (`--sort refname`). Short flags written as one word (`-av`) are left out
+ * too.
  * @type {Record<string, { flags: Set<string>, valued: Set<string> }>}
  */
 export const GIT_LIST_OPTIONS = {
@@ -123,7 +124,8 @@ export const GIT_LIST_OPTIONS = {
  * The read forms of subcommands in `GIT_STATE`, as the subcommand and its
  * next word after the `GIT_LIST_OPTIONS`: `git worktree list` changes
  * nothing. An option word is matched without its `=value`
- * (`branch --contains=main` is `branch --contains`). Only an option that
+ * (`branch --contains=main` is `branch --contains`), and `tag -n<num>` is
+ * `tag -n`. Only an option that
  * makes git list or read whatever follows is here.
  */
 export const GIT_READS = new Set([
@@ -190,7 +192,8 @@ export function recordsGit(args) {
   const sub = args[i];
   if (sub === undefined || !GIT_STATE.has(sub)) return false;
   const words = withoutListOptions(sub, args.slice(i + 1));
-  return !GIT_READS.has(`${sub} ${words[0]?.split('=')[0]}`) && !GIT_READ_COMMANDS.has([sub, ...words].join(' '));
+  const form = words[0]?.split('=')[0].replace(/^-n\d+$/, '-n');
+  return !GIT_READS.has(`${sub} ${form}`) && !GIT_READ_COMMANDS.has([sub, ...words].join(' '));
 }
 
 /**
@@ -208,7 +211,16 @@ function withoutListOptions(sub, words) {
     if (word === '--') return [...kept, ...words.slice(j)];
     const name = word.split('=')[0];
     if (valued.has(name)) j += word.includes('=') ? 0 : 1;
-    else if (!flags.has(name)) kept.push(word);
+    else if (!flags.has(name) && !isFlagBundle(word, flags)) kept.push(word);
   }
   return kept;
 }
+
+/**
+ * Whether `word` is short flags written as one word, each in `flags`
+ * (`branch -av` is `branch -a -v`).
+ * @param {string} word
+ * @param {Set<string>} flags
+ */
+const isFlagBundle = (word, flags) =>
+  /^-[a-zA-Z]{2,}$/.test(word) && [...word.slice(1)].every((c) => flags.has(`-${c}`));

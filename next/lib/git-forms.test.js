@@ -174,6 +174,19 @@ test('recordsGit_skips_read_forms_with_output_options: a listing option keeps a 
       ['tag', '-f', 'v1'],
     ],
     [
+      ['tag', '-n3', '-l', 'v*'],
+      ['tag', '-a', 'v1', '-m', 'x'],
+    ],
+    // Short flags written as one word.
+    [
+      ['branch', '-av'],
+      ['branch', '-vq', 'x'],
+    ],
+    [
+      ['branch', '-rvv', '--merged', 'main'],
+      ['branch', '-rv', '-D', 'origin/x'],
+    ],
+    [
       ['config', '--name-only', '--list'],
       ['config', '--name-only', 'user.name', 'Ann'],
     ],
