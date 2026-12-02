@@ -8,6 +8,9 @@
  *     (`derive.js`, D-65), and `run` as `readRunState` reads it, so a crashed
  *     item reads `interrupted: <box>` (D-50). Every record that a condition
  *     reads comes through it, so the rule is in one place.
+ *   - `statusHas(ctx, record, property)` is the one reader of a status
+ *     property (D-64; F-174 D4): `closed` as `engineRecord` derives it, any
+ *     other property by the flow's `properties` (D-40).
  *   - `bindConditions(ctx, id)` evaluates CEL for the item `id`: `item(id)`
  *     and `children(type)` give records through `engineRecord`, the item
  *     whose flow runs as its current record (`itemRecord`), and
@@ -82,6 +85,25 @@ export function engineRecord(ctx, flowSet, record) {
     run: readRunState(ctx, record.item_id, state),
     closed: flowSet.flows[record.type]?.terminal.includes(record.status) ?? false,
   };
+}
+
+/**
+ * Whether the record's status has the status property `property` (D-64; F-174 D4): the one reader
+ * of a status property. `closed` is true when the status is terminal for the record's type, as
+ * `engineRecord` derives it (D-65). Any other property is the type's `properties[property]` (D-40)
+ * over the record, true only for the value `true`. A property that the flow leaves out matches no
+ * status, and a type with no flow has no property.
+ * @param {EngineContext} ctx
+ * @param {ItemRecord} record  a record of `recordReader`; its `status` is the one read
+ * @param {string} property  for example `closed` or `started`
+ * @returns {Promise<boolean>}
+ */
+export async function statusHas(ctx, record, property) {
+  const flow = ctx.flowSet.flows[record.type];
+  if (flow === undefined) return false;
+  if (property === 'closed') return flow.terminal.includes(record.status);
+  if (!Object.hasOwn(flow.properties, property)) return false;
+  return (await bindConditions(ctx, record.item_id).evaluate(flow.properties[property], record)) === true;
 }
 
 /**

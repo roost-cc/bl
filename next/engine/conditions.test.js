@@ -23,7 +23,7 @@ import { noReplayPath, replayEnv } from '../test/helpers/replay.js';
 import { ALLOWED_SIGNERS_PATHS, blSign, editDocument, keyPair, signingBacklog } from '../test/helpers/signing.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { snapshot } from '../steps/worktrees.js';
-import { bindConditions, engineRecord } from './conditions.js';
+import { bindConditions, engineRecord, statusHas } from './conditions.js';
 
 const BOX = 'deliver/self_check/test_unit';
 
@@ -70,6 +70,23 @@ test('engineRecord: closed for a story in done and superseded, not in in_progres
     assert.equal(engineRecord(ctx, ctx.flowSet, read('S-3')).run, `active: ${BOX}`, 'a live invocation');
   } finally {
     held.release();
+  }
+});
+
+test("statusHas: closed for the type's terminal statuses; started by the uTop story flow's expression; false for a property the flow leaves out and for a type with no flow", async () => {
+  const ctx = await backlog();
+  const read = recordReader(ctx);
+  const [done, superseded, active] = ['S-1', 'S-2', 'S-3'].map(read);
+  const has = (/** @type {any} */ record, /** @type {string} */ property) => statusHas(ctx, record, property);
+  assert.deepEqual(await Promise.all([done, superseded, active].map((r) => has(r, 'closed'))), [true, true, false]);
+  assert.deepEqual(await Promise.all([done, superseded, active].map((r) => has(r, 'started'))), [false, false, true]);
+  assert.equal(await has({ ...done, status: 'implemented' }, 'started'), true, 'a status in the expression');
+  assert.equal(await has({ ...done, status: 'draft' }, 'started'), false);
+  assert.equal(await has({ ...done, status: 'draft' }, 'in_scope'), true);
+  assert.equal(await has(active, 'approved'), false, 'the story flow has no approved property');
+  assert.equal(await has(active, 'constructor'), false, 'a name of Object.prototype');
+  for (const property of ['closed', 'started']) {
+    assert.equal(await has({ ...done, type: 'no_flow' }, property), false, `no flow: ${property}`);
   }
 });
 
