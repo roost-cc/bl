@@ -1,7 +1,7 @@
 /**
  * command-history.test.js — the command history recorder (F-175 D2, D5,
  * S-1765): ids, lines, output files and their modes, the item context, the
- * sweep and `readHistory`.
+ * sweep and `historyFiles`.
  */
 
 import { test } from 'node:test';
@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { spawnFiles, spawnSyncFiles } from './child-stdio.js';
-import { readHistory, recorded, recordingFor, withRecorder } from './command-history.js';
+import { historyFiles, recorded, recordingFor, withRecorder } from './command-history.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
 const BL = ['bl', 'run', 'F-1'];
@@ -306,47 +306,15 @@ test('the sweep runs once per withRecorder, and leaves files it does not know', 
   assert.ok(existsSync(join(root, 'notes.txt')));
 });
 
-test('readHistory gives [] without a history directory', () => {
-  assert.deepEqual(readHistory(backlog().backlogDir), []);
-});
-
-test('readHistory gives every line of the day files, in date and file order', () => {
+test('historyFiles gives [] without a history directory, and each day file path and text in date order', () => {
   const { backlogDir, root } = backlog();
+  assert.deepEqual(historyFiles(backlogDir), []);
   mkdirSync(join(root, '2026-11-14'), { recursive: true });
-  writeFileSync(join(root, '2026-11-14.jsonl'), '{"id":"c"}\n');
-  writeFileSync(join(root, '2026-11-13.jsonl'), '{"id":"b"}\n{"id":"a"}\n');
+  writeFileSync(join(root, '2026-11-14.jsonl'), 'c\n');
+  writeFileSync(join(root, '2026-11-13.jsonl'), 'b\na\n');
   writeFileSync(join(root, '.swept'), '2026-11-14T00:00:00.000Z\n');
-  assert.deepEqual(
-    readHistory(backlogDir).map((l) => l.id),
-    ['b', 'a', 'c'],
-  );
-});
-
-test('readHistory names the file and line of a line that is not a JSON object', () => {
-  for (const bad of ['not json', '[1]', '"text"', 'null', '']) {
-    const { backlogDir, root } = backlog();
-    mkdirSync(root, { recursive: true });
-    const file = join(root, '2026-11-13.jsonl');
-    writeFileSync(file, `{"id":"a"}\n${bad}\n{"id":"b"}\n`);
-    assert.throws(() => readHistory(backlogDir), { message: `${file}:2: the history line is not a JSON object` }, bad);
-  }
-});
-
-test('readHistory reads the lines that recorded writes', () => {
-  const { recorder, backlogDir } = backlog();
-  withRecorder(recorder, () => recordingFor(['S-9'], () => recorded(['git', 'add', 'x'], '/repo', ok)));
-  const [line] = readHistory(backlogDir);
-  assert.deepEqual(
-    { ...line, id: undefined, ms: undefined },
-    {
-      id: undefined,
-      bl: BL,
-      cwd: '/repo',
-      argv: ['git', 'add', 'x'],
-      exit: 0,
-      signal: null,
-      ms: undefined,
-      items: ['S-9'],
-    },
-  );
+  assert.deepEqual(historyFiles(backlogDir), [
+    { path: join(root, '2026-11-13.jsonl'), text: 'b\na\n' },
+    { path: join(root, '2026-11-14.jsonl'), text: 'c\n' },
+  ]);
 });

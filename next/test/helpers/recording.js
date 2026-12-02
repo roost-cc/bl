@@ -1,7 +1,11 @@
 // Run code with the command history recorder on (F-175 D2, D3), for the tests
 // that check which children a module records.
-import { readHistory, withRecorder } from '../../lib/command-history.js';
+import { withRecorder } from '../../lib/command-history.js';
+import { readHistory } from '../../store/history.js';
 import { mkTempDir } from './tempdir.js';
+
+// The store's checked reader, for a test of `lib/`, which may not import the store.
+export { readHistory };
 
 /**
  * Run `fn` inside `withRecorder` for a fresh backlog directory, with

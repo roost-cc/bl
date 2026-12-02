@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "history-line.schema.json",
+  "title": "One line of the command history",
+  "description": "A command history line: one recorded child (history.md, \"Command history\"; F-175 D2). `lib/command-history.js` writes it after the child exits; `store/history.js` reads it for `bl history --commands`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "bl", "cwd", "argv", "exit", "signal", "ms"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z-\\d+-\\d{2}$",
+      "description": "`<start time, ISO 8601 UTC>-<bl pid>-<nn>` (D-803)."
+    },
+    "bl": { "type": "array", "items": { "type": "string" }, "description": "The top-level `bl` argv." },
+    "cwd": { "type": "string", "description": "The child's working directory." },
+    "argv": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string" },
+      "description": "The command; a shell line is `[\"sh\", \"-c\", <line>]`."
+    },
+    "exit": {
+      "type": ["integer", "null"],
+      "description": "The exit status; null when the child could not start or a signal ended it."
+    },
+    "signal": { "type": ["string", "null"], "description": "The signal that ended the child, or null." },
+    "ms": { "type": "integer", "minimum": 0, "description": "The wall time in milliseconds." },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "The ids of the items the command worked for (F-175 Decision A1); left out when there are none."
+    }
+  }
+}

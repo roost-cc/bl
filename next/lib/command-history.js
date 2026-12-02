@@ -58,7 +58,8 @@
  * child starts.
  *
  * **Reading the history.** There is no verb for the whole history (D-804);
- * `readHistory` serves `bl history <id> --commands`. A reader opens the files
+ * `historyFiles` serves `bl history <id> --commands`, through `readHistory`
+ * of `store/history.js`, which checks each line. A reader opens the files
  * with `jq`, `grep` and `cat`:
  *
  * - `jq -c 'select(.exit != 0)' .bl/history/2026-11-13.jsonl` lists failed commands;
@@ -187,14 +188,13 @@ export function recorded(argv, cwd, spawn) {
 }
 
 /**
- * Every line of the history of `backlogDir`, parsed: the day files in date
- * order, each file's lines in file order. No history directory gives `[]`.
+ * The day files of the history of `backlogDir`, in date order: each one's
+ * path and text. No history directory gives `[]`. The store parses and
+ * checks the lines (`readHistory` in `store/history.js`).
  * @param {string} backlogDir
- * @returns {HistoryLine[]}
- * @throws {Error} naming the file and the line number of a line that is not
- *   a JSON object
+ * @returns {{ path: string, text: string }[]}
  */
-export function readHistory(backlogDir) {
+export function historyFiles(backlogDir) {
   const root = join(backlogDir, HISTORY_DIR);
   let names;
   try {
@@ -203,26 +203,13 @@ export function readHistory(backlogDir) {
     if (e.code === 'ENOENT') return [];
     throw e;
   }
-  const lines = [];
-  for (const name of names.filter((n) => DAY_ENTRY.exec(n)?.[2]).sort()) {
-    const file = join(root, name);
-    const texts = readFileSync(file, 'utf8').split('\n');
-    // A file's last line ends in a newline, so the last piece is empty.
-    if (texts.at(-1) === '') texts.pop();
-    texts.forEach((text, i) => {
-      let value;
-      try {
-        value = JSON.parse(text);
-      } catch {
-        value = null;
-      }
-      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-        throw new Error(`${file}:${i + 1}: the history line is not a JSON object`);
-      }
-      lines.push(value);
+  return names
+    .filter((n) => DAY_ENTRY.exec(n)?.[2])
+    .sort()
+    .map((name) => {
+      const path = join(root, name);
+      return { path, text: readFileSync(path, 'utf8') };
     });
-  }
-  return lines;
 }
 
 /**

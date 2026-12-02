@@ -4,7 +4,7 @@
  *
  * - `itemLogs(ctx, items)` gives each item's log, through `readJsonl`.
  * - `itemCommands(ctx, items)` gives each item's lines of the command history
- *   (F-175 D6), through `readHistory`.
+ *   (F-175 D6), through `readHistory`, which checks each line.
  * - `itemHistory(ctx, items)` gives each item's commits, oldest first, with
  *   their trailers and the status in each commit's `state.json` (Decision
  *   A1), and its log from the same backlog state. It starts two git children
@@ -24,10 +24,11 @@
 
 import { checkValue } from '../config/check.js';
 import { describeExit, git } from '../lib/child.js';
-import { readHistory } from '../lib/command-history.js';
+import { historyFiles } from '../lib/command-history.js';
 import { TRAILER } from './commit.js';
 import { jsonFile, STATE, throwFaults } from './item-json.js';
-import { jsonlEntries, LOG, readJsonl, STATE_EVENTS } from './jsonl.js';
+import { jsonlEntries, jsonlFile, LOG, readJsonl, STATE_EVENTS } from './jsonl.js';
+import HISTORY_LINE_SCHEMA from './schemas/history-line.schema.json' with { type: 'json' };
 import { atOf } from './write.js';
 
 /**
@@ -86,6 +87,23 @@ const FORMAT = `--format=%x00${FIELDS.join('%x00')}`;
  * @returns {Map<string, Entry[]>}  item id → its entries
  */
 export const itemLogs = (ctx, items) => new Map(items.map((item) => [item.id, readJsonl(ctx, item, LOG)]));
+
+/**
+ * Every line of the command history of `backlogDir`: the day files in date
+ * order (`historyFiles`), each file's lines in file order. Each line is
+ * checked against `schemas/history-line.schema.json`; a line that is not
+ * JSON or fails the check is an error that names the file, the line and
+ * each fault. No history gives `[]`.
+ * @param {string} backlogDir
+ * @returns {HistoryLine[]}
+ */
+export function readHistory(backlogDir) {
+  return historyFiles(backlogDir).flatMap(({ path, text }) => {
+    const { faults, entries } = jsonlFile(text, (line) => checkValue(HISTORY_LINE_SCHEMA, line));
+    throwFaults(path, faults);
+    return /** @type {HistoryLine[]} */ (entries);
+  });
+}
 
 /**
  * Each item's lines of the command history (F-175 D6): the lines of

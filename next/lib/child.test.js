@@ -19,7 +19,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, 
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { spawnSyncFiles } from './child-stdio.js';
-import { readHistory, withRecorder } from './command-history.js';
+import { withRecorder } from './command-history.js';
 import {
   BL_PATH,
   describeExit,
@@ -33,7 +33,7 @@ import {
   SIGKILL_AFTER_MS,
 } from './child.js';
 import { ignoresSigterm } from '../test/helpers/ignores-sigterm.js';
-import { recording } from '../test/helpers/recording.js';
+import { readHistory, recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
 const CHILD = fileURLToPath(new URL('./child.js', import.meta.url));
