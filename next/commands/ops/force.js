@@ -31,6 +31,7 @@ import { checkState, readState, STATE, throwFaults } from '../../store/item-json
 import { existingItem } from '../../store/items.js';
 import { now, storeWrite } from '../../store/write.js';
 import LOG_ENTRY_SCHEMA from '../../store/schemas/log-entry.schema.json' with { type: 'json' };
+import { ITEM_ID } from '../args.js';
 
 const { applyOperation, getValueByPointer } = jsonPatch;
 
@@ -57,7 +58,7 @@ function scalar(text) {
 /** @type {import('./index.js').Op} */
 export const force = {
   args: {
-    id: { help: 'the item' },
+    ...ITEM_ID,
     path: { help: 'the JSON Pointer into state.json, for example /status or /counters/<name>/threshold' },
     value: { help: 'one YAML scalar, for example done or 6; null deletes the value at the path' },
     note: { nargs: '?', help: 'why, in prose' },

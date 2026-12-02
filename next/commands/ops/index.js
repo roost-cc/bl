@@ -8,10 +8,13 @@
 
 import { allow } from './allow.js';
 import { capacity } from './capacity.js';
+import { flow } from './flow.js';
 import { force } from './force.js';
 import { item } from './item.js';
 import { list } from './list.js';
+import { next } from './next.js';
 import { outcome } from './outcome.js';
+import { rank } from './rank.js';
 import { resume } from './resume.js';
 import { session } from './session.js';
 import { sign } from './sign.js';
@@ -37,7 +40,8 @@ import { watch } from './watch.js';
  * @typedef {object} Op
  * @property {Record<string, Record<string, unknown>>} args  the option as it is
  *   typed (`--limit`, or a positional's name) → the options of `argparse`'s
- *   `add_argument`, by their own names (D-424)
+ *   `add_argument`, by their own names (D-424), and `complete: 'item'` on an argument whose value
+ *   is an item id, which `bl-complete` completes and `addArgs` removes (F-171 D4)
  * @property {Record<string, OpAction>} [actions]  action name → the action, each with a parser of
  *   its own after the op's `args`; `run` gets the action's name as `args.action` (F-150 D2)
  * @property {Record<string, unknown>} schema  the JSON Schema of one output record (D-461)
@@ -56,4 +60,19 @@ import { watch } from './watch.js';
  */
 
 /** @type {Readonly<Record<string, Op>>} op name → op */
-export const OPS = Object.freeze({ allow, capacity, force, item, list, outcome, resume, session, sign, stop, watch });
+export const OPS = Object.freeze({
+  allow,
+  capacity,
+  flow,
+  force,
+  item,
+  list,
+  next,
+  outcome,
+  rank,
+  resume,
+  session,
+  sign,
+  stop,
+  watch,
+});

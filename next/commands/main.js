@@ -2,7 +2,8 @@
  * main.js — the process start of `bl-next` (F-136 D8, F-138 D3).
  *
  * It finds the backlog and loads the configuration once, before any work,
- * then runs the start checks and builds the flow set (F-139 D5 step 6). A
+ * then runs the start checks and builds the flow set (F-139 D5 step 6), all
+ * through `start` (`start.js`, F-171 D4). A
  * configuration fault, or a fault of the flow set, stops it with one line per
  * fault and a line that names `bl-validate` (D-423). It then parses the
  * arguments and runs the command through `dispatch.js`, and prints the op's
@@ -17,13 +18,11 @@
 
 import { exitOnSignal } from '../lib/signal-exit.js';
 import { ConfigurationFaults } from '../config/check.js';
-import { findBacklogRoot, operatorDir } from '../config/files.js';
-import { KINDS } from '../config/kinds.js';
-import { loadConfiguration } from '../config/load.js';
-import { buildFlowSet, checkAgentBoxes, checkRankGraph, shopSteps, STEPS } from '../engine/flow-set.js';
-import { blIn, CommandFailed, dispatch, entryArgFaults, PROG, startFaults } from './dispatch.js';
+import { STEPS } from '../engine/flow-set.js';
+import { blIn, CommandFailed, dispatch, PROG } from './dispatch.js';
 import { OPS } from './ops/index.js';
 import { writeOutput } from './output.js';
+import { start } from './start.js';
 import { captureTmuxWindowId, updateTabTitle } from './tab-title.js';
 
 /** The last line of a configuration fault report (D-423). */
@@ -55,34 +54,17 @@ export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
   // Ctrl+C and SIGTERM end bl-next with 130 and 143 through `process.exit`,
   // so its `exit` listeners run (signal-exit.js).
   exitOnSignal();
-  let backlogDir;
-  let config;
-  let flowSet;
-  let catalogue;
+  let started;
   try {
-    backlogDir = findBacklogRoot();
-    config = loadConfiguration({ backlogDir, operatorDir: operatorDir(), kinds: KINDS });
-    const faults = startFaults(config, ops);
-    if (faults.length > 0) throw new ConfigurationFaults(faults, backlogDir);
-    // The shop's steps are ordinary entries of the catalogue (F-140 D6). A
-    // `steps.` name cannot clash with a code step's name.
-    catalogue = Object.freeze({ ...steps, ...shopSteps(config) });
-    flowSet = buildFlowSet(config, catalogue, backlogDir);
-    // A rank box needs the rank graph (F-140 D8), and an agent box the names it gives (F-141 D5);
-    // only the flow set says which boxes there are, and which entry options (F-152 D6).
-    const boxFaults = [
-      ...checkRankGraph({ backlogDir, config }, flowSet),
-      ...checkAgentBoxes(config, flowSet),
-      ...entryArgFaults(config, flowSet),
-    ];
-    if (boxFaults.length > 0) throw new ConfigurationFaults(boxFaults, backlogDir);
+    started = start({ ops, steps });
   } catch (error) {
     process.stderr.write(
       error instanceof ConfigurationFaults ? `${error.message}\n${DOES_NOT_LOAD}\n` : `${PROG}: ${error.message}\n`,
     );
     return 1;
   }
-  const context = { config, backlogDir, flowSet, catalogue, ops, bl: undefined };
+  const { config } = started;
+  const context = { ...started, ops, bl: undefined };
   // A step's prompt runs its {{#bl}} lines in this process, as a view does (F-141 D5).
   context.bl = blIn(context, []);
   const exit = ({ status, stdout, stderr }) => {

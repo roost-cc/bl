@@ -136,7 +136,7 @@ export function entryArgs(name, flowSet) {
       },
     ]),
   );
-  return { id: { id: { help: help('the item', entries) } }, options };
+  return { id: { id: { help: help('the item', entries), complete: 'item' } }, options };
 }
 
 /**

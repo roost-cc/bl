@@ -99,7 +99,8 @@ function where(expr, record) {
  * @param {Record<string, any>} a
  * @param {Record<string, any>} b
  */
-const byId = (a, b) => (a.id_prefix < b.id_prefix ? -1 : a.id_prefix > b.id_prefix ? 1 : a.id_number - b.id_number);
+export const byId = (a, b) =>
+  a.id_prefix < b.id_prefix ? -1 : a.id_prefix > b.id_prefix ? 1 : a.id_number - b.id_number;
 
 /**
  * `records` ordered by each `--sort` key in turn, as SQL's `ORDER BY a, b`,
@@ -157,11 +158,11 @@ async function gatesOf(ctx, record) {
  * The dependency graph read both ways (D5): each item that has an edge → the
  * items it waits for (`waitsFor`) and the items that wait for it. A
  * self-entry is no edge, so an item with only one has none. A dependency
- * cycle is an error (`acyclic`).
+ * cycle is an error (`acyclic`). `bl next --after` reads it too (F-171 D1).
  * @param {import('../../store/graphs.js').GraphValues} graphs
  * @returns {{ waits: Map<string, string[]>, waitedBy: Map<string, string[]> }}
  */
-function dependencyEdges(graphs) {
+export function dependencyEdges(graphs) {
   /** @type {Map<string, string[]>} */
   const waits = new Map();
   /** @type {Map<string, string[]>} */
@@ -229,9 +230,9 @@ function treeRecords(trees, { waits, waitedBy }, recordOf, order) {
 export const list = {
   args: {
     pattern: { nargs: '?', help: 'only the records whose printed line matches this JavaScript regex' },
-    '--id': { nargs: '+', help: 'only these items, closed or not' },
+    '--id': { nargs: '+', help: 'only these items, closed or not', complete: 'item' },
     '--type': { nargs: '+', help: 'only the items of these types' },
-    '--under': { nargs: '+', help: 'only the items below one of these items, at any depth' },
+    '--under': { nargs: '+', help: 'only the items below one of these items, at any depth', complete: 'item' },
     '--all': { action: 'store_true', help: 'keep closed items too' },
     '--grep': { help: 'only the items whose index.md matches this JavaScript regex' },
     '--no-gate-check': { action: 'store_true', help: 'evaluate no gate; the records have no gates' },
@@ -241,6 +242,7 @@ export const list = {
       nargs: '?',
       const: true,
       help: 'whole dependency trees, depth-first: of the selected items, or the one tree of this item',
+      complete: 'item',
     },
   },
   // The output layer filters by the pattern over the printed line, and highlights its matches (D6, D-469).

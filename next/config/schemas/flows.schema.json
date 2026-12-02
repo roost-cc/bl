@@ -115,7 +115,7 @@
         },
         "args": {
           "type": "object",
-          "description": "The option as it is typed → the options of `argparse`'s `add_argument`, with `sets` and `steps` (D-424; F-152 D4).",
+          "description": "The option as it is typed → the options of `argparse`'s `add_argument`, with `sets` and `steps` (D-424; F-152 D4), and `complete` (F-171 D4).",
           "additionalProperties": {
             "type": "object",
             "properties": {
@@ -129,6 +129,14 @@
                 "minItems": 1,
                 "items": { "type": "string" },
                 "description": "The defined steps where `sets` applies; with none, every box whose step's `with` schema has the property `sets`."
+              },
+              "complete": {
+                "enum": ["item"],
+                "description": "`item`: `bl-complete` completes the option's value with the item ids."
+              },
+              "choices": {
+                "type": "array",
+                "description": "The values that the option takes; `bl-complete` offers them."
               }
             }
           }

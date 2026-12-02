@@ -44,6 +44,7 @@ import { defined } from '../../store/sections.js';
 import { digest, signedText } from '../../store/signatures.js';
 import { now, storeWrite } from '../../store/write.js';
 import LOG_ENTRY_SCHEMA from '../../store/schemas/log-entry.schema.json' with { type: 'json' };
+import { ITEM_ID } from '../args.js';
 import { withItemId } from '../entry.js';
 
 /** The record: the `signature` shape of the log entry schema, with `item_id`. */
@@ -101,7 +102,7 @@ function principalOf(backlogDir, signature, message, wanted) {
 /** @type {import('./index.js').Op} */
 export const sign = {
   args: {
-    id: { help: 'the item' },
+    ...ITEM_ID,
     section: { help: 'the section to sign' },
     '--principal': {
       metavar: 'name',

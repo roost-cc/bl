@@ -25,6 +25,7 @@ import { withLock } from '../../lib/lock.js';
 import { readState } from '../../store/item-json.js';
 import { existingItem } from '../../store/items.js';
 import LOG_ENTRY_SCHEMA from '../../store/schemas/log-entry.schema.json' with { type: 'json' };
+import { ITEM_ID } from '../args.js';
 
 /** The run states, as `readRunState` gives them, that have a box an outcome is for. */
 const AT_A_BOX = ['active', 'interrupted', 'waiting'];
@@ -32,7 +33,7 @@ const AT_A_BOX = ['active', 'interrupted', 'waiting'];
 /** @type {import('./index.js').Op} */
 export const outcome = {
   args: {
-    id: { help: 'the item' },
+    ...ITEM_ID,
     outcome: { choices: [...OUTCOMES], help: 'the outcome of the box in its run state' },
     note: { nargs: '?', help: 'why, in prose' },
   },

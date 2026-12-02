@@ -4,11 +4,16 @@
  * The one place that does this: for an op's declared arguments and actions
  * (`addOpArgs`, F-150 D2), and for a flow entry's `args:` (D-424, F-152 D6),
  * whose `sets` and `steps` are `bl`'s and not `add_argument`'s, so they are
- * removed first (F-152 D4).
+ * removed first (F-152 D4). `complete` is `bl-complete`'s (F-171 D4):
+ * `complete: 'item'` marks an argument whose value is an item id, and it is
+ * removed too.
  */
 
 /** The arguments that every command has after its op's `args` (F-138 D3 step 2). */
 export const COMMAND_ARGS = Object.freeze({ '--json': { action: 'store_true', help: 'print the records as JSON' } });
+
+/** The positional `id` of an op that acts on one item, whose value `bl-complete` completes (F-171 D4). */
+export const ITEM_ID = Object.freeze({ id: Object.freeze({ help: 'the item', complete: 'item' }) });
 
 /**
  * The value of the argument `option` as a JavaScript RegExp with `flags`
@@ -33,12 +38,12 @@ export function regexArg(option, value, flags) {
  * @param {import('argparse').ArgumentParser} parser
  * @param {Record<string, Record<string, unknown>>} args  the option as it is
  *   typed (`--limit`, or a positional's name) → the options of `add_argument`,
- *   with an entry option's `sets` and `steps`
+ *   with an entry option's `sets` and `steps`, and `complete`
  * @returns {Record<string, string>} the option as it is typed → its `dest`
  */
 export function addArgs(parser, args) {
   return Object.fromEntries(
-    Object.entries(args).map(([name, { sets: _sets, steps: _steps, ...options }]) => [
+    Object.entries(args).map(([name, { sets: _sets, steps: _steps, complete: _complete, ...options }]) => [
       name,
       parser.add_argument(name, options).dest,
     ]),

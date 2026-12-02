@@ -25,6 +25,9 @@
  *   7. each flat flow checked, and its `from` and terminal statuses derived
  *      (`derive.js`, D5).
  *
+ * Beside the flat flows, the flow set gives the levels of step 3: each flow and
+ * subflow with its boxes as configured, which `bl flow` reads (F-171 D3).
+ *
  * Each fault names the file and the JSON pointer, as the load's faults do, and
  * `buildFlowSet` throws `ConfigurationFaults` with every fault. An arrow whose
  * target is a fault (steps 4 and 6) is `null` in the flat graph, so the check
@@ -44,7 +47,7 @@ import { takesKey } from './overrides.js';
  * The step catalogue that `bl-next` passes to `buildFlowSet` (D2), with the
  * shop's steps added (F-140 D6), the start checks of the plugin commands, of
  * the stages and of the notifications that `startFaults` adds (F-140 D3, D9), and the start
- * check of the rank graph that `main.js` runs on the flow set (F-140 D8). The layer rule lets `commands/`
+ * check of the rank graph that `start.js` runs on the flow set (F-140 D8). The layer rule lets `commands/`
  * import `engine/` but not `steps/`, so the engine hands them on.
  */
 export { STEPS } from '../steps/index.js';
@@ -132,6 +135,9 @@ const SETTINGS = Object.freeze(['max_box_visits', 'gate_recheck_minutes']);
 /**
  * @typedef {object} FlowSet
  * @property {Record<string, Flow>} flows  item type → its flat flow
+ * @property {{ flows: Record<string, Level>, subflows: Record<string, Level> }} levels
+ *   item type → its flow's level, and subflow name → its level, as step 3 resolves
+ *   them, in configuration order; `bl flow` reads them (F-171 D3)
  * @property {number} maxBoxVisits  the most starts of one box in one invocation (D-115)
  * @property {number} gateRecheckMinutes  how often a suspended process checks its gate (D-21)
  */
@@ -153,8 +159,9 @@ const SETTINGS = Object.freeze(['max_box_visits', 'gate_recheck_minutes']);
 /**
  * @typedef {{ kind: 'step', step: string, defined?: string, with: unknown, after: readonly string[],
  *   gate: readonly GateEntry[] }
- *   | { kind: 'subflow', subflow: string } | { kind: 'none' }} Run  what a box runs;
- *   `none` for a box that resolves to nothing (a fault)
+ *   | { kind: 'subflow', subflow: string, gate: readonly GateEntry[] } | { kind: 'none' }} Run
+ *   what a box runs, with its step gate: a subflow's `step_gates` entries (D-38); `none` for a box
+ *   that resolves to nothing (a fault)
  */
 
 /**
@@ -176,6 +183,8 @@ const SETTINGS = Object.freeze(['max_box_visits', 'gate_recheck_minutes']);
  * @property {'flow'|'subflow'} kind
  * @property {string} name
  * @property {string|undefined} start  a subflow's first box
+ * @property {Record<string, { from: string[], start: string, run_states?: string[], args?: object }>} [entries]
+ *   a flow's entries as the configuration writes them; a subflow has none
  * @property {Map<string, Box>} boxes
  */
 
@@ -346,7 +355,7 @@ export function buildFlowSet(config, catalogue, backlogDir) {
       const { use, with: args = null, after = [] } = def.value;
       return { kind: 'step', step: use, defined: name, with: args, after, gate: [...gateOf(name), ...gateOf(use)] };
     }
-    if (subflows.has(name)) return { kind: 'subflow', subflow: name };
+    if (subflows.has(name)) return { kind: 'subflow', subflow: name, gate: gateOf(name) };
     return undefined;
   };
 
@@ -429,7 +438,14 @@ export function buildFlowSet(config, catalogue, backlogDir) {
     if (start !== undefined && !Object.hasOwn(boxes, start)) {
       fault(def.file, `${def.path}/start`, 'subflow', `'${start}' names no box of the subflow '${name}'`);
     }
-    const level = { kind, name, start, boxes: new Map() };
+    /** @type {Level} */
+    const level = {
+      kind,
+      name,
+      start,
+      ...(kind === 'flow' ? { entries: def.value.entries ?? {} } : {}),
+      boxes: new Map(),
+    };
     for (const [box, value] of Object.entries(boxes)) {
       const path = `${def.path}/steps/${pointerToken(box)}`;
       const arrows = {};
@@ -605,6 +621,7 @@ export function buildFlowSet(config, catalogue, backlogDir) {
   if (faults.length > 0) throw new ConfigurationFaults(faults, backlogDir);
   return {
     flows: flatFlows,
+    levels: { flows: Object.fromEntries(flowLevels), subflows: Object.fromEntries(subflowLevels) },
     maxBoxVisits: /** @type {number} */ (settings.max_box_visits),
     gateRecheckMinutes: /** @type {number} */ (settings.gate_recheck_minutes),
   };

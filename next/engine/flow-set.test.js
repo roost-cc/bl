@@ -167,6 +167,48 @@ test('a step_gates entry for a subflow is an entry gate on its first node only, 
   assert.deepEqual(arrowsOf(a).success, { next: 'outer/inner/a' });
 });
 
+test('the flow set gives the levels: a flow with its configured entries, a subflow box run with its step_gates as gate (F-171 D3)', () => {
+  const set = build(
+    {
+      'flow-set.yaml': SETTINGS,
+      'flows.yaml': {
+        step_gates: { outer: ['1 == 1'], a: ['3 == 3'] },
+        subflows: {
+          outer: {
+            start: 'inner',
+            steps: { inner: { success: { return: 'success' }, failure: { return: 'failure' } } },
+          },
+          inner: { start: 'a', steps: { a: { success: { return: 'success' }, failure: { return: 'failure' } } } },
+        },
+        flows: {
+          story: {
+            initial: 'draft',
+            statuses: { draft: {} },
+            entries: { run: { from: ['draft'], start: 'outer' } },
+            steps: { outer: { success: 'stop', failure: 'stop' } },
+          },
+        },
+      },
+    },
+    { a: step() },
+  );
+  assert.deepEqual(Object.keys(set.levels.flows), ['story']);
+  assert.deepEqual(Object.keys(set.levels.subflows), ['outer', 'inner']);
+  const story = set.levels.flows.story;
+  assert.equal(story.kind, 'flow');
+  assert.deepEqual(story.entries, { run: { from: ['draft'], start: 'outer' } });
+  assert.deepEqual(/** @type {any} */ (story.boxes.get('outer')).run, {
+    kind: 'subflow',
+    subflow: 'outer',
+    gate: ['1 == 1'],
+  });
+  const outer = set.levels.subflows.outer;
+  assert.equal(outer.entries, undefined);
+  assert.equal(outer.start, 'inner');
+  assert.deepEqual(/** @type {any} */ (outer.boxes.get('inner')).run, { kind: 'subflow', subflow: 'inner', gate: [] });
+  assert.deepEqual(/** @type {any} */ (set.levels.subflows.inner.boxes.get('a')).run.gate, ['3 == 3']);
+});
+
 /**
  * One case of flow-config.md's "How a `return` is flattened": the subflow
  * `build` (boxes `compile` and `test`) as `subflow` gives it, called from the
@@ -777,6 +819,21 @@ test('buildFlowSet takes an entry option with sets and steps, and refuses a wron
   ];
   for (const [what, option, lines] of cases) {
     assert.deepEqual(faultLines(optionFlows(/** @type {object} */ (option)), OPTION_STEPS), lines, String(what));
+  }
+  assert.doesNotThrow(
+    () => build(optionFlows({ complete: 'item', choices: ['a', 'b'] }), OPTION_STEPS),
+    "complete: 'item' and a list of choices",
+  );
+  const schemaCases = [
+    // [what, the story's declaration, the start of the one fault line]
+    ['a complete that is not item', { complete: 'nope' }, `${at}/complete: enum`],
+    ['complete: items', { complete: 'items' }, `${at}/complete: enum`],
+    ['choices that are no list', { choices: 'ab' }, `${at}/choices: type`],
+  ];
+  for (const [what, option, start] of schemaCases) {
+    const lines = faultLines(optionFlows(/** @type {object} */ (option)), OPTION_STEPS);
+    assert.equal(lines.length, 1, `${what}:\n${lines.join('\n')}`);
+    assert.ok(lines[0].startsWith(String(start)), `${what}: ${lines[0]}`);
   }
   assert.deepEqual(faultLines(optionFlows(agent, { ...agent, help: 'another help' }), OPTION_STEPS), [
     "config/flows/task.yaml: /flows/task/entries/fix/args/--agent: args: the entry 'fix' declares --agent differently in story.yaml",

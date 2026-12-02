@@ -1,13 +1,39 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkValue } from '../../config/check.js';
-import { canonical, changed, check, empty, kind, merge, names, placeInRank, schema } from './rank.js';
+import { canonical, changed, check, empty, kind, merge, moveInRank, names, placeInRank, schema } from './rank.js';
 
 test('placeInRank puts a node that the chain does not hold first or last, and keeps one that it holds', () => {
   assert.deepEqual(placeInRank(['A', 'B'], 'C', 'first'), { chain: ['C', 'A', 'B'], placed: true });
   assert.deepEqual(placeInRank(['A', 'B'], 'C', 'last'), { chain: ['A', 'B', 'C'], placed: true });
   assert.deepEqual(placeInRank(['A', 'B'], 'B', 'first'), { chain: ['A', 'B'], placed: false });
   assert.deepEqual(placeInRank([], 'C', 'last'), { chain: ['C'], placed: true });
+});
+
+test('moveInRank puts a node first, last, before or after an anchor, moves a node the chain holds, and removes one', () => {
+  const chain = ['A', 'B', 'C'];
+  assert.deepEqual(moveInRank(chain, 'X', { at: 'top' }), ['X', 'A', 'B', 'C']);
+  assert.deepEqual(moveInRank(chain, 'X', { at: 'bottom' }), ['A', 'B', 'C', 'X']);
+  assert.deepEqual(moveInRank(chain, 'X', { before: 'B' }), ['A', 'X', 'B', 'C']);
+  assert.deepEqual(moveInRank(chain, 'X', { after: 'C' }), ['A', 'B', 'C', 'X']);
+  assert.deepEqual(moveInRank(chain, 'C', { at: 'top' }), ['C', 'A', 'B']);
+  assert.deepEqual(moveInRank(chain, 'A', { at: 'bottom' }), ['B', 'C', 'A']);
+  assert.deepEqual(moveInRank(chain, 'C', { before: 'A' }), ['C', 'A', 'B']);
+  assert.deepEqual(moveInRank(chain, 'A', { after: 'B' }), ['B', 'A', 'C']);
+  assert.deepEqual(moveInRank(chain, 'B', { remove: true }), ['A', 'C']);
+  assert.deepEqual(chain, ['A', 'B', 'C'], 'the chain given stays as it was');
+});
+
+test('moveInRank refuses an anchor not in the chain, an anchor equal to the id, and a remove of an id not in the chain', () => {
+  assert.throws(() => moveInRank(['A', 'B'], 'X', { before: 'Z' }), {
+    message: 'Z is not in the rank chain, so X cannot be ranked next to it',
+  });
+  assert.throws(() => moveInRank(['A', 'B'], 'A', { after: 'A' }), {
+    message: 'A cannot be ranked before or after itself',
+  });
+  assert.throws(() => moveInRank(['A', 'B'], 'X', { remove: true }), {
+    message: 'X is not in the rank chain, so it cannot be removed',
+  });
 });
 
 test('the schema takes a list of ids, and refuses other shapes', () => {

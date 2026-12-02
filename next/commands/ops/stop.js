@@ -16,10 +16,11 @@
 import { signalHolder } from '../../lib/lock.js';
 import { info } from '../../lib/stderr.js';
 import { existingItem } from '../../store/items.js';
+import { ITEM_ID } from '../args.js';
 
 /** @type {import('./index.js').Op} */
 export const stop = {
-  args: { id: { help: 'the item' } },
+  args: ITEM_ID,
   // The op gives no records, so no record holds to its schema.
   schema: { not: {} },
   run: ({ id }, ctx) => {

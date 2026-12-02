@@ -107,6 +107,37 @@ export function placeInRank(chain, id, at) {
 }
 
 /**
+ * A place in the chain for `moveInRank` (F-171 D2): first or last, right
+ * before or after an anchor, or out of the chain.
+ * @typedef {{ at: 'top'|'bottom' } | { before: string } | { after: string } | { remove: true }} Place
+ */
+
+/**
+ * The move of `bl rank` (F-171 D2): `id` comes out of the chain, then goes in
+ * first, last, or right before or after the anchor; with `remove`, it stays
+ * out. An anchor that the chain does not hold, an anchor equal to `id`, and a
+ * remove of an id that the chain does not hold are errors that name the id.
+ * @param {Rank} chain
+ * @param {string} id
+ * @param {Place} place
+ * @returns {Rank}
+ */
+export function moveInRank(chain, id, place) {
+  const rest = chain.filter((node) => node !== id);
+  if ('remove' in place) {
+    if (rest.length === chain.length) throw new Error(`${id} is not in the rank chain, so it cannot be removed`);
+    return rest;
+  }
+  if ('at' in place) return place.at === 'top' ? [id, ...rest] : [...rest, id];
+  const anchor = 'before' in place ? place.before : place.after;
+  if (anchor === id) throw new Error(`${id} cannot be ranked before or after itself`);
+  const at = rest.indexOf(anchor);
+  if (at === -1) throw new Error(`${anchor} is not in the rank chain, so ${id} cannot be ranked next to it`);
+  const i = 'before' in place ? at : at + 1;
+  return [...rest.slice(0, i), id, ...rest.slice(i)];
+}
+
+/**
  * The place of each node of a chain, 0-based.
  * @param {Rank} chain
  */

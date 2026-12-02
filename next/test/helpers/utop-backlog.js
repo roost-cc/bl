@@ -6,10 +6,16 @@
 
 import { existsSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
 import { fixtureText, TEMPLATES } from './config-fixture.js';
 import { definedSteps, engineBacklog } from './engine-backlog.js';
+import { fakeAgentPath } from './fake-agent.js';
 import { SESSION_STEPS, UTOP_STEPS } from './flow-fixture.js';
 import { git } from './git.js';
+import { spawnToFiles } from './spawn-files.js';
+
+/** bl-next with the fake steps of the uTop flow set, which its flow set needs. */
+const WITH_UTOP_STEPS = fileURLToPath(new URL('bl-next-utop-steps.js', import.meta.url));
 
 /**
  * The environment of a `bl-next` process in the fixture home `home`: `HOME` and
@@ -33,6 +39,20 @@ export function blNextEnv(home, extra = {}) {
   return /** @type {Record<string, string>} */ (
     Object.fromEntries(Object.entries(env).filter(([, value]) => value !== undefined))
   );
+}
+
+/**
+ * Run `bl-next <argv>` with the fake steps of the uTop flow set on the backlog of `ctx` (a
+ * `utopBacklog`), from its fixture home, with a fake claude and codex for the start check.
+ * `extra` adds to the environment, as `blNextEnv`'s does.
+ * @param {{ backlogDir: string }} ctx
+ * @param {string[]} argv
+ * @param {Record<string, string|undefined>} [extra]
+ */
+export function blNextOn(ctx, argv, extra = {}) {
+  const home = dirname(ctx.backlogDir);
+  const env = blNextEnv(home, { BL_BACKLOG_DIR: ctx.backlogDir, PATH: fakeAgentPath('claude', 'codex'), ...extra });
+  return spawnToFiles(process.execPath, [WITH_UTOP_STEPS, ...argv], { cwd: home, env }).closed;
 }
 
 /** The color scheme `mocha`, which the start check of `bl-next` needs (D8). */

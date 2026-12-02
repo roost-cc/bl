@@ -1,0 +1,216 @@
+/**
+ * `bl-complete` (F-171 D4, Decision A1): the walk over the declarations on the uTop flow set
+ * with fixture `commands.yaml` lines, the output form, and `next/bin/bl-complete` run as a
+ * process from a subdirectory of a backlog and on a configuration that does not load.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'path';
+import { fileURLToPath } from 'url';
+import { fixture, TEMPLATES, TEMPLATES_PATH } from '../test/helpers/config-fixture.js';
+import { createItems } from '../test/helpers/engine-backlog.js';
+import { spawnToFiles } from '../test/helpers/spawn-files.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
+import { blNextEnv, MOCHA, utopBacklog } from '../test/helpers/utop-backlog.js';
+import { candidateLine, candidates } from './complete.js';
+import { OPS } from './ops/index.js';
+
+const COMMANDS = `
+list: { op: list, help: list the items }
+state: { op: list, args: [--id], help: the items given }
+stop: { op: stop, help: stop the process that holds an item }
+outcome: { op: outcome, help: give a box its outcome }
+item: { op: item, help: read and write the sections of an item }
+session: { op: session, help: an agent session }
+run: { entry: run, help: run an item }
+`;
+
+/** A uTop backlog with the lines `COMMANDS`, an open story and a closed one. */
+async function backlog() {
+  const ctx = utopBacklog({ commands: COMMANDS });
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+    { type: 'story', state: { status: 'done', run: 'idle' } },
+    { type: 'feature', state: { status: 'draft', run: 'idle' } },
+  ]);
+  return { ...ctx, ops: OPS };
+}
+
+/** The words of the candidates of `line`: its last word is the current word. */
+const wordsAt = (/** @type {any} */ ctx, /** @type {string[]} */ line) =>
+  candidates(line.slice(0, -1), /** @type {string} */ (line.at(-1)), ctx).map(({ word }) => word);
+
+test('bl-complete gives every command at the first word, each with its help', async () => {
+  const ctx = await backlog();
+  assert.deepEqual(candidates([], '', ctx), [
+    { word: 'list', description: 'list the items' },
+    { word: 'state', description: 'the items given' },
+    { word: 'stop', description: 'stop the process that holds an item' },
+    { word: 'outcome', description: 'give a box its outcome' },
+    { word: 'item', description: 'read and write the sections of an item' },
+    { word: 'session', description: 'an agent session' },
+    { word: 'run', description: 'run an item' },
+  ]);
+  assert.deepEqual(wordsAt(ctx, ['st']), ['state', 'stop']);
+  assert.deepEqual(wordsAt(ctx, ['nope', '']), []);
+});
+
+test('bl-complete gives the options that start with the current word, each given option once unless it appends', async () => {
+  const ctx = await backlog();
+  assert.deepEqual(wordsAt(ctx, ['list', '--t']), ['--type', '--tree']);
+  assert.deepEqual(candidates(['list'], '--wh', ctx), [
+    { word: '--where', description: 'only the records for which this CEL expression is true' },
+  ]);
+  const all = wordsAt(ctx, ['list', '-']);
+  assert.ok(
+    ['--json', '-h', '--help', '--sort', '--all'].every((option) => all.includes(option)),
+    all.join(' '),
+  );
+  const after = wordsAt(ctx, ['list', '--all', '--sort', 'rank', '--json', '-']);
+  assert.ok(after.includes('--sort') && !after.includes('--all') && !after.includes('--json'), after.join(' '));
+});
+
+test("bl-complete gives every item id, closed items too, at an argument with complete: 'item', each with its title", async () => {
+  const ctx = await backlog();
+  // The line `state` puts --id before the typed words (D4 step 2).
+  assert.deepEqual(candidates(['state'], 'S-', ctx), [
+    { word: 'S-1', description: 'story 1' },
+    { word: 'S-2', description: 'story 2' },
+  ]);
+  assert.deepEqual(wordsAt(ctx, ['stop', '']), ['F-1', 'S-1', 'S-2']);
+  assert.deepEqual(wordsAt(ctx, ['list', '--id', 'S-1', '']), ['F-1', 'S-1', 'S-2']);
+  assert.deepEqual(wordsAt(ctx, ['list', '--tree', 'F']), ['F-1']);
+  assert.deepEqual(wordsAt(ctx, ['run', 'S']), ['S-1', 'S-2']);
+  assert.deepEqual(wordsAt(ctx, ['run', 'S-1', '']), []);
+});
+
+test('bl-complete gives the choices of a positional, the actions of an op, and nothing at an argument with neither', async () => {
+  const ctx = await backlog();
+  assert.deepEqual(wordsAt(ctx, ['outcome', 'S-1', '']), ['success', 'failure']);
+  assert.deepEqual(candidates(['item'], 'se', ctx), [
+    { word: 'set', description: "replace a section's content" },
+    { word: 'sections', description: "the item's sections, in order" },
+    { word: 'search', description: 'one line per line of a section that matches' },
+  ]);
+  assert.deepEqual(wordsAt(ctx, ['item', 'get', 'S']), ['S-1', 'S-2']);
+  assert.deepEqual(wordsAt(ctx, ['item', 'get', 'S-1', '']), []);
+  assert.deepEqual(wordsAt(ctx, ['item', 'get', 'S-1', '--r']), ['--raw']);
+  assert.deepEqual(wordsAt(ctx, ['item', 'nope', '']), []);
+  assert.deepEqual(wordsAt(ctx, ['list', '']), []);
+});
+
+test("bl-complete gives item ids at rank's and next's id arguments, and counts --option=value as given", async () => {
+  const ctx = utopBacklog({
+    commands: 'rank: { op: rank, help: move a unit }\nnext: { op: next, help: the next unit }\n',
+  });
+  await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  const withOps = { ...ctx, ops: OPS };
+  assert.deepEqual(wordsAt(withOps, ['rank', '']), ['S-1']);
+  assert.deepEqual(wordsAt(withOps, ['rank', 'S-1', '--before', '']), ['S-1']);
+  assert.deepEqual(wordsAt(withOps, ['rank', 'S-1', '--after=S-1', '']), []);
+  assert.deepEqual(wordsAt(withOps, ['next', '--after', 'S']), ['S-1']);
+  const options = wordsAt(withOps, ['next', '--after=S-1', '-']);
+  assert.ok(!options.includes('--after') && options.includes('--json'), options.join(' '));
+});
+
+test('complete offers choices and item ids after an option equals sign', async () => {
+  const ctx = utopBacklog({ commands: 'demo: { op: demo, help: demo }\nnext: { op: next, help: the next unit }\n' });
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+  ]);
+  const demo = {
+    args: {
+      '--mode': { choices: ['alpha', 'beta'], help: 'mode' },
+      '--ids': { nargs: '*', complete: 'item', help: 'ids' },
+      '--pair': { nargs: 2, choices: ['x', 'y'], help: 'two' },
+      '--one': { nargs: 1, choices: ['x', 'y'], help: 'one' },
+      '--flag': { action: 'store_true', help: 'flag' },
+      '--free': { help: 'any value' },
+    },
+    run: () => ({}),
+  };
+  const withOps = { ...ctx, ops: { ...OPS, demo } };
+  const cases = [
+    // [what, the line (the last word is the current word), the words of the candidates]
+    ['choices, as --option value', ['demo', '--mode', 'b'], ['beta']],
+    ['choices, as --option=prefix', ['demo', '--mode=b'], ['--mode=beta']],
+    ['choices, as --option=', ['demo', '--flag', '--mode='], ['--mode=alpha', '--mode=beta']],
+    ['item ids, as --option value', ['next', '--after', 'S-'], ['S-1', 'S-2']],
+    ['item ids, as --option=prefix', ['next', '--after=S-'], ['--after=S-1', '--after=S-2']],
+    ["nargs '*', as --option=prefix", ['demo', '--ids=S-2'], ['--ids=S-2']],
+    ['nargs 1, as --option=prefix', ['demo', '--one='], ['--one=x', '--one=y']],
+    ['nargs 2: argparse refuses --option=value', ['demo', '--pair='], []],
+    ['an option that takes no value', ['demo', '--flag='], []],
+    ['an option with no choices and no complete', ['demo', '--free='], []],
+    ['an option the command does not have', ['demo', '--nope='], []],
+    ['after --, a word with = is no option', ['demo', '--', '--mode='], []],
+  ];
+  for (const [what, line, words] of cases) {
+    assert.deepEqual(wordsAt(withOps, /** @type {string[]} */ (line)), words, String(what));
+  }
+  assert.deepEqual(candidates(['next'], '--after=S-1', withOps), [{ word: '--after=S-1', description: 'story 1' }]);
+});
+
+test("bl-complete completes no option after --, and gives nothing for an op's rest words", async () => {
+  const ctx = await backlog();
+  assert.deepEqual(wordsAt(ctx, ['list', '--', '--t']), []);
+  assert.deepEqual(wordsAt(ctx, ['stop', '--', '']), ['F-1', 'S-1', 'S-2']);
+  assert.deepEqual(wordsAt(ctx, ['session', 'implement', '']), []);
+  assert.deepEqual(wordsAt(ctx, ['session', 'implement', 'more', '']), []);
+});
+
+test("candidateLine writes a word alone, or with --describe in zsh's _describe form", () => {
+  const candidate = { word: 'a:b', description: 'two\nlines' };
+  assert.equal(candidateLine(candidate, false), 'a:b');
+  assert.equal(candidateLine(candidate, true), 'a\\:b:two lines');
+  assert.equal(candidateLine({ word: 'success', description: '' }, true), 'success');
+});
+
+const BL_COMPLETE = fileURLToPath(new URL('../bin/bl-complete', import.meta.url));
+
+/** A backlog that `bl-next` starts on with its own steps, with two entry lines and `files`. */
+const minimalBacklog = (/** @type {Record<string, string>} */ files = {}) =>
+  fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
+    'backlog/config/color-schemes/mocha.yaml': MOCHA,
+    'backlog/config/flows/flow-set.yaml': 'max_box_visits: 20\ngate_recheck_minutes: 15\n',
+    [TEMPLATES_PATH]: TEMPLATES,
+    'backlog/config/commands.yaml':
+      'list:\n  entry: list\n  help: list the items\nstart:\n  entry: start\n  help: "two\\nlines"\n',
+    ...files,
+  });
+
+/** Run `next/bin/bl-complete <argv>` in `cwd`, which finds the backlog by the walk. */
+const blComplete = (/** @type {{ home: string }} */ dirs, /** @type {string} */ cwd, /** @type {string[]} */ argv) =>
+  spawnToFiles(process.execPath, [BL_COMPLETE, ...argv], {
+    cwd,
+    env: blNextEnv(dirs.home, { BL_BACKLOG_DIR: undefined }),
+  }).closed;
+
+test('bl-complete from a subdirectory of the backlog prints every command, and with --describe each with its help', async () => {
+  const dirs = minimalBacklog();
+  const cwd = join(dirs.backlogDir, 'config', 'flows');
+  const plain = await blComplete(dirs, cwd, ['--', '']);
+  assert.deepEqual([plain.status, plain.stdout, plain.stderr], [0, 'list\nstart\n', '']);
+  const described = await blComplete(dirs, cwd, ['--describe', '--', '']);
+  assert.deepEqual(
+    [described.status, described.stdout, described.stderr],
+    [0, 'list:list the items\nstart:two lines\n', ''],
+  );
+  const options = await blComplete(dirs, cwd, ['--', 'list', '--j']);
+  assert.deepEqual([options.status, options.stdout], [0, '--json\n']);
+});
+
+test('bl-complete prints nothing on stdout or stderr and exits 1 when the configuration does not load', async () => {
+  const dirs = minimalBacklog({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nsigning_kye: x\n',
+  });
+  const run = await blComplete(dirs, dirs.backlogDir, ['--describe', '--', '']);
+  assert.deepEqual([run.status, run.stdout, run.stderr], [1, '', '']);
+  // A directory with no backlog at or above it: the walk finds none.
+  const home = mkTempDir('bl-complete-');
+  const nowhere = await blComplete({ home }, home, ['--', '']);
+  assert.deepEqual([nowhere.status, nowhere.stdout, nowhere.stderr], [1, '', '']);
+});

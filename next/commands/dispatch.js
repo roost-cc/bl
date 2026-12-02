@@ -94,8 +94,12 @@ export class Parser extends ArgumentParser {
   }
 }
 
-/** The lines of `commands.yaml`: command name → line. */
-const commandsOf = (config) => config.file('commands') ?? {};
+/**
+ * The lines of `commands.yaml`: command name → line. `bl-complete` reads them too (F-171 D4).
+ * @param {Configuration} config
+ * @returns {Record<string, Record<string, any>>}
+ */
+export const commandsOf = (config) => config.file('commands') ?? {};
 
 /**
  * The CEL expressions of a view, each with its JSON pointer in `views.yaml`:
@@ -203,13 +207,14 @@ const usageError = (text) => ({ status: 2, stdout: '', stderr: text });
 
 /**
  * The op of a `commands.yaml` line: the op that an `op` line names, or the
- * entry op of an `entry` line (`entryOp`, F-152 D6).
+ * entry op of an `entry` line (`entryOp`, F-152 D6). `bl-complete` walks its
+ * declarations (F-171 D4).
  * @param {Record<string, any>} line
  * @param {Readonly<Record<string, Op>>} ops
  * @param {FlowSet} flowSet
  * @returns {Op}
  */
-const opOf = (line, ops, flowSet) => (line.op === undefined ? entryOp(line.entry, flowSet) : ops[line.op]);
+export const opOf = (line, ops, flowSet) => (line.op === undefined ? entryOp(line.entry, flowSet) : ops[line.op]);
 
 /**
  * The parser: one subparser per line, with its op's arguments and actions

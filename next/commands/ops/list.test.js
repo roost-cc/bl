@@ -8,15 +8,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'fs';
-import { dirname, join } from 'path';
-import { fileURLToPath } from 'url';
+import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { itemDir } from '../../store/items.js';
-import { createItems, engineBacklog, setGraph } from '../../test/helpers/engine-backlog.js';
-import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
+import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
-import { spawnToFiles } from '../../test/helpers/spawn-files.js';
-import { blNextEnv, utopBacklog } from '../../test/helpers/utop-backlog.js';
+import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
 
@@ -199,7 +196,7 @@ test('bl-next list --where with an absent key, or a value that is not a bool, na
 });
 
 test('bl-next list --sort rank --sort id_number orders by rank with null last, then id_number, then the default order', async () => {
-  const ctx = await backlog('  - { name: rank, engine: rank, nodes: [feature, story] }\nrepos: {}\n');
+  const ctx = await backlog(WITH_RANK);
   await setGraph(ctx, 'rank', ['S-5', 'F-1', 'S-3']);
   assert.deepEqual(await ids(ctx, ['--sort', 'rank', '--sort', 'id_number']), [
     ...['S-5', 'F-1', 'S-3'],
@@ -368,9 +365,6 @@ test('list_tree_rejects_cycle_without_root: a cycle in a graph file changed by h
 // bl-next as a process: the --id command lines and their views, and an invalid --grep
 // ---------------------------------------------------------------------------
 
-/** bl-next with the fake steps of the uTop flow set, which its flow set needs. */
-const WITH_UTOP_STEPS = fileURLToPath(new URL('../../test/helpers/bl-next-utop-steps.js', import.meta.url));
-
 const COMMANDS = `list: { op: list, help: list the items }
 view: { op: list, args: [--id], help: show an item }
 state: { op: list, args: [--id], help: the state of an item }
@@ -383,13 +377,6 @@ state: { template: "{{item_id}}: {{status}}, {{run}}" }
 which: { template: "{{path}}" }
 change: { template: "{{change}}" }
 `;
-
-/** Run `bl-next <argv>` on the backlog of `ctx`, with a fake claude and codex for the start check. */
-const blNext = (/** @type {any} */ ctx, /** @type {string[]} */ argv) => {
-  const home = dirname(ctx.backlogDir);
-  const env = blNextEnv(home, { BL_BACKLOG_DIR: ctx.backlogDir, PATH: fakeAgentPath('claude', 'codex') });
-  return spawnToFiles(process.execPath, [WITH_UTOP_STEPS, ...argv], { cwd: home, env }).closed;
-};
 
 test('bl-next view, state, which and change S-1 print the item through each view, also for a closed item', async () => {
   const ctx = utopBacklog({ commands: COMMANDS, files: { 'config/views.yaml': VIEWS } });
@@ -452,12 +439,7 @@ page: { records_template: "{{#bl}}list 'y 2'{{/bl}}" }
     { type: 'story', state: OPEN },
   ]);
   const printed = async (/** @type {string[]} */ argv, /** @type {Record<string, string|undefined>} */ env = {}) => {
-    const home = dirname(ctx.backlogDir);
-    const extra = { BL_BACKLOG_DIR: ctx.backlogDir, PATH: fakeAgentPath('claude', 'codex'), ...env };
-    const { status, stdout, stderr } = await spawnToFiles(process.execPath, [WITH_UTOP_STEPS, ...argv], {
-      cwd: home,
-      env: blNextEnv(home, extra),
-    }).closed;
+    const { status, stdout, stderr } = await blNext(ctx, argv, env);
     assert.equal(stderr, '', argv.join(' '));
     assert.equal(status, 0, argv.join(' '));
     return stdout;
