@@ -23,16 +23,17 @@ import { noReplayPath, replayEnv } from '../test/helpers/replay.js';
 import { ALLOWED_SIGNERS_PATHS, blSign, editDocument, keyPair, signingBacklog } from '../test/helpers/signing.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { snapshot } from '../steps/worktrees.js';
-import { bindConditions, engineRecord } from './conditions.js';
+import { bindConditions, engineRecord, statusHas } from './conditions.js';
 
 const BOX = 'deliver/self_check/test_unit';
 
 /**
  * The backlog: F-1 holds the stories S-1 (done), S-2 (superseded) and S-3 (in_progress, active on
  * this host) and the task T-1 (draft); S-1 holds the task T-2 (done).
+ * @param {string} [config]  the backlog's config, as `engineBacklog` takes it
  */
-async function backlog() {
-  const ctx = engineBacklog();
+async function backlog(config) {
+  const ctx = engineBacklog({}, config);
   await createItems(ctx, [
     { type: 'feature', state: { status: 'in_progress', run: 'idle' } },
     { type: 'story', state: { status: 'done', run: 'idle' } },
@@ -70,6 +71,56 @@ test('engineRecord: closed for a story in done and superseded, not in in_progres
     assert.equal(engineRecord(ctx, ctx.flowSet, read('S-3')).run, `active: ${BOX}`, 'a live invocation');
   } finally {
     held.release();
+  }
+});
+
+test("statusHas: closed for the type's terminal statuses; started by the uTop story flow's expression; false for a property the flow leaves out and for a type with no flow", async () => {
+  const ctx = await backlog();
+  const read = recordReader(ctx);
+  const [done, superseded, active] = ['S-1', 'S-2', 'S-3'].map(read);
+  const has = (/** @type {any} */ record, /** @type {string} */ property) => statusHas(ctx, record, property);
+  assert.deepEqual(await Promise.all([done, superseded, active].map((r) => has(r, 'closed'))), [true, true, false]);
+  assert.deepEqual(await Promise.all([done, superseded, active].map((r) => has(r, 'started'))), [false, false, true]);
+  assert.equal(await has({ ...done, status: 'implemented' }, 'started'), true, 'a status in the expression');
+  assert.equal(await has({ ...done, status: 'draft' }, 'started'), false);
+  assert.equal(await has({ ...done, status: 'draft' }, 'in_scope'), true);
+  assert.equal(await has(active, 'approved'), false, 'the story flow has no approved property');
+  assert.equal(await has(active, 'constructor'), false, 'a name of Object.prototype');
+  for (const property of ['closed', 'started']) {
+    assert.equal(await has({ ...done, type: 'no_flow' }, property), false, `no flow: ${property}`);
+  }
+});
+
+test('statusHas evaluates a property that reads closed, item(item_id) or a shop predicate as of the status it is given', async () => {
+  const base = await backlog(
+    ['repos: {}', 'plugin_registry:', '  predicates:', `    status_is: 'test {{status}} = {{args.0}}'`, ''].join('\n'),
+  );
+  const story = base.flowSet.flows.story;
+  const properties = {
+    open: '!closed',
+    item_status: 'item(item_id).status == status',
+    item_closed: 'item(item_id).closed == closed',
+    item_run: 'item(item_id).run == "idle"',
+    predicate_status: 'predicates.status_is(status)',
+  };
+  const ctx = {
+    ...base,
+    flowSet: { ...base.flowSet, flows: { ...base.flowSet.flows, story: { ...story, properties } } },
+  };
+  const read = recordReader(ctx);
+  // S-1 is done in the store; each input class asks as of draft and as of done.
+  const inputs = { recordReader: read('S-1'), engineRecord: engineRecord(ctx, ctx.flowSet, read('S-1')) };
+  for (const [name, record] of Object.entries(inputs)) {
+    for (const [status, open] of [
+      ['draft', true],
+      ['done', false],
+    ]) {
+      const asOf = /** @type {any} */ ({ ...record, status });
+      assert.equal(await statusHas(ctx, asOf, 'open'), open, `${name} ${status}: open`);
+      for (const property of ['item_status', 'item_closed', 'item_run', 'predicate_status']) {
+        assert.equal(await statusHas(ctx, asOf, property), true, `${name} ${status}: ${property}`);
+      }
+    }
   }
 });
 

@@ -380,11 +380,11 @@ const END_TEXT = 'ABCDE';
  * shell operator such as `|` or `>` outside quotes, an unfinished quote and a
  * trailing backslash are errors, before the op runs. The parse and
  * the op are those of `dispatch`; `--help` gives the help text. A command
- * that is in `chain`, the commands whose views run this line, is an error
- * before its op runs, so a view cannot run itself.
+ * that is in `chain`, the commands whose view, op or step prompt runs this
+ * line, is an error before its op runs, so no command runs itself.
  * @param {string} line
  * @param {Context} context
- * @param {string[]} [chain]  the commands whose views run this line, outermost first
+ * @param {string[]} [chain]  the commands whose views, ops or step prompts run this line, outermost first
  * @returns {Promise<string>}
  * @throws {CommandFailed} when the line has an operator, runs a command of `chain`, or the command ends with an error
  */
@@ -405,7 +405,11 @@ export async function runInProcess(line, context, chain = []) {
     const cycle = [...chain, command].join(' → ');
     throw new CommandFailed(usageError(`${PROG}: {{#bl}} ${line}: '${command}' runs itself: ${cycle}\n`));
   }
-  const outcome = await dispatch(/** @type {string[]} */ (words), context);
+  // The op's own `bl` carries the chain too, so a line that its op renders (`report`) is checked.
+  const outcome = await dispatch(/** @type {string[]} */ (words), {
+    ...context,
+    bl: blIn(context, [...chain, command]),
+  });
   if ('status' in outcome) {
     if (outcome.status === 0) return outcome.stdout;
     throw new CommandFailed(outcome);
@@ -415,10 +419,10 @@ export async function runInProcess(line, context, chain = []) {
 }
 
 /**
- * The `bl` of a template view: it runs each `{{#bl}}` line through
- * `runInProcess` with `context`.
+ * The `bl` of a template view, an op or a step prompt: it runs each
+ * `{{#bl}}` line through `runInProcess` with `context`.
  * @param {Context} context
- * @param {string[]} [chain]  the commands whose views run the lines, outermost first
+ * @param {string[]} [chain]  the commands whose views, ops or step prompts run the lines, outermost first
  * @returns {(line: string) => Promise<string>}
  */
 export const blIn =

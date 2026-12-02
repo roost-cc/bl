@@ -17,10 +17,12 @@ import { list } from './list.js';
 import { next } from './next.js';
 import { outcome } from './outcome.js';
 import { rank } from './rank.js';
+import { report } from './report.js';
 import { resume } from './resume.js';
 import { session } from './session.js';
 import { sign } from './sign.js';
 import { stop } from './stop.js';
+import { timing } from './timing.js';
 import { watch } from './watch.js';
 
 /**
@@ -31,7 +33,8 @@ import { watch } from './watch.js';
  * @property {Readonly<Record<string, import('../../steps/index.js').Step>>} catalogue  the step
  *   catalogue: the code steps and the shop's (F-140 D6), which a command that runs a flow gives it
  * @property {(line: string) => Promise<string>} [bl]  runs a `{{#bl}}` line in
- *   this process (`blIn`); the flow runner gives it to steps (F-141 D5)
+ *   this process (`blIn`); the flow runner gives it to steps (F-141 D5). Its chain holds the
+ *   commands that are running, so a line that runs one of them is an error (`runInProcess`)
  * @property {string} [tty]  the terminal of an interactive op, `/dev/tty` by default; a test seam
  *   (`session`, F-157 D3)
  * @property {import('stream').Readable} [stdin]  the answers of an op that asks, `process.stdin` by
@@ -74,9 +77,11 @@ export const OPS = Object.freeze({
   next,
   outcome,
   rank,
+  report,
   resume,
   session,
   sign,
   stop,
+  timing,
   watch,
 });

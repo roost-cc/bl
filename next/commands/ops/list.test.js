@@ -181,6 +181,44 @@ test('bl-next list --where keeps the records for which the value is true, and re
   assert.deepEqual(await ids(gated, ['--where', 'size(gates) > 0']), ['S-1', 'S-2']);
 });
 
+/** Write `usage.jsonl` of item `id` with one entry per output count in `outputs` (F-174 A7). */
+const writeUsage = (ctx, id, outputs) =>
+  writeFileSync(
+    join(ctx.backlogDir, itemDir(ctx, id).path, 'usage.jsonl'),
+    outputs
+      .map((output) =>
+        JSON.stringify({
+          at: '2026-11-01T00:00:00Z',
+          step: 'implement',
+          agent: 'headless',
+          input: 1,
+          output,
+          cache_creation: 0,
+          cache_read: 0,
+        }),
+      )
+      .join('\n'),
+  );
+
+test('bl-next list --where and --sort read usage, the token sums of the usage log, null with none (F-174 A7)', async () => {
+  const ctx = await backlog();
+  writeUsage(ctx, 'S-3', [100, 50]);
+  writeUsage(ctx, 'S-5', [20]);
+  const kept = await records(ctx, ['--where', 'usage != null', '--sort', 'usage == null ? 0 : usage.output']);
+  assert.deepEqual(
+    kept.map((record) => [record.item_id, record.usage]),
+    [
+      ['S-5', { input: 1, output: 20, cache_creation: 0, cache_read: 0 }],
+      ['S-3', { input: 2, output: 150, cache_creation: 0, cache_read: 0 }],
+    ],
+  );
+  assert.deepEqual(await ids(ctx, ['--type', 'story', '--sort', 'usage == null ? 0 : usage.output * -1']), [
+    'S-3',
+    'S-5',
+    ...STORIES.filter((id) => !['S-3', 'S-5'].includes(id)),
+  ]);
+});
+
 test('bl-next list --where with an absent key, or a value that is not a bool, names the expression and the item', async () => {
   const ctx = await backlog();
   await assert.rejects(ids(ctx, ['--where', 'attributes.owner == "bl"']), {
@@ -460,6 +498,24 @@ page: { records_template: "{{#bl}}list 'y 2'{{/bl}}" }
     .map((line) => JSON.parse(line).item_id);
   assert.deepEqual(json, ['S-2']);
   assert.equal(await printed(['page'], plain), '| ID | Title |\n| :-- | :-- |\n| S-2 | story 2 |\n');
+});
+
+test('bl-next list prints usage.output through a columns view, and an empty cell for an item with no usage (F-174 A7)', async () => {
+  const views = `list:
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false }
+    - { field: usage.output, header: Output, justify: right, truncate: false }
+`;
+  const ctx = utopBacklog({ commands: COMMANDS, files: { 'config/views.yaml': views } });
+  const [used] = await createItems(ctx, [
+    { type: 'story', state: OPEN },
+    { type: 'story', state: OPEN },
+  ]);
+  writeUsage(ctx, used, [7, 5]);
+  const { status, stdout, stderr } = await blNext(ctx, ['list'], { NO_COLOR: '1', FORCE_COLOR: undefined });
+  assert.equal(stderr, '');
+  assert.equal(status, 0);
+  assert.equal(stdout, 'ID   Output\nS-1      12\nS-2\n');
 });
 
 test('bl-next list <pattern> with no columns view is a usage error before the op runs', async () => {

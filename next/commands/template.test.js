@@ -33,6 +33,23 @@ test('a records_template view renders once, with records as the list', async () 
   assert.equal(await renderTemplate(view, [], { config: configWith() }), 'none\n');
 });
 
+test('records_json: a records_template gets the records as JSON text', async () => {
+  const out = await renderTemplate({ records_template: '{{{records_json}}}' }, RECORDS, { config: configWith() });
+  assert.equal(out, JSON.stringify(RECORDS));
+});
+
+test("records_json: a template gets the whole command's records, once per record", async () => {
+  const out = await renderTemplate({ template: '{{{records_json}}}' }, RECORDS, { config: configWith() });
+  assert.equal(out, `${JSON.stringify(RECORDS)}\n`.repeat(RECORDS.length));
+});
+
+test('records_json: a fenced vega-lite block reads back with the records', async () => {
+  const view = { records_template: '```vega-lite\n{"data":{"values":{{{records_json}}}}}\n```\n' };
+  const out = await renderTemplate(view, RECORDS, { config: configWith() });
+  const body = /** @type {RegExpMatchArray} */ (out.match(/^```vega-lite\n(.*)\n```\n$/s))[1];
+  assert.deepEqual(JSON.parse(body).data.values, RECORDS);
+});
+
 test('{{> name}} uses the partial from the configuration', async () => {
   const config = configWith({ line: '[{{id}}] {{title}}' });
   assert.equal(

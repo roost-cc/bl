@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { delimiter, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { ALERTS, ALERTS_PATH, TEMPLATES, TEMPLATES_PATH } from '../test/helpers/config-fixture.js';
@@ -59,11 +59,13 @@ async function runBlNext(files, { backlog = true, argv = [], env: extra = {}, bi
 /**
  * Run `bl-next` as `runBlNext` does, in the home `home` as it is: its backlog is `<home>/backlog`.
  * @param {string} home
- * @param {{ backlog?: boolean, argv?: string[], env?: Record<string, string|undefined>, bin?: string }} [opts]
+ * @param {{ backlog?: boolean, argv?: string[], env?: Record<string, string|undefined>, bin?: string,
+ *   timeout?: number }} [opts]  `timeout`: the ms after which SIGKILL ends the child
+ *   (bl-next handles SIGTERM on its event loop, which a runaway cycle can starve)
  */
-async function blNextIn(home, { backlog = true, argv = [], env: extra = {}, bin = BL_NEXT } = {}) {
+async function blNextIn(home, { backlog = true, argv = [], env: extra = {}, bin = BL_NEXT, timeout } = {}) {
   const env = blNextEnv(home, { BL_BACKLOG_DIR: backlog ? join(home, 'backlog') : undefined, ...extra });
-  return spawnToFiles(process.execPath, [bin, ...argv], { cwd: home, env }).closed;
+  return spawnToFiles(process.execPath, [bin, ...argv], { cwd: home, env, timeout, killSignal: 'SIGKILL' }).closed;
 }
 
 /**
@@ -519,6 +521,202 @@ test('bl-next burnup with the uTop line and view prints a line per day; --json g
       { date: '2026-03-02', by_status: { draft: 5, in_refinement: 3 } },
     ],
   );
+});
+
+// ---------------------------------------------------------------------------
+// the timing op and its view (F-174 D5)
+// ---------------------------------------------------------------------------
+
+/** The uTop sample's `timing` line and view, from its `config/` in the backlog repo. */
+const TIMING_LINE = `timing:
+  op: timing
+  args: [--type, story, --where, 'status == "done"']
+  help: Show when each done story was created, started and closed
+`;
+const TIMING_VIEW = `timing:
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false }
+    - { field: 'created == null ? "" : created.substring(0, 10)', header: Created, justify: left, truncate: false }
+    - { field: 'started == null ? "" : started.substring(0, 10)', header: Started, justify: left, truncate: false }
+    - { field: 'closed == null ? "" : closed.substring(0, 10)', header: Closed, justify: left, truncate: false }
+    - { field: title, header: Title, justify: left, truncate: true }
+`;
+
+test('bl-next timing with the uTop line and view prints a line per done story; --json gives its times', async () => {
+  const ctx = utopBacklog({ commands: TIMING_LINE, files: { 'config/views.yaml': TIMING_VIEW } });
+  await withEnv({ GIT_COMMITTER_DATE: '2026-03-01T09:00:00Z' }, () =>
+    createItems(ctx, [
+      { type: 'story', state: { status: 'draft', run: 'idle' } },
+      { type: 'story', state: { status: 'draft', run: 'idle' } },
+    ]),
+  );
+  await withEnv({ GIT_COMMITTER_DATE: '2026-03-02T09:00:00Z' }, () =>
+    storeWrite(ctx, { message: 'chore: done' }, (w) => {
+      w.state('S-1', { status: 'done', run: 'idle' });
+      w.log('S-1', {
+        at: '2026-03-02T09:00:00Z',
+        event: 'force',
+        path: '/status',
+        to: 'done',
+        status: 'done',
+        by: 'operator',
+        note: 'n',
+      });
+    }),
+  );
+  const run = (/** @type {string[]} */ argv) =>
+    blNextIn(dirname(ctx.backlogDir), { bin: WITH_UTOP_STEPS, argv: ['timing', ...argv], env: UTOP_AGENTS });
+  const text = await run([]);
+  assert.equal(text.stderr, '');
+  assert.equal(text.status, 0);
+  assert.match(text.stdout, /^ID\s+Created\s+Started\s+Closed\s+Title\nS-1\s+2026-03-01\s+2026-03-02\s+\S.*\n$/);
+  const json = await run(['--json']);
+  assert.equal(json.stderr, '');
+  const records = json.stdout
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    records.map(({ item_id, created, started, closed }) => ({ item_id, created, started, closed })),
+    [{ item_id: 'S-1', created: '2026-03-01T09:00:00Z', started: null, closed: '2026-03-02T09:00:00Z' }],
+  );
+});
+
+// ---------------------------------------------------------------------------
+// the report op: a page of {{#bl}} figures (F-174 D6)
+// ---------------------------------------------------------------------------
+
+const POINTS = "'attributes.?points.orValue(0)'";
+/** The page's commands: a burn-up chart, the progress of one parent and the cost per story. */
+const REPORT_LINES = `report:
+  op: report
+  help: Write the report page
+burnup-chart:
+  op: burnup
+  args: [--type, story, --measure, ${POINTS}]
+  help: Chart the points per status
+progress:
+  op: burnup
+  args: [--type, story, --measure, ${POINTS}, --last]
+  help: Show the points per status as of now
+cost:
+  op: list
+  args: [--type, story]
+  help: Show the output tokens per story
+`;
+const REPORT_VIEWS = `report:
+  template: "{{path}}\\n"
+burnup-chart:
+  records_template: "\`\`\`vega-lite\\n{{{records_json}}}\\n\`\`\`\\n"
+progress:
+  columns:
+    - { field: 'by_status.?draft.orValue(0)', header: Draft, justify: right, truncate: false }
+    - { field: 'by_status.?in_refinement.orValue(0)', header: Refining, justify: right, truncate: false }
+cost:
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false }
+    - { field: 'usage == null ? 0 : usage.output', header: Output, justify: right, truncate: false }
+`;
+const REPORT_PARTIAL = [
+  '# Report',
+  '',
+  '{{#bl}}burnup-chart{{/bl}}',
+  '{{#bl}}progress --under F-1{{/bl}}',
+  '{{#bl}}cost{{/bl}}',
+  '',
+].join('\n');
+
+test('bl-next report writes a page of a burnup chart, a progress table and a cost column, and prints its path', async () => {
+  const ctx = utopBacklog({
+    commands: REPORT_LINES,
+    files: {
+      ...BURNUP_FILES,
+      'config/views.yaml': REPORT_VIEWS,
+      'config/partials/report.mustache': REPORT_PARTIAL,
+    },
+  });
+  await withEnv({ GIT_COMMITTER_DATE: '2026-03-01T09:00:00Z' }, async () => {
+    await createItems(ctx, [
+      { type: 'story', state: { status: 'draft', run: 'idle' } },
+      { type: 'story', state: { status: 'draft', run: 'idle' } },
+      { type: 'feature', state: { status: 'draft', run: 'idle' } },
+    ]);
+    await storeWrite(ctx, { message: 'chore: points' }, (w) => {
+      w.attributes('S-1', { points: 3 });
+      w.attributes('S-2', { points: 5 });
+      w.graph('containment', () => ({ 'S-1': { unit: 'F-1' } }));
+      w.usage('S-1', {
+        at: '2026-03-01T09:00:00Z',
+        step: 'implement',
+        agent: 'headless',
+        input: 1,
+        output: 20,
+        cache_creation: 3,
+        cache_read: 4,
+      });
+    });
+  });
+  await withEnv({ GIT_COMMITTER_DATE: '2026-03-02T09:00:00Z' }, () =>
+    storeWrite(ctx, { message: 'refine: S-1', trailers: ['Bl-Flow: story'] }, (w) =>
+      w.state('S-1', { status: 'in_refinement', run: 'idle' }),
+    ),
+  );
+  const run = (/** @type {string[]} */ argv) =>
+    blNextIn(dirname(ctx.backlogDir), { bin: WITH_UTOP_STEPS, argv: ['report', ...argv], env: UTOP_AGENTS });
+  const path = join(ctx.backlogDir, 'reports', 'index.md');
+  const text = await run([]);
+  assert.equal(text.stderr, '');
+  assert.equal(text.status, 0);
+  assert.equal(text.stdout, `${path}\n`);
+  const json = await run(['--json']);
+  assert.equal(json.stderr, '');
+  assert.deepEqual(JSON.parse(json.stdout), { path });
+  assert.equal(readFileSync(join(ctx.backlogDir, 'reports', '.gitignore'), 'utf8'), '*\n');
+  const page = readFileSync(path, 'utf8');
+  const chart = /```vega-lite\n(.*)\n```/.exec(page);
+  assert.ok(chart, page);
+  assert.deepEqual(JSON.parse(chart[1]), [
+    { date: '2026-03-01', by_status: { draft: 8 } },
+    { date: '2026-03-02', by_status: { draft: 5, in_refinement: 3 } },
+  ]);
+  const progress = page.split('\n').filter((line) => /^\|\s*\d/.test(line) && !line.includes('S-'));
+  assert.deepEqual(
+    progress.map((line) => line.split('|').map((cell) => cell.trim())),
+    [['', '0', '3', '']],
+  );
+  assert.match(page, /\|\s*S-1\s*\|\s*20\s*\|/);
+  assert.match(page, /\|\s*S-2\s*\|\s*0\s*\|/);
+  assert.equal(git(ctx.backlogDir, 'status', '--porcelain', '--untracked-files=all'), '');
+});
+
+test('report refuses a {{#bl}} line that runs report again, directly and through a view', async () => {
+  // The third case starts below report (x's view runs report), so only the chain of an op's own `bl` sees the cycle.
+  const cases = [
+    { argv: ['report'], line: 'report', cycle: 'report → report' },
+    { argv: ['report'], line: 'wrap', cycle: 'report → wrap → report' },
+    { argv: ['x'], line: 'wrap', cycle: 'x → report → wrap → report' },
+  ];
+  const view = '  records_template: "{{#bl}}report{{/bl}}"\n';
+  for (const { argv, line, cycle } of cases) {
+    const ctx = utopBacklog({
+      commands: `${REPORT_LINES}wrap:\n  op: list\n  help: Run the report in a view\nx:\n  op: list\n  help: Run the report in a view\n`,
+      files: {
+        ...BURNUP_FILES,
+        'config/views.yaml': `${REPORT_VIEWS}wrap:\n${view}x:\n${view}`,
+        'config/partials/report.mustache': `{{#bl}}${line}{{/bl}}\n`,
+      },
+    });
+    // A cycle that the check misses may not end: the time limit makes it fail.
+    const out = await blNextIn(dirname(ctx.backlogDir), {
+      bin: WITH_UTOP_STEPS,
+      argv,
+      env: UTOP_AGENTS,
+      timeout: 30_000,
+    });
+    assert.equal(out.status, 2, cycle);
+    assert.match(out.stderr, new RegExp(`'report' runs itself: ${cycle}`), cycle);
+    assert.equal(existsSync(join(ctx.backlogDir, 'reports')), false, cycle);
+  }
 });
 
 // ---------------------------------------------------------------------------

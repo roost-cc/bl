@@ -8,6 +8,9 @@
  *     (`derive.js`, D-65), and `run` as `readRunState` reads it, so a crashed
  *     item reads `interrupted: <box>` (D-50). Every record that a condition
  *     reads comes through it, so the rule is in one place.
+ *   - `statusHas(ctx, record, property)` is the one reader of a status
+ *     property (D-64; F-174 D4): `closed` as `engineRecord` derives it, any
+ *     other property by the flow's `properties` (D-40).
  *   - `bindConditions(ctx, id)` evaluates CEL for the item `id`: `item(id)`
  *     and `children(type)` give records through `engineRecord`, the item
  *     whose flow runs as its current record (`itemRecord`), and
@@ -64,6 +67,15 @@ import { readRunState } from './run-state.js';
  */
 
 /**
+ * Whether the record's status is terminal for its type (D-65): the record's
+ * `closed`. A type with no flow has no terminal status.
+ * @param {FlowSet} flowSet
+ * @param {{ type: string, status: string }} record
+ * @returns {boolean}
+ */
+const isTerminal = (flowSet, { type, status }) => flowSet.flows[type]?.terminal.includes(status) ?? false;
+
+/**
  * F-148's record of an item with `closed` and the run state as `bl` reads it
  * (Decision A5). An item type with no flow has no terminal status, so its
  * items are never `closed`.
@@ -80,8 +92,42 @@ export function engineRecord(ctx, flowSet, record) {
   return {
     ...record,
     run: readRunState(ctx, record.item_id, state),
-    closed: flowSet.flows[record.type]?.terminal.includes(record.status) ?? false,
+    closed: isTerminal(flowSet, record),
   };
+}
+
+/**
+ * Whether the record's status has the status property `property` (D-64; F-174 D4): the one reader
+ * of a status property. `closed` is true when the status is terminal for the record's type, as
+ * `engineRecord` derives it (D-65). Any other property is the type's `properties[property]` (D-40)
+ * over the record, true only for the value `true`. A property that the flow leaves out matches no
+ * status, and a type with no flow has no property. The expression reads the record through
+ * `engineRecord`, so `closed` is derived from the given status, and `item(item_id)` reads that
+ * record too. A shop predicate's command view is the item's `state.json` (D-95) with only
+ * `{{status}}` replaced by the given status. `run` and `counters` stay current, as do the record's
+ * fields with no logged history (`attributes`, …). An evaluation that throws is an error that names
+ * the item and the expression.
+ * @param {EngineContext} ctx
+ * @param {ItemRecord} record  a record of `recordReader` or `engineRecord`; its `status` is the one read
+ * @param {string} property  for example `closed` or `started`
+ * @returns {Promise<boolean>}
+ */
+export async function statusHas(ctx, record, property) {
+  if (property === 'closed') return isTerminal(ctx.flowSet, record);
+  const flow = ctx.flowSet.flows[record.type];
+  if (flow === undefined || !Object.hasOwn(flow.properties, property)) return false;
+  const current = engineRecord(ctx, ctx.flowSet, record);
+  try {
+    return (
+      (await bindConditions(ctx, record.item_id, { current, asOf: current.status }).evaluate(
+        flow.properties[property],
+        current,
+      )) === true
+    );
+  } catch (error) {
+    // The caller reads a property over many items: the error names the item (D-496).
+    throw new Error(`${record.item_id}: ${/** @type {Error} */ (error).message}`, { cause: error });
+  }
 }
 
 /**
@@ -120,17 +166,19 @@ export function hasTerminal(tty = '/dev/tty') {
  * records it needs anew.
  * @param {EngineContext} ctx
  * @param {string} id  the item's id in its printed form
- * @param {{ tty?: string, current?: ItemRecord, repos?: readonly RepoContext[], snapshot?: readonly RepoSnapshot[],
- *   agents?: readonly string[] }} [options]
+ * @param {{ tty?: string, current?: ItemRecord, asOf?: string, repos?: readonly RepoContext[],
+ *   snapshot?: readonly RepoSnapshot[], agents?: readonly string[] }} [options]
  *   `tty`: the file `has_terminal()` opens, a test seam; `current`: the record of the item
- *   whose flow runs, which `item()` and `children()` give for that item (`itemRecord`);
+ *   whose flow runs, which `item()` and `children()` give for that item (`itemRecord`); `asOf`: the
+ *   status that a shop predicate's command view reads as `{{status}}` in place of `state.json`'s,
+ *   which `statusHas` gives;
  *   `repos`: the repo contexts that `worktree_clean()` reads; `snapshot`: the snapshot of
  *   `repos` before the step, which `worktree_unchanged()` compares with, given only to
  *   post-conditions (F-141 D6); `agents`: the `agents` list of the box, which
  *   `has_capacity()` reads (F-141 D7)
  * @returns {{ evaluate: (expr: string, record: ItemRecord) => Promise<unknown> }}
  */
-export function bindConditions(ctx, id, { tty, current, repos = [], snapshot, agents } = {}) {
+export function bindConditions(ctx, id, { tty, current, asOf, repos = [], snapshot, agents } = {}) {
   const bound = bindCel(ctx.config.celInputs, {
     ...UNBOUND,
     has_capacity: async () => {
@@ -170,7 +218,8 @@ export function bindConditions(ctx, id, { tty, current, repos = [], snapshot, ag
     predicate: (name, args) => {
       const itemCtx = { ...ctx, id, record: itemRecord(ctx, id, current) };
       const plugin = ctx.config.scope(null).plugin_registry.predicates[name];
-      return runPredicate(itemCtx, plugin, commandView(itemCtx, { args: { ...args.map(fromCelValue) } }));
+      const status = asOf === undefined ? {} : { status: asOf };
+      return runPredicate(itemCtx, plugin, commandView(itemCtx, { ...status, args: { ...args.map(fromCelValue) } }));
     },
   });
   return {

@@ -1,0 +1,149 @@
+/**
+ * The timing op (F-174 D5): each selected item's record plus `created`, `started` and `closed`,
+ * from its status timeline and the flow's status properties, through `dispatch` on a fixture
+ * backlog whose commits have known dates. The fixture's story flow gives `started` to
+ * `in_progress` and the statuses after it, and `done` is terminal.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { checkValue } from '../../config/check.js';
+import { storeWrite } from '../../store/write.js';
+import { createItems, engineBacklog, setGraph } from '../../test/helpers/engine-backlog.js';
+import { withEnv } from '../../test/helpers/env.js';
+import { dispatch } from '../dispatch.js';
+import { OPS } from './index.js';
+
+/** The `timing` line. */
+const FILES = {
+  'config/commands.yaml': 'timing: { op: timing, help: Show when each item was created, started and closed }\n',
+};
+const DRAFT = { status: 'draft', run: 'idle' };
+
+/** Run `fn` with git's committer date set to `date`, so a commit's `at` is known. */
+const at = (/** @type {string} */ date, /** @type {() => any} */ fn) => withEnv({ GIT_COMMITTER_DATE: date }, fn);
+
+/** Set `id`'s status to `status` in one commit at `date`; with `flow`, the commit has a `Bl-Flow` and no log entry. */
+const setStatus = (
+  ctx,
+  /** @type {string} */ id,
+  /** @type {string} */ status,
+  /** @type {string} */ date,
+  flow = false,
+) =>
+  at(date, () =>
+    storeWrite(ctx, { message: `chore: ${status}`, ...(flow ? { trailers: ['Bl-Flow: story'] } : {}) }, (w) => {
+      w.state(id, { status, run: 'idle' });
+      if (!flow) {
+        w.log(id, { at: date, event: 'force', path: '/status', to: status, status, by: 'operator', note: 'n' });
+      }
+    }),
+  );
+
+/**
+ * A backlog of three stories and a feature, made on 2026-03-01, with S-1 under F-1:
+ *
+ * - S-1: a flow commit, with no log entry, sets in_progress on 2026-03-02; forced to done on 2026-03-04.
+ * - S-2: forced from draft straight to done on 2026-03-03.
+ * - S-3: stays in draft.
+ */
+async function backlog() {
+  const ctx = engineBacklog({}, undefined, undefined, FILES);
+  await at('2026-03-01T09:00:00Z', () =>
+    createItems(ctx, [
+      { type: 'story', state: DRAFT },
+      { type: 'story', state: DRAFT },
+      { type: 'story', state: DRAFT },
+      { type: 'feature', state: DRAFT },
+    ]),
+  );
+  await at('2026-03-01T09:00:00Z', () => setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } }));
+  await setStatus(ctx, 'S-1', 'in_progress', '2026-03-02T10:00:00Z', true);
+  await setStatus(ctx, 'S-2', 'done', '2026-03-03T08:00:00Z');
+  await setStatus(ctx, 'S-1', 'done', '2026-03-04T00:00:00Z');
+  return ctx;
+}
+
+/** The records of `bl-next timing <argv>` on `ctx`. */
+async function timing(ctx, /** @type {string[]} */ argv) {
+  const run = /** @type {import('../dispatch.js').Run} */ (await dispatch(['timing', ...argv], { ...ctx, ops: OPS }));
+  return /** @type {Promise<Record<string, any>[]>} */ (Array.fromAsync(/** @type {any} */ (run.result)));
+}
+
+const times = (/** @type {Record<string, any>[]} */ records) =>
+  records.map(({ item_id, created, started, closed }) => ({ item_id, created, started, closed }));
+
+test('bl-next timing --type story gives one record per story, closed ones included, each with its times', async () => {
+  const ctx = await backlog();
+  const records = await timing(ctx, ['--type', 'story']);
+  assert.deepEqual(times(records), [
+    {
+      item_id: 'S-1',
+      created: '2026-03-01T09:00:00Z',
+      started: '2026-03-02T10:00:00Z',
+      closed: '2026-03-04T00:00:00Z',
+    },
+    { item_id: 'S-2', created: '2026-03-01T09:00:00Z', started: null, closed: '2026-03-03T08:00:00Z' },
+    { item_id: 'S-3', created: '2026-03-01T09:00:00Z', started: null, closed: null },
+  ]);
+  for (const record of records) {
+    assert.deepEqual(checkValue(OPS.timing.schema, record), [], record.item_id);
+    assert.equal(record.title.length > 0, true, 'the list record');
+  }
+});
+
+test('bl-next timing gives started at the commit of a status that a flow sets with no log entry', async () => {
+  const ctx = await backlog();
+  const [s1] = await timing(ctx, ['--type', 'story']);
+  assert.equal(s1.started, '2026-03-02T10:00:00Z');
+});
+
+test('bl-next timing gives started null for an item that went from draft straight to done', async () => {
+  const ctx = await backlog();
+  const [, s2] = await timing(ctx, ['--type', 'story']);
+  assert.deepEqual({ started: s2.started, closed: s2.closed }, { started: null, closed: '2026-03-03T08:00:00Z' });
+});
+
+test('bl-next timing --where keeps only the matching items; --under selects as list does', async () => {
+  const ctx = await backlog();
+  assert.deepEqual(
+    (await timing(ctx, ['--where', 'status == "done"'])).map(({ item_id }) => item_id),
+    ['S-1', 'S-2'],
+  );
+  assert.deepEqual(
+    (await timing(ctx, ['--under', 'F-1'])).map(({ item_id }) => item_id),
+    ['S-1'],
+  );
+});
+
+test('bl-next timing gives created from the log when it is earlier than the first timeline entry', async () => {
+  const ctx = engineBacklog({}, undefined, undefined, FILES);
+  await at('2026-03-05T09:00:00Z', () => createItems(ctx, [{ type: 'story', state: DRAFT }]));
+  await at('2026-03-05T09:00:00Z', () =>
+    storeWrite(ctx, { message: 'chore: an earlier created entry' }, (w) =>
+      w.log('S-1', { at: '2026-03-01T00:00:00.500Z', event: 'created', by: 'operator' }),
+    ),
+  );
+  const [record] = await timing(ctx, []);
+  assert.equal(record.created, '2026-03-01T00:00:00.500Z');
+});
+
+test('timing names the item whose status property fails to evaluate', async () => {
+  const base = await backlog();
+  const story = base.flowSet.flows.story;
+  const properties = { ...story.properties, started: 'attributes.points > 0' };
+  const ctx = {
+    ...base,
+    flowSet: { ...base.flowSet, flows: { ...base.flowSet.flows, story: { ...story, properties } } },
+  };
+  await assert.rejects(timing(ctx, ['--type', 'story']), /^Error: S-1: attributes\.points > 0: /);
+});
+
+test("timing's code names no item type, attribute or status", () => {
+  const code = readFileSync(join(import.meta.dirname, 'timing.js'), 'utf8').replace(/\/\*\*[\s\S]*?\*\//g, '');
+  for (const word of ['story', 'feature', 'points', 'draft', 'done', 'in_progress', 'superseded']) {
+    assert.doesNotMatch(code, new RegExp(`\\b${word}\\b`), word);
+  }
+});

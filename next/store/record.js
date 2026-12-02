@@ -4,7 +4,8 @@
  * views and prompts read, in the shape of `config/schemas/record.schema.json`.
  *
  * A record comes from the item's own files (`index.md`, `state.json`,
- * `attributes.json`, and `log.jsonl` for `signatures`, F-155 Decision A3),
+ * `attributes.json`, `log.jsonl` for `signatures`, F-155 Decision A3, and
+ * `usage.jsonl` for `usage`, F-174 Decision A7),
  * the graph files (the containment entry, the work unit
  * and the place in the rank chain) and the `change.md` of the item's work
  * unit. `recordReader` reads each graph file once for all the records it
@@ -16,8 +17,9 @@ import { DOCUMENT, parseDocument } from './document.js';
 import { graphValues, workUnit } from './graphs.js';
 import { ATTRIBUTES, STATE, readAttributes, readState } from './item-json.js';
 import { backlogText, existingItem, itemDefinition, itemDir } from './items.js';
-import { LOG, readJsonl } from './jsonl.js';
+import { LOG, USAGE, readJsonl } from './jsonl.js';
 import { signatureFacts } from './signatures.js';
+import USAGE_ENTRY_SCHEMA from './schemas/usage-entry.schema.json' with { type: 'json' };
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -40,6 +42,22 @@ function present(value, path) {
   if (value === null) throw new Error(`${path} is not there; every item directory holds it`);
   return value;
 }
+
+/** The token kinds of a usage entry: its properties of type `Tokens` (`schemas/usage-entry.schema.json`). */
+const TOKEN_KINDS = Object.entries(USAGE_ENTRY_SCHEMA.properties)
+  .filter(([, node]) => node.$ref === '#/$defs/Tokens')
+  .map(([kind]) => kind);
+
+/**
+ * The record's `usage`: each token kind summed over the usage entries, or
+ * `null` when there is none (F-174 Decision A7, D3).
+ * @param {Array<Record<string, any>>} entries  the item's `usage.jsonl` entries
+ * @returns {Record<string, number>|null}
+ */
+const usageSums = (entries) =>
+  entries.length === 0
+    ? null
+    : Object.fromEntries(TOKEN_KINDS.map((kind) => [kind, entries.reduce((sum, entry) => sum + entry[kind], 0)]));
 
 /**
  * A function that gives the record of an item (D7), with any id form that
@@ -98,6 +116,7 @@ export function recordReader(ctx) {
       parents: Object.hasOwn(containment, item.id) ? containment[item.id] : {},
       ...changeOf(item),
       rank: place === -1 ? null : place + 1,
+      usage: usageSums(readJsonl(ctx, item, USAGE)),
     };
   };
 }

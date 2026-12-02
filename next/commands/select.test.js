@@ -1,13 +1,17 @@
 // The shared selection (F-151 D4): `list`'s own tests cover the filters through
-// `bl-next list`; these cover the `gates` switch that `burnup` uses and the
-// checks that come before any record is read.
+// `bl-next list`; these cover the `gates` switch that `burnup` uses, the
+// checks that come before any record is read, and `selectTimelines` (F-174 D4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import childProcess from 'child_process';
 import { writeFileSync } from 'fs';
+import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
 import { itemDir } from '../store/items.js';
-import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
-import { selectRecords } from './select.js';
+import { storeWrite } from '../store/write.js';
+import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { withEnv } from '../test/helpers/env.js';
+import { selectRecords, selectTimelines } from './select.js';
 
 const OPEN = { status: 'draft', run: 'idle' };
 const DONE = { status: 'done', run: 'idle' };
@@ -38,6 +42,64 @@ test('selectRecords with gates: false makes a --where that reads gates an error 
   await assert.rejects(selectRecords(ctx, { ids: ['S-1'], where: 'size(gates) == 0', gates: false }), {
     message: /^--where size\(gates\) == 0: S-1: /,
   });
+});
+
+test('selectTimelines gives the selected items, closed ones included, with their logs and status timelines, from one git log', async (t) => {
+  const ctx = await withEnv({ GIT_COMMITTER_DATE: '2026-03-01T09:00:00Z' }, async () => {
+    const made = await backlog();
+    await createItems(made, [
+      { type: 'feature', state: OPEN },
+      { type: 'story', state: OPEN },
+    ]);
+    await setGraph(made, 'containment', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-1' }, 'T-1': { parent: 'F-1' } });
+    return made;
+  });
+  // A flow commit sets S-1 to in_refinement with no log entry.
+  const T = '2026-03-02T08:00:00Z';
+  await withEnv({ GIT_COMMITTER_DATE: T }, () =>
+    storeWrite(ctx, { message: 'refine: write', trailers: ['Bl-Flow: story'] }, (w) =>
+      w.state('S-1', { status: 'in_refinement', run: 'idle' }),
+    ),
+  );
+  /** @type {string[]} */
+  const calls = [];
+  const spawnSync = childProcess.spawnSync;
+  t.mock.method(childProcess, 'spawnSync', (/** @type {string} */ command, /** @type {any} */ args, ...rest) => {
+    if (command === 'git') calls.push(args[0]);
+    return spawnSync(command, args, ...rest);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const selected = await selectTimelines(ctx, { types: ['story'], under: ['F-1'], where: 'status != "superseded"' });
+  assert.deepEqual(
+    calls.filter((call) => call === 'log'),
+    ['log'],
+    'one itemHistory',
+  );
+  assert.deepEqual(
+    selected.map(({ record }) => [record.item_id, record.status, record.closed]),
+    [
+      ['S-1', 'in_refinement', false],
+      ['S-2', 'done', true],
+    ],
+  );
+  const [s1, s2] = selected;
+  assert.deepEqual(
+    s1.timeline.map(({ status }) => status),
+    ['draft', 'in_refinement'],
+  );
+  assert.equal(s1.timeline[1].at, T, 'the flow commit counts from its commit');
+  assert.deepEqual(
+    s2.timeline.map(({ status }) => status),
+    ['done'],
+  );
+  assert.deepEqual(
+    [s1, s2].map(({ log }) => log[0].event),
+    ['created', 'created'],
+  );
 });
 
 test('selectRecords checks --type, --under and --where before it reads any record', async () => {
