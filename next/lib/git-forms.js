@@ -57,31 +57,25 @@ export const GIT_STATE = new Set([
 /**
  * The read forms of subcommands in `GIT_STATE`, as the subcommand and its
  * next word: `git worktree list` changes nothing. An option word is matched
- * without its `=value` (`branch --format=%(refname)` is `branch --format`).
+ * without its `=value` (`branch --contains=main` is `branch --contains`).
+ * Only an option that makes git list whatever follows is here: an option
+ * such as `branch -v` or `tag --sort` also goes with a write
+ * (`git branch -v x` makes a branch), so it is a read only as a whole
+ * command in `GIT_READ_COMMANDS`.
  */
 export const GIT_READS = new Set([
   'worktree list',
   'remote get-url',
   'remote -v',
-  'remote --verbose',
   'remote show',
   'branch --show-current',
   'branch --list',
   'branch -l',
-  'branch -a',
-  'branch --all',
-  'branch -r',
-  'branch --remotes',
-  'branch -v',
-  'branch -vv',
-  'branch --verbose',
   'branch --contains',
   'branch --no-contains',
   'branch --merged',
   'branch --no-merged',
   'branch --points-at',
-  'branch --format',
-  'branch --sort',
   'config --get',
   'config --get-all',
   'config --get-regexp',
@@ -98,11 +92,6 @@ export const GIT_READS = new Set([
   'tag --merged',
   'tag --no-merged',
   'tag --points-at',
-  'tag --format',
-  'tag --sort',
-  'symbolic-ref --short',
-  'symbolic-ref -q',
-  'symbolic-ref --quiet',
 ]);
 
 /**
@@ -111,7 +100,23 @@ export const GIT_READS = new Set([
  * `git branch x` makes one; `git symbolic-ref HEAD` reads HEAD,
  * `git symbolic-ref HEAD refs/heads/x` sets it.
  */
-export const GIT_READ_COMMANDS = new Set(['branch', 'tag', 'remote', 'symbolic-ref HEAD']);
+export const GIT_READ_COMMANDS = new Set([
+  'branch',
+  'branch -a',
+  'branch --all',
+  'branch -r',
+  'branch --remotes',
+  'branch -v',
+  'branch -vv',
+  'branch --verbose',
+  'tag',
+  'remote',
+  'remote --verbose',
+  'symbolic-ref HEAD',
+  'symbolic-ref --short HEAD',
+  'symbolic-ref -q HEAD',
+  'symbolic-ref --quiet HEAD',
+]);
 
 /** Git's global options that take the next argument as their value (`git -C dir status`). */
 const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']);

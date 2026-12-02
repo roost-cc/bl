@@ -49,8 +49,33 @@ test('recordsGit_skips_read_forms_of_state_subcommands: each read form is not re
       ['branch', '-m', 'x', 'y'],
     ],
     [
-      ['branch', '--format=%(refname)'],
+      ['branch', '--contains=main'],
       ['branch', '--set-upstream-to=origin/x'],
+    ],
+    // An option that does not make git list goes with a write too.
+    [
+      ['branch', '-v'],
+      ['branch', '-v', 'x'],
+    ],
+    [
+      ['branch', '-r'],
+      ['branch', '-r', '-d', 'origin/x'],
+    ],
+    [
+      ['branch', '--list', '--sort=refname'],
+      ['branch', '--sort=refname', 'x'],
+    ],
+    [
+      ['tag', '--list', '--format=%(refname)'],
+      ['tag', '--format=%(refname)', 'v1'],
+    ],
+    [
+      ['remote', '--verbose'],
+      ['remote', '--verbose', 'add', 'origin', 'url'],
+    ],
+    [
+      ['symbolic-ref', '--quiet', 'HEAD'],
+      ['symbolic-ref', '-q', 'HEAD', 'refs/heads/x'],
     ],
     [
       ['branch', '--merged', 'main'],
