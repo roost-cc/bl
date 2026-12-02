@@ -17,6 +17,7 @@ import { createItems, engineBacklog, setGraph } from '../../test/helpers/engine-
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile } from '../../test/helpers/git.js';
 import { dispatch } from '../dispatch.js';
+import { writeOutput } from '../output.js';
 import { engineRecords } from '../select.js';
 import { OPS } from './index.js';
 
@@ -154,6 +155,32 @@ test('burnup keeps the latest status after same-second writes', async () => {
   const day = { date: '2026-03-05', by_status: { done: 3, in_refinement: 4 } };
   assert.deepEqual(await burnup(ctx, STORIES), [...DAYS, day]);
   assert.deepEqual(await burnup(ctx, [...STORIES, '--since', '2026-03-05']), [day]);
+});
+
+test('burnup sums status names that match object properties', async () => {
+  // Each own name of Object.prototype (`constructor`, `toString`, `__proto__`, ...) as a status, in the
+  // records and in the `--json` output.
+  for (const status of Object.getOwnPropertyNames(Object.prototype)) {
+    const ctx = engineBacklog({}, undefined, undefined, FILES);
+    await at('2026-03-01T09:00:00Z', () => createItems(ctx, [{ type: 'story', state: DRAFT }]));
+    await setStatus(ctx, 'S-1', status, '2026-03-02T09:00:00Z');
+    const want = [
+      { date: '2026-03-01', by_status: { draft: 1 } },
+      { date: '2026-03-02', by_status: Object.fromEntries([[status, 1]]) },
+    ];
+    const records = await burnup(ctx, ['--measure', '1']);
+    assert.deepEqual(records, want, status);
+    assert.ok(Object.hasOwn(records[1].by_status, status), status);
+    let text = '';
+    const stdout = /** @type {any} */ ({ write: (/** @type {string} */ chunk) => ((text += chunk), true) });
+    const options = { command: 'burnup', op: OPS.burnup, args: { json: true }, result: records, stdout };
+    await writeOutput(/** @type {any} */ (options));
+    const lines = text
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(lines, want, `--json ${status}`);
+  }
 });
 
 test('bl-next burnup with a measure that is not a number is an error that names the expression and the item', async () => {

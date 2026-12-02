@@ -102,16 +102,18 @@ export const burnup = {
     const days = [...new Set(tracks.flatMap(({ timeline }) => timeline.map(({ at }) => at.slice(0, 10))))].sort();
     const out = [];
     for (const date of days) {
-      /** @type {Record<string, number>} */
-      const byStatus = {};
+      // A Map, not an object: a status may be any string, `constructor` and `__proto__` too.
+      /** @type {Map<string, number>} */
+      const byStatus = new Map();
       for (const track of tracks) {
         while (track.next < track.timeline.length && track.timeline[track.next].at.slice(0, 10) <= date) {
           track.status = track.timeline[track.next].status;
           track.next += 1;
         }
-        if (track.status !== null) byStatus[track.status] = (byStatus[track.status] ?? 0) + track.value;
+        if (track.status !== null) byStatus.set(track.status, (byStatus.get(track.status) ?? 0) + track.value);
       }
-      if (from === null || date >= from) out.push({ date, by_status: byStatus });
+      // `Object.fromEntries` defines each key as an own property, `__proto__` too.
+      if (from === null || date >= from) out.push({ date, by_status: Object.fromEntries(byStatus) });
     }
     return out;
   },
