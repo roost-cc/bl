@@ -361,6 +361,7 @@ const SELF_TEST_RECORD = {
   gates: [],
   signatures: [],
   change: '',
+  usage: null,
 };
 
 /** The stub handlers of the self-test: `item` and `children` give the fixed record, the rest `true`. */

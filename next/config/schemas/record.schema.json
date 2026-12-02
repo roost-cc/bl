@@ -70,6 +70,18 @@
           "type": "string",
           "description": "The text of the change.md of the item's work unit; empty when the item has no work unit or the file is not there."
         },
+        "usage": {
+          "type": ["object", "null"],
+          "properties": {
+            "input": { "type": "integer", "minimum": 0 },
+            "output": { "type": "integer", "minimum": 0 },
+            "cache_creation": { "type": "integer", "minimum": 0 },
+            "cache_read": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["input", "output", "cache_creation", "cache_read"],
+          "additionalProperties": false,
+          "description": "Each token kind of `usage-entry.schema.json` summed over the entries of the item's `usage.jsonl`; null when the item has no usage entry (F-174 Decision A7, D3). Derived on read, never stored."
+        },
         "depth": { "type": "integer", "description": "The depth in the tree, with --tree." },
         "closed": {
           "type": "boolean",
@@ -96,7 +108,8 @@
         "counters",
         "checkboxes",
         "signatures",
-        "change"
+        "change",
+        "usage"
       ],
       "additionalProperties": false
     },

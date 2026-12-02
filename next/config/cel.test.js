@@ -36,6 +36,7 @@ const plainRecord = (overrides = {}) => ({
   gates: [{ entry: 'has_capacity()', text: 'has_capacity()' }],
   signatures: [{ section: 'Implementation Plan', principal: 'senior-eng', at: '2026-11-28T00:00:00Z', current: false }],
   change: '',
+  usage: { input: 1, output: 2, cache_creation: 3, cache_read: 4 },
   ...overrides,
 });
 
@@ -96,6 +97,7 @@ test('record.schema.json holds the fields and $defs of D6, and ajv compiles it i
     'gates',
     'signatures',
     'change',
+    'usage',
     'depth',
     'closed',
   ]);
@@ -133,6 +135,12 @@ test('record.schema.json holds the fields and $defs of D6, and ajv compiles it i
   assert.ok(validate(plainRecord({ run: 'interrupted: x' })), JSON.stringify(validate.errors));
   assert.equal(validate(plainRecord({ run: 'interrupted:' })), false);
   assert.equal(validate(plainRecord({ run: 'crashed: x' })), false);
+  // F-174 Decision A7: usage is the four token sums, or null with no usage entry.
+  assert.ok(validate(plainRecord({ usage: null })), JSON.stringify(validate.errors));
+  assert.equal(validate(plainRecord({ usage: { input: 1, output: 2, cache_creation: 3 } })), false);
+  assert.equal(validate(plainRecord({ usage: { input: -1, output: 2, cache_creation: 3, cache_read: 4 } })), false);
+  const { usage, ...noUsage } = plainRecord();
+  assert.equal(validate(noUsage), false);
 });
 
 test('celTypeOf gives the CEL type of each kind of schema node', () => {
@@ -161,6 +169,7 @@ test('celTypeOf gives the CEL type of each kind of schema node', () => {
   assert.equal(celTypeOf(props.counters), 'map<string, Counter>');
   assert.equal(celTypeOf(props.checkboxes), 'map<string, list<Checkbox>>');
   assert.equal(celTypeOf(props.attributes), 'map<string, dyn>');
+  assert.equal(celTypeOf(props.usage), 'dyn');
 });
 
 test('toCelValue makes BigInts, Dates and class instances', () => {

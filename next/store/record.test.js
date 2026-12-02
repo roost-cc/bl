@@ -88,6 +88,7 @@ const FIELDS = [
   'unit',
   'change',
   'rank',
+  'usage',
 ];
 
 test('the record of each item passes record.schema.json and holds the fields of Decision A1', () => {
@@ -133,6 +134,7 @@ test("a story in a feature: its unit is the feature, it has no rank, and change 
     unit: 'F-1',
     change: '# Change\n\nThe change of F-1.\n',
     rank: null,
+    usage: null,
   });
 });
 
@@ -211,6 +213,31 @@ test('an item with no signature, or with no log.jsonl, has signatures: []', () =
   });
   assert.deepEqual(record(ctx, 'S-2').signatures, []);
   assert.deepEqual(record(ctx, 'E-1').signatures, []);
+});
+
+test('usage sums each token kind over the usage entries, and is null with no usage.jsonl (F-174 A7)', () => {
+  const entry = (at, step, input, output, cacheCreation, cacheRead) =>
+    JSON.stringify({
+      at,
+      step,
+      agent: 'headless',
+      input,
+      output,
+      cache_creation: cacheCreation,
+      cache_read: cacheRead,
+    });
+  const ctx = context({
+    'stories/S1-in-the-feature/usage.jsonl': [
+      entry('2026-11-01T00:00:00Z', 'implement', 10, 200, 3000, 40000),
+      entry('2026-11-02T00:00:00Z', 'review', 1, 2, 3, 4),
+      '',
+    ].join('\n'),
+  });
+  const r = record(ctx, 'S-1');
+  assert.deepEqual(r.usage, { input: 11, output: 202, cache_creation: 3003, cache_read: 40004 });
+  assert.deepEqual(checkValue(RECORD_SCHEMA, r), []);
+  assert.equal(record(ctx, 'S-2').usage, null);
+  assert.equal(record(context({ 'stories/S2-loose/usage.jsonl': '' }), 'S-2').usage, null);
 });
 
 test('an unknown id or a missing item file is an error that names it', () => {
