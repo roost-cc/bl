@@ -7,7 +7,7 @@
  *     template's own newlines at its end give one; a value's newlines at
  *     the end stay (`item get --raw`, F-150).
  *   - `records_template`: Mustache renders it once, with `{ records }`.
- *   - Both views also get `records_json`, the command's records as JSON
+ *   - Both views also get `records_json`, the records that the render gets, as JSON
  *     text, so a view can write a whole chart spec (F-174 D1).
  *   - `markdownTable`: a `columns` view as a Markdown table, for a `{{#bl}}`
  *     lambda: no truncation and no styles.
