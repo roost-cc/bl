@@ -13,6 +13,7 @@ import { scopeAvailable } from '../lib/process-scope.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeAgent } from '../test/helpers/fake-agent.js';
 import { git, initRepo } from '../test/helpers/git.js';
+import { recording } from '../test/helpers/recording.js';
 import { noReplayPath, replayEnv } from '../test/helpers/replay.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { ADAPTERS, adapterOf } from './index.js';
@@ -172,6 +173,21 @@ test('start runs a scripted headless session: onSession gets the id first, then 
     assert.equal(readFileSync(join(s.repo, 'a.txt'), 'utf8'), 'a S-7\n');
     assert.equal(git(s.repo, 'log', '-1', '--format=%s'), 'feat: a (S-7)');
   });
+});
+
+test('the history records neither replay capacity nor a replay session (F-175 D3)', async () => {
+  const s = setup();
+  const { lines } = await recording(() =>
+    withEnv(replayEnv(s.script), async () => {
+      assert.equal((await replay.capacity({ adapter: 'replay' })).available, true);
+      assert.equal((await replay.start(agentRun(s, 'implement S-7', []))).error, null);
+    }),
+  );
+  const isReplay = (/** @type {string} */ arg) => arg === 'replay' || arg.endsWith('/replay');
+  assert.deepEqual(
+    lines.filter((l) => l.argv.some(isReplay)),
+    [],
+  );
 });
 
 test('a session with no schema and no result path passes neither --schema nor --result, and gives no result', async () => {

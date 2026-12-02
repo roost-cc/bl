@@ -55,7 +55,8 @@ async function capacity(profile) {
   const program = programOf(PROGRAM, profile);
   if (program === undefined) return { available: false, resets_at: null, message: notOnPath(PROGRAM), windows: [] };
   const { args, env } = profileCommand(['capacity'], profile);
-  const r = runChild(program, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env });
+  // A capacity query is not recorded (F-175 D3).
+  const r = runChild(program, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, record: false });
   if (r.error || r.status !== 0) throw new Error(`replay capacity failed: ${describeExit(r, 'replay capacity')}`);
   let record;
   try {

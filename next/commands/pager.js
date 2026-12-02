@@ -46,6 +46,8 @@ export function page(text, stdout) {
     input: text,
     stdio: /** @type {import('child_process').StdioOptions} */ (['pipe', 'inherit', 'inherit']),
     env: { ...process.env, LESS: process.env.LESS ?? LESS },
+    // The pager is not recorded (F-175 D3).
+    record: false,
   };
   const pager = process.env.PAGER?.trim();
   /** A pager that ran gives its status, and a failed one writes no text (Decision A10). */

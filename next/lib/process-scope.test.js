@@ -32,6 +32,7 @@ import {
   scopeActive,
 } from './process-scope.js';
 import { ignoresSigterm } from '../test/helpers/ignores-sigterm.js';
+import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
 const probe = scopeAvailable();
@@ -291,6 +292,38 @@ exit 1
     }
   }
 });
+
+// F-175 D3: a query (`is-active`, `show`) and the probe are not recorded; `systemctl stop` is.
+test(
+  'the history records systemctl stop, and no systemctl query or probe',
+  { skip: process.platform !== 'linux' },
+  async () => {
+    const bin = mkTempDir('bl-fake-systemd-');
+    writeFileSync(join(bin, 'systemctl'), '#!/bin/sh\n[ "$2" = is-active ] && { echo inactive; exit 3; }\nexit 0\n');
+    writeFileSync(join(bin, 'systemd-run'), '#!/bin/sh\nexit 0\n');
+    chmodSync(join(bin, 'systemctl'), 0o755);
+    chmodSync(join(bin, 'systemd-run'), 0o755);
+    // A fresh copy of the module, whose probe has not run yet.
+    const fresh = await import(`${pathToFileURL(join(import.meta.dirname, 'process-scope.js'))}?record`);
+    const saved = process.env.PATH;
+    process.env.PATH = `${bin}${delimiter}${saved}`;
+    let lines;
+    try {
+      ({ lines } = await recording(() => {
+        assert.deepEqual(fresh.scopeAvailable(), { ok: true });
+        assert.equal(fresh.scopeActive('bl-t-1-1'), false);
+        assert.deepEqual(fresh.staleScopes('T-fake'), []);
+        assert.deepEqual(fresh.stopScope('bl-t-1-1'), { ok: true });
+      }));
+    } finally {
+      process.env.PATH = saved;
+    }
+    assert.deepEqual(
+      lines.map((l) => l.argv),
+      [['systemctl', '--user', 'stop', 'bl-t-1-1.scope']],
+    );
+  },
+);
 
 test("staleScopes finds a dead bl's scope of the unit, not this bl's", { skip }, async () => {
   // Above any pid_max (at most 2^22), so no process has it.

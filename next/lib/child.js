@@ -61,12 +61,31 @@
  * `exitStatus(r)` is the exit status a child result stands for, and
  * `reportExit(cmd, r)` says on stderr why a child could not start or was
  * killed (F-124 D6).
+ *
+ * **Every child is recorded (F-175 D3).** Each entry point starts its child
+ * through `recorded` (`command-history.js`), which writes one line of the
+ * command history and keeps the child's captured output in the history's
+ * files (the `keep` option of `child-stdio.js`). The line's `argv` is the
+ * argv that starts the child; a command line is `['sh', '-c', <line>]`. The
+ * line is written before `settle` raises an interrupt, so a child that
+ * Ctrl+C ends has its line. Outside the recorder (`withRecorder`), nothing
+ * is recorded.
+ *
+ * `opts.record` (default `true`) chooses, and the entry point removes it
+ * before Node sees the options. `git()` records only the forms that change
+ * state (`recordsGit`, `git-forms.js`). **A call site passes `record: false`
+ * only for a pure query (`systemctl is-active`, `ssh-keygen -Y verify`, the
+ * pager) or an agent session**: `history.md`, "What is recorded". A child
+ * that changes state, a test gate command and a plugin's stage command are
+ * recorded.
  */
 
 import { accessSync, constants, statSync } from 'fs';
 import { delimiter, isAbsolute, join } from 'path';
 import { fileURLToPath } from 'url';
 import { spawnFiles, spawnSyncFiles } from './child-stdio.js';
+import { recorded } from './command-history.js';
+import { recordsGit } from './git-forms.js';
 import { EXIT_CODES, INTERRUPT_SIGNALS, interruptOf, raiseSignal, signalExitCode } from './signal-exit.js';
 
 /** The path of this `bl`'s own entry point, `next/bin/bl-next` (F-135 D2). */
@@ -99,7 +118,8 @@ process.on('exit', () => {
 });
 
 /**
- * @typedef {import('child_process').SpawnSyncOptions} ChildOptions
+ * @typedef {import('child_process').SpawnSyncOptions & { record?: boolean }} ChildOptions
+ *   `record: false` records nothing in the command history (F-175 D3)
  * @typedef {import('child_process').SpawnSyncReturns<string | Buffer>} ChildResult
  */
 
@@ -108,7 +128,7 @@ process.on('exit', () => {
  * result. An interrupt that ends it returns to the caller too (F-128 D3).
  * @param {string} command
  * @param {readonly string[]} [args]
- * @param {import('child_process').SpawnOptions & { encoding?: BufferEncoding | 'buffer' }} [opts]
+ * @param {import('child_process').SpawnOptions & { encoding?: BufferEncoding | 'buffer', record?: boolean }} [opts]
  *   `opts.signal` sends SIGTERM to the child when it fires, then SIGKILL if
  *   the child still runs `SIGKILL_AFTER_MS` later
  * @returns {Promise<ChildResult>}
@@ -118,7 +138,9 @@ export async function runLongChild(command, args = [], opts = {}) {
   const signal = opts.signal ? AbortSignal.any([opts.signal, controller.signal]) : controller.signal;
   longChildren.add(controller);
   try {
-    return await spawnFiles(command, args, { ...opts, shell: false, signal, sigkillAfter: SIGKILL_AFTER_MS });
+    return await spawnRecorded([command, ...args], opts, async (rest, keep) =>
+      spawnFiles(command, args, { ...rest, shell: false, signal, sigkillAfter: SIGKILL_AFTER_MS, keep }),
+    );
   } finally {
     longChildren.delete(controller);
   }
@@ -168,7 +190,10 @@ export function runChild(command, args = [], opts = {}) {
  * @returns {ChildResult}
  */
 export function runCommandLine(line, opts = {}) {
-  return settle(spawnSyncFiles(line, { ...opts, shell: true }), line, { codes: true });
+  const r = spawnRecorded(['sh', '-c', line], opts, (rest, keep) =>
+    spawnSyncFiles(line, { ...rest, shell: true, keep }),
+  );
+  return settle(r, line, { codes: true });
 }
 
 /**
@@ -187,7 +212,8 @@ export function runBl(entry, args = [], opts = {}) {
 
 /**
  * Run `git …args` in `cwd`: utf8 output, stdin ignored, stdout and stderr
- * captured, unless `opts` says otherwise.
+ * captured, unless `opts` says otherwise. It is recorded only when its form
+ * changes state (`recordsGit`) and `opts.record` is not `false`.
  * @param {string | undefined} cwd  undefined runs it in `process.cwd()`
  * @param {readonly string[]} args
  * @param {ChildOptions} [opts]
@@ -201,6 +227,7 @@ export function git(cwd, args, opts = {}) {
       ...opts,
       env: withGitCeiling(opts.env ?? process.env),
       cwd,
+      record: opts.record !== false && recordsGit(args),
     })
   );
 }
@@ -365,7 +392,26 @@ function settle(r, child, { codes = false } = {}) {
 
 /** Start the argv `command …args` with no shell, whatever `opts.shell` says. */
 function spawnArgv(command, args, opts) {
-  return spawnSyncFiles(command, args, { ...opts, shell: false });
+  return spawnRecorded([command, ...args], opts, (rest, keep) =>
+    spawnSyncFiles(command, args, { ...rest, shell: false, keep }),
+  );
+}
+
+/**
+ * Start a child through `spawn(rest, keep)`, recorded in the command history
+ * as `argv` unless `opts.record` is `false` (F-175 D3). `rest` is `opts`
+ * without `record`; `keep` is the base path of the output files that
+ * `recorded` gives, or `undefined`.
+ * @template R
+ * @param {readonly string[]} argv
+ * @param {{ record?: boolean, cwd?: string | URL }} opts
+ * @param {(rest: object, keep: string | undefined) => R} spawn
+ * @returns {R}
+ */
+function spawnRecorded(argv, opts, spawn) {
+  const { record = true, ...rest } = opts;
+  if (!record) return spawn(rest, undefined);
+  return recorded(argv, String(rest.cwd ?? process.cwd()), (keep) => spawn(rest, keep));
 }
 
 /** The interrupt whose exit code (`EXIT_CODES`) is `status`, or null. */

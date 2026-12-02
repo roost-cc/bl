@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { closeSync, openSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
 import { withEnv } from '../test/helpers/env.js';
+import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { agentEnv, launchOf, notStarted, runSession, startWith } from './launch.js';
 
@@ -98,6 +99,19 @@ test("a session given a stdout file writes its stdout there; without one, the ch
   const launch = /** @type {import('./launch.js').Launch} */ (launchOf(NAME, s.run));
   const kept = await runSession(NAME, s.run, launch, { args: [s.run.resultPath] });
   assert.equal(kept.launched && String(kept.child.stdout), 'printed');
+});
+
+test('the history records no agent session (F-175 D3)', async () => {
+  const s = setup();
+  s.run.profile.env = { ...s.run.profile.env, FAKE_ENV_OUT: s.envOut };
+  const launch = /** @type {import('./launch.js').Launch} */ (launchOf(NAME, s.run));
+  const { result, lines } = await recording(() => runSession(NAME, s.run, launch, { args: [s.run.resultPath] }));
+  assert.equal(result.launched, true);
+  // A scope's `systemctl stop` may be recorded; the session's own child is not.
+  assert.deepEqual(
+    lines.filter((l) => l.argv.includes(s.program)),
+    [],
+  );
 });
 
 test('a session with no result path reads no result: exit 0 gives no result and no error, another exit its error', async () => {

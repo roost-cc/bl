@@ -292,7 +292,13 @@ let timedOut = null;
  */
 function tmux(...args) {
   if (timedOut) return timedOut;
-  const res = runChild('tmux', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: TMUX_TIMEOUT_MS });
+  // The tab title is not recorded (F-175 D3).
+  const res = runChild('tmux', args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: TMUX_TIMEOUT_MS,
+    record: false,
+  });
   if (res.error?.code === 'ETIMEDOUT') timedOut = res;
   return res;
 }

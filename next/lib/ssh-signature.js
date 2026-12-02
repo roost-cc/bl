@@ -169,6 +169,8 @@ function sshKeygen(backlogDir, args, input) {
   return runChild('ssh-keygen', ['-Y', ...args], {
     cwd: backlogDir,
     encoding: 'utf8',
+    // `-Y` signs to stdout and checks: it changes no file, so it is not recorded (F-175 D3).
+    record: false,
     ...(input === undefined ? { stdio: ['ignore', 'pipe', 'pipe'] } : { input }),
   });
 }

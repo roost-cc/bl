@@ -13,6 +13,7 @@ import { chmodSync, writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeTmux } from '../test/helpers/fake-tmux.js';
+import { recording } from '../test/helpers/recording.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
@@ -138,6 +139,16 @@ test('under tmux every update renames the captured window, after --', () => {
       'rename-window\n-t\n@7\n--\nF-56 : S-210 : refine\n',
     ]);
   });
+});
+
+test('the history records no tmux call (F-175 D3)', async () => {
+  const { lines } = await recording(() =>
+    underFakeTmux((fake) => {
+      updateTabTitle({ feature: 'F-56', status: 'refine' });
+      assert.equal(fake.calls().length, 1);
+    }),
+  );
+  assert.deepEqual(lines, []);
 });
 
 test('without a captured id the current window is renamed', () => {

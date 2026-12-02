@@ -11,6 +11,7 @@ import { ConfigurationFaults } from '../config/check.js';
 import { runChild } from '../lib/child.js';
 import { isPidAlive, scopeAvailable, scopeUnitName } from '../lib/process-scope.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
+import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { exitOutcome, pluginCommand, pluginFaults, runPlugin, runPredicate } from './plugin.js';
 
@@ -306,6 +307,17 @@ test('runPredicate gives true at exit 0 and false at exit 1, in the backlog root
   assert.equal(runPredicate(ctx, readme, { args: { 0: 'gadget' } }), false);
   assert.equal(runPredicate(ctx, { command: 'exit 1', exit_codes: { 1: 'success' } }, {}), true);
   assert.throws(() => runPredicate(ctx, 'exit 127', {}), { message: 'plugin `exit 127` exited 127 (exit 127)' });
+});
+
+test('the history records a stage command that runPlugin runs, and no predicate (F-175 D3)', async () => {
+  const backlogDir = mkTempDir('bl-predicate-');
+  const { lines } = await recording(async () => {
+    assert.equal(runPredicate({ backlogDir, id: 'T-1' }, 'test -d .', {}), true);
+    assert.equal((await run('echo stage')).outcome, 'success');
+  });
+  // In a scope, the line's argv is systemd-run's, with the command after `--`.
+  const commands = lines.filter((l) => l.argv.includes('sh')).map((l) => l.argv.slice(l.argv.indexOf('sh') + 1, -1));
+  assert.deepEqual(commands, [['-c', 'echo stage']]);
 });
 
 test('runPredicate_scopes_children', { skip: probe.ok ? false : probe.why }, () => {

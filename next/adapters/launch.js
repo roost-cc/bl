@@ -148,7 +148,8 @@ export async function runSession(name, run, { program, tty }, { args, tail = [],
     ran = await runScopedChild(
       program,
       command.args,
-      { cwd: run.cwd, env: command.env, encoding: 'utf8', input, stdio: [stdin, stdout ?? out, out] },
+      // An agent session is not recorded (F-175 D3).
+      { cwd: run.cwd, env: command.env, encoding: 'utf8', input, stdio: [stdin, stdout ?? out, out], record: false },
       run.unit,
     );
   } finally {
