@@ -11,8 +11,8 @@
 
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { accessSync, constants, readdirSync, writeFileSync } from 'fs';
-import { basename, delimiter, join } from 'path';
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { basename, delimiter, dirname, join } from 'path';
 import { spawnFiles, spawnSyncFiles } from './child-stdio.js';
 import { ignoresSigterm } from '../test/helpers/ignores-sigterm.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -353,4 +353,78 @@ test('spawnFiles with a missing command resolves with error ENOENT and leaves no
 test('a spawnFiles whose spawn throws rejects and leaves no directory', async () => {
   await assert.rejects(spawnFiles('cat\0bad', [], { encoding: 'utf8' }));
   assert.deepEqual(leftovers(), []);
+});
+
+// The keep option (F-175 D2, S-1765): the captured stdout and stderr stay in
+// <base>.out and <base>.err, owner-only; the temp directory goes as before.
+
+const modeOf = (path) => statSync(path).mode & 0o777;
+
+for (const [fn, run] of [
+  ['spawnSyncFiles', spawnSyncFiles],
+  ['spawnFiles', spawnFiles],
+]) {
+  test(`${fn} with keep writes stdout to <base>.out and stderr to <base>.err, mode 0600, and leaves them`, async () => {
+    const base = join(mkTempDir('bl-child-stdio-keep-'), 'cmd');
+    const r = await run('sh', ['-c', 'cat; echo err >&2'], { input: 'in\n', encoding: 'utf8', keep: base });
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, 'in\n');
+    assert.equal(r.stderr, 'err\n');
+    assert.equal(readFileSync(`${base}.out`, 'utf8'), 'in\n');
+    assert.equal(readFileSync(`${base}.err`, 'utf8'), 'err\n');
+    assert.equal(modeOf(`${base}.out`), 0o600);
+    assert.equal(modeOf(`${base}.err`), 0o600);
+    // The stdin file's directory is gone; only the keep directory is left.
+    assert.deepEqual(leftovers(), [basename(dirname(base))]);
+  });
+
+  test(`${fn} with keep makes no file for an 'inherit' or 'ignore' stream`, async () => {
+    const dir = mkTempDir('bl-child-stdio-keep-');
+    const base = join(dir, 'cmd');
+    const r = await run('sh', ['-c', 'echo err >&2'], { stdio: ['ignore', 'inherit', 'pipe'], keep: base });
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, null);
+    assert.equal(String(r.stderr), 'err\n');
+    assert.deepEqual(readdirSync(dir), ['cmd.err']);
+  });
+
+  test(`${fn} with keep leaves a descriptor after stderr in the temp directory`, async () => {
+    const dir = mkTempDir('bl-child-stdio-keep-');
+    const base = join(dir, 'cmd');
+    const r = await run('sh', ['-c', 'echo three >&3'], {
+      stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
+      encoding: 'utf8',
+      keep: base,
+    });
+    assert.equal(r.output[3], 'three\n');
+    assert.deepEqual(readdirSync(dir).sort(), ['cmd.err', 'cmd.out']);
+    assert.deepEqual(leftovers(), [basename(dir)]);
+  });
+}
+
+test('spawnFiles with keep writes <base>.out from the start of the child', async () => {
+  const base = join(mkTempDir('bl-child-stdio-keep-'), 'cmd');
+  const controller = new AbortController();
+  const wait = spawnFiles('sh', ['-c', 'echo started; exec sleep 30'], {
+    encoding: 'utf8',
+    signal: controller.signal,
+    keep: base,
+  });
+  const until = Date.now() + 10_000;
+  while (!existsSync(`${base}.out`) || readFileSync(`${base}.out`, 'utf8') !== 'started\n') {
+    assert.ok(Date.now() < until, 'the running child wrote no started line to <base>.out');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  controller.abort();
+  const r = await wait;
+  assert.equal(r.signal, 'SIGTERM');
+  assert.equal(r.stdout, 'started\n');
+});
+
+test('a spawnSyncFiles with keep whose <base>.err cannot be made removes <base>.out and the temp directory', () => {
+  const dir = mkTempDir('bl-child-stdio-keep-');
+  mkdirSync(join(dir, 'cmd.err'));
+  assert.throws(() => spawnSyncFiles('cat', [], { input: 'x', keep: join(dir, 'cmd') }), { code: 'EISDIR' });
+  assert.deepEqual(readdirSync(dir), ['cmd.err']);
+  assert.deepEqual(leftovers(), [basename(dir)]);
 });
