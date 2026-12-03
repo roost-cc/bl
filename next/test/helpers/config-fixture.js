@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
+import { isMap, parseDocument } from 'yaml';
 import { ConfigurationFaults } from '../../config/check.js';
 import { KINDS } from '../../config/kinds.js';
 import { loadConfiguration } from '../../config/load.js';
@@ -29,6 +30,37 @@ export const TEMPLATES = '{}\n';
 /** The path of the shop's English language file under a fixture home. */
 export const TEMPLATES_PATH = 'backlog/config/templates/en.yaml';
 
+/**
+ * The smallest top-level backlog stages: `backlog.yaml` must define
+ * `bl.format` and `bl.lint` at the top level (steps.md, "Backlog Markdown",
+ * D-80; F-153 Decision A2).
+ */
+export const BACKLOG_STAGES = Object.freeze({ 'bl.format': 'none', 'bl.lint': 'none' });
+
+/**
+ * `text`, a `backlog.yaml`, with each stage of `BACKLOG_STAGES` that its
+ * `plugin_registry.stages` does not set. A text that does not parse, or is
+ * not a mapping, comes back unchanged, so a test of a YAML fault keeps its
+ * fault: `yaml` finds an unresolved alias only when it writes the text.
+ * @param {string} text
+ */
+export function withBacklogStages(text) {
+  const doc = parseDocument(text);
+  if (doc.errors.length > 0 || !isMap(doc.contents)) return text;
+  for (const [stage, value] of Object.entries(BACKLOG_STAGES)) {
+    const path = ['plugin_registry', 'stages', stage];
+    if (!doc.hasIn(path)) doc.setIn(path, value);
+  }
+  try {
+    return doc.toString();
+  } catch {
+    return text;
+  }
+}
+
+/** The path of the backlog's `backlog.yaml` under a fixture home. */
+export const BACKLOG_PATH = 'backlog/backlog.yaml';
+
 /** The text of the file `name` of `next/test/fixtures/`. */
 export const fixtureText = (/** @type {string} */ name) =>
   readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
@@ -49,14 +81,16 @@ export const AGENT_FILES = Object.freeze({
 /**
  * A home directory with a backlog in `<home>/backlog` and the operator's
  * directory in `<home>/.config/bl`, and `files` written under the home. The
- * backlog has `ALERTS` and `AGENT_FILES` unless `files` gives their paths.
+ * backlog has `ALERTS` and `AGENT_FILES` unless `files` gives their paths,
+ * and its `backlog.yaml` has the stages of `BACKLOG_STAGES` that it does not
+ * set (`withBacklogStages`).
  * @param {Record<string, string>} files  path under the home → text
  */
 export function fixture(files) {
   const home = mkTempDir('bl-load-');
   for (const [path, text] of Object.entries({ [ALERTS_PATH]: ALERTS, ...AGENT_FILES, ...files })) {
     mkdirSync(dirname(join(home, path)), { recursive: true });
-    writeFileSync(join(home, path), text);
+    writeFileSync(join(home, path), path === BACKLOG_PATH ? withBacklogStages(text) : text);
   }
   return { home, backlogDir: join(home, 'backlog'), operatorDir: join(home, '.config', 'bl') };
 }

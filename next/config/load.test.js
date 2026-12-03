@@ -5,15 +5,18 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { KINDS } from './kinds.js';
 import { readPartial } from './load.js';
 import { render } from './template.js';
 import {
+  BACKLOG_STAGES,
   faultLines as fixtureFaultLines,
   fixture,
   fixtureText,
   load as fixtureLoad,
+  withBacklogStages,
 } from '../test/helpers/config-fixture.js';
 
 /** The shipped backlog kind alone: the fixture kinds below reuse the names and paths of other shipped kinds. */
@@ -24,6 +27,9 @@ const load = (dirs, kinds = BACKLOG_KINDS) => fixtureLoad(dirs, kinds);
 
 /** The shared fixture fault lines, with the backlog kind alone by default. */
 const faultLines = (dirs, kinds = BACKLOG_KINDS) => fixtureFaultLines(dirs, kinds);
+
+/** The `plugin_registry` that `fixture` gives every backlog.yaml (`withBacklogStages`). */
+const REGISTRY = { plugin_registry: { stages: BACKLOG_STAGES } };
 
 /** A `both` kind whose schema has `who` beside `repos`. */
 const BOTH = {
@@ -39,9 +45,10 @@ test('scope(utop) has the four layers applied, scope(null) the two top levels, a
   });
   const config = load(dirs, [BOTH]);
   const repos = { utop: { who: 'operator utop' }, web: {} };
-  assert.deepEqual(config.scope('utop'), { color_scheme: 'mocha', language: 'en', who: 'operator utop', repos });
-  assert.deepEqual(config.scope('web'), { color_scheme: 'mocha', language: 'en', who: 'operator top', repos });
-  assert.deepEqual(config.scope(null), { color_scheme: 'mocha', language: 'en', who: 'operator top', repos });
+  const top = { ...REGISTRY, color_scheme: 'mocha', language: 'en', repos };
+  assert.deepEqual(config.scope('utop'), { ...top, who: 'operator utop' });
+  assert.deepEqual(config.scope('web'), { ...top, who: 'operator top' });
+  assert.deepEqual(config.scope(null), { ...top, who: 'operator top' });
   assert.equal(config.scope('nope'), undefined);
   assert.ok(Object.isFrozen(config));
   assert.ok(Object.isFrozen(config.scope('utop')));
@@ -201,13 +208,14 @@ test('a repo that the operator deletes with null has no scope, and its shop entr
   });
   const config = load(dirs, [BOTH]);
   assert.equal(config.scope('x'), undefined);
-  assert.deepEqual(config.scope('y'), { color_scheme: 'mocha', language: 'en', who: 'shop top', repos: { y: {} } });
-  assert.deepEqual(config.scope(null), { color_scheme: 'mocha', language: 'en', who: 'shop top', repos: { y: {} } });
+  const top = { ...REGISTRY, color_scheme: 'mocha', language: 'en', who: 'shop top', repos: { y: {} } };
+  assert.deepEqual(config.scope('y'), top);
+  assert.deepEqual(config.scope(null), top);
 });
 
 test('a missing operator file is no layer, not a fault', () => {
   const config = load(fixture({ 'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: { utop: {} }\n' }));
-  assert.deepEqual(config.scope('utop'), { color_scheme: 'mocha', language: 'en', repos: { utop: {} } });
+  assert.deepEqual(config.scope('utop'), { ...REGISTRY, color_scheme: 'mocha', language: 'en', repos: { utop: {} } });
 });
 
 /** A fixture `none` kind: one shop file, with a condition the schema marks `cel: bool`. */
@@ -300,7 +308,7 @@ test('every repo name keeps its entry and its scope, or is a fault that names it
       }),
     );
     assert.deepEqual(Object.keys(config.scope(null).repos), [key]);
-    assert.deepEqual(config.scope(key), { color_scheme: 'mocha', language: 'en', repos: { [key]: {} } });
+    assert.deepEqual(config.scope(key), { ...REGISTRY, color_scheme: 'mocha', language: 'en', repos: { [key]: {} } });
     assert.equal(config.scope('later'), undefined);
   }
 });
@@ -522,6 +530,46 @@ test('each refused plugin_registry or language is one fault with its file and pa
     }),
   ).scope(null);
   assert.equal(Object.keys(top.plugin_registry.steps.tag.exit_codes).length, 125);
+});
+
+/**
+ * A fixture whose backlog.yaml is `text` as it is: it is written after
+ * `fixture`, so `withBacklogStages` adds no stage.
+ */
+function rawBacklog(/** @type {string} */ text) {
+  const dirs = fixture({});
+  writeFileSync(join(dirs.backlogDir, 'backlog.yaml'), text);
+  return dirs;
+}
+
+test('bl.format and bl.lint are required at the top level, and refused in a repo entry (F-153 Decision A2)', () => {
+  const TOP = 'color_scheme: mocha\nlanguage: en\n';
+  const required = (at, key) => `backlog.yaml: ${at}/${key}: required: must have required property '${key}'`;
+  const rows = [
+    [`${TOP}repos: {}\n`, [required('', 'plugin_registry')]],
+    [`${TOP}repos: {}\nplugin_registry: { steps: {} }\n`, [required('/plugin_registry', 'stages')]],
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { bl.lint: none } }\n`,
+      [required('/plugin_registry/stages', 'bl.format')],
+    ],
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { bl.format: none } }\n`,
+      [required('/plugin_registry/stages', 'bl.lint')],
+    ],
+    ...['bl.format', 'bl.lint'].map((stage) => [
+      withBacklogStages(`${TOP}repos: { utop: { plugin_registry: { stages: { ${stage}: none } } } }\n`),
+      [`backlog.yaml: /repos/utop/plugin_registry/stages/${stage}: false schema: boolean schema is false`],
+    ]),
+  ];
+  for (const [text, lines] of rows) assert.deepEqual(faultLines(rawBacklog(text)), lines, text);
+  // Each stage is `none` or a command (steps.md, "Backlog Markdown", D-80).
+  for (const stages of [
+    BACKLOG_STAGES,
+    { 'bl.format': 'prettier --write {{path}}', 'bl.lint': 'markdownlint {{path}}' },
+  ]) {
+    const text = `${TOP}repos: {}\nplugin_registry: { stages: ${JSON.stringify(stages)} }\n`;
+    assert.deepEqual(load(rawBacklog(text)).scope(null).plugin_registry.stages, stages, text);
+  }
 });
 
 /** A top-level backlog.yaml with the shop predicate `readme_mentions` of steps.md, "Plugins". */

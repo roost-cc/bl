@@ -11,10 +11,14 @@ import { ConfigurationFaults, SUBSCHEMA_KEYWORDS, attribute, checkValue, compile
 import { applyLayers, bothAxes, reposLayers } from './layers.js';
 import BACKLOG_SCHEMA from './schemas/backlog.schema.json' with { type: 'json' };
 import STATE_SCHEMA from './schemas/state.schema.json' with { type: 'json' };
+import { BACKLOG_STAGES } from '../test/helpers/config-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 
 const SHOP = '/b/backlog.yaml';
 const OPERATOR = '/home/o/.config/bl/config.yaml';
+
+/** The top-level `plugin_registry` that every shop scope needs (F-153 Decision A2). */
+const REGISTRY = { plugin_registry: { stages: BACKLOG_STAGES } };
 
 /** The layers of one scope as the loader checks them: the repos layers, then both axes. */
 const scopeLayers = (shop, operator, repo) => [...reposLayers(shop, operator), ...bothAxes(shop, operator, repo)];
@@ -35,25 +39,25 @@ test('a type fault names the layer that set the value: each of the four layers',
   // Each row sets `key: 5` in one layer, and a good value in every layer below it.
   const rows = [
     {
-      shop: { color_scheme: 'mocha', language: 'en', key: 5, repos: { utop: {} } },
+      shop: { ...REGISTRY, color_scheme: 'mocha', language: 'en', key: 5, repos: { utop: {} } },
       operator: {},
       file: SHOP,
       path: '/key',
     },
     {
-      shop: { color_scheme: 'mocha', language: 'en', key: 'ok', repos: { utop: { key: 5 } } },
+      shop: { ...REGISTRY, color_scheme: 'mocha', language: 'en', key: 'ok', repos: { utop: { key: 5 } } },
       operator: {},
       file: SHOP,
       path: '/repos/utop/key',
     },
     {
-      shop: { color_scheme: 'mocha', language: 'en', key: 'ok', repos: { utop: { key: 'ok' } } },
+      shop: { ...REGISTRY, color_scheme: 'mocha', language: 'en', key: 'ok', repos: { utop: { key: 'ok' } } },
       operator: { key: 5 },
       file: OPERATOR,
       path: '/key',
     },
     {
-      shop: { color_scheme: 'mocha', language: 'en', key: 'ok', repos: { utop: { key: 'ok' } } },
+      shop: { ...REGISTRY, color_scheme: 'mocha', language: 'en', key: 'ok', repos: { utop: { key: 'ok' } } },
       operator: { key: 'ok', repos: { utop: { key: 5 } } },
       file: OPERATOR,
       path: '/repos/utop/key',
@@ -71,7 +75,7 @@ test('a type fault names the layer that set the value: each of the four layers',
 });
 
 test('an unknown key in the operator repos.utop: additionalProperties at /repos/utop/<key>', () => {
-  const shop = { file: SHOP, value: { color_scheme: 'mocha', language: 'en', repos: { utop: {} } } };
+  const shop = { file: SHOP, value: { ...REGISTRY, color_scheme: 'mocha', language: 'en', repos: { utop: {} } } };
   const operator = { file: OPERATOR, value: { repos: { utop: { signing_kye: 'x' } } } };
   assert.deepEqual(faultsOf(BACKLOG_SCHEMA, shop, operator, 'utop'), [
     {
@@ -85,7 +89,7 @@ test('an unknown key in the operator repos.utop: additionalProperties at /repos/
 });
 
 test('a required key that nobody set names the lowest layer; one deleted by null names the file that deleted it', () => {
-  const shop = { file: SHOP, value: { color_scheme: 'mocha', language: 'en', other: 1 } };
+  const shop = { file: SHOP, value: { ...REGISTRY, color_scheme: 'mocha', language: 'en', other: 1 } };
   const operator = { file: OPERATOR, value: { key: 'x' } };
   const schema = { ...SCHEMA_WITH_KEY, properties: { ...SCHEMA_WITH_KEY.properties, other: {} } };
   assert.deepEqual(faultsOf(schema, shop, operator, null), [
@@ -95,7 +99,7 @@ test('a required key that nobody set names the lowest layer; one deleted by null
   assert.deepEqual(
     faultsOf(
       BACKLOG_SCHEMA,
-      { file: SHOP, value: { color_scheme: 'mocha', language: 'en', repos: {} } },
+      { file: SHOP, value: { ...REGISTRY, color_scheme: 'mocha', language: 'en', repos: {} } },
       deleting,
       null,
     ),
@@ -158,7 +162,7 @@ test('a fault inside a list that the operator replaced names the operator file',
 });
 
 test('a repo entry that is not a mapping is a fault at /repos/<name>, in the file that wrote it', () => {
-  const shop = { file: SHOP, value: { color_scheme: 'mocha', language: 'en', repos: { utop: {} } } };
+  const shop = { file: SHOP, value: { ...REGISTRY, color_scheme: 'mocha', language: 'en', repos: { utop: {} } } };
   const operator = { file: OPERATOR, value: { repos: { utop: 'x' } } };
   const fault = { file: OPERATOR, path: '/repos/utop', rule: 'type', message: 'must be object' };
   assert.deepEqual(faultsOf(BACKLOG_SCHEMA, shop, operator, null), [fault]);

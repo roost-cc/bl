@@ -9,7 +9,14 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { delimiter, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
-import { ALERTS, ALERTS_PATH, TEMPLATES, TEMPLATES_PATH } from '../test/helpers/config-fixture.js';
+import {
+  ALERTS,
+  ALERTS_PATH,
+  BACKLOG_PATH,
+  TEMPLATES,
+  TEMPLATES_PATH,
+  withBacklogStages,
+} from '../test/helpers/config-fixture.js';
 import { createItems } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeAgent, fakeAgentPath } from '../test/helpers/fake-agent.js';
@@ -43,7 +50,8 @@ async function runBlNext(files, { backlog = true, argv = [], env: extra = {}, bi
   const home = mkTempDir('bl-main-');
   // Every fixture backlog names the color scheme `mocha`, which the start check needs (D8), and
   // has a flow set with its two settings, which the flow set needs (F-139 D4), and the alert
-  // routing (F-140 D2), and a template file for its language (F-140 D9).
+  // routing (F-140 D2), and a template file for its language (F-140 D9), and its backlog.yaml
+  // has the backlog stages it does not set (F-153 Decision A2).
   const defaults = {
     [MOCHA_FILE]: MOCHA,
     [FLOW_SET_FILE]: FLOW_SET,
@@ -52,7 +60,7 @@ async function runBlNext(files, { backlog = true, argv = [], env: extra = {}, bi
   };
   for (const [path, text] of Object.entries({ ...defaults, ...files })) {
     mkdirSync(dirname(join(home, path)), { recursive: true });
-    writeFileSync(join(home, path), text);
+    writeFileSync(join(home, path), path === BACKLOG_PATH ? withBacklogStages(text) : text);
   }
   return blNextIn(home, { backlog, argv, env: extra, bin });
 }

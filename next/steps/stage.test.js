@@ -125,6 +125,10 @@ test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
   assert.deepEqual(stageFaultLines('repos: {}\nplugin_registry: { stages: { bl.cleanup: [gone] } }\n'), [
     "backlog.yaml: /plugin_registry/stages/bl.cleanup/0: stage: stage 'bl.cleanup' names 'gone', which is not a shared definition",
   ]);
+  // bl.format comes from the schema's Stage entries too (F-153 D1).
+  assert.deepEqual(stageFaultLines('repos: {}\nplugin_registry: { stages: { bl.format: [gone], bl.lint: none } }\n'), [
+    "backlog.yaml: /plugin_registry/stages/bl.format/0: stage: stage 'bl.format' names 'gone', which is not a shared definition",
+  ]);
   // A top-level fault is reported once, though each repo scope holds it.
   assert.equal(stageFaultLines('repos: { a: {}, b: {} }\nplugin_registry: { stages: { bl.cleanup: {} } }\n').length, 1);
   // The uTop sample's stages, none, an inline command and bl.test's map of commands give none.
