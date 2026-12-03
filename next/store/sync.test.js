@@ -11,9 +11,12 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
+import { setTimeout as delay } from 'timers/promises';
+import { LOCK_FILE } from '../lib/lock.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
-import { cloneRepo, git, initRepo, REAL_GIT } from '../test/helpers/git.js';
+import { cloneRepo, git, gitBefore, initRepo, REAL_GIT } from '../test/helpers/git.js';
+import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOf, stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { markdownFiles } from './paths.js';
@@ -466,6 +469,51 @@ test('sync_commit_off_main_does_not_claim_a_push: pushBacklog and pushIfAhead pu
         `warning: backlog commit not pushed: the backlog is on ${branch}, not main, and bl pushes only main\n`,
         label,
       );
+    }
+  }
+});
+
+test('push_during_another_rebase_is_not_off_main: the branch is read under the backlog lock', async () => {
+  for (const run of [pushBacklog, pushIfAhead, pullBacklog]) {
+    const { origin, alice } = clones({ [STORY]: 'a\n' });
+    commits(alice, { 'notes.md': 'alice\n' });
+    // Another process rebases: it holds the backlog lock, and HEAD is detached until it ends.
+    git(alice, 'checkout', '-q', '--detach');
+    const held = holdLock(join(alice, LOCK_FILE));
+    const done = stderrOfAsync(() => run(alice));
+    await delay(300);
+    git(alice, 'checkout', '-q', 'main');
+    held.release();
+    const { value, chunks } = await done;
+    const err = chunks.join('');
+    assert.doesNotMatch(err, /not main|not pushed/, `${run.name}: ${err}`);
+    if (run === pullBacklog) assert.deepEqual(value, { state: 'current' }, run.name);
+    else {
+      assert.deepEqual(value, { pushed: true }, run.name);
+      assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'), run.name);
+    }
+  }
+});
+
+test('pull_never_rebases_a_branch_other_than_main: pullBacklog and the push retry', async () => {
+  for (const run of [pullBacklog, pushBacklog]) {
+    const { origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n', 'topic.md': 't\n' });
+    pushes(bob, { 'other.md': 'bob\n' });
+    commits(alice, { [STORY]: 'alice\n' });
+    git(alice, 'checkout', '-q', '-b', 'topic');
+    commits(alice, { 'topic.md': 'topic work\n' }, 'topic');
+    git(alice, 'checkout', '-q', 'main');
+    const topic = git(alice, 'rev-parse', 'topic');
+    const base = git(origin, 'rev-parse', 'main');
+    // The operator checks out topic as the pull's fetch starts, after any branch read before it.
+    const bin = gitBefore('fetch', `${REAL_GIT} checkout -q topic`);
+    const { value } = await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => stderrOfAsync(() => run(alice)));
+    assert.equal(git(alice, 'rev-parse', 'topic'), topic, `${run.name}: topic is as it was`);
+    assert.equal(git(alice, 'branch', '--show-current'), 'topic', run.name);
+    if (run === pullBacklog) assert.deepEqual(value, { state: 'not-main', branch: 'topic' }, run.name);
+    else {
+      assert.deepEqual(value, { pushed: false, error: 'the backlog is not on main', branch: 'topic' }, run.name);
+      assert.equal(git(origin, 'rev-parse', 'main'), base, run.name);
     }
   }
 });
