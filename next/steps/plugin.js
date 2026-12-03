@@ -124,7 +124,9 @@ export const pluginParts = (/** @type {Plugin} */ plugin) =>
  * @param {Record<string, 'success'|'failure'>} exitCodes
  * @param {string} template  the command as the configuration writes it, for the crash message
  * @returns {'success'|'failure'}
- * @throws {Error} on a crash, naming the command and the code
+ * @throws {Error & { status: number, note: string|null }} on a crash, naming the command and the code;
+ *   `status` is the exit status and `note` the last non-empty line of stderr, for a caller that
+ *   keeps a crash as a result (`runBacklogStage`, F-153 D4)
  */
 export function exitOutcome(result, exitCodes, template) {
   const code = exitStatus(result);
@@ -135,7 +137,8 @@ export function exitOutcome(result, exitCodes, template) {
         ? `was ended by ${result.signal}`
         : `exited ${code}`;
     const line = lastLine(result.stderr);
-    throw new Error(`plugin \`${template}\` ${why} (exit ${code})${line === undefined ? '' : `: ${line}`}`);
+    const crash = new Error(`plugin \`${template}\` ${why} (exit ${code})${line === undefined ? '' : `: ${line}`}`);
+    throw Object.assign(crash, { status: code, note: line ?? null });
   }
   return exitCodes[String(code)] ?? (code === 0 ? 'success' : 'failure');
 }

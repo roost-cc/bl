@@ -260,7 +260,7 @@ function pullUndoable(root) {
  * @param {string} out
  * @returns {string[]}
  */
-function parsePorcelainZ(out) {
+export function parsePorcelainZ(out) {
   const fields = String(out ?? '')
     .split('\0')
     .filter((f) => f.length > 0);

@@ -13,7 +13,7 @@ import { fixture, load } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { runStage, stageDefinitions, stageFaults } from './stage.js';
+import { runBacklogStage, runStage, stageDefinitions, stageFaults } from './stage.js';
 
 /** The uTop sample's repos and stages (`utop-backlog/backlog.yaml`), and three repos that patch them. */
 const REGISTRY = [
@@ -227,4 +227,72 @@ test('runStage stops at the first failure and gives its repo and the note', asyn
       .map((l) => l.split(' ')[0]),
     ['one', 'two', ''],
   );
+});
+
+/**
+ * A backlog whose top-level `bl.format` is `format` and `bl.lint` is `lint`,
+ * with a log file outside it that the commands append to.
+ * @param {string} format
+ * @param {string} lint
+ * @param {string} [shared]  more lines under `stages`
+ */
+function backlogStageContext(format, lint, shared = '') {
+  const log = join(mkTempDir('bl-backlog-stage-'), 'log');
+  const yaml = [
+    'repos: {}',
+    'plugin_registry:',
+    '  stages:',
+    `    bl.format: ${format}`,
+    `    bl.lint: ${lint}`,
+    shared,
+  ].join('\n');
+  return { ctx: engineBacklog({}, yaml.replaceAll('LOG', log)), log };
+}
+
+test('runBacklogStage runs the top-level stage once per file, in the backlog root, with {{path}} set', async () => {
+  const { ctx, log } = backlogStageContext(`'echo format "$PWD" {{path}} >> LOG'`, 'none');
+  const files = ['docs/a b.md', 'roadmap.md'];
+  assert.deepEqual(await runBacklogStage(ctx, 'bl.format', files), [
+    { stage: 'bl.format', path: 'docs/a b.md', status: 0, note: null },
+    { stage: 'bl.format', path: 'roadmap.md', status: 0, note: null },
+  ]);
+  assert.equal(
+    readFileSync(log, 'utf8'),
+    `format ${ctx.backlogDir} docs/a b.md\nformat ${ctx.backlogDir} roadmap.md\n`,
+  );
+});
+
+test('runBacklogStage runs nothing for none', async () => {
+  const { ctx, log } = backlogStageContext('none', 'none');
+  assert.deepEqual(await runBacklogStage(ctx, 'bl.lint', ['roadmap.md']), []);
+  assert.throws(() => readFileSync(log), { code: 'ENOENT' });
+});
+
+test('runBacklogStage runs each shared definition of a list; the worst status and its note win', async () => {
+  const shared = [
+    `    soft: { lint: 'echo soft {{path}} >> LOG; echo soft warns >&2; exit 1' }`,
+    `    hard: { lint: 'echo hard {{path}} >> LOG; test {{path}} != bad.md || { echo hard fails >&2; exit 3; }' }`,
+  ].join('\n');
+  const { ctx, log } = backlogStageContext('none', '[soft, hard]', shared);
+  assert.deepEqual(await runBacklogStage(ctx, 'bl.lint', ['good.md', 'bad.md']), [
+    { stage: 'bl.lint', path: 'good.md', status: 1, note: 'soft warns' },
+    { stage: 'bl.lint', path: 'bad.md', status: 3, note: 'hard fails' },
+  ]);
+  assert.equal(readFileSync(log, 'utf8'), 'soft good.md\nhard good.md\nsoft bad.md\nhard bad.md\n');
+});
+
+test('runBacklogStage gives a non-zero exit with its note, and goes on to the next file', async () => {
+  const { ctx } = backlogStageContext(`'echo {{path}} is not formatted >&2; exit 2'`, 'none');
+  assert.deepEqual(await runBacklogStage(ctx, 'bl.format', ['a.md', 'b.md']), [
+    { stage: 'bl.format', path: 'a.md', status: 2, note: 'a.md is not formatted' },
+    { stage: 'bl.format', path: 'b.md', status: 2, note: 'b.md is not formatted' },
+  ]);
+});
+
+test('runBacklogStage gives a command that is not found as a result with status 127 and its stderr line', async () => {
+  const { ctx } = backlogStageContext('none', 'no-such-linter-xyz {{path}}');
+  const [result, ...rest] = await runBacklogStage(ctx, 'bl.lint', ['a.md', 'b.md']);
+  assert.equal(rest.length, 1);
+  assert.equal(result.status, 127);
+  assert.match(/** @type {string} */ (result.note), /no-such-linter-xyz.*not found/);
 });

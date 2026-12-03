@@ -3,7 +3,8 @@
  * fills with a command (steps.md, "The stages `bl` calls", D-80; "Plugins",
  * D-82). `stageDefinitions` resolves a stage for one repo, over the repo's
  * layers (`config.scope(repo)`), and `runStage` runs a single-command stage
- * for each repo of an item. The steps that call a stage (F-141, F-143) use
+ * for each repo of an item. `runBacklogStage` runs a top-level stage once
+ * per backlog file (F-153 D4). The steps that call a stage (F-141, F-143) use
  * these, and never read `plugin_registry` themselves.
  */
 
@@ -149,4 +150,51 @@ export async function runStage(ctx, stage, key, repos) {
     }
   }
   return { outcome: 'success' };
+}
+
+/**
+ * @typedef {{ stage: string, path: string, status: number, note: string|null }} BacklogStageResult
+ *   one file's result: `status` the worst exit status of the stage's definitions on it, and
+ *   `note` the last line that definition wrote to stderr, or `null`
+ */
+
+/**
+ * Run the top-level `stage` (`bl.format` or `bl.lint`) once for each backlog
+ * file and definition, in the backlog root, with the view `{ path }`
+ * (steps.md, "Backlog Markdown", D-80; F-153 D4). Unlike `runStage`, it goes
+ * on after a failure and keeps every file's status: a crash (exit 126, 127,
+ * 128 or more, or a spawn error) is a result too, not an error. `none` runs
+ * nothing.
+ * @param {{ backlogDir: string, config: import('../config/load.js').Configuration }} ctx
+ * @param {string} stage
+ * @param {readonly string[]} files  backlog-relative paths
+ * @returns {Promise<BacklogStageResult[]>}  one per file, in the order of `files`; `[]` for `none`
+ * @throws {Error} when the stage has no definition, or a plugin's leftovers cannot be stopped
+ */
+export async function runBacklogStage(ctx, stage, files) {
+  const key = stage.slice('bl.'.length);
+  const definitions = stageDefinitions(ctx.config, null, stage);
+  const pluginCtx = /** @type {import('./index.js').StepContext} */ (/** @type {unknown} */ ({ id: stage }));
+  /** @type {BacklogStageResult[]} */
+  const results = [];
+  if (definitions.length === 0) return results;
+  for (const path of files) {
+    let worst = { status: 0, note: /** @type {string|null} */ (null) };
+    for (const [i, definition] of definitions.entries()) {
+      const command = /** @type {string} */ (definition[key]);
+      let ran;
+      try {
+        const { code, note } = await runPlugin(pluginCtx, command, { path }, ctx.backlogDir);
+        ran = { status: code, note: note ?? null };
+      } catch (error) {
+        // A crash carries its exit status (`exitOutcome`); a scope that cannot be stopped does not.
+        const { status, note } = /** @type {{ status?: number, note?: string|null }} */ (error);
+        if (typeof status !== 'number') throw error;
+        ran = { status, note: note ?? null };
+      }
+      if (i === 0 || ran.status > worst.status) worst = ran;
+    }
+    results.push({ stage, path, ...worst });
+  }
+  return results;
 }

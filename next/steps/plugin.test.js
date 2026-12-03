@@ -167,6 +167,8 @@ test('runPlugin throws an error that names the command and the code at 126, 127,
   }
   await assert.rejects(run('no-such-command-xyz'), {
     message: /^plugin `no-such-command-xyz` exited 127 \(exit 127\): .*no-such-command-xyz.*not found/,
+    status: 127,
+    note: /no-such-command-xyz.*not found/,
   });
   await assert.rejects(run('kill -9 $$'), { message: 'plugin `kill -9 $$` was ended by SIGKILL (exit 137)' });
   const gone = join(mkTempDir('bl-plugin-'), 'gone');
@@ -179,7 +181,11 @@ test("exitOutcome reads a child result by the shell's rule", () => {
   assert.equal(exitOutcome({ status: 0 }, {}, 'x'), 'success');
   assert.equal(exitOutcome({ status: 125 }, {}, 'x'), 'failure');
   assert.equal(exitOutcome({ status: 125 }, { 125: 'success' }, 'x'), 'success');
-  assert.throws(() => exitOutcome({ status: 128 }, {}, 'x'), { message: 'plugin `x` exited 128 (exit 128)' });
+  assert.throws(() => exitOutcome({ status: 128 }, {}, 'x'), {
+    message: 'plugin `x` exited 128 (exit 128)',
+    status: 128,
+    note: null,
+  });
 });
 
 test('its note is the last non-empty line of stderr, absent with no stderr; stdout and the working directory are kept', async () => {
