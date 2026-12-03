@@ -32,19 +32,24 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
  * `trailers`, in their order. Throws when the backlog is not a git repo of its
  * own, when another process holds the main sync lock past its wait, when
  * `git add` or `git commit` fails, or when a commit hook changed one of
- * `paths` (the commit is undone); a failed add or commit first puts the index
- * entries of `paths` back as they were. Gives the new commit, or null when
- * the paths hold what `HEAD` holds and nothing was committed.
+ * `paths` or the commit holds another text for a file of `checked` (the
+ * commit is undone); a failed add or commit first puts the index entries of
+ * `paths` back as they were. Gives the new commit, or null when the paths
+ * hold what `HEAD` holds and nothing was committed.
  *
  * @param {string} root  the backlog's root
  * @param {readonly string[]} paths  backlog-relative, at least one
  * @param {string} message
  * @param {readonly string[]} trailers  each `Key: value`
+ * @param {ReadonlyMap<string, string|null>} [checked]  each file under `paths`
+ *   whose text the caller wrote or checked → that text, or null for a file it
+ *   found absent. Another writer may change a file between the check and
+ *   `git add`; the commit must hold what was checked.
  * @returns {Promise<string|null>}
  */
-export async function commitPaths(root, paths, message, trailers) {
+export async function commitPaths(root, paths, message, trailers, checked = new Map()) {
   if (!existsSync(join(root, '.git'))) throw new Error(`the backlog ${root} is not a git repo of its own`);
-  const res = await withMainSyncLock(root, () => commitLocked(root, paths, message, trailers));
+  const res = await withMainSyncLock(root, () => commitLocked(root, paths, message, trailers, checked));
   if (res?.state === 'lock-timeout') {
     throw new Error(`timed out waiting for the main sync lock ${res.lockPath} (held by PID ${res.holder})`);
   }
@@ -63,14 +68,17 @@ export async function commitPaths(root, paths, message, trailers) {
  * then holds another text for a path than `git add` staged, or the file no
  * longer holds what the commit holds, the commit did not commit what the
  * caller wrote and checked: `HEAD` goes back to the commit before, and the
- * commit fails.
+ * commit fails. The same holds when another writer changed a file of
+ * `checked` before `git add` staged it: the commit holds another text than
+ * the caller checked.
  *
  * @param {string} root
  * @param {readonly string[]} paths
  * @param {string} message
  * @param {readonly string[]} trailers
+ * @param {ReadonlyMap<string, string|null>} checked
  */
-function commitLocked(root, paths, message, trailers) {
+function commitLocked(root, paths, message, trailers, checked) {
   const index = gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]);
   const add = gitResult(root, ['add', '--', ...paths]);
   // A git add that did not start staged nothing: its error goes up as it is.
@@ -94,8 +102,12 @@ function commitLocked(root, paths, message, trailers) {
     if (commit.status !== 0 && headOf(root) === parent) failure = describeExit(commit, 'git commit');
     else {
       const changed = hookChanges(root, paths, added);
-      if (changed.length === 0) return headOf(root);
-      failure = `a commit hook changed ${changed.join(', ')} after bl wrote it`;
+      const unchecked = notAsChecked(root, checked);
+      if (changed.length === 0 && unchecked.length === 0) return headOf(root);
+      failure =
+        changed.length > 0
+          ? `a commit hook changed ${changed.join(', ')} after bl wrote it`
+          : `${unchecked.join(', ')} changed after bl checked it`;
       try {
         const made = gitOut(root, ['rev-parse', 'HEAD']);
         gitOut(root, parent === '' ? ['update-ref', '-d', 'HEAD', made] : ['update-ref', 'HEAD', parent, made]);
@@ -164,6 +176,19 @@ function hookChanges(root, paths, added) {
   const live = gitOut(root, ['diff', '--name-only', '-z', 'HEAD', '--', ...paths]).split('\0');
   const files = [...new Set([...added.keys(), ...committed.keys()])];
   return files.filter((file) => committed.get(file) !== added.get(file) || live.includes(file));
+}
+
+/**
+ * The files of `checked` whose text in the commit just made is not the text
+ * the caller checked: another text, or present where the caller found none.
+ * @param {string} root
+ * @param {ReadonlyMap<string, string|null>} checked
+ */
+function notAsChecked(root, checked) {
+  return [...checked].flatMap(([file, text]) => {
+    const r = git(root, ['cat-file', 'blob', `HEAD:${file}`]);
+    return (r.status === 0 ? r.stdout : null) === text ? [] : [file];
+  });
 }
 
 /**

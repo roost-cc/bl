@@ -97,6 +97,26 @@ export function withOrigin(dir) {
 }
 
 /**
+ * A new directory with a `git` that runs the shell line `before` when its
+ * first argument is `command`, then the real git. With the directory first on
+ * `PATH`, a test makes another writer act at that moment, for example as
+ * `git add` starts.
+ * @param {string} command  a git subcommand, such as `add`
+ * @param {string} before  a shell line
+ * @returns {string}  the directory
+ */
+export function gitBefore(command, before) {
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = mkTempDir('bl-git-before-');
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh\nif [ "$1" = ${JSON.stringify(command)} ]; then ${before}; fi\nexec ${JSON.stringify(real)} "$@"\n`,
+    { mode: 0o755 },
+  );
+  return bin;
+}
+
+/**
  * Give the repo `dir` the commit identity and its own hooks (`initRepo`).
  * @param {string} dir
  */

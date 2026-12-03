@@ -113,7 +113,14 @@ async function commitNamed(ctx, { message, ids, paths }) {
   const items = [...new Map(ids.map((id) => existingItem(ctx, id)).map((item) => [item.id, item])).values()].sort(
     (a, b) => byId(a.id, b.id),
   );
-  const read = (/** @type {string} */ path) => backlogText(ctx, path);
+  // What the checks read is what the commit must hold (`commitPaths`).
+  /** @type {Map<string, string|null>} */
+  const checked = new Map();
+  const read = (/** @type {string} */ path) => {
+    const text = backlogText(ctx, path);
+    checked.set(path, text);
+    return text;
+  };
   const exists = (/** @type {string} */ id) => itemDir(ctx, id) !== null;
   const findings = items.flatMap((item) => checkItem(ctx, item, read, exists));
   if (findings.length > 0) {
@@ -122,7 +129,9 @@ async function commitNamed(ctx, { message, ids, paths }) {
   // A path that holds only ignored files has nothing to commit.
   const committable = committablePaths(ctx, all);
   const commit =
-    committable.length === 0 ? null : await commitPaths(ctx.backlogDir, committable, message, trailersOf(ctx, items));
+    committable.length === 0
+      ? null
+      : await commitPaths(ctx.backlogDir, committable, message, trailersOf(ctx, items), checked);
   return { paths: all, commit };
 }
 

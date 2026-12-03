@@ -8,7 +8,7 @@ import { fixture, load } from '../test/helpers/config-fixture.js';
 import { _hooks } from '../lib/atomic-write.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
-import { git, initRepo, withOrigin } from '../test/helpers/git.js';
+import { git, gitBefore, initRepo, withOrigin } from '../test/helpers/git.js';
 import { recording } from '../test/helpers/recording.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { LOCK_FILE } from '../lib/lock.js';
@@ -114,6 +114,20 @@ test("a section write commits only the item's index.md, with the caller's messag
     '# One\n\n## Summary\n\nSecond.\n\n## Acceptance Criteria\n\n- [ ] a\n- [x] b\n\n## Notes\n\nNone.\n',
   );
   assert.deepEqual(status(ctx), [' M notes.md', '?? loose.md']);
+});
+
+test('a store write whose file another writer changes as git add starts makes no commit', async () => {
+  const ctx = backlog();
+  const before = head(ctx);
+  const bin = gitBefore('add', `printf 'broken\\n' > ${JSON.stringify(join(ctx.backlogDir, S1))}`);
+  await assert.rejects(
+    withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
+      storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
+    ),
+    { message: new RegExp(`${S1} changed after bl checked it, so bl undid the commit`) },
+  );
+  assert.equal(head(ctx), before);
+  assert.equal(read(ctx, S1), 'broken\n', "the other writer's text stays");
 });
 
 test('the Bl-Item trailers name each changed item once, in id order', async () => {

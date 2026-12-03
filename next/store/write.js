@@ -558,6 +558,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
         changed.map(({ path }) => path),
         message,
         [...trailers, ...itemTrailers],
+        new Map(changed.map(({ path, text }) => [path, text])),
       ),
     );
   } catch (e) {

@@ -4,7 +4,8 @@ import fs, { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
 import { withRecorder } from '../lib/command-history.js';
-import { git, initRepo } from '../test/helpers/git.js';
+import { withEnv } from '../test/helpers/env.js';
+import { git, gitBefore, initRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { commitPaths } from './commit.js';
 
@@ -82,6 +83,43 @@ test('a failed commit throws and puts the index entries of its paths back', asyn
   assert.equal(git(root, 'rev-parse', 'HEAD'), head);
   assert.deepEqual(status(root), [' M a.md', '?? c.md', 'MM b.md']);
   assert.equal(git(root, 'show', ':b.md'), 'b2');
+});
+
+test('commitPaths undoes a commit that does not hold the checked text of a file', async () => {
+  // The caller checked `d/a.md` as `a2` and found no `d/new.md`; it commits the directory `d`.
+  const checked = new Map([
+    ['d/a.md', 'a2\n'],
+    ['d/new.md', null],
+  ]);
+  /** [name, the shell line another writer runs as git add starts, undone] */
+  const CASES = [
+    ['a checked file changes before the add', "printf 'other\\n' > d/a.md", true],
+    ['a file checked absent appears before the add', "printf 'n\\n' > d/new.md", true],
+    ['a checked file is deleted before the add', 'rm d/a.md', true],
+    ['nothing changes', ':', false],
+  ];
+  for (const [name, before, undone] of CASES) {
+    const root = backlog();
+    mkdirSync(join(root, 'd'));
+    writeFileSync(join(root, 'd/a.md'), 'a\n');
+    git(root, 'add', 'd');
+    git(root, 'commit', '-q', '-m', 'd');
+    writeFileSync(join(root, 'd/a.md'), 'a2\n');
+    const head = git(root, 'rev-parse', 'HEAD');
+    const bin = gitBefore('add', before);
+    const commit = withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => commitPaths(root, ['d'], 'm', [], checked));
+    if (!undone) {
+      assert.notEqual(await commit, null, name);
+      continue;
+    }
+    await assert.rejects(
+      commit,
+      { message: /backlog commit failed: .* changed after bl checked it, so bl undid the commit/ },
+      name,
+    );
+    assert.equal(git(root, 'rev-parse', 'HEAD'), head, name);
+    assert.equal(git(root, 'diff', '--cached', '--name-only'), '', `${name}: the index is back`);
+  }
 });
 
 test('commitPaths_detects_hook_changes_to_written_paths', async (t) => {

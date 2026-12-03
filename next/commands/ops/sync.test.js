@@ -11,7 +11,8 @@ import { fileURLToPath } from 'url';
 import { checkValue } from '../../config/check.js';
 import { itemDir } from '../../store/items.js';
 import { createItems } from '../../test/helpers/engine-backlog.js';
-import { commitFile, git, withOrigin } from '../../test/helpers/git.js';
+import { withEnv } from '../../test/helpers/env.js';
+import { commitFile, git, gitBefore, withOrigin } from '../../test/helpers/git.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { blNextOn, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
@@ -279,6 +280,25 @@ test('sync_commit_ignored_only_path_is_no_change', async () => {
   );
   assert.equal(result.commit, head(ctx.backlogDir));
   assert.deepEqual(git(ctx.backlogDir, 'diff', '--name-only', 'HEAD~1', 'HEAD').split('\n'), [documentOf(ctx, id)]);
+});
+
+test('sync_commit_refuses_item_changed_after_check', async () => {
+  for (const file of ['state.json', 'index.md', 'attributes.json']) {
+    const { ctx, ids } = await backlog();
+    const [id] = ids;
+    const dir = itemDir(ctx, id).path;
+    edit(ctx, documentOf(ctx, id));
+    const before = head(ctx.backlogDir);
+    // Another writer breaks the file after the check, as git add starts.
+    const bin = gitBefore('add', `printf 'broken\\n' > ${JSON.stringify(join(ctx.backlogDir, dir, file))}`);
+    await assert.rejects(
+      withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => run(ctx, 'sync', '--commit', '-m', 'race', '--item', id)),
+      { message: new RegExp(`${dir}/${file} changed after bl checked it, so bl undid the commit`) },
+      file,
+    );
+    assert.equal(head(ctx.backlogDir), before, `${file}: nothing is committed`);
+    assert.equal(head(ctx.backlogDir, 'origin/main'), before, `${file}: nothing is pushed`);
+  }
 });
 
 test('sync_commit_rejects_blank_message_as_usage', async () => {
