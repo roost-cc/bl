@@ -256,7 +256,8 @@ function pullUndoable(root) {
 
 /**
  * The paths of `git status --porcelain=v1 -z --untracked-files=all` output. A
- * rename or a copy gives its source as the next field; both are returned.
+ * rename or a copy, in the index column or in the work-tree column, gives its
+ * source as the next field; both are returned.
  * @param {string} out
  * @returns {string[]}
  */
@@ -269,7 +270,7 @@ export function parsePorcelainZ(out) {
     const f = fields[i];
     const code = f.slice(0, 2);
     paths.push(f.slice(3));
-    if (code[0] === 'R' || code[0] === 'C') {
+    if (/[RC]/.test(code)) {
       i += 1;
       if (fields[i]) paths.push(fields[i]);
     }

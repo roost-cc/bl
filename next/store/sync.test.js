@@ -16,9 +16,11 @@ import { fakeSsh } from '../test/helpers/fake-ssh.js';
 import { cloneRepo, git, initRepo } from '../test/helpers/git.js';
 import { stderrOf, stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { markdownFiles } from './paths.js';
 import {
   dirtySnapshot,
   isNonFastForwardRejection,
+  parsePorcelainZ,
   pullBacklog,
   pushBacklog,
   pushIfAhead,
@@ -399,6 +401,27 @@ test('pushBacklog without an origin remote pushes nothing and prints nothing', a
   const { value, chunks } = await stderrOfAsync(() => pushBacklog(lone));
   assert.deepEqual(value, { pushed: false, skipped: true });
   assert.deepEqual(chunks, []);
+});
+
+test('parse_porcelain_z_reads_both_status_columns', async () => {
+  // A rename or a copy in either column takes its source from the next field.
+  for (const code of ['R ', ' R', 'C ', ' C', 'RM', 'CD']) {
+    assert.deepEqual(parsePorcelainZ(`${code} new.md\0old.md\0?? x.md\0`), ['new.md', 'old.md', 'x.md'], code);
+  }
+  for (const code of [' M', 'M ', 'A ', ' D', 'AM', '??', 'UU']) {
+    assert.deepEqual(parsePorcelainZ(`${code} a.md\0?? x.md\0`), ['a.md', 'x.md'], code);
+  }
+  // git gives a rename in the work-tree column for a moved file whose new path is intent-to-add.
+  const { alice } = clones({ 'docs/old.md': 'a text that git can match as renamed\n' });
+  git(alice, 'mv', 'docs/old.md', 'docs/new.md');
+  git(alice, 'reset', '-q', '--', 'docs/old.md', 'docs/new.md');
+  git(alice, 'add', '-N', 'docs/new.md');
+  assert.match(git(alice, 'status', '--porcelain=v2'), /^2 \.R .* docs\/new\.md\tdocs\/old\.md$/m);
+  assert.deepEqual([.../** @type {Map<string, string>} */ (dirtySnapshot(alice)).keys()].sort(), [
+    'docs/new.md',
+    'docs/old.md',
+  ]);
+  assert.deepEqual(markdownFiles({ backlogDir: alice }, ['docs'], { changed: true }), ['docs/new.md']);
 });
 
 test('isNonFastForwardRejection: fetch first and non-fast-forward only', () => {
