@@ -153,10 +153,10 @@ test('a bl.format failure, a non-zero exit or a command that is not found, print
       /^warning: bl\.format failed on docs\/a\.md \(exit 127\): .*not found.*; committing it as it is$/m,
     ],
   ]) {
-    const { ctx } = await backlog({ format });
+    const { ctx, ids } = await backlog({ format });
     edit(ctx, 'docs/a.md');
     const before = head(ctx.backlogDir);
-    const out = await blNextOn(ctx, ['sync', '--commit', '-m', 'docs', '--path', 'docs/a.md']);
+    const out = await blNextOn(ctx, ['sync', '--commit', '-m', 'docs', '--item', ids[0], '--path', 'docs/a.md']);
     assert.equal(out.status, 0, out.stderr);
     assert.match(out.stderr, line);
     assert.notEqual(head(ctx.backlogDir), before, 'the commit is made');
@@ -180,7 +180,7 @@ test('an item that fails its checks stops sync --commit with exit 1, one line pe
   assert.equal(head(ctx.backlogDir, 'origin/main'), before, 'nothing is pushed');
 });
 
-test('-m, --item or --path without --commit, --commit without a message or a path, and a --path inside an item are usage errors', async () => {
+test('-m, --item or --path without --commit, --commit without a message or an item, and a --path inside an item are usage errors', async () => {
   const { ctx, ids } = await backlog();
   const [id] = ids;
   edit(ctx, documentOf(ctx, id));
@@ -191,12 +191,9 @@ test('-m, --item or --path without --commit, --commit without a message or a pat
   assert.deepEqual(await run(ctx, 'sync', '--item', id), withoutCommit);
   assert.deepEqual(await run(ctx, 'sync', '--path', 'docs'), withoutCommit);
   assert.deepEqual(await run(ctx, 'sync', '--commit', '--item', id), error('--commit needs a message: -m <message>'));
+  assert.deepEqual(await run(ctx, 'sync', '--commit', '-m', 'x'), error('--commit needs at least one --item'));
   assert.deepEqual(
-    await run(ctx, 'sync', '--commit', '-m', 'x'),
-    error('--commit needs at least one --item or --path'),
-  );
-  assert.deepEqual(
-    await run(ctx, 'sync', '--commit', '-m', 'x', '--path', documentOf(ctx, id)),
+    await run(ctx, 'sync', '--commit', '-m', 'x', '--item', id, '--path', documentOf(ctx, id)),
     error(`--path '${documentOf(ctx, id)}' is inside the directory of ${id}: name it with --item ${id}`),
   );
   assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
@@ -219,6 +216,34 @@ test('sync --commit with an item and a path named twice commits each once, with 
     'docs/a.md',
     documentOf(ctx, id),
   ]);
+});
+
+test('sync_path_only_commit_matches_history_trailer_rule', async () => {
+  const { ctx, ids } = await backlog({
+    states: [
+      { status: 'draft', run: 'idle' },
+      { status: 'draft', run: 'waiting: review' },
+    ],
+  });
+  edit(ctx, 'docs/a.md');
+  const before = head(ctx.backlogDir);
+  // A commit of paths alone would name no item: it is a usage error.
+  assert.deepEqual(await run(ctx, 'sync', '--commit', '-m', 'docs', '--path', 'docs/a.md'), {
+    status: 2,
+    stdout: '',
+    stderr: 'bl-next sync: error: --commit needs at least one --item\n',
+  });
+  assert.equal(head(ctx.backlogDir), before);
+  // With an item, the commit names it; an item at a box adds its flow and step.
+  for (const [id, trailers] of [
+    [ids[0], [`Bl-Item: ${ids[0]}`]],
+    [ids[1], [`Bl-Item: ${ids[1]}`, 'Bl-Flow: story', 'Bl-Step: review']],
+  ]) {
+    edit(ctx, 'docs/a.md');
+    const { result } = await run(ctx, 'sync', '--commit', '-m', 'docs', '--item', id, '--path', 'docs/a.md');
+    assert.equal(result.commit, head(ctx.backlogDir), id);
+    assert.deepEqual(git(ctx.backlogDir, 'log', '-1', '--format=%(trailers:only,unfold)').split('\n'), trailers, id);
+  }
 });
 
 test('sync_commit_rejects_blank_message_as_usage', async () => {

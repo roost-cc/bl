@@ -6,12 +6,15 @@
  * - `bl sync` pulls (`pullBacklog`, `reportPull`), then pushes a `main` that
  *   is ahead (`pushIfAhead`). An `unsafe` pull fails the command, and nothing
  *   is pushed.
- * - `bl sync --commit -m <msg>… --item <id>… --path <p>…` takes the backlog
+ * - `bl sync --commit -m <msg>… --item <id>… [--path <p>…]` takes the backlog
  *   lock and, under it, resolves the named paths (`namedPaths`), formats
  *   their changed Markdown through `bl.format` (a failure is a warning, D-80),
  *   checks each item (`checkItem`, Decision A4), and commits the named paths
  *   (`commitPaths`) with the trailers of history.md, "Commit trailers". After
  *   it releases the lock, it pushes the commit (`pushBacklog`, Decision A5).
+ *   At least one `--item` is required (commands.md), so every commit names
+ *   its items in `Bl-Item`. An item that is not at a box gets `Bl-Item` only,
+ *   as a store write outside a flow does.
  *
  * Repeated `-m` values are paragraphs of the message, as `git commit -m a -m
  * b` makes them. The record is `{ pull, commit, paths }`.
@@ -134,7 +137,7 @@ export const sync = {
     const message = messages.join('\n\n');
     // No -m, and -m values that are all blank, give git no message.
     if (message.trim() === '') throw new UsageError('--commit needs a message: -m <message>');
-    if (ids.length + paths.length === 0) throw new UsageError('--commit needs at least one --item or --path');
+    if (ids.length === 0) throw new UsageError('--commit needs at least one --item');
     const { commit, paths: named } = await withLock(
       ctx.backlogDir,
       async () => await commitNamed(ctx, { message, ids, paths }),
