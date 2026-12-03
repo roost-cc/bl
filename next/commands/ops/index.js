@@ -23,6 +23,7 @@ import { resume } from './resume.js';
 import { session } from './session.js';
 import { sign } from './sign.js';
 import { stop } from './stop.js';
+import { sync } from './sync.js';
 import { timing } from './timing.js';
 import { watch } from './watch.js';
 
@@ -87,6 +88,7 @@ export const OPS = Object.freeze({
   session,
   sign,
   stop,
+  sync,
   timing,
   watch,
 });

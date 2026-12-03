@@ -1,0 +1,213 @@
+/**
+ * The sync op (F-153 D6): `bl sync` pulls and pushes the backlog, and `bl sync --commit` formats,
+ * checks, commits with trailers and pushes the named items and paths. Alice's backlog has a bare
+ * origin, and Bob pushes to it from clones of his own (`withOrigin`).
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { appendFileSync, chmodSync, readFileSync, writeFileSync } from 'fs';
+import { join } from 'path';
+import { fileURLToPath } from 'url';
+import { checkValue } from '../../config/check.js';
+import { itemDir } from '../../store/items.js';
+import { createItems } from '../../test/helpers/engine-backlog.js';
+import { commitFile, git, withOrigin } from '../../test/helpers/git.js';
+import { mkTempDir } from '../../test/helpers/tempdir.js';
+import { blNextOn, utopBacklog } from '../../test/helpers/utop-backlog.js';
+import { dispatch } from '../dispatch.js';
+import { OPS } from './index.js';
+
+const KERNEL_LOCK = fileURLToPath(new URL('../../lib/kernel-lock.js', import.meta.url));
+
+/**
+ * Alice's committed backlog with the `sync` line, the stage `bl.format` (a YAML value),
+ * `docs/a.md`, `docs/b.md` and `roadmap.md`, the stories of `states`, and a bare origin.
+ * @param {{ format?: string, states?: Array<Record<string, unknown>> }} options
+ */
+async function backlog({ format = 'none', states = [{ status: 'draft', run: 'idle' }] } = {}) {
+  const ctx = utopBacklog({
+    commands: 'sync: { op: sync, help: sync the backlog }\n',
+    backlogYaml: `plugin_registry: { stages: { bl.format: ${format}, bl.lint: none } }\n`,
+    files: { 'docs/a.md': '# a\n', 'docs/b.md': '# b\n', 'roadmap.md': '# roadmap\n' },
+  });
+  const ids = await createItems(
+    ctx,
+    states.map((state) => ({ type: 'story', state })),
+  );
+  return { ctx, ids, ...withOrigin(ctx.backlogDir) };
+}
+
+/** Run `bl-next <argv>` through `dispatch`. */
+const run = async (/** @type {any} */ ctx, /** @type {string[]} */ ...argv) =>
+  /** @type {any} */ (await dispatch(argv, { ...ctx, ops: OPS }));
+
+const head = (/** @type {string} */ dir, ref = 'HEAD') => git(dir, 'rev-parse', ref);
+
+/** Append `text` to the backlog file `path`. */
+const edit = (/** @type {any} */ ctx, /** @type {string} */ path, text = 'more\n') =>
+  appendFileSync(join(ctx.backlogDir, path), text);
+
+/** The backlog-relative path of the item `id`'s document. */
+const documentOf = (/** @type {any} */ ctx, /** @type {string} */ id) => `${itemDir(ctx, id).path}/index.md`;
+
+/**
+ * A pre-push hook in Alice's clone that appends `held` or `free` to a log, by whether a process
+ * holds the backlog lock while git pushes, and the log's lines.
+ * @param {string} dir
+ */
+function pushProbe(dir) {
+  const probe = mkTempDir('sync-push-probe-');
+  const script = join(probe, 'probe.mjs');
+  const log = join(probe, 'LOG');
+  writeFileSync(log, '');
+  writeFileSync(
+    script,
+    [
+      `import { appendFileSync } from 'fs';`,
+      `import { holderOf } from ${JSON.stringify(KERNEL_LOCK)};`,
+      "appendFileSync(process.argv[2], `${holderOf('.bl/lock/backlog.lock') === null ? 'free' : 'held'}\\n`);",
+      '',
+    ].join('\n'),
+  );
+  const hook = join(dir, '.git', 'hooks', 'pre-push');
+  writeFileSync(
+    hook,
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} ${JSON.stringify(log)}\n`,
+  );
+  chmodSync(hook, 0o755);
+  return () => readFileSync(log, 'utf8').split('\n').slice(0, -1);
+}
+
+test('bl-next sync in a clone behind origin/main rebases onto it and pushes the main that is ahead', async () => {
+  const { ctx, bobPushes } = await backlog();
+  bobPushes('docs/bob.md', '# bob\n', 'bob: a doc');
+  commitFile(ctx.backlogDir, 'docs/alice.md', '# alice\n', 'alice: a doc');
+  const { result } = await run(ctx, 'sync');
+  assert.deepEqual(result, { pull: 'pulled', commit: null, paths: [] });
+  assert.deepEqual(checkValue(OPS.sync.schema, result), []);
+  assert.equal(readFileSync(join(ctx.backlogDir, 'docs/bob.md'), 'utf8'), '# bob\n', "Bob's commit is pulled");
+  assert.equal(head(ctx.backlogDir, 'origin/main'), head(ctx.backlogDir), "Alice's commit is pushed");
+  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), 'alice: a doc');
+});
+
+test('bl-next sync --commit formats the changed Markdown, commits only the named paths with -m paragraphs, and pushes after the lock is released', async () => {
+  const { ctx, ids } = await backlog({ format: `'printf "formatted\\n" >> {{path}}'` });
+  const [id] = ids;
+  const pushes = pushProbe(ctx.backlogDir);
+  edit(ctx, documentOf(ctx, id));
+  edit(ctx, 'docs/a.md');
+  edit(ctx, 'roadmap.md');
+  const before = head(ctx.backlogDir);
+  const { result } = await run(ctx, 'sync', '--commit', '-m', 'a', '--message', 'b', '--item', id, '--path', 'docs');
+  const item = itemDir(ctx, id).path;
+  assert.deepEqual(result, { pull: null, commit: head(ctx.backlogDir), paths: [item, 'docs'] });
+  assert.deepEqual(checkValue(OPS.sync.schema, result), []);
+  assert.notEqual(result.commit, before);
+  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%B'), `a\n\nb\n\nBl-Item: ${id}`);
+  assert.deepEqual(git(ctx.backlogDir, 'diff', '--name-only', 'HEAD~1', 'HEAD').split('\n'), [
+    'docs/a.md',
+    documentOf(ctx, id),
+  ]);
+  assert.equal(git(ctx.backlogDir, 'show', 'HEAD:docs/a.md'), '# a\nmore\nformatted', 'the changed file is formatted');
+  assert.equal(git(ctx.backlogDir, 'show', 'HEAD:docs/b.md'), '# b', 'an unchanged file is not formatted');
+  assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), 'M roadmap.md', 'a path not named stays uncommitted');
+  assert.deepEqual(pushes(), ['free'], 'one push, with the backlog lock free');
+  assert.equal(head(ctx.backlogDir, 'origin/main'), result.commit);
+});
+
+test('the commit carries Bl-Flow and Bl-Step for each item whose run state is active or waiting at a box', async () => {
+  const { ctx, ids } = await backlog({
+    states: [
+      { status: 'draft', run: 'idle' },
+      { status: 'draft', run: 'waiting: review' },
+      { status: 'draft', run: 'active: implement', host: 'elsewhere' },
+      { status: 'draft', run: 'waiting: review' },
+    ],
+  });
+  for (const id of ids) edit(ctx, documentOf(ctx, id));
+  const { result } = await run(
+    ctx,
+    'sync',
+    '--commit',
+    '-m',
+    'edit',
+    ...[...ids].reverse().flatMap((id) => ['--item', id]),
+  );
+  assert.equal(result.commit, head(ctx.backlogDir));
+  assert.deepEqual(git(ctx.backlogDir, 'log', '-1', '--format=%(trailers:only,unfold)').split('\n'), [
+    ...ids.map((id) => `Bl-Item: ${id}`),
+    'Bl-Flow: story',
+    'Bl-Step: review',
+    'Bl-Step: implement',
+  ]);
+});
+
+test('a bl.format failure, a non-zero exit or a command that is not found, prints a warning and the commit goes on', async () => {
+  for (const [format, line] of [
+    [
+      `'echo it broke >&2; exit 3'`,
+      /^warning: bl\.format failed on docs\/a\.md \(exit 3\): it broke; committing it as it is$/m,
+    ],
+    [
+      `'no-such-formatter-xyz {{path}}'`,
+      /^warning: bl\.format failed on docs\/a\.md \(exit 127\): .*not found.*; committing it as it is$/m,
+    ],
+  ]) {
+    const { ctx } = await backlog({ format });
+    edit(ctx, 'docs/a.md');
+    const before = head(ctx.backlogDir);
+    const out = await blNextOn(ctx, ['sync', '--commit', '-m', 'docs', '--path', 'docs/a.md']);
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stderr, line);
+    assert.notEqual(head(ctx.backlogDir), before, 'the commit is made');
+    assert.equal(git(ctx.backlogDir, 'show', 'HEAD:docs/a.md'), '# a\nmore');
+  }
+});
+
+test('an item that fails its checks stops sync --commit with exit 1, one line per finding, and no commit', async () => {
+  const { ctx, ids } = await backlog();
+  const [id] = ids;
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json'), '{ "status": "draft" }\n');
+  writeFileSync(join(ctx.backlogDir, documentOf(ctx, id)), 'no title\n');
+  const before = head(ctx.backlogDir);
+  const out = await blNextOn(ctx, ['sync', '--commit', '-m', 'broken', '--item', id]);
+  assert.equal(out.status, 1);
+  const lines = out.stderr.split('\n').slice(0, -1);
+  assert.equal(lines[0], 'bl-next: the items break these rules, so nothing was committed:');
+  assert.ok(lines.length >= 3, out.stderr);
+  for (const l of lines.slice(1)) assert.match(l, new RegExp(`^  ${id} (index\\.md|state\\.json)`));
+  assert.equal(head(ctx.backlogDir), before);
+  assert.equal(head(ctx.backlogDir, 'origin/main'), before, 'nothing is pushed');
+});
+
+test('-m, --item or --path without --commit, --commit without a message or a path, and a --path inside an item are usage errors', async () => {
+  const { ctx, ids } = await backlog();
+  const [id] = ids;
+  edit(ctx, documentOf(ctx, id));
+  const before = head(ctx.backlogDir);
+  const error = (/** @type {string} */ text) => ({ status: 2, stdout: '', stderr: `bl-next sync: error: ${text}\n` });
+  const withoutCommit = error('-m, --item and --path need --commit');
+  assert.deepEqual(await run(ctx, 'sync', '-m', 'x'), withoutCommit);
+  assert.deepEqual(await run(ctx, 'sync', '--item', id), withoutCommit);
+  assert.deepEqual(await run(ctx, 'sync', '--path', 'docs'), withoutCommit);
+  assert.deepEqual(await run(ctx, 'sync', '--commit', '--item', id), error('--commit needs a message: -m <message>'));
+  assert.deepEqual(
+    await run(ctx, 'sync', '--commit', '-m', 'x'),
+    error('--commit needs at least one --item or --path'),
+  );
+  assert.deepEqual(
+    await run(ctx, 'sync', '--commit', '-m', 'x', '--path', documentOf(ctx, id)),
+    error(`--path '${documentOf(ctx, id)}' is inside the directory of ${id}: name it with --item ${id}`),
+  );
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
+test('sync --commit with nothing changed under the named paths makes no commit and pushes nothing', async () => {
+  const { ctx, ids } = await backlog();
+  const pushes = pushProbe(ctx.backlogDir);
+  const before = head(ctx.backlogDir);
+  const { result } = await run(ctx, 'sync', '--commit', '-m', 'x', '--item', ids[0], '--path', 'docs');
+  assert.deepEqual(result, { pull: null, commit: null, paths: [itemDir(ctx, ids[0]).path, 'docs'] });
+  assert.equal(head(ctx.backlogDir), before);
+  assert.deepEqual(pushes(), []);
+});

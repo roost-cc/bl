@@ -16,7 +16,7 @@ import { storeWrite } from '../store/write.js';
 import { createItems, definedSteps, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { cloneRepo, git, tempRepo } from '../test/helpers/git.js';
+import { git, tempRepo, withOrigin as originOf } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
 import { recording } from '../test/helpers/recording.js';
 import { channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
@@ -2126,20 +2126,9 @@ test('emit gets each log entry and each usage entry of the item that a commit wr
  * (Bob's), commits it and pushes it.
  */
 function withOrigin(/** @type {any} */ ctx) {
-  const tmp = mkTempDir('bl-runner-origin-');
-  const origin = join(tmp, 'origin.git');
-  git(tmp, 'clone', '-q', '--bare', ctx.backlogDir, origin);
-  git(ctx.backlogDir, 'remote', 'add', 'origin', origin);
-  git(ctx.backlogDir, 'fetch', '-q', 'origin');
-  let clones = 0;
-  const bobPushes = (/** @type {string} */ id, /** @type {Record<string, unknown>} */ state) => {
-    const bob = join(tmp, `bob-${++clones}`);
-    cloneRepo(origin, bob);
-    const rel = join(itemDir(ctx, id).path, 'state.json');
-    writeFileSync(join(bob, rel), `${JSON.stringify(state)}\n`);
-    git(bob, 'commit', '-q', '-m', `bob: ${id}`, '--', rel);
-    git(bob, 'push', '-q', 'origin', 'main');
-  };
+  const { origin, bobPushes: push } = originOf(ctx.backlogDir);
+  const bobPushes = (/** @type {string} */ id, /** @type {Record<string, unknown>} */ state) =>
+    push(join(itemDir(ctx, id).path, 'state.json'), `${JSON.stringify(state)}\n`, `bob: ${id}`);
   return { origin, bobPushes };
 }
 

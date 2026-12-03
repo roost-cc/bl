@@ -1,0 +1,141 @@
+/**
+ * sync.js — `bl sync`: pull and push the backlog, and `bl sync --commit`:
+ * commit the backlog files that an agent or the operator wrote (F-153 D6,
+ * Decisions A1, A4 and A5; commands.md, "Command-line tools", D-452).
+ *
+ * - `bl sync` pulls (`pullBacklog`, `reportPull`), then pushes a `main` that
+ *   is ahead (`pushIfAhead`). An `unsafe` pull fails the command, and nothing
+ *   is pushed.
+ * - `bl sync --commit -m <msg>… --item <id>… --path <p>…` takes the backlog
+ *   lock and, under it, resolves the named paths (`namedPaths`), formats
+ *   their changed Markdown through `bl.format` (a failure is a warning, D-80),
+ *   checks each item (`checkItem`, Decision A4), and commits the named paths
+ *   (`commitPaths`) with the trailers of history.md, "Commit trailers". After
+ *   it releases the lock, it pushes the commit (`pushBacklog`, Decision A5).
+ *
+ * Repeated `-m` values are paragraphs of the message, as `git commit -m a -m
+ * b` makes them. The record is `{ pull, commit, paths }`.
+ */
+
+import { runBacklogStage } from '../../engine/flow-set.js';
+import { parseRun } from '../../engine/run-state.js';
+import { withLock } from '../../lib/lock.js';
+import { warn } from '../../lib/stderr.js';
+import { commitPaths, TRAILER } from '../../store/commit.js';
+import { readState } from '../../store/item-json.js';
+import { backlogText, existingItem, itemDir } from '../../store/items.js';
+import { markdownFiles, namedPaths, PathRefused } from '../../store/paths.js';
+import { pullBacklog, pushBacklog, pushIfAhead, reportPull } from '../../store/sync.js';
+import { byId, checkItem, StoreCheckError } from '../../store/write.js';
+import { UsageError } from '../dispatch.js';
+
+/** The run states whose box a commit names in `Bl-Step` (`parseRun`). */
+const IN_BOX = Object.freeze(['active', 'waiting']);
+
+/** The record of one `sync`. */
+const SCHEMA = Object.freeze({
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  $id: 'sync-record.schema.json',
+  type: 'object',
+  additionalProperties: false,
+  required: ['pull', 'commit', 'paths'],
+  properties: {
+    pull: { type: ['string', 'null'], description: 'the state of the pull (`bl sync`), or null (`--commit`)' },
+    commit: { type: ['string', 'null'], description: 'the commit `--commit` made, or null' },
+    paths: { type: 'array', items: { type: 'string' }, description: 'the backlog paths `--commit` named' },
+  },
+});
+
+/** `-m` and `--message` store one list, in the order given. */
+const MESSAGE = Object.freeze({ action: 'append', dest: 'message', help: 'a paragraph of the commit message' });
+
+const ARGS = Object.freeze({
+  '--commit': { action: 'store_true', help: 'commit the named items and paths, then push' },
+  '-m': MESSAGE,
+  '--message': MESSAGE,
+  '--item': { action: 'append', help: 'an item whose directory the commit takes', complete: 'item' },
+  '--path': { action: 'append', help: 'a backlog file or directory, outside the items, that the commit takes' },
+});
+
+/**
+ * Pull the backlog, then push a `main` that is ahead. A failed push prints
+ * its own warning (`pushIfAhead`).
+ * @param {import('./index.js').OpContext} ctx
+ */
+async function pullAndPush(ctx) {
+  const pull = await pullBacklog(ctx.backlogDir);
+  reportPull(pull, ctx.backlogDir);
+  if (pull.state === 'unsafe') {
+    throw new Error(`the pull of the backlog ${ctx.backlogDir} left its checkout unsafe; nothing was pushed`);
+  }
+  await pushIfAhead(ctx.backlogDir);
+  return { pull: pull.state, commit: null, paths: [] };
+}
+
+/**
+ * The trailers of a `--commit` of `items`, sorted by id: `Bl-Item` for each,
+ * then `Bl-Flow` and `Bl-Step` for each item whose stored run state names a
+ * box, each distinct trailer once.
+ * @param {import('./index.js').OpContext} ctx
+ * @param {import('../../store/items.js').Item[]} items
+ */
+function trailersOf(ctx, items) {
+  const steps = items.flatMap((item) => {
+    const { kind, arg } = parseRun(readState(ctx, item).run);
+    return IN_BOX.includes(kind) ? [`${TRAILER.flow}: ${item.type}`, `${TRAILER.step}: ${arg}`] : [];
+  });
+  return [...items.map((item) => `${TRAILER.item}: ${item.id}`), ...new Set(steps)];
+}
+
+/**
+ * The commit of `--commit`, under the backlog lock: the named paths, and the
+ * commit made, or null when nothing under them changed.
+ * @param {import('./index.js').OpContext} ctx
+ * @param {{ message: string, ids: string[], paths: string[] }} named
+ */
+async function commitLocked(ctx, { message, ids, paths }) {
+  let all;
+  try {
+    all = namedPaths(ctx, { items: ids, paths });
+  } catch (error) {
+    if (error instanceof PathRefused) throw new UsageError(error.message);
+    throw error;
+  }
+  for (const r of await runBacklogStage(ctx, 'bl.format', markdownFiles(ctx, all, { changed: true }))) {
+    if (r.status === 0) continue;
+    warn(
+      `${r.stage} failed on ${r.path} (exit ${r.status})${r.note === null ? '' : `: ${r.note}`}; committing it as it is`,
+    );
+  }
+  const items = [...new Map(ids.map((id) => existingItem(ctx, id)).map((item) => [item.id, item])).values()].sort(
+    (a, b) => byId(a.id, b.id),
+  );
+  const read = (/** @type {string} */ path) => backlogText(ctx, path);
+  const exists = (/** @type {string} */ id) => itemDir(ctx, id) !== null;
+  const findings = items.flatMap((item) => checkItem(ctx, item, read, exists));
+  if (findings.length > 0) {
+    throw new StoreCheckError(findings, 'the items break these rules, so nothing was committed:');
+  }
+  return { paths: all, commit: await commitPaths(ctx.backlogDir, all, message, trailersOf(ctx, items)) };
+}
+
+/** @type {import('./index.js').Op} */
+export const sync = {
+  args: ARGS,
+  schema: SCHEMA,
+  run: async (args, ctx) => {
+    const messages = /** @type {string[]|null} */ (args.message) ?? [];
+    const ids = /** @type {string[]|null} */ (args.item) ?? [];
+    const paths = /** @type {string[]|null} */ (args.path) ?? [];
+    if (!args.commit) {
+      if (messages.length + ids.length + paths.length > 0) throw new UsageError('-m, --item and --path need --commit');
+      return await pullAndPush(ctx);
+    }
+    if (messages.length === 0) throw new UsageError('--commit needs a message: -m <message>');
+    if (ids.length + paths.length === 0) throw new UsageError('--commit needs at least one --item or --path');
+    const message = messages.join('\n\n');
+    const { commit, paths: named } = await withLock(ctx.backlogDir, () => commitLocked(ctx, { message, ids, paths }));
+    if (commit !== null) await pushBacklog(ctx.backlogDir);
+    return { pull: null, commit, paths: named };
+  },
+};

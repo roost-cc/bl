@@ -125,12 +125,18 @@ import { pushBacklog } from './sync.js';
  *   a graph file
  */
 
-/** A store write whose staged changes break a rule; it lists each finding. */
+/**
+ * A store write whose staged changes break a rule, or a `sync --commit` whose
+ * items do (F-153 Decision A4); it lists each finding, one per line.
+ */
 export class StoreCheckError extends Error {
-  /** @param {Finding[]} findings */
-  constructor(findings) {
+  /**
+   * @param {Finding[]} findings
+   * @param {string} [lead]  the line before the findings
+   */
+  constructor(findings, lead = 'the store write breaks these rules, so it changed no file:') {
     const lines = findings.map((f) => `  ${f.item === null ? '' : `${f.item} `}${f.file}${faultText(f)}`);
-    super(['the store write breaks these rules, so it changed no file:', ...lines].join('\n'));
+    super([lead, ...lines].join('\n'));
     this.name = 'StoreCheckError';
     this.findings = findings;
   }
@@ -270,7 +276,8 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  * check of each line of `log.jsonl`, with its `items` (`exists`), and of
  * `usage.jsonl`; and the status and log rule, when `state.json` and
  * `log.jsonl` pass their checks. A file that the item does not have gets no
- * other check.
+ * other check. `sync --commit` checks the items it commits with it, their
+ * files read from disk (F-153 Decision A4).
  *
  * @param {StoreContext} ctx
  * @param {Item} item
@@ -278,7 +285,7 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  * @param {(id: string) => boolean} exists  whether the item with this printed id exists
  * @returns {Finding[]}
  */
-function checkItem(ctx, item, read, exists) {
+export function checkItem(ctx, item, read, exists) {
   const definition = itemDefinition(ctx, item.type);
   const missing = REQUIRED_FILES.filter((file) => read(`${item.path}/${file}`) === null).map((file) => ({
     item: item.id,
@@ -470,8 +477,8 @@ export async function storeWrite(ctx, commit, fn) {
   return result;
 }
 
-/** The order of ids: by prefix, then by number. */
-const byId = (/** @type {string} */ a, /** @type {string} */ b) => a.localeCompare(b, 'en', { numeric: true });
+/** The order of ids: by prefix, then by number; the order of the `Bl-Item` trailers. */
+export const byId = (/** @type {string} */ a, /** @type {string} */ b) => a.localeCompare(b, 'en', { numeric: true });
 
 /** The canonical backlog roots whose store write the current async call runs inside. */
 const running = new AsyncLocalStorage();
