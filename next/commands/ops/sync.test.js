@@ -202,6 +202,25 @@ test('-m, --item or --path without --commit, --commit without a message or a pat
   assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
 });
 
+test('sync --commit with an item and a path named twice commits each once, with one Bl-Item trailer', async () => {
+  const { ctx, ids } = await backlog({ states: [{ status: 'draft', run: 'waiting: review' }] });
+  const [id] = ids;
+  edit(ctx, documentOf(ctx, id));
+  edit(ctx, 'docs/a.md');
+  const argv = ['--item', id, '--path', 'docs/a.md', '--item', id, '--path', 'docs/a.md'];
+  const { result } = await run(ctx, 'sync', '--commit', '-m', 'twice', ...argv);
+  assert.deepEqual(result, { pull: null, commit: head(ctx.backlogDir), paths: [itemDir(ctx, id).path, 'docs/a.md'] });
+  assert.deepEqual(git(ctx.backlogDir, 'log', '-1', '--format=%(trailers:only,unfold)').split('\n'), [
+    `Bl-Item: ${id}`,
+    'Bl-Flow: story',
+    'Bl-Step: review',
+  ]);
+  assert.deepEqual(git(ctx.backlogDir, 'diff', '--name-only', 'HEAD~1', 'HEAD').split('\n'), [
+    'docs/a.md',
+    documentOf(ctx, id),
+  ]);
+});
+
 test('sync --commit with nothing changed under the named paths makes no commit and pushes nothing', async () => {
   const { ctx, ids } = await backlog();
   const pushes = pushProbe(ctx.backlogDir);
