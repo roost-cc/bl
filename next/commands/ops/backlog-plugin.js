@@ -56,15 +56,18 @@ export const backlogPlugin = {
     const items = /** @type {string[]} */ (args.ids);
     const paths = /** @type {string[]|null} */ (args.path) ?? [];
     if (items.length === 0 && paths.length === 0) throw new UsageError('give at least one item id or --path');
-    let named;
-    try {
-      named = namedPaths(ctx, { items, paths });
-    } catch (error) {
-      if (error instanceof PathRefused) throw new UsageError(error.message);
-      throw error;
-    }
-    const files = markdownFiles(ctx, named, { changed: false });
-    const run = async () => await runBacklogStage(ctx, stage, files);
+    // Under the lock of bl.format, the files are listed once it is taken, so a
+    // file that changed while the op waited for it is listed as it is now.
+    const run = async () => {
+      let named;
+      try {
+        named = namedPaths(ctx, { items, paths });
+      } catch (error) {
+        if (error instanceof PathRefused) throw new UsageError(error.message);
+        throw error;
+      }
+      return await runBacklogStage(ctx, stage, markdownFiles(ctx, named, { changed: false }));
+    };
     return stage === FORMAT ? await withLock(ctx.backlogDir, run) : await run();
   },
   status: (records) => Math.max(0, ...records.map((record) => record.status)),
