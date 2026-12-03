@@ -76,6 +76,45 @@ test('commitPaths commits paths that hold only staged deletions', async () => {
   assert.deepEqual(status(root), ['A  c.md'], 'the new path of the move stays staged');
 });
 
+test('failed_commit_keeps_staged_deletion', async () => {
+  /** [name, how the commit fails: a pre-commit hook's script, or the checked texts] */
+  const FAILURES = [
+    ['a pre-commit hook fails', { hook: 'exit 1' }],
+    ['a pre-commit hook changes a path', { hook: "printf 'hook\\n' > d/b.md" }],
+    ['the commit does not hold the checked text', { checked: new Map([['d/b.md', 'not this\n']]) }],
+  ];
+  /** [name, what the operator has in the index] */
+  const STATES = [
+    ['a staged deletion', (/** @type {string} */ r) => git(r, 'rm', '-q', 'd/a.md')],
+    [
+      'an intent-to-add entry',
+      (/** @type {string} */ r) => (writeFileSync(join(r, 'd/new.md'), 'n\n'), git(r, 'add', '-N', 'd/new.md')),
+    ],
+    [
+      'a staged edit',
+      (/** @type {string} */ r) => (writeFileSync(join(r, 'd/a.md'), 'staged\n'), git(r, 'add', 'd/a.md')),
+    ],
+  ];
+  for (const [failure, { hook, checked }] of FAILURES) {
+    for (const [state, set] of STATES) {
+      const name = `${failure}, ${state}`;
+      const root = backlog();
+      mkdirSync(join(root, 'd'));
+      writeFileSync(join(root, 'd/a.md'), 'a\n');
+      writeFileSync(join(root, 'd/b.md'), 'b\n');
+      git(root, 'add', 'd');
+      git(root, 'commit', '-q', '-m', 'd');
+      if (hook) writeFileSync(join(root, '.git', 'hooks', 'pre-commit'), `#!/bin/sh\n${hook}\n`, { mode: 0o755 });
+      set(root);
+      writeFileSync(join(root, 'd/b.md'), 'b2\n');
+      const before = { index: git(root, 'ls-files', '-s'), status: status(root) };
+      await assert.rejects(commitPaths(root, ['d'], 'm', [], checked), /backlog commit failed/, name);
+      if (hook?.startsWith('printf')) writeFileSync(join(root, 'd/b.md'), 'b2\n');
+      assert.deepEqual({ index: git(root, 'ls-files', '-s'), status: status(root) }, before, name);
+    }
+  }
+});
+
 test('post_commit_check_error_undoes_commit', async () => {
   /** [the git command of a check that fails, whether a commit is made before it] */
   const CASES = [

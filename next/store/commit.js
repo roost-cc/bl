@@ -85,6 +85,7 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
  */
 function commitLocked(root, paths, message, trailers, checked) {
   const index = gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]);
+  const intents = intentsToAdd(root, paths);
   // `git add` refuses a path that holds only a staged deletion (the source of
   // a `git rm` or a `git mv`), and a file in an ignored directory, also a
   // tracked one, unless forced. So it gets the files under `paths` that the
@@ -134,7 +135,7 @@ function commitLocked(root, paths, message, trailers, checked) {
   }
   let undo = '';
   try {
-    restoreIndex(root, paths, index);
+    restoreIndex(root, paths, index, intents);
   } catch (e) {
     undo = `; the index entries of ${paths.join(', ')} could not be put back: ${e.message}`;
   }
@@ -261,18 +262,46 @@ function resolved(/** @type {string} */ root, /** @type {string} */ rel) {
 }
 
 /**
+ * The files under `paths` that the index holds as intent-to-add (`git add
+ * -N`): `git status` gives them ` A`.
+ * @param {string} root
+ * @param {readonly string[]} paths
+ */
+function intentsToAdd(root, paths) {
+  const r = git(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=no', '--', ...paths]);
+  if (r.error || r.status !== 0) throw new Error(describeExit(r, 'git status'));
+  return String(r.stdout ?? '')
+    .split('\0')
+    .flatMap((entry) => (entry.startsWith(' A ') ? [entry.slice(3)] : []));
+}
+
+/**
  * Put the index entries of `paths` back to `index`, the `git ls-files -s -z`
- * output read before the add: a path the index did not hold leaves it again.
+ * output read before the add, and `intents`, its intent-to-add files
+ * (`intentsToAdd`). `git reset` gives each path the entry of `HEAD`, so a
+ * path the index did not hold leaves it again: a staged deletion stays
+ * staged. An intent-to-add file is one again.
  *
  * @param {string} root
  * @param {readonly string[]} paths
  * @param {string} index
+ * @param {readonly string[]} intents
  */
-function restoreIndex(root, paths, index) {
+function restoreIndex(root, paths, index, intents) {
   gitOut(root, ['reset', '-q', '--', ...paths]);
-  for (const entry of index.split('\0').filter(Boolean)) {
-    const [info, path] = entry.split('\t');
+  const entries = index
+    .split('\0')
+    .filter(Boolean)
+    .map((entry) => entry.split('\t'));
+  const held = new Set(entries.map(([, path]) => path).filter((path) => !intents.includes(path)));
+  const gone = gitOut(root, ['ls-files', '-z', '--', ...paths])
+    .split('\0')
+    .filter((path) => path !== '' && !held.has(path));
+  if (gone.length > 0) gitOut(root, ['update-index', '--force-remove', '--', ...gone]);
+  for (const [info, path] of entries) {
+    if (!held.has(path)) continue;
     const [mode, sha] = info.split(' ');
     gitOut(root, ['update-index', '--add', '--cacheinfo', `${mode},${sha},${path}`]);
   }
+  if (intents.length > 0) gitOut(root, ['add', '-N', '--', ...intents]);
 }
