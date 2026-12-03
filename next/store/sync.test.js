@@ -403,6 +403,45 @@ test('pushBacklog without an origin remote pushes nothing and prints nothing', a
   assert.deepEqual(chunks, []);
 });
 
+test('sync_commit_off_main_does_not_claim_a_push: pushBacklog and pushIfAhead push only from main', async () => {
+  const branches = {
+    main: () => {},
+    topic: (/** @type {string} */ r) => git(r, 'checkout', '-q', '-b', 'topic'),
+    detached: (/** @type {string} */ r) => git(r, 'checkout', '-q', '--detach'),
+  };
+  for (const [name, checkout] of Object.entries(branches)) {
+    // A commit made on the branch: pushBacklog after a store write or sync --commit.
+    const made = clones({ [STORY]: 'a\n' });
+    checkout(made.alice);
+    commits(made.alice, { 'notes.md': 'alice\n' });
+    // A commit on main, then a checkout of the branch: pushIfAhead finds main ahead.
+    const ahead = clones({ [STORY]: 'a\n' });
+    commits(ahead.alice, { 'notes.md': 'alice\n' });
+    checkout(ahead.alice);
+    for (const [push, { origin, alice }] of [
+      [pushBacklog, made],
+      [pushIfAhead, ahead],
+    ]) {
+      const base = git(origin, 'rev-parse', 'main');
+      const { value, chunks } = await stderrOfAsync(() => push(alice));
+      const label = `${push.name} on ${name}`;
+      if (name === 'main') {
+        assert.deepEqual(value, { pushed: true }, label);
+        assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'), label);
+        continue;
+      }
+      const branch = name === 'topic' ? 'topic' : '(detached HEAD)';
+      assert.deepEqual(value, { pushed: false, error: 'the backlog is not on main', branch }, label);
+      assert.equal(git(origin, 'rev-parse', 'main'), base, `${label}: origin is as it was`);
+      assert.equal(
+        chunks.join(''),
+        `warning: backlog commit not pushed: the backlog is on ${branch}, not main, and bl pushes only main\n`,
+        label,
+      );
+    }
+  }
+});
+
 test('parse_porcelain_z_reads_both_status_columns', async () => {
   // A rename or a copy in either column takes its source from the next field.
   for (const code of ['R ', ' R', 'C ', ' C', 'RM', 'CD']) {

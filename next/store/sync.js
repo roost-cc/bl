@@ -432,6 +432,8 @@ export function isNonFastForwardRejection(stderr) {
  * @property {string} [error] why the push did not go through: git's output,
  *   or what stopped the rebase before the second push
  * @property {string[]} [paths] the paths that rebase conflicted in
+ * @property {string} [branch] the checked-out branch, when it is not `main`
+ *   and nothing was pushed
  */
 
 /**
@@ -442,7 +444,10 @@ export function isNonFastForwardRejection(stderr) {
  * checkout is on `main`, it takes the backlog lock and the main sync lock,
  * rebases onto `origin/main` (`pullLocked`), releases both, and pushes once
  * more. Any other refusal, and a push that a signal ended, is not retried.
- * Without an `origin` remote nothing is pushed (`skipped`). A failed push
+ * Without an `origin` remote nothing is pushed (`skipped`). When the checkout
+ * is on another branch or a detached `HEAD`, nothing is pushed either: a
+ * commit there is not on `main`, so a push of `main` would not carry it. A
+ * failed push
  * prints its one warning here (`pushWarning`), so no caller repeats it, and
  * never throws: the commit stands, and the next push carries it.
  * @param {string} root
@@ -450,6 +455,12 @@ export function isNonFastForwardRejection(stderr) {
  */
 export async function pushBacklog(root) {
   if (!hasOrigin(root)) return { pushed: false, skipped: true };
+  const branch = branchOf(root);
+  if (branch !== 'main') {
+    const off = { pushed: false, error: 'the backlog is not on main', branch: branch || '(detached HEAD)' };
+    pushWarning(root, off);
+    return off;
+  }
   const env = networkEnv(root);
   const r = git(root, ['push', '-q', 'origin', 'main'], env);
   if (r.status === 0) return { pushed: true };
@@ -526,6 +537,10 @@ export async function pushIfAhead(root) {
  * @param {BacklogPush} p
  */
 function pushWarning(root, p) {
+  if (p.branch !== undefined) {
+    warn(`backlog commit not pushed: the backlog is on ${p.branch}, not main, and bl pushes only main`);
+    return;
+  }
   const lines = String(p.error ?? '').split('\n');
   const why = (
     lines.find((l) => /^\s*!\s|^(error|fatal):|^origin\/main moved|^cannot count/.test(l)) ?? lines[0]

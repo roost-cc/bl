@@ -221,6 +221,27 @@ test('sync --commit with an item and a path named twice commits each once, with 
   ]);
 });
 
+test('sync_commit_off_main_does_not_claim_a_push', async () => {
+  for (const [checkout, branch] of [
+    [['-b', 'topic'], 'topic'],
+    [['--detach'], '(detached HEAD)'],
+  ]) {
+    const { ctx, ids } = await backlog();
+    git(ctx.backlogDir, 'checkout', '-q', ...checkout);
+    edit(ctx, documentOf(ctx, ids[0]));
+    const before = head(ctx.backlogDir, 'origin/main');
+    const out = await blNextOn(ctx, ['sync', '--commit', '-m', 'off main', '--item', ids[0]]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.notEqual(head(ctx.backlogDir), before, `${branch}: the commit is made`);
+    assert.equal(git(ctx.backlogDir, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0], before, branch);
+    const warning = `warning: backlog commit not pushed: the backlog is on ${branch}, not main`;
+    assert.ok(
+      out.stderr.split('\n').some((line) => line.startsWith(warning)),
+      out.stderr,
+    );
+  }
+});
+
 test('sync --commit with nothing changed under the named paths makes no commit and pushes nothing', async () => {
   const { ctx, ids } = await backlog();
   const pushes = pushProbe(ctx.backlogDir);
