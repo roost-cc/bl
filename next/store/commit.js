@@ -60,9 +60,9 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
 
 /**
  * The add and the commit, under the main sync lock. Gives the new commit, or
- * null when there was nothing to commit. When
- * the added paths hold what `HEAD` holds (a write that undid an uncommitted
- * edit), there is nothing to commit, and it makes no commit. A `git commit`
+ * null when there was nothing to commit. When the added paths hold what
+ * `HEAD` holds (a write that undid an uncommitted edit), there is nothing to
+ * commit, and it makes no commit. A `git commit`
  * that moved `HEAD` made the commit, also when its result says it failed
  * (bl could not read its output back).
  *
