@@ -91,18 +91,16 @@ test('namedPaths_refuses_deleted_tracked_item_directory', async () => {
   rmSync(join(ctx.backlogDir, featureDir), { recursive: true });
   const renamed = storyDir.replace(/-[^/]*$/, '-renamed');
   renameSync(join(ctx.backlogDir, storyDir), join(ctx.backlogDir, renamed));
-  writeFileSync(join(ctx.backlogDir, 'stories/README.md'), 'x\n');
-  for (const [p, dir] of [
-    [featureDir, 'features'],
-    [`${featureDir}/index.md`, 'features'],
-    [`${featureDir}/state.json`, 'features'],
-    [storyDir, 'stories'],
-    [`${storyDir}/index.md`, 'stories'],
-    ['stories/README.md', 'stories'],
+  for (const [p, id] of [
+    [featureDir, feature],
+    [`${featureDir}/index.md`, feature],
+    [`${featureDir}/state.json`, feature],
+    [storyDir, story],
+    [`${storyDir}/index.md`, story],
   ]) {
     assert.throws(
       () => namedPaths(ctx, { paths: [p] }),
-      { message: `--path '${p}' is inside the item directory ${dir}, which only --item commits` },
+      { message: `--path '${p}' is inside the directory of ${id}: name it with --item ${id}` },
       p,
     );
   }
@@ -110,6 +108,50 @@ test('namedPaths_refuses_deleted_tracked_item_directory', async () => {
   assert.throws(() => namedPaths(ctx, { paths: [renamed] }), {
     message: `--path '${renamed}' is inside the directory of ${story}: name it with --item ${story}`,
   });
+});
+
+test('namedPaths_accepts_non_item_paths_under_type_dir', async () => {
+  const { ctx, feature, story } = await backlog();
+  const featureDir = dirOf(ctx, feature);
+  const storyDir = dirOf(ctx, story);
+  // A directory named for an item of another type is not an item of this one.
+  const otherType = `stories/${featureDir.split('/')[1]}`;
+  for (const path of [
+    'stories/README.md',
+    'stories/notes.md',
+    'stories/reference/guide.md',
+    'stories/Sx-notes/a.md',
+    `${otherType}/x.md`,
+  ]) {
+    mkdirSync(join(ctx.backlogDir, path, '..'), { recursive: true });
+    writeFileSync(join(ctx.backlogDir, path), 'x\n');
+  }
+  // Files and directories of a type's directory whose names do not read as an item are not item data.
+  for (const p of [
+    'stories/README.md',
+    'stories/notes.md',
+    'stories/reference',
+    'stories/reference/guide.md',
+    'stories/Sx-notes/a.md',
+    otherType,
+  ]) {
+    assert.deepEqual(namedPaths(ctx, { paths: [p] }), [p], p);
+  }
+  // A live, a deleted and a renamed item directory stay refused.
+  rmSync(join(ctx.backlogDir, featureDir), { recursive: true });
+  const renamed = storyDir.replace(/-[^/]*$/, '-renamed');
+  renameSync(join(ctx.backlogDir, storyDir), join(ctx.backlogDir, renamed));
+  for (const [p, id] of [
+    [renamed, story],
+    [`${featureDir}/index.md`, feature],
+    [`${storyDir}/index.md`, story],
+  ]) {
+    assert.throws(
+      () => namedPaths(ctx, { paths: [p] }),
+      { message: `--path '${p}' is inside the directory of ${id}: name it with --item ${id}` },
+      p,
+    );
+  }
 });
 
 test('committablePaths keeps each path that holds a tracked, deleted or untracked file, and drops ignored-only paths', async () => {

@@ -140,22 +140,43 @@ function itemsOf(ctx, type) {
   /** @type {Map<string, Item>} */
   const byId = new Map();
   for (const entry of entries) {
-    const dash = entry.name.indexOf('-');
-    if (!entry.isDirectory() || dash < 1) continue;
-    let id;
-    try {
-      id = parseId(entry.name.slice(0, dash), prefixes);
-    } catch (e) {
-      if (e instanceof IdError) continue;
-      throw e;
-    }
-    if (id.type !== type) continue;
+    const id = entry.isDirectory() ? idOfName(prefixes, type, entry.name) : null;
+    if (id === null) continue;
     const item = { ...id, path: `${dir}/${entry.name}` };
     const other = byId.get(id.id);
     if (other !== undefined) throw new Error(`two directories for ${id.id}: ${other.path} and ${item.path}`);
     byId.set(id.id, item);
   }
   return [...byId.values()].sort((a, b) => a.number - b.number);
+}
+
+/**
+ * The id that the name `name` of an entry of a type's `dir` reads as: a
+ * prefix of `type` and a number, followed by `-`. Null for any other name.
+ * The name rule of an item's directory, on disk or gone from it.
+ *
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @param {string} name
+ * @returns {import('./ids.js').ItemId | null}
+ */
+export const itemIdOfName = (ctx, type, name) => idOfName(idPrefixes(ctx), type, name);
+
+/** `itemIdOfName`, with the prefixes read once. */
+function idOfName(
+  /** @type {Record<string, string>} */ prefixes,
+  /** @type {string} */ type,
+  /** @type {string} */ name,
+) {
+  const dash = name.indexOf('-');
+  if (dash < 1) return null;
+  try {
+    const id = parseId(name.slice(0, dash), prefixes);
+    return id.type === type ? id : null;
+  } catch (e) {
+    if (e instanceof IdError) return null;
+    throw e;
+  }
 }
 
 /**

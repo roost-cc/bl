@@ -5,10 +5,12 @@
  * - `namedPaths` gives the directory of each `--item` and each `--path`,
  *   checked. A `--path` reaches `git` as a pathspec, so anything wider than
  *   one named file or directory is refused: a pathspec, a glob, a path that
- *   is not normalized, a type's whole directory. A path inside a type's
- *   directory is refused too, an item's live directory or one that is gone
- *   from the disk, so item data never reaches a commit without its check and
- *   its `Bl-Item` trailer (Decision A4).
+ *   is not normalized, a type's whole directory. A path inside an item's
+ *   directory is refused too: a directory of a type's directory whose name
+ *   reads as an item (`itemIdOfName`), on disk or gone from it, so item data
+ *   never reaches a commit without its check and its `Bl-Item` trailer
+ *   (Decision A4). Other files and directories of a type's directory are not
+ *   item data.
  * - `markdownFiles` gives the `.md` files under those paths: every file, or
  *   only the changed ones.
  */
@@ -16,7 +18,7 @@
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { git } from '../lib/child.js';
-import { checkInside, existingItem, itemTypes, listItems, typeDir } from './items.js';
+import { checkInside, existingItem, itemIdOfName, itemTypes, typeDir } from './items.js';
 import { parsePorcelainZ } from './sync.js';
 
 /** @typedef {import('./items.js').StoreContext} StoreContext */
@@ -42,14 +44,14 @@ function pathProblem(ctx, p) {
   const segments = p.split('/');
   if (segments.some((s) => s === '' || s === '.' || s === '..')) return 'is not a normalized relative path';
   if (segments[0] === '.git') return 'is inside .git/';
-  const dirs = itemTypes(ctx).map((type) => typeDir(ctx, type));
-  const whole = dirs.find((dir) => within(dir, p));
-  if (whole !== undefined) return `names the item directory ${whole}, or more`;
-  const item = listItems(ctx).find((i) => within(p, i.path));
-  if (item !== undefined) return `is inside the directory of ${item.id}: name it with --item ${item.id}`;
-  // An item directory that is gone from the disk, or renamed, is still item data in git.
-  const inType = dirs.find((dir) => within(p, dir));
-  if (inType !== undefined) return `is inside the item directory ${inType}, which only --item commits`;
+  for (const type of itemTypes(ctx)) {
+    const dir = typeDir(ctx, type);
+    if (within(dir, p)) return `names the item directory ${dir}, or more`;
+    if (!p.startsWith(`${dir}/`)) continue;
+    // By its name, so an item directory that is gone from the disk, or renamed, is item data too.
+    const id = itemIdOfName(ctx, type, p.slice(dir.length + 1).split('/')[0])?.id;
+    if (id !== undefined) return `is inside the directory of ${id}: name it with --item ${id}`;
+  }
   if (existsSync(join(ctx.backlogDir, p))) return null;
   const r = git(ctx.backlogDir, ['ls-files', '--with-tree=HEAD', '--', p]);
   if (r.status === 0 && r.stdout.trim() !== '') return null;
