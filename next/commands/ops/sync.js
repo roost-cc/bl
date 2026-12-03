@@ -131,9 +131,10 @@ export const sync = {
       if (messages.length + ids.length + paths.length > 0) throw new UsageError('-m, --item and --path need --commit');
       return await pullAndPush(ctx);
     }
-    if (messages.length === 0) throw new UsageError('--commit needs a message: -m <message>');
-    if (ids.length + paths.length === 0) throw new UsageError('--commit needs at least one --item or --path');
     const message = messages.join('\n\n');
+    // No -m, and -m values that are all blank, give git no message.
+    if (message.trim() === '') throw new UsageError('--commit needs a message: -m <message>');
+    if (ids.length + paths.length === 0) throw new UsageError('--commit needs at least one --item or --path');
     const { commit, paths: named } = await withLock(
       ctx.backlogDir,
       async () => await commitNamed(ctx, { message, ids, paths }),

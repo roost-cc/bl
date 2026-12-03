@@ -221,6 +221,21 @@ test('sync --commit with an item and a path named twice commits each once, with 
   ]);
 });
 
+test('sync_commit_rejects_blank_message_as_usage', async () => {
+  const { ctx, ids } = await backlog();
+  const [id] = ids;
+  edit(ctx, documentOf(ctx, id));
+  const before = head(ctx.backlogDir);
+  const usage = { status: 2, stdout: '', stderr: 'bl-next sync: error: --commit needs a message: -m <message>\n' };
+  for (const messages of [[], ['-m', ''], ['-m', '  '], ['-m', '', '-m', '  '], ['-m', '\n', '--message', ' ']]) {
+    assert.deepEqual(await run(ctx, 'sync', '--commit', ...messages, '--item', id), usage, messages.join(' '));
+  }
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+  // One paragraph that is not blank is a message.
+  const { result } = await run(ctx, 'sync', '--commit', '-m', ' ', '--message', 'edit', '--item', id);
+  assert.equal(result.commit, head(ctx.backlogDir));
+});
+
 test('sync_commit_off_main_does_not_claim_a_push', async () => {
   for (const [checkout, branch] of [
     [['-b', 'topic'], 'topic'],
