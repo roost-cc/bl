@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
@@ -80,6 +80,35 @@ test('namedPaths refuses each --path that is not one backlog file or directory o
   assert.deepEqual(namedPaths(ctx, { paths: ['docs/c.txt'] }), ['docs/c.txt']);
   // An --item that names no item is an error.
   assert.throws(() => namedPaths(ctx, { items: ['F-99'] }), { message: /no item F-99/ });
+});
+
+test('namedPaths_refuses_deleted_tracked_item_directory', async () => {
+  const { ctx, feature, story } = await backlog();
+  const featureDir = dirOf(ctx, feature);
+  const storyDir = dirOf(ctx, story);
+  // The feature's directory is gone from the disk; the story's is renamed. git tracks both old paths.
+  rmSync(join(ctx.backlogDir, featureDir), { recursive: true });
+  const renamed = storyDir.replace(/-[^/]*$/, '-renamed');
+  renameSync(join(ctx.backlogDir, storyDir), join(ctx.backlogDir, renamed));
+  writeFileSync(join(ctx.backlogDir, 'stories/README.md'), 'x\n');
+  for (const [p, dir] of [
+    [featureDir, 'features'],
+    [`${featureDir}/index.md`, 'features'],
+    [`${featureDir}/state.json`, 'features'],
+    [storyDir, 'stories'],
+    [`${storyDir}/index.md`, 'stories'],
+    ['stories/README.md', 'stories'],
+  ]) {
+    assert.throws(
+      () => namedPaths(ctx, { paths: [p] }),
+      { message: `--path '${p}' is inside the item directory ${dir}, which only --item commits` },
+      p,
+    );
+  }
+  // The renamed directory is the story's live directory.
+  assert.throws(() => namedPaths(ctx, { paths: [renamed] }), {
+    message: `--path '${renamed}' is inside the directory of ${story}: name it with --item ${story}`,
+  });
 });
 
 test('committablePaths keeps each path that holds a tracked, deleted or untracked file, and drops ignored-only paths', async () => {

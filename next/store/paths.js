@@ -5,9 +5,10 @@
  * - `namedPaths` gives the directory of each `--item` and each `--path`,
  *   checked. A `--path` reaches `git` as a pathspec, so anything wider than
  *   one named file or directory is refused: a pathspec, a glob, a path that
- *   is not normalized, a type's whole directory. A path inside an item's
- *   directory is refused too, so item data never reaches a commit without
- *   its check and its `Bl-Item` trailer (Decision A4).
+ *   is not normalized, a type's whole directory. A path inside a type's
+ *   directory is refused too, an item's live directory or one that is gone
+ *   from the disk, so item data never reaches a commit without its check and
+ *   its `Bl-Item` trailer (Decision A4).
  * - `markdownFiles` gives the `.md` files under those paths: every file, or
  *   only the changed ones.
  */
@@ -46,6 +47,9 @@ function pathProblem(ctx, p) {
   if (whole !== undefined) return `names the item directory ${whole}, or more`;
   const item = listItems(ctx).find((i) => within(p, i.path));
   if (item !== undefined) return `is inside the directory of ${item.id}: name it with --item ${item.id}`;
+  // An item directory that is gone from the disk, or renamed, is still item data in git.
+  const inType = dirs.find((dir) => within(p, dir));
+  if (inType !== undefined) return `is inside the item directory ${inType}, which only --item commits`;
   if (existsSync(join(ctx.backlogDir, p))) return null;
   const r = git(ctx.backlogDir, ['ls-files', '--with-tree=HEAD', '--', p]);
   if (r.status === 0 && r.stdout.trim() !== '') return null;
