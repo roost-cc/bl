@@ -1,0 +1,490 @@
+/**
+ * The backlog's pull and push (F-153 D2, Decisions A1 and A5): a bare origin
+ * and two clones of it, Alice's and Bob's. Carried from
+ * `test/unit/backlog-commit-pull-recovery.test.js`,
+ * `backlog-commit-push-retry.test.js` and `backlog-commit-index-state-*.test.js`,
+ * without the cases of generated paths and their regeneration, which the
+ * rewrite does not carry.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
+import { withEnv } from '../test/helpers/env.js';
+import { fakeSsh } from '../test/helpers/fake-ssh.js';
+import { cloneRepo, git, initRepo } from '../test/helpers/git.js';
+import { stderrOf, stderrOfAsync } from '../test/helpers/streams.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
+import {
+  dirtySnapshot,
+  isNonFastForwardRejection,
+  pullBacklog,
+  pushBacklog,
+  pushIfAhead,
+  reportPull,
+  SSH_COMMAND,
+} from './sync.js';
+
+const STORY = 'stories/S1-a/index.md';
+
+/** Write each backlog-relative path of `files` in `dir`. */
+function writeFiles(/** @type {string} */ dir, /** @type {Record<string, string>} */ files) {
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    writeFileSync(join(dir, rel), text);
+  }
+}
+
+/**
+ * A bare origin and two clones of it, Alice's and Bob's, on `main`, seeded
+ * with `files`. `.bl/` is ignored, as in every backlog, so the lock files do
+ * not count as edits.
+ * @param {Record<string, string>} files
+ */
+function clones(files) {
+  const tmp = mkTempDir('bl-sync-');
+  const seed = join(tmp, 'seed');
+  mkdirSync(seed);
+  initRepo(seed);
+  writeFiles(seed, { '.gitignore': '.bl/\n', ...files });
+  git(seed, 'add', '.');
+  git(seed, 'commit', '-q', '-m', 'base');
+  const origin = join(tmp, 'origin.git');
+  git(tmp, 'clone', '-q', '--bare', seed, origin);
+  const alice = join(tmp, 'alice');
+  const bob = join(tmp, 'bob');
+  cloneRepo(origin, alice);
+  cloneRepo(origin, bob);
+  return { tmp, origin, alice, bob };
+}
+
+/** Commit `files` in the clone `dir` and push them. */
+function pushes(/** @type {string} */ dir, /** @type {Record<string, string>} */ files, message = 'bob') {
+  writeFiles(dir, files);
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', message);
+  git(dir, 'push', '-q', 'origin', 'main');
+}
+
+/** Commit `files` in the clone `dir`, and push nothing. */
+function commits(/** @type {string} */ dir, /** @type {Record<string, string>} */ files, message = 'alice') {
+  writeFiles(dir, files);
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', message);
+}
+
+/** Branch, HEAD, rebase state, unmerged paths, stash, uncommitted edits and index of `root`. */
+function checkoutState(/** @type {string} */ root) {
+  return {
+    branch: spawnSync('git', ['symbolic-ref', '--short', '-q', 'HEAD'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).stdout.trim(),
+    head: git(root, 'rev-parse', 'HEAD'),
+    rebasing: existsSync(join(root, '.git', 'rebase-merge')) || existsSync(join(root, '.git', 'rebase-apply')),
+    unmerged: git(root, 'diff', '--name-only', '--diff-filter=U'),
+    stash: git(root, 'stash', 'list'),
+    edits: [.../** @type {Map<string, string>} */ (dirtySnapshot(root))].sort(),
+    index: [
+      ['ls-files', '-s'],
+      ['status', '--porcelain'],
+      ['diff', '--raw', '--no-renames'],
+    ].map((a) => git(root, ...a)),
+  };
+}
+
+const REAL_GIT = spawnSync('sh', ['-c', 'command -v git'], {
+  encoding: 'utf8',
+  stdio: ['ignore', 'pipe', 'pipe'],
+}).stdout.trim();
+
+/**
+ * Run `fn` with a `git` first on `PATH` that fails (exit 91) when its first
+ * two arguments are one of `failing` (for example `rebase --abort`), and runs
+ * the real git otherwise.
+ * @template T
+ * @param {string} dir  where the fake goes
+ * @param {readonly string[]} failing
+ * @param {() => Promise<T>} fn
+ */
+function withFailingGit(dir, failing, fn) {
+  const bin = join(dir, 'fakebin');
+  mkdirSync(bin, { recursive: true });
+  const checks = failing
+    .map((f) => `if [ "$1 $2" = "${f}" ]; then echo "injected: ${f} failed" >&2; exit 91; fi\n`)
+    .join('');
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\n${checks}exec "${REAL_GIT}" "$@"\n`, { mode: 0o755 });
+  return withEnv({ PATH: `${bin}:${process.env.PATH}` }, fn);
+}
+
+/** `pullBacklog(root)` with stderr caught: its result and what it wrote. */
+async function pull(/** @type {string} */ root) {
+  const { value, chunks } = await stderrOfAsync(() => pullBacklog(root));
+  return { res: value, err: chunks.join('') };
+}
+
+// Every conflict phase of a pull that the rewrite keeps (no generated path).
+// `abortTo` is the state when the undo works; with `git rebase --abort` (or
+// the stash pop, `unsafeWhen`) failing too, the pull is `unsafe`.
+const PULL_RECOVERY_CASES = [
+  {
+    name: 'a committed conflict, clean tree',
+    alice: { [STORY]: 'alice\n' },
+    bob: { [STORY]: 'bob\n' },
+    abortTo: 'conflict',
+  },
+  {
+    name: 'a committed conflict, dirty tree',
+    alice: { [STORY]: 'alice\n' },
+    dirty: { 'other.md': 'alice, uncommitted\n' },
+    bob: { [STORY]: 'bob\n' },
+    abortTo: 'conflict',
+  },
+  {
+    name: 'uncommitted edit conflicts with the pull, no local commits',
+    dirty: { [STORY]: 'alice, uncommitted\n' },
+    bob: { [STORY]: 'bob\n' },
+    abortTo: 'conflict',
+    unsafeWhen: ['stash pop'],
+  },
+];
+
+/** The clones of a recovery case: Alice's commits and edits, and Bob's pushed commit. */
+function setUpPull(/** @type {(typeof PULL_RECOVERY_CASES)[number]} */ c) {
+  const all = clones({ [STORY]: 'a\n', 'other.md': 'o\n', 'staged.md': 's\n' });
+  if (c.alice) commits(all.alice, c.alice);
+  writeFiles(all.alice, c.dirty ?? {});
+  pushes(all.bob, c.bob);
+  return all;
+}
+
+// What the operator may have in the index besides work-tree edits. `lost`:
+// git's own undo (`git rebase --abort` re-applies the autostash unstaged)
+// does not give it back.
+const INDEX_CLASSES = [
+  {
+    name: 'staged edit',
+    set: (/** @type {string} */ r) => (writeFileSync(join(r, 'staged.md'), 'staged\n'), git(r, 'add', 'staged.md')),
+    lost: true,
+  },
+  {
+    name: 'staged edit, then edited again',
+    set: (/** @type {string} */ r) => (
+      writeFileSync(join(r, 'staged.md'), 'staged\n'),
+      git(r, 'add', 'staged.md'),
+      writeFileSync(join(r, 'staged.md'), 'again\n')
+    ),
+    lost: true,
+  },
+  { name: 'staged deletion', set: (/** @type {string} */ r) => git(r, 'rm', '-q', 'staged.md'), lost: true },
+  {
+    name: 'index-only mode change',
+    set: (/** @type {string} */ r) => git(r, 'update-index', '--chmod=+x', 'staged.md'),
+    lost: true,
+  },
+  { name: 'work-tree mode change', set: (/** @type {string} */ r) => chmodSync(join(r, 'staged.md'), 0o755) },
+  {
+    name: 'intent-to-add entry',
+    set: (/** @type {string} */ r) => (writeFileSync(join(r, 'new.md'), 'n\n'), git(r, 'add', '-N', 'new.md')),
+    state: 'failed',
+  },
+];
+
+test('pullBacklog gives current when origin/main brings nothing, and touches nothing', async () => {
+  const { alice } = clones({ [STORY]: 'a\n' });
+  writeFileSync(join(alice, STORY), 'alice, uncommitted\n');
+  const start = checkoutState(alice);
+  const { res, err } = await pull(alice);
+  assert.deepEqual(res, { state: 'current' });
+  assert.equal(err, '');
+  assert.deepEqual(checkoutState(alice), start);
+});
+
+test('pullBacklog rebases local commits onto origin/main and keeps the uncommitted edits', async () => {
+  const { alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
+  pushes(bob, { 'bob.md': 'bob\n' });
+  commits(alice, { 'alice.md': 'alice\n' });
+  writeFileSync(join(alice, 'other.md'), 'alice, uncommitted\n');
+  const before = git(alice, 'rev-parse', 'HEAD');
+  const { res, err } = await pull(alice);
+  assert.equal(res.state, 'pulled', res.message);
+  assert.equal(res.before, before);
+  assert.equal(res.head, git(alice, 'rev-parse', 'HEAD'));
+  assert.equal(err, '');
+  assert.equal(git(alice, 'rev-parse', 'HEAD~1'), git(bob, 'rev-parse', 'HEAD'));
+  assert.equal(git(alice, 'log', '-1', '--format=%s'), 'alice');
+  assert.equal(readFileSync(join(alice, 'other.md'), 'utf8'), 'alice, uncommitted\n');
+  assert.equal(git(alice, 'stash', 'list'), '');
+});
+
+test('pullBacklog names the merge drivers before its rebase, so a graph file merges by key', async () => {
+  const rank = (/** @type {string[]} */ nodes) => `${JSON.stringify(nodes, null, 2)}\n`;
+  const { alice, bob } = clones({
+    '.gitattributes': '/graphs/rank.json merge=bl-graph-rank\n',
+    'graphs/rank.json': rank(['F-1']),
+  });
+  pushes(bob, { 'graphs/rank.json': rank(['F-1', 'F-2']) });
+  commits(alice, { 'graphs/rank.json': rank(['F-1', 'S-3']) });
+  assert.throws(() => git(alice, 'config', '--get', 'merge.bl-graph-rank.driver'), 'no driver before the pull');
+  const { res } = await pull(alice);
+  assert.equal(res.state, 'pulled', res.message);
+  assert.match(git(alice, 'config', '--get', 'merge.bl-graph-rank.driver'), /bl-merge-driver/);
+  // In a rebase, ours is the upstream side: Bob's node, which reached origin first, comes first.
+  assert.equal(readFileSync(join(alice, 'graphs/rank.json'), 'utf8'), rank(['F-1', 'F-2', 'S-3']));
+});
+
+test('pullBacklog gives not-main on another branch or a detached HEAD, and no-remote without an origin of its own', async () => {
+  const { alice } = clones({ [STORY]: 'a\n' });
+  git(alice, 'checkout', '-q', '-b', 'topic');
+  assert.deepEqual((await pull(alice)).res, { state: 'not-main', branch: 'topic' });
+  git(alice, 'checkout', '-q', '--detach');
+  assert.deepEqual((await pull(alice)).res, { state: 'not-main', branch: '(detached HEAD)' });
+
+  const lone = mkTempDir('bl-sync-lone-');
+  initRepo(lone);
+  assert.deepEqual((await pull(lone)).res, { state: 'no-remote' });
+  // A backlog inside Alice's clone, with no .git of its own, does not pull Alice's.
+  const inner = join(alice, 'inner');
+  mkdirSync(inner);
+  assert.deepEqual((await pull(inner)).res, { state: 'no-remote' });
+  assert.equal(stderrOf(() => reportPull({ state: 'no-remote' }, lone)).chunks.join(''), '');
+});
+
+test('pullBacklog gives fetch-failed for an origin it cannot reach, and reportPull warns that the command goes on', async () => {
+  const { tmp, alice } = clones({ [STORY]: 'a\n' });
+  git(alice, 'remote', 'set-url', 'origin', join(tmp, 'gone.git'));
+  const { res } = await pull(alice);
+  assert.equal(res.state, 'fetch-failed');
+  const err = stderrOf(() => reportPull(res, alice)).chunks.join('');
+  assert.match(err, /^warning: backlog fetch of origin\/main failed \(.*\); continuing from the local backlog\n$/);
+});
+
+test('a pull that conflicts puts the checkout back exactly, in every conflict phase', async () => {
+  for (const c of PULL_RECOVERY_CASES) {
+    const { alice } = setUpPull(c);
+    const start = checkoutState(alice);
+    const { res } = await pull(alice);
+    assert.equal(res.state, c.abortTo, `${c.name}: ${res.message}`);
+    assert.deepEqual(res.paths, [STORY], c.name);
+    assert.deepEqual(checkoutState(alice), start, c.name);
+    const err = stderrOf(() => reportPull(res, alice)).chunks.join('');
+    assert.match(err, /^warning: backlog pull conflicts with origin\/main in stories\/S1-a\/index\.md; rebase aborted/);
+    assert.ok(err.includes(`git -C "${alice}" pull --rebase --autostash origin main`), err);
+  }
+});
+
+test('a pull that conflicts gives the index back exactly, or is not reported safe, for every index state', async () => {
+  for (const c of PULL_RECOVERY_CASES) {
+    for (const ix of INDEX_CLASSES) {
+      const name = `${c.name}, ${ix.name}`;
+      const { alice } = setUpPull(c);
+      ix.set(alice);
+      const start = checkoutState(alice);
+      const { res } = await pull(alice);
+      assert.equal(res.state, ix.state ?? c.abortTo, `${name}: ${res.message}`);
+      assert.deepEqual(checkoutState(alice), start, name);
+    }
+  }
+});
+
+test('a pull whose index cannot be written back reports the changed staging as unsafe', async () => {
+  const c = PULL_RECOVERY_CASES[1];
+  for (const ix of INDEX_CLASSES.filter((k) => k.lost)) {
+    const { tmp, alice } = setUpPull(c);
+    ix.set(alice);
+    const { res } = await withFailingGit(tmp, ['rev-parse --path-format=absolute'], () => pull(alice));
+    assert.equal(res.state, 'unsafe', `${ix.name}: ${JSON.stringify(res)}`);
+    assert.match(res.message, /^the (staged|uncommitted) edits are not as they were before the pull/, ix.name);
+  }
+});
+
+test('a pull whose undo fails is unsafe, and reportPull says the command does not run', async () => {
+  for (const c of PULL_RECOVERY_CASES) {
+    const { tmp, alice } = setUpPull(c);
+    const { res } = await withFailingGit(tmp, c.unsafeWhen ?? ['rebase --abort'], () => pull(alice));
+    assert.equal(res.state, 'unsafe', `${c.name}: ${JSON.stringify(res)}`);
+    assert.ok(res.message, c.name);
+    const err = stderrOf(() => reportPull(res, alice)).chunks.join('');
+    assert.match(err, /^error: backlog pull could not put the checkout back .*; not running the command/, c.name);
+  }
+});
+
+test('a push that origin refused because it moved rebases onto it and pushes again, with no warning', async () => {
+  const { origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
+  pushes(bob, { 'other.md': 'bob\n' });
+  commits(alice, { [STORY]: 'alice\n' });
+  writeFileSync(join(alice, 'scratch.md'), 'operator, uncommitted\n');
+  const { value, chunks } = await stderrOfAsync(() => pushBacklog(alice));
+  assert.deepEqual(value, { pushed: true });
+  assert.equal(chunks.join(''), '');
+  assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'));
+  assert.equal(git(alice, 'rev-parse', 'HEAD~1'), git(bob, 'rev-parse', 'HEAD'));
+  assert.equal(readFileSync(join(alice, 'scratch.md'), 'utf8'), 'operator, uncommitted\n');
+});
+
+test('the retry rebases under the main sync lock, and the push before it holds none', async () => {
+  const { tmp, origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
+  const seen = join(tmp, 'lock-seen');
+  const lock = join(alice, '.git', 'bl-main-sync.lock');
+  const probe = `${JSON.stringify(process.execPath)} -e 'import("${new URL('../lib/kernel-lock.js', import.meta.url).href}").then((m) => console.log(m.holderOf(process.argv[1]) === null ? "free" : "held"))' "${lock}"`;
+  // git runs pre-rebase as the rebase starts, and pre-push before the push.
+  for (const hook of ['pre-rebase', 'pre-push']) {
+    writeFileSync(join(alice, '.git', 'hooks', hook), `#!/bin/sh\necho "${hook} $(${probe})" >> "${seen}"\n`, {
+      mode: 0o755,
+    });
+  }
+  pushes(bob, { 'other.md': 'bob\n' });
+  commits(alice, { [STORY]: 'alice\n' });
+  assert.deepEqual(await pushBacklog(alice), { pushed: true });
+  assert.deepEqual(readFileSync(seen, 'utf8').split('\n').filter(Boolean), [
+    'pre-push free',
+    'pre-rebase held',
+    'pre-push free',
+  ]);
+  assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'));
+});
+
+test("a push whose retry's rebase conflicts prints one warning that names the path, and the commit and edits stay", async () => {
+  const { origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
+  pushes(bob, { [STORY]: 'bob\n' });
+  writeFileSync(join(alice, 'other.md'), 'alice, uncommitted\n');
+  writeFileSync(join(alice, 'staged.md'), 'alice, staged\n');
+  git(alice, 'add', 'staged.md');
+  writeFileSync(join(alice, STORY), 'alice\n');
+  git(alice, 'commit', '-q', '-m', 'alice', '--', STORY);
+  const { value, chunks } = await stderrOfAsync(() => pushBacklog(alice));
+  assert.equal(value.pushed, false);
+  assert.deepEqual(value.paths, [STORY]);
+  assert.equal(git(alice, 'log', '-1', '--format=%s'), 'alice');
+  assert.equal(git(alice, 'rev-parse', 'HEAD~1'), git(bob, 'rev-parse', 'HEAD~1'));
+  assert.equal(readFileSync(join(alice, 'other.md'), 'utf8'), 'alice, uncommitted\n');
+  assert.match(git(alice, 'status', '--porcelain'), /^A {2}staged\.md$/m);
+  assert.equal(git(alice, 'stash', 'list'), '');
+  assert.notEqual(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'));
+  const err = chunks.join('');
+  assert.equal(err.trim().split('\n').length, 1, err);
+  assert.match(
+    err,
+    /^warning: backlog commit not pushed \(origin\/main moved and the rebase onto it conflicts in stories\/S1-a\/index\.md\)/,
+  );
+  assert.ok(err.includes(`git -C "${alice}" pull --rebase --autostash origin main`), err);
+});
+
+test('a push that origin refuses for another reason, or cannot reach, prints one warning that says how to push', async () => {
+  for (const how of ['hook', 'unreachable']) {
+    const { tmp, origin, alice } = clones({ [STORY]: 'a\n' });
+    if (how === 'hook') writeFileSync(join(origin, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    else git(alice, 'remote', 'set-url', 'origin', join(tmp, 'gone.git'));
+    commits(alice, { [STORY]: 'alice\n' });
+    const head = git(alice, 'rev-parse', 'HEAD');
+    const { value, chunks } = await stderrOfAsync(() => pushBacklog(alice));
+    assert.equal(value.pushed, false, how);
+    assert.equal(git(alice, 'rev-parse', 'HEAD'), head, `${how}: the commit stays`);
+    const err = chunks.join('');
+    assert.equal(err.trim().split('\n').length, 1, err);
+    assert.match(
+      err,
+      /^warning: backlog commit not pushed \(.+\); .*push it now: git -C ".*" push origin main\n$/,
+      how,
+    );
+    if (how === 'hook') assert.match(err, /\[remote rejected\]/);
+  }
+});
+
+test('pushBacklog without an origin remote pushes nothing and prints nothing', async () => {
+  const lone = mkTempDir('bl-sync-lone-');
+  initRepo(lone);
+  const { value, chunks } = await stderrOfAsync(() => pushBacklog(lone));
+  assert.deepEqual(value, { pushed: false, skipped: true });
+  assert.deepEqual(chunks, []);
+});
+
+test('isNonFastForwardRejection: fetch first and non-fast-forward only', () => {
+  assert.equal(
+    isNonFastForwardRejection('To /r.git\n ! [rejected]        main -> main (fetch first)\nerror: failed to push'),
+    true,
+  );
+  assert.equal(isNonFastForwardRejection(' ! [rejected]        main -> main (non-fast-forward)\n'), true);
+  assert.equal(isNonFastForwardRejection(' ! [remote rejected] main -> main (pre-receive hook declined)\n'), false);
+  assert.equal(isNonFastForwardRejection("fatal: '/gone.git' does not appear to be a git repository\n"), false);
+  assert.equal(isNonFastForwardRejection(undefined), false);
+});
+
+test('pushIfAhead pushes a main that is ahead, gives null when it is not, and warns when it cannot count', async () => {
+  const none = clones({ [STORY]: 'a\n' });
+  assert.equal(await pushIfAhead(none.alice), null);
+
+  const ahead = clones({ [STORY]: 'a\n' });
+  commits(ahead.alice, { 'notes.md': 'alice\n' });
+  assert.deepEqual(await pushIfAhead(ahead.alice), { pushed: true });
+  assert.equal(git(ahead.origin, 'rev-parse', 'main'), git(ahead.alice, 'rev-parse', 'HEAD'));
+
+  const lost = clones({ [STORY]: 'a\n' });
+  git(lost.alice, 'update-ref', '-d', 'refs/remotes/origin/main');
+  const { value, chunks } = await stderrOfAsync(() => pushIfAhead(lost.alice));
+  assert.equal(value?.pushed, false, 'a failed count is not "nothing ahead"');
+  assert.match(value?.error ?? '', /^cannot count the commits origin\/main lacks \([^\n]*\)$/);
+  assert.match(chunks.join(''), /^warning: backlog commit not pushed \(cannot count the commits origin\/main lacks/);
+
+  const lone = mkTempDir('bl-sync-lone-');
+  initRepo(lone);
+  assert.deepEqual(await pushIfAhead(lone), { pushed: false, skipped: true });
+});
+
+test('with no SSH command of the operator, the fetch and the push run with an SSH connect timeout', async () => {
+  const { tmp, origin, alice, bob } = clones({ [STORY]: 'a\n' });
+  const ssh = fakeSsh(join(tmp, 'bin'));
+  git(alice, 'remote', 'set-url', 'origin', `ssh://fakehost${origin}`);
+  pushes(bob, { 'bob.md': 'bob\n' });
+  commits(alice, { 'alice.md': 'alice\n' });
+  await withEnv(
+    {
+      PATH: `${ssh.bin}:${process.env.PATH}`,
+      GIT_SSH_COMMAND: undefined,
+      GIT_SSH: undefined,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+    },
+    async () => {
+      assert.equal((await pullBacklog(alice)).state, 'pulled');
+      assert.deepEqual(await pushBacklog(alice), { pushed: true });
+    },
+  );
+  const lines = ssh.log();
+  assert.equal(lines.length, 2, lines.join('\n'));
+  assert.equal(SSH_COMMAND, 'ssh -o ConnectTimeout=10');
+  assert.match(lines[0], /^ssh -o ConnectTimeout=10 .*fakehost git-upload-pack /);
+  assert.match(lines[1], /^ssh -o ConnectTimeout=10 .*fakehost git-receive-pack /);
+  assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'));
+});
+
+test("with GIT_SSH_COMMAND or core.sshCommand set, git gets the operator's SSH command unchanged", async () => {
+  for (const how of ['GIT_SSH_COMMAND', 'core.sshCommand']) {
+    const { tmp, origin, alice } = clones({ [STORY]: 'a\n' });
+    const ssh = fakeSsh(join(tmp, 'bin'), { name: 'operator-ssh' });
+    git(alice, 'remote', 'set-url', 'origin', `ssh://fakehost${origin}`);
+    if (how === 'core.sshCommand') git(alice, 'config', 'core.sshCommand', ssh.command);
+    commits(alice, { 'alice.md': 'alice\n' });
+    await withEnv(
+      {
+        GIT_SSH_COMMAND: how === 'GIT_SSH_COMMAND' ? ssh.command : undefined,
+        GIT_SSH: undefined,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+      },
+      async () => {
+        assert.equal((await pullBacklog(alice)).state, 'current', how);
+        assert.deepEqual(await pushBacklog(alice), { pushed: true }, how);
+      },
+    );
+    // git first calls an SSH command that it does not know by name with -G, to learn what it is.
+    const lines = ssh.log().filter((line) => !/ -G /.test(line));
+    assert.equal(lines.length, 2, `${how}: ${lines.join('\n')}`);
+    for (const line of lines) {
+      assert.match(line, /^operator-ssh /, how);
+      assert.doesNotMatch(line, /ConnectTimeout/, how);
+    }
+  }
+});
