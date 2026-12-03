@@ -326,6 +326,39 @@ test('a push that origin refused because it moved rebases onto it and pushes aga
   assert.equal(readFileSync(join(alice, 'scratch.md'), 'utf8'), 'operator, uncommitted\n');
 });
 
+test('push_retry_after_concurrent_pull_retries_current', async () => {
+  for (const push of [pushBacklog, pushIfAhead]) {
+    const { tmp, origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
+    pushes(bob, { 'other.md': 'bob\n' });
+    commits(alice, { [STORY]: 'alice\n' });
+    // Another process pulls right after the first push is refused: the retry's pull is `current`.
+    const bin = join(tmp, 'fakebin');
+    const marker = join(tmp, 'pulled-once');
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, 'git'),
+      [
+        '#!/bin/sh',
+        `if [ "$1" = push ] && [ ! -e "${marker}" ]; then`,
+        `  "${REAL_GIT}" "$@"; status=$?`,
+        `  "${REAL_GIT}" fetch -q origin && "${REAL_GIT}" rebase -q origin/main && : > "${marker}"`,
+        '  exit $status',
+        'fi',
+        `exec "${REAL_GIT}" "$@"`,
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    const { value, chunks } = await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
+      stderrOfAsync(() => push(alice)),
+    );
+    assert.ok(existsSync(marker), `${push.name}: the other pull ran`);
+    assert.deepEqual(value, { pushed: true }, push.name);
+    assert.equal(chunks.join(''), '', push.name);
+    assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'), push.name);
+  }
+});
+
 test('the retry rebases under the main sync lock, and the push before it holds none', async () => {
   const { tmp, origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
   const seen = join(tmp, 'lock-seen');

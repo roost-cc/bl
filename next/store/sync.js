@@ -478,14 +478,16 @@ export async function pushBacklog(root) {
 
 /**
  * The retry of a push that origin refused because it moved: the rebase under
- * both locks, then one more push with no lock held.
+ * both locks, then one more push with no lock held. A pull that finds `main`
+ * already on top of `origin/main` (`current`: another process pulled since
+ * the refusal) pushes once more too.
  * @param {string} root
  * @param {NodeJS.ProcessEnv} env  the push's environment (`networkEnv`)
  * @returns {Promise<BacklogPush>}
  */
 async function pushAgain(root, env) {
   const pull = /** @type {BacklogPull} */ (await withBacklogLocks(root, () => pullLocked(root)));
-  if (pull.state !== 'pulled') {
+  if (pull.state !== 'pulled' && pull.state !== 'current') {
     const why = pull.paths?.length
       ? `conflicts in ${pull.paths.join(', ')}`
       : pull.state === 'unsafe'
