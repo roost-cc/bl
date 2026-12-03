@@ -118,6 +118,36 @@ test('commitPaths_detects_hook_changes_to_written_paths', async (t) => {
     });
   }
 
+  await t.test(
+    'a directory path: a hook that changes nothing keeps the commit, one that edits a file in it undoes it',
+    async () => {
+      for (const [script, undone] of [
+        ['true', false],
+        ["printf 'hook\\n' > dir/d.md", true],
+      ]) {
+        const root = backlog();
+        const hook = join(root, '.git', 'hooks', 'pre-commit');
+        writeFileSync(hook, `#!/bin/sh\n${script}\n`);
+        chmodSync(hook, 0o755);
+        mkdirSync(join(root, 'dir'));
+        writeFileSync(join(root, 'dir', 'd.md'), 'd\n');
+        writeFileSync(join(root, 'dir', 'e.md'), 'e\n');
+        const head = git(root, 'rev-parse', 'HEAD');
+        const commit = commitPaths(root, ['a.md', 'dir'], 'm', []);
+        if (!undone) {
+          assert.equal(await commit, git(root, 'rev-parse', 'HEAD'));
+          assert.deepEqual(git(root, 'show', '--name-only', '--format=', 'HEAD').split('\n'), ['dir/d.md', 'dir/e.md']);
+          continue;
+        }
+        await assert.rejects(commit, {
+          message:
+            /^backlog commit failed: a commit hook changed dir\/d\.md after bl wrote it, so bl undid the commit$/,
+        });
+        assert.equal(git(root, 'rev-parse', 'HEAD'), head);
+      }
+    },
+  );
+
   await t.test('paths that hold what HEAD holds run no hook and make no commit', async () => {
     const root = backlog();
     const hook = join(root, '.git', 'hooks', 'pre-commit');

@@ -11,7 +11,8 @@
  * Decision A5).
  *
  * A backlog that is not a git repo of its own is an error; today's no-repo
- * mode is not carried. The store write (`write.js`) is the one caller.
+ * mode is not carried. The store write (`write.js`) and `sync --commit`
+ * (`commands/ops/sync.js`, F-153 D6) call it.
  */
 
 import { existsSync } from 'fs';
@@ -150,17 +151,19 @@ const objectIds = (out) =>
   );
 
 /**
- * The paths of a commit just made that a commit hook changed: the commit
- * holds another object than `added` (what `git add` staged), or the file
- * differs from the commit.
+ * The files under `paths` of a commit just made that a commit hook changed:
+ * the commit holds another object than `added` (what `git add` staged), or
+ * the file differs from the commit. A path may be a directory: the files are
+ * compared one by one (`ls-tree -r`), as `ls-files` lists them.
  * @param {string} root
  * @param {readonly string[]} paths
  * @param {Map<string, string|undefined>} added
  */
 function hookChanges(root, paths, added) {
-  const committed = objectIds(gitOut(root, ['ls-tree', '-z', 'HEAD', '--', ...paths]));
+  const committed = objectIds(gitOut(root, ['ls-tree', '-r', '-z', 'HEAD', '--', ...paths]));
   const live = gitOut(root, ['diff', '--name-only', '-z', 'HEAD', '--', ...paths]).split('\0');
-  return paths.filter((path) => committed.get(path) !== added.get(path) || live.includes(path));
+  const files = [...new Set([...added.keys(), ...committed.keys()])];
+  return files.filter((file) => committed.get(file) !== added.get(file) || live.includes(file));
 }
 
 /**
