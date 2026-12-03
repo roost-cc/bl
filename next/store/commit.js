@@ -20,6 +20,7 @@ import { existsSync, lstatSync, realpathSync } from 'fs';
 import { join, relative } from 'path';
 import { describeExit, git, gitOut } from '../lib/child.js';
 import { withMainSyncLock } from '../lib/main-sync.js';
+import { gitList } from './paths.js';
 
 /**
  * The keys of bl's commit trailers (history.md, "Commit trailers"): the item,
@@ -93,7 +94,7 @@ function commitLocked(root, paths, message, trailers, checked) {
   // no ignored file that git does not track. `git commit` gets every path,
   // and takes the staged deletions from them.
   const files = [
-    ...new Set(gitOut(root, ['ls-files', '-z', '-c', '-o', '--exclude-standard', '--', ...paths]).split('\0')),
+    ...new Set(gitList(root, ['ls-files', '-z', '-c', '-o', '--exclude-standard', '--', ...paths]).split('\0')),
   ].filter(Boolean);
   const add = files.length === 0 ? { status: 0, error: undefined } : gitResult(root, ['add', '-f', '--', ...files]);
   // A git add that did not start staged nothing: its error goes up as it is.
@@ -294,7 +295,7 @@ function restoreIndex(root, paths, index, intents) {
     .filter(Boolean)
     .map((entry) => entry.split('\t'));
   const held = new Set(entries.map(([, path]) => path).filter((path) => !intents.includes(path)));
-  const gone = gitOut(root, ['ls-files', '-z', '--', ...paths])
+  const gone = gitList(root, ['ls-files', '-z', '--', ...paths])
     .split('\0')
     .filter((path) => path !== '' && !held.has(path));
   if (gone.length > 0) gitOut(root, ['update-index', '--force-remove', '--', ...gone]);

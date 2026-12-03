@@ -115,6 +115,24 @@ test('failed_commit_keeps_staged_deletion', async () => {
   }
 });
 
+test('commitPaths and its undo keep a file name that starts with a space', async () => {
+  for (const hook of ['exit 0', 'exit 1']) {
+    const root = backlog();
+    git(root, 'rm', '-q', 'b.md');
+    writeFileSync(join(root, ' a.md'), 'a\n');
+    writeFileSync(join(root, '.git', 'hooks', 'pre-commit'), `#!/bin/sh\n${hook}\n`, { mode: 0o755 });
+    const before = { index: git(root, 'ls-files', '-s'), status: status(root) };
+    const commit = commitPaths(root, [' a.md', 'b.md'], 'm', [], new Map([[' a.md', 'a\n']]));
+    if (hook === 'exit 0') {
+      assert.equal(await commit, git(root, 'rev-parse', 'HEAD'));
+      assert.deepEqual(git(root, 'show', '--name-status', '--format=', 'HEAD').split('\n'), ['A\t a.md', 'D\tb.md']);
+      continue;
+    }
+    await assert.rejects(commit, /backlog commit failed/);
+    assert.deepEqual({ index: git(root, 'ls-files', '-s'), status: status(root) }, before, 'the index is back');
+  }
+});
+
 test('post_commit_check_error_undoes_commit', async () => {
   /** [the git command of a check that fails, whether a commit is made before it] */
   const CASES = [
