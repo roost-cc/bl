@@ -62,11 +62,16 @@ const COMMAND_MAX = 120;
 
 let probed = null;
 
+/**
+ * Run `systemctl --user …args`. Only `stop` changes state; a query
+ * (`is-active`, `show`) is not recorded (F-175 D3).
+ */
 function systemctl(args, timeout = 30_000) {
   return runChild('systemctl', ['--user', ...args], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout,
+    record: args[0] === 'stop',
   });
 }
 
@@ -95,10 +100,12 @@ export function scopeAvailable() {
     probed = { ok: false, why: `user systemd scopes need Linux; this is ${process.platform}` };
     return probed;
   }
+  // The probe changes nothing, so it is not recorded (F-175 D3).
   const r = runChild('systemd-run', [...SCOPE_FLAGS, 'true'], {
     encoding: 'utf8',
     stdio: ['ignore', 'ignore', 'pipe'],
     timeout: 30_000,
+    record: false,
   });
   probed =
     !r.error && r.status === 0

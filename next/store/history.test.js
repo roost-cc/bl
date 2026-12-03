@@ -5,11 +5,12 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { findOnPath } from '../lib/child.js';
+import { recorded, recordingFor, withRecorder } from '../lib/command-history.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { itemHistory, itemLogs, statusTimeline } from './history.js';
+import { itemCommands, itemHistory, itemLogs, readHistory, statusTimeline } from './history.js';
 import { existingItem } from './items.js';
 import { storeWrite } from './write.js';
 
@@ -55,6 +56,138 @@ test('itemLogs gives each item its log entries in file order', async () => {
   assert.deepEqual(
     logs.get('S-2')?.map(({ event }) => event),
     ['created', 'force'],
+  );
+});
+
+test('itemCommands gives every item its lines of the command history, sorted by id, from every day file', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+  ]);
+  const root = join(ctx.backlogDir, '.bl', 'history');
+  mkdirSync(root, { recursive: true });
+  const line = (/** @type {string} */ id, /** @type {string[] | undefined} */ lineItems) => ({
+    id,
+    bl: ['bl', 'run', 'S-1'],
+    cwd: ctx.backlogDir,
+    argv: ['git', 'commit'],
+    exit: 0,
+    signal: null,
+    ms: 1,
+    ...(lineItems && { items: lineItems }),
+  });
+  const both = line('2026-03-02T00:00:00.000Z-7-00', ['S-1', 'S-2']);
+  const late = line('2026-03-02T00:00:00.001Z-7-00', ['S-1']);
+  const early = line('2026-03-01T00:00:00.000Z-7-00', ['S-1']);
+  const none = line('2026-03-01T00:00:00.001Z-7-00', undefined);
+  // Two processes append to one day file, so a file's lines may be out of id order.
+  const write = (/** @type {string} */ day, /** @type {object[]} */ lines) =>
+    writeFileSync(join(root, `${day}.jsonl`), lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
+  write('2026-03-02', [late, both]);
+  write('2026-03-01', [none, early]);
+  const commands = itemCommands(ctx, items(ctx, ['S-3', 'S-2', 'S-1']));
+  assert.deepEqual([...commands.keys()], ['S-3', 'S-2', 'S-1']);
+  assert.deepEqual(commands.get('S-1'), [early, both, late]);
+  assert.deepEqual(commands.get('S-2'), [both]);
+  assert.deepEqual(commands.get('S-3'), []);
+});
+
+test('itemCommands gives an empty list for each item when there is no command history', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  assert.deepEqual([...itemCommands(ctx, items(ctx, ['S-1']))], [['S-1', []]]);
+});
+
+/** A valid command history line, with `fields` over it. */
+const historyLine = (fields = {}) => ({
+  id: '2026-11-13T00:00:00.000Z-7-00',
+  bl: ['bl', 'run', 'S-1'],
+  cwd: '/repo',
+  argv: ['git', 'commit'],
+  exit: 0,
+  signal: null,
+  ms: 1,
+  ...fields,
+});
+
+test('readHistory gives [] without a history directory', () => {
+  assert.deepEqual(readHistory(mkTempDir('bl-history-')), []);
+});
+
+test('readHistory gives every line of the day files, in date and file order, and skips other files', () => {
+  const backlogDir = mkTempDir('bl-history-');
+  const root = join(backlogDir, '.bl', 'history');
+  mkdirSync(join(root, '2026-11-14'), { recursive: true });
+  const day = (/** @type {string} */ name, /** @type {string[]} */ ids) =>
+    writeFileSync(join(root, name), ids.map((id) => `${JSON.stringify(historyLine({ id }))}\n`).join(''));
+  day('2026-11-14.jsonl', ['2026-11-14T00:00:00.000Z-7-00']);
+  day('2026-11-13.jsonl', ['2026-11-13T00:00:00.001Z-7-00', '2026-11-13T00:00:00.000Z-7-00']);
+  writeFileSync(join(root, '.swept'), '2026-11-14T00:00:00.000Z\n');
+  writeFileSync(join(root, 'notes.jsonl'), 'not json\n');
+  assert.deepEqual(
+    readHistory(backlogDir).map((l) => l.id),
+    ['2026-11-13T00:00:00.001Z-7-00', '2026-11-13T00:00:00.000Z-7-00', '2026-11-14T00:00:00.000Z-7-00'],
+  );
+});
+
+test('itemCommands_checks_items_shape_at_history_boundary: a malformed line is an error naming its file and line', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  const root = join(ctx.backlogDir, '.bl', 'history');
+  mkdirSync(root, { recursive: true });
+  const file = join(root, '2026-11-13.jsonl');
+  const { id: _id, ...noId } = historyLine();
+  // Each bad second line, and the rule and path of its fault.
+  const cases = [
+    ['not json', 'json', ''],
+    ['[1]', 'type', ''],
+    ['"text"', 'type', ''],
+    ['null', 'type', ''],
+    ['', 'json', ''],
+    [historyLine({ items: 'S-1' }), 'type', '/items'],
+    [historyLine({ items: 12 }), 'type', '/items'],
+    [historyLine({ items: { x: 1 } }), 'type', '/items'],
+    [historyLine({ items: [1] }), 'type', '/items/0'],
+    [historyLine({ items: [] }), 'minItems', '/items'],
+    [noId, 'required', ''],
+    [historyLine({ id: 'S-1' }), 'pattern', '/id'],
+    [historyLine({ id: 7 }), 'type', '/id'],
+    [historyLine({ bl: 'bl run' }), 'type', '/bl'],
+    [historyLine({ bl: [1] }), 'type', '/bl/0'],
+    [historyLine({ cwd: 1 }), 'type', '/cwd'],
+    [historyLine({ argv: [] }), 'minItems', '/argv'],
+    [historyLine({ argv: [null] }), 'type', '/argv/0'],
+    [historyLine({ exit: '0' }), 'type', '/exit'],
+    [historyLine({ exit: 1.5 }), 'type', '/exit'],
+    [historyLine({ signal: 9 }), 'type', '/signal'],
+    [historyLine({ ms: -1 }), 'minimum', '/ms'],
+    [historyLine({ ms: 'x' }), 'type', '/ms'],
+    [historyLine({ extra: 1 }), 'additionalProperties', ''],
+  ];
+  for (const [bad, rule, path] of cases) {
+    const text = typeof bad === 'string' ? bad : JSON.stringify(bad);
+    writeFileSync(file, `${JSON.stringify(historyLine({ items: ['S-1'] }))}\n${text}\n`);
+    assert.throws(
+      () => itemCommands(ctx, items(ctx, ['S-1'])),
+      (/** @type {Error} */ e) =>
+        e.message.startsWith(`${file} line 2: ${rule}${path ? ` at ${path}` : ''}`) && !e.message.includes('line 1'),
+      text,
+    );
+  }
+});
+
+test('readHistory reads the lines that recorded writes', () => {
+  const backlogDir = mkTempDir('bl-history-');
+  const recorder = { backlogDir, keepDays: 14, bl: ['bl', 'run', 'F-1'] };
+  withRecorder(recorder, () =>
+    recordingFor(['S-9'], () => recorded(['git', 'add', 'x'], '/repo', () => ({ pid: 1, status: 0, signal: null }))),
+  );
+  const [line] = readHistory(backlogDir);
+  assert.deepEqual(
+    { ...line, id: undefined, ms: undefined },
+    { ...historyLine({ bl: recorder.bl, argv: ['git', 'add', 'x'], items: ['S-9'] }), id: undefined, ms: undefined },
   );
 });
 

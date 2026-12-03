@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
+import { runChild } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
 import { itemLockPath } from '../lib/lock.js';
 import { ALLOWED_SIGNERS } from '../lib/ssh-signature.js';
@@ -17,6 +18,7 @@ import { startFlowChild } from '../test/helpers/flow-child-run.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git, tempRepo } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
+import { recording } from '../test/helpers/recording.js';
 import { channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { sendUsr2 } from '../test/helpers/sigusr2.js';
 import { blSign, editDocument, keyPair, signingBacklog } from '../test/helpers/signing.js';
@@ -215,6 +217,38 @@ test("a step's staged write lands in its box's commit, and its recorded commit i
     ...usage,
   });
   assert.deepEqual(logOf(ctx, id).at(-1).commits, [{ repo: 'bl', sha: 'abc123' }]);
+});
+
+test('each recorded child of a flow invocation names its item, a store write adds its own, and a child after runFlow names neither', async () => {
+  const ctx = backlog();
+  const [id, other] = await createItems(ctx, [
+    { type: 'story', state: { status: 'refined', run: 'idle' } },
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+  ]);
+  const { catalogue } = fakeSteps({
+    implement: async () => {
+      runChild('true', [], { cwd: ctx.backlogDir });
+      const usage = { step: 'implement', agent: 'headless', input: 1, output: 2, cache_creation: 3, cache_read: 4 };
+      await storeWrite(ctx, { message: 'other' }, (w) => w.usage(other, { at: '2026-11-27T10:00:00Z', ...usage }));
+      return 'success';
+    },
+  });
+  const { lines } = await recording(async () => {
+    await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
+    runChild('true', [], { cwd: ctx.backlogDir });
+  });
+  const forms = lines.map(({ argv, items }) => ({ command: argv.slice(0, 2).join(' '), items }));
+  // The step's child, then the step's store write of the other item; the flow's own commits name only its item.
+  const step = forms.findIndex(({ command }) => command === 'true');
+  assert.deepEqual(forms.slice(step, step + 3), [
+    { command: 'true', items: [id] },
+    { command: 'git add', items: [id, other] },
+    { command: 'git commit', items: [id, other] },
+  ]);
+  assert.ok(forms.slice(0, step).every(({ items }) => items.length === 1 && items[0] === id));
+  assert.ok(forms.slice(step + 3, -1).every(({ items }) => items.length === 1 && items[0] === id));
+  assert.ok(forms.slice(0, -1).some(({ command }) => command === 'git commit'));
+  assert.deepEqual(forms.at(-1), { command: 'true', items: undefined });
 });
 
 /** A fake step that stages a state.json of its own: a counter, and a status and run state that are wrong. */

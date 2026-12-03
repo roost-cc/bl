@@ -11,11 +11,19 @@
  * an entry that its checks refuse (F-152 D6), ends it with one line,
  * `bl-next: <message>`, and exit 1.
  *
+ * The command and the output of its op run inside the command history
+ * recorder (`withRecorder`, F-175 D4), with `history.keep_days` from the
+ * top-level scope: every child they start that changes state is recorded in
+ * `<backlog>/.bl/history/`. The load starts no recorded child. Without
+ * `history.keep_days`, the first recorded child stops the command with
+ * `backlog.yaml: history.keep_days is not set` and exit 1.
+ *
  * Before the load, it names the terminal tab (F-138 D9): the status is the
  * command name, or `help` when the arguments are empty or hold `-h` or
  * `--help`. The exit sets the end state (`endTabTitle` in `tab-title.js`).
  */
 
+import { withRecorder } from '../lib/command-history.js';
 import { exitOnSignal } from '../lib/signal-exit.js';
 import { ConfigurationFaults } from '../config/check.js';
 import { STEPS } from '../engine/flow-set.js';
@@ -63,7 +71,7 @@ export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
     );
     return 1;
   }
-  const { config } = started;
+  const { backlogDir, config } = started;
   const context = { ...started, ops, bl: undefined };
   // A step's prompt runs its {{#bl}} lines in this process, as a view does (F-141 D5). The
   // command that runs is in the chain, so an op that renders a line (`report`) cannot run itself.
@@ -74,25 +82,29 @@ export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
     process.stderr.write(stderr);
     return status;
   };
-  try {
-    const outcome = await dispatch(argv, context);
-    if ('status' in outcome) return exit(outcome);
-    const { name, op, args, result } = outcome;
-    // A pager that started and failed fails the command with its status.
-    return await writeOutput({
-      command: name,
-      op,
-      args,
-      result,
-      config,
-      stdout: process.stdout,
-      bl: blIn(context, [name]),
-    });
-  } catch (error) {
-    // A `{{#bl}}` command that failed fails this one, with its message (D7).
-    if (error instanceof CommandFailed) return exit(error.exit);
-    // An op that refused (an entry's checks, D-48) or a flow that crashed: one line that says why.
-    process.stderr.write(`${PROG}: ${/** @type {Error} */ (error).message}\n`);
-    return 1;
-  }
+  // The command and its output run with the command history recorder on (F-175 D4).
+  const recorder = { backlogDir, keepDays: config.scope(null).history?.keep_days, bl: ['bl', ...argv] };
+  return withRecorder(recorder, async () => {
+    try {
+      const outcome = await dispatch(argv, context);
+      if ('status' in outcome) return exit(outcome);
+      const { name, op, args, result } = outcome;
+      // A pager that started and failed fails the command with its status.
+      return await writeOutput({
+        command: name,
+        op,
+        args,
+        result,
+        config,
+        stdout: process.stdout,
+        bl: blIn(context, [name]),
+      });
+    } catch (error) {
+      // A `{{#bl}}` command that failed fails this one, with its message (D7).
+      if (error instanceof CommandFailed) return exit(error.exit);
+      // An op that refused (an entry's checks, D-48) or a flow that crashed: one line that says why.
+      process.stderr.write(`${PROG}: ${/** @type {Error} */ (error).message}\n`);
+      return 1;
+    }
+  });
 }

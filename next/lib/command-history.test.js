@@ -1,0 +1,542 @@
+/**
+ * command-history.test.js — the command history recorder (F-175 D2, D5,
+ * S-1765): ids, lines, output files and their modes, the item context, the
+ * sweep and `historyFiles`.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs, { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { syncBuiltinESMExports } from 'module';
+import { join } from 'path';
+import { spawnFiles, spawnSyncFiles } from './child-stdio.js';
+import { historyFiles, recorded, recordingFor, withRecorder } from './command-history.js';
+import { readHistory } from '../test/helpers/recording.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
+
+const BL = ['bl', 'run', 'F-1'];
+const ID = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)-(\d+)-(\d{2})$/;
+const T = Date.parse('2026-11-13T22:41:07.123Z');
+
+/** A fresh backlog directory and a recorder for it. */
+function backlog(keepDays = 14) {
+  const backlogDir = mkTempDir('bl-history-');
+  return { backlogDir, recorder: { backlogDir, keepDays, bl: BL }, root: join(backlogDir, '.bl', 'history') };
+}
+
+const modeOf = (path) => statSync(path).mode & 0o777;
+const ok = () => ({ pid: 1, status: 0, signal: null });
+const dayLines = (root, day) =>
+  readFileSync(join(root, `${day}.jsonl`), 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l));
+
+test('outside withRecorder, recorded calls spawn(undefined) and writes nothing', () => {
+  const { backlogDir } = backlog();
+  const bases = [];
+  const r = recorded(['git', 'commit'], backlogDir, (base) => {
+    bases.push(base);
+    return ok();
+  });
+  assert.equal(r.status, 0);
+  assert.deepEqual(bases, [undefined]);
+  assert.deepEqual(readdirSync(backlogDir), []);
+});
+
+test('recorded writes one line per child with the fields of D2 in order, and keeps non-empty output', () => {
+  const { recorder, root } = backlog();
+  const r = withRecorder(recorder, () =>
+    recorded(['sh', '-c', 'echo out; echo err >&2; exit 3'], '/work', (base) =>
+      spawnSyncFiles('sh', ['-c', 'echo out; echo err >&2; exit 3'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        keep: base,
+      }),
+    ),
+  );
+  assert.equal(r.status, 3);
+  const days = readdirSync(root).filter((n) => n.endsWith('.jsonl'));
+  assert.equal(days.length, 1);
+  const day = days[0].slice(0, 10);
+  const [line, ...rest] = dayLines(root, day);
+  assert.deepEqual(rest, []);
+  assert.deepEqual(Object.keys(line), ['id', 'bl', 'cwd', 'argv', 'exit', 'signal', 'ms']);
+  const [, iso, pid] = ID.exec(line.id);
+  assert.equal(iso.slice(0, 10), day);
+  assert.equal(Number(pid), process.pid);
+  assert.deepEqual(line.bl, BL);
+  assert.equal(line.cwd, '/work');
+  assert.deepEqual(line.argv, ['sh', '-c', 'echo out; echo err >&2; exit 3']);
+  assert.equal(line.exit, 3);
+  assert.equal(line.signal, null);
+  assert.ok(Number.isInteger(line.ms) && line.ms >= 0);
+  assert.equal(readFileSync(join(root, day, `${line.id}.out`), 'utf8'), 'out\n');
+  assert.equal(readFileSync(join(root, day, `${line.id}.err`), 'utf8'), 'err\n');
+  assert.equal(modeOf(join(root, day)), 0o700);
+  assert.equal(modeOf(join(root, `${day}.jsonl`)), 0o600);
+  assert.equal(modeOf(join(root, day, `${line.id}.out`)), 0o600);
+});
+
+test('recorded_restricts_existing_history_paths: existing paths with loose modes get 0700 and 0600', (t) => {
+  t.mock.method(Date, 'now', () => T);
+  const { recorder, root } = backlog();
+  const dir = join(root, '2026-11-13');
+  mkdirSync(dir, { recursive: true });
+  const files = [join(root, '2026-11-13.jsonl'), join(root, '.swept')];
+  for (const file of files) writeFileSync(file, '');
+  for (const path of [root, dir, ...files]) chmodSync(path, files.includes(path) ? 0o644 : 0o755);
+  withRecorder(recorder, () => recorded(['true'], '/', ok));
+  assert.deepEqual([root, dir, ...files].map(modeOf), [0o700, 0o700, 0o600, 0o600]);
+});
+
+test('recorded deletes an empty output file', () => {
+  const { recorder, root } = backlog();
+  withRecorder(recorder, () =>
+    recorded(['true'], '/', (base) => spawnSyncFiles('true', [], { stdio: ['ignore', 'pipe', 'pipe'], keep: base })),
+  );
+  const day = readdirSync(root)
+    .find((n) => n.endsWith('.jsonl'))
+    .slice(0, 10);
+  assert.deepEqual(readdirSync(join(root, day)), []);
+});
+
+test('recorded waits for a promise and records its result', async () => {
+  const { recorder, root } = backlog();
+  const r = await withRecorder(recorder, () =>
+    recorded(['sh', '-c', 'echo long'], '/', (base) =>
+      spawnFiles('sh', ['-c', 'echo long'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], keep: base }),
+    ),
+  );
+  assert.equal(r.stdout, 'long\n');
+  const day = readdirSync(root)
+    .find((n) => n.endsWith('.jsonl'))
+    .slice(0, 10);
+  const [line] = dayLines(root, day);
+  assert.equal(line.exit, 0);
+  assert.deepEqual(readdirSync(join(root, day)), [`${line.id}.out`]);
+});
+
+test('a child that a signal ended has exit null and its signal; one that could not start has exit null', () => {
+  const { recorder, root } = backlog();
+  withRecorder(recorder, () => {
+    recorded(['sleep', '9'], '/', () => ({ pid: 1, status: null, signal: 'SIGTERM' }));
+    recorded(['missing'], '/', () => ({ pid: 0, status: null, signal: null, error: new Error('ENOENT') }));
+  });
+  const day = readdirSync(root)
+    .find((n) => n.endsWith('.jsonl'))
+    .slice(0, 10);
+  const lines = dayLines(root, day);
+  assert.deepEqual(
+    lines.map(({ exit, signal }) => ({ exit, signal })),
+    [
+      { exit: null, signal: 'SIGTERM' },
+      { exit: null, signal: null },
+    ],
+  );
+});
+
+test('a fake clock gives ids 00 and 01 in one millisecond and 00 in the next', (t) => {
+  let now = T;
+  t.mock.method(Date, 'now', () => now);
+  const { recorder } = backlog();
+  const ids = [];
+  withRecorder(recorder, () => {
+    for (let i = 0; i < 2; i++) recorded(['true'], '/', (base) => (ids.push(base), ok()));
+    now = T + 1;
+    recorded(['true'], '/', (base) => (ids.push(base), ok()));
+  });
+  const root = join(recorder.backlogDir, '.bl', 'history', '2026-11-13');
+  assert.deepEqual(ids, [
+    join(root, `2026-11-13T22:41:07.123Z-${process.pid}-00`),
+    join(root, `2026-11-13T22:41:07.123Z-${process.pid}-01`),
+    join(root, `2026-11-13T22:41:07.124Z-${process.pid}-00`),
+  ]);
+});
+
+test('the 101st id in one millisecond waits for the next millisecond', (t) => {
+  // The clock stands still for the first 100 records (each reads it at most a
+  // few times) and moves on while the 101st waits.
+  let reads = 0;
+  t.mock.method(Date, 'now', () => (++reads > 1000 ? T + 1 : T));
+  const { recorder } = backlog();
+  const ids = [];
+  withRecorder(recorder, () => {
+    for (let i = 0; i < 101; i++) recorded(['true'], '/', (base) => (ids.push(base), ok()));
+  });
+  const parts = ids.map((base) => ID.exec(base.split('/').pop()));
+  assert.deepEqual(
+    parts.slice(0, 100).map((p) => p[3]),
+    Array.from({ length: 100 }, (_, i) => String(i).padStart(2, '0')),
+  );
+  assert.ok(parts.slice(0, 100).every((p) => p[1] === '2026-11-13T22:41:07.123Z'));
+  assert.deepEqual(parts[100].slice(1), ['2026-11-13T22:41:07.124Z', String(process.pid), '00']);
+});
+
+test('recordingFor adds items without repeats, nested, and a line has items only when there are some', () => {
+  const { recorder, root } = backlog();
+  withRecorder(recorder, () => {
+    recorded(['none'], '/', ok);
+    recordingFor(['F-1'], () => {
+      recorded(['one'], '/', ok);
+      recordingFor(['S-2', 'F-1', 'S-2'], () => recorded(['two'], '/', ok));
+      recorded(['back'], '/', ok);
+    });
+  });
+  const day = readdirSync(root)
+    .find((n) => n.endsWith('.jsonl'))
+    .slice(0, 10);
+  const lines = dayLines(root, day);
+  assert.deepEqual(
+    lines.map((l) => [l.argv[0], l.items]),
+    [
+      ['none', undefined],
+      ['one', ['F-1']],
+      ['two', ['F-1', 'S-2']],
+      ['back', ['F-1']],
+    ],
+  );
+  assert.ok(!('items' in lines[0]));
+  assert.equal(Object.keys(lines[1]).at(-1), 'items');
+});
+
+test('recordingFor keeps its items across an await', async () => {
+  const { recorder, root } = backlog();
+  await withRecorder(recorder, () =>
+    recordingFor(['S-3'], async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      recorded(['later'], '/', ok);
+    }),
+  );
+  const day = readdirSync(root)
+    .find((n) => n.endsWith('.jsonl'))
+    .slice(0, 10);
+  assert.deepEqual(dayLines(root, day)[0].items, ['S-3']);
+});
+
+test('recordingFor outside withRecorder only runs fn', () => {
+  assert.equal(
+    recordingFor(['S-1'], () => 7),
+    7,
+  );
+});
+
+test('recorded_preserves_child_result_when_history_warning_fails: a sync and an async child keep their result', async (t) => {
+  t.mock.method(Date, 'now', () => T);
+  t.mock.method(process.stderr, 'write', () => {
+    throw new Error('EPIPE: broken pipe');
+  });
+  const result = { pid: 1, status: 3, signal: null };
+  for (const [name, spawn] of [
+    ['sync', () => result],
+    ['async', async () => result],
+  ]) {
+    const { recorder, root } = backlog();
+    // A directory as the day file: the line cannot be appended.
+    mkdirSync(join(root, '2026-11-13.jsonl'), { recursive: true });
+    assert.equal(await withRecorder(recorder, () => recorded([name], '/', spawn)), result, name);
+  }
+});
+
+test('recorded_short_append_preserves_readable_history: after each failed append, the next append gives a readable day file', async (t) => {
+  const ENOSPC = () => Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+  /** Replace `fs[name]` so that its first call for which `when(...args)` holds runs `fail(real, ...args)`. */
+  const breakOnce = (name, when, fail) => {
+    const real = fs[name];
+    let done = false;
+    t.mock.method(fs, name, (...args) => {
+      if (done || !when(...args)) return real(...args);
+      done = true;
+      return fail(real, ...args);
+    });
+    syncBuiltinESMExports();
+  };
+  const isLine = (_fd, buffer) => String(buffer).startsWith('{');
+  /** Write the first half of `buffer`, as a write that ran out of space does. */
+  const half = (real, fd, buffer) => real(fd, buffer, 0, buffer.length >> 1);
+  /** [name, how the first append fails, whether its line is in the file] */
+  const CASES = [
+    ['a short append', () => breakOnce('writeSync', isLine, half), false],
+    [
+      'an append that writes bytes then throws',
+      () =>
+        breakOnce('writeSync', isLine, (real, ...args) => {
+          half(real, ...args);
+          throw ENOSPC();
+        }),
+      false,
+    ],
+    [
+      'an append that throws',
+      () =>
+        breakOnce('writeSync', isLine, () => {
+          throw ENOSPC();
+        }),
+      false,
+    ],
+    [
+      'the open of the day file fails',
+      () =>
+        breakOnce(
+          'openSync',
+          (path) => String(path).endsWith('.jsonl'),
+          () => {
+            throw Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' });
+          },
+        ),
+      false,
+    ],
+    [
+      'the mode change of the day file fails',
+      () =>
+        breakOnce(
+          'fchmodSync',
+          () => true,
+          () => {
+            throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+          },
+        ),
+      false,
+    ],
+    [
+      'the close of the day file fails',
+      () =>
+        breakOnce(
+          'closeSync',
+          () => true,
+          (real, fd) => {
+            real(fd);
+            throw Object.assign(new Error('EIO: i/o error, close'), { code: 'EIO' });
+          },
+        ),
+      true,
+    ],
+  ];
+  t.afterEach(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  for (const [name, breakAppend, kept] of CASES) {
+    await t.test(name, () => {
+      const { backlogDir, recorder, root } = backlog();
+      // A fresh stamp: no sweep runs, so the first file call of a record is the day file's.
+      mkdirSync(root, { recursive: true });
+      writeFileSync(join(root, '.swept'), `${new Date().toISOString()}\n`);
+      const stderr = [];
+      t.mock.method(process.stderr, 'write', (text) => (stderr.push(String(text)), true));
+      withRecorder(recorder, () => {
+        breakAppend();
+        assert.equal(recorded(['first'], '/', ok).status, 0);
+        t.mock.restoreAll();
+        syncBuiltinESMExports();
+        recorded(['second'], '/', ok);
+      });
+      assert.ok(stderr.some((line) => line.startsWith('bl: the command history has no line for ')));
+      assert.deepEqual(
+        readHistory(backlogDir).map((line) => line.argv[0]),
+        kept ? ['first', 'second'] : ['second'],
+      );
+    });
+  }
+});
+
+test('recorded_short_append_preserves_readable_history: a short write of the sweep stamp leaves no part of it', (t) => {
+  t.mock.method(Date, 'now', () => T);
+  const { backlogDir, recorder, root } = backlog();
+  const writeSync = fs.writeSync;
+  let broken = false;
+  t.mock.method(fs, 'writeSync', (fd, buffer, ...rest) => {
+    if (broken || !String(buffer).startsWith('2026')) return writeSync(fd, buffer, ...rest);
+    broken = true;
+    return writeSync(fd, buffer, 0, 10);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  withRecorder(recorder, () => assert.throws(() => recorded(['one'], '/', ok), /wrote 10 of 25 bytes/));
+  assert.equal(readFileSync(join(root, '.swept'), 'utf8'), '');
+  // The next record sweeps again and writes the whole stamp.
+  withRecorder({ backlogDir, keepDays: 14, bl: BL }, () => recorded(['two'], '/', ok));
+  assert.equal(readFileSync(join(root, '.swept'), 'utf8'), '2026-11-13T22:41:07.123Z\n');
+});
+
+test('readHistory_accepts_recorded_line_after_clock_step_back: each line recorded passes the reader', async (t) => {
+  let now = T;
+  t.mock.method(Date, 'now', () => now);
+  // The system clock goes back a minute while the child runs.
+  const stepBack = () => ((now = T - 60_000), ok());
+  /** [name, argv, cwd, spawn, the line's argv, exit and signal] */
+  const CASES = [
+    ['a sync child', ['git', 'commit'], '/work', stepBack, [['git', 'commit'], 0, null]],
+    ['an async child', ['sh', '-c', 'x'], '/', async () => stepBack(), [['sh', '-c', 'x'], 0, null]],
+    [
+      'a child a signal ended',
+      ['sleep'],
+      '/',
+      () => (stepBack(), { pid: 1, status: null, signal: 'SIGTERM' }),
+      [['sleep'], null, 'SIGTERM'],
+    ],
+    [
+      'a child that could not start',
+      ['missing'],
+      '/',
+      () => ({ pid: 0, status: null, error: new Error('ENOENT') }),
+      [['missing'], null, null],
+    ],
+    ['an argument that is not a string', ['x', 7], '/', stepBack, [['x', '7'], 0, null]],
+  ];
+  for (const [name, argv, cwd, spawn, want] of CASES) {
+    now = T;
+    const { backlogDir, recorder } = backlog();
+    await withRecorder(recorder, () => recordingFor(['F-1'], () => recorded(argv, cwd, spawn)));
+    const [line, ...rest] = readHistory(backlogDir);
+    assert.deepEqual(rest, [], name);
+    assert.deepEqual([line.argv, line.exit, line.signal], want, name);
+    assert.ok(Number.isInteger(line.ms) && line.ms >= 0, name);
+  }
+});
+
+test('without a positive integer keepDays, recorded throws before spawn runs', () => {
+  for (const keepDays of [undefined, null, 0, -1, 1.5, '14']) {
+    const { backlogDir } = backlog();
+    const recorder = { backlogDir, keepDays, bl: BL };
+    let ran = false;
+    assert.throws(
+      () =>
+        withRecorder(recorder, () =>
+          recorded(['git', 'commit'], '/', () => {
+            ran = true;
+            return ok();
+          }),
+        ),
+      { message: 'backlog.yaml: history.keep_days is not set' },
+      String(keepDays),
+    );
+    assert.equal(ran, false, String(keepDays));
+    assert.deepEqual(readdirSync(backlogDir), [], String(keepDays));
+  }
+});
+
+test('recorded_retries_failed_sweep_and_accounts_for_started_child: a spawn that throws or rejects has a line', async () => {
+  // A spawn that throws, and one whose promise rejects, after it wrote output.
+  const spawns = [
+    [
+      'throws',
+      (base) => {
+        writeFileSync(`${base}.out`, 'partial');
+        writeFileSync(`${base}.err`, '');
+        throw new Error('bad spawn');
+      },
+    ],
+    [
+      'rejects',
+      async (base) => {
+        writeFileSync(`${base}.out`, 'partial');
+        writeFileSync(`${base}.err`, '');
+        throw new Error('bad spawn');
+      },
+    ],
+  ];
+  for (const [name, spawn] of spawns) {
+    const { recorder, root } = backlog();
+    await assert.rejects(async () => withRecorder(recorder, () => recorded([name], '/', spawn)), /bad spawn/, name);
+    const day = readdirSync(root).find((n) => /^\d{4}-\d{2}-\d{2}$/.test(n));
+    const [line, ...rest] = dayLines(root, day);
+    assert.deepEqual(rest, [], name);
+    assert.deepEqual([line.argv, line.exit, line.signal], [[name], null, null], name);
+    // The output names the line by its id; the empty stderr file is deleted.
+    assert.deepEqual(readdirSync(join(root, day)), [`${line.id}.out`], name);
+  }
+});
+
+test('recorded_retries_failed_sweep_and_accounts_for_started_child: a failed sweep runs again in the next call', () => {
+  const { recorder, root } = backlog();
+  // A directory as the stamp: the sweep's write of the stamp throws.
+  mkdirSync(join(root, '.swept'), { recursive: true });
+  let started = 0;
+  const spawn = () => (started++, ok());
+  withRecorder(recorder, () => {
+    assert.throws(() => recorded(['one'], '/', spawn), { code: 'EISDIR' });
+    assert.equal(started, 0);
+    rmSync(join(root, '.swept'), { recursive: true });
+    recorded(['two'], '/', spawn);
+  });
+  assert.equal(started, 1);
+  assert.ok(existsSync(join(root, '.swept')));
+});
+
+/** Day files and directories for `dates` under `root`. */
+function seedDays(root, dates) {
+  mkdirSync(root, { recursive: true });
+  for (const date of dates) {
+    writeFileSync(join(root, `${date}.jsonl`), '{}\n');
+    mkdirSync(join(root, date));
+    writeFileSync(join(root, date, 'x.out'), 'x');
+  }
+}
+
+test('the sweep deletes day files and directories older than keepDays, keeps the rest, and runs once in 24 hours', (t) => {
+  let now = Date.parse('2026-12-02T10:00:00.000Z');
+  t.mock.method(Date, 'now', () => now);
+  const { recorder, backlogDir, root } = backlog(14);
+  // 2026-11-18 is 14 days before 2026-12-02 (kept), 2026-11-17 is 15 (deleted).
+  seedDays(root, ['2026-11-01', '2026-11-17', '2026-11-18', '2026-12-01', '2026-12-02']);
+  withRecorder(recorder, () => recorded(['true'], '/', ok));
+  const entries = () => readdirSync(root).sort();
+  assert.deepEqual(entries(), [
+    '.swept',
+    '2026-11-18',
+    '2026-11-18.jsonl',
+    '2026-12-01',
+    '2026-12-01.jsonl',
+    '2026-12-02',
+    '2026-12-02.jsonl',
+  ]);
+  assert.equal(readFileSync(join(root, '.swept'), 'utf8'), '2026-12-02T10:00:00.000Z\n');
+
+  // 23 hours later, in a new withRecorder: the stamp holds the sweep off.
+  now = Date.parse('2026-12-03T09:00:00.000Z');
+  seedDays(root, ['2026-11-01']);
+  withRecorder({ backlogDir, keepDays: 14, bl: BL }, () => recorded(['true'], '/', ok));
+  assert.ok(existsSync(join(root, '2026-11-01.jsonl')));
+
+  // 25 hours after the first sweep, it runs again.
+  now = Date.parse('2026-12-03T11:00:00.000Z');
+  withRecorder({ backlogDir, keepDays: 14, bl: BL }, () => recorded(['true'], '/', ok));
+  assert.ok(!existsSync(join(root, '2026-11-01.jsonl')));
+  assert.ok(!existsSync(join(root, '2026-11-01')));
+  // 2026-11-18 is now 15 days before today; 2026-12-01 stays.
+  assert.ok(!existsSync(join(root, '2026-11-18.jsonl')));
+  assert.ok(existsSync(join(root, '2026-12-01.jsonl')));
+});
+
+test('the sweep runs once per withRecorder, and leaves files it does not know', (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-02T10:00:00.000Z'));
+  const { recorder, root } = backlog(1);
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, 'notes.txt'), 'x');
+  withRecorder(recorder, () => {
+    recorded(['true'], '/', ok);
+    // A day file that appears after the sweep stays, though the stamp is gone.
+    seedDays(root, ['2026-11-01']);
+    writeFileSync(join(root, '.swept'), 'not a time\n');
+    recorded(['true'], '/', ok);
+  });
+  assert.ok(existsSync(join(root, '2026-11-01.jsonl')));
+  assert.ok(existsSync(join(root, 'notes.txt')));
+});
+
+test('historyFiles gives [] without a history directory, and each day file path and text in date order', () => {
+  const { backlogDir, root } = backlog();
+  assert.deepEqual(historyFiles(backlogDir), []);
+  mkdirSync(join(root, '2026-11-14'), { recursive: true });
+  writeFileSync(join(root, '2026-11-14.jsonl'), 'c\n');
+  writeFileSync(join(root, '2026-11-13.jsonl'), 'b\na\n');
+  writeFileSync(join(root, '.swept'), '2026-11-14T00:00:00.000Z\n');
+  assert.deepEqual(historyFiles(backlogDir), [
+    { path: join(root, '2026-11-13.jsonl'), text: 'b\na\n' },
+    { path: join(root, '2026-11-14.jsonl'), text: 'c\n' },
+  ]);
+});

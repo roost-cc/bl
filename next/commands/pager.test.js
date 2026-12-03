@@ -10,6 +10,7 @@ import { writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
 import { withEnv } from '../test/helpers/env.js';
 import { fakePager } from '../test/helpers/fake-pager.js';
+import { recording } from '../test/helpers/recording.js';
 import { recorder, stderrOf } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { page } from './pager.js';
@@ -31,6 +32,13 @@ test('a 10-line text on a 5-row terminal goes to $PAGER on its stdin, with LESS=
   assert.equal(written, '');
   assert.equal(pager.input(), TALL);
   assert.equal(pager.less(), 'FRX');
+});
+
+test('the history records no pager (F-175 D3)', async () => {
+  const pager = fakePager('pager');
+  const { lines } = await recording(() => withEnv({ PAGER: pager.script }, () => assert.equal(pageOn(TALL, 5), '')));
+  assert.equal(pager.input(), TALL);
+  assert.deepEqual(lines, []);
 });
 
 test("an operator's LESS is kept, and $PAGER runs through a shell", () => {

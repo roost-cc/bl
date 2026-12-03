@@ -20,6 +20,7 @@ import {
   verify,
 } from './ssh-signature.js';
 import { git, initRepo } from '../test/helpers/git.js';
+import { recording } from '../test/helpers/recording.js';
 import { ALLOWED_SIGNERS_PATHS, keyPair } from '../test/helpers/signing.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
@@ -101,6 +102,18 @@ for (const { name, make, file } of ALLOWED_SIGNERS_PATHS) {
     assert.deepEqual(staged(dir), []);
   });
 }
+
+test('the history records no ssh-keygen -Y and no git config read of the signing key (F-175 D3)', async () => {
+  const dir = backlog([`senior-eng ${signer.pub}`]);
+  initRepo(dir);
+  git(dir, 'config', 'user.signingKey', signer.key);
+  const { lines } = await recording(() => {
+    const signature = sign(dir, signingKeyFile('git', dir, mkTempDir('bl-ssh-key-dir-')), MESSAGE);
+    assert.deepEqual(principalsOf(dir, signature, ALLOWED), ['senior-eng']);
+    assert.equal(verify(dir, signature, ALLOWED, 'senior-eng', MESSAGE), true);
+  });
+  assert.deepEqual(lines, []);
+});
 
 test('ssh-keygen that is not on the PATH makes each function throw a message that names it', () => {
   const dir = backlog([`senior-eng ${signer.pub}`]);

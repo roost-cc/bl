@@ -15,10 +15,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { spawnSyncFiles } from './child-stdio.js';
+import { withRecorder } from './command-history.js';
 import {
   BL_PATH,
   describeExit,
@@ -32,9 +33,11 @@ import {
   SIGKILL_AFTER_MS,
 } from './child.js';
 import { ignoresSigterm } from '../test/helpers/ignores-sigterm.js';
+import { readHistory, recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
 const CHILD = fileURLToPath(new URL('./child.js', import.meta.url));
+const COMMAND_HISTORY = fileURLToPath(new URL('./command-history.js', import.meta.url));
 const SIGNAL_EXIT = fileURLToPath(new URL('./signal-exit.js', import.meta.url));
 
 /**
@@ -617,4 +620,108 @@ test('exitStatus: 127 on a launch error, 128 + n on a signal, else the status', 
   // A result that reports none of them (a test fake) is 0.
   assert.equal(exitStatus({}), 0);
   assert.equal(exitStatus(undefined), 0);
+});
+
+// ---------------------------------------------------------------------------
+// the command history (F-175 D3)
+// ---------------------------------------------------------------------------
+
+test('each entry point records its child, with its argv, cwd and kept output; a command line is sh -c <line>', async () => {
+  const dir = mkTempDir('bl-child-rec-');
+  // A `bl` entry that does nothing.
+  const bl = join(dir, 'bl.js');
+  writeFileSync(bl, '');
+  const { result, lines } = await recording(async () => [
+    runChild('sh', ['-c', 'echo out; echo err >&2'], { encoding: 'utf8', cwd: dir }),
+    runCommandLine('echo line; exit 3', { encoding: 'utf8' }),
+    runBl(bl, ['a', 'b'], { encoding: 'utf8' }),
+    await runLongChild('sh', ['-c', 'echo long'], { encoding: 'utf8' }),
+  ]);
+  // The callers still get the output.
+  assert.deepEqual(
+    result.map((r) => [r.status, r.stdout]),
+    [
+      [0, 'out\n'],
+      [3, 'line\n'],
+      [0, ''],
+      [0, 'long\n'],
+    ],
+  );
+  assert.deepEqual(
+    lines.map((l) => [l.argv, l.cwd, l.exit, l.signal]),
+    [
+      [['sh', '-c', 'echo out; echo err >&2'], dir, 0, null],
+      [['sh', '-c', 'echo line; exit 3'], process.cwd(), 3, null],
+      [[process.execPath, bl, 'a', 'b'], process.cwd(), 0, null],
+      [['sh', '-c', 'echo long'], process.cwd(), 0, null],
+    ],
+  );
+  assert.ok(lines.every((l) => l.bl.join(' ') === 'bl test' && Number.isInteger(l.ms)));
+});
+
+test('the output files of a recorded child hold its stdout and stderr with mode 0600; empty ones are deleted', async () => {
+  const backlogDir = mkTempDir('bl-child-rec-');
+  await withRecorder({ backlogDir, keepDays: 14, bl: ['bl'] }, () => {
+    runChild('sh', ['-c', 'echo out; echo err >&2']);
+    runChild('true');
+  });
+  const [full, empty] = readHistory(backlogDir);
+  const base = join(backlogDir, '.bl', 'history', full.id.slice(0, 10), full.id);
+  assert.equal(readFileSync(`${base}.out`, 'utf8'), 'out\n');
+  assert.equal(readFileSync(`${base}.err`, 'utf8'), 'err\n');
+  assert.equal(statSync(`${base}.out`).mode & 0o777, 0o600);
+  assert.equal(statSync(`${base}.err`).mode & 0o777, 0o600);
+  const emptyBase = join(backlogDir, '.bl', 'history', empty.id.slice(0, 10), empty.id);
+  assert.ok(!existsSync(`${emptyBase}.out`) && !existsSync(`${emptyBase}.err`));
+});
+
+test('record: false records nothing at any entry point, and the option never reaches Node', async () => {
+  const { result, lines } = await recording(async () => [
+    runChild('sh', ['-c', 'echo a'], { encoding: 'utf8', record: false }),
+    runCommandLine('echo b', { encoding: 'utf8', record: false }),
+    runBl(BL_PATH, ['--version'], { encoding: 'utf8', record: false }).status !== null,
+    (await runLongChild('sh', ['-c', 'echo c'], { encoding: 'utf8', record: false })).stdout,
+    git(mkTempDir('bl-child-rec-git-'), ['init', '-q'], { record: false }).status,
+  ]);
+  assert.equal(result[4], 0);
+  assert.equal(result[0].stdout, 'a\n');
+  assert.equal(result[1].stdout, 'b\n');
+  assert.equal(result[3], 'c\n');
+  assert.deepEqual(lines, []);
+});
+
+test('git records the forms that change state and no read', async () => {
+  const dir = mkTempDir('bl-child-rec-git-');
+  const { lines } = await recording(() => {
+    gitOut(dir, ['init', '-q']);
+    gitOut(dir, ['config', 'user.email', 't@example.com']);
+    gitOut(dir, ['config', '--get', 'user.email']);
+    gitOut(dir, ['rev-parse', '--git-dir']);
+    git(dir, ['status', '--short']);
+    git(dir, ['log', '-1']);
+    gitOut(dir, ['ls-files']);
+  });
+  assert.deepEqual(
+    lines.map((l) => l.argv),
+    [
+      ['git', 'init', '-q'],
+      ['git', 'config', 'user.email', 't@example.com'],
+    ],
+  );
+});
+
+test('a synchronous child that SIGINT ends still has its history line', () => {
+  const backlogDir = mkTempDir('bl-child-rec-int-');
+  const r = runScript(
+    [
+      `import { withRecorder } from ${JSON.stringify(COMMAND_HISTORY)};`,
+      `withRecorder({ backlogDir: ${JSON.stringify(backlogDir)}, keepDays: 14, bl: ['bl'] }, () =>`,
+      `  runChild('sh', ['-c', 'kill -INT $$']));`,
+    ].join('\n'),
+  );
+  assertRaised(r, 130, 'sh -c kill -INT $$', 'SIGINT');
+  assert.deepEqual(
+    readHistory(backlogDir).map((l) => [l.argv, l.exit, l.signal]),
+    [[['sh', '-c', 'kill -INT $$'], null, 'SIGINT']],
+  );
 });

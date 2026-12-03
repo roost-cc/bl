@@ -216,7 +216,13 @@ export function runPredicate(ctx, plugin, view) {
   const argv = shArgs(pluginCommand(template, view));
   const unit = nextScope(ctx.id);
   const child = unit === null ? { command: 'sh', args: argv } : scopedCommand(unit, 'sh', argv);
-  const result = runChild(child.command, child.args, { cwd: ctx.backlogDir, encoding: 'utf8', stdio: STDIO });
+  // A predicate is a check, so it is not recorded (F-175 D3).
+  const result = runChild(child.command, child.args, {
+    cwd: ctx.backlogDir,
+    encoding: 'utf8',
+    stdio: STDIO,
+    record: false,
+  });
   const stop = unit === null ? { ok: true } : stopScope(unit);
   return settle(result, unit, stop, exitCodes, template) === 'success';
 }

@@ -22,6 +22,9 @@ import { spawn, spawnSync } from 'child_process';
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { openOwnerOnly } from './command-history.js';
+
+/** @typedef {import('child_process').SpawnSyncOptions & { keep?: string }} SpawnFilesSyncOptions */
 
 /**
  * A drop-in for `spawnSync` that gives the child files instead of sockets.
@@ -44,10 +47,16 @@ import { join } from 'path';
  *   the directory removed in `finally`: after a normal exit, a failed launch
  *   (`result.error`), a child killed by a signal or a throw.
  * - `options.maxBuffer` is ignored: a file has no buffer to overflow.
+ * - `options.keep` (a path without extension, F-175 D2) keeps the output: a
+ *   captured stdout goes to `<keep>.out` and a captured stderr to
+ *   `<keep>.err`, each given mode 0600 before the child starts, read back
+ *   as above, and left in place. The command history recorder
+ *   (`command-history.js`) names these files. The stdin file and the files
+ *   of descriptors after stderr stay in the temp directory.
  *
  * @param {string} command
- * @param {readonly string[] | import('child_process').SpawnSyncOptions} [args]
- * @param {import('child_process').SpawnSyncOptions} [options]
+ * @param {readonly string[] | SpawnFilesSyncOptions} [args]
+ * @param {SpawnFilesSyncOptions} [options]
  * @returns {import('child_process').SpawnSyncReturns<string | Buffer>}
  */
 export function spawnSyncFiles(command, args, options) {
@@ -78,9 +87,11 @@ export function spawnSyncFiles(command, args, options) {
  * - If the process exits during the wait, an `exit` listener removes the
  *   files.
  *
+ * - `options.keep` keeps the output in named files, as in `spawnSyncFiles`.
+ *
  * @param {string} command
  * @param {readonly string[] | import('child_process').SpawnOptions} [args]
- * @param {import('child_process').SpawnOptions & { encoding?: BufferEncoding | 'buffer', sigkillAfter?: number }} [options]
+ * @param {import('child_process').SpawnOptions & { encoding?: BufferEncoding | 'buffer', sigkillAfter?: number, keep?: string }} [options]
  * @returns {Promise<import('child_process').SpawnSyncReturns<string | Buffer>>}
  */
 export async function spawnFiles(command, args, options) {
@@ -142,7 +153,7 @@ process.on('exit', () => {
  *   `output`, `stdout` and `stderr`. A failed launch (no `pid`) is returned
  *   as it is.
  * - `close()`: close every descriptor and remove the directory. It never
- *   throws.
+ *   throws. The files that `keep` names stay.
  *
  * If making a file throws, the files made so far are removed before the throw.
  */
@@ -150,11 +161,12 @@ function stdioFiles(args, options) {
   const withArgs = Array.isArray(args);
   // `(command, undefined, options)` is spawnSync's no-arguments form too.
   const opts = (withArgs || args == null ? options : args) ?? {};
-  const { input, maxBuffer: _maxBuffer, ...rest } = opts;
+  const { input, keep, maxBuffer: _maxBuffer, ...rest } = opts;
   const stdio = normalizeStdio(opts.stdio);
 
   let dir = null;
   const opened = [];
+  const kept = [];
   const close = () => {
     for (const fd of opened) {
       try {
@@ -179,6 +191,14 @@ function stdioFiles(args, options) {
     opened.push(fd);
     return { path, fd };
   };
+  // A kept output file: `<keep>.out` or `<keep>.err`, owner-only (history.md, "Secrets").
+  const keptFile = (ext) => {
+    const path = `${keep}.${ext}`;
+    const fd = openOwnerOnly(path, 'w');
+    opened.push(fd);
+    kept.push(path);
+    return { path, fd };
+  };
 
   const captured = stdio.map(() => null);
   try {
@@ -188,12 +208,18 @@ function stdioFiles(args, options) {
     for (let i = 1; i < stdio.length; i++) {
       if (stdio[i] !== 'pipe') continue;
       // A pipe after stderr is two-way, so its file is opened for both.
-      const file = i < 3 ? fileFor(i === 1 ? 'stdout' : 'stderr', 'w') : fileFor(`fd${i}`, 'w+');
+      const file =
+        i >= 3
+          ? fileFor(`fd${i}`, 'w+')
+          : keep
+            ? keptFile(i === 1 ? 'out' : 'err')
+            : fileFor(i === 1 ? 'stdout' : 'stderr', 'w');
       stdio[i] = file.fd;
       captured[i] = file.path;
     }
   } catch (e) {
     close();
+    for (const path of kept) rmSync(path, { force: true });
     throw e;
   }
 
