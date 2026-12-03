@@ -9,8 +9,7 @@ import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { graphOfEngine } from '../../store/graphs.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
-import { git } from '../../test/helpers/git.js';
-import { mkTempDir } from '../../test/helpers/tempdir.js';
+import { git, withOrigin } from '../../test/helpers/git.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
 
@@ -31,10 +30,7 @@ async function backlog(withRank = true) {
     { type: 'story', state: OPEN },
   ]);
   if (withRank) await setGraph(ctx, 'rank', ['F-1', 'F-2', 'F-3']);
-  const origin = join(mkTempDir('rank-origin-'), 'origin.git');
-  git(ctx.backlogDir, 'init', '-q', '--bare', '-b', 'main', origin);
-  git(ctx.backlogDir, 'remote', 'add', 'origin', origin);
-  git(ctx.backlogDir, 'push', '-q', 'origin', 'HEAD:main');
+  const { origin } = withOrigin(ctx.backlogDir);
   return { ctx, origin };
 }
 
