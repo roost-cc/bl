@@ -13,7 +13,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'f
 import { dirname, join } from 'path';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
-import { cloneRepo, git, initRepo } from '../test/helpers/git.js';
+import { cloneRepo, git, initRepo, REAL_GIT } from '../test/helpers/git.js';
 import { stderrOf, stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { markdownFiles } from './paths.js';
@@ -96,11 +96,6 @@ function checkoutState(/** @type {string} */ root) {
     ].map((a) => git(root, ...a)),
   };
 }
-
-const REAL_GIT = spawnSync('sh', ['-c', 'command -v git'], {
-  encoding: 'utf8',
-  stdio: ['ignore', 'pipe', 'pipe'],
-}).stdout.trim();
 
 /**
  * Run `fn` with a `git` first on `PATH` that fails (exit 91) when its first

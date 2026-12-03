@@ -447,9 +447,9 @@ export function isNonFastForwardRejection(stderr) {
  * Without an `origin` remote nothing is pushed (`skipped`). When the checkout
  * is on another branch or a detached `HEAD`, nothing is pushed either: a
  * commit there is not on `main`, so a push of `main` would not carry it. A
- * failed push
- * prints its one warning here (`pushWarning`), so no caller repeats it, and
- * never throws: the commit stands, and the next push carries it.
+ * failed push prints its one warning here (`pushWarning`), so no caller
+ * repeats it, and never throws: the commit stands, and the next push carries
+ * it.
  * @param {string} root
  * @returns {Promise<BacklogPush>}
  */

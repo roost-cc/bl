@@ -96,6 +96,12 @@ export function withOrigin(dir) {
   return { origin, bobPushes };
 }
 
+/** The path of the real `git`, for a fake `git` first on `PATH` to run. */
+export const REAL_GIT = spawnSync('sh', ['-c', 'command -v git'], {
+  encoding: 'utf8',
+  stdio: ['ignore', 'pipe', 'pipe'],
+}).stdout.trim();
+
 /**
  * A new directory with a `git` that runs the shell line `before` when its
  * first argument is `command`, then the real git. With the directory first on
@@ -106,14 +112,10 @@ export function withOrigin(dir) {
  * @returns {string}  the directory
  */
 export function gitBefore(command, before) {
-  const real = spawnSync('sh', ['-c', 'command -v git'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).stdout.trim();
   const bin = mkTempDir('bl-git-before-');
   writeFileSync(
     join(bin, 'git'),
-    `#!/bin/sh\nif [ "$1" = ${JSON.stringify(command)} ]; then ${before}; fi\nexec ${JSON.stringify(real)} "$@"\n`,
+    `#!/bin/sh\nif [ "$1" = ${JSON.stringify(command)} ]; then ${before}; fi\nexec ${JSON.stringify(REAL_GIT)} "$@"\n`,
     { mode: 0o755 },
   );
   return bin;
