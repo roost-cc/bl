@@ -15,8 +15,8 @@
  * (`commands/ops/sync.js`, F-153 D6) call it.
  */
 
-import { existsSync } from 'fs';
-import { join } from 'path';
+import { existsSync, lstatSync, realpathSync } from 'fs';
+import { join, relative } from 'path';
 import { describeExit, git, gitOut } from '../lib/child.js';
 import { withMainSyncLock } from '../lib/main-sync.js';
 
@@ -179,16 +179,43 @@ function hookChanges(root, paths, added) {
 }
 
 /**
- * The files of `checked` whose text in the commit just made is not the text
- * the caller checked: another text, or present where the caller found none.
+ * The files of `checked` whose object in the commit just made is not the
+ * object git makes of the text the caller checked, or present where the
+ * caller found none. git makes the object as `git add` does (`git
+ * hash-object --path`), with its line-ending conversion and its filters. A
+ * link inside the backlog is compared at the file it resolves to, whose text
+ * the caller read. A file that git ignores and does not track is left out:
+ * `git add` does not take it.
  * @param {string} root
  * @param {ReadonlyMap<string, string|null>} checked
  */
 function notAsChecked(root, checked) {
-  return [...checked].flatMap(([file, text]) => {
-    const r = git(root, ['cat-file', 'blob', `HEAD:${file}`]);
-    return (r.status === 0 ? r.stdout : null) === text ? [] : [file];
+  const files = [...checked.keys()];
+  if (files.length === 0) return [];
+  const ignore = git(root, ['check-ignore', '-z', '--stdin'], stdin(files.join('\0')));
+  // check-ignore exits 1 when it finds no ignored path.
+  if (ignore.status !== 0 && ignore.status !== 1) throw new Error(describeExit(ignore, 'git check-ignore'));
+  const ignored = new Set(String(ignore.stdout ?? '').split('\0'));
+  return files.flatMap((file) => {
+    if (ignored.has(file)) return [];
+    const text = checked.get(file) ?? null;
+    const at = resolved(root, file);
+    const committed = git(root, ['rev-parse', '-q', '--verify', `HEAD:${at}`]).stdout.trim();
+    if (text === null) return committed === '' ? [] : [file];
+    return committed === gitOut(root, ['hash-object', `--path=${at}`, '--stdin'], stdin(text)) ? [] : [file];
   });
+}
+
+/** The options of a git child that reads `input` on its stdin. */
+const stdin = (/** @type {string} */ input) => ({
+  input,
+  stdio: /** @type {import('child_process').StdioOptions} */ (['pipe', 'pipe', 'pipe']),
+});
+
+/** The backlog-relative path that the file `rel` resolves to through its links. */
+function resolved(/** @type {string} */ root, /** @type {string} */ rel) {
+  if (!lstatSync(join(root, rel), { throwIfNoEntry: false })?.isSymbolicLink()) return rel;
+  return relative(realpathSync(root), realpathSync(join(root, rel)));
 }
 
 /**

@@ -122,6 +122,59 @@ test('commitPaths undoes a commit that does not hold the checked text of a file'
   }
 });
 
+test('commit_checked_text_passes_through_git_filters', async () => {
+  /** [name, set up the repo and the work tree, the checked texts beside d/a.md] */
+  const CASES = [
+    ['core.autocrlf=true and a CRLF text', (root) => git(root, 'config', 'core.autocrlf', 'true'), {}],
+    [
+      'a text eol=lf attribute and a CRLF text',
+      (root) => writeFileSync(join(root, '.gitattributes'), 'd/* text eol=lf\n'),
+      {},
+    ],
+    [
+      'a clean filter',
+      (root) => (
+        git(root, 'config', 'filter.up.clean', 'tr a-z A-Z'),
+        writeFileSync(join(root, '.gitattributes'), 'd/* filter=up\n')
+      ),
+      {},
+    ],
+    ['an ident attribute', (root) => writeFileSync(join(root, '.gitattributes'), 'd/* ident\n'), {}],
+    [
+      'an ignored item file that git does not track',
+      (root) => (
+        fs.appendFileSync(join(root, '.git', 'info', 'exclude'), 'usage.jsonl\n'),
+        writeFileSync(join(root, 'd', 'usage.jsonl'), '')
+      ),
+      { 'd/usage.jsonl': '' },
+    ],
+    [
+      'an item file that is a link inside the backlog',
+      (root) => (
+        writeFileSync(join(root, 'target.md'), 'target\n'),
+        git(root, 'add', 'target.md'),
+        git(root, 'commit', '-q', '-m', 'target'),
+        fs.symlinkSync('../target.md', join(root, 'd', 'link.md'))
+      ),
+      { 'd/link.md': 'target\n' },
+    ],
+  ];
+  for (const [name, setUp, more] of CASES) {
+    const root = backlog();
+    mkdirSync(join(root, 'd'));
+    writeFileSync(join(root, 'd/a.md'), 'a\n');
+    git(root, 'add', 'd');
+    git(root, 'commit', '-q', '-m', 'd');
+    setUp(root);
+    const text = 'a2\r\n$Id: old $\r\n';
+    writeFileSync(join(root, 'd/a.md'), text);
+    const head = git(root, 'rev-parse', 'HEAD');
+    const made = await commitPaths(root, ['d'], 'm', [], new Map([['d/a.md', text], ...Object.entries(more)]));
+    assert.equal(made, git(root, 'rev-parse', 'HEAD'), name);
+    assert.notEqual(made, head, name);
+  }
+});
+
 test('commitPaths_detects_hook_changes_to_written_paths', async (t) => {
   /** [name, the pre-commit hook's script, whether the commit must be undone] */
   const CASES = [
