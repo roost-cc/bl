@@ -59,8 +59,9 @@ function pathProblem(ctx, p) {
 }
 
 /**
- * The backlog-relative directory of each item of `items` and each path of
- * `paths`, in that order, each once.
+ * The backlog-relative directory of each item of `items` with its old
+ * directories (`oldItemDirs`), and each path of `paths`, in that order, each
+ * once.
  * @param {StoreContext} ctx
  * @param {{ items?: readonly string[], paths?: readonly string[] }} named
  * @returns {string[]}
@@ -72,7 +73,35 @@ export function namedPaths(ctx, { items = [], paths = [] }) {
     const problem = pathProblem(ctx, p);
     if (problem !== null) throw new PathRefused(`--path '${p}' ${problem}`);
   }
-  return [...new Set([...items.map((id) => existingItem(ctx, id).path), ...paths])];
+  const dirs = items.flatMap((id) => {
+    const item = existingItem(ctx, id);
+    return [item.path, ...oldItemDirs(ctx, item).keys()];
+  });
+  return [...new Set([...dirs, ...paths])];
+}
+
+/**
+ * The other directories of `item` that the index or `HEAD` tracks, each with
+ * its tracked files: a directory of its type's `dir` whose name reads as its
+ * id (`itemIdOfName`), such as the old directory of a `mv` or `git mv`. A
+ * commit of the item takes their deletion, so `HEAD` holds one directory for
+ * it.
+ * @param {StoreContext} ctx
+ * @param {import('./items.js').Item} item  the item's live directory
+ * @returns {Map<string, string[]>}  each old directory → its tracked files
+ * @throws {Error} when git cannot list the files
+ */
+export function oldItemDirs(ctx, item) {
+  const dir = typeDir(ctx, item.type);
+  /** @type {Map<string, string[]>} */
+  const old = new Map();
+  for (const file of gitList(ctx, ['ls-files', '-z', '--with-tree=HEAD', '--', dir]).split('\0')) {
+    const [name, ...rest] = file.slice(dir.length + 1).split('/');
+    const path = `${dir}/${name}`;
+    if (rest.length === 0 || path === item.path || itemIdOfName(ctx, item.type, name)?.id !== item.id) continue;
+    old.set(path, [...(old.get(path) ?? []), file]);
+  }
+  return old;
 }
 
 /**

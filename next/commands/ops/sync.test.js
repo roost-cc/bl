@@ -5,11 +5,11 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { checkValue } from '../../config/check.js';
-import { itemDir } from '../../store/items.js';
+import { itemDir, listItems } from '../../store/items.js';
 import { createItems } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile, git, gitBefore, withOrigin } from '../../test/helpers/git.js';
@@ -321,6 +321,54 @@ test('sync_commit_takes_staged_deletion_and_git_mv', async () => {
     );
     assert.equal(git(ctx.backlogDir, 'status', '--porcelain', '--', 'docs', 'notes'), '', `${name}: nothing is left`);
   }
+});
+
+test('sync_commit_renamed_item_leaves_one_directory', async () => {
+  for (const [how, move] of [
+    [
+      'mv',
+      (/** @type {string} */ r, /** @type {string} */ from, /** @type {string} */ to) =>
+        renameSync(join(r, from), join(r, to)),
+    ],
+    [
+      'git mv',
+      (/** @type {string} */ r, /** @type {string} */ from, /** @type {string} */ to) => git(r, 'mv', from, to),
+    ],
+  ]) {
+    const { ctx, ids, origin } = await backlog();
+    const [id] = ids;
+    const from = itemDir(ctx, id).path;
+    const to = from.replace(/-[^/]*$/, '-renamed');
+    move(ctx.backlogDir, from, to);
+    const { result } = await run(ctx, 'sync', '--commit', '-m', 'rename', '--item', id);
+    assert.deepEqual(result, { pull: null, commit: head(ctx.backlogDir), paths: [to, from] }, how);
+    const stories = git(origin, 'ls-tree', '--name-only', 'main', 'stories/').split('\n');
+    assert.deepEqual(stories, [to], `${how}: origin holds one directory for ${id}`);
+    const clone = join(mkTempDir('sync-clone-'), 'c');
+    git(ctx.backlogDir, 'clone', '-q', origin, clone);
+    assert.deepEqual(
+      listItems({ ...ctx, backlogDir: clone }).map((item) => [item.id, item.path]),
+      [[id, to]],
+      `${how}: a fresh clone lists the item once`,
+    );
+  }
+  // A file of the old directory that comes back as git add starts would give HEAD two directories.
+  const { ctx, ids } = await backlog();
+  const from = itemDir(ctx, ids[0]).path;
+  renameSync(join(ctx.backlogDir, from), join(ctx.backlogDir, from.replace(/-[^/]*$/, '-renamed')));
+  const before = head(ctx.backlogDir);
+  const old = join(ctx.backlogDir, from);
+  const bin = gitBefore(
+    'add',
+    `mkdir -p ${JSON.stringify(old)} && printf 'back\\n' > ${JSON.stringify(join(old, 'index.md'))}`,
+  );
+  await assert.rejects(
+    withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
+      run(ctx, 'sync', '--commit', '-m', 'rename', '--item', ids[0]),
+    ),
+    { message: new RegExp(`${from}/index.md changed after bl checked it, so bl undid the commit`), code: 'ECHANGED' },
+  );
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
 });
 
 test('sync_commit_refuses_item_changed_after_check', async () => {

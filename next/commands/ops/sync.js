@@ -27,7 +27,7 @@ import { warn } from '../../lib/stderr.js';
 import { commitPaths, TRAILER } from '../../store/commit.js';
 import { readState } from '../../store/item-json.js';
 import { backlogText, existingItem, itemDir } from '../../store/items.js';
-import { committablePaths, markdownFiles, namedPaths, PathRefused } from '../../store/paths.js';
+import { committablePaths, markdownFiles, namedPaths, oldItemDirs, PathRefused } from '../../store/paths.js';
 import { pullBacklog, pushBacklog, pushIfAhead, reportPull } from '../../store/sync.js';
 import { byId, checkItem, StoreCheckError } from '../../store/write.js';
 import { UsageError } from '../dispatch.js';
@@ -125,6 +125,10 @@ async function commitNamed(ctx, { message, ids, paths }) {
   const findings = items.flatMap((item) => checkItem(ctx, item, read, exists));
   if (findings.length > 0) {
     throw new StoreCheckError(findings, 'the items break these rules, so nothing was committed:');
+  }
+  // An item's old directory is committed as gone: none of its files may come back.
+  for (const item of items) {
+    for (const file of [...oldItemDirs(ctx, item).values()].flat()) checked.set(file, null);
   }
   // A path that holds only ignored files has nothing to commit.
   const committable = committablePaths(ctx, all);
