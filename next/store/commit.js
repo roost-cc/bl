@@ -304,5 +304,6 @@ function restoreIndex(root, paths, index, intents) {
     const [mode, sha] = info.split(' ');
     gitOut(root, ['update-index', '--add', '--cacheinfo', `${mode},${sha},${path}`]);
   }
-  if (intents.length > 0) gitOut(root, ['add', '-N', '--', ...intents]);
+  // Forced, as the add before the commit: an intent-to-add file may be in an ignored directory.
+  if (intents.length > 0) gitOut(root, ['add', '-N', '-f', '--', ...intents]);
 }

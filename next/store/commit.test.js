@@ -91,6 +91,15 @@ test('failed_commit_keeps_staged_deletion', async () => {
       (/** @type {string} */ r) => (writeFileSync(join(r, 'd/new.md'), 'n\n'), git(r, 'add', '-N', 'd/new.md')),
     ],
     [
+      'an intent-to-add entry in an ignored directory',
+      (/** @type {string} */ r) => (
+        writeFileSync(join(r, '.gitignore'), 'd/ig/\n'),
+        mkdirSync(join(r, 'd/ig')),
+        writeFileSync(join(r, 'd/ig/new.md'), 'n\n'),
+        git(r, 'add', '-N', '-f', 'd/ig/new.md')
+      ),
+    ],
+    [
       'a staged edit',
       (/** @type {string} */ r) => (writeFileSync(join(r, 'd/a.md'), 'staged\n'), git(r, 'add', 'd/a.md')),
     ],
