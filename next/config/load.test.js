@@ -11,6 +11,7 @@ import { KINDS } from './kinds.js';
 import { readPartial } from './load.js';
 import { render } from './template.js';
 import {
+  BACKLOG_PATH,
   BACKLOG_STAGES,
   faultLines as fixtureFaultLines,
   fixture,
@@ -569,6 +570,25 @@ test('bl.format and bl.lint are required at the top level, and refused in a repo
   ]) {
     const text = `${TOP}repos: {}\nplugin_registry: { stages: ${JSON.stringify(stages)} }\n`;
     assert.deepEqual(load(rawBacklog(text)).scope(null).plugin_registry.stages, stages, text);
+  }
+});
+
+test('withBacklogStages_preserves_invalid_nested_shapes', () => {
+  const TOP = 'color_scheme: mocha\nlanguage: en\nrepos: {}\n';
+  for (const value of ['null', '[]', '[a]', 'text', '3', 'true', '*nowhere']) {
+    for (const [text, at] of [
+      [`${TOP}plugin_registry: ${value}\n`, '/plugin_registry'],
+      [`${TOP}plugin_registry: { stages: ${value} }\n`, '/plugin_registry/stages'],
+      [`${TOP}base: &base ${value}\nplugin_registry: { stages: *base }\n`, '/plugin_registry/stages'],
+    ]) {
+      assert.equal(withBacklogStages(text), text, text);
+      // The load, not the fixture, reports the shape: a fault that names backlog.yaml.
+      const lines = faultLines(fixture({ [BACKLOG_PATH]: text }));
+      assert.ok(
+        lines.some((line) => line.startsWith('backlog.yaml:')),
+        `${text}\n${lines.join('\n')}\n(at ${at})`,
+      );
+    }
   }
 });
 

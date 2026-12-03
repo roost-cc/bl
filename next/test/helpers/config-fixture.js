@@ -39,14 +39,18 @@ export const BACKLOG_STAGES = Object.freeze({ 'bl.format': 'none', 'bl.lint': 'n
 
 /**
  * `text`, a `backlog.yaml`, with each stage of `BACKLOG_STAGES` that its
- * `plugin_registry.stages` does not set. A text that does not parse, or is
- * not a mapping, comes back unchanged, so a test of a YAML fault keeps its
- * fault: `yaml` finds an unresolved alias only when it writes the text.
+ * `plugin_registry.stages` does not set. A text that does not parse, is not
+ * a mapping, or has a `plugin_registry` or a `stages` that is not a mapping,
+ * comes back unchanged, so a test of that fault reaches the load: `yaml`
+ * finds an unresolved alias only when it writes the text.
  * @param {string} text
  */
 export function withBacklogStages(text) {
   const doc = parseDocument(text);
   if (doc.errors.length > 0 || !isMap(doc.contents)) return text;
+  for (const path of [['plugin_registry'], ['plugin_registry', 'stages']]) {
+    if (doc.hasIn(path) && !isMap(doc.getIn(path, true))) return text;
+  }
   for (const [stage, value] of Object.entries(BACKLOG_STAGES)) {
     const path = ['plugin_registry', 'stages', stage];
     if (!doc.hasIn(path)) doc.setIn(path, value);
