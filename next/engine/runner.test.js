@@ -2,7 +2,7 @@
 // gate, with fake steps, on a committed backlog repo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
@@ -16,11 +16,12 @@ import { storeWrite } from '../store/write.js';
 import { createItems, definedSteps, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { git, tempRepo } from '../test/helpers/git.js';
+import { cloneRepo, git, tempRepo } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
 import { recording } from '../test/helpers/recording.js';
 import { channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { sendUsr2 } from '../test/helpers/sigusr2.js';
+import { stderrOfAsync } from '../test/helpers/streams.js';
 import { blSign, editDocument, keyPair, signingBacklog } from '../test/helpers/signing.js';
 import { recordingWake, suspending } from '../test/helpers/suspending.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -2115,4 +2116,99 @@ test('emit gets each log entry and each usage entry of the item that a commit wr
   const [start, used] = emitted;
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s', start.head), `${id}: run started`);
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s', used.head), `${id}: implement success`);
+});
+
+// ---- the pull of each invocation (F-153 D3) ----
+
+/**
+ * Give the backlog of `ctx`, Alice's clone, a bare `origin` with what it holds. Give the origin's
+ * path, and `bobPushes`, which writes the item `id`'s `state.json` in a new clone of the origin
+ * (Bob's), commits it and pushes it.
+ */
+function withOrigin(/** @type {any} */ ctx) {
+  const tmp = mkTempDir('bl-runner-origin-');
+  const origin = join(tmp, 'origin.git');
+  git(tmp, 'clone', '-q', '--bare', ctx.backlogDir, origin);
+  git(ctx.backlogDir, 'remote', 'add', 'origin', origin);
+  git(ctx.backlogDir, 'fetch', '-q', 'origin');
+  let clones = 0;
+  const bobPushes = (/** @type {string} */ id, /** @type {Record<string, unknown>} */ state) => {
+    const bob = join(tmp, `bob-${++clones}`);
+    cloneRepo(origin, bob);
+    const rel = join(itemDir(ctx, id).path, 'state.json');
+    writeFileSync(join(bob, rel), `${JSON.stringify(state)}\n`);
+    git(bob, 'commit', '-q', '-m', `bob: ${id}`, '--', rel);
+    git(bob, 'push', '-q', 'origin', 'main');
+  };
+  return { origin, bobPushes };
+}
+
+test('an entry pulls the backlog first, so its checks see the status that another clone pushed', async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'draft', run: 'idle' });
+  const { bobPushes } = withOrigin(ctx);
+  bobPushes(id, { status: 'refined', run: 'idle' });
+  assert.deepEqual(stateOf(ctx, id), { status: 'draft', run: 'idle' }, 'the local backlog is behind');
+  const { catalogue, ran } = fakeSteps();
+  const { value, chunks } = await stderrOfAsync(() => runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue }));
+  assert.deepEqual(value, { ended: 'stop', status: 'implemented', outcome: 'success' });
+  assert.deepEqual(ran, RUN_BOXES);
+  assert.deepEqual(
+    chunks.filter((chunk) => chunk.includes('backlog')),
+    [],
+    'a pull that went through prints nothing',
+  );
+});
+
+test('a new invocation after a wake pulls the backlog, so it sees a gate that another clone opened', async (t) => {
+  const ctx = backlog();
+  const { id, task } = await storyWithTask(ctx);
+  const { bobPushes } = withOrigin(ctx);
+  const { catalogue, ran } = fakeSteps();
+  let wakes = 0;
+  // The first wake has Bob close the task in his clone and returns at once: only the pull brings
+  // the close to the local backlog. A second wake means that the new invocation did not pull.
+  const wake = async () => {
+    if (++wakes > 1) throw new Error('woke again: the new invocation did not see the close');
+    bobPushes(task, { status: 'done', run: 'idle' });
+  };
+  const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
+  const result = await run.pending;
+  t.mock.restoreAll();
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.equal(wakes, 1);
+  assert.deepEqual(ran, ['close']);
+  assert.deepEqual(stateOf(ctx, task), { status: 'done', run: 'idle' });
+});
+
+test('an unsafe pull (a rebase left in progress) stops the invocation with an error that names the backlog, and no commit', async (t) => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { bobPushes } = withOrigin(ctx);
+  bobPushes(id, { status: 'refined', run: 'idle', next: 'close' });
+  mkdirSync(join(ctx.backlogDir, '.git', 'rebase-merge'));
+  const base = head(ctx);
+  const { catalogue, ran } = fakeSteps();
+  /** @type {string[]} */
+  const printed = [];
+  t.mock.method(process.stderr, 'write', (/** @type {string} */ text) => printed.push(String(text)) > 0);
+  await assert.rejects(runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue }), {
+    message: `${id}: the pull of the backlog ${ctx.backlogDir} left its checkout unsafe; the flow does not run`,
+  });
+  t.mock.restoreAll();
+  assert.match(printed.join(''), /^error: backlog pull could not put the checkout back \(a rebase is still in/m);
+  assert.deepEqual(ran, []);
+  assert.equal(head(ctx), base, 'no commit');
+});
+
+test('a pull whose fetch fails prints its warning, and the invocation goes on from the local backlog', async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { origin } = withOrigin(ctx);
+  rmSync(origin, { recursive: true });
+  const { catalogue, ran } = fakeSteps();
+  const { value, chunks } = await stderrOfAsync(() => runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue }));
+  assert.deepEqual(value, { ended: 'stop', status: 'implemented', outcome: 'success' });
+  assert.deepEqual(ran, RUN_BOXES);
+  assert.match(chunks.join(''), /backlog fetch of origin\/main failed \(.*\); continuing from the local backlog/);
 });

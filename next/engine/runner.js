@@ -3,8 +3,11 @@
  * flow to `stop` or to a failing gate.
  *
  * `runFlow(ctx, { id, by, entry | resume, catalogue })` holds the item
- * lock for the whole invocation (D6) and applies the flow-change reset first
- * (D-46). An entry starts at its `start` box, after the checks of D-48
+ * lock for the whole invocation (D6). Each invocation first pulls the backlog
+ * (`pullBacklog`, F-153 D3), so its checks see what other clones pushed: a
+ * pull that fails is a warning and the invocation goes on from the local
+ * backlog, and an `unsafe` pull throws with no commit. Then it applies the
+ * flow-change reset (D-46). An entry starts at its `start` box, after the checks of D-48
  * (F-152 D6): the run state as `bl` reads it is `idle` or one of the entry's
  * `run_states`, never `active`; the status is in the entry's `from`; the
  * start box's step gate with its entry gates passes; and the status gate of
@@ -108,6 +111,7 @@ import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { LOG, lastState, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
+import { pullBacklog, reportPull } from '../store/sync.js';
 import { now, storeWrite } from '../store/write.js';
 import { arrowsFrom, previousOf } from './arrows.js';
 import { bindConditions, engineRecord, hasTerminal } from './conditions.js';
@@ -234,7 +238,8 @@ export function flowOf(ctx, item) {
  * hold the item (`held`) or the entries its status allows (`entries`), with no
  * commit but the reset's. Throws `FlowCrash` on a crash, and an error without a
  * commit when another process holds the item lock, when the item's flow has
- * no entry `entry`, or when the item is `active` on another host, or with no
+ * no entry `entry`, when the item is `active` on another host, or when the pull of
+ * the backlog is `unsafe` (F-153 D3), or with no
  * commit but the reset's when a check of D-48 refuses the entry (F-152 D6).
  * @param {EngineContext} ctx  a store context with the flow set (the op context is one)
  * @param {object} invocation
@@ -483,6 +488,13 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
    */
   const current = () => engineRecord(ctx, ctx.flowSet, { ...readRecord(ctx, id), status });
 
+  // The checks below decide on what other clones pushed (F-153 D3). The item lock is held, and
+  // the pull takes the backlog lock after it.
+  const pull = await pullBacklog(ctx.backlogDir);
+  reportPull(pull, ctx.backlogDir);
+  if (pull.state === 'unsafe') {
+    throw new Error(`${id}: the pull of the backlog ${ctx.backlogDir} left its checkout unsafe; the flow does not run`);
+  }
   const reset = checkAgainstFlow(ctx.flowSet, type, /** @type {any} */ (readState(ctx, item)));
   if (reset !== null) {
     await flowCommit(`${id}: reset to the ${type} flow`, null, (w) => {
