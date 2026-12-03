@@ -93,7 +93,7 @@ function trailersOf(ctx, items) {
  * @param {import('./index.js').OpContext} ctx
  * @param {{ message: string, ids: string[], paths: string[] }} named
  */
-async function commitLocked(ctx, { message, ids, paths }) {
+async function commitNamed(ctx, { message, ids, paths }) {
   let all;
   try {
     all = namedPaths(ctx, { items: ids, paths });
@@ -134,7 +134,10 @@ export const sync = {
     if (messages.length === 0) throw new UsageError('--commit needs a message: -m <message>');
     if (ids.length + paths.length === 0) throw new UsageError('--commit needs at least one --item or --path');
     const message = messages.join('\n\n');
-    const { commit, paths: named } = await withLock(ctx.backlogDir, () => commitLocked(ctx, { message, ids, paths }));
+    const { commit, paths: named } = await withLock(
+      ctx.backlogDir,
+      async () => await commitNamed(ctx, { message, ids, paths }),
+    );
     if (commit !== null) await pushBacklog(ctx.backlogDir);
     return { pull: null, commit, paths: named };
   },
