@@ -6,8 +6,9 @@
  * `withMainSyncLock`), as today's `commitPaths` does (F-126 D1). The pathspec
  * makes the commit take only those paths: what the operator staged for
  * another path stays staged and out of the commit. Paths that hold what
- * `HEAD` holds make no commit. The commit does not push:
- * pulling and pushing the backlog is the `sync` operation's (F-138).
+ * `HEAD` holds make no commit. `commitPaths` leaves the push to its callers,
+ * which push after they release their locks (`sync.js` `pushBacklog`, F-153
+ * Decision A5).
  *
  * A backlog that is not a git repo of its own is an error; today's no-repo
  * mode is not carried. The store write (`write.js`) is the one caller.
@@ -31,13 +32,14 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
  * own, when another process holds the main sync lock past its wait, when
  * `git add` or `git commit` fails, or when a commit hook changed one of
  * `paths` (the commit is undone); a failed add or commit first puts the index
- * entries of `paths` back as they were.
+ * entries of `paths` back as they were. Gives the new commit, or null when
+ * the paths hold what `HEAD` holds and nothing was committed.
  *
  * @param {string} root  the backlog's root
  * @param {readonly string[]} paths  backlog-relative, at least one
  * @param {string} message
  * @param {readonly string[]} trailers  each `Key: value`
- * @returns {Promise<void>}
+ * @returns {Promise<string|null>}
  */
 export async function commitPaths(root, paths, message, trailers) {
   if (!existsSync(join(root, '.git'))) throw new Error(`the backlog ${root} is not a git repo of its own`);
@@ -45,10 +47,12 @@ export async function commitPaths(root, paths, message, trailers) {
   if (res?.state === 'lock-timeout') {
     throw new Error(`timed out waiting for the main sync lock ${res.lockPath} (held by PID ${res.holder})`);
   }
+  return /** @type {string|null} */ (res);
 }
 
 /**
- * The add and the commit, under the main sync lock. Returns nothing. When
+ * The add and the commit, under the main sync lock. Gives the new commit, or
+ * null when there was nothing to commit. When
  * the added paths hold what `HEAD` holds (a write that undid an uncommitted
  * edit), there is nothing to commit, and it makes no commit. A `git commit`
  * that moved `HEAD` made the commit, also when its result says it failed
@@ -70,7 +74,7 @@ function commitLocked(root, paths, message, trailers) {
   const add = gitResult(root, ['add', '--', ...paths]);
   // A git add that did not start staged nothing: its error goes up as it is.
   if (add.error && gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]) === index) throw add.error;
-  if (add.status === 0 && git(root, ['diff', '--cached', '--quiet', '--', ...paths]).status === 0) return;
+  if (add.status === 0 && git(root, ['diff', '--cached', '--quiet', '--', ...paths]).status === 0) return null;
   let failure = add.status === 0 ? null : describeExit(add, 'git add');
   if (failure === null) {
     const parent = headOf(root);
@@ -89,7 +93,7 @@ function commitLocked(root, paths, message, trailers) {
     if (commit.status !== 0 && headOf(root) === parent) failure = describeExit(commit, 'git commit');
     else {
       const changed = hookChanges(root, paths, added);
-      if (changed.length === 0) return;
+      if (changed.length === 0) return headOf(root);
       failure = `a commit hook changed ${changed.join(', ')} after bl wrote it`;
       try {
         const made = gitOut(root, ['rev-parse', 'HEAD']);

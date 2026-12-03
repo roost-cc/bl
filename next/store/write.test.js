@@ -6,8 +6,13 @@ import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { _hooks } from '../lib/atomic-write.js';
+import { withEnv } from '../test/helpers/env.js';
+import { fakeSsh } from '../test/helpers/fake-ssh.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import { recording } from '../test/helpers/recording.js';
+import { stderrOfAsync } from '../test/helpers/streams.js';
+import { LOCK_FILE } from '../lib/lock.js';
+import { mainSyncLockPath } from '../lib/main-sync.js';
 import { StoreCheckError, storeWrite } from './write.js';
 
 const STORY = [
@@ -137,6 +142,88 @@ test('inside the recorder, the git add and git commit lines name the items the w
     { command: ['add'], items: ['S-1', 'S-2'] },
     { command: ['commit'], items: ['S-1', 'S-2'] },
   ]);
+});
+
+/**
+ * Give the backlog of `ctx` a bare `origin` that holds its `main`, and give
+ * the origin's path.
+ * @param {{ backlogDir: string }} ctx
+ */
+function withOrigin(ctx) {
+  const origin = join(mkdtempSync(join(tmpdir(), 'bl-write-origin-')), 'origin.git');
+  git(ctx.backlogDir, 'init', '-q', '--bare', '-b', 'main', origin);
+  git(ctx.backlogDir, 'remote', 'add', 'origin', origin);
+  git(ctx.backlogDir, 'push', '-q', 'origin', 'main');
+  return origin;
+}
+
+test('a store write in a clone with an origin has pushed its commit when it returns, and prints nothing', async () => {
+  const ctx = backlog();
+  const origin = withOrigin(ctx);
+  const { chunks } = await stderrOfAsync(() =>
+    storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
+  );
+  assert.equal(git(origin, 'rev-parse', 'main'), head(ctx));
+  assert.deepEqual(changedIn(ctx, 'HEAD'), [S1]);
+  assert.deepEqual(chunks, []);
+});
+
+test('when the push of a store write fails, it prints one warning, and the commit stays', async () => {
+  const ctx = backlog();
+  const origin = withOrigin(ctx);
+  writeFileSync(join(origin, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const before = head(ctx);
+  const { value, chunks } = await stderrOfAsync(() =>
+    storeWrite(ctx, { message: 'm' }, (w) => {
+      w.set('S-1', 'Summary', 'Second.');
+      return 'done';
+    }),
+  );
+  assert.equal(value, 'done');
+  assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), before);
+  assert.deepEqual(changedIn(ctx, 'HEAD'), [S1]);
+  assert.equal(git(origin, 'rev-parse', 'main'), before);
+  assert.equal(chunks.length, 1, chunks.join(''));
+  assert.match(chunks[0], /^warning: backlog commit not pushed \(.*\[remote rejected\].*\); .*push it now: git -C /);
+});
+
+test('a store write in a backlog with no origin remote commits and prints nothing about a push', async () => {
+  const ctx = backlog();
+  const before = head(ctx);
+  const { chunks } = await stderrOfAsync(() =>
+    storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
+  );
+  assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), before);
+  assert.deepEqual(chunks, []);
+});
+
+test('a store write that commits nothing pushes nothing', async () => {
+  const ctx = backlog();
+  const origin = withOrigin(ctx);
+  const pushed = head(ctx);
+  // A commit of the operator's that is not pushed yet: a push would carry it.
+  writeFileSync(join(ctx.backlogDir, 'notes.md'), 'by hand\n');
+  git(ctx.backlogDir, 'commit', '-q', '-am', 'by hand');
+  await storeWrite(ctx, { message: 'm' }, () => {});
+  await storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'First.'));
+  assert.equal(git(origin, 'rev-parse', 'main'), pushed);
+});
+
+test('while the push of a store write waits on the network, another process can take the backlog lock and the main sync lock', async () => {
+  const ctx = backlog();
+  const origin = withOrigin(ctx);
+  git(ctx.backlogDir, 'remote', 'set-url', 'origin', `ssh://fakehost${origin}`);
+  // The push is held open in the fake ssh while it asks, from a process of its own, who holds each lock.
+  const ssh = fakeSsh(join(mkdtempSync(join(tmpdir(), 'bl-write-ssh-')), 'bin'), {
+    probe: [join(ctx.backlogDir, LOCK_FILE), mainSyncLockPath(ctx.backlogDir)],
+  });
+  await withEnv({ GIT_SSH_COMMAND: ssh.command }, () =>
+    storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
+  );
+  const lines = ssh.log().filter((line) => !/ -G /.test(line));
+  assert.match(lines[0], / fakehost git-receive-pack /);
+  assert.deepEqual(JSON.parse(lines[1]), [null, null], 'neither lock is held during the push');
+  assert.equal(git(origin, 'rev-parse', 'main'), head(ctx));
 });
 
 test('a file with uncommitted edits is committed as the write leaves it, edits included', async () => {

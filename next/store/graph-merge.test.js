@@ -1,8 +1,10 @@
 /**
  * Two clones of one backlog that change the same graph files (F-148 D4, D6):
  * each writes through the store write, which adds the graph lines to
- * `.gitattributes` and names `bl-merge-driver` in the clone's git config, and
- * the second clone's `git pull --rebase` merges each graph file by key.
+ * `.gitattributes`, names `bl-merge-driver` in the clone's git config and
+ * pushes (F-153 Decision A1). Origin refuses the second clone's push because
+ * it moved, and the push's rebase (`store/sync.js`) merges each graph file by
+ * key and pushes again.
  */
 
 import { test } from 'node:test';
@@ -11,6 +13,7 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { cloneRepo, git, initRepo } from '../test/helpers/git.js';
+import { stderrOfAsync } from '../test/helpers/streams.js';
 import { storeWrite } from './write.js';
 
 const STORY = 'dir: stories\nparents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n';
@@ -66,19 +69,18 @@ function clones() {
     cloneRepo(origin, backlogDir);
     return { backlogDir, config: load({ ...dirs, backlogDir }) };
   };
-  return { alice: clone('alice'), bob: clone('bob') };
+  return { origin, alice: clone('alice'), bob: clone('bob') };
 }
 
 const read = (ctx, path) => readFileSync(join(ctx.backlogDir, path), 'utf8');
 
 test('two clones that each add a containment entry, a dependency entry and a rank node merge with no conflict', async () => {
-  const { alice, bob } = clones();
+  const { origin, alice, bob } = clones();
   await storeWrite(alice, { message: 'alice' }, (w) => {
     w.graph('containment', (g) => ({ ...g, 'S-1': { unit: 'F-1' } }));
     w.graph('dependency', (g) => ({ ...g, 'S-1': { in_progress: [{ 'S-2': 'status == "done"' }] } }));
     w.graph('rank', (g) => [...g, 'F-2']);
   });
-  git(alice.backlogDir, 'push', '-q', 'origin', 'main');
   // Bob writes the three graphs in the other order, one write each.
   await storeWrite(bob, { message: 'bob rank' }, (w) => w.graph('rank', (g) => [...g, 'S-3']));
   await storeWrite(bob, { message: 'bob dependency' }, (w) =>
@@ -88,8 +90,7 @@ test('two clones that each add a containment entry, a dependency entry and a ran
     w.graph('containment', (g) => ({ ...g, 'S-4': { unit: 'F-2' } })),
   );
 
-  git(bob.backlogDir, 'pull', '-q', '--rebase', 'origin', 'main');
-
+  assert.equal(git(origin, 'rev-parse', 'main'), git(bob.backlogDir, 'rev-parse', 'HEAD'), "origin holds Bob's writes");
   assert.equal(
     read(bob, 'graphs/containment.json'),
     jsonOf({ 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-1' }, 'S-4': { unit: 'F-2' } }),
@@ -118,12 +119,20 @@ test('two clones that each add a containment entry, a dependency entry and a ran
 });
 
 test('a containment slot that the two clones set to different parents leaves conflict markers, and the pull stops', async () => {
-  const { alice, bob } = clones();
+  const { origin, alice, bob } = clones();
   await storeWrite(alice, { message: 'alice' }, (w) =>
     w.graph('containment', (g) => ({ ...g, 'S-1': { unit: 'F-1' } })),
   );
-  git(alice.backlogDir, 'push', '-q', 'origin', 'main');
-  await storeWrite(bob, { message: 'bob' }, (w) => w.graph('containment', (g) => ({ ...g, 'S-1': { unit: 'F-2' } })));
+  const { chunks } = await stderrOfAsync(() =>
+    storeWrite(bob, { message: 'bob' }, (w) => w.graph('containment', (g) => ({ ...g, 'S-1': { unit: 'F-2' } }))),
+  );
+  // The push's rebase stops at the conflict and is aborted: Bob's commit stays local.
+  assert.match(
+    chunks.join(''),
+    /^warning: backlog commit not pushed \(origin\/main moved and the rebase onto it conflicts in graphs\/containment\.json\)/,
+  );
+  assert.equal(git(bob.backlogDir, 'log', '-1', '--format=%s'), 'bob');
+  assert.notEqual(git(origin, 'rev-parse', 'main'), git(bob.backlogDir, 'rev-parse', 'HEAD'));
 
   assert.throws(() => git(bob.backlogDir, 'pull', '-q', '--rebase', 'origin', 'main'), /could not apply .* bob/);
 
