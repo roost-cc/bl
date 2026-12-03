@@ -282,6 +282,47 @@ test('sync_commit_ignored_only_path_is_no_change', async () => {
   assert.deepEqual(git(ctx.backlogDir, 'diff', '--name-only', 'HEAD~1', 'HEAD').split('\n'), [documentOf(ctx, id)]);
 });
 
+test('sync_commit_takes_staged_deletion_and_git_mv', async () => {
+  /** [name, the change, the --path values, the files under docs and notes in the commit] */
+  const CASES = [
+    ['git rm', (/** @type {string} */ r) => git(r, 'rm', '-q', 'docs/a.md'), ['docs/a.md'], ['docs/b.md']],
+    [
+      'git mv',
+      (/** @type {string} */ r) => git(r, 'mv', 'docs/a.md', 'docs/c.md'),
+      ['docs/a.md', 'docs/c.md'],
+      ['docs/b.md', 'docs/c.md'],
+    ],
+    ['git rm -r of a directory', (/** @type {string} */ r) => git(r, 'rm', '-q', '-r', 'docs'), ['docs'], []],
+    [
+      'an ignored directory with a tracked file',
+      (/** @type {string} */ r) => {
+        commitFile(r, '.gitignore', '.bl/\nnotes/\n', 'ignore notes');
+        mkdirSync(join(r, 'notes'));
+        writeFileSync(join(r, 'notes/n.md'), 'n\n');
+        git(r, 'add', '-f', 'notes/n.md');
+        git(r, 'commit', '-q', '-m', 'notes');
+        writeFileSync(join(r, 'notes/n.md'), 'n2\n');
+      },
+      ['notes'],
+      ['docs/a.md', 'docs/b.md', 'notes/n.md'],
+    ],
+  ];
+  for (const [name, change, paths, files] of CASES) {
+    const { ctx, ids } = await backlog();
+    const [id] = ids;
+    change(ctx.backlogDir);
+    const argv = ['--item', id, ...paths.flatMap((p) => ['--path', p])];
+    const { result } = await run(ctx, 'sync', '--commit', '-m', name, ...argv);
+    assert.equal(result.commit, head(ctx.backlogDir), name);
+    assert.deepEqual(
+      git(ctx.backlogDir, 'ls-tree', '-r', '--name-only', 'HEAD', '--', 'docs', 'notes').split('\n').filter(Boolean),
+      files,
+      name,
+    );
+    assert.equal(git(ctx.backlogDir, 'status', '--porcelain', '--', 'docs', 'notes'), '', `${name}: nothing is left`);
+  }
+});
+
 test('sync_commit_refuses_item_changed_after_check', async () => {
   for (const file of ['state.json', 'index.md', 'attributes.json']) {
     const { ctx, ids } = await backlog();

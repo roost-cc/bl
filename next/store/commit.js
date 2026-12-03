@@ -1,8 +1,9 @@
 /**
  * commit.js — commit exactly a list of backlog paths (F-137 D7).
  *
- * `commitPaths` runs `git add -- <paths>`, then `git commit -m <message>
- * --trailer … -- <paths>`, under the main sync lock (`lib/main-sync.js`
+ * `commitPaths` runs `git add` on the files under `<paths>` that git can add,
+ * then `git commit -m <message> --trailer … -- <paths>`, under the main sync
+ * lock (`lib/main-sync.js`
  * `withMainSyncLock`), as today's `commitPaths` does (F-126 D1). The pathspec
  * makes the commit take only those paths: what the operator staged for
  * another path stays staged and out of the commit. Paths that hold what
@@ -84,7 +85,16 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
  */
 function commitLocked(root, paths, message, trailers, checked) {
   const index = gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]);
-  const add = gitResult(root, ['add', '--', ...paths]);
+  // `git add` refuses a path that holds only a staged deletion (the source of
+  // a `git rm` or a `git mv`), and a file in an ignored directory, also a
+  // tracked one, unless forced. So it gets the files under `paths` that the
+  // index tracks or that are untracked and not ignored, forced: the list holds
+  // no ignored file that git does not track. `git commit` gets every path,
+  // and takes the staged deletions from them.
+  const files = [
+    ...new Set(gitOut(root, ['ls-files', '-z', '-c', '-o', '--exclude-standard', '--', ...paths]).split('\0')),
+  ].filter(Boolean);
+  const add = files.length === 0 ? { status: 0, error: undefined } : gitResult(root, ['add', '-f', '--', ...files]);
   // A git add that did not start staged nothing: its error goes up as it is.
   if (add.error && gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]) === index) throw add.error;
   /** @type {{ why: string, code?: string } | null} */

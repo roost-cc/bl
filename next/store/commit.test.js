@@ -66,6 +66,16 @@ test('paths that hold what HEAD holds make no commit and no error', async () => 
   assert.deepEqual(status(root), []);
 });
 
+test('commitPaths commits paths that hold only staged deletions', async () => {
+  const root = backlog();
+  git(root, 'mv', 'a.md', 'c.md');
+  git(root, 'rm', '-q', 'b.md');
+  const made = await commitPaths(root, ['a.md', 'b.md'], 'm', []);
+  assert.equal(made, git(root, 'rev-parse', 'HEAD'));
+  assert.deepEqual(git(root, 'show', '--name-status', '--format=', 'HEAD').split('\n'), ['D\ta.md', 'D\tb.md']);
+  assert.deepEqual(status(root), ['A  c.md'], 'the new path of the move stays staged');
+});
+
 test('post_commit_check_error_undoes_commit', async () => {
   /** [the git command of a check that fails, whether a commit is made before it] */
   const CASES = [
@@ -121,16 +131,21 @@ test('commitPaths undoes a commit that does not hold the checked text of a file'
     ['d/a.md', 'a2\n'],
     ['d/new.md', null],
   ]);
-  /** [name, the shell line another writer runs as git add starts, the end: made, undone or refused] */
+  /**
+   * [name, the shell line another writer runs as git add starts (or the git command named last
+   * starts), the end: made, undone or refused, that git command]
+   */
   const CASES = [
     ['a checked file changes before the add', "printf 'other\\n' > d/a.md", 'undone'],
-    ['a file checked absent appears before the add', "printf 'n\\n' > d/new.md", 'undone'],
+    ['a file checked absent appears before the files are listed', "printf 'n\\n' > d/new.md", 'undone', 'ls-files'],
+    // git add gets the files listed before it, so a file that appears later stays out of the commit.
+    ['a file checked absent appears as git add starts', "printf 'n\\n' > d/new.md", 'made'],
     ['a checked file is deleted before the add', 'rm d/a.md', 'undone'],
     // Nothing is left to commit, but HEAD does not hold the checked text either.
     ['a checked file goes back to the text of HEAD before the add', "printf 'a\\n' > d/a.md", 'refused'],
     ['nothing changes', ':', 'made'],
   ];
-  for (const [name, before, end] of CASES) {
+  for (const [name, before, end, command = 'add'] of CASES) {
     const root = backlog();
     mkdirSync(join(root, 'd'));
     writeFileSync(join(root, 'd/a.md'), 'a\n');
@@ -138,10 +153,11 @@ test('commitPaths undoes a commit that does not hold the checked text of a file'
     git(root, 'commit', '-q', '-m', 'd');
     writeFileSync(join(root, 'd/a.md'), 'a2\n');
     const head = git(root, 'rev-parse', 'HEAD');
-    const bin = gitBefore('add', before);
+    const bin = gitBefore(command, before);
     const commit = withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => commitPaths(root, ['d'], 'm', [], checked));
     if (end === 'made') {
       assert.notEqual(await commit, null, name);
+      assert.deepEqual(git(root, 'ls-tree', '-r', '--name-only', 'HEAD', '--', 'd').split('\n'), ['d/a.md'], name);
       continue;
     }
     const message =
