@@ -106,7 +106,10 @@ export function withOrigin(dir) {
  * @returns {string}  the directory
  */
 export function gitBefore(command, before) {
-  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const real = spawnSync('sh', ['-c', 'command -v git'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).stdout.trim();
   const bin = mkTempDir('bl-git-before-');
   writeFileSync(
     join(bin, 'git'),
