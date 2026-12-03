@@ -61,9 +61,39 @@ test('paths that hold what HEAD holds make no commit and no error', async () => 
   git(root, 'add', 'a.md');
   writeFileSync(join(root, 'a.md'), 'a\n');
   const head = git(root, 'rev-parse', 'HEAD');
-  await commitPaths(root, ['a.md'], 'm', []);
+  assert.equal(await commitPaths(root, ['a.md'], 'm', [], new Map([['a.md', 'a\n']])), null);
   assert.equal(git(root, 'rev-parse', 'HEAD'), head);
   assert.deepEqual(status(root), []);
+});
+
+test('post_commit_check_error_undoes_commit', async () => {
+  /** [the git command of a check that fails, whether a commit is made before it] */
+  const CASES = [
+    ['ls-tree', true],
+    ['check-ignore', true],
+    ['hash-object', true],
+    ['check-ignore', false],
+  ];
+  for (const [command, commits] of CASES) {
+    const name = `${command} fails, ${commits ? 'after a commit' : 'with nothing to commit'}`;
+    const root = backlog();
+    const text = commits ? 'a2\n' : 'a\n';
+    writeFileSync(join(root, 'a.md'), text);
+    const head = git(root, 'rev-parse', 'HEAD');
+    const bin = gitBefore(command, 'echo injected >&2; exit 3');
+    const commit = withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
+      commitPaths(root, ['a.md'], 'm', [], new Map([['a.md', text]])),
+    );
+    const undone = commits ? ', so bl undid the commit' : '';
+    await assert.rejects(
+      commit,
+      { message: new RegExp(`^backlog commit failed: bl could not check the commit: .*${undone}`, 's') },
+      name,
+    );
+    assert.equal(git(root, 'rev-parse', 'HEAD'), head, name);
+    assert.equal(git(root, 'diff', '--cached', '--name-only'), '', `${name}: the index is back`);
+    assert.equal(readFileSync(join(root, 'a.md'), 'utf8'), text, name);
+  }
 });
 
 test('a failed commit throws and puts the index entries of its paths back', async () => {
@@ -91,14 +121,16 @@ test('commitPaths undoes a commit that does not hold the checked text of a file'
     ['d/a.md', 'a2\n'],
     ['d/new.md', null],
   ]);
-  /** [name, the shell line another writer runs as git add starts, undone] */
+  /** [name, the shell line another writer runs as git add starts, the end: made, undone or refused] */
   const CASES = [
-    ['a checked file changes before the add', "printf 'other\\n' > d/a.md", true],
-    ['a file checked absent appears before the add', "printf 'n\\n' > d/new.md", true],
-    ['a checked file is deleted before the add', 'rm d/a.md', true],
-    ['nothing changes', ':', false],
+    ['a checked file changes before the add', "printf 'other\\n' > d/a.md", 'undone'],
+    ['a file checked absent appears before the add', "printf 'n\\n' > d/new.md", 'undone'],
+    ['a checked file is deleted before the add', 'rm d/a.md', 'undone'],
+    // Nothing is left to commit, but HEAD does not hold the checked text either.
+    ['a checked file goes back to the text of HEAD before the add', "printf 'a\\n' > d/a.md", 'refused'],
+    ['nothing changes', ':', 'made'],
   ];
-  for (const [name, before, undone] of CASES) {
+  for (const [name, before, end] of CASES) {
     const root = backlog();
     mkdirSync(join(root, 'd'));
     writeFileSync(join(root, 'd/a.md'), 'a\n');
@@ -108,15 +140,15 @@ test('commitPaths undoes a commit that does not hold the checked text of a file'
     const head = git(root, 'rev-parse', 'HEAD');
     const bin = gitBefore('add', before);
     const commit = withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => commitPaths(root, ['d'], 'm', [], checked));
-    if (!undone) {
+    if (end === 'made') {
       assert.notEqual(await commit, null, name);
       continue;
     }
-    await assert.rejects(
-      commit,
-      { message: /backlog commit failed: .* changed after bl checked it, so bl undid the commit/ },
-      name,
-    );
+    const message =
+      end === 'undone'
+        ? /backlog commit failed: .* changed after bl checked it, so bl undid the commit/
+        : /^backlog commit failed: d\/a\.md changed after bl checked it$/;
+    await assert.rejects(commit, { message, code: 'ECHANGED' }, name);
     assert.equal(git(root, 'rev-parse', 'HEAD'), head, name);
     assert.equal(git(root, 'diff', '--cached', '--name-only'), '', `${name}: the index is back`);
   }

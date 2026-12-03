@@ -130,6 +130,31 @@ test('a store write whose file another writer changes as git add starts makes no
   assert.equal(read(ctx, S1), 'broken\n', "the other writer's text stays");
 });
 
+test('store_write_reverted_before_add_fails_echanged', async () => {
+  /** [name, the text another writer puts in the file as git add starts] */
+  const CASES = [
+    ['another text: a commit is made, then undone', () => 'broken\n'],
+    ['the text of HEAD: nothing is left to commit', (ctx) => read(ctx, S1)],
+  ];
+  for (const [name, other] of CASES) {
+    const ctx = backlog();
+    const before = head(ctx);
+    const text = other(ctx);
+    const saved = join(mkdtempSync(join(tmpdir(), 'bl-saved-')), 'index.md');
+    writeFileSync(saved, text);
+    const bin = gitBefore('add', `cp ${JSON.stringify(saved)} ${JSON.stringify(join(ctx.backlogDir, S1))}`);
+    await assert.rejects(
+      withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
+        storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
+      ),
+      { message: new RegExp(`${S1} changed after bl checked it`), code: 'ECHANGED' },
+      name,
+    );
+    assert.equal(head(ctx), before, name);
+    assert.equal(read(ctx, S1), text, `${name}: the other writer's text stays`);
+  }
+});
+
 test('the Bl-Item trailers name each changed item once, in id order', async () => {
   const ctx = backlog(storyFiles('stories/S10-ten', 'Ten'));
   await storeWrite(ctx, { message: 'm' }, (w) => {

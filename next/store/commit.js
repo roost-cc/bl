@@ -33,7 +33,9 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
  * own, when another process holds the main sync lock past its wait, when
  * `git add` or `git commit` fails, or when a commit hook changed one of
  * `paths` or the commit holds another text for a file of `checked` (the
- * commit is undone); a failed add or commit first puts the index entries of
+ * commit is undone, and the error has the code `ECHANGED` for `checked`), or
+ * when no commit is made and `HEAD` holds another text for a file of
+ * `checked` (`ECHANGED`); a failed add or commit first puts the index entries of
  * `paths` back as they were. Gives the new commit, or null when the paths
  * hold what `HEAD` holds and nothing was committed.
  *
@@ -70,7 +72,9 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
  * caller wrote and checked: `HEAD` goes back to the commit before, and the
  * commit fails. The same holds when another writer changed a file of
  * `checked` before `git add` staged it: the commit holds another text than
- * the caller checked.
+ * the caller checked, and the failure has the code `ECHANGED`. With nothing
+ * to commit, `HEAD` must hold the checked texts in the same way. A check
+ * that cannot run undoes the commit too (`checkCommit`).
  *
  * @param {string} root
  * @param {readonly string[]} paths
@@ -83,9 +87,14 @@ function commitLocked(root, paths, message, trailers, checked) {
   const add = gitResult(root, ['add', '--', ...paths]);
   // A git add that did not start staged nothing: its error goes up as it is.
   if (add.error && gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]) === index) throw add.error;
-  if (add.status === 0 && git(root, ['diff', '--cached', '--quiet', '--', ...paths]).status === 0) return null;
-  let failure = add.status === 0 ? null : describeExit(add, 'git add');
-  if (failure === null) {
+  /** @type {{ why: string, code?: string } | null} */
+  let failure = add.status === 0 ? null : { why: describeExit(add, 'git add') };
+  if (failure === null && git(root, ['diff', '--cached', '--quiet', '--', ...paths]).status === 0) {
+    // No commit: `HEAD` must still hold what the caller checked.
+    const res = checkCommit(root, paths, null, checked);
+    if ('head' in res) return null;
+    failure = res;
+  } else if (failure === null) {
     const parent = headOf(root);
     const added = objectIds(gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]));
     const commit = gitResult(root, [
@@ -99,21 +108,17 @@ function commitLocked(root, paths, message, trailers, checked) {
     ]);
     // A commit whose output could not be read back was made all the same:
     // HEAD moved, so it is checked as a commit that succeeded.
-    if (commit.status !== 0 && headOf(root) === parent) failure = describeExit(commit, 'git commit');
+    if (commit.status !== 0 && headOf(root) === parent) failure = { why: describeExit(commit, 'git commit') };
     else {
-      const changed = hookChanges(root, paths, added);
-      const unchecked = notAsChecked(root, checked);
-      if (changed.length === 0 && unchecked.length === 0) return headOf(root);
-      failure =
-        changed.length > 0
-          ? `a commit hook changed ${changed.join(', ')} after bl wrote it`
-          : `${unchecked.join(', ')} changed after bl checked it`;
+      const res = checkCommit(root, paths, added, checked);
+      if ('head' in res) return res.head;
+      failure = res;
       try {
         const made = gitOut(root, ['rev-parse', 'HEAD']);
         gitOut(root, parent === '' ? ['update-ref', '-d', 'HEAD', made] : ['update-ref', 'HEAD', parent, made]);
-        failure += ', so bl undid the commit';
+        failure.why += ', so bl undid the commit';
       } catch (e) {
-        failure += `, and bl could not undo the commit: ${e.message}`;
+        failure.why += `, and bl could not undo the commit: ${e.message}`;
       }
     }
   }
@@ -123,7 +128,34 @@ function commitLocked(root, paths, message, trailers, checked) {
   } catch (e) {
     undo = `; the index entries of ${paths.join(', ')} could not be put back: ${e.message}`;
   }
-  throw new Error(`backlog commit failed: ${failure}${undo}`);
+  const error = new Error(`backlog commit failed: ${failure.why}${undo}`);
+  throw failure.code === undefined ? error : Object.assign(error, { code: failure.code });
+}
+
+/**
+ * Whether `HEAD` holds what the caller wrote and checked: `{ head }`, the
+ * commit `HEAD` names, when it does, else why not. With `added` (what `git
+ * add` staged for the commit just made), a commit hook must not have changed
+ * a file of `paths` (`hookChanges`). Each file of `checked` must hold the
+ * checked text (`notAsChecked`); when it does not, another writer changed it,
+ * and the failure has the code `ECHANGED`. A git query that fails is a
+ * failure too, so no unchecked commit stays.
+ * @param {string} root
+ * @param {readonly string[]} paths
+ * @param {Map<string, string|undefined> | null} added
+ * @param {ReadonlyMap<string, string|null>} checked
+ * @returns {{ head: string } | { why: string, code?: string }}
+ */
+function checkCommit(root, paths, added, checked) {
+  try {
+    const changed = added === null ? [] : hookChanges(root, paths, added);
+    if (changed.length > 0) return { why: `a commit hook changed ${changed.join(', ')} after bl wrote it` };
+    const unchecked = notAsChecked(root, checked);
+    if (unchecked.length > 0) return { why: `${unchecked.join(', ')} changed after bl checked it`, code: 'ECHANGED' };
+    return { head: gitOut(root, ['rev-parse', 'HEAD']) };
+  } catch (e) {
+    return { why: `bl could not check the commit: ${/** @type {Error} */ (e).message}` };
+  }
 }
 
 /**
