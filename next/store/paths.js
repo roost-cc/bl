@@ -16,7 +16,7 @@
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { git } from '../lib/child.js';
-import { existingItem, itemTypes, listItems, typeDir } from './items.js';
+import { checkInside, existingItem, itemTypes, listItems, typeDir } from './items.js';
 import { parsePorcelainZ } from './sync.js';
 
 /** @typedef {import('./items.js').StoreContext} StoreContext */
@@ -104,10 +104,12 @@ function gitList(ctx, args) {
 }
 
 /**
- * The `.md` files under the backlog-relative `paths` that are on disk,
- * backlog-relative and sorted. With `changed: false`, they are the files that
- * git tracks or that are untracked and not ignored. With `changed: true`,
- * they are the files that `git status` lists.
+ * The `.md` files under the backlog-relative `paths` that are on disk and
+ * inside the backlog, backlog-relative and sorted. With `changed: false`, they
+ * are the files that git tracks or that are untracked and not ignored. With
+ * `changed: true`, they are the files that `git status` lists. A link that
+ * resolves outside the backlog is left out (`checkInside`), so `bl.format`
+ * never rewrites a file outside it.
  * @param {StoreContext} ctx
  * @param {readonly string[]} paths  checked paths (`namedPaths`)
  * @param {{ changed: boolean }} opts
@@ -121,6 +123,16 @@ export function markdownFiles(ctx, paths, { changed }) {
     : ['ls-files', '-co', '--exclude-standard', '-z', '--', ...paths];
   const out = gitList(ctx, args);
   const listed = changed ? parsePorcelainZ(out) : out.split('\0');
-  const files = listed.filter((f) => f.endsWith('.md') && existsSync(join(ctx.backlogDir, f)));
+  const files = listed.filter((f) => f.endsWith('.md') && existsSync(join(ctx.backlogDir, f)) && inside(ctx, f));
   return [...new Set(files)].sort();
+}
+
+/** Whether the backlog file `path` resolves, through its links, inside the backlog. */
+function inside(/** @type {StoreContext} */ ctx, /** @type {string} */ path) {
+  try {
+    checkInside(ctx, path);
+    return true;
+  } catch {
+    return false;
+  }
 }

@@ -91,7 +91,7 @@ export function itemDefinition(ctx, type) {
  * @param {StoreContext} ctx
  * @param {string} path
  */
-function checkInside(ctx, path) {
+export function checkInside(ctx, path) {
   const full = join(ctx.backlogDir, path);
   const root = canonical(ctx.backlogDir);
   const abs = canonical(full);

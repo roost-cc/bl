@@ -4,10 +4,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
 import { committablePaths, markdownFiles, namedPaths } from './paths.js';
 
 /**
@@ -143,6 +144,31 @@ test('committablePaths keeps each path that holds a tracked, deleted or untracke
     cases.filter(([, kept]) => kept).map(([path]) => path),
   );
   assert.deepEqual(committablePaths(ctx, []), []);
+});
+
+test('markdownFiles_refuses_symlink_outside_backlog', async () => {
+  const { ctx } = await backlog();
+  const outside = mkTempDir('paths-outside-');
+  writeFileSync(join(outside, 'external.md'), '# External\n');
+  mkdirSync(join(outside, 'dir'));
+  writeFileSync(join(outside, 'dir/x.md'), '# X\n');
+  // Links out of the backlog: to a file, from inside a named directory, a dangling link, and a
+  // directory link. A link to a file inside the backlog stays.
+  symlinkSync(join(outside, 'external.md'), join(ctx.backlogDir, 'docs/link.md'));
+  symlinkSync(join(outside, 'external.md'), join(ctx.backlogDir, 'docs/sub/deep.md'));
+  symlinkSync(join(outside, 'gone.md'), join(ctx.backlogDir, 'docs/dangling.md'));
+  symlinkSync(join(outside, 'dir'), join(ctx.backlogDir, 'docs/out.md'));
+  symlinkSync('a.md', join(ctx.backlogDir, 'docs/same.md'));
+  const paths = [['docs'], ['docs/link.md'], ['docs/sub'], ['docs/sub/deep.md'], ['docs/out.md']];
+  for (const changed of [false, true]) {
+    for (const named of paths) {
+      const files = markdownFiles(ctx, named, { changed });
+      for (const out of ['docs/link.md', 'docs/sub/deep.md', 'docs/dangling.md', 'docs/out.md']) {
+        assert.ok(!files.includes(out), `${out} in ${named} (changed: ${changed})`);
+      }
+    }
+    assert.ok(markdownFiles(ctx, ['docs'], { changed }).includes('docs/same.md'), `changed: ${changed}`);
+  }
 });
 
 test('markdownFiles gives every tracked or untracked, not ignored .md file under the paths, sorted', async () => {

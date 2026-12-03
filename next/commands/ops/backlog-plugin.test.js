@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'fs';
+import { readFileSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { checkValue } from '../../config/check.js';
@@ -136,6 +136,18 @@ test('bl-next lint with a command that is not found prints every record, then ex
     ],
   );
   assert.match(records[0].note, /no-such-linter-xyz.*not found/);
+});
+
+test('bl-next format leaves a file that a link in the backlog points to outside it as it is', async () => {
+  const { ctx } = await backlog({ format: `'printf "formatted\\n" >> {{path}}'` });
+  const outside = join(mkTempDir('backlog-plugin-outside-'), 'external.md');
+  writeFileSync(outside, '# external\n');
+  symlinkSync(outside, join(ctx.backlogDir, 'docs/link.md'));
+  for (const path of ['docs', 'docs/link.md']) {
+    const { result } = await run(ctx, 'format', '--path', path);
+    assert.ok(!result.some((/** @type {any} */ r) => r.path === 'docs/link.md'), path);
+  }
+  assert.equal(readFileSync(outside, 'utf8'), '# external\n');
 });
 
 test('bl-next format with no id and no --path, or with a refused --path, is a usage error, exit 2', async () => {
