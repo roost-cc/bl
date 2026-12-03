@@ -223,6 +223,17 @@ test('bl-next <command> --json prints one record as one JSON document, a record 
   assert.equal(noView.stdout, set.stdout);
 });
 
+test("bl-next <command> whose op has a status prints every record, then exits with the op's status (F-153 D5)", async () => {
+  const files = {
+    'backlog/backlog.yaml': BACKLOG,
+    'backlog/config/commands.yaml': 'graded:\n  op: graded\n  help: grade stories\n',
+  };
+  const run = await runBlNext(files, { bin: WITH_FIXTURE_OPS, argv: ['graded', 'S-1', 'S-2', '--json'] });
+  assert.equal(run.stderr, '');
+  assert.equal(run.status, 3);
+  assert.equal(run.stdout, '{"id":"S-1","title":"Story S-1"}\n{"id":"S-2","title":"Story S-2"}\n');
+});
+
 const STORIES_VIEW = `
 stories:
   columns:

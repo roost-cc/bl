@@ -52,7 +52,8 @@ function startStatus(argv) {
  *   `ops` is the op registry, `OPS`, and `steps` the step catalogue, `STEPS`,
  *   to which the shop's steps are added; a test passes fixture ops and steps
  * @returns {Promise<number>} the exit code: 1 on a configuration fault or an error of the op, 2 on a
- *   usage error, the status of a pager that started and failed
+ *   usage error, the status of a pager that started and failed, else the op's `status` of its
+ *   records, or 0
  */
 export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
   // The window id first, before any async work, so every title targets the
@@ -89,8 +90,9 @@ export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
       const outcome = await dispatch(argv, context);
       if ('status' in outcome) return exit(outcome);
       const { name, op, args, result } = outcome;
-      // A pager that started and failed fails the command with its status.
-      return await writeOutput({
+      // A pager that started and failed fails the command with its status. Else an op with a
+      // status of its own gives the exit code from its records, after they are printed (F-153 D5).
+      const status = await writeOutput({
         command: name,
         op,
         args,
@@ -99,6 +101,7 @@ export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
         stdout: process.stdout,
         bl: blIn(context, [name]),
       });
+      return status === 0 && op.status !== undefined ? op.status(/** @type {any[]} */ (result)) : status;
     } catch (error) {
       // A `{{#bl}}` command that failed fails this one, with its message (D7).
       if (error instanceof CommandFailed) return exit(error.exit);

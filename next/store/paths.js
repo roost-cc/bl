@@ -20,6 +20,9 @@ import { parsePorcelainZ } from './sync.js';
 
 /** @typedef {import('./items.js').StoreContext} StoreContext */
 
+/** A `--path` that `namedPaths` refuses; the ops make it their usage error. */
+export class PathRefused extends Error {}
+
 /** Whether the backlog-relative `path` is `dir` or inside it. */
 const within = (path, dir) => path === dir || path.startsWith(`${dir}/`);
 
@@ -55,12 +58,13 @@ function pathProblem(ctx, p) {
  * @param {StoreContext} ctx
  * @param {{ items?: readonly string[], paths?: readonly string[] }} named
  * @returns {string[]}
- * @throws {Error} that names the first refused `--path` and why, or an item that does not exist
+ * @throws {PathRefused} that names the first refused `--path` and why
+ * @throws {Error} that names an item that does not exist
  */
 export function namedPaths(ctx, { items = [], paths = [] }) {
   for (const p of paths) {
     const problem = pathProblem(ctx, p);
-    if (problem !== null) throw new Error(`--path '${p}' ${problem}`);
+    if (problem !== null) throw new PathRefused(`--path '${p}' ${problem}`);
   }
   return [...new Set([...items.map((id) => existingItem(ctx, id).path), ...paths])];
 }

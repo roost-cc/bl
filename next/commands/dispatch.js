@@ -206,6 +206,13 @@ const didYouMean = (names) => (names.length === 0 ? '' : ` Did you mean ${names.
 const usageError = (text) => ({ status: 2, stdout: '', stderr: text });
 
 /**
+ * An op's refusal of its arguments that `argparse` cannot express, such as a
+ * command that needs an id or a `--path` (F-153 D5). `dispatch` ends the
+ * command with it as a usage error, exit 2.
+ */
+export class UsageError extends Error {}
+
+/**
  * The op of a `commands.yaml` line: the op that an `op` line names, or the
  * entry op of an `entry` line (`entryOp`, F-152 D6). `bl-complete` walks its
  * declarations (F-171 D4).
@@ -291,7 +298,8 @@ export function entryArgFaults(config, flowSet) {
  * Parse `argv` and run its command (D3 steps 2 to 6). A line's `args` go
  * before the caller's arguments, as a git alias does. A search pattern that
  * is not a valid RegExp (`matchOf`), or one given to a command whose view is
- * not a `columns` view, is a usage error, before the op runs.
+ * not a `columns` view, is a usage error, before the op runs. A `UsageError`
+ * that the op throws is a usage error too.
  * @param {string[]} argv  the arguments after the program name
  * @param {Context} options
  *   `config` has passed `startFaults` with `ops`
@@ -350,7 +358,12 @@ export async function dispatch(argv, { ops, ...ctx }) {
   if (match !== undefined && commandView(name, config)?.columns === undefined) {
     return usageError(`${PROG} ${name}: error: a search pattern needs a columns view, and '${name}' has none\n`);
   }
-  return { name, op, args, result: await op.run(args, ctx) };
+  try {
+    return { name, op, args, result: await op.run(args, ctx) };
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    return usageError(`${PROG} ${name}: error: ${error.message}\n`);
+  }
 }
 
 /** A command inside a `{{#bl}}` lambda that ended with an error: the outer command ends with its exit. */

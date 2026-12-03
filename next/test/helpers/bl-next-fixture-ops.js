@@ -6,6 +6,7 @@
  *
  *   - `story`: one record, `{ id, title }`.
  *   - `stories`: a record set from an async iterable, one record per id.
+ *   - `graded`: a record set as an array, one record per id, whose `status` gives 3.
  *   - `catalogue`: one record per step name of the op context's `catalogue`.
  *   - the step `work`: it can end with `success` or `failure`, and takes no `with:`.
  */
@@ -26,6 +27,12 @@ const ops = Object.freeze({
     run: async function* (args) {
       for (const id of args.ids) yield { id, title: `Story ${id}` };
     },
+  },
+  graded: {
+    args: { ids: { nargs: '*', help: 'the stories' } },
+    schema: STORY_SCHEMA,
+    run: (args) => args.ids.map((id) => ({ id, title: `Story ${id}` })),
+    status: () => 3,
   },
   catalogue: {
     args: {},

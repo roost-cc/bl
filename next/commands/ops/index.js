@@ -7,6 +7,7 @@
  */
 
 import { allow } from './allow.js';
+import { backlogPlugin } from './backlog-plugin.js';
 import { burnup } from './burnup.js';
 import { capacity } from './capacity.js';
 import { flow } from './flow.js';
@@ -56,6 +57,9 @@ import { watch } from './watch.js';
  * @property {(args: Record<string, unknown>, ctx: OpContext) => unknown} run
  *   gives one record (a plain object) or a record set (an array or an async
  *   iterable), or a promise of one
+ * @property {(records: any[]) => number} [status]  the exit code of an op whose run ends with a
+ *   status of its own, from the records of its run (an array): the command prints every record
+ *   first, then exits with it (F-153 D5)
  */
 
 /**
@@ -67,6 +71,7 @@ import { watch } from './watch.js';
 /** @type {Readonly<Record<string, Op>>} op name → op */
 export const OPS = Object.freeze({
   allow,
+  backlog_plugin: backlogPlugin,
   burnup,
   capacity,
   flow,
