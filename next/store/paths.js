@@ -70,6 +70,36 @@ export function namedPaths(ctx, { items = [], paths = [] }) {
 }
 
 /**
+ * The paths of `paths` that hold a file git can commit: one that the index or
+ * `HEAD` tracks, or one that is untracked and not ignored. A path that holds
+ * only ignored files has nothing to commit, and `git add` refuses it.
+ * @param {StoreContext} ctx
+ * @param {readonly string[]} paths  checked paths (`namedPaths`)
+ * @returns {string[]}
+ * @throws {Error} when git cannot list the files
+ */
+export function committablePaths(ctx, paths) {
+  if (paths.length === 0) return [];
+  const out = gitList(ctx, ['ls-files', '-co', '--exclude-standard', '--with-tree=HEAD', '-z', '--', ...paths]);
+  const files = out.split('\0').filter(Boolean);
+  return paths.filter((p) => files.some((f) => within(f, p)));
+}
+
+/**
+ * The output of `git …args`, a listing of files, in the backlog.
+ * @param {StoreContext} ctx
+ * @param {string[]} args
+ * @throws {Error} when git cannot list the files
+ */
+function gitList(ctx, args) {
+  const r = git(ctx.backlogDir, args);
+  if (r.error || r.status !== 0) {
+    throw new Error(`git ${args[0]} in ${ctx.backlogDir} failed: ${String(r.stderr || r.error?.message).trim()}`);
+  }
+  return r.stdout;
+}
+
+/**
  * The `.md` files under the backlog-relative `paths` that are on disk,
  * backlog-relative and sorted. With `changed: false`, they are the files that
  * git tracks or that are untracked and not ignored. With `changed: true`,
@@ -85,11 +115,8 @@ export function markdownFiles(ctx, paths, { changed }) {
   const args = changed
     ? ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...paths]
     : ['ls-files', '-co', '--exclude-standard', '-z', '--', ...paths];
-  const r = git(ctx.backlogDir, args);
-  if (r.error || r.status !== 0) {
-    throw new Error(`git ${args[0]} in ${ctx.backlogDir} failed: ${String(r.stderr || r.error?.message).trim()}`);
-  }
-  const listed = changed ? parsePorcelainZ(r.stdout) : r.stdout.split('\0');
+  const out = gitList(ctx, args);
+  const listed = changed ? parsePorcelainZ(out) : out.split('\0');
   const files = listed.filter((f) => f.endsWith('.md') && existsSync(join(ctx.backlogDir, f)));
   return [...new Set(files)].sort();
 }

@@ -27,7 +27,7 @@ import { warn } from '../../lib/stderr.js';
 import { commitPaths, TRAILER } from '../../store/commit.js';
 import { readState } from '../../store/item-json.js';
 import { backlogText, existingItem, itemDir } from '../../store/items.js';
-import { markdownFiles, namedPaths, PathRefused } from '../../store/paths.js';
+import { committablePaths, markdownFiles, namedPaths, PathRefused } from '../../store/paths.js';
 import { pullBacklog, pushBacklog, pushIfAhead, reportPull } from '../../store/sync.js';
 import { byId, checkItem, StoreCheckError } from '../../store/write.js';
 import { UsageError } from '../dispatch.js';
@@ -119,7 +119,11 @@ async function commitNamed(ctx, { message, ids, paths }) {
   if (findings.length > 0) {
     throw new StoreCheckError(findings, 'the items break these rules, so nothing was committed:');
   }
-  return { paths: all, commit: await commitPaths(ctx.backlogDir, all, message, trailersOf(ctx, items)) };
+  // A path that holds only ignored files has nothing to commit.
+  const committable = committablePaths(ctx, all);
+  const commit =
+    committable.length === 0 ? null : await commitPaths(ctx.backlogDir, committable, message, trailersOf(ctx, items));
+  return { paths: all, commit };
 }
 
 /** @type {import('./index.js').Op} */

@@ -5,8 +5,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, readFileSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { checkValue } from '../../config/check.js';
 import { itemDir } from '../../store/items.js';
@@ -244,6 +244,41 @@ test('sync_path_only_commit_matches_history_trailer_rule', async () => {
     assert.equal(result.commit, head(ctx.backlogDir), id);
     assert.deepEqual(git(ctx.backlogDir, 'log', '-1', '--format=%(trailers:only,unfold)').split('\n'), trailers, id);
   }
+});
+
+test('sync_commit_ignored_only_path_is_no_change', async () => {
+  const { ctx, ids } = await backlog();
+  const [id] = ids;
+  commitFile(ctx.backlogDir, '.gitignore', '.bl/\nnotes/\n*.local.md\n', 'ignore');
+  for (const [path, text] of [
+    ['.bl/ignored.md', 'x\n'],
+    ['notes/a.md', 'x\n'],
+    ['docs/mine.local.md', 'x\n'],
+  ]) {
+    mkdirSync(dirname(join(ctx.backlogDir, path)), { recursive: true });
+    writeFileSync(join(ctx.backlogDir, path), text);
+  }
+  const ignored = ['.bl', 'notes', 'docs/mine.local.md'];
+  for (const path of ignored) {
+    const before = head(ctx.backlogDir);
+    const { result } = await run(ctx, 'sync', '--commit', '-m', 'ignored', '--item', id, '--path', path);
+    assert.deepEqual(result, { pull: null, commit: null, paths: [itemDir(ctx, id).path, path] }, path);
+    assert.equal(head(ctx.backlogDir), before, path);
+  }
+  // Beside a changed item, the ignored paths add nothing to its commit.
+  edit(ctx, documentOf(ctx, id));
+  const { result } = await run(
+    ctx,
+    'sync',
+    '--commit',
+    '-m',
+    'item',
+    '--item',
+    id,
+    ...ignored.flatMap((p) => ['--path', p]),
+  );
+  assert.equal(result.commit, head(ctx.backlogDir));
+  assert.deepEqual(git(ctx.backlogDir, 'diff', '--name-only', 'HEAD~1', 'HEAD').split('\n'), [documentOf(ctx, id)]);
 });
 
 test('sync_commit_rejects_blank_message_as_usage', async () => {

@@ -8,7 +8,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
-import { markdownFiles, namedPaths } from './paths.js';
+import { committablePaths, markdownFiles, namedPaths } from './paths.js';
 
 /**
  * A committed backlog with a feature and a story, and `docs/` with two
@@ -80,6 +80,40 @@ test('namedPaths refuses each --path that is not one backlog file or directory o
   assert.deepEqual(namedPaths(ctx, { paths: ['docs/c.txt'] }), ['docs/c.txt']);
   // An --item that names no item is an error.
   assert.throws(() => namedPaths(ctx, { items: ['F-99'] }), { message: /no item F-99/ });
+});
+
+test('committablePaths keeps each path that holds a tracked, deleted or untracked file, and drops ignored-only paths', async () => {
+  const { ctx } = await backlog();
+  writeFileSync(join(ctx.backlogDir, '.gitignore'), '.bl/\nnotes/\n*.local.md\n');
+  mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
+  mkdirSync(join(ctx.backlogDir, 'notes'), { recursive: true });
+  mkdirSync(join(ctx.backlogDir, 'drafts'), { recursive: true });
+  for (const path of ['.bl/x.md', 'notes/a.md', 'docs/mine.local.md', 'drafts/new.md'])
+    writeFileSync(join(ctx.backlogDir, path), 'x\n');
+  git(ctx.backlogDir, 'rm', '-q', 'docs/c.txt');
+  rmSync(join(ctx.backlogDir, 'roadmap.md'));
+  const cases = [
+    ['docs', true], // tracked files, and an ignored one beside them
+    ['docs/a.md', true], // a tracked file
+    ['docs/c.txt', true], // a deletion staged in the index, tracked in HEAD
+    ['roadmap.md', true], // a tracked file deleted from the disk
+    ['drafts', true], // an untracked directory
+    ['drafts/new.md', true], // an untracked file
+    ['.bl', false], // an ignored directory
+    ['notes', false], // another ignored directory
+    ['docs/mine.local.md', false], // an ignored file
+  ];
+  for (const [path, kept] of cases) {
+    assert.deepEqual(committablePaths(ctx, [path]), kept ? [path] : [], path);
+  }
+  assert.deepEqual(
+    committablePaths(
+      ctx,
+      cases.map(([path]) => path),
+    ),
+    cases.filter(([, kept]) => kept).map(([path]) => path),
+  );
+  assert.deepEqual(committablePaths(ctx, []), []);
 });
 
 test('markdownFiles gives every tracked or untracked, not ignored .md file under the paths, sorted', async () => {
