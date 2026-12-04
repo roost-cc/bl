@@ -9,7 +9,8 @@ import { join } from 'path';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { committablePaths, markdownFiles, namedPaths } from './paths.js';
+import { existingItem } from './items.js';
+import { committablePaths, markdownFiles, namedPaths, oldItemDirs } from './paths.js';
 
 /**
  * A committed backlog with a feature and a story, and `docs/` with two
@@ -237,6 +238,20 @@ test('committablePaths and markdownFiles read a listed name literally', async ()
       assert.deepEqual(markdownFiles(ctx, ['docs/k[1].md'], { changed }), files, `${name}, changed: ${changed}`);
     }
   }
+});
+
+test('oldItemDirs reads the directory of a type literally', async () => {
+  // A type's `dir` may hold glob characters: `t*` read as a glob also matches the files of `t1`,
+  // and `t1/<id>-other/a.md` then reads as an old directory `t*/<id>-other` of the item.
+  const ctx = engineBacklog(undefined, undefined, undefined, { 'config/items/task.yaml': 'dir: t*\n' });
+  const [task] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
+  const item = existingItem(ctx, task);
+  const decoy = `t1/${item.path.split('/')[1].replace(/-.*/, '-other')}/a.md`;
+  mkdirSync(join(ctx.backlogDir, decoy, '..'), { recursive: true });
+  writeFileSync(join(ctx.backlogDir, decoy), 'x\n');
+  git(ctx.backlogDir, 'add', '.');
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'decoy');
+  assert.deepEqual([...oldItemDirs(ctx, item).keys()], []);
 });
 
 test('markdownFiles_refuses_symlink_outside_backlog', async () => {

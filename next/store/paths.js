@@ -121,7 +121,8 @@ export function oldItemDirs(ctx, item) {
   const dir = typeDir(ctx, item.type);
   /** @type {Map<string, string[]>} */
   const old = new Map();
-  for (const file of gitList(ctx.backlogDir, ['ls-files', '-z', '--with-tree=HEAD', '--', dir]).split('\0')) {
+  const files = gitList(ctx.backlogDir, ['ls-files', '-z', '--with-tree=HEAD', '--', ...literal([dir])]);
+  for (const file of files.split('\0')) {
     const [name, ...rest] = file.slice(dir.length + 1).split('/');
     const path = `${dir}/${name}`;
     if (rest.length === 0 || path === item.path || itemIdOfName(ctx, item.type, name)?.id !== item.id) continue;
