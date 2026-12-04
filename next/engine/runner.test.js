@@ -193,6 +193,21 @@ test('ctx.from is the path of the previous node, and absent at the first node (F
   });
 });
 
+test("ctx.flowSet is the runner's flow set, so a step reads a type's flow (F-142 D4)", async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  /** @type {unknown[]} */
+  const seen = [];
+  const { catalogue } = fakeSteps({
+    prepare: (/** @type {any} */ step) => {
+      seen.push(step.flowSet === ctx.flowSet, step.flowSet.flows.story.initial);
+      return 'success';
+    },
+  });
+  await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
+  assert.deepEqual(seen, [true, ctx.flowSet.flows.story.initial]);
+});
+
 test("a step's staged write lands in its box's commit, and its recorded commit in the flow_end's commits", async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });

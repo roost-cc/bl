@@ -603,6 +603,7 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
       repos,
       snapshot,
       config: ctx.config,
+      flowSet: ctx.flowSet,
       backlogDir: ctx.backlogDir,
       bl: ctx.bl,
       stage: (fn) => staged.push(/** @type {(w: Writer) => void} */ (fn)),

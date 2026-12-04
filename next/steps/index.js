@@ -36,6 +36,8 @@ import { wait } from './wait.js';
  * @property {import('./worktrees.js').RepoSnapshot[]} snapshot  each repo's `HEAD`
  *   status and uncommitted content when the step starts (`snapshot`)
  * @property {import('../config/load.js').Configuration} config  the frozen configuration
+ * @property {import('../engine/flow-set.js').FlowSet} flowSet  the flow set the runner runs, for
+ *   example for the initial status of a type that a step creates an item of (F-142 D4)
  * @property {string} backlogDir  the backlog's root
  * @property {(line: string) => Promise<string>} [bl]  runs a `{{#bl}}` command
  *   line in process (`blIn` of the op context), for a prompt (F-141 D5)
