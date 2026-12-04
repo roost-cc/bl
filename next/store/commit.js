@@ -3,9 +3,9 @@
  *
  * `commitPaths` runs `git add` on the files under `<paths>` that git can add,
  * then `git commit -m <message> --trailer … -- <held>`, where `<held>` is the
- * paths of `<paths>` that the index or `HEAD` holds, under the main sync
- * lock (`lib/main-sync.js`
- * `withMainSyncLock`), as today's `commitPaths` does (F-126 D1). The pathspec
+ * paths of `<paths>` that the index or `HEAD` holds, under the main sync lock
+ * (`lib/main-sync.js` `withMainSyncLock`), as today's `commitPaths` does
+ * (F-126 D1). The pathspec
  * makes the commit take only those paths: what the operator staged for
  * another path stays staged and out of the commit. Paths that hold what
  * `HEAD` holds make no commit. `commitPaths` leaves the push to its callers,
@@ -34,10 +34,10 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
  * Commit `paths` in one commit with `message` and one `--trailer` for each of
  * `trailers`, in their order. Throws when the backlog is not a git repo of its
  * own, when another process holds the main sync lock past its wait, when
- * `paths` names a file that git ignores and does not track, or holds one
- * that `HEAD` holds (`refusals`; nothing is changed), when `git add` or `git commit` fails, or when a commit hook changed one of
- * `paths` or the commit holds another text for a file of `checked` (the
- * commit is undone, and the error has the code `ECHANGED` for `checked`), or
+ * `refusals` refuses a file under `paths` (nothing is changed), when `git
+ * add` or `git commit` fails, or when a commit hook changed one of `paths` or
+ * the commit holds another text for a file of `checked` (the commit is
+ * undone, and the error has the code `ECHANGED` for `checked`), or
  * when no commit is made and `HEAD` holds another text for a file of
  * `checked` (`ECHANGED`); a failed add or commit first puts the index entries of
  * `paths` back as they were. Gives the new commit, or null when the paths
