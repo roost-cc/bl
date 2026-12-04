@@ -208,8 +208,9 @@ test("deliver's loop runs peer_review, peer_round_cap, fix and self_check each r
 });
 
 test('a closing peer round that leaves an open Must fix finding is at the peer cap: the item goes to notify_fix and waits at wait_fix', async () => {
-  // self_check lets no open Must fix or Should fix finding through, so the item starts in peer
-  // round 3 with one open: as after a review entry, which has no fix loop.
+  // self_check lets no open Must fix or Should fix finding through, and the closing round adds none,
+  // so a run from deliver's start never reaches the cap: a resume starts the item in peer round 3
+  // with one open.
   const { ctx } = await feature({
     status: 'in_review',
     run: 'idle',
