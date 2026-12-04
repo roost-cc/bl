@@ -280,11 +280,60 @@ test('commit_rejects_hook_recreated_deletion', async () => {
     }
     await assert.rejects(
       commit,
-      { message: `backlog commit failed: a commit hook changed ${made} after bl wrote it, so bl undid the commit` },
+      {
+        message:
+          `backlog commit failed: a commit hook changed ${made} after bl wrote it, so bl undid the commit;` +
+          ` bl removed ${made}, which the commit hook made`,
+      },
       name,
     );
     assert.equal(git(root, 'rev-parse', 'HEAD'), head, name);
     assert.equal(git(root, 'ls-files', '-s'), index, name);
+  }
+});
+
+test('failed_hook_file_cannot_enter_retry_commit', async () => {
+  /** [name, the paths, the file the hook makes, the hook's exit status, the checked texts] */
+  const CASES = [
+    ['a new file under a directory path', ['d'], 'd/new.md', 0, []],
+    ['a new file in a new directory under a directory path', ['d'], 'd/sub/new.md', 0, []],
+    ['a staged deletion, through its directory', ['d'], 'd/gone.md', 0, []],
+    ['a staged deletion, through its file path', ['d/keep.md', 'd/gone.md'], 'd/gone.md', 0, [['d/gone.md', null]]],
+    ['a new file that a file path names', ['d/keep.md', 'd/new.md'], 'd/new.md', 0, [['d/new.md', null]]],
+    ['an ignored new file under a directory path', ['d'], 'd/new.log', 0, []],
+    ['a new file, and the hook fails', ['d'], 'd/new.md', 1, []],
+    ['a staged deletion, and the hook fails', ['d'], 'd/gone.md', 1, []],
+  ];
+  for (const [name, paths, made, exit, checked] of CASES) {
+    const root = backlog();
+    mkdirSync(join(root, 'd'));
+    writeFileSync(join(root, '.gitignore'), '*.log\n');
+    writeFileSync(join(root, 'd', 'keep.md'), 'keep\n');
+    writeFileSync(join(root, 'd', 'gone.md'), 'gone\n');
+    git(root, 'add', '.');
+    git(root, 'commit', '-q', '-m', 'd');
+    git(root, 'rm', '-q', 'd/gone.md');
+    writeFileSync(join(root, 'd', 'keep.md'), 'keep2\n');
+    const hook = join(root, '.git', 'hooks', 'pre-commit');
+    const script = `mkdir -p "$(dirname ${made})"\nprintf 'hook\\n' > ${made}\nexit ${exit}`;
+    writeFileSync(hook, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    const head = git(root, 'rev-parse', 'HEAD');
+    const index = git(root, 'ls-files', '-s');
+    const attempt = () => commitPaths(root, paths, 'm', [], new Map([['d/keep.md', 'keep2\n'], ...checked]));
+    // The same hook again: each attempt fails, and none commits the file.
+    for (const n of [1, 2]) {
+      await assert.rejects(attempt(), { message: new RegExp(`; bl removed ${made}, which the commit hook made$`) });
+      assert.equal(git(root, 'rev-parse', 'HEAD'), head, `${name}, attempt ${n}`);
+      assert.equal(git(root, 'ls-files', '-s'), index, `${name}, attempt ${n}`);
+      assert.equal(fs.existsSync(join(root, made)), false, `${name}, attempt ${n}`);
+    }
+    // A hook that makes no file: the retry commits what the caller staged, and no file of the failed hook.
+    writeFileSync(hook, '#!/bin/sh\ntrue\n', { mode: 0o755 });
+    assert.equal(await attempt(), git(root, 'rev-parse', 'HEAD'), name);
+    const files = git(root, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n');
+    // The staged deletion of d/gone.md is committed when a path covers it, else it stays staged.
+    const gone = paths.includes('d') || paths.includes('d/gone.md') ? [] : ['d/gone.md'];
+    assert.deepEqual(files, ['.gitignore', 'a.md', 'b.md', ...gone, 'd/keep.md'], name);
   }
 });
 

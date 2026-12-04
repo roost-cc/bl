@@ -17,7 +17,7 @@
  * (`commands/ops/sync.js`, F-153 D6) call it.
  */
 
-import { existsSync, lstatSync, realpathSync } from 'fs';
+import { existsSync, lstatSync, realpathSync, rmSync } from 'fs';
 import { join, relative } from 'path';
 import { describeExit, git, gitOut } from '../lib/child.js';
 import { withMainSyncLock } from '../lib/main-sync.js';
@@ -40,7 +40,8 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
  * undone, and the error has the code `ECHANGED` for `checked`), or
  * when no commit is made and `HEAD` holds another text for a file of
  * `checked` (`ECHANGED`); a failed add or commit first puts the index entries of
- * `paths` back as they were. Gives the new commit, or null when the paths
+ * `paths` back as they were, and a failed commit removes the files that a
+ * commit hook made under `paths` (`removeMade`). Gives the new commit, or null when the paths
  * hold what `HEAD` holds and nothing was committed.
  *
  * @param {string} root  the backlog's root
@@ -161,17 +162,40 @@ function commitAdded(root, paths, message, trailers, checked) {
   ]);
   // A commit whose output could not be read back was made all the same:
   // HEAD moved, so it is checked as a commit that succeeded.
-  if (commit.status !== 0 && headOf(root) === parent) return { why: describeExit(commit, 'git commit') };
-  const res = checkCommit(root, paths, added, checked);
+  const failed = commit.status !== 0 && headOf(root) === parent;
+  const res = failed ? { why: describeExit(commit, 'git commit') } : checkCommit(root, paths, added, checked);
   if ('head' in res) return res;
-  try {
-    const made = gitOut(root, ['rev-parse', 'HEAD']);
-    gitOut(root, parent === '' ? ['update-ref', '-d', 'HEAD', made] : ['update-ref', 'HEAD', parent, made]);
-    res.why += ', so bl undid the commit';
-  } catch (e) {
-    res.why += `, and bl could not undo the commit: ${e.message}`;
+  if (!failed) {
+    try {
+      const made = gitOut(root, ['rev-parse', 'HEAD']);
+      gitOut(root, parent === '' ? ['update-ref', '-d', 'HEAD', made] : ['update-ref', 'HEAD', parent, made]);
+      res.why += ', so bl undid the commit';
+    } catch (e) {
+      res.why += `, and bl could not undo the commit: ${e.message}`;
+    }
   }
+  removeMade(root, paths, added, res);
   return res;
+}
+
+/**
+ * Remove the files that a commit hook made under `paths` (`madeFiles`) after
+ * the commit failed, so that the next commit of `paths` does not take them,
+ * and a staged deletion that the hook undid on disk stays a deletion. Adds
+ * what it did to `res.why`.
+ * @param {string} root
+ * @param {readonly string[]} paths
+ * @param {Staged} added
+ * @param {{ why: string }} res
+ */
+function removeMade(root, paths, added, res) {
+  try {
+    const made = madeFiles(root, paths, added);
+    for (const file of made) rmSync(join(root, file), { force: true });
+    if (made.length > 0) res.why += `; bl removed ${made.join(', ')}, which the commit hook made`;
+  } catch (e) {
+    res.why += `; bl could not remove the files that the commit hook made: ${/** @type {Error} */ (e).message}`;
+  }
 }
 
 /** The index entries under `paths`: `git ls-files -s -z` output. */
@@ -337,6 +361,16 @@ const untrackedOf = (/** @type {string} */ root, /** @type {readonly string[]} *
   );
 
 /**
+ * The files under `paths` on disk that the index does not track and that were
+ * not on disk before the commit (`added`): the files a commit hook made, also
+ * one whose deletion the index holds.
+ * @param {string} root
+ * @param {readonly string[]} paths
+ * @param {Staged} added
+ */
+const madeFiles = (root, paths, added) => [...untrackedOf(root, paths)].filter((file) => !added.untracked.has(file));
+
+/**
  * The files under `paths` of a commit just made that a commit hook changed:
  * the commit holds another object than `added` (what `git add` staged), the
  * file differs from the commit, or the file is on disk, untracked, and was
@@ -351,7 +385,7 @@ function hookChanges(root, paths, added) {
   const committed = objectIds(gitOut(root, ['ls-tree', '-r', '-z', 'HEAD', '--', ...literal(paths)]));
   const live = gitOut(root, ['diff', '--name-only', '-z', 'HEAD', '--', ...literal(paths)]).split('\0');
   const files = [...new Set([...added.ids.keys(), ...committed.keys()])];
-  const made = [...untrackedOf(root, paths)].filter((file) => !added.untracked.has(file));
+  const made = madeFiles(root, paths, added);
   const changed = files.filter((file) => committed.get(file) !== added.ids.get(file) || live.includes(file));
   return [...new Set([...changed, ...made])];
 }
