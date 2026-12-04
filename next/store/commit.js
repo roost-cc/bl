@@ -41,8 +41,8 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
  * when no commit is made and `HEAD` holds another text for a file of
  * `checked` (`ECHANGED`); a failed add or commit first puts the index entries of
  * `paths` back as they were, and a failed commit removes the files that a
- * commit hook made under `paths` (`removeMade`). Gives the new commit, or null when the paths
- * hold what `HEAD` holds and nothing was committed.
+ * commit hook made under `paths` (`removeMade`). Gives the new commit, or
+ * null when the paths hold what `HEAD` holds and nothing was committed.
  *
  * @param {string} root  the backlog's root
  * @param {readonly string[]} paths  backlog-relative, at least one
