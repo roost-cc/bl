@@ -1337,6 +1337,23 @@ test('an interactive step with no terminal does not start: the invocation ends i
   assert.ok(runs.includes('implement'));
 });
 
+test("a step's has_terminal() opens the invocation's terminal, not the process's", async () => {
+  // Each terminal fails one way when the step reads /dev/tty: the missing one where the process has
+  // a terminal, /dev/null where it has none.
+  const seen = [];
+  for (const tty of ['/nonexistent/tty', '/dev/null']) {
+    const ctx = backlog();
+    const id = await story(ctx, { status: 'refined', run: 'idle' });
+    const look = async (/** @type {any} */ step) => {
+      seen.push(await step.evaluate('has_terminal()'));
+      return 'success';
+    };
+    const { catalogue } = fakeSteps({ prepare: look });
+    await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue, tty });
+  }
+  assert.deepEqual(seen, [false, true]);
+});
+
 test('a stored state that the flow no longer has is reset first, in its own commit with a reset entry', async (t) => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'implemented', run: 'waiting: gone', counters: { rounds: { value: 2 } } });

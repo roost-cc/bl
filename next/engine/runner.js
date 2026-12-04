@@ -620,8 +620,9 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
       commit: async (message, fn) => flowCommit(`${id}: ${box} ${message}`, box, fn),
       recordCommit: ({ repo, sha }) => commits.push({ repo, sha }),
       // The call that the gates make (gates.js), so assert and the gates evaluate in one place.
+      // `has_terminal()` opens the invocation's terminal, as the check of an interactive step does.
       evaluate: async (expr) =>
-        (conditions ??= bindConditions(ctx, id, { current: record, repos })).evaluate(expr, record),
+        (conditions ??= bindConditions(ctx, id, { current: record, repos, tty })).evaluate(expr, record),
     };
   };
 
