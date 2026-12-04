@@ -232,13 +232,7 @@ function refusals(root, paths, index, intents) {
     ignored.length === 0 || headOf(root) === ''
       ? []
       : gitList(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...literal(ignored)]).split('\0');
-  const unmerged = new Set(
-    index
-      .split('\0')
-      .filter(Boolean)
-      .map((entry) => entry.split('\t'))
-      .flatMap(([info, path]) => (info.split(' ')[2] === '0' ? [] : [path])),
-  );
+  const unmerged = new Set(entriesOf(index).flatMap(({ info, path }) => (info[2] === '0' ? [] : [path])));
   return [
     ...ignored.flatMap((file) => {
       if (inHead.includes(file)) {
@@ -303,21 +297,29 @@ const objectOf = (/** @type {string} */ root, /** @type {string} */ rev) =>
 const headOf = (/** @type {string} */ root) => objectOf(root, 'HEAD');
 
 /**
+ * The records of `git ls-files -s -z` or `git ls-tree -z` output: each is
+ * `<info>\t<path>`, where the info words are parted by spaces. The path is
+ * all that follows the first tab, so a path may hold tabs too.
+ * @param {string} out
+ * @returns {{ info: string[], path: string }[]}
+ */
+const entriesOf = (out) =>
+  out
+    .split('\0')
+    .filter(Boolean)
+    .map((entry) => {
+      const tab = entry.indexOf('\t');
+      return { info: entry.slice(0, tab).split(' '), path: entry.slice(tab + 1) };
+    });
+
+/**
  * Each path → its object id, from `git ls-files -s -z` or `git ls-tree -z`
  * output: the hex word before the tab.
  * @param {string} out
  * @returns {Map<string, string|undefined>}
  */
 const objectIds = (out) =>
-  new Map(
-    out
-      .split('\0')
-      .filter(Boolean)
-      .map((entry) => {
-        const [info, path] = entry.split('\t');
-        return [path, info.split(' ').find((word) => /^[0-9a-f]{40,64}$/.test(word))];
-      }),
-  );
+  new Map(entriesOf(out).map(({ info, path }) => [path, info.find((word) => /^[0-9a-f]{40,64}$/.test(word))]));
 
 /**
  * The files under `paths` of a commit just made that a commit hook changed:
@@ -420,18 +422,15 @@ function intentsToAdd(root, paths) {
  */
 function restoreIndex(root, paths, index, intents) {
   gitOut(root, ['reset', '-q', '--', ...literal(paths)]);
-  const entries = index
-    .split('\0')
-    .filter(Boolean)
-    .map((entry) => entry.split('\t'));
-  const held = new Set(entries.map(([, path]) => path).filter((path) => !intents.includes(path)));
+  const entries = entriesOf(index);
+  const held = new Set(entries.map(({ path }) => path).filter((path) => !intents.includes(path)));
   const gone = gitList(root, ['ls-files', '-z', '--', ...literal(paths)])
     .split('\0')
     .filter((path) => path !== '' && !held.has(path));
   if (gone.length > 0) gitOut(root, ['update-index', '--force-remove', '--', ...gone]);
-  for (const [info, path] of entries) {
+  for (const { info, path } of entries) {
     if (!held.has(path)) continue;
-    const [mode, sha] = info.split(' ');
+    const [mode, sha] = info;
     gitOut(root, ['update-index', '--add', '--cacheinfo', `${mode},${sha},${path}`]);
   }
   // Forced, as the add before the commit: an intent-to-add file may be in an ignored directory.

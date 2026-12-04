@@ -120,6 +120,20 @@ test('failed_commit_keeps_staged_deletion', async () => {
       /^backlog commit failed: d\/a\.md has a merge conflict that is not resolved$/,
     ],
     [
+      'an unmerged entry whose name holds a tab',
+      (/** @type {string} */ r) => {
+        writeFileSync(join(r, 'd/t\tab.md'), 'head\n');
+        git(r, 'add', 'd');
+        git(r, '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'tab');
+        writeFileSync(join(r, 'd/t\tab.md'), 'stashed\n');
+        git(r, 'stash', '-q');
+        writeFileSync(join(r, 'd/t\tab.md'), 'head2\n');
+        git(r, '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-am', 'head');
+        assert.throws(() => git(r, 'stash', 'pop', '-q'));
+      },
+      /^backlog commit failed: d\/t\tab\.md has a merge conflict that is not resolved$/,
+    ],
+    [
       'an intent-to-add entry whose file is gone',
       (/** @type {string} */ r) => (
         writeFileSync(join(r, 'd/new.md'), 'n\n'),
@@ -160,6 +174,74 @@ test('failed_commit_keeps_staged_deletion', async () => {
       if (hook?.startsWith('printf')) writeFileSync(join(root, 'd/b.md'), 'b2\n');
       const after = { head: git(root, 'rev-parse', 'HEAD'), index: git(root, 'ls-files', '-s'), status: status(root) };
       assert.deepEqual(after, before, name);
+    }
+  }
+});
+
+/** File names that hold a tab or a newline, which `git ls-files -s -z` and `git ls-tree -z` give as they are. */
+const ODD_NAMES = ['t\tab.md', 'two\ttabs\t.md', 'n\new.md'];
+
+test('failed_commit_restores_tabbed_index_paths', async () => {
+  /** [name, how the commit fails: a pre-commit hook's script, or the checked texts] */
+  const FAILURES = [
+    ['a pre-commit hook fails', { hook: 'exit 1' }],
+    ['the commit does not hold the checked text', { checked: new Map([['d/b.md', 'not this\n']]) }],
+  ];
+  /** [name, what the operator has in the index for the file `f`] */
+  const STATES = [
+    ['a staged addition', (r, f) => (writeFileSync(join(r, f), 'n\n'), git(r, 'add', '--', f))],
+    ['a staged edit', (r, f) => (writeFileSync(join(r, f), 'staged\n'), git(r, 'add', '--', f))],
+    ['a staged deletion', (r, f) => git(r, 'rm', '-q', '--', f)],
+    ['an intent-to-add entry', (r, f) => (writeFileSync(join(r, f), 'n\n'), git(r, 'add', '-N', '--', f))],
+    [
+      'an intent-to-add entry over a file of HEAD',
+      (r, f) => (git(r, 'rm', '-q', '--cached', '--', f), git(r, 'add', '-N', '--', f)),
+    ],
+  ];
+  for (const [failure, { hook, checked }] of FAILURES) {
+    for (const [state, set] of STATES) {
+      for (const file of ODD_NAMES) {
+        const name = `${failure}, ${state}, ${JSON.stringify(file)}`;
+        const root = backlog();
+        mkdirSync(join(root, 'd'));
+        writeFileSync(join(root, 'd/b.md'), 'b\n');
+        // A staged addition and an intent-to-add entry need a file that HEAD does not hold.
+        if (!['a staged addition', 'an intent-to-add entry'].includes(state))
+          writeFileSync(join(root, 'd', file), 'a\n');
+        git(root, 'add', 'd');
+        git(root, 'commit', '-q', '-m', 'd');
+        if (hook) writeFileSync(join(root, '.git', 'hooks', 'pre-commit'), `#!/bin/sh\n${hook}\n`, { mode: 0o755 });
+        set(root, `d/${file}`);
+        writeFileSync(join(root, 'd/b.md'), 'b2\n');
+        const before = { head: git(root, 'rev-parse', 'HEAD'), index: git(root, 'ls-files', '-s', '-z') };
+        await assert.rejects(commitPaths(root, ['d'], 'm', [], checked), /backlog commit failed/, name);
+        const after = { head: git(root, 'rev-parse', 'HEAD'), index: git(root, 'ls-files', '-s', '-z') };
+        assert.deepEqual(after, before, name);
+      }
+    }
+  }
+});
+
+test('commit_rejects_hook_changes_to_tabbed_paths', async () => {
+  for (const file of ODD_NAMES) {
+    for (const path of ['d', `d/${file}`]) {
+      const name = `${JSON.stringify(file)} through the path ${JSON.stringify(path)}`;
+      const root = backlog();
+      mkdirSync(join(root, 'd'));
+      writeFileSync(join(root, 'd', file), 'a\n');
+      git(root, 'add', 'd');
+      git(root, 'commit', '-q', '-m', 'd');
+      writeFileSync(join(root, 'd', file), 'b\n');
+      const hook = join(root, '.git', 'hooks', 'pre-commit');
+      writeFileSync(hook, `#!/bin/sh\nprintf 'hook\\n' > "$HOOKED"\n`, { mode: 0o755 });
+      const head = git(root, 'rev-parse', 'HEAD');
+      const commit = withEnv({ HOOKED: join(root, 'd', file) }, () => commitPaths(root, [path], 'm', []));
+      await assert.rejects(
+        commit,
+        { message: `backlog commit failed: a commit hook changed d/${file} after bl wrote it, so bl undid the commit` },
+        name,
+      );
+      assert.equal(git(root, 'rev-parse', 'HEAD'), head, name);
     }
   }
 });
