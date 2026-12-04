@@ -44,8 +44,9 @@
  *   4. the step from the catalogue (D2), with that `with`, and with
  *      `ctx.evaluate`, `ctx.from`,
  *      `ctx.repos` and `ctx.snapshot`, the item's repo contexts and their state
- *      before the step (F-141 D6), and `ctx.session`, which commits the agent
- *      session id at once (F-141 D8); a note it
+ *      before the step (F-141 D6), `ctx.session`, which commits the agent
+ *      session id at once (F-141 D8), and `ctx.commit`, which commits the
+ *      effects of an agent's result at once (F-142 Decision A3); a note it
  *      gives is printed as `<box>: <note>` and goes first in the box's notes,
  *      so a `flow_end` at this box holds it (F-140 Decision A2);
  *   5. when the item's newest state entry is an `outcome` for the box that
@@ -614,6 +615,8 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
             ...(session === null ? {} : { session: { box, profile, id: session } }),
           }),
         ),
+      // Its own commit too, so the box's post-conditions read what it wrote (F-142 Decision A3).
+      commit: async (message, fn) => flowCommit(`${id}: ${box} ${message}`, box, fn),
       recordCommit: ({ repo, sha }) => commits.push({ repo, sha }),
       // The call that the gates make (gates.js), so assert and the gates evaluate in one place.
       evaluate: async (expr) =>
