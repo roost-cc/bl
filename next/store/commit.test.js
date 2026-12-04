@@ -100,6 +100,10 @@ test('failed_commit_keeps_staged_deletion', async () => {
       ),
     ],
     [
+      'an intent-to-add entry over a file of HEAD',
+      (/** @type {string} */ r) => (git(r, 'rm', '-q', '--cached', 'd/a.md'), git(r, 'add', '-N', 'd/a.md')),
+    ],
+    [
       'a staged edit',
       (/** @type {string} */ r) => (writeFileSync(join(r, 'd/a.md'), 'staged\n'), git(r, 'add', 'd/a.md')),
     ],
@@ -123,6 +127,15 @@ test('failed_commit_keeps_staged_deletion', async () => {
         fs.rmSync(join(r, 'd/new.md'))
       ),
       /^backlog commit failed: d\/new\.md is an intent-to-add entry \(git add -N\) whose file is gone from the disk$/,
+    ],
+    [
+      'an intent-to-add entry over a file of HEAD whose file is gone',
+      (/** @type {string} */ r) => (
+        git(r, 'rm', '-q', '--cached', 'd/a.md'),
+        git(r, 'add', '-N', 'd/a.md'),
+        fs.rmSync(join(r, 'd/a.md'))
+      ),
+      /^backlog commit failed: d\/a\.md is an intent-to-add entry \(git add -N\) whose file is gone from the disk$/,
     ],
   ];
   for (const [failure, { hook, checked }] of [...FAILURES, ['nothing fails', {}]]) {

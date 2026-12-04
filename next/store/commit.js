@@ -384,16 +384,26 @@ function resolved(/** @type {string} */ root, /** @type {string} */ rel) {
 
 /**
  * The files under `paths` that the index holds as intent-to-add (`git add
- * -N`), on disk or gone from it: `git diff --cached` lists them only with
- * `--ita-visible-in-index`.
+ * -N`), new or over a file of `HEAD`, on disk or gone from it: only for them
+ * does `git diff --cached` give another status, or none, with
+ * `--ita-visible-in-index` than with `--ita-invisible-in-index`.
  * @param {string} root
  * @param {readonly string[]} paths
  */
 function intentsToAdd(root, paths) {
-  const staged = (/** @type {string} */ ita) =>
-    gitList(root, ['diff', '--cached', '--name-only', '-z', '--no-renames', ita, '--', ...literal(paths)]).split('\0');
-  const real = new Set(staged('--ita-invisible-in-index'));
-  return staged('--ita-visible-in-index').filter((path) => path !== '' && !real.has(path));
+  const staged = (/** @type {string} */ ita) => {
+    const args = ['diff', '--cached', '--name-status', '-z', '--no-renames', ita, '--', ...literal(paths)];
+    const words = gitList(root, args).split('\0');
+    /** @type {Map<string, string>} path → status */
+    const statuses = new Map();
+    for (let i = 0; i + 1 < words.length; i += 2) statuses.set(words[i + 1], words[i]);
+    return statuses;
+  };
+  const visible = staged('--ita-visible-in-index');
+  const invisible = staged('--ita-invisible-in-index');
+  return [...new Set([...visible.keys(), ...invisible.keys()])].filter(
+    (path) => visible.get(path) !== invisible.get(path),
+  );
 }
 
 /**
