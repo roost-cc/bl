@@ -462,8 +462,9 @@ const withNotes = (outcome, notes) => (notes.length === 0 ? outcome : { outcome,
  * unanswered, the step resumes the same session once, with the prompt
  * rendered again and `unanswered` (those ids) in its view, and applies that
  * result for those ids (the F-156 note). The prompt says what to do with them
- * (D-410). If ids are still unanswered after it, or the resumed session gives
- * no valid result, the outcome is `failure`, and the note says why.
+ * (D-410). If ids are still unanswered after it, the resumed session gives
+ * no valid result, or the box keeps no session to resume, the outcome is
+ * `failure`, and the note says why.
  * @param {StepContext} ctx
  * @param {AgentArgs} args
  * @param {string} schemaFile  the box's outcome schema for the item's type
@@ -478,19 +479,21 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
   const notes = [];
   /**
    * Apply the valid result `valid` to the ids `given` and commit it, and give
-   * the ids it left unanswered, or the error that stopped it.
+   * the ids it left unanswered, or `null` when an error stopped it. The error
+   * goes in the notes, after the notes of an earlier result.
    * @param {Record<string, any>} valid
    * @param {readonly string[]} given
-   * @returns {Promise<{ unanswered: string[] }|{ error: string }>}
+   * @returns {Promise<string[]|null>}
    */
   const commitResult = async (valid, given) => {
     try {
       const applied = RESULT_KINDS[kind].apply(ctx, args, valid, schema, given);
       await ctx.commit(kind, applied.write);
       if (applied.note !== undefined) notes.push(applied.note);
-      return { unanswered: applied.unanswered };
+      return applied.unanswered;
     } catch (error) {
-      return { error: /** @type {Error} */ (error).message };
+      notes.push(/** @type {Error} */ (error).message);
+      return null;
     }
   };
   const { findings } = /** @type {{ findings: import('../store/findings.js').Finding[] }} */ (ctx.record);
@@ -498,24 +501,29 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
     result,
     findings.filter(({ state }) => state === OPEN).map(({ id }) => id),
   );
-  if ('error' in first) return { outcome: 'failure', note: first.error };
-  if (outcome === 'failure' || first.unanswered.length === 0) return withNotes(outcome, notes);
+  if (first === null) return withNotes('failure', notes);
+  if (outcome === 'failure' || first.length === 0) return withNotes(outcome, notes);
 
-  // The session that ran is the one that `ctx.session` committed for the box (F-141 D8).
-  const { profile, id } = /** @type {{ profile: string, id: string }} */ (keptSession(ctx, args.agents));
+  // The session that ran is the one that `ctx.session` committed for the box (F-141 D8). An
+  // adapter that never learnt the session's id (a codex event file it could not follow) kept none.
+  const kept = keptSession(ctx, args.agents);
+  if (kept === null) {
+    notes.push(`the box keeps no session to resume, so ${first.join(', ')} stayed unanswered`);
+    return withNotes('failure', notes);
+  }
   const resumed = await boxSession(ctx, args, schemaFile, paths, {
-    profile,
-    session: id,
-    view: { unanswered: first.unanswered },
+    profile: kept.profile,
+    session: kept.id,
+    view: { unanswered: first },
   });
   if (resumed.outcome === null) {
     notes.push(`the resumed session gave no valid result: ${resumed.error}`);
     return withNotes('failure', notes);
   }
-  const second = await commitResult(/** @type {Record<string, any>} */ (resumed.result), first.unanswered);
-  if ('error' in second) return { outcome: 'failure', note: second.error };
-  if (resumed.outcome === 'success' && second.unanswered.length > 0) {
-    notes.push(`the session left ${second.unanswered.join(', ')} unanswered after one resume`);
+  const second = await commitResult(/** @type {Record<string, any>} */ (resumed.result), first);
+  if (second === null) return withNotes('failure', notes);
+  if (resumed.outcome === 'success' && second.length > 0) {
+    notes.push(`the session left ${second.join(', ')} unanswered after one resume`);
     return withNotes('failure', notes);
   }
   return withNotes(resumed.outcome, notes);

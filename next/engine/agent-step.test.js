@@ -451,6 +451,23 @@ test('a success that leaves R1-2 unanswered resumes the same session once with u
   }
 });
 
+test('a success that leaves R1-2 unanswered, when the box keeps no session, is failure that names R1-2, and the first answers stay', async () => {
+  // An adapter that never gives the session's id, as codex does when it cannot follow its event file.
+  const noIds = {
+    ...STEPS.agent,
+    run: (/** @type {any} */ ctx, /** @type {any} */ args) =>
+      STEPS.agent.run({ ...ctx, session: async () => {} }, args),
+  };
+  const { ctx, id, dir } = await fixFeature();
+  const answers = answersResult('success', [['R1-1', 'fixed', 'UTC']]);
+  const { value: result, chunks } = await stderrOfAsync(() =>
+    run(ctx, id, script('^Fix \\S+\\n$', answers), { catalogue: { ...CATALOGUE, agent: noIds } }),
+  );
+  assert.deepEqual(result, { ended: 'stop', status: 'superseded', outcome: 'failure' });
+  assert.deepEqual(chunks, ['first: the box keeps no session to resume, so R1-2 stayed unanswered\n']);
+  assert.deepEqual(statesAt(ctx, 'HEAD', dir), ['R1-1 fixed', 'R1-2 open', 'R1-3 fixed']);
+});
+
 // ---- the result kinds triage and triage_resolution (F-142 D4, Decision A5) ----
 
 /** The Deferred bullets of F-1 when triage starts. */
