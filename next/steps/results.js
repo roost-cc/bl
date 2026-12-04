@@ -26,9 +26,18 @@
  * answers to the ids it is given: the findings that were `open` when the step
  * started. Its schema's answers never allow `deferred`, because only the
  * operator defers (D-113).
+ *
+ * The kinds `triage` and `triage_resolution` (F-142 D4, Decision A5) act on
+ * the bullets of the item's own section that `section` names, each numbered
+ * by its place among the section's checkboxes. `triage` adds its proposals to
+ * `change.md` and changes no section. `triage_resolution` applies `drop`,
+ * `carry:<section>` and `create:<type>` to the bullets, and ticks each one.
+ * Each choice of a result is one of the box's `choices`.
  */
 
 import { DEFERRED, OPEN } from '../store/findings.js';
+import { itemDefinition, printedType } from '../store/items.js';
+import { checkbox } from '../store/sections.js';
 
 /**
  * @typedef {import('./index.js').StepContext} StepContext
@@ -237,5 +246,165 @@ const answers = Object.freeze({
   },
 });
 
+/** The prefix of a choice that creates an item of a type (D-104). */
+const CREATE = 'create:';
+
+/** The prefix of a choice that carries a bullet to a section of another item (D-104). */
+const CARRY = 'carry:';
+
+/**
+ * The start faults of the arguments of a triage kind (F-142 D2): no
+ * `section`, no `choices`, and each `create:<type>` choice whose type has no
+ * flow in the flow set, so `bl` has no initial status to create it in (D-104).
+ * @param {string} kind
+ * @returns {ResultKind['faults']}
+ */
+const triageFaults =
+  (kind) =>
+  ({ section, choices }, flowSet) => [
+    ...(section === undefined ? [`result: ${kind} needs section, the section of the bullets it triages`] : []),
+    ...(choices === undefined || choices.length === 0 ? [`result: ${kind} needs choices, the choices of triage`] : []),
+    ...(choices ?? [])
+      .filter((choice) => choice.startsWith(CREATE) && !Object.hasOwn(flowSet.flows, choice.slice(CREATE.length)))
+      .map(
+        (choice) => `the choice '${choice}' names an item type that is not defined: the flow set has no flow for it`,
+      ),
+  ];
+
+/**
+ * The checkbox of the section `section` of the item's record that the
+ * `bullet` of a proposal or a resolution numbers, from 1 (D4), after a check
+ * that its `choice` is one of the box's `choices`.
+ * @param {StepContext} ctx
+ * @param {AgentArgs} args
+ * @param {{ bullet: number, choice: string }} entry
+ * @returns {{ checked: boolean, text: string }}
+ * @throws {Error} when the choice is not in `choices`, or the section has no such bullet
+ */
+function bulletOf(ctx, { section, choices }, { bullet, choice }) {
+  if (!(/** @type {string[]} */ (choices).includes(choice))) {
+    throw new Error(
+      `bullet ${bullet} has the choice '${choice}', which is not one of the box's choices: ${choices?.join(', ')}`,
+    );
+  }
+  const name = /** @type {string} */ (section);
+  const boxes = /** @type {Record<string, Array<{ checked: boolean, text: string }>>} */ (ctx.record.checkboxes);
+  return checkbox(/** @type {any} */ (boxes[name] ?? []), name, bullet);
+}
+
+/** The work unit of the item of `ctx`, whose `change.md` takes the triage blocks. */
+function unitOf(/** @type {StepContext} */ ctx) {
+  const { unit } = /** @type {{ unit: string|null }} */ (ctx.record);
+  if (unit === null) throw new Error(`${ctx.id} has no work unit whose change.md takes the triage`);
+  return unit;
+}
+
+/** The target of a proposal or a resolution, after the choice and a space, or nothing for `null`. */
+const toTarget = (/** @type {string|null} */ target) => (target === null ? '' : ` ${target}`);
+
+/** @type {ResultKind} */
+const triage = Object.freeze({
+  needs: Object.freeze(
+    ['/items', ...['bullet', 'choice', 'target', 'reason'].map((name) => `/items/properties/${name}`)].map((at) => ({
+      at: `/properties/proposals${at}`,
+    })),
+  ),
+  schemaFaults: () => [],
+  faults: triageFaults('triage'),
+  apply: (ctx, args, result) => {
+    /** @type {Array<{ bullet: number, choice: string, target: string|null, reason: string }>} */
+    const proposals = result.proposals ?? [];
+    const lines = proposals.map((proposal) => {
+      const { text } = bulletOf(ctx, args, proposal);
+      return `- ${proposal.bullet}: ${text} → ${proposal.choice}${toTarget(proposal.target)}: ${proposal.reason}\n`;
+    });
+    const unit = proposals.length === 0 ? null : unitOf(ctx);
+    return {
+      unanswered: [],
+      // The proposals go to change.md, where triage_resolution's prompt reads them; no section changes.
+      write: (w) => {
+        if (unit !== null) w.change(unit, `## Triage proposals\n\n${lines.join('')}`);
+      },
+    };
+  },
+});
+
+/**
+ * Create an item of `type` from a bullet (`create:<type>`, D4): titled
+ * `title`, in the initial status of the type's flow and run state `idle`.
+ * With a `target`, the new item goes in the first of its type's parent slots
+ * that takes the target's type, else in its first slot, which the store
+ * write's graph check then refuses.
+ * @param {StepContext} ctx
+ * @param {Writer} w
+ * @param {string} type
+ * @param {string} title
+ * @param {string|null} target
+ * @returns {string}  the new item's id
+ */
+function createFrom(ctx, w, type, title, target) {
+  const state = { status: ctx.flowSet.flows[type].initial, run: 'idle' };
+  const id = w.create(type, title, { state, by: ctx.id });
+  if (target === null) return id;
+  /** @type {Array<{ name: string, types: string[], max: number }>} */
+  const slots = itemDefinition(ctx, type).parents ?? [];
+  const targetType = printedType(ctx, target);
+  const slot = slots.find(({ types }) => targetType !== undefined && types.includes(targetType)) ?? slots[0];
+  if (slot === undefined) throw new Error(`the type ${type} has no parent slot, so ${target} cannot hold ${id}`);
+  w.graph('containment', (value) => ({ ...value, [id]: { [slot.name]: slot.max > 1 ? [target] : target } }));
+  return id;
+}
+
+/** @type {ResultKind} */
+const triageResolution = Object.freeze({
+  needs: Object.freeze(
+    ['/items', ...['bullet', 'choice', 'target', 'title', 'reason'].map((name) => `/items/properties/${name}`)].map(
+      (at) => ({ at: `/properties/resolutions${at}` }),
+    ),
+  ),
+  schemaFaults: () => [],
+  faults: triageFaults('triage_resolution'),
+  apply: (ctx, args, result) => {
+    /** @type {Array<{ bullet: number, choice: string, target: string|null, title: string|null, reason: string }>} */
+    const resolutions = result.resolutions ?? [];
+    const texts = resolutions.map((resolution) => bulletOf(ctx, args, resolution).text);
+    const unit = resolutions.length === 0 ? null : unitOf(ctx);
+    const section = /** @type {string} */ (args.section);
+    return {
+      unanswered: [],
+      write: (w) => {
+        if (unit === null) return;
+        const lines = resolutions.map(({ bullet, choice, target, title, reason }, i) => {
+          const text = texts[i];
+          /** @type {string} */
+          let done;
+          if (choice === 'drop') done = 'dropped';
+          else if (choice.startsWith(CARRY)) {
+            if (target === null) throw new Error(`bullet ${bullet} has the choice '${choice}' and no target`);
+            w.append(target, choice.slice(CARRY.length), `- [ ] ${text}`);
+            done = `carried to ${target}`;
+          } else if (choice.startsWith(CREATE)) {
+            done = createFrom(ctx, w, choice.slice(CREATE.length), title ?? text, target);
+          } else throw new Error(`bullet ${bullet} has the choice '${choice}', which bl does not know`);
+          w.checkboxText(
+            ctx.id,
+            section,
+            bullet,
+            choice === 'drop' ? `~~${text}~~ dropped: ${reason}` : `${text} → ${done}`,
+          );
+          w.check(ctx.id, section, bullet);
+          return `- ${bullet}: ${text} → ${done}: ${reason}\n`;
+        });
+        w.change(unit, `## Triage\n\n${lines.join('')}`);
+      },
+    };
+  },
+});
+
 /** @type {Readonly<Record<string, ResultKind>>} the result kinds, by the name `result` gives */
-export const RESULT_KINDS = Object.freeze({ findings, answers });
+export const RESULT_KINDS = Object.freeze({
+  findings,
+  answers,
+  triage,
+  triage_resolution: triageResolution,
+});

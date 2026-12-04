@@ -497,6 +497,227 @@ test('a success that leaves R1-2 unanswered resumes the same session once with u
   }
 });
 
+// ---- the result kinds triage and triage_resolution (F-142 D4, Decision A5) ----
+
+/** An outcome schema whose `key` is an array of objects with the string or null properties `names`. */
+const triageSchema = (/** @type {string} */ key, /** @type {string[]} */ names) =>
+  JSON.stringify({
+    type: 'object',
+    required: ['outcome', key],
+    additionalProperties: false,
+    properties: {
+      outcome: { enum: ['success', 'failure'] },
+      [key]: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: names,
+          additionalProperties: false,
+          properties: Object.fromEntries(
+            names.map((name) => [
+              name,
+              name === 'bullet' ? { type: 'integer', minimum: 1 } : { type: ['string', 'null'] },
+            ]),
+          ),
+        },
+      },
+    },
+  });
+
+/** The Deferred bullets of F-1 when triage starts. */
+const DEFERRED_BULLETS = ['cache the list', 'split the module', 'add a dark theme'];
+
+/**
+ * Feature F-1 (its own work unit) with `DEFERRED_BULLETS` in its Deferred section, stories S-1 and
+ * S-2 with an Acceptance Criteria section, and task T-1, which has no sections. F-1's flow is the
+ * task flow's one box, with the result kind `kind` and the post-condition that every Deferred
+ * bullet is ticked.
+ * @param {'triage'|'triage_resolution'} kind
+ */
+async function triageFeature(kind) {
+  const choices = "[drop, 'carry:Acceptance Criteria', 'create:story']";
+  const schema = kind === 'triage' ? 'triage.json' : 'triage-resolution.json';
+  const box = `{ agents: [replay], prompt: triage.md, schema: ${schema}, mode: headless, result: ${kind}, section: Deferred, choices: ${choices} }`;
+  const after = kind === 'triage' ? '' : `, after: ['checkboxes["Deferred"].all(c, c.checked)']`;
+  const flow = taskFlow(`${box}${after}`).replace('  task:', '  feature:');
+  const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
+    'config/prompts/triage.md': 'Triage {{item_id}}\n',
+    'config/schemas/triage.json': triageSchema('proposals', ['bullet', 'choice', 'target', 'reason']),
+    'config/schemas/triage-resolution.json': triageSchema('resolutions', [
+      'bullet',
+      'choice',
+      'target',
+      'title',
+      'reason',
+    ]),
+    'config/items/feature.yaml': 'dir: features\nsections:\n  - { name: Deferred, initial: None. }\n',
+    'config/items/story.yaml': [
+      'dir: stories',
+      'sections:',
+      '  - { name: Acceptance Criteria }',
+      'parents:',
+      '  - { name: unit, types: [feature], min: 0, max: 1 }',
+      '',
+    ].join('\n'),
+  });
+  const ctx = { ...base, bl: async (/** @type {string} */ line) => `[${line}]` };
+  const idle = { status: 'draft', run: 'idle' };
+  await createItems(ctx, [
+    { type: 'feature', state: idle },
+    { type: 'story', state: idle },
+    { type: 'story', state: idle },
+    { type: 'task', state: idle },
+  ]);
+  await storeWrite(ctx, { message: 'chore: deferred' }, (w) =>
+    w.set('F-1', 'Deferred', DEFERRED_BULLETS.map((text) => `- [ ] ${text}`).join('\n')),
+  );
+  return ctx;
+}
+
+/** The item's index.md in the work tree. */
+const documentOf = (/** @type {any} */ ctx, /** @type {string} */ id) =>
+  readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'index.md'), 'utf8');
+
+/** A result whose `key` holds `entries`, each `[bullet, choice, target, reason]` (and `title`), as YAML flow text. */
+const triageResult = (/** @type {string} */ key, /** @type {Array<Array<number|string|null>>} */ entries) =>
+  `{ outcome: success, ${key}: [${entries
+    .map(([bullet, choice, target, reason, title = null]) =>
+      [
+        `{ bullet: ${bullet}, choice: '${choice}', target: ${target}, reason: '${reason}'`,
+        key === 'resolutions' ? `, title: ${title === null ? null : `'${title}'`} }` : ' }',
+      ].join(''),
+    )
+    .join(', ')}] }`;
+
+test('a result: triage box commits a Triage proposals block and changes no section; a choice outside choices is failure that names it', async () => {
+  const ctx = await triageFeature('triage');
+  const before = documentOf(ctx, 'F-1');
+  const proposals = triageResult('proposals', [
+    [1, 'drop', null, 'the list is short'],
+    [2, 'carry:Acceptance Criteria', 'S-2', 'S-2 splits it'],
+    [3, 'create:story', 'F-1', 'a story of its own'],
+  ]);
+  const result = await run(ctx, 'F-1', script('^Triage F-1\\n$', proposals));
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.equal(subjectAt(ctx, 'HEAD~1'), 'F-1: first triage');
+  assert.equal(documentOf(ctx, 'F-1'), before);
+  // `git` trims the file's last newline.
+  assert.equal(
+    fileAt(ctx, 'HEAD', `${itemDir(ctx, 'F-1').path}/change.md`),
+    [
+      '## Triage proposals',
+      '',
+      '- 1: cache the list → drop: the list is short',
+      '- 2: split the module → carry:Acceptance Criteria S-2: S-2 splits it',
+      '- 3: add a dark theme → create:story F-1: a story of its own',
+    ].join('\n'),
+  );
+
+  const refused = await triageFeature('triage');
+  const defer = triageResult('proposals', [[2, 'defer', null, 'later']]);
+  const { value, chunks } = await stderrOfAsync(() => run(refused, 'F-1', script('^Triage', defer)));
+  assert.deepEqual(value, { ended: 'stop', status: 'superseded', outcome: 'failure' });
+  assert.deepEqual(chunks, [
+    "first: bullet 2 has the choice 'defer', which is not one of the box's choices: " +
+      'drop, carry:Acceptance Criteria, create:story\n',
+  ]);
+  assert.ok(!existsSync(join(refused.backlogDir, itemDir(refused, 'F-1').path, 'change.md')));
+});
+
+test('a result: triage_resolution box applies drop, carry and create in one commit, ticks every bullet, and passes its post-condition', async () => {
+  const ctx = await triageFeature('triage_resolution');
+  const resolutions = triageResult('resolutions', [
+    [1, 'drop', null, 'the list is short'],
+    [2, 'carry:Acceptance Criteria', 'S-2', 'S-2 splits it'],
+    [3, 'create:story', 'F-1', 'a story of its own'],
+  ]);
+  const result = await run(ctx, 'F-1', script('^Triage F-1\\n$', resolutions));
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.equal(subjectAt(ctx, 'HEAD~1'), 'F-1: first triage_resolution');
+  const changed = git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD~1').split('\n').sort();
+  assert.deepEqual(
+    changed.map((path) => path.replace(/^stories\/S3-[^/]+\//, 'stories/S3/')),
+    [
+      '.gitattributes',
+      `${itemDir(ctx, 'F-1').path}/change.md`,
+      `${itemDir(ctx, 'F-1').path}/index.md`,
+      `${itemDir(ctx, 'S-2').path}/index.md`,
+      'graphs/containment.json',
+      'stories/S3/attributes.json',
+      'stories/S3/index.md',
+      'stories/S3/log.jsonl',
+      'stories/S3/state.json',
+    ].sort(),
+  );
+  assert.match(
+    documentOf(ctx, 'F-1'),
+    new RegExp(
+      [
+        '- \\[x\\] ~~cache the list~~ dropped: the list is short',
+        '- \\[x\\] split the module → carried to S-2',
+        '- \\[x\\] add a dark theme → S-3\n$',
+      ].join('\n'),
+    ),
+  );
+  assert.match(documentOf(ctx, 'S-2'), /## Acceptance Criteria\n\n- \[ \] split the module\n$/);
+  // The new story takes the bullet's text as its title, the story flow's initial status, and F-1's unit slot.
+  assert.match(documentOf(ctx, 'S-3'), /^# add a dark theme\n/);
+  assert.deepEqual(stateAt(ctx, 'S-3'), { status: ctx.flowSet.flows.story.initial, run: 'idle' });
+  assert.deepEqual(JSON.parse(fileAt(ctx, 'HEAD', 'graphs/containment.json'))['S-3'], { unit: 'F-1' });
+  assert.equal(
+    fileAt(ctx, 'HEAD', `${itemDir(ctx, 'F-1').path}/change.md`),
+    [
+      '## Triage',
+      '',
+      '- 1: cache the list → dropped: the list is short',
+      '- 2: split the module → carried to S-2: S-2 splits it',
+      '- 3: add a dark theme → S-3: a story of its own',
+    ].join('\n'),
+  );
+});
+
+test('a create:story resolution with a title takes it, and with no target stands alone', async () => {
+  const ctx = await triageFeature('triage_resolution');
+  const resolutions = triageResult('resolutions', [
+    [1, 'drop', null, 'short'],
+    [2, 'drop', null, 'done'],
+    [3, 'create:story', null, 'large', 'Offer a dark theme'],
+  ]);
+  const result = await run(ctx, 'F-1', script('^Triage', resolutions));
+  assert.equal(result.outcome, 'success');
+  assert.match(documentOf(ctx, 'S-3'), /^# Offer a dark theme\n/);
+  assert.ok(!git(ctx.backlogDir, 'ls-tree', '--name-only', 'HEAD', 'graphs/').includes('containment.json'));
+  assert.match(documentOf(ctx, 'F-1'), /- \[x\] add a dark theme → S-3\n$/);
+});
+
+test('a carry to a type that lacks the section, or a create in a container the rules refuse, changes nothing and is failure with the store error', async () => {
+  for (const [entry, error] of /** @type {const} */ ([
+    [
+      [2, 'carry:Acceptance Criteria', 'T-1', 'T-1 holds it'],
+      'first: unknown section "Acceptance Criteria": the type\'s sections are \n',
+    ],
+    [
+      [3, 'create:story', 'S-2', 'S-2 holds it'],
+      'first: the store write breaks these rules, so it changed no file:\n' +
+        '  S-3 graphs/containment.json: parent-type at /S-3/unit: S-2 is a story; the slot unit takes feature\n',
+    ],
+  ])) {
+    const ctx = await triageFeature('triage_resolution');
+    const before = documentOf(ctx, 'F-1');
+    const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+    const resolutions = triageResult('resolutions', [[1, 'drop', null, 'short'], entry]);
+    const { value, chunks } = await stderrOfAsync(() => run(ctx, 'F-1', script('^Triage', resolutions)));
+    assert.deepEqual(value, { ended: 'stop', status: 'superseded', outcome: 'failure' }, error);
+    assert.deepEqual(chunks, [error]);
+    assert.equal(documentOf(ctx, 'F-1'), before, error);
+    assert.equal(itemDir(ctx, 'S-3'), null, error);
+    // No commit of the result came after the bullets were set.
+    const subjects = git(ctx.backlogDir, 'log', '--format=%s', `${head}..HEAD`).split('\n');
+    assert.ok(!subjects.includes('F-1: first triage_resolution'), error);
+    assert.equal(subjects[0], 'F-1: first failure', error);
+  }
+});
+
 // ---- capacity, has_capacity() and the next entry (F-141 D7, D-120) ----
 
 /**

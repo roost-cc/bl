@@ -93,6 +93,8 @@ export const EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'm
  * @property {string} [result]  a kind of `RESULT_KINDS`: what `bl` does with a valid result beyond
  *   its `outcome` (F-142 Decision A2); without it, the step reads only `outcome`
  * @property {string} [round]  for `result: findings`, the counter of the review rounds (Decision A4)
+ * @property {string} [section]  for `result: triage` and `triage_resolution`, the item's section
+ *   whose bullets they triage (Decision A5)
  */
 
 /**
@@ -423,6 +425,7 @@ export const agent = Object.freeze({
       effort: { enum: EFFORT_LEVELS },
       result: { enum: Object.keys(RESULT_KINDS) },
       round: { type: 'string', minLength: 1 },
+      section: { type: 'string', minLength: 1 },
     },
     required: ['agents', 'prompt', 'schema', 'mode'],
     additionalProperties: false,

@@ -225,3 +225,129 @@ test('the answers block has one bullet per answer: the id, the answer and the re
     '## deliver/fix: answers\n\n- R2-1 → fixed: the footer formats in UTC (3f1c2aa).\n',
   );
 });
+
+// ---- the kinds triage and triage_resolution (F-142 D4, Decision A5) ----
+
+/** A triage schema whose `key` items have the properties `names`. */
+const triageSchema = (/** @type {string} */ key, /** @type {string[]} */ names) => ({
+  type: 'object',
+  properties: {
+    outcome: { enum: ['success', 'failure'] },
+    [key]: { type: 'array', items: { type: 'object', properties: Object.fromEntries(names.map((n) => [n, {}])) } },
+  },
+});
+
+test('result: triage needs proposals with bullet, choice, target and reason; triage_resolution needs resolutions with a title too', () => {
+  const { triage, triage_resolution: resolution } = RESULT_KINDS;
+  assert.deepEqual(lacks(triageSchema('proposals', ['bullet', 'choice', 'target', 'reason']), triage.needs), []);
+  assert.deepEqual(lacks(triageSchema('proposals', ['bullet', 'choice']), triage.needs), [
+    '/properties/proposals/items/properties/target',
+    '/properties/proposals/items/properties/reason',
+  ]);
+  const full = ['bullet', 'choice', 'target', 'title', 'reason'];
+  assert.deepEqual(lacks(triageSchema('resolutions', full), resolution.needs), []);
+  assert.deepEqual(lacks(triageSchema('proposals', full), resolution.needs), [
+    '/properties/resolutions/items',
+    ...full.map((name) => `/properties/resolutions/items/properties/${name}`),
+  ]);
+});
+
+test('a triage kind faults a box with no section or no choices, and a create:<type> choice whose type has no flow', () => {
+  const flowSet = /** @type {any} */ ({ flows: { story: {}, task: {} } });
+  for (const kind of ['triage', 'triage_resolution']) {
+    const { faults } = RESULT_KINDS[kind];
+    const choices = ['drop', 'carry:Acceptance Criteria', 'create:story', 'create:task'];
+    assert.deepEqual(faults(/** @type {any} */ ({ section: 'Deferred', choices }), flowSet), [], kind);
+    assert.deepEqual(
+      faults(/** @type {any} */ ({ choices: ['drop', 'create:epic'] }), flowSet),
+      [
+        `result: ${kind} needs section, the section of the bullets it triages`,
+        "the choice 'create:epic' names an item type that is not defined: the flow set has no flow for it",
+      ],
+      kind,
+    );
+    assert.deepEqual(
+      faults(/** @type {any} */ ({ section: 'Deferred' }), flowSet),
+      [`result: ${kind} needs choices, the choices of triage`],
+      kind,
+    );
+  }
+});
+
+/** The context of a triage box of F-1, whose Deferred section holds two open bullets. */
+const TRIAGE_CTX = /** @type {any} */ ({
+  id: 'F-1',
+  box: 'merge/triage',
+  record: {
+    unit: 'F-1',
+    checkboxes: {
+      Deferred: [
+        { checked: false, text: 'cache the list' },
+        { checked: false, text: 'split the module' },
+      ],
+    },
+  },
+});
+
+const TRIAGE_ARGS = /** @type {any} */ ({ section: 'Deferred', choices: ['drop', 'carry:Acceptance Criteria'] });
+
+/** A writer that records each call as `<operation> <arguments joined by ' | '>`. */
+function callsWriter() {
+  /** @type {string[]} */
+  const calls = [];
+  const w = /** @type {any} */ (
+    new Proxy(
+      {},
+      {
+        get:
+          (_, op) =>
+          (/** @type {unknown[]} */ ...args) =>
+            calls.push(`${String(op)} ${args.join(' | ')}`),
+      },
+    )
+  );
+  return { w, calls };
+}
+
+test('result: triage adds a Triage proposals block with one bullet per proposal, and changes no section', () => {
+  const applied = RESULT_KINDS.triage.apply(
+    TRIAGE_CTX,
+    TRIAGE_ARGS,
+    {
+      outcome: 'success',
+      proposals: [
+        { bullet: 1, choice: 'drop', target: null, reason: 'the list is short' },
+        { bullet: 2, choice: 'carry:Acceptance Criteria', target: 'S-2', reason: 'S-2 splits it' },
+      ],
+    },
+    {},
+    [],
+  );
+  assert.deepEqual(applied.unanswered, []);
+  const { w, calls } = callsWriter();
+  applied.write(w);
+  assert.deepEqual(calls, [
+    'change F-1 | ## Triage proposals\n\n' +
+      '- 1: cache the list → drop: the list is short\n' +
+      '- 2: split the module → carry:Acceptance Criteria S-2: S-2 splits it\n',
+  ]);
+  // No proposal, no block.
+  const none = callsWriter();
+  RESULT_KINDS.triage.apply(TRIAGE_CTX, TRIAGE_ARGS, { proposals: [] }, {}, []).write(none.w);
+  assert.deepEqual(none.calls, []);
+});
+
+test('a triage proposal whose choice is not in the box choices, or whose bullet the section lacks, is an error that names it', () => {
+  for (const kind of ['triage', 'triage_resolution']) {
+    const key = kind === 'triage' ? 'proposals' : 'resolutions';
+    const apply = (/** @type {any} */ entry) =>
+      RESULT_KINDS[kind].apply(TRIAGE_CTX, TRIAGE_ARGS, { [key]: [{ target: null, title: null, ...entry }] }, {}, []);
+    assert.throws(() => apply({ bullet: 2, choice: 'create:story', reason: 'r' }), {
+      message:
+        "bullet 2 has the choice 'create:story', which is not one of the box's choices: drop, carry:Acceptance Criteria",
+    });
+    assert.throws(() => apply({ bullet: 3, choice: 'drop', reason: 'r' }), {
+      message: 'no checkbox 3 in section "Deferred": it has 2 checkbox(es)',
+    });
+  }
+});

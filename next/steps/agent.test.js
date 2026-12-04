@@ -196,6 +196,62 @@ test('checkAgentBoxes names a result: answers box whose answers lack an id, an a
   ]);
 });
 
+/** An outcome schema whose `key` items have the properties `names`. */
+const triageSchema = (/** @type {string} */ key, /** @type {string[]} */ names) =>
+  JSON.stringify({
+    type: 'object',
+    required: ['outcome'],
+    properties: {
+      outcome: { enum: ['success', 'failure'] },
+      [key]: {
+        type: 'array',
+        items: { type: 'object', properties: Object.fromEntries(names.map((name) => [name, {}])) },
+      },
+    },
+  });
+
+test('checkAgentBoxes names a triage or triage_resolution box with no section or choices, an undefined create type, or a schema that lacks what the kind needs', () => {
+  const files = {
+    'config/schemas/triage.json': triageSchema('proposals', ['bullet', 'choice', 'target', 'reason']),
+    'config/schemas/resolution.json': triageSchema('resolutions', ['bullet', 'choice', 'target', 'title', 'reason']),
+  };
+  /** The result-kind faults of the story box `work` with the `with:` text `args`. */
+  const faults = (/** @type {string} */ args) => {
+    const box = `{ agents: [replay], prompt: work.md, mode: headless, ${args} }`;
+    const { config, flowSet } = engineBacklog(story(box), undefined, { ...UTOP_STEPS, agent }, files);
+    return checkAgentBoxes(config, flowSet)
+      .filter(({ path }) => path === '/flows/story/steps/work')
+      .map(({ message }) => message)
+      .filter((message) => !message.startsWith('the profile') && !message.startsWith('the prompt file'));
+  };
+  const choices = "choices: [drop, 'carry:Acceptance Criteria', 'create:story', 'create:task']";
+  for (const [kind, schema, other] of [
+    ['triage', 'triage.json', 'resolution.json'],
+    ['triage_resolution', 'resolution.json', 'triage.json'],
+  ]) {
+    assert.deepEqual(faults(`schema: ${schema}, result: ${kind}, section: Deferred, ${choices}`), [], kind);
+    assert.deepEqual(
+      faults(`schema: ${schema}, result: ${kind}, choices: [drop, 'create:epic']`),
+      [
+        `result: ${kind} needs section, the section of the bullets it triages`,
+        "the choice 'create:epic' names an item type that is not defined: the flow set has no flow for it",
+      ],
+      kind,
+    );
+    assert.deepEqual(
+      faults(`schema: ${schema}, result: ${kind}, section: Deferred`),
+      [`result: ${kind} needs choices, the choices of triage`],
+      kind,
+    );
+    const key = kind === 'triage' ? 'proposals' : 'resolutions';
+    assert.deepEqual(
+      faults(`schema: ${other}, result: ${kind}, section: Deferred, ${choices}`).slice(0, 1),
+      [`the schema file config/schemas/${other} has no /properties/${key}/items, which result: ${kind} needs`],
+      kind,
+    );
+  }
+});
+
 test('the with schema takes a result of RESULT_KINDS only', () => {
   const lines = (/** @type {string} */ result) =>
     faultLines(story(`{ agents: [replay], prompt: p.md, schema: s.json, mode: headless, result: ${result} }`), {
