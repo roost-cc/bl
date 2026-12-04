@@ -299,16 +299,26 @@ function unitOf(/** @type {StepContext} */ ctx) {
   return unit;
 }
 
+/**
+ * The places of a triage kind's schema: the items of the array `key`, and each
+ * of their properties `names`.
+ * @param {string} key
+ * @param {string[]} names
+ * @returns {readonly Need[]}
+ */
+const itemPlaces = (key, names) =>
+  Object.freeze(
+    [`/properties/${key}/items`, ...names.map((name) => `/properties/${key}/items/properties/${name}`)].map((at) => ({
+      at,
+    })),
+  );
+
 /** The target of a proposal or a resolution, after the choice and a space, or nothing for `null`. */
 const toTarget = (/** @type {string|null} */ target) => (target === null ? '' : ` ${target}`);
 
 /** @type {ResultKind} */
 const triage = Object.freeze({
-  needs: Object.freeze(
-    ['/items', ...['bullet', 'choice', 'target', 'reason'].map((name) => `/items/properties/${name}`)].map((at) => ({
-      at: `/properties/proposals${at}`,
-    })),
-  ),
+  needs: itemPlaces('proposals', ['bullet', 'choice', 'target', 'reason']),
   schemaFaults: () => [],
   faults: triageFaults('triage'),
   apply: (ctx, args, result) => {
@@ -357,11 +367,7 @@ function createFrom(ctx, w, type, title, target) {
 
 /** @type {ResultKind} */
 const triageResolution = Object.freeze({
-  needs: Object.freeze(
-    ['/items', ...['bullet', 'choice', 'target', 'title', 'reason'].map((name) => `/items/properties/${name}`)].map(
-      (at) => ({ at: `/properties/resolutions${at}` }),
-    ),
-  ),
+  needs: itemPlaces('resolutions', ['bullet', 'choice', 'target', 'title', 'reason']),
   schemaFaults: () => [],
   faults: triageFaults('triage_resolution'),
   apply: (ctx, args, result) => {
