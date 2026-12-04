@@ -246,6 +246,9 @@ const answers = Object.freeze({
   },
 });
 
+/** The choice that strikes a bullet through and ticks it (D-104, Decision A5). */
+const DROP = 'drop';
+
 /** The prefix of a choice that creates an item of a type (D-104). */
 const CREATE = 'create:';
 
@@ -384,7 +387,7 @@ const triageResolution = Object.freeze({
           const text = texts[i];
           /** @type {string} */
           let done;
-          if (choice === 'drop') done = 'dropped';
+          if (choice === DROP) done = 'dropped';
           else if (choice.startsWith(CARRY)) {
             if (target === null) throw new Error(`bullet ${bullet} has the choice '${choice}' and no target`);
             w.append(target, choice.slice(CARRY.length), `- [ ] ${text}`);
@@ -396,7 +399,7 @@ const triageResolution = Object.freeze({
             ctx.id,
             section,
             bullet,
-            choice === 'drop' ? `~~${text}~~ dropped: ${reason}` : `${text} → ${done}`,
+            choice === DROP ? `~~${text}~~ dropped: ${reason}` : `${text} → ${done}`,
           );
           w.check(ctx.id, section, bullet);
           return `- ${bullet}: ${text} → ${done}: ${reason}\n`;
