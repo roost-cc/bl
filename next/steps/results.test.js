@@ -7,38 +7,139 @@ import { answersBlock, findingsBlock, lacks, newFindings, RESULT_KINDS } from '.
 
 const CATEGORIES = ['Must fix', 'Should fix', 'Nit'];
 
-/** A findings schema whose finding has the properties `properties`. */
-const findingsSchema = (/** @type {Record<string, unknown>} */ properties) => ({
+/**
+ * Each kind: the array it reads, and each field of its items with a subschema
+ * that gives the type the kind reads.
+ * @type {Record<string, { key: string, fields: Record<string, Record<string, unknown>> }>}
+ */
+const KIND_FIELDS = {
+  findings: {
+    key: 'findings',
+    fields: { category: { enum: CATEGORIES }, text: { type: 'string' }, file: { type: 'string' } },
+  },
+  answers: {
+    key: 'answers',
+    fields: { id: { type: 'string' }, answer: { enum: ['fixed', 'rejected'] }, reason: { type: 'string' } },
+  },
+  triage: {
+    key: 'proposals',
+    fields: {
+      bullet: { type: 'integer' },
+      choice: { type: 'string' },
+      target: { type: ['string', 'null'] },
+      reason: { type: 'string' },
+    },
+  },
+  triage_resolution: {
+    key: 'resolutions',
+    fields: {
+      bullet: { type: 'integer' },
+      choice: { type: 'string' },
+      // The order of a type list does not count.
+      target: { type: ['null', 'string'] },
+      title: { type: ['string', 'null'] },
+      reason: { type: 'string' },
+    },
+  },
+};
+
+/** An outcome schema that requires the array `key`, whose items require each of `fields`. */
+const resultSchema = (/** @type {string} */ key, /** @type {Record<string, unknown>} */ fields) => ({
   type: 'object',
-  required: ['outcome'],
+  required: ['outcome', key],
   properties: {
     outcome: { enum: ['success', 'failure'] },
-    findings: { type: 'array', items: { type: 'object', properties } },
+    [key]: { type: 'array', items: { type: 'object', required: Object.keys(fields), properties: fields } },
   },
 });
 
-const FULL = { category: { enum: CATEGORIES }, text: { type: 'string' }, file: { type: 'string' } };
+test('lacks refuses a result schema unless it requires and types the array and every item field its kind reads (checkAgentBoxes_rejects_optional_or_unconstrained_result_fields)', () => {
+  for (const [kind, { key, fields }] of Object.entries(KIND_FIELDS)) {
+    const { needs } = RESULT_KINDS[kind];
+    const at = `/properties/${key}`;
+    const item = `${at}/items/properties`;
+    const faults = (/** @type {(schema: any) => void} */ change) => {
+      const schema = structuredClone(resultSchema(key, fields));
+      change(schema);
+      return lacks(schema, needs);
+    };
+    assert.deepEqual(
+      faults(() => {}),
+      [],
+      kind,
+    );
+    // The array: optional, untyped, items that are not typed as objects, no items.
+    assert.deepEqual(
+      faults((s) => s.required.pop()),
+      [`does not require ${at}`],
+      kind,
+    );
+    assert.deepEqual(
+      faults((s) => delete s.properties[key].type),
+      [`does not give ${at} the type array`],
+      kind,
+    );
+    assert.deepEqual(
+      faults((s) => (s.properties[key].items.type = ['object', 'null'])),
+      [`does not give ${at}/items the type object`],
+      kind,
+    );
+    assert.deepEqual(faults((s) => delete s.properties[key]).slice(0, 2), [`has no ${at}`, `has no ${at}/items`], kind);
+    for (const [name, field] of Object.entries(fields)) {
+      const want = field.enum === undefined ? [field.type].flat().sort().join('|') : 'a non-empty enum of strings';
+      const items = (/** @type {any} */ s) => s.properties[key].items;
+      // Each field: optional, missing, untyped, and of another type.
+      assert.deepEqual(
+        faults((s) => (items(s).required = items(s).required.filter((/** @type {string} */ n) => n !== name))),
+        [`does not require ${item}/${name}`],
+        `${kind} ${name}`,
+      );
+      assert.deepEqual(
+        faults((s) => delete items(s).properties[name]),
+        [`has no ${item}/${name}`],
+        `${kind} ${name}`,
+      );
+      assert.deepEqual(
+        faults((s) => (items(s).properties[name] = {})),
+        [`does not give ${item}/${name} the type ${want}`],
+        `${kind} ${name}`,
+      );
+      assert.deepEqual(
+        faults((s) => (items(s).properties[name] = field.enum === undefined ? { type: 'number' } : { enum: [1] })),
+        [`does not give ${item}/${name} the type ${want}`],
+        `${kind} ${name}`,
+      );
+    }
+    // A local $ref is followed; one that names nothing, or leads back to itself, is a missing place.
+    assert.deepEqual(
+      faults((s) => {
+        s.$defs = { Item: s.properties[key].items };
+        s.properties[key].items = { $ref: '#/$defs/Item' };
+      }),
+      [],
+      kind,
+    );
+    for (const ref of ['#/$defs/None', '#/properties/' + key + '/items']) {
+      assert.deepEqual(
+        faults((s) => (s.properties[key].items = { $ref: ref })).slice(0, 1),
+        [`has no ${at}/items`],
+        `${kind} ${ref}`,
+      );
+    }
+  }
+});
 
-test('lacks gives each place of a findings schema that result: findings needs and the schema does not have', () => {
-  const { needs } = RESULT_KINDS.findings;
-  assert.deepEqual(lacks(findingsSchema(FULL), needs), []);
-  assert.deepEqual(lacks(findingsSchema({ ...FULL, category: { type: 'string' } }), needs), [
-    '/properties/findings/items/properties/category/enum',
-  ]);
-  assert.deepEqual(lacks(findingsSchema({ ...FULL, category: { enum: [] } }), needs), [
-    '/properties/findings/items/properties/category/enum',
-  ]);
-  const { text: _t, file: _f, ...noText } = FULL;
-  assert.deepEqual(lacks(findingsSchema(noText), needs), [
-    '/properties/findings/items/properties/text',
-    '/properties/findings/items/properties/file',
-  ]);
-  assert.deepEqual(lacks({ type: 'object', properties: { outcome: { enum: ['success'] } } }, needs), [
-    '/properties/findings/items',
-    '/properties/findings/items/properties/category/enum',
-    '/properties/findings/items/properties/text',
-    '/properties/findings/items/properties/file',
-  ]);
+test('each fixture result-kind schema passes lacks for its kind', async () => {
+  for (const [kind, file] of [
+    ['findings', 'review-findings.json'],
+    ['answers', 'review-verify.json'],
+    ['answers', 'fix.json'],
+    ['triage', 'triage.json'],
+    ['triage_resolution', 'triage-resolution.json'],
+  ]) {
+    const { default: schema } = await import(`../test/fixtures/schemas/${file}`, { with: { type: 'json' } });
+    assert.deepEqual(lacks(schema, RESULT_KINDS[kind].needs), [], file);
+  }
 });
 
 /** A flow set whose one flow has an increment box that counts `counter`. */
@@ -113,35 +214,12 @@ test('the findings block has one heading per category with findings, in enum ord
   );
 });
 
-/** An answers schema whose answer has the properties `properties`. */
-const answersSchema = (/** @type {Record<string, unknown>} */ properties) => ({
-  type: 'object',
-  required: ['outcome'],
-  properties: {
-    outcome: { enum: ['success', 'failure'] },
-    answers: { type: 'array', items: { type: 'object', properties } },
-  },
-});
+const ANSWER = KIND_FIELDS.answers.fields;
 
-const ANSWER = { id: { type: 'string' }, answer: { enum: ['fixed', 'rejected'] }, reason: { type: 'string' } };
-
-test('result: answers needs answers with an id, an answer enum and a reason, and refuses an enum that allows deferred', () => {
-  const { needs, schemaFaults } = RESULT_KINDS.answers;
-  assert.deepEqual(lacks(answersSchema(ANSWER), needs), []);
-  assert.deepEqual(schemaFaults(answersSchema(ANSWER)), []);
-  const { id: _i, reason: _r, ...noId } = ANSWER;
-  assert.deepEqual(lacks(answersSchema({ ...noId, answer: { type: 'string' } }), needs), [
-    '/properties/answers/items/properties/id',
-    '/properties/answers/items/properties/answer/enum',
-    '/properties/answers/items/properties/reason',
-  ]);
-  assert.deepEqual(lacks({ type: 'object', properties: {} }, needs), [
-    '/properties/answers/items',
-    '/properties/answers/items/properties/id',
-    '/properties/answers/items/properties/answer/enum',
-    '/properties/answers/items/properties/reason',
-  ]);
-  assert.deepEqual(schemaFaults(answersSchema({ ...ANSWER, answer: { enum: ['open', 'deferred'] } })), [
+test('result: answers refuses an answer enum that allows deferred', () => {
+  const { schemaFaults } = RESULT_KINDS.answers;
+  assert.deepEqual(schemaFaults(resultSchema('answers', ANSWER)), []);
+  assert.deepEqual(schemaFaults(resultSchema('answers', { ...ANSWER, answer: { enum: ['open', 'deferred'] } })), [
     "allows the answer 'deferred' at /properties/answers/items/properties/answer/enum, " +
       'and only the operator defers a finding (bl defer)',
   ]);
@@ -227,30 +305,6 @@ test('the answers block has one bullet per answer: the id, the answer and the re
 });
 
 // ---- the kinds triage and triage_resolution (F-142 D4, Decision A5) ----
-
-/** A triage schema whose `key` items have the properties `names`. */
-const triageSchema = (/** @type {string} */ key, /** @type {string[]} */ names) => ({
-  type: 'object',
-  properties: {
-    outcome: { enum: ['success', 'failure'] },
-    [key]: { type: 'array', items: { type: 'object', properties: Object.fromEntries(names.map((n) => [n, {}])) } },
-  },
-});
-
-test('result: triage needs proposals with bullet, choice, target and reason; triage_resolution needs resolutions with a title too', () => {
-  const { triage, triage_resolution: resolution } = RESULT_KINDS;
-  assert.deepEqual(lacks(triageSchema('proposals', ['bullet', 'choice', 'target', 'reason']), triage.needs), []);
-  assert.deepEqual(lacks(triageSchema('proposals', ['bullet', 'choice']), triage.needs), [
-    '/properties/proposals/items/properties/target',
-    '/properties/proposals/items/properties/reason',
-  ]);
-  const full = ['bullet', 'choice', 'target', 'title', 'reason'];
-  assert.deepEqual(lacks(triageSchema('resolutions', full), resolution.needs), []);
-  assert.deepEqual(lacks(triageSchema('proposals', full), resolution.needs), [
-    '/properties/resolutions/items',
-    ...full.map((name) => `/properties/resolutions/items/properties/${name}`),
-  ]);
-});
 
 test('a triage kind faults a box with no section or no choices, and a create:<type> choice whose type has no flow', () => {
   const flowSet = /** @type {any} */ ({ flows: { story: {}, task: {} } });

@@ -633,8 +633,9 @@ const filesOf = (value) => (typeof value === 'string' ? [value] : Object.values(
  * profile that `config/agents.yaml` does not define, each prompt or schema
  * file that does not exist, and each fault that a profile's adapter gives
  * (`faults`), so a missing program is a fault at start (F-154 D2, D-479).
- * A box with a `result` kind also gets one for each place of its outcome
- * schema that the kind needs and the schema lacks, each fault of the schema
+ * A box with a `result` kind also gets one for each property of its outcome
+ * schema that the kind reads and the schema lacks, does not require or does
+ * not type as the kind reads it (`lacks`), each fault of the schema
  * that the kind refuses, and each fault of its other arguments (F-142 D2,
  * `results.js`).
  * Each is at the box's file and path, once. `start.js` calls it right after
@@ -664,8 +665,8 @@ export function checkAgentBoxes(config, flowSet) {
         const outcome = config.schema(name);
         if (outcome === undefined) add(`the schema file config/schemas/${name} does not exist`);
         else if (kind !== undefined) {
-          for (const at of lacks(outcome.schema, kind.needs)) {
-            add(`the schema file config/schemas/${name} has no ${at}, which result: ${args.result} needs`);
+          for (const fault of lacks(outcome.schema, kind.needs)) {
+            add(`the schema file config/schemas/${name} ${fault}, which result: ${args.result} needs`);
           }
           for (const fault of kind.schemaFaults(outcome.schema)) add(`the schema file config/schemas/${name} ${fault}`);
         }

@@ -109,16 +109,19 @@ test("checkAgentBoxes gives each fault of a profile's adapter", () => {
   ]);
 });
 
-/** An outcome schema whose findings have the properties `finding`. */
-const findingsSchema = (/** @type {Record<string, unknown>} */ finding) =>
+/** An outcome schema that requires the array `key`, whose items require each of `fields`. */
+const resultSchema = (/** @type {string} */ key, /** @type {Record<string, unknown>} */ fields) =>
   JSON.stringify({
     type: 'object',
-    required: ['outcome'],
+    required: ['outcome', key],
     properties: {
       outcome: { enum: ['success', 'failure'] },
-      findings: { type: 'array', items: { type: 'object', properties: finding } },
+      [key]: { type: 'array', items: { type: 'object', required: Object.keys(fields), properties: fields } },
     },
   });
+
+/** An outcome schema whose findings have the properties `finding`. */
+const findingsSchema = (/** @type {Record<string, unknown>} */ finding) => resultSchema('findings', finding);
 
 test('checkAgentBoxes names a result: findings box whose schema lacks what the kind needs, or whose round is missing or not counted', () => {
   const full = { category: { enum: ['Must fix', 'Nit'] }, text: { type: 'string' }, file: { type: 'string' } };
@@ -143,8 +146,8 @@ test('checkAgentBoxes names a result: findings box whose schema lacks what the k
   };
   assert.deepEqual(faults('full.json', ', round: self_rounds'), []);
   assert.deepEqual(faults('plain.json', ', round: self_rounds'), [
-    'the schema file config/schemas/plain.json has no /properties/findings/items/properties/category/enum, ' +
-      'which result: findings needs',
+    'the schema file config/schemas/plain.json does not give /properties/findings/items/properties/category ' +
+      'the type a non-empty enum of strings, which result: findings needs',
   ]);
   // A missing schema file is one fault, with no fault of the kind.
   assert.deepEqual(faults('missing.json', ', round: self_rounds'), [
@@ -157,15 +160,7 @@ test('checkAgentBoxes names a result: findings box whose schema lacks what the k
 });
 
 /** An outcome schema whose answers have the properties `answer`. */
-const answersSchema = (/** @type {Record<string, unknown>} */ answer) =>
-  JSON.stringify({
-    type: 'object',
-    required: ['outcome'],
-    properties: {
-      outcome: { enum: ['success', 'failure'] },
-      answers: { type: 'array', items: { type: 'object', properties: answer } },
-    },
-  });
+const answersSchema = (/** @type {Record<string, unknown>} */ answer) => resultSchema('answers', answer);
 
 test('checkAgentBoxes names a result: answers box whose answers lack an id, an answer enum or a reason, or allow deferred', () => {
   const full = { id: { type: 'string' }, answer: { enum: ['fixed', 'rejected'] }, reason: { type: 'string' } };
@@ -187,8 +182,8 @@ test('checkAgentBoxes names a result: answers box whose answers lack an id, an a
   assert.deepEqual(faults('full.json'), []);
   assert.deepEqual(faults('plain.json'), [
     'the schema file config/schemas/plain.json has no /properties/answers/items/properties/id, which result: answers needs',
-    'the schema file config/schemas/plain.json has no /properties/answers/items/properties/answer/enum, ' +
-      'which result: answers needs',
+    'the schema file config/schemas/plain.json does not give /properties/answers/items/properties/answer ' +
+      'the type a non-empty enum of strings, which result: answers needs',
   ]);
   assert.deepEqual(faults('defers.json'), [
     "the schema file config/schemas/defers.json allows the answer 'deferred' at " +
@@ -196,19 +191,18 @@ test('checkAgentBoxes names a result: answers box whose answers lack an id, an a
   ]);
 });
 
+/** The subschema of each field of a triage proposal or resolution. */
+const TRIAGE_FIELDS = /** @type {Record<string, unknown>} */ ({
+  bullet: { type: 'integer' },
+  choice: { type: 'string' },
+  target: { type: ['string', 'null'] },
+  title: { type: ['string', 'null'] },
+  reason: { type: 'string' },
+});
+
 /** An outcome schema whose `key` items have the properties `names`. */
 const triageSchema = (/** @type {string} */ key, /** @type {string[]} */ names) =>
-  JSON.stringify({
-    type: 'object',
-    required: ['outcome'],
-    properties: {
-      outcome: { enum: ['success', 'failure'] },
-      [key]: {
-        type: 'array',
-        items: { type: 'object', properties: Object.fromEntries(names.map((name) => [name, {}])) },
-      },
-    },
-  });
+  resultSchema(key, Object.fromEntries(names.map((name) => [name, TRIAGE_FIELDS[name]])));
 
 test('checkAgentBoxes names a triage or triage_resolution box with no section or choices, an undefined create type, or a schema that lacks what the kind needs', () => {
   const files = {
@@ -246,7 +240,7 @@ test('checkAgentBoxes names a triage or triage_resolution box with no section or
     const key = kind === 'triage' ? 'proposals' : 'resolutions';
     assert.deepEqual(
       faults(`schema: ${other}, result: ${kind}, section: Deferred, ${choices}`).slice(0, 1),
-      [`the schema file config/schemas/${other} has no /properties/${key}/items, which result: ${kind} needs`],
+      [`the schema file config/schemas/${other} has no /properties/${key}, which result: ${kind} needs`],
       kind,
     );
   }

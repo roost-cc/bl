@@ -4,8 +4,11 @@
  *
  * A box names its kind with the `with:` argument `result`. Each kind has:
  *
- * - `needs`: the places of the box's outcome schema that the kind reads, as
- *   JSON Pointers; `lacks` gives the ones a schema does not have;
+ * - `needs`: the properties of the box's outcome schema that the kind reads,
+ *   each with the type it reads: the array of the result and each field of its
+ *   items (`arrayOf`). `lacks` gives a fault for each one that the schema does
+ *   not have, does not require or does not give that type, so a result that
+ *   passes the schema always holds what the kind reads;
  * - `schemaFaults(schema)`: the start faults of an outcome schema that has
  *   every place of `needs`, but allows what the kind refuses;
  * - `faults(args, flowSet)`: the start faults of the box's other arguments;
@@ -35,6 +38,7 @@
  * Each choice of a result is one of the box's `choices`.
  */
 
+import { tokensOf } from '../config/check.js';
 import { DEFERRED, OPEN } from '../store/findings.js';
 import { itemDefinition, printedType } from '../store/items.js';
 import { checkbox } from '../store/sections.js';
@@ -46,9 +50,11 @@ import { checkbox } from '../store/sections.js';
  * @typedef {import('../store/write.js').Writer} Writer
  * @typedef {import('../store/findings.js').Finding} Finding
  *
- * @typedef {object} Need  a place of the outcome schema that a kind reads
- * @property {string} at  a JSON Pointer into the schema
- * @property {true} [enum]  the place is a non-empty `enum` array
+ * @typedef {object} Need  a property of the outcome schema that a kind reads
+ * @property {string} at  a JSON Pointer to the property's subschema: `…/properties/<name>`, or
+ *   `…/items` for the items of an array
+ * @property {string|string[]} type  the `type` that the subschema must give, or `ENUM` for a
+ *   non-empty `enum` of strings
  *
  * @typedef {object} Applied  what `apply` gives
  * @property {(w: Writer) => void} write  the writes of one store write
@@ -64,10 +70,13 @@ import { checkbox } from '../store/sections.js';
  *   outcome schema for the item's type; `given` is the ids of the findings the step answers
  */
 
-/** The value at the JSON Pointer `at` in `value`, or undefined. */
-function valueAt(/** @type {unknown} */ value, /** @type {string} */ at) {
+/** The `type` of a `Need` for a non-empty `enum` of strings. */
+const ENUM = 'enum';
+
+/** The value at the JSON Pointer `at` in `value`, with no `$ref` followed, or undefined. */
+function rawAt(/** @type {unknown} */ value, /** @type {string} */ at) {
   let here = /** @type {any} */ (value);
-  for (const key of at.split('/').slice(1)) {
+  for (const key of tokensOf(at)) {
     if (here === null || typeof here !== 'object' || !Object.hasOwn(here, key)) return undefined;
     here = here[key];
   }
@@ -75,20 +84,88 @@ function valueAt(/** @type {unknown} */ value, /** @type {string} */ at) {
 }
 
 /**
- * The places of `needs` that `schema` does not have: a missing value, or an
- * `enum` place that is not a non-empty array.
+ * `value`, or the subschema of `schema` that its local `$ref` (`#` and a JSON
+ * Pointer) names, followed until a subschema has no local `$ref`. A `$ref`
+ * that leads back to one already followed gives undefined.
+ * @param {unknown} schema
+ * @param {unknown} value
+ */
+function resolved(schema, value) {
+  const seen = new Set();
+  let here = /** @type {any} */ (value);
+  while (here !== null && typeof here === 'object' && typeof here.$ref === 'string' && here.$ref.startsWith('#')) {
+    if (seen.has(here.$ref)) return undefined;
+    seen.add(here.$ref);
+    here = rawAt(schema, here.$ref.slice(1));
+  }
+  return here;
+}
+
+/**
+ * The value at the JSON Pointer `at` in the schema `schema`, each local
+ * `$ref` on the way followed (`resolved`), or undefined.
+ * @param {unknown} schema
+ * @param {string} at
+ */
+function valueAt(schema, at) {
+  let here = resolved(schema, schema);
+  for (const key of tokensOf(at)) {
+    if (here === null || typeof here !== 'object' || !Object.hasOwn(here, key)) return undefined;
+    here = resolved(schema, here[key]);
+  }
+  return here;
+}
+
+/** The types of a `type` keyword as one sorted text, for example `null|string`. */
+const typeText = (/** @type {unknown} */ type) => [type].flat().map(String).sort().join('|');
+
+/**
+ * The faults of `schema` for `needs` (F-142 D2): for each property, that the
+ * schema has no subschema there; or that its object does not list it in
+ * `required`; or that it does not give the property the type the kind reads.
+ * A local `$ref` on the way is followed.
  * @param {Record<string, unknown>} schema
  * @param {readonly Need[]} needs
- * @returns {string[]}  their JSON Pointers
+ * @returns {string[]}  each as `has no <at>`, `does not require <at>` or
+ *   `does not give <at> the type <type>`
  */
 export function lacks(schema, needs) {
-  return needs
-    .filter(({ at, enum: isEnum }) => {
-      const value = valueAt(schema, at);
-      return isEnum ? !Array.isArray(value) || value.length === 0 : value === undefined;
-    })
-    .map(({ at }) => at);
+  return needs.flatMap(({ at, type }) => {
+    const value = valueAt(schema, at);
+    if (value === null || typeof value !== 'object') return [`has no ${at}`];
+    const faults = [];
+    const name = /\/properties\/([^/]+)$/.exec(at);
+    if (name !== null) {
+      const required = valueAt(schema, `${at.slice(0, name.index)}/required`);
+      if (!Array.isArray(required) || !required.includes(name[1])) faults.push(`does not require ${at}`);
+    }
+    const { enum: values, type: given } = /** @type {{ enum?: unknown, type?: unknown }} */ (value);
+    const typed =
+      type === ENUM
+        ? Array.isArray(values) && values.length > 0 && values.every((v) => typeof v === 'string')
+        : given !== undefined && typeText(given) === typeText(type);
+    if (!typed)
+      faults.push(`does not give ${at} the type ${type === ENUM ? 'a non-empty enum of strings' : typeText(type)}`);
+    return faults;
+  });
 }
+
+/**
+ * The needs of a kind that reads the array `key` of the result, whose items are
+ * objects with the fields `fields`, each with the type the kind reads.
+ * @param {string} key
+ * @param {Record<string, string|string[]>} fields
+ * @returns {readonly Need[]}
+ */
+const arrayOf = (key, fields) =>
+  Object.freeze([
+    { at: `/properties/${key}`, type: 'array' },
+    { at: `/properties/${key}/items`, type: 'object' },
+    ...Object.entries(fields).map(([name, type]) => ({ at: `/properties/${key}/items/properties/${name}`, type })),
+  ]);
+
+/** The type of a field that holds a string or `null`. */
+const STRING_OR_NULL = ['string', 'null'];
 
 /** The place of a finding's properties in a `findings` schema. */
 const FINDING = '/properties/findings/items/properties';
@@ -142,12 +219,7 @@ export function newFindings(all, round, given) {
 
 /** @type {ResultKind} */
 const findings = Object.freeze({
-  needs: Object.freeze([
-    { at: '/properties/findings/items' },
-    { at: CATEGORY, enum: /** @type {const} */ (true) },
-    { at: `${FINDING}/text` },
-    { at: `${FINDING}/file` },
-  ]),
+  needs: arrayOf('findings', { category: ENUM, text: 'string', file: 'string' }),
   schemaFaults: () => [],
   faults: ({ round }, flowSet) => {
     if (round === undefined) return ['result: findings needs round, the counter of the review rounds'];
@@ -203,12 +275,7 @@ export function answersBlock(box, applied) {
 
 /** @type {ResultKind} */
 const answers = Object.freeze({
-  needs: Object.freeze([
-    { at: '/properties/answers/items' },
-    { at: `${ANSWER}/id` },
-    { at: ANSWER_ENUM, enum: /** @type {const} */ (true) },
-    { at: `${ANSWER}/reason` },
-  ]),
+  needs: arrayOf('answers', { id: 'string', answer: ENUM, reason: 'string' }),
   schemaFaults: (schema) => {
     const states = valueAt(schema, ANSWER_ENUM);
     return Array.isArray(states) && states.includes(DEFERRED)
@@ -302,23 +369,9 @@ function unitOf(/** @type {StepContext} */ ctx) {
   return unit;
 }
 
-/**
- * The places of a triage kind's schema: the items of the array `key`, and each
- * of their properties `names`.
- * @param {string} key
- * @param {string[]} names
- * @returns {readonly Need[]}
- */
-const itemPlaces = (key, names) =>
-  Object.freeze(
-    [`/properties/${key}/items`, ...names.map((name) => `/properties/${key}/items/properties/${name}`)].map((at) => ({
-      at,
-    })),
-  );
-
 /** @type {ResultKind} */
 const triage = Object.freeze({
-  needs: itemPlaces('proposals', ['bullet', 'choice', 'target', 'reason']),
+  needs: arrayOf('proposals', { bullet: 'integer', choice: 'string', target: STRING_OR_NULL, reason: 'string' }),
   schemaFaults: () => [],
   faults: triageFaults('triage'),
   apply: (ctx, args, result) => {
@@ -368,7 +421,13 @@ function createFrom(ctx, w, type, title, target) {
 
 /** @type {ResultKind} */
 const triageResolution = Object.freeze({
-  needs: itemPlaces('resolutions', ['bullet', 'choice', 'target', 'title', 'reason']),
+  needs: arrayOf('resolutions', {
+    bullet: 'integer',
+    choice: 'string',
+    target: STRING_OR_NULL,
+    title: STRING_OR_NULL,
+    reason: 'string',
+  }),
   schemaFaults: () => [],
   faults: triageFaults('triage_resolution'),
   apply: (ctx, args, result) => {
