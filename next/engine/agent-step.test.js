@@ -17,7 +17,7 @@ import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git, tempRepo } from '../test/helpers/git.js';
 import { underPty } from '../test/helpers/pty.js';
-import { noReplayPath, REPLAY_BIN, replayEnv, scriptOf } from '../test/helpers/replay.js';
+import { noReplayPath, REPLAY_BIN, replayEnv, replaySessions, scriptOf } from '../test/helpers/replay.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -350,6 +350,151 @@ test('a result: findings box whose writes cannot be made ends with failure and t
   assert.deepEqual(chunks, [`first: ${id} has no work unit to hold its findings\n`]);
   assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: first session ${stateAt(ctx, id, 'HEAD~1').session.id}`);
   assert.ok(!existsSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'findings.json')));
+});
+
+// ---- the result kind answers, and one resume for unanswered ids (F-142 D3, the F-156 note) ----
+
+/** An outcome schema of `fix`: an outcome and answers whose `answer` is `fixed` or `rejected`. */
+const FIX_ANSWERS = JSON.stringify({
+  type: 'object',
+  required: ['outcome', 'answers'],
+  additionalProperties: false,
+  properties: {
+    outcome: { enum: ['success', 'failure'] },
+    answers: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'answer', 'reason'],
+        additionalProperties: false,
+        properties: { id: { type: 'string' }, answer: { enum: ['fixed', 'rejected'] }, reason: { type: 'string' } },
+      },
+    },
+  },
+});
+
+/** The findings of the unit when the fix box starts: two open, and one fixed in an earlier round. */
+const HELD_FINDINGS = [
+  {
+    id: 'R1-1',
+    round: 1,
+    category: 'Must fix',
+    text: 'the date uses the server time zone',
+    file: 'footer.js',
+    state: 'open',
+  },
+  { id: 'R1-2', round: 1, category: 'Should fix', text: 'test the empty list', file: '', state: 'open' },
+  { id: 'R1-3', round: 1, category: 'Nit', text: 'sort the imports', file: 'a.js', state: 'fixed' },
+];
+
+/** fix's post-condition: no open Must fix or Should fix finding. */
+const NO_OPEN_FIX = `!findings.exists(f, f.state == "open" && f.category in ["Must fix", "Should fix"])`;
+
+/**
+ * A feature, its own work unit, whose flow is the task flow's one box with `result: answers` and
+ * fix's post-condition, with `HELD_FINDINGS`. Its prompt names the ids of `unanswered`.
+ */
+async function fixFeature() {
+  const box = '{ agents: [replay], prompt: fix.md, schema: fix.json, mode: headless, result: answers }';
+  const flow = taskFlow(`${box}, after: ['${NO_OPEN_FIX}']`).replace('  task:', '  feature:');
+  const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
+    'config/prompts/fix.md': 'Fix {{item_id}}{{#unanswered}} unanswered {{.}}{{/unanswered}}\n',
+    'config/schemas/fix.json': FIX_ANSWERS,
+  });
+  const ctx = { ...base, bl: async (/** @type {string} */ line) => `[${line}]` };
+  const [id] = await createItems(ctx, [{ type: 'feature', state: { status: 'draft', run: 'idle' } }]);
+  await storeWrite(ctx, { message: 'chore: findings' }, (w) => w.findings(id, () => HELD_FINDINGS));
+  return { ctx, id, dir: itemDir(ctx, id).path };
+}
+
+/** A result with the answers `answers`, each `[id, answer, reason]`, as YAML flow text. */
+const answersResult = (/** @type {string} */ outcome, /** @type {string[][]} */ answers) =>
+  `{ outcome: ${outcome}, answers: [${answers.map(([id, answer, reason]) => `{ id: ${id}, answer: ${answer}, reason: '${reason}' }`).join(', ')}] }`;
+
+/** The state of each finding of `findings.json` at the commit `rev`. */
+const statesAt = (/** @type {any} */ ctx, /** @type {string} */ rev, /** @type {string} */ dir) =>
+  JSON.parse(fileAt(ctx, rev, `${dir}/findings.json`)).map((/** @type {any} */ f) => `${f.id} ${f.state}`);
+
+test("a result: answers box commits each answer as the finding's state and a change.md block before the box's commit, and fix's post-condition passes", async () => {
+  const { ctx, id, dir } = await fixFeature();
+  const answers = answersResult('success', [
+    ['R1-1', 'fixed', 'the footer formats in UTC'],
+    ['R1-2', 'rejected', 'the list is never empty'],
+  ]);
+  const result = await run(ctx, id, script('^Fix \\S+\\n$', answers));
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.equal(subjectAt(ctx), `${id}: first success`);
+  assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: first answers`);
+  assert.deepEqual(statesAt(ctx, 'HEAD~1', dir), ['R1-1 fixed', 'R1-2 rejected', 'R1-3 fixed']);
+  // `git` trims the file's last newline.
+  assert.equal(
+    fileAt(ctx, 'HEAD~1', `${dir}/change.md`),
+    [
+      '## first: answers',
+      '',
+      '- R1-1 → fixed: the footer formats in UTC',
+      '- R1-2 → rejected: the list is never empty',
+    ].join('\n'),
+  );
+  assert.ok(!git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').includes('findings.json'));
+});
+
+test('an answer to an id that was not open when the step started is not applied, and the note names it', async () => {
+  const { ctx, id, dir } = await fixFeature();
+  const answers = answersResult('success', [
+    ['R1-1', 'fixed', 'UTC'],
+    ['R1-2', 'fixed', 'tested'],
+    ['R1-3', 'rejected', 'the imports are sorted'],
+  ]);
+  const { value: result, chunks } = await stderrOfAsync(() => run(ctx, id, script('^Fix', answers)));
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.deepEqual(chunks, [
+    'first: the answers to R1-3 were not applied: no open finding given to the step has that id\n',
+  ]);
+  assert.deepEqual(statesAt(ctx, 'HEAD', dir), ['R1-1 fixed', 'R1-2 fixed', 'R1-3 fixed']);
+  assert.ok(!fileAt(ctx, 'HEAD', `${dir}/change.md`).includes('R1-3'));
+});
+
+test('a success that leaves R1-2 unanswered resumes the same session once with unanswered in the prompt, and a second miss is failure that names it', async () => {
+  for (const [second, want] of [
+    [answersResult('success', [['R1-2', 'fixed', 'tested']]), { status: 'done', outcome: 'success' }],
+    [answersResult('success', []), { status: 'superseded', outcome: 'failure' }],
+  ]) {
+    const { ctx, id, dir } = await fixFeature();
+    const scriptPath = scriptOf([
+      ['^Fix \\S+\\n$', [`result: ${answersResult('success', [['R1-1', 'fixed', 'UTC']])}`]],
+      ['^Fix \\S+ unanswered R1-2\\n$', [`result: ${second}`]],
+    ]);
+    const env = replayEnv(scriptPath);
+    const { value: result, chunks } = await stderrOfAsync(() => run(ctx, id, scriptPath, {}, env));
+    assert.deepEqual(result, { ended: 'stop', ...want }, want.outcome);
+    // One session record: the resume answered the second entry under the id of the session commit.
+    const sessions = replaySessions(env);
+    const [session] = Object.keys(sessions);
+    assert.deepEqual(Object.keys(sessions), [session], want.outcome);
+    assert.equal(sessions[session]?.entry, 1, want.outcome);
+    assert.deepEqual(agentsAtHead(ctx, id), ['first: replay', 'first: replay'], 'one usage entry per session');
+    const subjects = git(ctx.backlogDir, 'log', '--format=%s', '-4').split('\n').reverse();
+    if (want.outcome === 'success') {
+      assert.deepEqual(subjects, [
+        `${id}: first session ${session}`,
+        `${id}: first answers`,
+        `${id}: first answers`,
+        `${id}: first success`,
+      ]);
+      assert.deepEqual(statesAt(ctx, 'HEAD', dir), ['R1-1 fixed', 'R1-2 fixed', 'R1-3 fixed']);
+      assert.deepEqual(chunks, []);
+    } else {
+      // The second result answers nothing, so it makes no commit.
+      assert.deepEqual(subjects.slice(1), [
+        `${id}: first session ${session}`,
+        `${id}: first answers`,
+        `${id}: first failure`,
+      ]);
+      assert.deepEqual(statesAt(ctx, 'HEAD', dir), ['R1-1 fixed', 'R1-2 open', 'R1-3 fixed']);
+      assert.deepEqual(chunks, ['first: the session left R1-2 unanswered after one resume\n']);
+    }
+  }
 });
 
 // ---- capacity, has_capacity() and the next entry (F-141 D7, D-120) ----

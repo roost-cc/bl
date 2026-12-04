@@ -24,7 +24,9 @@
  *   list is tried (D-417, F-141 D8).
  * - A box with a `result` kind (`results.js`, F-142 D2) applies the valid
  *   result of its session, and commits the writes at once through
- *   `ctx.commit`, before the box's own commit (Decision A3).
+ *   `ctx.commit`, before the box's own commit (Decision A3). When a `success`
+ *   leaves an open finding it was given unanswered, the step resumes the same
+ *   session once, with `unanswered` in the prompt's view (F-142 D3).
  * - The step is interactive in `mode: interactive`, so the runner does not
  *   start it without a terminal (D-29, F-141 D9).
  * - `runSession` runs one session through the profile's adapter, in the
@@ -49,6 +51,7 @@ import { localeOf, surfaceOf, variantPartial } from '../config/locale.js';
 import { renderAsync } from '../config/template.js';
 import { makeStagingDir } from '../lib/staging.js';
 import { warn } from '../lib/stderr.js';
+import { OPEN } from '../store/findings.js';
 import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { now } from '../store/write.js';
@@ -429,34 +432,113 @@ export const agent = Object.freeze({
     // One directory for every try of the box (F-154, Decision A3).
     return await inSessionDir(ctx, schemaFile, async (paths) => {
       const ended = await runTries(ctx, args, schemaFile, paths);
-      return args.result === undefined ? ended.outcome : await applyResult(ctx, args, schemaFile, ended);
+      return args.result === undefined ? ended.outcome : await applyResult(ctx, args, schemaFile, paths, ended);
     });
   },
   interactive: (/** @type {AgentArgs} */ { mode }) => mode === 'interactive',
 });
 
 /**
+ * The step result of `outcome` and `notes`: the bare outcome when there is no
+ * note, else the notes joined with `; `.
+ * @param {'success'|'failure'} outcome
+ * @param {string[]} notes
+ * @returns {import('./index.js').StepResult}
+ */
+const withNotes = (outcome, notes) => (notes.length === 0 ? outcome : { outcome, note: notes.join('; ') });
+
+/**
  * Apply the valid result of a box with a `result` kind (F-142 D2): the kind's
  * `apply` gives the writes, and `ctx.commit` commits them at once, before the
  * box's own commit, so the box's post-conditions read them (Decision A3).
- * When `apply` or the store write throws, nothing is written, and the outcome
- * is `failure` with the error as its note.
+ * When `apply` or the store write throws, nothing more is written, and the
+ * outcome is `failure` with the error as its note.
+ *
+ * The step is given the ids of the findings that are `open` when it starts
+ * (D3). When the outcome is `success` and the result leaves some of them
+ * unanswered, the step resumes the same session once, with the prompt
+ * rendered again and `unanswered` (those ids) in its view, and applies that
+ * result for those ids (the F-156 note). The prompt says what to do with them
+ * (D-410). If ids are still unanswered after it, or the resumed session gives
+ * no valid result, the outcome is `failure`, and the note says why.
  * @param {StepContext} ctx
  * @param {AgentArgs} args
  * @param {string} schemaFile  the box's outcome schema for the item's type
+ * @param {SessionPaths} paths
  * @param {{ outcome: 'success'|'failure', result: Record<string, any> }} ended
  * @returns {Promise<import('./index.js').StepResult>}
  */
-async function applyResult(ctx, args, schemaFile, { outcome, result }) {
+async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
   const kind = /** @type {string} */ (args.result);
   const { schema } = /** @type {import('../config/load.js').OutcomeSchema} */ (ctx.config.schema(schemaFile));
-  try {
-    const { write } = RESULT_KINDS[kind].apply(ctx, args, result, schema);
-    await ctx.commit(kind, write);
-  } catch (error) {
-    return { outcome: 'failure', note: /** @type {Error} */ (error).message };
+  /** @type {string[]} */
+  const notes = [];
+  /**
+   * Apply the valid result `valid` to the ids `given` and commit it, and give
+   * the ids it left unanswered, or the error that stopped it.
+   * @param {Record<string, any>} valid
+   * @param {readonly string[]} given
+   * @returns {Promise<{ unanswered: string[] }|{ error: string }>}
+   */
+  const commitResult = async (valid, given) => {
+    try {
+      const applied = RESULT_KINDS[kind].apply(ctx, args, valid, schema, given);
+      await ctx.commit(kind, applied.write);
+      if (applied.note !== undefined) notes.push(applied.note);
+      return { unanswered: applied.unanswered };
+    } catch (error) {
+      return { error: /** @type {Error} */ (error).message };
+    }
+  };
+  const { findings } = /** @type {{ findings: import('../store/findings.js').Finding[] }} */ (ctx.record);
+  const first = await commitResult(
+    result,
+    findings.filter(({ state }) => state === OPEN).map(({ id }) => id),
+  );
+  if ('error' in first) return { outcome: 'failure', note: first.error };
+  if (outcome === 'failure' || first.unanswered.length === 0) return withNotes(outcome, notes);
+
+  // The session that ran is the one that `ctx.session` committed for the box (F-141 D8).
+  const { profile, id } = /** @type {{ profile: string, id: string }} */ (keptSession(ctx, args.agents));
+  const resumed = await boxSession(ctx, args, schemaFile, paths, {
+    profile,
+    session: id,
+    view: { unanswered: first.unanswered },
+  });
+  if (resumed.outcome === null) {
+    notes.push(`the resumed session gave no valid result: ${resumed.error}`);
+    return withNotes('failure', notes);
   }
-  return outcome;
+  const second = await commitResult(/** @type {Record<string, any>} */ (resumed.result), first.unanswered);
+  if ('error' in second) return { outcome: 'failure', note: second.error };
+  if (resumed.outcome === 'success' && second.unanswered.length > 0) {
+    notes.push(`the session left ${second.unanswered.join(', ')} unanswered after one resume`);
+    return withNotes('failure', notes);
+  }
+  return withNotes(resumed.outcome, notes);
+}
+
+/**
+ * Run one session of the box with `profile`: a new one, or the session
+ * `session`. The prompt is rendered for the profile's adapter with `view`
+ * (`renderPrompt`), and the session's usage entry is staged for the box's
+ * commit. `runTries` and the resume of `applyResult` run their sessions
+ * through it.
+ * @param {StepContext} ctx
+ * @param {AgentArgs} args
+ * @param {string} schemaFile
+ * @param {SessionPaths} paths
+ * @param {{ profile: string, session: string|null, view: Record<string, unknown> }} run
+ */
+async function boxSession(ctx, args, schemaFile, paths, { profile, session, view }) {
+  const { mode, effort } = args;
+  const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
+  const prompt = await renderPrompt(ctx, args, view, { paths, profile: entry });
+  const ended = await runSession(ctx, { profile, prompt, schema: schemaFile, mode, session, paths, effort });
+  ctx.stage((/** @type {import('../store/write.js').Writer} */ w) =>
+    w.usage(ctx.id, { at: now(), step: ctx.box, agent: profile, ...ended.usage }),
+  );
+  return ended;
 }
 
 /**
@@ -471,7 +553,7 @@ async function applyResult(ctx, args, schemaFile, { outcome, result }) {
  * @returns {Promise<{ outcome: 'success'|'failure', result: Record<string, any> }>}  the valid result
  */
 async function runTries(ctx, args, schemaFile, paths) {
-  const { agents, mode, effort } = args;
+  const { agents } = args;
   await preAgent(ctx);
   // The rule of D-120 (F-141 D7): each entry tried adds `<profile>: <error>`
   // to `tried`, and is not tried again. The rule never reads an error.
@@ -488,12 +570,7 @@ async function runTries(ctx, args, schemaFile, paths) {
    * @returns {Promise<{ outcome: 'success'|'failure', result: Record<string, any> }|null>}
    */
   const attempt = async (profile, session = null) => {
-    const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
-    const prompt = await renderPrompt(ctx, args, {}, { paths, profile: entry });
-    const ended = await runSession(ctx, { profile, prompt, schema: schemaFile, mode, session, paths, effort });
-    ctx.stage((/** @type {import('../store/write.js').Writer} */ w) =>
-      w.usage(ctx.id, { at: now(), step: ctx.box, agent: profile, ...ended.usage }),
-    );
+    const ended = await boxSession(ctx, args, schemaFile, paths, { profile, session, view: {} });
     // A `failure` is a result too: it ends the step and never moves on.
     if (ended.outcome !== null)
       return { outcome: ended.outcome, result: /** @type {Record<string, any>} */ (ended.result) };
@@ -546,8 +623,9 @@ const filesOf = (value) => (typeof value === 'string' ? [value] : Object.values(
  * file that does not exist, and each fault that a profile's adapter gives
  * (`faults`), so a missing program is a fault at start (F-154 D2, D-479).
  * A box with a `result` kind also gets one for each place of its outcome
- * schema that the kind needs and the schema lacks, and each fault of its
- * other arguments (F-142 D2, `results.js`).
+ * schema that the kind needs and the schema lacks, each fault of the schema
+ * that the kind refuses, and each fault of its other arguments (F-142 D2,
+ * `results.js`).
  * Each is at the box's file and path, once. `start.js` calls it right after
  * `buildFlowSet`.
  * @param {Configuration} config
@@ -578,6 +656,7 @@ export function checkAgentBoxes(config, flowSet) {
           for (const at of lacks(outcome.schema, kind.needs)) {
             add(`the schema file config/schemas/${name} has no ${at}, which result: ${args.result} needs`);
           }
+          for (const fault of kind.schemaFaults(outcome.schema)) add(`the schema file config/schemas/${name} ${fault}`);
         }
       }
       if (kind !== undefined) for (const fault of kind.faults(args, flowSet)) add(fault);

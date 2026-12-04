@@ -156,6 +156,46 @@ test('checkAgentBoxes names a result: findings box whose schema lacks what the k
   ]);
 });
 
+/** An outcome schema whose answers have the properties `answer`. */
+const answersSchema = (/** @type {Record<string, unknown>} */ answer) =>
+  JSON.stringify({
+    type: 'object',
+    required: ['outcome'],
+    properties: {
+      outcome: { enum: ['success', 'failure'] },
+      answers: { type: 'array', items: { type: 'object', properties: answer } },
+    },
+  });
+
+test('checkAgentBoxes names a result: answers box whose answers lack an id, an answer enum or a reason, or allow deferred', () => {
+  const full = { id: { type: 'string' }, answer: { enum: ['fixed', 'rejected'] }, reason: { type: 'string' } };
+  const { id: _id, ...noId } = full;
+  const files = {
+    'config/schemas/full.json': answersSchema(full),
+    'config/schemas/plain.json': answersSchema({ ...noId, answer: { type: 'string' } }),
+    'config/schemas/defers.json': answersSchema({ ...full, answer: { enum: ['open', 'deferred'] } }),
+  };
+  /** The result-kind faults of the story box `work` with the schema file `schema`. */
+  const faults = (/** @type {string} */ schema) => {
+    const box = `{ agents: [replay], prompt: work.md, schema: ${schema}, mode: headless, result: answers }`;
+    const { config, flowSet } = engineBacklog(story(box), undefined, { ...UTOP_STEPS, agent }, files);
+    return checkAgentBoxes(config, flowSet)
+      .filter(({ path }) => path === '/flows/story/steps/work')
+      .map(({ message }) => message)
+      .filter((message) => !message.startsWith('the profile') && !message.startsWith('the prompt file'));
+  };
+  assert.deepEqual(faults('full.json'), []);
+  assert.deepEqual(faults('plain.json'), [
+    'the schema file config/schemas/plain.json has no /properties/answers/items/properties/id, which result: answers needs',
+    'the schema file config/schemas/plain.json has no /properties/answers/items/properties/answer/enum, ' +
+      'which result: answers needs',
+  ]);
+  assert.deepEqual(faults('defers.json'), [
+    "the schema file config/schemas/defers.json allows the answer 'deferred' at " +
+      '/properties/answers/items/properties/answer/enum, and only the operator defers a finding (bl defer)',
+  ]);
+});
+
 test('the with schema takes a result of RESULT_KINDS only', () => {
   const lines = (/** @type {string} */ result) =>
     faultLines(story(`{ agents: [replay], prompt: p.md, schema: s.json, mode: headless, result: ${result} }`), {
