@@ -249,29 +249,7 @@ test("worktree_clean() and worktree_unchanged() as post-conditions of an agent b
 });
 
 // ---- the result kind findings (F-142 D2, D3, Decisions A3 and A4) ----
-
-/** An outcome schema of a review pass: an outcome and findings with a category enum. */
-const REVIEW_FINDINGS = JSON.stringify({
-  type: 'object',
-  required: ['outcome', 'findings'],
-  additionalProperties: false,
-  properties: {
-    outcome: { enum: ['success', 'failure'] },
-    findings: {
-      type: 'array',
-      items: {
-        type: 'object',
-        required: ['category', 'text', 'file'],
-        additionalProperties: false,
-        properties: {
-          category: { enum: ['Must fix', 'Should fix', 'Nit'] },
-          text: { type: 'string' },
-          file: { type: 'string' },
-        },
-      },
-    },
-  },
-});
+// Every fixture backlog has the result-kind schemas of next/test/fixtures/schemas/ (`AGENT_FILES`).
 
 /** The `with:` of a findings box whose round counter is `self_rounds`. */
 const FINDINGS_BOX =
@@ -296,7 +274,6 @@ test("a result: findings box commits the session's findings with the next ids of
   ).replace('  task:', '  feature:');
   const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
     'config/prompts/work.md': 'Work {{item_id}}\n',
-    'config/schemas/review-findings.json': REVIEW_FINDINGS,
   });
   const ctx = { ...base, bl: async (/** @type {string} */ line) => `[${line}]` };
   const [id] = await createItems(ctx, [{ type: 'feature', state: ROUND_2 }]);
@@ -341,10 +318,7 @@ test("a result: findings box commits the session's findings with the next ids of
 
 test('a result: findings box whose writes cannot be made ends with failure and the error as its note, and writes no findings', async () => {
   // A task is in no work unit, so its findings have nowhere to go.
-  const { ctx, id } = await task(FINDINGS_BOX, {
-    files: { 'config/schemas/review-findings.json': REVIEW_FINDINGS },
-    state: ROUND_2,
-  });
+  const { ctx, id } = await task(FINDINGS_BOX, { state: ROUND_2 });
   const { value: result, chunks } = await stderrOfAsync(() => run(ctx, id, script('Work', TWO_FINDINGS)));
   assert.deepEqual(result, { ended: 'stop', status: 'superseded', outcome: 'failure' });
   assert.deepEqual(chunks, [`first: ${id} has no work unit to hold its findings\n`]);
@@ -353,25 +327,6 @@ test('a result: findings box whose writes cannot be made ends with failure and t
 });
 
 // ---- the result kind answers, and one resume for unanswered ids (F-142 D3, the F-156 note) ----
-
-/** An outcome schema of `fix`: an outcome and answers whose `answer` is `fixed` or `rejected`. */
-const FIX_ANSWERS = JSON.stringify({
-  type: 'object',
-  required: ['outcome', 'answers'],
-  additionalProperties: false,
-  properties: {
-    outcome: { enum: ['success', 'failure'] },
-    answers: {
-      type: 'array',
-      items: {
-        type: 'object',
-        required: ['id', 'answer', 'reason'],
-        additionalProperties: false,
-        properties: { id: { type: 'string' }, answer: { enum: ['fixed', 'rejected'] }, reason: { type: 'string' } },
-      },
-    },
-  },
-});
 
 /** The findings of the unit when the fix box starts: two open, and one fixed in an earlier round. */
 const HELD_FINDINGS = [
@@ -399,7 +354,6 @@ async function fixFeature() {
   const flow = taskFlow(`${box}, after: ['${NO_OPEN_FIX}']`).replace('  task:', '  feature:');
   const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
     'config/prompts/fix.md': 'Fix {{item_id}}{{#unanswered}} unanswered {{.}}{{/unanswered}}\n',
-    'config/schemas/fix.json': FIX_ANSWERS,
   });
   const ctx = { ...base, bl: async (/** @type {string} */ line) => `[${line}]` };
   const [id] = await createItems(ctx, [{ type: 'feature', state: { status: 'draft', run: 'idle' } }]);
@@ -499,31 +453,6 @@ test('a success that leaves R1-2 unanswered resumes the same session once with u
 
 // ---- the result kinds triage and triage_resolution (F-142 D4, Decision A5) ----
 
-/** An outcome schema whose `key` is an array of objects with the string or null properties `names`. */
-const triageSchema = (/** @type {string} */ key, /** @type {string[]} */ names) =>
-  JSON.stringify({
-    type: 'object',
-    required: ['outcome', key],
-    additionalProperties: false,
-    properties: {
-      outcome: { enum: ['success', 'failure'] },
-      [key]: {
-        type: 'array',
-        items: {
-          type: 'object',
-          required: names,
-          additionalProperties: false,
-          properties: Object.fromEntries(
-            names.map((name) => [
-              name,
-              name === 'bullet' ? { type: 'integer', minimum: 1 } : { type: ['string', 'null'] },
-            ]),
-          ),
-        },
-      },
-    },
-  });
-
 /** The Deferred bullets of F-1 when triage starts. */
 const DEFERRED_BULLETS = ['cache the list', 'split the module', 'add a dark theme'];
 
@@ -542,14 +471,6 @@ async function triageFeature(kind) {
   const flow = taskFlow(`${box}${after}`).replace('  task:', '  feature:');
   const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
     'config/prompts/triage.md': 'Triage {{item_id}}\n',
-    'config/schemas/triage.json': triageSchema('proposals', ['bullet', 'choice', 'target', 'reason']),
-    'config/schemas/triage-resolution.json': triageSchema('resolutions', [
-      'bullet',
-      'choice',
-      'target',
-      'title',
-      'reason',
-    ]),
     'config/items/feature.yaml': 'dir: features\nsections:\n  - { name: Deferred, initial: None. }\n',
     'config/items/story.yaml': [
       'dir: stories',
