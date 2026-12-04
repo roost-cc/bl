@@ -20,7 +20,7 @@ import { existsSync, lstatSync, realpathSync } from 'fs';
 import { join, relative } from 'path';
 import { describeExit, git, gitOut } from '../lib/child.js';
 import { withMainSyncLock } from '../lib/main-sync.js';
-import { gitList, literal } from './paths.js';
+import { gitList, literal, pathsListed } from './paths.js';
 
 /**
  * The keys of bl's commit trailers (history.md, "Commit trailers"): the item,
@@ -91,8 +91,8 @@ function commitLocked(root, paths, message, trailers, checked) {
   // a `git rm` or a `git mv`), and a file in an ignored directory, also a
   // tracked one, unless forced. So it gets the files under `paths` that the
   // index tracks or that are untracked and not ignored, forced: the list holds
-  // no ignored file that git does not track. `git commit` gets every path,
-  // and takes the staged deletions from them.
+  // no ignored file that git does not track. `git commit` gets every path
+  // that the index or `HEAD` holds, and takes the staged deletions from them.
   const files = [
     ...new Set(
       gitList(root, ['ls-files', '-z', '-c', '-o', '--exclude-standard', '--', ...literal(paths)]).split('\0'),
@@ -112,6 +112,10 @@ function commitLocked(root, paths, message, trailers, checked) {
   } else if (failure === null) {
     const parent = headOf(root);
     const added = objectIds(gitOut(root, ['ls-files', '-s', '-z', '--', ...literal(paths)]));
+    // `git commit` refuses a path that neither the index nor `HEAD` holds: a
+    // file staged, never committed and then deleted, which the add took out of
+    // the index. The commit leaves such a path out.
+    const held = pathsListed(root, paths, parent === '' ? [] : ['--with-tree=HEAD']);
     const commit = gitResult(root, [
       'commit',
       '-q',
@@ -119,7 +123,7 @@ function commitLocked(root, paths, message, trailers, checked) {
       message,
       ...trailers.flatMap((t) => ['--trailer', t]),
       '--',
-      ...literal(paths),
+      ...literal(held),
     ]);
     // A commit whose output could not be read back was made all the same:
     // HEAD moved, so it is checked as a commit that succeeded.

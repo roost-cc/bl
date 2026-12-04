@@ -124,16 +124,21 @@ export function oldItemDirs(ctx, item) {
  */
 export function committablePaths(ctx, paths) {
   if (paths.length === 0) return [];
-  const out = gitList(ctx.backlogDir, [
-    'ls-files',
-    '-co',
-    '--exclude-standard',
-    '--with-tree=HEAD',
-    '-z',
-    '--',
-    ...literal(paths),
-  ]);
-  const files = out.split('\0').filter(Boolean);
+  return pathsListed(ctx.backlogDir, paths, ['-co', '--exclude-standard', '--with-tree=HEAD']);
+}
+
+/**
+ * The paths of `paths` under which `git ls-files …args` lists a file, in the
+ * backlog at `root`.
+ * @param {string} root
+ * @param {readonly string[]} paths  backlog-relative, at least one
+ * @param {readonly string[]} args  the options of `git ls-files`
+ * @throws {Error} when git cannot list the files
+ */
+export function pathsListed(root, paths, args) {
+  const files = gitList(root, ['ls-files', '-z', ...args, '--', ...literal(paths)])
+    .split('\0')
+    .filter(Boolean);
   return paths.filter((p) => files.some((f) => within(f, p)));
 }
 

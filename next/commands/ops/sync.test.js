@@ -5,7 +5,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { checkValue } from '../../config/check.js';
@@ -369,6 +369,41 @@ test('sync_commit_renamed_item_leaves_one_directory', async () => {
     { message: new RegExp(`${from}/index.md changed after bl checked it, so bl undid the commit`), code: 'ECHANGED' },
   );
   assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
+test('sync_commit_renamed_item_staged_but_uncommitted', async () => {
+  // A path that only the index holds, and whose files are gone from the disk, has nothing
+  // that git commit can match after the add.
+  for (const how of ['an item directory staged, never committed, then moved', 'a --path file staged, then deleted']) {
+    const { ctx, ids } = await backlog();
+    const [id] = ids;
+    const from = itemDir(ctx, id).path;
+    const to = from.replace(/-[^/]*$/, '-renamed');
+    let paths = [];
+    if (how.startsWith('an item')) {
+      // Drop the item's commit, here and in origin, and keep its index entries; then move its directory.
+      git(ctx.backlogDir, 'reset', '-q', '--soft', 'HEAD~1');
+      git(ctx.backlogDir, 'push', '-q', '-f', 'origin', 'HEAD:main');
+      renameSync(join(ctx.backlogDir, from), join(ctx.backlogDir, to));
+    } else {
+      edit(ctx, documentOf(ctx, id));
+      writeFileSync(join(ctx.backlogDir, 'docs/new.md'), '# new\n');
+      git(ctx.backlogDir, 'add', 'docs/new.md');
+      rmSync(join(ctx.backlogDir, 'docs/new.md'));
+      paths = ['--path', 'docs/new.md'];
+    }
+    const { result } = await run(ctx, 'sync', '--commit', '-m', how, '--item', id, ...paths);
+    assert.equal(result.commit, head(ctx.backlogDir), how);
+    const dir = how.startsWith('an item') ? to : from;
+    assert.deepEqual(
+      git(ctx.backlogDir, 'ls-tree', '-r', '--name-only', 'HEAD', '--', 'stories', 'docs')
+        .split('\n')
+        .filter((f) => !f.startsWith(`${dir}/`)),
+      ['docs/a.md', 'docs/b.md'],
+      `${how}: HEAD holds the item's one directory and no other new file`,
+    );
+    assert.equal(git(ctx.backlogDir, 'status', '--porcelain', '--', 'stories', 'docs'), '', `${how}: nothing is left`);
+  }
 });
 
 test('sync_commit_refuses_item_changed_after_check', async () => {
