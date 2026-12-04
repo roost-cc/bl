@@ -246,6 +246,48 @@ test('commit_rejects_hook_changes_to_tabbed_paths', async () => {
   }
 });
 
+test('commit_rejects_hook_recreated_deletion', async () => {
+  /** [name, the paths, the file the hook makes, the checked texts, whether the commit must be undone] */
+  const CASES = [
+    ['a staged deletion, through its file path', ['d/gone.md'], 'd/gone.md', [['d/gone.md', null]], true],
+    ['a staged deletion, through its directory', ['d'], 'd/gone.md', [], true],
+    ['a new file under a directory path', ['d'], 'd/new.md', [], true],
+    ['a new file that a file path names', ['d/keep.md', 'd/new.md'], 'd/new.md', [['d/new.md', null]], true],
+    ['an ignored new file under a directory path', ['d'], 'd/new.log', [], true],
+    ['a new file outside the paths', ['d'], 'e.md', [], false],
+    ['no file: an ignored file that was there before stays', ['d'], '', [], false],
+  ];
+  for (const [name, paths, made, checked, undone] of CASES) {
+    const root = backlog();
+    mkdirSync(join(root, 'd'));
+    writeFileSync(join(root, '.gitignore'), '*.log\n');
+    writeFileSync(join(root, 'd', 'keep.md'), 'keep\n');
+    writeFileSync(join(root, 'd', 'gone.md'), 'gone\n');
+    git(root, 'add', '.');
+    git(root, 'commit', '-q', '-m', 'd');
+    git(root, 'rm', '-q', 'd/gone.md');
+    writeFileSync(join(root, 'd', 'keep.md'), 'keep2\n');
+    writeFileSync(join(root, 'd', 'old.log'), 'old\n');
+    const script = made === '' ? 'true' : `printf 'hook\\n' > ${made}`;
+    writeFileSync(join(root, '.git', 'hooks', 'pre-commit'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    const head = git(root, 'rev-parse', 'HEAD');
+    const index = git(root, 'ls-files', '-s');
+    const commit = commitPaths(root, paths, 'm', [], new Map(checked));
+    if (!undone) {
+      assert.equal(await commit, git(root, 'rev-parse', 'HEAD'), name);
+      assert.notEqual(git(root, 'rev-parse', 'HEAD'), head, name);
+      continue;
+    }
+    await assert.rejects(
+      commit,
+      { message: `backlog commit failed: a commit hook changed ${made} after bl wrote it, so bl undid the commit` },
+      name,
+    );
+    assert.equal(git(root, 'rev-parse', 'HEAD'), head, name);
+    assert.equal(git(root, 'ls-files', '-s'), index, name);
+  }
+});
+
 test('commitPaths and its undo keep a file name that starts with a space', async () => {
   for (const hook of ['exit 0', 'exit 1']) {
     const root = backlog();

@@ -149,7 +149,7 @@ function commitAdded(root, paths, message, trailers, checked) {
     const res = checkCommit(root, paths, null, checked);
     return 'head' in res ? { head: null } : res;
   }
-  const added = objectIds(indexOf(root, paths));
+  const added = { ids: objectIds(indexOf(root, paths)), untracked: untrackedOf(root, paths) };
   const commit = gitResult(root, [
     'commit',
     '-q',
@@ -257,7 +257,7 @@ function refusals(root, paths, index, intents) {
  * failure too, so no unchecked commit stays.
  * @param {string} root
  * @param {readonly string[]} paths
- * @param {Map<string, string|undefined> | null} added
+ * @param {Staged | null} added
  * @param {ReadonlyMap<string, string|null>} checked
  * @returns {{ head: string } | { why: string, code?: string }}
  */
@@ -322,19 +322,38 @@ const objectIds = (out) =>
   new Map(entriesOf(out).map(({ info, path }) => [path, info.find((word) => /^[0-9a-f]{40,64}$/.test(word))]));
 
 /**
+ * What `git add` left under `paths` before the commit: `ids`, each file of
+ * the index → its object, and `untracked`, the files on disk that the index
+ * does not track, ignored ones too.
+ * @typedef {{ ids: Map<string, string|undefined>, untracked: Set<string> }} Staged
+ */
+
+/** The files under `paths` on disk that the index does not track, ignored ones too. */
+const untrackedOf = (/** @type {string} */ root, /** @type {readonly string[]} */ paths) =>
+  new Set(
+    gitList(root, ['ls-files', '-z', '-o', '--', ...literal(paths)])
+      .split('\0')
+      .filter(Boolean),
+  );
+
+/**
  * The files under `paths` of a commit just made that a commit hook changed:
- * the commit holds another object than `added` (what `git add` staged), or
- * the file differs from the commit. A path may be a directory: the files are
- * compared one by one (`ls-tree -r`), as `ls-files` lists them.
+ * the commit holds another object than `added` (what `git add` staged), the
+ * file differs from the commit, or the file is on disk, untracked, and was
+ * not before the commit (a file the hook made, also one whose deletion the
+ * commit holds). A path may be a directory: the files are compared one by one
+ * (`ls-tree -r`), as `ls-files` lists them.
  * @param {string} root
  * @param {readonly string[]} paths
- * @param {Map<string, string|undefined>} added
+ * @param {Staged} added
  */
 function hookChanges(root, paths, added) {
   const committed = objectIds(gitOut(root, ['ls-tree', '-r', '-z', 'HEAD', '--', ...literal(paths)]));
   const live = gitOut(root, ['diff', '--name-only', '-z', 'HEAD', '--', ...literal(paths)]).split('\0');
-  const files = [...new Set([...added.keys(), ...committed.keys()])];
-  return files.filter((file) => committed.get(file) !== added.get(file) || live.includes(file));
+  const files = [...new Set([...added.ids.keys(), ...committed.keys()])];
+  const made = [...untrackedOf(root, paths)].filter((file) => !added.untracked.has(file));
+  const changed = files.filter((file) => committed.get(file) !== added.ids.get(file) || live.includes(file));
+  return [...new Set([...changed, ...made])];
 }
 
 /**
