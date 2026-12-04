@@ -316,9 +316,6 @@ const itemPlaces = (key, names) =>
     })),
   );
 
-/** The target of a proposal or a resolution, after the choice and a space, or nothing for `null`. */
-const toTarget = (/** @type {string|null} */ target) => (target === null ? '' : ` ${target}`);
-
 /** @type {ResultKind} */
 const triage = Object.freeze({
   needs: itemPlaces('proposals', ['bullet', 'choice', 'target', 'reason']),
@@ -329,7 +326,8 @@ const triage = Object.freeze({
     const proposals = result.proposals ?? [];
     const lines = proposals.map((proposal) => {
       const { text } = bulletOf(ctx, args, proposal);
-      return `- ${proposal.bullet}: ${text} → ${proposal.choice}${toTarget(proposal.target)}: ${proposal.reason}\n`;
+      const target = proposal.target === null ? '' : ` ${proposal.target}`;
+      return `- ${proposal.bullet}: ${text} → ${proposal.choice}${target}: ${proposal.reason}\n`;
     });
     const unit = proposals.length === 0 ? null : unitOf(ctx);
     return {
