@@ -88,7 +88,7 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
 function commitLocked(root, paths, message, trailers, checked) {
   const refused = refusals(root, paths);
   if (refused.length > 0) throw new Error(`backlog commit failed: ${refused.join('; ')}`);
-  const index = gitOut(root, ['ls-files', '-s', '-z', '--', ...literal(paths)]);
+  const index = indexOf(root, paths);
   const intents = intentsToAdd(root, paths);
   // `git add` refuses a path that holds only a staged deletion (the source of
   // a `git rm` or a `git mv`), and a file in an ignored directory, also a
@@ -104,45 +104,16 @@ function commitLocked(root, paths, message, trailers, checked) {
   const add =
     files.length === 0 ? { status: 0, error: undefined } : gitResult(root, ['add', '-f', '--', ...literal(files)]);
   // A git add that did not start staged nothing: its error goes up as it is.
-  if (add.error && gitOut(root, ['ls-files', '-s', '-z', '--', ...literal(paths)]) === index) throw add.error;
-  /** @type {{ why: string, code?: string } | null} */
-  let failure = add.status === 0 ? null : { why: describeExit(add, 'git add') };
-  if (failure === null && git(root, ['diff', '--cached', '--quiet', '--', ...literal(paths)]).status === 0) {
-    // No commit: `HEAD` must still hold what the caller checked.
-    const res = checkCommit(root, paths, null, checked);
-    if ('head' in res) return null;
-    failure = res;
-  } else if (failure === null) {
-    const parent = headOf(root);
-    const added = objectIds(gitOut(root, ['ls-files', '-s', '-z', '--', ...literal(paths)]));
-    // `git commit` refuses a path that neither the index nor `HEAD` holds: a
-    // file staged, never committed and then deleted, which the add took out of
-    // the index. The commit leaves such a path out.
-    const held = pathsListed(root, paths, parent === '' ? [] : ['--with-tree=HEAD']);
-    const commit = gitResult(root, [
-      'commit',
-      '-q',
-      '-m',
-      message,
-      ...trailers.flatMap((t) => ['--trailer', t]),
-      '--',
-      ...literal(held),
-    ]);
-    // A commit whose output could not be read back was made all the same:
-    // HEAD moved, so it is checked as a commit that succeeded.
-    if (commit.status !== 0 && headOf(root) === parent) failure = { why: describeExit(commit, 'git commit') };
-    else {
-      const res = checkCommit(root, paths, added, checked);
-      if ('head' in res) return res.head;
-      failure = res;
-      try {
-        const made = gitOut(root, ['rev-parse', 'HEAD']);
-        gitOut(root, parent === '' ? ['update-ref', '-d', 'HEAD', made] : ['update-ref', 'HEAD', parent, made]);
-        failure.why += ', so bl undid the commit';
-      } catch (e) {
-        failure.why += `, and bl could not undo the commit: ${e.message}`;
-      }
-    }
+  if (add.error && indexUnchanged(root, paths, index)) throw add.error;
+  /** @type {{ why: string, code?: string }} */
+  let failure;
+  try {
+    const res = add.status === 0 ? commitAdded(root, paths, message, trailers, checked) : null;
+    if (res !== null && 'head' in res) return res.head;
+    failure = res ?? { why: describeExit(add, 'git add') };
+  } catch (e) {
+    // A git query after the add failed: the index entries go back all the same.
+    failure = { why: /** @type {Error} */ (e).message };
   }
   let undo = '';
   try {
@@ -152,6 +123,81 @@ function commitLocked(root, paths, message, trailers, checked) {
   }
   const error = new Error(`backlog commit failed: ${failure.why}${undo}`);
   throw failure.code === undefined ? error : Object.assign(error, { code: failure.code });
+}
+
+/**
+ * The commit of what `git add` staged under `paths`: `{ head }`, the new
+ * commit, or null when there was nothing to commit, else why it failed. A git
+ * query that fails throws; the caller then puts the index entries back.
+ * @param {string} root
+ * @param {readonly string[]} paths
+ * @param {string} message
+ * @param {readonly string[]} trailers
+ * @param {ReadonlyMap<string, string|null>} checked
+ * @returns {{ head: string|null } | { why: string, code?: string }}
+ */
+function commitAdded(root, paths, message, trailers, checked) {
+  const parent = headOf(root);
+  // `git commit` refuses a path that neither the index nor `HEAD` holds: a
+  // file staged, never committed and then deleted, which the add took out of
+  // the index. The commit leaves such a path out. With no path left, `git
+  // commit` would commit the whole index, so there is nothing to commit.
+  const held = pathsListed(root, paths, parent === '' ? [] : ['--with-tree=HEAD']);
+  if (held.length === 0 || gitAnswer(root, ['diff', '--cached', '--quiet', '--', ...literal(held)]).status === 0) {
+    // No commit: `HEAD` must still hold what the caller checked.
+    const res = checkCommit(root, paths, null, checked);
+    return 'head' in res ? { head: null } : res;
+  }
+  const added = objectIds(indexOf(root, paths));
+  const commit = gitResult(root, [
+    'commit',
+    '-q',
+    '-m',
+    message,
+    ...trailers.flatMap((t) => ['--trailer', t]),
+    '--',
+    ...literal(held),
+  ]);
+  // A commit whose output could not be read back was made all the same:
+  // HEAD moved, so it is checked as a commit that succeeded.
+  if (commit.status !== 0 && headOf(root) === parent) return { why: describeExit(commit, 'git commit') };
+  const res = checkCommit(root, paths, added, checked);
+  if ('head' in res) return res;
+  try {
+    const made = gitOut(root, ['rev-parse', 'HEAD']);
+    gitOut(root, parent === '' ? ['update-ref', '-d', 'HEAD', made] : ['update-ref', 'HEAD', parent, made]);
+    res.why += ', so bl undid the commit';
+  } catch (e) {
+    res.why += `, and bl could not undo the commit: ${e.message}`;
+  }
+  return res;
+}
+
+/** The index entries under `paths`: `git ls-files -s -z` output. */
+const indexOf = (/** @type {string} */ root, /** @type {readonly string[]} */ paths) =>
+  gitOut(root, ['ls-files', '-s', '-z', '--', ...literal(paths)]);
+
+/** Whether the index entries under `paths` are still `index`; false when git cannot list them. */
+function indexUnchanged(/** @type {string} */ root, /** @type {readonly string[]} */ paths, index) {
+  try {
+    return indexOf(root, paths) === index;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The exit status of `git …args`, a query that answers with exit 0 or 1
+ * (such as `diff --quiet` or `check-ignore`); throws when it ends any other way.
+ * @param {string} root
+ * @param {readonly string[]} args
+ * @param {import('../lib/child.js').ChildOptions} [opts]
+ * @returns {{ status: 0|1, stdout: string }}
+ */
+function gitAnswer(root, args, opts) {
+  const r = git(root, args, opts);
+  if (r.error || (r.status !== 0 && r.status !== 1)) throw new Error(describeExit(r, `git ${args[0]}`));
+  return { status: r.status, stdout: String(r.stdout ?? '') };
 }
 
 /**
@@ -227,8 +273,12 @@ function gitResult(root, args) {
   }
 }
 
+/** The object that `rev` names in `root`, or `''` when it names none; throws when git fails. */
+const objectOf = (/** @type {string} */ root, /** @type {string} */ rev) =>
+  gitAnswer(root, ['rev-parse', '-q', '--verify', rev]).stdout.trim();
+
 /** The commit `HEAD` names in `root`, or `''` before the first commit. */
-const headOf = (root) => git(root, ['rev-parse', '-q', '--verify', 'HEAD']).stdout.trim();
+const headOf = (/** @type {string} */ root) => objectOf(root, 'HEAD');
 
 /**
  * Each path → its object id, from `git ls-files -s -z` or `git ls-tree -z`
@@ -281,15 +331,15 @@ function hookChanges(root, paths, added) {
 function notAsChecked(root, checked) {
   const files = [...checked.keys()];
   if (files.length === 0) return [];
-  const ignore = git(root, ['check-ignore', '-z', '--stdin'], stdin(files.join('\0')));
   // check-ignore exits 1 when it finds no ignored path.
-  if (ignore.status !== 0 && ignore.status !== 1) throw new Error(describeExit(ignore, 'git check-ignore'));
-  const ignored = new Set(String(ignore.stdout ?? '').split('\0'));
+  const ignored = new Set(
+    gitAnswer(root, ['check-ignore', '-z', '--stdin'], stdin(files.join('\0'))).stdout.split('\0'),
+  );
   return files.flatMap((file) => {
     if (ignored.has(file)) return [];
     const text = checked.get(file) ?? null;
     const at = resolved(root, file);
-    const committed = git(root, ['rev-parse', '-q', '--verify', `HEAD:${at}`]).stdout.trim();
+    const committed = objectOf(root, `HEAD:${at}`);
     if (text === null) return committed === '' ? [] : [file];
     if (committed === gitOut(root, ['hash-object', `--path=${at}`, '--stdin'], stdin(text))) return [];
     if (committed === '') return [file];

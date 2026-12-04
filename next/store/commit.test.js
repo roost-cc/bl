@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
 import { withRecorder } from '../lib/command-history.js';
 import { withEnv } from '../test/helpers/env.js';
-import { git, gitBefore, initRepo } from '../test/helpers/git.js';
+import { git, gitBefore, initRepo, REAL_GIT } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { commitPaths } from './commit.js';
 
@@ -202,6 +202,79 @@ test('post_commit_check_error_undoes_commit', async () => {
     assert.equal(git(root, 'rev-parse', 'HEAD'), head, name);
     assert.equal(git(root, 'diff', '--cached', '--name-only'), '', `${name}: the index is back`);
     assert.equal(readFileSync(join(root, 'a.md'), 'utf8'), text, name);
+  }
+});
+
+/** A fake git that runs the real git (`$R`), then the shell line `after` when its first argument is `command`. */
+function gitAfter(command, after) {
+  const bin = mkTempDir('bl-git-after-');
+  const script = `#!/bin/sh\nR=${JSON.stringify(REAL_GIT)}\nif [ "$1" = ${JSON.stringify(command)} ]; then "$R" "$@"; s=$?; ${after}; exit $s; fi\nexec "$R" "$@"\n`;
+  writeFileSync(join(bin, 'git'), script, { mode: 0o755 });
+  return bin;
+}
+
+test('commit_never_runs_without_a_pathspec', async () => {
+  /** [name, set up the paths, the paths, the fake git] */
+  const CASES = [
+    [
+      'another git process unstages the only path after git diff --cached',
+      (/** @type {string} */ r) => (writeFileSync(join(r, 'new.md'), 'n\n'), git(r, 'add', 'new.md')),
+      ['new.md'],
+      () => gitAfter('diff', '[ "$2" = --cached ] && "$R" rm -q --cached new.md'),
+    ],
+    [
+      'git diff --cached fails for a directory that holds only an ignored file',
+      (/** @type {string} */ r) => (
+        fs.appendFileSync(join(r, '.git', 'info', 'exclude'), 'logs/\n'),
+        mkdirSync(join(r, 'logs')),
+        writeFileSync(join(r, 'logs/x.log'), 'x\n')
+      ),
+      ['logs'],
+      () => gitBefore('diff', '[ "$2" = --cached ] && { echo injected >&2; exit 128; }'),
+    ],
+  ];
+  for (const [name, setUp, paths, fake] of CASES) {
+    const root = backlog();
+    setUp(root);
+    // The operator's staged edit, which only the whole index would commit.
+    writeFileSync(join(root, 'b.md'), 'operator\n');
+    git(root, 'add', 'b.md');
+    const head = git(root, 'rev-parse', 'HEAD');
+    const bin = fake();
+    await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => commitPaths(root, paths, 'm', [])).catch(() => {});
+    assert.equal(git(root, 'rev-parse', 'HEAD'), head, name);
+    assert.equal(git(root, 'show', ':b.md'), 'operator', `${name}: b.md stays staged`);
+  }
+});
+
+test('failed_query_after_add_restores_index', async () => {
+  const count = join(mkTempDir('bl-git-count-'), 'n');
+  /** The shell line that fails the `n`th call whose arguments match the shell `case` pattern `args`. */
+  const failCall = (/** @type {string} */ args, /** @type {number} */ n) =>
+    `case "$*" in ${args}) echo x >> ${count}; [ "$(wc -l < ${count})" -eq ${n} ] && { echo injected >&2; exit 128; };; esac`;
+  /** [name, the git command, the shell line before it, a pre-commit hook that fails] */
+  const CASES = [
+    ['the listing of the paths that the index or HEAD holds', 'ls-files', failCall('*--with-tree=HEAD*', 1)],
+    ['the second listing of the index entries', 'ls-files', failCall('"ls-files -s"*', 2)],
+    ['git diff --cached', 'diff', failCall('"diff --cached"*', 1)],
+    ['the read of HEAD after a failed commit', 'rev-parse', failCall('"rev-parse -q --verify HEAD"', 2), true],
+  ];
+  for (const [name, command, before, hook] of CASES) {
+    writeFileSync(count, '');
+    const root = backlog();
+    if (hook) writeFileSync(join(root, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    writeFileSync(join(root, 'a.md'), 'a2\n');
+    writeFileSync(join(root, 'b.md'), 'operator\n');
+    git(root, 'add', 'b.md');
+    const state = () => ({ head: git(root, 'rev-parse', 'HEAD'), index: git(root, 'ls-files', '-s') });
+    const start = state();
+    const bin = gitBefore(command, before);
+    await assert.rejects(
+      withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => commitPaths(root, ['a.md'], 'm', [])),
+      { message: /^backlog commit failed: .*injected/s },
+      name,
+    );
+    assert.deepEqual(state(), start, name);
   }
 });
 
