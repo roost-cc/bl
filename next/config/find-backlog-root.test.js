@@ -19,6 +19,7 @@ import { delimiter, join } from 'path';
 import { MARKER, findBacklogRoot } from './files.js';
 import { KINDS } from './kinds.js';
 import { loadConfiguration } from './load.js';
+import { BACKLOG_STAGES, withBacklogStages } from '../test/helpers/config-fixture.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { withEnv } from '../test/helpers/env.js';
 
@@ -217,10 +218,15 @@ test('BL_BACKLOG_DIR naming a backlog wins over a nearer one', () => {
 
 test("the marker that findBacklogRoot reads is the backlog kind's shop file, so the load reads the file the walk found", () => {
   const root = mkTempDir('bl-find-');
-  backlogAt(root, 'b', 'color_scheme: mocha\nlanguage: en\nrepos: { utop: {} }\n');
+  backlogAt(root, 'b', withBacklogStages('color_scheme: mocha\nlanguage: en\nrepos: { utop: {} }\n'));
   const found = findBacklogRoot(root);
   const kinds = KINDS.filter((kind) => kind.name === 'backlog');
   const config = loadConfiguration({ backlogDir: found, operatorDir: join(found, 'no-operator'), kinds });
-  assert.deepEqual(config.scope('utop'), { color_scheme: 'mocha', language: 'en', repos: { utop: {} } });
+  assert.deepEqual(config.scope('utop'), {
+    color_scheme: 'mocha',
+    language: 'en',
+    repos: { utop: {} },
+    plugin_registry: { stages: BACKLOG_STAGES },
+  });
   assert.equal(KINDS.find((kind) => kind.name === 'backlog')?.shop, MARKER);
 });

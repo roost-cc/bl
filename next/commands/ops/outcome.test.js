@@ -5,15 +5,19 @@ import { hostname } from 'os';
 import { join, sep } from 'path';
 import { STEPS } from '../../engine/flow-set.js';
 import { holderOf } from '../../lib/kernel-lock.js';
-import { itemLockPath } from '../../lib/lock.js';
+import { itemLockPath, LOCK_FILE } from '../../lib/lock.js';
+import { mainSyncLockPath } from '../../lib/main-sync.js';
 import { itemDir } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { withEnv } from '../../test/helpers/env.js';
+import { fakeSsh } from '../../test/helpers/fake-ssh.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
-import { git } from '../../test/helpers/git.js';
+import { git, withOrigin } from '../../test/helpers/git.js';
 import { holdLockInChild } from '../../test/helpers/hold-lock.js';
 import { recorder } from '../../test/helpers/streams.js';
 import { recordingWake, suspending } from '../../test/helpers/suspending.js';
+import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { waitUntil } from '../../test/helpers/wait-until.js';
 import { dispatch } from '../dispatch.js';
 import { writeOutput } from '../output.js';
@@ -94,6 +98,22 @@ test('bl-next outcome with no note writes an entry with no note', async () => {
   const done = /** @type {import('../dispatch.js').Run} */ (await outcome(ctx, id, 'failure'));
   const { at, ...entry } = /** @type {any} */ (done.result);
   assert.deepEqual(entry, { event: 'outcome', box: 'wait_implement', outcome: 'failure', by: 'operator' });
+});
+
+test('bl-next outcome pushes its commit with neither the backlog lock nor the main sync lock held (F-153 Decision A5)', async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
+  const { origin } = withOrigin(ctx.backlogDir);
+  git(ctx.backlogDir, 'remote', 'set-url', 'origin', `ssh://fakehost${origin}`);
+  // The push is held open in the fake ssh while it asks, from a process of its own, who holds each lock.
+  const ssh = fakeSsh(join(mkTempDir('bl-outcome-ssh-'), 'bin'), {
+    probe: [join(ctx.backlogDir, LOCK_FILE), mainSyncLockPath(ctx.backlogDir)],
+  });
+  await withEnv({ GIT_SSH_COMMAND: ssh.command }, () => outcome(ctx, id, 'success'));
+  const lines = ssh.log().filter((line) => !/ -G /.test(line));
+  assert.match(lines[0], / fakehost git-receive-pack /);
+  assert.deepEqual(JSON.parse(lines[1]), [null, null], 'neither lock is held during the push');
+  assert.equal(git(origin, 'rev-parse', 'main'), head(ctx));
 });
 
 test('bl-next outcome refuses an outcome other than success and failure, with no commit', async () => {

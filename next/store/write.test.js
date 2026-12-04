@@ -6,8 +6,13 @@ import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { _hooks } from '../lib/atomic-write.js';
-import { git, initRepo } from '../test/helpers/git.js';
+import { withEnv } from '../test/helpers/env.js';
+import { fakeSsh } from '../test/helpers/fake-ssh.js';
+import { git, gitBefore, initRepo, withOrigin } from '../test/helpers/git.js';
 import { recording } from '../test/helpers/recording.js';
+import { stderrOfAsync } from '../test/helpers/streams.js';
+import { LOCK_FILE } from '../lib/lock.js';
+import { mainSyncLockPath } from '../lib/main-sync.js';
 import { StoreCheckError, storeWrite } from './write.js';
 
 const STORY = [
@@ -111,6 +116,45 @@ test("a section write commits only the item's index.md, with the caller's messag
   assert.deepEqual(status(ctx), [' M notes.md', '?? loose.md']);
 });
 
+test('a store write whose file another writer changes as git add starts makes no commit', async () => {
+  const ctx = backlog();
+  const before = head(ctx);
+  const bin = gitBefore('add', `printf 'broken\\n' > ${JSON.stringify(join(ctx.backlogDir, S1))}`);
+  await assert.rejects(
+    withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
+      storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
+    ),
+    { message: new RegExp(`${S1} changed after bl checked it, so bl undid the commit`) },
+  );
+  assert.equal(head(ctx), before);
+  assert.equal(read(ctx, S1), 'broken\n', "the other writer's text stays");
+});
+
+test('store_write_reverted_before_add_fails_echanged', async () => {
+  /** [name, the text another writer puts in the file as git add starts] */
+  const CASES = [
+    ['another text: a commit is made, then undone', () => 'broken\n'],
+    ['the text of HEAD: nothing is left to commit', (ctx) => read(ctx, S1)],
+  ];
+  for (const [name, other] of CASES) {
+    const ctx = backlog();
+    const before = head(ctx);
+    const text = other(ctx);
+    const saved = join(mkdtempSync(join(tmpdir(), 'bl-saved-')), 'index.md');
+    writeFileSync(saved, text);
+    const bin = gitBefore('add', `cp ${JSON.stringify(saved)} ${JSON.stringify(join(ctx.backlogDir, S1))}`);
+    await assert.rejects(
+      withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
+        storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
+      ),
+      { message: new RegExp(`${S1} changed after bl checked it`), code: 'ECHANGED' },
+      name,
+    );
+    assert.equal(head(ctx), before, name);
+    assert.equal(read(ctx, S1), text, `${name}: the other writer's text stays`);
+  }
+});
+
 test('the Bl-Item trailers name each changed item once, in id order', async () => {
   const ctx = backlog(storyFiles('stories/S10-ten', 'Ten'));
   await storeWrite(ctx, { message: 'm' }, (w) => {
@@ -137,6 +181,75 @@ test('inside the recorder, the git add and git commit lines name the items the w
     { command: ['add'], items: ['S-1', 'S-2'] },
     { command: ['commit'], items: ['S-1', 'S-2'] },
   ]);
+});
+
+test('a store write in a clone with an origin has pushed its commit when it returns, and prints nothing', async () => {
+  const ctx = backlog();
+  const { origin } = withOrigin(ctx.backlogDir);
+  const { chunks } = await stderrOfAsync(() =>
+    storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
+  );
+  assert.equal(git(origin, 'rev-parse', 'main'), head(ctx));
+  assert.deepEqual(changedIn(ctx, 'HEAD'), [S1]);
+  assert.deepEqual(chunks, []);
+});
+
+test('when the push of a store write fails, it prints one warning, and the commit stays', async () => {
+  const ctx = backlog();
+  const { origin } = withOrigin(ctx.backlogDir);
+  writeFileSync(join(origin, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const before = head(ctx);
+  const { value, chunks } = await stderrOfAsync(() =>
+    storeWrite(ctx, { message: 'm' }, (w) => {
+      w.set('S-1', 'Summary', 'Second.');
+      return 'done';
+    }),
+  );
+  assert.equal(value, 'done');
+  assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), before);
+  assert.deepEqual(changedIn(ctx, 'HEAD'), [S1]);
+  assert.equal(git(origin, 'rev-parse', 'main'), before);
+  assert.equal(chunks.length, 1, chunks.join(''));
+  assert.match(chunks[0], /^warning: backlog commit not pushed \(.*\[remote rejected\].*\); .*push it now: git -C /);
+});
+
+test('a store write in a backlog with no origin remote commits and prints nothing about a push', async () => {
+  const ctx = backlog();
+  const before = head(ctx);
+  const { chunks } = await stderrOfAsync(() =>
+    storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
+  );
+  assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), before);
+  assert.deepEqual(chunks, []);
+});
+
+test('a store write that commits nothing pushes nothing', async () => {
+  const ctx = backlog();
+  const { origin } = withOrigin(ctx.backlogDir);
+  const pushed = head(ctx);
+  // A commit of the operator's that is not pushed yet: a push would carry it.
+  writeFileSync(join(ctx.backlogDir, 'notes.md'), 'by hand\n');
+  git(ctx.backlogDir, 'commit', '-q', '-am', 'by hand');
+  await storeWrite(ctx, { message: 'm' }, () => {});
+  await storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'First.'));
+  assert.equal(git(origin, 'rev-parse', 'main'), pushed);
+});
+
+test('while the push of a store write waits on the network, another process can take the backlog lock and the main sync lock', async () => {
+  const ctx = backlog();
+  const { origin } = withOrigin(ctx.backlogDir);
+  git(ctx.backlogDir, 'remote', 'set-url', 'origin', `ssh://fakehost${origin}`);
+  // The push is held open in the fake ssh while it asks, from a process of its own, who holds each lock.
+  const ssh = fakeSsh(join(mkdtempSync(join(tmpdir(), 'bl-write-ssh-')), 'bin'), {
+    probe: [join(ctx.backlogDir, LOCK_FILE), mainSyncLockPath(ctx.backlogDir)],
+  });
+  await withEnv({ GIT_SSH_COMMAND: ssh.command }, () =>
+    storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
+  );
+  const lines = ssh.log().filter((line) => !/ -G /.test(line));
+  assert.match(lines[0], / fakehost git-receive-pack /);
+  assert.deepEqual(JSON.parse(lines[1]), [null, null], 'neither lock is held during the push');
+  assert.equal(git(origin, 'rev-parse', 'main'), head(ctx));
 });
 
 test('a file with uncommitted edits is committed as the write leaves it, edits included', async () => {
@@ -1035,6 +1148,41 @@ test('a graph write adds each missing graph line to .gitattributes in its commit
 
   await storeWrite(ctx, { message: 'm' }, (w) => w.graph('rank', () => ['F-1']));
   assert.deepEqual(changedIn(ctx, 'HEAD'), ['graphs/rank.json']);
+});
+
+test('store_write_of_ignored_file_fails', async () => {
+  const create = (/** @type {any} */ w) =>
+    w.create('story', 'Gone', { state: DRAFT, attributes: { category: 'bug' }, by: 'operator' });
+  const rank = (/** @type {any} */ w) => w.graph('rank', () => ['S-1']);
+  /** [name, the line of .git/info/exclude, the write, the file git ignores] */
+  const CASES = [
+    ['every file of a w.create', '*-gone/', create, 'stories/S3-gone/index.md'],
+    ['one file of a w.create', 'log.jsonl', create, 'stories/S3-gone/log.jsonl'],
+    ['a usage.jsonl written alone', 'usage.jsonl', (w) => w.usage('T-1', USAGE), 'tasks/T1-one/usage.jsonl'],
+    ['a graph file', 'graphs/', rank, 'graphs/rank.json'],
+    ['.gitattributes', '.gitattributes', rank, '.gitattributes'],
+  ];
+  for (const [name, pattern, write, file] of CASES) {
+    const ctx = backlog(GRAPH_FILES);
+    writeFileSync(join(ctx.backlogDir, '.git', 'info', 'exclude'), `${pattern}\n`);
+    const state = () => ({
+      head: head(ctx),
+      index: git(ctx.backlogDir, 'ls-files', '-s'),
+      files: git(ctx.backlogDir, 'status', '--porcelain', '--ignored', '--untracked-files=all', '--', ':!.bl'),
+    });
+    const before = state();
+    await assert.rejects(
+      storeWrite(ctx, { message: 'm' }, write),
+      {
+        message: new RegExp(
+          `backlog commit failed: .*git ignores ${file.replaceAll('.', '\\.')} and does not track it`,
+        ),
+      },
+      name,
+    );
+    assert.deepEqual(state(), before, name);
+    assert.equal(existsSync(join(ctx.backlogDir, file)), false, name);
+  }
 });
 
 test('graph_name_stays_in_graphs_and_has_merge_attribute', async () => {

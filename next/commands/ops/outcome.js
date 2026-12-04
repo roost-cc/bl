@@ -2,14 +2,16 @@
  * outcome.js — `bl outcome <id> <outcome> [<note>]`: an outcome recorded by
  * hand (F-152 D7; flows.md, "Recording an outcome by hand", D-9).
  *
- * Under the backlog lock, the op reads the item's run state as `bl` reads it
- * (`readRunState`). It must be `active`, `interrupted` or `waiting`, at a box.
+ * The op reads the item's run state as `bl` reads it (`readRunState`). It
+ * must be `active`, `interrupted` or `waiting`, at a box.
  * The op then appends `{ at, event: 'outcome', box, outcome, note, by:
  * 'operator' }` (`recordOutcome`) to the item's log in one store write, with the `Bl-Flow` and
  * `Bl-Step` trailers of the box (`flowWrite`), and gives that entry as its
  * record (D-462). It writes nothing in `.bl/`. The store write reads the run
- * state again: when a store write that this process queued before it changed
- * the run state, the op refuses and writes nothing.
+ * state again under the backlog lock: when a store write of this process or
+ * another one changed the run state in between, the op refuses and writes
+ * nothing. The op holds no lock of its own, so the store write pushes its
+ * commit with no lock held (F-153 Decision A5).
  *
  * The commit changes the `HEAD` reflog, so a process suspended at a `wait`
  * box wakes and follows the outcome's arrow (F-152 D5). A process whose step
@@ -21,7 +23,6 @@ import { OUTCOMES } from '../../engine/flow-set.js';
 import { recordOutcome } from '../../engine/outcome.js';
 import { parseRun, readRunState } from '../../engine/run-state.js';
 import { flowWrite } from '../../engine/runner.js';
-import { withLock } from '../../lib/lock.js';
 import { readState } from '../../store/item-json.js';
 import { existingItem } from '../../store/items.js';
 import LOG_ENTRY_SCHEMA from '../../store/schemas/log-entry.schema.json' with { type: 'json' };
@@ -52,15 +53,13 @@ export const outcome = {
       }
       return { run, box };
     };
-    return withLock(ctx.backlogDir, async () => {
-      // The commit message and trailer name the box, so the box is read before the store write.
-      const { run, box } = atBox();
-      return await flowWrite(ctx, item.type, `${item.id}: ${box} ${name} (bl outcome)`, box, (w) => {
-        // A store write that this process queued before this one may have changed the run state.
-        const again = atBox().run;
-        if (again !== run) throw new Error(`${item.id}: the run state changed to ${again}; no outcome is recorded`);
-        return recordOutcome(w, item.id, box, /** @type {string} */ (name), /** @type {string|null} */ (note));
-      });
+    // The commit message and trailer name the box, so the box is read before the store write.
+    const { run, box } = atBox();
+    return await flowWrite(ctx, item.type, `${item.id}: ${box} ${name} (bl outcome)`, box, (w) => {
+      // A store write of this process or another one may have changed the run state since.
+      const again = atBox().run;
+      if (again !== run) throw new Error(`${item.id}: the run state changed to ${again}; no outcome is recorded`);
+      return recordOutcome(w, item.id, box, /** @type {string} */ (name), /** @type {string|null} */ (note));
     });
   },
 };

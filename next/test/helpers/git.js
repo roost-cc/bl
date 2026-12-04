@@ -74,6 +74,54 @@ export function cloneRepo(url, dir) {
 }
 
 /**
+ * Give the repo `dir` a bare `origin` with its history, fetched, and a way for
+ * Bob to push: `bobPushes(path, text, message)` clones `origin` afresh,
+ * commits `text` to the repo-relative `path` (`commitFile`) and pushes `main`.
+ * @param {string} dir
+ * @returns {{ origin: string, bobPushes: (path: string, text: string, message: string) => void }}
+ */
+export function withOrigin(dir) {
+  const tmp = mkTempDir('bl-origin-');
+  const origin = join(tmp, 'origin.git');
+  git(tmp, 'clone', '-q', '--bare', dir, origin);
+  git(dir, 'remote', 'add', 'origin', origin);
+  git(dir, 'fetch', '-q', 'origin');
+  let clones = 0;
+  const bobPushes = (/** @type {string} */ path, /** @type {string} */ text, /** @type {string} */ message) => {
+    const bob = join(tmp, `bob-${++clones}`);
+    cloneRepo(origin, bob);
+    commitFile(bob, path, text, message);
+    git(bob, 'push', '-q', 'origin', 'main');
+  };
+  return { origin, bobPushes };
+}
+
+/** The path of the real `git`, for a fake `git` first on `PATH` to run. */
+export const REAL_GIT = spawnSync('sh', ['-c', 'command -v git'], {
+  encoding: 'utf8',
+  stdio: ['ignore', 'pipe', 'pipe'],
+}).stdout.trim();
+
+/**
+ * A new directory with a `git` that runs the shell line `before` when its
+ * first argument is `command`, then the real git. With the directory first on
+ * `PATH`, a test makes another writer act at that moment, for example as
+ * `git add` starts.
+ * @param {string} command  a git subcommand, such as `add`
+ * @param {string} before  a shell line
+ * @returns {string}  the directory
+ */
+export function gitBefore(command, before) {
+  const bin = mkTempDir('bl-git-before-');
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh\nif [ "$1" = ${JSON.stringify(command)} ]; then ${before}; fi\nexec ${JSON.stringify(REAL_GIT)} "$@"\n`,
+    { mode: 0o755 },
+  );
+  return bin;
+}
+
+/**
  * Give the repo `dir` the commit identity and its own hooks (`initRepo`).
  * @param {string} dir
  */

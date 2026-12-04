@@ -9,7 +9,9 @@
  * writes each staged file atomically and commits exactly the written paths in
  * one backlog commit (`commit.js`). If a write or the commit fails, it puts
  * every written file back, removes each directory it made, and throws. So a
- * store write either commits all of its changes or changes nothing.
+ * store write either commits all of its changes or changes nothing. After it
+ * releases the backlog lock, it pushes its commit to `origin`
+ * (`sync.js` `pushBacklog`, F-153 Decisions A1 and A5).
  *
  * `w.create` makes a new item: its directory, `index.md` with the type's
  * sections at their `initial` content, `state.json`, `attributes.json` and a
@@ -63,6 +65,7 @@ import {
   lastState,
 } from './jsonl.js';
 import * as sections from './sections.js';
+import { pushBacklog } from './sync.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -122,12 +125,18 @@ import * as sections from './sections.js';
  *   a graph file
  */
 
-/** A store write whose staged changes break a rule; it lists each finding. */
+/**
+ * A store write whose staged changes break a rule, or a `sync --commit` whose
+ * items do (F-153 Decision A4); it lists each finding, one per line.
+ */
 export class StoreCheckError extends Error {
-  /** @param {Finding[]} findings */
-  constructor(findings) {
+  /**
+   * @param {Finding[]} findings
+   * @param {string} [lead]  the line before the findings
+   */
+  constructor(findings, lead = 'the store write breaks these rules, so it changed no file:') {
     const lines = findings.map((f) => `  ${f.item === null ? '' : `${f.item} `}${f.file}${faultText(f)}`);
-    super(['the store write breaks these rules, so it changed no file:', ...lines].join('\n'));
+    super([lead, ...lines].join('\n'));
     this.name = 'StoreCheckError';
     this.findings = findings;
   }
@@ -267,7 +276,8 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  * check of each line of `log.jsonl`, with its `items` (`exists`), and of
  * `usage.jsonl`; and the status and log rule, when `state.json` and
  * `log.jsonl` pass their checks. A file that the item does not have gets no
- * other check.
+ * other check. `sync --commit` checks the items it commits with it, their
+ * files read from disk (F-153 Decision A4).
  *
  * @param {StoreContext} ctx
  * @param {Item} item
@@ -275,7 +285,7 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  * @param {(id: string) => boolean} exists  whether the item with this printed id exists
  * @returns {Finding[]}
  */
-function checkItem(ctx, item, read, exists) {
+export function checkItem(ctx, item, read, exists) {
   const definition = itemDefinition(ctx, item.type);
   const missing = REQUIRED_FILES.filter((file) => read(`${item.path}/${file}`) === null).map((file) => ({
     item: item.id,
@@ -412,7 +422,13 @@ function putBack(ctx, written, made) {
  *    then one `Bl-Item: <id>` trailer for each item whose files changed and
  *    each graph key that changed (F-148 D4), once each, in id order. The
  *    command history lines of its `git add` and `git commit` name those ids
- *    in `items` (`recordingFor`, F-175 Decision A1).
+ *    in `items` (`recordingFor`, F-175 Decision A1);
+ * 6. after the backlog lock is released and the write's entry in the
+ *    in-process queue is done, push the commit (`pushBacklog`, F-153
+ *    Decisions A1 and A5), so the push waits on the network with no lock
+ *    held. A failed push prints one warning and does not throw: the commit
+ *    stands, and the next push carries it. A write that made no commit
+ *    pushes nothing.
  *
  * If a write or the commit fails, each written file is put back as it was,
  * each directory that the write made is removed, and the error is thrown;
@@ -456,11 +472,13 @@ export async function storeWrite(ctx, commit, fn) {
   );
   queues.set(root, done);
   done.then(() => queues.get(root) === done && queues.delete(root));
-  return run;
+  const { result, made } = await run;
+  if (made !== null) await pushBacklog(ctx.backlogDir);
+  return result;
 }
 
-/** The order of ids: by prefix, then by number. */
-const byId = (/** @type {string} */ a, /** @type {string} */ b) => a.localeCompare(b, 'en', { numeric: true });
+/** The order of ids: by prefix, then by number; the order of the `Bl-Item` trailers. */
+export const byId = (/** @type {string} */ a, /** @type {string} */ b) => a.localeCompare(b, 'en', { numeric: true });
 
 /** The canonical backlog roots whose store write the current async call runs inside. */
 const running = new AsyncLocalStorage();
@@ -469,13 +487,14 @@ const running = new AsyncLocalStorage();
 const queues = new Map();
 
 /**
- * The store write after the lock is taken (`storeWrite`).
+ * The store write after the lock is taken (`storeWrite`): what `fn`
+ * returned, and `made`, the commit it made, or null when it made none.
  *
  * @template T
  * @param {StoreContext} ctx
  * @param {{ message: string, trailers?: string[] }} commit
  * @param {(w: Writer) => T | Promise<T>} fn
- * @returns {Promise<T>}
+ * @returns {Promise<{ result: T, made: string|null }>}
  */
 async function writeLocked(ctx, { message, trailers = [] }, fn) {
   /** @type {Map<string, Staged>} */
@@ -485,7 +504,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
   const result = await fn(writer(ctx, staged, created));
 
   const changed = [...staged].flatMap(([path, entry]) => (entry.base === entry.text ? [] : [{ path, ...entry }]));
-  if (changed.length === 0) return result;
+  if (changed.length === 0) return { result, made: null };
   const graphChanged = changed.some(({ graph }) => graph !== undefined);
   if (graphChanged) {
     const { base, text } = gitattributes(ctx);
@@ -513,6 +532,8 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
   const written = [];
   /** @type {string[]} */
   const made = [];
+  /** @type {string|null} */
+  let commitMade = null;
   try {
     const newDirs = changed.filter(({ base }) => base === null).map(({ path }) => dirname(join(ctx.backlogDir, path)));
     for (const dir of new Set(newDirs)) {
@@ -531,19 +552,20 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
     const itemTrailers = committed.map((id) => `${TRAILER.item}: ${id}`);
     if (graphChanged) configureMergeDrivers(ctx.backlogDir);
     // The history lines of the add and the commit name the items they commit (F-175 Decision A1).
-    await recordingFor(committed, async () => {
-      await commitPaths(
+    commitMade = await recordingFor(committed, async () =>
+      commitPaths(
         ctx.backlogDir,
         changed.map(({ path }) => path),
         message,
         [...trailers, ...itemTrailers],
-      );
-    });
+        new Map(changed.map(({ path, text }) => [path, text])),
+      ),
+    );
   } catch (e) {
     const failed = putBack(ctx, written, made);
     if (failed.length === 0) throw e;
     const why = `${/** @type {Error} */ (e).message}; these paths were not put back: ${failed.join(', ')}`;
     throw Object.assign(new Error(why, { cause: e }), { code: /** @type {NodeJS.ErrnoException} */ (e).code });
   }
-  return result;
+  return { result, made: commitMade };
 }

@@ -5,16 +5,18 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'fs';
-import { dirname, join } from 'path';
-import { ConfigurationFaults } from './check.js';
 import { KINDS } from './kinds.js';
-import { loadConfiguration } from './load.js';
-import { ALERTS, ALERTS_PATH, fixtureText } from '../test/helpers/config-fixture.js';
-import { withEnv } from '../test/helpers/env.js';
-import { mkTempDir } from '../test/helpers/tempdir.js';
+import {
+  ALERTS,
+  ALERTS_PATH,
+  BACKLOG_STAGES,
+  faultLines as fixtureFaultLines,
+  fixture,
+  fixtureText,
+  load as fixtureLoad,
+} from '../test/helpers/config-fixture.js';
 
-const SHOP = { 'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n', [ALERTS_PATH]: ALERTS };
+const SHOP = { 'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n' };
 
 const COMMANDS = `
 list: { op: list, help: List items, description: Lists the items., args: [--sort, rank] }
@@ -35,26 +37,10 @@ flow-chart: { records_template: '{{#records}}{{id}}{{/records}}' }
 const MOCHA = "match: [bold, '#f9e2af']\nclosed: [dim]\n";
 
 /** Load `KINDS` on a fixture home with `files` written under it, `$HOME` the home. */
-function load(files) {
-  const home = mkTempDir('bl-kinds-');
-  for (const [path, text] of Object.entries({ ...SHOP, ...files })) {
-    mkdirSync(dirname(join(home, path)), { recursive: true });
-    writeFileSync(join(home, path), text);
-  }
-  const options = { backlogDir: join(home, 'backlog'), operatorDir: join(home, '.config', 'bl'), kinds: KINDS };
-  return withEnv({ HOME: home }, () => loadConfiguration(options));
-}
+const load = (/** @type {Record<string, string>} */ files) => fixtureLoad(fixture({ ...SHOP, ...files }));
 
 /** The fault lines of a load that must fail. */
-function faultLines(files) {
-  try {
-    load(files);
-  } catch (error) {
-    if (error instanceof ConfigurationFaults) return error.message.split('\n');
-    throw error;
-  }
-  assert.fail('the load gave no fault');
-}
+const faultLines = (/** @type {Record<string, string>} */ files) => fixtureFaultLines(fixture({ ...SHOP, ...files }));
 
 test('KINDS lists commands, views, color-schemes, alerts and templates with their paths and orders', () => {
   const shape = (name) => {
@@ -216,7 +202,12 @@ test("the uTop sample's plugin_registry, alerts.yaml and templates/en.yaml load,
   });
   const top = config.scope(null);
   assert.equal(top.language, 'en');
-  assert.deepEqual(Object.keys(top.plugin_registry.stages), ['go-sum', 'bl.change', 'bl.notify']);
+  assert.deepEqual(Object.keys(top.plugin_registry.stages), [
+    'go-sum',
+    'bl.change',
+    'bl.notify',
+    ...Object.keys(BACKLOG_STAGES),
+  ]);
   assert.deepEqual(config.scope('utop').plugin_registry.stages['bl.regenerate'], ['go-sum']);
   assert.deepEqual(config.celInputs, { predicates: { readme_mentions: 'grep -q {{args.0}} README.md' } });
   assert.deepEqual(config.file('alerts'), {

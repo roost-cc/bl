@@ -86,8 +86,8 @@ export function mainSyncLockPath(repoPath) {
 /**
  * Throw unless this process holds `repoPath`'s main sync lock (`assertHeld`).
  * Every bl git call that changes the backlog's index, working tree or refs
- * makes this check first (F-126 D1): `backlog-commit.js` `commitLocked`,
- * `pushBacklog`, `pullLocked`, `resetPaths` and `discardChanges`.
+ * makes this check first (F-126 D1): `store/sync.js` `pullLocked`, under
+ * `pullBacklog` and the retry of `pushBacklog`.
  *
  * @param {string} repoPath
  */
@@ -152,7 +152,7 @@ export async function syncMain(repoPath, opts = {}) {
  * Run `fn` holding `repoPath`'s main sync lock, and return what it returns.
  * When another live process holds the lock for `lockTimeoutMs`, `fn` does
  * not run and the result is `{ state: "lock-timeout", holder, lockPath }`.
- * `bl`'s backlog pull (`backlog-commit.js` `pullBacklog`) takes it too, so a
+ * `bl`'s backlog pull (`store/sync.js` `pullBacklog`) takes it too, so a
  * pull never interleaves with a `syncMain` of the same checkout.
  *
  * The wait goes through `awaitLock` (`lock-wait.js`, F-105 W1): the first try

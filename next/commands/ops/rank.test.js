@@ -1,6 +1,6 @@
 /**
  * The rank op (F-171 D2, Decision A2): one store write per move, one commit of the rank graph
- * file, and no push.
+ * file, which the store write pushes (F-153 Decision A1).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,8 +9,7 @@ import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { graphOfEngine } from '../../store/graphs.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
-import { git } from '../../test/helpers/git.js';
-import { mkTempDir } from '../../test/helpers/tempdir.js';
+import { git, withOrigin } from '../../test/helpers/git.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
 
@@ -31,10 +30,7 @@ async function backlog(withRank = true) {
     { type: 'story', state: OPEN },
   ]);
   if (withRank) await setGraph(ctx, 'rank', ['F-1', 'F-2', 'F-3']);
-  const origin = join(mkTempDir('rank-origin-'), 'origin.git');
-  git(ctx.backlogDir, 'init', '-q', '--bare', '-b', 'main', origin);
-  git(ctx.backlogDir, 'remote', 'add', 'origin', origin);
-  git(ctx.backlogDir, 'push', '-q', 'origin', 'HEAD:main');
+  const { origin } = withOrigin(ctx.backlogDir);
   return { ctx, origin };
 }
 
@@ -48,10 +44,9 @@ const head = (/** @type {any} */ ctx) => git(ctx.backlogDir, 'rev-parse', 'HEAD'
 const chainOf = (/** @type {any} */ ctx) =>
   JSON.parse(readFileSync(join(ctx.backlogDir, /** @type {any} */ (graphOfEngine(ctx, 'rank')).path), 'utf8'));
 
-test('bl-next rank F-3 --before F-1 makes one commit whose only change is the rank graph file, and pushes nothing', async () => {
+test('bl-next rank F-3 --before F-1 makes one commit whose only change is the rank graph file, and pushes it', async () => {
   const { ctx, origin } = await backlog();
   const base = head(ctx);
-  const remote = git(origin, 'rev-parse', 'main');
   const record = await rank(ctx, 'F-3', '--before', 'F-1');
   assert.deepEqual(record, { item_id: 'F-3', rank: 1 });
   assert.deepEqual(checkValue(OPS.rank.schema, record), []);
@@ -60,7 +55,7 @@ test('bl-next rank F-3 --before F-1 makes one commit whose only change is the ra
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), 'F-3: rank --before (bl rank)');
   const path = /** @type {any} */ (graphOfEngine(ctx, 'rank')).path;
   assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n'), [path]);
-  assert.equal(git(origin, 'rev-parse', 'main'), remote, 'the remote got no push');
+  assert.equal(git(origin, 'rev-parse', 'main'), head(ctx), 'the store write pushed the commit (F-153 Decision A1)');
 });
 
 test('bl-next rank --top, --bottom, --after and --remove move the unit, and the record gives its new place or null', async () => {

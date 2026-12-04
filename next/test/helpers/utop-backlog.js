@@ -74,12 +74,15 @@ const OUTCOME_SCHEMA = fixtureText('schemas/implement.json');
  * @param {string} [options.commands]  the text of `config/commands.yaml`
  * @param {Readonly<Record<string, any>>} [options.catalogue]
  * @param {Record<string, string>} [options.files]  more files, path under the backlog → text
+ * @param {string} [options.backlogYaml]  more top-level keys of `backlog.yaml`, for example a
+ *   `plugin_registry`
  */
 export function utopBacklog({
   flows = {},
   commands = 'run:\n  entry: run\n  help: run a story\n',
   catalogue = UTOP_STEPS,
   files: more = {},
+  backlogYaml = '',
 } = {}) {
   const files = {
     ...more,
@@ -87,7 +90,12 @@ export function utopBacklog({
     'config/color-schemes/mocha.yaml': MOCHA,
     'config/templates/en.yaml': TEMPLATES,
   };
-  const ctx = engineBacklog({ 'defined-steps.yaml': definedSteps(), ...flows }, RANK_GRAPH, catalogue, files);
+  const ctx = engineBacklog(
+    { 'defined-steps.yaml': definedSteps(), ...flows },
+    RANK_GRAPH + backlogYaml,
+    catalogue,
+    files,
+  );
   const namesOf = (/** @type {string|Record<string, string>} */ value) =>
     typeof value === 'string' ? [value] : Object.values(value);
   const missing = (/** @type {string} */ dir, /** @type {string} */ name, /** @type {string} */ text) => {

@@ -4,7 +4,7 @@
   "description": "The layered result of one scope of `backlog.yaml` and `~/.config/bl/config.yaml` (core.md, \"Configuration\", D-87; F-136 D5). Each scope's result holds the keys of its layers and the merged `repos` map. `additionalProperties` is false, so each later feature adds its keys here and a typo is a fault. The loader adds no defaults (tenet 6).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["repos", "color_scheme", "language"],
+  "required": ["repos", "color_scheme", "language", "plugin_registry"],
   "properties": {
     "color_scheme": {
       "type": "string",
@@ -90,8 +90,15 @@
       "type": "object",
       "description": "The shop's plugins, in three sections and nothing else (steps.md, \"Plugins\", D-82).",
       "additionalProperties": false,
+      "required": ["stages"],
       "properties": {
-        "stages": { "$ref": "#/$defs/Stages" },
+        "stages": {
+          "type": "object",
+          "$ref": "#/$defs/Stages",
+          "description": "The top-level stages: `bl.format` and `bl.lint` are defined only here, each a command or `none`, with no default (steps.md, \"Backlog Markdown\", D-80; F-153 Decision A2).",
+          "required": ["bl.format", "bl.lint"],
+          "properties": { "bl.format": true, "bl.lint": true }
+        },
         "steps": {
           "$ref": "#/$defs/Plugins",
           "description": "The shop's own steps: a box uses one as `use: steps.<name>`, and its `with:` fills the command's `{{with.<key>}}` names."
@@ -110,7 +117,7 @@
     },
     "Stages": {
       "type": "object",
-      "description": "The stages that `bl` calls (steps.md, \"The stages `bl` calls\", D-80), and the shop's shared definitions: every key that does not start with `bl.`. A `bl.` name that `bl` does not call is a fault. `bl.format` and `bl.lint` come with their commands (F-153).",
+      "description": "The stages that `bl` calls (steps.md, \"The stages `bl` calls\", D-80), and the shop's shared definitions: every key that does not start with `bl.`. A `bl.` name that `bl` does not call is a fault.",
       "additionalProperties": false,
       "properties": {
         "bl.pre-checkout": { "$ref": "#/$defs/Stage" },
@@ -119,6 +126,8 @@
         "bl.test": { "$ref": "#/$defs/Stage" },
         "bl.regenerate": { "$ref": "#/$defs/Stage" },
         "bl.cleanup": { "$ref": "#/$defs/Stage" },
+        "bl.format": { "$ref": "#/$defs/Stage" },
+        "bl.lint": { "$ref": "#/$defs/Stage" },
         "bl.change": {
           "type": "object",
           "description": "The `bl.change` group, defined as a whole (\"Stage names\", D-79).",
@@ -147,8 +156,8 @@
     "RepoStages": {
       "type": "object",
       "$ref": "#/$defs/Stages",
-      "description": "A repo entry's stages: no `bl.notify`, because the channels come from the top-level layers (F-140 Decision A1).",
-      "properties": { "bl.notify": false }
+      "description": "A repo entry's stages: no `bl.notify`, because the channels come from the top-level layers (F-140 Decision A1), and no `bl.format` or `bl.lint`, because they run on the backlog's own files (F-153 Decision A2).",
+      "properties": { "bl.notify": false, "bl.format": false, "bl.lint": false }
     },
     "Stage": {
       "type": ["string", "array", "object"],
