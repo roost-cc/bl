@@ -30,6 +30,15 @@ export class PathRefused extends Error {}
 const within = (path, dir) => path === dir || path.startsWith(`${dir}/`);
 
 /**
+ * Each of `paths` as a pathspec that git reads as the file or directory it
+ * names (`:(literal)`): a name such as `key[1].md` is not a glob that also
+ * matches `key1.md`. Every pathspec of a name that bl read from a listing or
+ * from the disk goes through here.
+ * @param {readonly string[]} paths  backlog-relative
+ */
+export const literal = (paths) => paths.map((p) => `:(literal)${p}`);
+
+/**
  * Why the `--path` value `p` is refused, or `null` when it names one backlog
  * file or directory that is not item data.
  * @param {StoreContext} ctx
@@ -122,7 +131,7 @@ export function committablePaths(ctx, paths) {
     '--with-tree=HEAD',
     '-z',
     '--',
-    ...paths,
+    ...literal(paths),
   ]);
   const files = out.split('\0').filter(Boolean);
   return paths.filter((p) => files.some((f) => within(f, p)));
@@ -159,8 +168,8 @@ export function gitList(root, args) {
 export function markdownFiles(ctx, paths, { changed }) {
   if (paths.length === 0) return [];
   const args = changed
-    ? ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...paths]
-    : ['ls-files', '-co', '--exclude-standard', '-z', '--', ...paths];
+    ? ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...literal(paths)]
+    : ['ls-files', '-co', '--exclude-standard', '-z', '--', ...literal(paths)];
   const out = gitList(ctx.backlogDir, args);
   const listed = changed ? parsePorcelainZ(out) : out.split('\0');
   const files = listed.filter((f) => f.endsWith('.md') && existsSync(join(ctx.backlogDir, f)) && inside(ctx, f));

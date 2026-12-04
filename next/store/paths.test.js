@@ -188,6 +188,26 @@ test('committablePaths keeps each path that holds a tracked, deleted or untracke
   assert.deepEqual(committablePaths(ctx, []), []);
 });
 
+test('committablePaths and markdownFiles read a listed name literally', async () => {
+  // A name read from a listing may hold glob characters: `docs/k[1].md` read as a glob also
+  // matches `docs/k1.md`, a tracked file with a change.
+  const { ctx } = await backlog();
+  writeFileSync(join(ctx.backlogDir, 'docs/k1.md'), '# K\n');
+  git(ctx.backlogDir, 'add', 'docs');
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'k1');
+  writeFileSync(join(ctx.backlogDir, 'docs/k1.md'), '# K, changed\n');
+  for (const [name, files] of [
+    ['docs/k[1].md is absent', []],
+    ['docs/k[1].md is on disk', ['docs/k[1].md']],
+  ]) {
+    if (files.length > 0) writeFileSync(join(ctx.backlogDir, 'docs/k[1].md'), '# Own\n');
+    assert.deepEqual(committablePaths(ctx, ['docs/k[1].md']), files, name);
+    for (const changed of [false, true]) {
+      assert.deepEqual(markdownFiles(ctx, ['docs/k[1].md'], { changed }), files, `${name}, changed: ${changed}`);
+    }
+  }
+});
+
 test('markdownFiles_refuses_symlink_outside_backlog', async () => {
   const { ctx } = await backlog();
   const outside = mkTempDir('paths-outside-');

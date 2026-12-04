@@ -20,7 +20,7 @@ import { existsSync, lstatSync, realpathSync } from 'fs';
 import { join, relative } from 'path';
 import { describeExit, git, gitOut } from '../lib/child.js';
 import { withMainSyncLock } from '../lib/main-sync.js';
-import { gitList } from './paths.js';
+import { gitList, literal } from './paths.js';
 
 /**
  * The keys of bl's commit trailers (history.md, "Commit trailers"): the item,
@@ -85,7 +85,7 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
  * @param {ReadonlyMap<string, string|null>} checked
  */
 function commitLocked(root, paths, message, trailers, checked) {
-  const index = gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]);
+  const index = gitOut(root, ['ls-files', '-s', '-z', '--', ...literal(paths)]);
   const intents = intentsToAdd(root, paths);
   // `git add` refuses a path that holds only a staged deletion (the source of
   // a `git rm` or a `git mv`), and a file in an ignored directory, also a
@@ -94,21 +94,24 @@ function commitLocked(root, paths, message, trailers, checked) {
   // no ignored file that git does not track. `git commit` gets every path,
   // and takes the staged deletions from them.
   const files = [
-    ...new Set(gitList(root, ['ls-files', '-z', '-c', '-o', '--exclude-standard', '--', ...paths]).split('\0')),
+    ...new Set(
+      gitList(root, ['ls-files', '-z', '-c', '-o', '--exclude-standard', '--', ...literal(paths)]).split('\0'),
+    ),
   ].filter(Boolean);
-  const add = files.length === 0 ? { status: 0, error: undefined } : gitResult(root, ['add', '-f', '--', ...files]);
+  const add =
+    files.length === 0 ? { status: 0, error: undefined } : gitResult(root, ['add', '-f', '--', ...literal(files)]);
   // A git add that did not start staged nothing: its error goes up as it is.
-  if (add.error && gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]) === index) throw add.error;
+  if (add.error && gitOut(root, ['ls-files', '-s', '-z', '--', ...literal(paths)]) === index) throw add.error;
   /** @type {{ why: string, code?: string } | null} */
   let failure = add.status === 0 ? null : { why: describeExit(add, 'git add') };
-  if (failure === null && git(root, ['diff', '--cached', '--quiet', '--', ...paths]).status === 0) {
+  if (failure === null && git(root, ['diff', '--cached', '--quiet', '--', ...literal(paths)]).status === 0) {
     // No commit: `HEAD` must still hold what the caller checked.
     const res = checkCommit(root, paths, null, checked);
     if ('head' in res) return null;
     failure = res;
   } else if (failure === null) {
     const parent = headOf(root);
-    const added = objectIds(gitOut(root, ['ls-files', '-s', '-z', '--', ...paths]));
+    const added = objectIds(gitOut(root, ['ls-files', '-s', '-z', '--', ...literal(paths)]));
     const commit = gitResult(root, [
       'commit',
       '-q',
@@ -116,7 +119,7 @@ function commitLocked(root, paths, message, trailers, checked) {
       message,
       ...trailers.flatMap((t) => ['--trailer', t]),
       '--',
-      ...paths,
+      ...literal(paths),
     ]);
     // A commit whose output could not be read back was made all the same:
     // HEAD moved, so it is checked as a commit that succeeded.
@@ -216,8 +219,8 @@ const objectIds = (out) =>
  * @param {Map<string, string|undefined>} added
  */
 function hookChanges(root, paths, added) {
-  const committed = objectIds(gitOut(root, ['ls-tree', '-r', '-z', 'HEAD', '--', ...paths]));
-  const live = gitOut(root, ['diff', '--name-only', '-z', 'HEAD', '--', ...paths]).split('\0');
+  const committed = objectIds(gitOut(root, ['ls-tree', '-r', '-z', 'HEAD', '--', ...literal(paths)]));
+  const live = gitOut(root, ['diff', '--name-only', '-z', 'HEAD', '--', ...literal(paths)]).split('\0');
   const files = [...new Set([...added.keys(), ...committed.keys()])];
   return files.filter((file) => committed.get(file) !== added.get(file) || live.includes(file));
 }
@@ -269,7 +272,15 @@ function resolved(/** @type {string} */ root, /** @type {string} */ rel) {
  * @param {readonly string[]} paths
  */
 function intentsToAdd(root, paths) {
-  const r = git(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=no', '--', ...paths]);
+  const r = git(root, [
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '--no-renames',
+    '--untracked-files=no',
+    '--',
+    ...literal(paths),
+  ]);
   if (r.error || r.status !== 0) throw new Error(describeExit(r, 'git status'));
   return String(r.stdout ?? '')
     .split('\0')
@@ -289,13 +300,13 @@ function intentsToAdd(root, paths) {
  * @param {readonly string[]} intents
  */
 function restoreIndex(root, paths, index, intents) {
-  gitOut(root, ['reset', '-q', '--', ...paths]);
+  gitOut(root, ['reset', '-q', '--', ...literal(paths)]);
   const entries = index
     .split('\0')
     .filter(Boolean)
     .map((entry) => entry.split('\t'));
   const held = new Set(entries.map(([, path]) => path).filter((path) => !intents.includes(path)));
-  const gone = gitList(root, ['ls-files', '-z', '--', ...paths])
+  const gone = gitList(root, ['ls-files', '-z', '--', ...literal(paths)])
     .split('\0')
     .filter((path) => path !== '' && !held.has(path));
   if (gone.length > 0) gitOut(root, ['update-index', '--force-remove', '--', ...gone]);
@@ -305,5 +316,5 @@ function restoreIndex(root, paths, index, intents) {
     gitOut(root, ['update-index', '--add', '--cacheinfo', `${mode},${sha},${path}`]);
   }
   // Forced, as the add before the commit: an intent-to-add file may be in an ignored directory.
-  if (intents.length > 0) gitOut(root, ['add', '-N', '-f', '--', ...intents]);
+  if (intents.length > 0) gitOut(root, ['add', '-N', '-f', '--', ...literal(intents)]);
 }

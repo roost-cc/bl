@@ -142,6 +142,39 @@ test('commitPaths and its undo keep a file name that starts with a space', async
   }
 });
 
+test('commit_reads_listed_file_names_literally', async () => {
+  // `d/key[1].md` read as a glob also matches the ignored `d/key1.md`.
+  for (const [name, hook, state] of [
+    ['the commit', 'exit 0', () => {}],
+    ['the undo of an intent-to-add file', 'exit 1', (r) => git(r, '--literal-pathspecs', 'add', '-N', 'd/key[1].md')],
+  ]) {
+    const root = backlog();
+    mkdirSync(join(root, 'd'));
+    writeFileSync(join(root, 'd/a.md'), 'a\n');
+    git(root, 'add', 'd');
+    git(root, 'commit', '-q', '-m', 'd');
+    fs.appendFileSync(join(root, '.git', 'info', 'exclude'), 'd/key1.md\n');
+    writeFileSync(join(root, 'd/key1.md'), 'ignored\n');
+    writeFileSync(join(root, 'd/key[1].md'), 'listed\n');
+    writeFileSync(join(root, '.git', 'hooks', 'pre-commit'), `#!/bin/sh\n${hook}\n`, { mode: 0o755 });
+    state(root);
+    const before = git(root, 'ls-files', '-s');
+    const commit = commitPaths(root, ['d'], 'm', []);
+    if (hook === 'exit 0') {
+      await commit;
+      assert.deepEqual(
+        git(root, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n'),
+        ['a.md', 'b.md', 'd/a.md', 'd/key[1].md'],
+        name,
+      );
+      assert.deepEqual(git(root, 'ls-files').split('\n'), ['a.md', 'b.md', 'd/a.md', 'd/key[1].md'], name);
+      continue;
+    }
+    await assert.rejects(commit, /backlog commit failed/, name);
+    assert.equal(git(root, 'ls-files', '-s'), before, `${name}: the index is back`);
+  }
+});
+
 test('post_commit_check_error_undoes_commit', async () => {
   /** [the git command of a check that fails, whether a commit is made before it] */
   const CASES = [
