@@ -536,6 +536,25 @@ test('a write that leaves findings.json invalid throws a StoreCheckError for fin
   assert.deepEqual(status(ctx), []);
 });
 
+test('a write that leaves findings.json with a repeated id, or an id of another round, throws a StoreCheckError and writes no file', async () => {
+  for (const [findings, path] of [
+    [[finding('R1-1'), finding('R1-1')], '/1/id'],
+    [[finding('R1-1'), { ...finding('R1-2'), round: 2 }], '/1/id'],
+  ]) {
+    const ctx = backlog();
+    const before = head(ctx);
+    await assert.rejects(
+      storeWrite(ctx, { message: 'm' }, (w) => w.findings('S-1', () => findings)),
+      (error) => {
+        assert.deepEqual(findingsOf(error), [['S-1', 'findings.json', undefined, 'findings', path]]);
+        return true;
+      },
+    );
+    assert.equal(head(ctx), before);
+    assert.equal(existsSync(join(ctx.backlogDir, FINDINGS)), false);
+  }
+});
+
 test("a section write checks the item's findings.json as it is: one that fails its schema, or is not JSON, fails it", async () => {
   const ctx = backlog({ 'stories/S1-one/findings.json': '[{ "id": "R1-1" }]\n' });
   await assert.rejects(

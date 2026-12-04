@@ -38,11 +38,25 @@ export const OPEN = 'open';
 export const DEFERRED = 'deferred';
 
 /**
- * The faults of a `findings.json` value by the findings schema.
+ * The faults of a `findings.json` value by the findings schema, and, for a
+ * value that passes it, each id that an earlier finding has too and each id
+ * whose round is not the finding's `round`: a schema cannot compare two
+ * records or two fields. Every read and every store write of the file checks
+ * it here, so an answer or `bl defer` finds one finding per id.
  * @param {unknown} findings
  * @returns {Fault[]}
  */
-export const checkFindings = (findings) => checkValue(FINDINGS_SCHEMA, findings);
+export function checkFindings(findings) {
+  const faults = checkValue(FINDINGS_SCHEMA, findings);
+  if (faults.length > 0) return faults;
+  const seen = new Set();
+  return /** @type {Finding[]} */ (findings).flatMap(({ id, round }, i) => {
+    const fault = (/** @type {string} */ message) => [{ file: '', path: `/${i}/id`, rule: 'findings', message }];
+    if (seen.has(id)) return fault(`the id ${id} is the id of an earlier finding`);
+    seen.add(id);
+    return id.startsWith(`R${round}-`) ? [] : fault(`the id ${id} is not of the finding's round ${round}`);
+  });
+}
 
 /**
  * The item's `findings.json`, checked against the findings schema, or `null`

@@ -50,6 +50,28 @@ test('an invalid findings.json is an error that names the file and each fault wi
   }
 });
 
+test('checkFindings refuses a repeated id and an id whose round is not the round of its finding (findings_reject_duplicate_ids_and_round_mismatch)', () => {
+  const second = { ...FINDING, id: 'R2-2', text: 'the zone' };
+  for (const [findings, want] of /** @type {const} */ ([
+    [[FINDING, second], []],
+    [[FINDING, { ...second, id: 'R2-1' }], ['/1/id the id R2-1 is the id of an earlier finding']],
+    [[{ ...FINDING, round: 3 }], ["/0/id the id R2-1 is not of the finding's round 3"]],
+    // R12-1 is not of round 1, though its text starts with R1.
+    [[{ ...FINDING, id: 'R12-1', round: 1 }], ["/0/id the id R12-1 is not of the finding's round 1"]],
+    [[FINDING, { ...FINDING, round: 1 }], ['/1/id the id R2-1 is the id of an earlier finding']],
+  ])) {
+    assert.deepEqual(
+      checkFindings(findings).map(({ path, message }) => `${path} ${message}`),
+      want,
+      JSON.stringify(findings),
+    );
+    assert.ok(checkFindings(findings).every(({ rule }) => rule === 'findings'));
+  }
+  // The read and the store write check the file with it.
+  const ctx = backlog({ 'findings.json': jsonText([FINDING, FINDING]) });
+  assert.throws(() => readFindings(ctx, s1(ctx)), { message: /findings at \/1\/id: the id R2-1 is the id/ });
+});
+
 test('checkFindings requires every field of a finding, and lets file be empty', () => {
   assert.deepEqual(checkFindings([{ ...FINDING, file: '' }]), []);
   const { text: _text, ...noText } = FINDING;
