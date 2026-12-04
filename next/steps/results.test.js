@@ -297,6 +297,68 @@ test('result: answers gives the given ids that the result leaves unanswered, and
   assert.deepEqual(wrote, { findings: null, blocks: [], units: [] });
 });
 
+test('result: answers applies an answer only while its finding is open in the file the write reads, and one answer per id (answers_require_current_open_state_and_one_answer_per_id)', () => {
+  const answer = (/** @type {string} */ id, state = 'fixed') => ({ id, answer: state, reason: `r ${id}` });
+  const given = ['R1-1', 'R1-2'];
+  // What the write reads: the findings as the store holds them when the result commits.
+  for (const [name, held, answers, want] of /** @type {const} */ ([
+    [
+      'both open',
+      HELD,
+      [answer('R1-1'), answer('R1-2', 'rejected')],
+      { states: ['R1-1 fixed', 'R1-2 rejected', 'R1-3 fixed'], blockIds: ['R1-1', 'R1-2'], note: undefined },
+    ],
+    [
+      'R1-1 deferred while the session ran',
+      HELD.map((f) => (f.id === 'R1-1' ? { ...f, state: 'deferred' } : f)),
+      [answer('R1-1'), answer('R1-2')],
+      {
+        states: ['R1-1 deferred', 'R1-2 fixed', 'R1-3 fixed'],
+        blockIds: ['R1-2'],
+        note: 'the answers to R1-1 were not applied: the finding is no longer open',
+      },
+    ],
+    [
+      'both answered by another write',
+      HELD.map((f) => ({ ...f, state: 'fixed' })),
+      [answer('R1-1', 'rejected'), answer('R1-2', 'rejected'), answer('R1-9')],
+      {
+        states: ['R1-1 fixed', 'R1-2 fixed', 'R1-3 fixed'],
+        blockIds: [],
+        note:
+          'the answers to R1-9 were not applied: no open finding given to the step has that id; ' +
+          'the answers to R1-1, R1-2 were not applied: the finding is no longer open',
+      },
+    ],
+  ])) {
+    const applied = RESULT_KINDS.answers.apply(CTX, /** @type {any} */ ({}), { answers }, {}, given);
+    assert.deepEqual(applied.unanswered, [], name);
+    const { w, wrote } = recordingWriter(/** @type {any[]} */ (held));
+    applied.write(w);
+    assert.deepEqual(
+      /** @type {any[]} */ (wrote.findings).map(({ id, state }) => `${id} ${state}`),
+      want.states,
+      name,
+    );
+    assert.deepEqual(
+      wrote.blocks.flatMap((block) => [...block.matchAll(/^- (\S+)/gm)].map(([, id]) => id)),
+      want.blockIds,
+      name,
+    );
+    assert.equal(applied.note, want.note, name);
+  }
+  // A result that answers one id twice, given or not, is an error, and gives no writes.
+  for (const answers of [
+    [answer('R1-1'), answer('R1-1', 'rejected')],
+    [answer('R1-2'), answer('R1-9'), answer('R1-9')],
+  ]) {
+    const id = answers[1].id === answers[0].id ? 'R1-1' : 'R1-9';
+    assert.throws(() => RESULT_KINDS.answers.apply(CTX, /** @type {any} */ ({}), { answers }, {}, given), {
+      message: `the result answers ${id} more than once: one answer per id`,
+    });
+  }
+});
+
 test('the answers block has one bullet per answer: the id, the answer and the reason', () => {
   assert.equal(
     answersBlock('deliver/fix', [{ id: 'R2-1', answer: 'fixed', reason: 'the footer formats in UTC (3f1c2aa).' }]),

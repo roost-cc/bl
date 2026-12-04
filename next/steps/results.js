@@ -27,7 +27,9 @@
  * The kind `answers` (F-142 D3) sets the state of each finding that the result
  * answers to its answer, and adds a block to `change.md`. It applies only the
  * answers to the ids it is given: the findings that were `open` when the step
- * started. Its schema's answers never allow `deferred`, because only the
+ * started. An answer applies only while its finding is still `open` in the
+ * file as the store write reads it, and a result that answers an id twice is
+ * an error. Its schema's answers never allow `deferred`, because only the
  * operator defers (D-113).
  *
  * The kinds `triage` and `triage_resolution` (F-142 D4, Decision A5) act on
@@ -167,6 +169,14 @@ const arrayOf = (key, fields) =>
 /** The type of a field that holds a string or `null`. */
 const STRING_OR_NULL = ['string', 'null'];
 
+/**
+ * Each value that `values` holds more than once, named once.
+ * @template T
+ * @param {T[]} values
+ * @returns {T[]}
+ */
+const repeats = (values) => [...new Set(values.filter((value, i) => values.indexOf(value) !== i))];
+
 /** The place of a finding's properties in a `findings` schema. */
 const FINDING = '/properties/findings/items/properties';
 
@@ -287,10 +297,13 @@ const answers = Object.freeze({
     const { unit } = /** @type {{ unit: string|null }} */ (ctx.record);
     /** @type {Array<{ id: string, answer: string, reason: string }>} */
     const all = result.answers ?? [];
+    const twice = repeats(all.map(({ id }) => id));
+    if (twice.length > 0) throw new Error(`the result answers ${twice.join(', ')} more than once: one answer per id`);
     const applied = all.filter(({ id }) => given.includes(id));
     const ignored = all.filter(({ id }) => !given.includes(id)).map(({ id }) => id);
     const answered = new Set(applied.map(({ id }) => id));
-    return {
+    /** @type {Applied} */
+    const out = {
       unanswered: given.filter((id) => !answered.has(id)),
       ...(ignored.length === 0
         ? {}
@@ -301,15 +314,27 @@ const answers = Object.freeze({
         // An id is given only from the unit's findings, so a unit is there when an answer applies.
         if (applied.length === 0) return;
         const unitId = /** @type {string} */ (unit);
-        const states = new Map(applied.map(({ id, answer }) => [id, answer]));
-        w.findings(unitId, (findings) =>
-          findings.map((finding) =>
+        // An answer applies only while its finding is open in the file as the write reads it: the
+        // operator may have deferred it while the session ran.
+        /** @type {typeof applied} */
+        let open = [];
+        w.findings(unitId, (findings) => {
+          const still = new Set(findings.filter(({ state }) => state === OPEN).map(({ id }) => id));
+          open = applied.filter(({ id }) => still.has(id));
+          const states = new Map(open.map(({ id, answer }) => [id, answer]));
+          return findings.map((finding) =>
             states.has(finding.id) ? { ...finding, state: /** @type {string} */ (states.get(finding.id)) } : finding,
-          ),
-        );
-        w.change(unitId, answersBlock(ctx.box, applied));
+          );
+        });
+        const stale = applied.filter((answer) => !open.includes(answer)).map(({ id }) => id);
+        if (stale.length > 0) {
+          const note = `the answers to ${stale.join(', ')} were not applied: the finding is no longer open`;
+          out.note = out.note === undefined ? note : `${out.note}; ${note}`;
+        }
+        if (open.length > 0) w.change(unitId, answersBlock(ctx.box, open));
       },
     };
+    return out;
   },
 });
 
