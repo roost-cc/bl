@@ -1,6 +1,10 @@
 // A work unit's findings.json (F-142 Decision A1, D1): its check and its read.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'fs';
+import { join } from 'path';
+import { fileURLToPath } from 'url';
+import FINDINGS_SCHEMA from '../config/schemas/findings.schema.json' with { type: 'json' };
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { checkFindings, readFindings } from './findings.js';
 import { jsonText } from './item-json.js';
@@ -70,6 +74,17 @@ test('checkFindings refuses a repeated id and an id whose round is not the round
   // The read and the store write check the file with it.
   const ctx = backlog({ 'findings.json': jsonText([FINDING, FINDING]) });
   assert.throws(() => readFindings(ctx, s1(ctx)), { message: /findings at \/1\/id: the id R2-1 is the id/ });
+});
+
+test('findings.schema.json is the one schema that defines the form of a finding id (finding_id_schema_has_one_definition)', () => {
+  const next = fileURLToPath(new URL('..', import.meta.url));
+  const { pattern } = FINDINGS_SCHEMA.$defs.Finding.properties.id;
+  const holders = ['config/schemas', 'test/fixtures/schemas'].flatMap((dir) =>
+    readdirSync(join(next, dir), { recursive: true })
+      .map((name) => `${dir}/${name}`)
+      .filter((path) => path.endsWith('.json') && readFileSync(join(next, path), 'utf8').includes(pattern)),
+  );
+  assert.deepEqual(holders, ['config/schemas/findings.schema.json']);
 });
 
 test('checkFindings requires every field of a finding, and lets file be empty', () => {
