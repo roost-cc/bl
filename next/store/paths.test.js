@@ -154,6 +154,37 @@ test('namedPaths_accepts_non_item_paths_under_type_dir', async () => {
   }
 });
 
+test('namedPaths_accepts_item_named_file_under_type_dir', async () => {
+  const { ctx, feature, story } = await backlog();
+  const featureDir = dirOf(ctx, feature);
+  const storyDir = dirOf(ctx, story);
+  // Plain files whose names read as an item: untracked, committed, committed and then deleted.
+  for (const path of ['stories/S99-notes.md', 'stories/S1-notes.md', 'stories/S98-gone.md']) {
+    writeFileSync(join(ctx.backlogDir, path), 'x\n');
+  }
+  git(ctx.backlogDir, 'add', 'stories/S1-notes.md', 'stories/S98-gone.md');
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'notes');
+  rmSync(join(ctx.backlogDir, 'stories/S98-gone.md'));
+  for (const p of ['stories/S99-notes.md', 'stories/S1-notes.md', 'stories/S98-gone.md']) {
+    assert.deepEqual(namedPaths(ctx, { paths: [p] }), [p], p);
+  }
+  // A live, a deleted and a renamed item directory stay refused.
+  rmSync(join(ctx.backlogDir, featureDir), { recursive: true });
+  const renamed = storyDir.replace(/-[^/]*$/, '-renamed');
+  renameSync(join(ctx.backlogDir, storyDir), join(ctx.backlogDir, renamed));
+  for (const [p, id] of [
+    [renamed, story],
+    [featureDir, feature],
+    [storyDir, story],
+  ]) {
+    assert.throws(
+      () => namedPaths(ctx, { paths: [p] }),
+      { message: `--path '${p}' is inside the directory of ${id}: name it with --item ${id}` },
+      p,
+    );
+  }
+});
+
 test('committablePaths keeps each path that holds a tracked, deleted or untracked file, and drops ignored-only paths', async () => {
   const { ctx } = await backlog();
   writeFileSync(join(ctx.backlogDir, '.gitignore'), '.bl/\nnotes/\n*.local.md\n');

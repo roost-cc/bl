@@ -15,7 +15,7 @@
  *   only the changed ones.
  */
 
-import { existsSync } from 'fs';
+import { existsSync, statSync } from 'fs';
 import { join } from 'path';
 import { git } from '../lib/child.js';
 import { checkInside, existingItem, itemIdOfName, itemTypes, typeDir } from './items.js';
@@ -58,13 +58,30 @@ function pathProblem(ctx, p) {
     if (within(dir, p)) return `names the item directory ${dir}, or more`;
     if (!p.startsWith(`${dir}/`)) continue;
     // By its name, so an item directory that is gone from the disk, or renamed, is item data too.
-    const id = itemIdOfName(ctx, type, p.slice(dir.length + 1).split('/')[0])?.id;
-    if (id !== undefined) return `is inside the directory of ${id}: name it with --item ${id}`;
+    // A name with nothing below it is item data only as a directory: a plain file is not.
+    const [name, ...below] = p.slice(dir.length + 1).split('/');
+    const id = itemIdOfName(ctx, type, name)?.id;
+    if (id !== undefined && (below.length > 0 || isDirectory(ctx, p))) {
+      return `is inside the directory of ${id}: name it with --item ${id}`;
+    }
   }
   if (existsSync(join(ctx.backlogDir, p))) return null;
   const r = git(ctx.backlogDir, ['ls-files', '--with-tree=HEAD', '--', p]);
   if (r.status === 0 && r.stdout.trim() !== '') return null;
   return 'is neither on disk nor tracked by git';
+}
+
+/**
+ * Whether the backlog path `p` is a directory on disk, or one that the index
+ * or `HEAD` tracks a file in.
+ * @param {StoreContext} ctx
+ * @param {string} p
+ * @throws {Error} when git cannot list the files
+ */
+function isDirectory(ctx, p) {
+  if (statSync(join(ctx.backlogDir, p), { throwIfNoEntry: false })?.isDirectory()) return true;
+  const files = gitList(ctx.backlogDir, ['ls-files', '-z', '--with-tree=HEAD', '--', ...literal([p])]);
+  return files.split('\0').some((f) => f.startsWith(`${p}/`));
 }
 
 /**
