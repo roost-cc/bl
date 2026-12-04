@@ -19,6 +19,7 @@
 import Ajv2020, { _ } from 'ajv/dist/2020.js';
 import { isAbsolute, relative, sep } from 'path';
 import { isMapping, pointerToken } from './files.js';
+import FINDINGS_SCHEMA from './schemas/findings.schema.json' with { type: 'json' };
 import STATE_SCHEMA from './schemas/state.schema.json' with { type: 'json' };
 
 /** @typedef {import('./files.js').Fault} Fault */
@@ -286,8 +287,8 @@ const compiledValues = new WeakMap();
  * JSON Schema, or a `$ref` does not resolve) gives every value one fault with
  * the rule `schema` and ajv's message: an attribute's `schema` comes from the
  * shop's item definition, and the configuration load does not compile it.
- * The checker knows `state.schema.json` from the start, so the record
- * schema's `$ref`s to it resolve (F-148 D7).
+ * The checker knows `state.schema.json` and `findings.schema.json` from the
+ * start, so the record schema's `$ref`s to them resolve (F-148 D7, F-142 D1).
  * @param {Record<string, unknown>} schema
  * @param {unknown} value
  * @returns {Fault[]}
@@ -303,7 +304,7 @@ export const checkValue = (schema, value) => checkMarked(schema, value).faults;
  * @returns {{ faults: Fault[], cel: CelString[] }}
  */
 export function checkMarked(schema, value) {
-  valueChecker ??= shapeChecker([STATE_SCHEMA]);
+  valueChecker ??= shapeChecker([STATE_SCHEMA, FINDINGS_SCHEMA]);
   let check = compiledValues.get(schema);
   if (check === undefined) {
     try {

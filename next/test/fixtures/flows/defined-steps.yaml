@@ -175,9 +175,9 @@ defined_steps:
       prompt: triage-resolution.md
       schema: triage-resolution.json
       mode: interactive
-    after: ['!deferred.exists(d, !d.marked)']
+    after: ['checkboxes["Deferred"].all(c, c.checked)'] # every Deferred bullet is ticked (F-142, Decision A5)
   # After triage: is a Deferred bullet still open? ("Triage in two steps", operator 2026-11-20)
-  deferred_closed: { use: assert, with: ['!deferred.exists(d, !d.marked)'] }
+  deferred_closed: { use: assert, with: ['checkboxes["Deferred"].all(c, c.checked)'] }
 
   # ---- the batch's run entry starts here (commands.md, "Commands", bl refactor e620ed798) ----
   cross_story_pass:

@@ -83,13 +83,14 @@ export function throwFaults(path, faults) {
 /**
  * The value of the item's JSON file `file`, checked by `check`, or `null`
  * when it is not there. A file that is not JSON or fails `check` is an error
- * that names it and each fault.
+ * that names it and each fault. The reads of `findings.json` share it
+ * (`findings.js`).
  * @param {StoreContext} ctx
  * @param {Item} item
  * @param {string} file
  * @param {(value: any) => Fault[]} check
  */
-function readJson(ctx, item, file, check) {
+export function readJson(ctx, item, file, check) {
   const path = `${item.path}/${file}`;
   const text = backlogText(ctx, path);
   if (text === null) return null;

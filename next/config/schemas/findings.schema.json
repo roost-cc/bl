@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "findings.schema.json",
+  "title": "A work unit's findings.json",
+  "description": "The review findings of a work unit, one record per finding, in the order they were found (F-142 Decision A1, D1). The record's `findings` and `bl findings` give these records; the record schema refers to this schema. A finding's id is `R<round>-<n>`. `bl` sets the state `open` for a new finding and `deferred` for `bl defer`; every other state comes from an `answers` schema (F-142 D3). The store write checks the file (`next/store/findings.js`). A work unit with no findings has no file.",
+  "type": "array",
+  "items": { "$ref": "#/$defs/Finding" },
+  "$defs": {
+    "Finding": {
+      "type": "object",
+      "description": "A review finding, the same record as `bl findings` gives.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^R[1-9][0-9]*-[1-9][0-9]*$",
+          "description": "`R<round>-<n>`: the round, then one more than the highest number among the unit's findings of that round (F-142 Decision A4)."
+        },
+        "round": { "type": "integer", "minimum": 1, "description": "The review round that found it." },
+        "category": {
+          "type": "string",
+          "description": "A category of the review schema's enum, for example `Must fix`."
+        },
+        "text": { "type": "string", "description": "What the finding says." },
+        "file": { "type": "string", "description": "The file it is about; empty when it is about no one file." },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "description": "`open`, `deferred`, or an answer of an `answers` schema, for example `fixed` or `rejected`."
+        }
+      },
+      "required": ["id", "round", "category", "text", "file", "state"],
+      "additionalProperties": false
+    }
+  }
+}

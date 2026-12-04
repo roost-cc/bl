@@ -6,6 +6,7 @@ import { Environment, EvaluationError } from '@marcbachmann/cel-js';
 import Ajv2020 from 'ajv/dist/2020.js';
 import RECORD_SCHEMA from './schemas/record.schema.json' with { type: 'json' };
 import STATE_SCHEMA from './schemas/state.schema.json' with { type: 'json' };
+import FINDINGS_SCHEMA from './schemas/findings.schema.json' with { type: 'json' };
 import { bindCel, celEnvironment, celSelfTest, celTypeOf, fromCelValue, toCelValue, UNBOUND } from './cel.js';
 
 /**
@@ -31,7 +32,6 @@ const plainRecord = (overrides = {}) => ({
   rank: 3,
   counters: { a: { value: 3, threshold: 5 } },
   findings: [{ id: 'R1-1', round: 1, category: 'Must fix', text: 't', file: 'a.js', state: 'open' }],
-  deferred: [{ text: 'later', marked: true }],
   checkboxes: { 'Acceptance Criteria': [{ checked: true, text: 'a' }] },
   gates: [{ entry: 'has_capacity()', text: 'has_capacity()' }],
   signatures: [{ section: 'Implementation Plan', principal: 'senior-eng', at: '2026-11-28T00:00:00Z', current: false }],
@@ -63,15 +63,7 @@ const firstLine = (s) => String(s).split('\n')[0];
 
 test('record.schema.json holds the fields and $defs of D6, and ajv compiles it in strict mode', () => {
   const { $defs } = RECORD_SCHEMA;
-  assert.deepEqual(Object.keys($defs).sort(), [
-    'Attribute',
-    'Checkbox',
-    'Deferred',
-    'Finding',
-    'Gate',
-    'Record',
-    'Signature',
-  ]);
+  assert.deepEqual(Object.keys($defs).sort(), ['Attribute', 'Checkbox', 'Gate', 'Record', 'Signature']);
   const record = $defs.Record;
   assert.deepEqual(Object.keys(record.properties), [
     'item_id',
@@ -92,7 +84,6 @@ test('record.schema.json holds the fields and $defs of D6, and ajv compiles it i
     'rank',
     'counters',
     'findings',
-    'deferred',
     'checkboxes',
     'gates',
     'signatures',
@@ -101,11 +92,14 @@ test('record.schema.json holds the fields and $defs of D6, and ajv compiles it i
     'depth',
     'closed',
   ]);
-  // F-148 Decision A1: findings, deferred and gates are required again in the story that builds each.
+  // F-148 Decision A1: gates is required again in the story that builds it; findings is (F-142 D1).
   assert.deepEqual(
     Object.keys(record.properties).filter((name) => !record.required.includes(name)),
-    ['findings', 'deferred', 'gates', 'depth', 'closed'],
+    ['gates', 'depth', 'closed'],
   );
+  // findings is the findings file's schema (F-142 D1), and the record has no deferred (F-142 A5).
+  assert.equal(record.properties.findings.$ref, 'findings.schema.json');
+  assert.equal(celTypeOf(record.properties.findings), 'list<Finding>');
   // status, run and counters are the state schema's (F-137 D8), so the fields have one list; run
   // also takes the interrupted that bl reads (F-139 Decision A5).
   assert.deepEqual(
@@ -116,8 +110,14 @@ test('record.schema.json holds the fields and $defs of D6, and ajv compiles it i
   assert.equal(celTypeOf(record.properties.run), 'string');
   assert.deepEqual(Object.keys(STATE_SCHEMA.$defs.Counter.properties), ['value', 'threshold']);
   const fields = (name) => Object.keys($defs[name].properties);
-  assert.deepEqual(fields('Finding'), ['id', 'round', 'category', 'text', 'file', 'state']);
-  assert.deepEqual(fields('Deferred'), ['text', 'marked']);
+  assert.deepEqual(Object.keys(FINDINGS_SCHEMA.$defs.Finding.properties), [
+    'id',
+    'round',
+    'category',
+    'text',
+    'file',
+    'state',
+  ]);
   assert.deepEqual(fields('Checkbox'), ['checked', 'text']);
   assert.deepEqual(fields('Gate'), ['entry', 'text']);
   assert.deepEqual(fields('Attribute'), ['name', 'value']);
@@ -125,11 +125,15 @@ test('record.schema.json holds the fields and $defs of D6, and ajv compiles it i
   // ajv knows no formats of its own; `utc-timestamp` is declared, not checked here.
   const validate = new Ajv2020({ strict: true, allErrors: true, formats: { 'utc-timestamp': true } })
     .addSchema(STATE_SCHEMA)
+    .addSchema(FINDINGS_SCHEMA)
     .compile(RECORD_SCHEMA);
   assert.ok(validate(plainRecord()), JSON.stringify(validate.errors));
   assert.ok(validate(plainRecord({ rank: null, depth: 1, closed: false })), JSON.stringify(validate.errors));
-  const { findings, deferred, gates, ...built } = plainRecord({ unit: null, parents: { unit: 'F-1', epics: ['E-1'] } });
+  const { gates, ...built } = plainRecord({ unit: null, parents: { unit: 'F-1', epics: ['E-1'] } });
   assert.ok(validate(built), JSON.stringify(validate.errors));
+  const { findings, ...noFindings } = plainRecord();
+  assert.equal(validate(noFindings), false);
+  assert.equal(validate(plainRecord({ deferred: [] })), false);
   assert.equal(validate(plainRecord({ parents: { unit: 5 } })), false);
   assert.equal(validate(plainRecord({ statuss: 'x' })), false);
   assert.ok(validate(plainRecord({ run: 'interrupted: x' })), JSON.stringify(validate.errors));

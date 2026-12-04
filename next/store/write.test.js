@@ -470,6 +470,103 @@ test('an attribute schema that ajv does not compile fails each write of the item
   }
 });
 
+/** A finding of `findings.json` with id `id` (F-142 D1). */
+const finding = (id, state = 'open') => ({ id, round: 1, category: 'Nit', text: `text ${id}`, file: 'a.js', state });
+const FINDINGS = 'stories/S1-one/findings.json';
+const CHANGE = 'stories/S1-one/change.md';
+
+test("w.findings gives edit [] with no file, and two calls of one write see each other's change (F-142 D1)", async () => {
+  const ctx = backlog();
+  /** @type {unknown[]} */
+  const seen = [];
+  await storeWrite(ctx, { message: 'm' }, (w) => {
+    w.findings('S-1', (findings) => {
+      seen.push(findings);
+      return [...findings, finding('R1-1')];
+    });
+    w.findings('s1', (findings) => {
+      seen.push(findings);
+      return [...findings.map((f) => ({ ...f, state: 'fixed' })), finding('R1-2')];
+    });
+  });
+  assert.deepEqual(seen, [[], [finding('R1-1')]]);
+  assert.deepEqual(changedIn(ctx, 'HEAD'), [FINDINGS]);
+  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%B'), 'm\n\nBl-Item: S-1');
+  assert.equal(read(ctx, FINDINGS), `${JSON.stringify([finding('R1-1', 'fixed'), finding('R1-2')], null, 2)}\n`);
+  await storeWrite(ctx, { message: 'm' }, (w) => {
+    w.findings('S-1', (findings) => {
+      seen.push(findings);
+      return findings.slice(1);
+    });
+  });
+  assert.deepEqual(seen.at(-1), [finding('R1-1', 'fixed'), finding('R1-2')]);
+  assert.deepEqual(JSON.parse(read(ctx, FINDINGS)), [finding('R1-2')]);
+  assert.deepEqual(status(ctx), []);
+});
+
+test('a write that leaves findings.json invalid throws a StoreCheckError for findings.json and writes no file', async () => {
+  const ctx = backlog();
+  const before = head(ctx);
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => {
+      w.change('S-1', '## Round 1');
+      w.findings('S-1', () => [finding('R1-1'), { ...finding('R0-2'), state: '' }]);
+    }),
+    (error) => {
+      assert.deepEqual(findingsOf(error), [
+        ['S-1', 'findings.json', undefined, 'pattern', '/1/id'],
+        ['S-1', 'findings.json', undefined, 'minLength', '/1/state'],
+      ]);
+      return true;
+    },
+  );
+  assert.equal(existsSync(join(ctx.backlogDir, FINDINGS)), false);
+  assert.equal(existsSync(join(ctx.backlogDir, CHANGE)), false);
+  assert.equal(head(ctx), before);
+  assert.deepEqual(status(ctx), []);
+});
+
+test("a section write checks the item's findings.json as it is: one that fails its schema, or is not JSON, fails it", async () => {
+  const ctx = backlog({ 'stories/S1-one/findings.json': '[{ "id": "R1-1" }]\n' });
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Changed.')),
+    (error) => {
+      assert.deepEqual(
+        findingsOf(error).map(([item, file, , rule]) => [item, file, rule]),
+        Array(5).fill(['S-1', 'findings.json', 'required']),
+      );
+      return true;
+    },
+  );
+  assert.equal(read(ctx, S1), doc('One'));
+  const broken = backlog({ 'stories/S1-one/findings.json': '[\n' });
+  await assert.rejects(
+    storeWrite(broken, { message: 'm' }, (w) => w.findings('S-1', (findings) => findings)),
+    { message: /^stories\/S1-one\/findings\.json: json: / },
+  );
+});
+
+test('w.change makes change.md, then adds each block after a blank line and keeps every earlier byte (F-142 D1)', async () => {
+  const ctx = backlog();
+  await storeWrite(ctx, { message: 'm' }, (w) => {
+    w.change('S-1', '## Round 1: deliver/self_review\n\n### Nit\n\n- R1-1 `a.js`: text R1-1.\n');
+    w.change('S-1', '## deliver/fix: answers\n\n- R1-1 → fixed: done.');
+  });
+  assert.equal(
+    read(ctx, CHANGE),
+    '## Round 1: deliver/self_review\n\n### Nit\n\n- R1-1 `a.js`: text R1-1.\n\n## deliver/fix: answers\n\n- R1-1 → fixed: done.\n',
+  );
+  assert.deepEqual(changedIn(ctx, 'HEAD'), [CHANGE]);
+  for (const earlier of ['# Change\n\nNo newline at the end', '# Change\n\nTwo newlines.\n\n']) {
+    const other = backlog({ 'stories/S1-one/change.md': earlier });
+    await storeWrite(other, { message: 'm' }, (w) => w.change('S-1', '## bl defer\n'));
+    const text = read(other, CHANGE);
+    assert.ok(text.startsWith(earlier), JSON.stringify(text));
+    assert.match(text.slice(earlier.length), /^\n{1,2}## bl defer\n$/);
+    assert.match(text, /\n\n## bl defer\n$/);
+  }
+});
+
 test('w.create makes the item directory with its four files in one commit, and gives the id', async () => {
   const ctx = backlog();
   writeFileSync(join(ctx.backlogDir, 'notes.md'), 'an uncommitted edit\n');

@@ -7,13 +7,14 @@
  * `attributes.json`, `log.jsonl` for `signatures`, F-155 Decision A3, and
  * `usage.jsonl` for `usage`, F-174 Decision A7),
  * the graph files (the containment entry, the work unit
- * and the place in the rank chain) and the `change.md` of the item's work
- * unit. `recordReader` reads each graph file once for all the records it
+ * and the place in the rank chain), and the `change.md` and `findings.json`
+ * of the item's work unit (F-142 D1). `recordReader` reads each graph file once for all the records it
  * builds.
  */
 
 import { join } from 'path';
 import { DOCUMENT, parseDocument } from './document.js';
+import { readFindings } from './findings.js';
 import { graphValues, workUnit } from './graphs.js';
 import { ATTRIBUTES, STATE, readAttributes, readState } from './item-json.js';
 import { backlogText, existingItem, itemDefinition, itemDir } from './items.js';
@@ -70,12 +71,20 @@ const usageSums = (entries) =>
  */
 export function recordReader(ctx) {
   const graphs = graphValues(ctx);
-  /** @param {Item} item */
+  /**
+   * The item's work unit, and the unit's `change.md` and `findings.json`:
+   * empty when the item has no unit or the file is not there.
+   * @param {Item} item
+   */
   const changeOf = (item) => {
     const unit = workUnit(ctx, graphs, item.id);
-    if (unit === null) return { unit, change: '' };
-    const dir = unit === item.id ? item : itemDir(ctx, unit);
-    return { unit, change: dir === null ? '' : (backlogText(ctx, `${dir.path}/${CHANGE}`) ?? '') };
+    const dir = unit === null ? null : unit === item.id ? item : itemDir(ctx, unit);
+    if (dir === null) return { unit, change: '', findings: [] };
+    return {
+      unit,
+      change: backlogText(ctx, `${dir.path}/${CHANGE}`) ?? '',
+      findings: readFindings(ctx, dir) ?? [],
+    };
   };
   return (id) => {
     const item = existingItem(ctx, id);
