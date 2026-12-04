@@ -86,10 +86,10 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
  * @param {ReadonlyMap<string, string|null>} checked
  */
 function commitLocked(root, paths, message, trailers, checked) {
-  const refused = refusals(root, paths);
-  if (refused.length > 0) throw new Error(`backlog commit failed: ${refused.join('; ')}`);
   const index = indexOf(root, paths);
   const intents = intentsToAdd(root, paths);
+  const refused = refusals(root, paths, index, intents);
+  if (refused.length > 0) throw new Error(`backlog commit failed: ${refused.join('; ')}`);
   // `git add` refuses a path that holds only a staged deletion (the source of
   // a `git rm` or a `git mv`), and a file in an ignored directory, also a
   // tracked one, unless forced. So it gets the files under `paths` that the
@@ -211,11 +211,19 @@ function gitAnswer(root, args, opts) {
  *
  * Any other ignored file inside a directory of `paths` is left out of the
  * commit.
+ *
+ * Two index entries under `paths` are refused too, because a failed commit
+ * could not put them back (`restoreIndex`): an unmerged entry (stages 1 to 3,
+ * which `git add` would also resolve with the conflict markers), and an
+ * intent-to-add entry whose file is gone from the disk (`git add -N` needs
+ * the file).
  * @param {string} root
  * @param {readonly string[]} paths
+ * @param {string} index  the `git ls-files -s -z` output under `paths`
+ * @param {readonly string[]} intents  the intent-to-add files under `paths`
  * @returns {string[]}
  */
-function refusals(root, paths) {
+function refusals(root, paths, index, intents) {
   const ignored = gitList(root, ['ls-files', '-z', '-o', '-i', '--exclude-standard', '--', ...literal(paths)])
     .split('\0')
     .filter(Boolean);
@@ -223,12 +231,25 @@ function refusals(root, paths) {
     ignored.length === 0 || headOf(root) === ''
       ? []
       : gitList(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...literal(ignored)]).split('\0');
-  return ignored.flatMap((file) => {
-    if (inHead.includes(file)) {
-      return [`git ignores ${file} and its deletion is staged, but git commit would commit the file on disk again`];
-    }
-    return paths.includes(file) ? [`git ignores ${file} and does not track it, so bl cannot commit it`] : [];
-  });
+  const unmerged = new Set(
+    index
+      .split('\0')
+      .filter(Boolean)
+      .map((entry) => entry.split('\t'))
+      .flatMap(([info, path]) => (info.split(' ')[2] === '0' ? [] : [path])),
+  );
+  return [
+    ...ignored.flatMap((file) => {
+      if (inHead.includes(file)) {
+        return [`git ignores ${file} and its deletion is staged, but git commit would commit the file on disk again`];
+      }
+      return paths.includes(file) ? [`git ignores ${file} and does not track it, so bl cannot commit it`] : [];
+    }),
+    ...[...unmerged].map((file) => `${file} has a merge conflict that is not resolved`),
+    ...intents
+      .filter((file) => !lstatSync(join(root, file), { throwIfNoEntry: false }))
+      .map((file) => `${file} is an intent-to-add entry (git add -N) whose file is gone from the disk`),
+  ];
 }
 
 /**
@@ -362,24 +383,16 @@ function resolved(/** @type {string} */ root, /** @type {string} */ rel) {
 
 /**
  * The files under `paths` that the index holds as intent-to-add (`git add
- * -N`): `git status` gives them ` A`.
+ * -N`), on disk or gone from it: `git diff --cached` lists them only with
+ * `--ita-visible-in-index`.
  * @param {string} root
  * @param {readonly string[]} paths
  */
 function intentsToAdd(root, paths) {
-  const r = git(root, [
-    'status',
-    '--porcelain=v1',
-    '-z',
-    '--no-renames',
-    '--untracked-files=no',
-    '--',
-    ...literal(paths),
-  ]);
-  if (r.error || r.status !== 0) throw new Error(describeExit(r, 'git status'));
-  return String(r.stdout ?? '')
-    .split('\0')
-    .flatMap((entry) => (entry.startsWith(' A ') ? [entry.slice(3)] : []));
+  const staged = (/** @type {string} */ ita) =>
+    gitList(root, ['diff', '--cached', '--name-only', '-z', '--no-renames', ita, '--', ...literal(paths)]).split('\0');
+  const real = new Set(staged('--ita-invisible-in-index'));
+  return staged('--ita-visible-in-index').filter((path) => path !== '' && !real.has(path));
 }
 
 /**

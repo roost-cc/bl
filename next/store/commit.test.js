@@ -103,9 +103,31 @@ test('failed_commit_keeps_staged_deletion', async () => {
       'a staged edit',
       (/** @type {string} */ r) => (writeFileSync(join(r, 'd/a.md'), 'staged\n'), git(r, 'add', 'd/a.md')),
     ],
+    // Refused before the add, so with no failure too: a failed commit could not put them back.
+    [
+      'an unmerged entry',
+      (/** @type {string} */ r) => {
+        writeFileSync(join(r, 'd/a.md'), 'stashed\n');
+        git(r, 'stash', '-q');
+        writeFileSync(join(r, 'd/a.md'), 'head\n');
+        git(r, '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-am', 'head');
+        assert.throws(() => git(r, 'stash', 'pop', '-q'));
+      },
+      /^backlog commit failed: d\/a\.md has a merge conflict that is not resolved$/,
+    ],
+    [
+      'an intent-to-add entry whose file is gone',
+      (/** @type {string} */ r) => (
+        writeFileSync(join(r, 'd/new.md'), 'n\n'),
+        git(r, 'add', '-N', 'd/new.md'),
+        fs.rmSync(join(r, 'd/new.md'))
+      ),
+      /^backlog commit failed: d\/new\.md is an intent-to-add entry \(git add -N\) whose file is gone from the disk$/,
+    ],
   ];
-  for (const [failure, { hook, checked }] of FAILURES) {
-    for (const [state, set] of STATES) {
+  for (const [failure, { hook, checked }] of [...FAILURES, ['nothing fails', {}]]) {
+    for (const [state, set, refused] of STATES) {
+      if (failure === 'nothing fails' && !refused) continue;
       const name = `${failure}, ${state}`;
       const root = backlog();
       mkdirSync(join(root, 'd'));
@@ -116,10 +138,15 @@ test('failed_commit_keeps_staged_deletion', async () => {
       if (hook) writeFileSync(join(root, '.git', 'hooks', 'pre-commit'), `#!/bin/sh\n${hook}\n`, { mode: 0o755 });
       set(root);
       writeFileSync(join(root, 'd/b.md'), 'b2\n');
-      const before = { index: git(root, 'ls-files', '-s'), status: status(root) };
-      await assert.rejects(commitPaths(root, ['d'], 'm', [], checked), /backlog commit failed/, name);
+      const before = { head: git(root, 'rev-parse', 'HEAD'), index: git(root, 'ls-files', '-s'), status: status(root) };
+      await assert.rejects(
+        commitPaths(root, ['d'], 'm', [], checked),
+        { message: refused ?? /backlog commit failed/ },
+        name,
+      );
       if (hook?.startsWith('printf')) writeFileSync(join(root, 'd/b.md'), 'b2\n');
-      assert.deepEqual({ index: git(root, 'ls-files', '-s'), status: status(root) }, before, name);
+      const after = { head: git(root, 'rev-parse', 'HEAD'), index: git(root, 'ls-files', '-s'), status: status(root) };
+      assert.deepEqual(after, before, name);
     }
   }
 });
@@ -220,7 +247,7 @@ test('commit_never_runs_without_a_pathspec', async () => {
       'another git process unstages the only path after git diff --cached',
       (/** @type {string} */ r) => (writeFileSync(join(r, 'new.md'), 'n\n'), git(r, 'add', 'new.md')),
       ['new.md'],
-      () => gitAfter('diff', '[ "$2" = --cached ] && "$R" rm -q --cached new.md'),
+      () => gitAfter('diff', '[ "$3" = --quiet ] && "$R" rm -q --cached new.md'),
     ],
     [
       'git diff --cached fails for a directory that holds only an ignored file',
@@ -230,7 +257,7 @@ test('commit_never_runs_without_a_pathspec', async () => {
         writeFileSync(join(r, 'logs/x.log'), 'x\n')
       ),
       ['logs'],
-      () => gitBefore('diff', '[ "$2" = --cached ] && { echo injected >&2; exit 128; }'),
+      () => gitBefore('diff', '[ "$3" = --quiet ] && { echo injected >&2; exit 128; }'),
     ],
   ];
   for (const [name, setUp, paths, fake] of CASES) {
@@ -256,7 +283,7 @@ test('failed_query_after_add_restores_index', async () => {
   const CASES = [
     ['the listing of the paths that the index or HEAD holds', 'ls-files', failCall('*--with-tree=HEAD*', 1)],
     ['the second listing of the index entries', 'ls-files', failCall('"ls-files -s"*', 2)],
-    ['git diff --cached', 'diff', failCall('"diff --cached"*', 1)],
+    ['git diff --cached', 'diff', failCall('"diff --cached --quiet"*', 1)],
     ['the read of HEAD after a failed commit', 'rev-parse', failCall('"rev-parse -q --verify HEAD"', 2), true],
   ];
   for (const [name, command, before, hook] of CASES) {
