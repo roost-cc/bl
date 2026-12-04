@@ -229,10 +229,13 @@ function hookChanges(root, paths, added) {
  * The files of `checked` whose object in the commit just made is not the
  * object git makes of the text the caller checked, or present where the
  * caller found none. git makes the object as `git add` does (`git
- * hash-object --path`), with its line-ending conversion and its filters. A
- * link inside the backlog is compared at the file it resolves to, whose text
- * the caller read. A file that git ignores and does not track is left out:
- * `git add` does not take it.
+ * hash-object --path`), with its line-ending conversion and its filters.
+ * `git add` keeps the CRLF of a file whose entry in the index already holds
+ * CRLF, but `hash-object` reads no index: so an object that git checks out
+ * as the checked text (`git cat-file --filters`) holds it too. A link inside
+ * the backlog is compared at the file it resolves to, whose text the caller
+ * read. A file that git ignores and does not track is left out: `git add`
+ * does not take it.
  * @param {string} root
  * @param {ReadonlyMap<string, string|null>} checked
  */
@@ -249,7 +252,10 @@ function notAsChecked(root, checked) {
     const at = resolved(root, file);
     const committed = git(root, ['rev-parse', '-q', '--verify', `HEAD:${at}`]).stdout.trim();
     if (text === null) return committed === '' ? [] : [file];
-    return committed === gitOut(root, ['hash-object', `--path=${at}`, '--stdin'], stdin(text)) ? [] : [file];
+    if (committed === gitOut(root, ['hash-object', `--path=${at}`, '--stdin'], stdin(text))) return [];
+    if (committed === '') return [file];
+    const checkout = git(root, ['cat-file', '--filters', `HEAD:${at}`]);
+    return checkout.status === 0 && checkout.stdout === text ? [] : [file];
   });
 }
 

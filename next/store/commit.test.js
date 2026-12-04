@@ -322,6 +322,48 @@ test('commit_checked_text_passes_through_git_filters', async () => {
   }
 });
 
+test('commit_checked_text_keeps_crlf_already_in_head', async () => {
+  // HEAD holds a.md with CRLF; git add then keeps CRLF, though hash-object of the text gives LF.
+  const SETUPS = [
+    ['core.autocrlf=true', (/** @type {string} */ root) => git(root, 'config', 'core.autocrlf', 'true')],
+    [
+      'a text=auto attribute',
+      (/** @type {string} */ root) => writeFileSync(join(root, '.git', 'info', 'attributes'), '* text=auto\n'),
+    ],
+  ];
+  /** [name, the text bl checks and writes, what another writer puts in a.md as git add starts, the end] */
+  const CASES = [
+    ['a CRLF edit', 'a\r\nb\r\n', ':', 'made'],
+    ['the text of HEAD', 'a\r\n', ':', 'none'],
+    ['a CRLF edit that another writer changes', 'a\r\nb\r\n', "printf 'other\\r\\n' > a.md", 'refused'],
+  ];
+  for (const [setup, set] of SETUPS) {
+    for (const [what, text, before, end] of CASES) {
+      const name = `${setup}, ${what}`;
+      const root = mkTempDir('bl-commit-crlf-');
+      initRepo(root);
+      writeFileSync(join(root, 'a.md'), 'a\r\n');
+      git(root, 'add', '.');
+      git(root, 'commit', '-q', '-m', 'init');
+      set(root);
+      writeFileSync(join(root, 'a.md'), text);
+      const head = git(root, 'rev-parse', 'HEAD');
+      const bin = gitBefore('add', before);
+      const commit = withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
+        commitPaths(root, ['a.md'], 'm', [], new Map([['a.md', text]])),
+      );
+      if (end === 'refused') {
+        await assert.rejects(commit, { code: 'ECHANGED' }, name);
+        assert.equal(git(root, 'rev-parse', 'HEAD'), head, name);
+        continue;
+      }
+      const made = await commit;
+      assert.equal(made, end === 'made' ? git(root, 'rev-parse', 'HEAD') : null, name);
+      assert.equal(git(root, 'cat-file', 'blob', 'HEAD:a.md'), text.trimEnd(), name);
+    }
+  }
+});
+
 test('commitPaths_detects_hook_changes_to_written_paths', async (t) => {
   /** [name, the pre-commit hook's script, whether the commit must be undone] */
   const CASES = [
