@@ -116,6 +116,16 @@ test("a section write commits only the item's index.md, with the caller's messag
   assert.deepEqual(status(ctx), [' M notes.md', '?? loose.md']);
 });
 
+test('w.checkboxText sets the text of the 2nd checkbox, and w.check of the same write ticks it (F-142 D1)', async () => {
+  const ctx = backlog();
+  await storeWrite(ctx, { message: 'chore: triage' }, (w) => {
+    w.checkboxText('S-1', 'Acceptance Criteria', 2, '~~b~~ dropped: too small');
+    w.check('S-1', 'Acceptance Criteria', 2);
+  });
+  assert.deepEqual(changedIn(ctx, 'HEAD'), [S1]);
+  assert.equal(read(ctx, S1), doc('One').replace('- [ ] b', '- [x] ~~b~~ dropped: too small'));
+});
+
 test('a store write whose file another writer changes as git add starts makes no commit', async () => {
   const ctx = backlog();
   const before = head(ctx);

@@ -1,11 +1,11 @@
 /**
- * Unit tests for the five section writes (F-137 D5).
+ * Unit tests for the section writes (F-137 D5, F-142 D1).
  */
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseDocument } from './document.js';
-import { append, check, reset, set, uncheck } from './sections.js';
+import { append, check, checkboxText, reset, set, uncheck } from './sections.js';
 
 const DEFINITION = {
   sections: [
@@ -171,6 +171,17 @@ test('check and uncheck change only the mark of the Nth checkbox, a nested one i
     section(cleared, 'Acceptance Criteria').checkboxes.map((c) => c.checked),
     [false, false, false],
   );
+});
+
+test('checkboxText sets the text of the Nth checkbox, a nested one included, and keeps every other byte', () => {
+  const written = checkboxText(DOC, DEFINITION, 'Acceptance Criteria', 2, '~~*two* nested~~ dropped: too small');
+  assert.equal(written, DOC.replace('  - [ ] *two* nested\n', '  - [ ] ~~*two* nested~~ dropped: too small\n'));
+  assert.deepEqual(
+    section(written, 'Acceptance Criteria').checkboxes.map((c) => `${c.checked} ${c.text}`),
+    ['false one', 'false ~~*two* nested~~ dropped: too small', 'true three'],
+  );
+  assert.equal(checkboxText(written, DEFINITION, 'Acceptance Criteria', 2, '*two* nested'), DOC);
+  assert.throws(() => checkboxText(DOC, DEFINITION, 'Acceptance Criteria', 4, 'x'), /it has 3 checkbox/);
 });
 
 test('a checkbox number past the last is an error that gives the count', () => {
