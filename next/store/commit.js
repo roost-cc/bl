@@ -2,7 +2,8 @@
  * commit.js — commit exactly a list of backlog paths (F-137 D7).
  *
  * `commitPaths` runs `git add` on the files under `<paths>` that git can add,
- * then `git commit -m <message> --trailer … -- <paths>`, under the main sync
+ * then `git commit -m <message> --trailer … -- <held>`, where `<held>` is the
+ * paths of `<paths>` that the index or `HEAD` holds, under the main sync
  * lock (`lib/main-sync.js`
  * `withMainSyncLock`), as today's `commitPaths` does (F-126 D1). The pathspec
  * makes the commit take only those paths: what the operator staged for
