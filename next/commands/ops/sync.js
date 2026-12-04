@@ -130,8 +130,10 @@ async function commitNamed(ctx, { message, ids, paths }) {
   for (const item of items) {
     for (const file of [...oldItemDirs(ctx, item).values()].flat()) checked.set(file, null);
   }
-  // A path that holds only ignored files has nothing to commit.
+  // A path that holds only ignored files has nothing to commit; an item's directory must hold a file to commit.
   const committable = committablePaths(ctx, all);
+  const lost = items.filter((item) => !committable.includes(item.path)).map((item) => item.id);
+  if (lost.length > 0) throw new Error(`git ignores every file of ${lost.join(', ')}, so bl cannot commit it`);
   const commit =
     committable.length === 0
       ? null

@@ -282,6 +282,23 @@ test('sync_commit_ignored_only_path_is_no_change', async () => {
   assert.deepEqual(git(ctx.backlogDir, 'diff', '--name-only', 'HEAD~1', 'HEAD').split('\n'), [documentOf(ctx, id)]);
 });
 
+test('sync_commit_item_with_every_file_ignored_fails', async () => {
+  const { ctx, ids } = await backlog();
+  const [id] = ids;
+  const dir = itemDir(ctx, id).path;
+  // Drop the item's commit, here and in origin, and its index entries; then ignore its directory.
+  git(ctx.backlogDir, 'reset', '-q', '--soft', 'HEAD~1');
+  git(ctx.backlogDir, 'push', '-q', '-f', 'origin', 'HEAD:main');
+  git(ctx.backlogDir, 'rm', '-r', '-q', '--cached', dir);
+  appendFileSync(join(ctx.backlogDir, '.git', 'info', 'exclude'), `${dir}/\n`);
+  const before = head(ctx.backlogDir);
+  await assert.rejects(run(ctx, 'sync', '--commit', '-m', 'ignored', '--item', id), {
+    message: `git ignores every file of ${id}, so bl cannot commit it`,
+  });
+  assert.equal(head(ctx.backlogDir), before);
+  assert.equal(head(ctx.backlogDir, 'origin/main'), before);
+});
+
 test('sync_commit_takes_staged_deletion_and_git_mv', async () => {
   /** [name, the change, the --path values, the files under docs and notes in the commit] */
   const CASES = [

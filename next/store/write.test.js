@@ -1150,6 +1150,41 @@ test('a graph write adds each missing graph line to .gitattributes in its commit
   assert.deepEqual(changedIn(ctx, 'HEAD'), ['graphs/rank.json']);
 });
 
+test('store_write_of_ignored_file_fails', async () => {
+  const create = (/** @type {any} */ w) =>
+    w.create('story', 'Gone', { state: DRAFT, attributes: { category: 'bug' }, by: 'operator' });
+  const rank = (/** @type {any} */ w) => w.graph('rank', () => ['S-1']);
+  /** [name, the line of .git/info/exclude, the write, the file git ignores] */
+  const CASES = [
+    ['every file of a w.create', '*-gone/', create, 'stories/S3-gone/index.md'],
+    ['one file of a w.create', 'log.jsonl', create, 'stories/S3-gone/log.jsonl'],
+    ['a usage.jsonl written alone', 'usage.jsonl', (w) => w.usage('T-1', USAGE), 'tasks/T1-one/usage.jsonl'],
+    ['a graph file', 'graphs/', rank, 'graphs/rank.json'],
+    ['.gitattributes', '.gitattributes', rank, '.gitattributes'],
+  ];
+  for (const [name, pattern, write, file] of CASES) {
+    const ctx = backlog(GRAPH_FILES);
+    writeFileSync(join(ctx.backlogDir, '.git', 'info', 'exclude'), `${pattern}\n`);
+    const state = () => ({
+      head: head(ctx),
+      index: git(ctx.backlogDir, 'ls-files', '-s'),
+      files: git(ctx.backlogDir, 'status', '--porcelain', '--ignored', '--untracked-files=all', '--', ':!.bl'),
+    });
+    const before = state();
+    await assert.rejects(
+      storeWrite(ctx, { message: 'm' }, write),
+      {
+        message: new RegExp(
+          `backlog commit failed: .*git ignores ${file.replaceAll('.', '\\.')} and does not track it`,
+        ),
+      },
+      name,
+    );
+    assert.deepEqual(state(), before, name);
+    assert.equal(existsSync(join(ctx.backlogDir, file)), false, name);
+  }
+});
+
 test('graph_name_stays_in_graphs_and_has_merge_attribute', async () => {
   const withRank = (name) => ({
     ...GRAPH_FILES,

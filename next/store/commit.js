@@ -33,7 +33,8 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
  * Commit `paths` in one commit with `message` and one `--trailer` for each of
  * `trailers`, in their order. Throws when the backlog is not a git repo of its
  * own, when another process holds the main sync lock past its wait, when
- * `git add` or `git commit` fails, or when a commit hook changed one of
+ * `paths` names a file that git ignores and does not track (nothing is
+ * changed), when `git add` or `git commit` fails, or when a commit hook changed one of
  * `paths` or the commit holds another text for a file of `checked` (the
  * commit is undone, and the error has the code `ECHANGED` for `checked`), or
  * when no commit is made and `HEAD` holds another text for a file of
@@ -85,6 +86,8 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
  * @param {ReadonlyMap<string, string|null>} checked
  */
 function commitLocked(root, paths, message, trailers, checked) {
+  const refused = refusals(root, paths);
+  if (refused.length > 0) throw new Error(`backlog commit failed: ${refused.join('; ')}`);
   const index = gitOut(root, ['ls-files', '-s', '-z', '--', ...literal(paths)]);
   const intents = intentsToAdd(root, paths);
   // `git add` refuses a path that holds only a staged deletion (the source of
@@ -149,6 +152,24 @@ function commitLocked(root, paths, message, trailers, checked) {
   }
   const error = new Error(`backlog commit failed: ${failure.why}${undo}`);
   throw failure.code === undefined ? error : Object.assign(error, { code: failure.code });
+}
+
+/**
+ * Why `commitPaths` cannot commit `paths`, one reason for each file, before
+ * it changes anything: a file that `paths` names and that git ignores and
+ * does not track. `git add` does not take it, so no commit would hold it. An
+ * ignored file inside a directory of `paths` is left out of the commit.
+ * @param {string} root
+ * @param {readonly string[]} paths
+ * @returns {string[]}
+ */
+function refusals(root, paths) {
+  const ignored = gitList(root, ['ls-files', '-z', '-o', '-i', '--exclude-standard', '--', ...literal(paths)])
+    .split('\0')
+    .filter(Boolean);
+  return ignored
+    .filter((file) => paths.includes(file))
+    .map((file) => `git ignores ${file} and does not track it, so bl cannot commit it`);
 }
 
 /**
@@ -239,7 +260,8 @@ function hookChanges(root, paths, added) {
  * as the checked text (`git cat-file --filters`) holds it too. A link inside
  * the backlog is compared at the file it resolves to, whose text the caller
  * read. A file that git ignores and does not track is left out: `git add`
- * does not take it.
+ * does not take it. Such a file is inside a directory of `paths`, because
+ * `refusals` refuses one that `paths` names.
  * @param {string} root
  * @param {ReadonlyMap<string, string|null>} checked
  */
