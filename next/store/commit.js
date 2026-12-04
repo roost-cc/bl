@@ -33,8 +33,8 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
  * Commit `paths` in one commit with `message` and one `--trailer` for each of
  * `trailers`, in their order. Throws when the backlog is not a git repo of its
  * own, when another process holds the main sync lock past its wait, when
- * `paths` names a file that git ignores and does not track (nothing is
- * changed), when `git add` or `git commit` fails, or when a commit hook changed one of
+ * `paths` names a file that git ignores and does not track, or holds one
+ * that `HEAD` holds (`refusals`; nothing is changed), when `git add` or `git commit` fails, or when a commit hook changed one of
  * `paths` or the commit holds another text for a file of `checked` (the
  * commit is undone, and the error has the code `ECHANGED` for `checked`), or
  * when no commit is made and `HEAD` holds another text for a file of
@@ -156,9 +156,15 @@ function commitLocked(root, paths, message, trailers, checked) {
 
 /**
  * Why `commitPaths` cannot commit `paths`, one reason for each file, before
- * it changes anything: a file that `paths` names and that git ignores and
- * does not track. `git add` does not take it, so no commit would hold it. An
- * ignored file inside a directory of `paths` is left out of the commit.
+ * it changes anything. Each file is on disk under `paths`, and git ignores
+ * it and the index does not track it:
+ *
+ * - `HEAD` holds it (`git rm --cached`): its deletion is staged, but `git
+ *   commit -- <path>` reads the file from the disk again;
+ * - `paths` names it: `git add` does not take it, so no commit would hold it.
+ *
+ * Any other ignored file inside a directory of `paths` is left out of the
+ * commit.
  * @param {string} root
  * @param {readonly string[]} paths
  * @returns {string[]}
@@ -167,9 +173,16 @@ function refusals(root, paths) {
   const ignored = gitList(root, ['ls-files', '-z', '-o', '-i', '--exclude-standard', '--', ...literal(paths)])
     .split('\0')
     .filter(Boolean);
-  return ignored
-    .filter((file) => paths.includes(file))
-    .map((file) => `git ignores ${file} and does not track it, so bl cannot commit it`);
+  const inHead =
+    ignored.length === 0 || headOf(root) === ''
+      ? []
+      : gitList(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...literal(ignored)]).split('\0');
+  return ignored.flatMap((file) => {
+    if (inHead.includes(file)) {
+      return [`git ignores ${file} and its deletion is staged, but git commit would commit the file on disk again`];
+    }
+    return paths.includes(file) ? [`git ignores ${file} and does not track it, so bl cannot commit it`] : [];
+  });
 }
 
 /**

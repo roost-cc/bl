@@ -282,6 +282,39 @@ test('sync_commit_ignored_only_path_is_no_change', async () => {
   assert.deepEqual(git(ctx.backlogDir, 'diff', '--name-only', 'HEAD~1', 'HEAD').split('\n'), [documentOf(ctx, id)]);
 });
 
+test('sync_commit_untracked_ignored_file', async () => {
+  // HEAD holds the file, `git rm --cached` staged its deletion, git ignores it, and it is still
+  // on disk: git commit would read it from the disk again.
+  /** [name, the file, its text on disk, the --path values] */
+  const CASES = [
+    ['a --path directory that holds it', 'docs/secret.md', 'NEW SECRET\n', ['docs']],
+    ['the changed file named by --path', 'docs/secret.md', 'NEW SECRET\n', ['docs/secret.md']],
+    ['the unchanged file named by --path', 'docs/secret.md', 'old\n', ['docs/secret.md']],
+    ['an item directory that holds it', 'usage.jsonl', '', []],
+  ];
+  for (const [name, file, text, paths] of CASES) {
+    const { ctx, ids } = await backlog();
+    const [id] = ids;
+    const path = file === 'usage.jsonl' ? `${itemDir(ctx, id).path}/${file}` : file;
+    commitFile(ctx.backlogDir, path, 'old\n', 'add it');
+    git(ctx.backlogDir, 'push', '-q', 'origin', 'HEAD:main');
+    git(ctx.backlogDir, 'rm', '-q', '--cached', path);
+    appendFileSync(join(ctx.backlogDir, '.git', 'info', 'exclude'), `${path.split('/').at(-1)}\n`);
+    writeFileSync(join(ctx.backlogDir, path), text);
+    edit(ctx, 'docs/a.md');
+    const before = { head: head(ctx.backlogDir), index: git(ctx.backlogDir, 'ls-files', '-s') };
+    await assert.rejects(
+      run(ctx, 'sync', '--commit', '-m', name, '--item', id, ...paths.flatMap((p) => ['--path', p])),
+      {
+        message: `backlog commit failed: git ignores ${path} and its deletion is staged, but git commit would commit the file on disk again`,
+      },
+      name,
+    );
+    assert.deepEqual({ head: head(ctx.backlogDir), index: git(ctx.backlogDir, 'ls-files', '-s') }, before, name);
+    assert.equal(head(ctx.backlogDir, 'origin/main'), before.head, name);
+  }
+});
+
 test('sync_commit_item_with_every_file_ignored_fails', async () => {
   const { ctx, ids } = await backlog();
   const [id] = ids;
