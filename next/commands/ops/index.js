@@ -10,6 +10,8 @@ import { allow } from './allow.js';
 import { backlogPlugin } from './backlog-plugin.js';
 import { burnup } from './burnup.js';
 import { capacity } from './capacity.js';
+import { defer } from './defer.js';
+import { findings } from './findings.js';
 import { flow } from './flow.js';
 import { force } from './force.js';
 import { history } from './history.js';
@@ -75,6 +77,8 @@ export const OPS = Object.freeze({
   backlog_plugin: backlogPlugin,
   burnup,
   capacity,
+  defer,
+  findings,
   flow,
   force,
   history,
