@@ -22,6 +22,9 @@
  *   soon as the adapter knows it. A session that `state.json` keeps for the
  *   box, with a profile that is still in the list, is resumed before the
  *   list is tried (D-417, F-141 D8).
+ * - A box with a `result` kind (`results.js`, F-142 D2) applies the valid
+ *   result of its session, and commits the writes at once through
+ *   `ctx.commit`, before the box's own commit (Decision A3).
  * - The step is interactive in `mode: interactive`, so the runner does not
  *   start it without a terminal (D-29, F-141 D9).
  * - `runSession` runs one session through the profile's adapter, in the
@@ -34,7 +37,8 @@
  *   in `sessionCwd` or the item's event file (F-157 Decision A4), for
  *   `watch` (F-157 D5).
  * - `checkAgentBoxes` finds, at start, each name in an `agent` or `wait` box
- *   that the configuration does not have.
+ *   that the configuration does not have, and the faults of each box's
+ *   `result` kind.
  */
 
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'fs';
@@ -50,6 +54,7 @@ import { itemDir } from '../store/items.js';
 import { now } from '../store/write.js';
 import { firstWithCapacity, profileFaults, profileOf, SESSION_STEPS } from './capacity.js';
 import { DENIALS_FILE, permissionsOf } from './permissions.js';
+import { lacks, RESULT_KINDS } from './results.js';
 import { runStage } from './stage.js';
 import { changed } from './worktrees.js';
 
@@ -82,6 +87,9 @@ export const EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'm
  * @property {'headless'|'interactive'} mode
  * @property {string[]} [choices]  the choices the agent may give; the prompt sees them
  * @property {string} [effort]  one of `EFFORT_LEVELS`; without it, the item's `effort` attribute
+ * @property {string} [result]  a kind of `RESULT_KINDS`: what `bl` does with a valid result beyond
+ *   its `outcome` (F-142 Decision A2); without it, the step reads only `outcome`
+ * @property {string} [round]  for `result: findings`, the counter of the review rounds (Decision A4)
  */
 
 /**
@@ -284,8 +292,9 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
  *   session?: string|null, paths: SessionPaths, effort?: string }} run  `profile` names a profile of
  *   `config/agents.yaml`; `prompt` is the rendered text; `schema` names the file of `config/schemas/`
  *   that `paths` holds; `effort` is the box's
- * @returns {Promise<{ outcome: 'success'|'failure'|null, error: string|null, usage: Usage }>}
- *   `outcome` is `null` when there is no valid result, and `error` then says why
+ * @returns {Promise<{ outcome: 'success'|'failure'|null, result?: Record<string, any>, error: string|null,
+ *   usage: Usage }>}  `outcome` is `null` when there is no valid result, and `error` then says why;
+ *   `result` is the valid result
  */
 export async function runSession(ctx, { profile, prompt, schema, mode, session = null, paths, effort }) {
   const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
@@ -314,8 +323,8 @@ export async function runSession(ctx, { profile, prompt, schema, mode, session =
       usage: ended.usage,
     };
   }
-  const { outcome } = /** @type {{ outcome: 'success'|'failure' }} */ (ended.result);
-  return { outcome, error: null, usage: ended.usage };
+  const result = /** @type {{ outcome: 'success'|'failure' }} */ (ended.result);
+  return { outcome: result.outcome, result, error: null, usage: ended.usage };
 }
 
 /**
@@ -409,6 +418,8 @@ export const agent = Object.freeze({
       mode: { enum: ['headless', 'interactive'] },
       choices: { type: 'array', items: { type: 'string' } },
       effort: { enum: EFFORT_LEVELS },
+      result: { enum: Object.keys(RESULT_KINDS) },
+      round: { type: 'string', minLength: 1 },
     },
     required: ['agents', 'prompt', 'schema', 'mode'],
     additionalProperties: false,
@@ -416,10 +427,37 @@ export const agent = Object.freeze({
   run: async (ctx, /** @type {AgentArgs} */ args) => {
     const schemaFile = fileFor(args.schema, ctx.type, 'schema', ctx.box);
     // One directory for every try of the box (F-154, Decision A3).
-    return await inSessionDir(ctx, schemaFile, async (paths) => await runTries(ctx, args, schemaFile, paths));
+    return await inSessionDir(ctx, schemaFile, async (paths) => {
+      const ended = await runTries(ctx, args, schemaFile, paths);
+      return args.result === undefined ? ended.outcome : await applyResult(ctx, args, schemaFile, ended);
+    });
   },
   interactive: (/** @type {AgentArgs} */ { mode }) => mode === 'interactive',
 });
+
+/**
+ * Apply the valid result of a box with a `result` kind (F-142 D2): the kind's
+ * `apply` gives the writes, and `ctx.commit` commits them at once, before the
+ * box's own commit, so the box's post-conditions read them (Decision A3).
+ * When `apply` or the store write throws, nothing is written, and the outcome
+ * is `failure` with the error as its note.
+ * @param {StepContext} ctx
+ * @param {AgentArgs} args
+ * @param {string} schemaFile  the box's outcome schema for the item's type
+ * @param {{ outcome: 'success'|'failure', result: Record<string, any> }} ended
+ * @returns {Promise<import('./index.js').StepResult>}
+ */
+async function applyResult(ctx, args, schemaFile, { outcome, result }) {
+  const kind = /** @type {string} */ (args.result);
+  const { schema } = /** @type {import('../config/load.js').OutcomeSchema} */ (ctx.config.schema(schemaFile));
+  try {
+    const { write } = RESULT_KINDS[kind].apply(ctx, args, result, schema);
+    await ctx.commit(kind, write);
+  } catch (error) {
+    return { outcome: 'failure', note: /** @type {Error} */ (error).message };
+  }
+  return outcome;
+}
 
 /**
  * The tries of an `agent` box in the session directory `paths`: `bl.pre-agent`,
@@ -430,7 +468,7 @@ export const agent = Object.freeze({
  * @param {AgentArgs} args
  * @param {string} schemaFile
  * @param {SessionPaths} paths
- * @returns {Promise<'success'|'failure'>}
+ * @returns {Promise<{ outcome: 'success'|'failure', result: Record<string, any> }>}  the valid result
  */
 async function runTries(ctx, args, schemaFile, paths) {
   const { agents, mode, effort } = args;
@@ -443,10 +481,11 @@ async function runTries(ctx, args, schemaFile, paths) {
   const skip = new Set();
   /**
    * Run a session of `profile`, a new one or the session `session`, with the
-   * prompt rendered for its adapter, and give its outcome, or `null` when it
-   * gave no valid result.
+   * prompt rendered for its adapter, and give its outcome and valid result,
+   * or `null` when it gave no valid result.
    * @param {string} profile
    * @param {string|null} [session]
+   * @returns {Promise<{ outcome: 'success'|'failure', result: Record<string, any> }|null>}
    */
   const attempt = async (profile, session = null) => {
     const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
@@ -456,7 +495,8 @@ async function runTries(ctx, args, schemaFile, paths) {
       w.usage(ctx.id, { at: now(), step: ctx.box, agent: profile, ...ended.usage }),
     );
     // A `failure` is a result too: it ends the step and never moves on.
-    if (ended.outcome !== null) return ended.outcome;
+    if (ended.outcome !== null)
+      return { outcome: ended.outcome, result: /** @type {Record<string, any>} */ (ended.result) };
     tried.push(`${profile}: ${ended.error}`);
     skip.add(profile);
     // A second agent never starts on the partial work of the first: `bl resume` reruns the box.
@@ -468,8 +508,8 @@ async function runTries(ctx, args, schemaFile, paths) {
   // A session that the box kept continues first, while its profile is in the list (D-417, F-141 D8).
   const kept = keptSession(ctx, agents);
   if (kept !== null) {
-    const outcome = await attempt(kept.profile, kept.id);
-    if (outcome !== null) return outcome;
+    const ended = await attempt(kept.profile, kept.id);
+    if (ended !== null) return ended;
   }
   for (;;) {
     const { name: profile, passed } = await firstWithCapacity(ctx, agents, skip);
@@ -478,8 +518,8 @@ async function runTries(ctx, args, schemaFile, paths) {
       skip.add(name);
     }
     if (profile === null) throw new Error(`no entry of agents gave a valid result: ${tried.join('; ')}`);
-    const outcome = await attempt(profile);
-    if (outcome !== null) return outcome;
+    const ended = await attempt(profile);
+    if (ended !== null) return ended;
   }
 }
 
@@ -505,6 +545,9 @@ const filesOf = (value) => (typeof value === 'string' ? [value] : Object.values(
  * profile that `config/agents.yaml` does not define, each prompt or schema
  * file that does not exist, and each fault that a profile's adapter gives
  * (`faults`), so a missing program is a fault at start (F-154 D2, D-479).
+ * A box with a `result` kind also gets one for each place of its outcome
+ * schema that the kind needs and the schema lacks, and each fault of its
+ * other arguments (F-142 D2, `results.js`).
  * Each is at the box's file and path, once. `start.js` calls it right after
  * `buildFlowSet`.
  * @param {Configuration} config
@@ -527,9 +570,17 @@ export function checkAgentBoxes(config, flowSet) {
         const fault = promptFault(config, name);
         if (fault !== null) add(fault);
       }
+      const kind = args.result === undefined ? undefined : RESULT_KINDS[args.result];
       for (const name of filesOf(args.schema)) {
-        if (config.schema(name) === undefined) add(`the schema file config/schemas/${name} does not exist`);
+        const outcome = config.schema(name);
+        if (outcome === undefined) add(`the schema file config/schemas/${name} does not exist`);
+        else if (kind !== undefined) {
+          for (const at of lacks(outcome.schema, kind.needs)) {
+            add(`the schema file config/schemas/${name} has no ${at}, which result: ${args.result} needs`);
+          }
+        }
       }
+      if (kind !== undefined) for (const fault of kind.faults(args, flowSet)) add(fault);
     }
   }
   return [...faults.values()];

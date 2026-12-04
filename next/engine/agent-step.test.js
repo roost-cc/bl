@@ -9,6 +9,7 @@ import { delimiter, join } from 'path';
 import { ConfigurationFaults } from '../config/check.js';
 import { STEPS } from '../steps/index.js';
 import { itemDir } from '../store/items.js';
+import { storeWrite } from '../store/write.js';
 import { fixtureText } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
@@ -245,6 +246,110 @@ test("worktree_clean() and worktree_unchanged() as post-conditions of an agent b
     const status = outcome === 'success' ? 'done' : 'superseded';
     assert.deepEqual(result, { ended: 'stop', status, outcome }, `${after} after ${turns.join(', ') || 'no change'}`);
   }
+});
+
+// ---- the result kind findings (F-142 D2, D3, Decisions A3 and A4) ----
+
+/** An outcome schema of a review pass: an outcome and findings with a category enum. */
+const REVIEW_FINDINGS = JSON.stringify({
+  type: 'object',
+  required: ['outcome', 'findings'],
+  additionalProperties: false,
+  properties: {
+    outcome: { enum: ['success', 'failure'] },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['category', 'text', 'file'],
+        additionalProperties: false,
+        properties: {
+          category: { enum: ['Must fix', 'Should fix', 'Nit'] },
+          text: { type: 'string' },
+          file: { type: 'string' },
+        },
+      },
+    },
+  },
+});
+
+/** The `with:` of a findings box whose round counter is `self_rounds`. */
+const FINDINGS_BOX =
+  '{ agents: [replay], prompt: work.md, schema: review-findings.json, mode: headless, result: findings, round: self_rounds }';
+
+/** A result with two findings, a nit and a Must fix, as YAML flow text. */
+const TWO_FINDINGS =
+  "{ outcome: success, findings: [{ category: Nit, text: 'name the constant', file: '' }, " +
+  "{ category: 'Must fix', text: 'the date uses the server time zone', file: footer.js }] }";
+
+/** The state of an item in round 2 of self_rounds. */
+const ROUND_2 = { status: 'draft', run: 'idle', counters: { self_rounds: { value: 2, threshold: 3 } } };
+
+/** A file of the backlog at the commit `rev`. */
+const fileAt = (/** @type {any} */ ctx, /** @type {string} */ rev, /** @type {string} */ path) =>
+  git(ctx.backlogDir, 'show', `${rev}:${path}`);
+
+test("a result: findings box commits the session's findings with the next ids of the round, and a change.md block, before the box's commit; its post-condition sees them", async () => {
+  // A feature is its own work unit; its flow is the task flow's one box, with a post-condition.
+  const flow = taskFlow(
+    `${FINDINGS_BOX}, after: ['findings.size() == 3 && findings.exists(f, f.id == "R2-3" && f.state == "open")']`,
+  ).replace('  task:', '  feature:');
+  const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
+    'config/prompts/work.md': 'Work {{item_id}}\n',
+    'config/schemas/review-findings.json': REVIEW_FINDINGS,
+  });
+  const ctx = { ...base, bl: async (/** @type {string} */ line) => `[${line}]` };
+  const [id] = await createItems(ctx, [{ type: 'feature', state: ROUND_2 }]);
+  const held = { id: 'R2-1', round: 2, category: 'Nit', text: 'sort the imports', file: 'a.js', state: 'fixed' };
+  await storeWrite(ctx, { message: 'chore: findings' }, (w) => w.findings(id, () => [held]));
+
+  const result = await run(ctx, id, script('Work', TWO_FINDINGS));
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.equal(subjectAt(ctx), `${id}: first success`);
+  assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: first findings`);
+  const dir = itemDir(ctx, id).path;
+  assert.deepEqual(JSON.parse(fileAt(ctx, 'HEAD~1', `${dir}/findings.json`)), [
+    held,
+    { id: 'R2-2', round: 2, category: 'Nit', text: 'name the constant', file: '', state: 'open' },
+    {
+      id: 'R2-3',
+      round: 2,
+      category: 'Must fix',
+      text: 'the date uses the server time zone',
+      file: 'footer.js',
+      state: 'open',
+    },
+  ]);
+  // `git` trims the file's last newline.
+  assert.equal(
+    fileAt(ctx, 'HEAD~1', `${dir}/change.md`),
+    [
+      '## Round 2: first',
+      '',
+      '### Must fix',
+      '',
+      '- R2-3 `footer.js`: the date uses the server time zone',
+      '',
+      '### Nit',
+      '',
+      '- R2-2: name the constant',
+    ].join('\n'),
+  );
+  // The box's commit holds no findings of its own.
+  assert.ok(!git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').includes('findings.json'));
+});
+
+test('a result: findings box whose writes cannot be made ends with failure and the error as its note, and writes no findings', async () => {
+  // A task is in no work unit, so its findings have nowhere to go.
+  const { ctx, id } = await task(FINDINGS_BOX, {
+    files: { 'config/schemas/review-findings.json': REVIEW_FINDINGS },
+    state: ROUND_2,
+  });
+  const { value: result, chunks } = await stderrOfAsync(() => run(ctx, id, script('Work', TWO_FINDINGS)));
+  assert.deepEqual(result, { ended: 'stop', status: 'superseded', outcome: 'failure' });
+  assert.deepEqual(chunks, [`first: ${id} has no work unit to hold its findings\n`]);
+  assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: first session ${stateAt(ctx, id, 'HEAD~1').session.id}`);
+  assert.ok(!existsSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'findings.json')));
 });
 
 // ---- capacity, has_capacity() and the next entry (F-141 D7, D-120) ----

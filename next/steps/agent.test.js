@@ -109,6 +109,64 @@ test("checkAgentBoxes gives each fault of a profile's adapter", () => {
   ]);
 });
 
+/** An outcome schema whose findings have the properties `finding`. */
+const findingsSchema = (/** @type {Record<string, unknown>} */ finding) =>
+  JSON.stringify({
+    type: 'object',
+    required: ['outcome'],
+    properties: {
+      outcome: { enum: ['success', 'failure'] },
+      findings: { type: 'array', items: { type: 'object', properties: finding } },
+    },
+  });
+
+test('checkAgentBoxes names a result: findings box whose schema lacks what the kind needs, or whose round is missing or not counted', () => {
+  const full = { category: { enum: ['Must fix', 'Nit'] }, text: { type: 'string' }, file: { type: 'string' } };
+  const files = {
+    'config/schemas/full.json': findingsSchema(full),
+    'config/schemas/plain.json': findingsSchema({ ...full, category: { type: 'string' } }),
+  };
+  const box = '{ agents: [replay], prompt: work.md, schema: SCHEMA, mode: headless, result: findings ROUND }';
+  /** The result-kind faults of the story box `work` with the schema file `schema` and the text `round`. */
+  const faults = (/** @type {string} */ schema, /** @type {string} */ round) => {
+    // The uTop flow set's self_round box counts self_rounds.
+    const { config, flowSet } = engineBacklog(
+      story(box.replace('SCHEMA', schema).replace('ROUND', round)),
+      undefined,
+      { ...UTOP_STEPS, agent },
+      files,
+    );
+    return checkAgentBoxes(config, flowSet)
+      .filter(({ path }) => path === '/flows/story/steps/work')
+      .map(({ message }) => message)
+      .filter((message) => !message.startsWith('the profile') && !message.startsWith('the prompt file'));
+  };
+  assert.deepEqual(faults('full.json', ', round: self_rounds'), []);
+  assert.deepEqual(faults('plain.json', ', round: self_rounds'), [
+    'the schema file config/schemas/plain.json has no /properties/findings/items/properties/category/enum, ' +
+      'which result: findings needs',
+  ]);
+  // A missing schema file is one fault, with no fault of the kind.
+  assert.deepEqual(faults('missing.json', ', round: self_rounds'), [
+    'the schema file config/schemas/missing.json does not exist',
+  ]);
+  assert.deepEqual(faults('full.json', ''), ['result: findings needs round, the counter of the review rounds']);
+  assert.deepEqual(faults('full.json', ', round: nobody_counts'), [
+    "no increment box of the flow set counts the counter 'nobody_counts' of round",
+  ]);
+});
+
+test('the with schema takes a result of RESULT_KINDS only', () => {
+  const lines = (/** @type {string} */ result) =>
+    faultLines(story(`{ agents: [replay], prompt: p.md, schema: s.json, mode: headless, result: ${result} }`), {
+      agent,
+    }).filter((line) => line.startsWith('config/flows/story.yaml'));
+  assert.deepEqual(lines('findings'), []);
+  assert.deepEqual(lines('verdicts'), [
+    'config/flows/story.yaml: /flows/story/steps/work/with/result: enum: must be equal to one of the allowed values',
+  ]);
+});
+
 test('agentRunOf gives the adapter the permissions and dirs of permissionsOf, in the first worktree', async () => {
   const utop = tempRepo('utop');
   const dirs = fixture({
