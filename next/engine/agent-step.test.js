@@ -656,6 +656,44 @@ test('a carry to a type that lacks the section, or a create in a container the r
   }
 });
 
+test('a triage_resolution whose bullet the section changed while the session ran changes nothing and is failure that names it', async () => {
+  for (const [edit, error] of /** @type {const} */ ([
+    [
+      (/** @type {any} */ w) => w.check('F-1', 'Deferred', 2),
+      'first: checkbox 2 in section "Deferred" is no longer the open "split the module": the section changed\n',
+    ],
+    [
+      (/** @type {any} */ w) =>
+        w.set('F-1', 'Deferred', ['- [ ] a new one', ...DEFERRED_BULLETS.map((text) => `- [ ] ${text}`)].join('\n')),
+      'first: checkbox 1 in section "Deferred" is no longer the open "cache the list": the section changed\n',
+    ],
+  ])) {
+    const ctx = await triageFeature('triage_resolution');
+    // The operator edits the section after the box read the record, before its result commits.
+    const racing = {
+      ...STEPS.agent,
+      run: async (/** @type {any} */ step, /** @type {any} */ args) => {
+        await storeWrite(ctx, { message: 'chore: the operator edits Deferred' }, edit);
+        return STEPS.agent.run(step, args);
+      },
+    };
+    const resolutions = triageResult('resolutions', [
+      [1, 'drop', null, 'short'],
+      [2, 'carry:Acceptance Criteria', 'S-2', 'S-2 splits it'],
+      [3, 'create:story', 'F-1', 'its own'],
+    ]);
+    const before = documentOf(ctx, 'S-2');
+    const { value, chunks } = await stderrOfAsync(() =>
+      run(ctx, 'F-1', script('^Triage', resolutions), { catalogue: { ...CATALOGUE, agent: racing } }),
+    );
+    assert.deepEqual(value, { ended: 'stop', status: 'superseded', outcome: 'failure' }, error);
+    assert.deepEqual(chunks, [error]);
+    assert.equal(documentOf(ctx, 'S-2'), before, error);
+    assert.equal(itemDir(ctx, 'S-3'), null, error);
+    assert.ok(!documentOf(ctx, 'F-1').includes('dropped'), error);
+  }
+});
+
 // ---- capacity, has_capacity() and the next entry (F-141 D7, D-120) ----
 
 /**

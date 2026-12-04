@@ -184,6 +184,19 @@ test('checkboxText sets the text of the Nth checkbox, a nested one included, and
   assert.throws(() => checkboxText(DOC, DEFINITION, 'Acceptance Criteria', 4, 'x'), /it has 3 checkbox/);
 });
 
+test('checkboxText with was sets the text only of an open box that still reads was', () => {
+  const name = 'Acceptance Criteria';
+  assert.equal(checkboxText(DOC, DEFINITION, name, 1, 'x', 'one'), checkboxText(DOC, DEFINITION, name, 1, 'x'));
+  for (const [n, was] of /** @type {const} */ ([
+    [1, 'two'],
+    [3, 'three'],
+  ])) {
+    assert.throws(() => checkboxText(DOC, DEFINITION, name, n, 'x', was), {
+      message: `checkbox ${n} in section "Acceptance Criteria" is no longer the open "${was}": the section changed`,
+    });
+  }
+});
+
 test('a checkbox number past the last is an error that gives the count', () => {
   assert.throws(() => check(DOC, DEFINITION, 'Acceptance Criteria', 4), {
     message: 'no checkbox 4 in section "Acceptance Criteria": it has 3 checkbox(es)',

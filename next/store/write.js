@@ -115,8 +115,9 @@ import { pushBacklog } from './sync.js';
  *   tick the Nth checkbox of section `name`, from 1
  * @property {(id: string, name: string, n: number) => void} uncheck
  *   clear the Nth checkbox of section `name`, from 1
- * @property {(id: string, name: string, n: number, text: string) => void} checkboxText
- *   set the text of the Nth checkbox of section `name`, from 1
+ * @property {(id: string, name: string, n: number, text: string, was?: string) => void} checkboxText
+ *   set the text of the Nth checkbox of section `name`, from 1; with `was`, refuse a box that is
+ *   ticked or whose text is not `was`
  * @property {(id: string, state: Record<string, unknown>) => void} state
  *   replace the item's `state.json`
  * @property {(id: string, attributes: Record<string, unknown>) => void} attributes
@@ -275,7 +276,8 @@ function writer(ctx, staged, created) {
     reset: (id, name) => document(id, (text, d) => sections.reset(text, d, name)),
     check: (id, name, n) => document(id, (text, d) => sections.check(text, d, name, n)),
     uncheck: (id, name, n) => document(id, (text, d) => sections.uncheck(text, d, name, n)),
-    checkboxText: (id, name, n, content) => document(id, (text, d) => sections.checkboxText(text, d, name, n, content)),
+    checkboxText: (id, name, n, content, was) =>
+      document(id, (text, d) => sections.checkboxText(text, d, name, n, content, was)),
     state: (id, state) => stage(id, STATE, () => jsonText(state)),
     attributes: (id, attributes) => stage(id, ATTRIBUTES, () => jsonText(attributes)),
     log: (id, entry) => stage(id, LOG, (text) => appendLine(text ?? '', entry)),

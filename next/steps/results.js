@@ -37,7 +37,10 @@
  * by its place among the section's checkboxes. `triage` adds its proposals to
  * `change.md` and changes no section. `triage_resolution` applies `drop`,
  * `carry:<section>` and `create:<type>` to the bullets, and ticks each one.
- * Each choice of a result is one of the box's `choices`.
+ * Each choice of a result is one of the box's `choices`, and acts once on an
+ * open bullet; `triage` gives a choice for every open bullet. The store write
+ * of `triage_resolution` refuses a bullet that is no longer the open one the
+ * step read.
  */
 
 import { tokensOf } from '../config/check.js';
@@ -366,25 +369,38 @@ const triageFaults =
       ),
   ];
 
+/** The checkboxes of the section `section` of the item's record, or none. */
+function boxesOf(/** @type {StepContext} */ ctx, /** @type {string} */ section) {
+  const boxes = /** @type {Record<string, Array<{ checked: boolean, text: string }>>} */ (ctx.record.checkboxes);
+  return boxes[section] ?? [];
+}
+
 /**
- * The checkbox of the section `section` of the item's record that the
- * `bullet` of a proposal or a resolution numbers, from 1 (D4), after a check
- * that its `choice` is one of the box's `choices`.
+ * The text of each open bullet that a proposal or a resolution of `entries`
+ * numbers, from 1, among the checkboxes of the section `section` of the item's
+ * record (D4), after a check that each acts once on an open bullet with one of
+ * the box's `choices`.
  * @param {StepContext} ctx
  * @param {AgentArgs} args
- * @param {{ bullet: number, choice: string }} entry
- * @returns {{ checked: boolean, text: string }}
- * @throws {Error} when the choice is not in `choices`, or the section has no such bullet
+ * @param {Array<{ bullet: number, choice: string }>} entries
+ * @returns {string[]}
+ * @throws {Error} when a choice is not in `choices`, the section has no such bullet, the bullet is
+ *   ticked, or two entries name one bullet
  */
-function bulletOf(ctx, { section, choices }, { bullet, choice }) {
-  if (!(/** @type {string[]} */ (choices).includes(choice))) {
-    throw new Error(
-      `bullet ${bullet} has the choice '${choice}', which is not one of the box's choices: ${choices?.join(', ')}`,
-    );
-  }
+function openBullets(ctx, { section, choices }, entries) {
   const name = /** @type {string} */ (section);
-  const boxes = /** @type {Record<string, Array<{ checked: boolean, text: string }>>} */ (ctx.record.checkboxes);
-  return checkbox(/** @type {any} */ (boxes[name] ?? []), name, bullet);
+  const twice = repeats(entries.map(({ bullet }) => bullet));
+  if (twice.length > 0) throw new Error(`the result names bullet ${twice.join(', ')} more than once: one per bullet`);
+  return entries.map(({ bullet, choice }) => {
+    if (!(/** @type {string[]} */ (choices).includes(choice))) {
+      throw new Error(
+        `bullet ${bullet} has the choice '${choice}', which is not one of the box's choices: ${choices?.join(', ')}`,
+      );
+    }
+    const box = checkbox(/** @type {any} */ (boxesOf(ctx, name)), name, bullet);
+    if (box.checked) throw new Error(`bullet ${bullet} of "${name}" is ticked: triage acts only on an open bullet`);
+    return box.text;
+  });
 }
 
 /** The work unit of the item of `ctx`, whose `change.md` takes the triage blocks. */
@@ -402,10 +418,18 @@ const triage = Object.freeze({
   apply: (ctx, args, result) => {
     /** @type {Array<{ bullet: number, choice: string, target: string|null, reason: string }>} */
     const proposals = result.proposals ?? [];
-    const lines = proposals.map((proposal) => {
-      const { text } = bulletOf(ctx, args, proposal);
+    const texts = openBullets(ctx, args, proposals);
+    // triage proposes a choice for every open bullet.
+    const named = new Set(proposals.map(({ bullet }) => bullet));
+    const left = boxesOf(ctx, /** @type {string} */ (args.section)).flatMap(({ checked }, i) =>
+      checked || named.has(i + 1) ? [] : [i + 1],
+    );
+    if (left.length > 0) {
+      throw new Error(`the proposals give no choice for the open bullet ${left.join(', ')} of "${args.section}"`);
+    }
+    const lines = proposals.map((proposal, i) => {
       const target = proposal.target === null ? '' : ` ${proposal.target}`;
-      return `- ${proposal.bullet}: ${text} → ${proposal.choice}${target}: ${proposal.reason}\n`;
+      return `- ${proposal.bullet}: ${texts[i]} → ${proposal.choice}${target}: ${proposal.reason}\n`;
     });
     const unit = proposals.length === 0 ? null : unitOf(ctx);
     return {
@@ -458,7 +482,7 @@ const triageResolution = Object.freeze({
   apply: (ctx, args, result) => {
     /** @type {Array<{ bullet: number, choice: string, target: string|null, title: string|null, reason: string }>} */
     const resolutions = result.resolutions ?? [];
-    const texts = resolutions.map((resolution) => bulletOf(ctx, args, resolution).text);
+    const texts = openBullets(ctx, args, resolutions);
     const unit = resolutions.length === 0 ? null : unitOf(ctx);
     const section = /** @type {string} */ (args.section);
     return {
@@ -482,6 +506,8 @@ const triageResolution = Object.freeze({
             section,
             bullet,
             choice === DROP ? `~~${text}~~ dropped: ${reason}` : `${text} → ${done}`,
+            // The bullet must still be the open one the step read: the section may have changed since.
+            text,
           );
           w.check(ctx.id, section, bullet);
           return `- ${bullet}: ${text} → ${done}: ${reason}\n`;

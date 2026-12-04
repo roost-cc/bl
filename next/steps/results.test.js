@@ -447,10 +447,73 @@ test('result: triage adds a Triage proposals block with one bullet per proposal,
       '- 1: cache the list → drop: the list is short\n' +
       '- 2: split the module → carry:Acceptance Criteria S-2: S-2 splits it\n',
   ]);
-  // No proposal, no block.
+  // A section with no open bullet: no proposal, no block.
   const none = callsWriter();
-  RESULT_KINDS.triage.apply(TRIAGE_CTX, TRIAGE_ARGS, { proposals: [] }, {}, []).write(none.w);
+  const ticked = {
+    ...TRIAGE_CTX,
+    record: { ...TRIAGE_CTX.record, checkboxes: { Deferred: [{ checked: true, text: 'done' }] } },
+  };
+  RESULT_KINDS.triage.apply(ticked, TRIAGE_ARGS, { proposals: [] }, {}, []).write(none.w);
   assert.deepEqual(none.calls, []);
+});
+
+/** The context of a triage box of F-1 whose Deferred bullets are open, ticked, open and open. */
+const MIXED_CTX = /** @type {any} */ ({
+  ...TRIAGE_CTX,
+  record: {
+    ...TRIAGE_CTX.record,
+    checkboxes: {
+      Deferred: [
+        { checked: false, text: 'cache the list' },
+        { checked: true, text: '~~old~~ dropped: done' },
+        { checked: false, text: 'split the module' },
+        { checked: false, text: 'add a dark theme' },
+      ],
+    },
+  },
+});
+
+/** A proposal or a resolution of `bullet` that drops it. */
+const drop = (/** @type {number} */ bullet) => ({ bullet, choice: 'drop', target: null, title: null, reason: 'r' });
+
+test('result: triage proposes one choice for each open bullet, and no other (triage_requires_one_proposal_per_open_bullet)', () => {
+  const apply = (/** @type {any[]} */ proposals) =>
+    RESULT_KINDS.triage.apply(MIXED_CTX, TRIAGE_ARGS, { proposals }, {}, []);
+  assert.deepEqual(apply([drop(1), drop(3), drop(4)]).unanswered, []);
+  for (const [name, proposals, message] of [
+    ['missing', [drop(1), drop(4)], 'the proposals give no choice for the open bullet 3 of "Deferred"'],
+    ['none', [], 'the proposals give no choice for the open bullet 1, 3, 4 of "Deferred"'],
+    [
+      'ticked',
+      [drop(1), drop(2), drop(3), drop(4)],
+      'bullet 2 of "Deferred" is ticked: triage acts only on an open bullet',
+    ],
+    ['repeated', [drop(1), drop(3), drop(3), drop(4)], 'the result names bullet 3 more than once: one per bullet'],
+  ]) {
+    assert.throws(() => apply(/** @type {any[]} */ (proposals)), { message }, /** @type {string} */ (name));
+  }
+});
+
+test('result: triage_resolution acts once on each open bullet it names (triage_resolution_requires_one_open_bullet_per_choice)', () => {
+  const apply = (/** @type {any[]} */ resolutions) =>
+    RESULT_KINDS.triage_resolution.apply(MIXED_CTX, TRIAGE_ARGS, { resolutions }, {}, []);
+  // A resolution may leave a bullet: triage_resolution's post-condition checks that all are ticked.
+  const { w, calls } = callsWriter();
+  apply([drop(3)]).write(w);
+  assert.deepEqual(calls.slice(0, 2), [
+    'checkboxText F-1 | Deferred | 3 | ~~split the module~~ dropped: r | split the module',
+    'check F-1 | Deferred | 3',
+  ]);
+  const carry = { bullet: 1, choice: 'carry:Acceptance Criteria', target: 'S-2', title: null, reason: 'r' };
+  for (const [name, resolutions, message] of [
+    ['ticked drop', [drop(2)], 'bullet 2 of "Deferred" is ticked: triage acts only on an open bullet'],
+    ['ticked carry', [{ ...carry, bullet: 2 }], 'bullet 2 of "Deferred" is ticked: triage acts only on an open bullet'],
+    ['repeated carry', [carry, carry], 'the result names bullet 1 more than once: one per bullet'],
+    ['repeated drop', [drop(4), drop(1), drop(4)], 'the result names bullet 4 more than once: one per bullet'],
+    ['drop and carry', [drop(1), carry], 'the result names bullet 1 more than once: one per bullet'],
+  ]) {
+    assert.throws(() => apply(/** @type {any[]} */ (resolutions)), { message }, /** @type {string} */ (name));
+  }
 });
 
 test('a triage proposal whose choice is not in the box choices, or whose bullet the section lacks, is an error that names it', () => {
