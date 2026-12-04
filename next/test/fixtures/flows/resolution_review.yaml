@@ -3,8 +3,10 @@
 
 subflows:
   resolution_review:
-    start: resolution_correctness
+    start: resolution_round
     steps:
+      resolution_round: # numbers this review's findings (F-142, Decision A4)
+        success: resolution_correctness
       resolution_correctness:
         success: resolution_verify
         # The outcomes table does not name resolution_correctness; it is taken to return what the

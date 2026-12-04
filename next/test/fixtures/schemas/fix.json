@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The result of fix: an answer per open finding, fixed or rejected (result: answers, F-142 D3)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["outcome", "answers"],
+  "properties": {
+    "outcome": { "enum": ["success", "failure"] },
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "answer", "reason"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^R[1-9][0-9]*-[1-9][0-9]*$" },
+          "answer": { "enum": ["fixed", "rejected"] },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

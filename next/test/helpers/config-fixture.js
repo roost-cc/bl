@@ -2,7 +2,7 @@
 // a home directory with the files a test names, the load on it, and the fault
 // lines of a load that must fail.
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { isMap, parseDocument } from 'yaml';
 import { ConfigurationFaults } from '../../config/check.js';
@@ -71,15 +71,21 @@ export const fixtureText = (/** @type {string} */ name) =>
 
 /**
  * The agent files of every fixture backlog (F-141 D2): the uTop sample's
- * profiles, and the prompt and outcome schema of `implement` and of the
- * session at a wait box (F-156 D2), path under the home → text.
+ * profiles, and each prompt and outcome schema of `next/test/fixtures/`: those
+ * of `implement` and of the session at a wait box (F-156 D2), the five
+ * result-kind schemas and the prompts of the review and triage boxes (F-142
+ * Decision A6), path under the home → text.
  */
 export const AGENT_FILES = Object.freeze({
   'backlog/config/agents.yaml': fixtureText('agents.yaml'),
-  'backlog/config/prompts/implement.md': fixtureText('prompts/implement.md'),
-  'backlog/config/schemas/implement.json': fixtureText('schemas/implement.json'),
-  'backlog/config/prompts/operator-session.md': fixtureText('prompts/operator-session.md'),
-  'backlog/config/schemas/operator-session.json': fixtureText('schemas/operator-session.json'),
+  ...Object.fromEntries(
+    ['prompts', 'schemas'].flatMap((dir) =>
+      readdirSync(new URL(`../fixtures/${dir}/`, import.meta.url)).map((name) => [
+        `backlog/config/${dir}/${name}`,
+        fixtureText(`${dir}/${name}`),
+      ]),
+    ),
+  ),
 });
 
 /**
