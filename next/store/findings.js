@@ -31,6 +31,13 @@ import { readJson } from './item-json.js';
 export const FINDINGS = 'findings.json';
 
 /**
+ * The two states that `bl` itself sets (F-142 D1): `OPEN` for a new finding,
+ * and `DEFERRED` for `bl defer`. Every other state is an answer.
+ */
+export const OPEN = 'open';
+export const DEFERRED = 'deferred';
+
+/**
  * The faults of a `findings.json` value by the findings schema.
  * @param {unknown} findings
  * @returns {Fault[]}

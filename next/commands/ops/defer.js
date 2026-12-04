@@ -18,6 +18,7 @@
  * the finding with its new state.
  */
 
+import { DEFERRED, OPEN } from '../../store/findings.js';
 import { record } from '../../store/record.js';
 import { storeWrite } from '../../store/write.js';
 import { ITEM_ID } from '../args.js';
@@ -41,8 +42,8 @@ export const defer = {
       w.findings(unit, (all) =>
         all.map((finding) => {
           if (finding.id !== findingId) return finding;
-          if (finding.state !== 'open') throw new Error(`${unit}: ${findingId} is ${finding.state}, not open`);
-          deferred = { ...finding, state: 'deferred' };
+          if (finding.state !== OPEN) throw new Error(`${unit}: ${findingId} is ${finding.state}, not ${OPEN}`);
+          deferred = { ...finding, state: DEFERRED };
           return deferred;
         }),
       );
