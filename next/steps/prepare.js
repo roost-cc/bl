@@ -77,6 +77,13 @@ async function prepareRepo(ctx, context) {
         `run \`git -C ${repo_path} worktree move ${existing.path} ${worktree_path}\``,
     );
   }
+  // `findExistingWorktree` lists only linked worktrees, and git cannot move the main checkout.
+  if (String(git(repo_path, ['symbolic-ref', '-q', '--short', 'HEAD']).stdout ?? '').trim() === branch) {
+    throw new Error(
+      `${repo}: the branch ${branch} is checked out in the main checkout ${repo_path}, which git worktree move cannot move; ` +
+        `run \`git -C ${repo_path} switch --detach\` and prepare adds its worktree at ${worktree_path}`,
+    );
+  }
   const exists = git(repo_path, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`]).status === 0;
   gitIn(
     repo,

@@ -153,6 +153,14 @@ test('prepare crashes with a message on each fault of the repo, its remote or it
   const noBase = await prepareBacklog();
   await assert.rejects(runPrepare(noBase, { base: 'nope' }), /^Error: web: git fetch origin nope: .*nope/s);
 
+  const unknown = await prepareBacklog({ story: ['nope'] });
+  await assert.rejects(runPrepare(unknown), { message: 'backlog.yaml has no repo entry nope under repos' });
+
+  const plain = await prepareBacklog({ repos: [], plain: ['docs'], story: ['docs'] });
+  await assert.rejects(runPrepare(plain), { message: `docs: its path ${join(plain.root, 'docs')} is not a git repo` });
+});
+
+test('prepare_checks_main_checkout: a branch checked out in a linked worktree or the main checkout is a crash with guidance', async () => {
   const elsewhere = await prepareBacklog();
   const repo = elsewhere.origins.web.path;
   const other = join(elsewhere.root, 'elsewhere');
@@ -163,11 +171,18 @@ test('prepare crashes with a message on each fault of the repo, its remote or it
       `run \`git -C ${repo} worktree move ${other} ${elsewhere.worktree('web')}\``,
   });
 
-  const unknown = await prepareBacklog({ story: ['nope'] });
-  await assert.rejects(runPrepare(unknown), { message: 'backlog.yaml has no repo entry nope under repos' });
-
-  const plain = await prepareBacklog({ repos: [], plain: ['docs'], story: ['docs'] });
-  await assert.rejects(runPrepare(plain), { message: `docs: its path ${join(plain.root, 'docs')} is not a git repo` });
+  const main = await prepareBacklog();
+  const checkout = main.origins.web.path;
+  git(checkout, 'checkout', '-q', '-b', main.branch);
+  await assert.rejects(runPrepare(main), {
+    message:
+      `web: the branch ${main.branch} is checked out in the main checkout ${checkout}, which git worktree move cannot move; ` +
+      `run \`git -C ${checkout} switch --detach\` and prepare adds its worktree at ${main.worktree('web')}`,
+  });
+  // The guidance works: with the main checkout detached, prepare adds the worktree on the branch.
+  git(checkout, 'switch', '-q', '--detach');
+  assert.equal((await runPrepare(main)).result, 'success');
+  assert.equal(git(main.worktree('web'), 'branch', '--show-current'), main.branch);
 });
 
 test('prepare on an item with no repos stages empty bases and touches no repo', async () => {
