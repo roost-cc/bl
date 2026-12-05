@@ -190,7 +190,7 @@ async function prepareRepo(ctx, context, added) {
 async function underPrepareLocks(repos, branch, fn) {
   if (repos.length === 0) return await fn();
   const [{ repo_path }, ...rest] = repos;
-  return await prepareWorktreeOnce(repo_path, branch, () => underPrepareLocks(rest, branch, fn));
+  return await prepareWorktreeOnce(repo_path, branch, async () => await underPrepareLocks(rest, branch, fn));
 }
 
 /**
