@@ -128,10 +128,21 @@ export function stageFaults(config) {
 }
 
 /**
+ * The view of a stage's command in one repo: the command view plus the repo
+ * context and `change`, the repo's entry in `state.json`'s `changes`.
+ * @param {import('./index.js').StepContext} ctx
+ * @param {RepoContext} repoContext
+ * @returns {Record<string, unknown>}
+ */
+export function stageView(ctx, repoContext) {
+  const base = commandView(ctx, repoContext);
+  return { ...base, change: /** @type {any} */ (base.changes)?.[repoContext.repo] };
+}
+
+/**
  * Run `stage` for each repo context in order: each definition's `key`
  * command through `runPlugin`, in the repo's `worktree_path`, with the
- * command view plus the repo context and `change`, the repo's entry in
- * `state.json`'s `changes`. It stops at the first failure.
+ * `stageView`. It stops at the first failure.
  * @param {import('./index.js').StepContext} ctx
  * @param {string} stage  a single-command stage, for example `bl.post-checkout`
  * @param {string} key  the stage's command key in a definition, for example `post-checkout`
@@ -143,8 +154,7 @@ export async function runStage(ctx, stage, key, repos) {
   for (const repoContext of repos) {
     const { repo, worktree_path } = repoContext;
     for (const definition of stageDefinitions(ctx.config, repo, stage)) {
-      const base = commandView(ctx, repoContext);
-      const view = { ...base, change: /** @type {any} */ (base.changes)?.[repo] };
+      const view = stageView(ctx, repoContext);
       const { outcome, note } = await runPlugin(ctx, /** @type {string} */ (definition[key]), view, worktree_path);
       if (outcome === 'failure') return { outcome, repo, ...(note === undefined ? {} : { note }) };
     }

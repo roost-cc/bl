@@ -40,11 +40,20 @@ function originRepo(root, name) {
  * the worktree holds the file `a`; `bl.post-checkout` fails with the note
  * `post-checkout failed` while the file `<root>/fail` exists. The backlog
  * has one loose story whose `repos` attribute is `story` (`repos` by
- * default).
- * @param {{ repos?: string[], plain?: string[], story?: string[], flows?: Record<string, string>,
- *   catalogue?: Readonly<Record<string, any>> }} [options]  `flows` and `catalogue` as `engineBacklog` takes them
+ * default). Each line of `stages` is one more stage under
+ * `plugin_registry.stages`, for example `bl.test: { test: { unit: none } }`.
+ * @param {{ repos?: string[], plain?: string[], story?: string[], stages?: string[],
+ *   flows?: Record<string, string>, catalogue?: Readonly<Record<string, any>> }} [options]
+ *   `flows` and `catalogue` as `engineBacklog` takes them
  */
-export async function prepareBacklog({ repos = ['web'], plain = [], story = repos, flows = {}, catalogue } = {}) {
+export async function prepareBacklog({
+  repos = ['web'],
+  plain = [],
+  story = repos,
+  stages = [],
+  flows = {},
+  catalogue,
+} = {}) {
   const root = mkTempDir('bl-prepare-');
   const log = join(root, 'log');
   const origins = Object.fromEntries(repos.map((name) => [name, originRepo(root, name)]));
@@ -59,6 +68,7 @@ export async function prepareBacklog({ repos = ['web'], plain = [], story = repo
     '  stages:',
     `    bl.pre-checkout: '${files('pre')}'`,
     `    bl.post-checkout: '${files('post')}; test ! -e ${join(root, 'fail')} || { echo post-checkout failed >&2; exit 1; }'`,
+    ...stages.map((line) => `    ${line}`),
     '',
   ].join('\n');
   const storyItem = 'dir: stories\nparents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n' + REPOS_ATTRIBUTE;

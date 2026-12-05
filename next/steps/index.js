@@ -18,6 +18,7 @@ import { increment } from './increment.js';
 import { notify } from './notify.js';
 import { prepare } from './prepare.js';
 import { rank } from './rank.js';
+import { test } from './test.js';
 import { wait } from './wait.js';
 
 /** @typedef {'success'|'failure'} Outcome */
@@ -93,4 +94,5 @@ export const STEPS = Object.freeze({
   agent,
   wait,
   prepare,
+  test,
 });
