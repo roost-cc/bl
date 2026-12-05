@@ -549,8 +549,13 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
    */
   let logStart = null;
   if (given === undefined) {
-    // A resumed invocation at the box of a kept session keeps it, so the step continues it (F-141 D8).
-    const kept = resume && stored.session?.box === start ? { session: stored.session } : {};
+    // A resumed invocation at the box of a kept session keeps it, so the step continues it (F-141 D8),
+    // and keeps the step result of an applied agent result, so the step does not apply it again
+    // (F-142 Decision A3).
+    const kept = {
+      ...(resume && stored.session?.box === start ? { session: stored.session } : {}),
+      ...(resume && stored.applied?.box === start ? { applied: stored.applied } : {}),
+    };
     await flowCommit(resume ? `${id}: resumed at ${start}` : `${id}: ${entry} started`, start, (w) => {
       setState(w, status, `active: ${start}`, { host, ...kept });
       w.log(id, flowStart);

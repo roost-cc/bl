@@ -579,6 +579,8 @@ test('a result: triage_resolution box applies drop, carry and create in one comm
       '.gitattributes',
       `${itemDir(ctx, 'F-1').path}/change.md`,
       `${itemDir(ctx, 'F-1').path}/index.md`,
+      // The commit of the result keeps the step result as applied (F-142 Decision A3).
+      `${itemDir(ctx, 'F-1').path}/state.json`,
       `${itemDir(ctx, 'S-2').path}/index.md`,
       'graphs/containment.json',
       'stories/S3/attributes.json',
@@ -692,6 +694,115 @@ test('a triage_resolution whose bullet the section changed while the session ran
     assert.equal(itemDir(ctx, 'S-3'), null, error);
     assert.ok(!documentOf(ctx, 'F-1').includes('dropped'), error);
   }
+});
+
+test('a box that crashed after its result commit is resumed with the kept step result: no session, nothing applied twice (review_result_retry_is_idempotent)', async () => {
+  /** An agent step that crashes after the step returns, before the box's own commit. */
+  const crashing = {
+    ...STEPS.agent,
+    run: async (/** @type {any} */ step, /** @type {any} */ args) => {
+      await STEPS.agent.run(step, args);
+      throw new Error('the box commit failed');
+    },
+  };
+  const all = [
+    [1, 'drop', null, 'short'],
+    [2, 'carry:Acceptance Criteria', 'S-2', 'S-2 splits it'],
+    [3, 'create:story', 'F-1', 'its own'],
+  ];
+  const kinds = /** @type {const} */ ([
+    [
+      'findings',
+      async () => {
+        const flow = taskFlow(FINDINGS_BOX).replace('  task:', '  feature:');
+        const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
+          'config/prompts/work.md': 'Work {{item_id}}\n',
+        });
+        const ctx = { ...base, bl: async (/** @type {string} */ line) => `[${line}]` };
+        const [id] = await createItems(ctx, [{ type: 'feature', state: ROUND_2 }]);
+        return { ctx, id, scriptPath: script('Work', TWO_FINDINGS) };
+      },
+    ],
+    [
+      'answers',
+      async () => {
+        const { ctx, id } = await fixFeature();
+        const answers = answersResult('success', [
+          ['R1-1', 'fixed', 'UTC'],
+          ['R1-2', 'rejected', 'never empty'],
+        ]);
+        return { ctx, id, scriptPath: script('^Fix', answers) };
+      },
+    ],
+    [
+      'triage',
+      async () => ({
+        ctx: await triageFeature('triage'),
+        id: 'F-1',
+        scriptPath: script('^Triage', triageResult('proposals', all)),
+      }),
+    ],
+    [
+      'triage_resolution',
+      async () => ({
+        ctx: await triageFeature('triage_resolution'),
+        id: 'F-1',
+        scriptPath: script('^Triage', triageResult('resolutions', all)),
+      }),
+    ],
+  ]);
+  for (const [kind, setUp] of kinds) {
+    const { ctx, id, scriptPath } = await setUp();
+    const crash = await run(ctx, id, scriptPath, { catalogue: { ...CATALOGUE, agent: crashing } });
+    assert.equal(crash.name, 'FlowCrash', kind);
+    assert.equal(subjectAt(ctx), `${id}: first ${kind}`, kind);
+    assert.deepEqual(stateAt(ctx, id).applied, { box: 'first', outcome: 'success' }, kind);
+    const crashed = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+
+    // The resume's script matches no prompt, so a session that ran would give no valid result.
+    const result = await run(ctx, id, scriptOf([['^no prompt matches this$', [SUCCESS]]]), RESUME);
+    assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' }, kind);
+    assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: resumed at first`, kind);
+    assert.deepEqual(stateAt(ctx, id, 'HEAD~1').applied, { box: 'first', outcome: 'success' }, kind);
+    // Only the run state and the logs changed after the result commit; the box's commit drops applied.
+    const changed = git(
+      ctx.backlogDir,
+      'diff',
+      '--name-only',
+      crashed,
+      'HEAD',
+      '--',
+      '.',
+      ':(exclude)*/state.json',
+      ':(exclude)*/log.jsonl',
+    );
+    assert.equal(changed, '', kind);
+    const { status, run: runState, applied } = stateAt(ctx, id);
+    assert.deepEqual({ status, run: runState, applied }, { status: 'done', run: 'idle', applied: undefined }, kind);
+  }
+});
+
+test('the kept step result of a box gives its failure and its note again', async () => {
+  const { ctx, id } = await fixFeature();
+  // A crash after the result commit: R1-9 is no open finding, so the step's note names it.
+  const crashing = {
+    ...STEPS.agent,
+    run: async (/** @type {any} */ step, /** @type {any} */ args) => {
+      await STEPS.agent.run(step, args);
+      throw new Error('the box commit failed');
+    },
+  };
+  const answers = answersResult('failure', [
+    ['R1-1', 'fixed', 'UTC'],
+    ['R1-9', 'fixed', 'gone'],
+  ]);
+  await run(ctx, id, script('^Fix', answers), { catalogue: { ...CATALOGUE, agent: crashing } });
+  const note = 'the answers to R1-9 were not applied: no open finding given to the step has that id';
+  assert.deepEqual(stateAt(ctx, id).applied, { box: 'first', outcome: 'failure', note });
+  const none = scriptOf([['^no prompt matches this$', [SUCCESS]]]);
+  const { value, chunks } = await stderrOfAsync(() => run(ctx, id, none, RESUME));
+  assert.deepEqual(value, { ended: 'stop', status: 'superseded', outcome: 'failure' });
+  assert.deepEqual(chunks, [`first: ${note}\n`]);
 });
 
 // ---- capacity, has_capacity() and the next entry (F-141 D7, D-120) ----

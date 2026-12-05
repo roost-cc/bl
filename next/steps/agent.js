@@ -332,6 +332,24 @@ export async function runSession(ctx, { profile, prompt, schema, mode, session =
   return { outcome: result.outcome, result, error: null, usage: ended.usage };
 }
 
+/** The item's `state.json`. */
+const stateOf = (/** @type {StepContext} */ ctx) =>
+  /** @type {import('../engine/run-state.js').State} */ (
+    readState(ctx, /** @type {import('../store/items.js').Item} */ (itemDir(ctx, ctx.id)))
+  );
+
+/**
+ * The step result that `state.json` keeps for the step's box as `applied`:
+ * the commit of its result's effects holds it, and the box's own commit drops
+ * it (F-142 Decision A3). It is there only when the box ran, applied its
+ * result, and did not commit, for example after a crash; else undefined.
+ * @param {StepContext} ctx
+ */
+function appliedOf(ctx) {
+  const { applied } = stateOf(ctx);
+  return applied?.box === ctx.box ? applied : undefined;
+}
+
 /**
  * Append one line per denial of a session to the denial log, `DENIALS_FILE`
  * under the backlog root (F-157 D4): `{ at, item, box, profile, session, tool,
@@ -404,9 +422,7 @@ export async function preAgent(ctx) {
  * @returns {{ profile: string, id: string }|null}
  */
 export function keptSession(ctx, agents) {
-  const { session } = /** @type {{ session?: { box: string, profile: string, id: string } }} */ (
-    readState(ctx, /** @type {import('../store/items.js').Item} */ (itemDir(ctx, ctx.id)))
-  );
+  const { session } = stateOf(ctx);
   return session?.box === ctx.box && agents.includes(session.profile) ? session : null;
 }
 
@@ -431,6 +447,9 @@ export const agent = Object.freeze({
     additionalProperties: false,
   },
   run: async (ctx, /** @type {AgentArgs} */ args) => {
+    // A retry of a box whose result is applied gives its step result again (F-142 Decision A3).
+    const done = args.result === undefined ? undefined : appliedOf(ctx);
+    if (done !== undefined) return withNotes(done.outcome, done.note === undefined ? [] : [done.note]);
     const schemaFile = fileFor(args.schema, ctx.type, 'schema', ctx.box);
     // One directory for every try of the box (F-154, Decision A3).
     return await inSessionDir(ctx, schemaFile, async (paths) => {
@@ -465,6 +484,11 @@ const withNotes = (outcome, notes) => (notes.length === 0 ? outcome : { outcome,
  * (D-410). If ids are still unanswered after it, the resumed session gives
  * no valid result, or the box keeps no session to resume, the outcome is
  * `failure`, and the note says why.
+ *
+ * The commit of the result that ends the step also keeps the step result in
+ * `state.json` as `applied`. A retry of the box after a crash before the box's
+ * own commit gives it again (`appliedOf`), and applies nothing a second time.
+ * A result that writes nothing makes no commit.
  * @param {StepContext} ctx
  * @param {AgentArgs} args
  * @param {string} schemaFile  the box's outcome schema for the item's type
@@ -476,23 +500,42 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
   const kind = /** @type {string} */ (args.result);
   const { schema } = /** @type {import('../config/load.js').OutcomeSchema} */ (ctx.config.schema(schemaFile));
   /** @type {string[]} */
-  const notes = [];
+  let notes = [];
+  /** @typedef {import('./index.js').StepResult} StepResult */
   /**
-   * Apply the valid result `valid` to the ids `given` and commit it, and give
-   * the ids it left unanswered, or `null` when an error stopped it. The error
-   * goes in the notes, after the notes of an earlier result.
+   * Apply the valid result `valid` to the ids `given` and commit it. `end`
+   * gives the step result when the step ends with this result, from the ids it
+   * left unanswered and the notes with the result's note (`after`), or `null`
+   * when the step goes on. Give the unanswered ids and that step result, or
+   * `null` when an error stopped it. The error goes in the notes, after the
+   * notes of an earlier result.
    * @param {Record<string, any>} valid
    * @param {readonly string[]} given
-   * @returns {Promise<string[]|null>}
+   * @param {(unanswered: string[], after: string[]) => StepResult|null} end
+   * @returns {Promise<{ unanswered: string[], ended: StepResult|null }|null>}
    */
-  const commitResult = async (valid, given) => {
+  const commitResult = async (valid, given, end) => {
     try {
       const applied = RESULT_KINDS[kind].apply(ctx, args, valid, schema, given);
-      await ctx.commit(kind, applied.write);
-      if (applied.note !== undefined) notes.push(applied.note);
-      return applied.unanswered;
+      const { write } = applied;
+      // The note of a write is known only once the write ran.
+      const settle = () => {
+        const after = applied.note === undefined ? notes : [...notes, applied.note];
+        return { after, ended: end(applied.unanswered, after) };
+      };
+      let settled = write === null ? settle() : null;
+      if (write !== null) {
+        await ctx.commit(kind, (w) => {
+          write(w);
+          settled = settle();
+          if (settled.ended !== null) keepApplied(ctx, w, settled.ended);
+        });
+      }
+      const { after, ended } = /** @type {{ after: string[], ended: StepResult|null }} */ (settled);
+      notes = after;
+      return { unanswered: applied.unanswered, ended };
     } catch (error) {
-      notes.push(/** @type {Error} */ (error).message);
+      notes = [...notes, /** @type {Error} */ (error).message];
       return null;
     }
   };
@@ -500,33 +543,52 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
   const first = await commitResult(
     result,
     findings.filter(({ state }) => state === OPEN).map(({ id }) => id),
+    (unanswered, after) => (outcome === 'failure' || unanswered.length === 0 ? withNotes(outcome, after) : null),
   );
   if (first === null) return withNotes('failure', notes);
-  if (outcome === 'failure' || first.length === 0) return withNotes(outcome, notes);
+  if (first.ended !== null) return first.ended;
 
   // The session that ran is the one that `ctx.session` committed for the box (F-141 D8). An
   // adapter that never learnt the session's id (a codex event file it could not follow) kept none.
   const kept = keptSession(ctx, args.agents);
   if (kept === null) {
-    notes.push(`the box keeps no session to resume, so ${first.join(', ')} stayed unanswered`);
-    return withNotes('failure', notes);
+    return withNotes('failure', [
+      ...notes,
+      `the box keeps no session to resume, so ${first.unanswered.join(', ')} stayed unanswered`,
+    ]);
   }
   const resumed = await boxSession(ctx, args, schemaFile, paths, {
     profile: kept.profile,
     session: kept.id,
-    view: { unanswered: first },
+    view: { unanswered: first.unanswered },
   });
   if (resumed.outcome === null) {
-    notes.push(`the resumed session gave no valid result: ${resumed.error}`);
-    return withNotes('failure', notes);
+    return withNotes('failure', [...notes, `the resumed session gave no valid result: ${resumed.error}`]);
   }
-  const second = await commitResult(/** @type {Record<string, any>} */ (resumed.result), first);
+  const again = resumed.outcome;
+  const second = await commitResult(
+    /** @type {Record<string, any>} */ (resumed.result),
+    first.unanswered,
+    (unanswered, after) =>
+      again === 'success' && unanswered.length > 0
+        ? withNotes('failure', [...after, `the session left ${unanswered.join(', ')} unanswered after one resume`])
+        : withNotes(again, after),
+  );
   if (second === null) return withNotes('failure', notes);
-  if (resumed.outcome === 'success' && second.length > 0) {
-    notes.push(`the session left ${second.join(', ')} unanswered after one resume`);
-    return withNotes('failure', notes);
-  }
-  return withNotes(resumed.outcome, notes);
+  return /** @type {StepResult} */ (second.ended);
+}
+
+/**
+ * Stage in `w` the item's `state.json` as it is, with `ended` as `applied`
+ * for the step's box (F-142 Decision A3): the commit of a result that ends
+ * the step holds it, and the box's own commit drops it.
+ * @param {StepContext} ctx
+ * @param {import('../store/write.js').Writer} w
+ * @param {import('./index.js').StepResult} ended
+ */
+function keepApplied(ctx, w, ended) {
+  const { outcome, note } = typeof ended === 'string' ? { outcome: ended, note: undefined } : ended;
+  w.state(ctx.id, { ...stateOf(ctx), applied: { box: ctx.box, outcome, ...(note === undefined ? {} : { note }) } });
 }
 
 /**

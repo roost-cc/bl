@@ -28,6 +28,8 @@ import { itemLockPath } from '../lib/lock.js';
  * @property {{ box: string, outcome: string }} [held]  with `gated` only: the arrow that holds the transition
  * @property {{ box: string, profile: string, id: string }} [session]  with `active` or `waiting` only: the agent
  *   session of the box that runs (F-141 D8), or of the session at the wait box (F-156 D3)
+ * @property {{ box: string, outcome: 'success'|'failure', note?: string }} [applied]  with `active` only: the
+ *   step result of the box's agent result, whose effects are committed (F-142 Decision A3)
  */
 
 /**

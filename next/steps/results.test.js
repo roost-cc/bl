@@ -292,9 +292,7 @@ test('result: answers gives the given ids that the result leaves unanswered, and
   assert.equal(one.note, undefined);
   const none = answers.apply(CTX, /** @type {any} */ ({}), { answers: [] }, {}, ['R1-2']);
   assert.deepEqual(none.unanswered, ['R1-2']);
-  const { w, wrote } = recordingWriter(HELD);
-  none.write(w);
-  assert.deepEqual(wrote, { findings: null, blocks: [], units: [] });
+  assert.equal(none.write, null);
 });
 
 test('result: answers applies an answer only while its finding is open in the file the write reads, and one answer per id (answers_require_current_open_state_and_one_answer_per_id)', () => {
@@ -448,13 +446,11 @@ test('result: triage adds a Triage proposals block with one bullet per proposal,
       '- 2: split the module → carry:Acceptance Criteria S-2: S-2 splits it\n',
   ]);
   // A section with no open bullet: no proposal, no block.
-  const none = callsWriter();
   const ticked = {
     ...TRIAGE_CTX,
     record: { ...TRIAGE_CTX.record, checkboxes: { Deferred: [{ checked: true, text: 'done' }] } },
   };
-  RESULT_KINDS.triage.apply(ticked, TRIAGE_ARGS, { proposals: [] }, {}, []).write(none.w);
-  assert.deepEqual(none.calls, []);
+  assert.equal(RESULT_KINDS.triage.apply(ticked, TRIAGE_ARGS, { proposals: [] }, {}, []).write, null);
 });
 
 /** The context of a triage box of F-1 whose Deferred bullets are open, ticked, open and open. */

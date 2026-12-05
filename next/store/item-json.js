@@ -119,18 +119,34 @@ export const readAttributes = (ctx, item) =>
 /**
  * The faults of a `state.json` value by the state schema, and, for a value
  * that passes it, a `session` whose `box` is not the box of `active: <box>`
- * or `waiting: <box>`: a schema cannot compare two fields (F-141 D8, F-156 D3).
+ * or `waiting: <box>`, and an `applied` whose `box` is not the box of
+ * `active: <box>`: a schema cannot compare two fields (F-141 D8, F-156 D3,
+ * F-142 Decision A3).
  * @param {unknown} state
  * @returns {Fault[]}
  */
 export function checkState(state) {
   const faults = checkValue(STATE_SCHEMA, state);
   if (faults.length > 0) return faults;
-  const { run, session } = /** @type {{ run: string, session?: { box: string } }} */ (state);
-  if (session === undefined || run === `active: ${session.box}` || run === `waiting: ${session.box}`) return faults;
-  return [
-    { file: '', path: '/session/box', rule: 'session', message: `the session's box must be the box of '${run}'` },
-  ];
+  const { run, session, applied } =
+    /** @type {{ run: string, session?: { box: string }, applied?: { box: string } }} */ (state);
+  if (session !== undefined && run !== `active: ${session.box}` && run !== `waiting: ${session.box}`) {
+    faults.push({
+      file: '',
+      path: '/session/box',
+      rule: 'session',
+      message: `the session's box must be the box of '${run}'`,
+    });
+  }
+  if (applied !== undefined && run !== `active: ${applied.box}`) {
+    faults.push({
+      file: '',
+      path: '/applied/box',
+      rule: 'applied',
+      message: `the applied box must be the box of '${run}'`,
+    });
+  }
+  return faults;
 }
 
 /** The schema of each item definition's `attributes.json`, made once. */

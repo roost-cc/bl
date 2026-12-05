@@ -12,8 +12,9 @@
  * - `schemaFaults(schema)`: the start faults of an outcome schema that has
  *   every place of `needs`, but allows what the kind refuses;
  * - `faults(args, flowSet)`: the start faults of the box's other arguments;
- * - `apply(ctx, args, result, schema, given)`: the writes of one store write,
- *   the finding ids of `given` that the result left unanswered, and a note.
+ * - `apply(ctx, args, result, schema, given)`: the writes of one store write
+ *   (`null` when there are none), the finding ids of `given` that the result
+ *   left unanswered, and a note.
  *   `apply` throws when it cannot make its writes.
  *
  * `checkAgentBoxes` (`agent.js`) reports `lacks`, `schemaFaults` and `faults`
@@ -62,7 +63,8 @@ import { checkbox } from '../store/sections.js';
  *   non-empty `enum` of strings
  *
  * @typedef {object} Applied  what `apply` gives
- * @property {(w: Writer) => void} write  the writes of one store write
+ * @property {((w: Writer) => void)|null} write  the writes of one store write, or `null` when the
+ *   result writes nothing
  * @property {string[]} unanswered  the ids of `given` that the result left unanswered
  * @property {string} [note]  what the step's note says about the result
  *
@@ -254,17 +256,19 @@ const findings = Object.freeze({
     const given = result.findings ?? [];
     return {
       unanswered: [],
-      write: (w) => {
-        // A pass with no findings writes nothing.
-        if (given.length === 0) return;
-        /** @type {Finding[]} */
-        let added = [];
-        w.findings(unit, (all) => {
-          added = newFindings(all, round, given);
-          return [...all, ...added];
-        });
-        w.change(unit, findingsBlock(round, ctx.box, added, valueAt(schema, CATEGORY)));
-      },
+      // A pass with no findings writes nothing.
+      write:
+        given.length === 0
+          ? null
+          : (w) => {
+              /** @type {Finding[]} */
+              let added = [];
+              w.findings(unit, (all) => {
+                added = newFindings(all, round, given);
+                return [...all, ...added];
+              });
+              w.change(unit, findingsBlock(round, ctx.box, added, valueAt(schema, CATEGORY)));
+            },
     };
   },
 });
@@ -313,29 +317,33 @@ const answers = Object.freeze({
         : {
             note: `the answers to ${ignored.join(', ')} were not applied: no open finding given to the step has that id`,
           }),
-      write: (w) => {
-        // An id is given only from the unit's findings, so a unit is there when an answer applies.
-        if (applied.length === 0) return;
-        const unitId = /** @type {string} */ (unit);
-        // An answer applies only while its finding is open in the file as the write reads it: the
-        // operator may have deferred it while the session ran.
-        /** @type {typeof applied} */
-        let open = [];
-        w.findings(unitId, (findings) => {
-          const still = new Set(findings.filter(({ state }) => state === OPEN).map(({ id }) => id));
-          open = applied.filter(({ id }) => still.has(id));
-          const states = new Map(open.map(({ id, answer }) => [id, answer]));
-          return findings.map((finding) =>
-            states.has(finding.id) ? { ...finding, state: /** @type {string} */ (states.get(finding.id)) } : finding,
-          );
-        });
-        const stale = applied.filter((answer) => !open.includes(answer)).map(({ id }) => id);
-        if (stale.length > 0) {
-          const note = `the answers to ${stale.join(', ')} were not applied: the finding is no longer open`;
-          out.note = out.note === undefined ? note : `${out.note}; ${note}`;
-        }
-        if (open.length > 0) w.change(unitId, answersBlock(ctx.box, open));
-      },
+      // An id is given only from the unit's findings, so a unit is there when an answer applies.
+      write:
+        applied.length === 0
+          ? null
+          : (w) => {
+              const unitId = /** @type {string} */ (unit);
+              // An answer applies only while its finding is open in the file as the write reads it: the
+              // operator may have deferred it while the session ran.
+              /** @type {typeof applied} */
+              let open = [];
+              w.findings(unitId, (findings) => {
+                const still = new Set(findings.filter(({ state }) => state === OPEN).map(({ id }) => id));
+                open = applied.filter(({ id }) => still.has(id));
+                const states = new Map(open.map(({ id, answer }) => [id, answer]));
+                return findings.map((finding) =>
+                  states.has(finding.id)
+                    ? { ...finding, state: /** @type {string} */ (states.get(finding.id)) }
+                    : finding,
+                );
+              });
+              const stale = applied.filter((answer) => !open.includes(answer)).map(({ id }) => id);
+              if (stale.length > 0) {
+                const note = `the answers to ${stale.join(', ')} were not applied: the finding is no longer open`;
+                out.note = out.note === undefined ? note : `${out.note}; ${note}`;
+              }
+              if (open.length > 0) w.change(unitId, answersBlock(ctx.box, open));
+            },
     };
     return out;
   },
@@ -435,9 +443,7 @@ const triage = Object.freeze({
     return {
       unanswered: [],
       // The proposals go to change.md, where triage_resolution's prompt reads them; no section changes.
-      write: (w) => {
-        if (unit !== null) w.change(unit, `## Triage proposals\n\n${lines.join('')}`);
-      },
+      write: unit === null ? null : (w) => w.change(unit, `## Triage proposals\n\n${lines.join('')}`),
     };
   },
 });
@@ -487,33 +493,35 @@ const triageResolution = Object.freeze({
     const section = /** @type {string} */ (args.section);
     return {
       unanswered: [],
-      write: (w) => {
-        if (unit === null) return;
-        const lines = resolutions.map(({ bullet, choice, target, title, reason }, i) => {
-          const text = texts[i];
-          /** @type {string} */
-          let done;
-          if (choice === DROP) done = 'dropped';
-          else if (choice.startsWith(CARRY)) {
-            if (target === null) throw new Error(`bullet ${bullet} has the choice '${choice}' and no target`);
-            w.append(target, choice.slice(CARRY.length), `- [ ] ${text}`);
-            done = `carried to ${target}`;
-          } else if (choice.startsWith(CREATE)) {
-            done = createFrom(ctx, w, choice.slice(CREATE.length), title ?? text, target);
-          } else throw new Error(`bullet ${bullet} has the choice '${choice}', which bl does not know`);
-          w.checkboxText(
-            ctx.id,
-            section,
-            bullet,
-            choice === DROP ? `~~${text}~~ dropped: ${reason}` : `${text} → ${done}`,
-            // The bullet must still be the open one the step read: the section may have changed since.
-            text,
-          );
-          w.check(ctx.id, section, bullet);
-          return `- ${bullet}: ${text} → ${done}: ${reason}\n`;
-        });
-        w.change(unit, `## Triage\n\n${lines.join('')}`);
-      },
+      write:
+        unit === null
+          ? null
+          : (w) => {
+              const lines = resolutions.map(({ bullet, choice, target, title, reason }, i) => {
+                const text = texts[i];
+                /** @type {string} */
+                let done;
+                if (choice === DROP) done = 'dropped';
+                else if (choice.startsWith(CARRY)) {
+                  if (target === null) throw new Error(`bullet ${bullet} has the choice '${choice}' and no target`);
+                  w.append(target, choice.slice(CARRY.length), `- [ ] ${text}`);
+                  done = `carried to ${target}`;
+                } else if (choice.startsWith(CREATE)) {
+                  done = createFrom(ctx, w, choice.slice(CREATE.length), title ?? text, target);
+                } else throw new Error(`bullet ${bullet} has the choice '${choice}', which bl does not know`);
+                w.checkboxText(
+                  ctx.id,
+                  section,
+                  bullet,
+                  choice === DROP ? `~~${text}~~ dropped: ${reason}` : `${text} → ${done}`,
+                  // The bullet must still be the open one the step read: the section may have changed since.
+                  text,
+                );
+                w.check(ctx.id, section, bullet);
+                return `- ${bullet}: ${text} → ${done}: ${reason}\n`;
+              });
+              w.change(unit, `## Triage\n\n${lines.join('')}`);
+            },
     };
   },
 });
