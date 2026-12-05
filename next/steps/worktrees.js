@@ -28,6 +28,8 @@
 import { createHash } from 'crypto';
 import { existsSync, lstatSync, readFileSync, readlinkSync } from 'fs';
 import { join, resolve } from 'path';
+import { checkValue } from '../config/check.js';
+import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { describeExit, git, gitOut } from '../lib/child.js';
 import { readState } from '../store/item-json.js';
 import { branchOf, existingItem } from '../store/items.js';
@@ -39,10 +41,14 @@ import { branchOf, existingItem } from '../store/items.js';
  *   `content` is the hash of its uncommitted content (`contentOf`)
  */
 
+/** The rule of a repo name in `backlog.yaml`'s `repos`: one path segment, not `.` or `..`. */
+const REPO_NAME = BACKLOG_SCHEMA.properties.repos.propertyNames;
+
 /**
  * The main checkout of the repo `repo` (`repo_path`) and the worktree root
  * (`worktrees`), each resolved against the backlog root (F-143 D1). A repo
- * that the merged `repos` map does not name is an error that names it.
+ * that the merged `repos` map does not name, or whose name is not one path
+ * segment (`REPO_NAME`), is an error that names it.
  * @param {StoreContext} ctx
  * @param {string} repo
  * @returns {{ repo_path: string, worktrees: string }}
@@ -50,6 +56,9 @@ import { branchOf, existingItem } from '../store/items.js';
 export function repoPaths(ctx, repo) {
   const { repos, worktrees } = ctx.config.scope(null);
   if (!Object.hasOwn(repos, repo)) throw new Error(`backlog.yaml has no repo entry ${repo} under repos`);
+  // The schema's rule, checked here too: the worktree path joins the name, so it must stay one path segment.
+  const [fault] = checkValue(REPO_NAME, repo);
+  if (fault !== undefined) throw new Error(`the repo name ${repo} is not one path segment: ${fault.message}`);
   return { repo_path: resolve(ctx.backlogDir, repos[repo].path), worktrees: resolve(ctx.backlogDir, worktrees) };
 }
 

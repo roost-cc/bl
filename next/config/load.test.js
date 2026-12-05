@@ -248,6 +248,23 @@ test('backlog.yaml without worktrees, or with a repo entry without path, is a fa
   assert.deepEqual([top.worktrees, top.repos.utop.path], ['../worktrees', '../utop']);
 });
 
+test('a repo name that is not one path segment is a fault (F-143 D3)', () => {
+  const stages = `plugin_registry: { stages: ${JSON.stringify(BACKLOG_STAGES)} }\n`;
+  const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ../worktrees\n${stages}`;
+  for (const name of ['.', '..', 'a/b', '../other', '../../outside', '/abs']) {
+    const lines = faultLines(rawBacklog(`${TOP}repos: { '${name}': { path: ../x } }\n`));
+    assert.ok(
+      lines.some((line) => line.includes('pattern: must match pattern')),
+      `${name}: ${lines.join('\n')}`,
+    );
+  }
+  for (const name of ['web', '.hidden', 'a..b', 'utop-2']) {
+    assert.deepEqual(Object.keys(load(rawBacklog(`${TOP}repos: { '${name}': { path: ../x } }\n`)).scope(null).repos), [
+      name,
+    ]);
+  }
+});
+
 /** A fixture `none` kind: one shop file, with a condition the schema marks `cel: bool`. */
 const FLOW = {
   name: 'flow',

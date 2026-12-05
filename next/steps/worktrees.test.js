@@ -8,7 +8,7 @@ import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { git, initRepo, tempRepo } from '../test/helpers/git.js';
-import { changed, clean, repoContexts, snapshot } from './worktrees.js';
+import { changed, clean, repoContext, repoContexts, snapshot } from './worktrees.js';
 
 test('repoContexts gives [] with no bases, and one context per repo of bases, sorted by repo (F-143 D3)', () => {
   const state = (/** @type {Record<string, string>|undefined} */ bases) =>
@@ -41,6 +41,22 @@ test('repoContexts gives [] with no bases, and one context per repo of bases, so
   assert.throws(() => repoContexts({ ...ctx, id: 'S-3' }), {
     message: 'backlog.yaml has no repo entry gone under repos',
   });
+});
+
+test('repo_context_rejects_unsafe_repo_names: a worktree stays directly under the unit directory', () => {
+  const backlogDir = '/b/backlog';
+  const names = ['safe', '.hidden', 'a/b', '..', '../other', '../../outside', '.', '/abs'];
+  const repos = Object.fromEntries(names.map((name) => [name, { path: 'repo' }]));
+  // A configuration that skipped the schema: repoPaths checks the name itself.
+  const ctx = /** @type {any} */ ({ backlogDir, config: { scope: () => ({ repos, worktrees: 'worktrees' }) } });
+  for (const name of ['safe', '.hidden']) {
+    assert.equal(repoContext(ctx, name, 'branch', 'main').worktree_path, join(backlogDir, 'worktrees', 'branch', name));
+  }
+  for (const name of ['a/b', '..', '../other', '../../outside', '.', '/abs']) {
+    assert.throws(() => repoContext(ctx, name, 'branch', 'main'), {
+      message: `the repo name ${name} is not one path segment: must match pattern "^(?!\\.\\.?$)[^/]+$"`,
+    });
+  }
 });
 
 test("snapshot gives each repo's HEAD, status and a hash of its uncommitted content", () => {
