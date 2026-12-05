@@ -1,10 +1,15 @@
 /**
  * worktrees.js — the repo contexts of an item, and the worktree snapshot
- * (F-141 D6, Decision A1).
+ * (F-141 D6, F-143 D1 and D3).
  *
+ *   - `repoPaths(ctx, repo)` gives a repo's main checkout and the worktree
+ *     root, from `backlog.yaml`'s `repos.<repo>.path` and `worktrees`, each
+ *     resolved against the backlog root. Nothing else reads the two keys.
  *   - `repoContexts(ctx)` gives the item's repo contexts (`RepoContext`, F-140
- *     D4). It gives `[]` until F-143's `prepare` records worktrees; F-143
- *     changes only this function.
+ *     D4): one for each repo of the `bases` that `prepare` recorded in its
+ *     `state.json`, sorted by repo name, with the worktree
+ *     `<worktrees>/<branch>/<repo>` (`branchOf`). An item that has not run
+ *     `prepare` has no `bases`, and so no repo contexts.
  *   - `snapshot(repos)` gives each repo's `HEAD`, `git status --porcelain`
  *     and a hash of its uncommitted content.
  *   - `changed(before, repos)` is true when a repo's `HEAD`, status or content
@@ -18,21 +23,50 @@
 
 import { createHash } from 'crypto';
 import { existsSync, lstatSync, readFileSync, readlinkSync } from 'fs';
-import { join } from 'path';
+import { join, resolve } from 'path';
 import { describeExit, git, gitOut } from '../lib/child.js';
+import { readState } from '../store/item-json.js';
+import { branchOf, existingItem } from '../store/items.js';
 
 /**
+ * @typedef {import('../store/items.js').StoreContext} StoreContext
  * @typedef {import('./stage.js').RepoContext} RepoContext
  * @typedef {{ repo: string, head: string, status: string, content: string }} RepoSnapshot  one repo's state;
  *   `content` is the hash of its uncommitted content (`contentOf`)
  */
 
 /**
- * The repo contexts of the item of `ctx`: none until F-143 (Decision A1).
- * @param {{ id: string }} _ctx  the item's context
+ * The main checkout of the repo `repo` (`repo_path`) and the worktree root
+ * (`worktrees`), each resolved against the backlog root (F-143 D1). A repo
+ * that the merged `repos` map does not name is an error that names it.
+ * @param {StoreContext} ctx
+ * @param {string} repo
+ * @returns {{ repo_path: string, worktrees: string }}
+ */
+export function repoPaths(ctx, repo) {
+  const { repos, worktrees } = ctx.config.scope(null);
+  if (!Object.hasOwn(repos, repo)) throw new Error(`backlog.yaml has no repo entry ${repo} under repos`);
+  return { repo_path: resolve(ctx.backlogDir, repos[repo].path), worktrees: resolve(ctx.backlogDir, worktrees) };
+}
+
+/**
+ * The repo contexts of the item of `ctx` (F-143 D3): one for each repo of the
+ * `bases` of its `state.json`, sorted by repo name. Its branch names the
+ * worktree, `<worktrees>/<branch>/<repo>`. With no `bases`, none.
+ * @param {StoreContext & { id: string }} ctx  the item's context
  * @returns {RepoContext[]}
  */
-export const repoContexts = (_ctx) => [];
+export function repoContexts(ctx) {
+  const item = existingItem(ctx, ctx.id);
+  const { bases = {} } = /** @type {{ bases?: Record<string, string> }} */ (readState(ctx, item));
+  const branch = branchOf(item);
+  return Object.keys(bases)
+    .sort()
+    .map((repo) => {
+      const { repo_path, worktrees } = repoPaths(ctx, repo);
+      return { repo, repo_path, worktree_path: join(worktrees, branch, repo), branch, base: bases[repo] };
+    });
+}
 
 /** The `git status --porcelain` of the worktree `cwd`. */
 const statusIn = (/** @type {string} */ cwd) => gitOut(cwd, ['status', '--porcelain']);

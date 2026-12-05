@@ -32,7 +32,8 @@ import { wait } from './wait.js';
  *   the box the flow came from; absent at its first node (F-140 D9)
  * @property {Record<string, unknown>} record  the item's record when the step starts
  * @property {import('./worktrees.js').RepoContext[]} repos  the item's repo contexts
- *   (`repoContexts`, F-141 D6); `[]` until F-143's `prepare` records worktrees
+ *   (`repoContexts`, F-141 D6, F-143 D3): one for each repo of the `bases` that
+ *   `prepare` recorded, and `[]` before it
  * @property {import('./worktrees.js').RepoSnapshot[]} snapshot  each repo's `HEAD`
  *   status and uncommitted content when the step starts (`snapshot`)
  * @property {import('../config/load.js').Configuration} config  the frozen configuration
