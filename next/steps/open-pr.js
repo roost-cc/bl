@@ -11,8 +11,9 @@
  * 3. runs `bl.change`'s `change.find`, and when it lists no open change,
  *    `change.open` with the item's `title` and the unit's `change.md` as
  *    `body`, then `change.find` again;
- * 4. stages `changes.<repo>`, the `number` and `url` of the first change
- *    that `change.find` lists, in the item's `state.json`.
+ * 4. commits `changes.<repo>`, the `number` and `url` of the first change
+ *    that `change.find` lists, in the item's `state.json` at once
+ *    (`ctx.commit`), so a crash in a later repo keeps it.
  *
  * Before its first push it prints the `gh` credential helper advisory on
  * stderr, when git's config has that helper.
@@ -148,18 +149,19 @@ async function runPrePushHook(ctx, context) {
 }
 
 /**
- * Stage `found`, repo name → its change, over the changes of the item's
- * `state.json`, when it holds any.
+ * Commit `change` as the change of `repo` in the item's `state.json` at once,
+ * over its other changes, unless it holds that change already. The change is
+ * open on the forge now, so a crash later in the step must not lose it.
  * @param {StepContext} ctx
- * @param {Record<string, Change>} found
+ * @param {string} repo
+ * @param {Change} change
  */
-function stageChanges(ctx, found) {
-  if (Object.keys(found).length === 0) return;
-  const { changes = {} } = /** @type {{ changes?: Record<string, unknown> }} */ (
-    readState(ctx, existingItem(ctx, ctx.id))
-  );
-  ctx.stage((/** @type {import('../store/write.js').Writer} */ w) =>
-    w.state(ctx.id, /** @type {any} */ ({ changes: { ...changes, ...found } })),
+async function recordChange(ctx, repo, change) {
+  const state = /** @type {{ changes?: Record<string, Change> }} */ (readState(ctx, existingItem(ctx, ctx.id)));
+  const recorded = state.changes?.[repo];
+  if (recorded?.number === change.number && recorded?.url === change.url) return;
+  await ctx.commit(`change ${repo}`, (w) =>
+    w.state(ctx.id, /** @type {any} */ ({ ...state, changes: { ...state.changes, [repo]: change } })),
   );
 }
 
@@ -168,8 +170,6 @@ export const open_pr = Object.freeze({
   outcomes: Object.freeze(/** @type {const} */ (['success', 'failure'])),
   with: null,
   run: async (ctx) => {
-    /** @type {Record<string, Change>} */
-    const found = {};
     let advised = false;
     for (const context of ctx.repos) {
       const { repo, worktree_path: cwd, branch, base } = context;
@@ -183,7 +183,6 @@ export const open_pr = Object.freeze({
       const hook = await runPrePushHook(ctx, context);
       if (hook.outcome === 'failure') {
         stageFailureSummary(ctx, repo, HOOK_NAME, hook);
-        stageChanges(ctx, found);
         return { outcome: 'failure', note: `${repo}: the pre-push hook exited ${hook.code}` };
       }
       gitIn(repo, cwd, ['push', '--no-verify', '-u', 'origin', branch]);
@@ -195,9 +194,8 @@ export const open_pr = Object.freeze({
           throw new Error(`${repo}: change.find \`${group['change.find']}\` listed no open change after change.open`);
         }
       }
-      found[repo] = { number: changes[0].number, url: changes[0].url };
+      await recordChange(ctx, repo, { number: changes[0].number, url: changes[0].url });
     }
-    stageChanges(ctx, found);
     return 'success';
   },
 });

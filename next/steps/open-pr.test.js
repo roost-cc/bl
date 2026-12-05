@@ -8,6 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { readState } from '../store/item-json.js';
+import { existingItem } from '../store/items.js';
 import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
 import { withEnv } from '../test/helpers/env.js';
@@ -20,22 +22,27 @@ import { open_pr } from './open-pr.js';
 import { prepare } from './prepare.js';
 import { repoContext } from './worktrees.js';
 
-/** The fake forge's `change.find`: the file `find-out` when it exists, else the change that `open.sh` made, else `[]`. */
+/** The fake forge's `change.find`: the file `find-out` or `find-out-<repo>` when it exists, else the change that `open.sh` made, else `[]`. */
 const FIND = [
   'r=../../..',
   'echo "find $1" >> $r/calls',
   'if test -e $r/find-out; then cat $r/find-out',
+  'elif test -e $r/find-out-$1; then cat $r/find-out-$1',
   `elif test -e $r/opened-$1; then printf '[{"number":7,"url":"https://forge/%s/7","state":"OPEN"}]' "$1"`,
   'else echo "[]"; fi',
   '',
 ].join('\n');
 
-/** The fake forge's `change.open`: it records the title and body, and opens a change unless `open-noop` exists. */
+/**
+ * The fake forge's `change.open`: it records the title and body, fails while `open-fail-<repo>` exists, and opens
+ * a change unless `open-noop` or `open-noop-<repo>` exists.
+ */
 const OPEN = [
   'r=../../..',
   'echo "open $1 $2" >> $r/calls',
   'printf "%s" "$3" > $r/body-$1',
-  'test -e $r/open-noop || touch $r/opened-$1',
+  'test ! -e $r/open-fail-$1 || exit 1',
+  'test -e $r/open-noop || test -e $r/open-noop-$1 || touch $r/opened-$1',
   '',
 ].join('\n');
 
@@ -76,13 +83,16 @@ async function forgeBacklog(repos = ['web']) {
 
 /**
  * Run the `open_pr` step on the story of `b`, whose unit's `change.md` is
- * `change`, and give its result, the blocks it staged for `change.md` and the
- * `state.json` fields it staged.
+ * `change`, with a `ctx.commit` that writes the store. Give its result, the
+ * blocks it staged for `change.md`, the `state.json` fields it staged, and
+ * the subjects of the commits it made.
  * @param {Awaited<ReturnType<typeof prepareBacklog>>} b
  */
 async function runOpenPr(b, change = 'the change\n') {
   /** @type {Array<(w: any) => void>} */
   const staged = [];
+  /** @type {string[]} */
+  const commits = [];
   const step = /** @type {any} */ ({
     ...b.ctx,
     id: b.id,
@@ -93,6 +103,13 @@ async function runOpenPr(b, change = 'the change\n') {
       .sort()
       .map((repo) => repoContext(b.ctx, repo, b.branch, 'main')),
     stage: (/** @type {(w: any) => void} */ fn) => staged.push(fn),
+    commit: async (/** @type {string} */ message, /** @type {(w: any) => void} */ fn) => {
+      commits.push(message);
+      await storeWrite(b.ctx, { message: `${b.id}: deliver/open_pr ${message}` }, (w) => {
+        fn(w);
+        return [];
+      });
+    },
   });
   const result = await open_pr.run(step, null);
   /** @type {string[]} */
@@ -104,8 +121,12 @@ async function runOpenPr(b, change = 'the change\n') {
       change: (/** @type {string} */ _unit, /** @type {string} */ block) => blocks.push(block),
       state: (/** @type {string} */ id, /** @type {unknown} */ state) => states.push({ id, state }),
     });
-  return { result, blocks, states };
+  return { result, blocks, states, commits };
 }
+
+/** The `changes` of the story's `state.json` in `b`, or `undefined`. */
+const changesOf = (/** @type {any} */ b) =>
+  /** @type {{ changes?: unknown }} */ (readState(b.ctx, existingItem(b.ctx, b.id))).changes;
 
 /** The lines of `<root>/calls` of `b`. */
 const calls = (/** @type {{ root: string }} */ { root }) => {
@@ -136,9 +157,10 @@ test('open_pr runs the hook with the ref line, pushes with --no-verify, opens th
   commitFile(b.worktree('web'), 'b', 'b\n', 'b');
   const sha = localSha(b, 'web');
   const zero = '0'.repeat(sha.length);
-  const { result, blocks, states } = await runOpenPr(b);
+  const { result, blocks, states, commits } = await runOpenPr(b);
   assert.deepEqual(result, 'success');
   assert.deepEqual(blocks, []);
+  assert.deepEqual(states, []);
   const ref = `refs/heads/${b.branch}`;
   assert.deepEqual(calls(b), [
     `hook origin ${originUrl(b, 'web')}`,
@@ -149,8 +171,9 @@ test('open_pr runs the hook with the ref line, pushes with --no-verify, opens th
   ]);
   assert.equal(remoteSha(b, 'web'), sha);
   assert.equal(readFileSync(join(b.root, 'body-web'), 'utf8'), 'the change\n');
-  // Only the number and the URL are recorded.
-  assert.deepEqual(states, [{ id: b.id, state: { changes: { web: { number: 7, url: 'https://forge/web/7' } } } }]);
+  // Only the number and the URL are recorded, in a commit of their own.
+  assert.deepEqual(changesOf(b), { web: { number: 7, url: 'https://forge/web/7' } });
+  assert.deepEqual(commits, ['change web']);
   // The ref file under .bl/tmp/ is removed.
   assert.deepEqual(
     readdirSync(join(b.ctx.backlogDir, '.bl', 'tmp')).filter((name) => name.startsWith('pre-push-')),
@@ -161,6 +184,8 @@ test('open_pr runs the hook with the ref line, pushes with --no-verify, opens th
   commitFile(b.worktree('web'), 'c', 'c\n', 'c');
   const again = await runOpenPr(b);
   assert.deepEqual(again.result, 'success');
+  // The change is recorded already, so no commit.
+  assert.deepEqual(again.commits, []);
   assert.deepEqual(calls(b).slice(5), [
     `hook origin ${originUrl(b, 'web')}`,
     `${ref} ${localSha(b, 'web')} ${ref} ${sha}`,
@@ -172,14 +197,14 @@ test('open_pr runs the hook with the ref line, pushes with --no-verify, opens th
 test('a repo with no commits ahead of its base gets no hook, no push and no change', async () => {
   const b = await forgeBacklog(['api', 'web']);
   commitFile(b.worktree('web'), 'b', 'b\n', 'b');
-  const { result, states } = await runOpenPr(b);
+  const { result } = await runOpenPr(b);
   assert.equal(result, 'success');
   assert.ok(!calls(b).some((line) => line.endsWith(' api') || line.includes('/api')));
   assert.equal(remoteSha(b, 'api'), '');
-  assert.deepEqual(states, [{ id: b.id, state: { changes: { web: { number: 7, url: 'https://forge/web/7' } } } }]);
+  assert.deepEqual(changesOf(b), { web: { number: 7, url: 'https://forge/web/7' } });
   // With no repo ahead, nothing at all.
   const none = await forgeBacklog();
-  assert.deepEqual(await runOpenPr(none), { result: 'success', blocks: [], states: [] });
+  assert.deepEqual(await runOpenPr(none), { result: 'success', blocks: [], states: [], commits: [] });
   assert.deepEqual(calls(none), []);
 });
 
@@ -192,6 +217,7 @@ test('a refusing hook gives failure and one change.md block, and the remote does
   assert.equal(remoteSha(b, 'web'), '');
   assert.ok(!calls(b).includes('find web'));
   assert.deepEqual(states, []);
+  assert.equal(changesOf(b), undefined);
   assert.equal(blocks.length, 1);
   assert.match(blocks[0], /^## deliver\/open_pr: web\n\nThe command `git hook run pre-push` exited 1\.\n\n/);
   assert.match(blocks[0], /Failure excerpt:\n\n```text\n(?:.*\n)*100\nError: the hook refused\n```/);
@@ -258,13 +284,11 @@ test("a hook that refuses in the second repo keeps the first repo's change; a sk
   assert.deepEqual(refused.result, { outcome: 'failure', note: 'web: the pre-push hook exited 1' });
   assert.equal(refused.blocks.length, 1);
   assert.match(refused.blocks[0], /^## deliver\/open_pr: web\n/);
-  assert.deepEqual(refused.states, [
-    { id: b.id, state: { changes: { api: { number: 7, url: 'https://forge/api/7' } } } },
-  ]);
+  assert.deepEqual(changesOf(b), { api: { number: 7, url: 'https://forge/api/7' } });
   assert.equal(remoteSha(b, 'api'), localSha(b, 'api'));
   assert.equal(remoteSha(b, 'web'), '');
 
-  // With api's change in state.json and only web ahead, the step stages both.
+  // With api's change in state.json and only web ahead, the step keeps api's and adds web's.
   await storeWrite(b.ctx, { message: 'chore: api change' }, (w) => [
     w.state(b.id, { status: 'draft', run: 'idle', changes: { api: { number: 3, url: 'https://forge/api/3' } } }),
   ]);
@@ -273,14 +297,56 @@ test("a hook that refuses in the second repo keeps the first repo's change; a sk
   writeFileSync(hook, readFileSync(hook, 'utf8').replace(onlyWeb, 'true'));
   const merged = await runOpenPr(b);
   assert.equal(merged.result, 'success');
-  assert.deepEqual(merged.states, [
-    {
-      id: b.id,
-      state: {
-        changes: { api: { number: 3, url: 'https://forge/api/3' }, web: { number: 7, url: 'https://forge/web/7' } },
+  assert.deepEqual(changesOf(b), {
+    api: { number: 3, url: 'https://forge/api/3' },
+    web: { number: 7, url: 'https://forge/web/7' },
+  });
+});
+
+test("open_pr_records_prior_change_on_later_crash: a crash in web keeps api's open change in state.json", async () => {
+  // Each point after api opened its change where web's part of the step can crash.
+  for (const [what, crash, error] of /** @type {const} */ ([
+    [
+      'the hook run of web is killed',
+      () => ({
+        PATH: `${gitBefore('hook', 'case $PWD in */web) kill -KILL $$;; esac')}:${process.env.PATH}`,
+      }),
+      /^web: git hook run pre-push: .*SIGKILL/,
+    ],
+    [
+      'the push of web fails',
+      (/** @type {any} */ b) => {
+        writeFileSync(join(originUrl(b, 'web'), 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
       },
-    },
-  ]);
+      /^web: git push --no-verify/,
+    ],
+    [
+      "web's change.find prints no JSON",
+      (/** @type {any} */ b) => writeFileSync(join(b.root, 'find-out-web'), 'broken'),
+      /^web: change\.find .* printed no JSON array/,
+    ],
+    [
+      "web's change.open fails",
+      (/** @type {any} */ b) => writeFileSync(join(b.root, 'open-fail-web'), ''),
+      /^web: change\.open .* exited 1/,
+    ],
+    [
+      "web's change.find lists no change after change.open",
+      (/** @type {any} */ b) => writeFileSync(join(b.root, 'open-noop-web'), ''),
+      /^web: change\.find .* listed no open change after change\.open$/,
+    ],
+  ])) {
+    const b = await forgeBacklog(['api', 'web']);
+    commitFile(b.worktree('api'), 'b', 'b\n', 'b');
+    commitFile(b.worktree('web'), 'b', 'b\n', 'b');
+    const env = crash(b) ?? {};
+    await assert.rejects(
+      withEnv(env, () => runOpenPr(b)),
+      (/** @type {Error} */ e) => error.test(e.message),
+      what,
+    );
+    assert.deepEqual(changesOf(b), { api: { number: 7, url: 'https://forge/api/7' } }, what);
+  }
 });
 
 test('change.open runs when change.find lists none, and no change after it is a crash', async () => {
