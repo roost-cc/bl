@@ -230,8 +230,11 @@ const ADDED_MARKER = /^\+(<{7}|>{7})( |$)/m;
  * @param {Readonly<Record<string, string>>} joined  repo name to the base tip B
  */
 export function conflictFree(repos, joined) {
-  return repos.every(({ repo, worktree_path: cwd }) => {
+  // Every repo first: a conflict in an earlier repo must not hide a later repo's missing entry.
+  for (const { repo } of repos) {
     if (!Object.hasOwn(joined, repo)) throw new Error(`${repo}: no joined base tip; conflict_free() runs after join`);
+  }
+  return repos.every(({ repo, worktree_path: cwd }) => {
     if (mergeInProgress(cwd)) return false;
     if (gitIn(repo, cwd, ['ls-files', '-u']) !== '') return false;
     return !ADDED_MARKER.test(gitIn(repo, cwd, ['diff', '-U0', '--no-color', joined[repo]]));

@@ -279,3 +279,28 @@ test('conflictFree throws for a repo with no joined entry, and names the repo (F
     message: 'web: no joined base tip; conflict_free() runs after join',
   });
 });
+
+test('conflictFree_reports_missing_joined_in_every_repo: an earlier conflict hides no later missing entry (F-183)', () => {
+  /** @type {Record<string, (cwd: string) => void>} the earlier repo's conflict, one cause each */
+  const conflicts = {
+    'a merge in progress': () => {},
+    'unmerged entries': (cwd) => rmSync(join(cwd, '.git', 'MERGE_HEAD')),
+    'an added marker': (cwd) => git(cwd, 'commit', '-q', '-am', 'markers committed'),
+    'no conflict': (cwd) => {
+      writeFileSync(join(cwd, 'a'), 'resolved\n');
+      git(cwd, 'commit', '-q', '-am', 'resolved');
+    },
+  };
+  for (const [name, make] of Object.entries(conflicts)) {
+    const { repo, cwd, joined } = conflictedMerge('a');
+    make(cwd);
+    const later = tempRepo('web');
+    assert.throws(
+      () => conflictFree([repo, later], joined),
+      {
+        message: 'web: no joined base tip; conflict_free() runs after join',
+      },
+      name,
+    );
+  }
+});

@@ -210,6 +210,12 @@ test("conflict_free() reads joined from the item's state.json and checks the rep
   const story = engineRecord(ctx, ctx.flowSet, recordReader(ctx)(id));
   const conflictFree = () => bindConditions(ctx, id, { repos: [repo] }).evaluate('conflict_free()', story);
   assert.equal(await conflictFree(), false, 'a conflicted merge in progress');
+  // The conflict in `a` hides no later repo's missing entry.
+  const later = tempRepo('web');
+  await assert.rejects(
+    async () => bindConditions(ctx, id, { repos: [repo, later] }).evaluate('conflict_free()', story),
+    { message: 'conflict_free(): web: no joined base tip; conflict_free() runs after join' },
+  );
   writeFileSync(join(cwd, 'a'), 'resolved\n');
   git(cwd, 'commit', '-q', '-am', 'resolved');
   assert.equal(await conflictFree(), true, 'resolved and committed');
