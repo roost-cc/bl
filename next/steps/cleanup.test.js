@@ -8,7 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
@@ -18,7 +18,7 @@ import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { cleanup } from './cleanup.js';
 import { STEPS } from './index.js';
 import { prepare } from './prepare.js';
-import { repoContexts } from './worktrees.js';
+import { repoContexts, snapshot } from './worktrees.js';
 
 /** `bl.cleanup`: the repo's main checkout is `<root>/<repo>`, so `{{repo_path}}/..` is `<root>`. */
 const CLEANUP =
@@ -186,6 +186,70 @@ test('cleanup_reruns_stage_while_worktree_exists: after any failure, a second ru
   assert.equal(await runCleanup(b), 'success');
   assert.deepEqual(cleanupLog(b), worktrees);
   assert.equal(Object.hasOwn(stateOf(b), 'bases'), false);
+});
+
+test('cleanup_retry_finishes_after_partial_worktree_removal: a crash names the cause, and after the fix snapshot does not throw and cleanup succeeds', async () => {
+  /**
+   * The case, the partial state it makes in the worktree `wt` (it gives the undo, the operator's fix, or null
+   * when the first run already succeeds), and what the first run's crash must name.
+   * @type {Array<[string, (wt: string) => (() => void) | null, RegExp | null]>}
+   */
+  const cases = [
+    [
+      // git ignores the directory: the plain removal deletes git's record, then fails on the read-only directory.
+      'an ignored read-only directory',
+      (wt) => {
+        commitFile(wt, '.gitignore', 'ro/\n', 'ignore ro');
+        mkdirSync(join(wt, 'ro'));
+        writeFileSync(join(wt, 'ro', 'f'), 'x');
+        chmodSync(join(wt, 'ro'), 0o555);
+        return () => chmodSync(join(wt, 'ro'), 0o755);
+      },
+      /^web: remove what is left of the worktree: EACCES, Permission denied: .*\/web /,
+    ],
+    [
+      // The plain removal refuses the untracked directory; `--force` deletes git's record, then fails on it.
+      'an untracked read-only directory',
+      (wt) => {
+        mkdirSync(join(wt, 'ro'));
+        writeFileSync(join(wt, 'ro', 'f'), 'x');
+        chmodSync(join(wt, 'ro'), 0o555);
+        return () => chmodSync(join(wt, 'ro'), 0o755);
+      },
+      /^web: git worktree remove .*: fatal: .*use --force.*; with --force: error: failed to delete .*Permission denied/s,
+    ],
+    [
+      // A removal that stopped after it deleted the worktree's `.git` file.
+      'a worktree without its .git file',
+      (wt) => {
+        rmSync(join(wt, '.git'));
+        return null;
+      },
+      null,
+    ],
+  ];
+  for (const [name, partial, cause] of cases) {
+    const b = await cutBacklog(['web']);
+    const wt = b.worktree('web');
+    const fix = partial(wt);
+    if (fix !== null) {
+      try {
+        await assert.rejects(runCleanup(b), { message: cause }, name);
+      } finally {
+        fix();
+      }
+      assert.ok(existsSync(wt), `${name}: the failed removal left the directory`);
+    }
+    // The runner takes a snapshot before the box: the directory is no longer a worktree.
+    assert.deepEqual(snapshot(repoContexts({ ...b.ctx, id: b.id })), [
+      { repo: 'web', head: null, status: '', content: '' },
+    ]);
+    assert.equal(await runCleanup(b), 'success', name);
+    assert.equal(existsSync(join(b.root, 'worktrees', b.branch)), false, `${name}: the unit directory is gone`);
+    assert.deepEqual(branches(b, 'web'), { local: false, remote: false }, name);
+    assert.equal(git(b.origins.web.path, 'worktree', 'list', '--porcelain').includes(b.branch), false, name);
+    assert.equal(Object.hasOwn(stateOf(b), 'bases'), false, name);
+  }
 });
 
 test('a worktree with an untracked file is removed with --force, and a unit directory that holds another file stays', async () => {

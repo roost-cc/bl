@@ -11,9 +11,11 @@
  *     the `bases` that `prepare` recorded in its `state.json`, sorted by repo
  *     name, on the item's branch (`branchOf`). An item that has not run
  *     `prepare` has no `bases`, and so no repo contexts.
+ *   - `isWorktree(path)` is true when git takes the directory `path` for a
+ *     worktree.
  *   - `snapshot(repos)` gives each repo's `HEAD`, `git status --porcelain`
- *     and a hash of its uncommitted content; a worktree that is gone has none
- *     (F-183 Decision A4).
+ *     and a hash of its uncommitted content; a worktree that is gone, or that
+ *     `isWorktree` does not take, has none (F-183 Decision A4).
  *   - `changed(before, repos)` is true when a repo's `HEAD`, status or content
  *     differs from the snapshot `before`; `clean(repos)` is true when no repo has an
  *     uncommitted change.
@@ -30,7 +32,7 @@
  */
 
 import { createHash } from 'crypto';
-import { existsSync, lstatSync, readFileSync, readlinkSync } from 'fs';
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'fs';
 import { join, resolve } from 'path';
 import { checkValue } from '../config/check.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
@@ -173,15 +175,28 @@ function contentOf(cwd) {
 }
 
 /**
+ * Whether git takes the directory `path` for a worktree: git finds its top level at `path` itself.
+ * A worktree removal that failed or stopped partway can leave the directory without git's record of
+ * it, or without its `.git` file; then it is not a worktree (F-183 Decision A4).
+ * @param {string} path
+ */
+export function isWorktree(path) {
+  if (!existsSync(path)) return false;
+  const r = git(path, ['rev-parse', '--show-toplevel']);
+  return r.status === 0 && String(r.stdout).trim() === realpathSync(path);
+}
+
+/**
  * Each repo's `HEAD`, status and uncommitted content. A repo whose worktree is
- * gone has the `HEAD` `null` and an empty status and content (F-183 Decision
- * A4): a `cleanup` that crashed after it removed a worktree still runs again.
+ * gone, or is no longer a worktree (`isWorktree`), has the `HEAD` `null` and an
+ * empty status and content (F-183 Decision A4): a `cleanup` that crashed during
+ * or after a worktree removal still runs again.
  * @param {readonly RepoContext[]} repos
  * @returns {RepoSnapshot[]}
  */
 export const snapshot = (repos) =>
   repos.map((repo) =>
-    existsSync(repo.worktree_path)
+    isWorktree(repo.worktree_path)
       ? {
           repo: repo.repo,
           head: gitOut(repo.worktree_path, ['rev-parse', 'HEAD']),

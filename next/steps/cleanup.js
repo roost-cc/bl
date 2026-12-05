@@ -4,13 +4,16 @@
  *
  * It takes no `with:`. For each repo context, in order, the step:
  *
- * 1. when the worktree exists, runs the repo's `bl.cleanup` in it
+ * 1. when the worktree exists (`isWorktree`), runs the repo's `bl.cleanup` in it
  *    (`runStageOrCrash`). The step keeps no record of the commands that ran,
  *    so every repo's command must be safe to run twice (Decision A7). Then it
  *    removes the worktree from the repo's main
  *    checkout: `git worktree remove`, and `--force` when that fails (an
- *    untracked file, for example);
- * 2. prunes the repo's worktree records;
+ *    untracked file, for example) and git still takes the directory for a
+ *    worktree; when `--force` fails too, the crash gives both errors;
+ * 2. deletes what a removal that failed or stopped partway left: a directory
+ *    that git no longer takes for a worktree (its record or its `.git` file is
+ *    gone). Then it prunes the repo's worktree records;
  * 3. removes the work unit's directory, `<worktrees>/<branch>`, when it is
  *    empty; a directory that is gone or not empty stays as it is;
  * 4. deletes the branch on `origin` when `origin` has it;
@@ -22,18 +25,19 @@
  * the item has no repo contexts and later boxes snapshot no worktree.
  *
  * - `success`: its only outcome.
- * - Crashes: a failed `bl.cleanup`, which leaves that worktree, and a git
- *   command that fails. The item stays at the box, and `bl resume` runs it
+ * - Crashes: a failed `bl.cleanup`, which leaves that worktree, a git
+ *   command that fails, and a leftover directory that cannot be deleted
+ *   (the message names the file and the cause). The item stays at the box, and `bl resume` runs it
  *   again after the cause is fixed: each part skips what is already gone, so
  *   a second run is safe (Decision A3).
  */
 
-import { existsSync, rmdirSync } from 'fs';
+import { rmdirSync, rmSync } from 'fs';
 import { dirname } from 'path';
-import { git } from '../lib/child.js';
+import { describeExit, git } from '../lib/child.js';
 import { runStageOrCrash } from './stage.js';
 import { commitState } from './state-fields.js';
-import { gitIn } from './worktrees.js';
+import { gitIn, isWorktree } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 
@@ -57,11 +61,23 @@ export const cleanup = Object.freeze({
   run: async (ctx) => {
     for (const context of ctx.repos) {
       const { repo, repo_path: main, worktree_path: worktree, branch } = context;
-      if (existsSync(worktree)) {
+      if (isWorktree(worktree)) {
         await runStageOrCrash(ctx, 'bl.cleanup', 'cleanup', [context]);
-        if (git(main, ['worktree', 'remove', worktree]).status !== 0) {
-          gitIn(repo, main, ['worktree', 'remove', '--force', worktree]);
+        const plain = git(main, ['worktree', 'remove', worktree]);
+        // A plain removal can delete git's record and then fail: what it left is removed below.
+        if (plain.status !== 0 && isWorktree(worktree)) {
+          const forced = git(main, ['worktree', 'remove', '--force', worktree]);
+          if (forced.status !== 0) {
+            const why = `${describeExit(plain, 'git worktree remove')}; with --force: ${describeExit(forced, 'git worktree remove')}`;
+            throw new Error(`${repo}: git worktree remove ${worktree}: ${why}`);
+          }
         }
+      }
+      // A removal that failed or stopped partway can leave the directory, which git no longer takes for a worktree.
+      try {
+        rmSync(worktree, { recursive: true, force: true });
+      } catch (error) {
+        throw new Error(`${repo}: remove what is left of the worktree: ${/** @type {Error} */ (error).message}`);
       }
       gitIn(repo, main, ['worktree', 'prune']);
       // The worktree is `<worktrees>/<branch>/<repo>` (`repoContext`): its parent is the unit's directory.
