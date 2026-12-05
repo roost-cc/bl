@@ -179,7 +179,9 @@ export function stageView(ctx, repoContext) {
  */
 export function stageFailureSummary(ctx, repo, command, ran) {
   if (ran.stdout) process.stderr.write(ran.stdout);
-  const output = `${ran.stdout}${ran.stderr}`;
+  // stdout's last line ends before stderr's first, whether or not stdout ends in a newline.
+  const output =
+    ran.stdout && !ran.stdout.endsWith('\n') ? `${ran.stdout}\n${ran.stderr}` : `${ran.stdout}${ran.stderr}`;
   const block = failureSummary({ box: ctx.box, repo, command, code: ran.code, output });
   const unit = /** @type {string} */ (ctx.record.unit);
   ctx.stage((/** @type {import('../store/write.js').Writer} */ w) => w.change(unit, block));
