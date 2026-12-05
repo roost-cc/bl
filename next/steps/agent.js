@@ -54,6 +54,7 @@ import { warn } from '../lib/stderr.js';
 import { OPEN } from '../store/findings.js';
 import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
+import { record as readRecord } from '../store/record.js';
 import { now } from '../store/write.js';
 import { firstWithCapacity, profileFaults, profileOf, SESSION_STEPS } from './capacity.js';
 import { DENIALS_FILE, permissionsOf } from './permissions.js';
@@ -585,10 +586,11 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
       ]),
     );
   }
+  // The resumed prompt sees the record as the first result's commit left it, not as the step began.
   const resumed = await boxSession(ctx, args, schemaFile, paths, {
     profile: kept.profile,
     session: kept.id,
-    view: { unanswered: first.unanswered },
+    view: { ...readRecord(ctx, /** @type {string} */ (ctx.id)), unanswered: first.unanswered },
   });
   if (resumed.outcome === null) {
     return await end(withNotes('failure', [...notes, `the resumed session gave no valid result: ${resumed.error}`]));

@@ -30,7 +30,8 @@
  * answers to the ids it is given: the findings that were `open` when the step
  * started. An answer applies only while its finding is still `open` in the
  * file as the store write reads it, and a result that answers an id twice is
- * an error. Its schema's answers never allow `deferred`, because only the
+ * an error. A given id that the result does not answer is unanswered only
+ * while its finding is still `open` in the file. Its schema's answers never allow `deferred`, because only the
  * operator defers (D-113).
  *
  * The kinds `triage` and `triage_resolution` (F-142 D4, Decision A5) act on
@@ -45,8 +46,8 @@
  */
 
 import { tokensOf } from '../config/check.js';
-import { DEFERRED, OPEN } from '../store/findings.js';
-import { itemDefinition, printedType } from '../store/items.js';
+import { DEFERRED, OPEN, readFindings } from '../store/findings.js';
+import { existingItem, itemDefinition, printedType } from '../store/items.js';
 import { checkbox } from '../store/sections.js';
 
 /**
@@ -65,7 +66,8 @@ import { checkbox } from '../store/sections.js';
  * @typedef {object} Applied  what `apply` gives
  * @property {((w: Writer) => void)|null} write  the writes of one store write, or `null` when the
  *   result writes nothing
- * @property {string[]} unanswered  the ids of `given` that the result left unanswered
+ * @property {string[]} unanswered  the ids of `given` that the result left unanswered, of findings
+ *   still `open` in the file (for `answers`, read once the write ran)
  * @property {string} [note]  what the step's note says about the result
  *
  * @typedef {object} ResultKind
@@ -309,6 +311,13 @@ const answers = Object.freeze({
     const applied = all.filter(({ id }) => given.includes(id));
     const ignored = all.filter(({ id }) => !given.includes(id)).map(({ id }) => id);
     const answered = new Set(applied.map(({ id }) => id));
+    // A given id is unanswered only while its finding is open in the file: the operator may have
+    // deferred it while the session ran. The write reads the file under the lock; a result that
+    // writes nothing reads it below.
+    const unanswered = (/** @type {Finding[]} */ findings) => {
+      const open = new Set(findings.filter(({ state }) => state === OPEN).map(({ id }) => id));
+      return given.filter((id) => open.has(id) && !answered.has(id));
+    };
     /** @type {Applied} */
     const out = {
       unanswered: given.filter((id) => !answered.has(id)),
@@ -329,6 +338,7 @@ const answers = Object.freeze({
               let open = [];
               w.findings(unitId, (findings) => {
                 const still = new Set(findings.filter(({ state }) => state === OPEN).map(({ id }) => id));
+                out.unanswered = unanswered(findings);
                 open = applied.filter(({ id }) => still.has(id));
                 const states = new Map(open.map(({ id, answer }) => [id, answer]));
                 return findings.map((finding) =>
@@ -345,6 +355,10 @@ const answers = Object.freeze({
               if (open.length > 0) w.change(unitId, answersBlock(ctx.box, open));
             },
     };
+    // An id is given only from the unit's findings, so a unit is there when an id is unanswered.
+    if (out.write === null && out.unanswered.length > 0) {
+      out.unanswered = unanswered(readFindings(ctx, existingItem(ctx, /** @type {string} */ (unit))) ?? []);
+    }
     return out;
   },
 });

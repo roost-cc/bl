@@ -347,13 +347,14 @@ const NO_OPEN_FIX = `!findings.exists(f, f.state == "open" && f.category in ["Mu
 
 /**
  * A feature, its own work unit, whose flow is the task flow's one box with `result: answers` and
- * fix's post-condition, with `HELD_FINDINGS`. Its prompt names the ids of `unanswered`.
+ * fix's post-condition, with `HELD_FINDINGS`. Its prompt is `prompt`, which by default names the ids
+ * of `unanswered`.
  */
-async function fixFeature() {
+async function fixFeature(prompt = 'Fix {{item_id}}{{#unanswered}} unanswered {{.}}{{/unanswered}}\n') {
   const box = '{ agents: [replay], prompt: fix.md, schema: fix.json, mode: headless, result: answers }';
   const flow = taskFlow(`${box}, after: ['${NO_OPEN_FIX}']`).replace('  task:', '  feature:');
   const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
-    'config/prompts/fix.md': 'Fix {{item_id}}{{#unanswered}} unanswered {{.}}{{/unanswered}}\n',
+    'config/prompts/fix.md': prompt,
   });
   const ctx = { ...base, bl: async (/** @type {string} */ line) => `[${line}]` };
   const [id] = await createItems(ctx, [{ type: 'feature', state: { status: 'draft', run: 'idle' } }]);
@@ -467,6 +468,58 @@ test('a success that leaves R1-2 unanswered, when the box keeps no session, is f
   assert.deepEqual(result, { ended: 'stop', status: 'superseded', outcome: 'failure' });
   assert.deepEqual(chunks, ['first: the box keeps no session to resume, so R1-2 stayed unanswered\n']);
   assert.deepEqual(statesAt(ctx, 'HEAD', dir), ['R1-1 fixed', 'R1-2 open', 'R1-3 fixed']);
+});
+
+test('a given finding that the operator deferred while the session ran is not unanswered, and the resumed prompt shows each finding as the first result left it (deferred_finding_is_not_unanswered)', async () => {
+  // The prompt lists each finding with its state.
+  const prompt = 'Fix{{#unanswered}} unanswered {{.}}{{/unanswered}}{{#findings}} [{{id}} {{state}}]{{/findings}}\n';
+  const fixed = (/** @type {string} */ id) => answersResult('success', [[id, 'fixed', 'done']]);
+  const none = answersResult('success', []);
+  // Each row: the findings the operator defers while the first session runs, the first result, the
+  // resumed session's entry or `null` when the step must not resume, and the step's outcome.
+  const rows = /** @type {const} */ ([
+    ['R1-2 deferred, R1-1 answered', ['R1-2'], fixed('R1-1'), null, 'success'],
+    ['both deferred, nothing answered', ['R1-1', 'R1-2'], none, null, 'success'],
+    [
+      'R1-2 deferred, nothing answered',
+      ['R1-2'],
+      none,
+      ['^Fix unanswered R1-1 \\[R1-1 open\\] \\[R1-2 deferred\\] \\[R1-3 fixed\\]\\n$', fixed('R1-1')],
+      'success',
+    ],
+    [
+      'nothing deferred, R1-1 answered',
+      [],
+      fixed('R1-1'),
+      ['^Fix unanswered R1-2 \\[R1-1 fixed\\] \\[R1-2 open\\] \\[R1-3 fixed\\]\\n$', fixed('R1-2')],
+      'success',
+    ],
+  ]);
+  for (const [why, deferred, result, resume, outcome] of rows) {
+    const { ctx, id } = await fixFeature(prompt);
+    const racing = {
+      ...STEPS.agent,
+      run: async (/** @type {any} */ step, /** @type {any} */ args) => {
+        await storeWrite(ctx, { message: 'chore: the operator defers' }, (w) =>
+          w.findings(id, (all) =>
+            all.map((f) => (deferred.includes(/** @type {any} */ (f.id)) ? { ...f, state: 'deferred' } : f)),
+          ),
+        );
+        return STEPS.agent.run(step, args);
+      },
+    };
+    const entries = [
+      ['^Fix \\[', [`result: ${result}`]],
+      ...(resume === null ? [] : [[resume[0], [`result: ${resume[1]}`]]]),
+    ];
+    const scriptPath = scriptOf(/** @type {any} */ (entries));
+    const env = replayEnv(scriptPath);
+    const value = await run(ctx, id, scriptPath, { catalogue: { ...CATALOGUE, agent: racing } }, env);
+    assert.equal(value.outcome, outcome, `${why}: ${value.message ?? ''}`);
+    const [session] = Object.values(replaySessions(env));
+    // The replay session answered one entry, or two when it was resumed.
+    assert.equal(session?.entry, resume === null ? 0 : 1, why);
+  }
 });
 
 // ---- the result kinds triage and triage_resolution (F-142 D4, Decision A5) ----

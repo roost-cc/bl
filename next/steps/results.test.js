@@ -290,8 +290,14 @@ test('result: answers gives the given ids that the result leaves unanswered, and
   );
   assert.deepEqual(one.unanswered, ['R1-2']);
   assert.equal(one.note, undefined);
-  const none = answers.apply(CTX, /** @type {any} */ ({}), { answers: [] }, {}, ['R1-2']);
-  assert.deepEqual(none.unanswered, ['R1-2']);
+  // Once the write ran, a given id whose finding is no longer open in the file is not unanswered.
+  const { w } = recordingWriter(HELD.map((f) => (f.id === 'R1-2' ? { ...f, state: 'deferred' } : f)));
+  /** @type {NonNullable<typeof one.write>} */ (one.write)(w);
+  assert.deepEqual(one.unanswered, []);
+  // A result that writes nothing and leaves a given id unanswered reads the findings file: the agent
+  // step tests cover it (deferred_finding_is_not_unanswered).
+  const none = answers.apply(CTX, /** @type {any} */ ({}), { answers: [] }, {}, []);
+  assert.deepEqual(none.unanswered, []);
   assert.equal(none.write, null);
 });
 
