@@ -66,7 +66,7 @@ export async function prepareBacklog({
   const yaml = [
     `worktrees: ${join(root, 'worktrees')}`,
     'repos:',
-    ...[...repos, ...plain].map((name) => `  ${name}: { path: ${join(root, name)} }`),
+    ...[...repos, ...plain].map((name) => `  ${name}: { path: ${join(root, name)}, deployable: false }`),
     'plugin_registry:',
     '  stages:',
     `    bl.pre-checkout: '${files('pre')}'`,

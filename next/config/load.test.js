@@ -46,10 +46,13 @@ test('scope(utop) has the four layers applied, scope(null) the two top levels, a
     '.config/bl/config.yaml': 'who: operator top\nrepos:\n  utop:\n    who: operator utop\n',
   });
   const config = load(dirs, [BOTH]);
-  const repos = { utop: { who: 'operator utop', path: 'utop' }, web: { path: 'web' } };
+  const repos = {
+    utop: { who: 'operator utop', path: 'utop', deployable: false },
+    web: { path: 'web', deployable: false },
+  };
   const top = { ...FILLED, color_scheme: 'mocha', language: 'en', repos };
-  assert.deepEqual(config.scope('utop'), { ...top, who: 'operator utop', path: 'utop' });
-  assert.deepEqual(config.scope('web'), { ...top, who: 'operator top', path: 'web' });
+  assert.deepEqual(config.scope('utop'), { ...top, who: 'operator utop', path: 'utop', deployable: false });
+  assert.deepEqual(config.scope('web'), { ...top, who: 'operator top', path: 'web', deployable: false });
   assert.deepEqual(config.scope(null), { ...top, who: 'operator top' });
   assert.equal(config.scope('nope'), undefined);
   assert.ok(Object.isFrozen(config));
@@ -210,8 +213,14 @@ test('a repo that the operator deletes with null has no scope, and its shop entr
   });
   const config = load(dirs, [BOTH]);
   assert.equal(config.scope('x'), undefined);
-  const top = { ...FILLED, color_scheme: 'mocha', language: 'en', who: 'shop top', repos: { y: { path: 'y' } } };
-  assert.deepEqual(config.scope('y'), { ...top, path: 'y' });
+  const top = {
+    ...FILLED,
+    color_scheme: 'mocha',
+    language: 'en',
+    who: 'shop top',
+    repos: { y: { path: 'y', deployable: false } },
+  };
+  assert.deepEqual(config.scope('y'), { ...top, path: 'y', deployable: false });
   assert.deepEqual(config.scope(null), top);
 });
 
@@ -221,20 +230,29 @@ test('a missing operator file is no layer, not a fault', () => {
     ...FILLED,
     color_scheme: 'mocha',
     language: 'en',
-    repos: { utop: { path: 'utop' } },
+    repos: { utop: { path: 'utop', deployable: false } },
     path: 'utop',
+    deployable: false,
   });
 });
 
-test('backlog.yaml without worktrees, or with a repo entry without path, is a fault that names the key (F-143 Decision A2)', () => {
+test('backlog.yaml without worktrees, or with a repo entry without path or deployable, is a fault that names the key (F-143 Decision A2, D-491)', () => {
   const required = (at, key) => `backlog.yaml: ${at}/${key}: required: must have required property '${key}'`;
   const stages = `plugin_registry: { stages: ${JSON.stringify(BACKLOG_STAGES)} }\n`;
   const TOP = `color_scheme: mocha\nlanguage: en\n${stages}`;
   const rows = [
     [`${TOP}repos: {}\n`, [required('', 'worktrees')]],
-    [`${TOP}worktrees: ../worktrees\nrepos: { utop: {} }\n`, [required('/repos/utop', 'path')]],
     [
-      `${TOP}worktrees: ''\nrepos: { utop: { path: '' } }\n`,
+      `${TOP}worktrees: ../worktrees\nrepos: { utop: {} }\n`,
+      [required('/repos/utop', 'deployable'), required('/repos/utop', 'path')],
+    ],
+    [`${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop } }\n`, [required('/repos/utop', 'deployable')]],
+    [
+      `${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop, deployable: 'yes' } }\n`,
+      ['backlog.yaml: /repos/utop/deployable: type: must be boolean'],
+    ],
+    [
+      `${TOP}worktrees: ''\nrepos: { utop: { path: '', deployable: false } }\n`,
       [
         'backlog.yaml: /repos/utop/path: minLength: must NOT have fewer than 1 characters',
         'backlog.yaml: /worktrees: minLength: must NOT have fewer than 1 characters',
@@ -244,7 +262,9 @@ test('backlog.yaml without worktrees, or with a repo entry without path, is a fa
   for (const [text, lines] of rows) assert.deepEqual(faultLines(rawBacklog(text)), lines, text);
   // Both are paths relative to the backlog root: the top-level scope has `worktrees`, and the merged
   // `repos` map has each repo's `path`.
-  const top = load(rawBacklog(`${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop } }\n`)).scope(null);
+  const top = load(
+    rawBacklog(`${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop, deployable: false } }\n`),
+  ).scope(null);
   assert.deepEqual([top.worktrees, top.repos.utop.path], ['../worktrees', '../utop']);
 });
 
@@ -252,16 +272,19 @@ test('a repo name that is not one path segment is a fault (F-143 D3)', () => {
   const stages = `plugin_registry: { stages: ${JSON.stringify(BACKLOG_STAGES)} }\n`;
   const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ../worktrees\n${stages}`;
   for (const name of ['.', '..', 'a/b', '../other', '../../outside', '/abs']) {
-    const lines = faultLines(rawBacklog(`${TOP}repos: { '${name}': { path: ../x } }\n`));
+    const lines = faultLines(rawBacklog(`${TOP}repos: { '${name}': { path: ../x, deployable: false } }\n`));
     assert.ok(
       lines.some((line) => line.includes('pattern: must match pattern')),
       `${name}: ${lines.join('\n')}`,
     );
   }
   for (const name of ['web', '.hidden', 'a..b', 'utop-2']) {
-    assert.deepEqual(Object.keys(load(rawBacklog(`${TOP}repos: { '${name}': { path: ../x } }\n`)).scope(null).repos), [
-      name,
-    ]);
+    assert.deepEqual(
+      Object.keys(
+        load(rawBacklog(`${TOP}repos: { '${name}': { path: ../x, deployable: false } }\n`)).scope(null).repos,
+      ),
+      [name],
+    );
   }
 });
 
@@ -359,8 +382,9 @@ test('every repo name keeps its entry and its scope, or is a fault that names it
       ...FILLED,
       color_scheme: 'mocha',
       language: 'en',
-      repos: { [key]: { path: key } },
+      repos: { [key]: { path: key, deployable: false } },
       path: key,
+      deployable: false,
     });
     assert.equal(config.scope('later'), undefined);
   }

@@ -23,8 +23,8 @@ const OPERATOR = '/home/o/.config/bl/config.yaml';
  */
 const REQUIRED = { plugin_registry: { stages: BACKLOG_STAGES }, worktrees: 'worktrees' };
 
-/** A repo entry with its required `path` (F-143 Decision A2). */
-const UTOP = { path: '../utop' };
+/** A repo entry with its required `path` (F-143 Decision A2) and `deployable` (D-491). */
+const UTOP = { path: '../utop', deployable: false };
 
 /** The layers of one scope as the loader checks them: the repos layers, then both axes. */
 const scopeLayers = (shop, operator, repo) => [...reposLayers(shop, operator), ...bothAxes(shop, operator, repo)];

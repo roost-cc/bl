@@ -47,7 +47,8 @@ export const WORKTREES = 'worktrees';
  * `text`, a `backlog.yaml`, with the required keys that it does not set: each
  * stage of `BACKLOG_STAGES` that its `plugin_registry.stages` does not set,
  * `worktrees` (`WORKTREES`), and the `path` of each repo entry that is a
- * mapping, which is the repo's name (F-143 Decision A2). A text that does not
+ * mapping, which is the repo's name (F-143 Decision A2), and its `deployable`,
+ * which is `false` (D-491). A text that does not
  * parse, is not a mapping, or has a `plugin_registry` or a `stages` that is
  * not a mapping, comes back unchanged, so a test of that fault reaches the
  * load: `yaml` finds an unresolved alias only when it writes the text.
@@ -67,6 +68,7 @@ export function withRequiredKeys(text) {
   const repos = doc.get('repos', true);
   for (const { key, value } of isMap(repos) ? repos.items : []) {
     if (isMap(value) && !value.has('path')) value.set('path', String(isScalar(key) ? key.value : key));
+    if (isMap(value) && !value.has('deployable')) value.set('deployable', false);
   }
   try {
     return doc.toString();
