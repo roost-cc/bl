@@ -47,7 +47,8 @@
  *   4. the step from the catalogue (D2), with that `with`, and with
  *      `ctx.evaluate`, `ctx.from`,
  *      `ctx.repos` and `ctx.snapshot`, the item's repo contexts and their state
- *      before the step (F-141 D6), `ctx.session`, which commits the agent
+ *      before the step (F-141 D6), which an `agent` step takes again after
+ *      `bl.pre-agent` (F-143 Decision A4), `ctx.session`, which commits the agent
  *      session id at once (F-141 D8), and `ctx.commit`, which commits the
  *      effects of an agent's result at once (F-142 Decision A3); a note it
  *      gives is printed as `<box>: <note>` and goes first in the box's notes,
@@ -57,8 +58,8 @@
  *      step's, with no post-conditions (D-9); the box's commit then logs a
  *      `flow_start` with `resume` after it, as a resume that follows a logged
  *      outcome does (F-152 D2), so the run state may leave the box (D-612).
- *      Else, after `success`, the post-conditions: a failing entry makes the
- *      outcome `failure` (D-35);
+ *      Else, after `success`, the post-conditions, with the step's
+ *      `ctx.snapshot`: a failing entry makes the outcome `failure` (D-35);
  *   6. the arrow of the outcome, through any return nodes (D-26, D-43): a
  *      missing arrow commits an `outcome` entry and crashes; an arrow with a
  *      `status` makes the transition, unless the status is not in the arrow's
@@ -723,7 +724,8 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
           const resumed = { at: now(), event: 'flow_start', resume: true, status, by };
           logStart = (w) => w.log(id, resumed);
         } else if (outcome === 'success') {
-          const failed = await postConditions(ctx, current(), node, { repos, snapshot: before });
+          // The step's snapshot: an agent step takes a new one after bl.pre-agent (F-143 Decision A4).
+          const failed = await postConditions(ctx, current(), node, { repos, snapshot: step.snapshot });
           if (failed.length > 0) {
             outcome = 'failure';
             notes.push(`the post-conditions of ${box} failed: ${texts(failed)}`);

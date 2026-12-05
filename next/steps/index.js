@@ -35,7 +35,9 @@ import { wait } from './wait.js';
  *   (`repoContexts`, F-141 D6, F-143 D3): one for each repo of the `bases` that
  *   `prepare` recorded, and `[]` before it
  * @property {import('./worktrees.js').RepoSnapshot[]} snapshot  each repo's `HEAD`
- *   status and uncommitted content when the step starts (`snapshot`)
+ *   status and uncommitted content when the step starts (`snapshot`); the `agent`
+ *   step takes it again after `bl.pre-agent` (F-143 Decision A4), and the
+ *   post-conditions compare with the step's last one
  * @property {import('../config/load.js').Configuration} config  the frozen configuration
  * @property {import('../engine/flow-set.js').FlowSet} flowSet  the flow set the runner runs, for
  *   example for the initial status of a type that a step creates an item of (F-142 D4)

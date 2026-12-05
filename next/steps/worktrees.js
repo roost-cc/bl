@@ -16,9 +16,10 @@
  *     differs from the snapshot `before`; `clean(repos)` is true when no repo has an
  *     uncommitted change.
  *
- * The runner takes a snapshot before each step. `worktree_unchanged()`,
- * `worktree_clean()` and the D-120 rule of the `agent` step compare with it,
- * so all three use one comparison.
+ * The runner takes a snapshot before each step, and the `agent` step takes it
+ * again after `bl.pre-agent` (F-143 Decision A4). `worktree_unchanged()` and
+ * the D-120 rule of the `agent` step compare with the step's snapshot, so
+ * both use one comparison.
  */
 
 import { createHash } from 'crypto';

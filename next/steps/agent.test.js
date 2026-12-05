@@ -582,10 +582,14 @@ test('renderPrompt gives p for an adapter and a locale that no variant names', a
 });
 
 // F-157 D5, Decision A4: `watch` finds an item's session through `sessionCwd` and the item's event file.
-test("sessionCwd is the first repo's worktree, else the backlog root", () => {
-  const utop = tempRepo('utop');
-  assert.equal(sessionCwd(/** @type {any} */ ({ backlogDir: '/b', repos: [utop] })), utop.worktree_path);
-  assert.equal(sessionCwd(/** @type {any} */ ({ backlogDir: '/b', repos: [] })), '/b');
+// F-143 Decision A3: the working directory by the number of repo contexts.
+test('sessionCwd is the backlog root with no repo context, its worktree with one, the unit directory with two', () => {
+  const unit = mkTempDir('bl-unit-');
+  const [a, b] = [tempRepo('a', unit), tempRepo('b', unit)];
+  const cwd = (/** @type {object[]} */ repos) => sessionCwd(/** @type {any} */ ({ backlogDir: '/b', repos }));
+  assert.equal(cwd([]), '/b');
+  assert.equal(cwd([a]), a.worktree_path);
+  assert.equal(cwd([a, b]), unit);
 });
 
 /** A step context of the item S-1 with no repo, whose agents.yaml holds `agents`. */
