@@ -10,7 +10,7 @@ import { join } from 'path';
 import { ConfigurationFaults } from '../config/check.js';
 import { KINDS } from '../config/kinds.js';
 import { loadConfiguration } from '../config/load.js';
-import { ALERTS, TEMPLATES, withBacklogStages } from '../test/helpers/config-fixture.js';
+import { ALERTS, TEMPLATES, withRequiredKeys } from '../test/helpers/config-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 import { buildLoaded, step } from '../test/helpers/flow-fixture.js';
 import { ESCAPE, recorder } from '../test/helpers/streams.js';
@@ -75,7 +75,7 @@ const MOCHA = 'match: [bold, "#f9e2af"]\n';
  * operator's views.yaml when given. The backlog names the color scheme
  * `mocha`; `schemes` are the shop's color-scheme files, name → text, and
  * `operatorSchemes` the operator's. `registry` is added to backlog.yaml, and
- * `withBacklogStages` adds the backlog stages it does not set.
+ * `withRequiredKeys` adds the required keys it does not set.
  * `alerts` is config/alerts.yaml, and `templates` the shop's language files,
  * name → text. The context's flow set is `FLOW_SET`.
  */
@@ -95,7 +95,7 @@ function fixture(
   const operatorDir = join(backlogDir, 'operator');
   writeFileSync(
     join(backlogDir, 'backlog.yaml'),
-    withBacklogStages(`color_scheme: mocha\nlanguage: en\nrepos: {}\n${registry}`),
+    withRequiredKeys(`color_scheme: mocha\nlanguage: en\nrepos: {}\n${registry}`),
   );
   mkdirSync(join(backlogDir, 'config', 'color-schemes'), { recursive: true });
   mkdirSync(join(operatorDir, 'color-schemes'), { recursive: true });

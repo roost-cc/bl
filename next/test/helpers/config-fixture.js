@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
-import { isMap, parseDocument } from 'yaml';
+import { isMap, isScalar, parseDocument } from 'yaml';
 import { ConfigurationFaults } from '../../config/check.js';
 import { KINDS } from '../../config/kinds.js';
 import { loadConfiguration } from '../../config/load.js';
@@ -38,14 +38,22 @@ export const TEMPLATES_PATH = 'backlog/config/templates/en.yaml';
 export const BACKLOG_STAGES = Object.freeze({ 'bl.format': 'none', 'bl.lint': 'none' });
 
 /**
- * `text`, a `backlog.yaml`, with each stage of `BACKLOG_STAGES` that its
- * `plugin_registry.stages` does not set. A text that does not parse, is not
- * a mapping, or has a `plugin_registry` or a `stages` that is not a mapping,
- * comes back unchanged, so a test of that fault reaches the load: `yaml`
- * finds an unresolved alias only when it writes the text.
+ * The worktree root of a fixture `backlog.yaml` that sets none: `worktrees`
+ * is a required top-level key (F-143 Decision A2).
+ */
+export const WORKTREES = 'worktrees';
+
+/**
+ * `text`, a `backlog.yaml`, with the required keys that it does not set: each
+ * stage of `BACKLOG_STAGES` that its `plugin_registry.stages` does not set,
+ * `worktrees` (`WORKTREES`), and the `path` of each repo entry that is a
+ * mapping, which is the repo's name (F-143 Decision A2). A text that does not
+ * parse, is not a mapping, or has a `plugin_registry` or a `stages` that is
+ * not a mapping, comes back unchanged, so a test of that fault reaches the
+ * load: `yaml` finds an unresolved alias only when it writes the text.
  * @param {string} text
  */
-export function withBacklogStages(text) {
+export function withRequiredKeys(text) {
   const doc = parseDocument(text);
   if (doc.errors.length > 0 || !isMap(doc.contents)) return text;
   for (const path of [['plugin_registry'], ['plugin_registry', 'stages']]) {
@@ -54,6 +62,11 @@ export function withBacklogStages(text) {
   for (const [stage, value] of Object.entries(BACKLOG_STAGES)) {
     const path = ['plugin_registry', 'stages', stage];
     if (!doc.hasIn(path)) doc.setIn(path, value);
+  }
+  if (!doc.has('worktrees')) doc.set('worktrees', WORKTREES);
+  const repos = doc.get('repos', true);
+  for (const { key, value } of isMap(repos) ? repos.items : []) {
+    if (isMap(value) && !value.has('path')) value.set('path', String(isScalar(key) ? key.value : key));
   }
   try {
     return doc.toString();
@@ -92,15 +105,15 @@ export const AGENT_FILES = Object.freeze({
  * A home directory with a backlog in `<home>/backlog` and the operator's
  * directory in `<home>/.config/bl`, and `files` written under the home. The
  * backlog has `ALERTS` and `AGENT_FILES` unless `files` gives their paths,
- * and its `backlog.yaml` has the stages of `BACKLOG_STAGES` that it does not
- * set (`withBacklogStages`).
+ * and its `backlog.yaml` has the required keys that it does not set
+ * (`withRequiredKeys`).
  * @param {Record<string, string>} files  path under the home → text
  */
 export function fixture(files) {
   const home = mkTempDir('bl-load-');
   for (const [path, text] of Object.entries({ [ALERTS_PATH]: ALERTS, ...AGENT_FILES, ...files })) {
     mkdirSync(dirname(join(home, path)), { recursive: true });
-    writeFileSync(join(home, path), path === BACKLOG_PATH ? withBacklogStages(text) : text);
+    writeFileSync(join(home, path), path === BACKLOG_PATH ? withRequiredKeys(text) : text);
   }
   return { home, backlogDir: join(home, 'backlog'), operatorDir: join(home, '.config', 'bl') };
 }
