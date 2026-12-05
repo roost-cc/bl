@@ -176,25 +176,33 @@ test('merge_recovers_pushed_commit_after_state_failure: a retry records the merg
   }
 });
 
-test('merge records its merge commit when origin takes the push and git reports a failure; a merge with another tree is a moved base', async () => {
-  const b = await mergeBacklog();
-  const wt = b.worktree('web');
-  commitFile(wt, 'b', 'b\n', 'branch work');
-  await runJoin(b);
-  const hooks = joinPath(b.root, 'hooks');
-  mkdirSync(hooks);
-  // The hook pushes the merge commit itself (stdin: local ref, local sha, remote ref, remote sha), then fails.
-  const hook =
-    '#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\nread lref lsha rref rsha\n' +
-    'git -c core.hooksPath=/dev/null push -q --force "$1" "$lsha:$rref"\nexit 1\n';
-  writeFileSync(joinPath(hooks, 'pre-push'), hook, { mode: 0o755 });
-  git(b.origins.web.path, 'config', 'core.hooksPath', hooks);
-  const { result, commits } = await runMerge(b);
-  assert.equal(result, 'success');
-  const pushed = originMain(b, 'web');
-  assert.equal(git(wt, 'rev-parse', `${pushed}^1`), stateOf(b).joined?.web);
-  assert.deepEqual(stateOf(b).merged, { web: pushed });
-  assert.deepEqual(commits, [{ repo: 'web', sha: pushed }]);
+test('merge records its merge commit when origin takes the push and git reports a failure, also when the base advanced past it; a merge with another tree is a moved base', async () => {
+  for (const advanced of [false, true]) {
+    const name = advanced ? 'then Bob pushes on top' : 'the base tip is the merge commit';
+    const b = await mergeBacklog();
+    const wt = b.worktree('web');
+    commitFile(wt, 'b', 'b\n', 'branch work');
+    await runJoin(b);
+    const hooks = joinPath(b.root, 'hooks');
+    mkdirSync(hooks);
+    // The hook pushes the merge commit itself (stdin: local ref, local sha, remote ref, remote sha), then fails.
+    // When the base advanced, it also pushes Bob's commit on top of the merge commit.
+    const bob = advanced
+      ? 'top=$(git commit-tree "$lsha^{tree}" -p "$lsha" -m "Bob on main")\n' +
+        'git -c core.hooksPath=/dev/null push -q "$1" "$top:$rref"\n'
+      : '';
+    const hook =
+      '#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\nread lref lsha rref rsha\n' +
+      `git -c core.hooksPath=/dev/null push -q --force "$1" "$lsha:$rref"\n${bob}exit 1\n`;
+    writeFileSync(joinPath(hooks, 'pre-push'), hook, { mode: 0o755 });
+    git(b.origins.web.path, 'config', 'core.hooksPath', hooks);
+    const { result, commits } = await runMerge(b);
+    assert.equal(result, 'success', name);
+    const pushed = advanced ? git(wt, 'rev-parse', `${originMain(b, 'web')}^1`) : originMain(b, 'web');
+    assert.equal(git(wt, 'rev-parse', `${pushed}^1`), stateOf(b).joined?.web, name);
+    assert.deepEqual(stateOf(b).merged, { web: pushed }, name);
+    assert.deepEqual(commits, [{ repo: 'web', sha: pushed }], name);
+  }
 
   // Parents B and T with B's tree is not this unit's merge commit.
   const c = await mergeBacklog();
