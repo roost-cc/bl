@@ -320,6 +320,58 @@ test('a failing git step of a definition leaves its paths conflicted and is repo
   }
 });
 
+test('regenerate_reports_failed_conflict_rollback: a put-back that fails after the command is reported, for each branch-side shape', async () => {
+  const shapes = [
+    {
+      name: 'modify/modify',
+      base: { 'gen.lock': 'b\n' },
+      branch: put('gen.lock', 'x\n'),
+      main: put('gen.lock', 'y\n'),
+      at: 'checkout -m',
+    },
+    { name: 'add/add', branch: put('gen.lock', 'x\n'), main: put('gen.lock', 'y\n'), at: 'checkout -m' },
+    {
+      name: 'base deleted',
+      base: { 'gen.lock': 'b\n' },
+      branch: put('gen.lock', 'x\n'),
+      main: del('gen.lock'),
+      at: 'checkout --ours',
+    },
+    {
+      name: 'branch deleted',
+      base: { 'gen.lock': 'b\n' },
+      branch: del('gen.lock'),
+      main: put('gen.lock', 'y\n'),
+      at: 'checkout --theirs',
+    },
+  ];
+  for (const s of shapes) {
+    // A `git` first on PATH that fails the put-back only: the command leaves `.git/broke` before it fails.
+    const bin = mkTempDir('bl-fake-git-');
+    writeFileSync(
+      join(bin, 'git'),
+      `#!/bin/sh\nif [ -e .git/broke ] && [ "$1" = --literal-pathspecs ] && [ "$2 $3" = ${JSON.stringify(s.at)} ]; then echo "injected: $*" >&2; exit 1; fi\nexec ${JSON.stringify(REAL_GIT)} "$@"\n`,
+      { mode: 0o755 },
+    );
+    const { conflicted, result } = await regenerate({
+      ...s,
+      gen: 'printf R > gen.lock; touch .git/broke; exit 3',
+      env: { PATH: `${bin}:${process.env.PATH}` },
+    });
+    assert.deepEqual(result.remaining, conflicted, s.name);
+    assert.deepEqual(result.regenerated, [], s.name);
+    assert.deepEqual(
+      result.failed.map(({ command, paths, ran }) => ({ command, paths, code: ran.code })),
+      [
+        { command: 'sh .git/gen.sh', paths: ['gen.lock'], code: 3 },
+        { command: `git ${s.at} -- gen.lock`, paths: ['gen.lock'], code: 1 },
+      ],
+      s.name,
+    );
+    assert.match(result.failed[1].ran.stderr, /^injected: /, s.name);
+  }
+});
+
 test('two definitions: each takes its own paths in order, and a later one never stages a path an earlier one left', async () => {
   const { dir, result } = await regenerate({
     base: { 'a.lock': 'b\n', 'gen.lock': 'b\n' },

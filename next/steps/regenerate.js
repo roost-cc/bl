@@ -55,21 +55,23 @@ function gitStep(cwd, args) {
 }
 
 /**
- * The `paths` whose merge has a branch side (index stage 2), or the failed
- * step when git cannot read the index.
+ * The `paths` whose merge has a branch side (index stage 2, `ours`) and a
+ * base side (index stage 3, `theirs`), or the failed step when git cannot
+ * read the index.
  * @param {string} cwd
  * @param {string[]} paths
- * @returns {{ ours: Set<string> } | { command: string, ran: Ran }}
+ * @returns {{ ours: Set<string>, theirs: Set<string> } | { command: string, ran: Ran }}
  */
 function branchSide(cwd, paths) {
   const { stdout, failed } = gitStep(cwd, ['ls-files', '-u', '-z', '--', ...paths]);
   if (failed !== null) return failed;
   const ours = new Set();
+  const theirs = new Set();
   for (const entry of stdout.split('\0')) {
-    const m = entry.match(/^\d+ [0-9a-f]+ 2\t([\s\S]+)$/);
-    if (m) ours.add(m[1]);
+    const m = entry.match(/^\d+ [0-9a-f]+ ([23])\t([\s\S]+)$/);
+    if (m) (m[1] === '2' ? ours : theirs).add(m[2]);
   }
-  return { ours };
+  return { ours, theirs };
 }
 
 /** The paths that `git status --porcelain -z` names; a rename's or a copy's source is not one. */
@@ -94,9 +96,10 @@ function statusPaths(/** @type {string} */ output) {
  * are staged, with every other path its `paths` match that the command made,
  * changed or deleted (untracked included, ignored not). When a step of a
  * definition fails (the index read, the checkout, the command, the scan, the
- * staging), its paths go back as conflicted (`git checkout -m`, or the one
- * side left when the other deleted the path), and the failed step goes into
- * `failed`. A failed step is not a crash (D-59); a plugin crash is
+ * staging), the failed step goes into `failed`, and its paths go back as
+ * conflicted (`git checkout -m`, or the one side left when the other deleted
+ * the path). A put-back that fails goes into `failed` after the step, with
+ * its one path. A failed step is not a crash (D-59); a plugin crash is
  * (`runPlugin`). It commits nothing: `join` commits the merge when no path
  * is left.
  * @param {StepContext} ctx
@@ -126,12 +129,14 @@ export async function regenerateConflicts(ctx, repoContext, conflicted) {
     const kept = paths.filter((f) => side.ours.has(f));
     const gone = paths.filter((f) => !side.ours.has(f));
     const fail = (/** @type {{ command: string, ran: Ran }} */ step) => {
-      // `-m` refuses a path that the base deleted: the branch's side goes back instead.
-      for (const f of kept) {
-        if (gitStep(cwd, ['checkout', '-m', '--', f]).failed !== null) gitStep(cwd, ['checkout', '--ours', '--', f]);
-      }
-      if (gone.length > 0) gitStep(cwd, ['checkout', '--theirs', '--', ...gone]);
       failed.push({ ...step, paths });
+      // Each path goes back as the merge left it: the markers when both sides have it (`-m`), else the one side
+      // left. A put-back that fails goes into `failed` too: the worktree then holds what the failed step left.
+      for (const f of paths) {
+        const back = side.ours.has(f) && side.theirs.has(f) ? '-m' : side.ours.has(f) ? '--ours' : '--theirs';
+        const put = gitStep(cwd, ['checkout', back, '--', f]).failed;
+        if (put !== null) failed.push({ ...put, paths: [f] });
+      }
     };
     const take = kept.length > 0 ? gitStep(cwd, ['checkout', '--ours', '--', ...kept]).failed : null;
     if (take !== null) {
