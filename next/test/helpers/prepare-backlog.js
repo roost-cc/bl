@@ -1,5 +1,6 @@
 // A backlog with one story whose repos each have a bare `origin`, for the `prepare` step
-// (F-143 D4): `next/steps/prepare.test.js` and the engine's run of it (`code-steps.test.js`).
+// (F-143 D4): `next/steps/prepare.test.js`, the `test` and `open_pr` step tests that cut their
+// worktrees with it, and the engine's runs of it (`code-steps.test.js`).
 import { mkdirSync } from 'fs';
 import { join } from 'path';
 import { branchOf, itemDir } from '../../store/items.js';
@@ -43,8 +44,9 @@ function originRepo(root, name) {
  * default). Each line of `stages` is one more stage under
  * `plugin_registry.stages`, for example `bl.test: { test: { unit: none } }`.
  * @param {{ repos?: string[], plain?: string[], story?: string[], stages?: string[],
- *   flows?: Record<string, string>, catalogue?: Readonly<Record<string, any>> }} [options]
- *   `flows` and `catalogue` as `engineBacklog` takes them
+ *   flows?: Record<string, string>, catalogue?: Readonly<Record<string, any>>,
+ *   files?: Record<string, string> }} [options]
+ *   `flows`, `catalogue` and `files` (for example an agent box's prompt) as `engineBacklog` takes them
  */
 export async function prepareBacklog({
   repos = ['web'],
@@ -53,6 +55,7 @@ export async function prepareBacklog({
   stages = [],
   flows = {},
   catalogue,
+  files: more = {},
 } = {}) {
   const root = mkTempDir('bl-prepare-');
   const log = join(root, 'log');
@@ -72,7 +75,7 @@ export async function prepareBacklog({
     '',
   ].join('\n');
   const storyItem = 'dir: stories\nparents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n' + REPOS_ATTRIBUTE;
-  const ctx = engineBacklog(flows, yaml, catalogue, { 'config/items/story.yaml': storyItem });
+  const ctx = engineBacklog(flows, yaml, catalogue, { ...more, 'config/items/story.yaml': storyItem });
   const [id] = await storeWrite(ctx, { message: 'chore: items' }, (w) => [
     w.create('story', 'story 1', {
       state: { status: 'draft', run: 'idle' },
