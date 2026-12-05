@@ -395,6 +395,48 @@ test('runFlow_commits_staged_counter_with_box', async () => {
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle', counters: ATTEMPTS });
 });
 
+test('changes, bases and counters survive every later box commit, and a staged state replaces only the fields it gives (F-143 D3)', async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const base = head(ctx);
+  const BASES = { web: 'main' };
+  const FOUND = { web: { number: 7, url: 'https://forge.example/web/7' } };
+  const OPENED = { web: { number: 8, url: 'https://forge.example/web/8' } };
+  /** A fake step that stages the item's state.json with `fields`, and a status and run state that are wrong. */
+  const stage = (/** @type {Record<string, unknown>} */ fields) => (/** @type {any} */ step) => {
+    step.stage((/** @type {any} */ w) => w.state(step.id, { status: 'draft', run: 'idle', ...fields }));
+    return 'success';
+  };
+  const { catalogue } = fakeSteps({
+    prepare: stage({ bases: BASES, changes: FOUND }),
+    implement: stage({ counters: ATTEMPTS, changes: OPENED }),
+  });
+  // The fake prepare makes no worktree, so the item has no repo contexts.
+  await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue, repoContexts: () => [] });
+  const path = itemDir(ctx, id).path;
+  const stored = commitsSince(ctx, base).map(({ sha, subject }) => ({
+    subject,
+    ...JSON.parse(git(ctx.backlogDir, 'show', `${sha}:${path}/state.json`)),
+  }));
+  const prepared = stored.findIndex(({ subject }) => subject === `${id}: prepare success`);
+  const implemented = stored.findIndex(({ subject }) => subject === `${id}: implement success`);
+  assert.ok(prepared !== -1 && implemented > prepared, 'prepare commits before implement');
+  assert.ok(implemented < stored.length - 1, 'more boxes follow implement');
+  for (const [i, { subject, bases, changes, counters }] of stored.entries()) {
+    if (i < prepared) continue;
+    assert.deepEqual(bases, BASES, subject);
+    assert.deepEqual(changes, i < implemented ? FOUND : OPENED, subject);
+    assert.deepEqual(counters, i < implemented ? undefined : ATTEMPTS, subject);
+  }
+  assert.deepEqual(stateOf(ctx, id), {
+    status: 'implemented',
+    run: 'idle',
+    bases: BASES,
+    changes: OPENED,
+    counters: ATTEMPTS,
+  });
+});
+
 test('a failing status gate keeps the status and ends at gated: <to> with held; the failing entries are only in the note', async () => {
   const ctx = backlog();
   const [id] = await createItems(ctx, [

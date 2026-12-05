@@ -69,20 +69,33 @@ test('checkAgainstFlow gives no reset for a state of each run-state form that th
   for (const state of states) assert.equal(checkAgainstFlow(set, 'story', state), null, JSON.stringify(state));
 });
 
-test('checkAgainstFlow resets an item whose box is gone to idle, and keeps its status and counters', () => {
+test('checkAgainstFlow resets an item whose box is gone to idle, and keeps its status and the fields the runner does not own', () => {
   const set = utopWith((flow) => {
     delete flow.steps.close;
     delete flow.entries.close;
   });
-  const counters = { rounds: { value: 2 } };
+  // The fields the runner does not own (F-143 D3); `session` and `applied` go with the run state.
+  const kept = {
+    counters: { rounds: { value: 2 } },
+    changes: { web: { number: 7, url: 'https://forge.example/web/7' } },
+    bases: { web: 'main' },
+  };
+  const session = { box: 'close', profile: 'replay', id: 's-1' };
   const note = "no longer in the story flow: the box 'close'";
   for (const state of [
-    { status: 'implemented', run: 'active: close', host: 'running-man', counters },
-    { status: 'implemented', run: 'waiting: close', counters },
-    { status: 'implemented', run: 'gated before: close', counters },
+    {
+      status: 'implemented',
+      run: 'active: close',
+      host: 'running-man',
+      session,
+      applied: { box: 'close', outcome: 'success' },
+      ...kept,
+    },
+    { status: 'implemented', run: 'waiting: close', session, ...kept },
+    { status: 'implemented', run: 'gated before: close', ...kept },
   ]) {
     assert.deepEqual(checkAgainstFlow(set, 'story', state), {
-      state: { status: 'implemented', run: 'idle', counters },
+      state: { status: 'implemented', run: 'idle', ...kept },
       entry: { event: 'reset', run: state.run, status: 'implemented', note },
     });
   }
