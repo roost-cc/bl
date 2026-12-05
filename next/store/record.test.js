@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { checkValue } from '../config/check.js';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
 import { fixture, load } from '../test/helpers/config-fixture.js';
-import { record, recordReader } from './record.js';
+import { itemRepos, record, recordReader } from './record.js';
 import { digest, signedText } from './signatures.js';
 import USAGE_ENTRY_SCHEMA from './schemas/usage-entry.schema.json' with { type: 'json' };
 
@@ -277,6 +277,74 @@ test("the record schema's usage has each token kind of usage-entry.schema.json, 
   const usage = RECORD_SCHEMA.$defs.Record.properties.usage;
   assert.deepEqual(Object.keys(usage.properties).sort(), kinds);
   assert.deepEqual([...usage.required].sort(), kinds);
+});
+
+/**
+ * A backlog whose feature, story and task item files hold `attributes` (id → its
+ * `attributes.json` value), with each story and the task in the feature F-1, and S-4 loose.
+ * The feature and the story declare the `repos` attribute; the task declares none.
+ * @param {Record<string, Record<string, unknown>>} attributes
+ */
+function reposBacklog(attributes) {
+  const dirs = { F: 'features/F', S: 'stories/S', T: 'tasks/T' };
+  const files = Object.fromEntries(
+    ['F-1', 'S-1', 'S-2', 'S-3', 'S-4', 'T-1'].flatMap((id) => {
+      const dir = `backlog/${dirs[/** @type {'F'|'S'|'T'} */ (id[0])]}${id.slice(2)}-item`;
+      return [
+        [`${dir}/index.md`, `# ${id}\n`],
+        [`${dir}/state.json`, IDLE],
+        [`${dir}/attributes.json`, JSON.stringify(attributes[id] ?? {})],
+      ];
+    }),
+  );
+  const REPOS = 'attributes:\n  - { name: repos, schema: { type: array, items: { type: string } } }\n';
+  const backlog = fixture({
+    ...files,
+    'backlog/backlog.yaml': [
+      'color_scheme: mocha',
+      'language: en',
+      'repos: {}',
+      'id_prefixes: { F: feature, S: story, T: task }',
+      'work_types: [feature, story, task]',
+      'graphs:',
+      '  - { name: containment, engine: containment, nodes: [feature, story, task] }',
+      '',
+    ].join('\n'),
+    'backlog/config/items/feature.yaml': `dir: features\n${REPOS}`,
+    'backlog/config/items/story.yaml': [
+      'dir: stories',
+      'parents:',
+      '  - { name: unit, types: [feature], min: 0, max: 1 }',
+      REPOS,
+    ].join('\n'),
+    'backlog/config/items/task.yaml': 'dir: tasks\nparents:\n  - { name: parent, types: [feature], min: 0, max: 1 }\n',
+    'backlog/graphs/containment.json': JSON.stringify({
+      'S-1': { unit: 'F-1' },
+      'S-2': { unit: 'F-1' },
+      'S-3': { unit: 'F-1' },
+      'T-1': { parent: 'F-1' },
+    }),
+  });
+  return { backlogDir: backlog.backlogDir, config: load(backlog) };
+}
+
+test("itemRepos is the sorted union of the item's own repos and its children's, each once (F-143 D2)", () => {
+  const ctx = reposBacklog({
+    'F-1': { repos: ['docs'] },
+    'S-1': { repos: ['web'] },
+    'S-2': { repos: ['api'] },
+    'S-3': { repos: ['web', 'api'] },
+    'S-4': { repos: ['web'] },
+  });
+  // A unit with children in two repos and one child in both, and a task child with no attribute.
+  assert.deepEqual(itemRepos(ctx, 'F-1'), ['api', 'docs', 'web']);
+  // A loose story, and a story in the unit: its own repos only.
+  assert.deepEqual(itemRepos(ctx, 's4'), ['web']);
+  assert.deepEqual(itemRepos(ctx, 'S-3'), ['api', 'web']);
+  // A task has no repos attribute, and a feature without one has only its children's.
+  assert.deepEqual(itemRepos(ctx, 'T-1'), []);
+  assert.deepEqual(itemRepos(reposBacklog({ 'S-1': { repos: ['web'] } }), 'F-1'), ['web']);
+  assert.deepEqual(itemRepos(reposBacklog({}), 'F-1'), []);
 });
 
 test('an unknown id or a missing item file is an error that names it', () => {
