@@ -36,14 +36,15 @@ function originRepo(root, name) {
  * A backlog in `<root>/backlog` whose `worktrees` is `<root>/worktrees`, with
  * a repo entry for each name of `repos`: a repo of `originRepo` at
  * `<root>/<name>`, and for each name of `plain` a directory that is no git
- * repo. `bl.pre-checkout` and `bl.post-checkout` append
+ * repo. The entries of the names of `deployable` set `deployable: true`, and
+ * the others `false`. `bl.pre-checkout` and `bl.post-checkout` append
  * `pre <repo> files|empty` and `post <repo> files|empty` to `log`, by whether
  * the worktree holds the file `a`; `bl.post-checkout` fails with the note
  * `post-checkout failed` while the file `<root>/fail` exists. The backlog
  * has one loose story whose `repos` attribute is `story` (`repos` by
  * default). Each line of `stages` is one more stage under
  * `plugin_registry.stages`, for example `bl.test: { test: { unit: none } }`.
- * @param {{ repos?: string[], plain?: string[], story?: string[], stages?: string[],
+ * @param {{ repos?: string[], plain?: string[], deployable?: string[], story?: string[], stages?: string[],
  *   flows?: Record<string, string>, catalogue?: Readonly<Record<string, any>>,
  *   files?: Record<string, string> }} [options]
  *   `flows`, `catalogue` and `files` (for example an agent box's prompt) as `engineBacklog` takes them
@@ -51,6 +52,7 @@ function originRepo(root, name) {
 export async function prepareBacklog({
   repos = ['web'],
   plain = [],
+  deployable = [],
   story = repos,
   stages = [],
   flows = {},
@@ -66,7 +68,9 @@ export async function prepareBacklog({
   const yaml = [
     `worktrees: ${join(root, 'worktrees')}`,
     'repos:',
-    ...[...repos, ...plain].map((name) => `  ${name}: { path: ${join(root, name)}, deployable: false }`),
+    ...[...repos, ...plain].map(
+      (name) => `  ${name}: { path: ${join(root, name)}, deployable: ${deployable.includes(name)} }`,
+    ),
     'plugin_registry:',
     '  stages:',
     `    bl.pre-checkout: '${files('pre')}'`,

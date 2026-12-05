@@ -21,6 +21,7 @@ import { notify } from './notify.js';
 import { open_pr } from './open-pr.js';
 import { prepare } from './prepare.js';
 import { rank } from './rank.js';
+import { release } from './release.js';
 import { test } from './test.js';
 import { wait } from './wait.js';
 
@@ -101,4 +102,5 @@ export const STEPS = Object.freeze({
   open_pr,
   join,
   merge,
+  release,
 });

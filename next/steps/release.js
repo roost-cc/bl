@@ -1,0 +1,176 @@
+/**
+ * release.js — the `release` step (F-183, "`release`", Decision A1; D-491;
+ * steps.md, catalogue). It carries `src/release.js`.
+ *
+ * Repos can be out of step on their default branches for a while; a deploy
+ * must never promote an out-of-step set. So a deploy reads an immutable,
+ * named set of commits that `release` makes at merge time. The step takes no
+ * `with:`, knows no item types, and:
+ *
+ * 1. reads the `origin` default-branch commit (`git ls-remote origin HEAD`)
+ *    of every repo whose `repos` entry sets `deployable: true`, touched or
+ *    not, in `repos` order, before it tags anything;
+ * 2. tags the merge commit of each repo of `merged` in the item's
+ *    `state.json` with the item's id (`tagRepos`), with the message
+ *    `<id>: <title>`, a blank line and `Change: <change.md path>`;
+ * 3. stages the release manifest `releases/<id>.json` in the box's store
+ *    write (`w.release`): `{ release, title, date, change, repos }`, where
+ *    `date` is the UTC day and `repos` maps each deployable repo to the
+ *    commit of step 1.
+ *
+ * A tag is a pointer for finding a unit's commits from git alone; the
+ * manifest is the release. The flow decides which items reach `release`
+ * (Decision A1): the seed `merge_unit` sends only a feature there.
+ *
+ * - `success`: every repo of `merged` has the tag, local and on `origin`.
+ * - `failure`: a deployable repo's `origin` cannot be read, and the note names
+ *   it; or the tags failed (`tagRepos`), and the note is the error. Nothing is
+ *   staged. The flow notifies the operator and waits, then runs `release`
+ *   again, which keeps the tags left and completes the rest.
+ */
+
+import { exitStatus, git } from '../lib/child.js';
+import { readState } from '../store/item-json.js';
+import { existingItem } from '../store/items.js';
+import { CHANGE } from '../store/record.js';
+import { now } from '../store/write.js';
+import { repoPaths } from './worktrees.js';
+
+/** @typedef {import('./index.js').Step} Step */
+/** @typedef {{ status: number, stdout: string, stderr: string }} GitResult */
+
+/**
+ * `git <args>` in `cwd`, whose failure is an outcome: its exit status (127
+ * when git could not start), stdout and stderr.
+ * @param {string} cwd
+ * @param {string[]} args
+ * @returns {GitResult}
+ */
+function gitTry(cwd, args) {
+  const r = git(cwd, args);
+  return {
+    status: exitStatus(r),
+    stdout: String(r.stdout ?? ''),
+    stderr: String(r.stderr ?? r.error?.message ?? ''),
+  };
+}
+
+/**
+ * The commit of the default branch of `origin` of the main checkout
+ * `repo_path`, as the remote has it: the local checkout is never a stand-in.
+ * @param {string} repo_path
+ * @returns {{ commit: string } | { error: string }}
+ */
+function originHead(repo_path) {
+  const remote = gitTry(repo_path, ['ls-remote', 'origin', 'HEAD']);
+  const out = remote.stdout.trim();
+  if (remote.status !== 0) return { error: `origin unreadable (${remote.stderr.trim() || 'git ls-remote failed'})` };
+  const m = /^([0-9a-f]{40}|[0-9a-f]{64})\tHEAD$/.exec(out);
+  return m ? { commit: m[1] } : { error: `origin has no single HEAD commit (got ${JSON.stringify(out)})` };
+}
+
+/**
+ * Tag each `{ repo, repo_path, commit }` with an annotated `tag`, then push
+ * every tag. A tag that already names the same commit is kept (a re-run); one
+ * that names another commit stops before anything is pushed. Any failure
+ * takes back what this run published: the remote tags it pushed where the
+ * remote had none, and the local tags it made. A tag, remote or local, is
+ * deleted only while it is still the tag object this run made, so one that
+ * another caller published or replaced meanwhile stays. A take-back that
+ * fails is named in `error`, and a re-run completes the tags left.
+ *
+ * @param {Array<{ repo: string, repo_path: string, commit: string }>} repos
+ * @param {string} tag
+ * @param {string} message  its first line, then the rest after a blank line
+ * @returns {{ ok: true } | { ok: false, error: string }}
+ */
+export function tagRepos(repos, tag, message) {
+  const lines = message.split('\n');
+  const msgArgs = ['-m', lines[0], ...(lines.length > 1 ? ['-m', lines.slice(1).join('\n').trim()] : [])];
+  /** @type {Map<string, string>} repo → the tag object this run made */
+  const made = new Map();
+  /** @type {Array<{ repo: string, repo_path: string, object: string }>} */
+  const pushed = [];
+  const fail = (/** @type {string} */ error) => {
+    const left = [];
+    for (const r of pushed) {
+      const lease = `--force-with-lease=refs/tags/${tag}:${r.object}`;
+      const d = gitTry(r.repo_path, ['push', lease, 'origin', `:refs/tags/${tag}`]);
+      if (d.status !== 0) left.push(`${r.repo} remote (${d.stderr.trim()})`);
+    }
+    for (const r of repos.filter((x) => made.has(x.repo))) {
+      const d = gitTry(r.repo_path, ['update-ref', '-d', `refs/tags/${tag}`, /** @type {string} */ (made.get(r.repo))]);
+      if (d.status !== 0) left.push(`${r.repo} local (${d.stderr.trim()})`);
+    }
+    return /** @type {const} */ ({
+      ok: false,
+      error: left.length ? `${error}; rollback left tag ${tag} on: ${left.join(', ')}` : error,
+    });
+  };
+  for (const r of repos) {
+    const want = gitTry(r.repo_path, ['rev-parse', '--verify', `${r.commit}^{commit}`]);
+    if (want.status !== 0) return fail(`${r.repo}: ${r.commit} is not a commit`);
+    const have = gitTry(r.repo_path, ['rev-parse', '-q', '--verify', `refs/tags/${tag}^{commit}`]);
+    if (have.status === 0) {
+      if (have.stdout.trim() !== want.stdout.trim()) {
+        return fail(`${r.repo}: tag ${tag} already names ${have.stdout.trim().slice(0, 12)}, not ${r.commit}`);
+      }
+      continue;
+    }
+    const t = gitTry(r.repo_path, ['tag', '-a', tag, want.stdout.trim(), ...msgArgs]);
+    if (t.status !== 0) return fail(`${r.repo}: git tag ${tag} failed: ${t.stderr.trim()}`);
+    const o = gitTry(r.repo_path, ['rev-parse', '-q', '--verify', `refs/tags/${tag}`]);
+    if (o.status !== 0) return fail(`${r.repo}: tag ${tag} is gone after git tag`);
+    made.set(r.repo, o.stdout.trim());
+  }
+  // Which remotes already have the tag (an earlier run's): a take-back never deletes those.
+  const onRemote = new Set();
+  for (const r of repos) {
+    const l = gitTry(r.repo_path, ['ls-remote', 'origin', `refs/tags/${tag}`]);
+    if (l.status !== 0) return fail(`${r.repo}: git ls-remote origin failed: ${l.stderr.trim()}`);
+    if (l.stdout.trim()) onRemote.add(r.repo);
+  }
+  for (const r of repos) {
+    const obj = gitTry(r.repo_path, ['rev-parse', '-q', '--verify', `refs/tags/${tag}`]);
+    if (obj.status !== 0) return fail(`${r.repo}: tag ${tag} is gone before its push`);
+    const p = gitTry(r.repo_path, ['push', 'origin', `refs/tags/${tag}`]);
+    if (p.status !== 0) return fail(`${r.repo}: git push of tag ${tag} failed: ${p.stderr.trim()}`);
+    if (!onRemote.has(r.repo)) pushed.push({ ...r, object: obj.stdout.trim() });
+  }
+  return { ok: true };
+}
+
+/** @type {Step} */
+export const release = Object.freeze({
+  outcomes: Object.freeze(/** @type {const} */ (['success', 'failure'])),
+  with: null,
+  run: async (ctx) => {
+    const { merged = {} } = /** @type {{ merged?: Record<string, string> }} */ (
+      readState(ctx, existingItem(ctx, ctx.id))
+    );
+    /** @type {Record<string, { deployable: boolean }>} */
+    const entries = ctx.config.scope(null).repos;
+    /** @type {Record<string, string>} */
+    const commits = {};
+    const errors = [];
+    for (const [repo, { deployable }] of Object.entries(entries)) {
+      if (!deployable) continue;
+      const head = originHead(repoPaths(ctx, repo).repo_path);
+      if ('error' in head) errors.push(`${repo}: ${head.error}`);
+      else commits[repo] = head.commit;
+    }
+    if (errors.length > 0) return { outcome: 'failure', note: errors.join('; ') };
+
+    const title = /** @type {string} */ (ctx.record.title);
+    const change = `${existingItem(ctx, /** @type {string} */ (ctx.record.unit)).path}/${CHANGE}`;
+    const tagged = tagRepos(
+      Object.entries(merged).map(([repo, commit]) => ({ repo, repo_path: repoPaths(ctx, repo).repo_path, commit })),
+      ctx.id,
+      `${ctx.id}: ${title}\n\nChange: ${change}`,
+    );
+    if (!tagged.ok) return { outcome: 'failure', note: tagged.error };
+    const manifest = { release: ctx.id, title, date: now().slice(0, 'YYYY-MM-DD'.length), change, repos: commits };
+    ctx.stage((/** @type {import('../store/write.js').Writer} */ w) => w.release(ctx.id, manifest));
+    return 'success';
+  },
+});
