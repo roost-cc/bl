@@ -54,8 +54,10 @@ function originHead(repo_path) {
 
 /**
  * Tag each `{ repo, repo_path, commit }` with an annotated `tag`, then push
- * every tag. A tag that already names the same commit is kept (a re-run); one
- * that names another commit stops before anything is pushed. Any failure
+ * every tag. An annotated tag with the same message that already names the
+ * same commit is kept (a re-run); one that names another commit, a
+ * lightweight tag and a tag with another message stop before anything is
+ * pushed. Any failure
  * takes back what this run published: the remote tags it pushed where the
  * remote had none, and the local tags it made. A tag, remote or local, is
  * deleted only while it is still the tag object this run made, so one that
@@ -69,7 +71,10 @@ function originHead(repo_path) {
  */
 export function tagRepos(repos, tag, message) {
   const lines = message.split('\n');
-  const msgArgs = ['-m', lines[0], ...(lines.length > 1 ? ['-m', lines.slice(1).join('\n').trim()] : [])];
+  const rest = lines.slice(1).join('\n').trim();
+  const msgArgs = ['-m', lines[0], ...(lines.length > 1 ? ['-m', rest] : [])];
+  // What `for-each-ref` prints for the tag that `msgArgs` makes: its object type, then its text.
+  const annotated = ['tag', lines[0], ...(lines.length > 1 ? ['', rest] : [])].join('\n');
   /** @type {Map<string, string>} repo → the tag object this run made */
   const made = new Map();
   /** @type {Array<{ repo: string, repo_path: string, object: string }>} */
@@ -97,6 +102,11 @@ export function tagRepos(repos, tag, message) {
     if (have.code === 0) {
       if (have.stdout.trim() !== want.stdout.trim()) {
         return fail(`${r.repo}: tag ${tag} already names ${have.stdout.trim().slice(0, 12)}, not ${r.commit}`);
+      }
+      // A re-run keeps only an annotated tag with this message: a lightweight tag or other text is not this release's.
+      const kept = gitTry(r.repo_path, ['for-each-ref', '--format=%(objecttype)%0a%(contents)', `refs/tags/${tag}`]);
+      if (kept.stdout.trimEnd() !== annotated) {
+        return fail(`${r.repo}: tag ${tag} is not an annotated tag with the message of this release`);
       }
       continue;
     }

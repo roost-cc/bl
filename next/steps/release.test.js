@@ -153,7 +153,18 @@ test('a tag push that fails gives failure with the error and takes back the tags
 
   // An earlier run left api's tag, local and on origin; the second run keeps it.
   hook(joinPath(originOf(web), 'hooks'), 'pre-receive', 'exit 0');
-  git(api, 'tag', '-a', b.id, git(api, 'rev-parse', 'origin/main'), '-m', 'earlier');
+  const change = `${existingItem(b.ctx, b.id).path}/change.md`;
+  git(
+    api,
+    'tag',
+    '-a',
+    b.id,
+    git(api, 'rev-parse', 'origin/main'),
+    '-m',
+    `${b.id}: story 1`,
+    '-m',
+    `Change: ${change}`,
+  );
   git(api, 'push', '-q', 'origin', `refs/tags/${b.id}`);
   const left = tagObject(api, b.id);
   assert.deepEqual(await runRelease(b), { result: 'success', staged: 1 });
@@ -216,7 +227,7 @@ test('tagRepos tags every repo before pushing any, keeps a tag on the same commi
   }
   // A re-run on the same commits keeps the tags.
   const objects = repos.map((r) => tagObject(r.repo_path, 'F-9'));
-  assert.deepEqual(tagRepos(repos, 'F-9', 'F-9: Title'), { ok: true });
+  assert.deepEqual(tagRepos(repos, 'F-9', message), { ok: true });
   assert.deepEqual(
     repos.map((r) => tagObject(r.repo_path, 'F-9')),
     objects,
@@ -224,7 +235,7 @@ test('tagRepos tags every repo before pushing any, keeps a tag on the same commi
   // A tag that names another commit stops before anything is pushed.
   commitFile(b.repo_path, 'f', 'two\n', 'two');
   const moved = [a, { ...b, commit: git(b.repo_path, 'rev-parse', 'HEAD') }];
-  const bad = tagRepos(moved, 'F-9', 'F-9: Title');
+  const bad = tagRepos(moved, 'F-9', message);
   assert.equal(bad.ok, false);
   const { error } = /** @type {{ error: string }} */ (bad);
   assert.match(error, /^b: tag F-9 already names [0-9a-f]{12}, not [0-9a-f]{40}$/);
@@ -236,11 +247,40 @@ test('tagRepos tags every repo before pushing any, keeps a tag on the same commi
   );
 });
 
+test('tag_lightweight_or_other_message_is_rejected: a tag on the same commit is kept only when it is this release', () => {
+  const message = 'F-9: Title\n\nChange: features/F9-x/change.md';
+  /** @type {Array<[string, string[], boolean]>} the existing local tag: its name, `git tag` arguments, kept */
+  const cases = [
+    ['lightweight', ['F-9', 'HEAD'], false],
+    ['another message', ['-a', 'F-9', 'HEAD', '-m', 'F-9: Title', '-m', 'Change: elsewhere'], false],
+    ['a one-line message', ['-a', 'F-9', 'HEAD', '-m', 'F-9: Title'], false],
+    ['this release', ['-a', 'F-9', 'HEAD', '-m', 'F-9: Title', '-m', 'Change: features/F9-x/change.md'], true],
+  ];
+  for (const [name, args, kept] of cases) {
+    const [a] = tagFixture(['a']);
+    git(a.repo_path, 'tag', ...args);
+    const before = git(a.repo_path, 'rev-parse', 'refs/tags/F-9');
+    const res = tagRepos([a], 'F-9', message);
+    if (kept) {
+      assert.deepEqual(res, { ok: true }, name);
+      assert.equal(git(a.origin, 'rev-parse', 'refs/tags/F-9'), before, name);
+    } else {
+      assert.deepEqual(
+        res,
+        { ok: false, error: 'a: tag F-9 is not an annotated tag with the message of this release' },
+        name,
+      );
+      assert.equal(tagObject(a.origin, 'F-9'), null, `${name}: nothing pushed`);
+    }
+    assert.equal(git(a.repo_path, 'rev-parse', 'refs/tags/F-9'), before, `${name}: the local tag stays`);
+  }
+});
+
 test('tagRepos: a later push failure leaves no partial remote release, and a retry publishes the whole set', () => {
   const repos = tagFixture(['a', 'b', 'c']);
   const [a, b, c] = repos;
   // a's remote already has F-8 from an earlier complete publication; F-9 is new everywhere.
-  git(a.repo_path, 'tag', '-a', 'F-8', 'HEAD', '-m', 'F-8');
+  git(a.repo_path, 'tag', '-a', 'F-8', 'HEAD', '-m', 'F-8: Title');
   git(a.repo_path, 'push', '-q', 'origin', 'refs/tags/F-8');
   hook(joinPath(b.origin, 'hooks'), 'pre-receive', 'echo injected push failure >&2\nexit 1');
   for (const tag of ['F-8', 'F-9']) {
