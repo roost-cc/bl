@@ -16,6 +16,7 @@ import { agent } from './agent.js';
 import { assertStep, succeed } from './simple.js';
 import { increment } from './increment.js';
 import { notify } from './notify.js';
+import { prepare } from './prepare.js';
 import { rank } from './rank.js';
 import { wait } from './wait.js';
 
@@ -91,4 +92,5 @@ export const STEPS = Object.freeze({
   notify,
   agent,
   wait,
+  prepare,
 });

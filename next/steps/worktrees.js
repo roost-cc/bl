@@ -5,10 +5,11 @@
  *   - `repoPaths(ctx, repo)` gives a repo's main checkout and the worktree
  *     root, from `backlog.yaml`'s `repos.<repo>.path` and `worktrees`, each
  *     resolved against the backlog root. Nothing else reads the two keys.
- *   - `repoContexts(ctx)` gives the item's repo contexts (`RepoContext`, F-140
- *     D4): one for each repo of the `bases` that `prepare` recorded in its
- *     `state.json`, sorted by repo name, with the worktree
- *     `<worktrees>/<branch>/<repo>` (`branchOf`). An item that has not run
+ *   - `repoContext(ctx, repo, branch, base)` gives one repo context
+ *     (`RepoContext`, F-140 D4), with the worktree `<worktrees>/<branch>/<repo>`.
+ *   - `repoContexts(ctx)` gives the item's repo contexts: one for each repo of
+ *     the `bases` that `prepare` recorded in its `state.json`, sorted by repo
+ *     name, on the item's branch (`branchOf`). An item that has not run
  *     `prepare` has no `bases`, and so no repo contexts.
  *   - `snapshot(repos)` gives each repo's `HEAD`, `git status --porcelain`
  *     and a hash of its uncommitted content.
@@ -51,6 +52,22 @@ export function repoPaths(ctx, repo) {
 }
 
 /**
+ * The repo context of `repo` for the item's branch `branch` and the base
+ * `base`: its worktree is `<worktrees>/<branch>/<repo>` (F-143 D3).
+ * `repoContexts` and the `prepare` step, which has no `bases` yet, both make
+ * contexts through it.
+ * @param {StoreContext} ctx
+ * @param {string} repo
+ * @param {string} branch
+ * @param {string} base
+ * @returns {RepoContext}
+ */
+export function repoContext(ctx, repo, branch, base) {
+  const { repo_path, worktrees } = repoPaths(ctx, repo);
+  return { repo, repo_path, worktree_path: join(worktrees, branch, repo), branch, base };
+}
+
+/**
  * The repo contexts of the item of `ctx` (F-143 D3): one for each repo of the
  * `bases` of its `state.json`, sorted by repo name. Its branch names the
  * worktree, `<worktrees>/<branch>/<repo>`. With no `bases`, none.
@@ -63,10 +80,7 @@ export function repoContexts(ctx) {
   const branch = branchOf(item);
   return Object.keys(bases)
     .sort()
-    .map((repo) => {
-      const { repo_path, worktrees } = repoPaths(ctx, repo);
-      return { repo, repo_path, worktree_path: join(worktrees, branch, repo), branch, base: bases[repo] };
-    });
+    .map((repo) => repoContext(ctx, repo, branch, bases[repo]));
 }
 
 /** The `git status --porcelain` of the worktree `cwd`. */

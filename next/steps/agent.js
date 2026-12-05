@@ -59,7 +59,7 @@ import { now } from '../store/write.js';
 import { firstWithCapacity, profileFaults, profileOf, SESSION_STEPS } from './capacity.js';
 import { DENIALS_FILE, permissionsOf } from './permissions.js';
 import { lacks, RESULT_KINDS } from './results.js';
-import { runStage } from './stage.js';
+import { runStageOrCrash } from './stage.js';
 import { changed, snapshot } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
@@ -415,10 +415,7 @@ export async function plainSession(ctx, { profile, prompt, tty }) {
  * @throws {Error} when the stage fails, naming the repo and the note
  */
 export async function preAgent(ctx) {
-  const ran = await runStage(ctx, 'bl.pre-agent', 'pre-agent', ctx.repos);
-  if (ran.outcome === 'failure') {
-    throw new Error(`bl.pre-agent failed in ${ran.repo}${ran.note === undefined ? '' : `: ${ran.note}`}`);
-  }
+  await runStageOrCrash(ctx, 'bl.pre-agent', 'pre-agent', ctx.repos);
   ctx.snapshot = snapshot(ctx.repos);
 }
 

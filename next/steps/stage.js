@@ -153,6 +153,23 @@ export async function runStage(ctx, stage, key, repos) {
 }
 
 /**
+ * `runStage` for a stage whose failure is a crash: `bl.pre-agent` (F-141) and
+ * the checkout stages of `prepare` (F-143 D4).
+ * @param {import('./index.js').StepContext} ctx
+ * @param {string} stage
+ * @param {string} key
+ * @param {RepoContext[]} repos
+ * @returns {Promise<void>}
+ * @throws {Error} when the stage fails, naming the stage, the repo and the note
+ */
+export async function runStageOrCrash(ctx, stage, key, repos) {
+  const ran = await runStage(ctx, stage, key, repos);
+  if (ran.outcome === 'failure') {
+    throw new Error(`${stage} failed in ${ran.repo}${ran.note === undefined ? '' : `: ${ran.note}`}`);
+  }
+}
+
+/**
  * @typedef {{ stage: string, path: string, status: number, note: string|null }} BacklogStageResult
  *   one file's result: `status` the worst exit status of the stage's definitions on it, and
  *   `note` the last line that definition wrote to stderr, or `null`

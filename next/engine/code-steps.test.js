@@ -1,4 +1,5 @@
-// The code steps succeed, assert and increment (F-140 D5), shop steps (D6), rank (D8) and notify (D9), on a fixture task flow beside the uTop
+// The code steps succeed, assert and increment (F-140 D5), shop steps (D6), rank (D8), notify (D9) and prepare
+// (F-143 D4), on a fixture task or story flow beside the uTop
 // flow set, run by F-139's runner with the real step catalogue. They are here, not in steps/,
 // because only engine/ may import the runner (the layer rule, F-135 D3).
 import { test } from 'node:test';
@@ -13,6 +14,7 @@ import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-bac
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
 import { channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
+import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { runFlow } from './runner.js';
 
@@ -449,5 +451,60 @@ test('a notify box with no template or no topic, or another key, is a fault of t
   for (const args of ['{ template: x }', '{ topic: x }', '{ template: x, topic: y, z: 1 }']) {
     const box = ESCALATION.replace('{ template: escalation_waiting, topic: escalation }', args);
     assert.throws(() => engineBacklog({ 'task.yaml': notifyFlow(box) }, undefined, CATALOGUE), /tell\/with/, args);
+  }
+});
+
+// ---- prepare (F-143 D4) ----
+
+/** A story flow whose `run` entry runs `prepare` as the box `first`, then the box `seen`. */
+const prepareFlow = (/** @type {string} */ box) =>
+  [
+    'flows:',
+    '  story:',
+    '    initial: draft',
+    '    statuses: { draft: {}, done: {} }',
+    '    entries:',
+    '      run: { from: [draft], start: first }',
+    '    steps:',
+    `      first: ${box}`,
+    '      seen: { use: record_repos, success: { status: done, next: stop } }',
+    '',
+  ].join('\n');
+
+test('bl-next run on a loose story reaches the box after prepare with one repo context, and state.json holds bases', async () => {
+  /** @type {unknown[]} */
+  const seen = [];
+  const record_repos = {
+    outcomes: ['success'],
+    with: null,
+    run: (/** @type {any} */ step) => {
+      seen.push(step.repos);
+      return 'success';
+    },
+  };
+  const catalogue = { ...CATALOGUE, record_repos };
+  const { ctx, id, origins, branch, worktree } = await prepareBacklog({
+    flows: { 'story.yaml': prepareFlow('{ use: prepare, success: seen }') },
+    catalogue,
+  });
+  const result = await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  const repo_path = origins.web.path;
+  assert.deepEqual(seen, [[{ repo: 'web', repo_path, worktree_path: worktree('web'), branch, base: 'main' }]]);
+  const state = JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/state.json`));
+  assert.deepEqual(state.bases, { web: 'main' });
+});
+
+test('a prepare box takes an optional base, and no other key', async () => {
+  const flows = (/** @type {string} */ args) => ({
+    'story.yaml': prepareFlow(`{ use: prepare, ${args} success: seen }`),
+  });
+  const record_repos = { outcomes: ['success'], with: null, run: () => 'success' };
+  const catalogue = { ...CATALOGUE, record_repos };
+  for (const args of ['', 'with: {},', 'with: { base: x },']) {
+    assert.doesNotThrow(() => engineBacklog(flows(args), undefined, catalogue), args);
+  }
+  for (const args of ['with: { base: "" },', 'with: { other: x },', 'with: { base: 1 },']) {
+    assert.throws(() => engineBacklog(flows(args), undefined, catalogue), /first\/with/, args);
   }
 });
