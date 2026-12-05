@@ -5,7 +5,10 @@
  * It takes no `with:`. For each repo context, in order, the step:
  *
  * 1. when the worktree exists, runs the repo's `bl.cleanup` in it
- *    (`runStageOrCrash`), and then removes the worktree from the repo's main
+ *    (`runStageOrCrash`) and commits the repo in `cleaned` in the item's
+ *    `state.json` (`commitState`), unless `cleaned` has the repo already: the
+ *    command can change files outside the worktree, so a second run must not
+ *    run it again. Then it removes the worktree from the repo's main
  *    checkout: `git worktree remove`, and `--force` when that fails (an
  *    untracked file, for example);
  * 2. prunes the repo's worktree records;
@@ -16,7 +19,7 @@
  *    (its tip is a parent of the pushed merge commit), but the main
  *    checkout's own branch may be behind `origin`.
  *
- * Then it commits the item's `state.json` without `bases` (`commitState`), so
+ * Then it commits the item's `state.json` without `bases` and `cleaned` (`commitState`), so
  * the item has no repo contexts and later boxes snapshot no worktree.
  *
  * - `success`: its only outcome.
@@ -29,6 +32,8 @@
 import { existsSync, rmdirSync } from 'fs';
 import { dirname } from 'path';
 import { git } from '../lib/child.js';
+import { readState } from '../store/item-json.js';
+import { existingItem } from '../store/items.js';
 import { runStageOrCrash } from './stage.js';
 import { commitState } from './state-fields.js';
 import { gitIn } from './worktrees.js';
@@ -56,7 +61,11 @@ export const cleanup = Object.freeze({
     for (const context of ctx.repos) {
       const { repo, repo_path: main, worktree_path: worktree, branch } = context;
       if (existsSync(worktree)) {
-        await runStageOrCrash(ctx, 'bl.cleanup', 'cleanup', [context]);
+        const { cleaned = [] } = /** @type {{ cleaned?: string[] }} */ (readState(ctx, existingItem(ctx, ctx.id)));
+        if (!cleaned.includes(repo)) {
+          await runStageOrCrash(ctx, 'bl.cleanup', 'cleanup', [context]);
+          await commitState(ctx, `bl.cleanup ${repo}`, (state) => ({ cleaned: [...(state.cleaned ?? []), repo] }));
+        }
         if (git(main, ['worktree', 'remove', worktree]).status !== 0) {
           gitIn(repo, main, ['worktree', 'remove', '--force', worktree]);
         }
@@ -72,7 +81,11 @@ export const cleanup = Object.freeze({
       }
     }
     // A second run, after the drop, has no repo contexts and nothing to drop.
-    await commitState(ctx, 'cleaned', (state) => (Object.hasOwn(state, 'bases') ? { bases: undefined } : null));
+    await commitState(ctx, 'cleaned', (state) =>
+      Object.hasOwn(state, 'bases') || Object.hasOwn(state, 'cleaned')
+        ? { bases: undefined, cleaned: undefined }
+        : null,
+    );
     return 'success';
   },
 });

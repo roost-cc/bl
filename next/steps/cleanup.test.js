@@ -130,6 +130,37 @@ test('a second run after a crash that came after the first repo was removed skip
   assert.equal(Object.hasOwn(stateOf(b), 'bases'), false);
 });
 
+test('cleanup_retry_after_worktree_remove_failure_runs_stage_once: a failure after bl.cleanup ran does not run it again', async () => {
+  /** @type {Record<string, (b: any) => () => void>} make the step fail after the stage; give the undo */
+  const failures = {
+    // A locked worktree refuses `git worktree remove` and `--force` both.
+    'a locked worktree': (b) => {
+      git(b.origins.web.path, 'worktree', 'lock', b.worktree('web'));
+      return () => git(b.origins.web.path, 'worktree', 'unlock', b.worktree('web'));
+    },
+    'a refused remote branch delete': (b) => {
+      const origin = git(b.origins.web.path, 'remote', 'get-url', 'origin');
+      writeFileSync(join(b.root, 'pre-receive'), '#!/bin/sh\necho refused >&2\nexit 1\n', { mode: 0o755 });
+      git(origin, 'config', 'core.hooksPath', b.root);
+      return () => git(origin, 'config', '--unset', 'core.hooksPath');
+    },
+  };
+  for (const [name, fail] of Object.entries(failures)) {
+    const b = await cutBacklog(['web']);
+    const worktree = realpathSync(b.worktree('web'));
+    const undo = fail(b);
+    await assert.rejects(runCleanup(b), { message: /^web: git / }, name);
+    assert.deepEqual(stateOf(b).cleaned, ['web'], name);
+    undo();
+    assert.equal(await runCleanup(b), 'success', name);
+    assert.deepEqual(cleanupLog(b), [worktree], `${name}: bl.cleanup ran once`);
+    assert.equal(existsSync(b.worktree('web')), false, name);
+    assert.deepEqual(branches(b, 'web'), { local: false, remote: false }, name);
+    assert.equal(Object.hasOwn(stateOf(b), 'cleaned'), false, name);
+    assert.equal(Object.hasOwn(stateOf(b), 'bases'), false, name);
+  }
+});
+
 test('a worktree with an untracked file is removed with --force, and a unit directory that holds another file stays', async () => {
   const b = await cutBacklog(['web']);
   writeFileSync(join(b.worktree('web'), 'untracked'), 'u\n');
