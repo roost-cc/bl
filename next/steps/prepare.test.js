@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { git as gitResult } from '../lib/child.js';
+import { readState } from '../store/item-json.js';
+import { existingItem } from '../store/items.js';
 import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
 import { withEnv } from '../test/helpers/env.js';
@@ -16,28 +18,31 @@ import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { STEPS } from './index.js';
 import { prepare, UNFINISHED } from './prepare.js';
 
+/** The `bases` of the story's `state.json` in `b`. */
+const basesOf = (/** @type {any} */ b) =>
+  /** @type {{ bases?: Record<string, string> }} */ (readState(b.ctx, existingItem(b.ctx, b.id))).bases;
+
 /**
- * Run the `prepare` step on the story of `backlog` with `args`, and give its
- * result and the `state.json` fields that it staged.
+ * Run the `prepare` step on the story of `backlog` with `args` and the step
+ * context's `commit`, and give its result and the `bases` that `state.json`
+ * then holds. It stages nothing.
  * @param {Awaited<ReturnType<typeof prepareBacklog>>} backlog
  * @param {{ base?: string }|null} [args]
+ * @param {(message: string, fn: (w: any) => void) => Promise<void>} [commit]
  */
-async function runPrepare({ ctx, id }, args = null) {
-  /** @type {Array<(w: any) => void>} */
-  const staged = [];
+async function runPrepare(backlog, args = null, commit = backlog.commit) {
+  const { ctx, id } = backlog;
   const step = /** @type {any} */ ({
     ...ctx,
     id,
     type: 'story',
     box: 'prepare',
     record: record(ctx, id),
-    stage: (/** @type {(w: any) => void} */ fn) => staged.push(fn),
+    stage: () => assert.fail('prepare stages nothing'),
+    commit,
   });
   const result = await prepare.run(step, args);
-  /** @type {Record<string, unknown>|undefined} */
-  let state;
-  for (const fn of staged) fn({ state: (/** @type {string} */ _id, /** @type {any} */ value) => (state = value) });
-  return { result, state };
+  return { result, state: { bases: basesOf(backlog) } };
 }
 
 /** The lines of the stage log of `backlog`, or `[]` before a stage ran. */
@@ -49,7 +54,7 @@ test('the prepare step is in STEPS and gives only success', () => {
   assert.deepEqual(prepare.outcomes, ['success']);
 });
 
-test("prepare cuts the worktree from origin's default branch, or from origin/<base>, and stages bases", async () => {
+test("prepare cuts the worktree from origin's default branch, or from origin/<base>, and records bases", async () => {
   const b = await prepareBacklog();
   // Origin's main is ahead of the main checkout's: the worktree starts from what the fetch brought.
   b.origins.web.bobPushes('b', 'b\n', 'b');
@@ -326,6 +331,56 @@ test('prepare_reuse_keeps_recorded_base: a recorded repo keeps its base, whateve
   }
 });
 
+test('prepare_interrupted_before_state_commit_keeps_base: each branch starts at the base that state.json records', async () => {
+  /** Each repo of `b`'s worktree starts at `origin/<its recorded base>`, and no worktree is locked. */
+  const startsAtRecordedBase = (/** @type {any} */ b, /** @type {string} */ what) => {
+    const bases = basesOf(b) ?? {};
+    assert.deepEqual(Object.keys(bases).sort(), Object.keys(b.origins).sort(), what);
+    for (const [repo, base] of Object.entries(bases)) {
+      const start = git(b.origins[repo].path, 'rev-parse', `origin/${base}`);
+      assert.equal(git(b.worktree(repo), 'rev-parse', 'HEAD'), start, `${what}: ${repo}`);
+      assert.equal(anyLocked(b, repo), false, `${what}: ${repo} lock`);
+    }
+  };
+  const toX = (/** @type {any} */ b) => {
+    for (const { path } of Object.values(b.origins)) git(path, 'remote', 'set-head', 'origin', 'x');
+  };
+
+  // The commit of bases fails, as when the process ends before it: nothing stays, and the retry cuts from x.
+  const rejected = await prepareBacklog({ repos: ['api', 'web'] });
+  const reject = async () => {
+    throw new Error('the commit was rejected');
+  };
+  await assert.rejects(runPrepare(rejected, null, reject), { message: 'the commit was rejected' });
+  for (const repo of ['api', 'web']) {
+    assert.equal(listed(rejected, repo), false, repo);
+    assert.equal(hasBranch(rejected, repo), false, repo);
+  }
+  assert.equal(basesOf(rejected), undefined);
+  toX(rejected);
+  assert.deepEqual((await runPrepare(rejected)).state, { bases: { api: 'x', web: 'x' } });
+  startsAtRecordedBase(rejected, 'a rejected commit');
+
+  // The process ends after the commit and before the unlock: the retry cuts the branches again from main.
+  const killed = await prepareBacklog({ repos: ['api', 'web'] });
+  await runPrepare(killed);
+  for (const repo of ['api', 'web']) {
+    git(killed.origins[repo].path, 'worktree', 'lock', '--reason', UNFINISHED.made, killed.worktree(repo));
+  }
+  toX(killed);
+  assert.deepEqual((await runPrepare(killed)).state, { bases: { api: 'main', web: 'main' } });
+  assert.deepEqual(logLines(killed).length, 8);
+  startsAtRecordedBase(killed, 'killed before the unlock');
+
+  // A prepare with another with.base that waited for a running one takes the base that the running one recorded.
+  const raced = await prepareBacklog({ repos: ['api', 'web'] });
+  const slow = withStages(raced, { 'bl.post-checkout': `sleep 0.3; echo post {{repo}} files >> ${raced.log}` }, 'web');
+  const [first, second] = await Promise.all([runPrepare(slow), runPrepare(slow, { base: 'x' })]);
+  assert.deepEqual([first.result, second.result], ['success', 'success']);
+  assert.deepEqual(basesOf(raced), { api: 'main', web: 'main' });
+  startsAtRecordedBase(raced, 'a concurrent prepare with another base');
+});
+
 test('prepare crashes with a message on each fault of the repo, its remote or its branch', async () => {
   const noHead = await prepareBacklog();
   const web = noHead.origins.web.path;
@@ -369,7 +424,7 @@ test('prepare_checks_main_checkout: a branch checked out in a linked worktree or
   assert.equal(git(main.worktree('web'), 'branch', '--show-current'), main.branch);
 });
 
-test('prepare on an item with no repos stages empty bases and touches no repo', async () => {
+test('prepare on an item with no repos records empty bases and touches no repo', async () => {
   const b = await prepareBacklog({ story: [] });
   assert.deepEqual(await runPrepare(b), { result: 'success', state: { bases: {} } });
   assert.equal(existsSync(join(b.root, 'worktrees')), false);

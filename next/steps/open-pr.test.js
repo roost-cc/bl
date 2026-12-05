@@ -77,7 +77,7 @@ async function forgeBacklog(repos = ['web']) {
   writeFileSync(join(hooks, 'pre-push'), hook, { mode: 0o755 });
   for (const repo of repos) git(b.origins[repo].path, 'config', 'core.hooksPath', hooks);
   const step = /** @type {any} */ ({ ...b.ctx, id: b.id, type: 'story', box: 'prepare', record: record(b.ctx, b.id) });
-  await prepare.run({ ...step, stage: () => {} }, null);
+  await prepare.run({ ...step, stage: () => {}, commit: b.commit }, null);
   return b;
 }
 

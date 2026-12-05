@@ -30,7 +30,7 @@ async function testBacklog(repos = ['web']) {
     ],
   });
   const step = /** @type {any} */ ({ ...b.ctx, id: b.id, type: 'story', box: 'prepare', record: record(b.ctx, b.id) });
-  await prepare.run({ ...step, stage: () => {} }, null);
+  await prepare.run({ ...step, stage: () => {}, commit: b.commit }, null);
   return b;
 }
 

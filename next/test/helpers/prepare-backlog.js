@@ -86,5 +86,12 @@ export async function prepareBacklog({
   const branch = branchOf(/** @type {import('../../store/items.js').Item} */ (itemDir(ctx, id)));
   /** The worktree of the story's branch in the repo `name`. */
   const worktree = (/** @type {string} */ name) => join(root, 'worktrees', branch, name);
-  return { ctx, id, root, log, origins, branch, worktree };
+  /** A step context's `commit` for the story: one store write of `fn` (`StepContext.commit`). */
+  const commit = async (/** @type {string} */ message, /** @type {(w: any) => void} */ fn) => {
+    await storeWrite(ctx, { message: `${id}: ${message}` }, (w) => {
+      fn(w);
+      return [];
+    });
+  };
+  return { ctx, id, root, log, origins, branch, worktree, commit };
 }
