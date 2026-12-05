@@ -12,7 +12,7 @@ import { checkState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { git } from '../test/helpers/git.js';
+import { commitFile, git } from '../test/helpers/git.js';
 import { channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
@@ -541,6 +541,45 @@ test('bl-next run on a loose story goes from prepare through an agent session an
   assert.deepEqual(state.changes, { web: { number: 3, url: 'https://forge/3' } });
   const pushed = git(origins.web.path, 'ls-remote', 'origin', `refs/heads/${branch}`).split('\t')[0];
   assert.equal(pushed, git(worktree('web'), 'rev-parse', 'HEAD'));
+});
+
+// ---- merge (F-183, "`merge`") ----
+
+test('bl-next run on a loose story goes from prepare through join to merge, and flow_end lists the merge commit', async () => {
+  const flow = [
+    'flows:',
+    '  story:',
+    '    initial: draft',
+    '    statuses: { draft: {}, done: {} }',
+    '    entries:',
+    '      run: { from: [draft], start: first }',
+    '    steps:',
+    '      first: { use: prepare, success: work }',
+    '      work: { use: commit_b, success: joining }',
+    '      joining: { use: join, success: merging, failure: stop }',
+    '      merging: { use: merge, success: { status: done, next: stop }, failure: stop }',
+    '',
+  ].join('\n');
+  // The branch work, as an agent session would commit it.
+  const commit_b = {
+    outcomes: ['success'],
+    with: null,
+    run: (/** @type {any} */ step) => {
+      for (const { worktree_path: wt } of step.repos) commitFile(wt, 'b', 'b\n', 'b');
+      return 'success';
+    },
+  };
+  const catalogue = { ...CATALOGUE, commit_b };
+  const { ctx, id, origins, worktree } = await prepareBacklog({ flows: { 'story.yaml': flow }, catalogue });
+  const result = await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  const pushed = git(origins.web.path, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0];
+  assert.equal(git(worktree('web'), 'rev-parse', `${pushed}^2`), git(worktree('web'), 'rev-parse', 'HEAD'));
+  const path = join(ctx.backlogDir, itemDir(ctx, id).path);
+  const state = JSON.parse(readFileSync(join(path, 'state.json'), 'utf8'));
+  assert.deepEqual(state.merged, { web: pushed });
+  const log = readFileSync(join(path, 'log.jsonl'), 'utf8').trim().split('\n');
+  assert.deepEqual(JSON.parse(/** @type {string} */ (log.at(-1))).commits, [{ repo: 'web', sha: pushed }]);
 });
 
 test('a prepare box takes an optional base, and no other key', async () => {
