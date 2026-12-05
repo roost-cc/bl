@@ -1,5 +1,5 @@
 /**
- * The `merge` step of `next/steps/merge.js` (F-183, "`merge`", Decision A2),
+ * The `merge` step of `next/steps/merge.js` (F-183, "`merge`", Decisions A2 and A8),
  * on worktrees that the real `prepare` step cuts and the real `join` step
  * joins, with a bare `origin`. Bob pushes to the base `main` from another
  * clone of `origin` to move it.

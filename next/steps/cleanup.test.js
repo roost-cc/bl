@@ -1,6 +1,6 @@
 /**
  * The `cleanup` step of `next/steps/cleanup.js` (F-183, "`cleanup`",
- * Decisions A3 and A4), on worktrees that the real `prepare` step cuts, with a
+ * Decisions A3, A4 and A7), on worktrees that the real `prepare` step cuts, with a
  * bare `origin` that holds the branch. Each repo's `bl.cleanup` appends its
  * working directory to `<root>/cleanup.log`, and fails while the file
  * `<root>/fail-<repo>` exists.
