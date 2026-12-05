@@ -34,8 +34,9 @@ async function mergeBacklog(/** @type {string[]} */ repos = ['web']) {
  * @param {Awaited<ReturnType<typeof prepareBacklog>>} b
  * @param {string} box
  * @param {Array<{ repo: string, sha: string }>} [commits]
+ * @param {any} [commit]  the context's `commit`
  */
-function stepOf(b, box, commits = []) {
+function stepOf(b, box, commits = [], commit = b.commit) {
   const ctx = /** @type {any} */ ({ ...b.ctx, id: b.id });
   return /** @type {any} */ ({
     ...ctx,
@@ -44,7 +45,7 @@ function stepOf(b, box, commits = []) {
     record: record(b.ctx, b.id),
     repos: repoContexts(ctx),
     stage: () => {},
-    commit: b.commit,
+    commit,
     recordCommit: (/** @type {{ repo: string, sha: string }} */ c) => commits.push(c),
   });
 }
@@ -54,10 +55,10 @@ const runJoin = async (/** @type {any} */ b) =>
   assert.equal(await join.run(stepOf(b, 'merge_unit/join'), null), 'success');
 
 /** Run the `merge` step on the story of `b`. Give its result and the commits it recorded. */
-async function runMerge(/** @type {any} */ b) {
+async function runMerge(/** @type {any} */ b, /** @type {any} */ commit = b.commit) {
   /** @type {Array<{ repo: string, sha: string }>} */
   const commits = [];
-  const result = await merge.run(stepOf(b, 'merge_unit/merge', commits), null);
+  const result = await merge.run(stepOf(b, 'merge_unit/merge', commits, commit), null);
   return { result, commits };
 }
 
@@ -135,6 +136,70 @@ test('merge_rejects_every_moved_base_tip: an advanced, deleted or rolled-back ba
     assert.equal(git(origin, 'for-each-ref', '--format=%(objectname)', 'refs/heads/main'), moved, name);
     assert.equal(stateOf(b).merged, undefined, name);
   }
+});
+
+test('merge_recovers_pushed_commit_after_state_failure: a retry records the merge commit that this unit pushed, and leaves origin as it is', async () => {
+  for (const nth of [1, 2]) {
+    const name = nth === 1 ? "the first repo's merged commit fails" : "a later repo's merged commit fails";
+    const b = await mergeBacklog(['api', 'web']);
+    for (const repo of ['api', 'web']) commitFile(b.worktree(repo), 'b', 'b\n', `${repo} work`);
+    await runJoin(b);
+    let calls = 0;
+    const failing = async (/** @type {string} */ message, /** @type {any} */ fn) => {
+      if (message === 'merged' && ++calls === nth) throw new Error('injected state commit failure');
+      return b.commit(message, fn);
+    };
+    await assert.rejects(runMerge(b, failing), /injected state commit failure/, name);
+    const api = originMain(b, 'api');
+    // A second later, `commit-tree` makes another merge commit than the one on origin.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    const { result, commits } = await runMerge(b);
+    assert.equal(result, 'success', name);
+    assert.equal(originMain(b, 'api'), api, `${name}: the retry pushes no second merge commit`);
+    const merged = { api, web: originMain(b, 'web') };
+    assert.deepEqual(stateOf(b).merged, merged, `${name}: release finds both merge commits`);
+    assert.deepEqual(
+      commits,
+      [
+        { repo: 'api', sha: api },
+        { repo: 'web', sha: merged.web },
+      ],
+      name,
+    );
+  }
+});
+
+test('merge records its merge commit when origin takes the push and git reports a failure; a merge with another tree is a moved base', async () => {
+  const b = await mergeBacklog();
+  const wt = b.worktree('web');
+  commitFile(wt, 'b', 'b\n', 'branch work');
+  await runJoin(b);
+  const hooks = joinPath(b.root, 'hooks');
+  mkdirSync(hooks);
+  // The hook pushes the merge commit itself (stdin: local ref, local sha, remote ref, remote sha), then fails.
+  const hook =
+    '#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\nread lref lsha rref rsha\n' +
+    'git -c core.hooksPath=/dev/null push -q --force "$1" "$lsha:$rref"\nexit 1\n';
+  writeFileSync(joinPath(hooks, 'pre-push'), hook, { mode: 0o755 });
+  git(b.origins.web.path, 'config', 'core.hooksPath', hooks);
+  const { result, commits } = await runMerge(b);
+  assert.equal(result, 'success');
+  const pushed = originMain(b, 'web');
+  assert.equal(git(wt, 'rev-parse', `${pushed}^1`), stateOf(b).joined?.web);
+  assert.deepEqual(stateOf(b).merged, { web: pushed });
+  assert.deepEqual(commits, [{ repo: 'web', sha: pushed }]);
+
+  // Parents B and T with B's tree is not this unit's merge commit.
+  const c = await mergeBacklog();
+  commitFile(c.worktree('web'), 'b', 'b\n', 'branch work');
+  await runJoin(c);
+  const tip = /** @type {string} */ (stateOf(c).joined?.web);
+  const head = git(c.worktree('web'), 'rev-parse', 'HEAD');
+  const other = git(c.worktree('web'), 'commit-tree', `${tip}^{tree}`, '-p', tip, '-p', head, '-m', 'another merge');
+  git(c.worktree('web'), 'push', '-q', 'origin', `${other}:refs/heads/main`);
+  assert.deepEqual(await runMerge(c), { result: { outcome: 'failure', note: 'web: main moved' }, commits: [] });
+  assert.equal(originMain(c, 'web'), other);
+  assert.equal(stateOf(c).merged, undefined);
 });
 
 test('a push that a pre-push hook refuses while the base is unchanged is a crash with the hook stderr', async () => {

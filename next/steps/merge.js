@@ -20,8 +20,12 @@
  *    when the base was deleted or rolled back. When git takes the push, the step
  *    commits `merged[repo] = M` in the item's `state.json` at once
  *    (`commitState`), for `release`, and adds M to the invocation's commits.
- *    When git refuses it, the step reads the base on `origin`: a tip other
- *    than B means that the base moved, and gives `failure`.
+ *    When git refuses it, the step reads the base on `origin`. A tip whose
+ *    parents are B and T and whose tree is T's tree is this unit's merge
+ *    commit, pushed by an earlier run whose `merged` commit failed, or taken
+ *    by `origin` while git reported a failure: the step commits it in
+ *    `merged` as above. Any other tip than B means that the base moved, and
+ *    gives `failure`.
  *
  * - `success`: every repo was pushed or skipped.
  * - `failure`: a base moved, was deleted or was rolled back since `join`; the
@@ -32,7 +36,7 @@
  *   pre-push hook, for example), with git's stderr.
  */
 
-import { describeExit, git } from '../lib/child.js';
+import { describeExit, git, gitTry } from '../lib/child.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { commitState } from './state-fields.js';
@@ -61,14 +65,22 @@ export const merge = Object.freeze({
       // The lease: a base that moved, a deleted base and a rolled-back base all refuse the push.
       const args = ['push', `--force-with-lease=refs/heads/${base}:${tip}`, 'origin', `${merged}:refs/heads/${base}`];
       const pushed = git(cwd, args);
+      let landed = merged;
       if (pushed.error || pushed.status !== 0) {
         const [remote = ''] = gitIn(repo, cwd, ['ls-remote', 'origin', `refs/heads/${base}`]).split(/\s/);
-        if (remote !== tip) return { outcome: 'failure', note: `${repo}: ${base} moved` };
-        // The form of `gitIn`'s message.
-        throw new Error(`${repo}: git ${args.join(' ')}: ${describeExit(pushed, 'git push')}`);
+        if (remote === tip) {
+          // The form of `gitIn`'s message.
+          throw new Error(`${repo}: git ${args.join(' ')}: ${describeExit(pushed, 'git push')}`);
+        }
+        // A merge of B and T with T's tree is this unit's own push: an earlier run's whose `merged` commit failed,
+        // or this one's when git reported a push failed that `origin` took. M was made here, so its object is here.
+        const shape = remote && gitTry(cwd, ['show', '-s', '--format=%T %P', remote]).stdout.trim();
+        const own = `${gitIn(repo, cwd, ['rev-parse', `${head}^{tree}`])} ${tip} ${head}`;
+        if (shape !== own) return { outcome: 'failure', note: `${repo}: ${base} moved` };
+        landed = remote;
       }
-      await commitState(ctx, 'merged', (state) => ({ merged: { ...state.merged, [repo]: merged } }));
-      ctx.recordCommit({ repo, sha: merged });
+      await commitState(ctx, 'merged', (state) => ({ merged: { ...state.merged, [repo]: landed } }));
+      ctx.recordCommit({ repo, sha: landed });
     }
     return 'success';
   },
