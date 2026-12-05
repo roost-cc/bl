@@ -34,10 +34,10 @@
  * - `failure`: a base moved, was deleted or was rolled back since `join`; the
  *   note is `<repo>: <base> moved`.
  *   The flow goes back to `join`.
- * - Crashes: a repo with no `joined` entry, a branch tip that does not
- *   contain B, and a push that git refuses while the base is still B (a
- *   pre-push hook, for example), with git's stderr, and a failed fetch or
- *   search of the base after a refused push.
+ * - Crashes: a repo with no `joined` entry; a branch tip that does not
+ *   contain B; a push that git refuses while the base is still B (a pre-push
+ *   hook, for example), with git's stderr; a failed fetch or search of the
+ *   base after a refused push.
  */
 
 import { describeExit, git } from '../lib/child.js';
