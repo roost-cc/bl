@@ -83,12 +83,13 @@ async function forgeBacklog(repos = ['web']) {
 
 /**
  * Run the `open_pr` step on the story of `b`, whose unit's `change.md` is
- * `change`, with a `ctx.commit` that writes the store. Give its result, the
- * blocks it staged for `change.md`, the `state.json` fields it staged, and
- * the subjects of the commits it made.
+ * `change`, with a `ctx.commit` that writes the store after `before`, another
+ * writer. Give its result, the blocks it staged for `change.md`, the
+ * `state.json` fields it staged, and the subjects of the commits it made.
  * @param {Awaited<ReturnType<typeof prepareBacklog>>} b
+ * @param {() => Promise<void>} [before]
  */
-async function runOpenPr(b, change = 'the change\n') {
+async function runOpenPr(b, change = 'the change\n', before = async () => {}) {
   /** @type {Array<(w: any) => void>} */
   const staged = [];
   /** @type {string[]} */
@@ -104,11 +105,13 @@ async function runOpenPr(b, change = 'the change\n') {
       .map((repo) => repoContext(b.ctx, repo, b.branch, 'main')),
     stage: (/** @type {(w: any) => void} */ fn) => staged.push(fn),
     commit: async (/** @type {string} */ message, /** @type {(w: any) => void} */ fn) => {
-      commits.push(message);
+      await before();
+      const head = git(b.ctx.backlogDir, 'rev-parse', 'HEAD');
       await storeWrite(b.ctx, { message: `${b.id}: deliver/open_pr ${message}` }, (w) => {
         fn(w);
         return [];
       });
+      if (git(b.ctx.backlogDir, 'rev-parse', 'HEAD') !== head) commits.push(message);
     },
   });
   const result = await open_pr.run(step, null);
@@ -347,6 +350,41 @@ test("open_pr_records_prior_change_on_later_crash: a crash in web keeps api's op
     );
     assert.deepEqual(changesOf(b), { api: { number: 7, url: 'https://forge/api/7' } }, what);
   }
+});
+
+test('open_pr_record_change_preserves_intervening_state_write: a state.json write after the step began stays', async () => {
+  const api = { number: 8, url: 'https://forge/api/8' };
+  const web = { number: 7, url: 'https://forge/web/7' };
+  // What another writer commits after the step began and before the step's commit, and what state.json then holds.
+  for (const [what, written, changes, commits] of /** @type {const} */ ([
+    ["another repo's change", { api }, { api, web }, ['change web']],
+    ['the same change of web', { web }, { web }, []],
+    ['the same change of web, beside another repo', { api, web }, { api, web }, []],
+    ['another change of web', { web: { number: 3, url: 'https://forge/web/3' } }, { web }, ['change web']],
+  ])) {
+    const b = await forgeBacklog();
+    commitFile(b.worktree('web'), 'b', 'b\n', 'b');
+    const other = () =>
+      storeWrite(b.ctx, { message: 'chore: other writer' }, (w) => [
+        w.state(b.id, { ...readState(b.ctx, existingItem(b.ctx, b.id)), changes: written }),
+      ]);
+    const ran = await runOpenPr(b, undefined, other);
+    assert.equal(ran.result, 'success', what);
+    assert.deepEqual(changesOf(b), changes, what);
+    assert.deepEqual(ran.commits, commits, what);
+  }
+
+  // A rejected commit is a crash, and state.json keeps what the other writer wrote.
+  const b = await forgeBacklog();
+  commitFile(b.worktree('web'), 'b', 'b\n', 'b');
+  const rejected = async () => {
+    await storeWrite(b.ctx, { message: 'chore: other writer' }, (w) => [
+      w.state(b.id, { ...readState(b.ctx, existingItem(b.ctx, b.id)), changes: { api } }),
+    ]);
+    throw new Error('the commit was rejected');
+  };
+  await assert.rejects(runOpenPr(b, undefined, rejected), { message: 'the commit was rejected' });
+  assert.deepEqual(changesOf(b), { api });
 });
 
 test('change.open runs when change.find lists none, and no change after it is a crash', async () => {

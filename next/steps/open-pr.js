@@ -151,18 +151,20 @@ async function runPrePushHook(ctx, context) {
 /**
  * Commit `change` as the change of `repo` in the item's `state.json` at once,
  * over its other changes, unless it holds that change already. The change is
- * open on the forge now, so a crash later in the step must not lose it.
+ * open on the forge now, so a crash later in the step must not lose it. It
+ * reads `state.json` in the commit, under the backlog lock, so what another
+ * writer committed since the step began stays.
  * @param {StepContext} ctx
  * @param {string} repo
  * @param {Change} change
  */
 async function recordChange(ctx, repo, change) {
-  const state = /** @type {{ changes?: Record<string, Change> }} */ (readState(ctx, existingItem(ctx, ctx.id)));
-  const recorded = state.changes?.[repo];
-  if (recorded?.number === change.number && recorded?.url === change.url) return;
-  await ctx.commit(`change ${repo}`, (w) =>
-    w.state(ctx.id, /** @type {any} */ ({ ...state, changes: { ...state.changes, [repo]: change } })),
-  );
+  await ctx.commit(`change ${repo}`, (w) => {
+    const state = /** @type {{ changes?: Record<string, Change> }} */ (readState(ctx, existingItem(ctx, ctx.id)));
+    const recorded = state.changes?.[repo];
+    if (recorded?.number === change.number && recorded?.url === change.url) return;
+    w.state(ctx.id, /** @type {any} */ ({ ...state, changes: { ...state.changes, [repo]: change } }));
+  });
 }
 
 /** @type {Step} */
