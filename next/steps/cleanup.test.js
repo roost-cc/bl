@@ -134,58 +134,58 @@ test('a second run after a crash that came after the first repo was removed skip
   assert.equal(Object.hasOwn(stateOf(b), 'bases'), false);
 });
 
-test('cleanup_retry_after_worktree_remove_failure_runs_stage_once: a failure after bl.cleanup ran does not run it again', async () => {
-  /** @type {Record<string, (b: any) => () => void>} make the step fail after the stage; give the undo */
-  const failures = {
-    // A locked worktree refuses `git worktree remove` and `--force` both.
-    'a locked worktree': (b) => {
-      git(b.origins.web.path, 'worktree', 'lock', b.worktree('web'));
-      return () => git(b.origins.web.path, 'worktree', 'unlock', b.worktree('web'));
-    },
-    'a refused remote branch delete': (b) => {
-      const origin = git(b.origins.web.path, 'remote', 'get-url', 'origin');
-      writeFileSync(join(b.root, 'pre-receive'), '#!/bin/sh\necho refused >&2\nexit 1\n', { mode: 0o755 });
-      git(origin, 'config', 'core.hooksPath', b.root);
-      return () => git(origin, 'config', '--unset', 'core.hooksPath');
-    },
-  };
-  for (const [name, fail] of Object.entries(failures)) {
-    const b = await cutBacklog(['web']);
-    const worktree = realpathSync(b.worktree('web'));
-    const undo = fail(b);
-    await assert.rejects(runCleanup(b), { message: /^web: git / }, name);
-    assert.deepEqual(stateOf(b).cleaned, ['web'], name);
-    undo();
-    assert.equal(await runCleanup(b), 'success', name);
-    assert.deepEqual(cleanupLog(b), [worktree], `${name}: bl.cleanup ran once`);
-    assert.equal(existsSync(b.worktree('web')), false, name);
-    assert.deepEqual(branches(b, 'web'), { local: false, remote: false }, name);
-    assert.equal(Object.hasOwn(stateOf(b), 'cleaned'), false, name);
-    assert.equal(Object.hasOwn(stateOf(b), 'bases'), false, name);
-  }
-});
-
-test('cleanup_commit_failure_does_not_repeat_stage: a state commit that fails, before or after bl.cleanup ran, never runs it twice', async () => {
-  /** @type {Array<[string, string]>} the name of the case, the subject of the state commit that fails */
+test('cleanup_reruns_stage_while_worktree_exists: after any failure, a second run runs bl.cleanup again in each worktree that is left (Decision A7)', async () => {
+  // A failed bl.cleanup (and so a stopped one) is the test above: it ran again in the worktree that was left.
+  /** @type {Array<[string, (b: any) => () => void, string[]]>} the case, the failure (it gives the undo), the repos whose command runs twice */
   const failures = [
-    ['the mark of the first repo, before its command', 'bl.cleanup api'],
-    ['the mark of a later repo, after the first repo was removed', 'bl.cleanup web'],
-    ['the drop of bases, after every command ran', 'cleaned'],
+    [
+      // A locked worktree refuses `git worktree remove` and `--force` both, after the command ran.
+      'a locked worktree',
+      (b) => {
+        git(b.origins.web.path, 'worktree', 'lock', b.worktree('web'));
+        return () => git(b.origins.web.path, 'worktree', 'unlock', b.worktree('web'));
+      },
+      ['web'],
+    ],
+    [
+      'a refused remote branch delete, after the worktree was removed',
+      (b) => {
+        const origin = git(b.origins.web.path, 'remote', 'get-url', 'origin');
+        writeFileSync(join(b.root, 'pre-receive'), '#!/bin/sh\necho refused >&2\nexit 1\n', { mode: 0o755 });
+        git(origin, 'config', 'core.hooksPath', b.root);
+        return () => git(origin, 'config', '--unset', 'core.hooksPath');
+      },
+      [],
+    ],
   ];
-  for (const [name, subject] of failures) {
+  for (const [name, fail, twice] of failures) {
     const b = await cutBacklog(['api', 'web']);
     const worktrees = ['api', 'web'].map((repo) => realpathSync(b.worktree(repo)));
-    const failing = async (/** @type {string} */ message, /** @type {any} */ fn) => {
-      if (message === subject) throw new Error('injected state commit failure');
-      return b.commit(message, fn);
-    };
-    await assert.rejects(cleanup.run(stepOf(b, 'merge_unit/cleanup', failing), null), /injected/, name);
+    const undo = fail(b);
+    await assert.rejects(runCleanup(b), { message: /^web: git / }, name);
+    undo();
     assert.equal(await runCleanup(b), 'success', name);
-    assert.deepEqual(cleanupLog(b), worktrees, `${name}: each repo's bl.cleanup ran once`);
-    for (const repo of ['api', 'web']) assert.equal(existsSync(b.worktree(repo)), false, `${name}: ${repo}`);
-    assert.equal(Object.hasOwn(stateOf(b), 'cleaned'), false, name);
+    const expected = [...worktrees, ...twice.map((repo) => worktrees[['api', 'web'].indexOf(repo)])];
+    assert.deepEqual(cleanupLog(b), expected, `${name}: bl.cleanup ran again only where the worktree was left`);
+    for (const repo of ['api', 'web']) {
+      assert.equal(existsSync(b.worktree(repo)), false, `${name}: ${repo}`);
+      assert.deepEqual(branches(b, repo), { local: false, remote: false }, `${name}: ${repo}`);
+    }
     assert.equal(Object.hasOwn(stateOf(b), 'bases'), false, name);
   }
+
+  // The drop of bases fails after every command ran and every worktree is gone: a second run runs none again.
+  const b = await cutBacklog(['api', 'web']);
+  const worktrees = ['api', 'web'].map((repo) => realpathSync(b.worktree(repo)));
+  const failing = async (/** @type {string} */ message, /** @type {any} */ fn) => {
+    if (message === 'cleaned') throw new Error('injected state commit failure');
+    return b.commit(message, fn);
+  };
+  await assert.rejects(cleanup.run(stepOf(b, 'merge_unit/cleanup', failing), null), /injected/);
+  assert.ok(stateOf(b).bases);
+  assert.equal(await runCleanup(b), 'success');
+  assert.deepEqual(cleanupLog(b), worktrees);
+  assert.equal(Object.hasOwn(stateOf(b), 'bases'), false);
 });
 
 test('a worktree with an untracked file is removed with --force, and a unit directory that holds another file stays', async () => {

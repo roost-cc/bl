@@ -1,16 +1,13 @@
 /**
- * cleanup.js — the `cleanup` step (F-183, "`cleanup`", Decisions A3 and A4;
+ * cleanup.js — the `cleanup` step (F-183, "`cleanup`", Decisions A3, A4 and A7;
  * children.md, "Merging a work unit"; steps.md, "The stages `bl` calls").
  *
  * It takes no `with:`. For each repo context, in order, the step:
  *
- * 1. when the worktree exists, commits the repo in `cleaned` in the item's
- *    `state.json` (`commitState`) and then runs the repo's `bl.cleanup` in it
- *    (`runStageOrCrash`), unless `cleaned` has the repo already: the
- *    command can change files outside the worktree, so a second run must not
- *    run it again. When the command fails, the step takes the repo out of
- *    `cleaned` again before it crashes, so a run again after the fix runs the
- *    command (Decision A3). Then it removes the worktree from the repo's main
+ * 1. when the worktree exists, runs the repo's `bl.cleanup` in it
+ *    (`runStageOrCrash`). The step keeps no record of the commands that ran,
+ *    so every repo's command must be safe to run twice (Decision A7). Then it
+ *    removes the worktree from the repo's main
  *    checkout: `git worktree remove`, and `--force` when that fails (an
  *    untracked file, for example);
  * 2. prunes the repo's worktree records;
@@ -21,7 +18,7 @@
  *    (its tip is a parent of the pushed merge commit), but the main
  *    checkout's own branch may be behind `origin`.
  *
- * Then it commits the item's `state.json` without `bases` and `cleaned` (`commitState`), so
+ * Then it commits the item's `state.json` without `bases` (`commitState`), so
  * the item has no repo contexts and later boxes snapshot no worktree.
  *
  * - `success`: its only outcome.
@@ -34,8 +31,6 @@
 import { existsSync, rmdirSync } from 'fs';
 import { dirname } from 'path';
 import { git } from '../lib/child.js';
-import { readState } from '../store/item-json.js';
-import { existingItem } from '../store/items.js';
 import { runStageOrCrash } from './stage.js';
 import { commitState } from './state-fields.js';
 import { gitIn } from './worktrees.js';
@@ -63,20 +58,7 @@ export const cleanup = Object.freeze({
     for (const context of ctx.repos) {
       const { repo, repo_path: main, worktree_path: worktree, branch } = context;
       if (existsSync(worktree)) {
-        const { cleaned = [] } = /** @type {{ cleaned?: string[] }} */ (readState(ctx, existingItem(ctx, ctx.id)));
-        if (!cleaned.includes(repo)) {
-          // The mark comes before the command, so no later failure, a failed state commit included, runs it again.
-          await commitState(ctx, `bl.cleanup ${repo}`, (state) => ({ cleaned: [...(state.cleaned ?? []), repo] }));
-          try {
-            await runStageOrCrash(ctx, 'bl.cleanup', 'cleanup', [context]);
-          } catch (error) {
-            // A command that failed runs again after the cause is fixed (Decision A3).
-            await commitState(ctx, `bl.cleanup ${repo} failed`, (state) => ({
-              cleaned: (state.cleaned ?? []).filter((/** @type {string} */ r) => r !== repo),
-            }));
-            throw error;
-          }
-        }
+        await runStageOrCrash(ctx, 'bl.cleanup', 'cleanup', [context]);
         if (git(main, ['worktree', 'remove', worktree]).status !== 0) {
           gitIn(repo, main, ['worktree', 'remove', '--force', worktree]);
         }
@@ -92,11 +74,7 @@ export const cleanup = Object.freeze({
       }
     }
     // A second run, after the drop, has no repo contexts and nothing to drop.
-    await commitState(ctx, 'cleaned', (state) =>
-      Object.hasOwn(state, 'bases') || Object.hasOwn(state, 'cleaned')
-        ? { bases: undefined, cleaned: undefined }
-        : null,
-    );
+    await commitState(ctx, 'cleaned', (state) => (Object.hasOwn(state, 'bases') ? { bases: undefined } : null));
     return 'success';
   },
 });
