@@ -11,6 +11,7 @@ import { join } from 'path';
 import { readFindings } from '../../store/findings.js';
 import { itemDir } from '../../store/items.js';
 import { record } from '../../store/record.js';
+import { storeWrite } from '../../store/write.js';
 import { createItems } from '../../test/helpers/engine-backlog.js';
 import { FINDINGS, findingsBacklog } from '../../test/helpers/findings-backlog.js';
 import { git } from '../../test/helpers/git.js';
@@ -58,6 +59,23 @@ test('bl-next defer through a story defers in its unit; a finding with no file h
   assert.deepEqual(
     record(ctx, 'S-1').findings.map((f) => f.state),
     ['deferred', 'fixed', 'deferred'],
+  );
+});
+
+test('bl-next defer of a finding whose text or file holds line breaks appends one checkbox on one line (multi_line_result_text_makes_one_bullet_and_one_title)', async () => {
+  const ctx = await findingsBacklog();
+  const dir = /** @type {any} */ (itemDir(ctx, 'F-1'));
+  const text = 'first line\n\n- [ ] second box';
+  await storeWrite(ctx, { message: 'chore: a finding over lines' }, (w) =>
+    w.findings('F-1', (all) => all.map((f) => (f.id === 'R1-1' ? { ...f, text, file: 'a\nb.js' } : f))),
+  );
+  assert.deepEqual(await defer(ctx, ['F-1', 'R1-1']), [{ ...FINDINGS[0], text, file: 'a\nb.js', state: 'deferred' }]);
+  assert.deepEqual(record(ctx, 'F-1').checkboxes.Deferred, [
+    { checked: false, text: 'R1-1 a b.js: first line - [ ] second box' },
+  ]);
+  assert.match(
+    readFileSync(join(ctx.backlogDir, dir.path, 'index.md'), 'utf8'),
+    /- \[ \] R1-1 a b\.js: first line - \[ \] second box\n$/,
   );
 });
 

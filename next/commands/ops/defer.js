@@ -18,6 +18,7 @@
  * the finding with its new state.
  */
 
+import { oneLine } from '../../lib/follow.js';
 import { DEFERRED, OPEN } from '../../store/findings.js';
 import { record } from '../../store/record.js';
 import { storeWrite } from '../../store/write.js';
@@ -48,8 +49,9 @@ export const defer = {
         }),
       );
       if (deferred === undefined) throw new Error(`${unit} has no finding ${findingId}`);
-      const where = deferred.file === '' ? '' : ` ${deferred.file}`;
-      w.append(unit, name, `- [ ] ${deferred.id}${where}: ${deferred.text}\n`);
+      // The finding's text and file become one line, so they make one checkbox.
+      const where = deferred.file === '' ? '' : ` ${oneLine(deferred.file)}`;
+      w.append(unit, name, `- [ ] ${deferred.id}${where}: ${oneLine(deferred.text)}\n`);
       w.change(unit, `## bl defer\n\n- ${deferred.id} → deferred to ${name}.\n`);
     });
     return /** @type {import('../../store/findings.js').Finding} */ (deferred);

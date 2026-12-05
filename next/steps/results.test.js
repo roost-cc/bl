@@ -459,6 +459,34 @@ test('result: triage adds a Triage proposals block with one bullet per proposal,
   assert.equal(RESULT_KINDS.triage.apply(ticked, TRIAGE_ARGS, { proposals: [] }, {}, []).write, null);
 });
 
+test('the change.md blocks put each finding, answer and proposal on one line, whatever line breaks its text holds (multi_line_result_text_makes_one_bullet_and_one_title)', () => {
+  const broken = 'first line\n\n## Notes\n\n- [ ] second box';
+  const flat = 'first line ## Notes - [ ] second box';
+  const finding = { id: 'R1-1', round: 1, category: 'Nit', text: broken, file: 'a\nb.js', state: 'open' };
+  assert.equal(
+    findingsBlock(1, 'review', [finding], ['Nit']),
+    `## Round 1: review\n\n### Nit\n\n- R1-1 \`a b.js\`: ${flat}\n`,
+  );
+  assert.equal(
+    answersBlock('fix', [{ id: 'R1-1', answer: 'fixed', reason: broken }]),
+    `## fix: answers\n\n- R1-1 → fixed: ${flat}\n`,
+  );
+  // A wrapped bullet, and an agent's target and reason with line breaks.
+  const wrapped = {
+    ...TRIAGE_CTX,
+    record: {
+      ...TRIAGE_CTX.record,
+      checkboxes: { Deferred: [{ checked: false, text: 'cache the list\n  between requests' }] },
+    },
+  };
+  const proposals = [{ bullet: 1, choice: 'drop', target: 'S-2\n- [ ] x', reason: broken }];
+  const { w, calls } = callsWriter();
+  /** @type {any} */ (RESULT_KINDS.triage.apply(wrapped, TRIAGE_ARGS, { proposals }, {}, []).write)(w);
+  assert.deepEqual(calls, [
+    `change F-1 | ## Triage proposals\n\n- 1: cache the list between requests → drop S-2 - [ ] x: ${flat}\n`,
+  ]);
+});
+
 /** The context of a triage box of F-1 whose Deferred bullets are open, ticked, open and open. */
 const MIXED_CTX = /** @type {any} */ ({
   ...TRIAGE_CTX,

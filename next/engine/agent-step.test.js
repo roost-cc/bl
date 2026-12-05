@@ -684,6 +684,56 @@ test('a create:story resolution with a title takes it, and with no target stands
   assert.match(documentOf(ctx, 'F-1'), /- \[x\] add a dark theme → S-3\n$/);
 });
 
+test('text that bl writes into a bullet or a title becomes one line: a wrapped bullet, and a reason or a title with line breaks (multi_line_result_text_makes_one_bullet_and_one_title)', async () => {
+  // Each Deferred bullet wraps over two lines.
+  const wrapped = ['cache the list\n  between requests', 'split the\n  module', 'add a dark theme\n  for the night'];
+  const injected = 'short\n\n## Notes\n\n- [ ] injected';
+  // Each row: the title of the create:story resolution, and the title the new story takes.
+  for (const [title, want] of [
+    [null, 'add a dark theme for the night'],
+    ['Offer a\n\ndark theme', 'Offer a dark theme'],
+  ]) {
+    const ctx = await triageFeature('triage_resolution');
+    await storeWrite(ctx, { message: 'chore: wrapped' }, (w) =>
+      w.set('F-1', 'Deferred', wrapped.map((text) => `- [ ] ${text}`).join('\n')),
+    );
+    const resolutions = [
+      { bullet: 1, choice: 'drop', target: null, title: null, reason: injected },
+      { bullet: 2, choice: 'carry:Acceptance Criteria', target: 'S-2', title: null, reason: 'S-2\nsplits it' },
+      { bullet: 3, choice: 'create:story', target: 'F-1', title, reason: 'its\nown' },
+    ];
+    const result = JSON.stringify({ outcome: 'success', resolutions });
+    const value = await run(ctx, 'F-1', script('^Triage', result));
+    assert.deepEqual(value, { ended: 'stop', status: 'done', outcome: 'success' }, String(title));
+    // Three checkboxes, all ticked, each on one line; no injected box or heading.
+    assert.match(
+      documentOf(ctx, 'F-1'),
+      new RegExp(
+        [
+          '## Deferred\n',
+          '- \\[x\\] ~~cache the list between requests~~ dropped: short ## Notes - \\[ \\] injected',
+          '- \\[x\\] split the module → carried to S-2',
+          '- \\[x\\] add a dark theme for the night → S-3\n$',
+        ].join('\n'),
+      ),
+      String(title),
+    );
+    assert.match(documentOf(ctx, 'S-2'), /## Acceptance Criteria\n\n- \[ \] split the module\n$/, String(title));
+    assert.match(documentOf(ctx, 'S-3'), new RegExp(`^# ${want}\n`), String(title));
+    assert.equal(
+      fileAt(ctx, 'HEAD', `${itemDir(ctx, 'F-1').path}/change.md`),
+      [
+        '## Triage',
+        '',
+        '- 1: cache the list between requests → dropped: short ## Notes - [ ] injected',
+        '- 2: split the module → carried to S-2: S-2 splits it',
+        '- 3: add a dark theme for the night → S-3: its own',
+      ].join('\n'),
+      String(title),
+    );
+  }
+});
+
 test('a carry to a type that lacks the section, or a create in a container the rules refuse, changes nothing and is failure with the store error', async () => {
   for (const [entry, error] of /** @type {const} */ ([
     [

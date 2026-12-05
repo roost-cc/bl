@@ -46,6 +46,7 @@
  */
 
 import { tokensOf } from '../config/check.js';
+import { oneLine } from '../lib/follow.js';
 import { DEFERRED, OPEN, readFindings } from '../store/findings.js';
 import { existingItem, itemDefinition, printedType } from '../store/items.js';
 import { checkbox } from '../store/sections.js';
@@ -203,7 +204,7 @@ export function findingsBlock(round, box, added, order) {
   const parts = order.flatMap((category) => {
     const lines = added
       .filter((finding) => finding.category === category)
-      .map(({ id, file, text }) => `- ${id}${file === '' ? '' : ` \`${file}\``}: ${text}\n`);
+      .map(({ id, file, text }) => `- ${id}${file === '' ? '' : ` \`${oneLine(file)}\``}: ${oneLine(text)}\n`);
     return lines.length === 0 ? [] : [`### ${category}\n\n${lines.join('')}`];
   });
   return [`## Round ${round}: ${box}\n`, ...parts].join('\n');
@@ -288,7 +289,7 @@ const ANSWER_ENUM = `${ANSWER}/answer/enum`;
  * @param {Array<{ id: string, answer: string, reason: string }>} applied
  */
 export function answersBlock(box, applied) {
-  const lines = applied.map(({ id, answer, reason }) => `- ${id} → ${answer}: ${reason}\n`);
+  const lines = applied.map(({ id, answer, reason }) => `- ${id} → ${answer}: ${oneLine(reason)}\n`);
   return `## ${box}: answers\n\n${lines.join('')}`;
 }
 
@@ -450,8 +451,8 @@ const triage = Object.freeze({
       throw new Error(`the proposals give no choice for the open bullet ${left.join(', ')} of "${args.section}"`);
     }
     const lines = proposals.map((proposal, i) => {
-      const target = proposal.target === null ? '' : ` ${proposal.target}`;
-      return `- ${proposal.bullet}: ${texts[i]} → ${proposal.choice}${target}: ${proposal.reason}\n`;
+      const target = proposal.target === null ? '' : ` ${oneLine(proposal.target)}`;
+      return `- ${proposal.bullet}: ${oneLine(texts[i])} → ${proposal.choice}${target}: ${oneLine(proposal.reason)}\n`;
     });
     const unit = proposals.length === 0 ? null : unitOf(ctx);
     return {
@@ -511,8 +512,10 @@ const triageResolution = Object.freeze({
         unit === null
           ? null
           : (w) => {
-              const lines = resolutions.map(({ bullet, choice, target, title, reason }, i) => {
-                const text = texts[i];
+              const lines = resolutions.map(({ bullet, choice, target, title, reason: given }, i) => {
+                // A bullet that wraps over lines, and the agent's text, become one line.
+                const text = oneLine(texts[i]);
+                const reason = oneLine(given);
                 /** @type {string} */
                 let done;
                 if (choice === DROP) done = 'dropped';
@@ -521,7 +524,7 @@ const triageResolution = Object.freeze({
                   w.append(target, choice.slice(CARRY.length), `- [ ] ${text}`);
                   done = `carried to ${target}`;
                 } else if (choice.startsWith(CREATE)) {
-                  done = createFrom(ctx, w, choice.slice(CREATE.length), title ?? text, target);
+                  done = createFrom(ctx, w, choice.slice(CREATE.length), oneLine(title ?? text), target);
                 } else throw new Error(`bullet ${bullet} has the choice '${choice}', which bl does not know`);
                 w.checkboxText(
                   ctx.id,
@@ -529,7 +532,7 @@ const triageResolution = Object.freeze({
                   bullet,
                   choice === DROP ? `~~${text}~~ dropped: ${reason}` : `${text} → ${done}`,
                   // The bullet must still be the open one the step read: the section may have changed since.
-                  text,
+                  texts[i],
                 );
                 w.check(ctx.id, section, bullet);
                 return `- ${bullet}: ${text} → ${done}: ${reason}\n`;
