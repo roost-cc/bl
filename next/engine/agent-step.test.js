@@ -439,10 +439,11 @@ test('a success that leaves R1-2 unanswered resumes the same session once with u
       assert.deepEqual(statesAt(ctx, 'HEAD', dir), ['R1-1 fixed', 'R1-2 fixed', 'R1-3 fixed']);
       assert.deepEqual(chunks, []);
     } else {
-      // The second result answers nothing, so it makes no commit.
-      assert.deepEqual(subjects.slice(1), [
+      // The second result answers nothing, so its commit only keeps the step's end (F-142 Decision A3).
+      assert.deepEqual(subjects, [
         `${id}: first session ${session}`,
         `${id}: first answers`,
+        `${id}: first step result`,
         `${id}: first failure`,
       ]);
       assert.deepEqual(statesAt(ctx, 'HEAD', dir), ['R1-1 fixed', 'R1-2 open', 'R1-3 fixed']);
@@ -803,6 +804,146 @@ test('the kept step result of a box gives its failure and its note again', async
   const { value, chunks } = await stderrOfAsync(() => run(ctx, id, none, RESUME));
   assert.deepEqual(value, { ended: 'stop', status: 'superseded', outcome: 'failure' });
   assert.deepEqual(chunks, [`first: ${note}\n`]);
+});
+
+/** An agent step that crashes after the step returns, before the box's own commit. */
+const CRASHING = {
+  ...STEPS.agent,
+  run: async (/** @type {any} */ step, /** @type {any} */ args) => {
+    await STEPS.agent.run(step, args);
+    throw new Error('the box commit failed');
+  },
+};
+
+test('a resume that would stop before the step keeps the applied result: the step needs no capacity and no terminal (applied_result_survives_a_resume_that_stops_before_the_step)', async () => {
+  // Each row: why the step could not start, and what the resume runs with.
+  const rows = [
+    ['no capacity: replay is not on the PATH', {}, NO_REPLAY],
+    [
+      'an interactive step with no terminal',
+      { catalogue: { ...CATALOGUE, agent: { ...STEPS.agent, interactive: () => true } }, tty: '/nonexistent/tty' },
+      {},
+    ],
+  ];
+  for (const [why, extra, env] of rows) {
+    const flow = taskFlow(FINDINGS_BOX).replace('  task:', '  feature:');
+    const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
+      'config/prompts/work.md': 'Work {{item_id}}\n',
+    });
+    const ctx = { ...base, bl: async (/** @type {string} */ line) => `[${line}]` };
+    const [id] = await createItems(ctx, [{ type: 'feature', state: ROUND_2 }]);
+    const crash = await run(ctx, id, script('Work', TWO_FINDINGS), { catalogue: { ...CATALOGUE, agent: CRASHING } });
+    assert.equal(crash.name, 'FlowCrash', why);
+    const crashed = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+
+    const result = await run(ctx, id, script('Work', TWO_FINDINGS), { ...RESUME, ...extra }, env);
+    assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' }, why);
+    // No finding and no change.md block were added again.
+    const changed = git(
+      ctx.backlogDir,
+      'diff',
+      '--name-only',
+      crashed,
+      'HEAD',
+      '--',
+      '.',
+      ':(exclude)*/state.json',
+      ':(exclude)*/log.jsonl',
+    );
+    assert.equal(changed, '', why);
+    assert.deepEqual(stateAt(ctx, id).applied, undefined, why);
+  }
+});
+
+test('every end of a step after a result commit is kept, and a crash in the resume keeps failure: a retry applies nothing again and gives that end (step_end_after_a_result_commit_is_kept)', async () => {
+  const first = ['^Fix \\S+\\n$', [`result: ${answersResult('success', [['R1-1', 'fixed', 'UTC']])}`]];
+  /** The entry of the resumed session's prompt, which names the unanswered R1-2, with `turns`. */
+  const resumed = (/** @type {string[]} */ turns) => ['^Fix \\S+ unanswered R1-2\\n$', turns];
+  /** The agent step with `wrap` over its step context. */
+  const over = (/** @type {(step: any) => any} */ wrap) => ({
+    ...CRASHING,
+    run: (/** @type {any} */ step, /** @type {any} */ args) => CRASHING.run(wrap(step), args),
+  });
+  let stages = 0;
+  // Each row: the end, the replay script, the agent step of the first run, and the note it keeps.
+  const rows = [
+    [
+      'the box keeps no session',
+      scriptOf([first]),
+      over((step) => ({ ...step, session: async () => {} })),
+      'the box keeps no session to resume, so R1-2 stayed unanswered',
+    ],
+    [
+      'the resumed session gives no valid result',
+      scriptOf([first, resumed(['exit: 3'])]),
+      CRASHING,
+      'the resumed session gave no valid result: replay exited 3',
+    ],
+    [
+      'the second result writes nothing',
+      scriptOf([first, resumed([`result: ${answersResult('success', [])}`])]),
+      CRASHING,
+      'the session left R1-2 unanswered after one resume',
+    ],
+    [
+      'the second apply throws',
+      scriptOf([
+        first,
+        resumed([
+          `result: ${answersResult('success', [
+            ['R1-2', 'fixed', 'tested'],
+            ['R1-2', 'rejected', 'twice'],
+          ])}`,
+        ]),
+      ]),
+      CRASHING,
+      'the result answers R1-2 more than once: one answer per id',
+    ],
+    [
+      'the process crashes in the resumed session',
+      scriptOf([first, resumed([`result: ${answersResult('success', [['R1-2', 'fixed', 'tested']])}`])]),
+      // The second session's usage entry is staged after the session ends: the crash comes there.
+      over((step) => ({
+        ...step,
+        stage: (/** @type {any} */ fn) => {
+          stages += 1;
+          if (stages === 2) throw new Error('the process died');
+          step.stage(fn);
+        },
+      })),
+      'the session left R1-2 unanswered, and its resume did not end',
+    ],
+  ];
+  for (const [why, scriptPath, agent, note] of rows) {
+    stages = 0;
+    const { ctx, id, dir } = await fixFeature();
+    const crash = await run(ctx, id, scriptPath, { catalogue: { ...CATALOGUE, agent } });
+    assert.equal(crash.name, 'FlowCrash', why);
+    assert.deepEqual(stateAt(ctx, id).applied, { box: 'first', outcome: 'failure', note }, why);
+    assert.deepEqual(statesAt(ctx, 'HEAD', dir), ['R1-1 fixed', 'R1-2 open', 'R1-3 fixed'], why);
+    const crashed = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+
+    // A session that ran in the retry would answer both findings again.
+    const again = answersResult('success', [
+      ['R1-1', 'rejected', 'again'],
+      ['R1-2', 'fixed', 'again'],
+    ]);
+    const { value, chunks } = await stderrOfAsync(() => run(ctx, id, script('^Fix', again), RESUME));
+    assert.deepEqual(value, { ended: 'stop', status: 'superseded', outcome: 'failure' }, why);
+    assert.deepEqual(chunks, [`first: ${note}\n`], why);
+    const changed = git(
+      ctx.backlogDir,
+      'diff',
+      '--name-only',
+      crashed,
+      'HEAD',
+      '--',
+      '.',
+      ':(exclude)*/state.json',
+      ':(exclude)*/log.jsonl',
+    );
+    assert.equal(changed, '', why);
+  }
 });
 
 // ---- capacity, has_capacity() and the next entry (F-141 D7, D-120) ----

@@ -485,10 +485,13 @@ const withNotes = (outcome, notes) => (notes.length === 0 ? outcome : { outcome,
  * no valid result, or the box keeps no session to resume, the outcome is
  * `failure`, and the note says why.
  *
- * The commit of the result that ends the step also keeps the step result in
- * `state.json` as `applied`. A retry of the box after a crash before the box's
- * own commit gives it again (`appliedOf`), and applies nothing a second time.
- * A result that writes nothing makes no commit.
+ * Each commit of a result also keeps a step result in `state.json` as
+ * `applied`: the step's end, or `failure` while the resume has not ended.
+ * After a result commit, every end of the step is kept before the step gives
+ * it, with one more commit when the last result commit did not keep it. A
+ * retry of the box after a crash before the box's own commit gives the kept
+ * step result again (`appliedOf`), and applies nothing a second time. A result
+ * that writes nothing makes no commit.
  * @param {StepContext} ctx
  * @param {AgentArgs} args
  * @param {string} schemaFile  the box's outcome schema for the item's type
@@ -502,34 +505,57 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
   /** @type {string[]} */
   let notes = [];
   /** @typedef {import('./index.js').StepResult} StepResult */
+  /** @type {StepResult|undefined} the step result that the last result commit kept, if one ran */
+  let keptEnd;
   /**
-   * Apply the valid result `valid` to the ids `given` and commit it. `end`
+   * Give the step result `ended`. After a result commit, `state.json` keeps
+   * it as `applied` first, so a retry gives this end and applies nothing again.
+   * @param {StepResult} ended
+   * @returns {Promise<StepResult>}
+   */
+  const end = async (ended) => {
+    if (keptEnd !== undefined && keptEnd !== ended) await ctx.commit('step result', (w) => keepApplied(ctx, w, ended));
+    return ended;
+  };
+  /**
+   * Apply the valid result `valid` to the ids `given` and commit it. `close`
    * gives the step result when the step ends with this result, from the ids it
    * left unanswered and the notes with the result's note (`after`), or `null`
    * when the step goes on. Give the unanswered ids and that step result, or
    * `null` when an error stopped it. The error goes in the notes, after the
-   * notes of an earlier result.
+   * notes of an earlier result. The commit keeps the step result as `applied`:
+   * when the step goes on to its resume, it keeps `failure` with a note that
+   * names the unanswered ids, so a crash in the resume is not a retry.
    * @param {Record<string, any>} valid
    * @param {readonly string[]} given
-   * @param {(unanswered: string[], after: string[]) => StepResult|null} end
+   * @param {(unanswered: string[], after: string[]) => StepResult|null} close
    * @returns {Promise<{ unanswered: string[], ended: StepResult|null }|null>}
    */
-  const commitResult = async (valid, given, end) => {
+  const commitResult = async (valid, given, close) => {
     try {
       const applied = RESULT_KINDS[kind].apply(ctx, args, valid, schema, given);
       const { write } = applied;
-      // The note of a write is known only once the write ran.
+      // The note and the unanswered ids of a write are known only once the write ran.
       const settle = () => {
         const after = applied.note === undefined ? notes : [...notes, applied.note];
-        return { after, ended: end(applied.unanswered, after) };
+        return { after, ended: close(applied.unanswered, after) };
       };
       let settled = write === null ? settle() : null;
       if (write !== null) {
+        /** @type {StepResult|undefined} */
+        let kept;
         await ctx.commit(kind, (w) => {
           write(w);
           settled = settle();
-          if (settled.ended !== null) keepApplied(ctx, w, settled.ended);
+          kept =
+            settled.ended ??
+            withNotes('failure', [
+              ...settled.after,
+              `the session left ${applied.unanswered.join(', ')} unanswered, and its resume did not end`,
+            ]);
+          keepApplied(ctx, w, kept);
         });
+        keptEnd = kept;
       }
       const { after, ended } = /** @type {{ after: string[], ended: StepResult|null }} */ (settled);
       notes = after;
@@ -552,10 +578,12 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
   // adapter that never learnt the session's id (a codex event file it could not follow) kept none.
   const kept = keptSession(ctx, args.agents);
   if (kept === null) {
-    return withNotes('failure', [
-      ...notes,
-      `the box keeps no session to resume, so ${first.unanswered.join(', ')} stayed unanswered`,
-    ]);
+    return await end(
+      withNotes('failure', [
+        ...notes,
+        `the box keeps no session to resume, so ${first.unanswered.join(', ')} stayed unanswered`,
+      ]),
+    );
   }
   const resumed = await boxSession(ctx, args, schemaFile, paths, {
     profile: kept.profile,
@@ -563,7 +591,7 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
     view: { unanswered: first.unanswered },
   });
   if (resumed.outcome === null) {
-    return withNotes('failure', [...notes, `the resumed session gave no valid result: ${resumed.error}`]);
+    return await end(withNotes('failure', [...notes, `the resumed session gave no valid result: ${resumed.error}`]));
   }
   const again = resumed.outcome;
   const second = await commitResult(
@@ -574,8 +602,8 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
         ? withNotes('failure', [...after, `the session left ${unanswered.join(', ')} unanswered after one resume`])
         : withNotes(again, after),
   );
-  if (second === null) return withNotes('failure', notes);
-  return /** @type {StepResult} */ (second.ended);
+  if (second === null) return await end(withNotes('failure', notes));
+  return await end(/** @type {StepResult} */ (second.ended));
 }
 
 /**

@@ -40,7 +40,9 @@
  *      `waiting: <box>`, and the process suspends until an `outcome` entry for
  *      the box is the newest state entry (D-32, F-152 D5, F-155 A2);
  *   3. an interactive step with no terminal does not start: the invocation
- *      ends `idle` with that box `next` (D-29, F-141 D9);
+ *      ends `idle` with that box `next` (D-29, F-141 D9); a resumed start box
+ *      that keeps a step result (`applied`) skips 2 and 3, because its step
+ *      gives that result again with no session (F-142 Decision A3);
  *   4. the step from the catalogue (D2), with that `with`, and with
  *      `ctx.evaluate`, `ctx.from`,
  *      `ctx.repos` and `ctx.snapshot`, the item's repo contexts and their state
@@ -548,14 +550,17 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
    * @type {((w: Writer) => void) | null}
    */
   let logStart = null;
+  // A resumed invocation at the box of a kept session keeps it, so the step continues it (F-141 D8),
+  // and keeps the step result of an applied agent result, so the step does not apply it again
+  // (F-142 Decision A3).
+  const kept = {
+    ...(resume && stored.session?.box === start ? { session: stored.session } : {}),
+    ...(resume && stored.applied?.box === start ? { applied: stored.applied } : {}),
+  };
+  // The step of a start box with a kept step result gives it again and runs no session. So it needs
+  // no step gate, which it passed when it ran, and no terminal: an end there would drop `applied`.
+  let keptResult = given === undefined && kept.applied !== undefined;
   if (given === undefined) {
-    // A resumed invocation at the box of a kept session keeps it, so the step continues it (F-141 D8),
-    // and keeps the step result of an applied agent result, so the step does not apply it again
-    // (F-142 Decision A3).
-    const kept = {
-      ...(resume && stored.session?.box === start ? { session: stored.session } : {}),
-      ...(resume && stored.applied?.box === start ? { applied: stored.applied } : {}),
-    };
     await flowCommit(resume ? `${id}: resumed at ${start}` : `${id}: ${entry} started`, start, (w) => {
       setState(w, status, `active: ${start}`, { host, ...kept });
       w.log(id, flowStart);
@@ -613,14 +618,18 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
       bl: ctx.bl,
       stage: (fn) => staged.push(/** @type {(w: Writer) => void} */ (fn)),
       // Its own commit, so a crash after it leaves the id in the stored state (F-141 D8).
-      // `null`: the session did not launch, so no id stays to resume.
-      session: async ({ profile, id: session }) =>
-        flowCommit(`${id}: ${box} session ${session ?? `of ${profile} did not launch`}`, box, (w) =>
+      // `null`: the session did not launch, so no id stays to resume. The box's kept step result stays
+      // (F-142 Decision A3): a resumed session starts after a result commit.
+      session: async ({ profile, id: session }) => {
+        const { applied } = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
+        await flowCommit(`${id}: ${box} session ${session ?? `of ${profile} did not launch`}`, box, (w) =>
           setState(w, status, `active: ${box}`, {
             host,
             ...(session === null ? {} : { session: { box, profile, id: session } }),
+            ...(applied?.box === box ? { applied } : {}),
           }),
-        ),
+        );
+      },
       // Its own commit too, so the box's post-conditions read what it wrote (F-142 Decision A3).
       commit: async (message, fn) => flowCommit(`${id}: ${box} ${message}`, box, fn),
       recordCommit: ({ repo, sha }) => commits.push({ repo, sha }),
@@ -659,7 +668,9 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
 
         const withArgs = argsOf(node);
         const agents = agentList(node, withArgs);
-        const gated = await stepGate(ctx, record, node, previous, { repos, agents });
+        const again = keptResult;
+        keptResult = false;
+        const gated = again ? [] : await stepGate(ctx, record, node, previous, { repos, agents });
         if (gated.length > 0) {
           const ended = `gated before: ${box}`;
           await flowCommit(`${id}: ${box} gated before`, box, (w) => {
@@ -681,7 +692,7 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
           });
           return { result: endedBefore(ended), suspend: { run: ended, failing: [] } };
         }
-        if (code.interactive?.(withArgs) && !hasTerminal(tty)) {
+        if (!again && code.interactive?.(withArgs) && !hasTerminal(tty)) {
           // The step needs the operator, so it does not start (D-29): a later `bl resume` runs it.
           const note = `no terminal for the interactive step ${box}`;
           await flowCommit(`${id}: ${box} no terminal`, box, (w) => {
