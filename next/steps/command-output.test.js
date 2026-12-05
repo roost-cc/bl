@@ -1,18 +1,12 @@
 // The evidence of a failed command, `next/steps/command-output.js` (F-143 D5).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codeSpan, failureSummary, fenced, outputParts, tail } from './command-output.js';
-import { NO_MARKERS } from './test-excerpt.js';
+import { codeSpan, failureSummary, fenced, tail } from './command-output.js';
 
 test('tail gives the last n lines, with trailing blanks dropped', () => {
   assert.equal(tail('a\nb\nc\n\n  \n', 2), 'b\nc');
   assert.equal(tail('a\nb', 5), 'a\nb');
   assert.equal(tail(undefined, 3), '');
-});
-
-test('outputParts gives the failure excerpt and the last lines of the output', () => {
-  assert.deepEqual(outputParts('x\nError: boom\ny\nz\n', 2), { excerpt: 'x\nError: boom\ny\nz', tail: 'y\nz' });
-  assert.deepEqual(outputParts('fine\n', 3), { excerpt: NO_MARKERS, tail: 'fine' });
 });
 
 test('fenced uses a fence longer than any backtick run in the text', () => {
@@ -26,7 +20,9 @@ test('codeSpan uses a fence longer than any backtick run, padded when the text h
 });
 
 test('failureSummary gives the heading, the command, the exit status, the excerpt and the last 80 lines', () => {
-  const output = [...Array.from({ length: 100 }, (_, i) => `line ${i}`), 'Error: boom', 'done'].join('\n');
+  // Trailing blank lines are dropped before the excerpt and the last lines are taken.
+  const lines = Array.from({ length: 100 }, (_, i) => `line ${i}`);
+  const output = [...lines, 'Error: boom', 'done', '', '  ', ''].join('\n');
   const block = failureSummary({ box: 'deliver/test_unit', repo: 'web', command: 'npm test', code: 1, output });
   const last = [...Array.from({ length: 78 }, (_, i) => `line ${i + 22}`), 'Error: boom', 'done'].join('\n');
   assert.equal(

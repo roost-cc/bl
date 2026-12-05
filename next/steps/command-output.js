@@ -2,7 +2,7 @@
  * command-output.js — the evidence of a failed command in `change.md`
  * (F-143 D5; history.md, "Evidence goes in `change.md` as a summary").
  *
- * `tail` and `outputParts` are carried from `src/command-output.js`, and the
+ * `tail` and the body of `outputParts` are carried from `src/command-output.js`, and the
  * fence helpers `fenced` and `codeSpan` from `src/escalation.js` (D-489).
  * `failureSummary` is the one writer of a failed command's block: the `test`
  * step's failing test command and the `open_pr` step's refusing pre-push hook
@@ -42,26 +42,18 @@ export function tail(text, n) {
 }
 
 /**
- * The failure excerpt and the last `lines` lines of a failed command's
- * output, trailing whitespace dropped first.
- * @param {unknown} output
- * @param {number} lines
- */
-export function outputParts(output, lines) {
-  const shown = String(output ?? '').replace(/\s+$/, '');
-  return { excerpt: failureExcerpt(shown), tail: tail(shown, lines) };
-}
-
-/**
  * The `change.md` block of a failed command: a `## <box>: <repo>` heading,
  * the command and its exit status, the failure excerpt when a marker matched,
- * and the last `EXCERPT_MAX_LINES` lines of the output.
+ * and the last `EXCERPT_MAX_LINES` lines of the output, trailing whitespace
+ * dropped first.
  * @param {{ box: string, repo: string, command: string, code: number, output: string }} failed
  *   `box` the box path, `command` the command as the configuration writes it
  * @returns {string}
  */
 export function failureSummary({ box, repo, command, code, output }) {
-  const { excerpt, tail: last } = outputParts(output, EXCERPT_MAX_LINES);
+  const shown = String(output ?? '').replace(/\s+$/, '');
+  const excerpt = failureExcerpt(shown);
+  const last = tail(shown, EXCERPT_MAX_LINES);
   return [
     `## ${box}: ${repo}`,
     `The command ${codeSpan(command)} exited ${code}.`,
