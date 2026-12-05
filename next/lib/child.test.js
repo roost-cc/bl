@@ -26,6 +26,7 @@ import {
   exitStatus,
   git,
   gitOut,
+  gitTry,
   runBl,
   runChild,
   runCommandLine,
@@ -132,6 +133,17 @@ test("gitOut throws describeExit's message when git failed", () => {
   const { dir: shimDir } = shim('git', 'exit 4');
   const env = { ...process.env, PATH: `${shimDir}:${process.env.PATH}` };
   assert.throws(() => gitOut(dir, ['status'], { env }), { message: 'git status exited 4' });
+});
+
+// F-183: gitTry, for a git command whose failure is an outcome.
+test('gitTry gives the exit status, stdout and stderr of a git command, failed or not', () => {
+  const dir = mkTempDir('bl-child-gittry-');
+  gitOut(dir, ['init', '-q']);
+  assert.deepEqual(gitTry(dir, ['rev-parse', '--is-inside-work-tree']), { code: 0, stdout: 'true\n', stderr: '' });
+  const failed = gitTry(dir, ['rev-parse', '--verify', 'no-such-ref']);
+  assert.equal(failed.code, 128);
+  assert.equal(failed.stdout, '');
+  assert.match(failed.stderr, /fatal/);
 });
 
 test("gitOut with a stdio that does not capture stdout returns ''", () => {

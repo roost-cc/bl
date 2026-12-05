@@ -19,7 +19,7 @@
  *    `bl.pre-checkout`, `git checkout` and `bl.post-checkout` in it.
  *
  * Then it commits `bases`, repo name → base, in the item's `state.json` at
- * once (`ctx.commit`), and only then unlocks the worktrees it added, so a
+ * once (`commitState`), and only then unlocks the worktrees it added, so a
  * worktree that a prepare left unlocked always has its base recorded. It
  * gives `success`. Every fault is a crash: a repo with no entry or no git
  * repo at its path, no `origin/HEAD`, a failed fetch, the branch checked out
@@ -37,6 +37,7 @@ import { readState } from '../store/item-json.js';
 import { branchOf, existingItem } from '../store/items.js';
 import { itemRepos } from '../store/record.js';
 import { runStageOrCrash } from './stage.js';
+import { commitState } from './state-fields.js';
 import { gitIn, repoContext, repoPaths } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
@@ -222,8 +223,7 @@ export const prepare = Object.freeze({
     await underPrepareLocks(repos, branch, async () => {
       // A repo that an earlier prepare cut keeps the base it was cut from, whatever with.base and origin/HEAD say
       // now. It is read under the locks, so it holds the bases of a prepare that ended while this one waited.
-      const state = () => /** @type {{ bases?: Record<string, string> }} */ (readState(ctx, item));
-      const { bases: recorded = {} } = state();
+      const { bases: recorded = {} } = /** @type {{ bases?: Record<string, string> }} */ (readState(ctx, item));
       /** @type {Record<string, string>} */
       const bases = {};
       /** @type {Added[]} */
@@ -235,7 +235,7 @@ export const prepare = Object.freeze({
           bases[repo] = base;
         }
         // Committed before any worktree is unlocked, so an unlocked worktree always has its base recorded.
-        await ctx.commit('bases', (w) => w.state(ctx.id, /** @type {any} */ ({ ...state(), bases })));
+        await commitState(ctx, 'bases', () => ({ bases }));
         for (const { context } of added)
           gitIn(context.repo, context.repo_path, ['worktree', 'unlock', context.worktree_path]);
       } catch (error) {

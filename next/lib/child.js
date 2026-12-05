@@ -33,7 +33,9 @@
  *
  * `gitOut(cwd, args, opts)` is `git()` for a git command that must succeed
  * (F-124 D2): it returns the trimmed stdout, and throws `describeExit`'s
- * message when the child failed. `BL_PATH` is this `bl`'s own entry point,
+ * message when the child failed. `gitTry(cwd, args)` is `git()` for a git
+ * command whose failure is an outcome: its exit status, stdout and stderr
+ * (F-183). `BL_PATH` is this `bl`'s own entry point,
  * `next/bin/bl-next` (F-124 D5, F-135 D2), the `entry` for a `runBl` of this
  * `bl`.
  *
@@ -261,6 +263,20 @@ export function gitOut(cwd, args, opts = {}) {
   const r = git(cwd, args, opts);
   if (r.error || r.status !== 0) throw new Error(describeExit(r, `git ${args.join(' ')}`));
   return String(r.stdout ?? '').trim();
+}
+
+/**
+ * Run `git …args` in `cwd` as `git()` does, for a command whose failure is an
+ * outcome: its exit status (`exitStatus`, 127 when git could not start), its
+ * stdout, and its stderr, or Node's error message when git could not start.
+ * The shape is a command's result as `stageFailureSummary` takes it.
+ * @param {string | undefined} cwd  undefined runs it in `process.cwd()`
+ * @param {readonly string[]} args
+ * @returns {{ code: number, stdout: string, stderr: string }}
+ */
+export function gitTry(cwd, args) {
+  const r = git(cwd, args);
+  return { code: exitStatus(r), stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? r.error?.message ?? '') };
 }
 
 /**

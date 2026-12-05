@@ -31,6 +31,10 @@
  * names the merge driver in the clone's git config before it commits
  * (`configureMergeDrivers`, F-148 D4).
  *
+ * `w.release(name, manifest)` writes the release manifest `releases/<name>.json`
+ * (F-183, "`release`", D-491): a backlog file of no item, as a graph file is,
+ * so no item check runs on it and the commit gets no `Bl-Item` trailer for it.
+ *
  * Only this module writes backlog files: `next/test/store-writes.test.js`
  * fails when another module of `next/` imports `lib/atomic-write.js`, except
  * `commands/merge-driver.js`, which replaces git's temporary file `%A`. The
@@ -137,6 +141,8 @@ import { pushBacklog } from './sync.js';
  * @property {(unit: string, block: string) => void} change
  *   add `block` at the end of the work unit's `change.md`, after a blank line;
  *   make the file when it is not there
+ * @property {(name: string, manifest: Record<string, unknown>) => void} release
+ *   replace the release manifest `releases/<name>.json` with `manifest`, as two-space JSON
  *
  * @typedef {object} CreateOptions
  * @property {Record<string, unknown>} state  the new item's `state.json`
@@ -167,6 +173,9 @@ export class StoreCheckError extends Error {
     this.findings = findings;
   }
 }
+
+/** The backlog directory of the release manifests (D-491). */
+const RELEASES = 'releases';
 
 /**
  * The item with id `text`: one that this write created (`created`, by printed
@@ -294,6 +303,10 @@ function writer(ctx, staged, created) {
     graph: (name, edit) => {
       const g = graph(ctx, name);
       stagePath(g.path, { item: null, graph: g, file: g.path }, (text) => graphText(g, edit(parseGraph(g, text))));
+    },
+    release: (name, manifest) => {
+      const path = `${RELEASES}/${name}.json`;
+      stagePath(path, { item: null, file: path }, () => jsonText(manifest));
     },
   };
 }

@@ -1,0 +1,186 @@
+/**
+ * The `merge` step of `next/steps/merge.js` (F-183, "`merge`", Decision A2),
+ * on worktrees that the real `prepare` step cuts and the real `join` step
+ * joins, with a bare `origin`. Bob pushes to the base `main` from another
+ * clone of `origin` to move it.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'fs';
+import { join as joinPath } from 'path';
+import { readState } from '../store/item-json.js';
+import { existingItem } from '../store/items.js';
+import { record } from '../store/record.js';
+import { commitFile, git } from '../test/helpers/git.js';
+import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { STEPS } from './index.js';
+import { join } from './join.js';
+import { merge } from './merge.js';
+import { prepare } from './prepare.js';
+import { commitState } from './state-fields.js';
+import { repoContexts } from './worktrees.js';
+
+/** A backlog whose story's worktrees are cut in each repo of `repos`. */
+async function mergeBacklog(/** @type {string[]} */ repos = ['web']) {
+  const b = await prepareBacklog({ repos });
+  await prepare.run(stepOf(b, 'prepare'), null);
+  return b;
+}
+
+/**
+ * A step context of the story of `b` at the box `box`, whose `recordCommit`
+ * adds to `commits`.
+ * @param {Awaited<ReturnType<typeof prepareBacklog>>} b
+ * @param {string} box
+ * @param {Array<{ repo: string, sha: string }>} [commits]
+ */
+function stepOf(b, box, commits = []) {
+  const ctx = /** @type {any} */ ({ ...b.ctx, id: b.id });
+  return /** @type {any} */ ({
+    ...ctx,
+    type: 'story',
+    box,
+    record: record(b.ctx, b.id),
+    repos: repoContexts(ctx),
+    stage: () => {},
+    commit: b.commit,
+    recordCommit: (/** @type {{ repo: string, sha: string }} */ c) => commits.push(c),
+  });
+}
+
+/** Run the `join` step on the story of `b`; it must succeed. */
+const runJoin = async (/** @type {any} */ b) =>
+  assert.equal(await join.run(stepOf(b, 'merge_unit/join'), null), 'success');
+
+/** Run the `merge` step on the story of `b`. Give its result and the commits it recorded. */
+async function runMerge(/** @type {any} */ b) {
+  /** @type {Array<{ repo: string, sha: string }>} */
+  const commits = [];
+  const result = await merge.run(stepOf(b, 'merge_unit/merge', commits), null);
+  return { result, commits };
+}
+
+/** The story's `state.json` in `b`. */
+const stateOf = (/** @type {any} */ b) =>
+  /** @type {{ joined?: Record<string, string>, merged?: Record<string, string> }} */ (
+    readState(b.ctx, existingItem(b.ctx, b.id))
+  );
+
+/** The commit of `main` on the `origin` of `repo` in `b`. */
+const originMain = (/** @type {any} */ b, /** @type {string} */ repo) =>
+  git(b.origins[repo].path, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0];
+
+test('the merge step is in STEPS, gives success or failure, and takes no with', () => {
+  assert.equal(STEPS.merge, merge);
+  assert.deepEqual(merge.outcomes, ['success', 'failure']);
+  assert.equal(merge.with, null);
+});
+
+test('merge pushes a merge commit of the joined base tip and the branch tip with the tested tree, and records it', async () => {
+  const b = await mergeBacklog(['api', 'web']);
+  const wt = b.worktree('web');
+  commitFile(wt, 'b', 'b\n', 'branch work');
+  b.origins.web.bobPushes('c', 'c\n', 'Bob on main');
+  await runJoin(b);
+  const { joined = {} } = stateOf(b);
+  const tested = git(wt, 'rev-parse', 'HEAD');
+  const api = originMain(b, 'api');
+
+  const { result, commits } = await runMerge(b);
+  assert.equal(result, 'success');
+  const pushed = originMain(b, 'web');
+  assert.equal(git(wt, 'rev-parse', `${pushed}^1`), joined.web);
+  assert.equal(git(wt, 'rev-parse', `${pushed}^2`), tested);
+  assert.equal(git(wt, 'rev-parse', `${pushed}^{tree}`), git(wt, 'rev-parse', `${tested}^{tree}`));
+  assert.equal(git(wt, 'log', '-1', '--format=%s', pushed), `Merge branch '${b.branch}' into main (${b.id})`);
+  // The worktree stays on the tested tip, and api, whose branch tip is its base tip, is skipped.
+  assert.equal(git(wt, 'rev-parse', 'HEAD'), tested);
+  assert.equal(git(wt, 'status', '--porcelain'), '');
+  assert.equal(originMain(b, 'api'), api);
+  assert.deepEqual(stateOf(b).merged, { web: pushed });
+  assert.deepEqual(commits, [{ repo: 'web', sha: pushed }]);
+  assert.equal(git(b.ctx.backlogDir, 'log', '-1', '--format=%s'), `${b.id}: merged`);
+});
+
+test('a repo whose branch tip is its joined base tip is skipped: no push, and an earlier merged entry stays', async () => {
+  const b = await mergeBacklog();
+  await runJoin(b);
+  const earlier = 'e'.repeat(40);
+  await commitState(/** @type {any} */ ({ ...b.ctx, id: b.id, commit: b.commit }), 'merged', () => ({
+    merged: { web: earlier },
+  }));
+  const before = originMain(b, 'web');
+  assert.deepEqual(await runMerge(b), { result: 'success', commits: [] });
+  assert.equal(originMain(b, 'web'), before);
+  assert.deepEqual(stateOf(b).merged, { web: earlier });
+});
+
+test('merge_rejects_every_moved_base_tip: an advanced, deleted or rolled-back base gives failure and stays as it is', async () => {
+  /** @type {Record<string, (b: any, origin: string, tip: string) => void>} */
+  const moves = {
+    advanced: (b) => b.origins.web.bobPushes('d', 'd\n', 'Bob on main again'),
+    deleted: (_b, origin) => git(origin, 'update-ref', '-d', 'refs/heads/main'),
+    'rolled-back': (_b, origin, tip) => git(origin, 'update-ref', 'refs/heads/main', `${tip}^1`),
+  };
+  for (const [name, move] of Object.entries(moves)) {
+    const b = await mergeBacklog();
+    commitFile(b.worktree('web'), 'b', 'b\n', 'branch work');
+    b.origins.web.bobPushes('c', 'c\n', 'Bob on main');
+    await runJoin(b);
+    const origin = git(b.origins.web.path, 'remote', 'get-url', 'origin');
+    move(b, origin, /** @type {string} */ (stateOf(b).joined?.web));
+    const moved = git(origin, 'for-each-ref', '--format=%(objectname)', 'refs/heads/main');
+    assert.deepEqual(await runMerge(b), { result: { outcome: 'failure', note: 'web: main moved' }, commits: [] }, name);
+    assert.equal(git(origin, 'for-each-ref', '--format=%(objectname)', 'refs/heads/main'), moved, name);
+    assert.equal(stateOf(b).merged, undefined, name);
+  }
+});
+
+test('a push that a pre-push hook refuses while the base is unchanged is a crash with the hook stderr', async () => {
+  const b = await mergeBacklog();
+  commitFile(b.worktree('web'), 'b', 'b\n', 'branch work');
+  await runJoin(b);
+  const hooks = joinPath(b.root, 'hooks');
+  mkdirSync(hooks);
+  writeFileSync(joinPath(hooks, 'pre-push'), '#!/bin/sh\necho the hook says no >&2\nexit 1\n', { mode: 0o755 });
+  git(b.origins.web.path, 'config', 'core.hooksPath', hooks);
+  const before = originMain(b, 'web');
+  await assert.rejects(runMerge(b), {
+    message:
+      /^web: git push --force-with-lease=refs\/heads\/main:[0-9a-f]{40} origin [0-9a-f]{40}:refs\/heads\/main: .*the hook says no/s,
+  });
+  assert.equal(originMain(b, 'web'), before);
+  assert.equal(stateOf(b).merged, undefined);
+});
+
+test('a branch tip that does not contain the joined base tip, and a repo with no joined entry, are crashes that name the repo', async () => {
+  const b = await mergeBacklog();
+  const wt = b.worktree('web');
+  commitFile(wt, 'b', 'b\n', 'branch work');
+  await assert.rejects(runMerge(b), { message: 'web: no joined base tip; merge runs after join' });
+
+  const work = git(wt, 'rev-parse', 'HEAD');
+  b.origins.web.bobPushes('c', 'c\n', 'Bob on main');
+  await runJoin(b);
+  const { joined = {} } = stateOf(b);
+  git(wt, 'reset', '-q', '--hard', work);
+  await assert.rejects(runMerge(b), {
+    message: `web: the branch tip ${work} does not contain the joined base tip ${joined.web}`,
+  });
+  assert.equal(originMain(b, 'web'), joined.web);
+});
+
+test('with two repos, when the second base moved, the first merged entry is committed before the failure', async () => {
+  const b = await mergeBacklog(['api', 'web']);
+  commitFile(b.worktree('api'), 'b', 'b\n', 'api work');
+  commitFile(b.worktree('web'), 'b', 'b\n', 'web work');
+  await runJoin(b);
+  b.origins.web.bobPushes('c', 'c\n', 'Bob on main');
+  const { result, commits } = await runMerge(b);
+  assert.deepEqual(result, { outcome: 'failure', note: 'web: main moved' });
+  const api = originMain(b, 'api');
+  assert.deepEqual(commits, [{ repo: 'api', sha: api }]);
+  assert.deepEqual(stateOf(b).merged, { api });
+  assert.equal(git(b.ctx.backlogDir, 'log', '-1', '--format=%s'), `${b.id}: merged`);
+});

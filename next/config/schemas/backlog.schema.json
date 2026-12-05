@@ -16,6 +16,10 @@
       "minLength": 1,
       "description": "A key of a repo entry, which its layer brings into the scope of that repo: the repo's main checkout, as a path relative to the backlog root (F-143 Decision A2). `bl` reads it from the merged `repos` map (`repoPaths`)."
     },
+    "deployable": {
+      "type": "boolean",
+      "description": "A key of a repo entry, with no default, which its layer brings into the scope of that repo: whether the repo is deployable (D-491). The `release` step lists only the deployable repos in the release manifest (F-183, \"`release`\")."
+    },
     "color_scheme": {
       "type": "string",
       "description": "The name of the color scheme: `bl` uses `config/color-schemes/<color_scheme>.yaml` (views.md, D-473; F-138 D2)."
@@ -42,9 +46,10 @@
       },
       "additionalProperties": {
         "type": "object",
-        "required": ["path"],
+        "required": ["path", "deployable"],
         "properties": {
           "path": { "$ref": "#/properties/path" },
+          "deployable": { "$ref": "#/properties/deployable" },
           "plugin_registry": { "$ref": "#/$defs/RepoPluginRegistry" }
         }
       }

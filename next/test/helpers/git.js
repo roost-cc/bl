@@ -7,6 +7,7 @@
  * `tempRepo` for a repo context (F-141 D6).
  */
 
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -151,4 +152,25 @@ export function tempRepo(name, unit) {
   git(path, 'add', 'a');
   git(path, 'commit', '-q', '-m', 'a');
   return { repo: name, repo_path: path, worktree_path: path, branch: 'main', base: 'main' };
+}
+
+/**
+ * A repo context of `tempRepo` whose branch `work` merges `main` and stops with a conflict in the
+ * file `a`, and `joined`, which maps the repo to the base tip B that the merge took in (F-183).
+ * `main` already holds the line `<<<<<<< old` in the file `kept`, so the branch did not add it.
+ * @param {string} name  the context's `repo`
+ */
+export function conflictedMerge(name) {
+  const repo = tempRepo(name);
+  const cwd = repo.worktree_path;
+  commitFile(cwd, 'kept', '<<<<<<< old\n', 'kept');
+  git(cwd, 'checkout', '-q', '-b', 'work');
+  commitFile(cwd, 'a', 'work\n', 'work');
+  git(cwd, 'checkout', '-q', 'main');
+  commitFile(cwd, 'a', 'base\n', 'base');
+  const tip = git(cwd, 'rev-parse', 'HEAD');
+  git(cwd, 'checkout', '-q', 'work');
+  assert.throws(() => git(cwd, 'merge', '-q', '-m', 'join', 'main'));
+  assert.notEqual(git(cwd, 'ls-files', '-u'), '', 'the merge stops with a conflict');
+  return { repo: { ...repo, branch: 'work' }, cwd, joined: { [name]: tip } };
 }
