@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { record } from '../store/record.js';
+import { storeWrite } from '../store/write.js';
 import { withEnv } from '../test/helpers/env.js';
 import { commitFile, git } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
@@ -197,6 +198,43 @@ test('a refusing hook gives failure and one change.md block, and the remote does
   const last = blocks[0].slice(blocks[0].indexOf('Last 80 lines:'));
   assert.equal(last.split('\n').length, 80 + 4);
   assert.match(last, /\n100\nError: the hook refused\n```$/);
+});
+
+test("a hook that refuses in the second repo keeps the first repo's change; a skipped repo keeps its recorded change", async () => {
+  const b = await forgeBacklog(['api', 'web']);
+  // The hook refuses only in the worktree of web.
+  const hook = join(b.root, 'hooks', 'pre-push');
+  const onlyWeb = 'test "${PWD##*/}" != web';
+  writeFileSync(hook, readFileSync(hook, 'utf8').replace(`test ! -e ${join(b.root, 'refuse')}`, onlyWeb));
+  commitFile(b.worktree('api'), 'b', 'b\n', 'b');
+  commitFile(b.worktree('web'), 'b', 'b\n', 'b');
+  const refused = await runOpenPr(b);
+  assert.deepEqual(refused.result, { outcome: 'failure', note: 'web: the pre-push hook exited 1' });
+  assert.equal(refused.blocks.length, 1);
+  assert.match(refused.blocks[0], /^## deliver\/open_pr: web\n/);
+  assert.deepEqual(refused.states, [
+    { id: b.id, state: { changes: { api: { number: 7, url: 'https://forge/api/7' } } } },
+  ]);
+  assert.equal(remoteSha(b, 'api'), localSha(b, 'api'));
+  assert.equal(remoteSha(b, 'web'), '');
+
+  // With api's change in state.json and only web ahead, the step stages both.
+  await storeWrite(b.ctx, { message: 'chore: api change' }, (w) => [
+    w.state(b.id, { status: 'draft', run: 'idle', changes: { api: { number: 3, url: 'https://forge/api/3' } } }),
+  ]);
+  git(b.worktree('api'), 'push', '-q', 'origin', `${b.branch}:main`);
+  git(b.worktree('api'), 'fetch', '-q', 'origin');
+  writeFileSync(hook, readFileSync(hook, 'utf8').replace(onlyWeb, 'true'));
+  const merged = await runOpenPr(b);
+  assert.equal(merged.result, 'success');
+  assert.deepEqual(merged.states, [
+    {
+      id: b.id,
+      state: {
+        changes: { api: { number: 3, url: 'https://forge/api/3' }, web: { number: 7, url: 'https://forge/web/7' } },
+      },
+    },
+  ]);
 });
 
 test('change.open runs when change.find lists none, and no change after it is a crash', async () => {
