@@ -116,18 +116,25 @@ test('a repo whose branch tip is its joined base tip is skipped: no push, and an
   assert.deepEqual(stateOf(b).merged, { web: earlier });
 });
 
-test('a base that moved since join gives failure with the note, and leaves the base on origin as it is', async () => {
-  const b = await mergeBacklog();
-  commitFile(b.worktree('web'), 'b', 'b\n', 'branch work');
-  await runJoin(b);
-  b.origins.web.bobPushes('c', 'c\n', 'Bob on main');
-  const moved = originMain(b, 'web');
-  assert.deepEqual(await runMerge(b), {
-    result: { outcome: 'failure', note: 'web: main moved' },
-    commits: [],
-  });
-  assert.equal(originMain(b, 'web'), moved);
-  assert.equal(stateOf(b).merged, undefined);
+test('merge_rejects_every_moved_base_tip: an advanced, deleted or rolled-back base gives failure and stays as it is', async () => {
+  /** @type {Record<string, (b: any, origin: string, tip: string) => void>} */
+  const moves = {
+    advanced: (b) => b.origins.web.bobPushes('d', 'd\n', 'Bob on main again'),
+    deleted: (_b, origin) => git(origin, 'update-ref', '-d', 'refs/heads/main'),
+    'rolled-back': (_b, origin, tip) => git(origin, 'update-ref', 'refs/heads/main', `${tip}^1`),
+  };
+  for (const [name, move] of Object.entries(moves)) {
+    const b = await mergeBacklog();
+    commitFile(b.worktree('web'), 'b', 'b\n', 'branch work');
+    b.origins.web.bobPushes('c', 'c\n', 'Bob on main');
+    await runJoin(b);
+    const origin = git(b.origins.web.path, 'remote', 'get-url', 'origin');
+    move(b, origin, /** @type {string} */ (stateOf(b).joined?.web));
+    const moved = git(origin, 'for-each-ref', '--format=%(objectname)', 'refs/heads/main');
+    assert.deepEqual(await runMerge(b), { result: { outcome: 'failure', note: 'web: main moved' }, commits: [] }, name);
+    assert.equal(git(origin, 'for-each-ref', '--format=%(objectname)', 'refs/heads/main'), moved, name);
+    assert.equal(stateOf(b).merged, undefined, name);
+  }
 });
 
 test('a push that a pre-push hook refuses while the base is unchanged is a crash with the hook stderr', async () => {
@@ -140,7 +147,8 @@ test('a push that a pre-push hook refuses while the base is unchanged is a crash
   git(b.origins.web.path, 'config', 'core.hooksPath', hooks);
   const before = originMain(b, 'web');
   await assert.rejects(runMerge(b), {
-    message: /^web: git push origin [0-9a-f]{40}:refs\/heads\/main: .*the hook says no/s,
+    message:
+      /^web: git push --force-with-lease=refs\/heads\/main:[0-9a-f]{40} origin [0-9a-f]{40}:refs\/heads\/main: .*the hook says no/s,
   });
   assert.equal(originMain(b, 'web'), before);
   assert.equal(stateOf(b).merged, undefined);

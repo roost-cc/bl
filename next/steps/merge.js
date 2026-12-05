@@ -15,14 +15,17 @@
  * 4. makes the merge commit M from T's tree with the parents B and T
  *    (`git commit-tree`), so M's tree is the tested tree and the worktree
  *    does not change;
- * 5. pushes M to the base on `origin`. When git takes the push, the step
+ * 5. pushes M to the base on `origin` only while the base there is B
+ *    (`--force-with-lease`): a fast-forward check alone lets a push through
+ *    when the base was deleted or rolled back. When git takes the push, the step
  *    commits `merged[repo] = M` in the item's `state.json` at once
  *    (`commitState`), for `release`, and adds M to the invocation's commits.
  *    When git refuses it, the step reads the base on `origin`: a tip other
  *    than B means that the base moved, and gives `failure`.
  *
  * - `success`: every repo was pushed or skipped.
- * - `failure`: a base moved since `join`; the note is `<repo>: <base> moved`.
+ * - `failure`: a base moved, was deleted or was rolled back since `join`; the
+ *   note is `<repo>: <base> moved`.
  *   The flow goes back to `join`.
  * - Crashes: a repo with no `joined` entry, a branch tip that does not
  *   contain B, and a push that git refuses while the base is still B (a
@@ -55,7 +58,8 @@ export const merge = Object.freeze({
       }
       const message = `Merge branch '${branch}' into ${base} (${ctx.id})`;
       const merged = gitIn(repo, cwd, ['commit-tree', `${head}^{tree}`, '-p', tip, '-p', head, '-m', message]);
-      const args = ['push', 'origin', `${merged}:refs/heads/${base}`];
+      // The lease: a base that moved, a deleted base and a rolled-back base all refuse the push.
+      const args = ['push', `--force-with-lease=refs/heads/${base}:${tip}`, 'origin', `${merged}:refs/heads/${base}`];
       const pushed = git(cwd, args);
       if (pushed.error || pushed.status !== 0) {
         const [remote = ''] = gitIn(repo, cwd, ['ls-remote', 'origin', `refs/heads/${base}`]).split(/\s/);
