@@ -29,7 +29,7 @@
  *   again, which keeps the tags left and completes the rest.
  */
 
-import { exitStatus, git } from '../lib/child.js';
+import { gitTry } from '../lib/child.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { CHANGE } from '../store/record.js';
@@ -37,23 +37,6 @@ import { now } from '../store/write.js';
 import { repoPaths } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
-/** @typedef {{ status: number, stdout: string, stderr: string }} GitResult */
-
-/**
- * `git <args>` in `cwd`, whose failure is an outcome: its exit status (127
- * when git could not start), stdout and stderr.
- * @param {string} cwd
- * @param {string[]} args
- * @returns {GitResult}
- */
-function gitTry(cwd, args) {
-  const r = git(cwd, args);
-  return {
-    status: exitStatus(r),
-    stdout: String(r.stdout ?? ''),
-    stderr: String(r.stderr ?? r.error?.message ?? ''),
-  };
-}
 
 /**
  * The commit of the default branch of `origin` of the main checkout
@@ -64,7 +47,7 @@ function gitTry(cwd, args) {
 function originHead(repo_path) {
   const remote = gitTry(repo_path, ['ls-remote', 'origin', 'HEAD']);
   const out = remote.stdout.trim();
-  if (remote.status !== 0) return { error: `origin unreadable (${remote.stderr.trim() || 'git ls-remote failed'})` };
+  if (remote.code !== 0) return { error: `origin unreadable (${remote.stderr.trim() || 'git ls-remote failed'})` };
   const m = /^([0-9a-f]{40}|[0-9a-f]{64})\tHEAD$/.exec(out);
   return m ? { commit: m[1] } : { error: `origin has no single HEAD commit (got ${JSON.stringify(out)})` };
 }
@@ -96,11 +79,11 @@ export function tagRepos(repos, tag, message) {
     for (const r of pushed) {
       const lease = `--force-with-lease=refs/tags/${tag}:${r.object}`;
       const d = gitTry(r.repo_path, ['push', lease, 'origin', `:refs/tags/${tag}`]);
-      if (d.status !== 0) left.push(`${r.repo} remote (${d.stderr.trim()})`);
+      if (d.code !== 0) left.push(`${r.repo} remote (${d.stderr.trim()})`);
     }
     for (const r of repos.filter((x) => made.has(x.repo))) {
       const d = gitTry(r.repo_path, ['update-ref', '-d', `refs/tags/${tag}`, /** @type {string} */ (made.get(r.repo))]);
-      if (d.status !== 0) left.push(`${r.repo} local (${d.stderr.trim()})`);
+      if (d.code !== 0) left.push(`${r.repo} local (${d.stderr.trim()})`);
     }
     return /** @type {const} */ ({
       ok: false,
@@ -109,32 +92,32 @@ export function tagRepos(repos, tag, message) {
   };
   for (const r of repos) {
     const want = gitTry(r.repo_path, ['rev-parse', '--verify', `${r.commit}^{commit}`]);
-    if (want.status !== 0) return fail(`${r.repo}: ${r.commit} is not a commit`);
+    if (want.code !== 0) return fail(`${r.repo}: ${r.commit} is not a commit`);
     const have = gitTry(r.repo_path, ['rev-parse', '-q', '--verify', `refs/tags/${tag}^{commit}`]);
-    if (have.status === 0) {
+    if (have.code === 0) {
       if (have.stdout.trim() !== want.stdout.trim()) {
         return fail(`${r.repo}: tag ${tag} already names ${have.stdout.trim().slice(0, 12)}, not ${r.commit}`);
       }
       continue;
     }
     const t = gitTry(r.repo_path, ['tag', '-a', tag, want.stdout.trim(), ...msgArgs]);
-    if (t.status !== 0) return fail(`${r.repo}: git tag ${tag} failed: ${t.stderr.trim()}`);
+    if (t.code !== 0) return fail(`${r.repo}: git tag ${tag} failed: ${t.stderr.trim()}`);
     const o = gitTry(r.repo_path, ['rev-parse', '-q', '--verify', `refs/tags/${tag}`]);
-    if (o.status !== 0) return fail(`${r.repo}: tag ${tag} is gone after git tag`);
+    if (o.code !== 0) return fail(`${r.repo}: tag ${tag} is gone after git tag`);
     made.set(r.repo, o.stdout.trim());
   }
   // Which remotes already have the tag (an earlier run's): a take-back never deletes those.
   const onRemote = new Set();
   for (const r of repos) {
     const l = gitTry(r.repo_path, ['ls-remote', 'origin', `refs/tags/${tag}`]);
-    if (l.status !== 0) return fail(`${r.repo}: git ls-remote origin failed: ${l.stderr.trim()}`);
+    if (l.code !== 0) return fail(`${r.repo}: git ls-remote origin failed: ${l.stderr.trim()}`);
     if (l.stdout.trim()) onRemote.add(r.repo);
   }
   for (const r of repos) {
     const obj = gitTry(r.repo_path, ['rev-parse', '-q', '--verify', `refs/tags/${tag}`]);
-    if (obj.status !== 0) return fail(`${r.repo}: tag ${tag} is gone before its push`);
+    if (obj.code !== 0) return fail(`${r.repo}: tag ${tag} is gone before its push`);
     const p = gitTry(r.repo_path, ['push', 'origin', `refs/tags/${tag}`]);
-    if (p.status !== 0) return fail(`${r.repo}: git push of tag ${tag} failed: ${p.stderr.trim()}`);
+    if (p.code !== 0) return fail(`${r.repo}: git push of tag ${tag} failed: ${p.stderr.trim()}`);
     if (!onRemote.has(r.repo)) pushed.push({ ...r, object: obj.stdout.trim() });
   }
   return { ok: true };

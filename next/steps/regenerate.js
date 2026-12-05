@@ -5,13 +5,13 @@
  *
  * Carried from `src/regenerate.js` (carry-over.md: adapt). Each definition
  * of `bl.regenerate` holds its command under `regenerate` and its globs under
- * `paths`. Each git step runs `git()` with an argument list, so no path goes
+ * `paths`. Each git step runs `gitTry()` with an argument list, so no path goes
  * through a shell; the command runs through `runPlugin` with the stage view.
  */
 
 import { rmSync } from 'fs';
 import { join, matchesGlob } from 'path';
-import { exitStatus, git } from '../lib/child.js';
+import { gitTry } from '../lib/child.js';
 import { runPlugin } from './plugin.js';
 import { stageDefinitions, stageView } from './stage.js';
 
@@ -49,11 +49,8 @@ export function pathMatches(file, globs) {
  * @returns {{ stdout: string, failed: { command: string, ran: Ran } | null }}
  */
 function gitStep(cwd, args) {
-  const r = git(cwd, ['--literal-pathspecs', ...args]);
-  const stdout = String(r.stdout ?? '');
-  if (!r.error && r.status === 0) return { stdout, failed: null };
-  const ran = { stdout, stderr: String(r.stderr ?? r.error?.message ?? ''), code: exitStatus(r) };
-  return { stdout, failed: { command: `git ${args.join(' ')}`, ran } };
+  const ran = gitTry(cwd, ['--literal-pathspecs', ...args]);
+  return { stdout: ran.stdout, failed: ran.code === 0 ? null : { command: `git ${args.join(' ')}`, ran } };
 }
 
 /**
