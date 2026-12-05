@@ -75,6 +75,16 @@ test("snapshot gives each repo's HEAD, status and a hash of its uncommitted cont
   assert.notEqual(taken[0].content, taken[1].content);
 });
 
+test('snapshot gives a repo whose worktree is gone no HEAD, status or content, and does not throw (F-183 Decision A4)', () => {
+  const a = tempRepo('a');
+  const gone = tempRepo('gone');
+  rmSync(gone.worktree_path, { recursive: true });
+  const taken = snapshot([a, gone]);
+  assert.equal(taken[0].head, git(a.worktree_path, 'rev-parse', 'HEAD'));
+  assert.deepEqual(taken[1], { repo: 'gone', head: null, status: '', content: '' });
+  assert.equal(changed(taken, [a, gone]), false);
+});
+
 test('changed_detects_content_edits_with_stable_git_status', () => {
   /** Each row: a setup before the snapshot, and an edit after it that leaves `git status` as it was. */
   const rows = [

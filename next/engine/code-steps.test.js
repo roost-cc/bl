@@ -4,7 +4,7 @@
 // because only engine/ may import the runner (the layer rule, F-135 D3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, realpathSync } from 'fs';
+import { existsSync, readFileSync, realpathSync, rmSync } from 'fs';
 import { join } from 'path';
 import { STEPS } from '../steps/index.js';
 import { shopSteps } from '../steps/shop.js';
@@ -580,6 +580,46 @@ test('bl-next run on a loose story goes from prepare through join to merge, and 
   assert.deepEqual(state.merged, { web: pushed });
   const log = readFileSync(join(path, 'log.jsonl'), 'utf8').trim().split('\n');
   assert.deepEqual(JSON.parse(/** @type {string} */ (log.at(-1))).commits, [{ repo: 'web', sha: pushed }]);
+});
+
+// ---- cleanup (F-183, "`cleanup`", Decision A4) ----
+
+test('bl-next run starts a cleanup box on a story whose worktree is gone, and the next box runs with no bases', async () => {
+  const flow = [
+    'flows:',
+    '  story:',
+    '    initial: draft',
+    '    statuses: { draft: {}, done: {} }',
+    '    entries:',
+    '      run: { from: [draft], start: first }',
+    '    steps:',
+    '      first: { use: prepare, success: gone }',
+    '      gone: { use: remove_worktrees, success: cleaning }',
+    '      cleaning: { use: cleanup, success: after }',
+    '      after: { use: succeed, success: { status: done, next: stop } }',
+    '',
+  ].join('\n');
+  // The worktrees that an earlier, crashed cleanup removed: the runner snapshots them before `cleaning`.
+  const remove_worktrees = {
+    outcomes: ['success'],
+    with: null,
+    run: (/** @type {any} */ step) => {
+      for (const { worktree_path: wt } of step.repos) rmSync(wt, { recursive: true });
+      return 'success';
+    },
+  };
+  const catalogue = { ...CATALOGUE, remove_worktrees };
+  const { ctx, id, origins, branch, root } = await prepareBacklog({
+    flows: { 'story.yaml': flow },
+    catalogue,
+    stages: ['bl.cleanup: none'],
+  });
+  const result = await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.equal(git(origins.web.path, 'branch', '--list', branch), '');
+  assert.equal(existsSync(join(root, 'worktrees', branch)), false);
+  const state = JSON.parse(readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json'), 'utf8'));
+  assert.equal(Object.hasOwn(state, 'bases'), false);
 });
 
 test('a prepare box takes an optional base, and no other key', async () => {

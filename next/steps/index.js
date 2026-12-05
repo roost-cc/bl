@@ -14,6 +14,7 @@
 
 import { agent } from './agent.js';
 import { assertStep, succeed } from './simple.js';
+import { cleanup } from './cleanup.js';
 import { increment } from './increment.js';
 import { join } from './join.js';
 import { merge } from './merge.js';
@@ -103,4 +104,5 @@ export const STEPS = Object.freeze({
   join,
   merge,
   release,
+  cleanup,
 });

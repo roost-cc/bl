@@ -12,7 +12,8 @@
  *     name, on the item's branch (`branchOf`). An item that has not run
  *     `prepare` has no `bases`, and so no repo contexts.
  *   - `snapshot(repos)` gives each repo's `HEAD`, `git status --porcelain`
- *     and a hash of its uncommitted content.
+ *     and a hash of its uncommitted content; a worktree that is gone has none
+ *     (F-183 Decision A4).
  *   - `changed(before, repos)` is true when a repo's `HEAD`, status or content
  *     differs from the snapshot `before`; `clean(repos)` is true when no repo has an
  *     uncommitted change.
@@ -40,8 +41,8 @@ import { branchOf, existingItem } from '../store/items.js';
 /**
  * @typedef {import('../store/items.js').StoreContext} StoreContext
  * @typedef {import('./stage.js').RepoContext} RepoContext
- * @typedef {{ repo: string, head: string, status: string, content: string }} RepoSnapshot  one repo's state;
- *   `content` is the hash of its uncommitted content (`contentOf`)
+ * @typedef {{ repo: string, head: string|null, status: string, content: string }} RepoSnapshot  one repo's state;
+ *   `content` is the hash of its uncommitted content (`contentOf`); `head` is `null` when the worktree is gone
  */
 
 /** The rule of a repo name in `backlog.yaml`'s `repos`: one path segment, not `.` or `..`. */
@@ -172,17 +173,23 @@ function contentOf(cwd) {
 }
 
 /**
- * Each repo's `HEAD`, status and uncommitted content.
+ * Each repo's `HEAD`, status and uncommitted content. A repo whose worktree is
+ * gone has the `HEAD` `null` and an empty status and content (F-183 Decision
+ * A4): a `cleanup` that crashed after it removed a worktree still runs again.
  * @param {readonly RepoContext[]} repos
  * @returns {RepoSnapshot[]}
  */
 export const snapshot = (repos) =>
-  repos.map((repo) => ({
-    repo: repo.repo,
-    head: gitOut(repo.worktree_path, ['rev-parse', 'HEAD']),
-    status: statusOf(repo),
-    content: contentOf(repo.worktree_path),
-  }));
+  repos.map((repo) =>
+    existsSync(repo.worktree_path)
+      ? {
+          repo: repo.repo,
+          head: gitOut(repo.worktree_path, ['rev-parse', 'HEAD']),
+          status: statusOf(repo),
+          content: contentOf(repo.worktree_path),
+        }
+      : { repo: repo.repo, head: null, status: '', content: '' },
+  );
 
 /**
  * Whether a repo of `repos` has a `HEAD`, a status or an uncommitted content
