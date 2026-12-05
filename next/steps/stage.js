@@ -37,13 +37,40 @@ import { commandView } from './view.js';
  *   exist, or a definition holds no command under the stage's key (`stageFaults` reports these at start)
  */
 export function stageDefinitions(config, repo, stage) {
+  const stages = definedStages(config, repo, stage);
+  const resolved = resolveStage(stages, stage);
+  if ('problem' in resolved) throw new Error(`repo '${repo}' ${resolved.problem}`);
+  return resolved.definitions;
+}
+
+/**
+ * The group stage `stage` for `repo`, over the repo's layers: its map of
+ * command name to command, as the schema checked it (`bl.change`, D-79).
+ * `stageDefinitions` is the reader of a single-command stage.
+ * @param {import('../config/load.js').Configuration} config
+ * @param {string} repo
+ * @param {string} stage  a group's `bl.` name, for example `bl.change`
+ * @returns {Record<string, string>}  for example `change.find` → its command
+ * @throws {Error} when the repo has no definition for the stage
+ */
+export function stageGroup(config, repo, stage) {
+  return /** @type {Record<string, string>} */ (definedStages(config, repo, stage)[stage]);
+}
+
+/**
+ * The stages of `repo`, which define `stage`.
+ * @param {import('../config/load.js').Configuration} config
+ * @param {string} repo
+ * @param {string} stage
+ * @returns {Record<string, unknown>}
+ * @throws {Error} when the repo has no definition for the stage
+ */
+function definedStages(config, repo, stage) {
   const stages = config.scope(repo)?.plugin_registry?.stages ?? {};
   if (stages[stage] === undefined) {
     throw new Error(`repo '${repo}' has no definition for the stage '${stage}' (steps.md, "Plugins")`);
   }
-  const resolved = resolveStage(stages, stage);
-  if ('problem' in resolved) throw new Error(`repo '${repo}' ${resolved.problem}`);
-  return resolved.definitions;
+  return stages;
 }
 
 /** Whether `value` is the command of `stage`: a map of scope to command for `bl.test`, else a command. */

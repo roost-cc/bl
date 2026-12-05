@@ -13,7 +13,7 @@ import { fixture, load } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { runBacklogStage, runStage, stageDefinitions, stageFaults } from './stage.js';
+import { runBacklogStage, runStage, stageDefinitions, stageFaults, stageGroup } from './stage.js';
 
 /** The uTop sample's repos and stages (`utop-backlog/backlog.yaml`), and three repos that patch them. */
 const REGISTRY = [
@@ -65,6 +65,33 @@ test('a stage with no definition at the top level or the repo entry throws an er
   );
   assert.throws(() => stageDefinitions(numeric, 'r', 'bl.cleanup'), {
     message: "repo 'r' stage 'bl.cleanup' has no command under 'cleanup' in 'bl.cleanup'",
+  });
+});
+
+test("stageGroup gives a group stage's map of commands, a repo's own over the top level's, and a missing one throws", () => {
+  const group = (/** @type {string} */ find) =>
+    `{ change.open: open, change.find: ${find}, change.describe: describe, change.close: close }`;
+  const c = load(
+    fixture({
+      'backlog/backlog.yaml': [
+        'color_scheme: mocha',
+        'language: en',
+        `repos: { top: {}, own: { plugin_registry: { stages: { bl.change: ${group('own-find')} } } } }`,
+        `plugin_registry: { stages: { bl.change: ${group('top-find')} } }`,
+        '',
+      ].join('\n'),
+    }),
+  );
+  const commands = (/** @type {string} */ find) => ({
+    'change.open': 'open',
+    'change.find': find,
+    'change.describe': 'describe',
+    'change.close': 'close',
+  });
+  assert.deepEqual(stageGroup(c, 'top', 'bl.change'), commands('top-find'));
+  assert.deepEqual(stageGroup(c, 'own', 'bl.change'), commands('own-find'));
+  assert.throws(() => stageGroup(config(), 'utop', 'bl.change'), {
+    message: /^repo 'utop' has no definition for the stage 'bl\.change'/,
   });
 });
 
