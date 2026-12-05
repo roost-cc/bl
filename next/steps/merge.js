@@ -80,13 +80,9 @@ export const merge = Object.freeze({
         // or this one's when git reported a push failed that `origin` took. Later commits can sit on top of it, so
         // the step fetches the base and looks at every commit after B (Decision A8). The search ends at what the
         // fetch got (`FETCH_HEAD`), not at the `ls-remote` tip, which can be rewritten before the fetch.
+        if (remote) gitIn(repo, cwd, ['fetch', 'origin', base]);
         const own = `${gitIn(repo, cwd, ['rev-parse', `${head}^{tree}`])} ${tip} ${head}`;
-        /** @type {string[]} */
-        let lines = [];
-        if (remote) {
-          gitIn(repo, cwd, ['fetch', 'origin', base]);
-          lines = gitIn(repo, cwd, ['log', '--format=%H %T %P', `${tip}..FETCH_HEAD`]).split('\n');
-        }
+        const lines = remote ? gitIn(repo, cwd, ['log', '--format=%H %T %P', `${tip}..FETCH_HEAD`]).split('\n') : [];
         const found = lines.find((line) => line.slice(line.indexOf(' ') + 1) === own);
         if (!found) return { outcome: 'failure', note: `${repo}: ${base} moved` };
         landed = found.slice(0, found.indexOf(' '));
