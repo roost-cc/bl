@@ -22,12 +22,13 @@ import { stageDefinitions, stageView } from './stage.js';
 
 // Node's `path.matchesGlob` has no `dot` option: `*` and `**` skip a segment
 // that starts with a dot. A definition's `**` must cover `.github/…` too, so
-// both sides swap a segment's leading dot for a byte no path holds.
-const DOT = '\u0001';
+// both sides put one character before every segment, and no segment starts
+// with a dot. The same prefix on every segment keeps distinct names distinct;
+// a `**` segment keeps its meaning without one.
 const undot = (/** @type {string} */ s) =>
   s
     .split('/')
-    .map((seg) => (seg.startsWith('.') ? DOT + seg.slice(1) : seg))
+    .map((seg) => (seg === '' || seg === '**' ? seg : `_${seg}`))
     .join('/');
 
 /**

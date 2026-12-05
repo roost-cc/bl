@@ -91,6 +91,30 @@ test('pathMatches matches a glob, dotfiles included, and only string globs of a 
   assert.equal(pathMatches('gen.lock', [7]), false);
 });
 
+test('pathMatches_distinguishes_dot_and_control_character: no name or glob stands in for another', () => {
+  /** @type {Array<[string, string, boolean]>} file, glob, match */
+  const cases = [
+    ['\u0001x', '.x', false],
+    ['.x', '\u0001x', false],
+    ['d/\u0001x.lock', 'd/.x.lock', false],
+    ['d/.x.lock', 'd/\u0001x.lock', false],
+    ['\u0001x', '\u0001x', true],
+    ['.x', '.x', true],
+    ['.x', '*', true],
+    ['\u0001x', '*', true],
+    ['.x', '?x', true],
+    ['_x', 'x', false],
+    ['x', '_x', false],
+    ['.github/workflows/ci.yml', '.github/**', true],
+    ['a/.b/c.lock', 'a/**/*.lock', true],
+    ['a/b/c', 'a/*', false],
+    ['src/.bar', 'src/{foo,.bar}', true],
+  ];
+  for (const [file, glob, match] of cases) {
+    assert.equal(pathMatches(file, [glob]), match, `${JSON.stringify(file)} ${JSON.stringify(glob)}`);
+  }
+});
+
 test('every conflict and output state is regenerated and staged from the branch side, or left to merge', async () => {
   const cases = [
     {
