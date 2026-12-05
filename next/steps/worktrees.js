@@ -16,6 +16,8 @@
  *   - `changed(before, repos)` is true when a repo's `HEAD`, status or content
  *     differs from the snapshot `before`; `clean(repos)` is true when no repo has an
  *     uncommitted change.
+ *   - `gitIn(repo, cwd, args)` runs a git command that must succeed in a repo,
+ *     and names the repo when it fails.
  *
  * The runner takes a snapshot before each step, and the `agent` step takes it
  * again after `bl.pre-agent` (F-143 Decision A4). `worktree_unchanged()` and
@@ -81,6 +83,23 @@ export function repoContexts(ctx) {
   return Object.keys(bases)
     .sort()
     .map((repo) => repoContext(ctx, repo, branch, bases[repo]));
+}
+
+/**
+ * The git command `args` in `cwd`, which must succeed: its trimmed stdout;
+ * else an error that names the repo `repo` and the command. The steps that
+ * run git in a repo (`prepare`, `open_pr`) use it.
+ * @param {string} repo
+ * @param {string} cwd
+ * @param {string[]} args
+ * @returns {string}
+ */
+export function gitIn(repo, cwd, args) {
+  try {
+    return gitOut(cwd, args);
+  } catch (error) {
+    throw new Error(`${repo}: git ${args.join(' ')}: ${/** @type {Error} */ (error).message}`);
+  }
 }
 
 /** The `git status --porcelain` of the worktree `cwd`. */

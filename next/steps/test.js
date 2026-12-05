@@ -15,9 +15,8 @@
  *   fault), and a test tool that is missing or cannot start (`runPlugin`).
  */
 
-import { failureSummary } from './command-output.js';
 import { runPlugin } from './plugin.js';
-import { stageDefinitions, stageView } from './stage.js';
+import { stageDefinitions, stageFailureSummary, stageView } from './stage.js';
 
 /** @typedef {import('./index.js').Step} Step */
 
@@ -41,11 +40,7 @@ export const test = Object.freeze({
         if (command === 'none') continue;
         const ran = await runPlugin(ctx, command, stageView(ctx, repoContext), worktree_path);
         if (ran.outcome === 'success') continue;
-        if (ran.stdout) process.stderr.write(ran.stdout);
-        const output = `${ran.stdout}${ran.stderr}`;
-        const block = failureSummary({ box: ctx.box, repo, command, code: ran.code, output });
-        const unit = /** @type {string} */ (ctx.record.unit);
-        ctx.stage((/** @type {import('../store/write.js').Writer} */ w) => w.change(unit, block));
+        stageFailureSummary(ctx, repo, command, ran);
         return { outcome: 'failure', note: `${repo}: the ${scope} tests exited ${ran.code}` };
       }
     }

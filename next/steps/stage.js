@@ -11,6 +11,7 @@
 import { attribute } from '../config/check.js';
 import { isMapping, pointerToken } from '../config/files.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
+import { failureSummary } from './command-output.js';
 import { runPlugin } from './plugin.js';
 import { commandView } from './view.js';
 
@@ -164,6 +165,24 @@ export function stageFaults(config) {
 export function stageView(ctx, repoContext) {
   const base = commandView(ctx, repoContext);
   return { ...base, change: /** @type {any} */ (base.changes)?.[repoContext.repo] };
+}
+
+/**
+ * Stage the `failureSummary` block of the failed command `command` in the
+ * work unit's `change.md`, and write the command's stdout to `bl`'s stderr
+ * (`runPlugin` wrote its stderr there already). The `test` step's failing
+ * test command and the `open_pr` step's refusing pre-push hook use it.
+ * @param {import('./index.js').StepContext} ctx
+ * @param {string} repo
+ * @param {string} command  the command as the configuration writes it
+ * @param {{ stdout: string, stderr: string, code: number }} ran  what `runPlugin` gave
+ */
+export function stageFailureSummary(ctx, repo, command, ran) {
+  if (ran.stdout) process.stderr.write(ran.stdout);
+  const output = `${ran.stdout}${ran.stderr}`;
+  const block = failureSummary({ box: ctx.box, repo, command, code: ran.code, output });
+  const unit = /** @type {string} */ (ctx.record.unit);
+  ctx.stage((/** @type {import('../store/write.js').Writer} */ w) => w.change(unit, block));
 }
 
 /**

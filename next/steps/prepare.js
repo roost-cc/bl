@@ -25,32 +25,17 @@
  * not end is removed, so the next `prepare` makes it again; the branch stays.
  */
 
-import { git, gitOut } from '../lib/child.js';
+import { git } from '../lib/child.js';
 import { realOrResolved } from '../lib/real-path.js';
 import { findExistingWorktree, prepareWorktreeOnce } from '../lib/worktree.js';
 import { branchOf, existingItem } from '../store/items.js';
 import { itemRepos } from '../store/record.js';
 import { runStageOrCrash } from './stage.js';
-import { repoContext, repoPaths } from './worktrees.js';
+import { gitIn, repoContext, repoPaths } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 /** @typedef {import('./index.js').StepContext} StepContext */
 /** @typedef {import('./stage.js').RepoContext} RepoContext */
-
-/**
- * The git command `args` in `cwd`, which must succeed; else an error that
- * names the repo `repo` and the command.
- * @param {string} repo
- * @param {string} cwd
- * @param {string[]} args
- */
-function gitIn(repo, cwd, args) {
-  try {
-    return gitOut(cwd, args);
-  } catch (error) {
-    throw new Error(`${repo}: git ${args.join(' ')}: ${/** @type {Error} */ (error).message}`);
-  }
-}
 
 /**
  * The branch that `origin/HEAD` names in the main checkout `repo_path`,
