@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { fixture, load } from '../test/helpers/config-fixture.js';
-import { backlogText, itemDir, listItems, nextNumber } from './items.js';
+import { backlogText, branchOf, itemDir, listItems, nextNumber } from './items.js';
 
 const BACKLOG =
   'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n  F: feature\n  T: task\n  TH: theme\n';
@@ -62,6 +62,13 @@ test('listItems lists every item of every type, the types in id_prefixes order',
     listItems(ctx).map((item) => item.path),
     ['stories/S2-second', 'stories/S10-tenth', 'features/F1-first', 'work/T1-a-task', 'work/TH1-a-theme'],
   );
+});
+
+test("branchOf is the item's directory name, lowercased (F-143 Decision A2)", () => {
+  const ctx = backlog({ ...TWO_TYPES, 'features/F7-Mixed-Case_Name/index.md': '# Mixed\n' });
+  assert.equal(branchOf(/** @type {any} */ (itemDir(ctx, 'S-10'))), 's10-tenth');
+  assert.equal(branchOf(/** @type {any} */ (itemDir(ctx, 'TH-1'))), 'th1-a-theme');
+  assert.equal(branchOf(/** @type {any} */ (itemDir(ctx, 'F-7'))), 'f7-mixed-case_name');
 });
 
 test('nextNumber is one more than the highest number in the dir', () => {

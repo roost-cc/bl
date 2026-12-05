@@ -11,6 +11,7 @@
 import { attribute } from '../config/check.js';
 import { isMapping, pointerToken } from '../config/files.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
+import { failureSummary } from './command-output.js';
 import { runPlugin } from './plugin.js';
 import { commandView } from './view.js';
 
@@ -37,13 +38,40 @@ import { commandView } from './view.js';
  *   exist, or a definition holds no command under the stage's key (`stageFaults` reports these at start)
  */
 export function stageDefinitions(config, repo, stage) {
+  const stages = definedStages(config, repo, stage);
+  const resolved = resolveStage(stages, stage);
+  if ('problem' in resolved) throw new Error(`repo '${repo}' ${resolved.problem}`);
+  return resolved.definitions;
+}
+
+/**
+ * The group stage `stage` for `repo`, over the repo's layers: its map of
+ * command name to command, as the schema checked it (`bl.change`, D-79).
+ * `stageDefinitions` is the reader of a single-command stage.
+ * @param {import('../config/load.js').Configuration} config
+ * @param {string} repo
+ * @param {string} stage  a group's `bl.` name, for example `bl.change`
+ * @returns {Record<string, string>}  for example `change.find` → its command
+ * @throws {Error} when the repo has no definition for the stage
+ */
+export function stageGroup(config, repo, stage) {
+  return /** @type {Record<string, string>} */ (definedStages(config, repo, stage)[stage]);
+}
+
+/**
+ * The stages of `repo`, which define `stage`.
+ * @param {import('../config/load.js').Configuration} config
+ * @param {string} repo
+ * @param {string} stage
+ * @returns {Record<string, unknown>}
+ * @throws {Error} when the repo has no definition for the stage
+ */
+function definedStages(config, repo, stage) {
   const stages = config.scope(repo)?.plugin_registry?.stages ?? {};
   if (stages[stage] === undefined) {
     throw new Error(`repo '${repo}' has no definition for the stage '${stage}' (steps.md, "Plugins")`);
   }
-  const resolved = resolveStage(stages, stage);
-  if ('problem' in resolved) throw new Error(`repo '${repo}' ${resolved.problem}`);
-  return resolved.definitions;
+  return stages;
 }
 
 /** Whether `value` is the command of `stage`: a map of scope to command for `bl.test`, else a command. */
@@ -128,10 +156,41 @@ export function stageFaults(config) {
 }
 
 /**
+ * The view of a stage's command in one repo: the command view plus the repo
+ * context and `change`, the repo's entry in `state.json`'s `changes`.
+ * @param {import('./index.js').StepContext} ctx
+ * @param {RepoContext} repoContext
+ * @returns {Record<string, unknown>}
+ */
+export function stageView(ctx, repoContext) {
+  const base = commandView(ctx, repoContext);
+  return { ...base, change: /** @type {any} */ (base.changes)?.[repoContext.repo] };
+}
+
+/**
+ * Stage the `failureSummary` block of the failed command `command` in the
+ * work unit's `change.md`, and write the command's stdout to `bl`'s stderr
+ * (`runPlugin` wrote its stderr there already). The `test` step's failing
+ * test command and the `open_pr` step's refusing pre-push hook use it.
+ * @param {import('./index.js').StepContext} ctx
+ * @param {string} repo
+ * @param {string} command  the command as the configuration writes it
+ * @param {{ stdout: string, stderr: string, code: number }} ran  what `runPlugin` gave
+ */
+export function stageFailureSummary(ctx, repo, command, ran) {
+  if (ran.stdout) process.stderr.write(ran.stdout);
+  // stdout's last line ends before stderr's first, whether or not stdout ends in a newline.
+  const output =
+    ran.stdout && !ran.stdout.endsWith('\n') ? `${ran.stdout}\n${ran.stderr}` : `${ran.stdout}${ran.stderr}`;
+  const block = failureSummary({ box: ctx.box, repo, command, code: ran.code, output });
+  const unit = /** @type {string} */ (ctx.record.unit);
+  ctx.stage((/** @type {import('../store/write.js').Writer} */ w) => w.change(unit, block));
+}
+
+/**
  * Run `stage` for each repo context in order: each definition's `key`
  * command through `runPlugin`, in the repo's `worktree_path`, with the
- * command view plus the repo context and `change`, the repo's entry in
- * `state.json`'s `changes`. It stops at the first failure.
+ * `stageView`. It stops at the first failure.
  * @param {import('./index.js').StepContext} ctx
  * @param {string} stage  a single-command stage, for example `bl.post-checkout`
  * @param {string} key  the stage's command key in a definition, for example `post-checkout`
@@ -143,13 +202,29 @@ export async function runStage(ctx, stage, key, repos) {
   for (const repoContext of repos) {
     const { repo, worktree_path } = repoContext;
     for (const definition of stageDefinitions(ctx.config, repo, stage)) {
-      const base = commandView(ctx, repoContext);
-      const view = { ...base, change: /** @type {any} */ (base.changes)?.[repo] };
+      const view = stageView(ctx, repoContext);
       const { outcome, note } = await runPlugin(ctx, /** @type {string} */ (definition[key]), view, worktree_path);
       if (outcome === 'failure') return { outcome, repo, ...(note === undefined ? {} : { note }) };
     }
   }
   return { outcome: 'success' };
+}
+
+/**
+ * `runStage` for a stage whose failure is a crash: `bl.pre-agent` (F-141) and
+ * the checkout stages of `prepare` (F-143 D4).
+ * @param {import('./index.js').StepContext} ctx
+ * @param {string} stage
+ * @param {string} key
+ * @param {RepoContext[]} repos
+ * @returns {Promise<void>}
+ * @throws {Error} when the stage fails, naming the stage, the repo and the note
+ */
+export async function runStageOrCrash(ctx, stage, key, repos) {
+  const ran = await runStage(ctx, stage, key, repos);
+  if (ran.outcome === 'failure') {
+    throw new Error(`${stage} failed in ${ran.repo}${ran.note === undefined ? '' : `: ${ran.note}`}`);
+  }
 }
 
 /**

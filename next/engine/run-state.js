@@ -13,6 +13,7 @@
  */
 
 import { hostname } from 'os';
+import STATE_SCHEMA from '../config/schemas/state.schema.json' with { type: 'json' };
 import { holderOf } from '../lib/kernel-lock.js';
 import { itemLockPath } from '../lib/lock.js';
 
@@ -23,6 +24,8 @@ import { itemLockPath } from '../lib/lock.js';
  * @property {string} status
  * @property {string} run  `idle`, `active: <box>`, `waiting: <box>`, `gated: <to status>` or `gated before: <box>`
  * @property {Record<string, { value?: number, threshold?: number }>} [counters]
+ * @property {Record<string, Record<string, unknown>>} [changes]  repo name → its change on the forge
+ * @property {Record<string, string>} [bases]  repo name → the base branch that `prepare` recorded (F-143 D3)
  * @property {string} [host]  with `active` only: the host that runs the box
  * @property {string} [next]  with `idle` only: the box where the next invocation starts
  * @property {{ box: string, outcome: string }} [held]  with `gated` only: the arrow that holds the transition
@@ -31,6 +34,24 @@ import { itemLockPath } from '../lib/lock.js';
  * @property {{ box: string, outcome: 'success'|'failure', note?: string }} [applied]  with `active` only: the
  *   step result of the box's agent result, whose effects are committed (F-142 Decision A3)
  */
+
+/**
+ * The fields of `state.json` that the runner owns (F-143 D3): `status`, `run`,
+ * and each field that goes only with a run state, which the state schema's
+ * `dependentSchemas` lists (`host`, `next`, `held`, `session`, `applied`).
+ */
+const RUNNER_FIELDS = new Set(['status', 'run', ...Object.keys(STATE_SCHEMA.dependentSchemas)]);
+
+/**
+ * The fields of a `state.json` value that the runner does not own
+ * (`RUNNER_FIELDS`), such as `counters`, `changes` and `bases` (F-143 D3):
+ * the runner keeps them from the last commit, and a step's staged state
+ * replaces only the ones it gives.
+ * @param {Partial<State>} state
+ * @returns {Record<string, unknown>}
+ */
+export const keptFields = (state) =>
+  Object.fromEntries(Object.entries(state).filter(([field]) => !RUNNER_FIELDS.has(field)));
 
 /**
  * @typedef {object} Reset  a flow-change reset (D-46)
@@ -88,7 +109,8 @@ export function lockedRunState(state) {
  * of `gated`, the arrow that `held` names, and that arrow's `status`, which
  * must be `to`; the node of `next`. Otherwise the state becomes `idle` with
  * no `next`, `held` or `host`, the status stays or, when it is gone, becomes
- * the type's `initial`, and `counters` stay.
+ * the type's `initial`, and every field that the runner does not own stays
+ * (`keptFields`).
  * @param {FlowSet} flowSet
  * @param {string} type  an item type that has a flow
  * @param {State} state  the item's stored state
@@ -117,7 +139,7 @@ export function checkAgainstFlow(flowSet, type, state) {
 
   const status = hasStatus(state.status) ? state.status : flow.initial;
   return {
-    state: { status, run: 'idle', ...(state.counters === undefined ? {} : { counters: state.counters }) },
+    state: { status, run: 'idle', ...keptFields(state) },
     entry: {
       event: 'reset',
       run: state.run,

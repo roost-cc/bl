@@ -8,7 +8,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mkTempDir } from './tempdir.js';
 
@@ -137,12 +137,15 @@ function configureRepo(dir) {
 
 /**
  * A repo context (F-140 D4) of a fresh repo of `initRepo` with one commit,
- * whose worktree is the repo itself.
+ * whose worktree is the repo itself. With `unit`, the repo is `<unit>/<name>`,
+ * as a worktree in a unit directory is (F-143 Decision A2).
  * @param {string} name  the context's `repo`
+ * @param {string} [unit]  a unit directory
  * @returns {{ repo: string, repo_path: string, worktree_path: string, branch: string, base: string }}
  */
-export function tempRepo(name) {
-  const path = mkTempDir(`bl-repo-${name}-`);
+export function tempRepo(name, unit) {
+  const path = unit === undefined ? mkTempDir(`bl-repo-${name}-`) : join(unit, name);
+  mkdirSync(path, { recursive: true });
   initRepo(path);
   writeFileSync(join(path, 'a'), 'a\n');
   git(path, 'add', 'a');

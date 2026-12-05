@@ -195,29 +195,30 @@ test('choices given in the box reach the prompt', async () => {
 });
 
 /**
- * Two repo contexts whose `bl.pre-agent` appends `pre <repo> <working directory>` to `log`, and
- * fails in a worktree that holds a file `fail`; a replay session appends `session <working
- * directory>` to the same log.
+ * Two repo contexts in the unit directory `unit` whose `bl.pre-agent` appends `pre <repo> <working
+ * directory>` to `log`, and fails in a worktree that holds a file `fail`; a replay session appends
+ * `session <working directory>` to the same log.
  */
 async function preAgentTask() {
   const log = join(mkTempDir('bl-agent-log-'), 'log');
   const command = `echo pre {{repo}} "$PWD" >> ${log}; test ! -e fail || { echo "no tools in {{repo}}" >&2; exit 1; }`;
   const backlogYaml = `repos: { a: {}, b: {} }\nplugin_registry: { stages: { bl.pre-agent: '${command}' } }\n`;
   const { ctx, id } = await task(undefined, { backlogYaml });
-  const repos = [tempRepo('a'), tempRepo('b')];
+  const unit = mkTempDir('bl-unit-');
+  const repos = [tempRepo('a', unit), tempRepo('b', unit)];
   const scriptPath = script('Work', '{ outcome: success, summary: done }', [
     `run: [sh, -c, 'echo session "$PWD" >> ${log}']`,
   ]);
-  return { ctx, id, repos, log, scriptPath, repoContexts: () => repos };
+  return { ctx, id, unit, repos, log, scriptPath, repoContexts: () => repos };
 }
 
 test("with a test's repo contexts, bl.pre-agent runs once in each worktree before the session", async () => {
-  const { ctx, id, repos, log, scriptPath, repoContexts } = await preAgentTask();
+  const { ctx, id, unit, repos, log, scriptPath, repoContexts } = await preAgentTask();
   const result = await run(ctx, id, scriptPath, { repoContexts });
   assert.equal(result.outcome, 'success');
   const [a, b] = repos.map((repo) => repo.worktree_path);
-  // The session runs in the first repo's worktree.
-  assert.deepEqual(readFileSync(log, 'utf8').split('\n'), [`pre a ${a}`, `pre b ${b}`, `session ${a}`, '']);
+  // With two repo contexts, the session runs in the unit directory (F-143 Decision A3).
+  assert.deepEqual(readFileSync(log, 'utf8').split('\n'), [`pre a ${a}`, `pre b ${b}`, `session ${unit}`, '']);
 });
 
 test('a failing bl.pre-agent is a crash that names the repo, and no session starts', async () => {
@@ -1159,6 +1160,31 @@ test('a session with no result that commits in a repo context is a crash that na
   assert.equal(crash.name, 'FlowCrash');
   assert.equal(crash.message, 'first: the worktree changed after replay gave no valid result: replay: replay exited 3');
   assert.ok(!existsSync(log), 'no second session ran');
+});
+
+// F-143 Decision A4: the snapshot that the D-120 rule and worktree_unchanged() compare with
+// follows bl.pre-agent.
+test('an untracked file that bl.pre-agent writes is not a change of the session', async () => {
+  const backlogYaml = "repos: { a: {} }\nplugin_registry: { stages: { bl.pre-agent: 'echo x > pre-agent.txt' } }\n";
+  // A session with no result moves on to the next entry, which gives one.
+  const log = join(mkTempDir('bl-agent-log-'), 'log');
+  const tried = await listTask('replay, replay-b', { backlogYaml });
+  const repos = [tempRepo('a')];
+  const scriptPath = scriptOf([
+    ['Work', ['exit: 3']],
+    ['Work', [logTurn(log, 'second'), SUCCESS]],
+  ]);
+  const result = await run(tried.ctx, tried.id, scriptPath, { repoContexts: () => repos });
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.equal(readFileSync(log, 'utf8'), 'second\n');
+  assert.equal(readFileSync(join(repos[0].worktree_path, 'pre-agent.txt'), 'utf8'), 'x\n');
+  // worktree_unchanged() as a post-condition passes.
+  const { ctx, id } = await task(`${HEADLESS}, after: ['worktree_unchanged()']`, { backlogYaml });
+  const fresh = [tempRepo('a')];
+  const passed = await run(ctx, id, script('Work', '{ outcome: success, summary: done }'), {
+    repoContexts: () => fresh,
+  });
+  assert.deepEqual(passed, { ended: 'stop', status: 'done', outcome: 'success' });
 });
 
 test('with no entry left, the crash names each profile tried and its error, the entries with no capacity too', async () => {

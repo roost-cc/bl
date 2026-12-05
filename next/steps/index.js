@@ -16,7 +16,10 @@ import { agent } from './agent.js';
 import { assertStep, succeed } from './simple.js';
 import { increment } from './increment.js';
 import { notify } from './notify.js';
+import { open_pr } from './open-pr.js';
+import { prepare } from './prepare.js';
 import { rank } from './rank.js';
+import { test } from './test.js';
 import { wait } from './wait.js';
 
 /** @typedef {'success'|'failure'} Outcome */
@@ -32,9 +35,12 @@ import { wait } from './wait.js';
  *   the box the flow came from; absent at its first node (F-140 D9)
  * @property {Record<string, unknown>} record  the item's record when the step starts
  * @property {import('./worktrees.js').RepoContext[]} repos  the item's repo contexts
- *   (`repoContexts`, F-141 D6); `[]` until F-143's `prepare` records worktrees
+ *   (`repoContexts`, F-141 D6, F-143 D3): one for each repo of the `bases` that
+ *   `prepare` recorded, and `[]` before it
  * @property {import('./worktrees.js').RepoSnapshot[]} snapshot  each repo's `HEAD`
- *   status and uncommitted content when the step starts (`snapshot`)
+ *   status and uncommitted content when the step starts (`snapshot`); the `agent`
+ *   step takes it again after `bl.pre-agent` (F-143 Decision A4), and the
+ *   post-conditions compare with the step's last one
  * @property {import('../config/load.js').Configuration} config  the frozen configuration
  * @property {import('../engine/flow-set.js').FlowSet} flowSet  the flow set the runner runs, for
  *   example for the initial status of a type that a step creates an item of (F-142 D4)
@@ -88,4 +94,7 @@ export const STEPS = Object.freeze({
   notify,
   agent,
   wait,
+  prepare,
+  test,
+  open_pr,
 });

@@ -15,7 +15,7 @@ import {
   BACKLOG_PATH,
   TEMPLATES,
   TEMPLATES_PATH,
-  withBacklogStages,
+  withRequiredKeys,
 } from '../test/helpers/config-fixture.js';
 import { createItems } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
@@ -60,7 +60,7 @@ async function runBlNext(files, { backlog = true, argv = [], env: extra = {}, bi
   };
   for (const [path, text] of Object.entries({ ...defaults, ...files })) {
     mkdirSync(dirname(join(home, path)), { recursive: true });
-    writeFileSync(join(home, path), path === BACKLOG_PATH ? withBacklogStages(text) : text);
+    writeFileSync(join(home, path), path === BACKLOG_PATH ? withRequiredKeys(text) : text);
   }
   return blNextIn(home, { backlog, argv, env: extra, bin });
 }

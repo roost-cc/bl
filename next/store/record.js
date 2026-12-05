@@ -10,12 +10,15 @@
  * and the place in the rank chain), and the `change.md` and `findings.json`
  * of the item's work unit (F-142 D1). `recordReader` reads each graph file once for all the records it
  * builds.
+ *
+ * `itemRepos` gives the repos that an item works in, from the `repos`
+ * attribute of the item and of its children (F-143 D2).
  */
 
 import { join } from 'path';
 import { DOCUMENT, parseDocument } from './document.js';
 import { readFindings } from './findings.js';
-import { graphValues, workUnit } from './graphs.js';
+import { childrenOf, graphValues, workUnit } from './graphs.js';
 import { ATTRIBUTES, STATE, readAttributes, readState } from './item-json.js';
 import { backlogText, existingItem, itemDefinition, itemDir } from './items.js';
 import { LOG, USAGE, readJsonl } from './jsonl.js';
@@ -128,6 +131,26 @@ export function recordReader(ctx) {
       usage: usageSums(readJsonl(ctx, item, USAGE)),
     };
   };
+}
+
+/**
+ * The repos that the item `id` works in (F-143 Decision A1, D2): its own
+ * `repos` attribute joined with the `repos` attribute of each of its children
+ * in the containment graph (`childrenOf`), each name once, sorted by name. An
+ * item without the attribute, such as a task, adds nothing. It is computed at
+ * each read and never stored (D-412).
+ * @param {StoreContext} ctx
+ * @param {string} id  any id form that `parseId` reads
+ * @returns {string[]}
+ */
+export function itemRepos(ctx, id) {
+  const item = existingItem(ctx, id);
+  const items = [item, ...childrenOf(graphValues(ctx), item.id).map((child) => existingItem(ctx, child))];
+  /** @type {(other: Item) => string[]} */
+  const reposOf = (other) =>
+    /** @type {{ repos?: string[] }} */ (present(readAttributes(ctx, other), `${other.path}/${ATTRIBUTES}`)).repos ??
+    [];
+  return [...new Set(items.flatMap(reposOf))].sort();
 }
 
 /**

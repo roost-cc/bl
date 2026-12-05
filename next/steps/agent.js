@@ -59,8 +59,8 @@ import { now } from '../store/write.js';
 import { firstWithCapacity, profileFaults, profileOf, SESSION_STEPS } from './capacity.js';
 import { DENIALS_FILE, permissionsOf } from './permissions.js';
 import { lacks, RESULT_KINDS } from './results.js';
-import { runStage } from './stage.js';
-import { changed } from './worktrees.js';
+import { runStageOrCrash } from './stage.js';
+import { changed, snapshot } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 /** @typedef {import('./index.js').StepContext} StepContext */
@@ -122,14 +122,19 @@ export function fileFor(value, type, what, box) {
 }
 
 /**
- * The directory an item's sessions run in: the first repo's worktree, or the
- * backlog root when the item has no repo context (F-141 Decision A1).
- * `agentRunOf` and `followSession` both take it, so `watch` reads the
- * transcript of the directory the session ran in (F-157 D5).
+ * The directory an item's sessions run in (F-143 Decision A3): the backlog
+ * root when the item has no repo context, the worktree of its one repo
+ * context, or the unit directory `<worktrees>/<branch>/` that holds the
+ * worktrees of two or more. `agentRunOf` and `followSession` both take it, so
+ * `watch` reads the transcript of the directory the session ran in (F-157 D5).
  * @param {StepContext} ctx
  * @returns {string}
  */
-export const sessionCwd = (ctx) => ctx.repos[0]?.worktree_path ?? ctx.backlogDir;
+export function sessionCwd(ctx) {
+  if (ctx.repos.length === 0) return ctx.backlogDir;
+  if (ctx.repos.length === 1) return ctx.repos[0].worktree_path;
+  return dirname(ctx.repos[0].worktree_path);
+}
 
 /**
  * The `AgentRun` that `runSession` gives the adapter: the session runs in
@@ -402,15 +407,16 @@ export async function plainSession(ctx, { profile, prompt, tty }) {
 
 /**
  * Run `bl.pre-agent` once for the item's repos (steps.md, "The stages `bl`
- * calls"). The `agent` step and the session at a `wait` box run it.
+ * calls"), then take a new worktree snapshot as `ctx.snapshot` (F-143
+ * Decision A4). The D-120 rule and the post-conditions compare with it, so
+ * what `bl.pre-agent` wrote is not a change of the session. The `agent` step
+ * and the session at a `wait` box run it.
  * @param {StepContext} ctx
  * @throws {Error} when the stage fails, naming the repo and the note
  */
 export async function preAgent(ctx) {
-  const ran = await runStage(ctx, 'bl.pre-agent', 'pre-agent', ctx.repos);
-  if (ran.outcome === 'failure') {
-    throw new Error(`bl.pre-agent failed in ${ran.repo}${ran.note === undefined ? '' : `: ${ran.note}`}`);
-  }
+  await runStageOrCrash(ctx, 'bl.pre-agent', 'pre-agent', ctx.repos);
+  ctx.snapshot = snapshot(ctx.repos);
 }
 
 /**

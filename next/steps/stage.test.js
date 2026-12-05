@@ -13,7 +13,8 @@ import { fixture, load } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { runBacklogStage, runStage, stageDefinitions, stageFaults } from './stage.js';
+import { stderrOf } from '../test/helpers/streams.js';
+import { runBacklogStage, runStage, stageDefinitions, stageFailureSummary, stageFaults, stageGroup } from './stage.js';
 
 /** The uTop sample's repos and stages (`utop-backlog/backlog.yaml`), and three repos that patch them. */
 const REGISTRY = [
@@ -65,6 +66,33 @@ test('a stage with no definition at the top level or the repo entry throws an er
   );
   assert.throws(() => stageDefinitions(numeric, 'r', 'bl.cleanup'), {
     message: "repo 'r' stage 'bl.cleanup' has no command under 'cleanup' in 'bl.cleanup'",
+  });
+});
+
+test("stageGroup gives a group stage's map of commands, a repo's own over the top level's, and a missing one throws", () => {
+  const group = (/** @type {string} */ find) =>
+    `{ change.open: open, change.find: ${find}, change.describe: describe, change.close: close }`;
+  const c = load(
+    fixture({
+      'backlog/backlog.yaml': [
+        'color_scheme: mocha',
+        'language: en',
+        `repos: { top: {}, own: { plugin_registry: { stages: { bl.change: ${group('own-find')} } } } }`,
+        `plugin_registry: { stages: { bl.change: ${group('top-find')} } }`,
+        '',
+      ].join('\n'),
+    }),
+  );
+  const commands = (/** @type {string} */ find) => ({
+    'change.open': 'open',
+    'change.find': find,
+    'change.describe': 'describe',
+    'change.close': 'close',
+  });
+  assert.deepEqual(stageGroup(c, 'top', 'bl.change'), commands('top-find'));
+  assert.deepEqual(stageGroup(c, 'own', 'bl.change'), commands('own-find'));
+  assert.throws(() => stageGroup(config(), 'utop', 'bl.change'), {
+    message: /^repo 'utop' has no definition for the stage 'bl\.change'/,
   });
 });
 
@@ -202,6 +230,30 @@ async function stageContext() {
   const stepCtx = { ...ctx, id: 'F-1', type: 'feature', box: 'prepare', record: record(ctx, 'F-1') };
   return { ctx: stepCtx, repos, log };
 }
+
+test("failure_summary_keeps_stream_boundary: stdout's last line and stderr's first stay apart", () => {
+  for (const [what, stdout, stderr, lines] of [
+    ['stdout with no final newline', 'setup', 'not ok 1 - test failed\n', ['setup', 'not ok 1 - test failed']],
+    ['stdout with a final newline', 'setup\n', 'not ok 1 - test failed\n', ['setup', 'not ok 1 - test failed']],
+    ['empty stdout', '', 'not ok 1 - test failed\n', ['not ok 1 - test failed']],
+    ['empty stderr, stdout with no final newline', 'not ok 1 - test failed', '', ['not ok 1 - test failed']],
+    ['empty stderr, stdout with a final newline', 'not ok 1 - test failed\n', '', ['not ok 1 - test failed']],
+  ]) {
+    /** @type {string[]} */
+    const blocks = [];
+    const ctx = /** @type {any} */ ({
+      box: 'test',
+      record: { unit: 'S-1' },
+      stage: (/** @type {(w: any) => void} */ fn) =>
+        fn({ change: (/** @type {string} */ _, block) => blocks.push(block) }),
+    });
+    stderrOf(() => stageFailureSummary(ctx, 'web', 'npm test', { stdout, stderr, code: 1 }));
+    const [block] = blocks;
+    // The excerpt holds the marker's line, whole, with the lines before it.
+    assert.match(block, /Failure excerpt:\n\n```text\n(?:.*\n)*not ok 1 - test failed\n```/, what);
+    assert.ok(block.endsWith(`Last 80 lines:\n\n\`\`\`text\n${lines.join('\n')}\n\`\`\``), `${what}:\n${block}`);
+  }
+});
 
 test('runStage runs each definition in each worktree in order, with the repo context and change filled', async () => {
   const { ctx, repos, log } = await stageContext();

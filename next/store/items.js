@@ -8,11 +8,12 @@
  * that type and a number, followed by `-` (`ids.js` reads it). Two such
  * directories for one id are an error that names both. `idPrefixes` and
  * `backlogText` (one backlog file) are the reads that the store's other
- * modules share.
+ * modules share. An item's branch is its directory name, lowercased
+ * (`branchOf`, F-143 D2).
  */
 
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'fs';
-import { join, sep } from 'path';
+import { basename, join, sep } from 'path';
 import { canonical } from '../lib/lock.js';
 import { IdError, parseId, printedId } from './ids.js';
 
@@ -206,6 +207,15 @@ export function existingItem(ctx, text) {
   if (item === null) throw new Error(`there is no item ${text} in the backlog`);
   return item;
 }
+
+/**
+ * The item's branch: its directory name, lowercased (F-143 Decision A2). Its
+ * unit directory and the worktree of each of its repos are named by it.
+ *
+ * @param {Item} item
+ * @returns {string}
+ */
+export const branchOf = (item) => basename(item.path).toLowerCase();
 
 /**
  * Every item of every type: the types in `id_prefixes` order, each type's

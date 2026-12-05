@@ -1,38 +1,115 @@
 /**
  * worktrees.js — the repo contexts of an item, and the worktree snapshot
- * (F-141 D6, Decision A1).
+ * (F-141 D6, F-143 D1 and D3).
  *
- *   - `repoContexts(ctx)` gives the item's repo contexts (`RepoContext`, F-140
- *     D4). It gives `[]` until F-143's `prepare` records worktrees; F-143
- *     changes only this function.
+ *   - `repoPaths(ctx, repo)` gives a repo's main checkout and the worktree
+ *     root, from `backlog.yaml`'s `repos.<repo>.path` and `worktrees`, each
+ *     resolved against the backlog root. Nothing else reads the two keys.
+ *   - `repoContext(ctx, repo, branch, base)` gives one repo context
+ *     (`RepoContext`, F-140 D4), with the worktree `<worktrees>/<branch>/<repo>`.
+ *   - `repoContexts(ctx)` gives the item's repo contexts: one for each repo of
+ *     the `bases` that `prepare` recorded in its `state.json`, sorted by repo
+ *     name, on the item's branch (`branchOf`). An item that has not run
+ *     `prepare` has no `bases`, and so no repo contexts.
  *   - `snapshot(repos)` gives each repo's `HEAD`, `git status --porcelain`
  *     and a hash of its uncommitted content.
  *   - `changed(before, repos)` is true when a repo's `HEAD`, status or content
  *     differs from the snapshot `before`; `clean(repos)` is true when no repo has an
  *     uncommitted change.
+ *   - `gitIn(repo, cwd, args)` runs a git command that must succeed in a repo,
+ *     and names the repo when it fails.
  *
- * The runner takes a snapshot before each step. `worktree_unchanged()`,
- * `worktree_clean()` and the D-120 rule of the `agent` step compare with it,
- * so all three use one comparison.
+ * The runner takes a snapshot before each step, and the `agent` step takes it
+ * again after `bl.pre-agent` (F-143 Decision A4). `worktree_unchanged()` and
+ * the D-120 rule of the `agent` step compare with the step's snapshot, so
+ * both use one comparison.
  */
 
 import { createHash } from 'crypto';
 import { existsSync, lstatSync, readFileSync, readlinkSync } from 'fs';
-import { join } from 'path';
+import { join, resolve } from 'path';
+import { checkValue } from '../config/check.js';
+import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { describeExit, git, gitOut } from '../lib/child.js';
+import { readState } from '../store/item-json.js';
+import { branchOf, existingItem } from '../store/items.js';
 
 /**
+ * @typedef {import('../store/items.js').StoreContext} StoreContext
  * @typedef {import('./stage.js').RepoContext} RepoContext
  * @typedef {{ repo: string, head: string, status: string, content: string }} RepoSnapshot  one repo's state;
  *   `content` is the hash of its uncommitted content (`contentOf`)
  */
 
+/** The rule of a repo name in `backlog.yaml`'s `repos`: one path segment, not `.` or `..`. */
+const REPO_NAME = BACKLOG_SCHEMA.properties.repos.propertyNames;
+
 /**
- * The repo contexts of the item of `ctx`: none until F-143 (Decision A1).
- * @param {{ id: string }} _ctx  the item's context
+ * The main checkout of the repo `repo` (`repo_path`) and the worktree root
+ * (`worktrees`), each resolved against the backlog root (F-143 D1). A repo
+ * that the merged `repos` map does not name, or whose name is not one path
+ * segment (`REPO_NAME`), is an error that names it.
+ * @param {StoreContext} ctx
+ * @param {string} repo
+ * @returns {{ repo_path: string, worktrees: string }}
+ */
+export function repoPaths(ctx, repo) {
+  const { repos, worktrees } = ctx.config.scope(null);
+  if (!Object.hasOwn(repos, repo)) throw new Error(`backlog.yaml has no repo entry ${repo} under repos`);
+  // The schema's rule, checked here too: the worktree path joins the name, so it must stay one path segment.
+  const [fault] = checkValue(REPO_NAME, repo);
+  if (fault !== undefined) throw new Error(`the repo name ${repo} is not one path segment: ${fault.message}`);
+  return { repo_path: resolve(ctx.backlogDir, repos[repo].path), worktrees: resolve(ctx.backlogDir, worktrees) };
+}
+
+/**
+ * The repo context of `repo` for the item's branch `branch` and the base
+ * `base`: its worktree is `<worktrees>/<branch>/<repo>` (F-143 D3).
+ * `repoContexts` and the `prepare` step, which has no `bases` yet, both make
+ * contexts through it.
+ * @param {StoreContext} ctx
+ * @param {string} repo
+ * @param {string} branch
+ * @param {string} base
+ * @returns {RepoContext}
+ */
+export function repoContext(ctx, repo, branch, base) {
+  const { repo_path, worktrees } = repoPaths(ctx, repo);
+  return { repo, repo_path, worktree_path: join(worktrees, branch, repo), branch, base };
+}
+
+/**
+ * The repo contexts of the item of `ctx` (F-143 D3): one for each repo of the
+ * `bases` of its `state.json`, sorted by repo name. Its branch names the
+ * worktree, `<worktrees>/<branch>/<repo>`. With no `bases`, none.
+ * @param {StoreContext & { id: string }} ctx  the item's context
  * @returns {RepoContext[]}
  */
-export const repoContexts = (_ctx) => [];
+export function repoContexts(ctx) {
+  const item = existingItem(ctx, ctx.id);
+  const { bases = {} } = /** @type {{ bases?: Record<string, string> }} */ (readState(ctx, item));
+  const branch = branchOf(item);
+  return Object.keys(bases)
+    .sort()
+    .map((repo) => repoContext(ctx, repo, branch, bases[repo]));
+}
+
+/**
+ * The git command `args` in `cwd`, which must succeed: its trimmed stdout;
+ * else an error that names the repo `repo` and the command. The steps that
+ * run git in a repo (`prepare`, `open_pr`) use it.
+ * @param {string} repo
+ * @param {string} cwd
+ * @param {string[]} args
+ * @returns {string}
+ */
+export function gitIn(repo, cwd, args) {
+  try {
+    return gitOut(cwd, args);
+  } catch (error) {
+    throw new Error(`${repo}: git ${args.join(' ')}: ${/** @type {Error} */ (error).message}`);
+  }
+}
 
 /** The `git status --porcelain` of the worktree `cwd`. */
 const statusIn = (/** @type {string} */ cwd) => gitOut(cwd, ['status', '--porcelain']);

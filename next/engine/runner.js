@@ -47,7 +47,8 @@
  *   4. the step from the catalogue (D2), with that `with`, and with
  *      `ctx.evaluate`, `ctx.from`,
  *      `ctx.repos` and `ctx.snapshot`, the item's repo contexts and their state
- *      before the step (F-141 D6), `ctx.session`, which commits the agent
+ *      before the step (F-141 D6), which an `agent` step takes again after
+ *      `bl.pre-agent` (F-143 Decision A4), `ctx.session`, which commits the agent
  *      session id at once (F-141 D8), and `ctx.commit`, which commits the
  *      effects of an agent's result at once (F-142 Decision A3); a note it
  *      gives is printed as `<box>: <note>` and goes first in the box's notes,
@@ -57,8 +58,8 @@
  *      step's, with no post-conditions (D-9); the box's commit then logs a
  *      `flow_start` with `resume` after it, as a resume that follows a logged
  *      outcome does (F-152 D2), so the run state may leave the box (D-612).
- *      Else, after `success`, the post-conditions: a failing entry makes the
- *      outcome `failure` (D-35);
+ *      Else, after `success`, the post-conditions, with the step's
+ *      `ctx.snapshot`: a failing entry makes the outcome `failure` (D-35);
  *   6. the arrow of the outcome, through any return nodes (D-26, D-43): a
  *      missing arrow commits an `outcome` entry and crashes; an arrow with a
  *      `status` makes the transition, unless the status is not in the arrow's
@@ -67,7 +68,10 @@
  *   7. one commit for the box: the step's staged writes, the status and the
  *      run state that follows, `active: <next node>` with `host`, or at the end
  *      the end run state and a `flow_end`. It holds no `session`, so a session
- *      id lasts only while its box runs.
+ *      id lasts only while its box runs. Every field of `state.json` that the
+ *      runner does not own (`counters`, `changes`, `bases`) is kept from the
+ *      last commit, and a staged `state.json` of the item replaces only the
+ *      ones it gives (`keptFields`, F-143 D3).
  *
  * So the stored run state names each step before the step starts, and a crash
  * leaves `active: <box>` of a box that has not finished; the item then reads
@@ -123,7 +127,7 @@ import { outcomeFor, wayOn } from './continuation.js';
 import { OUTCOMES, STOP } from './flow-set.js';
 import { postConditions, statusGate, stepGate } from './gates.js';
 import { applyOverrides, overrideFaults } from './overrides.js';
-import { checkAgainstFlow, lockedRunState, parseRun } from './run-state.js';
+import { checkAgainstFlow, keptFields, lockedRunState, parseRun } from './run-state.js';
 
 /**
  * @typedef {import('./conditions.js').EngineContext} EngineContext
@@ -461,10 +465,11 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
   };
   /**
    * Stage the step's writes `staged`, then `state.json` with `status`, `run`
-   * and `extra` (`host` or `held`), and the counters. The runner owns the
-   * status and the run state, so a step's `w.state` of the item gives only its
-   * counters, and one without `counters` keeps the counters before it; with
-   * none, the counters are the ones the last commit left. The step's writes
+   * and `extra` (`host` or `held`), and the fields that the runner does not
+   * own (`keptFields`, F-143 D3): `counters`, `changes`, `bases`. The runner
+   * owns the status and the run state, so a step's `w.state` of the item
+   * gives only the fields it does not own, and replaces only the ones it
+   * gives; every other one is the one the last commit left. The step's writes
    * come first, so the runner's log entry is the last one.
    * @param {Writer} w
    * @param {string} status
@@ -473,17 +478,17 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
    * @param {Array<(w: Writer) => void>} [staged]
    */
   const setState = (w, status, run, extra = {}, staged = []) => {
-    let { counters } = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
+    let fields = keptFields(/** @type {import('./run-state.js').State} */ (readState(ctx, item)));
     /** @type {Writer} */
     const step = {
       ...w,
       state: (other, value) => {
         if (other !== id) w.state(other, value);
-        else counters = /** @type {import('./run-state.js').State} */ (value).counters ?? counters;
+        else fields = { ...fields, ...keptFields(/** @type {import('./run-state.js').State} */ (value)) };
       },
     };
     for (const fn of staged) fn(step);
-    w.state(id, { status, run, ...extra, ...(counters === undefined ? {} : { counters }) });
+    w.state(id, { status, run, ...extra, ...fields });
   };
   /**
    * The item's committed record, as conditions read it, with the status the
@@ -719,7 +724,8 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
           const resumed = { at: now(), event: 'flow_start', resume: true, status, by };
           logStart = (w) => w.log(id, resumed);
         } else if (outcome === 'success') {
-          const failed = await postConditions(ctx, current(), node, { repos, snapshot: before });
+          // The step's snapshot: an agent step takes a new one after bl.pre-agent (F-143 Decision A4).
+          const failed = await postConditions(ctx, current(), node, { repos, snapshot: step.snapshot });
           if (failed.length > 0) {
             outcome = 'failure';
             notes.push(`the post-conditions of ${box} failed: ${texts(failed)}`);
