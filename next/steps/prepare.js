@@ -21,13 +21,13 @@
  * Then it commits `bases`, repo name → base, in the item's `state.json` at
  * once (`ctx.commit`), and only then unlocks the worktrees it added, so a
  * worktree that a prepare left unlocked always has its base recorded. It
- * gives `success`. Every fault is a crash: a
- * repo with no entry or no git repo at its path, no `origin/HEAD`, a failed
- * fetch, the branch checked out at another path or in the main checkout, a
- * failed `git worktree add`, checkout, stage, commit or unlock. A crash removes each worktree
- * that the step added and deletes each branch that it made, so the next
- * `prepare` cuts them again from their base. What it cannot remove stays
- * locked, and the next `prepare` removes it before anything else.
+ * gives `success`. Every fault is a crash: a repo with no entry or no git
+ * repo at its path, no `origin/HEAD`, a failed fetch, the branch checked out
+ * at another path or in the main checkout, a failed `git worktree add`,
+ * checkout, stage, commit or unlock. A crash removes each worktree that the
+ * step added and deletes each branch that it made, so the next `prepare`
+ * cuts them again from their base. What it cannot remove stays locked, and
+ * the next `prepare` removes it before anything else.
  */
 
 import { describeExit, git, gitOut } from '../lib/child.js';
