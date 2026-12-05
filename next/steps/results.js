@@ -31,8 +31,8 @@
  * started. An answer applies only while its finding is still `open` in the
  * file as the store write reads it, and a result that answers an id twice is
  * an error. A given id that the result does not answer is unanswered only
- * while its finding is still `open` in the file. Its schema's answers never allow `deferred`, because only the
- * operator defers (D-113).
+ * while its finding is still `open` in the file. Its schema's answers never
+ * allow `deferred`, because only the operator defers (D-113).
  *
  * The kinds `triage` and `triage_resolution` (F-142 D4, Decision A5) act on
  * the bullets of the item's own section that `section` names, each numbered
