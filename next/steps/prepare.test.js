@@ -10,7 +10,8 @@ import { join } from 'path';
 import { git as gitResult } from '../lib/child.js';
 import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
-import { commitFile, git } from '../test/helpers/git.js';
+import { withEnv } from '../test/helpers/env.js';
+import { commitFile, git, gitBefore } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { STEPS } from './index.js';
 import { prepare, UNFINISHED } from './prepare.js';
@@ -214,6 +215,55 @@ test('a worktree that a killed prepare left locked is removed, with the branch i
     git(repo, 'worktree', 'lock', '--reason', 'mine', b.worktree('web'));
     assert.equal((await runPrepare(b)).result, 'success', what);
     assert.equal(logLines(b).length, 2, what);
+  }
+});
+
+/** Whether a worktree of `repo` in `b` is locked. */
+const anyLocked = (/** @type {any} */ b, /** @type {string} */ repo) =>
+  git(b.origins[repo].path, 'worktree', 'list', '--porcelain').includes('\nlocked');
+
+test('prepare_unlock_failure_rolls_back_all_repos: a fault after a worktree was added undoes every repo', async () => {
+  /** A git that exits 1 in the main checkout of `repo` when its arguments start with `args`. */
+  const failIn = (/** @type {string} */ repo, /** @type {string[]} */ args) =>
+    gitBefore(args[0], `case "$*" in '${args.join(' ')}'*) [ "\${PWD##*/}" != ${repo} ] || exit 1;; esac`);
+  for (const [what, bin, error] of [
+    ["web's fetch fails", failIn('web', ['fetch']), /^Error: web: git fetch origin main/],
+    ["web's worktree unlock fails", failIn('web', ['worktree', 'unlock']), /^Error: web: git worktree unlock/],
+    ["api's worktree unlock fails", failIn('api', ['worktree', 'unlock']), /^Error: api: git worktree unlock/],
+  ]) {
+    const b = await prepareBacklog({ repos: ['api', 'web'] });
+    await assert.rejects(
+      withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => runPrepare(b)),
+      /** @type {RegExp} */ (error),
+      /** @type {string} */ (what),
+    );
+    for (const repo of ['api', 'web']) {
+      assert.equal(listed(b, repo), false, `${what}: ${repo} worktree`);
+      assert.equal(hasBranch(b, repo), false, `${what}: ${repo} branch`);
+      assert.equal(anyLocked(b, repo), false, `${what}: ${repo} lock`);
+    }
+    const lines = logLines(b).length;
+    assert.equal((await runPrepare(b)).result, 'success', /** @type {string} */ (what));
+    assert.deepEqual(
+      logLines(b).slice(lines),
+      ['pre api empty', 'post api files', 'pre web empty', 'post web files'],
+      /** @type {string} */ (what),
+    );
+  }
+});
+
+test('prepare_concurrent_calls_keep_completed_work: a second prepare waits for the whole step, then reuses', async () => {
+  const b = await prepareBacklog({ repos: ['api', 'web'] });
+  // web's checkout stage is slow, so the second prepare starts while the first is in web.
+  const slow = withStages(b, { 'bl.post-checkout': `sleep 0.3; echo post {{repo}} files >> ${b.log}` }, 'web');
+  const [first, second] = await Promise.all([runPrepare(slow), runPrepare(slow)]);
+  assert.deepEqual(first, { result: 'success', state: { bases: { api: 'main', web: 'main' } } });
+  assert.deepEqual(second, first);
+  // Each repo's checkout stages ran once: the second prepare reused both worktrees.
+  assert.deepEqual(logLines(b), ['pre api empty', 'post api files', 'pre web empty', 'post web files']);
+  for (const repo of ['api', 'web']) {
+    assert.equal(git(b.worktree(repo), 'branch', '--show-current'), b.branch, repo);
+    assert.equal(anyLocked(b, repo), false, repo);
   }
 });
 

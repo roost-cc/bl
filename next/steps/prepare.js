@@ -2,16 +2,14 @@
  * prepare.js — the `prepare` step (F-143 D4; steps.md, "The `prepare` step",
  * "Before checkout", D-77, D-78).
  *
- * `with: { base }` is optional. For each repo of the item (`itemRepos`), the
- * step:
+ * `with: { base }` is optional. The step holds the prepare lock of the item's
+ * branch in every repo of the item (`itemRepos`, `prepareWorktreeOnce`) until
+ * it ends, so a concurrent prepare of the item waits for the whole step. For
+ * each repo, the step:
  *
  * 1. takes the base: the one that `bases` in its `state.json` records for
  *    the repo, so a repo that an earlier prepare cut keeps its base; else
  *    `with.base`, else the remote's default branch, which `origin/HEAD` names;
- *
- * then, as the only preparer of the item's branch in that repo
- * (`prepareWorktreeOnce`):
- *
  * 2. fetches the base from `origin`;
  * 3. uses again the worktree of the branch when it is at
  *    `<worktrees>/<branch>/<repo>`, and runs no stage, unless a prepare that
@@ -24,7 +22,7 @@
  * in the item's `state.json`, and gives `success`. Every fault is a crash: a
  * repo with no entry or no git repo at its path, no `origin/HEAD`, a failed
  * fetch, the branch checked out at another path or in the main checkout, a
- * failed `git worktree add`, checkout or stage. A crash removes each worktree
+ * failed `git worktree add`, checkout, stage or unlock. A crash removes each worktree
  * that the step added and deletes each branch that it made, so the next
  * `prepare` cuts them again from their base. What it cannot remove stays
  * locked, and the next `prepare` removes it before anything else.
@@ -176,6 +174,24 @@ async function prepareRepo(ctx, context, added) {
 }
 
 /**
+ * Run `fn` as the only preparer of `branch` in each repo of `repos`
+ * (`prepareWorktreeOnce`): it takes the repos' prepare locks in their order and
+ * holds them all until `fn` ends, so a concurrent prepare of the branch waits
+ * for the whole step. `itemRepos` sorts the repos, so two prepares take the
+ * locks in one order.
+ * @template T
+ * @param {Array<{ repo_path: string }>} repos
+ * @param {string} branch
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+async function underPrepareLocks(repos, branch, fn) {
+  if (repos.length === 0) return await fn();
+  const [{ repo_path }, ...rest] = repos;
+  return await prepareWorktreeOnce(repo_path, branch, () => underPrepareLocks(rest, branch, fn));
+}
+
+/**
  * Whether `repo_path` is the top of a git repo's working tree.
  * @param {string} repo_path
  */
@@ -198,34 +214,37 @@ export const prepare = Object.freeze({
     const branch = branchOf(item);
     // A repo that an earlier prepare cut keeps the base it was cut from, whatever with.base and origin/HEAD say now.
     const { bases: recorded = {} } = /** @type {{ bases?: Record<string, string> }} */ (readState(ctx, item));
+    const repos = itemRepos(ctx, ctx.id).map((repo) => {
+      const { repo_path } = repoPaths(ctx, repo);
+      if (!isRepoTop(repo_path)) throw new Error(`${repo}: its path ${repo_path} is not a git repo`);
+      return { repo, repo_path };
+    });
     /** @type {Record<string, string>} */
     const bases = {};
-    /** @type {Added[]} */
-    const added = [];
-    try {
-      for (const repo of itemRepos(ctx, ctx.id)) {
-        const { repo_path } = repoPaths(ctx, repo);
-        if (!isRepoTop(repo_path)) throw new Error(`${repo}: its path ${repo_path} is not a git repo`);
-        const base = recorded[repo] ?? args?.base ?? defaultBranch(repo, repo_path);
-        await prepareWorktreeOnce(repo_path, branch, async () => {
+    await underPrepareLocks(repos, branch, async () => {
+      /** @type {Added[]} */
+      const added = [];
+      try {
+        for (const { repo, repo_path } of repos) {
+          const base = recorded[repo] ?? args?.base ?? defaultBranch(repo, repo_path);
           await prepareRepo(ctx, repoContext(ctx, repo, branch, base), added);
-        });
-        bases[repo] = base;
+          bases[repo] = base;
+        }
+        for (const { context } of added)
+          gitIn(context.repo, context.repo_path, ['worktree', 'unlock', context.worktree_path]);
+      } catch (error) {
+        // A crash undoes what this prepare added, newest first. What stays is still locked, so the next prepare removes it.
+        const faults = added.toReversed().flatMap((entry) => undo(entry.context, entry));
+        if (faults.length === 0) throw error;
+        const why = /** @type {Error} */ (error).message;
+        throw new Error(
+          `${why}; and prepare could not undo, so the next prepare removes it first: ${faults.join('; ')}`,
+          {
+            cause: error,
+          },
+        );
       }
-    } catch (error) {
-      // A crash undoes what this prepare added, newest first. What stays is still locked, so the next prepare removes it.
-      const faults = added.toReversed().flatMap((entry) => undo(entry.context, entry));
-      if (faults.length === 0) throw error;
-      const why = /** @type {Error} */ (error).message;
-      throw new Error(
-        `${why}; and prepare could not undo, so the next prepare removes it first: ${faults.join('; ')}`,
-        {
-          cause: error,
-        },
-      );
-    }
-    for (const { context } of added)
-      gitIn(context.repo, context.repo_path, ['worktree', 'unlock', context.worktree_path]);
+    });
     ctx.stage((/** @type {import('../store/write.js').Writer} */ w) => w.state(ctx.id, /** @type {any} */ ({ bases })));
     return 'success';
   },
