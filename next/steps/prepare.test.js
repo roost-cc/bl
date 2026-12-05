@@ -5,14 +5,15 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { git as gitResult } from '../lib/child.js';
 import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
 import { commitFile, git } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { STEPS } from './index.js';
-import { prepare } from './prepare.js';
+import { prepare, UNFINISHED } from './prepare.js';
 
 /**
  * Run the `prepare` step on the story of `backlog` with `args`, and give its
@@ -74,13 +75,146 @@ test('bl.pre-checkout runs before the files exist and bl.post-checkout after; a 
   writeFileSync(join(b.root, 'fail'), '');
   await assert.rejects(runPrepare(b), { message: 'bl.post-checkout failed in web: post-checkout failed' });
   assert.deepEqual(logLines(b), ['pre web empty', 'post web files']);
-  // The worktree whose stages did not end is gone; its branch stays, and the next prepare adds it again.
+  // The worktree whose stages did not end is gone, with the branch the prepare made; the next prepare adds both again.
   assert.equal(existsSync(b.worktree('web')), false);
-  git(b.origins.web.path, 'rev-parse', '--verify', `refs/heads/${b.branch}`);
+  assert.equal(hasBranch(b, 'web'), false);
   rmSync(join(b.root, 'fail'));
   assert.equal((await runPrepare(b)).result, 'success');
   assert.deepEqual(logLines(b).slice(2), ['pre web empty', 'post web files']);
   assert.equal(git(b.worktree('web'), 'branch', '--show-current'), b.branch);
+});
+
+/** Whether the branch of `b` is in the main checkout of `repo`. */
+const hasBranch = (/** @type {any} */ b, /** @type {string} */ repo) =>
+  gitResult(b.origins[repo].path, ['rev-parse', '--verify', '-q', `refs/heads/${b.branch}`]).status === 0;
+
+/** Whether git lists a worktree at the path of `repo`'s worktree of `b`. */
+const listed = (/** @type {any} */ b, /** @type {string} */ repo) =>
+  git(b.origins[repo].path, 'worktree', 'list', '--porcelain')
+    .split('\n')
+    .includes(`worktree ${b.worktree(repo)}`);
+
+/**
+ * `b` with `stages` over the stages of the repo `repo` (every repo when `null`).
+ * @param {any} b
+ * @param {Record<string, string>} stages
+ * @param {string|null} [repo]
+ */
+function withStages(b, stages, repo = null) {
+  const scope = b.ctx.config.scope.bind(b.ctx.config);
+  const over = (/** @type {string|null} */ name) => {
+    const value = scope(name);
+    if (name === null || (repo !== null && name !== repo)) return value;
+    const registry = value.plugin_registry;
+    return { ...value, plugin_registry: { ...registry, stages: { ...registry.stages, ...stages } } };
+  };
+  return { ...b, ctx: { ...b.ctx, config: { ...b.ctx.config, scope: over } } };
+}
+
+test('prepare_retries_failed_cleanup_before_reusing_worktree: a failed prepare leaves no worktree that a retry uses', async () => {
+  // Each way a prepare can fail after it decided to add a worktree, and what is left after the crash.
+  for (const { what, repos = ['web'], before = () => {}, failing, error, branchKept = false } of [
+    {
+      what: 'bl.pre-checkout fails',
+      failing: (b) => withStages(b, { 'bl.pre-checkout': 'exit 1' }),
+      error: /^Error: bl\.pre-checkout failed in web/,
+    },
+    {
+      what: 'git checkout fails',
+      failing: (b) => withStages(b, { 'bl.pre-checkout': 'echo other > a' }),
+      error: /^Error: web: git checkout: .*would be overwritten/s,
+    },
+    {
+      what: 'bl.post-checkout fails',
+      failing: (b) => withStages(b, { 'bl.post-checkout': 'exit 1' }),
+      error: /^Error: bl\.post-checkout failed in web/,
+    },
+    {
+      what: 'git worktree add fails, after it made the branch',
+      before: (b) => {
+        mkdirSync(b.worktree('web'), { recursive: true });
+        writeFileSync(join(b.worktree('web'), 'in-the-way'), '');
+      },
+      failing: (b) => b,
+      error: /^Error: web: git worktree add .*already exists/s,
+    },
+    {
+      what: 'a later repo fails',
+      repos: ['api', 'web'],
+      failing: (b) => withStages(b, { 'bl.post-checkout': 'exit 1' }, 'web'),
+      error: /^Error: bl\.post-checkout failed in web/,
+    },
+    {
+      what: 'bl.post-checkout fails on a branch that was there',
+      before: (b) => git(b.origins.web.path, 'branch', b.branch, 'origin/main'),
+      failing: (b) => withStages(b, { 'bl.post-checkout': 'exit 1' }),
+      error: /^Error: bl\.post-checkout failed in web/,
+      branchKept: true,
+    },
+  ]) {
+    const b = await prepareBacklog({ repos });
+    before(b);
+    await assert.rejects(runPrepare(failing(b)), error, what);
+    for (const repo of repos) {
+      assert.equal(listed(b, repo), false, `${what}: ${repo} worktree`);
+      assert.equal(hasBranch(b, repo), branchKept, `${what}: ${repo} branch`);
+    }
+    rmSync(b.worktree('web'), { recursive: true, force: true });
+    const lines = logLines(b).length;
+    assert.equal((await runPrepare(b)).result, 'success', what);
+    assert.deepEqual(
+      logLines(b).slice(lines),
+      repos.flatMap((repo) => [`pre ${repo} empty`, `post ${repo} files`]),
+      what,
+    );
+    assert.equal(
+      git(b.worktree('web'), 'rev-parse', 'HEAD'),
+      git(b.origins.web.path, 'rev-parse', 'origin/main'),
+      what,
+    );
+  }
+
+  // The undo cannot delete the worktree's files: the crash says so, the branch it made still goes,
+  // and a retry does not use the files left (git dropped the worktree's record).
+  const b = await prepareBacklog();
+  const stuck = 'mkdir d && touch d/f && chmod 555 d && exit 1';
+  await assert.rejects(runPrepare(withStages(b, { 'bl.post-checkout': stuck })), (/** @type {Error} */ e) =>
+    e.message.startsWith(
+      'bl.post-checkout failed in web; and prepare could not undo, so the next prepare removes it first: web: git worktree remove',
+    ),
+  );
+  assert.equal(hasBranch(b, 'web'), false);
+  await assert.rejects(runPrepare(b), /^Error: web: git worktree add .*already exists/s);
+  chmodSync(join(b.worktree('web'), 'd'), 0o755);
+  rmSync(b.worktree('web'), { recursive: true });
+  const lines = logLines(b).length;
+  assert.deepEqual(await runPrepare(b), { result: 'success', state: { bases: { web: 'main' } } });
+  assert.deepEqual(logLines(b).slice(lines), ['pre web empty', 'post web files']);
+  // The worktree it added is unlocked once the step ends.
+  assert.ok(!git(b.origins.web.path, 'worktree', 'list', '--porcelain').includes('locked'));
+});
+
+test('a worktree that a killed prepare left locked is removed, with the branch it made, and cut again', async () => {
+  for (const [what, reason, start] of [
+    ['it made the branch', UNFINISHED.made, 'origin/x'],
+    ['the branch was there', UNFINISHED.kept, 'origin/x'],
+  ]) {
+    const b = await prepareBacklog();
+    const repo = b.origins.web.path;
+    // What a prepare killed during its checkout stages leaves: the locked worktree, on a branch cut from x.
+    git(repo, 'worktree', 'add', '-q', '--lock', '--reason', reason, '-b', b.branch, b.worktree('web'), start);
+    const head = git(repo, 'rev-parse', start);
+    assert.deepEqual(await runPrepare(b), { result: 'success', state: { bases: { web: 'main' } } }, what);
+    assert.deepEqual(logLines(b), ['pre web empty', 'post web files'], what);
+    // A branch that prepare made is cut again from the base; a branch that was there stays as it was.
+    const expected = reason === UNFINISHED.made ? git(repo, 'rev-parse', 'origin/main') : head;
+    assert.equal(git(b.worktree('web'), 'rev-parse', 'HEAD'), expected, what);
+    assert.ok(!git(repo, 'worktree', 'list', '--porcelain').includes('locked'), what);
+    // A worktree that the operator locked is no prepare's leftover: the next prepare uses it.
+    git(repo, 'worktree', 'lock', '--reason', 'mine', b.worktree('web'));
+    assert.equal((await runPrepare(b)).result, 'success', what);
+    assert.equal(logLines(b).length, 2, what);
+  }
 });
 
 test('a second prepare reuses the worktree and runs no stage; a branch with no worktree gets one', async () => {
