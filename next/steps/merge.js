@@ -20,12 +20,15 @@
  *    when the base was deleted or rolled back. When git takes the push, the step
  *    commits `merged[repo] = M` in the item's `state.json` at once
  *    (`commitState`), for `release`, and adds M to the invocation's commits.
- *    When git refuses it, the step reads the base on `origin`. A tip whose
- *    parents are B and T and whose tree is T's tree is this unit's merge
- *    commit, pushed by an earlier run whose `merged` commit failed, or taken
- *    by `origin` while git reported a failure: the step commits it in
- *    `merged` as above. Any other tip than B means that the base moved, and
- *    gives `failure`.
+ *    When git refuses it, the step reads the base on `origin`, fetches it, and
+ *    looks at every commit after B on it (Decision A8). A commit whose parents
+ *    are B and T and whose tree is T's tree is this unit's merge commit, pushed
+ *    by an earlier run whose `merged` commit failed, or taken by `origin` while
+ *    git reported a failure, even when other commits came after it: the step
+ *    commits it in `merged` as above. It also takes such a commit that someone
+ *    else made, which holds the same tested tree. When the base has no such
+ *    commit, a tip other than B means that the base moved, and gives
+ *    `failure`.
  *
  * - `success`: every repo was pushed or skipped.
  * - `failure`: a base moved, was deleted or was rolled back since `join`; the
@@ -33,7 +36,8 @@
  *   The flow goes back to `join`.
  * - Crashes: a repo with no `joined` entry, a branch tip that does not
  *   contain B, and a push that git refuses while the base is still B (a
- *   pre-push hook, for example), with git's stderr.
+ *   pre-push hook, for example), with git's stderr, and a failed fetch after a
+ *   refused push.
  */
 
 import { describeExit, git, gitTry } from '../lib/child.js';
@@ -73,11 +77,14 @@ export const merge = Object.freeze({
           throw new Error(`${repo}: git ${args.join(' ')}: ${describeExit(pushed, 'git push')}`);
         }
         // A merge of B and T with T's tree is this unit's own push: an earlier run's whose `merged` commit failed,
-        // or this one's when git reported a push failed that `origin` took. M was made here, so its object is here.
-        const shape = remote && gitTry(cwd, ['show', '-s', '--format=%T %P', remote]).stdout.trim();
+        // or this one's when git reported a push failed that `origin` took. Later commits can sit on top of it, so
+        // the step fetches the base and looks at every commit after B (Decision A8).
+        if (remote) gitIn(repo, cwd, ['fetch', 'origin', base]);
         const own = `${gitIn(repo, cwd, ['rev-parse', `${head}^{tree}`])} ${tip} ${head}`;
-        if (shape !== own) return { outcome: 'failure', note: `${repo}: ${base} moved` };
-        landed = remote;
+        const lines = remote ? gitTry(cwd, ['log', '--format=%H %T %P', `${tip}..${remote}`]).stdout.split('\n') : [];
+        const found = lines.find((line) => line.slice(line.indexOf(' ') + 1) === own);
+        if (!found) return { outcome: 'failure', note: `${repo}: ${base} moved` };
+        landed = found.slice(0, found.indexOf(' '));
       }
       await commitState(ctx, 'merged', (state) => ({ merged: { ...state.merged, [repo]: landed } }));
       ctx.recordCommit({ repo, sha: landed });

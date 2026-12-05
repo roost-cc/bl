@@ -138,34 +138,41 @@ test('merge_rejects_every_moved_base_tip: an advanced, deleted or rolled-back ba
   }
 });
 
-test('merge_recovers_pushed_commit_after_state_failure: a retry records the merge commit that this unit pushed, and leaves origin as it is', async () => {
-  for (const nth of [1, 2]) {
-    const name = nth === 1 ? "the first repo's merged commit fails" : "a later repo's merged commit fails";
-    const b = await mergeBacklog(['api', 'web']);
-    for (const repo of ['api', 'web']) commitFile(b.worktree(repo), 'b', 'b\n', `${repo} work`);
-    await runJoin(b);
-    let calls = 0;
-    const failing = async (/** @type {string} */ message, /** @type {any} */ fn) => {
-      if (message === 'merged' && ++calls === nth) throw new Error('injected state commit failure');
-      return b.commit(message, fn);
-    };
-    await assert.rejects(runMerge(b, failing), /injected state commit failure/, name);
-    const api = originMain(b, 'api');
-    // A second later, `commit-tree` makes another merge commit than the one on origin.
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    const { result, commits } = await runMerge(b);
-    assert.equal(result, 'success', name);
-    assert.equal(originMain(b, 'api'), api, `${name}: the retry pushes no second merge commit`);
-    const merged = { api, web: originMain(b, 'web') };
-    assert.deepEqual(stateOf(b).merged, merged, `${name}: release finds both merge commits`);
-    assert.deepEqual(
-      commits,
-      [
-        { repo: 'api', sha: api },
-        { repo: 'web', sha: merged.web },
-      ],
-      name,
-    );
+test('merge_recovers_pushed_commit_after_state_failure: a retry records the merge commit that this unit pushed, also when the base advanced past it', async () => {
+  for (const advanced of [false, true]) {
+    for (const nth of [1, 2]) {
+      const failed = nth === 1 ? 'api' : 'web';
+      const name = `${nth === 1 ? "the first repo's" : "a later repo's"} merged commit fails${advanced ? ', then Bob pushes on top' : ''}`;
+      const b = await mergeBacklog(['api', 'web']);
+      for (const repo of ['api', 'web']) commitFile(b.worktree(repo), 'b', 'b\n', `${repo} work`);
+      await runJoin(b);
+      let calls = 0;
+      const failing = async (/** @type {string} */ message, /** @type {any} */ fn) => {
+        if (message === 'merged' && ++calls === nth) throw new Error('injected state commit failure');
+        return b.commit(message, fn);
+      };
+      await assert.rejects(runMerge(b, failing), /injected state commit failure/, name);
+      const own = originMain(b, failed);
+      // Bob's commit is made in another clone, so the worktree has its object only after a fetch.
+      if (advanced) b.origins[failed].bobPushes('d', 'd\n', 'Bob on main');
+      const api = originMain(b, 'api');
+      // A second later, `commit-tree` makes another merge commit than the one on origin.
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      const { result, commits } = await runMerge(b);
+      assert.equal(result, 'success', name);
+      assert.equal(originMain(b, 'api'), api, `${name}: the retry pushes no second merge commit`);
+      const merged = { api: failed === 'api' ? own : api, web: failed === 'web' ? own : originMain(b, 'web') };
+      if (advanced) assert.notEqual(originMain(b, failed), own, `${name}: Bob's commit is the base tip`);
+      assert.deepEqual(stateOf(b).merged, merged, `${name}: release finds both merge commits`);
+      assert.deepEqual(
+        commits,
+        [
+          { repo: 'api', sha: merged.api },
+          { repo: 'web', sha: merged.web },
+        ],
+        name,
+      );
+    }
   }
 });
 
