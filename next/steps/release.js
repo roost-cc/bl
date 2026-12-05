@@ -58,8 +58,9 @@ function originHead(repo_path) {
  * same commit is kept (a re-run); one that names another commit, a
  * lightweight tag and a tag with another message stop before anything is
  * pushed. Any failure
- * takes back what this run published: the remote tags it pushed where the
- * remote had none, and the local tags it made. A tag, remote or local, is
+ * takes back what this run published: the remote tags that its pushes made
+ * (git's push report says so, not an earlier read of the remote), and the
+ * local tags it made. A tag, remote or local, is
  * deleted only while it is still the tag object this run made, so one that
  * another caller published or replaced meanwhile stays. A take-back that
  * fails is named in `error`, and a re-run completes the tags left.
@@ -116,19 +117,20 @@ export function tagRepos(repos, tag, message) {
     if (o.code !== 0) return fail(`${r.repo}: tag ${tag} is gone after git tag`);
     made.set(r.repo, o.stdout.trim());
   }
-  // Which remotes already have the tag (an earlier run's): a take-back never deletes those.
-  const onRemote = new Set();
+  // Every remote answers before the first push.
   for (const r of repos) {
     const l = gitTry(r.repo_path, ['ls-remote', 'origin', `refs/tags/${tag}`]);
     if (l.code !== 0) return fail(`${r.repo}: git ls-remote origin failed: ${l.stderr.trim()}`);
-    if (l.stdout.trim()) onRemote.add(r.repo);
   }
   for (const r of repos) {
     const obj = gitTry(r.repo_path, ['rev-parse', '-q', '--verify', `refs/tags/${tag}`]);
     if (obj.code !== 0) return fail(`${r.repo}: tag ${tag} is gone before its push`);
-    const p = gitTry(r.repo_path, ['push', 'origin', `refs/tags/${tag}`]);
+    const object = obj.stdout.trim();
+    // The push names the object, so a local tag that changes meanwhile is not pushed. Its own report decides
+    // the take-back: `*` is a remote tag that this push made; `=` is one that the remote had already.
+    const p = gitTry(r.repo_path, ['push', '--porcelain', 'origin', `${object}:refs/tags/${tag}`]);
+    if (/^\*\t/m.test(p.stdout)) pushed.push({ ...r, object });
     if (p.code !== 0) return fail(`${r.repo}: git push of tag ${tag} failed: ${p.stderr.trim()}`);
-    if (!onRemote.has(r.repo)) pushed.push({ ...r, object: obj.stdout.trim() });
   }
   return { ok: true };
 }

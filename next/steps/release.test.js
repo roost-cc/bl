@@ -306,6 +306,37 @@ test('tagRepos: a later push failure leaves no partial remote release, and a ret
   for (const r of repos) assert.notEqual(tagObject(r.origin, 'F-9'), null, r.repo);
 });
 
+test('tagRepos_rolls_back_tag_recreated_after_remote_scan: the push report, not the scan, decides which remote tags a failure takes back', () => {
+  /** @type {Array<[string, (z: any, a: any) => void, boolean]>} the case, what z's pre-push hook does, a's remote tag stays */
+  const cases = [
+    // After the scan, a's remote tag is deleted; a's push then makes it again, so it is this run's.
+    // The hook removes itself, so z's take-back push does not run it.
+    [
+      'deleted after the scan',
+      (z, a) =>
+        hook(joinPath(z.repo_path, '.git', 'hooks'), 'pre-push', `git -C ${a.origin} tag -d F-9 >/dev/null\nrm "$0"`),
+      false,
+    ],
+    // a's remote keeps the earlier run's tag; a's push changes nothing there.
+    ['kept on the remote', () => {}, true],
+  ];
+  for (const [name, act, stays] of cases) {
+    const repos = tagFixture(['z', 'a', 'b']);
+    const [z, a, b] = repos;
+    git(a.repo_path, 'tag', '-a', 'F-9', 'HEAD', '-m', 'F-9: Title');
+    git(a.repo_path, 'push', '-q', 'origin', 'refs/tags/F-9');
+    const earlier = tagObject(a.repo_path, 'F-9');
+    act(z, a);
+    hook(joinPath(b.origin, 'hooks'), 'pre-receive', 'echo injected push failure >&2\nexit 1');
+    const res = /** @type {{ ok: boolean, error: string }} */ (tagRepos(repos, 'F-9', 'F-9: Title'));
+    assert.equal(res.ok, false, name);
+    assert.doesNotMatch(res.error, /rollback left/, name);
+    assert.equal(tagObject(a.origin, 'F-9'), stays ? earlier : null, `${name}: a's remote tag`);
+    assert.equal(tagObject(a.repo_path, 'F-9'), earlier, `${name}: a's local tag, not this run's, stays`);
+    for (const r of [z, b]) assert.equal(tagObject(r.origin, 'F-9') ?? tagObject(r.repo_path, 'F-9'), null, name);
+  }
+});
+
 test('tagRepos: the take-back does not delete a tag that another caller published or replaced meanwhile', () => {
   const repos = tagFixture(['a', 'b']);
   const [a, b] = repos;
