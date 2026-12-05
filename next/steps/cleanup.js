@@ -4,11 +4,13 @@
  *
  * It takes no `with:`. For each repo context, in order, the step:
  *
- * 1. when the worktree exists, runs the repo's `bl.cleanup` in it
- *    (`runStageOrCrash`) and commits the repo in `cleaned` in the item's
- *    `state.json` (`commitState`), unless `cleaned` has the repo already: the
+ * 1. when the worktree exists, commits the repo in `cleaned` in the item's
+ *    `state.json` (`commitState`) and then runs the repo's `bl.cleanup` in it
+ *    (`runStageOrCrash`), unless `cleaned` has the repo already: the
  *    command can change files outside the worktree, so a second run must not
- *    run it again. Then it removes the worktree from the repo's main
+ *    run it again. When the command fails, the step takes the repo out of
+ *    `cleaned` again before it crashes, so a run again after the fix runs the
+ *    command (Decision A3). Then it removes the worktree from the repo's main
  *    checkout: `git worktree remove`, and `--force` when that fails (an
  *    untracked file, for example);
  * 2. prunes the repo's worktree records;
@@ -63,8 +65,17 @@ export const cleanup = Object.freeze({
       if (existsSync(worktree)) {
         const { cleaned = [] } = /** @type {{ cleaned?: string[] }} */ (readState(ctx, existingItem(ctx, ctx.id)));
         if (!cleaned.includes(repo)) {
-          await runStageOrCrash(ctx, 'bl.cleanup', 'cleanup', [context]);
+          // The mark comes before the command, so no later failure, a failed state commit included, runs it again.
           await commitState(ctx, `bl.cleanup ${repo}`, (state) => ({ cleaned: [...(state.cleaned ?? []), repo] }));
+          try {
+            await runStageOrCrash(ctx, 'bl.cleanup', 'cleanup', [context]);
+          } catch (error) {
+            // A command that failed runs again after the cause is fixed (Decision A3).
+            await commitState(ctx, `bl.cleanup ${repo} failed`, (state) => ({
+              cleaned: (state.cleaned ?? []).filter((/** @type {string} */ r) => r !== repo),
+            }));
+            throw error;
+          }
         }
         if (git(main, ['worktree', 'remove', worktree]).status !== 0) {
           gitIn(repo, main, ['worktree', 'remove', '--force', worktree]);

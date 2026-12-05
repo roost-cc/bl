@@ -26,7 +26,11 @@ const CLEANUP =
   "test ! -e {{repo_path}}/../fail-{{repo}} || { echo cleanup failed >&2; exit 1; }'";
 
 /** A step context of the story of `b` at the box `box`. */
-function stepOf(/** @type {Awaited<ReturnType<typeof prepareBacklog>>} */ b, box = 'merge_unit/cleanup') {
+function stepOf(
+  /** @type {Awaited<ReturnType<typeof prepareBacklog>>} */ b,
+  box = 'merge_unit/cleanup',
+  commit = b.commit,
+) {
   const ctx = /** @type {any} */ ({ ...b.ctx, id: b.id });
   return /** @type {any} */ ({
     ...ctx,
@@ -35,7 +39,7 @@ function stepOf(/** @type {Awaited<ReturnType<typeof prepareBacklog>>} */ b, box
     record: record(b.ctx, b.id),
     repos: repoContexts(ctx),
     stage: () => {},
-    commit: b.commit,
+    commit,
     recordCommit: () => {},
   });
 }
@@ -156,6 +160,29 @@ test('cleanup_retry_after_worktree_remove_failure_runs_stage_once: a failure aft
     assert.deepEqual(cleanupLog(b), [worktree], `${name}: bl.cleanup ran once`);
     assert.equal(existsSync(b.worktree('web')), false, name);
     assert.deepEqual(branches(b, 'web'), { local: false, remote: false }, name);
+    assert.equal(Object.hasOwn(stateOf(b), 'cleaned'), false, name);
+    assert.equal(Object.hasOwn(stateOf(b), 'bases'), false, name);
+  }
+});
+
+test('cleanup_commit_failure_does_not_repeat_stage: a state commit that fails, before or after bl.cleanup ran, never runs it twice', async () => {
+  /** @type {Array<[string, string]>} the name of the case, the subject of the state commit that fails */
+  const failures = [
+    ['the mark of the first repo, before its command', 'bl.cleanup api'],
+    ['the mark of a later repo, after the first repo was removed', 'bl.cleanup web'],
+    ['the drop of bases, after every command ran', 'cleaned'],
+  ];
+  for (const [name, subject] of failures) {
+    const b = await cutBacklog(['api', 'web']);
+    const worktrees = ['api', 'web'].map((repo) => realpathSync(b.worktree(repo)));
+    const failing = async (/** @type {string} */ message, /** @type {any} */ fn) => {
+      if (message === subject) throw new Error('injected state commit failure');
+      return b.commit(message, fn);
+    };
+    await assert.rejects(cleanup.run(stepOf(b, 'merge_unit/cleanup', failing), null), /injected/, name);
+    assert.equal(await runCleanup(b), 'success', name);
+    assert.deepEqual(cleanupLog(b), worktrees, `${name}: each repo's bl.cleanup ran once`);
+    for (const repo of ['api', 'web']) assert.equal(existsSync(b.worktree(repo)), false, `${name}: ${repo}`);
     assert.equal(Object.hasOwn(stateOf(b), 'cleaned'), false, name);
     assert.equal(Object.hasOwn(stateOf(b), 'bases'), false, name);
   }

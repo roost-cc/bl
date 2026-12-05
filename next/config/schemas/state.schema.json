@@ -45,7 +45,7 @@
       "type": "array",
       "items": { "type": "string", "minLength": 1 },
       "uniqueItems": true,
-      "description": "The repos whose `bl.cleanup` command the `cleanup` step ran, so that a run again after a crash does not run it a second time: the command can change files outside the worktree (F-183, Decision A3). `cleanup` drops it with `bases`."
+      "description": "The repos whose `bl.cleanup` command the `cleanup` step ran or is running: the step adds a repo before the command runs, so that a run again after a crash does not run it a second time, because the command can change files outside the worktree. A command that fails takes its repo out again, so a run again after the fix runs it (F-183, Decision A3). `cleanup` drops the field with `bases`."
     },
     "host": {
       "type": "string",
