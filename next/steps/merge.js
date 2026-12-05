@@ -36,11 +36,11 @@
  *   The flow goes back to `join`.
  * - Crashes: a repo with no `joined` entry, a branch tip that does not
  *   contain B, and a push that git refuses while the base is still B (a
- *   pre-push hook, for example), with git's stderr, and a failed fetch after a
- *   refused push.
+ *   pre-push hook, for example), with git's stderr, and a failed fetch or
+ *   search of the base after a refused push.
  */
 
-import { describeExit, git, gitTry } from '../lib/child.js';
+import { describeExit, git } from '../lib/child.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { commitState } from './state-fields.js';
@@ -78,10 +78,15 @@ export const merge = Object.freeze({
         }
         // A merge of B and T with T's tree is this unit's own push: an earlier run's whose `merged` commit failed,
         // or this one's when git reported a push failed that `origin` took. Later commits can sit on top of it, so
-        // the step fetches the base and looks at every commit after B (Decision A8).
-        if (remote) gitIn(repo, cwd, ['fetch', 'origin', base]);
+        // the step fetches the base and looks at every commit after B (Decision A8). The search ends at what the
+        // fetch got (`FETCH_HEAD`), not at the `ls-remote` tip, which can be rewritten before the fetch.
         const own = `${gitIn(repo, cwd, ['rev-parse', `${head}^{tree}`])} ${tip} ${head}`;
-        const lines = remote ? gitTry(cwd, ['log', '--format=%H %T %P', `${tip}..${remote}`]).stdout.split('\n') : [];
+        /** @type {string[]} */
+        let lines = [];
+        if (remote) {
+          gitIn(repo, cwd, ['fetch', 'origin', base]);
+          lines = gitIn(repo, cwd, ['log', '--format=%H %T %P', `${tip}..FETCH_HEAD`]).split('\n');
+        }
         const found = lines.find((line) => line.slice(line.indexOf(' ') + 1) === own);
         if (!found) return { outcome: 'failure', note: `${repo}: ${base} moved` };
         landed = found.slice(0, found.indexOf(' '));

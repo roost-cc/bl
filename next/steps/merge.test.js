@@ -217,6 +217,64 @@ test('merge records its merge commit when origin takes the push and git reports 
   assert.equal(stateOf(c).merged, undefined);
 });
 
+/**
+ * A backlog with two repos whose `merged` commit for the `nth` repo failed after the push: that repo's base on
+ * `origin` is its own merge commit, and `merged` has no entry for it. Give the backlog and the failed repo.
+ */
+async function pushedButUnrecorded(/** @type {number} */ nth) {
+  const b = await mergeBacklog(['api', 'web']);
+  for (const repo of ['api', 'web']) commitFile(b.worktree(repo), 'b', 'b\n', `${repo} work`);
+  await runJoin(b);
+  let calls = 0;
+  const failing = async (/** @type {string} */ message, /** @type {any} */ fn) => {
+    if (message === 'merged' && ++calls === nth) throw new Error('injected state commit failure');
+    return b.commit(message, fn);
+  };
+  await assert.rejects(runMerge(b, failing), /injected state commit failure/);
+  // A second later, `commit-tree` makes another merge commit than the one on origin.
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  return { b, failed: nth === 1 ? 'api' : 'web' };
+}
+
+test('merge_finds_own_commit_when_base_is_rewritten_before_fetch: Bob rewrites the base between the ls-remote and the fetch', async () => {
+  for (const nth of [1, 2]) {
+    const { b, failed } = await pushedButUnrecorded(nth);
+    const own = originMain(b, failed);
+    b.origins[failed].bobPushes('d', 'd\n', 'Bob on main');
+    const origin = git(b.origins[failed].path, 'remote', 'get-url', 'origin');
+    // origin serves `ls-remote` (call 1) and then the fetch (call 2); before call 2, Bob amends their commit.
+    const script = joinPath(b.root, 'upload-pack.sh');
+    const count = joinPath(b.root, 'calls');
+    writeFileSync(
+      script,
+      `#!/bin/sh\nn=$(cat '${count}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '${count}'\n` +
+        `if [ $n = 2 ]; then\n` +
+        `  new=$(git --git-dir='${origin}' commit-tree 'main^{tree}' -p ${own} -m 'Bob on main, amended')\n` +
+        `  git --git-dir='${origin}' update-ref refs/heads/main $new\nfi\nexec git-upload-pack "$@"\n`,
+      { mode: 0o755 },
+    );
+    git(b.origins[failed].path, 'config', 'remote.origin.uploadpack', script);
+    const { result } = await runMerge(b);
+    assert.equal(result, 'success', `repo ${nth}`);
+    assert.notEqual(originMain(b, failed), own, `repo ${nth}: the amended commit is the base tip`);
+    assert.equal(stateOf(b).merged?.[failed], own, `repo ${nth}: merged has the pushed commit`);
+  }
+});
+
+test('merge_failed_base_search_is_a_crash: a git log that fails is not a moved base', async () => {
+  for (const nth of [1, 2]) {
+    const { b, failed } = await pushedButUnrecorded(nth);
+    const own = originMain(b, failed);
+    // A configuration value that only `git log` reads.
+    git(b.origins[failed].path, 'config', 'log.date', 'bogus');
+    await assert.rejects(runMerge(b), { message: new RegExp(`^${failed}: git log `) }, `repo ${nth}`);
+    assert.equal(stateOf(b).merged?.[failed], undefined, `repo ${nth}`);
+    git(b.origins[failed].path, 'config', '--unset', 'log.date');
+    assert.equal((await runMerge(b)).result, 'success', `repo ${nth}`);
+    assert.equal(stateOf(b).merged?.[failed], own, `repo ${nth}: the retry after the fix records it`);
+  }
+});
+
 test('a push that a pre-push hook refuses while the base is unchanged is a crash with the hook stderr', async () => {
   const b = await mergeBacklog();
   commitFile(b.worktree('web'), 'b', 'b\n', 'branch work');
