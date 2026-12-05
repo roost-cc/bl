@@ -1,6 +1,7 @@
 /**
- * sections.js — the five section writes of an item document (F-137 D5;
- * items.md "Operations"): `set`, `append`, `reset`, `check` and `uncheck`.
+ * sections.js — the section writes of an item document (F-137 D5; items.md
+ * "Operations"): `set`, `append`, `reset`, `check` and `uncheck`, and
+ * `checkboxText` (F-142 D1).
  *
  * Each write is a function from the document's text to its new text, on the
  * ranges of `parseDocument`. It replaces only the section's content range, so
@@ -175,6 +176,32 @@ function mark(text, definition, name, n, value) {
  */
 export function check(text, definition, name, n) {
   return mark(text, definition, name, n, '[x]');
+}
+
+/**
+ * Set the text of the Nth checkbox of a section (from 1): the source text of
+ * its first paragraph after the mark and its spaces (`Checkbox.text`) becomes
+ * `content`. The mark, the spaces and every other character stay as they were.
+ * Triage records there what it did with a Deferred bullet (F-142 D4). With
+ * `was`, a box that is ticked, or whose text is not `was`, is an error: the
+ * section changed after the caller read the box.
+ *
+ * @param {string} text  the document
+ * @param {ItemDefinition} definition
+ * @param {string} name  the section
+ * @param {number} n
+ * @param {string} content
+ * @param {string} [was]  the text of the open box that the caller read
+ * @returns {string}
+ */
+export function checkboxText(text, definition, name, n, content, was) {
+  const found = locate(text, definition, name);
+  const box = checkbox(found.section.checkboxes, name, n);
+  if (was !== undefined && (box.checked || box.text !== was)) {
+    throw new Error(`checkbox ${n} in section "${name}" is no longer the open "${was}": the section changed`);
+  }
+  const start = box.end + found.text.slice(box.end).search(/[^ \t]|$/);
+  return found.text.slice(0, start) + content + found.text.slice(start + box.text.length);
 }
 
 /**

@@ -36,6 +36,8 @@ import { wait } from './wait.js';
  * @property {import('./worktrees.js').RepoSnapshot[]} snapshot  each repo's `HEAD`
  *   status and uncommitted content when the step starts (`snapshot`)
  * @property {import('../config/load.js').Configuration} config  the frozen configuration
+ * @property {import('../engine/flow-set.js').FlowSet} flowSet  the flow set the runner runs, for
+ *   example for the initial status of a type that a step creates an item of (F-142 D4)
  * @property {string} backlogDir  the backlog's root
  * @property {(line: string) => Promise<string>} [bl]  runs a `{{#bl}}` command
  *   line in process (`blIn` of the op context), for a prompt (F-141 D5)
@@ -46,6 +48,12 @@ import { wait } from './wait.js';
  *   at once the agent session id of the box, with the profile that runs it, in
  *   `state.json`, so a resumed invocation at the box continues it (F-141 D8); an
  *   `id` of `null` commits `state.json` with no session
+ * @property {(message: string, fn: (w: import('../store/write.js').Writer) => void) => Promise<void>} commit
+ *   commits at once one store write of `fn`, with the subject `<id>: <box> <message>`
+ *   and the box's trailers, so the box's post-conditions read what it wrote (F-142
+ *   Decision A3); the box's own commit comes after it. The design calls it
+ *   `ctx.write`: the awaited-calls guard matches async functions by name, and
+ *   every stream's `write` would match that one.
  * @property {(commit: { repo: string, sha: string }) => void} recordCommit  adds
  *   a repo commit to the invocation's `flow_end` `commits`
  * @property {(expr: string) => Promise<unknown>} evaluate  the CEL expression

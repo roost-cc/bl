@@ -128,7 +128,9 @@ export async function* noEvents() {}
 /**
  * `text` on one line: every run of whitespace (newlines included) is one
  * space, and the ends are trimmed. Each adapter's `follow` gives its `text`
- * and `summary` through it (F-157 D5).
+ * and `summary` through it (F-157 D5). The result kinds and `bl defer` pass
+ * through it each outside text (an agent's or a finding's) that they write
+ * into a bullet, a title or a `change.md` line, so it stays one line (F-142).
  * @param {unknown} text
  */
 export function oneLine(text) {

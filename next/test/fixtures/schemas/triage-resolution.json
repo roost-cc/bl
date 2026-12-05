@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The result of triage_resolution: the choice applied to each bullet of the section (result: triage_resolution, F-142 D4)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["outcome", "resolutions"],
+  "properties": {
+    "outcome": { "enum": ["success", "failure"] },
+    "resolutions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["bullet", "choice", "target", "title", "reason"],
+        "properties": {
+          "bullet": { "type": "integer", "minimum": 1 },
+          "choice": { "type": "string", "minLength": 1 },
+          "target": { "type": ["string", "null"] },
+          "title": { "type": ["string", "null"] },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

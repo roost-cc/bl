@@ -193,6 +193,21 @@ test('ctx.from is the path of the previous node, and absent at the first node (F
   });
 });
 
+test("ctx.flowSet is the runner's flow set, so a step reads a type's flow (F-142 D4)", async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  /** @type {unknown[]} */
+  const seen = [];
+  const { catalogue } = fakeSteps({
+    prepare: (/** @type {any} */ step) => {
+      seen.push(step.flowSet === ctx.flowSet, step.flowSet.flows.story.initial);
+      return 'success';
+    },
+  });
+  await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
+  assert.deepEqual(seen, [true, ctx.flowSet.flows.story.initial]);
+});
+
 test("a step's staged write lands in its box's commit, and its recorded commit in the flow_end's commits", async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });
@@ -521,6 +536,42 @@ test('a failing post-condition turns success into failure, and the commit messag
   const implement = commitsSince(ctx, base)[2];
   assert.equal(implement.subject, `${id}: implement failure`);
   assert.match(implement.message, /the post-conditions of implement failed: status == "implemented"\n/);
+});
+
+test("ctx.commit commits at once, before the box's commit, so the box's post-condition reads what it wrote (F-142 Decision A3)", async () => {
+  const finding = { id: 'R1-1', round: 1, category: 'Nit', text: 'name the constant', file: '', state: 'open' };
+  /**
+   * Run a story in the feature F-1 from prepare, with an implement step that writes F-1's findings
+   * through `write`, and give the implement box's outcome and the subjects of the commits after it.
+   * @param {(step: any, fn: (w: any) => void) => Promise<void>|void} write
+   */
+  const implementWriting = async (write) => {
+    const ctx = withAfter(['findings.size() == 1']);
+    const [feature, id] = await createItems(ctx, [
+      { type: 'feature', state: { status: 'draft', run: 'idle' } },
+      { type: 'story', state: { status: 'refined', run: 'idle' } },
+    ]);
+    await setGraph(ctx, 'containment', { [id]: { unit: feature } });
+    const base = head(ctx);
+    const { catalogue } = fakeSteps({
+      implement: async (/** @type {any} */ step) => {
+        await write(step, (w) => w.findings(feature, () => [finding]));
+        return 'success';
+      },
+      wait_implement: 'failure',
+    });
+    await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
+    return { id, commits: commitsSince(ctx, base) };
+  };
+  const written = await implementWriting((step, fn) => step.commit('wrote', fn));
+  // The commits: run started, prepare, the write, implement.
+  const [, , wrote, box] = written.commits;
+  assert.equal(wrote.subject, `${written.id}: implement wrote`);
+  assert.deepEqual(wrote.trailers, ['Bl-Flow: story', 'Bl-Step: implement', 'Bl-Item: F-1']);
+  assert.equal(box.subject, `${written.id}: implement success`);
+  // The same write staged into the box's commit is not seen by the post-condition.
+  const staged = await implementWriting((step, fn) => step.stage(fn));
+  assert.equal(staged.commits[2].subject, `${staged.id}: implement failure`);
 });
 
 // ---- repo contexts and the worktree snapshot (F-141 D6) ----
@@ -1284,6 +1335,23 @@ test('an interactive step with no terminal does not start: the invocation ends i
     tty: '/dev/null',
   });
   assert.ok(runs.includes('implement'));
+});
+
+test("a step's has_terminal() opens the invocation's terminal, not the process's", async () => {
+  // Each terminal fails one way when the step reads /dev/tty: the missing one where the process has
+  // a terminal, /dev/null where it has none.
+  const seen = [];
+  for (const tty of ['/nonexistent/tty', '/dev/null']) {
+    const ctx = backlog();
+    const id = await story(ctx, { status: 'refined', run: 'idle' });
+    const look = async (/** @type {any} */ step) => {
+      seen.push(await step.evaluate('has_terminal()'));
+      return 'success';
+    };
+    const { catalogue } = fakeSteps({ prepare: look });
+    await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue, tty });
+  }
+  assert.deepEqual(seen, [false, true]);
 });
 
 test('a stored state that the flow no longer has is reset first, in its own commit with a reset entry', async (t) => {

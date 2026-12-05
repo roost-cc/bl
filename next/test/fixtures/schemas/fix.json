@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The result of fix: an answer per open finding, fixed or rejected (result: answers, F-142 D3)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["outcome", "answers"],
+  "properties": {
+    "outcome": { "enum": ["success", "failure"] },
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "answer", "reason"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id of an open finding the step was given. findings.schema.json defines the form of an id, and bl applies no answer to another id."
+          },
+          "answer": { "enum": ["fixed", "rejected"] },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

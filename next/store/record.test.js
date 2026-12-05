@@ -88,6 +88,7 @@ const FIELDS = [
   'parents',
   'unit',
   'change',
+  'findings',
   'rank',
   'usage',
 ];
@@ -134,6 +135,7 @@ test("a story in a feature: its unit is the feature, it has no rank, and change 
     parents: { unit: 'F-1' },
     unit: 'F-1',
     change: '# Change\n\nThe change of F-1.\n',
+    findings: [],
     rank: null,
     usage: null,
   });
@@ -172,6 +174,32 @@ test('with empty graphs, each item of a work type has no parents, is its own wor
       { parents: {}, unit: 'S-1', rank: null, change: 'not the work unit, so not read\n' },
     ],
   );
+});
+
+/** A finding of `findings.json` with id `id`. */
+const finding = (id) => ({ id, round: 1, category: 'Must fix', text: `finding ${id}`, file: 'a.js', state: 'open' });
+
+test("the record of a story in a feature gives the feature's findings.json; no unit, or no file, gives [] (F-142 D1)", () => {
+  const ctx = context({
+    'features/F1-a-feature/findings.json': `${JSON.stringify([finding('R1-1'), finding('R1-2')])}\n`,
+    'stories/S1-in-the-feature/findings.json': `${JSON.stringify([finding('R1-9')])}\n`,
+    'epics/E1-an-epic/findings.json': `${JSON.stringify([finding('R1-8')])}\n`,
+  });
+  const read = recordReader(ctx);
+  const ids = (/** @type {string} */ id) => read(id).findings.map((f) => f.id);
+  assert.deepEqual(read('S-1').findings, [finding('R1-1'), finding('R1-2')]);
+  assert.deepEqual(ids('F-1'), ['R1-1', 'R1-2']);
+  assert.deepEqual(ids('S-2'), []);
+  assert.deepEqual(ids('E-1'), []);
+  for (const id of ['F-1', 'S-1', 'S-2', 'E-1']) assert.deepEqual(checkValue(RECORD_SCHEMA, read(id)), [], id);
+  assert.deepEqual(record(context(), 'F-1').findings, []);
+});
+
+test("a work unit's findings.json that fails its schema is an error that names it", () => {
+  const ctx = context({ 'features/F1-a-feature/findings.json': '[{ "id": "R1-1" }]\n' });
+  assert.throws(() => record(ctx, 'S-1'), {
+    message: /^features\/F1-a-feature\/findings\.json: required at \/0\/round: /,
+  });
 });
 
 /** A `signature` entry of `section` by `principal` at `at`, of the signed text `signed`. */

@@ -22,6 +22,11 @@
  *   soon as the adapter knows it. A session that `state.json` keeps for the
  *   box, with a profile that is still in the list, is resumed before the
  *   list is tried (D-417, F-141 D8).
+ * - A box with a `result` kind (`results.js`, F-142 D2) applies the valid
+ *   result of its session, and commits the writes at once through
+ *   `ctx.commit`, before the box's own commit (Decision A3). When a `success`
+ *   leaves an open finding it was given unanswered, the step resumes the same
+ *   session once, with `unanswered` in the prompt's view (F-142 D3).
  * - The step is interactive in `mode: interactive`, so the runner does not
  *   start it without a terminal (D-29, F-141 D9).
  * - `runSession` runs one session through the profile's adapter, in the
@@ -34,7 +39,8 @@
  *   in `sessionCwd` or the item's event file (F-157 Decision A4), for
  *   `watch` (F-157 D5).
  * - `checkAgentBoxes` finds, at start, each name in an `agent` or `wait` box
- *   that the configuration does not have.
+ *   that the configuration does not have, and the faults of each box's
+ *   `result` kind.
  */
 
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'fs';
@@ -45,11 +51,14 @@ import { localeOf, surfaceOf, variantPartial } from '../config/locale.js';
 import { renderAsync } from '../config/template.js';
 import { makeStagingDir } from '../lib/staging.js';
 import { warn } from '../lib/stderr.js';
+import { OPEN } from '../store/findings.js';
 import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
+import { record as readRecord } from '../store/record.js';
 import { now } from '../store/write.js';
 import { firstWithCapacity, profileFaults, profileOf, SESSION_STEPS } from './capacity.js';
 import { DENIALS_FILE, permissionsOf } from './permissions.js';
+import { lacks, RESULT_KINDS } from './results.js';
 import { runStage } from './stage.js';
 import { changed } from './worktrees.js';
 
@@ -82,6 +91,11 @@ export const EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'm
  * @property {'headless'|'interactive'} mode
  * @property {string[]} [choices]  the choices the agent may give; the prompt sees them
  * @property {string} [effort]  one of `EFFORT_LEVELS`; without it, the item's `effort` attribute
+ * @property {string} [result]  a kind of `RESULT_KINDS`: what `bl` does with a valid result beyond
+ *   its `outcome` (F-142 Decision A2); without it, the step reads only `outcome`
+ * @property {string} [round]  for `result: findings`, the counter of the review rounds (Decision A4)
+ * @property {string} [section]  for `result: triage` and `triage_resolution`, the item's section
+ *   whose bullets they triage (Decision A5)
  */
 
 /**
@@ -284,8 +298,9 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
  *   session?: string|null, paths: SessionPaths, effort?: string }} run  `profile` names a profile of
  *   `config/agents.yaml`; `prompt` is the rendered text; `schema` names the file of `config/schemas/`
  *   that `paths` holds; `effort` is the box's
- * @returns {Promise<{ outcome: 'success'|'failure'|null, error: string|null, usage: Usage }>}
- *   `outcome` is `null` when there is no valid result, and `error` then says why
+ * @returns {Promise<{ outcome: 'success'|'failure'|null, result?: Record<string, any>, error: string|null,
+ *   usage: Usage }>}  `outcome` is `null` when there is no valid result, and `error` then says why;
+ *   `result` is the valid result
  */
 export async function runSession(ctx, { profile, prompt, schema, mode, session = null, paths, effort }) {
   const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
@@ -314,8 +329,26 @@ export async function runSession(ctx, { profile, prompt, schema, mode, session =
       usage: ended.usage,
     };
   }
-  const { outcome } = /** @type {{ outcome: 'success'|'failure' }} */ (ended.result);
-  return { outcome, error: null, usage: ended.usage };
+  const result = /** @type {{ outcome: 'success'|'failure' }} */ (ended.result);
+  return { outcome: result.outcome, result, error: null, usage: ended.usage };
+}
+
+/** The item's `state.json`. */
+const stateOf = (/** @type {StepContext} */ ctx) =>
+  /** @type {import('../engine/run-state.js').State} */ (
+    readState(ctx, /** @type {import('../store/items.js').Item} */ (itemDir(ctx, ctx.id)))
+  );
+
+/**
+ * The step result that `state.json` keeps for the step's box as `applied`:
+ * the commit of its result's effects holds it, and the box's own commit drops
+ * it (F-142 Decision A3). It is there only when the box ran, applied its
+ * result, and did not commit, for example after a crash; else undefined.
+ * @param {StepContext} ctx
+ */
+function appliedOf(ctx) {
+  const { applied } = stateOf(ctx);
+  return applied?.box === ctx.box ? applied : undefined;
 }
 
 /**
@@ -390,9 +423,7 @@ export async function preAgent(ctx) {
  * @returns {{ profile: string, id: string }|null}
  */
 export function keptSession(ctx, agents) {
-  const { session } = /** @type {{ session?: { box: string, profile: string, id: string } }} */ (
-    readState(ctx, /** @type {import('../store/items.js').Item} */ (itemDir(ctx, ctx.id)))
-  );
+  const { session } = stateOf(ctx);
   return session?.box === ctx.box && agents.includes(session.profile) ? session : null;
 }
 
@@ -409,17 +440,209 @@ export const agent = Object.freeze({
       mode: { enum: ['headless', 'interactive'] },
       choices: { type: 'array', items: { type: 'string' } },
       effort: { enum: EFFORT_LEVELS },
+      result: { enum: Object.keys(RESULT_KINDS) },
+      round: { type: 'string', minLength: 1 },
+      section: { type: 'string', minLength: 1 },
     },
     required: ['agents', 'prompt', 'schema', 'mode'],
     additionalProperties: false,
   },
   run: async (ctx, /** @type {AgentArgs} */ args) => {
+    // A retry of a box whose result is applied gives its step result again (F-142 Decision A3).
+    const done = args.result === undefined ? undefined : appliedOf(ctx);
+    if (done !== undefined) return withNotes(done.outcome, done.note === undefined ? [] : [done.note]);
     const schemaFile = fileFor(args.schema, ctx.type, 'schema', ctx.box);
     // One directory for every try of the box (F-154, Decision A3).
-    return await inSessionDir(ctx, schemaFile, async (paths) => await runTries(ctx, args, schemaFile, paths));
+    return await inSessionDir(ctx, schemaFile, async (paths) => {
+      const ended = await runTries(ctx, args, schemaFile, paths);
+      return args.result === undefined ? ended.outcome : await applyResult(ctx, args, schemaFile, paths, ended);
+    });
   },
   interactive: (/** @type {AgentArgs} */ { mode }) => mode === 'interactive',
 });
+
+/**
+ * The step result of `outcome` and `notes`: the bare outcome when there is no
+ * note, else the notes joined with `; `.
+ * @param {'success'|'failure'} outcome
+ * @param {string[]} notes
+ * @returns {import('./index.js').StepResult}
+ */
+const withNotes = (outcome, notes) => (notes.length === 0 ? outcome : { outcome, note: notes.join('; ') });
+
+/**
+ * Apply the valid result of a box with a `result` kind (F-142 D2): the kind's
+ * `apply` gives the writes, and `ctx.commit` commits them at once, before the
+ * box's own commit, so the box's post-conditions read them (Decision A3).
+ * When `apply` or the store write throws, nothing more is written, and the
+ * outcome is `failure` with the error as its note.
+ *
+ * The step is given the ids of the findings that are `open` when it starts
+ * (D3). When the outcome is `success` and the result leaves some of them
+ * unanswered, the step resumes the same session once, with the prompt
+ * rendered again and `unanswered` (those ids) in its view, and applies that
+ * result for those ids (the F-156 note). The prompt says what to do with them
+ * (D-410). If ids are still unanswered after it, the resumed session gives
+ * no valid result, or the box keeps no session to resume, the outcome is
+ * `failure`, and the note says why.
+ *
+ * Each commit of a result also keeps a step result in `state.json` as
+ * `applied`: the step's end, or `failure` while the resume has not ended.
+ * After a result commit, every end of the step is kept before the step gives
+ * it, with one more commit when the last result commit did not keep it. A
+ * retry of the box after a crash before the box's own commit gives the kept
+ * step result again (`appliedOf`), and applies nothing a second time. A result
+ * that writes nothing makes no commit.
+ * @param {StepContext} ctx
+ * @param {AgentArgs} args
+ * @param {string} schemaFile  the box's outcome schema for the item's type
+ * @param {SessionPaths} paths
+ * @param {{ outcome: 'success'|'failure', result: Record<string, any> }} ended
+ * @returns {Promise<import('./index.js').StepResult>}
+ */
+async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
+  const kind = /** @type {string} */ (args.result);
+  const { schema } = /** @type {import('../config/load.js').OutcomeSchema} */ (ctx.config.schema(schemaFile));
+  /** @type {string[]} */
+  let notes = [];
+  /** @typedef {import('./index.js').StepResult} StepResult */
+  /** @type {StepResult|undefined} the step result that the last result commit kept, if one ran */
+  let keptEnd;
+  /**
+   * Give the step result `ended`. After a result commit, `state.json` keeps
+   * it as `applied` first, so a retry gives this end and applies nothing again.
+   * @param {StepResult} ended
+   * @returns {Promise<StepResult>}
+   */
+  const end = async (ended) => {
+    if (keptEnd !== undefined && keptEnd !== ended) await ctx.commit('step result', (w) => keepApplied(ctx, w, ended));
+    return ended;
+  };
+  /**
+   * Apply the valid result `valid` to the ids `given` and commit it. `close`
+   * gives the step result when the step ends with this result, from the ids it
+   * left unanswered and the notes with the result's note (`after`), or `null`
+   * when the step goes on. Give the unanswered ids and that step result, or
+   * `null` when an error stopped it. The error goes in the notes, after the
+   * notes of an earlier result. The commit keeps the step result as `applied`:
+   * when the step goes on to its resume, it keeps `failure` with a note that
+   * names the unanswered ids, so a crash in the resume is not a retry.
+   * @param {Record<string, any>} valid
+   * @param {readonly string[]} given
+   * @param {(unanswered: string[], after: string[]) => StepResult|null} close
+   * @returns {Promise<{ unanswered: string[], ended: StepResult|null }|null>}
+   */
+  const commitResult = async (valid, given, close) => {
+    try {
+      const applied = RESULT_KINDS[kind].apply(ctx, args, valid, schema, given);
+      const { write } = applied;
+      // The note and the unanswered ids of a write are known only once the write ran.
+      const settle = () => {
+        const after = applied.note === undefined ? notes : [...notes, applied.note];
+        return { after, ended: close(applied.unanswered, after) };
+      };
+      let settled = write === null ? settle() : null;
+      if (write !== null) {
+        /** @type {StepResult|undefined} */
+        let kept;
+        await ctx.commit(kind, (w) => {
+          write(w);
+          settled = settle();
+          kept =
+            settled.ended ??
+            withNotes('failure', [
+              ...settled.after,
+              `the session left ${applied.unanswered.join(', ')} unanswered, and its resume did not end`,
+            ]);
+          keepApplied(ctx, w, kept);
+        });
+        keptEnd = kept;
+      }
+      const { after, ended } = /** @type {{ after: string[], ended: StepResult|null }} */ (settled);
+      notes = after;
+      return { unanswered: applied.unanswered, ended };
+    } catch (error) {
+      notes = [...notes, /** @type {Error} */ (error).message];
+      return null;
+    }
+  };
+  const { findings } = /** @type {{ findings: import('../store/findings.js').Finding[] }} */ (ctx.record);
+  const first = await commitResult(
+    result,
+    findings.filter(({ state }) => state === OPEN).map(({ id }) => id),
+    (unanswered, after) => (outcome === 'failure' || unanswered.length === 0 ? withNotes(outcome, after) : null),
+  );
+  if (first === null) return withNotes('failure', notes);
+  if (first.ended !== null) return first.ended;
+
+  // The session that ran is the one that `ctx.session` committed for the box (F-141 D8). An
+  // adapter that never learnt the session's id (a codex event file it could not follow) kept none.
+  const kept = keptSession(ctx, args.agents);
+  if (kept === null) {
+    return await end(
+      withNotes('failure', [
+        ...notes,
+        `the box keeps no session to resume, so ${first.unanswered.join(', ')} stayed unanswered`,
+      ]),
+    );
+  }
+  // The resumed prompt sees the record as the first result's commit left it, not as the step began.
+  const resumed = await boxSession(ctx, args, schemaFile, paths, {
+    profile: kept.profile,
+    session: kept.id,
+    view: { ...readRecord(ctx, /** @type {string} */ (ctx.id)), unanswered: first.unanswered },
+  });
+  if (resumed.outcome === null) {
+    return await end(withNotes('failure', [...notes, `the resumed session gave no valid result: ${resumed.error}`]));
+  }
+  const again = resumed.outcome;
+  const second = await commitResult(
+    /** @type {Record<string, any>} */ (resumed.result),
+    first.unanswered,
+    (unanswered, after) =>
+      again === 'success' && unanswered.length > 0
+        ? withNotes('failure', [...after, `the session left ${unanswered.join(', ')} unanswered after one resume`])
+        : withNotes(again, after),
+  );
+  if (second === null) return await end(withNotes('failure', notes));
+  return await end(/** @type {StepResult} */ (second.ended));
+}
+
+/**
+ * Stage in `w` the item's `state.json` as it is, with `ended` as `applied`
+ * for the step's box (F-142 Decision A3): the commit of a result that ends
+ * the step holds it, and the box's own commit drops it.
+ * @param {StepContext} ctx
+ * @param {import('../store/write.js').Writer} w
+ * @param {import('./index.js').StepResult} ended
+ */
+function keepApplied(ctx, w, ended) {
+  const { outcome, note } = typeof ended === 'string' ? { outcome: ended, note: undefined } : ended;
+  w.state(ctx.id, { ...stateOf(ctx), applied: { box: ctx.box, outcome, ...(note === undefined ? {} : { note }) } });
+}
+
+/**
+ * Run one session of the box with `profile`: a new one, or the session
+ * `session`. The prompt is rendered for the profile's adapter with `view`
+ * (`renderPrompt`), and the session's usage entry is staged for the box's
+ * commit. `runTries` and the resume of `applyResult` run their sessions
+ * through it.
+ * @param {StepContext} ctx
+ * @param {AgentArgs} args
+ * @param {string} schemaFile
+ * @param {SessionPaths} paths
+ * @param {{ profile: string, session: string|null, view: Record<string, unknown> }} run
+ */
+async function boxSession(ctx, args, schemaFile, paths, { profile, session, view }) {
+  const { mode, effort } = args;
+  const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
+  const prompt = await renderPrompt(ctx, args, view, { paths, profile: entry });
+  const ended = await runSession(ctx, { profile, prompt, schema: schemaFile, mode, session, paths, effort });
+  ctx.stage((/** @type {import('../store/write.js').Writer} */ w) =>
+    w.usage(ctx.id, { at: now(), step: ctx.box, agent: profile, ...ended.usage }),
+  );
+  return ended;
+}
 
 /**
  * The tries of an `agent` box in the session directory `paths`: `bl.pre-agent`,
@@ -430,10 +653,10 @@ export const agent = Object.freeze({
  * @param {AgentArgs} args
  * @param {string} schemaFile
  * @param {SessionPaths} paths
- * @returns {Promise<'success'|'failure'>}
+ * @returns {Promise<{ outcome: 'success'|'failure', result: Record<string, any> }>}  the valid result
  */
 async function runTries(ctx, args, schemaFile, paths) {
-  const { agents, mode, effort } = args;
+  const { agents } = args;
   await preAgent(ctx);
   // The rule of D-120 (F-141 D7): each entry tried adds `<profile>: <error>`
   // to `tried`, and is not tried again. The rule never reads an error.
@@ -443,20 +666,17 @@ async function runTries(ctx, args, schemaFile, paths) {
   const skip = new Set();
   /**
    * Run a session of `profile`, a new one or the session `session`, with the
-   * prompt rendered for its adapter, and give its outcome, or `null` when it
-   * gave no valid result.
+   * prompt rendered for its adapter, and give its outcome and valid result,
+   * or `null` when it gave no valid result.
    * @param {string} profile
    * @param {string|null} [session]
+   * @returns {Promise<{ outcome: 'success'|'failure', result: Record<string, any> }|null>}
    */
   const attempt = async (profile, session = null) => {
-    const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
-    const prompt = await renderPrompt(ctx, args, {}, { paths, profile: entry });
-    const ended = await runSession(ctx, { profile, prompt, schema: schemaFile, mode, session, paths, effort });
-    ctx.stage((/** @type {import('../store/write.js').Writer} */ w) =>
-      w.usage(ctx.id, { at: now(), step: ctx.box, agent: profile, ...ended.usage }),
-    );
+    const ended = await boxSession(ctx, args, schemaFile, paths, { profile, session, view: {} });
     // A `failure` is a result too: it ends the step and never moves on.
-    if (ended.outcome !== null) return ended.outcome;
+    if (ended.outcome !== null)
+      return { outcome: ended.outcome, result: /** @type {Record<string, any>} */ (ended.result) };
     tried.push(`${profile}: ${ended.error}`);
     skip.add(profile);
     // A second agent never starts on the partial work of the first: `bl resume` reruns the box.
@@ -468,8 +688,8 @@ async function runTries(ctx, args, schemaFile, paths) {
   // A session that the box kept continues first, while its profile is in the list (D-417, F-141 D8).
   const kept = keptSession(ctx, agents);
   if (kept !== null) {
-    const outcome = await attempt(kept.profile, kept.id);
-    if (outcome !== null) return outcome;
+    const ended = await attempt(kept.profile, kept.id);
+    if (ended !== null) return ended;
   }
   for (;;) {
     const { name: profile, passed } = await firstWithCapacity(ctx, agents, skip);
@@ -478,8 +698,8 @@ async function runTries(ctx, args, schemaFile, paths) {
       skip.add(name);
     }
     if (profile === null) throw new Error(`no entry of agents gave a valid result: ${tried.join('; ')}`);
-    const outcome = await attempt(profile);
-    if (outcome !== null) return outcome;
+    const ended = await attempt(profile);
+    if (ended !== null) return ended;
   }
 }
 
@@ -505,6 +725,11 @@ const filesOf = (value) => (typeof value === 'string' ? [value] : Object.values(
  * profile that `config/agents.yaml` does not define, each prompt or schema
  * file that does not exist, and each fault that a profile's adapter gives
  * (`faults`), so a missing program is a fault at start (F-154 D2, D-479).
+ * A box with a `result` kind also gets one for each property of its outcome
+ * schema that the kind reads and the schema lacks, does not require or does
+ * not type as the kind reads it (`lacks`), each fault of the schema
+ * that the kind refuses, and each fault of its other arguments (F-142 D2,
+ * `results.js`).
  * Each is at the box's file and path, once. `start.js` calls it right after
  * `buildFlowSet`.
  * @param {Configuration} config
@@ -527,9 +752,18 @@ export function checkAgentBoxes(config, flowSet) {
         const fault = promptFault(config, name);
         if (fault !== null) add(fault);
       }
+      const kind = args.result === undefined ? undefined : RESULT_KINDS[args.result];
       for (const name of filesOf(args.schema)) {
-        if (config.schema(name) === undefined) add(`the schema file config/schemas/${name} does not exist`);
+        const outcome = config.schema(name);
+        if (outcome === undefined) add(`the schema file config/schemas/${name} does not exist`);
+        else if (kind !== undefined) {
+          for (const fault of lacks(outcome.schema, kind.needs)) {
+            add(`the schema file config/schemas/${name} ${fault}, which result: ${args.result} needs`);
+          }
+          for (const fault of kind.schemaFaults(outcome.schema)) add(`the schema file config/schemas/${name} ${fault}`);
+        }
       }
+      if (kind !== undefined) for (const fault of kind.faults(args, flowSet)) add(fault);
     }
   }
   return [...faults.values()];

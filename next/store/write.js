@@ -18,6 +18,10 @@
  * `log.jsonl` that holds one `created` entry. The other operations of the same
  * write see the new item.
  *
+ * `w.findings(unit, edit)` replaces a work unit's `findings.json`, and
+ * `w.change(unit, block)` adds a block to the end of its `change.md`
+ * (F-142 D1). Each step that adds or answers findings makes both in one write.
+ *
  * `w.graph(name, edit)` changes the file of a graph (F-148 D4, `graphs.js`).
  * A graph file is a backlog file of no item: its staged entry has `item: null`,
  * the item checks skip it, and the graph checks (`checkGraphs`, F-148 D5) run
@@ -51,8 +55,19 @@ import {
   graphText,
   parseGraph,
 } from './graphs.js';
+import { FINDINGS, checkFindings } from './findings.js';
 import { dirName, formatId, parseId } from './ids.js';
-import { ATTRIBUTES, STATE, checkAttributes, checkState, faultText, jsonFile, jsonText } from './item-json.js';
+import {
+  ATTRIBUTES,
+  STATE,
+  checkAttributes,
+  checkState,
+  faultText,
+  jsonFile,
+  jsonText,
+  parseJson,
+  throwFaults,
+} from './item-json.js';
 import { backlogText, idPrefixes, itemDefinition, itemDir, nextNumber, typeDir } from './items.js';
 import {
   LOG,
@@ -64,6 +79,7 @@ import {
   jsonlFile,
   lastState,
 } from './jsonl.js';
+import { CHANGE } from './record.js';
 import * as sections from './sections.js';
 import { pushBacklog } from './sync.js';
 
@@ -72,6 +88,7 @@ import { pushBacklog } from './sync.js';
  * @typedef {import('./items.js').Item} Item
  *
  * @typedef {import('./graphs.js').Graph} Graph
+ * @typedef {import('./findings.js').Finding} ReviewFinding  a record of a unit's `findings.json`
  *
  * @typedef {object} Finding  one failed check of a store write
  * @property {string|null} item  the item's id; in a graph file, the key, or null
@@ -98,6 +115,9 @@ import { pushBacklog } from './sync.js';
  *   tick the Nth checkbox of section `name`, from 1
  * @property {(id: string, name: string, n: number) => void} uncheck
  *   clear the Nth checkbox of section `name`, from 1
+ * @property {(id: string, name: string, n: number, text: string, was?: string) => void} checkboxText
+ *   set the text of the Nth checkbox of section `name`, from 1; with `was`, refuse a box that is
+ *   ticked or whose text is not `was`
  * @property {(id: string, state: Record<string, unknown>) => void} state
  *   replace the item's `state.json`
  * @property {(id: string, attributes: Record<string, unknown>) => void} attributes
@@ -111,6 +131,12 @@ import { pushBacklog } from './sync.js';
  * @property {(name: string, edit: (value: any) => unknown) => void} graph
  *   replace the value of the graph `name` with what `edit` returns; `edit`
  *   gets the value as the write has it so far
+ * @property {(unit: string, edit: (findings: ReviewFinding[]) => ReviewFinding[]) => void} findings
+ *   replace the work unit's `findings.json` with what `edit` returns; `edit`
+ *   gets the findings as the write has them so far, or `[]` when there is no file
+ * @property {(unit: string, block: string) => void} change
+ *   add `block` at the end of the work unit's `change.md`, after a blank line;
+ *   make the file when it is not there
  *
  * @typedef {object} CreateOptions
  * @property {Record<string, unknown>} state  the new item's `state.json`
@@ -250,16 +276,38 @@ function writer(ctx, staged, created) {
     reset: (id, name) => document(id, (text, d) => sections.reset(text, d, name)),
     check: (id, name, n) => document(id, (text, d) => sections.check(text, d, name, n)),
     uncheck: (id, name, n) => document(id, (text, d) => sections.uncheck(text, d, name, n)),
+    checkboxText: (id, name, n, content, was) =>
+      document(id, (text, d) => sections.checkboxText(text, d, name, n, content, was)),
     state: (id, state) => stage(id, STATE, () => jsonText(state)),
     attributes: (id, attributes) => stage(id, ATTRIBUTES, () => jsonText(attributes)),
     log: (id, entry) => stage(id, LOG, (text) => appendLine(text ?? '', entry)),
     usage: (id, entry) => stage(id, USAGE, (text) => appendLine(text ?? '', entry)),
     create,
+    findings: (unit, edit) =>
+      stage(unit, FINDINGS, (text, item) => {
+        if (text === null) return jsonText(edit([]));
+        const parsed = parseJson(text);
+        if ('fault' in parsed) throwFaults(`${item.path}/${FINDINGS}`, [parsed.fault]);
+        return jsonText(edit(/** @type {{ value: any }} */ (parsed).value));
+      }),
+    change: (unit, block) => stage(unit, CHANGE, (text) => appendBlock(text, block)),
     graph: (name, edit) => {
       const g = graph(ctx, name);
       stagePath(g.path, { item: null, graph: g, file: g.path }, (text) => graphText(g, edit(parseGraph(g, text))));
     },
   };
+}
+
+/**
+ * `text` with `block` at its end, after a blank line, with every earlier byte
+ * as it was; `block` alone when there is no text. The result ends in a newline.
+ * @param {string|null} text
+ * @param {string} block
+ */
+function appendBlock(text, block) {
+  const tail = block.endsWith('\n') ? block : `${block}\n`;
+  if (text === null || text === '') return tail;
+  return `${text}${text.endsWith('\n') ? '\n' : '\n\n'}${tail}`;
 }
 
 /**
@@ -272,12 +320,12 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  * The findings of every check of one item, its files read as the write
  * leaves them (`read`): a `missing-file` finding for each of
  * `REQUIRED_FILES` that the item does not have; the document check of
- * `index.md`; the schema check of `state.json` and of `attributes.json`; the
- * check of each line of `log.jsonl`, with its `items` (`exists`), and of
- * `usage.jsonl`; and the status and log rule, when `state.json` and
- * `log.jsonl` pass their checks. A file that the item does not have gets no
- * other check. `sync --commit` checks the items it commits with it, their
- * files read from disk (F-153 Decision A4).
+ * `index.md`; the schema check of `state.json`, of `attributes.json` and of
+ * `findings.json` (F-142 D1); the check of each line of `log.jsonl`, with its
+ * `items` (`exists`), and of `usage.jsonl`; and the status and log rule, when
+ * `state.json` and `log.jsonl` pass their checks. A file that the item does
+ * not have gets no other check. `sync --commit` checks the items it commits
+ * with it, their files read from disk (F-153 Decision A4).
  *
  * @param {StoreContext} ctx
  * @param {Item} item
@@ -355,6 +403,7 @@ export function checkItem(ctx, item, read, exists) {
     ...documentFindings,
     ...state.findings,
     ...json(ATTRIBUTES, (value) => checkAttributes(value, definition)).findings,
+    ...json(FINDINGS, checkFindings).findings,
     ...log.findings,
     ...jsonl(USAGE, checkUsageEntry).findings,
     ...rule,

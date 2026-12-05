@@ -109,6 +109,154 @@ test("checkAgentBoxes gives each fault of a profile's adapter", () => {
   ]);
 });
 
+/** An outcome schema that requires the array `key`, whose items require each of `fields`. */
+const resultSchema = (/** @type {string} */ key, /** @type {Record<string, unknown>} */ fields) =>
+  JSON.stringify({
+    type: 'object',
+    required: ['outcome', key],
+    properties: {
+      outcome: { enum: ['success', 'failure'] },
+      [key]: { type: 'array', items: { type: 'object', required: Object.keys(fields), properties: fields } },
+    },
+  });
+
+/** An outcome schema whose findings have the properties `finding`. */
+const findingsSchema = (/** @type {Record<string, unknown>} */ finding) => resultSchema('findings', finding);
+
+test('checkAgentBoxes names a result: findings box whose schema lacks what the kind needs, or whose round is missing or not counted', () => {
+  const full = { category: { enum: ['Must fix', 'Nit'] }, text: { type: 'string' }, file: { type: 'string' } };
+  const files = {
+    'config/schemas/full.json': findingsSchema(full),
+    'config/schemas/plain.json': findingsSchema({ ...full, category: { type: 'string' } }),
+  };
+  const box = '{ agents: [replay], prompt: work.md, schema: SCHEMA, mode: headless, result: findings ROUND }';
+  /** The result-kind faults of the story box `work` with the schema file `schema` and the text `round`. */
+  const faults = (/** @type {string} */ schema, /** @type {string} */ round) => {
+    // The uTop flow set's self_round box counts self_rounds.
+    const { config, flowSet } = engineBacklog(
+      story(box.replace('SCHEMA', schema).replace('ROUND', round)),
+      undefined,
+      { ...UTOP_STEPS, agent },
+      files,
+    );
+    return checkAgentBoxes(config, flowSet)
+      .filter(({ path }) => path === '/flows/story/steps/work')
+      .map(({ message }) => message)
+      .filter((message) => !message.startsWith('the profile') && !message.startsWith('the prompt file'));
+  };
+  assert.deepEqual(faults('full.json', ', round: self_rounds'), []);
+  assert.deepEqual(faults('plain.json', ', round: self_rounds'), [
+    'the schema file config/schemas/plain.json does not give /properties/findings/items/properties/category ' +
+      'the type a non-empty enum of strings, which result: findings needs',
+  ]);
+  // A missing schema file is one fault, with no fault of the kind.
+  assert.deepEqual(faults('missing.json', ', round: self_rounds'), [
+    'the schema file config/schemas/missing.json does not exist',
+  ]);
+  assert.deepEqual(faults('full.json', ''), ['result: findings needs round, the counter of the review rounds']);
+  assert.deepEqual(faults('full.json', ', round: nobody_counts'), [
+    "no increment box of the flow set counts the counter 'nobody_counts' of round",
+  ]);
+});
+
+/** An outcome schema whose answers have the properties `answer`. */
+const answersSchema = (/** @type {Record<string, unknown>} */ answer) => resultSchema('answers', answer);
+
+test('checkAgentBoxes names a result: answers box whose answers lack an id, an answer enum or a reason, or allow deferred', () => {
+  const full = { id: { type: 'string' }, answer: { enum: ['fixed', 'rejected'] }, reason: { type: 'string' } };
+  const { id: _id, ...noId } = full;
+  const files = {
+    'config/schemas/full.json': answersSchema(full),
+    'config/schemas/plain.json': answersSchema({ ...noId, answer: { type: 'string' } }),
+    'config/schemas/defers.json': answersSchema({ ...full, answer: { enum: ['open', 'deferred'] } }),
+  };
+  /** The result-kind faults of the story box `work` with the schema file `schema`. */
+  const faults = (/** @type {string} */ schema) => {
+    const box = `{ agents: [replay], prompt: work.md, schema: ${schema}, mode: headless, result: answers }`;
+    const { config, flowSet } = engineBacklog(story(box), undefined, { ...UTOP_STEPS, agent }, files);
+    return checkAgentBoxes(config, flowSet)
+      .filter(({ path }) => path === '/flows/story/steps/work')
+      .map(({ message }) => message)
+      .filter((message) => !message.startsWith('the profile') && !message.startsWith('the prompt file'));
+  };
+  assert.deepEqual(faults('full.json'), []);
+  assert.deepEqual(faults('plain.json'), [
+    'the schema file config/schemas/plain.json has no /properties/answers/items/properties/id, which result: answers needs',
+    'the schema file config/schemas/plain.json does not give /properties/answers/items/properties/answer ' +
+      'the type a non-empty enum of strings, which result: answers needs',
+  ]);
+  assert.deepEqual(faults('defers.json'), [
+    "the schema file config/schemas/defers.json allows the answer 'deferred' at " +
+      '/properties/answers/items/properties/answer/enum, and only the operator defers a finding (bl defer)',
+  ]);
+});
+
+/** The subschema of each field of a triage proposal or resolution. */
+const TRIAGE_FIELDS = /** @type {Record<string, unknown>} */ ({
+  bullet: { type: 'integer' },
+  choice: { type: 'string' },
+  target: { type: ['string', 'null'] },
+  title: { type: ['string', 'null'] },
+  reason: { type: 'string' },
+});
+
+/** An outcome schema whose `key` items have the properties `names`. */
+const triageSchema = (/** @type {string} */ key, /** @type {string[]} */ names) =>
+  resultSchema(key, Object.fromEntries(names.map((name) => [name, TRIAGE_FIELDS[name]])));
+
+test('checkAgentBoxes names a triage or triage_resolution box with no section or choices, an undefined create type, or a schema that lacks what the kind needs', () => {
+  const files = {
+    'config/schemas/triage.json': triageSchema('proposals', ['bullet', 'choice', 'target', 'reason']),
+    'config/schemas/resolution.json': triageSchema('resolutions', ['bullet', 'choice', 'target', 'title', 'reason']),
+  };
+  /** The result-kind faults of the story box `work` with the `with:` text `args`. */
+  const faults = (/** @type {string} */ args) => {
+    const box = `{ agents: [replay], prompt: work.md, mode: headless, ${args} }`;
+    const { config, flowSet } = engineBacklog(story(box), undefined, { ...UTOP_STEPS, agent }, files);
+    return checkAgentBoxes(config, flowSet)
+      .filter(({ path }) => path === '/flows/story/steps/work')
+      .map(({ message }) => message)
+      .filter((message) => !message.startsWith('the profile') && !message.startsWith('the prompt file'));
+  };
+  const choices = "choices: [drop, 'carry:Acceptance Criteria', 'create:story', 'create:task']";
+  for (const [kind, schema, other] of [
+    ['triage', 'triage.json', 'resolution.json'],
+    ['triage_resolution', 'resolution.json', 'triage.json'],
+  ]) {
+    assert.deepEqual(faults(`schema: ${schema}, result: ${kind}, section: Deferred, ${choices}`), [], kind);
+    assert.deepEqual(
+      faults(`schema: ${schema}, result: ${kind}, choices: [drop, 'create:epic']`),
+      [
+        `result: ${kind} needs section, the section of the bullets it triages`,
+        "the choice 'create:epic' names an item type that is not defined: the flow set has no flow for it",
+      ],
+      kind,
+    );
+    assert.deepEqual(
+      faults(`schema: ${schema}, result: ${kind}, section: Deferred`),
+      [`result: ${kind} needs choices, the choices of triage`],
+      kind,
+    );
+    const key = kind === 'triage' ? 'proposals' : 'resolutions';
+    assert.deepEqual(
+      faults(`schema: ${other}, result: ${kind}, section: Deferred, ${choices}`).slice(0, 1),
+      [`the schema file config/schemas/${other} has no /properties/${key}, which result: ${kind} needs`],
+      kind,
+    );
+  }
+});
+
+test('the with schema takes a result of RESULT_KINDS only', () => {
+  const lines = (/** @type {string} */ result) =>
+    faultLines(story(`{ agents: [replay], prompt: p.md, schema: s.json, mode: headless, result: ${result} }`), {
+      agent,
+    }).filter((line) => line.startsWith('config/flows/story.yaml'));
+  assert.deepEqual(lines('findings'), []);
+  assert.deepEqual(lines('verdicts'), [
+    'config/flows/story.yaml: /flows/story/steps/work/with/result: enum: must be equal to one of the allowed values',
+  ]);
+});
+
 test('agentRunOf gives the adapter the permissions and dirs of permissionsOf, in the first worktree', async () => {
   const utop = tempRepo('utop');
   const dirs = fixture({

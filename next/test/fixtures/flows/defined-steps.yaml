@@ -50,6 +50,8 @@ defined_steps:
       # ("Defined steps in the default configuration", bl refactor 15d968351).
       schema: review-findings.json
       mode: headless
+      result: findings # F-142, Decisions A2 and A4
+      round: self_rounds
     after: ['worktree_unchanged()']
   self_failure_paths:
     use: agent
@@ -58,6 +60,8 @@ defined_steps:
       prompt: review-failure-paths.md
       schema: review-findings.json
       mode: headless
+      result: findings # F-142, Decisions A2 and A4
+      round: self_rounds
     after: ['worktree_unchanged()']
   self_verify:
     use: agent
@@ -66,6 +70,7 @@ defined_steps:
       prompt: review-verify.md
       schema: review-verify.json
       mode: headless
+      result: answers # each finding open (kept) or rejected (F-142, Decision A2)
     after: ['worktree_unchanged()'] # the findings check is in the findings_closed box after it
 
   # ---- peer_review passes: a different model's agents ----
@@ -76,6 +81,8 @@ defined_steps:
       prompt: review-correctness.md
       schema: review-findings.json
       mode: headless
+      result: findings # F-142, Decisions A2 and A4
+      round: peer_rounds
     after: ['worktree_unchanged()']
   peer_failure_paths:
     use: agent
@@ -84,6 +91,8 @@ defined_steps:
       prompt: review-failure-paths.md
       schema: review-findings.json
       mode: headless
+      result: findings # F-142, Decisions A2 and A4
+      round: peer_rounds
     after: ['worktree_unchanged()']
   peer_verify:
     use: agent
@@ -92,6 +101,7 @@ defined_steps:
       prompt: review-verify.md
       schema: review-verify.json
       mode: headless
+      result: answers # each finding open (kept) or rejected (F-142, Decision A2)
     after: ['worktree_unchanged()'] # the findings check is in the findings_closed box after it
 
   # ---- resolution_review passes ----
@@ -103,6 +113,8 @@ defined_steps:
       prompt: resolution-correctness.md # its own prompt: a review of a merge resolution
       schema: review-findings.json
       mode: headless
+      result: findings
+      round: resolution_rounds
     after: ['worktree_unchanged()']
   resolution_verify:
     use: agent
@@ -111,6 +123,7 @@ defined_steps:
       prompt: review-verify.md
       schema: review-verify.json
       mode: headless
+      result: answers # each finding open (kept) or rejected (F-142, Decision A2)
     after: ['worktree_unchanged()'] # the findings check is in the findings_closed box after it
 
   # ---- after a verify pass: are findings open? (flows.md, "Step outcomes", operator 2026-11-20) ----
@@ -122,6 +135,8 @@ defined_steps:
   # ---- review rounds ("Counting") ----
   self_round: { use: increment, with: { counter: self_rounds, threshold: 3 } }
   peer_round: { use: increment, with: { counter: peer_rounds, threshold: 3 } }
+  # Numbers the findings of resolution_review (F-142, Decision A4); no box reads its threshold.
+  resolution_round: { use: increment, with: { counter: resolution_rounds, threshold: 3 } }
   self_closing_round: { use: assert, with: ['counters.self_rounds.value == counters.self_rounds.threshold'] }
   peer_closing_round: { use: assert, with: ['counters.peer_rounds.value == counters.peer_rounds.threshold'] }
   self_round_cap: { use: assert, with: ['counters.self_rounds.value < counters.self_rounds.threshold'] }
@@ -134,6 +149,7 @@ defined_steps:
       prompt: fix.md
       schema: fix.json
       mode: headless
+      result: answers # each finding fixed or rejected
     after:
       - '!findings.exists(f, f.state == "open" && f.category in ["Must fix", "Should fix"])'
       - 'worktree_clean()'
@@ -167,6 +183,8 @@ defined_steps:
       prompt: triage.md
       schema: triage.json
       mode: headless
+      result: triage # F-142, Decisions A2 and A5
+      section: Deferred
       choices: [drop, 'carry:Acceptance Criteria', 'create:story', 'create:task']
   triage_resolution:
     use: agent
@@ -175,9 +193,12 @@ defined_steps:
       prompt: triage-resolution.md
       schema: triage-resolution.json
       mode: interactive
-    after: ['!deferred.exists(d, !d.marked)']
+      result: triage_resolution
+      section: Deferred
+      choices: [drop, 'carry:Acceptance Criteria', 'create:story', 'create:task']
+    after: ['checkboxes["Deferred"].all(c, c.checked)'] # every Deferred bullet is ticked (F-142, Decision A5)
   # After triage: is a Deferred bullet still open? ("Triage in two steps", operator 2026-11-20)
-  deferred_closed: { use: assert, with: ['!deferred.exists(d, !d.marked)'] }
+  deferred_closed: { use: assert, with: ['checkboxes["Deferred"].all(c, c.checked)'] }
 
   # ---- the batch's run entry starts here (commands.md, "Commands", bl refactor e620ed798) ----
   cross_story_pass:

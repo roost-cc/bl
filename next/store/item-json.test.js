@@ -129,6 +129,25 @@ test('state_rejects_session_for_a_different_active_box', () => {
   for (const value of [null, 1, 'x', []]) assert.deepEqual(rules(checkState(value)), ['type '], JSON.stringify(value));
 });
 
+test('state.json keeps applied only with active: <box> of its box (F-142 Decision A3)', () => {
+  const APPLIED = { box: 'review', outcome: 'success' };
+  /** Each row: the run state, applied, and the rules of its faults. */
+  const rows = [
+    ['active: review', APPLIED, []],
+    ['active: review', { ...APPLIED, outcome: 'failure', note: 'R1-9 is not open' }, []],
+    ['active: fix', APPLIED, ['applied /applied/box']],
+    ['waiting: review', APPLIED, ['pattern /run']],
+    ['idle', APPLIED, ['pattern /run']],
+    ['active: review', { box: 'review' }, ['required /applied/outcome']],
+    ['active: review', { ...APPLIED, outcome: 'gated' }, ['enum /applied/outcome']],
+    ['active: review', { ...APPLIED, at: 'x' }, ['additionalProperties /applied/at']],
+  ];
+  for (const [run, applied, expected] of rows) {
+    const label = `${run} ${JSON.stringify(applied)}`;
+    assert.deepEqual(rules(checkState({ status: 'in_progress', run, applied })), expected, label);
+  }
+});
+
 test('attributes.json: an undeclared key, a value that fails its schema and a missing required attribute are one finding each', () => {
   const ctx = backlog();
   const definition = itemDefinition(ctx, 'story');

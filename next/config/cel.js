@@ -4,8 +4,9 @@
  * (D-496).
  *
  * The record schema (`schemas/record.schema.json`) gives the types, with the
- * state schema (`schemas/state.schema.json`) that it refers to: each `$defs`
- * entry of either is a registered class, and each top-level property of
+ * state and findings schemas (`schemas/state.schema.json`,
+ * `schemas/findings.schema.json`) that it refers to: each `$defs` entry of
+ * any of them is a registered class, and each top-level property of
  * `Record` is a variable. One schema walker (`shapeOf`) serves both
  * `celTypeOf`, the CEL type of a schema node, and `toCelValue`, a JSON value
  * as CEL takes it. The library does not convert plain objects nested in maps
@@ -29,6 +30,7 @@ import { tokensOf } from './check.js';
 import { templateNames } from './template.js';
 import RECORD_SCHEMA from './schemas/record.schema.json' with { type: 'json' };
 import STATE_SCHEMA from './schemas/state.schema.json' with { type: 'json' };
+import FINDINGS_SCHEMA from './schemas/findings.schema.json' with { type: 'json' };
 
 /**
  * @typedef {object} CelInputs
@@ -38,7 +40,7 @@ import STATE_SCHEMA from './schemas/state.schema.json' with { type: 'json' };
 /** @typedef {Record<string, any>} SchemaNode */
 
 /** The schemas that a `$ref` names, by `$id`. */
-const SCHEMAS = new Map([RECORD_SCHEMA, STATE_SCHEMA].map((schema) => [schema.$id, schema]));
+const SCHEMAS = new Map([RECORD_SCHEMA, STATE_SCHEMA, FINDINGS_SCHEMA].map((schema) => [schema.$id, schema]));
 /** The `$defs` entries of every schema, by name. */
 const DEFS = Object.fromEntries([...SCHEMAS.values()].flatMap((schema) => Object.entries(schema.$defs)));
 const DEF_REF = '#/$defs/';
@@ -68,9 +70,10 @@ class Predicates {}
 
 /**
  * The shape of a schema node, the one walk behind `celTypeOf` and
- * `toCelValue`. A `$ref` to a `$defs` entry, in either schema, is that
+ * `toCelValue`. A `$ref` to a `$defs` entry, in any of the schemas, is that
  * entry's class; any other `$ref` names a node of another schema
- * (`state.schema.json#/properties/run`), which the walk follows.
+ * (`state.schema.json#/properties/run`) or a whole schema
+ * (`findings.schema.json`), which the walk follows.
  * @param {SchemaNode} node
  * @returns {{ kind: 'ref', name: string } | { kind: 'list' | 'map', of: SchemaNode }
  *   | { kind: 'string' | 'timestamp' | 'int' | 'double' | 'bool' | 'dyn' }}
@@ -79,7 +82,7 @@ function shapeOf(node) {
   if (node.$ref !== undefined) {
     const at = node.$ref.indexOf(DEF_REF);
     if (at !== -1) return { kind: 'ref', name: node.$ref.slice(at + DEF_REF.length) };
-    const [id, pointer] = node.$ref.split('#');
+    const [id, pointer = ''] = node.$ref.split('#');
     return shapeOf(tokensOf(pointer).reduce((n, token) => n[token], SCHEMAS.get(id)));
   }
   switch (node.type) {
@@ -356,7 +359,6 @@ const SELF_TEST_RECORD = {
   rank: null,
   counters: { x: { value: 1, threshold: 2 } },
   findings: [{ id: 'R1-1', round: 1, category: 'Nit', text: '', file: '', state: 'open' }],
-  deferred: [],
   checkboxes: {},
   gates: [],
   signatures: [],
