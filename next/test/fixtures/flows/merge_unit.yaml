@@ -90,8 +90,13 @@ subflows:
         success: fix_test_failure
         failure: { return: failure }
       merge:
-        success: release
+        success: releasable
         failure: join # the base moved
+      releasable: # a story merged alone gets no tag and no manifest; release knows no types (F-183 A1)
+        use: assert
+        with: ['record.type == "feature"']
+        success: release
+        failure: cleanup
       release: # tags each touched repo, then writes releases/<id>.json (steps.md, "The `release` step")
         success: cleanup
         failure: notify_release

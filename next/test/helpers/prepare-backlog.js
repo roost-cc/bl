@@ -44,7 +44,10 @@ function originRepo(root, name) {
  * has one loose story whose `repos` attribute is `story` (`repos` by
  * default). Each line of `stages` is one more stage under
  * `plugin_registry.stages`, for example `bl.test: { test: { unit: none } }`.
+ * Each line of `sections` is one section of the story type, for example
+ * `{ name: Deferred, initial: None. }`.
  * @param {{ repos?: string[], plain?: string[], deployable?: string[], story?: string[], stages?: string[],
+ *   sections?: string[],
  *   flows?: Record<string, string>, catalogue?: Readonly<Record<string, any>>,
  *   files?: Record<string, string> }} [options]
  *   `flows`, `catalogue` and `files` (for example an agent box's prompt) as `engineBacklog` takes them
@@ -55,6 +58,7 @@ export async function prepareBacklog({
   deployable = [],
   story = repos,
   stages = [],
+  sections = [],
   flows = {},
   catalogue,
   files: more = {},
@@ -78,7 +82,10 @@ export async function prepareBacklog({
     ...stages.map((line) => `    ${line}`),
     '',
   ].join('\n');
-  const storyItem = 'dir: stories\nparents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n' + REPOS_ATTRIBUTE;
+  const storyItem = [
+    'dir: stories\nparents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n' + REPOS_ATTRIBUTE,
+    ...(sections.length > 0 ? ['sections:\n', ...sections.map((line) => `  - ${line}\n`)] : []),
+  ].join('');
   const ctx = engineBacklog(flows, yaml, catalogue, { ...more, 'config/items/story.yaml': storyItem });
   const [id] = await storeWrite(ctx, { message: 'chore: items' }, (w) => [
     w.create('story', 'story 1', {
