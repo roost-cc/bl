@@ -59,6 +59,19 @@ test('state.schema.json rejects a missing status or run, interrupted, a counter 
   ]);
 });
 
+test('state.schema.json takes joined as repo name to a SHA-1 or SHA-256 commit, and rejects any other value', () => {
+  const sha1 = 'a'.repeat(40);
+  const sha256 = 'b'.repeat(64);
+  assert.deepEqual(checkState({ status: 'review', run: 'idle', joined: { web: sha1, api: sha256 } }), []);
+  for (const bad of ['main', 'A'.repeat(40), 'a'.repeat(39), 'a'.repeat(41), 'a'.repeat(63), '']) {
+    assert.deepEqual(
+      rules(checkState({ status: 'review', run: 'idle', joined: { web: bad } })),
+      ['pattern /joined/web'],
+      bad,
+    );
+  }
+});
+
 const SESSION = { box: 'implement', profile: 'replay', id: 'a1b2' };
 
 test('state.schema.json accepts host and session with active, session with waiting, next with idle and held with gated (Decision A2)', () => {
