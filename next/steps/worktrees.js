@@ -117,8 +117,8 @@ const statusIn = (/** @type {string} */ cwd) => gitOut(cwd, ['status', '--porcel
 /** The `git status --porcelain` of the worktree of `repo`. */
 const statusOf = (/** @type {RepoContext} */ repo) => statusIn(repo.worktree_path);
 
-/** The NUL-separated names that `git <args>` prints in `cwd`. */
-function namesOf(/** @type {string} */ cwd, /** @type {string[]} */ args) {
+/** The NUL-separated names that `git <args>` prints in `cwd`, which must succeed. */
+export function namesOf(/** @type {string} */ cwd, /** @type {string[]} */ args) {
   const r = git(cwd, args);
   if (r.error || r.status !== 0) throw new Error(describeExit(r, `git ${args.join(' ')}`));
   return String(r.stdout).split('\0').filter(Boolean);
