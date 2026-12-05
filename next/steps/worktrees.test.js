@@ -4,11 +4,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fixture, load } from '../test/helpers/config-fixture.js';
-import { git, initRepo, tempRepo } from '../test/helpers/git.js';
-import { changed, clean, repoContext, repoContexts, snapshot } from './worktrees.js';
+import { conflictedMerge, git, initRepo, tempRepo } from '../test/helpers/git.js';
+import { changed, clean, conflictFree, repoContext, repoContexts, snapshot } from './worktrees.js';
 
 test('repoContexts gives [] with no bases, and one context per repo of bases, sorted by repo (F-143 D3)', () => {
   const state = (/** @type {Record<string, string>|undefined} */ bases) =>
@@ -231,4 +231,41 @@ test('clean is false while one repo has an uncommitted change, and true after it
   assert.equal(clean([a, b]), true);
   assert.equal(clean([]), true, 'no repos');
   assert.equal(changed([], []), false, 'no repos');
+});
+
+test('conflictFree is false during a merge, with unmerged entries and with an added marker, and true once resolved (F-183)', () => {
+  const { repo, cwd, joined } = conflictedMerge('a');
+  assert.equal(conflictFree([repo], joined), false, 'a conflicted merge in progress');
+  // Each case below has one cause only. Unmerged entries, with no marker and no merge in progress
+  // (MERGE_HEAD removed by hand).
+  const markers = readFileSync(join(cwd, 'a'), 'utf8');
+  writeFileSync(join(cwd, 'a'), 'resolved\n');
+  const mergeHead = git(cwd, 'rev-parse', 'MERGE_HEAD');
+  rmSync(join(cwd, '.git', 'MERGE_HEAD'));
+  assert.equal(conflictFree([repo], joined), false, 'unmerged entries');
+  writeFileSync(join(cwd, '.git', 'MERGE_HEAD'), `${mergeHead}\n`);
+  git(cwd, 'add', 'a');
+  assert.equal(conflictFree([repo], joined), false, 'a merge in progress with no unmerged entry');
+  // The markers committed as the resolution.
+  writeFileSync(join(cwd, 'a'), markers);
+  git(cwd, 'add', 'a');
+  git(cwd, 'commit', '-q', '--no-edit');
+  assert.equal(conflictFree([repo], joined), false, 'a committed <<<<<<< and >>>>>>> line');
+  // Only a >>>>>>> line left.
+  writeFileSync(join(cwd, 'a'), 'work\n>>>>>>>\n');
+  git(cwd, 'commit', '-q', '-am', 'half');
+  assert.equal(conflictFree([repo], joined), false, 'a committed >>>>>>> line at the line end');
+  // Resolved: a Markdown underline of seven `=`, a trailing space, and longer runs are no markers;
+  // the `<<<<<<< old` line of `kept` was on the base already.
+  writeFileSync(join(cwd, 'a'), 'Title\n=======\ntrailing \n<<<<<<<< eight\n>>>>>>>x\n');
+  git(cwd, 'commit', '-q', '-am', 'resolved');
+  assert.equal(conflictFree([repo], joined), true, 'resolved and committed');
+  assert.equal(conflictFree([], {}), true, 'no repos');
+});
+
+test('conflictFree throws for a repo with no joined entry, and names the repo (F-183)', () => {
+  const repo = tempRepo('web');
+  assert.throws(() => conflictFree([repo], { api: git(repo.worktree_path, 'rev-parse', 'HEAD') }), {
+    message: 'web: no joined base tip; conflict_free() runs after join',
+  });
 });

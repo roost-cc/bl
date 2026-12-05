@@ -16,7 +16,7 @@ import { recordReader } from '../store/record.js';
 import { signedText } from '../store/signatures.js';
 import { storeWrite } from '../store/write.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
-import { git, tempRepo } from '../test/helpers/git.js';
+import { conflictedMerge, git, tempRepo } from '../test/helpers/git.js';
 import { withEnv } from '../test/helpers/env.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { noReplayPath, replayEnv } from '../test/helpers/replay.js';
@@ -203,6 +203,22 @@ test('worktree_clean() and worktree_unchanged() read the repo contexts and the s
   });
 });
 
+test("conflict_free() reads joined from the item's state.json and checks the repo contexts (F-183)", async () => {
+  const ctx = await backlog();
+  const { repo, cwd, joined } = conflictedMerge('a');
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle', joined } }]);
+  const story = engineRecord(ctx, ctx.flowSet, recordReader(ctx)(id));
+  const conflictFree = () => bindConditions(ctx, id, { repos: [repo] }).evaluate('conflict_free()', story);
+  assert.equal(await conflictFree(), false, 'a conflicted merge in progress');
+  writeFileSync(join(cwd, 'a'), 'resolved\n');
+  git(cwd, 'commit', '-q', '-am', 'resolved');
+  assert.equal(await conflictFree(), true, 'resolved and committed');
+  // S-1's state.json has no joined.
+  await assert.rejects(async () => bindConditions(ctx, 'S-1', { repos: [repo] }).evaluate('conflict_free()', story), {
+    message: 'conflict_free(): a: no joined base tip; conflict_free() runs after join',
+  });
+});
+
 test("has_capacity() is true when an entry of the box's agents has capacity, through its adapter (F-141 D7)", async () => {
   const ctx = await backlog();
   const story = engineRecord(ctx, ctx.flowSet, recordReader(ctx)('S-1'));
@@ -228,7 +244,7 @@ test('an absent key, an unbound function, and an unknown item throw an error tha
     ['attributes.owner == "bl"', 'No such key: owner'],
     ['!attributes.owner.startsWith("x")', 'No such key: owner'],
     ['has_capacity()', 'has_capacity() needs an agent box'],
-    ['!conflict_free()', 'not bound: conflict_free'],
+    ['!item_valid()', 'not bound: item_valid'],
     ['item("S-9").closed', 'there is no item S-9 in the backlog'],
   ]) {
     await assert.rejects(async () => conditions.evaluate(expr, story), { message: `${expr}: ${message}` }, expr);

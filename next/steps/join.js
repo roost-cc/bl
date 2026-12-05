@@ -34,7 +34,7 @@ import { codeSpan } from './command-output.js';
 import { regenerateConflicts } from './regenerate.js';
 import { stageFailureSummary } from './stage.js';
 import { commitState } from './state-fields.js';
-import { gitIn, namesOf } from './worktrees.js';
+import { gitIn, mergeInProgress, namesOf } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 /** @typedef {import('./index.js').StepContext} StepContext */
@@ -70,7 +70,7 @@ export const join = Object.freeze({
     const left = [];
     for (const context of ctx.repos) {
       const { repo, worktree_path: cwd, branch, base } = context;
-      if (git(cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).status === 0) {
+      if (mergeInProgress(cwd)) {
         throw new Error(`${repo}: a merge is in progress in ${cwd}; run \`git -C ${cwd} merge --abort\` first`);
       }
       gitIn(repo, cwd, ['fetch', 'origin', base]);
