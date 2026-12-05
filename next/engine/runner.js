@@ -25,7 +25,8 @@
  * names the item in its line's `items` (`recordingFor`, F-175 Decision A1).
  * Its first commit holds the `flow_start` and `active: <start>`; a
  * resumed invocation keeps there the agent `session` of its start box (F-141
- * D8). A resumed start with an outcome (a logged outcome, or a held
+ * D8) and the step result `applied` that the box kept (F-142 Decision A3). A
+ * resumed start with an outcome (a logged outcome, or a held
  * transition) runs no step there: the `flow_start` goes in the commit of that
  * outcome's arrow, and the node is never `active`. Then, for each node:
  *
