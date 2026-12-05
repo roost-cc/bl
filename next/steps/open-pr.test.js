@@ -11,7 +11,7 @@ import { join } from 'path';
 import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
 import { withEnv } from '../test/helpers/env.js';
-import { commitFile, git } from '../test/helpers/git.js';
+import { commitFile, git, gitBefore } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -198,6 +198,52 @@ test('a refusing hook gives failure and one change.md block, and the remote does
   const last = blocks[0].slice(blocks[0].indexOf('Last 80 lines:'));
   assert.equal(last.split('\n').length, 80 + 4);
   assert.match(last, /\n100\nError: the hook refused\n```$/);
+});
+
+test('open_pr_hook_exit_codes: a hook that exits non-zero, with any status, gives failure and one block', async () => {
+  const hook = (/** @type {any} */ b) => join(b.root, 'hooks', 'pre-push');
+  for (const [what, line, code] of /** @type {const} */ ([
+    ['exit 2', 'exit 2', 2],
+    ['exit 125', 'exit 125', 125],
+    ['exit 126', 'exit 126', 126],
+    ['exit 127', 'exit 127', 127],
+    ['exit 128', 'exit 128', 128],
+    ['exit 129', 'exit 129', 129],
+    ['exit 255', 'exit 255', 255],
+    // git hands on a hook that a signal ended as 128 + the signal's number.
+    ['a signal ends the hook', 'kill -TERM $$', 143],
+  ])) {
+    const b = await forgeBacklog();
+    commitFile(b.worktree('web'), 'b', 'b\n', 'b');
+    writeFileSync(hook(b), `#!/bin/sh\necho "Error: refused" >&2\n${line}\n`, { mode: 0o755 });
+    const { result, blocks, states } = await runOpenPr(b);
+    assert.deepEqual(result, { outcome: 'failure', note: `web: the pre-push hook exited ${code}` }, what);
+    assert.equal(blocks.length, 1, what);
+    assert.match(
+      blocks[0],
+      new RegExp(`^## deliver/open_pr: web\\n\\nThe command \`git hook run pre-push\` exited ${code}\\.`),
+      what,
+    );
+    assert.deepEqual(states, [], what);
+    assert.equal(remoteSha(b, 'web'), '', what);
+  }
+
+  // Exit 0 passes, and the branch is pushed.
+  const passes = await forgeBacklog();
+  commitFile(passes.worktree('web'), 'b', 'b\n', 'b');
+  writeFileSync(hook(passes), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  assert.equal((await runOpenPr(passes)).result, 'success');
+  assert.equal(remoteSha(passes, 'web'), localSha(passes, 'web'));
+
+  // A signal that ends git itself is no answer of the hook: a crash, and nothing is pushed.
+  const killed = await forgeBacklog();
+  commitFile(killed.worktree('web'), 'b', 'b\n', 'b');
+  const bin = gitBefore('hook', 'kill -KILL $$');
+  await assert.rejects(
+    withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => runOpenPr(killed)),
+    /^Error: web: git hook run pre-push: git hook run pre-push was ended by SIGKILL/,
+  );
+  assert.equal(remoteSha(killed, 'web'), '');
 });
 
 test("a hook that refuses in the second repo keeps the first repo's change; a skipped repo keeps its recorded change", async () => {

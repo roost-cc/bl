@@ -18,9 +18,11 @@
  * stderr, when git's config has that helper.
  *
  * - `success`: each repo with commits has an open change.
- * - `failure`: a pre-push hook exited non-zero. The step stages one
- *   `failureSummary` block in `change.md`, and the branch is not pushed.
- * - Crashes: a push that fails after the hook passed (a network, forge or
+ * - `failure`: a pre-push hook exited non-zero, with any status. The step
+ *   stages one `failureSummary` block in `change.md`, and the branch is not
+ *   pushed.
+ * - Crashes: a hook run that git could not start or that a signal ended, a
+ *   push that fails after the hook passed (a network, forge or
  *   authentication fault), a `change.find` or `change.open` that fails, a
  *   `change.find` whose stdout is not a JSON array of `{ number, url }`, and
  *   no open change after `change.open`.
@@ -29,7 +31,9 @@
 import { rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../config/check.js';
+import { describeExit, exitStatus } from '../lib/child.js';
 import { detectGhCredentialHelper, formatGhCredentialHelperAdvisory } from '../lib/credential-helper.js';
+import { runScopedChild } from '../lib/process-scope.js';
 import { makeStagingDir } from '../lib/staging.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
@@ -41,13 +45,6 @@ import { gitIn } from './worktrees.js';
 /** @typedef {import('./index.js').StepContext} StepContext */
 /** @typedef {import('./stage.js').RepoContext} RepoContext */
 /** @typedef {{ number: number, url: string }} Change  a change on the forge, as `state.json`'s `changes` holds it */
-
-/**
- * The pre-push hook run (Decision A5): git's own runner of a hook, which
- * passes when the repo has no `pre-push` hook. `{{refs}}` is the file of the
- * ref line, and `{{url}}` the push URL of `origin`, which git gives the hook.
- */
-const HOOK = 'git hook run --ignore-missing --to-stdin={{refs}} pre-push -- origin {{url}}';
 
 /** The hook run as `change.md` names it: the ref file is gone when anyone reads it. */
 const HOOK_NAME = 'git hook run pre-push';
@@ -106,11 +103,22 @@ async function findChanges(ctx, context, group) {
 }
 
 /**
- * Run the pre-push hook of the worktree of `context` for its branch: the ref
- * line goes into a file under `.bl/tmp/`, which the hook reads as its stdin.
+ * Run the pre-push hook of the worktree of `context` for its branch
+ * (Decision A5), with git's own runner of a hook, which passes when the repo
+ * has no `pre-push` hook: `git hook run --ignore-missing
+ * --to-stdin=<file> pre-push -- origin <url>`. The ref line goes into a file
+ * under `.bl/tmp/`, which the hook reads as its stdin. It runs in a process
+ * scope, as a plugin does (D-486), and its stderr goes to `bl`'s stderr.
+ *
+ * Every exit status is the hook's answer: 0 passes, and any other, 126, 127
+ * and 128 or more too, is `failure`. A plugin's rule that those are a crash
+ * (`exitOutcome`) does not hold here, since git hands on the hook's status.
+ * When git cannot start, or a signal ends it, the hook gave no answer: that
+ * is a crash.
  * @param {StepContext} ctx
  * @param {RepoContext} context
- * @returns {Promise<Awaited<ReturnType<typeof runPlugin>>>}
+ * @returns {Promise<{ outcome: 'success'|'failure', stdout: string, stderr: string, code: number }>}
+ * @throws {Error} when git cannot start, a signal ends it, or the scope's leftovers cannot be stopped
  */
 async function runPrePushHook(ctx, context) {
   const { repo, worktree_path: cwd, branch } = context;
@@ -121,13 +129,22 @@ async function runPrePushHook(ctx, context) {
   const remote = listed || '0'.repeat(local.length);
   const url = gitIn(repo, cwd, ['remote', 'get-url', '--push', 'origin']);
   const dir = makeStagingDir(ctx.backlogDir, `pre-push-${ctx.id}-`);
+  let ran;
   try {
     const refs = join(dir, 'refs');
     writeFileSync(refs, `${ref} ${local} ${ref} ${remote}\n`);
-    return await runPlugin(ctx, HOOK, { refs, url }, cwd);
+    const args = ['hook', 'run', '--ignore-missing', `--to-stdin=${refs}`, 'pre-push', '--', 'origin', url];
+    ran = await runScopedChild('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }, ctx.id);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+  const { result, unit, stop } = ran;
+  const stderr = String(result.stderr ?? '');
+  if (stderr) process.stderr.write(stderr);
+  if (!stop.ok) throw new Error(`${repo}: could not stop what ${HOOK_NAME} left in ${unit}.scope: ${stop.output}`);
+  if (result.error || result.signal) throw new Error(`${repo}: ${HOOK_NAME}: ${describeExit(result, HOOK_NAME)}`);
+  const code = exitStatus(result);
+  return { outcome: code === 0 ? 'success' : 'failure', stdout: String(result.stdout ?? ''), stderr, code };
 }
 
 /**
