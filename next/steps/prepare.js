@@ -5,8 +5,9 @@
  * `with: { base }` is optional. For each repo of the item (`itemRepos`), the
  * step:
  *
- * 1. takes the base: `with.base`, else the remote's default branch, which
- *    `origin/HEAD` names;
+ * 1. takes the base: the one that `bases` in its `state.json` records for
+ *    the repo, so a repo that an earlier prepare cut keeps its base; else
+ *    `with.base`, else the remote's default branch, which `origin/HEAD` names;
  *
  * then, as the only preparer of the item's branch in that repo
  * (`prepareWorktreeOnce`):
@@ -28,6 +29,7 @@
 import { git } from '../lib/child.js';
 import { realOrResolved } from '../lib/real-path.js';
 import { findExistingWorktree, prepareWorktreeOnce } from '../lib/worktree.js';
+import { readState } from '../store/item-json.js';
 import { branchOf, existingItem } from '../store/items.js';
 import { itemRepos } from '../store/record.js';
 import { runStageOrCrash } from './stage.js';
@@ -114,13 +116,16 @@ export const prepare = Object.freeze({
     additionalProperties: false,
   },
   run: async (ctx, /** @type {{ base?: string }|null} */ args) => {
-    const branch = branchOf(existingItem(ctx, ctx.id));
+    const item = existingItem(ctx, ctx.id);
+    const branch = branchOf(item);
+    // A repo that an earlier prepare cut keeps the base it was cut from, whatever with.base and origin/HEAD say now.
+    const { bases: recorded = {} } = /** @type {{ bases?: Record<string, string> }} */ (readState(ctx, item));
     /** @type {Record<string, string>} */
     const bases = {};
     for (const repo of itemRepos(ctx, ctx.id)) {
       const { repo_path } = repoPaths(ctx, repo);
       if (!isRepoTop(repo_path)) throw new Error(`${repo}: its path ${repo_path} is not a git repo`);
-      const base = args?.base ?? defaultBranch(repo, repo_path);
+      const base = recorded[repo] ?? args?.base ?? defaultBranch(repo, repo_path);
       await prepareWorktreeOnce(repo_path, branch, async () => {
         await prepareRepo(ctx, repoContext(ctx, repo, branch, base));
       });

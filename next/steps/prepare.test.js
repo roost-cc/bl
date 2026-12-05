@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { record } from '../store/record.js';
+import { storeWrite } from '../store/write.js';
 import { commitFile, git } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { STEPS } from './index.js';
@@ -98,6 +99,47 @@ test('a second prepare reuses the worktree and runs no stage; a branch with no w
   assert.equal(git(wt, 'rev-parse', 'HEAD'), head);
   assert.equal(git(wt, 'branch', '--show-current'), b.branch);
   assert.deepEqual(logLines(b).slice(2), ['pre web empty', 'post web files']);
+});
+
+test('prepare_reuse_keeps_recorded_base: a recorded repo keeps its base, whatever with.base and origin/HEAD say', async () => {
+  for (const [what, args, change] of /** @type {const} */ ([
+    ['a changed with.base', { base: 'x' }, () => {}],
+    [
+      'a changed origin/HEAD',
+      null,
+      (/** @type {any} */ b) => {
+        for (const { path } of Object.values(b.origins)) git(path, 'remote', 'set-head', 'origin', 'x');
+      },
+    ],
+  ])) {
+    const b = await prepareBacklog({ repos: ['api', 'web'] });
+    await runPrepare(b);
+    // Only web's base is recorded; api's worktree and branch are gone, so api is cut again.
+    await storeWrite(b.ctx, { message: 'chore: bases' }, (w) => [
+      w.state(b.id, { status: 'draft', run: 'idle', bases: { web: 'main' } }),
+    ]);
+    git(b.origins.api.path, 'worktree', 'remove', b.worktree('api'));
+    git(b.origins.api.path, 'branch', '-D', b.branch);
+    const web = git(b.worktree('web'), 'rev-parse', 'HEAD');
+    change(b);
+    assert.deepEqual(
+      await runPrepare(b, args),
+      { result: 'success', state: { bases: { api: 'x', web: 'main' } } },
+      what,
+    );
+    assert.equal(git(b.worktree('web'), 'rev-parse', 'HEAD'), web, what);
+    assert.equal(git(b.worktree('api'), 'rev-parse', 'HEAD'), git(b.origins.api.path, 'rev-parse', 'origin/x'), what);
+
+    // A recorded repo with no worktree and no branch is cut again from its recorded base.
+    git(b.origins.web.path, 'worktree', 'remove', b.worktree('web'));
+    git(b.origins.web.path, 'branch', '-D', b.branch);
+    assert.deepEqual((await runPrepare(b, args)).state, { bases: { api: 'x', web: 'main' } }, what);
+    assert.equal(
+      git(b.worktree('web'), 'rev-parse', 'HEAD'),
+      git(b.origins.web.path, 'rev-parse', 'origin/main'),
+      what,
+    );
+  }
 });
 
 test('prepare crashes with a message on each fault of the repo, its remote or its branch', async () => {
