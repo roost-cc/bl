@@ -14,6 +14,8 @@ import { recording } from '../test/helpers/recording.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { LOCK_FILE } from '../lib/lock.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
+import { parseDocument } from './document.js';
+import { taskList } from './task-list.js';
 import { StoreCheckError, storeWrite } from './write.js';
 
 const STORY = [
@@ -1168,31 +1170,67 @@ test('a store write that leaves a malformed task list throws a StoreCheckError w
       ['a code block before the list is "bash", not "sh"'],
     ],
   ];
+  for (const [what, content, messages] of CASES) await assertTaskListRefused(what, content, messages);
+});
+
+/**
+ * A store write that sets T-1's `Task List` to `content` throws a StoreCheckError with one
+ * task-list finding for each of `messages`, and writes no file.
+ * @param {string} what  the case, for the assertion messages
+ * @param {string} content
+ * @param {string[]} messages
+ */
+async function assertTaskListRefused(what, content, messages) {
+  const ctx = taskBacklog();
+  const before = head(ctx);
+  const text = read(ctx, T1);
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.set('T-1', 'Task List', content)),
+    (error) => {
+      assert.ok(error instanceof StoreCheckError, what);
+      const expected = messages.map((message) => ({
+        item: 'T-1',
+        file: 'index.md',
+        rule: 'task-list',
+        section: 'Task List',
+        message,
+      }));
+      assert.deepEqual(error.findings, expected, what);
+      assert.ok(error.message.includes(`T-1 index.md: task-list (Task List): ${messages[0]}`), error.message);
+      return true;
+    },
+    what,
+  );
+  assert.equal(read(ctx, T1), text, what);
+  assert.equal(head(ctx), before, what);
+  assert.deepEqual(status(ctx), [], what);
+}
+
+test('task_list_rejects_shapes_outside_D90_syntax: a list marker other than "-" and a code block without a fence', async () => {
+  const CASES = [
+    // [what, the section's content, the fault messages]
+    ['an ordered list', '1. [ ] `echo yes`', ['item 1: starts with a number, not "-"']],
+    ['an ordered list with ")"', '1) [ ] `echo yes`', ['item 1: starts with a number, not "-"']],
+    ['a "*" list', '* [ ] `echo yes`', ['item 1: starts with "*", not "-"']],
+    ['a "+" list', '+ [ ] `echo yes`', ['item 1: starts with "+", not "-"']],
+    ['an indented item code block', '- [ ] Run it\n\n      echo yes', ['item 1: has a code block that is not fenced']],
+    ['an indented setup block', '    X=1\n\n- [ ] `true`', ['a code block before the list is not fenced']],
+  ];
   for (const [what, content, messages] of CASES) {
-    const ctx = taskBacklog();
-    const before = head(ctx);
-    const text = read(ctx, T1);
-    await assert.rejects(
-      storeWrite(ctx, { message: 'm' }, (w) => w.set('T-1', 'Task List', content)),
-      (error) => {
-        assert.ok(error instanceof StoreCheckError, what);
-        const expected = messages.map((message) => ({
-          item: 'T-1',
-          file: 'index.md',
-          rule: 'task-list',
-          section: 'Task List',
-          message,
-        }));
-        assert.deepEqual(error.findings, expected, what);
-        assert.ok(error.message.includes(`T-1 index.md: task-list (Task List): ${messages[0]}`), error.message);
-        return true;
-      },
+    await assertTaskListRefused(what, content, messages);
+    // The step reads a direct edit through the same checker (`run_task_list`).
+    const section = parseDocument(`# T\n\n## Task List\n\n${content}\n`).sections[0];
+    assert.deepEqual(
+      taskList(section).faults.map((f) => f.message),
+      messages,
       what,
     );
-    assert.equal(read(ctx, T1), text, what);
-    assert.equal(head(ctx), before, what);
-    assert.deepEqual(status(ctx), [], what);
   }
+  // A tilde fence is a fence too.
+  const ctx = taskBacklog();
+  await storeWrite(ctx, { message: 'm' }, (w) =>
+    w.set('T-1', 'Task List', '~~~sh\nexport A=1\n~~~\n\n- [ ] Migrate\n\n  ~~~sh\n  migrate\n  ~~~'),
+  );
 });
 
 test('a well-formed task list with a setup block and a command, a script and a label item commits', async () => {

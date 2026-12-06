@@ -2,8 +2,8 @@
  * task-list.js — a section's task list, read from the one parse of the item
  * document (F-144 D1; tasks.md "The `run_task_list` step", D-90).
  *
- * The section holds an optional setup block (a `sh` code block), then exactly
- * one list, and nothing else. Every item of the list has a checkbox and one
+ * The section holds an optional setup block (a fenced `sh` code block), then
+ * exactly one `-` list, and nothing else. Every item of the list has a checkbox and one
  * of three shapes: inline code alone (`command`), a label with one code block
  * under it (`script`), or a label alone (`label`). `taskList` gives the parts
  * and one fault for each break of these rules. The store write and the
@@ -59,6 +59,7 @@ const named = (node) => NAMES[node.type] ?? `a ${node.type} node`;
 function readItem(section, node, i, faults) {
   /** @param {string} message */
   const fault = (message) => faults.push({ message: `item ${i}: ${message}` });
+  if (node.marker !== '-') fault(`starts with ${/[.)]/.test(node.marker) ? 'a number' : `"${node.marker}"`}, not "-"`);
   const checked = typeof node.checked === 'boolean' ? node.checked : null;
   if (checked === null) fault('has no checkbox');
   const n = checked === null ? null : section.checkboxes.findIndex((c) => c.start === node.checkRange.start) + 1;
@@ -69,6 +70,7 @@ function readItem(section, node, i, faults) {
   for (const child of paragraph ? rest : node.children) {
     if (child.type === 'list') fault('has a nested list');
     else if (child.type !== 'code') fault(`has ${named(child)}`);
+    else if (!child.fenced) fault('has a code block that is not fenced');
     else if (!paragraph) fault('has a code block without a label');
     else if (code) fault('has a second code block');
     else code = child;
@@ -99,6 +101,7 @@ export function taskList(section) {
       faults.push({ message: node.type === 'list' ? 'a second list' : `${named(node)} after the list` });
     else if (node.type === 'list') list = node;
     else if (node.type !== 'code') faults.push({ message: `${named(node)} before the list` });
+    else if (!node.fenced) faults.push({ message: 'a code block before the list is not fenced' });
     else if (node.lang !== 'sh')
       faults.push({ message: `a code block before the list is "${node.lang ?? ''}", not "sh"` });
     else if (setup !== null) faults.push({ message: 'a second setup block' });
