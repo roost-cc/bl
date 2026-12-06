@@ -150,6 +150,31 @@ test('bl-next force <id> /status done sets the status, as a string', async () =>
   assert.deepEqual(stateOf(ctx, id), { status: 'done', run: 'idle' });
 });
 
+test('bl-next force sets a status of the item definition on an item of a type with no flow, and the store refuses any other', async () => {
+  const base = backlog();
+  const { task: _, ...flows } = base.flowSet.flows;
+  const ctx = { ...base, flowSet: { ...base.flowSet, flows } };
+  const [id] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
+  const { at, ...entry } = await force(ctx, id, '/status', 'superseded');
+  assert.deepEqual(entry, {
+    event: 'force',
+    path: '/status',
+    from: 'draft',
+    to: 'superseded',
+    status: 'superseded',
+    by: 'operator',
+    note: '',
+  });
+  assert.deepEqual(stateOf(ctx, id), { status: 'superseded', run: 'idle' });
+  const before = head(ctx);
+  await assert.rejects(force(ctx, id, '/status', 'merged'), {
+    message: new RegExp(
+      `\\n {2}${id} state\\.json: status at /status: 'merged' is not a status of the item type 'task'$`,
+    ),
+  });
+  assert.equal(head(ctx), before);
+});
+
 test('bl-next force <path> null removes the value at the path, and the entry has to: null', async () => {
   const ctx = backlog();
   const id = await story(ctx, { ...COUNTED, counters: { peer_rounds: { value: 1, threshold: 6 } } });
@@ -170,7 +195,7 @@ for (const [what, argv, message] of [
   [
     'a status that the item type does not have',
     ['/status', 'finished'],
-    /^S-\d+: 'finished' is not a status of the item type 'story'$/,
+    /\n {2}S-\d+ state\.json: status at \/status: 'finished' is not a status of the item type 'story'$/,
   ],
   [
     'a value that fails the state schema',

@@ -150,7 +150,7 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       id,
       type,
       box,
-      record: engineRecord(ctx, ctx.flowSet, readRecord(ctx, id)),
+      record: engineRecord(ctx, readRecord(ctx, id)),
       repos: repoContexts({ ...ctx, id }),
       config: ctx.config,
       backlogDir: ctx.backlogDir,
@@ -282,7 +282,7 @@ async function nextGate(ctx, item, flow, box, { catalogue, overrides, repoContex
   const node = flow.nodes[arrow.next];
   const record = readRecord(ctx, item.id);
   const status = walked.reduce((at, { arrow: walk }) => walk?.status ?? at, record.status);
-  const current = engineRecord(ctx, ctx.flowSet, { ...record, status });
+  const current = engineRecord(ctx, { ...record, status });
   const failing = await stepGate(ctx, current, node, previousOf(flow, from), {
     repos: repoContexts({ ...ctx, id: item.id }),
     agents: agentList(node, applyOverrides(node, overrides, catalogue)),

@@ -2,15 +2,15 @@
  * conditions.js — the record that conditions read, and the CEL environment
  * bound for one item (F-139 D7, Decision A5).
  *
- *   - `engineRecord(ctx, flowSet, record)` adds to F-148's record
- *     (`store/record.js`) the two fields that need the flow set or the item
- *     lock: `closed`, true when the status is terminal for the item's type
- *     (`derive.js`, D-65), and `run` as `readRunState` reads it, so a crashed
- *     item reads `interrupted: <box>` (D-50). Every record that a condition
- *     reads comes through it, so the rule is in one place.
+ *   - `engineRecord(ctx, record)` adds to F-148's record (`store/record.js`)
+ *     the two fields that need the item definition or the item lock:
+ *     `closed`, true when the status is in the type's `closed` list
+ *     (`statusesOf`, D-767), and `run` as `readRunState` reads it, so a
+ *     crashed item reads `interrupted: <box>` (D-50). Every record that a
+ *     condition reads comes through it, so the rule is in one place.
  *   - `statusHas(ctx, record, property)` is the one reader of a status
- *     property (D-64; F-174 D4): `closed` as `engineRecord` derives it, any
- *     other property by the flow's `properties` (D-40).
+ *     property (D-64; F-174 D4): `closed` as `engineRecord` reads it, any
+ *     other property by the item definition's `properties` (D-769).
  *   - `bindConditions(ctx, id)` evaluates CEL for the item `id`: `item(id)`
  *     and `children(type)` give records through `engineRecord`, the item
  *     whose flow runs as its current record (`itemRecord`), and
@@ -54,7 +54,7 @@ import { changed, clean, conflictFree } from '../steps/worktrees.js';
 import { DOCUMENT } from '../store/document.js';
 import { childrenOf, graphValues } from '../store/graphs.js';
 import { readState } from '../store/item-json.js';
-import { backlogText, existingItem, itemDir, printedType } from '../store/items.js';
+import { backlogText, existingItem, itemDefinition, itemDir, printedType, statusesOf } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
 import { currentText, newestSignatures } from '../store/signatures.js';
@@ -71,24 +71,22 @@ import { readRunState } from './run-state.js';
  */
 
 /**
- * Whether the record's status is terminal for its type (D-65): the record's
- * `closed`. A type with no flow has no terminal status.
- * @param {FlowSet} flowSet
+ * Whether the record's status is in its type's `closed` list (`statusesOf`;
+ * D-767): the record's `closed`, for a type with a flow and for one without.
+ * @param {import('../store/items.js').StoreContext} ctx
  * @param {{ type: string, status: string }} record
  * @returns {boolean}
  */
-const isTerminal = (flowSet, { type, status }) => flowSet.flows[type]?.terminal.includes(status) ?? false;
+const isClosed = (ctx, { type, status }) => statusesOf(ctx, type).closed.includes(status);
 
 /**
  * F-148's record of an item with `closed` and the run state as `bl` reads it
- * (Decision A5). An item type with no flow has no terminal status, so its
- * items are never `closed`.
+ * (Decision A5).
  * @param {import('../store/items.js').StoreContext} ctx
- * @param {FlowSet} flowSet
  * @param {ItemRecord} record  a record of `recordReader`
  * @returns {ItemRecord}
  */
-export function engineRecord(ctx, flowSet, record) {
+export function engineRecord(ctx, record) {
   // The record does not hold the run state's host, which readRunState needs.
   const state = /** @type {import('./run-state.js').State} */ (
     readState(ctx, /** @type {import('../store/items.js').Item} */ (itemDir(ctx, record.item_id)))
@@ -96,35 +94,35 @@ export function engineRecord(ctx, flowSet, record) {
   return {
     ...record,
     run: readRunState(ctx, record.item_id, state),
-    closed: isTerminal(flowSet, record),
+    closed: isClosed(ctx, record),
   };
 }
 
 /**
  * Whether the record's status has the status property `property` (D-64; F-174 D4): the one reader
- * of a status property. `closed` is true when the status is terminal for the record's type, as
- * `engineRecord` derives it (D-65). Any other property is the type's `properties[property]` (D-40)
- * over the record, true only for the value `true`. A property that the flow leaves out matches no
- * status, and a type with no flow has no property. The expression reads the record through
- * `engineRecord`, so `closed` is derived from the given status, and `item(item_id)` reads that
- * record too. A shop predicate's command view is the item's `state.json` (D-95) with only
- * `{{status}}` replaced by the given status. `run` and `counters` stay current, as do the record's
- * fields with no logged history (`attributes`, …). An evaluation that throws is an error that names
- * the item and the expression.
+ * of a status property. `closed` is true when the status is in the type's `closed` list, as
+ * `engineRecord` reads it (D-767). Any other property is the item definition's
+ * `properties[property]` (D-769) over the record, true only for the value `true`, for a type with
+ * a flow and for one without. A property that the definition leaves out matches no status. The
+ * expression reads the record through `engineRecord`, so `closed` is read from the given status,
+ * and `item(item_id)` reads that record too. A shop predicate's command view is the item's
+ * `state.json` (D-95) with only `{{status}}` replaced by the given status. `run` and `counters`
+ * stay current, as do the record's fields with no logged history (`attributes`, …). An evaluation
+ * that throws is an error that names the item and the expression.
  * @param {EngineContext} ctx
  * @param {ItemRecord} record  a record of `recordReader` or `engineRecord`; its `status` is the one read
  * @param {string} property  for example `closed` or `started`
  * @returns {Promise<boolean>}
  */
 export async function statusHas(ctx, record, property) {
-  if (property === 'closed') return isTerminal(ctx.flowSet, record);
-  const flow = ctx.flowSet.flows[record.type];
-  if (flow === undefined || !Object.hasOwn(flow.properties, property)) return false;
-  const current = engineRecord(ctx, ctx.flowSet, record);
+  if (property === 'closed') return isClosed(ctx, record);
+  const { properties = {} } = itemDefinition(ctx, record.type);
+  if (!Object.hasOwn(properties, property)) return false;
+  const current = engineRecord(ctx, record);
   try {
     return (
       (await bindConditions(ctx, record.item_id, { current, asOf: current.status }).evaluate(
-        flow.properties[property],
+        properties[property],
         current,
       )) === true
     );
@@ -146,7 +144,7 @@ export async function statusHas(ctx, record, property) {
  */
 export function itemRecord(ctx, other, current) {
   if (current !== undefined && itemDir(ctx, other)?.id === current.item_id) return current;
-  return engineRecord(ctx, ctx.flowSet, recordReader(ctx)(other));
+  return engineRecord(ctx, recordReader(ctx)(other));
 }
 
 /**

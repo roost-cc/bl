@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { hostname } from 'os';
 import { parse } from 'yaml';
 import { itemLockPath } from '../lib/lock.js';
-import { build, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
+import { itemStatusLines } from '../test/helpers/config-fixture.js';
+import { buildLoaded, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { holdLock, holdLockInChild } from '../test/helpers/hold-lock.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { checkAgainstFlow, readRunState } from './run-state.js';
@@ -43,15 +44,24 @@ test('readRunState: an active of another host reads active, and the other run st
   }
 });
 
-/** The uTop flow set with `story.yaml` changed by `edit`, a function of its value. */
+/**
+ * The context that checkAgainstFlow reads: the uTop flow set with `flows` added or replaced, and
+ * the uTop story's item definition, its statuses as `statuses` gives them.
+ * @param {Record<string, string|object>} [flows]
+ * @param {string} [statuses]  the YAML lines of the story's `initial`, `statuses` and `properties`
+ */
+const contextOf = (flows = {}, statuses = itemStatusLines('story')) =>
+  buildLoaded({ ...UTOP, ...flows }, UTOP_STEPS, { 'story.yaml': `dir: stories\n${statuses}` });
+
+/** The context of `contextOf` with the uTop `story.yaml` changed by `edit`, a function of its value. */
 function utopWith(edit) {
   const story = parse(UTOP['story.yaml']);
   edit(story.flows.story);
-  return build({ ...UTOP, 'story.yaml': story }, UTOP_STEPS);
+  return contextOf({ 'story.yaml': story });
 }
 
 test('checkAgainstFlow gives no reset for a state of each run-state form that the story flow has', () => {
-  const set = build(UTOP, UTOP_STEPS);
+  const ctx = contextOf();
   const counters = { self_rounds: { value: 1, threshold: 3 } };
   const states = [
     { status: 'draft', run: 'idle' },
@@ -66,11 +76,11 @@ test('checkAgainstFlow gives no reset for a state of each run-state form that th
     },
     { status: 'merged', run: 'gated before: triage' },
   ];
-  for (const state of states) assert.equal(checkAgainstFlow(set, 'story', state), null, JSON.stringify(state));
+  for (const state of states) assert.equal(checkAgainstFlow(ctx, 'story', state), null, JSON.stringify(state));
 });
 
 test('checkAgainstFlow resets an item whose box is gone to idle, and keeps its status and the fields the runner does not own', () => {
-  const set = utopWith((flow) => {
+  const ctx = utopWith((flow) => {
     delete flow.steps.close;
     delete flow.entries.close;
   });
@@ -94,17 +104,17 @@ test('checkAgainstFlow resets an item whose box is gone to idle, and keeps its s
     { status: 'implemented', run: 'waiting: close', session, ...kept },
     { status: 'implemented', run: 'gated before: close', ...kept },
   ]) {
-    assert.deepEqual(checkAgainstFlow(set, 'story', state), {
+    assert.deepEqual(checkAgainstFlow(ctx, 'story', state), {
       state: { status: 'implemented', run: 'idle', ...kept },
       entry: { event: 'reset', run: state.run, status: 'implemented', note },
     });
   }
-  assert.deepEqual(checkAgainstFlow(set, 'story', { status: 'implemented', run: 'idle', next: 'close' }), {
+  assert.deepEqual(checkAgainstFlow(ctx, 'story', { status: 'implemented', run: 'idle', next: 'close' }), {
     state: { status: 'implemented', run: 'idle' },
     entry: { event: 'reset', run: 'idle', status: 'implemented', note },
   });
   const held = { status: 'implemented', run: 'gated: done', held: { box: 'close', outcome: 'success' } };
-  assert.deepEqual(checkAgainstFlow(set, 'story', held), {
+  assert.deepEqual(checkAgainstFlow(ctx, 'story', held), {
     state: { status: 'implemented', run: 'idle' },
     entry: {
       event: 'reset',
@@ -115,10 +125,10 @@ test('checkAgainstFlow resets an item whose box is gone to idle, and keeps its s
   });
 });
 
-test('checkAgainstFlow resets an item whose status is gone to the initial status, with from_status', () => {
-  const story = UTOP['story.yaml'].replaceAll('superseded', 'withdrawn');
-  const set = build({ ...UTOP, 'story.yaml': story }, UTOP_STEPS);
-  assert.deepEqual(checkAgainstFlow(set, 'story', { status: 'superseded', run: 'idle', counters: {} }), {
+test("checkAgainstFlow resets an item whose status the item definition no longer gives to the definition's initial, with from_status", () => {
+  const rename = (/** @type {string} */ text) => text.replaceAll('superseded', 'withdrawn');
+  const ctx = contextOf({ 'story.yaml': rename(UTOP['story.yaml']) }, rename(itemStatusLines('story')));
+  assert.deepEqual(checkAgainstFlow(ctx, 'story', { status: 'superseded', run: 'idle', counters: {} }), {
     state: { status: 'draft', run: 'idle', counters: {} },
     entry: {
       event: 'reset',
@@ -128,7 +138,7 @@ test('checkAgainstFlow resets an item whose status is gone to the initial status
       note: "no longer in the story flow: the status 'superseded'",
     },
   });
-  assert.deepEqual(checkAgainstFlow(set, 'story', { status: 'in_progress', run: 'gated: superseded' }), {
+  assert.deepEqual(checkAgainstFlow(ctx, 'story', { status: 'in_progress', run: 'gated: superseded' }), {
     state: { status: 'in_progress', run: 'idle' },
     entry: {
       event: 'reset',
@@ -140,11 +150,11 @@ test('checkAgainstFlow resets an item whose status is gone to the initial status
 });
 
 test('checkAgainstFlow resets an item whose held arrow no longer sets its to status', () => {
-  const set = utopWith((flow) => {
+  const ctx = utopWith((flow) => {
     flow.steps.open_pr.success = 'peer_review';
   });
   const state = { status: 'ready_for_review', run: 'gated: in_review', held: { box: 'open_pr', outcome: 'success' } };
-  assert.deepEqual(checkAgainstFlow(set, 'story', state), {
+  assert.deepEqual(checkAgainstFlow(ctx, 'story', state), {
     state: { status: 'ready_for_review', run: 'idle' },
     entry: {
       event: 'reset',
@@ -153,5 +163,5 @@ test('checkAgainstFlow resets an item whose held arrow no longer sets its to sta
       note: "no longer in the story flow: the status 'in_review' on the success arrow of the box 'open_pr'",
     },
   });
-  assert.equal(checkAgainstFlow(build(UTOP, UTOP_STEPS), 'story', state), null, 'the fixture sets it');
+  assert.equal(checkAgainstFlow(contextOf(), 'story', state), null, 'the fixture sets it');
 });

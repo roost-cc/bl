@@ -60,15 +60,18 @@ export const UTOP_STEPS = Object.fromEntries([
 ]);
 
 /**
- * The configuration and the flow set of a fixture backlog whose `config/flows/` holds `files`.
+ * The configuration and the flow set of a fixture backlog whose `config/flows/` holds `files`,
+ * and whose `config/items/` holds `items`.
  * @param {Record<string, string|object>} files  file name → YAML text, or a value to write as YAML
  * @param {Record<string, any>} catalogue
+ * @param {Record<string, string>} [items]  item definition file name → YAML text
  */
-export function buildLoaded(files, catalogue) {
+export function buildLoaded(files, catalogue, items = {}) {
   const written = { 'backlog/backlog.yaml': BACKLOG };
   for (const [name, value] of Object.entries(files)) {
     written[`backlog/config/flows/${name}`] = typeof value === 'string' ? value : stringify(value);
   }
+  for (const [name, text] of Object.entries(items)) written[`backlog/config/items/${name}`] = text;
   const dirs = fixture(written);
   const config = load(dirs);
   return { config, backlogDir: dirs.backlogDir, flowSet: buildFlowSet(config, catalogue, dirs.backlogDir) };

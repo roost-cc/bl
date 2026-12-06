@@ -212,7 +212,7 @@ test('a commit with Bl-Item, Bl-Flow and Bl-Step gives items, flow and step; a p
   await draftStory(ctx, '2026-03-01T00:00:01Z');
   await at('2026-03-01T00:00:02Z', () =>
     storeWrite(ctx, { message: 'refine: S-1', trailers: ['Bl-Flow: story', `Bl-Step: ${BOX}`] }, (w) =>
-      w.state('S-1', { status: 'in_refinement', run: 'idle' }),
+      w.state('S-1', { status: 'in_review', run: 'idle' }),
     ),
   );
   const [item] = items(ctx, ['S-1']);
@@ -230,9 +230,9 @@ test('a commit with Bl-Item, Bl-Flow and Bl-Step gives items, flow and step; a p
         items: ['S-1'],
         flow: 'story',
         step: BOX,
-        status: 'in_refinement',
+        status: 'in_review',
       },
-      { at: '2026-03-01T00:00:03Z', subject: 'docs: a note by hand', status: 'in_refinement' },
+      { at: '2026-03-01T00:00:03Z', subject: 'docs: a note by hand', status: 'in_review' },
     ],
   );
 });
@@ -468,7 +468,7 @@ test('itemCommits starts exactly two git children for three items: one git log a
     { type: 'task', state: { status: 'draft', run: 'idle' } },
   ]);
   await storeWrite(ctx, { message: 'chore: refine' }, (w) => {
-    w.state('S-1', { status: 'in_refinement', run: 'idle' });
+    w.state('S-1', { status: 'in_review', run: 'idle' });
     w.state('T-1', { status: 'done', run: 'idle' });
   });
   const real = findOnPath('git', process.env.PATH);
@@ -482,7 +482,7 @@ test('itemCommits starts exactly two git children for three items: one git log a
   assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n'), ['log --reverse', 'cat-file --batch']);
   assert.deepEqual(
     ['S-1', 'S-2', 'T-1'].map((id) => commits.get(id)?.map(({ status }) => status)),
-    [['draft', 'in_refinement'], ['draft'], ['draft', 'done']],
+    [['draft', 'in_review'], ['draft'], ['draft', 'done']],
   );
 });
 
@@ -495,13 +495,13 @@ test('statusTimeline merges the state entries and the commits in time order and 
   ];
   const commits = [
     { sha: 'a', at: '2026-03-01T00:00:00Z', subject: 'chore: items', status: 'draft' },
-    { sha: 'b', at: '2026-03-01T00:02:00Z', subject: 'refine: write', status: 'in_refinement' },
+    { sha: 'b', at: '2026-03-01T00:02:00Z', subject: 'refine: write', status: 'in_review' },
     { sha: 'c', at: '2026-03-01T00:03:00Z', subject: 'refine: end', status: 'refined' },
     { sha: 'd', at: '2026-02-01T00:00:00Z', subject: 'docs: legacy' },
   ];
   assert.deepEqual(statusTimeline(log, commits), [
     { at: '2026-03-01T00:00:00Z', status: 'draft' },
-    { at: '2026-03-01T00:02:00Z', status: 'in_refinement' },
+    { at: '2026-03-01T00:02:00Z', status: 'in_review' },
     { at: '2026-03-01T00:03:00Z', status: 'refined' },
   ]);
 });
@@ -529,30 +529,30 @@ test('statusTimeline keeps distinct statuses within one second', () => {
     {
       name: 'a reset entry of an earlier commit in the second of a later commit',
       log: [entry('reset', T1, 'draft')],
-      commits: [commit(T0, 'refined'), commit(T1, 'draft'), commit(T1, 'in_refinement')],
+      commits: [commit(T0, 'refined'), commit(T1, 'draft'), commit(T1, 'in_review')],
       want: [
         { at: T0, status: 'refined' },
         { at: T1, status: 'draft' },
-        { at: T1, status: 'in_refinement' },
+        { at: T1, status: 'in_review' },
       ],
     },
     {
       name: 'flow_start and flow_end entries in the second of the flow commits',
       log: [entry('flow_start', T1, 'draft'), entry('flow_end', T1, 'refined')],
-      commits: [commit(T0, 'draft'), commit(T1, 'draft'), commit(T1, 'in_refinement'), commit(T1, 'refined')],
+      commits: [commit(T0, 'draft'), commit(T1, 'draft'), commit(T1, 'in_review'), commit(T1, 'refined')],
       want: [
         { at: T0, status: 'draft' },
-        { at: T1, status: 'in_refinement' },
+        { at: T1, status: 'in_review' },
         { at: T1, status: 'refined' },
       ],
     },
     {
       name: 'several commits in one second, with no log entry',
       log: [],
-      commits: [commit(T1, 'draft'), commit(T1, 'in_refinement'), commit(T1, 'refined')],
+      commits: [commit(T1, 'draft'), commit(T1, 'in_review'), commit(T1, 'refined')],
       want: [
         { at: T1, status: 'draft' },
-        { at: T1, status: 'in_refinement' },
+        { at: T1, status: 'in_review' },
         { at: T1, status: 'refined' },
       ],
     },
@@ -631,7 +631,7 @@ test('a status that a flow sets between its flow_start and its flow_end, with no
   );
   await at('2026-03-01T00:02:00Z', () =>
     storeWrite(ctx, { message: 'refine: write', ...flow }, (w) =>
-      w.state('S-1', { status: 'in_refinement', run: `active: ${BOX}` }),
+      w.state('S-1', { status: 'in_review', run: `active: ${BOX}` }),
     ),
   );
   await at('2026-03-01T00:03:00Z', () =>
@@ -644,7 +644,7 @@ test('a status that a flow sets between its flow_start and its flow_end, with no
   const timeline = statusTimeline(itemLogs(ctx, list).get('S-1') ?? [], itemCommits(ctx, list).get('S-1') ?? []);
   assert.deepEqual(timeline, [
     { at: '2026-03-01T00:00:00Z', status: 'draft' },
-    { at: '2026-03-01T00:02:00Z', status: 'in_refinement' },
+    { at: '2026-03-01T00:02:00Z', status: 'in_review' },
     { at: '2026-03-01T00:03:00Z', status: 'refined' },
   ]);
 });
@@ -653,7 +653,7 @@ test('flow writes of two statuses in one second, with no log entry, both stay in
   const ctx = engineBacklog();
   await draftStory(ctx, '2026-03-01T00:00:00Z');
   const T = '2026-03-02T00:00:00Z';
-  for (const status of ['in_refinement', 'refined']) {
+  for (const status of ['in_review', 'refined']) {
     await at(T, () =>
       storeWrite(ctx, { message: `refine: ${status}`, trailers: ['Bl-Flow: story'] }, (w) =>
         w.state('S-1', { status, run: 'idle' }),
@@ -663,7 +663,7 @@ test('flow writes of two statuses in one second, with no log entry, both stay in
   const { log, commits } = itemHistory(ctx, items(ctx, ['S-1'])).get('S-1') ?? { log: [], commits: [] };
   assert.deepEqual(statusTimeline(log, commits), [
     { at: '2026-03-01T00:00:00Z', status: 'draft' },
-    { at: T, status: 'in_refinement' },
+    { at: T, status: 'in_review' },
     { at: T, status: 'refined' },
   ]);
 });

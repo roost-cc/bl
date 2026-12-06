@@ -72,9 +72,14 @@ const GATED_FLOW = [
   '',
 ].join('\n');
 
-/** A backlog with the task flow of `list`, and one task that waits at `hold`. */
+/**
+ * A backlog with the task flow of `list`, and one task that waits at `hold`. The task's item
+ * definition gives the status `ready`, which `GATED_FLOW` sets (F-191 D1).
+ */
 async function waitingTask(list = 'replay', flow = taskFlow(list)) {
   const base = engineBacklog({ 'task.yaml': flow }, undefined, CATALOGUE, {
+    'config/items/task.yaml':
+      'dir: tasks\ninitial: draft\nstatuses: { open: [draft, ready], closed: [done, superseded] }\n',
     'config/prompts/work.md': 'Work {{item_id}} at the wait box\n',
     // A profile with no capacity: its PATH holds no replay (D-479).
     // A profile with a fault: replay takes no model.

@@ -48,7 +48,7 @@
 import { tokensOf } from '../config/check.js';
 import { oneLine } from '../lib/follow.js';
 import { DEFERRED, OPEN, readFindings } from '../store/findings.js';
-import { existingItem, itemDefinition, printedType } from '../store/items.js';
+import { existingItem, itemDefinition, printedType, statusesOf } from '../store/items.js';
 import { checkbox } from '../store/sections.js';
 
 /**
@@ -465,7 +465,7 @@ const triage = Object.freeze({
 
 /**
  * Create an item of `type` from a bullet (`create:<type>`, D4): titled
- * `title`, in the initial status of the type's flow and run state `idle`.
+ * `title`, in its type's `initial` status (`statusesOf`) and run state `idle`.
  * With a `target`, the new item goes in the first of its type's parent slots
  * that takes the target's type, else in its first slot, which the store
  * write's graph check then refuses.
@@ -477,7 +477,7 @@ const triage = Object.freeze({
  * @returns {string}  the new item's id
  */
 function createFrom(ctx, w, type, title, target) {
-  const state = { status: ctx.flowSet.flows[type].initial, run: 'idle' };
+  const state = { status: statusesOf(ctx, type).initial, run: 'idle' };
   const id = w.create(type, title, { state, by: ctx.id });
   if (target === null) return id;
   /** @type {Array<{ name: string, types: string[], max: number }>} */

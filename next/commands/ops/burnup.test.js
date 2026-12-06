@@ -14,7 +14,7 @@ import { LOCK_FILE } from '../../lib/lock.js';
 import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { itemStatusLines } from '../../test/helpers/config-fixture.js';
-import { createItems, engineBacklog, setGraph } from '../../test/helpers/engine-backlog.js';
+import { createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile } from '../../test/helpers/git.js';
 import { dispatch } from '../dispatch.js';
@@ -61,7 +61,7 @@ const setStatus = (
  * A backlog over three days, each story with `attributes.points`:
  *
  * - 2026-03-01: S-1 (1 point), S-2 (2) and S-3 (4) made in draft; F-1 made, with S-1 and S-2 under it.
- * - 2026-03-02: a flow commit, with no log entry, sets S-1 to in_refinement; S-2 is forced to done.
+ * - 2026-03-02: a flow commit, with no log entry, sets S-1 to in_review; S-2 is forced to done.
  * - 2026-03-04: S-1 is forced to done.
  */
 async function backlog() {
@@ -78,7 +78,7 @@ async function backlog() {
     );
     await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-1' } });
   });
-  await setStatus(ctx, 'S-1', 'in_refinement', '2026-03-02T23:59:59Z', true);
+  await setStatus(ctx, 'S-1', 'in_review', '2026-03-02T23:59:59Z', true);
   await setStatus(ctx, 'S-2', 'done', '2026-03-02T08:00:00Z');
   await setStatus(ctx, 'S-1', 'done', '2026-03-04T00:00:00Z');
   return ctx;
@@ -95,7 +95,7 @@ const STORIES = ['--type', 'story', ...POINTS];
 
 const DAYS = [
   { date: '2026-03-01', by_status: { draft: 7 } },
-  { date: '2026-03-02', by_status: { in_refinement: 1, done: 2, draft: 4 } },
+  { date: '2026-03-02', by_status: { in_review: 1, done: 2, draft: 4 } },
   { date: '2026-03-04', by_status: { done: 3, draft: 4 } },
 ];
 
@@ -110,14 +110,14 @@ test('bl-next burnup gives one record per UTC day with a change, in date order, 
 test('bl-next burnup counts a status a flow sets with no log entry from the day of its commit', async () => {
   const ctx = await backlog();
   const [, second] = await burnup(ctx, [...STORIES, '--where', 'item_id == "S-1"']);
-  assert.deepEqual(second, { date: '2026-03-02', by_status: { in_refinement: 1 } });
+  assert.deepEqual(second, { date: '2026-03-02', by_status: { in_review: 1 } });
 });
 
 test('bl-next burnup --under and --where select as list does; a --where that reads gates is an error', async () => {
   const ctx = await backlog();
   assert.deepEqual(await burnup(ctx, ['--under', 'F-1', ...POINTS]), [
     { date: '2026-03-01', by_status: { draft: 3 } },
-    { date: '2026-03-02', by_status: { in_refinement: 1, done: 2 } },
+    { date: '2026-03-02', by_status: { in_review: 1, done: 2 } },
     { date: '2026-03-04', by_status: { done: 3 } },
   ]);
   assert.deepEqual(await burnup(ctx, [...STORIES, '--where', 'attributes.points > 3']), [
@@ -146,7 +146,7 @@ test('bl-next burnup --last gives only the last record, and none when --since le
 test('burnup keeps the latest status after same-second writes', async () => {
   const ctx = await backlog();
   // Three store writes of S-3 in one second: a force to refined, a flow_start, and a flow commit that
-  // sets in_refinement with no log entry. The two log entries share the second of the later commit.
+  // sets in_review with no log entry. The two log entries share the second of the later commit.
   const T = '2026-03-05T12:00:00Z';
   const run = 'active: deliver/self_check/test_unit';
   const flow = { trailers: ['Bl-Flow: story'] };
@@ -156,20 +156,23 @@ test('burnup keeps the latest status after same-second writes', async () => {
       w.state('S-3', { status: 'refined', run });
       w.log('S-3', { at: T, event: 'flow_start', entry: 'refine', status: 'refined', by: 'operator' });
     });
-    await storeWrite(ctx, { message: 'refine: write', ...flow }, (w) =>
-      w.state('S-3', { status: 'in_refinement', run }),
-    );
+    await storeWrite(ctx, { message: 'refine: write', ...flow }, (w) => w.state('S-3', { status: 'in_review', run }));
   });
-  const day = { date: '2026-03-05', by_status: { done: 3, in_refinement: 4 } };
+  const day = { date: '2026-03-05', by_status: { done: 3, in_review: 4 } };
   assert.deepEqual(await burnup(ctx, STORIES), [...DAYS, day]);
   assert.deepEqual(await burnup(ctx, [...STORIES, '--since', '2026-03-05']), [day]);
 });
 
 test('burnup sums status names that match object properties', async () => {
   // Each own name of Object.prototype (`constructor`, `toString`, `__proto__`, ...) as a status, in the
-  // records and in the `--json` output.
-  for (const status of Object.getOwnPropertyNames(Object.prototype)) {
-    const ctx = engineBacklog({}, undefined, undefined, FILES);
+  // records and in the `--json` output. The story definition gives them as statuses, past the load's
+  // check of a status name, so that the store write takes them.
+  const names = Object.getOwnPropertyNames(Object.prototype);
+  for (const status of names) {
+    const ctx = withItemDefinition(engineBacklog({}, undefined, undefined, FILES), 'story', (story) => ({
+      ...story,
+      statuses: { ...story.statuses, open: [...story.statuses.open, ...names] },
+    }));
     await at('2026-03-01T09:00:00Z', () => createItems(ctx, [{ type: 'story', state: DRAFT }]));
     await setStatus(ctx, 'S-1', status, '2026-03-02T09:00:00Z');
     const want = [

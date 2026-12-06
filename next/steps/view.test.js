@@ -10,7 +10,7 @@ import { record } from '../store/record.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { commandView } from './view.js';
 
-const STATE = { status: 'review', run: 'idle', next: 'deliver/self_check', counters: { self_rounds: { value: 2 } } };
+const STATE = { status: 'in_review', run: 'idle', next: 'deliver/self_check', counters: { self_rounds: { value: 2 } } };
 
 /** A backlog with the feature F-1 and its story S-1, and the step context of S-1. */
 async function storyContext() {
@@ -42,7 +42,7 @@ test('commandView has no box when the caller gives no box path, and a box path o
   const ctx = await storyContext();
   const view = commandView(ctx);
   assert.ok(!('box' in view));
-  assert.equal(view.status, 'review');
+  assert.equal(view.status, 'in_review');
   assert.deepEqual(commandView(ctx, { box: 'start' }).box, { name: 'start', path: 'start' });
 });
 

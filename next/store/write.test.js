@@ -378,7 +378,7 @@ test('an error in fn, such as an unknown item or section, ends the write before 
 test('w.state and w.attributes that pass their checks commit the files, as two-space JSON', async () => {
   const ctx = backlog({ 'stories/S1-one/state.json': '{ "status": "draft", "run": "idle" }\n' });
   await storeWrite(ctx, { message: 'm' }, (w) => {
-    w.state('S-1', { status: 'review', run: 'active: review', counters: { rounds: { value: 1, threshold: 3 } } });
+    w.state('S-1', { status: 'in_review', run: 'active: review', counters: { rounds: { value: 1, threshold: 3 } } });
     w.attributes('S-1', { category: 'bug' });
     w.attributes('S-2', { category: 'chore' });
   });
@@ -389,7 +389,7 @@ test('w.state and w.attributes that pass their checks commit the files, as two-s
   ]);
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%B'), 'm\n\nBl-Item: S-1\nBl-Item: S-2');
   assert.deepEqual(JSON.parse(read(ctx, 'stories/S1-one/state.json')), {
-    status: 'review',
+    status: 'in_review',
     run: 'active: review',
     counters: { rounds: { value: 1, threshold: 3 } },
   });
@@ -404,7 +404,7 @@ test('a w.state or w.attributes that fails its check changes no file and makes n
   await assert.rejects(
     storeWrite(ctx, { message: 'm' }, (w) => {
       w.set('S-1', 'Summary', 'Changed.');
-      w.state('S-1', { status: 'review', run: 'interrupted: review' });
+      w.state('S-1', { status: 'in_review', run: 'interrupted: review' });
       w.attributes('S-2', { category: 'fix', owner: 'alice' });
     }),
     (error) => {
@@ -422,6 +422,31 @@ test('a w.state or w.attributes that fails its check changes no file and makes n
     },
   );
   assert.equal(read(ctx, S1), doc('One'));
+  assert.equal(read(ctx, 'stories/S1-one/state.json'), state);
+  assert.equal(head(ctx), before);
+  assert.deepEqual(status(ctx), []);
+});
+
+test("a w.state whose status is not one of the type's statuses is a status finding, and changes no file", async () => {
+  const state = '{ "status": "draft", "run": "idle" }\n';
+  const ctx = backlog({ 'stories/S1-one/state.json': state });
+  const before = head(ctx);
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.state('S-1', { status: 'finished', run: 'idle' })),
+    (error) => {
+      assert.ok(error instanceof StoreCheckError);
+      assert.deepEqual(error.findings, [
+        {
+          item: 'S-1',
+          file: 'state.json',
+          rule: 'status',
+          path: '/status',
+          message: "'finished' is not a status of the item type 'story'",
+        },
+      ]);
+      return true;
+    },
+  );
   assert.equal(read(ctx, 'stories/S1-one/state.json'), state);
   assert.equal(head(ctx), before);
   assert.deepEqual(status(ctx), []);
@@ -1472,7 +1497,7 @@ test('containment entries that keep every rule pass, with a Bl-Item for each key
 });
 
 test('a w.create of a type with a min: 1 slot is refused unless the same write sets that slot', async () => {
-  const create = (w) => w.create('epic', 'Three', { state: DRAFT, by: 'operator' });
+  const create = (w) => w.create('epic', 'Three', { state: { status: 'open', run: 'idle' }, by: 'operator' });
   await refused({}, create, [['E-3', 'slot-count']]);
   const ctx = backlog(RULE_FILES);
   const id = await storeWrite(ctx, { message: 'm' }, (w) => {

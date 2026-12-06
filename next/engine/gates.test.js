@@ -12,7 +12,7 @@ import { postConditions, stepGate, statusGate } from './gates.js';
 const IDLE = { run: 'idle' };
 
 /** The record of `id` as conditions read it. */
-const recordOf = (ctx, id) => engineRecord(ctx, ctx.flowSet, record(ctx, id));
+const recordOf = (ctx, id) => engineRecord(ctx, record(ctx, id));
 
 /** Set the status of each item of `statuses` in one store write. */
 const setStatuses = (ctx, statuses) =>

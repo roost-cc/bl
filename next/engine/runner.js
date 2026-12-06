@@ -434,7 +434,7 @@ export async function entryRefusal(ctx, item, flow, name, stored, options) {
     return `the run state is ${run}; it starts only from ${accepted.join(', ')}`;
   }
   if (!from.includes(stored.status)) return `the status is ${stored.status}; it starts only from ${from.join(', ')}`;
-  const record = engineRecord(ctx, ctx.flowSet, readRecord(ctx, item.id));
+  const record = engineRecord(ctx, readRecord(ctx, item.id));
   const node = flow.nodes[start];
   const gated = await stepGate(ctx, record, node, null, options);
   if (gated.length > 0) return `the step gate of ${start} fails: ${texts(gated)}`;
@@ -517,7 +517,7 @@ async function invoke(
    * invocation has reached: a status gate after a return node sees the status
    * that the arrow into the return node set.
    */
-  const current = () => engineRecord(ctx, ctx.flowSet, { ...readRecord(ctx, id), status });
+  const current = () => engineRecord(ctx, { ...readRecord(ctx, id), status });
 
   // The checks below decide on what other clones pushed (F-153 D3). The item lock is held, and
   // the pull takes the backlog lock after it.
@@ -526,7 +526,7 @@ async function invoke(
   if (pull.state === 'unsafe') {
     throw new Error(`${id}: the pull of the backlog ${ctx.backlogDir} left its checkout unsafe; the flow does not run`);
   }
-  const reset = checkAgainstFlow(ctx.flowSet, type, /** @type {any} */ (readState(ctx, item)));
+  const reset = checkAgainstFlow(ctx, type, /** @type {any} */ (readState(ctx, item)));
   if (reset !== null) {
     await flowCommit(`${id}: reset to the ${type} flow`, null, (w) => {
       w.state(id, reset.state);

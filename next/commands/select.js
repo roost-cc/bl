@@ -121,7 +121,7 @@ export async function withGates(ctx, records) {
  */
 export function engineRecords(ctx) {
   const read = recordReader(ctx);
-  return (id) => engineRecord(ctx, ctx.flowSet, read(id));
+  return (id) => engineRecord(ctx, read(id));
 }
 
 /**

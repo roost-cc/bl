@@ -1,8 +1,8 @@
 /**
  * The timing op (F-174 D5): each selected item's record plus `created`, `started` and `closed`,
- * from its status timeline and the flow's status properties, through `dispatch` on a fixture
- * backlog whose commits have known dates. The fixture's story flow gives `started` to
- * `in_progress` and the statuses after it, and `done` is terminal.
+ * from its status timeline and the item definition's status properties, through `dispatch` on a
+ * fixture backlog whose commits have known dates. The fixture's story definition gives `started`
+ * to `in_progress` and the statuses after it, and `done` is closed.
  */
 
 import { test } from 'node:test';
@@ -11,7 +11,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { storeWrite } from '../../store/write.js';
-import { createItems, engineBacklog, setGraph } from '../../test/helpers/engine-backlog.js';
+import { createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
@@ -132,12 +132,10 @@ test('bl-next timing gives created from the log when it is earlier than the firs
 
 test('timing names the item whose status property fails to evaluate', async () => {
   const base = await backlog();
-  const story = base.flowSet.flows.story;
-  const properties = { ...story.properties, started: 'attributes.points > 0' };
-  const ctx = {
-    ...base,
-    flowSet: { ...base.flowSet, flows: { ...base.flowSet.flows, story: { ...story, properties } } },
-  };
+  const ctx = withItemDefinition(base, 'story', (story) => ({
+    ...story,
+    properties: { ...story.properties, started: 'attributes.points > 0' },
+  }));
   await assert.rejects(timing(ctx, ['--type', 'story']), /^Error: S-1: attributes\.points > 0: /);
 });
 

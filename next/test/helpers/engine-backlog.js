@@ -74,6 +74,23 @@ export function engineBacklog(flows = {}, backlogYaml = 'repos: {}\n', catalogue
 }
 
 /**
+ * `ctx` with the item definition of `type` replaced by `edit(definition)`, for a test whose
+ * definition only it needs, for example a property that fails to evaluate.
+ * @template {{ config: any }} C
+ * @param {C} ctx
+ * @param {string} type
+ * @param {(definition: Record<string, any>) => Record<string, any>} edit
+ * @returns {C}
+ */
+export function withItemDefinition(ctx, type, edit) {
+  const name = `${type}.yaml`;
+  const definition = edit(ctx.config.file('items', name));
+  const file = (/** @type {string} */ kind, /** @type {string} */ other) =>
+    kind === 'items' && other === name ? definition : ctx.config.file(kind, other);
+  return { ...ctx, config: { ...ctx.config, file } };
+}
+
+/**
  * Make one item per spec in one store write, and give their ids in spec order.
  * @param {{ backlogDir: string, config: any }} ctx
  * @param {Array<{ type: string, state: Record<string, unknown> }>} specs
