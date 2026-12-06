@@ -1,6 +1,7 @@
 // The run_children step (F-184 D3, Decisions A1 and A2): a parent's box starts its ready children
 // in bl-child processes, at most `parallel` at once, and watches them. The parent runs in this
-// process; each child runs in `bl-child-utop-steps.js`, the uTop fake steps with the real wait.
+// process; each child runs in `bl-child-utop-steps.js`, the uTop fake steps with the real steps of
+// a child's path (`BL_CHILD_STEPS`), among them the real wait.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'fs';
@@ -22,7 +23,7 @@ import { STEPS } from './flow-set.js';
 import { recordOutcome } from './outcome.js';
 import { runFlow } from './runner.js';
 
-/** The child program: bl-child with the uTop fake steps and the real wait step. */
+/** The child program: bl-child with the catalogue `BL_CHILD_STEPS`. */
 const CHILD = join(import.meta.dirname, '..', 'test', 'helpers', 'bl-child-utop-steps.js');
 
 /** The parent's catalogue: the child's, with the real run_children. */

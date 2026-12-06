@@ -1,7 +1,9 @@
 // A backlog with one story whose repos each have a bare `origin`, for the `prepare` step
 // (F-143 D4): `next/steps/prepare.test.js`, the `test` and `open_pr` step tests that cut their
-// worktrees with it, and the engine's runs of it (`code-steps.test.js`).
-import { mkdirSync } from 'fs';
+// worktrees with it, and the engine's runs of it (`code-steps.test.js`, and the flow tests
+// `merge-flows.test.js` and `children-flows.test.js` with their checks of a run).
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { repoContexts } from '../../steps/worktrees.js';
 import { branchOf, existingItem, itemDir } from '../../store/items.js';
@@ -159,4 +161,50 @@ export async function prepareBacklog({
   };
   const [id] = /** @type {string[]} */ (ids);
   return { ctx, id, ids, feature: unit, itemOf, stepOf, root, log, origins, ...itemOf(id) };
+}
+
+/**
+ * The box and outcome of each box commit of the item `id`, oldest first: `<box path> <outcome>`.
+ * The commits of a session and of a step's state fields are left out.
+ * @param {{ backlogDir: string }} ctx
+ * @param {string} id
+ */
+export const boxes = (ctx, id) =>
+  git(ctx.backlogDir, 'log', '--reverse', '--format=%s')
+    .split('\n')
+    .flatMap((subject) => {
+      const match = new RegExp(`^${id}: (\\S+) (success|failure)$`).exec(subject);
+      return match === null ? [] : [`${match[1]} ${match[2]}`];
+    });
+
+/**
+ * The item's `state.json` in the work tree.
+ * @param {any} ctx
+ * @param {string} id
+ */
+export const stateOf = (ctx, id) =>
+  JSON.parse(readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json'), 'utf8'));
+
+/**
+ * The commit of `ref` on `origin` of the main checkout `path`, or `''` when it has none.
+ * @param {string} path
+ * @param {string} ref
+ */
+export const onOrigin = (path, ref) => git(path, 'ls-remote', 'origin', ref).split('\t')[0];
+
+/**
+ * Check that `cleanup` left nothing of the item `id` of `b`, a `prepareBacklog` with the repo
+ * `web`: its worktree, its work unit's directory, its local and remote branch are gone, and
+ * `state.json` has no `bases`.
+ * @param {{ ctx: any, root: string, origins: Record<string, { path: string }> }} b
+ * @param {string} id
+ */
+export function assertCleaned(b, id) {
+  const branch = branchOf(existingItem(b.ctx, id));
+  const main = b.origins.web.path;
+  assert.equal(existsSync(join(b.root, 'worktrees', branch, 'web')), false, id);
+  assert.equal(existsSync(join(b.root, 'worktrees', branch)), false, id);
+  assert.equal(git(main, 'branch', '--list', branch), '', id);
+  assert.equal(onOrigin(main, `refs/heads/${branch}`), '', id);
+  assert.equal(Object.hasOwn(stateOf(b.ctx, id), 'bases'), false, id);
 }

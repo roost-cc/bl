@@ -20,13 +20,13 @@ import { waitUntil } from '../test/helpers/wait-until.js';
 import { dispatch } from './dispatch.js';
 import { OPS } from './ops/index.js';
 
-/** bl-child with the fake steps of the uTop flow set, the real wait and assert steps. */
+/** bl-child with the catalogue `BL_CHILD_STEPS`: uTop's fake steps with the real steps of a child's path. */
 const WITH_UTOP_STEPS = join(import.meta.dirname, '..', 'test', 'helpers', 'bl-child-utop-steps.js');
 
 /**
- * The uTop flow set with its task flow replaced. Each entry starts at its own box: `hold` is a
- * wait box, `probe` asserts `has_terminal()`, and `crash` asserts a condition whose evaluation
- * throws, which is a crash (D-496).
+ * The uTop flow set with its task flow replaced. Each entry starts at its own box: `pass`
+ * succeeds, `hold` is a wait box, `probe` asserts `has_terminal()`, and `crash` asserts a
+ * condition whose evaluation throws, which is a crash (D-496).
  */
 const TASK_FLOW = [
   'flows:',
@@ -34,10 +34,12 @@ const TASK_FLOW = [
   '    initial: draft',
   '    statuses: { draft: {}, done: {}, superseded: {} }',
   '    entries:',
+  '      pass: { from: [draft], start: pass }',
   '      run: { from: [draft], start: hold }',
   '      probe: { from: [draft], start: probe }',
   '      crash: { from: [draft], start: crash }',
   '    steps:',
+  '      pass: { use: succeed, success: { status: done, next: stop } }',
   '      hold: { use: operator_session, success: { status: done, next: stop }, failure: { status: superseded, next: stop } }',
   "      probe: { use: assert, with: ['has_terminal()'], success: { status: done, next: stop }, failure: { status: superseded, next: stop } }",
   '      crash: { use: assert, with: [\'int("x") == 1\'], success: { status: done, next: stop }, failure: { status: superseded, next: stop } }',
@@ -77,10 +79,10 @@ const stored = (ctx, id) => {
   };
 };
 
-test('bl-child <parent> run <child> runs the entry: the flow_start names the entry and by: <parent>, it exits 0 and prints nothing on stdout', async () => {
+test('bl-child <parent> <entry> <child> runs the entry: the flow_start names the entry and by: <parent>, it exits 0 and prints nothing on stdout', async () => {
   const { ctx, parent } = await backlog();
-  const id = await item(ctx, 'story', { status: 'refined', run: 'idle' });
-  const { status, stdout, stderr } = await blChild(ctx, [parent, 'run', id]).closed;
+  const id = await item(ctx, 'task', { status: 'draft', run: 'idle' });
+  const { status, stdout, stderr } = await blChild(ctx, [parent, 'pass', id]).closed;
   assert.equal(stderr, '');
   assert.equal(status, 0);
   assert.equal(stdout, '');
@@ -88,9 +90,9 @@ test('bl-child <parent> run <child> runs the entry: the flow_start names the ent
   const starts = log.filter(({ event }) => event === 'flow_start');
   assert.deepEqual(
     starts.map(({ entry, by }) => ({ entry, by })),
-    [{ entry: 'run', by: parent }],
+    [{ entry: 'pass', by: parent }],
   );
-  assert.equal(state.run, 'idle');
+  assert.deepEqual(state, { status: 'done', run: 'idle' });
 });
 
 test('bl-child suspends at a wait box and holds the item lock; after bl outcome for the box it goes on and exits 0 at the end of the flow', async (t) => {
