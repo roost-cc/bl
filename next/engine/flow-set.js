@@ -43,7 +43,7 @@ import { pointerToken } from '../config/files.js';
 import { KINDS } from '../config/kinds.js';
 import { STEPS as CODE_STEPS } from '../steps/index.js';
 import { statusesOf } from '../store/items.js';
-import { checkFlow, deriveStatuses } from './derive.js';
+import { checkFlow, deriveStatuses, STOP } from './derive.js';
 import { takesKey } from './overrides.js';
 import { run_children } from './run-children.js';
 
@@ -78,8 +78,7 @@ export { runBacklogStage, stageFaults } from '../steps/stage.js';
 const KIND = 'flows';
 const FLOWS_KIND = /** @type {import('../config/kinds.js').Kind} */ (KINDS.find((k) => k.name === KIND));
 
-/** The arrow target that ends a flow invocation (D-26); no name may be it. */
-export const STOP = 'stop';
+export { STOP };
 
 /** The outcomes a box has arrows for (D-26): the ones the schema lets `return:` name. */
 export const OUTCOMES = /** @type {readonly ('success'|'failure')[]} */ (

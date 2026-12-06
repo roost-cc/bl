@@ -25,7 +25,12 @@
 
 import { notStatus as notStatusOf } from '../config/item-statuses.js';
 import { pointerToken } from '../config/files.js';
-import { STOP } from './flow-set.js';
+
+/**
+ * The arrow target that ends a flow invocation (D-26); no name may be it. It lives here, not in
+ * `flow-set.js`, which imports this module and gives it on, so the two modules form no import cycle.
+ */
+export const STOP = 'stop';
 
 /** @typedef {import('../config/files.js').Fault} Fault */
 /** @typedef {import('./flow-set.js').Flow} Flow */
