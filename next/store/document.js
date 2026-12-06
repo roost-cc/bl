@@ -60,7 +60,8 @@ const checkRange = {
  * or `)` after a number) as `marker` on the list item node, and
  * `fenced: true` on a code node with a fence (a code node without it is an
  * indented code block). The list item and the code node are the top of the
- * stack when their marker or fence sequence is read.
+ * stack when their marker or opening fence sequence is read; at the closing
+ * fence the top is a buffer that mdast drops.
  */
 const sourceForms = {
   enter: {
