@@ -78,6 +78,35 @@ test("parseDocument numbers a section's checkboxes in file order, nested ones in
   assert.equal(notes.checkboxes[0].text, 'other section');
 });
 
+test("parseDocument gives a section's top-level mdast nodes in order", () => {
+  const text = [
+    '# T',
+    '',
+    '## Task List',
+    '',
+    '```sh',
+    'X=1',
+    '```',
+    '',
+    '- [ ] `a`',
+    '',
+    '## Notes',
+    '',
+    'x',
+    '',
+  ].join('\n');
+  const [list, notes] = parseDocument(text).sections;
+  assert.deepEqual(
+    list.nodes.map((n) => n.type),
+    ['code', 'list'],
+  );
+  assert.equal(list.nodes[0].value, 'X=1');
+  assert.deepEqual(
+    notes.nodes.map((n) => n.type),
+    ['paragraph'],
+  );
+});
+
 const DEFINITION = {
   sections: [{ name: 'Summary', required: true }, { name: 'Acceptance Criteria', required: true }, { name: 'Notes' }],
 };

@@ -32,6 +32,8 @@ export const DOCUMENT = 'index.md';
  * @property {Range} content   from the heading's end to the next level-2 heading, or to the end of the text
  * @property {string} text     the content without its leading blank lines and its trailing white space
  * @property {Checkbox[]} checkboxes  the section's task list items at any depth, in file order
+ * @property {any[]} nodes  the section's top-level mdast nodes, in file order; a task list item
+ *   with a checkbox also has `checkRange`, the `Range` of its `[ ]` or `[x]`
  *
  * @typedef {{ title: string|null, sections: Section[] }} ParsedDocument
  */
@@ -83,10 +85,10 @@ export function parseDocument(text) {
   const sections = headings.map((heading, i) => {
     const start = heading.position.end.offset;
     const end = i + 1 < headings.length ? headings[i + 1].position.start.offset : text.length;
+    const nodes = top.filter((node) => node.position.start.offset >= start && node.position.end.offset <= end);
     /** @type {Checkbox[]} */
     const checkboxes = [];
-    for (const node of top) {
-      if (node.position.start.offset < start || node.position.end.offset > end) continue;
+    for (const node of nodes) {
       walk(node, (n) => {
         if (n.type !== 'listItem' || typeof n.checked !== 'boolean') return;
         const box = n.checkRange;
@@ -105,6 +107,7 @@ export function parseDocument(text) {
       content: { start, end },
       text: contentText(text.slice(start, end)),
       checkboxes,
+      nodes,
     };
   });
 
