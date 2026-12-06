@@ -17,6 +17,7 @@ import { existingItem } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
+import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { run_task_list } from './run-task-list.js';
 
@@ -163,6 +164,22 @@ test('a malformed or missing section is failure with a note that names the secti
   });
   assert.deepEqual(lines(out, 'ran'), []);
   assert.deepEqual(t.commits, []);
+});
+
+test('run_task_list_records_item_argv_with_scope', async () => {
+  const setup = [`${FENCE}sh`, 'export S=set', FENCE, ''].join('\n');
+  const t = await taskWith(`${setup}- [ ] \`true\`\n- [ ] \`exit 4\``);
+  const { result, lines } = await recording(() => run_task_list.run(t.step, SECTION));
+  assert.deepEqual(result, { outcome: 'failure', note: 'item 2 of 2 failed (exit 4): exit 4' });
+  // Decision A2: the item's own argv and exit, not the `systemd-run` of its process scope.
+  const items = lines.filter((l) => !['git', 'systemctl'].includes(l.argv[0]));
+  assert.deepEqual(
+    items.map((l) => ({ argv: l.argv, exit: l.exit })),
+    [
+      { argv: ['sh', '-e', '-c', 'export S=set\ntrue'], exit: 0 },
+      { argv: ['sh', '-e', '-c', 'export S=set\nexit 4'], exit: 4 },
+    ],
+  );
 });
 
 test('a child that a signal ends is a crash that names the item, and the item stays unticked', async () => {

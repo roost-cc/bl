@@ -365,6 +365,32 @@ test('runScopedChild runs the child in a new scope of the unit, and stops it aft
   assert.notEqual(second.unit, unit, 'each child gets a scope of its own');
 });
 
+// F-144 review 1: the command history records the requested child, not the
+// `systemd-run` that execs it, for every caller of the wrapper (a task item's
+// or a plugin's `sh`, open_pr's `git`, bl-child's `node`), and nothing for an
+// agent session (`record: false`).
+test('scoped_child_records_the_requested_argv', { skip }, async () => {
+  const rows = [
+    // [the child, its options, the argv the history records (null: none)]
+    [['sh', ['-e', '-c', 'exit 3']], {}, ['sh', '-e', '-c', 'exit 3']],
+    [['git', ['--version']], {}, ['git', '--version']],
+    [[process.execPath, ['-e', '0']], {}, [process.execPath, '-e', '0']],
+    [['true', []], { record: false }, null],
+  ];
+  for (const [[command, args], opts, want] of rows) {
+    const { result, lines } = await recording(() =>
+      runScopedChild(command, args, { stdio: 'ignore', ...opts }, 'T-recorded'),
+    );
+    assert.ok(result.unit, 'the child ran in a scope');
+    const children = lines.filter((l) => l.argv[0] !== 'systemctl');
+    assert.deepEqual(
+      children.map((l) => ({ argv: l.argv, exit: l.exit })),
+      want === null ? [] : [{ argv: want, exit: result.result.status }],
+      command,
+    );
+  }
+});
+
 test(
   'with scopeAvailable() false, runScopedChild runs a plain long child',
   { skip: process.platform !== 'linux' },
