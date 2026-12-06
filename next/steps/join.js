@@ -30,6 +30,7 @@
  */
 
 import { describeExit, git } from '../lib/child.js';
+import { shellWord } from '../lib/shell-word.js';
 import { codeSpan } from './command-output.js';
 import { regenerateConflicts } from './regenerate.js';
 import { stageFailureSummary } from './stage.js';
@@ -71,7 +72,9 @@ export const join = Object.freeze({
     for (const context of ctx.repos) {
       const { repo, worktree_path: cwd, branch, base } = context;
       if (mergeInProgress(repo, cwd)) {
-        throw new Error(`${repo}: a merge is in progress in ${cwd}; run \`git -C ${cwd} merge --abort\` first`);
+        throw new Error(
+          `${repo}: a merge is in progress in ${cwd}; run \`git -C ${shellWord(cwd)} merge --abort\` first`,
+        );
       }
       gitIn(repo, cwd, ['fetch', 'origin', base]);
       const tip = gitIn(repo, cwd, ['rev-parse', `refs/remotes/origin/${base}`]);

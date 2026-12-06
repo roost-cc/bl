@@ -24,8 +24,10 @@ import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { record } from '../store/record.js';
 import { withEnv } from '../test/helpers/env.js';
-import { REAL_GIT, commitFile, git, gitBefore } from '../test/helpers/git.js';
+import { REAL_GIT, commitFile, git, gitBefore, tempRepo } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { SHELL_PATH_NAMES, runSuggested } from '../test/helpers/shell-paths.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
 import { cleanup } from './cleanup.js';
 import { STEPS } from './index.js';
 import { prepare } from './prepare.js';
@@ -278,6 +280,28 @@ test('cleanup_retry_finishes_after_partial_worktree_removal: a crash names the c
     assert.deepEqual(branches(b, 'web'), { local: false, remote: false }, name);
     assert.equal(git(b.origins.web.path, 'worktree', 'list', '--porcelain').includes(b.branch), false, name);
     assert.equal(Object.hasOwn(stateOf(b), 'bases'), false, name);
+  }
+});
+
+test('cleanup_quotes_recovery_command_for_valid_worktree_paths: the command that the crash names deletes that one path', async () => {
+  for (const name of SHELL_PATH_NAMES) {
+    const root = mkTempDir('bl-cleanup-quote-');
+    // What an unquoted path would delete as well: the glob `star*`, and the words of `with space`.
+    const decoys = [join(root, 'starX', 'web'), join(root, 'with'), join(root, 'space', 'web')];
+    for (const decoy of decoys) mkdirSync(decoy, { recursive: true });
+    const worktree = join(root, name, 'web');
+    mkdirSync(worktree, { recursive: true });
+    writeFileSync(join(worktree, 'unrelated'), 'data');
+    const context = { ...tempRepo('web'), worktree_path: worktree };
+    const crash = await cleanup.run(/** @type {any} */ ({ repos: [context] }), null).then(
+      () => assert.fail(`${name}: cleanup must crash`),
+      (/** @type {Error} */ error) => error.message,
+    );
+    const command = /delete it \((rm -rf .+)\); else move it/.exec(crash)?.[1];
+    assert.ok(command !== undefined, `${name}: ${crash}`);
+    runSuggested(command, root);
+    assert.equal(existsSync(worktree), false, `${name}: the path is gone`);
+    for (const decoy of decoys) assert.ok(existsSync(decoy), `${name}: ${decoy} stays`);
   }
 });
 

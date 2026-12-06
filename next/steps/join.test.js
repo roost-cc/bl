@@ -12,8 +12,10 @@ import { join as joinPath } from 'path';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { record } from '../store/record.js';
-import { commitFile, git } from '../test/helpers/git.js';
+import { commitFile, git, tempRepo } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { SHELL_PATH_NAMES, runSuggested } from '../test/helpers/shell-paths.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
 import { STEPS } from './index.js';
 import { join } from './join.js';
 import { prepare } from './prepare.js';
@@ -174,6 +176,25 @@ test('an item with no repo contexts gives success and commits nothing', async ()
   assert.deepEqual(await runJoin(b), { result: 'success', blocks: [] });
   assert.equal(git(b.ctx.backlogDir, 'rev-parse', 'HEAD'), head);
   assert.equal(joinedOf(b), undefined);
+});
+
+test('join_quotes_merge_abort_command_for_valid_worktree_paths: the command that the crash names aborts the merge in that worktree', async () => {
+  for (const name of SHELL_PATH_NAMES) {
+    const root = mkTempDir('bl-join-quote-');
+    // A repo whose name the glob `star*` matches too, so an unquoted path would give git two paths.
+    tempRepo('web', joinPath(root, 'starX'));
+    const repo = tempRepo('web', joinPath(root, name));
+    const wt = repo.worktree_path;
+    writeFileSync(joinPath(wt, '.git', 'MERGE_HEAD'), `${git(wt, 'rev-parse', 'HEAD')}\n`);
+    const crash = await join.run(/** @type {any} */ ({ repos: [repo] }), null).then(
+      () => assert.fail(`${name}: join must crash`),
+      (/** @type {Error} */ error) => error.message,
+    );
+    const command = /run `(.+)` first$/.exec(crash)?.[1];
+    assert.ok(command !== undefined, `${name}: ${crash}`);
+    runSuggested(command, root);
+    assert.equal(merging(wt), false, `${name}: the merge is aborted`);
+  }
 });
 
 test('a merge that fails with no unmerged entries is a crash', async () => {

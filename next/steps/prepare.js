@@ -32,6 +32,7 @@
 
 import { describeExit, git, gitOut } from '../lib/child.js';
 import { realOrResolved } from '../lib/real-path.js';
+import { shellWord } from '../lib/shell-word.js';
 import { findExistingWorktree, prepareWorktreeOnce } from '../lib/worktree.js';
 import { readState } from '../store/item-json.js';
 import { branchOf, existingItem } from '../store/items.js';
@@ -56,7 +57,7 @@ function defaultBranch(repo, repo_path) {
   const r = git(repo_path, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { record: false });
   if (r.error || r.status !== 0) {
     throw new Error(
-      `${repo}: origin/HEAD is not set, so prepare has no base; run \`git -C ${repo_path} remote set-head origin --auto\``,
+      `${repo}: origin/HEAD is not set, so prepare has no base; run \`git -C ${shellWord(repo_path)} remote set-head origin --auto\``,
     );
   }
   return String(r.stdout)
@@ -142,7 +143,7 @@ async function prepareRepo(ctx, context, added) {
     if (realOrResolved(existing.path) !== realOrResolved(worktree_path)) {
       throw new Error(
         `${repo}: the branch ${branch} is checked out at ${existing.path}, outside its unit directory; ` +
-          `run \`git -C ${repo_path} worktree move ${existing.path} ${worktree_path}\``,
+          `run \`git -C ${shellWord(repo_path)} worktree move ${shellWord(existing.path)} ${shellWord(worktree_path)}\``,
       );
     }
     const reason = lockReason(repo_path, worktree_path);
@@ -155,7 +156,7 @@ async function prepareRepo(ctx, context, added) {
   if (String(git(repo_path, ['symbolic-ref', '-q', '--short', 'HEAD']).stdout ?? '').trim() === branch) {
     throw new Error(
       `${repo}: the branch ${branch} is checked out in the main checkout ${repo_path}, which git worktree move cannot move; ` +
-        `run \`git -C ${repo_path} switch --detach\` and prepare adds its worktree at ${worktree_path}`,
+        `run \`git -C ${shellWord(repo_path)} switch --detach\` and prepare adds its worktree at ${worktree_path}`,
     );
   }
   const entry = { context, added: false, made: !branchExists(repo_path, branch) };

@@ -48,6 +48,7 @@
 import { lstatSync, rmdirSync, rmSync } from 'fs';
 import { dirname } from 'path';
 import { describeExit, git } from '../lib/child.js';
+import { shellWord } from '../lib/shell-word.js';
 import { runStageOrCrash } from './stage.js';
 import { commitState } from './state-fields.js';
 import { gitAnswer, gitIn, isWorktree } from './worktrees.js';
@@ -112,7 +113,7 @@ export const cleanup = Object.freeze({
       // about what is at the path now, so anything else there stays.
       const now = lstatSync(worktree, { throwIfNoEntry: false });
       if (now) {
-        const remove = `rm -rf ${worktree}`;
+        const remove = `rm -rf ${shellWord(worktree)}`;
         if (left === undefined || now.dev !== left.dev || now.ino !== left.ino) {
           throw new Error(
             `${repo}: ${worktree} is not a worktree of ${main}, so cleanup does not delete it. ` +
