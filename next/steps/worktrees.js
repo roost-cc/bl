@@ -25,7 +25,8 @@
  *     marker that the branch added since the base tip `joined[repo]` (F-183).
  *   - `gitIn(repo, cwd, args)` runs a git command that must succeed in a repo,
  *     and names the repo when it fails; `gitYes(repo, cwd, args)` runs one that
- *     answers yes (0) or no (1), and any other end is an error.
+ *     answers yes (0) or no (1), and any other end is an error;
+ *     `gitAnswer(repo, cwd, args)` gives the stdout of a yes, or null.
  *
  * The runner takes a snapshot before each step, and the `agent` step takes it
  * again after `bl.pre-agent` (F-143 Decision A4). `worktree_unchanged()` and
@@ -179,18 +180,23 @@ function contentOf(cwd) {
 
 /**
  * The answer of a git command that exits 0 for yes and 1 for no (`rev-parse -q --verify`,
- * `merge-base --is-ancestor`). Any other end, such as a git that cannot start or a fatal error, is an
- * error that names the repo `repo` and the command, never a no.
+ * `merge-base --is-ancestor`): its trimmed stdout for yes, null for no. Any other end, such as a git
+ * that cannot start or a fatal error, is an error that names the repo `repo` and the command, never a no.
  * @param {string} repo
  * @param {string} cwd
  * @param {string[]} args
- * @returns {boolean}
+ * @returns {string | null}
  */
-export function gitYes(repo, cwd, args) {
+export function gitAnswer(repo, cwd, args) {
   const r = git(cwd, args);
-  if (!r.error && (r.status === 0 || r.status === 1)) return r.status === 0;
+  if (!r.error && r.status === 0) return String(r.stdout).trim();
+  if (!r.error && r.status === 1) return null;
   throw new Error(`${repo}: git ${args.join(' ')}: ${describeExit(r, `git ${args[0]}`)}`);
 }
+
+/** Whether the git command `args` answers yes (`gitAnswer`). */
+export const gitYes = (/** @type {string} */ repo, /** @type {string} */ cwd, /** @type {string[]} */ args) =>
+  gitAnswer(repo, cwd, args) !== null;
 
 /**
  * Whether the worktree record of the main checkout `repo_path` lists the directory `worktree_path`, and

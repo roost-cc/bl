@@ -99,8 +99,13 @@ test('cleanup runs bl.cleanup once per repo in its worktree, removes the worktre
   const worktrees = ['api', 'web'].map((repo) => realpathSync(b.worktree(repo)));
   const unit = join(b.root, 'worktrees', b.branch);
   assert.ok(stateOf(b).bases);
+  /** Whether web's main checkout has configuration of the branch (`prepare` sets its upstream). */
+  const configured = () =>
+    git(b.origins.web.path, 'config', '--local', '--name-only', '--list').includes(`branch.${b.branch}.`);
+  assert.equal(configured(), true);
 
   assert.equal(await runCleanup(b), 'success');
+  assert.equal(configured(), false, 'the branch configuration is gone');
   assert.deepEqual(cleanupLog(b), worktrees);
   assert.equal(existsSync(unit), false);
   for (const repo of ['api', 'web']) {
@@ -389,31 +394,119 @@ test('cleanup_preserves_unowned_directory: cleanup deletes only its own worktree
 });
 
 test('cleanup_preserves_paths_and_branches_changed_during_cleanup: what another caller writes after a check stays, and so does bases', async () => {
+  const real = JSON.stringify(REAL_GIT);
+  /** The branch of `b` on its `origin` (`remote`) or in web's main checkout (`local`): its tip, or ''. */
+  const tipOf = (/** @type {any} */ b, /** @type {'remote' | 'local'} */ where) =>
+    where === 'remote'
+      ? git(b.origins.web.path, 'ls-remote', '--heads', 'origin', `refs/heads/${b.branch}`).split('\t')[0]
+      : git(b.origins.web.path, 'for-each-ref', '--format=%(objectname)', `refs/heads/${b.branch}`);
+  /** A commit on top of the branch of `b`, in web's main checkout and its `origin`, which another caller moves a branch to; and web's `origin`. */
+  const another = (/** @type {any} */ b) => {
+    const main = b.origins.web.path;
+    const tip = git(main, 'rev-parse', b.branch);
+    const other = git(main, 'commit-tree', `${tip}^{tree}`, '-p', tip, '-m', 'other caller');
+    git(main, 'push', '-q', 'origin', `${other}:refs/heads/other`);
+    return { tip: other, origin: git(main, 'remote', 'get-url', 'origin') };
+  };
   /**
-   * The case; the shell line that the fake git runs for the git subcommand, which acts as another caller at that
-   * moment; the subcommand; the crash; and a check of what the other caller wrote, with `b` and the worktree `wt`.
-   * @type {Array<[string, string, string, string | RegExp | ((b: any) => string), (b: any, wt: string) => void]>}
+   * After the real git, as the subcommand `command` ends with `$4` = `ref` (any when `ref` is null), another caller
+   * points the branch `ref` of the repository `dir` at `tip`.
+   */
+  const moveAfter = (
+    /** @type {string} */ command,
+    /** @type {string | null} */ ref,
+    /** @type {string} */ dir,
+    /** @type {string} */ tip,
+    /** @type {string} */ branch,
+  ) => {
+    // git's own exit (1 for a lookup that finds nothing) after the move, which must succeed.
+    const act = `{ ${real} "$@"; s=$?; ${real} -C ${JSON.stringify(dir)} update-ref refs/heads/${branch} ${tip} || exit $?; exit $s; }`;
+    return gitBefore(command, ref === null ? act : `[ "$4" != ${ref} ] || ${act}`);
+  };
+  /**
+   * The case; what it does to `b` before the run, which gives the directory of the fake git (or null) and what the
+   * other caller wrote; the crash; and the check that what the other caller wrote stays.
+   * @type {Array<[string, (b: any) => { bin: string | null, tip: string }, (b: any) => string | RegExp, (b: any, tip: string) => void]>}
    */
   const cases = [
     [
       // The real removal succeeds, and then another caller makes a directory at the path.
       'a directory made at the path after git worktree remove',
-      `[ "$2" != remove ] || { ${JSON.stringify(REAL_GIT)} "$@" || exit $?; mkdir "$3"; echo data > "$3/unrelated"; exit 0; }`,
-      'worktree',
+      () => ({
+        bin: gitBefore(
+          'worktree',
+          `[ "$2" != remove ] || { ${real} "$@" || exit $?; mkdir "$3"; echo data > "$3/unrelated"; exit 0; }`,
+        ),
+        tip: '',
+      }),
       notOwned,
-      (b, wt) => assert.equal(readFileSync(join(wt, 'unrelated'), 'utf8'), 'data\n'),
+      (b) => assert.equal(readFileSync(join(b.worktree('web'), 'unrelated'), 'utf8'), 'data\n'),
+    ],
+    [
+      'the branch on origin moved after its lookup',
+      (b) => {
+        const { tip, origin } = another(b);
+        return { bin: moveAfter('ls-remote', null, origin, tip, b.branch), tip };
+      },
+      () => /^web: git push --force-with-lease=refs\/heads\/.* origin --delete .*stale info/s,
+      (b, tip) => assert.equal(tipOf(b, 'remote'), tip),
+    ],
+    [
+      'a branch made on origin after an empty lookup',
+      (b) => {
+        const { origin } = another(b);
+        const tip = git(b.origins.web.path, 'rev-parse', b.branch);
+        git(b.origins.web.path, 'push', '-q', 'origin', '--delete', b.branch);
+        return { bin: moveAfter('ls-remote', null, origin, tip, b.branch), tip };
+      },
+      (b) => `web: the branch ${b.branch} is on origin again after cleanup deleted it, so bases stays`,
+      (b, tip) => assert.equal(tipOf(b, 'remote'), tip),
+    ],
+    [
+      'the local branch moved after its lookup',
+      (b) => {
+        const { tip } = another(b);
+        const ref = `refs/heads/${b.branch}`;
+        return { bin: moveAfter('rev-parse', ref, b.origins.web.path, tip, b.branch), tip };
+      },
+      () => /^web: git update-ref -d refs\/heads\/.*: .*expected/s,
+      (b, tip) => assert.equal(tipOf(b, 'local'), tip),
+    ],
+    [
+      'a local branch made after an empty lookup',
+      (b) => {
+        const main = b.origins.web.path;
+        const tip = git(main, 'rev-parse', b.branch);
+        const ref = `refs/heads/${b.branch}`;
+        // The worktree goes first, so that the branch is checked out nowhere.
+        git(main, 'worktree', 'remove', b.worktree('web'));
+        git(main, 'update-ref', '-d', ref);
+        return { bin: moveAfter('rev-parse', ref, main, tip, b.branch), tip };
+      },
+      (b) => `web: the branch ${b.branch} is on ${b.origins.web.path} again after cleanup deleted it, so bases stays`,
+      (b, tip) => assert.equal(tipOf(b, 'local'), tip),
+    ],
+    [
+      // Not a race: `git branch -D` refused this before cleanup took `update-ref -d`, and cleanup still does.
+      'a branch that the main checkout has checked out',
+      (b) => {
+        git(b.origins.web.path, 'checkout', '-q', '--ignore-other-worktrees', b.branch);
+        return { bin: null, tip: git(b.origins.web.path, 'rev-parse', b.branch) };
+      },
+      (b) => `web: the branch ${b.branch} is checked out in a worktree of ${b.origins.web.path}, so cleanup keeps it`,
+      (b, tip) => assert.equal(tipOf(b, 'local'), tip),
     ],
   ];
-  for (const [name, line, command, crash, check] of cases) {
+  for (const [name, make, crash, check] of cases) {
     const b = await cutBacklog(['web']);
-    const wt = b.worktree('web');
-    const message = typeof crash === 'function' ? crash(b) : crash;
+    const { bin, tip } = make(b);
+    const path = bin === null ? (process.env.PATH ?? '') : `${bin}:${process.env.PATH}`;
     await assert.rejects(
-      withEnv({ PATH: `${gitBefore(command, line)}:${process.env.PATH}` }, () => runCleanup(b)),
-      { message },
+      withEnv({ PATH: path }, () => runCleanup(b)),
+      { message: crash(b) },
       name,
     );
-    check(b, wt);
+    check(b, tip);
     assert.deepEqual(stateOf(b).bases, { web: 'main' }, `${name}: bases stays`);
   }
 });

@@ -20,19 +20,27 @@
  *    it stays. Then it prunes the repo's worktree records;
  * 3. removes the work unit's directory, `<worktrees>/<branch>`, when it is
  *    empty; a directory that is gone or not empty stays as it is;
- * 4. deletes the branch on `origin` when `origin` has it;
- * 5. deletes the local branch when it exists, with `-D`: the branch is merged
- *    (its tip is a parent of the pushed merge commit), but the main
- *    checkout's own branch may be behind `origin`.
+ * 4. deletes the branch on `origin` when `origin` has it, with a lease on
+ *    the tip that `git ls-remote` gave;
+ * 5. deletes the local branch when it exists, with `git update-ref -d` on the
+ *    tip that `git rev-parse` gave, and then its configuration; a branch that
+ *    a worktree has checked out stays. The branch need not be merged into
+ *    the main checkout's own branch: its tip is a parent of the pushed merge
+ *    commit, but that branch may be behind `origin`.
  *
- * Then it commits the item's `state.json` without `bases` (`commitState`), so
- * the item has no repo contexts and later boxes snapshot no worktree.
+ * Then it looks up every repo's branches again, and commits the item's
+ * `state.json` without `bases` (`commitState`), so the item has no repo
+ * contexts and later boxes snapshot no worktree. A branch that another caller
+ * moved after its lookup, or made again, stays, and so does `bases`.
  *
  * - `success`: its only outcome.
  * - Crashes: a failed `bl.cleanup`, which leaves that worktree, a git
  *   command that fails, a leftover directory that cannot be deleted
  *   (the message names the file and the cause), and a path that cleanup does
- *   not own (the message names it and the command that deletes it). The item stays at the box, and `bl resume` runs it
+ *   not own (the message names it and the command that deletes it), a
+ *   branch delete that its lease or its old tip refuses, a branch that a
+ *   worktree has checked out, and a branch that is there again after its
+ *   delete. The item stays at the box, and `bl resume` runs it
  *   again after the cause is fixed: each part skips what is already gone, so
  *   a second run is safe (Decision A3).
  */
@@ -42,7 +50,7 @@ import { dirname } from 'path';
 import { describeExit, git } from '../lib/child.js';
 import { runStageOrCrash } from './stage.js';
 import { commitState } from './state-fields.js';
-import { gitIn, gitYes, isWorktree } from './worktrees.js';
+import { gitAnswer, gitIn, isWorktree } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 
@@ -58,6 +66,23 @@ function removeIfEmpty(dir) {
     if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error;
   }
 }
+
+/**
+ * The tip of the branch `branch` on `origin`, as `git ls-remote` gives it now in the main checkout `main` of
+ * `repo`, or null when `origin` has no such branch.
+ * @param {string} repo
+ * @param {string} main
+ * @param {string} branch
+ */
+function remoteTip(repo, main, branch) {
+  const ref = `refs/heads/${branch}`;
+  const lines = gitIn(repo, main, ['ls-remote', '--heads', 'origin', ref]).split('\n');
+  return lines.find((line) => line.endsWith(`\t${ref}`))?.split('\t')[0] ?? null;
+}
+
+/** The tip of the local branch `branch` in the main checkout `main` of `repo`, or null when it has none. */
+const localTip = (/** @type {string} */ repo, /** @type {string} */ main, /** @type {string} */ branch) =>
+  gitAnswer(repo, main, ['rev-parse', '-q', '--verify', `refs/heads/${branch}`]);
 
 /** @type {Step} */
 export const cleanup = Object.freeze({
@@ -104,11 +129,34 @@ export const cleanup = Object.freeze({
       gitIn(repo, main, ['worktree', 'prune']);
       // The worktree is `<worktrees>/<branch>/<repo>` (`repoContext`): its parent is the unit's directory.
       removeIfEmpty(dirname(worktree));
-      if (gitIn(repo, main, ['ls-remote', '--heads', 'origin', `refs/heads/${branch}`]) !== '') {
-        gitIn(repo, main, ['push', 'origin', '--delete', branch]);
+      // Each branch is deleted only while it is still at the tip that its lookup gave: a branch that another caller
+      // moved after the lookup stays, and the refused delete is a crash.
+      const remote = remoteTip(repo, main, branch);
+      if (remote !== null) {
+        gitIn(repo, main, ['push', `--force-with-lease=refs/heads/${branch}:${remote}`, 'origin', '--delete', branch]);
       }
-      if (gitYes(repo, main, ['rev-parse', '-q', '--verify', `refs/heads/${branch}`])) {
-        gitIn(repo, main, ['branch', '-D', branch]);
+      const local = localTip(repo, main, branch);
+      if (local !== null) {
+        // `git branch -D` refuses a branch that a worktree has checked out; `update-ref -d` does not check it.
+        if (
+          gitIn(repo, main, ['worktree', 'list', '--porcelain']).split('\n').includes(`branch refs/heads/${branch}`)
+        ) {
+          throw new Error(`${repo}: the branch ${branch} is checked out in a worktree of ${main}, so cleanup keeps it`);
+        }
+        gitIn(repo, main, ['update-ref', '-d', `refs/heads/${branch}`, local]);
+      }
+      // `git branch -D` deletes the branch's configuration (its upstream) too; `update-ref -d` leaves it.
+      const keys = gitIn(repo, main, ['config', '--local', '--name-only', '--list']).split('\n');
+      if (keys.some((key) => key.startsWith(`branch.${branch}.`))) {
+        gitIn(repo, main, ['config', '--local', '--remove-section', `branch.${branch}`]);
+      }
+    }
+    // A branch that another caller made again after its lookup keeps bases, so a run again still has its repos.
+    for (const { repo, repo_path: main, branch } of ctx.repos) {
+      const where =
+        remoteTip(repo, main, branch) !== null ? 'origin' : localTip(repo, main, branch) !== null ? main : null;
+      if (where !== null) {
+        throw new Error(`${repo}: the branch ${branch} is on ${where} again after cleanup deleted it, so bases stays`);
       }
     }
     // A second run, after the drop, has no repo contexts and nothing to drop.
