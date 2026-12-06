@@ -32,9 +32,18 @@ async function joinBacklog({ repos = ['web'], gen = 'printf R > gen.lock' } = {}
     stages: ["bl.regenerate: { regenerate: 'sh ../../../gen.sh', paths: ['*.lock'] }"],
   });
   writeFileSync(joinPath(b.root, 'gen.sh'), gen);
-  const step = /** @type {any} */ ({ ...b.ctx, id: b.id, type: 'story', box: 'prepare', record: record(b.ctx, b.id) });
-  await prepare.run({ ...step, stage: () => {}, commit: b.commit }, null);
+  await prepareItem(b, b.id);
   return b;
+}
+
+/**
+ * Run the real `prepare` step on the item `id` of `b`, with the item's own `commit`.
+ * @param {Awaited<ReturnType<typeof prepareBacklog>>} b
+ * @param {string} id
+ */
+async function prepareItem(b, id) {
+  const step = /** @type {any} */ ({ ...b.ctx, id, box: 'prepare', record: record(b.ctx, id) });
+  await prepare.run({ ...step, stage: () => {}, commit: b.itemOf(id).commit }, null);
 }
 
 /**
@@ -108,6 +117,27 @@ test('a clean merge, and then an already up-to-date one, gives success and recor
   assert.deepEqual(await runJoin(b), { result: 'success', blocks: [] });
   assert.equal(git(wt, 'rev-parse', 'HEAD'), head);
   assert.deepEqual(joinedOf(b), tips);
+});
+
+test("a child's join merges its parent's local branch with no fetch, and records its tip (F-184 D4)", async () => {
+  const b = await prepareBacklog({ feature: ['web'] });
+  const feature = b.itemOf(/** @type {string} */ (b.feature));
+  await prepareItem(b, /** @type {string} */ (b.feature));
+  await prepareItem(b, b.id);
+  const wt = b.worktree('web');
+  commitFile(wt, 'b', 'b\n', 'story work');
+  // The feature's branch moves after the story's prepare, and origin cannot be reached: a fetch would fail.
+  commitFile(feature.worktree('web'), 'f', 'f\n', 'another story landed');
+  git(b.origins.web.path, 'remote', 'set-url', 'origin', joinPath(b.root, 'gone'));
+  const before = git(wt, 'rev-parse', 'HEAD');
+  const tip = git(feature.worktree('web'), 'rev-parse', 'HEAD');
+
+  assert.deepEqual(await runJoin(b), { result: 'success', blocks: [] });
+  assert.deepEqual(joinedOf(b), { web: tip });
+  assert.equal(git(wt, 'rev-parse', 'HEAD^1'), before);
+  assert.equal(git(wt, 'rev-parse', 'HEAD^2'), tip);
+  assert.equal(git(wt, 'log', '-1', '--format=%s'), `Merge ${feature.branch} into ${b.branch} (${b.id})`);
+  assert.equal(git(wt, 'show', 'HEAD:f'), 'f');
 });
 
 test('a conflict in a path that bl.regenerate owns is regenerated and the merge is committed', async () => {

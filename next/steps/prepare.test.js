@@ -429,3 +429,80 @@ test('prepare on an item with no repos records empty bases and touches no repo',
   assert.deepEqual(await runPrepare(b), { result: 'success', state: { bases: {} } });
   assert.equal(existsSync(join(b.root, 'worktrees')), false);
 });
+
+// ---- a child's branch (F-184 D4, Decision A4) ----
+
+/** `runPrepare` on the item `id` of `b` (the feature, or a story), with the item's own `commit`. */
+const runPrepareOn = (/** @type {any} */ b, /** @type {string} */ id) =>
+  runPrepare({ ...b, id }, null, b.itemOf(id).commit);
+
+/** Whether the main checkout `repo_path` has configuration of the branch `branch`, such as an upstream. */
+const configured = (/** @type {string} */ repo_path, /** @type {string} */ branch) =>
+  git(repo_path, 'config', '--local', '--name-only', '--list').includes(`branch.${branch}.`);
+
+test("a child's prepare cuts its branch from its parent's local branch, with no fetch, and records it as the base", async () => {
+  const b = await prepareBacklog({ feature: ['web'] });
+  const feature = b.itemOf(/** @type {string} */ (b.feature));
+  assert.deepEqual(await runPrepareOn(b, /** @type {string} */ (b.feature)), {
+    result: 'success',
+    state: { bases: { web: 'main' } },
+  });
+  // The feature's branch moves ahead of origin's main, and origin cannot be reached: a fetch would fail.
+  commitFile(feature.worktree('web'), 'f', 'f\n', 'feature work');
+  const repo_path = b.origins.web.path;
+  git(repo_path, 'remote', 'set-url', 'origin', join(b.root, 'gone'));
+
+  assert.deepEqual(await runPrepare(b), { result: 'success', state: { bases: { web: feature.branch } } });
+  const wt = b.worktree('web');
+  assert.equal(git(wt, 'branch', '--show-current'), b.branch);
+  assert.equal(git(wt, 'rev-parse', 'HEAD'), git(repo_path, 'rev-parse', `refs/heads/${feature.branch}`));
+  assert.equal(readFileSync(join(wt, 'f'), 'utf8'), 'f\n');
+  // A child's branch is cut from a local branch, so it has no upstream; the feature's branch tracks origin's main.
+  assert.equal(configured(repo_path, b.branch), false);
+  assert.equal(configured(repo_path, feature.branch), true);
+  assert.deepEqual(logLines(b), ['pre web empty', 'post web files', 'pre web empty', 'post web files']);
+});
+
+test("a child's prepare first gives its parent a branch, a worktree and bases in a repo where the parent has none", async () => {
+  const b = await prepareBacklog({ repos: ['api', 'web'], feature: ['web'], story: ['web'] });
+  const id = /** @type {string} */ (b.feature);
+  const feature = b.itemOf(id);
+  assert.deepEqual(await runPrepareOn(b, id), { result: 'success', state: { bases: { web: 'main' } } });
+  // The story moves into api after the feature's prepare, as a side story would.
+  await storeWrite(b.ctx, { message: 'chore: repos' }, (w) => {
+    w.attributes(b.id, { repos: ['api', 'web'] });
+    return [];
+  });
+  // Origin's main in api is ahead of the main checkout's: the feature's branch starts from what the fetch brought.
+  b.origins.api.bobPushes('b', 'b\n', 'Bob on main');
+
+  assert.deepEqual(await runPrepare(b), {
+    result: 'success',
+    state: { bases: { api: feature.branch, web: feature.branch } },
+  });
+  assert.deepEqual(basesOf({ ...b, id }), { api: 'main', web: 'main' });
+  const api = b.origins.api.path;
+  assert.equal(git(feature.worktree('api'), 'branch', '--show-current'), feature.branch);
+  assert.equal(git(feature.worktree('api'), 'rev-parse', 'HEAD'), git(api, 'rev-parse', 'refs/remotes/origin/main'));
+  assert.equal(git(b.worktree('api'), 'rev-parse', 'HEAD'), git(api, 'rev-parse', `refs/heads/${feature.branch}`));
+  assert.equal(readFileSync(join(b.worktree('api'), 'b'), 'utf8'), 'b\n');
+  // The checkout stages ran in the feature's api worktree, then in the story's api and web worktrees.
+  assert.deepEqual(logLines(b).slice(2), [
+    'pre api empty',
+    'post api files',
+    'pre api empty',
+    'post api files',
+    'pre web empty',
+    'post web files',
+  ]);
+  // Every worktree in api is unlocked, the feature's as its own prepare leaves it.
+  assert.doesNotMatch(git(api, 'worktree', 'list', '--porcelain'), /^locked/m);
+  assert.match(git(b.ctx.backlogDir, 'log', '--format=%s'), new RegExp(`^${b.id}: bases of ${id}$`, 'm'));
+
+  // A second prepare of the story keeps its bases, and runs no stage for the feature or the story.
+  assert.deepEqual(await runPrepare(b), {
+    result: 'success',
+    state: { bases: { api: feature.branch, web: feature.branch } },
+  });
+  assert.equal(logLines(b).length, 8);
+});

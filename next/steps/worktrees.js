@@ -11,6 +11,12 @@
  *     the `bases` that `prepare` recorded in its `state.json`, sorted by repo
  *     name, on the item's branch (`branchOf`). An item that has not run
  *     `prepare` has no `bases`, and so no repo contexts.
+ *   - `parentUnit(ctx)` gives the parent of a child: the item's work unit when
+ *     that is another item (F-184 D4); else null.
+ *   - `baseTip(ctx, context)` gives the commit that a repo context's branch
+ *     is cut from and joins, and the name of its ref (F-184 D4): a child's
+ *     base is its parent's local branch, with no fetch; any other item's is
+ *     on `origin`, fetched first.
  *   - `isWorktree(context)` is true when the context's worktree has its
  *     `.git` file, the main checkout's worktree record lists it
  *     (`isRecorded`), and git in it finds the main checkout's repository.
@@ -119,6 +125,38 @@ export function gitIn(repo, cwd, args) {
   } catch (error) {
     throw new Error(`${repo}: git ${args.join(' ')}: ${/** @type {Error} */ (error).message}`);
   }
+}
+
+/**
+ * The parent of the item of `ctx` when the item is a child: its work unit
+ * (`workUnit`, as `ctx.record.unit` holds it) when that is another item
+ * (F-184 D4). A loose item and a work unit have none: null.
+ * @param {{ id: string, record: { unit: string|null } }} ctx
+ * @returns {string|null}
+ */
+export function parentUnit(ctx) {
+  const { unit } = ctx.record;
+  return unit === null || unit === ctx.id ? null : unit;
+}
+
+/**
+ * The base tip of `context` for the item of `ctx` (F-184 D4): `prepare` cuts
+ * the branch from it and `join` merges it, so this is the one place that says
+ * where a base lives. A child's base is its parent's branch, which is local
+ * while the children run: `ref` is the branch, read in the main checkout with
+ * no fetch. Any other item's base is on `origin`: it is fetched, and `ref` is
+ * `origin/<base>`. `tip` is the commit of `ref`. A failed fetch or a missing
+ * ref is an error that names the repo.
+ * @param {{ id: string, record: { unit: string|null } }} ctx
+ * @param {RepoContext} context
+ * @returns {{ ref: string, tip: string }}
+ */
+export function baseTip(ctx, { repo, repo_path, base }) {
+  if (parentUnit(ctx) !== null) {
+    return { ref: base, tip: gitIn(repo, repo_path, ['rev-parse', '--verify', `refs/heads/${base}`]) };
+  }
+  gitIn(repo, repo_path, ['fetch', 'origin', base]);
+  return { ref: `origin/${base}`, tip: gitIn(repo, repo_path, ['rev-parse', `refs/remotes/origin/${base}`]) };
 }
 
 /** The `git status --porcelain` of the worktree `cwd`. */

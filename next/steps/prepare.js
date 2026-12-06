@@ -8,14 +8,18 @@
  * each repo, the step:
  *
  * 1. takes the base: the one that `bases` in its `state.json` records for
- *    the repo, so a repo that an earlier prepare cut keeps its base; else
- *    `with.base`, else the remote's default branch, which `origin/HEAD` names;
- * 2. fetches the base from `origin`;
+ *    the repo, so a repo that an earlier prepare cut keeps its base; else,
+ *    for a child (`parentUnit`), its parent's branch; else `with.base`, else
+ *    the remote's default branch, which `origin/HEAD` names. When a child's
+ *    parent has no `bases` entry for the repo, the step first prepares the
+ *    repo for the parent, as `parentBranch` says (F-184 Decision A4);
+ * 2. takes the base tip (`baseTip`): a child's is its parent's local branch,
+ *    with no fetch; any other item's is `origin/<base>`, after a fetch;
  * 3. uses again the worktree of the branch when it is at
  *    `<worktrees>/<branch>/<repo>`, and runs no stage, unless a prepare that
  *    did not end left it locked (`UNFINISHED`): then it removes it first;
  * 4. else adds that worktree with no files, locked, on the branch when it
- *    exists and on a new branch from `origin/<base>` when not, and runs
+ *    exists and on a new branch from the base tip when not, and runs
  *    `bl.pre-checkout`, `git checkout` and `bl.post-checkout` in it.
  *
  * Then it commits `bases`, repo name → base, in the item's `state.json` at
@@ -36,10 +40,10 @@ import { shellWord } from '../lib/shell-word.js';
 import { findExistingWorktree, prepareWorktreeOnce } from '../lib/worktree.js';
 import { readState } from '../store/item-json.js';
 import { branchOf, existingItem } from '../store/items.js';
-import { itemRepos } from '../store/record.js';
+import { itemRepos, record } from '../store/record.js';
 import { runStageOrCrash } from './stage.js';
 import { commitState } from './state-fields.js';
-import { gitIn, repoContext, repoPaths } from './worktrees.js';
+import { baseTip, gitIn, parentUnit, repoContext, repoPaths } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 /** @typedef {import('./index.js').StepContext} StepContext */
@@ -136,8 +140,8 @@ function undo({ repo, repo_path, worktree_path, branch }, { added, made }) {
  * @returns {Promise<void>}
  */
 async function prepareRepo(ctx, context, added) {
-  const { repo, repo_path, worktree_path, branch, base } = context;
-  gitIn(repo, repo_path, ['fetch', 'origin', base]);
+  const { repo, repo_path, worktree_path, branch } = context;
+  const { ref } = baseTip(ctx, context);
   const existing = findExistingWorktree(repo_path, branch);
   if (existing !== null) {
     if (realOrResolved(existing.path) !== realOrResolved(worktree_path)) {
@@ -167,7 +171,7 @@ async function prepareRepo(ctx, context, added) {
     repo,
     repo_path,
     entry.made
-      ? ['worktree', 'add', '--no-checkout', ...lock, '-b', branch, worktree_path, `origin/${base}`]
+      ? ['worktree', 'add', '--no-checkout', ...lock, '-b', branch, worktree_path, ref]
       : ['worktree', 'add', '--no-checkout', ...lock, worktree_path, branch],
   );
   entry.added = true;
@@ -196,6 +200,83 @@ async function underPrepareLocks(repos, branch, fn) {
 }
 
 /**
+ * Prepare the worktree of the item of `ctx` in each repo of `repos`, on its
+ * branch. The caller holds the item branch's prepare locks in those repos.
+ * Then commit those repos' `bases` in the item's `state.json` (`commitState`),
+ * over the ones it holds, and only then unlock the worktrees it added. A
+ * crash undoes what this call added.
+ * @param {StepContext} ctx
+ * @param {Array<{ repo: string, repo_path: string }>} repos
+ * @param {(repo: string, repo_path: string) => Promise<string>} baseOf  the base of a repo that `bases` does not name
+ * @returns {Promise<void>}
+ */
+async function prepareRepos(ctx, repos, baseOf) {
+  const item = existingItem(ctx, ctx.id);
+  const branch = branchOf(item);
+  // A repo that an earlier prepare cut keeps the base it was cut from, whatever with.base and origin/HEAD say
+  // now. It is read under the locks, so it holds the bases of a prepare that ended while this one waited.
+  const { bases: recorded = {} } = /** @type {{ bases?: Record<string, string> }} */ (readState(ctx, item));
+  /** @type {Record<string, string>} */
+  const bases = {};
+  /** @type {Added[]} */
+  const added = [];
+  try {
+    for (const { repo, repo_path } of repos) {
+      const base = recorded[repo] ?? (await baseOf(repo, repo_path));
+      await prepareRepo(ctx, repoContext(ctx, repo, branch, base), added);
+      bases[repo] = base;
+    }
+    // Committed before any worktree is unlocked, so an unlocked worktree always has its base recorded.
+    await commitState(ctx, 'bases', (state) => ({ bases: { ...state.bases, ...bases } }));
+    for (const { context } of added)
+      gitIn(context.repo, context.repo_path, ['worktree', 'unlock', context.worktree_path]);
+  } catch (error) {
+    // A crash undoes what this prepare added, newest first. What stays is still locked, so the next prepare removes it.
+    const faults = added.toReversed().flatMap((entry) => undo(entry.context, entry));
+    if (faults.length === 0) throw error;
+    const why = /** @type {Error} */ (error).message;
+    throw new Error(`${why}; and prepare could not undo, so the next prepare removes it first: ${faults.join('; ')}`, {
+      cause: error,
+    });
+  }
+}
+
+/**
+ * The base of a child's repo `repo`: the branch of its parent `parent`
+ * (F-184 D4). When the parent's `state.json` has no `bases.<repo>`, the
+ * parent's repo is prepared first (Decision A4), under the prepare lock of
+ * the parent's branch: its branch and worktree are cut from the remote's
+ * default branch, with the checkout stages, and its `bases.<repo>` is
+ * committed in the parent's `state.json`. The child's step context, with the
+ * parent's id and record, does that, so the stages see the parent and
+ * `commitState` writes the parent's field. The caller holds the child's own
+ * locks, so the lock order is the child's branch, then the parent's.
+ * @param {StepContext} ctx  the child's step context
+ * @param {string} parent
+ * @param {string} repo
+ * @param {string} repo_path
+ * @returns {Promise<string>}
+ */
+async function parentBranch(ctx, parent, repo, repo_path) {
+  const item = existingItem(ctx, parent);
+  const branch = branchOf(item);
+  await prepareWorktreeOnce(repo_path, branch, async () => {
+    const { bases = {} } = /** @type {{ bases?: Record<string, string> }} */ (readState(ctx, item));
+    if (Object.hasOwn(bases, repo)) return;
+    /** @type {StepContext} */
+    const parentCtx = {
+      ...ctx,
+      id: parent,
+      type: item.type,
+      record: /** @type {StepContext['record']} */ (record(ctx, parent)),
+      commit: async (message, fn) => await ctx.commit(`${message} of ${parent}`, fn),
+    };
+    await prepareRepos(parentCtx, [{ repo, repo_path }], async () => defaultBranch(repo, repo_path));
+  });
+  return branch;
+}
+
+/**
  * Whether `repo_path` is the top of a git repo's working tree.
  * @param {string} repo_path
  */
@@ -221,37 +302,17 @@ export const prepare = Object.freeze({
       if (!isRepoTop(repo_path)) throw new Error(`${repo}: its path ${repo_path} is not a git repo`);
       return { repo, repo_path };
     });
-    await underPrepareLocks(repos, branch, async () => {
-      // A repo that an earlier prepare cut keeps the base it was cut from, whatever with.base and origin/HEAD say
-      // now. It is read under the locks, so it holds the bases of a prepare that ended while this one waited.
-      const { bases: recorded = {} } = /** @type {{ bases?: Record<string, string> }} */ (readState(ctx, item));
-      /** @type {Record<string, string>} */
-      const bases = {};
-      /** @type {Added[]} */
-      const added = [];
-      try {
-        for (const { repo, repo_path } of repos) {
-          const base = recorded[repo] ?? args?.base ?? defaultBranch(repo, repo_path);
-          await prepareRepo(ctx, repoContext(ctx, repo, branch, base), added);
-          bases[repo] = base;
-        }
-        // Committed before any worktree is unlocked, so an unlocked worktree always has its base recorded.
-        await commitState(ctx, 'bases', () => ({ bases }));
-        for (const { context } of added)
-          gitIn(context.repo, context.repo_path, ['worktree', 'unlock', context.worktree_path]);
-      } catch (error) {
-        // A crash undoes what this prepare added, newest first. What stays is still locked, so the next prepare removes it.
-        const faults = added.toReversed().flatMap((entry) => undo(entry.context, entry));
-        if (faults.length === 0) throw error;
-        const why = /** @type {Error} */ (error).message;
-        throw new Error(
-          `${why}; and prepare could not undo, so the next prepare removes it first: ${faults.join('; ')}`,
-          {
-            cause: error,
-          },
-        );
-      }
-    });
+    const parent = parentUnit(ctx);
+    await underPrepareLocks(
+      repos,
+      branch,
+      async () =>
+        await prepareRepos(ctx, repos, async (repo, repo_path) =>
+          parent === null
+            ? (args?.base ?? defaultBranch(repo, repo_path))
+            : await parentBranch(ctx, parent, repo, repo_path),
+        ),
+    );
     return 'success';
   },
 });
