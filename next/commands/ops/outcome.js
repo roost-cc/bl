@@ -2,7 +2,8 @@
  * outcome.js — `bl outcome <id> <outcome> [<note>]`: an outcome recorded by
  * hand (F-152 D7; flows.md, "Recording an outcome by hand", D-9).
  *
- * The op reads the item's run state as `bl` reads it (`readRunState`). It
+ * The op refuses a closed item with `closedRefusal`'s message (D-768). It
+ * reads the item's run state as `bl` reads it (`readRunState`). It
  * must be `active`, `interrupted` or `waiting`, at a box.
  * The op then appends `{ at, event: 'outcome', box, outcome, note, by:
  * 'operator' }` (`recordOutcome`) to the item's log in one store write, with the `Bl-Flow` and
@@ -19,6 +20,7 @@
  * step's outcome (`runner.js`). With no process, `bl resume` reads it (D-51).
  */
 
+import { closedRefusal } from '../../engine/conditions.js';
 import { OUTCOMES } from '../../engine/flow-set.js';
 import { recordOutcome } from '../../engine/outcome.js';
 import { parseRun, readRunState } from '../../engine/run-state.js';
@@ -44,6 +46,8 @@ export const outcome = {
     /** The item's run state and its box; an error when the run state is at no box. */
     const atBox = () => {
       const state = /** @type {import('../../engine/run-state.js').State} */ (readState(ctx, item));
+      const closed = closedRefusal(ctx, item.id, item.type, state.status);
+      if (closed !== undefined) throw new Error(closed);
       const run = readRunState(ctx, item.id, state);
       const { kind, arg: box } = parseRun(run);
       if (!AT_A_BOX.includes(kind)) {

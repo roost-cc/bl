@@ -23,7 +23,7 @@ import { noReplayPath, replayEnv } from '../test/helpers/replay.js';
 import { ALLOWED_SIGNERS_PATHS, blSign, editDocument, keyPair, signingBacklog } from '../test/helpers/signing.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { snapshot } from '../steps/worktrees.js';
-import { bindConditions, engineRecord, statusHas } from './conditions.js';
+import { bindConditions, closedRefusal, engineRecord, statusHas } from './conditions.js';
 
 const BOX = 'deliver/self_check/test_unit';
 
@@ -103,6 +103,15 @@ test('engineRecord and statusHas read closed and the properties from the item de
   assert.deepEqual(await Promise.all([draft, done].map((r) => has(r, 'closed'))), [false, true]);
   assert.deepEqual(await Promise.all([draft, done].map((r) => has(r, 'ready'))), [true, false]);
   assert.equal(await has(draft, 'started'), false, 'the task definition has no started property');
+});
+
+test('closedRefusal gives the one message for a closed status of the type, and undefined for an open one (D-768)', () => {
+  const ctx = engineBacklog({});
+  assert.equal(
+    closedRefusal(ctx, 'S-1', 'story', 'superseded'),
+    'S-1 is closed (status superseded); no flow runs on a closed item; bl force S-1 /status <open status> reopens it',
+  );
+  assert.equal(closedRefusal(ctx, 'S-1', 'story', 'in_progress'), undefined);
 });
 
 test('statusHas evaluates a property that reads closed, item(item_id) or a shop predicate as of the status it is given', async () => {

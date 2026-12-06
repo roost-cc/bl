@@ -91,6 +91,9 @@
  * still held, commits nothing, and suspends again; the line is printed again
  * only when it changed. When the stored run state is no longer the one the
  * process suspended at (a `bl force`), the process prints so and returns.
+ * A resumed invocation on a closed item throws `closedRefusal`'s message and
+ * writes nothing (D-768), so a `bl force` that closes the item of a suspended
+ * process wakes it (`open`) and ends it with that error.
  * Without `wake`, `runFlow` returns at the first suspend. While it holds the
  * item lock, `runFlow` keeps a SIGUSR2 listener that does nothing, so the
  * signal of `bl resume` (D-22) does not end a running step.
@@ -123,7 +126,7 @@ import { record as readRecord } from '../store/record.js';
 import { pullBacklog, reportPull } from '../store/sync.js';
 import { now, storeWrite } from '../store/write.js';
 import { arrowsFrom, previousOf } from './arrows.js';
-import { bindConditions, engineRecord, hasTerminal } from './conditions.js';
+import { bindConditions, closedRefusal, engineRecord, hasTerminal } from './conditions.js';
 import { outcomeFor, wayOn } from './continuation.js';
 import { OUTCOMES, STOP } from './flow-set.js';
 import { postConditions, statusGate, stepGate } from './gates.js';
@@ -353,6 +356,8 @@ export async function runFlow(
         const open = async () => {
           const stored = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
           if (stored.run !== run) return true;
+          // A closed item wakes the process, and the new invocation ends it (D-768).
+          if (closedRefusal(ctx, item.id, item.type, stored.status) !== undefined) return true;
           try {
             return !('held' in (await wayNow(ctx, item, stored, invocation)));
           } catch {
@@ -540,6 +545,9 @@ async function invoke(
   /** @type {string} */
   let start;
   if (resume) {
+    // No flow goes on on a closed item (D-768): a `bl force` that closed it ends a suspended process.
+    const closed = closedRefusal(ctx, id, type, stored.status);
+    if (closed !== undefined) throw new Error(closed);
     const way = await wayNow(ctx, item, stored, { repoContexts, overrides, catalogue });
     if ('held' in way) {
       // Still held: the process suspends at the stored run state, with no commit (F-152 D3).

@@ -7,7 +7,7 @@ import { STEPS } from '../../engine/flow-set.js';
 import { holderOf } from '../../lib/kernel-lock.js';
 import { itemLockPath } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
-import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { git } from '../../test/helpers/git.js';
 import { holdLockInChild } from '../../test/helpers/hold-lock.js';
@@ -274,4 +274,31 @@ test('bl-next force changes a suspended item, and its process reads the change a
   assert.equal(run.lines().at(-1), `${id}: the run state changed to idle; this process ends`);
   assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null);
   assert.deepEqual(stateOf(ctx, id), { status: 'in_progress', run: 'idle' });
+});
+
+test("a process suspended at a gate ends with closedRefusal's message when bl-next force closes its item, and writes nothing (D-768)", async (t) => {
+  // A step gate of implement that the story's title fails, and no step gates but that one.
+  const flows = {
+    'defined-steps.yaml': definedSteps(),
+    'gates.yaml': `step_gates:\n  implement: ['title == "Ready"']\n`,
+  };
+  const ctx = engineBacklog(flows, undefined, undefined, {
+    'config/commands.yaml': 'force: { op: force, help: set one value of an item state.json by hand }\n',
+  });
+  const id = await story(ctx, { status: 'in_progress', run: 'idle', next: 'implement' });
+  const { runs, wake } = recordingWake();
+  const run = suspending(t, ctx, { id, resume: true, catalogue: UTOP_STEPS, wake });
+  await waitUntil(() => (runs.length === 1 ? true : undefined), 'the suspend at the gate');
+  assert.deepEqual(runs, ['gated before: implement']);
+
+  await force(ctx, id, '/status', 'done');
+  const base = head(ctx);
+  await assert.rejects(run.pending, {
+    message: `${id} is closed (status done); no flow runs on a closed item; bl force ${id} /status <open status> reopens it`,
+  });
+  t.mock.restoreAll();
+  assert.equal(head(ctx), base, 'the process commits nothing after the force');
+  assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null);
+  assert.deepEqual(stateOf(ctx, id), { status: 'done', run: 'gated before: implement' });
+  assert.equal(logOf(ctx, id).at(-1).event, 'force');
 });

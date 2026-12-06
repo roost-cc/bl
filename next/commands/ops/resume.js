@@ -5,6 +5,9 @@
  * flows.md, "Resume", D-49 to D-51, and "Waking a suspended process", D-22;
  * commands.md, D-458).
  *
+ *   - First, on a closed item (D-768), the op refuses with `closedRefusal`'s
+ *     message, whatever its run state: it opens no session, signals no
+ *     process and writes nothing.
  *   - When the run state is `waiting: <box>` and the item's last log entry is
  *     no outcome for the box (`outcomeFor`), the op runs the interactive
  *     session at the box in its own terminal (`openSession`, F-156 Decision
@@ -38,6 +41,7 @@
  * `--agent` there.
  */
 
+import { closedRefusal } from '../../engine/conditions.js';
 import { outcomeFor } from '../../engine/continuation.js';
 import { runFlow } from '../../engine/runner.js';
 import { parseRun, readRunState } from '../../engine/run-state.js';
@@ -79,6 +83,8 @@ export const resume = {
   run: ({ id, agent }, ctx) => {
     const item = existingItem(ctx, /** @type {string} */ (id));
     const state = /** @type {State} */ (readState(ctx, item));
+    const closed = closedRefusal(ctx, item.id, item.type, state.status);
+    if (closed !== undefined) throw new Error(closed);
     const box = startBox(state);
     /** The override of `--agent`, built only on the path that uses it. */
     const overrides = () => {

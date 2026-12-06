@@ -142,6 +142,16 @@ for (const [run, state] of [
   });
 }
 
+test("bl-next outcome on a closed item that waits at a box refuses with closedRefusal's message and no commit (D-768)", async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'done', run: 'waiting: wait_implement' });
+  const base = head(ctx);
+  await assert.rejects(outcome(ctx, id, 'success'), {
+    message: `${id} is closed (status done); no flow runs on a closed item; bl force ${id} /status <open status> reopens it`,
+  });
+  assert.equal(head(ctx), base);
+});
+
 test('bl-next outcome reads the run state again in its store write: a store write queued before it that changes the run state makes it refuse', async () => {
   for (const [run, message] of [
     ['idle', 'the run state is idle; an outcome is for a box that is active, interrupted or waiting'],

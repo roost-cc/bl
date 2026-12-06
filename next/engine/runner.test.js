@@ -1789,6 +1789,19 @@ test('a bl force of /run while suspended makes the process print that the run st
   assert.deepEqual(eventsOf(ctx, id), ['flow_start', 'flow_end', 'force']);
 });
 
+test("runFlow with resume on a closed item throws closedRefusal's message, runs no step and commits nothing (D-768)", async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'done', run: 'active: close', host: hostname() });
+  const base = head(ctx);
+  const { catalogue, ran } = fakeSteps();
+  await assert.rejects(resume(ctx, id, catalogue), {
+    message: `${id} is closed (status done); no flow runs on a closed item; bl force ${id} /status <open status> reopens it`,
+  });
+  assert.deepEqual(ran, []);
+  assert.equal(head(ctx), base);
+  assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null);
+});
+
 test('runFlow_observes_change_before_watcher_start', async (t) => {
   /** Commit the working tree at once, before the wake's watchers start. */
   const commitNow = (/** @type {any} */ ctx) => {

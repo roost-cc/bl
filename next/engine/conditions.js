@@ -80,6 +80,21 @@ import { readRunState } from './run-state.js';
 const isClosed = (ctx, { type, status }) => statusesOf(ctx, type).closed.includes(status);
 
 /**
+ * Why no flow runs on the item `id` (D-768; F-191 D4): the one message of `bl resume`, `bl outcome`
+ * and a resumed invocation for a closed item, or undefined when its status is open. An entry needs
+ * no such check: the load keeps closed statuses out of every `from`.
+ * @param {import('../store/items.js').StoreContext} ctx
+ * @param {string} id
+ * @param {string} type
+ * @param {string} status
+ * @returns {string|undefined}
+ */
+export function closedRefusal(ctx, id, type, status) {
+  if (!isClosed(ctx, { type, status })) return undefined;
+  return `${id} is closed (status ${status}); no flow runs on a closed item; bl force ${id} /status <open status> reopens it`;
+}
+
+/**
  * F-148's record of an item with `closed` and the run state as `bl` reads it
  * (Decision A5).
  * @param {import('../store/items.js').StoreContext} ctx

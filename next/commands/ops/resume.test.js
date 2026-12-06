@@ -12,8 +12,8 @@ import { dirname, join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { STEPS } from '../../engine/flow-set.js';
 import { runLongChild } from '../../lib/child.js';
-import { holderOf } from '../../lib/kernel-lock.js';
-import { itemLockPath } from '../../lib/lock.js';
+import { holderOf, release, tryLockOnce } from '../../lib/kernel-lock.js';
+import { ensureLockDir, itemLockPath } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
 import { now, storeWrite } from '../../store/write.js';
 import { fixtureText } from '../../test/helpers/config-fixture.js';
@@ -169,6 +169,31 @@ test('bl-next resume --agent refuses a start box that runs no defined step, with
   });
   assert.equal(head(ctx), base);
 });
+
+for (const [what, state] of /** @type {Array<[string, Record<string, unknown>]>} */ ([
+  ['waiting', { run: 'waiting: wait_implement' }],
+  ['idle with a next box', { run: 'idle', next: 'implement' }],
+  ['interrupted', { run: 'active: implement', host: hostname() }],
+])) {
+  test(`bl-next resume of a closed item that is ${what} refuses with closedRefusal's message, runs nothing and commits nothing (D-768)`, async () => {
+    const { catalogue, seen } = recordingAgents();
+    const ctx = backlog(catalogue);
+    const id = await story(ctx, { status: 'done', ...state });
+    const base = head(ctx);
+    // This process holds the item lock with no SIGUSR2 listener: a signal from the op would end it.
+    ensureLockDir(ctx.backlogDir);
+    const lock = /** @type {{ taken: any }} */ (tryLockOnce(itemLockPath(ctx.backlogDir, id), 'the test'));
+    try {
+      await assert.rejects(resume(ctx, id), {
+        message: `${id} is closed (status done); no flow runs on a closed item; bl force ${id} /status <open status> reopens it`,
+      });
+    } finally {
+      release(lock.taken);
+    }
+    assert.deepEqual(seen, []);
+    assert.equal(head(ctx), base);
+  });
+}
 
 test('bl-next resume of an item that does not exist names it', async () => {
   const ctx = backlog(UTOP_STEPS);
