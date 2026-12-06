@@ -2,8 +2,8 @@
  * wake.js — the wake of a process that a gate or a `wait` box suspended
  * (F-152 D3; flows.md, "Waking a suspended process", D-21, D-22).
  *
- * `waitForWake(ctx, { failing, agents, open })` resolves at the first of five
- * sources, and removes the watchers of all of them before it resolves:
+ * `waitForWake(ctx, { failing, agents, open, child })` resolves at the first of
+ * six sources, and removes the watchers of all of them before it resolves:
  *
  *   1. `reflog`: a change of the backlog's `HEAD` reflog, the file that
  *      `git rev-parse --git-path logs/HEAD` names. Every commit, pull, merge
@@ -19,9 +19,11 @@
  *      `resets_at: null` adds none;
  *   5. `recheck`: `open`, the caller's check of the item, run once after the
  *      other sources start, gives true. So a change between the caller's
- *      last check and the start of the watchers wakes the process too.
+ *      last check and the start of the watchers wakes the process too;
+ *   6. `child`: `child`, a promise that settles when a process that
+ *      `run_children` started ends (F-184 D3).
  *
- * A wake of sources 1 to 3 while `open` or the capacity calls still run ends
+ * A wake of sources 1 to 3 or 6 while `open` or the capacity calls still run ends
  * the wait at once, and an error of theirs after it does not replace it.
  *
  * It watches the reflog's directory, not the file, so a rewrite of the file
@@ -39,7 +41,7 @@ import { celNodes } from './derive.js';
  * @typedef {import('./conditions.js').EngineContext} EngineContext
  * @typedef {import('./gates.js').FailingEntry} FailingEntry
  * @typedef {import('../adapters/index.js').Capacity} Capacity
- * @typedef {'reflog'|'signal'|'timer'|'capacity'|'recheck'} WakeSource
+ * @typedef {'reflog'|'signal'|'timer'|'capacity'|'recheck'|'child'} WakeSource
  */
 
 /** How long the reflog stays unchanged before its burst of changes wakes the process, in ms. */
@@ -99,12 +101,13 @@ function earliestReset(found, since) {
  * Resolve at the next wake of a suspended process, with its source.
  * @param {EngineContext} ctx
  * @param {{ failing: readonly FailingEntry[], agents?: readonly string[],
- *   open?: () => Promise<boolean> }} suspend  the failing entries that hold the item, the `agents`
- *   list that the box's step gate checked, and whether the item can go on now (source 5)
+ *   open?: () => Promise<boolean>, child?: Promise<unknown> }} suspend  the failing entries that
+ *   hold the item, the `agents` list that the box's step gate checked, whether the item can go on
+ *   now (source 5), and a promise that settles when a child process ends (source 6)
  * @returns {Promise<WakeSource>}
  * @throws {Error} when the capacity call of a profile fails, or `open` throws, before any wake
  */
-export async function waitForWake(ctx, { failing, agents, open }) {
+export async function waitForWake(ctx, { failing, agents, open, child }) {
   const reflog = resolve(ctx.backlogDir, gitOut(ctx.backlogDir, ['rev-parse', '--git-path', 'logs/HEAD']));
   const recheck = ctx.flowSet.gateRecheckMinutes * 60_000;
   /** @type {NodeJS.Timeout[]} */
@@ -122,6 +125,12 @@ export async function waitForWake(ctx, { failing, agents, open }) {
     burst = setTimeout(() => wake('reflog'), BURST_MS);
   });
   process.on('SIGUSR2', onSignal);
+  // A promise has no listener to remove. A settle after the wait calls `wake` of a resolved
+  // promise, which does nothing.
+  child?.then(
+    () => wake('child'),
+    () => wake('child'),
+  );
   const start = Date.now();
   timers.push(setTimeout(() => wake('timer'), recheck));
   // Set when the wait ends, so a check that still runs then adds no timer.
