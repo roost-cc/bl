@@ -99,7 +99,7 @@ test('SIGUSR2 wakes it, and its listener is removed', async () => {
   sendUsr2();
   const { source, ms } = await wake;
   assert.equal(source, 'signal');
-  assert.ok(ms < BURST_MS, `woke after ${ms} ms`);
+  assert.ok(ms < AT_ONCE_MS, `woke after ${ms} ms`);
   assert.equal(usr2(), before);
 });
 
@@ -114,7 +114,7 @@ test('a child promise that settles wakes it with child, and its watchers are rem
     setTimeout(() => end(new Error('ended')), 50);
     const { source, ms } = await wake;
     assert.equal(source, 'child', settle);
-    assert.ok(ms < BURST_MS, `${settle}: woke after ${ms} ms`);
+    assert.ok(ms < AT_ONCE_MS, `${settle}: woke after ${ms} ms`);
     // The reflog watcher and the timer keep no handle open either: the test file ends.
     assert.equal(usr2(), before, `${settle}: the SIGUSR2 listener is removed`);
   }
@@ -128,7 +128,7 @@ test('open, checked after the watchers start, wakes it at once when it gives tru
   const open = async () => (seen.push(usr2()), true);
   const { source, ms } = await timed(waitForWake(ctx, { failing: PLAIN, open }));
   assert.equal(source, 'recheck');
-  assert.ok(ms < BURST_MS, `woke after ${ms} ms`);
+  assert.ok(ms < AT_ONCE_MS, `woke after ${ms} ms`);
   assert.deepEqual(seen, [before + 1], 'the signal listener is on before open runs');
   assert.equal(usr2(), before);
 });
@@ -211,11 +211,26 @@ test('waitForWake_first_source_wins_during_recheck: a wake while open or the cap
       writeFileSync(script, 'capacity: { available: false, resets_at: null }\nentries: []\n');
       const ctx = backlog(minutes, [profile]);
       const before = usr2();
-      const wait = withEnv(replayEnv(script), () => timed(waitForWake(ctx, { failing, agents: ['broken'], open })));
+      // The wake comes before open returns: an order, not a time, so a slow capacity call before
+      // open (an agent process start under load) cannot fail it (S-1841).
+      let returned = false;
+      const watched = async () => {
+        try {
+          return await open();
+        } finally {
+          returned = true;
+        }
+      };
+      const wait = withEnv(replayEnv(script), () =>
+        waitForWake(ctx, { failing, agents: ['broken'], open: watched }).then((source) => ({
+          source,
+          during: !returned,
+        })),
+      );
       cause();
-      const { source, ms } = await wait;
+      const { source, during } = await wait;
       assert.equal(source, expected, what);
-      assert.ok(ms < 300, `${what}: woke after ${ms} ms`);
+      assert.ok(during, `${what}: the wait ended only after open returned`);
       assert.equal(usr2(), before, `${what}: the SIGUSR2 listener is removed`);
       // The check that still ran ends; its error rejects nothing that nobody handles.
       await sleep(600);
