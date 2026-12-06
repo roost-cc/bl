@@ -16,9 +16,9 @@
  * It refuses a parent or a child that is not in the backlog, and a child that
  * is not a child of the parent in the containment graph, before the flow
  * starts. It exits 0 when the invocation ends, held or not, and 1 on a usage
- * error, a refused parent, a refused entry or a crash, with one line `bl-child: <message>` on stderr. It
- * writes nothing to stdout: the parent reads the child's progress from the
- * backlog.
+ * error, a refused parent, a refused entry or a crash, with one line
+ * `bl-child: <message>` on stderr. It writes nothing to stdout: the parent
+ * reads the child's progress from the backlog.
  */
 
 import { STEPS } from '../engine/flow-set.js';

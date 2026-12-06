@@ -122,7 +122,7 @@ test("fast_forward checks the parent's branch under its prepare lock", async () 
 test('fast_forward_repairs_or_rejects_stale_parent_worktree: a parent worktree whose index or files differ from its branch is a crash, whether the branch already moved or not', async (t) => {
   /** Each case changes the parent's worktree `wt` of `b` after the join. */
   const cases = {
-    'the branch moved to the tip without the merge (index and files at the base)': (b, wt) =>
+    'the branch moved to the tip without the merge (index and files at the base)': (b) =>
       git(b.origins.web.path, 'update-ref', `refs/heads/${b.parent.branch}`, headOf(b.itemOf(b.id).worktree('web'))),
     'a tracked file changed, which the child does not touch': (_b, wt) => {
       const [file] = git(wt, 'ls-files').split('\n');
