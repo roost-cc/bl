@@ -323,8 +323,9 @@ export async function runFlow(
   let lock;
   try {
     lock = tryLockOnce(path, `the flow of ${item.id}`);
+    // An entry never ends the process that holds the lock, running or suspended (F-144 Decision A4).
     if (!('taken' in lock)) {
-      throw new Error(`${item.id}: another process (pid ${lock.holder}) runs its flow and holds ${path}`);
+      throw new Error(`${item.id}: process ${lock.holder} runs or waits on this item; bl stop ${item.id} ends it`);
     }
   } catch (error) {
     // A refused lock, and a lock file that cannot be opened (EISDIR), leave no listener.

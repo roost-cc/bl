@@ -1273,7 +1273,7 @@ test('runFlow is refused, with no commit, while another process holds the item l
   try {
     const { catalogue, ran } = fakeSteps();
     await assert.rejects(runFlow(ctx, { id, by: 'operator', entry: 'close', catalogue }), {
-      message: new RegExp(`^${id}: another process \\(pid ${child.pid}\\) runs its flow`),
+      message: `${id}: process ${child.pid} runs or waits on this item; bl stop ${id} ends it`,
     });
     assert.deepEqual(ran, []);
     assert.equal(head(ctx), base);
@@ -1284,7 +1284,7 @@ test('runFlow is refused, with no commit, while another process holds the item l
 
 test('runFlow_removes_sigusr2_listener_when_lock_open_fails: a refused lock and a lock file that cannot be opened', async () => {
   for (const [what, hold, error] of /** @type {const} */ ([
-    ['another process holds it', (/** @type {string} */ path) => holdLockInChild(path), /another process/],
+    ['another process holds it', (/** @type {string} */ path) => holdLockInChild(path), /runs or waits on this item/],
     [
       'the lock path is a directory',
       async (/** @type {string} */ path) => void mkdirSync(path, { recursive: true }),
@@ -1697,7 +1697,7 @@ test('with waitForWake, a failing status gate commits gated: <to> and a flow_end
   });
   assert.deepEqual(eventsOf(ctx, id), ['flow_start', 'flow_end'], 'the flow_end is written at the suspend');
   await assert.rejects(resume(ctx, id, catalogue), {
-    message: new RegExp(`^${id}: another process \\(pid ${process.pid}\\)`),
+    message: `${id}: process ${process.pid} runs or waits on this item; bl stop ${id} ends it`,
   });
 
   await closeTask(ctx, task);

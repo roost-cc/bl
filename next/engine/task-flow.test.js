@@ -1,14 +1,14 @@
 // The uTop task flow end to end with the real run_task_list, notify and wait steps (F-144 D3,
 // Acceptance; tasks.md, "Running it: `bl run T-<n>`"): a task whose unit is merged runs its
 // items, a failed item waits at wait_run_task until `bl outcome`, `bl close` ends a waiting
-// task, and the run entry refuses the three cases of D-718. The items run real `sh` children
+// task after `bl stop`, and the run entry refuses the three cases of D-718. The items run real `sh` children
 // and report to files in a temporary directory.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
-import { itemHolder } from '../lib/lock.js';
+import { itemHolder, signalHolder } from '../lib/lock.js';
 import { DOCUMENT } from '../store/document.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { existingItem } from '../store/items.js';
@@ -16,6 +16,7 @@ import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
 import { STEPS } from '../steps/index.js';
 import { BACKLOG_YAML, setGraph } from '../test/helpers/engine-backlog.js';
+import { startFlowChild } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
 import { channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
@@ -167,14 +168,22 @@ test('task_flow_waiting_flow_end_keeps_failed_item_note', async () => {
   );
 });
 
-test('bl close on a task waiting at wait_run_task sets done, and its flow_start has replaced: waiting: wait_run_task', async () => {
+test('task_flow_closes_while_run_is_suspended: bl close refuses while bl run waits at wait_run_task and names bl stop; after bl stop, bl close sets done and its flow_start has replaced: waiting: wait_run_task', async (t) => {
   const { ctx, id, out } = await taskBacklog({});
-  // With no wake, the run returns at the suspend, as a waiting process does that `bl stop` ended.
-  assert.deepEqual(await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue: CATALOGUE }), {
-    ended: 'waiting: wait_run_task',
-    status: 'draft',
-    outcome: 'success',
+  // `bl run` waits in a process of its own, which holds the item lock (F-144 Decision A4).
+  const run = startFlowChild(t, ctx.backlogDir, id, 'run', ['wake']);
+  await waiting(ctx, id);
+  assert.equal(itemHolder(ctx.backlogDir, id), run.child.pid);
+  const base = head(ctx);
+  await assert.rejects(runFlow(ctx, { id, by: 'operator', entry: 'close', catalogue: CATALOGUE }), {
+    message: `${id}: process ${run.child.pid} runs or waits on this item; bl stop ${id} ends it`,
   });
+  assert.equal(head(ctx), base, 'the refused close commits nothing');
+  assert.deepEqual(stateOf(ctx, id), { status: 'draft', run: 'waiting: wait_run_task' });
+
+  // What `bl stop` does (`commands/ops/stop.js`, a layer the engine does not import).
+  assert.equal(signalHolder(ctx.backlogDir, id, 'SIGTERM', 'bl stop'), run.child.pid);
+  assert.deepEqual(await run.exited, { code: 143, signal: null });
   const result = await runFlow(ctx, { id, by: 'operator', entry: 'close', catalogue: CATALOGUE });
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
   const { at, ...flowStart } = logOf(ctx, id).findLast(({ event }) => event === 'flow_start');
