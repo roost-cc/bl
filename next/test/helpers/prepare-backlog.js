@@ -41,13 +41,19 @@ function originRepo(root, name) {
  * `pre <repo> files|empty` and `post <repo> files|empty` to `log`, by whether
  * the worktree holds the file `a`; `bl.post-checkout` fails with the note
  * `post-checkout failed` while the file `<root>/fail` exists. The backlog
- * has one loose story whose `repos` attribute is `story` (`repos` by
- * default). Each line of `stages` is one more stage under
+ * has `stories` stories (one by default) whose `repos` attribute is `story`
+ * (`repos` by default). They are loose, or, when `feature` is given, the
+ * children of one feature whose `repos` attribute is `feature` (F-184 D4).
+ * Each line of `stages` is one more stage under
  * `plugin_registry.stages`, for example `bl.test: { test: { unit: none } }`.
  * Each line of `sections` is one section of the story type, for example
  * `{ name: Deferred, initial: None. }`.
- * @param {{ repos?: string[], plain?: string[], deployable?: string[], story?: string[], stages?: string[],
- *   sections?: string[],
+ *
+ * It gives the first story as `id`, with its `branch`, its `worktree` and its
+ * `commit`; every story's id in `ids`; the feature's id, or `null`, in
+ * `feature`; and `itemOf(id)`, which gives those three for any item.
+ * @param {{ repos?: string[], plain?: string[], deployable?: string[], story?: string[], stories?: number,
+ *   feature?: string[] | null, stages?: string[], sections?: string[],
  *   flows?: Record<string, string>, catalogue?: Readonly<Record<string, any>>,
  *   files?: Record<string, string> }} [options]
  *   `flows`, `catalogue` and `files` (for example an agent box's prompt) as `engineBacklog` takes them
@@ -57,6 +63,8 @@ export async function prepareBacklog({
   plain = [],
   deployable = [],
   story = repos,
+  stories = 1,
+  feature = null,
   stages = [],
   sections = [],
   flows = {},
@@ -86,23 +94,42 @@ export async function prepareBacklog({
     'dir: stories\nparents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n' + REPOS_ATTRIBUTE,
     ...(sections.length > 0 ? ['sections:\n', ...sections.map((line) => `  - ${line}\n`)] : []),
   ].join('');
-  const ctx = engineBacklog(flows, yaml, catalogue, { ...more, 'config/items/story.yaml': storyItem });
-  const [id] = await storeWrite(ctx, { message: 'chore: items' }, (w) => [
-    w.create('story', 'story 1', {
-      state: { status: 'draft', run: 'idle' },
-      attributes: { repos: story },
-      by: 'operator',
-    }),
-  ]);
-  const branch = branchOf(/** @type {import('../../store/items.js').Item} */ (itemDir(ctx, id)));
-  /** The worktree of the story's branch in the repo `name`. */
-  const worktree = (/** @type {string} */ name) => join(root, 'worktrees', branch, name);
-  /** A step context's `commit` for the story: one store write of `fn` (`StepContext.commit`). */
-  const commit = async (/** @type {string} */ message, /** @type {(w: any) => void} */ fn) => {
-    await storeWrite(ctx, { message: `${id}: ${message}` }, (w) => {
-      fn(w);
-      return [];
-    });
+  // A test's own feature type in `files` replaces this one.
+  const ctx = engineBacklog(flows, yaml, catalogue, {
+    'config/items/feature.yaml': `dir: features\n${REPOS_ATTRIBUTE}`,
+    ...more,
+    'config/items/story.yaml': storyItem,
+  });
+  const draft = { status: 'draft', run: 'idle' };
+  const [unit, ...ids] = await storeWrite(ctx, { message: 'chore: items' }, (w) => {
+    const f =
+      feature === null
+        ? null
+        : w.create('feature', 'feature 1', { state: draft, attributes: { repos: feature }, by: 'operator' });
+    const made = Array.from({ length: stories }, (_, i) =>
+      w.create('story', `story ${i + 1}`, { state: draft, attributes: { repos: story }, by: 'operator' }),
+    );
+    if (f !== null) w.graph('containment', () => Object.fromEntries(made.map((s) => [s, { unit: f }])));
+    return [f, ...made];
+  });
+  /**
+   * The branch of the item `item`, its worktree in the repo `name`, and a step
+   * context's `commit` for it: one store write of `fn` (`StepContext.commit`).
+   * @param {string} item
+   */
+  const itemOf = (item) => {
+    const branch = branchOf(/** @type {import('../../store/items.js').Item} */ (itemDir(ctx, item)));
+    return {
+      branch,
+      worktree: (/** @type {string} */ name) => join(root, 'worktrees', branch, name),
+      commit: async (/** @type {string} */ message, /** @type {(w: any) => void} */ fn) => {
+        await storeWrite(ctx, { message: `${item}: ${message}` }, (w) => {
+          fn(w);
+          return [];
+        });
+      },
+    };
   };
-  return { ctx, id, root, log, origins, branch, worktree, commit };
+  const [id] = /** @type {string[]} */ (ids);
+  return { ctx, id, ids, feature: unit, itemOf, root, log, origins, ...itemOf(id) };
 }
