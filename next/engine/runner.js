@@ -531,6 +531,12 @@ async function invoke(
   if (pull.state === 'unsafe') {
     throw new Error(`${id}: the pull of the backlog ${ctx.backlogDir} left its checkout unsafe; the flow does not run`);
   }
+  if (resume) {
+    // No flow goes on on a closed item (D-768): a `bl force` that closed it ends a suspended process.
+    // The check comes before the flow-change reset, so the process writes nothing.
+    const closed = closedRefusal(ctx, id, type, /** @type {any} */ (readState(ctx, item)).status);
+    if (closed !== undefined) throw new Error(closed);
+  }
   const reset = checkAgainstFlow(ctx, type, /** @type {any} */ (readState(ctx, item)));
   if (reset !== null) {
     await flowCommit(`${id}: reset to the ${type} flow`, null, (w) => {
@@ -545,9 +551,6 @@ async function invoke(
   /** @type {string} */
   let start;
   if (resume) {
-    // No flow goes on on a closed item (D-768): a `bl force` that closed it ends a suspended process.
-    const closed = closedRefusal(ctx, id, type, stored.status);
-    if (closed !== undefined) throw new Error(closed);
     const way = await wayNow(ctx, item, stored, { repoContexts, overrides, catalogue });
     if ('held' in way) {
       // Still held: the process suspends at the stored run state, with no commit (F-152 D3).

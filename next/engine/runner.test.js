@@ -1789,17 +1789,28 @@ test('a bl force of /run while suspended makes the process print that the run st
   assert.deepEqual(eventsOf(ctx, id), ['flow_start', 'flow_end', 'force']);
 });
 
-test("runFlow with resume on a closed item throws closedRefusal's message, runs no step and commits nothing (D-768)", async () => {
-  const ctx = backlog();
-  const id = await story(ctx, { status: 'done', run: 'active: close', host: hostname() });
-  const base = head(ctx);
-  const { catalogue, ran } = fakeSteps();
-  await assert.rejects(resume(ctx, id, catalogue), {
-    message: `${id} is closed (status done); no flow runs on a closed item; bl force ${id} /status <open status> reopens it`,
-  });
-  assert.deepEqual(ran, []);
-  assert.equal(head(ctx), base);
-  assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null);
+test("invoke_on_a_closed_item_commits_no_reset: runFlow with resume on a closed item throws closedRefusal's message, runs no step and commits nothing, not even the flow-change reset (D-768)", async () => {
+  const cases = [
+    // [the stored state; a box that the flow no longer has gets the flow-change reset on an open item]
+    { status: 'done', run: 'active: close', host: hostname() },
+    { status: 'done', run: 'waiting: gone' },
+    { status: 'superseded', run: 'active: gone', host: hostname() },
+    { status: 'done', run: 'idle', next: 'gone' },
+  ];
+  for (const state of cases) {
+    const name = JSON.stringify(state);
+    const ctx = backlog();
+    const id = await story(ctx, state);
+    const base = head(ctx);
+    const { catalogue, ran } = fakeSteps();
+    await assert.rejects(resume(ctx, id, catalogue), {
+      message: `${id} is closed (status ${state.status}); no flow runs on a closed item; bl force ${id} /status <open status> reopens it`,
+    });
+    assert.deepEqual(ran, [], name);
+    assert.equal(head(ctx), base, name);
+    assert.deepEqual(stateOf(ctx, id), state, name);
+    assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null, name);
+  }
 });
 
 test('runFlow_observes_change_before_watcher_start', async (t) => {
