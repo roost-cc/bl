@@ -96,7 +96,8 @@ export const cleanup = Object.freeze({
       let left;
       if (isWorktree(context)) {
         await runStageOrCrash(ctx, 'bl.cleanup', 'cleanup', [context]);
-        const before = lstatSync(worktree);
+        // `bl.cleanup` may delete the worktree itself: then git's removal fails, and the record goes at the prune.
+        const before = lstatSync(worktree, { throwIfNoEntry: false });
         const plain = git(main, ['worktree', 'remove', worktree]);
         // A plain removal can delete git's record and then fail: what it left is removed below.
         if (plain.status !== 0 && isWorktree(context)) {

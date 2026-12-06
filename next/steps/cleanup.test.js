@@ -60,10 +60,10 @@ function stepOf(
 
 /**
  * A backlog whose story's worktrees are cut in each repo of `repos`, each with
- * a commit on the branch that is pushed to `origin`.
+ * a commit on the branch that is pushed to `origin`; `stage` is its `bl.cleanup` line.
  */
-async function cutBacklog(/** @type {string[]} */ repos) {
-  const b = await prepareBacklog({ repos, stages: [CLEANUP] });
+async function cutBacklog(/** @type {string[]} */ repos, stage = CLEANUP) {
+  const b = await prepareBacklog({ repos, stages: [stage] });
   await prepare.run(stepOf(b, 'prepare'), null);
   for (const repo of repos) {
     commitFile(b.worktree(repo), 'b', `${repo}\n`, `${repo} work`);
@@ -124,6 +124,22 @@ test('cleanup runs bl.cleanup once per repo in its worktree, removes the worktre
   const head = git(b.ctx.backlogDir, 'rev-parse', 'HEAD');
   assert.equal(await runCleanup(b), 'success');
   assert.equal(git(b.ctx.backlogDir, 'rev-parse', 'HEAD'), head);
+});
+
+test('cleanup_succeeds_when_bl_cleanup_deletes_its_worktree: a bl.cleanup that deletes all or part of its worktree is no crash', async () => {
+  /** @type {Array<[string, string]>} the case, and the `bl.cleanup` line */
+  const cases = [
+    ['the whole worktree', `bl.cleanup: 'rm -rf "$PWD"'`],
+    ['the .git file of the worktree', `bl.cleanup: 'rm -f .git'`],
+  ];
+  for (const [name, stage] of cases) {
+    const b = await cutBacklog(['web'], stage);
+    assert.equal(await runCleanup(b), 'success', name);
+    assert.equal(existsSync(join(b.root, 'worktrees', b.branch)), false, `${name}: the unit directory is gone`);
+    assert.equal(git(b.origins.web.path, 'worktree', 'list', '--porcelain').includes(b.branch), false, name);
+    assert.deepEqual(branches(b, 'web'), { local: false, remote: false }, name);
+    assert.equal(Object.hasOwn(stateOf(b), 'bases'), false, name);
+  }
 });
 
 test('a bl.cleanup that fails is a crash that names the stage and the repo, and the worktree, the branches and bases stay', async () => {
