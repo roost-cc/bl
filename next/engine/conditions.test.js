@@ -184,6 +184,12 @@ test('has_terminal() is true when the process can open the terminal, and false w
   assert.equal(await bindConditions(ctx, 'S-1', { tty: `${tty}-gone` }).evaluate('has_terminal()', story), false);
 });
 
+test('has_terminal() is false with tty null, the terminal of a bl-child process (F-184 D1)', async () => {
+  const ctx = await backlog();
+  const story = engineRecord(ctx, ctx.flowSet, recordReader(ctx)('S-1'));
+  assert.equal(await bindConditions(ctx, 'S-1', { tty: null }).evaluate('has_terminal()', story), false);
+});
+
 test('worktree_clean() and worktree_unchanged() read the repo contexts and the snapshot (F-141 D6)', async () => {
   const ctx = await backlog();
   const story = engineRecord(ctx, ctx.flowSet, recordReader(ctx)('S-1'));

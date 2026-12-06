@@ -152,10 +152,12 @@ export function itemRecord(ctx, other, current) {
 /**
  * Whether the process has a terminal: it can open `tty` for reading (D-30).
  * `has_terminal()` and the runner's check of an interactive step call it
- * (F-141 D9).
- * @param {string} [tty]  the terminal, `/dev/tty`; a test seam
+ * (F-141 D9). `null` is no terminal: a `bl-child` process has none, because
+ * the children of a parent share the operator's terminal (F-184 D1).
+ * @param {string|null} [tty]  the terminal, `/dev/tty`; `null` for none; a test seam
  */
 export function hasTerminal(tty = '/dev/tty') {
+  if (tty === null) return false;
   try {
     closeSync(openSync(tty, 'r'));
     return true;
@@ -170,7 +172,7 @@ export function hasTerminal(tty = '/dev/tty') {
  * records it needs anew.
  * @param {EngineContext} ctx
  * @param {string} id  the item's id in its printed form
- * @param {{ tty?: string, current?: ItemRecord, asOf?: string, repos?: readonly RepoContext[],
+ * @param {{ tty?: string|null, current?: ItemRecord, asOf?: string, repos?: readonly RepoContext[],
  *   snapshot?: readonly RepoSnapshot[], agents?: readonly string[] }} [options]
  *   `tty`: the file `has_terminal()` opens, a test seam; `current`: the record of the item
  *   whose flow runs, which `item()` and `children()` give for that item (`itemRecord`); `asOf`: the

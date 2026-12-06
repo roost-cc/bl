@@ -107,6 +107,7 @@ const RUN_BOXES = [
   'deliver_child/join_child/join',
   'deliver_child/join_child/test_unit',
   'deliver_child/join_child/fast_forward',
+  'deliver_child/cleanup', // after join_child sets implemented (F-184, Decision A5)
 ];
 
 test("runFlow takes a story from the run entry's start box to stop: one commit for the start and one per box, with trailers, and one flow_start and one flow_end", async () => {

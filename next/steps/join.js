@@ -6,8 +6,8 @@
  *
  * 1. crashes when a merge is in progress in the worktree, with the command
  *    that aborts it;
- * 2. fetches the base from `origin`, and takes the base tip B,
- *    `origin/<base>`;
+ * 2. takes the base tip B (`baseTip`): for a child, its parent's local
+ *    branch, with no fetch; else `origin/<base>`, after a fetch (F-184 D4);
  * 3. merges B into the branch; a clean merge or "already up to date" is done;
  * 4. on a conflict, regenerates the conflicted paths that a `bl.regenerate`
  *    definition owns (`regenerateConflicts`), and commits the merge when no
@@ -35,7 +35,7 @@ import { codeSpan } from './command-output.js';
 import { regenerateConflicts } from './regenerate.js';
 import { stageFailureSummary } from './stage.js';
 import { commitState } from './state-fields.js';
-import { gitIn, mergeInProgress, namesOf } from './worktrees.js';
+import { baseTip, gitIn, mergeInProgress, namesOf } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 /** @typedef {import('./index.js').StepContext} StepContext */
@@ -70,16 +70,15 @@ export const join = Object.freeze({
     /** @type {string[]} */
     const left = [];
     for (const context of ctx.repos) {
-      const { repo, worktree_path: cwd, branch, base } = context;
+      const { repo, worktree_path: cwd, branch } = context;
       if (mergeInProgress(repo, cwd)) {
         throw new Error(
           `${repo}: a merge is in progress in ${cwd}; run \`git -C ${shellWord(cwd)} merge --abort\` first`,
         );
       }
-      gitIn(repo, cwd, ['fetch', 'origin', base]);
-      const tip = gitIn(repo, cwd, ['rev-parse', `refs/remotes/origin/${base}`]);
+      const { ref, tip } = baseTip(ctx, context);
       joined[repo] = tip;
-      const args = ['merge', '-m', `Merge origin/${base} into ${branch} (${ctx.id})`, tip];
+      const args = ['merge', '-m', `Merge ${ref} into ${branch} (${ctx.id})`, tip];
       const merged = git(cwd, args);
       if (!merged.error && merged.status === 0) continue;
       if (gitIn(repo, cwd, ['ls-files', '-u']) === '') {

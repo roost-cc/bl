@@ -95,6 +95,23 @@ test('SIGUSR2 wakes it, and its listener is removed', async () => {
   assert.equal(usr2(), before);
 });
 
+test('a child promise that settles wakes it with child, and its watchers are removed', async () => {
+  const ctx = backlog();
+  for (const settle of /** @type {const} */ (['resolve', 'reject'])) {
+    const before = usr2();
+    /** @type {(value?: unknown) => void} */
+    let end = () => {};
+    const child = new Promise((resolve, reject) => (end = settle === 'resolve' ? resolve : reject));
+    const wake = timed(waitForWake(ctx, { failing: [], child }));
+    setTimeout(() => end(new Error('ended')), 50);
+    const { source, ms } = await wake;
+    assert.equal(source, 'child', settle);
+    assert.ok(ms < BURST_MS, `${settle}: woke after ${ms} ms`);
+    // The reflog watcher and the timer keep no handle open either: the test file ends.
+    assert.equal(usr2(), before, `${settle}: the SIGUSR2 listener is removed`);
+  }
+});
+
 test('open, checked after the watchers start, wakes it at once when it gives true', async () => {
   const ctx = backlog();
   const before = usr2();

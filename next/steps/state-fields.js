@@ -2,7 +2,8 @@
  * state-fields.js — the one way a step commits its own fields of the item's
  * `state.json` at once (F-183, "Shared behaviour"): `bases` (`prepare`),
  * `changes` (`open_pr`), `joined` (`join`), `merged` (`merge`), and the drop
- * of `bases` (`cleanup`).
+ * of `bases` (`cleanup`). A child's `prepare` writes its parent's `bases`
+ * through it too, with a step context whose `id` is the parent (F-184 D4).
  */
 
 import { readState } from '../store/item-json.js';

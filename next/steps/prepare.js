@@ -8,14 +8,18 @@
  * each repo, the step:
  *
  * 1. takes the base: the one that `bases` in its `state.json` records for
- *    the repo, so a repo that an earlier prepare cut keeps its base; else
- *    `with.base`, else the remote's default branch, which `origin/HEAD` names;
- * 2. fetches the base from `origin`;
+ *    the repo, so a repo that an earlier prepare cut keeps its base; else,
+ *    for a child (`parentUnit`), its parent's branch; else `with.base`, else
+ *    the remote's default branch, which `origin/HEAD` names. When a child's
+ *    parent has no `bases` entry for the repo, the step first prepares the
+ *    repo for the parent, as `parentBranch` says (F-184 Decision A4);
+ * 2. takes the base tip (`baseTip`): a child's is its parent's local branch,
+ *    with no fetch; any other item's is `origin/<base>`, after a fetch;
  * 3. uses again the worktree of the branch when it is at
  *    `<worktrees>/<branch>/<repo>`, and runs no stage, unless a prepare that
  *    did not end left it locked (`UNFINISHED`): then it removes it first;
  * 4. else adds that worktree with no files, locked, on the branch when it
- *    exists and on a new branch from `origin/<base>` when not, and runs
+ *    exists and on a new branch from the base tip when not, and runs
  *    `bl.pre-checkout`, `git checkout` and `bl.post-checkout` in it.
  *
  * Then it commits `bases`, repo name → base, in the item's `state.json` at
@@ -26,20 +30,23 @@
  * at another path or in the main checkout, a failed `git worktree add`,
  * checkout, stage, commit or unlock. A crash removes each worktree that the
  * step added and deletes each branch that it made, so the next `prepare`
- * cuts them again from their base. What it cannot remove stays locked, and
- * the next `prepare` removes it before anything else.
+ * cuts them again from their base. A worktree that git still lists stays
+ * locked, and the next `prepare` removes it before anything else. When git
+ * drops a worktree's record but cannot delete its files, the crash and the
+ * next `prepare` name the path and the command that deletes it.
  */
 
+import { existsSync } from 'fs';
 import { describeExit, git, gitOut } from '../lib/child.js';
 import { realOrResolved } from '../lib/real-path.js';
 import { shellWord } from '../lib/shell-word.js';
 import { findExistingWorktree, prepareWorktreeOnce } from '../lib/worktree.js';
 import { readState } from '../store/item-json.js';
 import { branchOf, existingItem } from '../store/items.js';
-import { itemRepos } from '../store/record.js';
+import { itemRepos, record } from '../store/record.js';
 import { runStageOrCrash } from './stage.js';
 import { commitState } from './state-fields.js';
-import { gitIn, repoContext, repoPaths } from './worktrees.js';
+import { baseTip, gitIn, parentUnit, repoContext, repoPaths } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 /** @typedef {import('./index.js').StepContext} StepContext */
@@ -87,36 +94,95 @@ const branchExists = (/** @type {string} */ repo_path, /** @type {string} */ bra
   git(repo_path, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`]).status === 0;
 
 /**
+ * The lines of `git worktree list --porcelain` for the worktree at `path` in
+ * the repo of `repo_path`, or `null` when git lists no worktree there.
+ * @param {string} repo_path
+ * @param {string} path
+ */
+function worktreeEntry(repo_path, path) {
+  for (const entry of gitOut(repo_path, ['worktree', 'list', '--porcelain']).split('\n\n')) {
+    const lines = entry.split('\n');
+    if (realOrResolved(lines[0].slice('worktree '.length)) === realOrResolved(path)) return lines;
+  }
+  return null;
+}
+
+/**
  * The lock reason of the worktree at `path` in the repo of `repo_path`, as
  * `git worktree list --porcelain` gives it, or `null` when it has none.
  * @param {string} repo_path
  * @param {string} path
  */
 function lockReason(repo_path, path) {
-  for (const entry of gitOut(repo_path, ['worktree', 'list', '--porcelain']).split('\n\n')) {
-    const lines = entry.split('\n');
-    if (realOrResolved(lines[0].slice('worktree '.length)) !== realOrResolved(path)) continue;
-    const locked = lines.find((line) => line === 'locked' || line.startsWith('locked '));
-    return locked === undefined ? null : locked.slice('locked '.length);
+  const locked = worktreeEntry(repo_path, path)?.find((line) => line === 'locked' || line.startsWith('locked '));
+  return locked === undefined ? null : locked.slice('locked '.length);
+}
+
+/**
+ * `worktreeEntry` for a rollback, which goes on past a failed lookup: the
+ * entry, `null`, or, when git cannot list the worktrees, the fault text that
+ * says so and gives the command that lists them.
+ * @param {string} repo_path
+ * @param {string} path
+ * @returns {string[]|null|string}
+ */
+function entryForUndo(repo_path, path) {
+  try {
+    return worktreeEntry(repo_path, path);
+  } catch (error) {
+    return (
+      `git could not list the worktrees of ${repo_path}, so ${path} may still be there ` +
+      `(${/** @type {Error} */ (error).message}): check \`git -C ${shellWord(repo_path)} worktree list\`, then run bl resume`
+    );
   }
-  return null;
+}
+
+/**
+ * The fault text for a path that is in the way of the worktree at `path`, or
+ * `null` when nothing is there or git lists it as a worktree. git can drop a
+ * worktree's record and leave files that it could not delete; no prepare
+ * finds them again, so the text gives the command that deletes them. When git
+ * cannot list the worktrees, the text says so (`entryForUndo`).
+ * @param {RepoContext} context
+ * @returns {string|null}
+ */
+function strayPath({ repo_path, worktree_path: path }) {
+  if (!existsSync(path)) return null;
+  const entry = entryForUndo(repo_path, path);
+  if (typeof entry === 'string') return entry;
+  if (entry !== null) return null;
+  return (
+    `${path} is there, and git does not list it as a worktree of ${repo_path}: ` +
+    `delete it by hand (\`chmod -R u+w ${shellWord(path)} && rm -rf ${shellWord(path)}\`), then run bl resume`
+  );
 }
 
 /**
  * Undo what a prepare added for `context`: remove its worktree when `added`,
  * then delete the branch when that prepare `made` it. It tries both, since
- * git can drop a worktree's record and still fail to delete its files.
+ * git can drop a worktree's record and still fail to delete its files. A
+ * failed removal says what happens to the worktree: git still lists it, and
+ * the next prepare removes it first, or it names the path that is left
+ * (`strayPath`). A failed lookup is a fault too, and the undo goes on, so a
+ * rollback undoes every repo and names what stays.
  * @param {RepoContext} context
  * @param {{ added: boolean, made: boolean }} what
  * @returns {string[]}  why each part could not be undone
  */
-function undo({ repo, repo_path, worktree_path, branch }, { added, made }) {
+function undo(context, { added, made }) {
+  const { repo, repo_path, worktree_path, branch } = context;
   /** @type {string[]} */
   const faults = [];
   if (added) {
     const args = ['worktree', 'remove', '--force', '--force', worktree_path];
     const r = git(repo_path, args);
-    if (r.error || r.status !== 0) faults.push(`${repo}: git ${args.join(' ')}: ${describeExit(r, 'git worktree')}`);
+    if (r.error || r.status !== 0) {
+      const fault = `${repo}: git ${args.join(' ')}: ${describeExit(r, 'git worktree')}`;
+      const entry = entryForUndo(repo_path, worktree_path);
+      const left =
+        typeof entry === 'string' ? entry : entry !== null ? 'the next prepare removes it first' : strayPath(context);
+      faults.push(left === null ? fault : `${fault}; ${left}`);
+    }
   }
   if (made && branchExists(repo_path, branch)) {
     const r = git(repo_path, ['branch', '-D', branch]);
@@ -136,8 +202,8 @@ function undo({ repo, repo_path, worktree_path, branch }, { added, made }) {
  * @returns {Promise<void>}
  */
 async function prepareRepo(ctx, context, added) {
-  const { repo, repo_path, worktree_path, branch, base } = context;
-  gitIn(repo, repo_path, ['fetch', 'origin', base]);
+  const { repo, repo_path, worktree_path, branch } = context;
+  const { ref } = baseTip(ctx, context);
   const existing = findExistingWorktree(repo_path, branch);
   if (existing !== null) {
     if (realOrResolved(existing.path) !== realOrResolved(worktree_path)) {
@@ -163,13 +229,20 @@ async function prepareRepo(ctx, context, added) {
   // In `added` first: a failed `git worktree add -b` can leave the branch it made.
   added.push(entry);
   const lock = ['--lock', '--reason', entry.made ? UNFINISHED.made : UNFINISHED.kept];
-  gitIn(
-    repo,
-    repo_path,
-    entry.made
-      ? ['worktree', 'add', '--no-checkout', ...lock, '-b', branch, worktree_path, `origin/${base}`]
-      : ['worktree', 'add', '--no-checkout', ...lock, worktree_path, branch],
-  );
+  try {
+    gitIn(
+      repo,
+      repo_path,
+      entry.made
+        ? ['worktree', 'add', '--no-checkout', ...lock, '-b', branch, worktree_path, ref]
+        : ['worktree', 'add', '--no-checkout', ...lock, worktree_path, branch],
+    );
+  } catch (error) {
+    // Files that an undo could not delete are in the way, and no record finds them: name them.
+    const stray = strayPath(context);
+    if (stray === null) throw error;
+    throw new Error(`${/** @type {Error} */ (error).message}; ${stray}`, { cause: error });
+  }
   entry.added = true;
   const contexts = [context];
   await runStageOrCrash(ctx, 'bl.pre-checkout', 'pre-checkout', contexts);
@@ -193,6 +266,81 @@ async function underPrepareLocks(repos, branch, fn) {
   if (repos.length === 0) return await fn();
   const [{ repo_path }, ...rest] = repos;
   return await prepareWorktreeOnce(repo_path, branch, async () => await underPrepareLocks(rest, branch, fn));
+}
+
+/**
+ * Prepare the worktree of the item of `ctx` in each repo of `repos`, on its
+ * branch. The caller holds the item branch's prepare locks in those repos.
+ * Then commit those repos' `bases` in the item's `state.json` (`commitState`),
+ * over the ones it holds, and only then unlock the worktrees it added. A
+ * crash undoes what this call added.
+ * @param {StepContext} ctx
+ * @param {Array<{ repo: string, repo_path: string }>} repos
+ * @param {(repo: string, repo_path: string) => Promise<string>} baseOf  the base of a repo that `bases` does not name
+ * @returns {Promise<void>}
+ */
+async function prepareRepos(ctx, repos, baseOf) {
+  const item = existingItem(ctx, ctx.id);
+  const branch = branchOf(item);
+  // A repo that an earlier prepare cut keeps the base it was cut from, whatever with.base and origin/HEAD say
+  // now. It is read under the locks, so it holds the bases of a prepare that ended while this one waited.
+  const { bases: recorded = {} } = /** @type {{ bases?: Record<string, string> }} */ (readState(ctx, item));
+  /** @type {Record<string, string>} */
+  const bases = {};
+  /** @type {Added[]} */
+  const added = [];
+  try {
+    for (const { repo, repo_path } of repos) {
+      const base = recorded[repo] ?? (await baseOf(repo, repo_path));
+      await prepareRepo(ctx, repoContext(ctx, repo, branch, base), added);
+      bases[repo] = base;
+    }
+    // Committed before any worktree is unlocked, so an unlocked worktree always has its base recorded.
+    await commitState(ctx, 'bases', (state) => ({ bases: { ...state.bases, ...bases } }));
+    for (const { context } of added)
+      gitIn(context.repo, context.repo_path, ['worktree', 'unlock', context.worktree_path]);
+  } catch (error) {
+    // A crash undoes what this prepare added, newest first. Each fault says what happens to what stays (`undo`).
+    const faults = added.toReversed().flatMap((entry) => undo(entry.context, entry));
+    if (faults.length === 0) throw error;
+    const why = /** @type {Error} */ (error).message;
+    throw new Error(`${why}; and prepare could not undo: ${faults.join('; ')}`, { cause: error });
+  }
+}
+
+/**
+ * The base of a child's repo `repo`: the branch of its parent `parent`
+ * (F-184 D4). When the parent's `state.json` has no `bases.<repo>`, the
+ * parent's repo is prepared first (Decision A4), under the prepare lock of
+ * the parent's branch: its branch and worktree are cut from the remote's
+ * default branch, with the checkout stages, and its `bases.<repo>` is
+ * committed in the parent's `state.json`. The child's step context, with the
+ * parent's id and record, does that, so the stages see the parent and
+ * `commitState` writes the parent's field. The caller holds the child's own
+ * locks, so the lock order is the child's branch, then the parent's.
+ * @param {StepContext} ctx  the child's step context
+ * @param {string} parent
+ * @param {string} repo
+ * @param {string} repo_path
+ * @returns {Promise<string>}
+ */
+async function parentBranch(ctx, parent, repo, repo_path) {
+  const item = existingItem(ctx, parent);
+  const branch = branchOf(item);
+  await prepareWorktreeOnce(repo_path, branch, async () => {
+    const { bases = {} } = /** @type {{ bases?: Record<string, string> }} */ (readState(ctx, item));
+    if (Object.hasOwn(bases, repo)) return;
+    /** @type {StepContext} */
+    const parentCtx = {
+      ...ctx,
+      id: parent,
+      type: item.type,
+      record: /** @type {StepContext['record']} */ (record(ctx, parent)),
+      commit: async (message, fn) => await ctx.commit(`${message} of ${parent}`, fn),
+    };
+    await prepareRepos(parentCtx, [{ repo, repo_path }], async () => defaultBranch(repo, repo_path));
+  });
+  return branch;
 }
 
 /**
@@ -221,37 +369,17 @@ export const prepare = Object.freeze({
       if (!isRepoTop(repo_path)) throw new Error(`${repo}: its path ${repo_path} is not a git repo`);
       return { repo, repo_path };
     });
-    await underPrepareLocks(repos, branch, async () => {
-      // A repo that an earlier prepare cut keeps the base it was cut from, whatever with.base and origin/HEAD say
-      // now. It is read under the locks, so it holds the bases of a prepare that ended while this one waited.
-      const { bases: recorded = {} } = /** @type {{ bases?: Record<string, string> }} */ (readState(ctx, item));
-      /** @type {Record<string, string>} */
-      const bases = {};
-      /** @type {Added[]} */
-      const added = [];
-      try {
-        for (const { repo, repo_path } of repos) {
-          const base = recorded[repo] ?? args?.base ?? defaultBranch(repo, repo_path);
-          await prepareRepo(ctx, repoContext(ctx, repo, branch, base), added);
-          bases[repo] = base;
-        }
-        // Committed before any worktree is unlocked, so an unlocked worktree always has its base recorded.
-        await commitState(ctx, 'bases', () => ({ bases }));
-        for (const { context } of added)
-          gitIn(context.repo, context.repo_path, ['worktree', 'unlock', context.worktree_path]);
-      } catch (error) {
-        // A crash undoes what this prepare added, newest first. What stays is still locked, so the next prepare removes it.
-        const faults = added.toReversed().flatMap((entry) => undo(entry.context, entry));
-        if (faults.length === 0) throw error;
-        const why = /** @type {Error} */ (error).message;
-        throw new Error(
-          `${why}; and prepare could not undo, so the next prepare removes it first: ${faults.join('; ')}`,
-          {
-            cause: error,
-          },
-        );
-      }
-    });
+    const parent = parentUnit(ctx);
+    await underPrepareLocks(
+      repos,
+      branch,
+      async () =>
+        await prepareRepos(ctx, repos, async (repo, repo_path) =>
+          parent === null
+            ? (args?.base ?? defaultBranch(repo, repo_path))
+            : await parentBranch(ctx, parent, repo, repo_path),
+        ),
+    );
     return 'success';
   },
 });

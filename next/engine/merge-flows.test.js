@@ -10,14 +10,13 @@ import { join } from 'path';
 import { STEPS } from '../steps/index.js';
 import { repoContexts } from '../steps/worktrees.js';
 import { readState } from '../store/item-json.js';
-import { branchOf, existingItem, itemDir } from '../store/items.js';
-import { record } from '../store/record.js';
+import { existingItem } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { setGraph } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { commitFile, git } from '../test/helpers/git.js';
-import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { assertCleaned, boxes, onOrigin, prepareBacklog, stateOf } from '../test/helpers/prepare-backlog.js';
 import { replayEnv, scriptOf } from '../test/helpers/replay.js';
 import { runFlow } from './runner.js';
 
@@ -45,20 +44,13 @@ const FEATURE_ITEM = `dir: features\nsections:\n  - ${DEFERRED}\n`;
  * @param {string} id
  */
 async function readyForMerge(b, id) {
-  const ctx = { ...b.ctx, id };
-  const commit = (/** @type {string} */ message, /** @type {(w: any) => void} */ fn) =>
-    storeWrite(b.ctx, { message: `${id}: ${message}` }, (w) => {
-      fn(w);
-      return [];
-    });
-  await STEPS.prepare.run(
-    /** @type {any} */ ({ ...ctx, box: 'prepare', record: record(b.ctx, id), repos: [], stage: () => {}, commit }),
-    null,
-  );
-  await commit('ready', (w) =>
-    w.state(id, { ...readState(b.ctx, existingItem(b.ctx, id)), status: 'ready_for_merge', run: 'idle' }),
-  );
-  return repoContexts(ctx)[0];
+  await STEPS.prepare.run(b.stepOf(id, 'prepare'), null);
+  await b
+    .itemOf(id)
+    .commit('ready', (/** @type {any} */ w) =>
+      w.state(id, { ...readState(b.ctx, existingItem(b.ctx, id)), status: 'ready_for_merge', run: 'idle' }),
+    );
+  return repoContexts({ ...b.ctx, id })[0];
 }
 
 /**
@@ -75,44 +67,6 @@ const runMerge = (ctx, id, entries) =>
 
 /** The replay entry of triage: no open Deferred bullet, so no proposal. */
 const TRIAGE = /** @type {[string, string[]]} */ (['^Triage', ['result: { outcome: success, proposals: [] }']]);
-
-/**
- * The box and outcome of each box commit of `id`, oldest first, from the first box of `merge_unit`:
- * `<box path> <outcome>`. The commits of a session and of a step's state fields are left out.
- * @param {any} ctx
- * @param {string} id
- */
-const boxes = (ctx, id) =>
-  git(ctx.backlogDir, 'log', '--reverse', '--format=%s')
-    .split('\n')
-    .flatMap((subject) => {
-      const match = new RegExp(`^${id}: (\\S+) (success|failure)$`).exec(subject);
-      return match === null ? [] : [`${match[1]} ${match[2]}`];
-    });
-
-/** The item's `state.json` in the work tree. */
-const stateOf = (/** @type {any} */ ctx, /** @type {string} */ id) =>
-  JSON.parse(readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json'), 'utf8'));
-
-/** The commit of `ref` on `origin` of the main checkout `path`, or `''` when it has none. */
-const onOrigin = (/** @type {string} */ path, /** @type {string} */ ref) =>
-  git(path, 'ls-remote', 'origin', ref).split('\t')[0];
-
-/**
- * Check that `cleanup` left nothing of the item `id`: its worktree, its work unit's directory, its
- * local and remote branch are gone, and `state.json` has no `bases`.
- * @param {any} b  a `prepareBacklog`
- * @param {string} id
- */
-function assertCleaned(b, id) {
-  const branch = branchOf(existingItem(b.ctx, id));
-  const main = b.origins.web.path;
-  assert.equal(existsSync(join(b.root, 'worktrees', branch, 'web')), false);
-  assert.equal(existsSync(join(b.root, 'worktrees', branch)), false);
-  assert.equal(git(main, 'branch', '--list', branch), '');
-  assert.equal(onOrigin(main, `refs/heads/${branch}`), '');
-  assert.equal(Object.hasOwn(stateOf(b.ctx, id), 'bases'), false);
-}
 
 /** The box commits of a feature from `merge` to its end; a subflow's end commits nothing. */
 const MERGED = ['merge_unit/merge success', 'merge_unit/releasable success', 'merge_unit/release success'];

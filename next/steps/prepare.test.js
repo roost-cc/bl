@@ -5,12 +5,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { execFileSync } from 'child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { git as gitResult } from '../lib/child.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
-import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
 import { withEnv } from '../test/helpers/env.js';
 import { commitFile, git, gitBefore } from '../test/helpers/git.js';
@@ -31,13 +31,9 @@ const basesOf = (/** @type {any} */ b) =>
  * @param {(message: string, fn: (w: any) => void) => Promise<void>} [commit]
  */
 async function runPrepare(backlog, args = null, commit = backlog.commit) {
-  const { ctx, id } = backlog;
-  const step = /** @type {any} */ ({
-    ...ctx,
-    id,
-    type: 'story',
-    box: 'prepare',
-    record: record(ctx, id),
+  // `backlog.ctx` first: `withStages` gives the backlog another configuration.
+  const step = backlog.stepOf(backlog.id, 'prepare', {
+    ...backlog.ctx,
     stage: () => assert.fail('prepare stages nothing'),
     commit,
   });
@@ -179,25 +175,117 @@ test('prepare_retries_failed_cleanup_before_reusing_worktree: a failed prepare l
       what,
     );
   }
+});
 
-  // The undo cannot delete the worktree's files: the crash says so, the branch it made still goes,
-  // and a retry does not use the files left (git dropped the worktree's record).
-  const b = await prepareBacklog();
+test('prepare_rollback_failure_reports_recovery_for_unrecorded_path: files that the undo cannot delete are named, with a command that works', async () => {
+  // A stage that leaves a file git cannot delete: git drops the worktree's record and leaves the files.
   const stuck = 'mkdir d && touch d/f && chmod 555 d && exit 1';
-  await assert.rejects(runPrepare(withStages(b, { 'bl.post-checkout': stuck })), (/** @type {Error} */ e) =>
-    e.message.startsWith(
-      'bl.post-checkout failed in web; and prepare could not undo, so the next prepare removes it first: web: git worktree remove',
-    ),
-  );
-  assert.equal(hasBranch(b, 'web'), false);
-  await assert.rejects(runPrepare(b), /^Error: web: git worktree add .*already exists/s);
-  chmodSync(join(b.worktree('web'), 'd'), 0o755);
-  rmSync(b.worktree('web'), { recursive: true });
-  const lines = logLines(b).length;
-  assert.deepEqual(await runPrepare(b), { result: 'success', state: { bases: { web: 'main' } } });
-  assert.deepEqual(logLines(b).slice(lines), ['pre web empty', 'post web files']);
-  // The worktree it added is unlocked once the step ends.
-  assert.ok(!git(b.origins.web.path, 'worktree', 'list', '--porcelain').includes('locked'));
+  /** Each case: the backlog, the prepare that fails and its retry, and the worktree whose files stay. */
+  const cases = {
+    'bl.post-checkout of the item': async () => {
+      const b = await prepareBacklog();
+      return { b, failing: withStages(b, { 'bl.post-checkout': stuck }), path: b.worktree('web'), repo: 'web' };
+    },
+    'bl.pre-checkout of the item': async () => {
+      const b = await prepareBacklog();
+      return { b, failing: withStages(b, { 'bl.pre-checkout': stuck }), path: b.worktree('web'), repo: 'web' };
+    },
+    'a later repo of the item': async () => {
+      const b = await prepareBacklog({ repos: ['api', 'web'] });
+      return { b, failing: withStages(b, { 'bl.post-checkout': stuck }, 'web'), path: b.worktree('web'), repo: 'web' };
+    },
+    "the parent's repo that a child's prepare cuts first": async () => {
+      const b = await prepareBacklog({ feature: ['web'] });
+      const path = b.itemOf(/** @type {string} */ (b.feature)).worktree('web');
+      return { b, failing: withStages(b, { 'bl.post-checkout': stuck }), path, repo: 'web' };
+    },
+  };
+  for (const [what, make] of Object.entries(cases)) {
+    const { b, failing, path, repo } = await make();
+    const repo_path = b.origins[repo].path;
+    const command = `chmod -R u+w ${path} && rm -rf ${path}`;
+    const stray =
+      `${path} is there, and git does not list it as a worktree of ${repo_path}: ` +
+      `delete it by hand (\`${command}\`), then run bl resume`;
+    const first = await runPrepare(failing).then(
+      () => assert.fail(`${what}: the first prepare succeeded`),
+      (/** @type {Error} */ e) => e.message,
+    );
+    assert.match(first, /; and prepare could not undo: web: git worktree remove /, what);
+    assert.ok(first.endsWith(stray), `${what}: ${first}`);
+    assert.equal(existsSync(path), true, what);
+    assert.equal(git(repo_path, 'worktree', 'list', '--porcelain').includes(`worktree ${path}`), false, what);
+
+    // The retry does not find the path through git: it names it again, with the same command.
+    await assert.rejects(runPrepare(b), (/** @type {Error} */ e) => e.message.endsWith(stray), what);
+    const recovery = /** @type {RegExpMatchArray} */ (stray.match(/`([^`]+)`/))[1];
+    execFileSync('sh', ['-c', recovery], { stdio: ['ignore', 'pipe', 'pipe'] });
+    assert.equal(existsSync(path), false, what);
+    assert.equal((await runPrepare(b)).result, 'success', what);
+    assert.equal(git(repo_path, 'worktree', 'list', '--porcelain').includes(`worktree ${path}`), true, what);
+    // The worktrees it added are unlocked once the step ends.
+    assert.equal(anyLocked(b, repo), false, what);
+  }
+});
+
+test('prepare_rollback_lookup_failure_continues_and_reports: a failed worktree lookup in web still undoes api, and is named', async (t) => {
+  /**
+   * A git whose `worktree remove` (when `remove` is true) and `worktree add` in web's main checkout
+   * leave a mark; after the mark, `worktree list` there exits 1. A failed remove exits 1 too.
+   */
+  const failingList = (/** @type {boolean} */ remove) =>
+    gitBefore(
+      'worktree',
+      [
+        'mark="${0%/*}/mark"',
+        '[ "${PWD##*/}" = web ] && case "$2" in',
+        `remove) ${remove ? 'touch "$mark"; echo injected remove failure >&2; exit 1' : ':'};;`,
+        'add) touch "$mark";;',
+        'list) [ ! -e "$mark" ] || { echo injected worktree list failure >&2; exit 1; };;',
+        'esac',
+      ].join('\n'),
+    );
+  const lookup =
+    /git could not list the worktrees of .*\/web, so .* may still be there \(.*injected worktree list failure.*\): check `git -C .* worktree list`, then run bl resume/;
+  /** Each case: the backlog with api and web, the prepare's backlog, the git, and the start of the error. */
+  const cases = {
+    "undo after web's checkout stage fails and its removal fails": async () => {
+      const b = await prepareBacklog({ repos: ['api', 'web'] });
+      const failing = withStages(b, { 'bl.post-checkout': 'exit 1' }, 'web');
+      return { b, failing, bin: failingList(true), cause: /^bl\.post-checkout failed in web/ };
+    },
+    "strayPath after web's worktree add fails over files in the way": async () => {
+      const b = await prepareBacklog({ repos: ['api', 'web'] });
+      mkdirSync(b.worktree('web'), { recursive: true });
+      writeFileSync(join(b.worktree('web'), 'in-the-way'), '');
+      return { b, failing: b, bin: failingList(false), cause: /^web: git worktree add .*already exists/s };
+    },
+    "a leftover locked worktree in web whose undo fails (prepareRepo's undo)": async () => {
+      const b = await prepareBacklog({ repos: ['api', 'web'] });
+      const lock = ['--lock', '--reason', UNFINISHED.made];
+      git(b.origins.web.path, 'worktree', 'add', '-q', ...lock, '-b', b.branch, b.worktree('web'), 'origin/x');
+      return { b, failing: b, bin: failingList(true), cause: /^web: git worktree remove / };
+    },
+    "the parent's web repo that a child's prepare cuts after its api": async () => {
+      const b = await prepareBacklog({ repos: ['api', 'web'], feature: ['api', 'web'] });
+      const failing = withStages(b, { 'bl.post-checkout': 'exit 1' }, 'web');
+      return { b, failing, bin: failingList(true), cause: /^bl\.post-checkout failed in web/ };
+    },
+  };
+  for (const [what, make] of Object.entries(cases)) {
+    await t.test(what, async () => {
+      const { b, failing, bin, cause } = await make();
+      const message = await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => runPrepare(failing)).then(
+        () => assert.fail('the prepare succeeded'),
+        (/** @type {Error} */ e) => e.message,
+      );
+      assert.match(message, cause, `the first error stays first: ${message}`);
+      assert.match(message, lookup, message);
+      // The rollback went on to api after web's lookup failed.
+      assert.equal(listed(b, 'api'), false, 'api worktree');
+      assert.equal(hasBranch(b, 'api'), false, 'api branch');
+    });
+  }
 });
 
 test('a worktree that a killed prepare left locked is removed, with the branch it made, and cut again', async () => {
@@ -428,4 +516,81 @@ test('prepare on an item with no repos records empty bases and touches no repo',
   const b = await prepareBacklog({ story: [] });
   assert.deepEqual(await runPrepare(b), { result: 'success', state: { bases: {} } });
   assert.equal(existsSync(join(b.root, 'worktrees')), false);
+});
+
+// ---- a child's branch (F-184 D4, Decision A4) ----
+
+/** `runPrepare` on the item `id` of `b` (the feature, or a story), with the item's own `commit`. */
+const runPrepareOn = (/** @type {any} */ b, /** @type {string} */ id) =>
+  runPrepare({ ...b, id }, null, b.itemOf(id).commit);
+
+/** Whether the main checkout `repo_path` has configuration of the branch `branch`, such as an upstream. */
+const configured = (/** @type {string} */ repo_path, /** @type {string} */ branch) =>
+  git(repo_path, 'config', '--local', '--name-only', '--list').includes(`branch.${branch}.`);
+
+test("a child's prepare cuts its branch from its parent's local branch, with no fetch, and records it as the base", async () => {
+  const b = await prepareBacklog({ feature: ['web'] });
+  const feature = b.itemOf(/** @type {string} */ (b.feature));
+  assert.deepEqual(await runPrepareOn(b, /** @type {string} */ (b.feature)), {
+    result: 'success',
+    state: { bases: { web: 'main' } },
+  });
+  // The feature's branch moves ahead of origin's main, and origin cannot be reached: a fetch would fail.
+  commitFile(feature.worktree('web'), 'f', 'f\n', 'feature work');
+  const repo_path = b.origins.web.path;
+  git(repo_path, 'remote', 'set-url', 'origin', join(b.root, 'gone'));
+
+  assert.deepEqual(await runPrepare(b), { result: 'success', state: { bases: { web: feature.branch } } });
+  const wt = b.worktree('web');
+  assert.equal(git(wt, 'branch', '--show-current'), b.branch);
+  assert.equal(git(wt, 'rev-parse', 'HEAD'), git(repo_path, 'rev-parse', `refs/heads/${feature.branch}`));
+  assert.equal(readFileSync(join(wt, 'f'), 'utf8'), 'f\n');
+  // A child's branch is cut from a local branch, so it has no upstream; the feature's branch tracks origin's main.
+  assert.equal(configured(repo_path, b.branch), false);
+  assert.equal(configured(repo_path, feature.branch), true);
+  assert.deepEqual(logLines(b), ['pre web empty', 'post web files', 'pre web empty', 'post web files']);
+});
+
+test("a child's prepare first gives its parent a branch, a worktree and bases in a repo where the parent has none", async () => {
+  const b = await prepareBacklog({ repos: ['api', 'web'], feature: ['web'], story: ['web'] });
+  const id = /** @type {string} */ (b.feature);
+  const feature = b.itemOf(id);
+  assert.deepEqual(await runPrepareOn(b, id), { result: 'success', state: { bases: { web: 'main' } } });
+  // The story moves into api after the feature's prepare, as a side story would.
+  await storeWrite(b.ctx, { message: 'chore: repos' }, (w) => {
+    w.attributes(b.id, { repos: ['api', 'web'] });
+    return [];
+  });
+  // Origin's main in api is ahead of the main checkout's: the feature's branch starts from what the fetch brought.
+  b.origins.api.bobPushes('b', 'b\n', 'Bob on main');
+
+  assert.deepEqual(await runPrepare(b), {
+    result: 'success',
+    state: { bases: { api: feature.branch, web: feature.branch } },
+  });
+  assert.deepEqual(basesOf({ ...b, id }), { api: 'main', web: 'main' });
+  const api = b.origins.api.path;
+  assert.equal(git(feature.worktree('api'), 'branch', '--show-current'), feature.branch);
+  assert.equal(git(feature.worktree('api'), 'rev-parse', 'HEAD'), git(api, 'rev-parse', 'refs/remotes/origin/main'));
+  assert.equal(git(b.worktree('api'), 'rev-parse', 'HEAD'), git(api, 'rev-parse', `refs/heads/${feature.branch}`));
+  assert.equal(readFileSync(join(b.worktree('api'), 'b'), 'utf8'), 'b\n');
+  // The checkout stages ran in the feature's api worktree, then in the story's api and web worktrees.
+  assert.deepEqual(logLines(b).slice(2), [
+    'pre api empty',
+    'post api files',
+    'pre api empty',
+    'post api files',
+    'pre web empty',
+    'post web files',
+  ]);
+  // Every worktree in api is unlocked, the feature's as its own prepare leaves it.
+  assert.doesNotMatch(git(api, 'worktree', 'list', '--porcelain'), /^locked/m);
+  assert.match(git(b.ctx.backlogDir, 'log', '--format=%s'), new RegExp(`^${b.id}: bases of ${id}$`, 'm'));
+
+  // A second prepare of the story keeps its bases, and runs no stage for the feature or the story.
+  assert.deepEqual(await runPrepare(b), {
+    result: 'success',
+    state: { bases: { api: feature.branch, web: feature.branch } },
+  });
+  assert.equal(logLines(b).length, 8);
 });

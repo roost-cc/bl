@@ -65,37 +65,25 @@ const RANK_GRAPH = '  - { name: order, engine: rank, nodes: [feature, story] }\n
 const OUTCOME_SCHEMA = fixtureText('schemas/implement.json');
 
 /**
- * A committed backlog of the uTop flow set with no step gates and with the flow files `flows`
- * added or replaced, the commands `commands`, and a prompt and an outcome schema file for each
- * name of an agent or wait box that the fixture lacks, which the start check needs (F-141 D5,
- * F-156 D2), and the files `files`. Its context's flow set is built with `catalogue`.
- * @param {object} [options]
- * @param {Record<string, string>} [options.flows]  flow file name → YAML text
- * @param {string} [options.commands]  the text of `config/commands.yaml`
- * @param {Readonly<Record<string, any>>} [options.catalogue]
- * @param {Record<string, string>} [options.files]  more files, path under the backlog → text
- * @param {string} [options.backlogYaml]  more top-level keys of `backlog.yaml`, for example a
- *   `plugin_registry`
+ * The files of a backlog, beside its flow set, that the start check of `bl-next` and `bl-child`
+ * needs (F-140 D9): the commands `commands`, the color scheme `mocha` and the English templates.
+ * Path under the backlog → text.
+ * @param {string} [commands]  the text of `config/commands.yaml`
+ * @returns {Record<string, string>}
  */
-export function utopBacklog({
-  flows = {},
-  commands = 'run:\n  entry: run\n  help: run a story\n',
-  catalogue = UTOP_STEPS,
-  files: more = {},
-  backlogYaml = '',
-} = {}) {
-  const files = {
-    ...more,
-    'config/commands.yaml': commands,
-    'config/color-schemes/mocha.yaml': MOCHA,
-    'config/templates/en.yaml': TEMPLATES,
-  };
-  const ctx = engineBacklog(
-    { 'defined-steps.yaml': definedSteps(), ...flows },
-    RANK_GRAPH + backlogYaml,
-    catalogue,
-    files,
-  );
+export const startFiles = (commands = 'run:\n  entry: run\n  help: run a story\n') => ({
+  'config/commands.yaml': commands,
+  'config/color-schemes/mocha.yaml': MOCHA,
+  'config/templates/en.yaml': TEMPLATES,
+});
+
+/**
+ * Write a prompt and an outcome schema file for each name of an agent or wait box of the flow set
+ * of `ctx` that the backlog lacks, which the start check needs (F-141 D5, F-156 D2), and commit
+ * the backlog.
+ * @param {{ backlogDir: string, flowSet: import('../../engine/flow-set.js').FlowSet }} ctx
+ */
+export function commitAgentFiles(ctx) {
   const namesOf = (/** @type {string|Record<string, string>} */ value) =>
     typeof value === 'string' ? [value] : Object.values(value);
   const missing = (/** @type {string} */ dir, /** @type {string} */ name, /** @type {string} */ text) => {
@@ -112,5 +100,26 @@ export function utopBacklog({
   }
   git(ctx.backlogDir, 'add', '.');
   git(ctx.backlogDir, 'commit', '-q', '--allow-empty', '-m', 'agent files');
+}
+
+/**
+ * A committed backlog of the uTop flow set with no step gates and with the flow files `flows`
+ * added or replaced, the start files (`startFiles`) with the commands `commands`, the agent files
+ * that the start check needs (`commitAgentFiles`), and the files `files`. Its context's flow set
+ * is built with `catalogue`.
+ * @param {object} [options]
+ * @param {Record<string, string>} [options.flows]  flow file name → YAML text
+ * @param {string} [options.commands]  the text of `config/commands.yaml`
+ * @param {Readonly<Record<string, any>>} [options.catalogue]
+ * @param {Record<string, string>} [options.files]  more files, path under the backlog → text
+ * @param {string} [options.backlogYaml]  more top-level keys of `backlog.yaml`, for example a
+ *   `plugin_registry`
+ */
+export function utopBacklog({ flows = {}, commands, catalogue = UTOP_STEPS, files = {}, backlogYaml = '' } = {}) {
+  const ctx = engineBacklog({ 'defined-steps.yaml': definedSteps(), ...flows }, RANK_GRAPH + backlogYaml, catalogue, {
+    ...files,
+    ...startFiles(commands),
+  });
+  commitAgentFiles(ctx);
   return ctx;
 }

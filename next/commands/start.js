@@ -7,8 +7,16 @@
  * `ConfigurationFaults` for a configuration fault or a fault of the flow set,
  * or the error of the step that failed. Each caller prints the error in its
  * own way (`main` as D-423 says; `bl-complete` prints nothing).
+ *
+ * `startProcess` is the start of a program that does work: `bl-next` (`main`)
+ * and `bl-child` (`childFlow`, F-184 D1). It ends the program on SIGINT and
+ * SIGTERM (`exitOnSignal`), runs `start`, prints a fault as D-423 says, and
+ * runs the work inside the command history recorder (`withRecorder`, F-175
+ * D4) with `history.keep_days` from the top-level scope.
  */
 
+import { withRecorder } from '../lib/command-history.js';
+import { exitOnSignal } from '../lib/signal-exit.js';
 import { ConfigurationFaults } from '../config/check.js';
 import { findBacklogRoot, operatorDir } from '../config/files.js';
 import { KINDS } from '../config/kinds.js';
@@ -52,4 +60,35 @@ export function start({ ops = OPS, steps = STEPS } = {}) {
   ];
   if (boxFaults.length > 0) throw new ConfigurationFaults(boxFaults, backlogDir);
   return { backlogDir, config, flowSet, catalogue };
+}
+
+/**
+ * Start the program `prog` and run `work` with what it starts with, inside
+ * the command history recorder. A fault of `start` prints one line per
+ * configuration fault and a line that names `bl-validate` (D-423), or
+ * `<prog>: <message>`, and gives 1; `work` does not run.
+ * @param {{ prog: string, bl: string[], ops?: Readonly<Record<string, import('./ops/index.js').Op>>,
+ *   steps?: Readonly<Record<string, import('../engine/flow-set.js').Step>> }} options
+ *   `bl` is the program's argv, as each line of the command history names it; `ops` and `steps`
+ *   as `start` takes them
+ * @param {(started: Started) => Promise<number>} work  gives the exit code
+ * @returns {Promise<number>} the exit code
+ */
+export async function startProcess({ prog, bl, ops = OPS, steps = STEPS }, work) {
+  // Ctrl+C and SIGTERM end the program with 130 and 143 through `process.exit`,
+  // so its `exit` listeners run (signal-exit.js).
+  exitOnSignal();
+  let started;
+  try {
+    started = start({ ops, steps });
+  } catch (error) {
+    process.stderr.write(
+      error instanceof ConfigurationFaults
+        ? `${error.message}\n${prog}: the configuration does not load; bl-validate checks it\n`
+        : `${prog}: ${error.message}\n`,
+    );
+    return 1;
+  }
+  const recorder = { backlogDir: started.backlogDir, keepDays: started.config.scope(null).history?.keep_days, bl };
+  return withRecorder(recorder, () => work(started));
 }

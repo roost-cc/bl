@@ -1,0 +1,12 @@
+#!/usr/bin/env node
+/**
+ * bl-child — one entry of a child's flow for its parent (F-184 Decision A1, D1).
+ *
+ * It calls `childFlow` of `commands/child-flow.js`, so `bin/` imports only
+ * `commands/` (F-135 D3). `run_children` runs it as
+ * `bl-child <parent> <entry> <child>` (`BL_CHILD_PATH`, `lib/child.js`).
+ */
+
+import { childFlow } from '../commands/child-flow.js';
+
+process.exitCode = await childFlow(process.argv.slice(2));

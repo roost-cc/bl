@@ -107,6 +107,7 @@
 import { relative } from 'path';
 import { hostname } from 'os';
 import { ConfigurationFaults } from '../config/check.js';
+import { BL_CHILD_PATH } from '../lib/child.js';
 import { recordingFor } from '../lib/command-history.js';
 import { release, tryLockOnce } from '../lib/kernel-lock.js';
 import { ensureLockDir, itemLockPath } from '../lib/lock.js';
@@ -239,6 +240,20 @@ export function flowOf(ctx, item) {
 }
 
 /**
+ * The entry `name` of the item's flow `flow`. `runFlow` and `childStates`
+ * (`children.js`, F-184 D2) read it through here, so an entry that the flow
+ * does not have gives one error.
+ * @param {{ id: string, type: string }} item
+ * @param {import('./flow-set.js').Flow} flow
+ * @param {string} name
+ * @throws {Error} that names the item and the entry, when the flow has no entry `name`
+ */
+export function entryOf(item, flow, name) {
+  if (!Object.hasOwn(flow.entries, name)) throw new Error(`${item.id}: the ${item.type} flow has no entry '${name}'`);
+  return flow.entries[name];
+}
+
+/**
  * Run one flow invocation of the item `id` (D8): from the start box of the
  * entry `entry`, or from where `wayOn` says for a resume (F-152 D2); with
  * `wake`, the invocations after each suspend too (F-152 D3). Give how the last one
@@ -261,8 +276,10 @@ export function flowOf(ctx, item) {
  * @param {readonly import('./overrides.js').Override[]} [invocation.overrides]  the entry options
  *   with `sets`: each replaces one key of `with` in the boxes it applies to (`applyOverrides`,
  *   F-152 D4)
- * @param {string} [invocation.tty]  the terminal an interactive step needs (`hasTerminal`), a
- *   test seam (F-141 D9)
+ * @param {string|null} [invocation.tty]  the terminal an interactive step needs (`hasTerminal`), a
+ *   test seam (F-141 D9); `null` for none, as in a `bl-child` process (F-184 D1)
+ * @param {string} [invocation.childProgram]  the program that `run_children` starts for each child,
+ *   `BL_CHILD_PATH` by default; a test seam (F-184 D3)
  * @param {Wake} [invocation.wake]  gives the next wake of a suspended process (`waitForWake`);
  *   absent, `runFlow` returns at the first suspend
  * @param {Emit} [invocation.emit]  takes each log entry and usage entry of the item that a
@@ -283,15 +300,14 @@ export async function runFlow(
     repoContexts = itemRepoContexts,
     overrides = [],
     tty,
+    childProgram = BL_CHILD_PATH,
     wake,
     emit = () => {},
   },
 ) {
   const item = existingItem(ctx, id);
   const flow = flowOf(ctx, item);
-  if (!resume && !Object.hasOwn(flow.entries, /** @type {string} */ (entry))) {
-    throw new Error(`${item.id}: the ${item.type} flow has no entry '${entry}'`);
-  }
+  if (!resume) entryOf(item, flow, /** @type {string} */ (entry));
   const faults = overrideFaults(ctx.config, flow, catalogue, overrides);
   if (faults.length > 0) throw new ConfigurationFaults(faults, ctx.backlogDir);
   const path = itemLockPath(ctx.backlogDir, item.id);
@@ -314,7 +330,7 @@ export async function runFlow(
     throw error;
   }
   try {
-    const invocation = { by, catalogue, repoContexts, overrides, tty, emit };
+    const invocation = { by, catalogue, repoContexts, overrides, tty, childProgram, emit };
     // Every recorded child of the invocations names the item in its history line (F-175 Decision A1).
     return await recordingFor([item.id], async () => {
       let { result, suspend } = await invoke(ctx, item, flow, { ...invocation, entry, resume });
@@ -397,7 +413,8 @@ const wayNow = async (ctx, item, stored, { repoContexts, overrides, catalogue })
  * are evaluated, never written: the start box's step gate with its entry
  * gates, as at an invocation's first node (`previous` is `null`, F-139
  * Decision A4), and the status gate of the status that the start box's
- * `success` arrow sets.
+ * `success` arrow sets. The runner and `childStates` (`children.js`, F-184
+ * D2) both call it, so "ready" is the check that an entry makes.
  * @param {EngineContext} ctx
  * @param {Item} item
  * @param {Flow} flow
@@ -407,7 +424,7 @@ const wayNow = async (ctx, item, stored, { repoContexts, overrides, catalogue })
  *   item's repo contexts, and the `agents` list that the start box's step runs (`agentList`)
  * @returns {Promise<string|undefined>}
  */
-async function entryRefusal(ctx, item, flow, name, stored, options) {
+export async function entryRefusal(ctx, item, flow, name, stored, options) {
   const { from, start, run_states: runStates = [] } = flow.entries[name];
   const run = lockedRunState(stored);
   const { kind } = parseRun(run);
@@ -435,10 +452,15 @@ async function entryRefusal(ctx, item, flow, name, stored, options) {
  * @param {Flow} flow
  * @param {{ by: string, entry?: string, resume: boolean, catalogue: Readonly<Record<string, Step>>,
  *   repoContexts: typeof itemRepoContexts, overrides: readonly import('./overrides.js').Override[],
- *   tty?: string, emit: Emit }} invocation
+ *   tty?: string|null, childProgram: string, emit: Emit }} invocation
  * @returns {Promise<{ result: FlowResult | { held: FailingEntry[] } | { entries: string[] }, suspend?: Suspend }>}
  */
-async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoContexts, overrides, tty, emit }) {
+async function invoke(
+  ctx,
+  item,
+  flow,
+  { by, entry, resume, catalogue, repoContexts, overrides, tty, childProgram, emit },
+) {
   const { id, type } = item;
   const host = hostname();
   /** The `with` of `node` that its step gate and its step see (F-152 D4). */
@@ -622,6 +644,7 @@ async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoConte
       flowSet: ctx.flowSet,
       backlogDir: ctx.backlogDir,
       bl: ctx.bl,
+      childProgram,
       stage: (fn) => staged.push(/** @type {(w: Writer) => void} */ (fn)),
       // Its own commit, so a crash after it leaves the id in the stored state (F-141 D8).
       // `null`: the session did not launch, so no id stays to resume. The box's kept step result stays

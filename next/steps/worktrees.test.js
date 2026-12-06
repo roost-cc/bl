@@ -9,18 +9,49 @@ import { join } from 'path';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 import { conflictedMerge, git, initRepo, tempRepo } from '../test/helpers/git.js';
+import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
+  baseTip,
   changed,
   clean,
   conflictFree,
   gitYes,
   isWorktree,
   mergeInProgress,
+  parentUnit,
   repoContext,
   repoContexts,
   snapshot,
 } from './worktrees.js';
+
+test('parentUnit gives the work unit of a child, and null for a loose item and a work unit (F-184 D4)', () => {
+  assert.equal(parentUnit({ id: 'S-1', record: { unit: 'F-1' } }), 'F-1');
+  assert.equal(parentUnit({ id: 'S-1', record: { unit: 'S-1' } }), null);
+  assert.equal(parentUnit({ id: 'T-1', record: { unit: null } }), null);
+});
+
+test("baseTip fetches a loose item's base from origin, and reads a child's base as a local branch with no fetch (F-184 D4)", async () => {
+  const b = await prepareBacklog();
+  const repo_path = b.origins.web.path;
+  const context = (/** @type {string} */ base) => repoContext(b.ctx, 'web', b.branch, base);
+  // Origin's main is ahead of the main checkout's: a loose item's tip is what the fetch brought.
+  b.origins.web.bobPushes('b', 'b\n', 'Bob on main');
+  for (const unit of [b.id, null]) {
+    const tip = baseTip({ id: b.id, record: { unit } }, context('main'));
+    assert.deepEqual(tip, { ref: 'origin/main', tip: git(repo_path, 'rev-parse', 'refs/remotes/origin/main') });
+  }
+  assert.notEqual(git(repo_path, 'rev-parse', 'refs/heads/main'), git(repo_path, 'rev-parse', 'origin/main'));
+
+  // A child's base is its parent's local branch: `x` here. Origin cannot be reached, so a fetch would fail.
+  git(repo_path, 'remote', 'set-url', 'origin', join(b.root, 'gone'));
+  const child = { id: b.id, record: { unit: 'F-1' } };
+  assert.deepEqual(baseTip(child, context('x')), { ref: 'x', tip: git(repo_path, 'rev-parse', 'refs/heads/x') });
+  assert.throws(() => baseTip(child, context('nope')), { message: /^web: git rev-parse --verify refs\/heads\/nope: / });
+  assert.throws(() => baseTip({ id: b.id, record: { unit: b.id } }, context('main')), {
+    message: /^web: git fetch origin main: /,
+  });
+});
 
 test('repoContexts gives [] with no bases, and one context per repo of bases, sorted by repo (F-143 D3)', () => {
   const state = (/** @type {Record<string, string>|undefined} */ bases) =>

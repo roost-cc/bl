@@ -11,7 +11,6 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { join as joinPath } from 'path';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
-import { record } from '../store/record.js';
 import { withEnv } from '../test/helpers/env.js';
 import { commitFile, git, gitBefore } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
@@ -20,7 +19,6 @@ import { join } from './join.js';
 import { merge } from './merge.js';
 import { prepare } from './prepare.js';
 import { commitState } from './state-fields.js';
-import { repoContexts } from './worktrees.js';
 
 /** A backlog whose story's worktrees are cut in each repo of `repos`. */
 async function mergeBacklog(/** @type {string[]} */ repos = ['web']) {
@@ -37,19 +35,8 @@ async function mergeBacklog(/** @type {string[]} */ repos = ['web']) {
  * @param {Array<{ repo: string, sha: string }>} [commits]
  * @param {any} [commit]  the context's `commit`
  */
-function stepOf(b, box, commits = [], commit = b.commit) {
-  const ctx = /** @type {any} */ ({ ...b.ctx, id: b.id });
-  return /** @type {any} */ ({
-    ...ctx,
-    type: 'story',
-    box,
-    record: record(b.ctx, b.id),
-    repos: repoContexts(ctx),
-    stage: () => {},
-    commit,
-    recordCommit: (/** @type {{ repo: string, sha: string }} */ c) => commits.push(c),
-  });
-}
+const stepOf = (b, box, commits = [], commit = b.commit) =>
+  b.stepOf(b.id, box, { commit, recordCommit: (/** @type {{ repo: string, sha: string }} */ c) => commits.push(c) });
 
 /** Run the `join` step on the story of `b`; it must succeed. */
 const runJoin = async (/** @type {any} */ b) =>

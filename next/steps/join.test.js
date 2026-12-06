@@ -11,7 +11,6 @@ import { writeFileSync } from 'fs';
 import { join as joinPath } from 'path';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
-import { record } from '../store/record.js';
 import { commitFile, git, tempRepo } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { SHELL_PATH_NAMES, runSuggested } from '../test/helpers/shell-paths.js';
@@ -19,7 +18,6 @@ import { mkTempDir } from '../test/helpers/tempdir.js';
 import { STEPS } from './index.js';
 import { join } from './join.js';
 import { prepare } from './prepare.js';
-import { repoContexts } from './worktrees.js';
 
 /**
  * A backlog whose story's worktrees are cut in each repo of `repos`, whose
@@ -32,10 +30,16 @@ async function joinBacklog({ repos = ['web'], gen = 'printf R > gen.lock' } = {}
     stages: ["bl.regenerate: { regenerate: 'sh ../../../gen.sh', paths: ['*.lock'] }"],
   });
   writeFileSync(joinPath(b.root, 'gen.sh'), gen);
-  const step = /** @type {any} */ ({ ...b.ctx, id: b.id, type: 'story', box: 'prepare', record: record(b.ctx, b.id) });
-  await prepare.run({ ...step, stage: () => {}, commit: b.commit }, null);
+  await prepareItem(b, b.id);
   return b;
 }
+
+/**
+ * Run the real `prepare` step on the item `id` of `b`, with the item's own `commit`.
+ * @param {Awaited<ReturnType<typeof prepareBacklog>>} b
+ * @param {string} id
+ */
+const prepareItem = async (b, id) => await prepare.run(b.stepOf(id, 'prepare'), null);
 
 /**
  * Run the `join` step on the story of `b`. Give its result, and the blocks it
@@ -45,16 +49,7 @@ async function joinBacklog({ repos = ['web'], gen = 'printf R > gen.lock' } = {}
 async function runJoin(b) {
   /** @type {Array<(w: any) => void>} */
   const staged = [];
-  const ctx = /** @type {any} */ ({ ...b.ctx, id: b.id });
-  const step = /** @type {any} */ ({
-    ...ctx,
-    type: 'story',
-    box: 'merge_unit/join',
-    record: record(b.ctx, b.id),
-    repos: repoContexts(ctx),
-    stage: (/** @type {(w: any) => void} */ fn) => staged.push(fn),
-    commit: b.commit,
-  });
+  const step = b.stepOf(b.id, 'merge_unit/join', { stage: (/** @type {(w: any) => void} */ fn) => staged.push(fn) });
   const result = await join.run(step, null);
   /** @type {string[]} */
   const blocks = [];
@@ -108,6 +103,27 @@ test('a clean merge, and then an already up-to-date one, gives success and recor
   assert.deepEqual(await runJoin(b), { result: 'success', blocks: [] });
   assert.equal(git(wt, 'rev-parse', 'HEAD'), head);
   assert.deepEqual(joinedOf(b), tips);
+});
+
+test("a child's join merges its parent's local branch with no fetch, and records its tip (F-184 D4)", async () => {
+  const b = await prepareBacklog({ feature: ['web'] });
+  const feature = b.itemOf(/** @type {string} */ (b.feature));
+  await prepareItem(b, /** @type {string} */ (b.feature));
+  await prepareItem(b, b.id);
+  const wt = b.worktree('web');
+  commitFile(wt, 'b', 'b\n', 'story work');
+  // The feature's branch moves after the story's prepare, and origin cannot be reached: a fetch would fail.
+  commitFile(feature.worktree('web'), 'f', 'f\n', 'another story landed');
+  git(b.origins.web.path, 'remote', 'set-url', 'origin', joinPath(b.root, 'gone'));
+  const before = git(wt, 'rev-parse', 'HEAD');
+  const tip = git(feature.worktree('web'), 'rev-parse', 'HEAD');
+
+  assert.deepEqual(await runJoin(b), { result: 'success', blocks: [] });
+  assert.deepEqual(joinedOf(b), { web: tip });
+  assert.equal(git(wt, 'rev-parse', 'HEAD^1'), before);
+  assert.equal(git(wt, 'rev-parse', 'HEAD^2'), tip);
+  assert.equal(git(wt, 'log', '-1', '--format=%s'), `Merge ${feature.branch} into ${b.branch} (${b.id})`);
+  assert.equal(git(wt, 'show', 'HEAD:f'), 'f');
 });
 
 test('a conflict in a path that bl.regenerate owns is regenerated and the merge is committed', async () => {

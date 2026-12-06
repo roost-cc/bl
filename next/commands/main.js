@@ -3,7 +3,7 @@
  *
  * It finds the backlog and loads the configuration once, before any work,
  * then runs the start checks and builds the flow set (F-139 D5 step 6), all
- * through `start` (`start.js`, F-171 D4). A
+ * through `startProcess` (`start.js`, F-171 D4, F-184 D1). A
  * configuration fault, or a fault of the flow set, stops it with one line per
  * fault and a line that names `bl-validate` (D-423). It then parses the
  * arguments and runs the command through `dispatch.js`, and prints the op's
@@ -23,18 +23,12 @@
  * `--help`. The exit sets the end state (`endTabTitle` in `tab-title.js`).
  */
 
-import { withRecorder } from '../lib/command-history.js';
-import { exitOnSignal } from '../lib/signal-exit.js';
-import { ConfigurationFaults } from '../config/check.js';
 import { STEPS } from '../engine/flow-set.js';
 import { blIn, CommandFailed, dispatch, PROG } from './dispatch.js';
 import { OPS } from './ops/index.js';
 import { writeOutput } from './output.js';
-import { start } from './start.js';
+import { startProcess } from './start.js';
 import { captureTmuxWindowId, updateTabTitle } from './tab-title.js';
-
-/** The last line of a configuration fault report (D-423). */
-const DOES_NOT_LOAD = `${PROG}: the configuration does not load; bl-validate checks it`;
 
 /**
  * The start status of the tab title: `help` when `argv` is empty or holds
@@ -60,32 +54,19 @@ export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
   // window bl-next started in even if the operator has switched since.
   captureTmuxWindowId();
   updateTabTitle({ status: startStatus(argv) });
-  // Ctrl+C and SIGTERM end bl-next with 130 and 143 through `process.exit`,
-  // so its `exit` listeners run (signal-exit.js).
-  exitOnSignal();
-  let started;
-  try {
-    started = start({ ops, steps });
-  } catch (error) {
-    process.stderr.write(
-      error instanceof ConfigurationFaults ? `${error.message}\n${DOES_NOT_LOAD}\n` : `${PROG}: ${error.message}\n`,
-    );
-    return 1;
-  }
-  const { backlogDir, config } = started;
-  const context = { ...started, ops, bl: undefined };
-  // A step's prompt runs its {{#bl}} lines in this process, as a view does (F-141 D5). The
-  // command that runs is in the chain, so an op that renders a line (`report`) cannot run itself.
-  const [first] = argv;
-  context.bl = blIn(context, first === undefined || first.startsWith('-') ? [] : [first]);
-  const exit = ({ status, stdout, stderr }) => {
-    process.stdout.write(stdout);
-    process.stderr.write(stderr);
-    return status;
-  };
   // The command and its output run with the command history recorder on (F-175 D4).
-  const recorder = { backlogDir, keepDays: config.scope(null).history?.keep_days, bl: ['bl', ...argv] };
-  return withRecorder(recorder, async () => {
+  return startProcess({ prog: PROG, bl: ['bl', ...argv], ops, steps }, async (started) => {
+    const { config } = started;
+    const context = { ...started, ops, bl: undefined };
+    // A step's prompt runs its {{#bl}} lines in this process, as a view does (F-141 D5). The
+    // command that runs is in the chain, so an op that renders a line (`report`) cannot run itself.
+    const [first] = argv;
+    context.bl = blIn(context, first === undefined || first.startsWith('-') ? [] : [first]);
+    const exit = ({ status, stdout, stderr }) => {
+      process.stdout.write(stdout);
+      process.stderr.write(stderr);
+      return status;
+    };
     try {
       const outcome = await dispatch(argv, context);
       if ('status' in outcome) return exit(outcome);
