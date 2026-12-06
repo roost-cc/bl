@@ -52,6 +52,14 @@ const commit = (/** @type {{ backlogDir: string }} */ ctx) =>
 const PLAIN = [{ entry: 'status == "merged"', text: 'status == "merged"' }];
 const CAPACITY = [{ entry: { condition: 'has_capacity()', class: 'expected' }, text: 'has_capacity()' }];
 
+/**
+ * A recheck timer far longer than replay agent processes take to start under full-suite load
+ * (6 s), and the bound of a wake at once: half of it. A wake at once and a wake by the timer are
+ * then seconds apart (S-1841).
+ */
+const LONG_MINUTES = 0.1;
+const AT_ONCE_MS = 3000;
+
 /** Wait for a wake, and give its source and the time it took, in ms. */
 async function timed(/** @type {Promise<string>} */ wake) {
   const start = Date.now();
@@ -126,7 +134,7 @@ test('open, checked after the watchers start, wakes it at once when it gives tru
 });
 
 test('a capacity reset that passes while open runs still wakes it at once', async () => {
-  const ctx = backlog(0.05); // the timer: 3 s
+  const ctx = backlog(LONG_MINUTES);
   // soon resets 300 ms after backlog(); open takes longer than that.
   const open = async () => (await new Promise((done) => setTimeout(done, 600)), false);
   const env = replayEnv(capacityScript('{ available: true }'));
@@ -134,14 +142,15 @@ test('a capacity reset that passes while open runs still wakes it at once', asyn
     timed(waitForWake(ctx, { failing: CAPACITY, agents: ['soon'], open })),
   );
   assert.equal(source, 'capacity');
-  assert.ok(ms < 1500, `woke after ${ms} ms`);
+  assert.ok(ms < AT_ONCE_MS, `woke after ${ms} ms`);
 });
 
 test('wake_capacity_becomes_available_after_open: a profile that gets capacity while open runs wakes it at once', async () => {
   const NONE = 'capacity: { available: false, resets_at: null }\nentries: []\n';
   const script = capacityScript('{ available: false, resets_at: null }');
-  // The timer: 600 ms.
-  const ctx = backlog(0.01, [`switch: { adapter: replay, env: { REPLAY_SCRIPT: '${script}' } }`]);
+  const ctx = backlog(undefined, [`switch: { adapter: replay, env: { REPLAY_SCRIPT: '${script}' } }`]);
+  // A case that expects the timer takes a short one (600 ms), so it does not wait LONG_MINUTES.
+  const timerOf = (/** @type {string} */ expected) => (expected === 'timer' ? 0.01 : LONG_MINUTES);
   for (const [what, names, gets, expected] of /** @type {const} */ ([
     ['one profile', ['switch'], true, 'capacity'],
     ['a mixed list with another profile that has no capacity', ['never', 'switch'], true, 'capacity'],
@@ -155,10 +164,15 @@ test('wake_capacity_becomes_available_after_open: a profile that gets capacity w
       return false;
     };
     const { source, ms } = await withEnv(replayEnv(script), () =>
-      timed(waitForWake(ctx, { failing: CAPACITY, agents: names, open })),
+      timed(
+        waitForWake(
+          { ...ctx, flowSet: { ...ctx.flowSet, gateRecheckMinutes: timerOf(expected) } },
+          { failing: CAPACITY, agents: names, open },
+        ),
+      ),
     );
     assert.equal(source, expected, what);
-    if (expected === 'capacity') assert.ok(ms < 600, `${what}: woke after ${ms} ms`);
+    if (expected === 'capacity') assert.ok(ms < AT_ONCE_MS, `${what}: woke after ${ms} ms`);
   }
 });
 
@@ -231,10 +245,11 @@ test("a failing has_capacity() entry wakes it at the earliest resets_at of the b
     withEnv(env, () =>
       timed(waitForWake({ ...ctx, flowSet: { ...ctx.flowSet, gateRecheckMinutes: minutes } }, { failing, agents })),
     );
-  // free has capacity, so its reset counts for nothing; never gives no reset; soon is the earliest.
+  // free has capacity, so its reset counts for nothing; never gives no reset; soon is the earliest,
+  // and later (5 s) is the next.
   const { source, ms } = await wake(CAPACITY, ['free', 'later', 'never', 'soon']);
   assert.equal(source, 'capacity');
-  assert.ok(ms < 2000, `woke after ${ms} ms`);
+  assert.ok(ms < AT_ONCE_MS, `woke after ${ms} ms`);
 
   // resets_at: null adds no timer, and an entry with no has_capacity() call adds none either.
   for (const [failing, agents] of [
@@ -246,7 +261,8 @@ test("a failing has_capacity() entry wakes it at the earliest resets_at of the b
 });
 
 test('waitForWake starts the capacity timer from the reset deadline after slow capacity queries', async () => {
-  // Ten profiles, so the capacity queries take a large part of the time to the reset.
+  // Ten profiles, so the capacity queries take a part of the time to the reset that a timer started
+  // after them would show. The reset is far enough away that the queries end before it under load.
   const script = capacityScript('{ available: true }');
   const names = Array.from({ length: 10 }, (_, i) => `slow${i}`);
   const agents = [
@@ -255,7 +271,7 @@ test('waitForWake starts the capacity timer from the reset deadline after slow c
     '',
   ].join('\n');
   const ctx = engineBacklog({}, 'repos: {}\n', undefined, { 'config/agents.yaml': agents });
-  const deadline = Date.now() + 2500;
+  const deadline = Date.now() + 5000;
   writeFileSync(
     script,
     `capacity: { available: false, resets_at: '${new Date(deadline).toISOString()}' }\nentries: []\n`,
