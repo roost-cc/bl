@@ -1750,7 +1750,8 @@ test('SIGUSR2 to a process whose step is running does not end it', async () => {
 test('SIGUSR2 wakes a suspended process, and so does gate_recheck_minutes, with no commit and no signal', async (t) => {
   for (const [how, minutes, poke] of [
     ['SIGUSR2', 15, sendUsr2],
-    ['the timer', 0.005, () => {}],
+    // 0.001 minutes is 60 ms: the margin to BURST_MS holds under the suite's parallel load.
+    ['the timer', 0.001, () => {}],
   ]) {
     const base = backlog();
     const ctx = { ...base, flowSet: { ...base.flowSet, gateRecheckMinutes: minutes } };
