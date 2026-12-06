@@ -327,6 +327,11 @@ const REWRITE_CASES = [
     `git -C ${W} add a.md && git -C ${W} commit -m "x y" -- a.md`,
   ],
   [`cd ${W} && git log --oneline | head -5`, '/tmp', `git -C ${W} log --oneline | head -5`],
+  // A git command after a pipe runs in <dir> too.
+  [`cd ${W} && git diff | git apply`, '/tmp', `git -C ${W} diff | git -C ${W} apply`],
+  [`cd ${W} && git status |& git log`, '/tmp', `git -C ${W} status |& git -C ${W} log`],
+  [`cd ${W} && git log | head | git apply`, '/tmp', `git -C ${W} log | head | git -C ${W} apply`],
+  [`cd ${W} && git log |`, '/tmp', null], // an empty pipe tail
   [`cd ${W} && git status || git stash list`, '/tmp', `git -C ${W} status || git -C ${W} stash list`],
   [`cd ${W} && git status;`, '/tmp', `git -C ${W} status`],
   [`cd ${W} && git status\n`, '/tmp', `git -C ${W} status`],
@@ -575,6 +580,9 @@ test('runHook: a rule that the rewritten command breaks denies it', () => {
   const b = guardBacklog();
   const command = `cd ${b.backlog} && git commit -m x`;
   assert.equal(reasonOf(b, command), `backlog-commit: in ${b.backlog} under ${b.roost}`);
+  // A git command after a pipe is checked in <dir> too.
+  const tail = `cd ${b.backlog} && git log | git commit -m x`;
+  assert.equal(reasonOf(b, tail, '/tmp'), `backlog-commit: in ${b.backlog} under ${b.roost}`);
   const none = guardBacklog({ rules: RULES.filter((r) => r !== 'backlog-commit') });
   const payload = {
     tool_name: 'Bash',

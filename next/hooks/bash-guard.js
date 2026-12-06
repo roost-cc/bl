@@ -34,8 +34,9 @@
  * `env -S` splits its string into the command's words.
  *
  * A `cd-git` hit is rewritten, not denied, when the command is only
- * `cd <dir>` and then git commands (`rewriteCdGit`): each git command becomes
- * `git -C <dir> …` with `<dir>` absolute, and the hook returns that command as
+ * `cd <dir>` and then git commands (`rewriteCdGit`): each git command, also
+ * one after a pipe, becomes `git -C <dir> …` with `<dir>` absolute, and the
+ * hook returns that command as
  * `updatedInput` with no permission decision. Claude Code then checks the
  * rewritten command against its normal permission rules, which allow
  * `git -C <dir>` for the session's directories, and runs it. Claude Code asks
@@ -766,7 +767,8 @@ const REWRITE_SEPARATORS = Object.freeze({
 /**
  * `cd <dir>` and then only git commands, rewritten with `git -C <dir>` for
  * each git command and no `cd`, or null when the command has another shape.
- * A command after a pipe (`git log | head`) stays as it is. `<dir>` is
+ * A git command after a pipe gets `-C` too; another command after a pipe
+ * (`git log | head`) stays as it is. `<dir>` is
  * written absolute (resolved against `cwd`) as a shell word, because the
  * allow rules `git -C <dir>` name absolute directories. Null for a `cd` that
  * the guard cannot follow (an option, `-`, `~`, a `$`), a relative `<dir>`
@@ -796,8 +798,9 @@ export function rewriteCdGit(command, cwd) {
   let out = '';
   for (const [k, seg] of rest.entries()) {
     const pipeTail = ['|', '|&'].includes((k === 0 ? cd : rest[k - 1]).sep);
-    if (seg.words.length === 0 || (!pipeTail && seg.raw[0] !== 'git') || redirectsRelative(seg)) return null;
-    out += (pipeTail ? seg.raw : ['git', '-C', target, ...seg.raw.slice(1)]).join(' ');
+    const isGit = seg.raw[0] === 'git';
+    if (seg.words.length === 0 || (!pipeTail && !isGit) || redirectsRelative(seg)) return null;
+    out += (isGit ? ['git', '-C', target, ...seg.raw.slice(1)] : seg.raw).join(' ');
     if (k < rest.length - 1) {
       if (!Object.hasOwn(REWRITE_SEPARATORS, seg.sep)) return null;
       out += REWRITE_SEPARATORS[seg.sep];
