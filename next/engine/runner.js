@@ -240,6 +240,20 @@ export function flowOf(ctx, item) {
 }
 
 /**
+ * The entry `name` of the item's flow `flow`. `runFlow` and `childStates`
+ * (`children.js`, F-184 D2) read it through here, so an entry that the flow
+ * does not have gives one error.
+ * @param {{ id: string, type: string }} item
+ * @param {import('./flow-set.js').Flow} flow
+ * @param {string} name
+ * @throws {Error} that names the item and the entry, when the flow has no entry `name`
+ */
+export function entryOf(item, flow, name) {
+  if (!Object.hasOwn(flow.entries, name)) throw new Error(`${item.id}: the ${item.type} flow has no entry '${name}'`);
+  return flow.entries[name];
+}
+
+/**
  * Run one flow invocation of the item `id` (D8): from the start box of the
  * entry `entry`, or from where `wayOn` says for a resume (F-152 D2); with
  * `wake`, the invocations after each suspend too (F-152 D3). Give how the last one
@@ -293,9 +307,7 @@ export async function runFlow(
 ) {
   const item = existingItem(ctx, id);
   const flow = flowOf(ctx, item);
-  if (!resume && !Object.hasOwn(flow.entries, /** @type {string} */ (entry))) {
-    throw new Error(`${item.id}: the ${item.type} flow has no entry '${entry}'`);
-  }
+  if (!resume) entryOf(item, flow, /** @type {string} */ (entry));
   const faults = overrideFaults(ctx.config, flow, catalogue, overrides);
   if (faults.length > 0) throw new ConfigurationFaults(faults, ctx.backlogDir);
   const path = itemLockPath(ctx.backlogDir, item.id);

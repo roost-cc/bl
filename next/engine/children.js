@@ -21,7 +21,7 @@ import { recordReader } from '../store/record.js';
 import { byId } from '../store/write.js';
 import { engineRecord } from './conditions.js';
 import { checkAgainstFlow, parseRun } from './run-state.js';
-import { entryRefusal, flowOf } from './runner.js';
+import { entryOf, entryRefusal, flowOf } from './runner.js';
 
 /**
  * @typedef {import('./conditions.js').EngineContext} EngineContext
@@ -76,7 +76,7 @@ export async function childStates(ctx, parent, { type, entry, until }) {
     const stored = checkAgainstFlow(ctx.flowSet, type, state)?.state ?? state;
     const why = await entryRefusal(ctx, item, flow, entry, stored, {
       repos: repoContexts({ ...ctx, id }),
-      agents: agentList(flow.nodes[flow.entries[entry].start]),
+      agents: agentList(flow.nodes[entryOf(item, flow, entry).start]),
     });
     if (why === undefined) states.ready.push(id);
     else states.stuck.push({ id, why });

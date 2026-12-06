@@ -10,6 +10,7 @@ import { dirname, join } from 'path';
 import { BL_CHILD_PATH } from '../lib/child.js';
 import { itemHolder } from '../lib/lock.js';
 import { itemDir } from '../store/items.js';
+import { storeWrite } from '../store/write.js';
 import { createItems } from '../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { git } from '../test/helpers/git.js';
@@ -57,8 +58,17 @@ async function backlog() {
   return { ctx, parent };
 }
 
-/** Make one item of `type` with `state`, and give its id. */
-const item = async (ctx, type, state) => (await createItems(ctx, [{ type, state }]))[0];
+/** The containment slot that names a type's parent (`engine-backlog.js`). */
+const SLOT = { story: 'unit', task: 'parent' };
+
+/** Make one item of `type` with `state`, a child of `parent` in the containment graph, and give its id. */
+const item = async (ctx, type, state, parent) => {
+  const [id] = await createItems(ctx, [{ type, state }]);
+  await storeWrite(ctx, { message: 'chore: containment' }, (w) =>
+    w.graph('containment', (value) => ({ ...value, [id]: { [SLOT[type]]: parent } })),
+  );
+  return id;
+};
 
 /** Start `bl-child <argv>` on the backlog of `ctx` from its fixture home; `bin` is the program. */
 const blChild = (ctx, argv, bin = WITH_UTOP_STEPS) => {
@@ -81,7 +91,7 @@ const stored = (ctx, id) => {
 
 test('bl-child <parent> <entry> <child> runs the entry: the flow_start names the entry and by: <parent>, it exits 0 and prints nothing on stdout', async () => {
   const { ctx, parent } = await backlog();
-  const id = await item(ctx, 'task', { status: 'draft', run: 'idle' });
+  const id = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
   const { status, stdout, stderr } = await blChild(ctx, [parent, 'pass', id]).closed;
   assert.equal(stderr, '');
   assert.equal(status, 0);
@@ -97,7 +107,7 @@ test('bl-child <parent> <entry> <child> runs the entry: the flow_start names the
 
 test('bl-child suspends at a wait box and holds the item lock; after bl outcome for the box it goes on and exits 0 at the end of the flow', async (t) => {
   const { ctx, parent } = await backlog();
-  const id = await item(ctx, 'task', { status: 'draft', run: 'idle' });
+  const id = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
   const run = blChild(ctx, [parent, 'run', id]);
   t.after(() => run.child.kill('SIGKILL'));
   const line = `${id}: suspended at waiting: hold`;
@@ -119,14 +129,14 @@ test('bl-child suspends at a wait box and holds the item lock; after bl outcome 
 
 test('in bl-child, has_terminal() is false, and an interactive step does not start: the invocation ends idle with that box next', async () => {
   const { ctx, parent } = await backlog();
-  const task = await item(ctx, 'task', { status: 'draft', run: 'idle' });
+  const task = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
   const probe = await blChild(ctx, [parent, 'probe', task]).closed;
   assert.equal(probe.status, 0, probe.stderr);
   assert.equal(probe.stdout, '');
   assert.equal(stored(ctx, task).state.status, 'superseded', 'has_terminal() was false');
 
   // refine is an agent box of mode: interactive (defined-steps.yaml).
-  const story = await item(ctx, 'story', { status: 'draft', run: 'idle' });
+  const story = await item(ctx, 'story', { status: 'draft', run: 'idle' }, parent);
   const refine = await blChild(ctx, [parent, 'refine', story]).closed;
   assert.equal(refine.status, 0, refine.stderr);
   assert.equal(refine.stdout, '');
@@ -137,7 +147,7 @@ test('in bl-child, has_terminal() is false, and an interactive step does not sta
 
 test('bl-child exits 1 with one stderr line bl-child: <message> on a refused entry and on a crash, and prints nothing on stdout', async () => {
   const { ctx, parent } = await backlog();
-  const story = await item(ctx, 'story', { status: 'draft', run: 'idle' });
+  const story = await item(ctx, 'story', { status: 'draft', run: 'idle' }, parent);
   const base = git(ctx.backlogDir, 'rev-parse', 'HEAD');
   const refused = await blChild(ctx, [parent, 'run', story]).closed;
   assert.equal(refused.status, 1);
@@ -148,13 +158,44 @@ test('bl-child exits 1 with one stderr line bl-child: <message> on a refused ent
   );
   assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), base);
 
-  const task = await item(ctx, 'task', { status: 'draft', run: 'idle' });
+  const task = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
   const crash = await blChild(ctx, [parent, 'crash', task]).closed;
   assert.equal(crash.status, 1);
   assert.equal(crash.stdout, '');
   assert.match(crash.stderr, /^bl-child: [^\n]+\n$/);
   assert.ok(crash.stderr.includes('int("x") == 1'), crash.stderr);
   assert.equal(stored(ctx, task).state.status, 'draft');
+});
+
+test('child_flow_rejects_parent_outside_containment: bl-child exits 1 before the flow starts when the parent does not contain the child', async () => {
+  const { ctx, parent } = await backlog();
+  const [other] = await createItems(ctx, [{ type: 'feature', state: { status: 'in_progress', run: 'idle' } }]);
+  const loose = (await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle' } }]))[0];
+  const contained = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
+  const cases = [
+    [
+      'a child with no parent',
+      [parent, 'pass', loose],
+      `${loose} is not a child of ${parent} in the containment graph`,
+    ],
+    ['another parent', [other, 'pass', contained], `${contained} is not a child of ${other} in the containment graph`],
+    [
+      'the child as its own parent',
+      [contained, 'pass', contained],
+      `${contained} is not a child of ${contained} in the containment graph`,
+    ],
+    ['a parent not in the backlog', ['F-99', 'pass', contained], 'there is no item F-99 in the backlog'],
+    ['a child not in the backlog', [parent, 'pass', 'T-99'], 'there is no item T-99 in the backlog'],
+  ];
+  for (const [name, argv, message] of cases) {
+    const base = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+    const run = await blChild(ctx, argv).closed;
+    assert.equal(run.stderr, `bl-child: ${message}\n`, name);
+    assert.equal(run.status, 1, name);
+    assert.equal(run.stdout, '', name);
+    assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), base, `${name}: no commit, so no flow_start`);
+  }
+  for (const id of [loose, contained]) assert.deepEqual(stored(ctx, id).state, { status: 'draft', run: 'idle' });
 });
 
 test('next/bin/bl-child runs childFlow: without three arguments it exits 1 with the usage line and prints nothing on stdout', async () => {

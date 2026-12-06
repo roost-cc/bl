@@ -13,8 +13,10 @@
  *     interactive step starts (D-29). The children share the operator's
  *     terminal, so none of them may take it.
  *
- * It exits 0 when the invocation ends, held or not, and 1 on a usage error, a
- * refused entry or a crash, with one line `bl-child: <message>` on stderr. It
+ * It refuses a parent or a child that is not in the backlog, and a child that
+ * is not a child of the parent in the containment graph, before the flow
+ * starts. It exits 0 when the invocation ends, held or not, and 1 on a usage
+ * error, a refused parent, a refused entry or a crash, with one line `bl-child: <message>` on stderr. It
  * writes nothing to stdout: the parent reads the child's progress from the
  * backlog.
  */
@@ -22,6 +24,8 @@
 import { STEPS } from '../engine/flow-set.js';
 import { runFlow } from '../engine/runner.js';
 import { waitForWake } from '../engine/wake.js';
+import { childrenOf, graphValues } from '../store/graphs.js';
+import { existingItem } from '../store/items.js';
 import { blIn } from './dispatch.js';
 import { OPS } from './ops/index.js';
 import { startProcess } from './start.js';
@@ -48,7 +52,12 @@ export async function childFlow(argv, { steps = STEPS } = {}) {
     const ctx = { ...started, ops: OPS, bl: undefined };
     ctx.bl = blIn(ctx);
     try {
-      await runFlow(ctx, { id: child, by: parent, entry, catalogue: ctx.catalogue, wake: waitForWake, tty: null });
+      // Before the flow starts: `by` names the parent, so a parent that does not contain the child is refused.
+      const [of, id] = [parent, child].map((text) => existingItem(ctx, text).id);
+      if (!childrenOf(graphValues(ctx), of).includes(id)) {
+        throw new Error(`${id} is not a child of ${of} in the containment graph`);
+      }
+      await runFlow(ctx, { id, by: of, entry, catalogue: ctx.catalogue, wake: waitForWake, tty: null });
       return 0;
     } catch (error) {
       process.stderr.write(`${PROG}: ${/** @type {Error} */ (error).message}\n`);

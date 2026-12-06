@@ -86,6 +86,13 @@ test('childStates: a child whose status gate waits on a sibling being implemente
   assert.deepEqual(await childStates(ctx, 'F-1', RUN), { finished: ['S-1'], running: [], ready: ['S-2'], stuck: [] });
 });
 
+test('childStates: an entry that the child type flow does not have is an error that names the child and the entry', async () => {
+  const ctx = await backlog([story({ status: 'refined' })]);
+  await assert.rejects(childStates(ctx, 'F-1', { ...RUN, entry: 'nope' }), {
+    message: "S-1: the story flow has no entry 'nope'",
+  });
+});
+
 test("pickOrder: children.md's example puts the head of the longest chain first with critical_path, the lowest id with id", async () => {
   // children.md's S-1574, S-1575, S-1577, S-1579 and S-1580 are S-1 to S-5 here, in the same id order.
   const ctx = await backlog(Array.from({ length: 5 }, () => story({ status: 'refined' })));
