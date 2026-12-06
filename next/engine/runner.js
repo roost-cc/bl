@@ -397,7 +397,8 @@ const wayNow = async (ctx, item, stored, { repoContexts, overrides, catalogue })
  * are evaluated, never written: the start box's step gate with its entry
  * gates, as at an invocation's first node (`previous` is `null`, F-139
  * Decision A4), and the status gate of the status that the start box's
- * `success` arrow sets.
+ * `success` arrow sets. The runner and `childStates` (`children.js`, F-184
+ * D2) both call it, so "ready" is the check that an entry makes.
  * @param {EngineContext} ctx
  * @param {Item} item
  * @param {Flow} flow
@@ -407,7 +408,7 @@ const wayNow = async (ctx, item, stored, { repoContexts, overrides, catalogue })
  *   item's repo contexts, and the `agents` list that the start box's step runs (`agentList`)
  * @returns {Promise<string|undefined>}
  */
-async function entryRefusal(ctx, item, flow, name, stored, options) {
+export async function entryRefusal(ctx, item, flow, name, stored, options) {
   const { from, start, run_states: runStates = [] } = flow.entries[name];
   const run = lockedRunState(stored);
   const { kind } = parseRun(run);
