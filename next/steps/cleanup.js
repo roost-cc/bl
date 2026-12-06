@@ -24,7 +24,7 @@
  *    the tip that `git ls-remote` gave;
  * 5. deletes the local branch when it exists, with `git update-ref -d` on the
  *    tip that `git rev-parse` gave, and then its configuration; a branch that
- *    a worktree has checked out stays. The branch need not be merged into
+ *    a worktree uses (has checked out, rebases or bisects) stays. The branch need not be merged into
  *    the main checkout's own branch: its tip is a parent of the pushed merge
  *    commit, but that branch may be behind `origin`.
  *
@@ -39,7 +39,7 @@
  *   (the message names the file and the cause), and a path that cleanup does
  *   not own (the message names it and the command that deletes it), a
  *   branch delete that its lease or its old tip refuses, a branch that a
- *   worktree has checked out, and a branch that is there again after its
+ *   worktree uses, and a branch that is there again after its
  *   delete. The item stays at the box, and `bl resume` runs it
  *   again after the cause is fixed: each part skips what is already gone, so
  *   a second run is safe (Decision A3).
@@ -138,12 +138,10 @@ export const cleanup = Object.freeze({
       }
       const local = localTip(repo, main, branch);
       if (local !== null) {
-        // `git branch -D` refuses a branch that a worktree has checked out; `update-ref -d` does not check it.
-        if (
-          gitIn(repo, main, ['worktree', 'list', '--porcelain']).split('\n').includes(`branch refs/heads/${branch}`)
-        ) {
-          throw new Error(`${repo}: the branch ${branch} is checked out in a worktree of ${main}, so cleanup keeps it`);
-        }
+        // `git branch -D` refuses a branch that a worktree uses (has checked out, rebases or bisects); `update-ref -d`
+        // does not check it, and no git query lists those uses. `git branch -f` to the branch's own tip refuses the
+        // same branches, and otherwise leaves the tip as it is: its refusal is a crash, and the branch stays.
+        gitIn(repo, main, ['branch', '-f', '--no-track', branch, `refs/heads/${branch}`]);
         gitIn(repo, main, ['update-ref', '-d', `refs/heads/${branch}`, local]);
       }
       // `git branch -D` deletes the branch's configuration (its upstream) too; `update-ref -d` leaves it.

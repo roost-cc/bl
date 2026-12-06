@@ -8,6 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'child_process';
 import {
   chmodSync,
   existsSync,
@@ -448,9 +449,9 @@ test('cleanup_preserves_paths_and_branches_changed_during_cleanup: what another 
     return gitBefore(command, ref === null ? act : `[ "$4" != ${ref} ] || ${act}`);
   };
   /**
-   * The case; what it does to `b` before the run, which gives the directory of the fake git (or null) and what the
+   * The case; what it does to `b` before the run, which gives the directory of the fake git and what the
    * other caller wrote; the crash; and the check that what the other caller wrote stays.
-   * @type {Array<[string, (b: any) => { bin: string | null, tip: string }, (b: any) => string | RegExp, (b: any, tip: string) => void]>}
+   * @type {Array<[string, (b: any) => { bin: string, tip: string }, (b: any) => string | RegExp, (b: any, tip: string) => void]>}
    */
   const cases = [
     [
@@ -510,27 +511,72 @@ test('cleanup_preserves_paths_and_branches_changed_during_cleanup: what another 
       (b) => `web: the branch ${b.branch} is on ${b.origins.web.path} again after cleanup deleted it, so bases stays`,
       (b, tip) => assert.equal(tipOf(b, 'local'), tip),
     ],
-    [
-      // Not a race: `git branch -D` refused this before cleanup took `update-ref -d`, and cleanup still does.
-      'a branch that the main checkout has checked out',
-      (b) => {
-        git(b.origins.web.path, 'checkout', '-q', '--ignore-other-worktrees', b.branch);
-        return { bin: null, tip: git(b.origins.web.path, 'rev-parse', b.branch) };
-      },
-      (b) => `web: the branch ${b.branch} is checked out in a worktree of ${b.origins.web.path}, so cleanup keeps it`,
-      (b, tip) => assert.equal(tipOf(b, 'local'), tip),
-    ],
   ];
   for (const [name, make, crash, check] of cases) {
     const b = await cutBacklog(['web']);
     const { bin, tip } = make(b);
-    const path = bin === null ? (process.env.PATH ?? '') : `${bin}:${process.env.PATH}`;
     await assert.rejects(
-      withEnv({ PATH: path }, () => runCleanup(b)),
+      withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => runCleanup(b)),
       { message: crash(b) },
       name,
     );
     check(b, tip);
+    assert.deepEqual(stateOf(b).bases, { web: 'main' }, `${name}: bases stays`);
+  }
+});
+
+test('cleanup_keeps_branch_in_use_by_a_worktree: every use that git branch -D refuses is a crash, and the branch and bases stay', async () => {
+  /** Run git in `cwd` with `GIT_SEQUENCE_EDITOR=true`, for a rebase that `exec false` stops: its exit is not checked. */
+  const stopped = (/** @type {string} */ cwd, /** @type {string[]} */ args) =>
+    spawnSync(REAL_GIT, args, { cwd, env: { ...process.env, GIT_SEQUENCE_EDITOR: 'true' }, stdio: 'ignore' });
+  /**
+   * The case, and how web's main checkout `main` (or a second worktree of it) comes to use the branch `branch`,
+   * which the story's worktree `worktree` has checked out. The branch has three commits on top of `main`. A use in
+   * the main checkout needs `--ignore-other-worktrees` while the story's worktree is there.
+   * @type {Array<[string, (main: string, branch: string, worktree: string) => void]>}
+   */
+  const uses = [
+    [
+      'checked out in the main checkout',
+      (main, branch) => git(main, 'checkout', '-q', '--ignore-other-worktrees', branch),
+    ],
+    [
+      'checked out in a second worktree',
+      (main, branch) => git(main, 'worktree', 'add', '-q', '-f', join(mkTempDir('bl-second-'), 'wt'), branch),
+    ],
+    [
+      'rebased in the main checkout, which shows it detached',
+      (main, branch) => {
+        git(main, 'checkout', '-q', '--ignore-other-worktrees', branch);
+        stopped(main, ['rebase', '-i', '--exec', 'false', 'HEAD~1']);
+      },
+    ],
+    [
+      'bisected in the main checkout, which shows it detached',
+      (main, branch) => {
+        git(main, 'checkout', '-q', '--ignore-other-worktrees', branch);
+        git(main, 'bisect', 'start', 'HEAD', 'HEAD~3');
+      },
+    ],
+    [
+      'updated by a rebase --update-refs of a branch on top of it',
+      (main, branch, worktree) => {
+        // The rebase does not update a branch that another worktree has checked out.
+        git(main, 'worktree', 'remove', worktree);
+        git(main, 'checkout', '-q', '-b', 'top', branch);
+        commitFile(main, 'top', 'top\n', 'top');
+        stopped(main, ['rebase', '-i', '--update-refs', '--exec', 'false', 'HEAD~2']);
+      },
+    ],
+  ];
+  for (const [name, use] of uses) {
+    const b = await cutBacklog(['web']);
+    const main = b.origins.web.path;
+    for (const n of ['c', 'd']) commitFile(b.worktree('web'), n, `${n}\n`, n);
+    const tip = git(main, 'rev-parse', b.branch);
+    use(main, b.branch, b.worktree('web'));
+    await assert.rejects(runCleanup(b), { message: /^web: git branch -f .*used by worktree at/s }, name);
+    assert.equal(git(main, 'rev-parse', `refs/heads/${b.branch}`), tip, `${name}: the branch stays at its tip`);
     assert.deepEqual(stateOf(b).bases, { web: 'main' }, `${name}: bases stays`);
   }
 });
