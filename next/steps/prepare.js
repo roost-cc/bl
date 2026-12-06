@@ -119,15 +119,38 @@ function lockReason(repo_path, path) {
 }
 
 /**
+ * `worktreeEntry` for a rollback, which goes on past a failed lookup: the
+ * entry, `null`, or, when git cannot list the worktrees, the fault text that
+ * says so and gives the command that lists them.
+ * @param {string} repo_path
+ * @param {string} path
+ * @returns {string[]|null|string}
+ */
+function entryForUndo(repo_path, path) {
+  try {
+    return worktreeEntry(repo_path, path);
+  } catch (error) {
+    return (
+      `git could not list the worktrees of ${repo_path}, so ${path} may still be there ` +
+      `(${/** @type {Error} */ (error).message}): check \`git -C ${shellWord(repo_path)} worktree list\`, then run bl resume`
+    );
+  }
+}
+
+/**
  * The fault text for a path that is in the way of the worktree at `path`, or
  * `null` when nothing is there or git lists it as a worktree. git can drop a
  * worktree's record and leave files that it could not delete; no prepare
- * finds them again, so the text gives the command that deletes them.
+ * finds them again, so the text gives the command that deletes them. When git
+ * cannot list the worktrees, the text says so (`entryForUndo`).
  * @param {RepoContext} context
  * @returns {string|null}
  */
 function strayPath({ repo_path, worktree_path: path }) {
-  if (!existsSync(path) || worktreeEntry(repo_path, path) !== null) return null;
+  if (!existsSync(path)) return null;
+  const entry = entryForUndo(repo_path, path);
+  if (typeof entry === 'string') return entry;
+  if (entry !== null) return null;
   return (
     `${path} is there, and git does not list it as a worktree of ${repo_path}: ` +
     `delete it by hand (\`chmod -R u+w ${shellWord(path)} && rm -rf ${shellWord(path)}\`), then run bl resume`
@@ -140,7 +163,8 @@ function strayPath({ repo_path, worktree_path: path }) {
  * git can drop a worktree's record and still fail to delete its files. A
  * failed removal says what happens to the worktree: git still lists it, and
  * the next prepare removes it first, or it names the path that is left
- * (`strayPath`).
+ * (`strayPath`). A failed lookup is a fault too, and the undo goes on, so a
+ * rollback undoes every repo and names what stays.
  * @param {RepoContext} context
  * @param {{ added: boolean, made: boolean }} what
  * @returns {string[]}  why each part could not be undone
@@ -154,8 +178,9 @@ function undo(context, { added, made }) {
     const r = git(repo_path, args);
     if (r.error || r.status !== 0) {
       const fault = `${repo}: git ${args.join(' ')}: ${describeExit(r, 'git worktree')}`;
+      const entry = entryForUndo(repo_path, worktree_path);
       const left =
-        worktreeEntry(repo_path, worktree_path) !== null ? 'the next prepare removes it first' : strayPath(context);
+        typeof entry === 'string' ? entry : entry !== null ? 'the next prepare removes it first' : strayPath(context);
       faults.push(left === null ? fault : `${fault}; ${left}`);
     }
   }

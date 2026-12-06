@@ -228,6 +228,66 @@ test('prepare_rollback_failure_reports_recovery_for_unrecorded_path: files that 
   }
 });
 
+test('prepare_rollback_lookup_failure_continues_and_reports: a failed worktree lookup in web still undoes api, and is named', async (t) => {
+  /**
+   * A git whose `worktree remove` (when `remove` is true) and `worktree add` in web's main checkout
+   * leave a mark; after the mark, `worktree list` there exits 1. A failed remove exits 1 too.
+   */
+  const failingList = (/** @type {boolean} */ remove) =>
+    gitBefore(
+      'worktree',
+      [
+        'mark="${0%/*}/mark"',
+        '[ "${PWD##*/}" = web ] && case "$2" in',
+        `remove) ${remove ? 'touch "$mark"; echo injected remove failure >&2; exit 1' : ':'};;`,
+        'add) touch "$mark";;',
+        'list) [ ! -e "$mark" ] || { echo injected worktree list failure >&2; exit 1; };;',
+        'esac',
+      ].join('\n'),
+    );
+  const lookup =
+    /git could not list the worktrees of .*\/web, so .* may still be there \(.*injected worktree list failure.*\): check `git -C .* worktree list`, then run bl resume/;
+  /** Each case: the backlog with api and web, the prepare's backlog, the git, and the start of the error. */
+  const cases = {
+    "undo after web's checkout stage fails and its removal fails": async () => {
+      const b = await prepareBacklog({ repos: ['api', 'web'] });
+      const failing = withStages(b, { 'bl.post-checkout': 'exit 1' }, 'web');
+      return { b, failing, bin: failingList(true), cause: /^bl\.post-checkout failed in web/ };
+    },
+    "strayPath after web's worktree add fails over files in the way": async () => {
+      const b = await prepareBacklog({ repos: ['api', 'web'] });
+      mkdirSync(b.worktree('web'), { recursive: true });
+      writeFileSync(join(b.worktree('web'), 'in-the-way'), '');
+      return { b, failing: b, bin: failingList(false), cause: /^web: git worktree add .*already exists/s };
+    },
+    "a leftover locked worktree in web whose undo fails (prepareRepo's undo)": async () => {
+      const b = await prepareBacklog({ repos: ['api', 'web'] });
+      const lock = ['--lock', '--reason', UNFINISHED.made];
+      git(b.origins.web.path, 'worktree', 'add', '-q', ...lock, '-b', b.branch, b.worktree('web'), 'origin/x');
+      return { b, failing: b, bin: failingList(true), cause: /^web: git worktree remove / };
+    },
+    "the parent's web repo that a child's prepare cuts after its api": async () => {
+      const b = await prepareBacklog({ repos: ['api', 'web'], feature: ['api', 'web'] });
+      const failing = withStages(b, { 'bl.post-checkout': 'exit 1' }, 'web');
+      return { b, failing, bin: failingList(true), cause: /^bl\.post-checkout failed in web/ };
+    },
+  };
+  for (const [what, make] of Object.entries(cases)) {
+    await t.test(what, async () => {
+      const { b, failing, bin, cause } = await make();
+      const message = await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => runPrepare(failing)).then(
+        () => assert.fail('the prepare succeeded'),
+        (/** @type {Error} */ e) => e.message,
+      );
+      assert.match(message, cause, `the first error stays first: ${message}`);
+      assert.match(message, lookup, message);
+      // The rollback went on to api after web's lookup failed.
+      assert.equal(listed(b, 'api'), false, 'api worktree');
+      assert.equal(hasBranch(b, 'api'), false, 'api branch');
+    });
+  }
+});
+
 test('a worktree that a killed prepare left locked is removed, with the branch it made, and cut again', async () => {
   for (const [what, reason, start] of [
     ['it made the branch', UNFINISHED.made, 'origin/x'],
