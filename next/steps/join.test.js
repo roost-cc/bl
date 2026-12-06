@@ -11,7 +11,6 @@ import { writeFileSync } from 'fs';
 import { join as joinPath } from 'path';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
-import { record } from '../store/record.js';
 import { commitFile, git, tempRepo } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { SHELL_PATH_NAMES, runSuggested } from '../test/helpers/shell-paths.js';
@@ -19,7 +18,6 @@ import { mkTempDir } from '../test/helpers/tempdir.js';
 import { STEPS } from './index.js';
 import { join } from './join.js';
 import { prepare } from './prepare.js';
-import { repoContexts } from './worktrees.js';
 
 /**
  * A backlog whose story's worktrees are cut in each repo of `repos`, whose
@@ -41,10 +39,7 @@ async function joinBacklog({ repos = ['web'], gen = 'printf R > gen.lock' } = {}
  * @param {Awaited<ReturnType<typeof prepareBacklog>>} b
  * @param {string} id
  */
-async function prepareItem(b, id) {
-  const step = /** @type {any} */ ({ ...b.ctx, id, box: 'prepare', record: record(b.ctx, id) });
-  await prepare.run({ ...step, stage: () => {}, commit: b.itemOf(id).commit }, null);
-}
+const prepareItem = async (b, id) => await prepare.run(b.stepOf(id, 'prepare'), null);
 
 /**
  * Run the `join` step on the story of `b`. Give its result, and the blocks it
@@ -54,16 +49,7 @@ async function prepareItem(b, id) {
 async function runJoin(b) {
   /** @type {Array<(w: any) => void>} */
   const staged = [];
-  const ctx = /** @type {any} */ ({ ...b.ctx, id: b.id });
-  const step = /** @type {any} */ ({
-    ...ctx,
-    type: 'story',
-    box: 'merge_unit/join',
-    record: record(b.ctx, b.id),
-    repos: repoContexts(ctx),
-    stage: (/** @type {(w: any) => void} */ fn) => staged.push(fn),
-    commit: b.commit,
-  });
+  const step = b.stepOf(b.id, 'merge_unit/join', { stage: (/** @type {(w: any) => void} */ fn) => staged.push(fn) });
   const result = await join.run(step, null);
   /** @type {string[]} */
   const blocks = [];

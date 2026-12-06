@@ -22,7 +22,6 @@ import {
 import { join } from 'path';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
-import { record } from '../store/record.js';
 import { withEnv } from '../test/helpers/env.js';
 import { REAL_GIT, commitFile, git, gitBefore, tempRepo } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
@@ -39,23 +38,11 @@ const CLEANUP =
   "test ! -e {{repo_path}}/../fail-{{repo}} || { echo cleanup failed >&2; exit 1; }'";
 
 /** A step context of the story of `b` at the box `box`. */
-function stepOf(
+const stepOf = (
   /** @type {Awaited<ReturnType<typeof prepareBacklog>>} */ b,
   box = 'merge_unit/cleanup',
   commit = b.commit,
-) {
-  const ctx = /** @type {any} */ ({ ...b.ctx, id: b.id });
-  return /** @type {any} */ ({
-    ...ctx,
-    type: 'story',
-    box,
-    record: record(b.ctx, b.id),
-    repos: repoContexts(ctx),
-    stage: () => {},
-    commit,
-    recordCommit: () => {},
-  });
-}
+) => b.stepOf(b.id, box, { commit });
 
 /**
  * A backlog whose story's worktrees are cut in each repo of `repos`, each with

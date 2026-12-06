@@ -12,7 +12,7 @@ import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { commitState } from './state-fields.js';
 
 /** A step context of the story of `b`, with its `commit`. */
-const stepOf = (/** @type {any} */ b) => /** @type {any} */ ({ ...b.ctx, id: b.id, commit: b.commit });
+const stepOf = (/** @type {any} */ b) => b.stepOf(b.id, 'box');
 
 /** The story's `state.json` in `b`. */
 const stateOf = (/** @type {any} */ b) => readState(b.ctx, existingItem(b.ctx, b.id));

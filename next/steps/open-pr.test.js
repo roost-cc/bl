@@ -76,8 +76,7 @@ async function forgeBacklog(repos = ['web']) {
   ].join('\n');
   writeFileSync(join(hooks, 'pre-push'), hook, { mode: 0o755 });
   for (const repo of repos) git(b.origins[repo].path, 'config', 'core.hooksPath', hooks);
-  const step = /** @type {any} */ ({ ...b.ctx, id: b.id, type: 'story', box: 'prepare', record: record(b.ctx, b.id) });
-  await prepare.run({ ...step, stage: () => {}, commit: b.commit }, null);
+  await prepare.run(b.stepOf(b.id, 'prepare'), null);
   return b;
 }
 
@@ -94,11 +93,7 @@ async function runOpenPr(b, change = 'the change\n', before = async () => {}) {
   const staged = [];
   /** @type {string[]} */
   const commits = [];
-  const step = /** @type {any} */ ({
-    ...b.ctx,
-    id: b.id,
-    type: 'story',
-    box: 'deliver/open_pr',
+  const step = b.stepOf(b.id, 'deliver/open_pr', {
     record: { ...record(b.ctx, b.id), change },
     repos: Object.keys(b.origins)
       .sort()

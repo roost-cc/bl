@@ -10,7 +10,6 @@ import { join } from 'path';
 import { git as gitResult } from '../lib/child.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
-import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
 import { withEnv } from '../test/helpers/env.js';
 import { commitFile, git, gitBefore } from '../test/helpers/git.js';
@@ -31,13 +30,9 @@ const basesOf = (/** @type {any} */ b) =>
  * @param {(message: string, fn: (w: any) => void) => Promise<void>} [commit]
  */
 async function runPrepare(backlog, args = null, commit = backlog.commit) {
-  const { ctx, id } = backlog;
-  const step = /** @type {any} */ ({
-    ...ctx,
-    id,
-    type: 'story',
-    box: 'prepare',
-    record: record(ctx, id),
+  // `backlog.ctx` first: `withStages` gives the backlog another configuration.
+  const step = backlog.stepOf(backlog.id, 'prepare', {
+    ...backlog.ctx,
     stage: () => assert.fail('prepare stages nothing'),
     commit,
   });

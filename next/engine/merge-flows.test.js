@@ -11,7 +11,6 @@ import { STEPS } from '../steps/index.js';
 import { repoContexts } from '../steps/worktrees.js';
 import { readState } from '../store/item-json.js';
 import { branchOf, existingItem, itemDir } from '../store/items.js';
-import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
 import { setGraph } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
@@ -45,20 +44,13 @@ const FEATURE_ITEM = `dir: features\nsections:\n  - ${DEFERRED}\n`;
  * @param {string} id
  */
 async function readyForMerge(b, id) {
-  const ctx = { ...b.ctx, id };
-  const commit = (/** @type {string} */ message, /** @type {(w: any) => void} */ fn) =>
-    storeWrite(b.ctx, { message: `${id}: ${message}` }, (w) => {
-      fn(w);
-      return [];
-    });
-  await STEPS.prepare.run(
-    /** @type {any} */ ({ ...ctx, box: 'prepare', record: record(b.ctx, id), repos: [], stage: () => {}, commit }),
-    null,
-  );
-  await commit('ready', (w) =>
-    w.state(id, { ...readState(b.ctx, existingItem(b.ctx, id)), status: 'ready_for_merge', run: 'idle' }),
-  );
-  return repoContexts(ctx)[0];
+  await STEPS.prepare.run(b.stepOf(id, 'prepare'), null);
+  await b
+    .itemOf(id)
+    .commit('ready', (/** @type {any} */ w) =>
+      w.state(id, { ...readState(b.ctx, existingItem(b.ctx, id)), status: 'ready_for_merge', run: 'idle' }),
+    );
+  return repoContexts({ ...b.ctx, id })[0];
 }
 
 /**

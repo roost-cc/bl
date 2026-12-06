@@ -13,7 +13,6 @@ import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join as joinPath } from 'path';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
-import { record } from '../store/record.js';
 import { cloneRepo, commitFile, git, initRepo, withOrigin } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -22,7 +21,6 @@ import { join } from './join.js';
 import { merge } from './merge.js';
 import { prepare } from './prepare.js';
 import { release, tagRepos } from './release.js';
-import { repoContexts } from './worktrees.js';
 
 /**
  * A step context of the story of `b` at the box `box`, whose `stage` adds to `staged`.
@@ -30,19 +28,8 @@ import { repoContexts } from './worktrees.js';
  * @param {string} box
  * @param {Array<(w: any) => void>} [staged]
  */
-function stepOf(b, box, staged = []) {
-  const ctx = /** @type {any} */ ({ ...b.ctx, id: b.id });
-  return /** @type {any} */ ({
-    ...ctx,
-    type: 'story',
-    box,
-    record: record(b.ctx, b.id),
-    repos: repoContexts(ctx),
-    stage: (/** @type {(w: any) => void} */ fn) => staged.push(fn),
-    commit: b.commit,
-    recordCommit: () => {},
-  });
-}
+const stepOf = (b, box, staged = []) =>
+  b.stepOf(b.id, box, { stage: (/** @type {(w: any) => void} */ fn) => staged.push(fn) });
 
 /**
  * A backlog whose story has run `prepare`, `join` and `merge` in each repo of

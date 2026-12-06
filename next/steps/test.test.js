@@ -29,8 +29,7 @@ async function testBacklog(repos = ['web']) {
       `bl.test: { test: { unit: 'echo {{repo}} "$PWD" >> ../../../tests; seq 1 120; test ! -e fail || { echo "Error: {{repo}} broke" >&2; exit 3; }', int: none, gone: no-such-tool-for-bl-test } }`,
     ],
   });
-  const step = /** @type {any} */ ({ ...b.ctx, id: b.id, type: 'story', box: 'prepare', record: record(b.ctx, b.id) });
-  await prepare.run({ ...step, stage: () => {}, commit: b.commit }, null);
+  await prepare.run(b.stepOf(b.id, 'prepare'), null);
   return b;
 }
 
@@ -44,12 +43,7 @@ async function testBacklog(repos = ['web']) {
 async function runTest(b, scope, repos = Object.keys(b.origins)) {
   /** @type {Array<(w: any) => void>} */
   const staged = [];
-  const step = /** @type {any} */ ({
-    ...b.ctx,
-    id: b.id,
-    type: 'story',
-    box: 'deliver/test_unit',
-    record: record(b.ctx, b.id),
+  const step = b.stepOf(b.id, 'deliver/test_unit', {
     repos: [...repos].sort().map((repo) => repoContext(b.ctx, repo, b.branch, 'main')),
     stage: (/** @type {(w: any) => void} */ fn) => staged.push(fn),
   });

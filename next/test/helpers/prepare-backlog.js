@@ -3,7 +3,9 @@
 // worktrees with it, and the engine's runs of it (`code-steps.test.js`).
 import { mkdirSync } from 'fs';
 import { join } from 'path';
-import { branchOf, itemDir } from '../../store/items.js';
+import { repoContexts } from '../../steps/worktrees.js';
+import { branchOf, existingItem, itemDir } from '../../store/items.js';
+import { record } from '../../store/record.js';
 import { storeWrite } from '../../store/write.js';
 import { engineBacklog } from './engine-backlog.js';
 import { commitFile, git, initRepo, withOrigin } from './git.js';
@@ -51,7 +53,8 @@ function originRepo(root, name) {
  *
  * It gives the first story as `id`, with its `branch`, its `worktree` and its
  * `commit`; every story's id in `ids`; the feature's id, or `null`, in
- * `feature`; and `itemOf(id)`, which gives those three for any item.
+ * `feature`; `itemOf(id)`, which gives those three for any item; and
+ * `stepOf(id, box, over)`, a step context of any item.
  * @param {{ repos?: string[], plain?: string[], deployable?: string[], story?: string[], stories?: number,
  *   feature?: string[] | null, stages?: string[], sections?: string[],
  *   flows?: Record<string, string>, catalogue?: Readonly<Record<string, any>>,
@@ -130,6 +133,30 @@ export async function prepareBacklog({
       },
     };
   };
+  /**
+   * A step context (`StepContext`) of the item `item` at the box `box`: its
+   * type, its record and its repo contexts (`repoContexts`) as they are now,
+   * and its own `commit` (`itemOf`). `stage` and `recordCommit` do nothing.
+   * Each field of `over` replaces the field of that name.
+   * @param {string} item
+   * @param {string} box
+   * @param {Record<string, unknown>} [over]
+   * @returns {any}
+   */
+  const stepOf = (item, box, over = {}) => {
+    const own = { ...ctx, id: item };
+    return {
+      ...own,
+      type: existingItem(ctx, item).type,
+      box,
+      record: record(ctx, item),
+      repos: repoContexts(own),
+      stage: () => {},
+      commit: itemOf(item).commit,
+      recordCommit: () => {},
+      ...over,
+    };
+  };
   const [id] = /** @type {string[]} */ (ids);
-  return { ctx, id, ids, feature: unit, itemOf, root, log, origins, ...itemOf(id) };
+  return { ctx, id, ids, feature: unit, itemOf, stepOf, root, log, origins, ...itemOf(id) };
 }
