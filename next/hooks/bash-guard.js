@@ -736,13 +736,16 @@ export function checkCommand(command, { backlogDir, cwd } = {}) {
 /**
  * True when a word of `seg` redirects to or from a relative file: the shell
  * finds that file from its own directory, which a dropped `cd` would have
- * moved. A here-string and a file-descriptor copy (`2>&1`) name no file.
+ * moved. A here-string and a file-descriptor copy (`2>&1`) name no file. The
+ * parser does not split a word at `<` or `>` (`diff>p.diff`), but the shell
+ * does, so an unquoted `<` or `>` inside a word counts as such a redirection.
  * @param {{ words: string[], raw: string[] }} seg
  */
 function redirectsRelative({ words, raw }) {
   return raw.some((w, k) => {
     const m = REDIRECT.exec(w);
-    if (!m || m[0].endsWith('<<<')) return false;
+    if (!m) return /[<>]/.test(w.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/gs, ''));
+    if (m[0].endsWith('<<<')) return false;
     const target = m[0] === w ? words[k + 1] : words[k].slice(m[0].length);
     if (target === undefined) return true;
     if (m[0].endsWith('&') && /^(\d+|-)$/.test(target)) return false;
@@ -767,9 +770,10 @@ const REWRITE_SEPARATORS = Object.freeze({
  * written absolute (resolved against `cwd`) as a shell word, because the
  * allow rules `git -C <dir>` name absolute directories. Null for a `cd` that
  * the guard cannot follow (an option, `-`, `~`, a `$`), a relative `<dir>`
- * with no absolute `cwd`, a substitution, a heredoc, a grouping, a command
- * that is not git, a redirection to or from a relative file, and an operator
- * other than `&&`, `||`, `;`, a newline or a pipe.
+ * with no absolute `cwd`, a substitution, a heredoc, a `$PWD` or `$OLDPWD`
+ * (which the dropped `cd` would have changed), a grouping, a command that is
+ * not git, a redirection to or from a relative file, and an operator other
+ * than `&&`, `||`, `;`, a newline or a pipe.
  * @param {string} command
  * @param {string} [cwd]  the directory the command starts in
  * @returns {string | null}
@@ -777,6 +781,7 @@ const REWRITE_SEPARATORS = Object.freeze({
 export function rewriteCdGit(command, cwd) {
   const parsed = parseShell(command);
   if (!parsed || parsed.substitutions > 0) return null;
+  if (parsed.refs.some((r) => r.name === 'PWD' || r.name === 'OLDPWD')) return null;
   if (parsed.segments.some((seg) => seg.raw.includes('<<'))) return null;
   const [cd, ...rest] = parsed.segments;
   if (cd.raw.length !== 2 || cd.raw[0] !== 'cd' || !CD_SEPARATORS.has(cd.sep)) return null;

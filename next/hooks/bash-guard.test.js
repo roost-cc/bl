@@ -354,6 +354,11 @@ const REWRITE_CASES = [
   [`cd ${W} && git log > out.txt`, '/tmp', null],
   [`cd ${W} && git log | tee >out.txt`, '/tmp', null],
   [`cd ${W} && git apply < p.diff`, '/tmp', null],
+  [`cd ${W} && git diff>p.diff`, '/tmp', null], // the shell splits the word at `>`
+  [`cd ${W} && git log -m "a > b"`, '/tmp', `git -C ${W} log -m "a > b"`], // a quoted `>` is text
+  // The dropped cd would have changed $PWD and $OLDPWD.
+  [`cd ${W} && git add "$PWD/a.md"`, '/tmp', null],
+  [`cd ${W} && git add $OLDPWD/a.md`, '/tmp', null],
   [`cd ${W};`, '/tmp', null],
 ];
 
@@ -459,7 +464,6 @@ test('commitTakesWholeIndex: options that take a value never count as a pathspec
 const BREAKS = {
   cd: `cd ${W} && npm test`,
   'cd-git': `cd ${W} && git status && npm test`, // not only git, so not rewritten
-
   'env-prefix': 'NODE_ENV=test node --test',
   'shell-construct': 'echo $(date)',
   'backlog-commit': 'git commit -m x',
