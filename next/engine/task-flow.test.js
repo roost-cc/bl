@@ -152,6 +152,21 @@ test('a failed item waits at wait_run_task with the earlier items ticked and the
   assert.deepEqual(stateOf(ctx, id), { status: 'done', run: 'idle' });
 });
 
+test('task_flow_waiting_flow_end_keeps_failed_item_note', async () => {
+  const { ctx, id, out } = await taskBacklog({});
+  const result = await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue: CATALOGUE });
+  assert.equal(result.ended, 'waiting: wait_run_task');
+  const end = logOf(ctx, id).at(-1);
+  assert.deepEqual(
+    { event: end.event, ended: end.ended, note: end.note },
+    {
+      event: 'flow_end',
+      ended: 'waiting: wait_run_task',
+      note: `${FAILED} ${out}/ran; test -e ${out}/fixed`,
+    },
+  );
+});
+
 test('bl close on a task waiting at wait_run_task sets done, and its flow_start has replaced: waiting: wait_run_task', async () => {
   const { ctx, id, out } = await taskBacklog({});
   // With no wake, the run returns at the suspend, as a waiting process does that `bl stop` ended.
