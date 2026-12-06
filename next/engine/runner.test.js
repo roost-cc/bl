@@ -1748,9 +1748,11 @@ test('SIGUSR2 to a process whose step is running does not end it', async () => {
 });
 
 test('SIGUSR2 wakes a suspended process, and so does gate_recheck_minutes, with no commit and no signal', async (t) => {
+  // `ms` covers the wait and the resume after it. A 60 ms timer leaves the resume most of
+  // BURST_MS, as the signal does: under the gate's load a resume takes up to about 360 ms.
   for (const [how, minutes, poke] of [
     ['SIGUSR2', 15, sendUsr2],
-    ['the timer', 0.005, () => {}],
+    ['the timer', 0.001, () => {}],
   ]) {
     const base = backlog();
     const ctx = { ...base, flowSet: { ...base.flowSet, gateRecheckMinutes: minutes } };
