@@ -261,8 +261,8 @@ export function flowOf(ctx, item) {
  * @param {readonly import('./overrides.js').Override[]} [invocation.overrides]  the entry options
  *   with `sets`: each replaces one key of `with` in the boxes it applies to (`applyOverrides`,
  *   F-152 D4)
- * @param {string} [invocation.tty]  the terminal an interactive step needs (`hasTerminal`), a
- *   test seam (F-141 D9)
+ * @param {string|null} [invocation.tty]  the terminal an interactive step needs (`hasTerminal`), a
+ *   test seam (F-141 D9); `null` for none, as in a `bl-child` process (F-184 D1)
  * @param {Wake} [invocation.wake]  gives the next wake of a suspended process (`waitForWake`);
  *   absent, `runFlow` returns at the first suspend
  * @param {Emit} [invocation.emit]  takes each log entry and usage entry of the item that a
@@ -435,7 +435,7 @@ async function entryRefusal(ctx, item, flow, name, stored, options) {
  * @param {Flow} flow
  * @param {{ by: string, entry?: string, resume: boolean, catalogue: Readonly<Record<string, Step>>,
  *   repoContexts: typeof itemRepoContexts, overrides: readonly import('./overrides.js').Override[],
- *   tty?: string, emit: Emit }} invocation
+ *   tty?: string|null, emit: Emit }} invocation
  * @returns {Promise<{ result: FlowResult | { held: FailingEntry[] } | { entries: string[] }, suspend?: Suspend }>}
  */
 async function invoke(ctx, item, flow, { by, entry, resume, catalogue, repoContexts, overrides, tty, emit }) {

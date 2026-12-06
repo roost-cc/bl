@@ -43,7 +43,7 @@ const EXCEPTIONS = new Map([
   ['adapters/codex.js launched', 'Promise.allSettled awaits the session with the follower of its event stream'],
   ['adapters/codex.js recordThread', 'Promise.allSettled awaits the follower of the event stream with the session'],
   // The replay adapter's start (adapters/replay.js) is async; the shared start of the programs is not (F-171 D4).
-  ['commands/main.js start', "a different function named start: start.js's sync start of bl-next"],
+  ['commands/start.js start', "a different function named start: start.js's sync start, which startProcess calls"],
   ['commands/complete.js start', "a different function named start: start.js's sync start of bl-complete"],
 ]);
 

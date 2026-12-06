@@ -37,7 +37,8 @@
  * command whose failure is an outcome: its exit status, stdout and stderr
  * (F-183). `BL_PATH` is this `bl`'s own entry point,
  * `next/bin/bl-next` (F-124 D5, F-135 D2), the `entry` for a `runBl` of this
- * `bl`.
+ * `bl`. `BL_CHILD_PATH` is `next/bin/bl-child`, which `run_children` starts
+ * for each child (F-184 D1).
  *
  * **An interrupt is raised at once (D2).** If SIGINT or SIGTERM
  * (`INTERRUPT_SIGNALS`) ends a synchronous child, the module prints
@@ -92,6 +93,12 @@ import { EXIT_CODES, INTERRUPT_SIGNALS, interruptOf, raiseSignal, signalExitCode
 
 /** The path of this `bl`'s own entry point, `next/bin/bl-next` (F-135 D2). */
 export const BL_PATH = fileURLToPath(new URL('../bin/bl-next', import.meta.url));
+
+/**
+ * The path of `next/bin/bl-child`, the program that runs one entry of a
+ * child's flow for its parent (F-184 D1). `run_children` starts it.
+ */
+export const BL_CHILD_PATH = fileURLToPath(new URL('../bin/bl-child', import.meta.url));
 
 /** How many `raiseAfter` calls are running, and the first interrupt one of them kept. */
 let depth = 0;

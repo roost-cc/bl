@@ -1,0 +1,164 @@
+/**
+ * `bl-child <parent> <entry> <child>` (F-184 Decision A1, D1): one entry of a child's flow for
+ * its parent, as a process on a uTop backlog, through `bl-child-utop-steps.js`.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'fs';
+import { dirname, join } from 'path';
+import { BL_CHILD_PATH } from '../lib/child.js';
+import { itemHolder } from '../lib/lock.js';
+import { itemDir } from '../store/items.js';
+import { createItems } from '../test/helpers/engine-backlog.js';
+import { fakeAgentPath } from '../test/helpers/fake-agent.js';
+import { git } from '../test/helpers/git.js';
+import { spawnToFiles } from '../test/helpers/spawn-files.js';
+import { BL_CHILD_STEPS } from '../test/helpers/utop-process-steps.js';
+import { blNextEnv, utopBacklog } from '../test/helpers/utop-backlog.js';
+import { waitUntil } from '../test/helpers/wait-until.js';
+import { dispatch } from './dispatch.js';
+import { OPS } from './ops/index.js';
+
+/** bl-child with the fake steps of the uTop flow set, the real wait and assert steps. */
+const WITH_UTOP_STEPS = join(import.meta.dirname, '..', 'test', 'helpers', 'bl-child-utop-steps.js');
+
+/**
+ * The uTop flow set with its task flow replaced. Each entry starts at its own box: `hold` is a
+ * wait box, `probe` asserts `has_terminal()`, and `crash` asserts a condition whose evaluation
+ * throws, which is a crash (D-496).
+ */
+const TASK_FLOW = [
+  'flows:',
+  '  task:',
+  '    initial: draft',
+  '    statuses: { draft: {}, done: {}, superseded: {} }',
+  '    entries:',
+  '      run: { from: [draft], start: hold }',
+  '      probe: { from: [draft], start: probe }',
+  '      crash: { from: [draft], start: crash }',
+  '    steps:',
+  '      hold: { use: operator_session, success: { status: done, next: stop }, failure: { status: superseded, next: stop } }',
+  "      probe: { use: assert, with: ['has_terminal()'], success: { status: done, next: stop }, failure: { status: superseded, next: stop } }",
+  '      crash: { use: assert, with: [\'int("x") == 1\'], success: { status: done, next: stop }, failure: { status: superseded, next: stop } }',
+  '',
+].join('\n');
+
+/** A uTop backlog with `TASK_FLOW` and an `outcome` line, and a feature, the parent of each run. */
+async function backlog() {
+  const ctx = utopBacklog({
+    flows: { 'task.yaml': TASK_FLOW },
+    commands: 'run: { entry: run, help: run an item }\noutcome: { op: outcome, help: record an outcome }\n',
+    catalogue: BL_CHILD_STEPS,
+  });
+  const [parent] = await createItems(ctx, [{ type: 'feature', state: { status: 'in_progress', run: 'idle' } }]);
+  return { ctx, parent };
+}
+
+/** Make one item of `type` with `state`, and give its id. */
+const item = async (ctx, type, state) => (await createItems(ctx, [{ type, state }]))[0];
+
+/** Start `bl-child <argv>` on the backlog of `ctx` from its fixture home; `bin` is the program. */
+const blChild = (ctx, argv, bin = WITH_UTOP_STEPS) => {
+  const home = dirname(ctx.backlogDir);
+  const env = blNextEnv(home, { BL_BACKLOG_DIR: ctx.backlogDir, PATH: fakeAgentPath('claude', 'codex') });
+  return spawnToFiles(process.execPath, [bin, ...argv], { cwd: home, env });
+};
+
+/** The item's committed log entries and state. */
+const stored = (ctx, id) => {
+  const show = (/** @type {string} */ file) => git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/${file}`);
+  return {
+    log: show('log.jsonl')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line)),
+    state: JSON.parse(show('state.json')),
+  };
+};
+
+test('bl-child <parent> run <child> runs the entry: the flow_start names the entry and by: <parent>, it exits 0 and prints nothing on stdout', async () => {
+  const { ctx, parent } = await backlog();
+  const id = await item(ctx, 'story', { status: 'refined', run: 'idle' });
+  const { status, stdout, stderr } = await blChild(ctx, [parent, 'run', id]).closed;
+  assert.equal(stderr, '');
+  assert.equal(status, 0);
+  assert.equal(stdout, '');
+  const { log, state } = stored(ctx, id);
+  const starts = log.filter(({ event }) => event === 'flow_start');
+  assert.deepEqual(
+    starts.map(({ entry, by }) => ({ entry, by })),
+    [{ entry: 'run', by: parent }],
+  );
+  assert.equal(state.run, 'idle');
+});
+
+test('bl-child suspends at a wait box and holds the item lock; after bl outcome for the box it goes on and exits 0 at the end of the flow', async (t) => {
+  const { ctx, parent } = await backlog();
+  const id = await item(ctx, 'task', { status: 'draft', run: 'idle' });
+  const run = blChild(ctx, [parent, 'run', id]);
+  t.after(() => run.child.kill('SIGKILL'));
+  const line = `${id}: suspended at waiting: hold`;
+  await waitUntil(
+    () => (itemHolder(ctx.backlogDir, id) === run.child.pid && run.read().stderr.includes(line) ? true : undefined),
+    line,
+  );
+  assert.deepEqual(stored(ctx, id).state, { status: 'draft', run: 'waiting: hold' });
+
+  // The commit of the op wakes the process: no signal.
+  const outcome = /** @type {any} */ (await dispatch(['outcome', id, 'success'], { ...ctx, ops: OPS }));
+  await Array.fromAsync(outcome.result);
+  const { status, stdout } = await run.closed;
+  assert.equal(status, 0);
+  assert.equal(stdout, '');
+  assert.equal(itemHolder(ctx.backlogDir, id), null);
+  assert.deepEqual(stored(ctx, id).state, { status: 'done', run: 'idle' });
+});
+
+test('in bl-child, has_terminal() is false, and an interactive step does not start: the invocation ends idle with that box next', async () => {
+  const { ctx, parent } = await backlog();
+  const task = await item(ctx, 'task', { status: 'draft', run: 'idle' });
+  const probe = await blChild(ctx, [parent, 'probe', task]).closed;
+  assert.equal(probe.status, 0, probe.stderr);
+  assert.equal(probe.stdout, '');
+  assert.equal(stored(ctx, task).state.status, 'superseded', 'has_terminal() was false');
+
+  // refine is an agent box of mode: interactive (defined-steps.yaml).
+  const story = await item(ctx, 'story', { status: 'draft', run: 'idle' });
+  const refine = await blChild(ctx, [parent, 'refine', story]).closed;
+  assert.equal(refine.status, 0, refine.stderr);
+  assert.equal(refine.stdout, '');
+  assert.ok(refine.stderr.includes('refine: no terminal for the interactive step refine'), refine.stderr);
+  assert.deepEqual(stored(ctx, story).state, { status: 'draft', run: 'idle', next: 'refine' });
+  assert.ok(!stored(ctx, story).log.some(({ event }) => event === 'usage'));
+});
+
+test('bl-child exits 1 with one stderr line bl-child: <message> on a refused entry and on a crash, and prints nothing on stdout', async () => {
+  const { ctx, parent } = await backlog();
+  const story = await item(ctx, 'story', { status: 'draft', run: 'idle' });
+  const base = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+  const refused = await blChild(ctx, [parent, 'run', story]).closed;
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stdout, '');
+  assert.equal(
+    refused.stderr,
+    `bl-child: ${story}: the entry run is refused: the status is draft; it starts only from refined\n`,
+  );
+  assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), base);
+
+  const task = await item(ctx, 'task', { status: 'draft', run: 'idle' });
+  const crash = await blChild(ctx, [parent, 'crash', task]).closed;
+  assert.equal(crash.status, 1);
+  assert.equal(crash.stdout, '');
+  assert.match(crash.stderr, /^bl-child: [^\n]+\n$/);
+  assert.ok(crash.stderr.includes('int("x") == 1'), crash.stderr);
+  assert.equal(stored(ctx, task).state.status, 'draft');
+});
+
+test('next/bin/bl-child runs childFlow: without three arguments it exits 1 with the usage line and prints nothing on stdout', async () => {
+  const { ctx, parent } = await backlog();
+  const { status, stdout, stderr } = await blChild(ctx, [parent, 'run'], BL_CHILD_PATH).closed;
+  assert.equal(status, 1);
+  assert.equal(stdout, '');
+  assert.equal(stderr, 'bl-child: usage: bl-child <parent> <entry> <child>\n');
+});
