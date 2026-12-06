@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { force } from '../commands/ops/force.js';
 import { ConfigurationFaults } from '../config/check.js';
 import { ensureLockDir, sessionLockPath } from '../lib/lock.js';
 import { STEPS } from '../steps/index.js';
@@ -371,6 +372,26 @@ test('an outcome that bl outcome records during the session wins: the session re
   }
 });
 
+/** `closedRefusal`'s message for the task `id` at the closed status `status` (D-768). */
+const closedMessage = (/** @type {string} */ id, /** @type {string} */ status) =>
+  `${id} is closed (status ${status}); no flow runs on a closed item; bl force ${id} /status <open status> reopens it`;
+
+test('openSession_refuses_a_closed_item_at_its_start: on a task that waits at hold with a closed status, openSession throws closedRefusal and writes nothing, before the terminal check', async () => {
+  const { ctx } = await waitingTask();
+  const tty = join(mkTempDir('bl-session-tty-'), 'tty');
+  writeFileSync(tty, '');
+  for (const status of ['done', 'superseded']) {
+    const [id] = await createItems(ctx, [{ type: 'task', state: { status, run: 'waiting: hold' } }]);
+    const before = headOf(ctx);
+    for (const terminal of [tty, '/nonexistent/tty']) {
+      await assert.rejects(openSession(ctx, existingItem(ctx, id), { catalogue: CATALOGUE, tty: terminal }), {
+        message: closedMessage(id, status),
+      });
+    }
+    assert.equal(headOf(ctx), before, status);
+  }
+});
+
 /** The first session's entry of the gated flow: the prompt has no gate section, and the result is `success`. */
 const FIRST = /** @type {[string, string[]]} */ ([
   '^T-1 waits at a wait box(?![\\s\\S]*still fails)',
@@ -472,6 +493,64 @@ test('openSession_does_not_complete_a_later_wait_at_the_same_box: after bl outco
     assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold' }, name);
     const outcomes = linesAt(ctx, id, 'log.jsonl').filter(({ event }) => event === 'outcome');
     assert.deepEqual(outcomes, [{ event: 'outcome', box: 'hold', outcome: logged, by: 'operator' }], name);
+  }
+});
+
+test('openSession_records_nothing_on_an_item_closed_during_the_session: after bl force closes the task, the end write holds only the usage, keeps state.json as stored, and no gate check reopens the session', async () => {
+  const cases = [
+    // [the flow, the match of its prompt, the session's script, its answer, the session's result, bl outcome]
+    [taskFlow('replay'), '^Work', ASK, 'yes', 'success', null],
+    [taskFlow('replay'), '^Work', ASK, 'no', 'failure', null],
+    [taskFlow('replay'), '^Work', ASK_NONE, 'yes', null, null],
+    // An outcome that bl outcome recorded before the close: the end write does not drop session either.
+    [taskFlow('replay'), '^Work', ASK, 'yes', 'success', 'failure'],
+    // A success whose next step gate fails: the session does not go on with the gate in its prompt.
+    [GATED_FLOW, FIRST[0], ASK, 'yes', 'success', null],
+  ];
+  for (const [flow, prompt, script, answer, outcome, logged] of cases) {
+    const name = `${flow === GATED_FLOW ? 'gated' : 'task'}: session ${outcome}, bl outcome ${logged}`;
+    const { ctx, id } = await waitingTask('replay', /** @type {string} */ (flow));
+    // The second entry answers any prompt, so a session that bl reopened would answer from it.
+    const env = replayEnv(
+      scriptOf([
+        [/** @type {string} */ (prompt), [/** @type {string} */ (script)]],
+        ['[\\s\\S]', [result('failure')]],
+      ]),
+    );
+    const session = sessionUnderPty(ctx, id, env);
+    await session.until('Ship it? [yes/no]');
+    if (logged !== null) {
+      await flowWrite(ctx, 'task', `${id}: hold ${logged} (bl outcome)`, 'hold', (w) =>
+        recordOutcome(w, id, 'hold', /** @type {string} */ (logged)),
+      );
+    }
+    await force.run({ id, path: '/status', value: 'done' }, ctx);
+    const closedAt = headOf(ctx);
+    const stored = stateAt(ctx, id);
+    session.term.write(`${answer}\r`);
+    const { code, output, result: given } = await session.ended();
+    assert.equal(code, 0, output);
+    assert.equal(given.error, undefined, `${name}: ${output}`);
+    assert.ok(output.includes(`${closedMessage(id, 'done')}; the session records nothing`), `${name}: ${output}`);
+    assert.ok(!output.includes('the item moved on during the session'), `${name}: ${output}`);
+    const entries = Object.values(replaySessions(env)).map((record) => record?.entry);
+    assert.deepEqual(entries, [0], `${name}: no gate check reopened the session`);
+    assert.deepEqual(
+      withoutAt(given),
+      { outcome, ended: null, pending: false, run: 'waiting: hold', records: [{ item_id: id, ...USAGE }] },
+      name,
+    );
+    // One commit after the close: the usage only.
+    assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), closedAt, name);
+    assert.deepEqual(changedAt(ctx, id), ['usage.jsonl'], name);
+    assert.deepEqual(stateAt(ctx, id), stored, name);
+    assert.equal(stored.status, 'done', name);
+    const outcomes = linesAt(ctx, id, 'log.jsonl').filter(({ event }) => event === 'outcome');
+    assert.deepEqual(
+      outcomes.map(({ outcome: o }) => o),
+      logged === null ? [] : [logged],
+      name,
+    );
   }
 });
 

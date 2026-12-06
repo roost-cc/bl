@@ -14,8 +14,9 @@
  * the directory at the end; a removal that fails is a warning, and the result
  * stands. The run state stays `waiting: <box>` while it runs.
  *
- *   1. With an override fault (`overrideFaults`, as `runFlow`), or with no
- *      terminal, it refuses and writes nothing.
+ *   1. On a closed item (`closedRefusal`, D-768), with an override fault
+ *      (`overrideFaults`, as `runFlow`), or with no terminal, it refuses and
+ *      writes nothing. It checks the closed status again under the session lock.
  *   2. It holds the session lock of the item (`sessionLockPath`) to its end,
  *      so a second `bl resume` refuses.
  *   3. A new agent session's id goes into `state.json` beside `waiting:
@@ -41,6 +42,11 @@
  *      keeps `session`, so the next `bl resume` continues it (D-10), and
  *      never moves on to the next entry of `agents` (agents.md, "The agent
  *      step").
+ *   6. When a `bl force` closed the item during the session (D-768), the
+ *      session commits no `session` id, checks no gate, and its end write
+ *      holds only the usage of its runs: no `outcome` entry, and `state.json`
+ *      as stored. It prints `closedRefusal`'s message and that it records
+ *      nothing.
  *
  * Each commit changes the `HEAD` reflog, so a suspended holder wakes; it
  * suspends again until the `outcome` entry, then follows the box's arrow
@@ -59,7 +65,7 @@ import { LOG, STATE_EVENTS, lastState, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
 import { now } from '../store/write.js';
 import { arrowsFrom, previousOf } from './arrows.js';
-import { engineRecord, hasTerminal } from './conditions.js';
+import { closedRefusal, engineRecord, hasTerminal } from './conditions.js';
 import { outcomeFor } from './continuation.js';
 import { OUTCOMES, STOP } from './flow-set.js';
 import { stepGate } from './gates.js';
@@ -101,7 +107,8 @@ import { flowOf, flowWrite } from './runner.js';
  *   `steps/worktrees.js` by default, a test seam (F-141 D6)
  * @returns {Promise<{ outcome: 'success'|'failure'|null, ended: string|null, pending: boolean, run: string,
  *   records: Record<string, unknown>[] }>}
- * @throws {Error} with no write: the item's type has no flow (`flowOf`); the run state is not
+ * @throws {Error} with no write: the item's type has no flow (`flowOf`); the item is closed
+ *   (`closedRefusal`); the run state is not
  *   `waiting` at a wait box, or the box has an outcome already; an override fault
  *   (`ConfigurationFaults`); no terminal; another process holds the session lock; no entry of
  *   `agents` has capacity
@@ -139,10 +146,12 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       return session === undefined ? rest : { ...rest, session };
     };
     const waiting = () => /** @type {State} */ (readState(ctx, item)).run === `waiting: ${box}`;
+    /** `closedRefusal`'s message when a `bl force` closed the item during the session (D-768). */
+    const closed = () => closedRefusal(ctx, id, type, /** @type {State} */ (readState(ctx, item)).status);
     /** The log entries since the session opened that end the wait: its outcome first, if it has one. */
     const endings = () => readJsonl(ctx, item, LOG).slice(opened).filter(endsWait);
-    /** Whether the item still waits at the box for the outcome of the wait that the session serves. */
-    const awaitsOutcome = () => waiting() && endings().length === 0;
+    /** Whether the open item still waits at the box for the outcome of the wait that the session serves. */
+    const awaitsOutcome = () => waiting() && endings().length === 0 && closed() === undefined;
     /** @type {string|null} the agent session: the kept one, or the one that `session` commits */
     let sessionId = null;
     /** @type {StepContext} */
@@ -220,6 +229,8 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
     /** Whether `ended` is still to be followed: the item waits at the box, and no later entry ended the wait. */
     let pending = false;
     let runState = '';
+    /** @type {string|undefined} `closedRefusal`'s message, when the item was closed at the end write */
+    let refused;
     const message = `${id}: ${box} ${outcome ?? 'no outcome'} (the interactive session)`;
     await flowWrite(ctx, type, message, box, (w) => {
       for (const used of usages) {
@@ -230,6 +241,9 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       const ends = endings();
       const open = waiting() && ends.length === 0;
       runState = /** @type {State} */ (readState(ctx, item)).run;
+      // On a closed item the session records no outcome and leaves state.json as stored (D-768).
+      refused = closed();
+      if (refused !== undefined) return;
       // It still waits, and keeps `session` for the next `bl resume`.
       if (open && outcome === null) return;
       if (open) {
@@ -247,7 +261,8 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       // The box has an outcome, the session's or one that `bl outcome` logged during it: no `session` stays.
       w.state(id, stateWith(undefined));
     });
-    if (outcome !== null && !recorded) info(`${id}: the item moved on during the session; nothing recorded`);
+    if (refused !== undefined) info(`${refused}; the session records nothing`);
+    else if (outcome !== null && !recorded) info(`${id}: the item moved on during the session; nothing recorded`);
     // The JSON round trip drops the fields that are undefined, as the file does.
     const given = records.map((entry) => ({ item_id: id, ...JSON.parse(JSON.stringify(entry)) }));
     return { outcome, ended, pending, run: runState, records: given };
@@ -300,7 +315,7 @@ async function nextGate(ctx, item, flow, box, { catalogue, overrides, repoContex
 const endsWait = (entry) => STATE_EVENTS.includes(entry.event) && (entry.event !== 'force' || entry.path === '/run');
 
 /**
- * The wait box where the item waits: its run state as `bl` reads it is
+ * The wait box where the open item (`closedRefusal`, D-768) waits: its run state as `bl` reads it is
  * `waiting: <box>` (of `expected`, when given), the box's step `waits`, and
  * the item's newest state entry is no `outcome` for it.
  * @param {EngineContext} ctx
@@ -309,10 +324,13 @@ const endsWait = (entry) => STATE_EVENTS.includes(entry.event) && (entry.event !
  * @param {Readonly<Record<string, Step>>} catalogue
  * @param {string} [expected]
  * @returns {string}
- * @throws {Error} that names the run state, or the outcome the box has
+ * @throws {Error} `closedRefusal`'s message, or one that names the run state or the outcome the box has
  */
 function waitingBox(ctx, item, flow, catalogue, expected) {
-  const run = readRunState(ctx, item.id, /** @type {State} */ (readState(ctx, item)));
+  const state = /** @type {State} */ (readState(ctx, item));
+  const closed = closedRefusal(ctx, item.id, item.type, state.status);
+  if (closed !== undefined) throw new Error(closed);
+  const run = readRunState(ctx, item.id, state);
   const { kind, arg: box } = parseRun(run);
   const node = flow.nodes[box];
   const waits = kind === 'waiting' && node !== undefined && catalogue[/** @type {string} */ (node.step)]?.waits;
