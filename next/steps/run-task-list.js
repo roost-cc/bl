@@ -107,7 +107,9 @@ export const run_task_list = Object.freeze({
       if (code !== 0) return { outcome: 'failure', note: `${at} failed (exit ${code}): ${item.label}` };
       // The item that ran is the k-th with its script, which an edit of other items keeps. Tick it
       // when the list still has it unchecked with the same setup. Else nothing is ticked, and the
-      // next pass runs what the list now holds.
+      // next pass runs what the list now holds. If the item deleted an earlier checked twin (an
+      // item with the same script), the k-th twin is now a later one: the step ticks it, and the
+      // next pass runs the item that ran again. The number of runs stays the same.
       const k = items.slice(0, index).filter((other) => other.script === item.script).length;
       await ctx.commit(`${at} passed`, (w) => {
         const now = readList(ctx, section);
