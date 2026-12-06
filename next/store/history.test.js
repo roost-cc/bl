@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { findOnPath } from '../lib/child.js';
 import { recorded, recordingFor, withRecorder } from '../lib/command-history.js';
+import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
@@ -330,7 +331,9 @@ test('itemHistory keeps status and log for a type directory with a newline', asy
     'sto[r]ies',
   ];
   for (const dir of dirs) {
-    const ctx = engineBacklog({}, undefined, undefined, { 'config/items/story.yaml': `dir: ${JSON.stringify(dir)}\n` });
+    const ctx = engineBacklog({}, undefined, undefined, {
+      'config/items/story.yaml': `dir: ${JSON.stringify(dir)}\n${itemStatusLines('story')}`,
+    });
     await draftStory(ctx, '2026-03-01T00:00:00Z');
     await at('2026-03-02T00:00:00Z', () =>
       storeWrite(ctx, { message: 'chore: refine' }, (w) => w.state('S-1', { status: 'refined', run: 'idle' })),

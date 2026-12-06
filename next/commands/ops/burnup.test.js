@@ -13,6 +13,7 @@ import { holds } from '../../lib/kernel-lock.js';
 import { LOCK_FILE } from '../../lib/lock.js';
 import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
+import { itemStatusLines } from '../../test/helpers/config-fixture.js';
 import { createItems, engineBacklog, setGraph } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile } from '../../test/helpers/git.js';
@@ -26,6 +27,7 @@ const FILES = {
   'config/commands.yaml': 'burnup: { op: burnup, help: Show a measure per status over time }\n',
   'config/items/story.yaml': [
     'dir: stories',
+    itemStatusLines('story').trimEnd(),
     'parents:',
     '  - { name: unit, types: [feature], min: 0, max: 1 }',
     'attributes:',

@@ -83,6 +83,20 @@ export function itemDefinition(ctx, type) {
 }
 
 /**
+ * A type's statuses, from its item definition (F-191 D1; D-767): `initial`,
+ * the `open` and the `closed` list, and `all`, the `open` statuses then the
+ * `closed` ones. It is the one reader of a type's statuses.
+ *
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @returns {{ initial: string, open: string[], closed: string[], all: string[] }}
+ */
+export function statusesOf(ctx, type) {
+  const { initial, statuses } = itemDefinition(ctx, type);
+  return { initial, open: statuses.open, closed: statuses.closed, all: [...statuses.open, ...statuses.closed] };
+}
+
+/**
  * Throw when the backlog path `path` (relative to its root) leaves the
  * backlog: when it resolves, through its links, to the root or to a place
  * outside it, or when it is a link to a missing file, which a write would

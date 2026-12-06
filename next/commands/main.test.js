@@ -13,6 +13,7 @@ import {
   ALERTS,
   ALERTS_PATH,
   BACKLOG_PATH,
+  itemStatusLines,
   TEMPLATES,
   TEMPLATES_PATH,
   withRequiredKeys,
@@ -567,6 +568,7 @@ const BURNUP_FILES = {
 `,
   'config/items/story.yaml': [
     'dir: stories',
+    itemStatusLines('story').trimEnd(),
     'parents:',
     '  - { name: unit, types: [feature], min: 0, max: 1 }',
     'attributes:',

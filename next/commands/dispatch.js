@@ -17,6 +17,7 @@ import { ArgumentParser } from 'argparse';
 import { parse } from 'shell-quote';
 import { attribute, compileCel } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
+import { itemStatusFaults } from '../config/item-statuses.js';
 import { checkNotifications, pluginFaults, stageFaults } from '../engine/flow-set.js';
 import { COMMAND_ARGS, addArgs, addOpArgs } from './args.js';
 import { ENTRY_RECORD_SCHEMA, entryArgs, entryOp } from './entry.js';
@@ -134,7 +135,10 @@ function viewExpressions(at, view) {
  *   - each stage whose list names no shared definition, or whose definition
  *     holds no command under the stage's key (`stageFaults`, F-140 D4);
  *   - each route to a channel that `bl.notify` does not define, and a
- *     `language` with no template file (`checkNotifications`, F-140 D9).
+ *     `language` with no template file (`checkNotifications`, F-140 D9);
+ *   - each item definition's status in both lists, `initial` that is not
+ *     open, and property that names a status the type does not have
+ *     (`itemStatusFaults`, F-191 D1).
  * @param {Configuration} config
  * @param {Readonly<Record<string, Op>>} ops
  * @returns {Fault[]}
@@ -170,6 +174,7 @@ export function startFaults(config, ops) {
     ...pluginFaults(config),
     ...stageFaults(config),
     ...checkNotifications(config),
+    ...itemStatusFaults(config),
   ];
 }
 

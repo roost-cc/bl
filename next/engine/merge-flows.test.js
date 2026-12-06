@@ -12,6 +12,7 @@ import { repoContexts } from '../steps/worktrees.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
+import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { setGraph } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
@@ -35,7 +36,7 @@ const stages = (/** @type {string} */ merge = 'true') => [
 
 /** The Deferred section that triage reads, and the feature type with it. */
 const DEFERRED = '{ name: Deferred, initial: None. }';
-const FEATURE_ITEM = `dir: features\nsections:\n  - ${DEFERRED}\n`;
+const FEATURE_ITEM = `dir: features\n${itemStatusLines('feature')}sections:\n  - ${DEFERRED}\n`;
 
 /**
  * Cut the worktrees of the item `id` of `b` with the real `prepare` step, and set its status to

@@ -10,7 +10,7 @@ import { runChild } from '../../lib/child.js';
 import { ALLOWED_SIGNERS } from '../../lib/ssh-signature.js';
 import { DOCUMENT } from '../../store/document.js';
 import { itemDir } from '../../store/items.js';
-import { load } from './config-fixture.js';
+import { itemStatusLines, load } from './config-fixture.js';
 import { engineBacklog } from './engine-backlog.js';
 import { git } from './git.js';
 
@@ -79,6 +79,7 @@ export const ALLOWED_SIGNERS_PATHS = [
 /** The story type of a signing backlog: three sections, one of them `Implementation Plan`. */
 const STORY = [
   'dir: stories',
+  itemStatusLines('story').trimEnd(),
   'parents:',
   '  - { name: unit, types: [feature], min: 0, max: 1 }',
   'sections:',

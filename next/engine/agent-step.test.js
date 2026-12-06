@@ -10,7 +10,7 @@ import { ConfigurationFaults } from '../config/check.js';
 import { STEPS } from '../steps/index.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
-import { fixtureText } from '../test/helpers/config-fixture.js';
+import { fixtureText, itemStatusLines } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
@@ -543,9 +543,10 @@ async function triageFeature(kind) {
   const flow = taskFlow(`${box}${after}`).replace('  task:', '  feature:');
   const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
     'config/prompts/triage.md': 'Triage {{item_id}}\n',
-    'config/items/feature.yaml': 'dir: features\nsections:\n  - { name: Deferred, initial: None. }\n',
+    'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}sections:\n  - { name: Deferred, initial: None. }\n`,
     'config/items/story.yaml': [
       'dir: stories',
+      itemStatusLines('story').trimEnd(),
       'sections:',
       '  - { name: Acceptance Criteria }',
       'parents:',

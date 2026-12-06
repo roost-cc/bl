@@ -17,8 +17,8 @@
  * and counts as present.
  */
 
-import { statusLiterals } from '../config/cel.js';
 import { pointerToken } from '../config/files.js';
+import { notStatus as notStatusOf, propertyFaults } from '../config/item-statuses.js';
 
 /** @typedef {import('../config/files.js').Fault} Fault */
 /** @typedef {import('./flow-set.js').Flow} Flow */
@@ -41,7 +41,7 @@ export function checkFlow(type, flow, env) {
   const fault = (source, suffix, rule, message) =>
     faults.push({ file: source.file, path: source.path + suffix, rule, message });
   const hasStatus = (status) => Object.hasOwn(flow.statuses, status);
-  const notStatus = (status) => `'${status}' is not a status of the item type '${type}'`;
+  const notStatus = (status) => notStatusOf(type, status);
 
   // 1. arrows (D-26, D-27), and 2. the statuses they set (D-45).
   for (const node of Object.values(flow.nodes)) {
@@ -68,16 +68,8 @@ export function checkFlow(type, flow, env) {
   }
 
   // 5. properties (D-40).
-  for (const [name, expr] of Object.entries(flow.properties)) {
-    for (const literal of new Set(statusLiterals(env.parse(expr).ast))) {
-      if (!hasStatus(literal))
-        fault(
-          flow.source,
-          `/properties/${pointerToken(name)}`,
-          'property',
-          `compares status with ${notStatus(literal)}`,
-        );
-    }
+  for (const { name, message } of propertyFaults(type, flow.properties, hasStatus, env)) {
+    fault(flow.source, `/properties/${pointerToken(name)}`, 'property', message);
   }
   return faults;
 }

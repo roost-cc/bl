@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, symlinkSync
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
-import { fixture, load } from '../test/helpers/config-fixture.js';
+import { fixture, itemStatusLines, load, OPEN_CLOSED_LINES } from '../test/helpers/config-fixture.js';
 import { _hooks } from '../lib/atomic-write.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
@@ -17,6 +17,7 @@ import { StoreCheckError, storeWrite } from './write.js';
 
 const STORY = [
   'dir: stories',
+  itemStatusLines('story').trimEnd(),
   'sections:',
   '  - name: Summary',
   '    required: true',
@@ -58,7 +59,7 @@ function backlog(files = {}) {
   const all = {
     'backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n  T: task\n',
     'config/items/story.yaml': STORY,
-    'config/items/task.yaml': 'dir: tasks\n',
+    'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}`,
     '.gitignore': '.bl/\n',
     ...storyFiles('stories/S1-one', 'One'),
     ...storyFiles('stories/S2-two', 'Two'),
@@ -1162,8 +1163,8 @@ const GRAPH_FILES = {
     '  - { name: epics, types: [epic], min: 0, max: 2 }',
     '',
   ].join('\n')}`,
-  'config/items/feature.yaml': 'dir: features\n',
-  'config/items/epic.yaml': 'dir: epics\n',
+  'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}`,
+  'config/items/epic.yaml': `dir: epics\n${OPEN_CLOSED_LINES}`,
   'features/F1-one/index.md': '# One\n',
   'features/F2-two/index.md': '# Two\n',
   'epics/E1-one/index.md': '# One\n',
@@ -1385,13 +1386,14 @@ const RULE_FILES = {
   ...GRAPH_FILES,
   'config/items/feature.yaml': [
     'dir: features',
+    itemStatusLines('feature').trimEnd(),
     'parents:',
     '  - { name: epic, types: [epic], min: 0, max: 1 }',
     'child_limits:',
     '  - { types: [story], max: 1 }',
     '',
   ].join('\n'),
-  'config/items/epic.yaml': 'dir: epics\nparents:\n  - { name: within, types: [feature], min: 1, max: 1 }\n',
+  'config/items/epic.yaml': `dir: epics\n${OPEN_CLOSED_LINES}parents:\n  - { name: within, types: [feature], min: 1, max: 1 }\n`,
 };
 
 /**

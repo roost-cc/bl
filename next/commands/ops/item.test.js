@@ -11,6 +11,7 @@ import { dirname, join } from 'path';
 import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import { itemDir } from '../../store/items.js';
+import { itemStatusLines } from '../../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
 import { git } from '../../test/helpers/git.js';
@@ -25,7 +26,7 @@ const OPEN = { status: 'draft', run: 'idle' };
 const DONE = { status: 'done', run: 'idle' };
 
 const STORY = `dir: stories
-sections:
+${itemStatusLines('story')}sections:
   - { name: Summary, purpose: What the story does., required: true }
   - { name: Acceptance Criteria, required: true }
   - { name: Notes, initial: None. }

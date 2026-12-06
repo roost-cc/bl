@@ -3,7 +3,7 @@
 // dependency graphs, and items made through `storeWrite`.
 import { parse, stringify } from 'yaml';
 import { git, initRepo } from './git.js';
-import { fixture, load } from './config-fixture.js';
+import { fixture, itemStatusLines, load } from './config-fixture.js';
 import { UTOP, UTOP_STEPS } from './flow-fixture.js';
 import { buildFlowSet } from '../../engine/flow-set.js';
 import { storeWrite } from '../../store/write.js';
@@ -33,9 +33,9 @@ const FILES = {
     '  - { name: dependency, engine: dependency, nodes: [feature, story, task] }',
     '',
   ].join('\n'),
-  'config/items/feature.yaml': 'dir: features\n',
-  'config/items/story.yaml': 'dir: stories\nparents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n',
-  'config/items/task.yaml': 'dir: tasks\nparents:\n  - { name: parent, types: [feature, story], min: 0, max: 1 }\n',
+  'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}`,
+  'config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}parents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n`,
+  'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}parents:\n  - { name: parent, types: [feature, story], min: 0, max: 1 }\n`,
   '.gitignore': '.bl/\n',
 };
 
