@@ -5,11 +5,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { force } from '../commands/ops/force.js';
 import { ConfigurationFaults } from '../config/check.js';
 import { ensureLockDir, sessionLockPath } from '../lib/lock.js';
 import { STEPS } from '../steps/index.js';
 import { existingItem, itemDir } from '../store/items.js';
+import { now, storeWrite } from '../store/write.js';
 import { fixtureText } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
@@ -524,7 +524,12 @@ test('openSession_records_nothing_on_an_item_closed_during_the_session: after bl
         recordOutcome(w, id, 'hold', /** @type {string} */ (logged)),
       );
     }
-    await force.run({ id, path: '/status', value: 'done' }, ctx);
+    // What `bl force <id> /status done` writes (`commands/ops/force.js`): the state and a force entry.
+    await storeWrite(ctx, { message: `${id}: force /status (bl force)` }, (w) => {
+      w.state(id, { ...stateAt(ctx, id), status: 'done' });
+      const force = { event: 'force', path: '/status', from: 'draft', to: 'done', status: 'done' };
+      w.log(id, { at: now(), ...force, by: 'operator', note: '' });
+    });
     const closedAt = headOf(ctx);
     const stored = stateAt(ctx, id);
     session.term.write(`${answer}\r`);
