@@ -34,7 +34,8 @@
  * `env -S` splits its string into the command's words.
  *
  * A `cd-git` hit is rewritten, not denied, when the command is only
- * `cd <dir>` and then git commands (`rewriteCdGit`): each git command, also
+ * `cd <dir>` and then git commands, with at most a filter such as `head -5`
+ * after a pipe (`rewriteCdGit`): each git command, also
  * one after a pipe, becomes `git -C <dir> …` with `<dir>` absolute, and the
  * hook returns that command as
  * `updatedInput` with no permission decision. Claude Code then checks the
@@ -761,6 +762,23 @@ function redirectsRelative({ words, raw }) {
   });
 }
 
+/**
+ * The commands that `rewriteCdGit` keeps after a pipe: filters of their
+ * stdin, which open no file when they have options only. `sort` is not one:
+ * `sort -o<file>` writes a file.
+ */
+const PIPE_FILTERS = new Set(['cat', 'head', 'tail', 'uniq', 'wc']);
+
+/**
+ * True when `seg` is a command of `PIPE_FILTERS` with options only (no `--`,
+ * no `--opt=value`), so it reads its stdin and no file of the directory.
+ * @param {{ words: string[], raw: string[] }} seg
+ */
+function isPipeFilter({ words, raw }) {
+  const [name, ...args] = withoutRedirects(words, raw);
+  return PIPE_FILTERS.has(name) && args.every((w) => w.startsWith('-') && w !== '--' && !w.includes('='));
+}
+
 /** The separators between the git commands that `rewriteCdGit` keeps, as it writes them. */
 const REWRITE_SEPARATORS = Object.freeze({
   '&&': ' && ',
@@ -774,8 +792,9 @@ const REWRITE_SEPARATORS = Object.freeze({
 /**
  * `cd <dir>` and then only git commands, rewritten with `git -C <dir>` for
  * each git command and no `cd`, or null when the command has another shape.
- * A git command after a pipe gets `-C` too; another command after a pipe
- * (`git log | head`) stays as it is. `<dir>` is
+ * A git command after a pipe gets `-C` too; a filter after a pipe that opens
+ * no file (`git log | head -5`, `isPipeFilter`) stays as it is, and any other
+ * command after a pipe gives null. `<dir>` is
  * written absolute (resolved against `cwd`) as a shell word, because the
  * allow rules `git -C <dir>` name absolute directories. Null for a `cd` that
  * the guard cannot follow (an option, `-`, `~`, a `$`, an unquoted glob or
@@ -810,7 +829,7 @@ export function rewriteCdGit(command, cwd) {
   for (const [k, seg] of rest.entries()) {
     const pipeTail = ['|', '|&'].includes((k === 0 ? cd : rest[k - 1]).sep);
     const isGit = seg.raw[0] === 'git';
-    if (seg.words.length === 0 || (!pipeTail && !isGit) || redirectsRelative(seg)) return null;
+    if (seg.words.length === 0 || !(isGit || (pipeTail && isPipeFilter(seg))) || redirectsRelative(seg)) return null;
     // The shell expands an unquoted glob in its own directory, which the dropped cd would have moved.
     if (seg.raw.some((w) => /[*?[]/.test(unquoted(w)))) return null;
     out += (isGit ? ['git', '-C', target, ...seg.raw.slice(1)] : seg.raw).join(' ');

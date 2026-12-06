@@ -332,6 +332,26 @@ const REWRITE_CASES = [
   [`cd ${W} && git status |& git log`, '/tmp', `git -C ${W} status |& git -C ${W} log`],
   [`cd ${W} && git log | head | git apply`, '/tmp', `git -C ${W} log | head | git -C ${W} apply`],
   [`cd ${W} && git log |`, '/tmp', null], // an empty pipe tail
+  // After a pipe, only a filter with options only stays: any other command would open its files in the wrong directory.
+  ...['head -5', 'head -n5 -q', 'tail -n3', 'wc -l', 'cat', 'uniq -c', 'cat -', 'head -5 2>&1'].flatMap((filter) => [
+    [`cd ${W} && git log | ${filter}`, '/tmp', `git -C ${W} log | ${filter}`],
+    [`cd ${W} && git log |& ${filter}`, '/tmp', `git -C ${W} log |& ${filter}`],
+  ]),
+  ...[
+    'xargs rm',
+    'xargs wc -l',
+    'tee out.txt',
+    'wc -l a.md',
+    "sh -c 'rm x'",
+    'sort',
+    'head -- a.md',
+    'wc --files0-from=list',
+    'wc --files0-from list',
+    'head -n 5',
+  ].flatMap((tail) => [
+    [`cd ${W} && git ls-files -o | ${tail}`, '/tmp', null],
+    [`cd ${W} && git ls-files -o |& ${tail}`, '/tmp', null],
+  ]),
   [`cd ${W} && git status || git stash list`, '/tmp', `git -C ${W} status || git -C ${W} stash list`],
   [`cd ${W} && git status;`, '/tmp', `git -C ${W} status`],
   [`cd ${W} && git status\n`, '/tmp', `git -C ${W} status`],
