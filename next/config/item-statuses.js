@@ -31,24 +31,6 @@ import { pointerToken } from './files.js';
 export const notStatus = (type, status) => `'${status}' is not a status of the item type '${type}'`;
 
 /**
- * Each property of `properties` that compares `status` with a literal that is
- * not a status of the item type `type` (D-40): its name and the message, once
- * per literal.
- * @param {string} type
- * @param {Record<string, string>} properties  property name → its CEL condition
- * @param {(status: string) => boolean} hasStatus
- * @param {import('@marcbachmann/cel-js').Environment} env  the environment that parses the conditions
- * @returns {{ name: string, message: string }[]}
- */
-function propertyFaults(type, properties, hasStatus, env) {
-  return Object.entries(properties).flatMap(([name, expr]) =>
-    [...new Set(statusLiterals(env.parse(expr).ast))]
-      .filter((literal) => !hasStatus(literal))
-      .map((literal) => ({ name, message: `compares status with ${notStatus(type, literal)}` })),
-  );
-}
-
-/**
  * The faults of the statuses of every item definition, each at the JSON
  * pointer of the value in the file that writes it.
  * @param {Configuration} config  a configuration that has loaded, so each definition has its shape
@@ -72,8 +54,13 @@ export function itemStatusFaults(config) {
       ...(statuses.open.includes(initial)
         ? []
         : [fault('/initial', 'initial', `initial '${initial}' is not an open status of the item type '${type}'`)]),
-      ...propertyFaults(type, properties, (status) => all.has(status), env).map((f) =>
-        fault(`/properties/${pointerToken(f.name)}`, 'property', f.message),
+      // A property that compares `status` with a literal that is not a status of the type (D-40), once per literal.
+      ...Object.entries(/** @type {Record<string, string>} */ (properties)).flatMap(([name, expr]) =>
+        [...new Set(statusLiterals(env.parse(expr).ast))]
+          .filter((literal) => !all.has(literal))
+          .map((literal) =>
+            fault(`/properties/${pointerToken(name)}`, 'property', `compares status with ${notStatus(type, literal)}`),
+          ),
       ),
     ];
   });
