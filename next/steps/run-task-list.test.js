@@ -204,6 +204,14 @@ test('run_task_list_rechecks_list_before_each_tick_and_success: an edit of the l
       ['x'],
     ],
     [
+      'a setup block added',
+      (/** @type {string} */ o) => [echo(o, 1), echo(o, 2)],
+      (/** @type {string} */ o) => [`${FENCE}sh\nexport A=1\n${FENCE}\n`, echo(o, 1), echo(o, 2)],
+      'success',
+      ['1', '1', '2'],
+      ['x', 'x'],
+    ],
+    [
       'an item added after the last',
       (/** @type {string} */ o) => [echo(o, 1)],
       (/** @type {string} */ o) => [echo(o, 1), echo(o, 3)],
