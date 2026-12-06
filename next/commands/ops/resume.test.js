@@ -187,8 +187,6 @@ const WITH_UTOP_STEPS = join(import.meta.dirname, '..', '..', 'test', 'helpers',
 const TASK_FLOW = [
   'flows:',
   '  task:',
-  '    initial: draft',
-  '    statuses: { draft: {}, done: {}, superseded: {} }',
   '    entries:',
   '      run: { from: [draft], start: hold }',
   '    steps:',

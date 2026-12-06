@@ -381,8 +381,6 @@ test('an entry command needs the id, suggests its options, and runs the entry wi
  */
 function entryArgLines(story, task = {}) {
   const flow = (/** @type {Record<string, object>} */ args) => ({
-    initial: 'draft',
-    statuses: { draft: {} },
     entries: { fix: { from: ['draft'], start: 'fix', args } },
     steps: { fix: { success: 'stop', failure: 'stop' } },
   });

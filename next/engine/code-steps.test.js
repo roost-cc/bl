@@ -27,8 +27,6 @@ const taskFlow = (/** @type {string} */ box, type = 'task') =>
   [
     'flows:',
     `  ${type}:`,
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {}, superseded: {} }',
     '    entries:',
     '      run: { from: [draft], start: first }',
     '    steps:',
@@ -387,8 +385,6 @@ const notifyFlow = (/** @type {string} */ box) =>
   [
     'flows:',
     '  task:',
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {}, superseded: {} }',
     '    entries:',
     '      run: { from: [draft], start: self_round_cap }',
     '    steps:',
@@ -463,8 +459,6 @@ const prepareFlow = (/** @type {string} */ box) =>
   [
     'flows:',
     '  story:',
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {} }',
     '    entries:',
     '      run: { from: [draft], start: first }',
     '    steps:',
@@ -501,8 +495,6 @@ test('bl-next run on a loose story goes from prepare through an agent session an
   const flow = [
     'flows:',
     '  story:',
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {} }',
     '    entries:',
     '      run: { from: [draft], start: first }',
     '    steps:',
@@ -549,8 +541,6 @@ test('bl-next run on a loose story goes from prepare through join to merge, and 
   const flow = [
     'flows:',
     '  story:',
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {} }',
     '    entries:',
     '      run: { from: [draft], start: first }',
     '    steps:',
@@ -588,8 +578,6 @@ test('bl-next run starts a cleanup box on a story whose worktree is gone, and th
   const flow = [
     'flows:',
     '  story:',
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {} }',
     '    entries:',
     '      run: { from: [draft], start: first }',
     '    steps:',

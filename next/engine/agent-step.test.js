@@ -34,8 +34,6 @@ const taskFlow = (/** @type {string} */ args) =>
   [
     'flows:',
     '  task:',
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {}, superseded: {} }',
     '    entries:',
     '      run: { from: [draft], start: first }',
     '    steps:',
@@ -1279,8 +1277,6 @@ function plainFix() {
 const FIX_THEN_SECOND = [
   'flows:',
   '  task:',
-  '    initial: draft',
-  '    statuses: { draft: {}, done: {}, superseded: {} }',
   '    entries:',
   '      run: { from: [draft], start: fix }',
   '    steps:',

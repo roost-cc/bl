@@ -12,8 +12,8 @@
  *   - a property that compares `status` with a literal that is not a status
  *     of the type (D-40).
  *
- * `notStatus` and `propertyFaults` are the message and the property check
- * that the flow set's own check (`engine/derive.js`, `checkFlow`) shares.
+ * `notStatus` is the message that the flow set's check (`engine/derive.js`,
+ * `checkFlow`) and the store check (`store/write.js`) share.
  */
 
 import { attribute } from './check.js';
@@ -40,7 +40,7 @@ export const notStatus = (type, status) => `'${status}' is not a status of the i
  * @param {import('@marcbachmann/cel-js').Environment} env  the environment that parses the conditions
  * @returns {{ name: string, message: string }[]}
  */
-export function propertyFaults(type, properties, hasStatus, env) {
+function propertyFaults(type, properties, hasStatus, env) {
   return Object.entries(properties).flatMap(([name, expr]) =>
     [...new Set(statusLiterals(env.parse(expr).ast))]
       .filter((literal) => !hasStatus(literal))

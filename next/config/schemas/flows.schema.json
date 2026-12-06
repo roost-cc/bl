@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "A file of the flow set, config/flows/<name>.yaml",
-  "description": "One file of the flow set (flow-config.md, \"Flow files\", D-25; F-139 D3). Each file holds flows, subflows, defined steps, step gates and the flow set's settings; `bl` checks the files together as one set after this shape check (F-139 D4, D5). Only the shop writes the flow set (D-85). Each name matches `^[^_/][^/]*$`: a name that starts with `_` is reserved (D-44), and `/` joins box paths (D-37). The `cel` keyword marks each gate condition, each `after` entry and each property, so the load compiles them.",
+  "description": "One file of the flow set (flow-config.md, \"Flow files\", D-25; F-139 D3). Each file holds flows, subflows, defined steps, step gates and the flow set's settings; `bl` checks the files together as one set after this shape check (F-139 D4, D5). Only the shop writes the flow set (D-85). Each name matches `^[^_/][^/]*$`: a name that starts with `_` is reserved (D-44), and `/` joins box paths (D-37). The `cel` keyword marks each gate condition and each `after` entry, so the load compiles them.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -49,12 +49,11 @@
     "Flow": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["initial"],
+      "description": "How an item of the type moves between the statuses that its item definition gives (config/items/<type>.yaml; items.md, \"Statuses of an item type\", D-767, D-768). The item definition gives `initial`, the statuses and the status properties.",
       "properties": {
-        "initial": { "type": "string", "description": "The status of a new item." },
         "statuses": {
           "type": "object",
-          "description": "Status name → its properties.",
+          "description": "Status name → its status gate. A status with no gate is not written (flow-config.md, \"Where gates are written\").",
           "propertyNames": { "$ref": "#/$defs/Name" },
           "additionalProperties": {
             "type": "object",
@@ -65,17 +64,6 @@
                 "description": "The status gate: each entry holds before the item enters the status (D-38)."
               }
             }
-          }
-        },
-        "properties": {
-          "type": "object",
-          "description": "The status properties as conditions over the record (statuses.md, \"Status properties\", D-64). `closed` is derived from the flow, so no flow writes it.",
-          "additionalProperties": false,
-          "properties": {
-            "in_scope": { "$ref": "#/$defs/Condition" },
-            "ready": { "$ref": "#/$defs/Condition" },
-            "approved": { "$ref": "#/$defs/Condition" },
-            "started": { "$ref": "#/$defs/Condition" }
           }
         },
         "entries": {

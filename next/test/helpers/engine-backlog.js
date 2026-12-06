@@ -33,6 +33,8 @@ const FILES = {
     '  - { name: dependency, engine: dependency, nodes: [feature, story, task] }',
     '',
   ].join('\n'),
+  // The uTop flow set has a batch flow, and every flow needs its type's item definition (F-191 D2).
+  'config/items/batch.yaml': `dir: batches\n${itemStatusLines('batch')}`,
   'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}`,
   'config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}parents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n`,
   'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}parents:\n  - { name: parent, types: [feature, story], min: 0, max: 1 }\n`,

@@ -29,8 +29,6 @@ const taskFlow = (/** @type {string} */ list) =>
   [
     'flows:',
     '  task:',
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {}, superseded: {} }',
     '    entries:',
     '      run: { from: [draft], start: hold }',
     '    steps:',
@@ -52,8 +50,6 @@ const FIXED = 'title == "Fixed"';
 const GATED_FLOW = [
   'flows:',
   '  task:',
-  '    initial: draft',
-  '    statuses: { draft: {}, ready: {}, done: {}, superseded: {} }',
   '    entries:',
   '      run: { from: [draft], start: hold }',
   '    steps:',
@@ -163,12 +159,10 @@ test('with no terminal, openSession throws how to end the wait and writes nothin
 const TWO_BOXES_FLOW = [
   'flows:',
   '  task:',
-  '    initial: draft',
-  '    statuses: { draft: {}, done: {}, superseded: {} }',
   '    entries:',
   '      run: { from: [draft], start: hold }',
   '    steps:',
-  '      hold: { use: session_step, success: { status: done, next: again }, failure: { status: superseded, next: stop } }',
+  '      hold: { use: session_step, success: { next: again }, failure: { status: superseded, next: stop } }',
   '      again: { use: session_step, success: { next: stop }, failure: { next: stop } }',
   'defined_steps:',
   '  session_step: { use: wait, with: { agents: [replay], prompt: work.md, schema: implement.json } }',
@@ -409,8 +403,6 @@ const withoutAt = (/** @type {any} */ given) => ({
 const LOOP_FLOW = [
   'flows:',
   '  task:',
-  '    initial: draft',
-  '    statuses: { draft: {}, done: {}, superseded: {} }',
   '    entries:',
   '      run: { from: [draft], start: hold }',
   '    steps:',

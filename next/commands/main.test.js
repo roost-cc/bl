@@ -297,15 +297,17 @@ test('bl-next fails with the inner message when a {{#bl}} command fails', async 
   assert.equal(stdout, '');
 });
 
+/** The story's item definition, which a flow's statuses come from (F-191 D2). */
+const STORY_ITEM = { 'backlog/config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}` };
+
 test('bl-next exits 1 on two entry options with one dest, at the second, and runs no command', async () => {
   const files = {
     'backlog/backlog.yaml': BACKLOG,
     'backlog/config/commands.yaml': FIXTURE_COMMANDS,
+    ...STORY_ITEM,
     'backlog/config/flows/story.yaml': [
       'flows:',
       '  story:',
-      '    initial: draft',
-      '    statuses: { draft: {} }',
       '    entries:',
       "      fix: { from: [draft], start: work, args: { '--a': { dest: shared }, '--b': { dest: shared } } }",
       '    steps:',
@@ -326,15 +328,10 @@ test('bl-next exits 1 on a flow set with a missing arrow, with the fault on stde
   const files = {
     'backlog/backlog.yaml': BACKLOG,
     'backlog/config/commands.yaml': FIXTURE_COMMANDS,
-    'backlog/config/flows/story.yaml': [
-      'flows:',
-      '  story:',
-      '    initial: draft',
-      '    statuses: { draft: {} }',
-      '    steps:',
-      '      work: { success: stop }',
-      '',
-    ].join('\n'),
+    ...STORY_ITEM,
+    'backlog/config/flows/story.yaml': ['flows:', '  story:', '    steps:', '      work: { success: stop }', ''].join(
+      '\n',
+    ),
   };
   const { status, stdout, stderr } = await runBlNext(files, { bin: WITH_FIXTURE_OPS, argv: ['story', 'S-1'] });
   assert.equal(
@@ -829,15 +826,8 @@ const SHOP = `${BACKLOG}plugin_registry: { steps: { tag_release: { command: 'tag
 const shopFiles = (/** @type {string} */ box) => ({
   'backlog/backlog.yaml': SHOP,
   'backlog/config/commands.yaml': `${FIXTURE_COMMANDS}catalogue:\n  op: catalogue\n  help: list the steps\n`,
-  'backlog/config/flows/story.yaml': [
-    'flows:',
-    '  story:',
-    '    initial: draft',
-    '    statuses: { draft: {} }',
-    '    steps:',
-    `      tag: ${box}`,
-    '',
-  ].join('\n'),
+  ...STORY_ITEM,
+  'backlog/config/flows/story.yaml': ['flows:', '  story:', '    steps:', `      tag: ${box}`, ''].join('\n'),
 });
 
 const ARROWS = 'success: stop, failure: stop';
@@ -900,6 +890,7 @@ test('bl-next exits 1 on a rank box when backlog.yaml has no graph of the engine
   const files = {
     'backlog/backlog.yaml': BACKLOG,
     'backlog/config/commands.yaml': ENTRIES,
+    ...STORY_ITEM,
     'backlog/config/flows/story.yaml': shopFiles('{ use: rank, with: { at: last }, success: stop }')[
       'backlog/config/flows/story.yaml'
     ],
@@ -935,6 +926,7 @@ const REPLAY_AGENTS = 'replay: { adapter: replay }\nreplay-x: { adapter: replay,
 const sessionBoxFiles = (box, agents = REPLAY_AGENTS) => ({
   'backlog/backlog.yaml': BACKLOG,
   'backlog/config/commands.yaml': ENTRIES,
+  ...STORY_ITEM,
   'backlog/config/flows/story.yaml': shopFiles(box)['backlog/config/flows/story.yaml'],
   'backlog/config/agents.yaml': agents,
   'backlog/config/prompts/work.md': 'Work {{item_id}}\n',
