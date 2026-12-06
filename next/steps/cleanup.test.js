@@ -569,6 +569,36 @@ test('cleanup_keeps_branch_checked_out_in_a_worktree: a branch that a worktree h
   }
 });
 
+test('cleanup_writes_no_ref_between_lookup_and_delete: only reads run between a branch lookup and its delete, and the delete names the looked-up tip', async () => {
+  const b = await cutBacklog(['web']);
+  const tip = git(b.origins.web.path, 'rev-parse', b.branch);
+  const ref = `refs/heads/${b.branch}`;
+  // A fake git that logs the arguments of each command, then runs the real git.
+  const bin = mkTempDir('bl-git-log-');
+  const log = join(bin, 'log');
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\nexec ${JSON.stringify(REAL_GIT)} "$@"\n`,
+    { mode: 0o755 },
+  );
+  assert.equal(await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => runCleanup(b)), 'success');
+  const commands = readFileSync(log, 'utf8').trim().split('\n');
+  /** The git commands that read refs and write none. */
+  const reads = ['worktree list', 'rev-parse', 'ls-remote', 'for-each-ref', 'config --local --name-only --list'];
+  /** @type {Array<[string, string, string]>} the branch, its lookup, and its delete with the looked-up tip */
+  const pairs = [
+    ['origin', `ls-remote --heads origin ${ref}`, `push --force-with-lease=${ref}:${tip} origin --delete ${b.branch}`],
+    ['local', `rev-parse -q --verify ${ref}`, `update-ref -d ${ref} ${tip}`],
+  ];
+  for (const [name, lookup, remove] of pairs) {
+    const from = commands.indexOf(lookup);
+    const to = commands.indexOf(remove);
+    assert.ok(from >= 0 && to > from, `${name}: the lookup runs, then the delete with the looked-up tip`);
+    const between = commands.slice(from + 1, to).filter((c) => !reads.some((r) => c.startsWith(r)));
+    assert.deepEqual(between, [], `${name}: no command between the lookup and the delete writes a ref`);
+  }
+});
+
 test('is_worktree_git_failure_keeps_live_worktree and cleanup_crashes_when_local_branch_lookup_fails: a failed git probe is a crash, never an absence', async () => {
   /** @type {Array<[string, string, RegExp]>} the case, the PATH of the run, and its crash */
   const cases = [
