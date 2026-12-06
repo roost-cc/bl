@@ -29,10 +29,10 @@
       "description": "The status properties as conditions over the record (statuses.md, \"Status properties\", D-64, D-769). A property that the definition leaves out matches no status. `closed` is the `closed` list, so no definition writes it.",
       "additionalProperties": false,
       "properties": {
-        "in_scope": { "$ref": "#/$defs/Condition" },
-        "ready": { "$ref": "#/$defs/Condition" },
-        "approved": { "$ref": "#/$defs/Condition" },
-        "started": { "$ref": "#/$defs/Condition" }
+        "in_scope": { "$ref": "flows.schema.json#/$defs/Condition" },
+        "ready": { "$ref": "flows.schema.json#/$defs/Condition" },
+        "approved": { "$ref": "flows.schema.json#/$defs/Condition" },
+        "started": { "$ref": "flows.schema.json#/$defs/Condition" }
       }
     },
     "dir": {
@@ -129,9 +129,8 @@
     "Statuses": {
       "type": "array",
       "uniqueItems": true,
-      "description": "Status names. A name matches `^[^_/][^/]*$`, as a flow's names do (flows.schema.json, `Name`).",
-      "items": { "type": "string", "pattern": "^[^_/][^/]*$" }
-    },
-    "Condition": { "type": "string", "cel": "bool" }
+      "description": "Status names, each a flow's `Name` (flows.schema.json).",
+      "items": { "$ref": "flows.schema.json#/$defs/Name" }
+    }
   }
 }

@@ -1,5 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "flows.schema.json",
   "title": "A file of the flow set, config/flows/<name>.yaml",
   "description": "One file of the flow set (flow-config.md, \"Flow files\", D-25; F-139 D3). Each file holds flows, subflows, defined steps, step gates and the flow set's settings; `bl` checks the files together as one set after this shape check (F-139 D4, D5). Only the shop writes the flow set (D-85). Each name matches `^[^_/][^/]*$`: a name that starts with `_` is reserved (D-44), and `/` joins box paths (D-37). The `cel` keyword marks each gate condition and each `after` entry, so the load compiles them.",
   "type": "object",
