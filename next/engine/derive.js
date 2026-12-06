@@ -17,60 +17,11 @@
  * and counts as present.
  */
 
+import { statusLiterals } from '../config/cel.js';
 import { pointerToken } from '../config/files.js';
 
 /** @typedef {import('../config/files.js').Fault} Fault */
 /** @typedef {import('./flow-set.js').Flow} Flow */
-
-/** A node of the parse tree of `@marcbachmann/cel-js` (`env.parse(expr).ast`). */
-/** @typedef {{ op: string, args: unknown }} CelNode */
-
-/** @type {(node: any) => boolean} the variable `status` */
-const isStatus = (node) => node?.op === 'id' && node.args === 'status';
-/** @type {(node: any) => boolean} a string literal */
-const isString = (node) => node?.op === 'value' && typeof node.args === 'string';
-
-/**
- * Each node of the parse tree `ast`, the root first, then the nodes in its
- * `args`, depth first. The status literals of a property (D-40) and the
- * `has_capacity()` call of a gate entry (`wake.js`, F-152 D3) are both found
- * by this walk.
- * @param {unknown} ast
- * @returns {Generator<CelNode>}
- */
-export function* celNodes(ast) {
-  if (Array.isArray(ast)) {
-    for (const node of ast) yield* celNodes(node);
-    return;
-  }
-  if (ast === null || typeof ast !== 'object') return;
-  const node = /** @type {CelNode} */ (ast);
-  yield node;
-  yield* celNodes(node.args);
-}
-
-/**
- * The string literals that `ast` compares `status` with: `status == "x"`,
- * `"x" != status` and `status in ["x", "y"]`, anywhere in the expression.
- * @param {unknown} ast
- * @returns {Generator<string>}
- */
-function* statusLiterals(ast) {
-  for (const node of celNodes(ast)) {
-    const [a, b] = Array.isArray(node.args) ? node.args : [];
-    if (node.op === '==' || node.op === '!=') {
-      for (const [x, y] of [
-        [a, b],
-        [b, a],
-      ]) {
-        if (isStatus(x) && isString(y)) yield y.args;
-      }
-    }
-    if (node.op === 'in' && isStatus(a) && b?.op === 'list') {
-      for (const item of b.args) if (isString(item)) yield item.args;
-    }
-  }
-}
 
 /**
  * The faults of the item type `type`'s flat flow (D5 steps 1, 2 and 5). A

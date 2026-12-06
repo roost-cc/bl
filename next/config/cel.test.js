@@ -7,7 +7,17 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import RECORD_SCHEMA from './schemas/record.schema.json' with { type: 'json' };
 import STATE_SCHEMA from './schemas/state.schema.json' with { type: 'json' };
 import FINDINGS_SCHEMA from './schemas/findings.schema.json' with { type: 'json' };
-import { bindCel, celEnvironment, celSelfTest, celTypeOf, fromCelValue, toCelValue, UNBOUND } from './cel.js';
+import {
+  bindCel,
+  celEnvironment,
+  celNodes,
+  celSelfTest,
+  celTypeOf,
+  fromCelValue,
+  statusLiterals,
+  toCelValue,
+  UNBOUND,
+} from './cel.js';
 
 /**
  * A plain-JSON record as the record schema gives it.
@@ -329,4 +339,23 @@ test('celSelfTest fails, naming the expression, when a registered class is remov
   assert.throws(() => celSelfTest({ predicates: {} }), {
     message: 'CEL self-test: counters.x.value < counters.x.threshold: Unsupported type: Counter',
   });
+});
+
+test('celNodes gives each node of a parse tree, the root first, depth first, with the calls inside a list', () => {
+  const env = celEnvironment({ predicates: {} });
+  const ops = [...celNodes(env.parse('has_capacity() && status in ["a", "b"]').ast)].map(({ op }) => op);
+  assert.deepEqual(ops, ['&&', 'call', 'in', 'id', 'list', 'value', 'value']);
+  const calls = [...celNodes(env.parse('[has_capacity()].size() > 0').ast)].filter(({ op }) => op === 'call');
+  assert.deepEqual(
+    calls.map(({ args }) => /** @type {unknown[]} */ (args)[0]),
+    ['has_capacity'],
+  );
+});
+
+test('statusLiterals gives each literal that status is compared with by ==, != or in, on either side', () => {
+  const env = celEnvironment({ predicates: {} });
+  const literals = (expr) => [...statusLiterals(env.parse(expr).ast)];
+  assert.deepEqual(literals('status == "a" || "b" != status'), ['a', 'b']);
+  assert.deepEqual(literals('status in ["c", "d"] && title == "e"'), ['c', 'd']);
+  assert.deepEqual(literals('title in ["f"]'), []);
 });
