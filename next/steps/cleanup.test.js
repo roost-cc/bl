@@ -8,7 +8,17 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'fs';
 import { join } from 'path';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
@@ -189,7 +199,12 @@ test('cleanup_reruns_stage_while_worktree_exists: after any failure, a second ru
   assert.equal(Object.hasOwn(stateOf(b), 'bases'), false);
 });
 
-test('cleanup_retry_finishes_after_partial_worktree_removal: a crash names the cause, and after the fix snapshot does not throw and cleanup succeeds', async () => {
+/** The crash of a `cleanup` that finds a path it does not own at the worktree of web in `b`. */
+const notOwned = (/** @type {any} */ b) =>
+  `web: ${b.worktree('web')} is not a worktree of ${b.origins.web.path}, so cleanup does not delete it. ` +
+  `If an earlier removal left it, delete it (rm -rf ${b.worktree('web')}); else move it. Then run bl resume.`;
+
+test('cleanup_retry_finishes_after_partial_worktree_removal: a crash names the cause, and after the fix snapshot does not throw and cleanup succeeds or names the command that deletes the directory', async () => {
   /**
    * The case, the partial state it makes in the worktree `wt` (it gives the undo, the operator's fix, or null
    * when the first run already succeeds), and what the first run's crash must name.
@@ -245,11 +260,93 @@ test('cleanup_retry_finishes_after_partial_worktree_removal: a crash names the c
     assert.deepEqual(snapshot(repoContexts({ ...b.ctx, id: b.id })), [
       { repo: 'web', head: null, status: '', content: '' },
     ]);
+    if (fix !== null) {
+      // git's record is gone, so the next run cannot tell the directory from one that replaced the worktree: its
+      // crash names the directory and the command that deletes it, and the operator runs that command.
+      await assert.rejects(runCleanup(b), { message: notOwned(b) }, name);
+      assert.ok(existsSync(wt), `${name}: the directory stays`);
+      rmSync(wt, { recursive: true });
+    }
     assert.equal(await runCleanup(b), 'success', name);
     assert.equal(existsSync(join(b.root, 'worktrees', b.branch)), false, `${name}: the unit directory is gone`);
     assert.deepEqual(branches(b, 'web'), { local: false, remote: false }, name);
     assert.equal(git(b.origins.web.path, 'worktree', 'list', '--porcelain').includes(b.branch), false, name);
     assert.equal(Object.hasOwn(stateOf(b), 'bases'), false, name);
+  }
+});
+
+test('cleanup_preserves_unowned_directory: cleanup deletes only its own worktree and what its removal left', async () => {
+  /**
+   * The case; what it does to the worktree `wt` of web in `b` before the run, and the PATH of the run; and
+   * whether cleanup owns what is at the path, so the run succeeds and deletes it.
+   * @type {Array<[string, (b: any, wt: string) => string, boolean]>}
+   */
+  const cases = [
+    ['an intact worktree', () => process.env.PATH ?? '', true],
+    [
+      'an absent path',
+      (b, wt) => {
+        git(b.origins.web.path, 'worktree', 'remove', wt);
+        return process.env.PATH ?? '';
+      },
+      true,
+    ],
+    [
+      // This run's removal deletes `.git`, then stops: git's record stays, and the directory is no worktree.
+      'a partial leftover of this run',
+      () =>
+        `${gitBefore('worktree', '[ "$2" != remove ] || { rm "$3/.git"; echo stopped >&2; exit 1; }')}:${process.env.PATH}`,
+      true,
+    ],
+    [
+      // An earlier removal stopped after it deleted `.git`: git's record still lists the directory.
+      'a partial leftover that git still records',
+      (b, wt) => {
+        rmSync(join(wt, '.git'));
+        return process.env.PATH ?? '';
+      },
+      true,
+    ],
+    [
+      'a directory that replaced the worktree',
+      (b, wt) => {
+        git(b.origins.web.path, 'worktree', 'remove', wt);
+        mkdirSync(wt);
+        writeFileSync(join(wt, 'unrelated'), 'data');
+        return process.env.PATH ?? '';
+      },
+      false,
+    ],
+    [
+      'a symlink that replaced the worktree',
+      (b, wt) => {
+        git(b.origins.web.path, 'worktree', 'remove', wt);
+        mkdirSync(join(b.root, 'elsewhere'));
+        writeFileSync(join(b.root, 'elsewhere', 'unrelated'), 'data');
+        symlinkSync(join(b.root, 'elsewhere'), wt);
+        return process.env.PATH ?? '';
+      },
+      false,
+    ],
+  ];
+  for (const [name, make, owned] of cases) {
+    const b = await cutBacklog(['web']);
+    const wt = b.worktree('web');
+    const path = make(b, wt);
+    if (owned) {
+      assert.equal(await withEnv({ PATH: path }, () => runCleanup(b)), 'success', name);
+      assert.equal(lstatSync(wt, { throwIfNoEntry: false }), undefined, `${name}: the path is gone`);
+      assert.equal(git(b.origins.web.path, 'worktree', 'list', '--porcelain').includes(b.branch), false, name);
+      assert.equal(Object.hasOwn(stateOf(b), 'bases'), false, name);
+      continue;
+    }
+    await assert.rejects(
+      withEnv({ PATH: path }, () => runCleanup(b)),
+      { message: notOwned(b) },
+      name,
+    );
+    assert.equal(readFileSync(join(wt, 'unrelated'), 'utf8'), 'data', `${name}: the path stays as it was`);
+    assert.deepEqual(stateOf(b).bases, { web: 'main' }, name);
   }
 });
 

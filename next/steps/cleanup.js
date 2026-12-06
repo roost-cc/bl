@@ -13,7 +13,11 @@
  *    worktree; when `--force` fails too, the crash gives both errors;
  * 2. deletes what a removal that failed or stopped partway left: a directory
  *    that git no longer takes for a worktree (its record or its `.git` file is
- *    gone). Then it prunes the repo's worktree records;
+ *    gone). It deletes only what it owns: what this run's removal left, or a
+ *    directory that git's record still lists (`isRecorded`). Anything else at
+ *    the path, such as a directory or a symlink that replaced the worktree, is a
+ *    crash that names the path, and it stays. Then it prunes the repo's
+ *    worktree records;
  * 3. removes the work unit's directory, `<worktrees>/<branch>`, when it is
  *    empty; a directory that is gone or not empty stays as it is;
  * 4. deletes the branch on `origin` when `origin` has it;
@@ -26,18 +30,19 @@
  *
  * - `success`: its only outcome.
  * - Crashes: a failed `bl.cleanup`, which leaves that worktree, a git
- *   command that fails, and a leftover directory that cannot be deleted
- *   (the message names the file and the cause). The item stays at the box, and `bl resume` runs it
+ *   command that fails, a leftover directory that cannot be deleted
+ *   (the message names the file and the cause), and a path that cleanup does
+ *   not own (the message names it and the command that deletes it). The item stays at the box, and `bl resume` runs it
  *   again after the cause is fixed: each part skips what is already gone, so
  *   a second run is safe (Decision A3).
  */
 
-import { rmdirSync, rmSync } from 'fs';
+import { lstatSync, rmdirSync, rmSync } from 'fs';
 import { dirname } from 'path';
 import { describeExit, git } from '../lib/child.js';
 import { runStageOrCrash } from './stage.js';
 import { commitState } from './state-fields.js';
-import { gitIn, gitYes, isWorktree } from './worktrees.js';
+import { gitIn, gitYes, isRecorded, isWorktree } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 
@@ -61,7 +66,9 @@ export const cleanup = Object.freeze({
   run: async (ctx) => {
     for (const context of ctx.repos) {
       const { repo, repo_path: main, worktree_path: worktree, branch } = context;
-      if (isWorktree(context)) {
+      // A worktree that this run removes: what its removal leaves at the path is cleanup's own.
+      const removes = isWorktree(context);
+      if (removes) {
         await runStageOrCrash(ctx, 'bl.cleanup', 'cleanup', [context]);
         const plain = git(main, ['worktree', 'remove', worktree]);
         // A plain removal can delete git's record and then fail: what it left is removed below.
@@ -74,10 +81,22 @@ export const cleanup = Object.freeze({
         }
       }
       // A removal that failed or stopped partway can leave the directory, which git no longer takes for a worktree.
-      try {
-        rmSync(worktree, { recursive: true, force: true });
-      } catch (error) {
-        throw new Error(`${repo}: remove what is left of the worktree: ${/** @type {Error} */ (error).message}`);
+      // cleanup deletes it only when it owns it: this run's removal left it, or git's record still lists it (an
+      // earlier removal stopped after it deleted `.git`). Anything else at the path stays.
+      if (lstatSync(worktree, { throwIfNoEntry: false })) {
+        const remove = `rm -rf ${worktree}`;
+        if (!removes && !isRecorded(context)) {
+          throw new Error(
+            `${repo}: ${worktree} is not a worktree of ${main}, so cleanup does not delete it. ` +
+              `If an earlier removal left it, delete it (${remove}); else move it. Then run bl resume.`,
+          );
+        }
+        try {
+          rmSync(worktree, { recursive: true, force: true });
+        } catch (error) {
+          const why = /** @type {Error} */ (error).message;
+          throw new Error(`${repo}: remove what is left of the worktree: ${why}. Fix the cause, or run ${remove}.`);
+        }
       }
       gitIn(repo, main, ['worktree', 'prune']);
       // The worktree is `<worktrees>/<branch>/<repo>` (`repoContext`): its parent is the unit's directory.
