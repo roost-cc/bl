@@ -5,7 +5,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { execFileSync } from 'child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { git as gitResult } from '../lib/child.js';
 import { readState } from '../store/item-json.js';
@@ -174,25 +175,57 @@ test('prepare_retries_failed_cleanup_before_reusing_worktree: a failed prepare l
       what,
     );
   }
+});
 
-  // The undo cannot delete the worktree's files: the crash says so, the branch it made still goes,
-  // and a retry does not use the files left (git dropped the worktree's record).
-  const b = await prepareBacklog();
+test('prepare_rollback_failure_reports_recovery_for_unrecorded_path: files that the undo cannot delete are named, with a command that works', async () => {
+  // A stage that leaves a file git cannot delete: git drops the worktree's record and leaves the files.
   const stuck = 'mkdir d && touch d/f && chmod 555 d && exit 1';
-  await assert.rejects(runPrepare(withStages(b, { 'bl.post-checkout': stuck })), (/** @type {Error} */ e) =>
-    e.message.startsWith(
-      'bl.post-checkout failed in web; and prepare could not undo, so the next prepare removes it first: web: git worktree remove',
-    ),
-  );
-  assert.equal(hasBranch(b, 'web'), false);
-  await assert.rejects(runPrepare(b), /^Error: web: git worktree add .*already exists/s);
-  chmodSync(join(b.worktree('web'), 'd'), 0o755);
-  rmSync(b.worktree('web'), { recursive: true });
-  const lines = logLines(b).length;
-  assert.deepEqual(await runPrepare(b), { result: 'success', state: { bases: { web: 'main' } } });
-  assert.deepEqual(logLines(b).slice(lines), ['pre web empty', 'post web files']);
-  // The worktree it added is unlocked once the step ends.
-  assert.ok(!git(b.origins.web.path, 'worktree', 'list', '--porcelain').includes('locked'));
+  /** Each case: the backlog, the prepare that fails and its retry, and the worktree whose files stay. */
+  const cases = {
+    'bl.post-checkout of the item': async () => {
+      const b = await prepareBacklog();
+      return { b, failing: withStages(b, { 'bl.post-checkout': stuck }), path: b.worktree('web'), repo: 'web' };
+    },
+    'bl.pre-checkout of the item': async () => {
+      const b = await prepareBacklog();
+      return { b, failing: withStages(b, { 'bl.pre-checkout': stuck }), path: b.worktree('web'), repo: 'web' };
+    },
+    'a later repo of the item': async () => {
+      const b = await prepareBacklog({ repos: ['api', 'web'] });
+      return { b, failing: withStages(b, { 'bl.post-checkout': stuck }, 'web'), path: b.worktree('web'), repo: 'web' };
+    },
+    "the parent's repo that a child's prepare cuts first": async () => {
+      const b = await prepareBacklog({ feature: ['web'] });
+      const path = b.itemOf(/** @type {string} */ (b.feature)).worktree('web');
+      return { b, failing: withStages(b, { 'bl.post-checkout': stuck }), path, repo: 'web' };
+    },
+  };
+  for (const [what, make] of Object.entries(cases)) {
+    const { b, failing, path, repo } = await make();
+    const repo_path = b.origins[repo].path;
+    const command = `chmod -R u+w ${path} && rm -rf ${path}`;
+    const stray =
+      `${path} is there, and git does not list it as a worktree of ${repo_path}: ` +
+      `delete it by hand (\`${command}\`), then run bl resume`;
+    const first = await runPrepare(failing).then(
+      () => assert.fail(`${what}: the first prepare succeeded`),
+      (/** @type {Error} */ e) => e.message,
+    );
+    assert.match(first, /; and prepare could not undo: web: git worktree remove /, what);
+    assert.ok(first.endsWith(stray), `${what}: ${first}`);
+    assert.equal(existsSync(path), true, what);
+    assert.equal(git(repo_path, 'worktree', 'list', '--porcelain').includes(`worktree ${path}`), false, what);
+
+    // The retry does not find the path through git: it names it again, with the same command.
+    await assert.rejects(runPrepare(b), (/** @type {Error} */ e) => e.message.endsWith(stray), what);
+    const recovery = /** @type {RegExpMatchArray} */ (stray.match(/`([^`]+)`/))[1];
+    execFileSync('sh', ['-c', recovery]);
+    assert.equal(existsSync(path), false, what);
+    assert.equal((await runPrepare(b)).result, 'success', what);
+    assert.equal(git(repo_path, 'worktree', 'list', '--porcelain').includes(`worktree ${path}`), true, what);
+    // The worktrees it added are unlocked once the step ends.
+    assert.equal(anyLocked(b, repo), false, what);
+  }
 });
 
 test('a worktree that a killed prepare left locked is removed, with the branch it made, and cut again', async () => {
