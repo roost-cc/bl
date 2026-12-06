@@ -14,7 +14,7 @@ import { RULES, checkCommand, commitTakesWholeIndex, rewriteCdGit, runHook } fro
 import { spawnSyncFiles } from '../lib/child-stdio.js';
 import { shellWord } from '../lib/shell-word.js';
 import { withEnv } from '../test/helpers/env.js';
-import { git, initRepo } from '../test/helpers/git.js';
+import { commitFile, git, initRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
 const HOOK = fileURLToPath(new URL('./bash-guard.js', import.meta.url));
@@ -411,6 +411,39 @@ for (const [cmd, cwd, expected] of REWRITE_CASES) {
   });
 }
 
+// The rewrite's invariant: the rewritten command reads and changes the same files as the original.
+test('rewriteCdGit: the rewritten command does on disk what the original does', () => {
+  const tails = [
+    "git add '*.md' && git status --short", // a quoted glob is git's pathspec
+    'git diff | git apply -R --check && git status --short', // a git command after a pipe
+    'git ls-files | head -1',
+    'git status --short |& cat',
+  ];
+  for (const tail of tails) {
+    const original = `cd ../w && ${tail}`;
+    const [before, after] = [false, true].map((rewrite) => {
+      // <root>/w: a repo with a changed doc.md and a new new.md; <root>/session, where the command starts: secret.md.
+      const root = mkTempDir('bl-bash-guard-disk-');
+      const w = join(root, 'w');
+      const session = join(root, 'session');
+      mkdirSync(w);
+      mkdirSync(session);
+      initRepo(w);
+      commitFile(w, 'doc.md', 'a\n', 'doc');
+      writeFileSync(join(w, 'doc.md'), 'b\n');
+      writeFileSync(join(w, 'new.md'), 'n\n');
+      initRepo(session);
+      writeFileSync(join(session, 'secret.md'), 's\n');
+      const command = rewrite ? rewriteCdGit(original, session) : original;
+      assert.equal(typeof command, 'string', original);
+      const r = spawnSyncFiles('bash', ['-c', String(command)], { cwd: session, encoding: 'utf8', stdio: 'pipe' });
+      return [r.status, r.stdout, r.stderr, git(w, 'status', '--short'), git(session, 'status', '--short')];
+    });
+    assert.equal(before[0], 0, original);
+    assert.deepEqual(after, before, original);
+  }
+});
+
 // Repository identity is the index a commit uses, read from disk, not where
 // the selected path sits (review 2026-10-15, round 2).
 function gitRepos() {
@@ -612,6 +645,24 @@ test('runHook rewrites cd-then-git with updatedInput and no decision', () => {
   assert.deepEqual(outputOf(b, payload(b)), expected(b));
   const none = guardBacklog({ rules: RULES.filter((r) => r !== 'cd-git') });
   assert.deepEqual(outputOf(none, payload(none)), expected(none));
+  // A git command after a pipe gets -C too, and a filter after a pipe stays.
+  const piped = {
+    tool_name: 'Bash',
+    cwd: b.backlog,
+    tool_input: { command: 'cd sub && git diff | git apply | head -5' },
+  };
+  const dir = `${b.backlog}/sub`;
+  assert.deepEqual(outputOf(b, piped), {
+    hookEventName: 'PreToolUse',
+    updatedInput: { command: `git -C ${dir} diff | git -C ${dir} apply | head -5` },
+  });
+});
+
+test('runHook: a command after a pipe that is no filter is not rewritten, and every rule it breaks denies it', () => {
+  const b = guardBacklog();
+  const message = (rules) => rules.map((r) => `${r}: in ${b.backlog} under ${b.roost}`).join('\n\n');
+  assert.equal(reasonOf(b, `cd ${W} && git log | docker exec x y`), message(['cd-git', 'docker']));
+  assert.equal(reasonOf(b, `cd ${W} && git ls-files -o | xargs rm`), message(['cd-git']));
 });
 
 test('runHook: a rule that the rewritten command breaks denies it', () => {
