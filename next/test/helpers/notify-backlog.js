@@ -13,13 +13,15 @@ export const channel = (/** @type {string} */ name, code = 0) =>
 /**
  * `engineBacklog` with `channels` as the top-level `bl.notify`, `alerts` as
  * `config/alerts.yaml` and `texts` as `config/templates/en.yaml`; a `texts`
- * of null writes no language file.
+ * of null writes no language file. `files` are more files, as `engineBacklog`
+ * takes them (for example an item definition).
  * @param {object} options
  * @param {Record<string, string>} [options.flows]  flow file name → YAML text
  * @param {Record<string, string>} options.channels  channel name → command YAML (`channel`)
  * @param {string} [options.alerts]
  * @param {string|null} [options.texts]
  * @param {Parameters<typeof engineBacklog>[2]} [options.catalogue]
+ * @param {Record<string, string>} [options.files]  path under the backlog → text
  */
 export function notifyBacklog({
   flows = {},
@@ -27,11 +29,16 @@ export function notifyBacklog({
   alerts = fixtureText('alerts.yaml'),
   texts = fixtureText('templates/en.yaml'),
   catalogue,
+  files = {},
 }) {
   const notify = Object.entries(channels).map(([name, command]) => `      ${name}: ${command}`);
   const registry = ['repos: {}', 'plugin_registry:', '  stages:', '    bl.notify:', ...notify, ''].join('\n');
-  const files = { 'config/alerts.yaml': alerts, ...(texts === null ? {} : { 'config/templates/en.yaml': texts }) };
-  return engineBacklog(flows, registry, catalogue, files);
+  const all = {
+    ...files,
+    'config/alerts.yaml': alerts,
+    ...(texts === null ? {} : { 'config/templates/en.yaml': texts }),
+  };
+  return engineBacklog(flows, registry, catalogue, all);
 }
 
 /** What the channel `name` wrote, or null when it did not run. */

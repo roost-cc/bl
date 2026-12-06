@@ -806,6 +806,34 @@ test('runFlow_step_note_comes_before_post_condition_notes, and a note of a box t
   assert.equal(logOf(ctx, id).at(-1).note, 'gave up');
 });
 
+test('runFlow_waiting_flow_end_keeps_the_newest_note: a flow_end at a wait box holds the notes of the newest box that had any (F-144 Decision A2)', async () => {
+  const rows = [
+    // [what, the plan of the boxes before the wait, the flow_end note]
+    [
+      'a noted failure, then a box with no note',
+      { implement: () => ({ outcome: 'failure', note: 'blocked' }) },
+      'blocked',
+    ],
+    ['no note', { implement: 'failure' }, undefined],
+    [
+      'a noted box after the noted failure',
+      {
+        implement: () => ({ outcome: 'failure', note: 'blocked' }),
+        notify_implement: () => ({ outcome: 'failure', note: 'not sent' }),
+      },
+      'not sent',
+    ],
+  ];
+  for (const [what, plan, note] of rows) {
+    const ctx = backlog();
+    const id = await story(ctx, { status: 'refined', run: 'idle' });
+    const { catalogue } = waitingSteps(/** @type {Record<string, any>} */ (plan));
+    const result = await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
+    assert.equal(result.ended, 'waiting: wait_implement', what);
+    assert.equal(logOf(ctx, id).at(-1).note, note, what);
+  }
+});
+
 test("runFlow_gives_step_evaluate: ctx.evaluate evaluates over the box's record as the gates do, and names the expression when it throws", async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle', counters: { r: { value: 2, threshold: 3 } } });
@@ -1245,7 +1273,7 @@ test('runFlow is refused, with no commit, while another process holds the item l
   try {
     const { catalogue, ran } = fakeSteps();
     await assert.rejects(runFlow(ctx, { id, by: 'operator', entry: 'close', catalogue }), {
-      message: new RegExp(`^${id}: another process \\(pid ${child.pid}\\) runs its flow`),
+      message: `${id}: process ${child.pid} runs or waits on this item; bl stop ${id} ends it`,
     });
     assert.deepEqual(ran, []);
     assert.equal(head(ctx), base);
@@ -1256,7 +1284,7 @@ test('runFlow is refused, with no commit, while another process holds the item l
 
 test('runFlow_removes_sigusr2_listener_when_lock_open_fails: a refused lock and a lock file that cannot be opened', async () => {
   for (const [what, hold, error] of /** @type {const} */ ([
-    ['another process holds it', (/** @type {string} */ path) => holdLockInChild(path), /another process/],
+    ['another process holds it', (/** @type {string} */ path) => holdLockInChild(path), /runs or waits on this item/],
     [
       'the lock path is a directory',
       async (/** @type {string} */ path) => void mkdirSync(path, { recursive: true }),
@@ -1669,7 +1697,7 @@ test('with waitForWake, a failing status gate commits gated: <to> and a flow_end
   });
   assert.deepEqual(eventsOf(ctx, id), ['flow_start', 'flow_end'], 'the flow_end is written at the suspend');
   await assert.rejects(resume(ctx, id, catalogue), {
-    message: new RegExp(`^${id}: another process \\(pid ${process.pid}\\)`),
+    message: `${id}: process ${process.pid} runs or waits on this item; bl stop ${id} ends it`,
   });
 
   await closeTask(ctx, task);

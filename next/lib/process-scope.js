@@ -153,7 +153,8 @@ export function scopedCommand(unit, command, args = []) {
  * when the command exits, though a process the step left still holds its
  * output file, so the cleanup that stops that process runs (seen at
  * implement: `bash -c 'setsid sleep 300 & exit 3'` with a piped stdout hung
- * a wait for the pipe to close).
+ * a wait for the pipe to close). The command history records `command args…`,
+ * not the `systemd-run` that execs it (`recordArgv`, `child.js`).
  *
  * @returns {(command: string, args: readonly string[], options?: object) =>
  *   ReturnType<typeof runLongChild>}
@@ -161,7 +162,7 @@ export function scopedCommand(unit, command, args = []) {
 export function scopedSpawn(unit) {
   return async (command, args, options) => {
     const s = scopedCommand(unit, command, args);
-    return runLongChild(s.command, s.args, options);
+    return runLongChild(s.command, s.args, { ...options, recordArgv: [command, ...args] });
   };
 }
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkValue } from '../../config/check.js';
-import { fixture, load } from '../../test/helpers/config-fixture.js';
+import { fixture, storeContext } from '../../test/helpers/config-fixture.js';
 import { canonical, changed, check, empty, kind, merge, names, schema } from './containment.js';
 
 /**
@@ -23,7 +23,7 @@ function context() {
     'config/items/epic.yaml': 'dir: epics\nparents:\n  - { name: within, types: [feature], min: 1, max: 1 }\n',
   };
   const dirs = fixture(Object.fromEntries(Object.entries(files).map(([path, text]) => [`backlog/${path}`, text])));
-  return { backlogDir: dirs.backlogDir, config: load(dirs) };
+  return storeContext(dirs);
 }
 
 test('the schema takes a child with id slots and list slots, and refuses other shapes', () => {

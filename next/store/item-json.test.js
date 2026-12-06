@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture, load } from '../test/helpers/config-fixture.js';
+import { fixture, storeContext } from '../test/helpers/config-fixture.js';
 import { checkAttributes, checkState, jsonText, parseJson, readAttributes, readState } from './item-json.js';
 import { itemDefinition, itemDir } from './items.js';
 
@@ -26,7 +26,7 @@ function backlog(files = {}) {
     'backlog/stories/S1-one/index.md': '# One\n',
     ...Object.fromEntries(Object.entries(files).map(([name, text]) => [`backlog/stories/S1-one/${name}`, text])),
   });
-  return { backlogDir: dirs.backlogDir, config: load(dirs) };
+  return storeContext(dirs);
 }
 
 /** The rule and path of each fault. */
@@ -253,7 +253,7 @@ test('checkAttributes_with_unknown_format_gives_a_fault_or_config_load_refuses_i
       'backlog/stories/S1-one/index.md': '# One\n',
       'backlog/stories/S1-one/attributes.json': '{ "due": "2026-01-01" }\n',
     });
-    const ctx = { backlogDir: dirs.backlogDir, config: load(dirs) };
+    const ctx = storeContext(dirs);
     const faults = checkAttributes({ due: '2026-01-01' }, itemDefinition(ctx, 'story'));
     assert.deepEqual(rules(faults), ['schema '], name);
     assert.match(faults[0].message, message, name);

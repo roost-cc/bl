@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
-import { fixture, load } from '../test/helpers/config-fixture.js';
+import { fixture, storeContext } from '../test/helpers/config-fixture.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import * as containment from './engines/containment.js';
 import * as rank from './engines/rank.js';
@@ -49,7 +49,7 @@ function context(graphsYaml = GRAPHS, files = {}) {
     ...files,
   };
   const dirs = fixture(Object.fromEntries(Object.entries(all).map(([path, text]) => [`backlog/${path}`, text])));
-  return { backlogDir: dirs.backlogDir, config: load(dirs) };
+  return storeContext(dirs);
 }
 
 test('the configured graphs come in backlog.yaml order, each with its file and its engine module', () => {

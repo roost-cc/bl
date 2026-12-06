@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { ConfigurationFaults } from '../config/check.js';
 import { STEPS } from '../steps/index.js';
 import { build, faultLines, step, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
+import { taskListSections } from './flow-set.js';
 
 /** A node's arrows without their sources: outcome → `{ status?, next }` or `null`. */
 const arrowsOf = (node) =>
@@ -838,4 +839,27 @@ test('buildFlowSet takes an entry option with sets and steps, and refuses a wron
   assert.deepEqual(faultLines(optionFlows(agent, { ...agent, help: 'another help' }), OPTION_STEPS), [
     "config/flows/task.yaml: /flows/task/entries/fix/args/--agent: args: the entry 'fix' declares --agent differently in story.yaml",
   ]);
+});
+
+test('taskListSections gives each type the sections its run_task_list nodes name, once each, in node order (F-144 D2)', () => {
+  assert.deepEqual(taskListSections(build(UTOP, UTOP_STEPS)), { task: ['Task List'] });
+  assert.deepEqual(taskListSections(build(BASE, BASE_STEPS)), {});
+
+  const SECTION = { type: 'object', required: ['section'], properties: { section: { type: 'string' } } };
+  const list = (section, next) => ({ use: 'run_task_list', with: { section }, success: next, failure: 'stop' });
+  const files = {
+    ...BASE,
+    'task.yaml': {
+      flows: {
+        task: {
+          initial: 'draft',
+          statuses: { draft: {} },
+          entries: { run: { from: ['draft'], start: 'first' } },
+          steps: { first: list('Steps', 'second'), second: list('Checks', 'third'), third: list('Steps', 'stop') },
+        },
+      },
+    },
+  };
+  const set = build(files, { ...BASE_STEPS, run_task_list: step(SECTION) });
+  assert.deepEqual(taskListSections(set), { task: ['Steps', 'Checks'] });
 });
