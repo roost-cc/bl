@@ -5,7 +5,7 @@ import { join } from 'path';
 import { test } from 'node:test';
 import { checkValue } from '../config/check.js';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
-import { fixture, load } from '../test/helpers/config-fixture.js';
+import { fixture, storeContext } from '../test/helpers/config-fixture.js';
 import { itemRepos, record, recordReader } from './record.js';
 import { digest, signedText } from './signatures.js';
 import USAGE_ENTRY_SCHEMA from './schemas/usage-entry.schema.json' with { type: 'json' };
@@ -64,7 +64,7 @@ const FILES = {
 function context(files = {}) {
   const all = { ...FILES, ...files };
   const dirs = fixture(Object.fromEntries(Object.entries(all).map(([path, text]) => [`backlog/${path}`, text])));
-  return { backlogDir: dirs.backlogDir, config: load(dirs) };
+  return storeContext(dirs);
 }
 
 /** The fields of Decision A1, in D7's order. */
@@ -325,7 +325,7 @@ function reposBacklog(attributes) {
       'T-1': { parent: 'F-1' },
     }),
   });
-  return { backlogDir: backlog.backlogDir, config: load(backlog) };
+  return storeContext(backlog);
 }
 
 test("itemRepos is the sorted union of the item's own repos and its children's, each once (F-143 D2)", () => {

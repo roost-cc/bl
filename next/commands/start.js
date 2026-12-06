@@ -21,7 +21,14 @@ import { ConfigurationFaults } from '../config/check.js';
 import { findBacklogRoot, operatorDir } from '../config/files.js';
 import { KINDS } from '../config/kinds.js';
 import { loadConfiguration } from '../config/load.js';
-import { buildFlowSet, checkAgentBoxes, checkRankGraph, shopSteps, STEPS } from '../engine/flow-set.js';
+import {
+  buildFlowSet,
+  checkAgentBoxes,
+  checkRankGraph,
+  shopSteps,
+  STEPS,
+  taskListSections,
+} from '../engine/flow-set.js';
 import { entryArgFaults, startFaults } from './dispatch.js';
 import { OPS } from './ops/index.js';
 
@@ -32,6 +39,8 @@ import { OPS } from './ops/index.js';
  * @property {import('../engine/flow-set.js').FlowSet} flowSet  the flow set
  * @property {Readonly<Record<string, import('../engine/flow-set.js').Step>>} catalogue  the code
  *   steps and the shop's
+ * @property {Record<string, string[]>} taskLists  each type's task-list sections, which the store
+ *   write checks (`taskListSections`, F-144 Decision A1)
  */
 
 /**
@@ -51,15 +60,16 @@ export function start({ ops = OPS, steps = STEPS } = {}) {
   // `steps.` name cannot clash with a code step's name.
   const catalogue = Object.freeze({ ...steps, ...shopSteps(config) });
   const flowSet = buildFlowSet(config, catalogue, backlogDir);
+  const taskLists = taskListSections(flowSet);
   // A rank box needs the rank graph (F-140 D8), and an agent box the names it gives (F-141 D5);
   // only the flow set says which boxes there are, and which entry options (F-152 D6).
   const boxFaults = [
-    ...checkRankGraph({ backlogDir, config }, flowSet),
+    ...checkRankGraph({ backlogDir, config, taskLists }, flowSet),
     ...checkAgentBoxes(config, flowSet),
     ...entryArgFaults(config, flowSet),
   ];
   if (boxFaults.length > 0) throw new ConfigurationFaults(boxFaults, backlogDir);
-  return { backlogDir, config, flowSet, catalogue };
+  return { backlogDir, config, flowSet, catalogue, taskLists };
 }
 
 /**

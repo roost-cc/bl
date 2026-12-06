@@ -4,8 +4,9 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, symlinkSync
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
-import { fixture, load } from '../test/helpers/config-fixture.js';
+import { fixture, storeContext } from '../test/helpers/config-fixture.js';
 import { _hooks } from '../lib/atomic-write.js';
+import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
 import { git, gitBefore, initRepo, withOrigin } from '../test/helpers/git.js';
@@ -75,7 +76,7 @@ function backlog(files = {}) {
   initRepo(dirs.backlogDir);
   git(dirs.backlogDir, 'add', '.');
   git(dirs.backlogDir, 'commit', '-q', '-m', 'init');
-  return { backlogDir: dirs.backlogDir, config: load(dirs) };
+  return storeContext(dirs);
 }
 
 const read = (ctx, path) => readFileSync(join(ctx.backlogDir, path), 'utf8');
@@ -1130,6 +1131,106 @@ test('storeWrite_rejects_missing_required_item_files', async () => {
     assert.equal(head(ctx), before);
     assert.deepEqual(status(ctx), []);
   }
+});
+
+// ---------------------------------------------------------------------------
+// the task-list check (F-144 D2)
+// ---------------------------------------------------------------------------
+
+const T1 = 'tasks/T1-deploy/index.md';
+const FENCE = '```';
+
+/**
+ * A backlog whose task type has the section `Task List`, with the task T-1, and its store
+ * context, whose `taskLists` names that section for the type task.
+ */
+function taskBacklog() {
+  const ctx = backlog({
+    'config/items/task.yaml': 'dir: tasks\nsections:\n  - name: Task List\n',
+    [T1]: '# Deploy\n\n## Task List\n\n- [ ] `true`\n',
+    'tasks/T1-deploy/state.json': '{ "status": "draft", "run": "idle" }\n',
+    'tasks/T1-deploy/attributes.json': '{}\n',
+    'tasks/T1-deploy/log.jsonl': '{"at":"2026-11-14T13:08:57Z","event":"created","by":"operator"}\n',
+  });
+  return { ...ctx, taskLists: { task: ['Task List'] } };
+}
+
+test('a store write that leaves a malformed task list throws a StoreCheckError with one task-list finding per fault, and writes no file', async () => {
+  const CASES = [
+    // [what, the section's content, the fault messages]
+    ['no list', 'Nothing to run.', ['a paragraph before the list', 'the section has no list']],
+    ['a fence at column 0', `- [ ] Migrate\n\n${FENCE}sh\nmigrate\n${FENCE}`, ['a code block after the list']],
+    ['an empty box', '- [ ] `true`\n- [ ]', ['item 2: has no checkbox']],
+    ['a nested list', '- [ ] `true`\n- [ ] Two\n  - [ ] `inner`', ['item 2: has a nested list']],
+    [
+      'a block before the list that is not sh',
+      `${FENCE}bash\nset -u\n${FENCE}\n\n- [ ] \`true\``,
+      ['a code block before the list is "bash", not "sh"'],
+    ],
+  ];
+  for (const [what, content, messages] of CASES) {
+    const ctx = taskBacklog();
+    const before = head(ctx);
+    const text = read(ctx, T1);
+    await assert.rejects(
+      storeWrite(ctx, { message: 'm' }, (w) => w.set('T-1', 'Task List', content)),
+      (error) => {
+        assert.ok(error instanceof StoreCheckError, what);
+        const expected = messages.map((message) => ({
+          item: 'T-1',
+          file: 'index.md',
+          rule: 'task-list',
+          section: 'Task List',
+          message,
+        }));
+        assert.deepEqual(error.findings, expected, what);
+        assert.ok(error.message.includes(`T-1 index.md: task-list (Task List): ${messages[0]}`), error.message);
+        return true;
+      },
+      what,
+    );
+    assert.equal(read(ctx, T1), text, what);
+    assert.equal(head(ctx), before, what);
+    assert.deepEqual(status(ctx), [], what);
+  }
+});
+
+test('a well-formed task list with a setup block and a command, a script and a label item commits', async () => {
+  const ctx = taskBacklog();
+  const list = [
+    `${FENCE}sh\nexport A=1\n${FENCE}`,
+    '',
+    '- [ ] `true`',
+    '- [ ] Migrate',
+    '',
+    `  ${FENCE}sh\n  migrate\n  ${FENCE}`,
+    '',
+    '- [x] Tell the team',
+  ].join('\n');
+  await storeWrite(ctx, { message: 'm' }, (w) => w.set('T-1', 'Task List', list));
+  assert.deepEqual(changedIn(ctx, 'HEAD'), [T1]);
+  assert.equal(read(ctx, T1), `# Deploy\n\n## Task List\n\n${list}\n`);
+});
+
+test('a task whose document has no task-list section gets no task-list finding: a task of the engine fixture writes', async () => {
+  // The engine fixture's task type has no sections, and its flow set names `Task List`.
+  const ctx = engineBacklog();
+  assert.deepEqual(ctx.taskLists, { task: ['Task List'] });
+  const [id] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
+  const before = head(ctx);
+  await storeWrite(ctx, { message: 'm' }, (w) => w.change(id, 'a note'));
+  assert.notEqual(head(ctx), before);
+});
+
+test('a store write with a context that has no taskLists throws an error that names the field, and writes no file', async () => {
+  const { taskLists, ...ctx } = taskBacklog();
+  const before = head(ctx);
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.set('T-1', 'Task List', '- [ ] `false`')),
+    /the store context has no taskLists/,
+  );
+  assert.equal(head(ctx), before);
+  assert.deepEqual(status(ctx), []);
 });
 
 /**

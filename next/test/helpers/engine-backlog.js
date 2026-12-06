@@ -5,7 +5,7 @@ import { parse, stringify } from 'yaml';
 import { git, initRepo } from './git.js';
 import { fixture, load } from './config-fixture.js';
 import { UTOP, UTOP_STEPS } from './flow-fixture.js';
-import { buildFlowSet } from '../../engine/flow-set.js';
+import { buildFlowSet, taskListSections } from '../../engine/flow-set.js';
 import { storeWrite } from '../../store/write.js';
 
 /**
@@ -45,7 +45,8 @@ export const WITH_RANK = '  - { name: rank, engine: rank, nodes: [feature, story
 /**
  * A committed backlog repo whose `config/flows/` holds the uTop flow set with
  * `flows` added or replaced, and its context: the store context and the flow
- * set built with `catalogue`, by default the uTop test catalogue.
+ * set built with `catalogue`, by default the uTop test catalogue, and its
+ * task-list sections (`taskListSections`).
  * `backlogYaml` ends `backlog.yaml`: its `repos`, and for example a
  * `plugin_registry`.
  * @param {Record<string, string>} [flows]  flow file name → YAML text
@@ -55,7 +56,8 @@ export const WITH_RANK = '  - { name: rank, engine: rank, nodes: [feature, story
  *   it (for the shop's steps)
  * @param {Record<string, string>} [files]  more files, path under the backlog → text
  *   (for example `config/alerts.yaml`)
- * @returns {{ backlogDir: string, config: any, flowSet: import('../../engine/flow-set.js').FlowSet }}
+ * @returns {{ backlogDir: string, config: any, flowSet: import('../../engine/flow-set.js').FlowSet,
+ *   taskLists: Record<string, string[]> }}
  */
 export function engineBacklog(flows = {}, backlogYaml = 'repos: {}\n', catalogue = UTOP_STEPS, files = {}) {
   const all = {
@@ -70,7 +72,8 @@ export function engineBacklog(flows = {}, backlogYaml = 'repos: {}\n', catalogue
   git(dirs.backlogDir, 'commit', '-q', '-m', 'init');
   const config = load(dirs);
   const steps = typeof catalogue === 'function' ? catalogue(config) : catalogue;
-  return { backlogDir: dirs.backlogDir, config, flowSet: buildFlowSet(config, steps, dirs.backlogDir) };
+  const flowSet = buildFlowSet(config, steps, dirs.backlogDir);
+  return { backlogDir: dirs.backlogDir, config, flowSet, taskLists: taskListSections(flowSet) };
 }
 
 /**

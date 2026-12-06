@@ -130,6 +130,13 @@ export function load({ home, backlogDir, operatorDir }, kinds = KINDS) {
 }
 
 /**
+ * The store context of the fixture (`StoreContext`, `store/items.js`): its backlog, the load on
+ * it, and no task-list sections, as a backlog with no flow set has none (F-144 D2).
+ * @param {{ home: string, backlogDir: string, operatorDir: string }} dirs
+ */
+export const storeContext = (dirs) => ({ backlogDir: dirs.backlogDir, config: load(dirs), taskLists: {} });
+
+/**
  * The fault lines of a load that must fail.
  * @param {{ home: string, backlogDir: string, operatorDir: string }} dirs
  * @param {readonly import('../../config/kinds.js').Kind[]} [kinds]

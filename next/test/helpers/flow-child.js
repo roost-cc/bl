@@ -13,7 +13,7 @@
 // `exitOnSignal`, as `bl` does.
 import { writeFileSync } from 'fs';
 import { dirname, join } from 'path';
-import { buildFlowSet } from '../../engine/flow-set.js';
+import { buildFlowSet, taskListSections } from '../../engine/flow-set.js';
 import { runFlow } from '../../engine/runner.js';
 import { waitForWake } from '../../engine/wake.js';
 import { exitOnSignal } from '../../lib/signal-exit.js';
@@ -35,10 +35,12 @@ const hanging = {
   },
 };
 const catalogue = { ...UTOP_STEPS, ...STEPS, ...(hang ? { agent: hanging } : {}) };
+const flowSet = buildFlowSet(config, catalogue, backlogDir);
 const ctx = {
   backlogDir,
   config,
-  flowSet: buildFlowSet(config, catalogue, backlogDir),
+  flowSet,
+  taskLists: taskListSections(flowSet),
   bl: async (/** @type {string} */ line) => `[${line}]`,
 };
 if (wake || hang) exitOnSignal();
