@@ -12,11 +12,16 @@
  * 2. holds the prepare lock of the parent's branch in the repo
  *    (`prepareWorktreeOnce`), the one lock on a branch, so no other child
  *    moves the branch between the check and the move;
- * 3. takes P, the parent's local branch tip. When P is T, the repo has
- *    already moved. When P is not B, another child moved the branch after
- *    this child's `join`: the step gives `failure`, and the flow joins again;
- * 4. else runs `git merge --ff-only T` in the parent's worktree, which moves
- *    the branch, the index and the files together.
+ * 3. takes P, the parent's local branch tip. When P is neither T nor B,
+ *    another child moved the branch after this child's `join`: the step gives
+ *    `failure`, and the flow joins again;
+ * 4. checks the parent's worktree: its `HEAD` is the parent's branch, and its
+ *    index and tracked files match that branch (`git status`, untracked files
+ *    left out). So a branch that something else moved without the merge, with
+ *    the index and the files left behind, is a crash, not a success;
+ * 5. when P is T, the repo has already moved; else runs `git merge --ff-only
+ *    T` in the parent's worktree, which moves the branch, the index and the
+ *    files together.
  *
  * It commits nothing to the backlog.
  *
@@ -24,8 +29,9 @@
  * - `failure`: the parent's branch moved since `join`; the note is
  *   `<repo>: <parent's branch> moved`. A repo before it may have moved.
  * - Crashes: an item that is no child; a repo with no `joined` entry; a
- *   parent's worktree whose `HEAD` is not the parent's branch; a merge that
- *   git refuses, for example over a change in the parent's worktree.
+ *   parent's worktree whose `HEAD` is not the parent's branch, or whose index
+ *   or tracked files differ from it; a merge that git refuses, for example
+ *   over an untracked file in the parent's worktree.
  */
 
 import { describeExit, git } from '../lib/child.js';
@@ -54,13 +60,21 @@ export const fast_forward = Object.freeze({
       const tip = gitIn(repo, worktree_path, ['rev-parse', 'HEAD']);
       const moved = await prepareWorktreeOnce(repo_path, branch, async () => {
         const head = gitIn(repo, repo_path, ['rev-parse', '--verify', `refs/heads/${branch}`]);
-        if (head === tip) return true;
-        if (head !== joined[repo]) return false;
+        if (head !== tip && head !== joined[repo]) return false;
+        // Checked for a branch that already moved too: a ref moved without the merge leaves the index and files behind.
         const { worktree_path: cwd } = repoContext(ctx, repo, branch, bases[repo]);
         const checkedOut = gitAnswer(repo, cwd, ['symbolic-ref', '-q', 'HEAD']);
         if (checkedOut !== `refs/heads/${branch}`) {
           throw new Error(`${repo}: the parent's worktree ${cwd} is not on ${branch}, so fast_forward cannot move it`);
         }
+        const changes = gitIn(repo, cwd, ['status', '--porcelain', '--untracked-files=no']);
+        if (changes !== '') {
+          throw new Error(
+            `${repo}: the index or the files of the parent's worktree ${cwd} differ from ${branch}, ` +
+              `so fast_forward cannot move it: ${changes.split('\n').join('; ')}`,
+          );
+        }
+        if (head === tip) return true;
         const args = ['merge', '--ff-only', tip];
         const merged = git(cwd, args);
         if (merged.error || merged.status !== 0) {

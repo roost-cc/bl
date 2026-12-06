@@ -119,6 +119,38 @@ test("fast_forward checks the parent's branch under its prepare lock", async () 
   assert.deepEqual(await ran, { outcome: 'failure', note: `web: ${b.parent.branch} moved` });
 });
 
+test('fast_forward_repairs_or_rejects_stale_parent_worktree: a parent worktree whose index or files differ from its branch is a crash, whether the branch already moved or not', async (t) => {
+  /** Each case changes the parent's worktree `wt` of `b` after the join. */
+  const cases = {
+    'the branch moved to the tip without the merge (index and files at the base)': (b, wt) =>
+      git(b.origins.web.path, 'update-ref', `refs/heads/${b.parent.branch}`, headOf(b.itemOf(b.id).worktree('web'))),
+    'a tracked file changed, which the child does not touch': (_b, wt) => {
+      const [file] = git(wt, 'ls-files').split('\n');
+      writeFileSync(joinPath(wt, file), 'not committed\n');
+    },
+    'a staged new file, which the child does not touch': (_b, wt) => {
+      writeFileSync(joinPath(wt, 'staged'), 'staged\n');
+      git(wt, 'add', 'staged');
+    },
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const b = await childBacklog();
+      commitFile(b.itemOf(b.id).worktree('web'), 'b', 'b\n', 'story work');
+      await runJoin(b, b.id);
+      const wt = b.parent.worktree('web');
+      change(b, wt);
+      const before = parentTip(b, 'web');
+      await assert.rejects(runFastForward(b, b.id), {
+        message: new RegExp(
+          `^web: the index or the files of the parent's worktree ${wt} differ from ${b.parent.branch}, so fast_forward cannot move it: .+`,
+        ),
+      });
+      assert.equal(parentTip(b, 'web'), before);
+    });
+  }
+});
+
 test('each crash names the repo or the worktree', async (t) => {
   await t.test('a repo with no joined entry', async () => {
     const b = await childBacklog();
@@ -138,12 +170,12 @@ test('each crash names the repo or the worktree', async (t) => {
     assert.equal(parentTip(b, 'web'), before);
   });
 
-  await t.test("a change in the parent's worktree that blocks the merge", async () => {
+  await t.test("an untracked file in the parent's worktree that blocks the merge", async () => {
     const b = await childBacklog();
-    commitFile(b.itemOf(b.id).worktree('web'), 'a', 'story\n', 'story work');
+    commitFile(b.itemOf(b.id).worktree('web'), 'c', 'story\n', 'story work');
     await runJoin(b, b.id);
     const wt = b.parent.worktree('web');
-    writeFileSync(joinPath(wt, 'a'), 'not committed\n');
+    writeFileSync(joinPath(wt, 'c'), 'not committed\n');
     const before = parentTip(b, 'web');
     await assert.rejects(runFastForward(b, b.id), {
       message: new RegExp(`^web: git merge --ff-only [0-9a-f]{40} in ${wt}: .*would be overwritten`, 's'),
