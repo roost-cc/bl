@@ -169,6 +169,24 @@ test("run_children with entry close and until done closes three implemented chil
   }
 });
 
+test('a parent with no child of the type gives success at once and starts no process', async () => {
+  const { ctx } = await backlog([{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
+  const dir = mkTempDir('bl-run-children-');
+  const starts = join(dir, 'starts');
+  const program = join(dir, 'records-start.mjs');
+  writeFileSync(starts, '');
+  writeFileSync(
+    program,
+    `import { appendFileSync } from 'fs';\nappendFileSync(${JSON.stringify(starts)}, 'start\\n');\n`,
+  );
+  assert.deepEqual(await runParent(ctx, 'close_three', program), {
+    ended: 'stop',
+    status: 'done',
+    outcome: 'success',
+  });
+  assert.equal(readFileSync(starts, 'utf8'), '');
+});
+
 test('with parallel: 1 one child holds its lock at a time; a child at a wait box keeps the parent active, and after its outcome the next one starts', async () => {
   const task = { type: 'task', state: { status: 'draft', run: 'idle' } };
   const { ctx, ids } = await backlog([task, task]);
