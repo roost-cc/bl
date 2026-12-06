@@ -39,6 +39,13 @@ const FILES = {
   '.gitignore': '.bl/\n',
 };
 
+/**
+ * The start of the fixture's `backlog.yaml`, before `engineBacklog`'s `backlogYaml`: its ids,
+ * work types and graphs. A test that needs other values gives its own as the `files` entry
+ * `backlog.yaml`.
+ */
+export const BACKLOG_YAML = FILES['backlog.yaml'];
+
 /** An end of `backlog.yaml` for `engineBacklog`: a rank graph `rank` after the graphs list. */
 export const WITH_RANK = '  - { name: rank, engine: rank, nodes: [feature, story] }\nrepos: {}\n';
 
@@ -55,7 +62,7 @@ export const WITH_RANK = '  - { name: rank, engine: rank, nodes: [feature, story
  *   the step catalogue, or a function of the loaded configuration that gives
  *   it (for the shop's steps)
  * @param {Record<string, string>} [files]  more files, path under the backlog → text
- *   (for example `config/alerts.yaml`)
+ *   (for example `config/alerts.yaml`); a `backlog.yaml` replaces `BACKLOG_YAML`
  * @returns {{ backlogDir: string, config: any, flowSet: import('../../engine/flow-set.js').FlowSet,
  *   taskLists: Record<string, string[]> }}
  */
@@ -63,7 +70,7 @@ export function engineBacklog(flows = {}, backlogYaml = 'repos: {}\n', catalogue
   const all = {
     ...FILES,
     ...files,
-    'backlog.yaml': FILES['backlog.yaml'] + backlogYaml,
+    'backlog.yaml': (files['backlog.yaml'] ?? BACKLOG_YAML) + backlogYaml,
     ...Object.fromEntries(Object.entries({ ...UTOP, ...flows }).map(([name, text]) => [`config/flows/${name}`, text])),
   };
   const dirs = fixture(Object.fromEntries(Object.entries(all).map(([path, text]) => [`backlog/${path}`, text])));
