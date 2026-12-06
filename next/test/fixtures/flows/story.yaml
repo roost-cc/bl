@@ -131,8 +131,10 @@ flows:
         success: join_child
         failure: { status: ready_for_review, next: stop }
       join_child:
-        success: { status: implemented, next: stop }
+        success: { status: implemented, next: cleanup } # then the child's worktree and branch go (F-184, Decision A5)
         failure: stop # a wait inside join_child ended with failure
+      cleanup:
+        success: stop
       prepare_only: # the start entry: a branch and a worktree, then the operator works
         use: prepare
         success: { status: in_progress, next: stop }

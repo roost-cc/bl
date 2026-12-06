@@ -10,5 +10,8 @@ subflows:
         failure: { return: failure } # a wait inside self_check ended with failure
       join_child:
         # "In the default configuration, the arrow after join_child sets implemented."
-        success: { status: implemented, return: success }
+        # Then cleanup removes the child's worktree and branch (F-184, Decision A5).
+        success: { status: implemented, next: cleanup }
         failure: { return: failure } # a wait inside join_child ended with failure
+      cleanup:
+        success: { return: success }
