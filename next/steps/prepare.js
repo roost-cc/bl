@@ -128,10 +128,9 @@ function lockReason(repo_path, path) {
  */
 function strayPath({ repo_path, worktree_path: path }) {
   if (!existsSync(path) || worktreeEntry(repo_path, path) !== null) return null;
-  const word = shellWord(path);
   return (
     `${path} is there, and git does not list it as a worktree of ${repo_path}: ` +
-    `delete it by hand (\`chmod -R u+w ${word} && rm -rf ${word}\`), then run bl resume`
+    `delete it by hand (\`chmod -R u+w ${shellWord(path)} && rm -rf ${shellWord(path)}\`), then run bl resume`
   );
 }
 

@@ -219,7 +219,7 @@ test('prepare_rollback_failure_reports_recovery_for_unrecorded_path: files that 
     // The retry does not find the path through git: it names it again, with the same command.
     await assert.rejects(runPrepare(b), (/** @type {Error} */ e) => e.message.endsWith(stray), what);
     const recovery = /** @type {RegExpMatchArray} */ (stray.match(/`([^`]+)`/))[1];
-    execFileSync('sh', ['-c', recovery]);
+    execFileSync('sh', ['-c', recovery], { stdio: ['ignore', 'pipe', 'pipe'] });
     assert.equal(existsSync(path), false, what);
     assert.equal((await runPrepare(b)).result, 'success', what);
     assert.equal(git(repo_path, 'worktree', 'list', '--porcelain').includes(`worktree ${path}`), true, what);
