@@ -271,7 +271,8 @@ function parseShell(src) {
       continue;
     }
 
-    if (c === '<' && src[i + 1] === '<' && src[i + 2] !== '<') {
+    // The second and third `<` of a here-string `<<<` are no heredoc.
+    if (c === '<' && src[i + 1] === '<' && src[i + 2] !== '<' && src[i - 1] !== '<') {
       // Heredoc: `<<DELIM`, `<<-DELIM`, `<<'DELIM'`, `<<"DELIM"`.
       endWord();
       let j = i + 2;

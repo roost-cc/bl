@@ -41,6 +41,7 @@ const CASES = [
   ['docker container stop synapse-s650', ['docker']],
   ['docker run --rm -d --name comms-proto node:22', ['docker']],
   ['curl -s localhost && docker start x', ['docker']],
+  ['docker exec -i x sh <<< "ls"', ['docker']], // a here-string, not a heredoc
   ['( for x in a b; do echo $x; done )', ['shell-construct']],
   [`cd ${W} && NODE_ENV=test node --test`, ['cd', 'env-prefix']],
   // --- denied: cd before git (rewritten by runHook where it can be), or before a search tool ---
@@ -330,6 +331,7 @@ const REWRITE_CASES = [
   [`cd ${W} && git status;`, '/tmp', `git -C ${W} status`],
   [`cd ${W} && git status\n`, '/tmp', `git -C ${W} status`],
   [`cd ${W} && git log 2>&1 > /tmp/out`, '/tmp', `git -C ${W} log 2>&1 > /tmp/out`],
+  [`cd ${W} && git log -1 <<< x`, '/tmp', `git -C ${W} log -1 <<< x`],
   ['cd "/tmp/my dir" && git status', '/tmp', "git -C '/tmp/my dir' status"],
   ['cd sub && git status', W, `git -C ${W}/sub status`],
   // --- null: another shape, which the cd-git rule denies ---
