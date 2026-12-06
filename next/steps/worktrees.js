@@ -12,8 +12,8 @@
  *     name, on the item's branch (`branchOf`). An item that has not run
  *     `prepare` has no `bases`, and so no repo contexts.
  *   - `isWorktree(context)` is true when the context's worktree has its
- *     `.git` file and the main checkout's worktree record lists it
- *     (`isRecorded`).
+ *     `.git` file, the main checkout's worktree record lists it
+ *     (`isRecorded`), and git in it finds the main checkout's repository.
  *   - `snapshot(repos)` gives each repo's `HEAD`, `git status --porcelain`
  *     and a hash of its uncommitted content; a worktree that is gone, or that
  *     `isWorktree` does not take, has none (F-183 Decision A4).
@@ -194,12 +194,12 @@ export function gitYes(repo, cwd, args) {
 
 /**
  * Whether the worktree record of the main checkout `repo_path` lists the directory `worktree_path`, and
- * that path is a directory, not a symlink: the record proves that git made the directory as a worktree
- * of this repo. git lists the main checkout first, so it counts too. A failed `git worktree list` is an
- * error that names the repo.
+ * that path is a directory, not a symlink. git lists the main checkout first, so it counts too. A record
+ * can outlive its directory, so it proves nothing about what is at the path now (`isWorktree`). A failed
+ * `git worktree list` is an error that names the repo.
  * @param {RepoContext} context
  */
-export function isRecorded({ repo, repo_path, worktree_path }) {
+function isRecorded({ repo, repo_path, worktree_path }) {
   if (!lstatSync(worktree_path, { throwIfNoEntry: false })?.isDirectory()) return false;
   const real = realpathSync(worktree_path);
   try {
@@ -211,12 +211,23 @@ export function isRecorded({ repo, repo_path, worktree_path }) {
 }
 
 /**
- * Whether the directory `worktree_path` is a worktree of its repo: it has its `.git` file, and the record
- * lists it (`isRecorded`). A worktree removal that failed or stopped partway can leave the directory
- * without git's record of it, or without its `.git` file; then it is not a worktree (F-183 Decision A4).
+ * Whether the directory `worktree_path` is a worktree of its repo: it has its `.git` file, the record
+ * lists it (`isRecorded`), and git, run in it, finds the main checkout's repository
+ * (`--git-common-dir`) with the directory as the top of its work tree. A worktree removal that failed or
+ * stopped partway can leave the directory without git's record of it, or without its `.git` file; then
+ * it is not a worktree (F-183 Decision A4). A directory that replaced the worktree while the record
+ * stayed is not one either: another repository has its own common directory, and an invalid `.git` file
+ * makes git fail, which is an error that names the repo.
  * @param {RepoContext} context
  */
-export const isWorktree = (context) => existsSync(join(context.worktree_path, '.git')) && isRecorded(context);
+export function isWorktree(context) {
+  const { repo, repo_path, worktree_path } = context;
+  if (!existsSync(join(worktree_path, '.git')) || !isRecorded(context)) return false;
+  const absolute = ['rev-parse', '--path-format=absolute', '--git-common-dir'];
+  const [common, top] = gitIn(repo, worktree_path, [...absolute, '--show-toplevel']).split('\n');
+  const own = gitIn(repo, repo_path, absolute);
+  return realpathSync(common) === realpathSync(own) && realpathSync(top) === realpathSync(worktree_path);
+}
 
 /**
  * Each repo's `HEAD`, status and uncommitted content. A repo whose worktree is

@@ -4,11 +4,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fixture, load } from '../test/helpers/config-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 import { conflictedMerge, git, initRepo, tempRepo } from '../test/helpers/git.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
   changed,
   clean,
@@ -302,6 +303,76 @@ test('git_yes_failure_is_an_error: a git probe answers yes or no only for exit 0
   ];
   for (const [name, probe, message] of probes) {
     assert.throws(() => withEnv({ PATH: '/nonexistent' }, probe), { message }, name);
+  }
+});
+
+test('is_worktree_rejects_replacement_with_stale_record: a record of the path is no proof of what is at it now (F-183)', () => {
+  /**
+   * The case, what it does to a linked worktree `wt` of the repo `main`, and what isWorktree gives: true, false, or
+   * the error that it throws. snapshot gives a HEAD only for true, and throws the same error.
+   * @type {Array<[string, (wt: string, main: string) => void, boolean | RegExp]>}
+   */
+  const cases = [
+    ['a live worktree', () => {}, true],
+    ['an absent path', (wt) => rmSync(wt, { recursive: true }), false],
+    [
+      'a directory without .git under the stale record',
+      (wt) => {
+        rmSync(wt, { recursive: true });
+        mkdirSync(wt);
+      },
+      false,
+    ],
+    [
+      'another repository under the stale record',
+      (wt) => {
+        rmSync(wt, { recursive: true });
+        tempRepo('other', join(wt, '..'));
+        // tempRepo made `<unit>/other`: move it to the worktree's path.
+        renameSync(join(wt, '..', 'other'), wt);
+      },
+      false,
+    ],
+    [
+      'an invalid .git file under the stale record',
+      (wt) => {
+        rmSync(wt, { recursive: true });
+        mkdirSync(wt);
+        writeFileSync(join(wt, '.git'), 'not this repo\n');
+      },
+      /^a: git rev-parse --path-format=absolute --git-common-dir --show-toplevel: fatal: invalid gitfile format/,
+    ],
+    [
+      'a symlink to the main checkout under the stale record',
+      (wt, main) => {
+        rmSync(wt, { recursive: true });
+        symlinkSync(main, wt);
+      },
+      false,
+    ],
+    [
+      'a directory that git does not record',
+      (wt, main) => {
+        git(main, 'worktree', 'remove', wt);
+        mkdirSync(wt);
+        writeFileSync(join(wt, '.git'), `gitdir: ${join(main, '.git')}\n`);
+      },
+      false,
+    ],
+  ];
+  for (const [name, make, expected] of cases) {
+    const main = tempRepo('a');
+    const wt = join(mkTempDir('bl-unit-'), 'a');
+    git(main.repo_path, 'worktree', 'add', '-q', '-b', 'work', wt);
+    const context = { ...main, worktree_path: wt, branch: 'work' };
+    make(wt, main.repo_path);
+    if (expected instanceof RegExp) {
+      assert.throws(() => isWorktree(context), { message: expected }, name);
+      assert.throws(() => snapshot([context]), { message: expected }, name);
+      continue;
+    }
+    assert.equal(isWorktree(context), expected, name);
+    assert.equal(snapshot([context])[0].head === null, !expected, name);
   }
 });
 
