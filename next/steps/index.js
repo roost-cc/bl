@@ -24,6 +24,7 @@ import { open_pr } from './open-pr.js';
 import { prepare } from './prepare.js';
 import { rank } from './rank.js';
 import { release } from './release.js';
+import { run_task_list } from './run-task-list.js';
 import { test } from './test.js';
 import { wait } from './wait.js';
 
@@ -110,4 +111,5 @@ export const STEPS = Object.freeze({
   merge,
   release,
   cleanup,
+  run_task_list,
 });
