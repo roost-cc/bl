@@ -1233,6 +1233,16 @@ test('task_list_rejects_shapes_outside_D90_syntax: a list marker other than "-" 
   );
 });
 
+test('task_list_rejects_an_item_with_no_code: an empty or blank code block or inline command', async () => {
+  const CASES = [
+    // [what, the section's content, the fault messages]
+    ['an empty fenced block', `- [ ] Run\n\n  ${FENCE}sh\n  ${FENCE}`, ['item 1: has no code']],
+    ['a fenced block of only white space', `- [ ] Run\n\n  ${FENCE}sh\n     \n  ${FENCE}`, ['item 1: has no code']],
+    ['an inline command of only white space', '- [ ] `true`\n- [ ] `   `', ['item 2: has no code']],
+  ];
+  for (const [what, content, messages] of CASES) await assertTaskListRefused(what, content, messages);
+});
+
 test('a well-formed task list with a setup block and a command, a script and a label item commits', async () => {
   const ctx = taskBacklog();
   const list = [

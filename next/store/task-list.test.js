@@ -112,6 +112,20 @@ test('taskList reports a code block without a label', () => {
   ]);
 });
 
+test('task_list_rejects_an_item_with_no_code: an empty or blank code block or inline command', () => {
+  const CASES = [
+    // [what, the section's lines]
+    ['an empty fenced block', ['- [ ] Run', '  ```sh', '  ```']],
+    ['a fenced block of only white space', ['- [ ] Run', '  ```sh', '     ', '  ```']],
+    ['an inline command of only white space', ['- [ ] `   `']],
+    ['a checked item with no code', ['- [x] Run', '  ```sh', '  ```']],
+  ];
+  for (const [what, lines] of CASES)
+    assert.deepEqual(faults(/** @type {string[]} */ (lines)), ['item 1: has no code'], /** @type {string} */ (what));
+  // An empty setup block runs nothing and stays accepted.
+  assert.deepEqual(faults(['```sh', '```', '', '- [ ] `a`']), []);
+});
+
 test('taskList reports a code block before the list that is not sh, and a second setup block', () => {
   assert.deepEqual(faults(['```bash', 'X=1', '```', '', '- [ ] `a`']), [
     'a code block before the list is "bash", not "sh"',

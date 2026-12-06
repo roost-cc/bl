@@ -78,6 +78,9 @@ function readItem(section, node, i, faults) {
 
   const inline = paragraph?.children.length === 1 && paragraph.children[0].type === 'inlineCode';
   const label = paragraph ? (inline ? paragraph.children[0].value : toString(paragraph)) : '';
+  // `sh -e -c ''` exits 0, so an item with no code would be ticked having run nothing.
+  const script = code ? code.value : inline ? label : null;
+  if (script !== null && script.trim() === '') fault('has no code');
   if (code) return { n, checked, shape: 'script', label, script: code.value };
   if (inline) return { n, checked, shape: 'command', label, script: label };
   return { n, checked, shape: 'label', label, script: null };
