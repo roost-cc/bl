@@ -14,11 +14,15 @@
 
 import { agent } from './agent.js';
 import { assertStep, succeed } from './simple.js';
+import { cleanup } from './cleanup.js';
 import { increment } from './increment.js';
+import { join } from './join.js';
+import { merge } from './merge.js';
 import { notify } from './notify.js';
 import { open_pr } from './open-pr.js';
 import { prepare } from './prepare.js';
 import { rank } from './rank.js';
+import { release } from './release.js';
 import { test } from './test.js';
 import { wait } from './wait.js';
 
@@ -97,4 +101,8 @@ export const STEPS = Object.freeze({
   prepare,
   test,
   open_pr,
+  join,
+  merge,
+  release,
+  cleanup,
 });

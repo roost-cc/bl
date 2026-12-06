@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The result of the session that resolves a merge's conflicts",
+  "type": "object",
+  "required": ["outcome"],
+  "properties": {
+    "outcome": { "enum": ["success", "failure"] }
+  }
+}

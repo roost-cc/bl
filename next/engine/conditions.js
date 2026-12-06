@@ -19,6 +19,10 @@
  *     change, and `worktree_unchanged()` when no repo changed since the
  *     snapshot before the step (`steps/worktrees.js`, F-141 D6); with no
  *     snapshot, as in a gate, `worktree_unchanged()` throws.
+ *     `conflict_free()` is true when no repo context has a merge in progress,
+ *     an unmerged entry or a conflict marker added since the base tip that
+ *     `join` recorded in the item's `state.json` (`joined`, F-183); a repo
+ *     with no `joined` entry throws.
  *     `has_capacity()` is true when an entry of the box's `agents` has
  *     capacity (`firstWithCapacity`, F-141 D7); outside an agent box it throws.
  *     `signed(section, principal)` takes the pair's newest `signature` entry
@@ -46,7 +50,7 @@ import { ALLOWED_SIGNERS, hasAllowedSigners, verify } from '../lib/ssh-signature
 import { firstWithCapacity } from '../steps/capacity.js';
 import { runPredicate } from '../steps/plugin.js';
 import { commandView } from '../steps/view.js';
-import { changed, clean } from '../steps/worktrees.js';
+import { changed, clean, conflictFree } from '../steps/worktrees.js';
 import { DOCUMENT } from '../store/document.js';
 import { childrenOf, graphValues } from '../store/graphs.js';
 import { readState } from '../store/item-json.js';
@@ -172,8 +176,8 @@ export function hasTerminal(tty = '/dev/tty') {
  *   whose flow runs, which `item()` and `children()` give for that item (`itemRecord`); `asOf`: the
  *   status that a shop predicate's command view reads as `{{status}}` in place of `state.json`'s,
  *   which `statusHas` gives;
- *   `repos`: the repo contexts that `worktree_clean()` reads; `snapshot`: the snapshot of
- *   `repos` before the step, which `worktree_unchanged()` compares with, given only to
+ *   `repos`: the repo contexts that `worktree_clean()` and `conflict_free()` read; `snapshot`:
+ *   the snapshot of `repos` before the step, which `worktree_unchanged()` compares with, given only to
  *   post-conditions (F-141 D6); `agents`: the `agents` list of the box, which
  *   `has_capacity()` reads (F-141 D7)
  * @returns {{ evaluate: (expr: string, record: ItemRecord) => Promise<unknown> }}
@@ -186,6 +190,12 @@ export function bindConditions(ctx, id, { tty, current, asOf, repos = [], snapsh
       return (await firstWithCapacity(ctx, agents)).name !== null;
     },
     worktree_clean: () => clean(repos),
+    conflict_free: () => {
+      const { joined = {} } = /** @type {{ joined?: Record<string, string> }} */ (
+        readState(ctx, existingItem(ctx, id))
+      );
+      return conflictFree(repos, joined);
+    },
     worktree_unchanged: () => {
       if (snapshot === undefined) throw new Error('worktree_unchanged() is a post-condition');
       return !changed(snapshot, repos);

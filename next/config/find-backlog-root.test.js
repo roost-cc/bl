@@ -225,8 +225,9 @@ test("the marker that findBacklogRoot reads is the backlog kind's shop file, so 
   assert.deepEqual(config.scope('utop'), {
     color_scheme: 'mocha',
     language: 'en',
-    repos: { utop: { path: 'utop' } },
+    repos: { utop: { path: 'utop', deployable: false } },
     path: 'utop',
+    deployable: false,
     worktrees: WORKTREES,
     plugin_registry: { stages: BACKLOG_STAGES },
   });

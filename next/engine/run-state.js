@@ -26,6 +26,8 @@ import { itemLockPath } from '../lib/lock.js';
  * @property {Record<string, { value?: number, threshold?: number }>} [counters]
  * @property {Record<string, Record<string, unknown>>} [changes]  repo name → its change on the forge
  * @property {Record<string, string>} [bases]  repo name → the base branch that `prepare` recorded (F-143 D3)
+ * @property {Record<string, string>} [joined]  repo name → the base tip that `join` merged in (F-183 Decision A2)
+ * @property {Record<string, string>} [merged]  repo name → the merge commit that `merge` pushed (F-183 Decision A2)
  * @property {string} [host]  with `active` only: the host that runs the box
  * @property {string} [next]  with `idle` only: the box where the next invocation starts
  * @property {{ box: string, outcome: string }} [held]  with `gated` only: the arrow that holds the transition

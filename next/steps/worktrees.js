@@ -11,13 +11,22 @@
  *     the `bases` that `prepare` recorded in its `state.json`, sorted by repo
  *     name, on the item's branch (`branchOf`). An item that has not run
  *     `prepare` has no `bases`, and so no repo contexts.
+ *   - `isWorktree(context)` is true when the context's worktree has its
+ *     `.git` file, the main checkout's worktree record lists it
+ *     (`isRecorded`), and git in it finds the main checkout's repository.
  *   - `snapshot(repos)` gives each repo's `HEAD`, `git status --porcelain`
- *     and a hash of its uncommitted content.
+ *     and a hash of its uncommitted content; a worktree that is gone, or that
+ *     `isWorktree` does not take, has none (F-183 Decision A4).
  *   - `changed(before, repos)` is true when a repo's `HEAD`, status or content
  *     differs from the snapshot `before`; `clean(repos)` is true when no repo has an
  *     uncommitted change.
+ *   - `conflictFree(repos, joined)` is true when no repo has a merge in
+ *     progress (`mergeInProgress`), an unmerged index entry or a conflict
+ *     marker that the branch added since the base tip `joined[repo]` (F-183).
  *   - `gitIn(repo, cwd, args)` runs a git command that must succeed in a repo,
- *     and names the repo when it fails.
+ *     and names the repo when it fails; `gitYes(repo, cwd, args)` runs one that
+ *     answers yes (0) or no (1), and any other end is an error;
+ *     `gitAnswer(repo, cwd, args)` gives the stdout of a yes, or null.
  *
  * The runner takes a snapshot before each step, and the `agent` step takes it
  * again after `bl.pre-agent` (F-143 Decision A4). `worktree_unchanged()` and
@@ -26,19 +35,20 @@
  */
 
 import { createHash } from 'crypto';
-import { existsSync, lstatSync, readFileSync, readlinkSync } from 'fs';
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'fs';
 import { join, resolve } from 'path';
 import { checkValue } from '../config/check.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { describeExit, git, gitOut } from '../lib/child.js';
+import { listWorktrees } from '../lib/worktree.js';
 import { readState } from '../store/item-json.js';
 import { branchOf, existingItem } from '../store/items.js';
 
 /**
  * @typedef {import('../store/items.js').StoreContext} StoreContext
  * @typedef {import('./stage.js').RepoContext} RepoContext
- * @typedef {{ repo: string, head: string, status: string, content: string }} RepoSnapshot  one repo's state;
- *   `content` is the hash of its uncommitted content (`contentOf`)
+ * @typedef {{ repo: string, head: string|null, status: string, content: string }} RepoSnapshot  one repo's state;
+ *   `content` is the hash of its uncommitted content (`contentOf`); `head` is `null` when the worktree is gone
  */
 
 /** The rule of a repo name in `backlog.yaml`'s `repos`: one path segment, not `.` or `..`. */
@@ -97,7 +107,7 @@ export function repoContexts(ctx) {
 /**
  * The git command `args` in `cwd`, which must succeed: its trimmed stdout;
  * else an error that names the repo `repo` and the command. The steps that
- * run git in a repo (`prepare`, `open_pr`) use it.
+ * run git in a repo (`prepare`, `open_pr`, `join`, `merge`, `cleanup`) use it.
  * @param {string} repo
  * @param {string} cwd
  * @param {string[]} args
@@ -117,8 +127,8 @@ const statusIn = (/** @type {string} */ cwd) => gitOut(cwd, ['status', '--porcel
 /** The `git status --porcelain` of the worktree of `repo`. */
 const statusOf = (/** @type {RepoContext} */ repo) => statusIn(repo.worktree_path);
 
-/** The NUL-separated names that `git <args>` prints in `cwd`. */
-function namesOf(/** @type {string} */ cwd, /** @type {string[]} */ args) {
+/** The NUL-separated names that `git <args>` prints in `cwd`, which must succeed. */
+export function namesOf(/** @type {string} */ cwd, /** @type {string[]} */ args) {
   const r = git(cwd, args);
   if (r.error || r.status !== 0) throw new Error(describeExit(r, `git ${args.join(' ')}`));
   return String(r.stdout).split('\0').filter(Boolean);
@@ -169,17 +179,81 @@ function contentOf(cwd) {
 }
 
 /**
- * Each repo's `HEAD`, status and uncommitted content.
+ * The answer of a git command that exits 0 for yes and 1 for no (`rev-parse -q --verify`,
+ * `merge-base --is-ancestor`): its trimmed stdout for yes, null for no. Any other end, such as a git
+ * that cannot start or a fatal error, is an error that names the repo `repo` and the command, never a no.
+ * @param {string} repo
+ * @param {string} cwd
+ * @param {string[]} args
+ * @returns {string | null}
+ */
+export function gitAnswer(repo, cwd, args) {
+  const r = git(cwd, args);
+  if (!r.error && r.status === 0) return String(r.stdout).trim();
+  if (!r.error && r.status === 1) return null;
+  throw new Error(`${repo}: git ${args.join(' ')}: ${describeExit(r, `git ${args[0]}`)}`);
+}
+
+/** Whether the git command `args` answers yes (`gitAnswer`). */
+export const gitYes = (/** @type {string} */ repo, /** @type {string} */ cwd, /** @type {string[]} */ args) =>
+  gitAnswer(repo, cwd, args) !== null;
+
+/**
+ * Whether the worktree record of the main checkout `repo_path` lists the directory `worktree_path`, and
+ * that path is a directory, not a symlink. git lists the main checkout first, so it counts too. A record
+ * can outlive its directory, so it proves nothing about what is at the path now (`isWorktree`). A failed
+ * `git worktree list` is an error that names the repo.
+ * @param {RepoContext} context
+ */
+function isRecorded({ repo, repo_path, worktree_path }) {
+  if (!lstatSync(worktree_path, { throwIfNoEntry: false })?.isDirectory()) return false;
+  const real = realpathSync(worktree_path);
+  try {
+    const linked = listWorktrees(repo_path, { detached: true, strict: true });
+    return real === realpathSync(repo_path) || linked.some(({ path }) => path === real);
+  } catch (error) {
+    throw new Error(`${repo}: git worktree list: ${/** @type {Error} */ (error).message}`);
+  }
+}
+
+/**
+ * Whether the directory `worktree_path` is a worktree of its repo: it has its `.git` file, the record
+ * lists it (`isRecorded`), and git, run in it, finds the main checkout's repository
+ * (`--git-common-dir`) with the directory as the top of its work tree. A worktree removal that failed or
+ * stopped partway can leave the directory without git's record of it, or without its `.git` file; then
+ * it is not a worktree (F-183 Decision A4). A directory that replaced the worktree while the record
+ * stayed is not one either: another repository has its own common directory, and an invalid `.git` file
+ * makes git fail, which is an error that names the repo.
+ * @param {RepoContext} context
+ */
+export function isWorktree(context) {
+  const { repo, repo_path, worktree_path } = context;
+  if (!existsSync(join(worktree_path, '.git')) || !isRecorded(context)) return false;
+  const absolute = ['rev-parse', '--path-format=absolute', '--git-common-dir'];
+  const [common, top] = gitIn(repo, worktree_path, [...absolute, '--show-toplevel']).split('\n');
+  const own = gitIn(repo, repo_path, absolute);
+  return realpathSync(common) === realpathSync(own) && realpathSync(top) === realpathSync(worktree_path);
+}
+
+/**
+ * Each repo's `HEAD`, status and uncommitted content. A repo whose worktree is
+ * gone, or is no longer a worktree (`isWorktree`), has the `HEAD` `null` and an
+ * empty status and content (F-183 Decision A4): a `cleanup` that crashed during
+ * or after a worktree removal still runs again.
  * @param {readonly RepoContext[]} repos
  * @returns {RepoSnapshot[]}
  */
 export const snapshot = (repos) =>
-  repos.map((repo) => ({
-    repo: repo.repo,
-    head: gitOut(repo.worktree_path, ['rev-parse', 'HEAD']),
-    status: statusOf(repo),
-    content: contentOf(repo.worktree_path),
-  }));
+  repos.map((repo) =>
+    isWorktree(repo)
+      ? {
+          repo: repo.repo,
+          head: gitOut(repo.worktree_path, ['rev-parse', 'HEAD']),
+          status: statusOf(repo),
+          content: contentOf(repo.worktree_path),
+        }
+      : { repo: repo.repo, head: null, status: '', content: '' },
+  );
 
 /**
  * Whether a repo of `repos` has a `HEAD`, a status or an uncommitted content
@@ -199,3 +273,34 @@ export function changed(before, repos) {
  * @param {readonly RepoContext[]} repos
  */
 export const clean = (repos) => repos.every((repo) => statusOf(repo) === '');
+
+/** Whether a merge is in progress in the worktree `cwd` of `repo`: it has a `MERGE_HEAD`. */
+export const mergeInProgress = (/** @type {string} */ repo, /** @type {string} */ cwd) =>
+  gitYes(repo, cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
+
+/**
+ * An added conflict marker in a `git diff -U0` text: a `+<<<<<<<` or `+>>>>>>>` line, the seven
+ * characters followed by a space or the line end. git writes all three markers for every
+ * conflict, so the `=======` line, which a Markdown underline can be, is not needed.
+ */
+const ADDED_MARKER = /^\+(<{7}|>{7})( |$)/m;
+
+/**
+ * Whether every repo of `repos` is free of conflicts (F-183, "`conflict_free()`"): no merge in
+ * progress, no unmerged index entries, and no conflict marker in what the branch changed since
+ * the base tip that `join` recorded in `joined`. A repo with no `joined` entry is an error that
+ * names it: `conflict_free()` then runs before `join`.
+ * @param {readonly RepoContext[]} repos
+ * @param {Readonly<Record<string, string>>} joined  repo name to the base tip B
+ */
+export function conflictFree(repos, joined) {
+  // Every repo first: a conflict in an earlier repo must not hide a later repo's missing entry.
+  for (const { repo } of repos) {
+    if (!Object.hasOwn(joined, repo)) throw new Error(`${repo}: no joined base tip; conflict_free() runs after join`);
+  }
+  return repos.every(({ repo, worktree_path: cwd }) => {
+    if (mergeInProgress(repo, cwd)) return false;
+    if (gitIn(repo, cwd, ['ls-files', '-u']) !== '') return false;
+    return !ADDED_MARKER.test(gitIn(repo, cwd, ['diff', '-U0', '--no-color', joined[repo]]));
+  });
+}

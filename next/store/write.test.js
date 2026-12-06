@@ -596,6 +596,22 @@ test('w.change makes change.md, then adds each block after a blank line and keep
   }
 });
 
+test('w.release commits releases/<name>.json as two-space JSON, a file of no item, with no Bl-Item trailer (F-183)', async () => {
+  const ctx = backlog();
+  const manifest = { release: 'F-1', title: 'One', date: '2026-12-05', change: 'f/change.md', repos: { web: 'a' } };
+  await storeWrite(ctx, { message: 'm', trailers: ['Bl-Flow: feature'] }, (w) => w.release('F-1', manifest));
+  assert.deepEqual(changedIn(ctx, 'HEAD'), ['releases/F-1.json']);
+  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%B'), 'm\n\nBl-Flow: feature');
+  assert.equal(read(ctx, 'releases/F-1.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  // With an item's change in the same write, only that item gets a trailer.
+  await storeWrite(ctx, { message: 'n' }, (w) => {
+    w.release('F-1', { ...manifest, repos: { web: 'b' } });
+    w.set('S-1', 'Summary', 'Second.');
+  });
+  assert.deepEqual(changedIn(ctx, 'HEAD').sort(), ['releases/F-1.json', S1]);
+  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%B'), 'n\n\nBl-Item: S-1');
+});
+
 test('w.create makes the item directory with its four files in one commit, and gives the id', async () => {
   const ctx = backlog();
   writeFileSync(join(ctx.backlogDir, 'notes.md'), 'an uncommitted edit\n');

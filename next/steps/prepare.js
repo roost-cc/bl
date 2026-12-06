@@ -19,7 +19,7 @@
  *    `bl.pre-checkout`, `git checkout` and `bl.post-checkout` in it.
  *
  * Then it commits `bases`, repo name → base, in the item's `state.json` at
- * once (`ctx.commit`), and only then unlocks the worktrees it added, so a
+ * once (`commitState`), and only then unlocks the worktrees it added, so a
  * worktree that a prepare left unlocked always has its base recorded. It
  * gives `success`. Every fault is a crash: a repo with no entry or no git
  * repo at its path, no `origin/HEAD`, a failed fetch, the branch checked out
@@ -32,11 +32,13 @@
 
 import { describeExit, git, gitOut } from '../lib/child.js';
 import { realOrResolved } from '../lib/real-path.js';
+import { shellWord } from '../lib/shell-word.js';
 import { findExistingWorktree, prepareWorktreeOnce } from '../lib/worktree.js';
 import { readState } from '../store/item-json.js';
 import { branchOf, existingItem } from '../store/items.js';
 import { itemRepos } from '../store/record.js';
 import { runStageOrCrash } from './stage.js';
+import { commitState } from './state-fields.js';
 import { gitIn, repoContext, repoPaths } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
@@ -55,7 +57,7 @@ function defaultBranch(repo, repo_path) {
   const r = git(repo_path, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { record: false });
   if (r.error || r.status !== 0) {
     throw new Error(
-      `${repo}: origin/HEAD is not set, so prepare has no base; run \`git -C ${repo_path} remote set-head origin --auto\``,
+      `${repo}: origin/HEAD is not set, so prepare has no base; run \`git -C ${shellWord(repo_path)} remote set-head origin --auto\``,
     );
   }
   return String(r.stdout)
@@ -141,7 +143,7 @@ async function prepareRepo(ctx, context, added) {
     if (realOrResolved(existing.path) !== realOrResolved(worktree_path)) {
       throw new Error(
         `${repo}: the branch ${branch} is checked out at ${existing.path}, outside its unit directory; ` +
-          `run \`git -C ${repo_path} worktree move ${existing.path} ${worktree_path}\``,
+          `run \`git -C ${shellWord(repo_path)} worktree move ${shellWord(existing.path)} ${shellWord(worktree_path)}\``,
       );
     }
     const reason = lockReason(repo_path, worktree_path);
@@ -154,7 +156,7 @@ async function prepareRepo(ctx, context, added) {
   if (String(git(repo_path, ['symbolic-ref', '-q', '--short', 'HEAD']).stdout ?? '').trim() === branch) {
     throw new Error(
       `${repo}: the branch ${branch} is checked out in the main checkout ${repo_path}, which git worktree move cannot move; ` +
-        `run \`git -C ${repo_path} switch --detach\` and prepare adds its worktree at ${worktree_path}`,
+        `run \`git -C ${shellWord(repo_path)} switch --detach\` and prepare adds its worktree at ${worktree_path}`,
     );
   }
   const entry = { context, added: false, made: !branchExists(repo_path, branch) };
@@ -222,8 +224,7 @@ export const prepare = Object.freeze({
     await underPrepareLocks(repos, branch, async () => {
       // A repo that an earlier prepare cut keeps the base it was cut from, whatever with.base and origin/HEAD say
       // now. It is read under the locks, so it holds the bases of a prepare that ended while this one waited.
-      const state = () => /** @type {{ bases?: Record<string, string> }} */ (readState(ctx, item));
-      const { bases: recorded = {} } = state();
+      const { bases: recorded = {} } = /** @type {{ bases?: Record<string, string> }} */ (readState(ctx, item));
       /** @type {Record<string, string>} */
       const bases = {};
       /** @type {Added[]} */
@@ -235,7 +236,7 @@ export const prepare = Object.freeze({
           bases[repo] = base;
         }
         // Committed before any worktree is unlocked, so an unlocked worktree always has its base recorded.
-        await ctx.commit('bases', (w) => w.state(ctx.id, /** @type {any} */ ({ ...state(), bases })));
+        await commitState(ctx, 'bases', () => ({ bases }));
         for (const { context } of added)
           gitIn(context.repo, context.repo_path, ['worktree', 'unlock', context.worktree_path]);
       } catch (error) {

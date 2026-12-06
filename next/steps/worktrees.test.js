@@ -4,11 +4,23 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fixture, load } from '../test/helpers/config-fixture.js';
-import { git, initRepo, tempRepo } from '../test/helpers/git.js';
-import { changed, clean, repoContext, repoContexts, snapshot } from './worktrees.js';
+import { withEnv } from '../test/helpers/env.js';
+import { conflictedMerge, git, initRepo, tempRepo } from '../test/helpers/git.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
+import {
+  changed,
+  clean,
+  conflictFree,
+  gitYes,
+  isWorktree,
+  mergeInProgress,
+  repoContext,
+  repoContexts,
+  snapshot,
+} from './worktrees.js';
 
 test('repoContexts gives [] with no bases, and one context per repo of bases, sorted by repo (F-143 D3)', () => {
   const state = (/** @type {Record<string, string>|undefined} */ bases) =>
@@ -73,6 +85,16 @@ test("snapshot gives each repo's HEAD, status and a hash of its uncommitted cont
   );
   assert.match(taken[0].content, /^[0-9a-f]{64}$/);
   assert.notEqual(taken[0].content, taken[1].content);
+});
+
+test('snapshot gives a repo whose worktree is gone no HEAD, status or content, and does not throw (F-183 Decision A4)', () => {
+  const a = tempRepo('a');
+  const gone = tempRepo('gone');
+  rmSync(gone.worktree_path, { recursive: true });
+  const taken = snapshot([a, gone]);
+  assert.equal(taken[0].head, git(a.worktree_path, 'rev-parse', 'HEAD'));
+  assert.deepEqual(taken[1], { repo: 'gone', head: null, status: '', content: '' });
+  assert.equal(changed(taken, [a, gone]), false);
 });
 
 test('changed_detects_content_edits_with_stable_git_status', () => {
@@ -231,4 +253,157 @@ test('clean is false while one repo has an uncommitted change, and true after it
   assert.equal(clean([a, b]), true);
   assert.equal(clean([]), true, 'no repos');
   assert.equal(changed([], []), false, 'no repos');
+});
+
+test('conflictFree is false during a merge, with unmerged entries and with an added marker, and true once resolved (F-183)', () => {
+  const { repo, cwd, joined } = conflictedMerge('a');
+  assert.equal(conflictFree([repo], joined), false, 'a conflicted merge in progress');
+  // Each case below has one cause only. Unmerged entries, with no marker and no merge in progress
+  // (MERGE_HEAD removed by hand).
+  const markers = readFileSync(join(cwd, 'a'), 'utf8');
+  writeFileSync(join(cwd, 'a'), 'resolved\n');
+  const mergeHead = git(cwd, 'rev-parse', 'MERGE_HEAD');
+  rmSync(join(cwd, '.git', 'MERGE_HEAD'));
+  assert.equal(conflictFree([repo], joined), false, 'unmerged entries');
+  writeFileSync(join(cwd, '.git', 'MERGE_HEAD'), `${mergeHead}\n`);
+  git(cwd, 'add', 'a');
+  assert.equal(conflictFree([repo], joined), false, 'a merge in progress with no unmerged entry');
+  // The markers committed as the resolution.
+  writeFileSync(join(cwd, 'a'), markers);
+  git(cwd, 'add', 'a');
+  git(cwd, 'commit', '-q', '--no-edit');
+  assert.equal(conflictFree([repo], joined), false, 'a committed <<<<<<< and >>>>>>> line');
+  // Only a >>>>>>> line left.
+  writeFileSync(join(cwd, 'a'), 'work\n>>>>>>>\n');
+  git(cwd, 'commit', '-q', '-am', 'half');
+  assert.equal(conflictFree([repo], joined), false, 'a committed >>>>>>> line at the line end');
+  // Resolved: a Markdown underline of seven `=`, a trailing space, and longer runs are no markers;
+  // the `<<<<<<< old` line of `kept` was on the base already.
+  writeFileSync(join(cwd, 'a'), 'Title\n=======\ntrailing \n<<<<<<<< eight\n>>>>>>>x\n');
+  git(cwd, 'commit', '-q', '-am', 'resolved');
+  assert.equal(conflictFree([repo], joined), true, 'resolved and committed');
+  assert.equal(conflictFree([], {}), true, 'no repos');
+});
+
+test('git_yes_failure_is_an_error: a git probe answers yes or no only for exit 0 or 1, never for a failure (F-183)', () => {
+  const repo = tempRepo('a');
+  const cwd = repo.worktree_path;
+  assert.equal(gitYes('a', cwd, ['rev-parse', '-q', '--verify', 'refs/heads/main']), true);
+  assert.equal(gitYes('a', cwd, ['rev-parse', '-q', '--verify', 'refs/heads/none']), false);
+  assert.equal(mergeInProgress('a', cwd), false);
+  assert.throws(() => gitYes('a', cwd, ['merge-base', '--is-ancestor', 'HEAD', '0'.repeat(40)]), {
+    message: /^a: git merge-base --is-ancestor HEAD 0{40}: fatal: /,
+  });
+  /** @type {Array<[string, () => unknown, RegExp]>} each probe, while git cannot start */
+  const probes = [
+    ['gitYes', () => gitYes('a', cwd, ['rev-parse', '-q', '--verify', 'refs/heads/main']), /^a: git rev-parse /],
+    ['mergeInProgress', () => mergeInProgress('a', cwd), /^a: git rev-parse -q --verify MERGE_HEAD: /],
+    ['isWorktree', () => isWorktree(repo), /^a: git worktree list: /],
+    ['snapshot', () => snapshot([repo]), /^a: git worktree list: /],
+  ];
+  for (const [name, probe, message] of probes) {
+    assert.throws(() => withEnv({ PATH: '/nonexistent' }, probe), { message }, name);
+  }
+});
+
+test('is_worktree_rejects_replacement_with_stale_record: a record of the path is no proof of what is at it now (F-183)', () => {
+  /**
+   * The case, what it does to a linked worktree `wt` of the repo `main`, and what isWorktree gives: true, false, or
+   * the error that it throws. snapshot gives a HEAD only for true, and throws the same error.
+   * @type {Array<[string, (wt: string, main: string) => void, boolean | RegExp]>}
+   */
+  const cases = [
+    ['a live worktree', () => {}, true],
+    ['an absent path', (wt) => rmSync(wt, { recursive: true }), false],
+    [
+      'a directory without .git under the stale record',
+      (wt) => {
+        rmSync(wt, { recursive: true });
+        mkdirSync(wt);
+      },
+      false,
+    ],
+    [
+      'another repository under the stale record',
+      (wt) => {
+        rmSync(wt, { recursive: true });
+        tempRepo('other', join(wt, '..'));
+        // tempRepo made `<unit>/other`: move it to the worktree's path.
+        renameSync(join(wt, '..', 'other'), wt);
+      },
+      false,
+    ],
+    [
+      'an invalid .git file under the stale record',
+      (wt) => {
+        rmSync(wt, { recursive: true });
+        mkdirSync(wt);
+        writeFileSync(join(wt, '.git'), 'not this repo\n');
+      },
+      /^a: git rev-parse --path-format=absolute --git-common-dir --show-toplevel: fatal: invalid gitfile format/,
+    ],
+    [
+      'a symlink to the main checkout under the stale record',
+      (wt, main) => {
+        rmSync(wt, { recursive: true });
+        symlinkSync(main, wt);
+      },
+      false,
+    ],
+    [
+      'a directory that git does not record',
+      (wt, main) => {
+        git(main, 'worktree', 'remove', wt);
+        mkdirSync(wt);
+        writeFileSync(join(wt, '.git'), `gitdir: ${join(main, '.git')}\n`);
+      },
+      false,
+    ],
+  ];
+  for (const [name, make, expected] of cases) {
+    const main = tempRepo('a');
+    const wt = join(mkTempDir('bl-unit-'), 'a');
+    git(main.repo_path, 'worktree', 'add', '-q', '-b', 'work', wt);
+    const context = { ...main, worktree_path: wt, branch: 'work' };
+    make(wt, main.repo_path);
+    if (expected instanceof RegExp) {
+      assert.throws(() => isWorktree(context), { message: expected }, name);
+      assert.throws(() => snapshot([context]), { message: expected }, name);
+      continue;
+    }
+    assert.equal(isWorktree(context), expected, name);
+    assert.equal(snapshot([context])[0].head === null, !expected, name);
+  }
+});
+
+test('conflictFree throws for a repo with no joined entry, and names the repo (F-183)', () => {
+  const repo = tempRepo('web');
+  assert.throws(() => conflictFree([repo], { api: git(repo.worktree_path, 'rev-parse', 'HEAD') }), {
+    message: 'web: no joined base tip; conflict_free() runs after join',
+  });
+});
+
+test('conflictFree_reports_missing_joined_in_every_repo: an earlier conflict hides no later missing entry (F-183)', () => {
+  /** @type {Record<string, (cwd: string) => void>} the earlier repo's conflict, one cause each */
+  const conflicts = {
+    'a merge in progress': () => {},
+    'unmerged entries': (cwd) => rmSync(join(cwd, '.git', 'MERGE_HEAD')),
+    'an added marker': (cwd) => git(cwd, 'commit', '-q', '-am', 'markers committed'),
+    'no conflict': (cwd) => {
+      writeFileSync(join(cwd, 'a'), 'resolved\n');
+      git(cwd, 'commit', '-q', '-am', 'resolved');
+    },
+  };
+  for (const [name, make] of Object.entries(conflicts)) {
+    const { repo, cwd, joined } = conflictedMerge('a');
+    make(cwd);
+    const later = tempRepo('web');
+    assert.throws(
+      () => conflictFree([repo, later], joined),
+      {
+        message: 'web: no joined base tip; conflict_free() runs after join',
+      },
+      name,
+    );
+  }
 });

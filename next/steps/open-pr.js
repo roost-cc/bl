@@ -13,7 +13,7 @@
  *    `body`, then `change.find` again;
  * 4. commits `changes.<repo>`, the `number` and `url` of the first change
  *    that `change.find` lists, in the item's `state.json` at once
- *    (`ctx.commit`), so a crash in a later repo keeps it.
+ *    (`commitState`), so a crash in a later repo keeps it.
  *
  * Before its first push it prints the `gh` credential helper advisory on
  * stderr, when git's config has that helper.
@@ -36,10 +36,9 @@ import { describeExit, exitStatus } from '../lib/child.js';
 import { detectGhCredentialHelper, formatGhCredentialHelperAdvisory } from '../lib/credential-helper.js';
 import { runScopedChild } from '../lib/process-scope.js';
 import { makeStagingDir } from '../lib/staging.js';
-import { readState } from '../store/item-json.js';
-import { existingItem } from '../store/items.js';
 import { runPlugin } from './plugin.js';
 import { stageFailureSummary, stageGroup, stageView } from './stage.js';
+import { commitState } from './state-fields.js';
 import { gitIn } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
@@ -151,19 +150,17 @@ async function runPrePushHook(ctx, context) {
 /**
  * Commit `change` as the change of `repo` in the item's `state.json` at once,
  * over its other changes, unless it holds that change already. The change is
- * open on the forge now, so a crash later in the step must not lose it. It
- * reads `state.json` in the commit, under the backlog lock, so what another
- * writer committed since the step began stays.
+ * open on the forge now, so a crash later in the step must not lose it
+ * (`commitState`).
  * @param {StepContext} ctx
  * @param {string} repo
  * @param {Change} change
  */
 async function recordChange(ctx, repo, change) {
-  await ctx.commit(`change ${repo}`, (w) => {
-    const state = /** @type {{ changes?: Record<string, Change> }} */ (readState(ctx, existingItem(ctx, ctx.id)));
+  await commitState(ctx, `change ${repo}`, (/** @type {{ changes?: Record<string, Change> }} */ state) => {
     const recorded = state.changes?.[repo];
-    if (recorded?.number === change.number && recorded?.url === change.url) return;
-    w.state(ctx.id, /** @type {any} */ ({ ...state, changes: { ...state.changes, [repo]: change } }));
+    if (recorded?.number === change.number && recorded?.url === change.url) return null;
+    return { changes: { ...state.changes, [repo]: change } };
   });
 }
 
