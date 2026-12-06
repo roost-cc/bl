@@ -20,7 +20,7 @@ import { existingItem } from '../store/items.js';
 import { recordReader } from '../store/record.js';
 import { byId } from '../store/write.js';
 import { engineRecord } from './conditions.js';
-import { checkAgainstFlow, parseRun } from './run-state.js';
+import { checkAgainstFlow, lockedRunState, parseRun } from './run-state.js';
 import { entryOf, entryRefusal, flowOf } from './runner.js';
 
 /**
@@ -41,11 +41,11 @@ import { entryOf, entryRefusal, flowOf } from './runner.js';
  *   1. finished: its status is `until`, or it is `closed` (statuses.md,
  *      "Terminal and closed are derived");
  *   2. running: not finished, and a process holds its item lock, or its run
- *      state is `active` on another host (D-4). `engineRecord` reads a stored
- *      `active` of this host with no lock holder as `interrupted`, so a run
- *      state that still reads `active` is a live one. `locked` lists the
+ *      state is `active` on another host (D-4). It reads the lock before the
+ *      stored run state, and reads that as `lockedRunState` does, so an
+ *      `active` of this host counts only through the lock. `locked` lists the
  *      running children whose lock a process held, so a caller can watch for
- *      the release;
+ *      the release; every other running child is `active` on another host;
  *   3. ready: neither, and `entryRefusal` of `entry` gives undefined, over
  *      the state after the flow-change reset that the entry would make;
  *   4. stuck: the rest, each with `entryRefusal`'s reason, which names the run
@@ -69,15 +69,18 @@ export async function childStates(ctx, parent, { type, entry, until }) {
       states.finished.push(id);
       continue;
     }
+    // The lock first, then the stored run state as a lock holder reads it: an `active` of this
+    // host counts only through the lock, so a lock released meanwhile never leaves a running
+    // child out of `locked`.
     const locked = itemHolder(ctx.backlogDir, id) !== null;
-    if (locked || parseRun(record.run).kind === 'active') {
+    const item = existingItem(ctx, id);
+    const state = /** @type {State} */ (readState(ctx, item));
+    if (locked || parseRun(lockedRunState(state)).kind === 'active') {
       states.running.push(id);
       if (locked) states.locked.push(id);
       continue;
     }
-    const item = existingItem(ctx, id);
     const flow = flowOf(ctx, item);
-    const state = /** @type {State} */ (readState(ctx, item));
     const stored = checkAgainstFlow(ctx.flowSet, type, state)?.state ?? state;
     const why = await entryRefusal(ctx, item, flow, entry, stored, {
       repos: repoContexts({ ...ctx, id }),

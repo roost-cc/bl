@@ -17,11 +17,12 @@ import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { faultLines, build } from '../test/helpers/flow-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
-import { holdLockInChild } from '../test/helpers/hold-lock.js';
+import { holdLock, holdLockInChild } from '../test/helpers/hold-lock.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { BL_CHILD_STEPS } from '../test/helpers/utop-process-steps.js';
 import { blNextEnv, utopBacklog } from '../test/helpers/utop-backlog.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
+import { childStates } from './children.js';
 import { STEPS } from './flow-set.js';
 import { recordOutcome } from './outcome.js';
 import { runFlow } from './runner.js';
@@ -341,6 +342,64 @@ test('run_children_wakes_when_external_child_lock_releases_without_backlog_commi
       }
       assert.deepEqual(first, { ended: 'stop', status: 'in_progress', outcome: 'failure' });
       assert.equal(log(ctx, 'F-1').findLast(({ event }) => event === 'flow_end').note, note(id), what);
+    });
+  }
+});
+
+test('run_children_fails_after_lock_release_during_classification: a child lock released at any file read of childStates ends the step', async (t) => {
+  /** How long the step may take: one lock check after the release, far less than gate_recheck_minutes. */
+  const DEADLINE_MS = 10_000;
+  // T-2 is finished; its record read comes after T-1's, so a release can fall between T-1's reads.
+  const { ctx, ids } = await backlog([
+    { type: 'task', state: { status: 'draft', run: 'active: crash', host: hostname() } },
+    { type: 'task', state: { status: 'done', run: 'idle' } },
+  ]);
+  const [id] = ids;
+  const lockPath = itemLockPath(ctx.backlogDir, id);
+  const file = ctx.config.file.bind(ctx.config);
+  /** The file reads of one childStates over F-1 with the child's lock held. */
+  const reads = await (async () => {
+    let count = 0;
+    const lock = holdLock(lockPath);
+    try {
+      const config = { ...ctx.config, file: (/** @type {any[]} */ ...args) => (count++, file(...args)) };
+      await childStates(/** @type {any} */ ({ ...ctx, config }), 'F-1', BOXES.crash_tasks);
+    } finally {
+      lock.release();
+    }
+    return count;
+  })();
+  for (let at = 0; at < reads; at++) {
+    await t.test(`released before file read ${at} of ${reads}`, async () => {
+      const lock = holdLock(lockPath);
+      let inside = 0;
+      // The release comes at the read `at` that childStates makes, through the step's config.
+      const config = {
+        ...ctx.config,
+        file: (/** @type {any[]} */ ...args) => {
+          if (new Error().stack?.includes('childStates') && inside++ === at) lock.release();
+          return file(...args);
+        },
+      };
+      const parent = runParent({ ...ctx, config }, 'crash_tasks');
+      /** @type {NodeJS.Timeout|undefined} */
+      let timer;
+      const late = new Promise((done) => (timer = setTimeout(() => done('late'), DEADLINE_MS)));
+      const first = await Promise.race([parent, late]);
+      clearTimeout(timer);
+      lock.release();
+      if (first === 'late') {
+        // SIGUSR2 wakes the waiting step (as bl resume does), so the parent ends and the test does not hang.
+        process.kill(process.pid, 'SIGUSR2');
+        await parent;
+        assert.fail(`the step did not end within ${DEADLINE_MS} ms of the release`);
+      }
+      assert.deepEqual(first, { ended: 'stop', status: 'in_progress', outcome: 'failure' });
+      assert.equal(
+        log(ctx, 'F-1').findLast(({ event }) => event === 'flow_end').note,
+        `no child is running or ready: ${id} (status draft, run state interrupted: crash): ` +
+          'the run state is interrupted: crash; it starts only from idle',
+      );
     });
   }
 });

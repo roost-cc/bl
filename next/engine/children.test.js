@@ -94,6 +94,50 @@ test('childStates: a child whose status gate waits on a sibling being implemente
   });
 });
 
+test('childStates_lock_release_during_classification: a lock released at any file read leaves no running child of this host out of locked', async () => {
+  const ctx = await backlog([
+    story({ status: 'refined', run: `active: ${BOX}`, host: hostname() }), // S-1: active here, its lock held
+    story({ status: 'refined' }), // S-2: idle, its lock held
+    story({ status: 'in_progress', run: `active: ${BOX}`, host: 'another-host' }), // S-3: no lock here
+  ]);
+  const held = ['S-1', 'S-2'];
+  /**
+   * childStates with S-1 and S-2 held, released just before the file read `at` (never when it is
+   * past the last read); gives the states and the count of file reads.
+   * @param {number} at
+   */
+  const classify = async (at) => {
+    const locks = held.map((id) => holdLock(itemLockPath(ctx.backlogDir, id)));
+    const file = ctx.config.file.bind(ctx.config);
+    let reads = 0;
+    const config = {
+      ...ctx.config,
+      file: (/** @type {any[]} */ ...args) => {
+        if (reads++ === at) for (const lock of locks) lock.release();
+        return file(...args);
+      },
+    };
+    try {
+      return { states: await childStates({ ...ctx, config }, 'F-1', RUN), reads };
+    } finally {
+      for (const lock of locks) lock.release();
+    }
+  };
+  const { reads } = await classify(-1);
+  for (let at = 0; at <= reads; at++) {
+    const { states } = await classify(at);
+    const why = `released before file read ${at} of ${reads}`;
+    // Only S-3, active on another host, may run with no lock that the caller can watch.
+    assert.deepEqual(
+      states.running.filter((id) => !states.locked.includes(id)),
+      ['S-3'],
+      why,
+    );
+    assert.ok(states.locked.includes('S-1') || states.stuck.some(({ id }) => id === 'S-1'), `${why}: S-1`);
+    assert.ok(states.locked.includes('S-2') || states.ready.includes('S-2'), `${why}: S-2`);
+  }
+});
+
 test('childStates: an entry that the child type flow does not have is an error that names the child and the entry', async () => {
   const ctx = await backlog([story({ status: 'refined' })]);
   await assert.rejects(childStates(ctx, 'F-1', { ...RUN, entry: 'nope' }), {
