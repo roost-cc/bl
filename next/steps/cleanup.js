@@ -1,5 +1,5 @@
 /**
- * cleanup.js — the `cleanup` step (F-183, "`cleanup`", Decisions A3, A4 and A7;
+ * cleanup.js — the `cleanup` step (F-183, "`cleanup`", Decisions A3, A4, A7, A9 and A10;
  * children.md, "Merging a work unit"; steps.md, "The stages `bl` calls").
  *
  * It takes no `with:`. For each repo context, in order, the step:
