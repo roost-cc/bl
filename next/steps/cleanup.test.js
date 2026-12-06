@@ -13,7 +13,8 @@ import { join } from 'path';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { record } from '../store/record.js';
-import { commitFile, git } from '../test/helpers/git.js';
+import { withEnv } from '../test/helpers/env.js';
+import { commitFile, git, gitBefore } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { cleanup } from './cleanup.js';
 import { STEPS } from './index.js';
@@ -249,6 +250,44 @@ test('cleanup_retry_finishes_after_partial_worktree_removal: a crash names the c
     assert.deepEqual(branches(b, 'web'), { local: false, remote: false }, name);
     assert.equal(git(b.origins.web.path, 'worktree', 'list', '--porcelain').includes(b.branch), false, name);
     assert.equal(Object.hasOwn(stateOf(b), 'bases'), false, name);
+  }
+});
+
+test('is_worktree_git_failure_keeps_live_worktree and cleanup_crashes_when_local_branch_lookup_fails: a failed git probe is a crash, never an absence', async () => {
+  /** @type {Array<[string, string, RegExp]>} the case, the PATH of the run, and its crash */
+  const cases = [
+    ['git cannot start', '/nonexistent', /^web: git worktree list: spawnSync git ENOENT$/],
+    [
+      'the worktree list fails',
+      `${gitBefore('worktree', '[ "$2" != list ] || { echo injected >&2; exit 128; }')}:${process.env.PATH}`,
+      /^web: git worktree list: injected$/,
+    ],
+    [
+      'the local branch lookup fails',
+      `${gitBefore('rev-parse', 'case "$4" in refs/heads/*) echo injected >&2; exit 128;; esac')}:${process.env.PATH}`,
+      /^web: git rev-parse -q --verify refs\/heads\/.*: injected$/,
+    ],
+  ];
+  for (const [name, path, crash] of cases) {
+    const b = await cutBacklog(['web']);
+    const probed = name !== 'the local branch lookup fails';
+    if (probed) {
+      // The runner takes a snapshot before the box.
+      assert.throws(() => withEnv({ PATH: path }, () => snapshot(repoContexts({ ...b.ctx, id: b.id }))), {
+        message: crash,
+      });
+    }
+    await assert.rejects(
+      withEnv({ PATH: path }, () => runCleanup(b)),
+      { message: crash },
+      name,
+    );
+    // The branch lookup comes after the worktree removal.
+    assert.equal(existsSync(b.worktree('web')), probed, `${name}: a live worktree stays`);
+    assert.equal(branches(b, 'web').local, true, `${name}: the local branch stays`);
+    assert.deepEqual(stateOf(b).bases, { web: 'main' }, `${name}: bases stays`);
+    assert.equal(await runCleanup(b), 'success', `${name}: a run again after the fix`);
+    assert.deepEqual(branches(b, 'web'), { local: false, remote: false }, name);
   }
 });
 

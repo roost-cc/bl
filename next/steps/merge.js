@@ -44,7 +44,7 @@ import { describeExit, git } from '../lib/child.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { commitState } from './state-fields.js';
-import { gitIn } from './worktrees.js';
+import { gitIn, gitYes } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 
@@ -61,7 +61,7 @@ export const merge = Object.freeze({
       const tip = joined[repo];
       const head = gitIn(repo, cwd, ['rev-parse', 'HEAD']);
       if (head === tip) continue;
-      if (git(cwd, ['merge-base', '--is-ancestor', tip, head]).status !== 0) {
+      if (!gitYes(repo, cwd, ['merge-base', '--is-ancestor', tip, head])) {
         throw new Error(`${repo}: the branch tip ${head} does not contain the joined base tip ${tip}`);
       }
       const message = `Merge branch '${branch}' into ${base} (${ctx.id})`;

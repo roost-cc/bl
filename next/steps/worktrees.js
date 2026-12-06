@@ -11,8 +11,9 @@
  *     the `bases` that `prepare` recorded in its `state.json`, sorted by repo
  *     name, on the item's branch (`branchOf`). An item that has not run
  *     `prepare` has no `bases`, and so no repo contexts.
- *   - `isWorktree(path)` is true when git takes the directory `path` for a
- *     worktree.
+ *   - `isWorktree(context)` is true when the context's worktree has its
+ *     `.git` file and the main checkout's worktree record lists it
+ *     (`isRecorded`).
  *   - `snapshot(repos)` gives each repo's `HEAD`, `git status --porcelain`
  *     and a hash of its uncommitted content; a worktree that is gone, or that
  *     `isWorktree` does not take, has none (F-183 Decision A4).
@@ -23,7 +24,8 @@
  *     progress (`mergeInProgress`), an unmerged index entry or a conflict
  *     marker that the branch added since the base tip `joined[repo]` (F-183).
  *   - `gitIn(repo, cwd, args)` runs a git command that must succeed in a repo,
- *     and names the repo when it fails.
+ *     and names the repo when it fails; `gitYes(repo, cwd, args)` runs one that
+ *     answers yes (0) or no (1), and any other end is an error.
  *
  * The runner takes a snapshot before each step, and the `agent` step takes it
  * again after `bl.pre-agent` (F-143 Decision A4). `worktree_unchanged()` and
@@ -37,6 +39,7 @@ import { join, resolve } from 'path';
 import { checkValue } from '../config/check.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { describeExit, git, gitOut } from '../lib/child.js';
+import { listWorktrees } from '../lib/worktree.js';
 import { readState } from '../store/item-json.js';
 import { branchOf, existingItem } from '../store/items.js';
 
@@ -175,16 +178,45 @@ function contentOf(cwd) {
 }
 
 /**
- * Whether git takes the directory `path` for a worktree: git finds its top level at `path` itself.
- * A worktree removal that failed or stopped partway can leave the directory without git's record of
- * it, or without its `.git` file; then it is not a worktree (F-183 Decision A4).
- * @param {string} path
+ * The answer of a git command that exits 0 for yes and 1 for no (`rev-parse -q --verify`,
+ * `merge-base --is-ancestor`). Any other end, such as a git that cannot start or a fatal error, is an
+ * error that names the repo `repo` and the command, never a no.
+ * @param {string} repo
+ * @param {string} cwd
+ * @param {string[]} args
+ * @returns {boolean}
  */
-export function isWorktree(path) {
-  if (!existsSync(path)) return false;
-  const r = git(path, ['rev-parse', '--show-toplevel']);
-  return r.status === 0 && String(r.stdout).trim() === realpathSync(path);
+export function gitYes(repo, cwd, args) {
+  const r = git(cwd, args);
+  if (!r.error && (r.status === 0 || r.status === 1)) return r.status === 0;
+  throw new Error(`${repo}: git ${args.join(' ')}: ${describeExit(r, `git ${args[0]}`)}`);
 }
+
+/**
+ * Whether the worktree record of the main checkout `repo_path` lists the directory `worktree_path`, and
+ * that path is a directory, not a symlink: the record proves that git made the directory as a worktree
+ * of this repo. git lists the main checkout first, so it counts too. A failed `git worktree list` is an
+ * error that names the repo.
+ * @param {RepoContext} context
+ */
+export function isRecorded({ repo, repo_path, worktree_path }) {
+  if (!lstatSync(worktree_path, { throwIfNoEntry: false })?.isDirectory()) return false;
+  const real = realpathSync(worktree_path);
+  try {
+    const linked = listWorktrees(repo_path, { detached: true, strict: true });
+    return real === realpathSync(repo_path) || linked.some(({ path }) => path === real);
+  } catch (error) {
+    throw new Error(`${repo}: git worktree list: ${/** @type {Error} */ (error).message}`);
+  }
+}
+
+/**
+ * Whether the directory `worktree_path` is a worktree of its repo: it has its `.git` file, and the record
+ * lists it (`isRecorded`). A worktree removal that failed or stopped partway can leave the directory
+ * without git's record of it, or without its `.git` file; then it is not a worktree (F-183 Decision A4).
+ * @param {RepoContext} context
+ */
+export const isWorktree = (context) => existsSync(join(context.worktree_path, '.git')) && isRecorded(context);
 
 /**
  * Each repo's `HEAD`, status and uncommitted content. A repo whose worktree is
@@ -196,7 +228,7 @@ export function isWorktree(path) {
  */
 export const snapshot = (repos) =>
   repos.map((repo) =>
-    isWorktree(repo.worktree_path)
+    isWorktree(repo)
       ? {
           repo: repo.repo,
           head: gitOut(repo.worktree_path, ['rev-parse', 'HEAD']),
@@ -225,9 +257,9 @@ export function changed(before, repos) {
  */
 export const clean = (repos) => repos.every((repo) => statusOf(repo) === '');
 
-/** Whether a merge is in progress in the worktree `cwd`: it has a `MERGE_HEAD`. */
-export const mergeInProgress = (/** @type {string} */ cwd) =>
-  git(cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).status === 0;
+/** Whether a merge is in progress in the worktree `cwd` of `repo`: it has a `MERGE_HEAD`. */
+export const mergeInProgress = (/** @type {string} */ repo, /** @type {string} */ cwd) =>
+  gitYes(repo, cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
 
 /**
  * An added conflict marker in a `git diff -U0` text: a `+<<<<<<<` or `+>>>>>>>` line, the seven
@@ -250,7 +282,7 @@ export function conflictFree(repos, joined) {
     if (!Object.hasOwn(joined, repo)) throw new Error(`${repo}: no joined base tip; conflict_free() runs after join`);
   }
   return repos.every(({ repo, worktree_path: cwd }) => {
-    if (mergeInProgress(cwd)) return false;
+    if (mergeInProgress(repo, cwd)) return false;
     if (gitIn(repo, cwd, ['ls-files', '-u']) !== '') return false;
     return !ADDED_MARKER.test(gitIn(repo, cwd, ['diff', '-U0', '--no-color', joined[repo]]));
   });

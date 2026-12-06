@@ -37,7 +37,7 @@ import { dirname } from 'path';
 import { describeExit, git } from '../lib/child.js';
 import { runStageOrCrash } from './stage.js';
 import { commitState } from './state-fields.js';
-import { gitIn, isWorktree } from './worktrees.js';
+import { gitIn, gitYes, isWorktree } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 
@@ -61,11 +61,11 @@ export const cleanup = Object.freeze({
   run: async (ctx) => {
     for (const context of ctx.repos) {
       const { repo, repo_path: main, worktree_path: worktree, branch } = context;
-      if (isWorktree(worktree)) {
+      if (isWorktree(context)) {
         await runStageOrCrash(ctx, 'bl.cleanup', 'cleanup', [context]);
         const plain = git(main, ['worktree', 'remove', worktree]);
         // A plain removal can delete git's record and then fail: what it left is removed below.
-        if (plain.status !== 0 && isWorktree(worktree)) {
+        if (plain.status !== 0 && isWorktree(context)) {
           const forced = git(main, ['worktree', 'remove', '--force', worktree]);
           if (forced.status !== 0) {
             const why = `${describeExit(plain, 'git worktree remove')}; with --force: ${describeExit(forced, 'git worktree remove')}`;
@@ -85,7 +85,7 @@ export const cleanup = Object.freeze({
       if (gitIn(repo, main, ['ls-remote', '--heads', 'origin', `refs/heads/${branch}`]) !== '') {
         gitIn(repo, main, ['push', 'origin', '--delete', branch]);
       }
-      if (git(main, ['rev-parse', '-q', '--verify', `refs/heads/${branch}`]).status === 0) {
+      if (gitYes(repo, main, ['rev-parse', '-q', '--verify', `refs/heads/${branch}`])) {
         gitIn(repo, main, ['branch', '-D', branch]);
       }
     }

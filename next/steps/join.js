@@ -70,7 +70,7 @@ export const join = Object.freeze({
     const left = [];
     for (const context of ctx.repos) {
       const { repo, worktree_path: cwd, branch, base } = context;
-      if (mergeInProgress(cwd)) {
+      if (mergeInProgress(repo, cwd)) {
         throw new Error(`${repo}: a merge is in progress in ${cwd}; run \`git -C ${cwd} merge --abort\` first`);
       }
       gitIn(repo, cwd, ['fetch', 'origin', base]);

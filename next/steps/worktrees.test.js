@@ -7,8 +7,19 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fixture, load } from '../test/helpers/config-fixture.js';
+import { withEnv } from '../test/helpers/env.js';
 import { conflictedMerge, git, initRepo, tempRepo } from '../test/helpers/git.js';
-import { changed, clean, conflictFree, repoContext, repoContexts, snapshot } from './worktrees.js';
+import {
+  changed,
+  clean,
+  conflictFree,
+  gitYes,
+  isWorktree,
+  mergeInProgress,
+  repoContext,
+  repoContexts,
+  snapshot,
+} from './worktrees.js';
 
 test('repoContexts gives [] with no bases, and one context per repo of bases, sorted by repo (F-143 D3)', () => {
   const state = (/** @type {Record<string, string>|undefined} */ bases) =>
@@ -271,6 +282,27 @@ test('conflictFree is false during a merge, with unmerged entries and with an ad
   git(cwd, 'commit', '-q', '-am', 'resolved');
   assert.equal(conflictFree([repo], joined), true, 'resolved and committed');
   assert.equal(conflictFree([], {}), true, 'no repos');
+});
+
+test('git_yes_failure_is_an_error: a git probe answers yes or no only for exit 0 or 1, never for a failure (F-183)', () => {
+  const repo = tempRepo('a');
+  const cwd = repo.worktree_path;
+  assert.equal(gitYes('a', cwd, ['rev-parse', '-q', '--verify', 'refs/heads/main']), true);
+  assert.equal(gitYes('a', cwd, ['rev-parse', '-q', '--verify', 'refs/heads/none']), false);
+  assert.equal(mergeInProgress('a', cwd), false);
+  assert.throws(() => gitYes('a', cwd, ['merge-base', '--is-ancestor', 'HEAD', '0'.repeat(40)]), {
+    message: /^a: git merge-base --is-ancestor HEAD 0{40}: fatal: /,
+  });
+  /** @type {Array<[string, () => unknown, RegExp]>} each probe, while git cannot start */
+  const probes = [
+    ['gitYes', () => gitYes('a', cwd, ['rev-parse', '-q', '--verify', 'refs/heads/main']), /^a: git rev-parse /],
+    ['mergeInProgress', () => mergeInProgress('a', cwd), /^a: git rev-parse -q --verify MERGE_HEAD: /],
+    ['isWorktree', () => isWorktree(repo), /^a: git worktree list: /],
+    ['snapshot', () => snapshot([repo]), /^a: git worktree list: /],
+  ];
+  for (const [name, probe, message] of probes) {
+    assert.throws(() => withEnv({ PATH: '/nonexistent' }, probe), { message }, name);
+  }
 });
 
 test('conflictFree throws for a repo with no joined entry, and names the repo (F-183)', () => {
