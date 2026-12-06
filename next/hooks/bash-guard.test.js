@@ -411,6 +411,11 @@ for (const [cmd, cwd, expected] of REWRITE_CASES) {
   });
 }
 
+test('rewriteCdGit gives null for a command that is not a string', () => {
+  for (const command of [undefined, null, 1, {}])
+    assert.equal(rewriteCdGit(/** @type {any} */ (command), '/tmp'), null);
+});
+
 // The rewrite's invariant: the rewritten command reads and changes the same files as the original.
 test('rewriteCdGit: the rewritten command does on disk what the original does', () => {
   const tails = [

@@ -809,6 +809,7 @@ const REWRITE_SEPARATORS = Object.freeze({
  * @returns {string | null}
  */
 export function rewriteCdGit(command, cwd) {
+  if (typeof command !== 'string') return null;
   const parsed = parseShell(command);
   if (!parsed || parsed.substitutions > 0) return null;
   if (parsed.refs.some((r) => r.name === 'PWD' || r.name === 'OLDPWD')) return null;
