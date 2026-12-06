@@ -31,21 +31,21 @@ import { toString } from 'mdast-util-to-string';
  * @property {TaskListFault[]} faults  empty when the list is well formed
  */
 
-/** How a fault message names a node. */
+/** How a fault message names a node, with its article. */
 const NAMES = /** @type {Record<string, string>} */ ({
-  code: 'code block',
-  list: 'list',
-  paragraph: 'paragraph',
-  heading: 'heading',
-  html: 'HTML block',
-  blockquote: 'block quote',
-  thematicBreak: 'thematic break',
-  table: 'table',
-  definition: 'link definition',
+  code: 'a code block',
+  list: 'a list',
+  paragraph: 'a paragraph',
+  heading: 'a heading',
+  html: 'an HTML block',
+  blockquote: 'a block quote',
+  thematicBreak: 'a thematic break',
+  table: 'a table',
+  definition: 'a link definition',
 });
 
 /** @param {any} node */
-const named = (node) => NAMES[node.type] ?? `${node.type} node`;
+const named = (node) => NAMES[node.type] ?? `a ${node.type} node`;
 
 /**
  * Read one list item.
@@ -68,7 +68,7 @@ function readItem(section, node, i, faults) {
   let code = null;
   for (const child of paragraph ? rest : node.children) {
     if (child.type === 'list') fault('has a nested list');
-    else if (child.type !== 'code') fault(`has a ${named(child)}`);
+    else if (child.type !== 'code') fault(`has ${named(child)}`);
     else if (!paragraph) fault('has a code block without a label');
     else if (code) fault('has a second code block');
     else code = child;
@@ -96,9 +96,9 @@ export function taskList(section) {
   let list = null;
   for (const node of section.nodes) {
     if (list !== null)
-      faults.push({ message: node.type === 'list' ? 'a second list' : `a ${named(node)} after the list` });
+      faults.push({ message: node.type === 'list' ? 'a second list' : `${named(node)} after the list` });
     else if (node.type === 'list') list = node;
-    else if (node.type !== 'code') faults.push({ message: `a ${named(node)} before the list` });
+    else if (node.type !== 'code') faults.push({ message: `${named(node)} before the list` });
     else if (node.lang !== 'sh')
       faults.push({ message: `a code block before the list is "${node.lang ?? ''}", not "sh"` });
     else if (setup !== null) faults.push({ message: 'a second setup block' });

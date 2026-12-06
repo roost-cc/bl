@@ -128,4 +128,5 @@ test('taskList reports any other top-level node', () => {
   assert.deepEqual(faults(['- [ ] `a`', '', '1. [ ] `b`']), ['a second list']);
   assert.deepEqual(faults(['- [ ] `a`', '', '> quoted']), ['a block quote after the list']);
   assert.deepEqual(faults(['- [ ] `a`', '  > quoted']), ['item 1: has a block quote']);
+  assert.deepEqual(faults(['<!-- the steps -->', '', '- [ ] `a`']), ['an HTML block before the list']);
 });
