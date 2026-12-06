@@ -53,8 +53,8 @@
  *      effects of an agent's result at once (F-142 Decision A3); a note it
  *      gives is printed as `<box>: <note>` and goes first in the box's notes,
  *      so a `flow_end` at this box holds it (F-140 Decision A2); a `flow_end`
- *      at a later wait box of the invocation holds the newest box notes
- *      (F-144 Decision A2);
+ *      at a later wait box of the invocation holds the notes of the newest
+ *      box that had any, whatever that box's outcome (F-144 Decision A2);
  *   5. when the item's newest state entry is an `outcome` for the box that
  *      `bl outcome` wrote while the step ran, that outcome wins over the
  *      step's, with no post-conditions (D-9); the box's commit then logs a
