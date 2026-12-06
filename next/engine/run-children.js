@@ -1,0 +1,162 @@
+/**
+ * run-children.js — the `run_children` step (F-184 D3, Decisions A1 and A2;
+ * children.md, "Running children", D-57, D-70).
+ *
+ * A parent's box runs `run_children` with `{ type, entry, until, parallel,
+ * pick }`. The step starts each ready child of the type `type` in its own
+ * process, `<childProgram> <parent> <entry> <child>` (`bl-child`), at most
+ * `parallel` at once, in `pickOrder`. It watches the children until every one
+ * is finished, or until nothing can move. The step loops:
+ *
+ *   1. If every child is finished (`childStates`), and no process that the
+ *      step started is still alive, it gives `success`.
+ *   2. If no child is running or ready, it gives `failure`. A process that the
+ *      step started counts as running, so this happens only once every one has
+ *      ended. The note names each stuck child, its status, its run state and
+ *      why it is stuck.
+ *   3. It starts `parallel` minus the running count of the ready children, in
+ *      `pickOrder`, each through `runScopedChild` in a process scope of its
+ *      own. stdin and stdout are ignored, and the child's stderr goes to the
+ *      parent's stderr. The child gets the parent's backlog in
+ *      `BL_BACKLOG_DIR`.
+ *   4. It waits on `waitForWake` with the `child` source: a promise that
+ *      settles when a process it started ends. A child's commits move the
+ *      backlog's reflog, so most changes wake it through `reflog`. Then it goes
+ *      back to 1.
+ *
+ * A child process suspends at a gate or a wait box and keeps its item lock, so
+ * the child counts as running, and the parent stays `active` (Decision A2).
+ *
+ * The step starts a child at most once. A child whose process ended and that
+ * is still ready is stuck: a second start would run the entry again, and a
+ * child that ends before its item lock (a refused entry, a bad configuration)
+ * would start again and again. A later visit of the box starts it again.
+ *
+ * If the step throws, it ends the processes it started (SIGTERM, then
+ * SIGKILL), and waits for them before it throws: each child then reads
+ * `interrupted` (D-50). When the parent's process ends on a signal,
+ * `runLongChild` ends its children too.
+ *
+ * The step lives in `engine/`, because it reads the runner's entry check
+ * (`entryRefusal`, through `childStates`), and `steps/` may not import
+ * `engine/` (the layer rule).
+ */
+
+import { exitStatus, gitOut } from '../lib/child.js';
+import { runScopedChild } from '../lib/process-scope.js';
+import { info } from '../lib/stderr.js';
+import { recordReader } from '../store/record.js';
+import { childStates, pickOrder } from './children.js';
+import { engineRecord } from './conditions.js';
+import { waitForWake } from './wake.js';
+
+/**
+ * @typedef {import('../steps/index.js').Step} Step
+ * @typedef {import('../steps/index.js').StepContext} StepContext
+ * @typedef {object} RunChildren  the `with` of a `run_children` box
+ * @property {string} type  the children's item type
+ * @property {string} entry  the entry of the type's flow that each child runs
+ * @property {string} until  the status at which a child is finished
+ * @property {number} parallel  how many children run at once, at most
+ * @property {'critical_path'|'id'} pick  the order of the ready children (`pickOrder`)
+ */
+
+/** A non-empty string of the `with` schema. */
+const NAME = Object.freeze({ type: 'string', minLength: 1 });
+
+/**
+ * The step's note for the children that stop it: each one's status, its run
+ * state as `bl` reads it, and why it is stuck.
+ * @param {StepContext} step
+ * @param {Array<{ id: string, why: string }>} stuck
+ * @returns {string}
+ */
+function stuckNote(step, stuck) {
+  const read = recordReader(step);
+  const each = stuck.map(({ id, why }) => {
+    const { status, run } = engineRecord(step, step.flowSet, read(id));
+    return `${id} (status ${status}, run state ${run}): ${why}`;
+  });
+  return `no child is running or ready: ${each.join('. ')}`;
+}
+
+/**
+ * Run the children of the parent `step.id` (the loop of the file header).
+ * @param {StepContext} step
+ * @param {RunChildren} args
+ * @returns {Promise<{ outcome: 'success'|'failure', note?: string }>}
+ */
+async function runChildren(step, { type, entry, until, parallel, pick }) {
+  /** @type {Map<string, Promise<void>>} each child whose process runs → the end of the process */
+  const alive = new Map();
+  /** @type {Map<string, string>} each child whose process ended → how it ended */
+  const ended = new Map();
+  const stop = new AbortController();
+  const env = { ...process.env, BL_BACKLOG_DIR: step.backlogDir };
+  /** Start the process of the child `id`; `alive` holds its end until it ends. */
+  const startChild = (/** @type {string} */ id) => {
+    const argv = [step.childProgram, step.id, entry, id];
+    const opts = { env, stdio: /** @type {const} */ (['ignore', 'ignore', 'inherit']), signal: stop.signal };
+    /** @param {string} how */
+    const markEnded = (how) => {
+      alive.delete(id);
+      ended.set(id, how);
+    };
+    const done = runScopedChild(process.execPath, argv, opts, id).then(
+      ({ result, unit, stop: scope }) => {
+        if (!scope.ok) info(`${id}: could not stop what bl-child left in ${unit}.scope: ${scope.output}`);
+        markEnded(`its bl-child process exited ${exitStatus(result)}`);
+      },
+      (/** @type {Error} */ error) => markEnded(`its bl-child process failed: ${error.message}`),
+    );
+    alive.set(id, done);
+  };
+  try {
+    for (;;) {
+      // The wait below wakes at once when the backlog moved after this point (`open`).
+      const head = gitOut(step.backlogDir, ['rev-parse', 'HEAD']);
+      const states = await childStates(step, step.id, { type, entry, until });
+      const running = new Set([...states.running, ...alive.keys()]);
+      const ready = states.ready.filter((id) => !running.has(id) && !ended.has(id));
+      const stuck = [
+        ...states.stuck,
+        ...states.ready.filter((id) => ended.has(id)).map((id) => ({ id, why: /** @type {string} */ (ended.get(id)) })),
+      ];
+      if (running.size === 0 && ready.length === 0) {
+        if (stuck.length === 0) return { outcome: 'success' };
+        return { outcome: 'failure', note: stuckNote(step, stuck) };
+      }
+      const others = [...running, ...stuck.map(({ id }) => id)].filter((id) => !states.finished.includes(id));
+      for (const id of pickOrder(step, ready, others, pick).slice(0, Math.max(0, parallel - running.size))) {
+        startChild(id);
+      }
+      await waitForWake(step, {
+        failing: [],
+        open: async () => gitOut(step.backlogDir, ['rev-parse', 'HEAD']) !== head,
+        ...(alive.size === 0 ? {} : { child: Promise.race(alive.values()) }),
+      });
+    }
+  } catch (error) {
+    stop.abort();
+    await Promise.all(alive.values());
+    throw error;
+  }
+}
+
+/** @type {Step} */
+export const run_children = Object.freeze({
+  outcomes: Object.freeze(/** @type {const} */ (['success', 'failure'])),
+  with: {
+    type: 'object',
+    properties: {
+      type: NAME,
+      entry: NAME,
+      until: NAME,
+      parallel: { type: 'integer', minimum: 1 },
+      pick: { enum: ['critical_path', 'id'] },
+    },
+    required: ['type', 'entry', 'until', 'parallel', 'pick'],
+    additionalProperties: false,
+  },
+  run: runChildren,
+});

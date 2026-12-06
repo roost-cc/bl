@@ -51,6 +51,9 @@ import { wait } from './wait.js';
  * @property {string} backlogDir  the backlog's root
  * @property {(line: string) => Promise<string>} [bl]  runs a `{{#bl}}` command
  *   line in process (`blIn` of the op context), for a prompt (F-141 D5)
+ * @property {string} childProgram  the program that `run_children` starts for each
+ *   child, as `<program> <parent> <entry> <child>`: `BL_CHILD_PATH`, or the
+ *   invocation's test seam (F-184 D3)
  * @property {(fn: (w: unknown) => void) => void} stage  adds a function that the
  *   runner calls inside the box's store write, so the step's own writes (a
  *   counter, for example) go into the box's commit

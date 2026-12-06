@@ -42,6 +42,11 @@ const EXCEPTIONS = new Map([
   // A headless codex session's thread id is read from its event stream while it runs (F-154 D6).
   ['adapters/codex.js launched', 'Promise.allSettled awaits the session with the follower of its event stream'],
   ['adapters/codex.js recordThread', 'Promise.allSettled awaits the follower of the event stream with the session'],
+  // run_children watches several child processes at once (F-184 D3).
+  [
+    'engine/run-children.js runScopedChild',
+    "each child's process runs while the step waits: its end is in `alive`, which the wake's child source and a throw await",
+  ],
   // The replay adapter's start (adapters/replay.js) is async; the shared start of the programs is not (F-171 D4).
   ['commands/start.js start', "a different function named start: start.js's sync start, which startProcess calls"],
   ['commands/complete.js start', "a different function named start: start.js's sync start of bl-complete"],

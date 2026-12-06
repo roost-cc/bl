@@ -40,18 +40,27 @@ import { celEnvironment } from '../config/cel.js';
 import { attribute, checkMarked, checkValue, compileCel, ConfigurationFaults } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
 import { KINDS } from '../config/kinds.js';
+import { STEPS as CODE_STEPS } from '../steps/index.js';
 import { checkFlow, deriveStatuses } from './derive.js';
 import { takesKey } from './overrides.js';
+import { run_children } from './run-children.js';
 
 /**
- * The step catalogue that `bl-next` passes to `buildFlowSet` (D2), with the
- * shop's steps added (F-140 D6), the start checks of the plugin commands, of
+ * The step catalogue that `bl-next` passes to `buildFlowSet` (D2): the
+ * catalogue of `steps/index.js` with `run_children`, which lives in `engine/`
+ * because it reads the runner's entry check (F-184 D3). The shop's steps are
+ * added to it (F-140 D6).
+ * @type {Readonly<Record<string, import('../steps/index.js').Step>>}
+ */
+export const STEPS = Object.freeze({ ...CODE_STEPS, run_children });
+
+/**
+ * The engine also hands on the start checks of the plugin commands, of
  * the stages and of the notifications that `startFaults` adds (F-140 D3, D9), and the start
  * check of the rank graph that `start.js` runs on the flow set (F-140 D8), and the backlog stage runner
  * that the ops `backlog_plugin` and `sync` call (F-153 D4). The layer rule lets `commands/`
- * import `engine/` but not `steps/`, so the engine hands them on.
+ * import `engine/` but not `steps/`.
  */
-export { STEPS } from '../steps/index.js';
 export { checkAgentBoxes } from '../steps/agent.js';
 export { checkNotifications } from '../steps/notify.js';
 export { pluginFaults } from '../steps/plugin.js';
