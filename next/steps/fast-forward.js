@@ -17,8 +17,10 @@
  *    `failure`, and the flow joins again;
  * 4. checks the parent's worktree: its `HEAD` is the parent's branch, and its
  *    index and tracked files match that branch (`git status`, untracked files
- *    left out). So a branch that something else moved without the merge, with
- *    the index and the files left behind, is a crash, not a success;
+ *    left out, with no fsmonitor hook). An index entry flagged assume-unchanged
+ *    or skip-worktree, which `git status` skips, fails the check too. So a
+ *    branch that something else moved without the merge, with the index and
+ *    the files left behind, is a crash, not a success;
  * 5. when P is T, the repo has already moved; else runs `git merge --ff-only
  *    T` in the parent's worktree, which moves the branch, the index and the
  *    files together.
@@ -30,8 +32,9 @@
  *   `<repo>: <parent's branch> moved`. A repo before it may have moved.
  * - Crashes: an item that is no child; a repo with no `joined` entry; a
  *   parent's worktree whose `HEAD` is not the parent's branch, or whose index
- *   or tracked files differ from it; a merge that git refuses, for example
- *   over an untracked file in the parent's worktree.
+ *   or tracked files differ from it, or whose index flags a file; a merge
+ *   that git refuses, for example over an untracked file in the parent's
+ *   worktree.
  */
 
 import { describeExit, git } from '../lib/child.js';
@@ -67,7 +70,24 @@ export const fast_forward = Object.freeze({
         if (checkedOut !== `refs/heads/${branch}`) {
           throw new Error(`${repo}: the parent's worktree ${cwd} is not on ${branch}, so fast_forward cannot move it`);
         }
-        const changes = gitIn(repo, cwd, ['status', '--porcelain', '--untracked-files=no']);
+        // `git status` skips an entry flagged assume-unchanged (a lowercase tag) or skip-worktree (`S`),
+        // and a file that an fsmonitor hook reports unchanged, so neither may prove the files.
+        const flagged = gitIn(repo, cwd, ['ls-files', '-v', '-z'])
+          .split('\0')
+          .filter((entry) => /^(?:[a-z]|S) /.test(entry));
+        if (flagged.length > 0) {
+          throw new Error(
+            `${repo}: the index of the parent's worktree ${cwd} flags files that git status skips, ` +
+              `so fast_forward cannot move it: ${flagged.join('; ')}`,
+          );
+        }
+        const changes = gitIn(repo, cwd, [
+          '-c',
+          'core.fsmonitor=false',
+          'status',
+          '--porcelain',
+          '--untracked-files=no',
+        ]);
         if (changes !== '') {
           throw new Error(
             `${repo}: the index or the files of the parent's worktree ${cwd} differ from ${branch}, ` +

@@ -11,6 +11,7 @@ import { join as joinPath } from 'path';
 import { prepareWorktreeOnce } from '../lib/worktree.js';
 import { commitFile, git } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
 import { fast_forward } from './fast-forward.js';
 import { STEPS } from './index.js';
 import { join } from './join.js';
@@ -148,6 +149,53 @@ test('fast_forward_repairs_or_rejects_stale_parent_worktree: a parent worktree w
       });
       assert.equal(parentTip(b, 'web'), before);
     });
+  }
+});
+
+test('fast_forward_rejects_hidden_tracked_changes: a change that git status does not show is a crash, on the first move and on the retry', async (t) => {
+  /** Each way hides a change to the tracked file `file` of the parent's worktree `wt` from `git status`. */
+  const hiders = {
+    'skip-worktree': {
+      hide: (/** @type {string} */ wt, /** @type {string} */ file) => git(wt, 'update-index', '--skip-worktree', file),
+      says: 'flags files that git status skips',
+    },
+    'assume-unchanged': {
+      hide: (/** @type {string} */ wt, /** @type {string} */ file) =>
+        git(wt, 'update-index', '--assume-unchanged', file),
+      says: 'flags files that git status skips',
+    },
+    'an fsmonitor hook that reports nothing changed': {
+      hide: (/** @type {string} */ wt) => {
+        const hook = joinPath(mkTempDir('bl-fsmonitor-'), 'fsmonitor.sh');
+        writeFileSync(hook, '#!/bin/sh\nprintf "token\\0"\n', { mode: 0o755 });
+        git(wt, 'config', 'core.fsmonitor', hook);
+        // The first status takes the hook's token; from then on git trusts the hook.
+        git(wt, 'status', '--porcelain');
+      },
+      says: 'differ from',
+    },
+  };
+  for (const [how, { hide, says }] of Object.entries(hiders)) {
+    for (const when of ['first move', 'retry after the move']) {
+      await t.test(`${how}, ${when}`, async () => {
+        const b = await childBacklog();
+        commitFile(b.itemOf(b.id).worktree('web'), 'b', 'b\n', 'story work');
+        await runJoin(b, b.id);
+        if (when !== 'first move') assert.equal(await runFastForward(b, b.id), 'success');
+        const wt = b.parent.worktree('web');
+        const [file] = git(wt, 'ls-files').split('\n');
+        hide(wt, file);
+        writeFileSync(joinPath(wt, file), 'not committed\n');
+        assert.equal(git(wt, 'status', '--porcelain', '--untracked-files=no'), '', `${how} hides the change`);
+        const before = parentTip(b, 'web');
+        await assert.rejects(runFastForward(b, b.id), {
+          message: new RegExp(
+            `^web: the index (?:or the files )?of the parent's worktree ${wt} ${says}.*, so fast_forward cannot move it: .+`,
+          ),
+        });
+        assert.equal(parentTip(b, 'web'), before);
+      });
+    }
   }
 });
 
