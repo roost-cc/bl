@@ -166,6 +166,71 @@ test('a malformed or missing section is failure with a note that names the secti
   assert.deepEqual(t.commits, []);
 });
 
+test('run_task_list_rechecks_list_before_each_tick_and_success: an edit of the list while an item runs', async () => {
+  const echo = (/** @type {string} */ out, /** @type {string} */ what, box = ' ') =>
+    `- [${box}] \`echo ${what} >> ${out}/ran\``;
+  const CASES = [
+    // [what, the list, the list after the first item ran, the result, the items that ran, the boxes]
+    [
+      'an item inserted before',
+      (/** @type {string} */ o) => [echo(o, 1), echo(o, 2)],
+      (/** @type {string} */ o) => ['- [ ] `false`', echo(o, 1), echo(o, 2)],
+      { outcome: 'failure', note: 'item 1 of 3 failed (exit 1): false' },
+      ['1'],
+      [' ', 'x', ' '],
+    ],
+    [
+      'the command that ran edited',
+      (/** @type {string} */ o) => [echo(o, 1), echo(o, 2)],
+      (/** @type {string} */ o) => [echo(o, '1b'), echo(o, 2)],
+      'success',
+      ['1', '1b', '2'],
+      ['x', 'x'],
+    ],
+    [
+      'the item that ran ticked by hand, with a twin after it',
+      (/** @type {string} */ o) => [echo(o, 'd'), echo(o, 'd')],
+      (/** @type {string} */ o) => [echo(o, 'd', 'x'), echo(o, 'd')],
+      'success',
+      ['d', 'd'],
+      ['x', 'x'],
+    ],
+    [
+      'the item that ran removed',
+      (/** @type {string} */ o) => [echo(o, 1), echo(o, 2)],
+      (/** @type {string} */ o) => [echo(o, 2)],
+      'success',
+      ['1', '2'],
+      ['x'],
+    ],
+    [
+      'an item added after the last',
+      (/** @type {string} */ o) => [echo(o, 1)],
+      (/** @type {string} */ o) => [echo(o, 1), echo(o, 3)],
+      'success',
+      ['1', '3'],
+      ['x', 'x'],
+    ],
+  ];
+  for (const [what, list, edited, result, ran, after] of CASES) {
+    const out = mkTempDir('bl-task-out-');
+    const t = await taskWith(/** @type {Function} */ (list)(out).join('\n'));
+    const commit = t.step.commit;
+    let first = true;
+    t.step.commit = async (/** @type {string} */ message, /** @type {any} */ fn) => {
+      if (first) {
+        first = false;
+        const text = /** @type {Function} */ (edited)(out).join('\n');
+        await storeWrite(t.ctx, { message: 'chore: an edit' }, (w) => w.set(t.id, 'Task List', text));
+      }
+      await commit(message, fn);
+    };
+    assert.deepEqual(await run_task_list.run(t.step, SECTION), result, /** @type {string} */ (what));
+    assert.deepEqual(lines(out, 'ran'), ran, /** @type {string} */ (what));
+    assert.deepEqual(boxes(t.document), after, /** @type {string} */ (what));
+  }
+});
+
 test('run_task_list_records_item_argv_with_scope', async () => {
   const setup = [`${FENCE}sh`, 'export S=set', FENCE, ''].join('\n');
   const t = await taskWith(`${setup}- [ ] \`true\`\n- [ ] \`exit 4\``);

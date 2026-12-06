@@ -11,7 +11,10 @@
  * stderr while it runs; bl's stdout carries records. Each item that exits 0
  * is ticked at once in a store write of its own (`ctx.commit`, `w.check`), so
  * the backlog lock is never held while an item runs, and a rerun starts at
- * the first unchecked item.
+ * the first unchecked item. Since an item may edit the list meanwhile, the
+ * step reads the list again before each item, ticks only the item that ran
+ * (the k-th item with its script, with the same setup), and succeeds only
+ * when the list it reads has no unchecked item.
  *
  * - A non-zero exit, 126 and 127 included, is the outcome `failure`, with the
  *   note `item <i> of <N> failed (exit <code>): <label>`: the item's command
@@ -87,22 +90,31 @@ export const run_task_list = Object.freeze({
     properties: { section: { type: 'string' } },
     additionalProperties: false,
   },
+  // The list is read again before each item, and again under the backlog lock before each tick: an
+  // item MAY edit the list (tasks.md), and the lock is not held while an item runs.
   run: async (ctx, /** @type {{ section: string }} */ { section }) => {
-    const { setup, items, faults } = readList(ctx, section);
-    if (faults.length > 0) {
-      return { outcome: 'failure', note: `the task list in "${section}" is malformed: ${faults.join('; ')}` };
-    }
-    const N = items.length;
-    for (const [index, item] of items.entries()) {
-      if (item.checked) continue;
-      const i = index + 1;
-      if (item.script === null) {
-        return { outcome: 'failure', note: `item ${i} of ${N} is work for the operator: ${item.label}` };
+    for (;;) {
+      const { setup, items, faults } = readList(ctx, section);
+      if (faults.length > 0) {
+        return { outcome: 'failure', note: `the task list in "${section}" is malformed: ${faults.join('; ')}` };
       }
-      const code = await runItem(ctx, setup, item.script, `item ${i} of ${N} (${item.label})`);
-      if (code !== 0) return { outcome: 'failure', note: `item ${i} of ${N} failed (exit ${code}): ${item.label}` };
-      await ctx.commit(`item ${i} of ${N} passed`, (w) => w.check(ctx.id, section, /** @type {number} */ (item.n)));
+      const index = items.findIndex((item) => !item.checked);
+      if (index === -1) return 'success';
+      const item = items[index];
+      const at = `item ${index + 1} of ${items.length}`;
+      if (item.script === null) return { outcome: 'failure', note: `${at} is work for the operator: ${item.label}` };
+      const code = await runItem(ctx, setup, item.script, `${at} (${item.label})`);
+      if (code !== 0) return { outcome: 'failure', note: `${at} failed (exit ${code}): ${item.label}` };
+      // The item that ran is the k-th with its script, which an edit of other items keeps. Tick it
+      // when the list still has it unchecked with the same setup. Else nothing is ticked, and the
+      // next pass runs what the list now holds.
+      const k = items.slice(0, index).filter((other) => other.script === item.script).length;
+      await ctx.commit(`${at} passed`, (w) => {
+        const now = readList(ctx, section);
+        const ok = now.faults.length === 0 && now.setup === setup;
+        const ran = ok ? now.items.filter((other) => other.script === item.script)[k] : undefined;
+        if (ran !== undefined && !ran.checked) w.check(ctx.id, section, /** @type {number} */ (ran.n));
+      });
     }
-    return 'success';
   },
 });
