@@ -29,6 +29,7 @@ import { entryOf, entryRefusal, flowOf } from './runner.js';
  * @typedef {object} ChildStates  the children of one type, each list in id order
  * @property {string[]} finished  status `until`, or `closed`
  * @property {string[]} running  a process holds the item lock, or the run state is `active` on another host
+ * @property {string[]} locked  the running children whose item lock a process held when it was read
  * @property {string[]} ready  the entry's checks pass
  * @property {Array<{ id: string, why: string }>} stuck  the rest, each with the entry's refusal
  */
@@ -42,7 +43,9 @@ import { entryOf, entryRefusal, flowOf } from './runner.js';
  *   2. running: not finished, and a process holds its item lock, or its run
  *      state is `active` on another host (D-4). `engineRecord` reads a stored
  *      `active` of this host with no lock holder as `interrupted`, so a run
- *      state that still reads `active` is a live one;
+ *      state that still reads `active` is a live one. `locked` lists the
+ *      running children whose lock a process held, so a caller can watch for
+ *      the release;
  *   3. ready: neither, and `entryRefusal` of `entry` gives undefined, over
  *      the state after the flow-change reset that the entry would make;
  *   4. stuck: the rest, each with `entryRefusal`'s reason, which names the run
@@ -55,7 +58,7 @@ import { entryOf, entryRefusal, flowOf } from './runner.js';
 export async function childStates(ctx, parent, { type, entry, until }) {
   const read = recordReader(ctx);
   /** @type {ChildStates} */
-  const states = { finished: [], running: [], ready: [], stuck: [] };
+  const states = { finished: [], running: [], locked: [], ready: [], stuck: [] };
   const records = childrenOf(graphValues(ctx), parent)
     .map((id) => engineRecord(ctx, ctx.flowSet, read(id)))
     .filter((record) => record.type === type)
@@ -66,8 +69,10 @@ export async function childStates(ctx, parent, { type, entry, until }) {
       states.finished.push(id);
       continue;
     }
-    if (itemHolder(ctx.backlogDir, id) !== null || parseRun(record.run).kind === 'active') {
+    const locked = itemHolder(ctx.backlogDir, id) !== null;
+    if (locked || parseRun(record.run).kind === 'active') {
       states.running.push(id);
+      if (locked) states.locked.push(id);
       continue;
     }
     const item = existingItem(ctx, id);

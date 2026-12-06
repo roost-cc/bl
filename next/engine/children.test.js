@@ -52,6 +52,8 @@ test('childStates: finished, running, ready and stuck, with the reason; other ty
     assert.deepEqual(await childStates(ctx, 'F-1', RUN), {
       finished: ['S-1', 'S-2', 'S-8'],
       running: ['S-3', 'S-4'],
+      // S-4 runs on another host: no process here holds its lock.
+      locked: ['S-3'],
       ready: ['S-5'],
       stuck: [
         { id: 'S-6', why: 'the status is draft; it starts only from refined' },
@@ -83,7 +85,13 @@ test('childStates: a child whose status gate waits on a sibling being implemente
   await storeWrite(ctx, { message: 'chore: S-1 implemented' }, (w) =>
     w.state('S-1', { status: 'implemented', run: 'idle' }),
   );
-  assert.deepEqual(await childStates(ctx, 'F-1', RUN), { finished: ['S-1'], running: [], ready: ['S-2'], stuck: [] });
+  assert.deepEqual(await childStates(ctx, 'F-1', RUN), {
+    finished: ['S-1'],
+    running: [],
+    locked: [],
+    ready: ['S-2'],
+    stuck: [],
+  });
 });
 
 test('childStates: an entry that the child type flow does not have is an error that names the child and the entry', async () => {

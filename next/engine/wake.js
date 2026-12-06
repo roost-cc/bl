@@ -21,7 +21,8 @@
  *      other sources start, gives true. So a change between the caller's
  *      last check and the start of the watchers wakes the process too;
  *   6. `child`: `child`, a promise that settles when a process that
- *      `run_children` started ends (F-184 D3).
+ *      `run_children` started ends, or when a running child's item lock is
+ *      released (F-184 D3).
  *
  * A wake of sources 1 to 3 or 6 while `open` or the capacity calls still run ends
  * the wait at once, and an error of theirs after it does not replace it.

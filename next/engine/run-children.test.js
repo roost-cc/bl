@@ -5,8 +5,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'fs';
+import { hostname } from 'os';
 import { dirname, join } from 'path';
-import { itemHolder } from '../lib/lock.js';
+import { itemHolder, itemLockPath } from '../lib/lock.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { existingItem } from '../store/items.js';
 import { record } from '../store/record.js';
@@ -15,6 +16,8 @@ import { createItems, setGraph } from '../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { faultLines, build } from '../test/helpers/flow-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
+import { git } from '../test/helpers/git.js';
+import { holdLockInChild } from '../test/helpers/hold-lock.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { BL_CHILD_STEPS } from '../test/helpers/utop-process-steps.js';
 import { blNextEnv, utopBacklog } from '../test/helpers/utop-backlog.js';
@@ -270,6 +273,76 @@ test('the step does not end while a process it started is alive, though its chil
   await parent;
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
   assert.equal(itemHolder(ctx.backlogDir, id), null);
+});
+
+test('run_children_wakes_when_external_child_lock_releases_without_backlog_commit: a released item lock wakes the step at once, with no commit', async (t) => {
+  /** How long the step may take after the release: lock checks and one child process, far less than gate_recheck_minutes. */
+  const DEADLINE_MS = 10_000;
+  /** A child program that takes the child's item lock and exits 0 with no backlog commit. */
+  const lockAndExit = () => {
+    const program = join(mkTempDir('bl-run-children-'), 'locks-and-exits.mjs');
+    const lib = join(import.meta.dirname, '..', 'lib');
+    writeFileSync(
+      program,
+      `import { tryLock } from ${JSON.stringify(join(lib, 'kernel-lock.js'))};\n` +
+        `import { itemLockPath } from ${JSON.stringify(join(lib, 'lock.js'))};\n` +
+        `tryLock(itemLockPath(process.env.BL_BACKLOG_DIR, process.argv[4]));\n`,
+    );
+    return program;
+  };
+  const interrupted = (/** @type {string} */ id) =>
+    `no child is running or ready: ${id} (status draft, run state interrupted: crash): ` +
+    'the run state is interrupted: crash; it starts only from idle';
+  const cases = {
+    // Another process holds the lock of a child that this host left active: once it lets go, the child is stuck.
+    'an independent holder of an active child exits': {
+      run: `active: crash`,
+      held: true,
+      program: CHILD,
+      note: interrupted,
+    },
+    // Another process holds the lock of an idle child: once it lets go, the step starts the child, which crashes.
+    'an independent holder of an idle child exits': { run: 'idle', held: true, program: CHILD, note: interrupted },
+    // A child started here that takes its lock and exits with no commit, possibly while childStates reads it.
+    'a child started here exits with no commit': {
+      run: 'idle',
+      held: false,
+      program: lockAndExit(),
+      note: (/** @type {string} */ id) =>
+        `no child is running or ready: ${id} (status draft, run state idle): its bl-child process exited 0`,
+    },
+  };
+  for (const [what, { run, held, program, note }] of Object.entries(cases)) {
+    await t.test(what, async (st) => {
+      const state = { status: 'draft', run, ...(run === 'idle' ? {} : { host: hostname() }) };
+      const { ctx, ids } = await backlog([{ type: 'task', state }]);
+      const [id] = ids;
+      const holder = held ? await holdLockInChild(itemLockPath(ctx.backlogDir, id)) : null;
+      if (holder !== null) st.after(() => holder.kill());
+      const parent = runParent(ctx, 'crash_tasks', program);
+      await waitUntil(() => (record(ctx, 'F-1').run === 'active: crash_tasks' ? true : undefined), 'F-1 active');
+      const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+      if (holder !== null) {
+        await sleep(1000);
+        assert.equal(record(ctx, 'F-1').run, 'active: crash_tasks', `${what}: the held child keeps F-1 active`);
+        assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), head, `${what}: nothing commits meanwhile`);
+        await holder.kill();
+      }
+      /** @type {NodeJS.Timeout|undefined} */
+      let timer;
+      const late = new Promise((done) => (timer = setTimeout(() => done('late'), DEADLINE_MS)));
+      const first = await Promise.race([parent, late]);
+      clearTimeout(timer);
+      if (first === 'late') {
+        // SIGUSR2 wakes the waiting step (as bl resume does), so the parent ends and the test does not hang.
+        process.kill(process.pid, 'SIGUSR2');
+        await parent;
+        assert.fail(`${what}: the step did not wake within ${DEADLINE_MS} ms of the release`);
+      }
+      assert.deepEqual(first, { ended: 'stop', status: 'in_progress', outcome: 'failure' });
+      assert.equal(log(ctx, 'F-1').findLast(({ event }) => event === 'flow_end').note, note(id), what);
+    });
+  }
 });
 
 test('a run_children box without pick, or with parallel: 0, fails the load of the flow set', () => {

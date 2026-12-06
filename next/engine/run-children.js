@@ -20,9 +20,10 @@
  *      parent's stderr. The child gets the parent's backlog in
  *      `BL_BACKLOG_DIR`.
  *   4. It waits on `waitForWake` with the `child` source: a promise that
- *      settles when a process it started ends. A child's commits move the
- *      backlog's reflog, so most changes wake it through `reflog`. Then it goes
- *      back to 1.
+ *      settles when a process it started ends, or when no process holds the
+ *      item lock of a running child any more (`lockReleased`). A child's
+ *      commits move the backlog's reflog, so most changes wake it through
+ *      `reflog`. Then it goes back to 1.
  *
  * A child process suspends at a gate or a wait box and keeps its item lock, so
  * the child counts as running, and the parent stays `active` (Decision A2).
@@ -43,6 +44,7 @@
  */
 
 import { exitStatus, gitOut } from '../lib/child.js';
+import { itemHolder } from '../lib/lock.js';
 import { runScopedChild } from '../lib/process-scope.js';
 import { info } from '../lib/stderr.js';
 import { recordReader } from '../store/record.js';
@@ -63,6 +65,34 @@ import { waitForWake } from './wake.js';
 
 /** A non-empty string of the `with` schema. */
 const NAME = Object.freeze({ type: 'string', minLength: 1 });
+
+/** How often the step checks the item locks of the running children while it waits, in ms. */
+const LOCK_POLL_MS = 500;
+
+/**
+ * A promise that settles when no process holds the item lock of one of
+ * `ids`, and `clear`, which stops its checks; `null` when `ids` is empty. It checks
+ * at once, so a lock released before the wait starts wakes it too. A process
+ * that holds a child's lock and ends with no backlog commit (one that the
+ * step did not start, or one that ended while `childStates` ran) moves no
+ * reflog, so only this check sees it.
+ * @param {string} backlogDir
+ * @param {string[]} ids
+ * @returns {{ released: Promise<void>, clear: () => void } | null}
+ */
+function lockReleased(backlogDir, ids) {
+  if (ids.length === 0) return null;
+  /** @type {NodeJS.Timeout|undefined} */
+  let timer;
+  const released = new Promise((/** @type {(value?: void) => void} */ done) => {
+    const check = () => {
+      if (ids.some((id) => itemHolder(backlogDir, id) === null)) done();
+      else timer = setTimeout(check, LOCK_POLL_MS);
+    };
+    check();
+  });
+  return { released, clear: () => clearTimeout(timer) };
+}
 
 /**
  * The step's note for the children that stop it: each one's status, its run
@@ -130,11 +160,17 @@ async function runChildren(step, { type, entry, until, parallel, pick }) {
       for (const id of pickOrder(step, ready, others, pick).slice(0, Math.max(0, parallel - running.size))) {
         startChild(id);
       }
-      await waitForWake(step, {
-        failing: [],
-        open: async () => gitOut(step.backlogDir, ['rev-parse', 'HEAD']) !== head,
-        ...(alive.size === 0 ? {} : { child: Promise.race(alive.values()) }),
-      });
+      const locks = lockReleased(step.backlogDir, states.locked);
+      const ends = [...alive.values(), ...(locks === null ? [] : [locks.released])];
+      try {
+        await waitForWake(step, {
+          failing: [],
+          open: async () => gitOut(step.backlogDir, ['rev-parse', 'HEAD']) !== head,
+          ...(ends.length === 0 ? {} : { child: Promise.race(ends) }),
+        });
+      } finally {
+        locks?.clear();
+      }
     }
   } catch (error) {
     stop.abort();
