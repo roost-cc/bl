@@ -48,6 +48,12 @@ import { gitIn, gitYes } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 
+/**
+ * The ref that a refused push's fetch of the base writes. Refs under `refs/worktree/` belong to one worktree,
+ * so no other worktree's fetch writes it, and `cleanup` removes it with the worktree.
+ */
+const FETCHED = 'refs/worktree/bl/merge-base';
+
 /** @type {Step} */
 export const merge = Object.freeze({
   outcomes: Object.freeze(/** @type {const} */ (['success', 'failure'])),
@@ -79,10 +85,11 @@ export const merge = Object.freeze({
         // A merge of B and T with T's tree is this unit's own push: an earlier run's whose `merged` commit failed,
         // or this one's when git reported a push failed that `origin` took. Later commits can sit on top of it, so
         // the step fetches the base and looks at every commit after B (Decision A8). The search ends at what the
-        // fetch got (`FETCH_HEAD`), not at the `ls-remote` tip, which can be rewritten before the fetch.
-        if (remote) gitIn(repo, cwd, ['fetch', 'origin', base]);
+        // fetch got, not at the `ls-remote` tip, which can be rewritten before the fetch. The fetch writes it to
+        // `FETCHED`, a ref of this worktree alone: any other fetch in the worktree replaces `FETCH_HEAD`.
+        if (remote) gitIn(repo, cwd, ['fetch', 'origin', `+refs/heads/${base}:${FETCHED}`]);
         const own = `${gitIn(repo, cwd, ['rev-parse', `${head}^{tree}`])} ${tip} ${head}`;
-        const lines = remote ? gitIn(repo, cwd, ['log', '--format=%H %T %P', `${tip}..FETCH_HEAD`]).split('\n') : [];
+        const lines = remote ? gitIn(repo, cwd, ['log', '--format=%H %T %P', `${tip}..${FETCHED}`]).split('\n') : [];
         const found = lines.find((line) => line.slice(line.indexOf(' ') + 1) === own);
         if (!found) return { outcome: 'failure', note: `${repo}: ${base} moved` };
         landed = found.slice(0, found.indexOf(' '));

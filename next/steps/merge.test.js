@@ -12,7 +12,8 @@ import { join as joinPath } from 'path';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { record } from '../store/record.js';
-import { commitFile, git } from '../test/helpers/git.js';
+import { withEnv } from '../test/helpers/env.js';
+import { commitFile, git, gitBefore } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { STEPS } from './index.js';
 import { join } from './join.js';
@@ -257,6 +258,22 @@ test('merge_finds_own_commit_when_base_is_rewritten_before_fetch: Bob rewrites t
     const { result } = await runMerge(b);
     assert.equal(result, 'success', `repo ${nth}`);
     assert.notEqual(originMain(b, failed), own, `repo ${nth}: the amended commit is the base tip`);
+    assert.equal(stateOf(b).merged?.[failed], own, `repo ${nth}: merged has the pushed commit`);
+  }
+});
+
+test("merge_finds_own_commit_after_concurrent_fetch: another fetch between the step's fetch and its search changes nothing", async () => {
+  for (const nth of [1, 2]) {
+    const { b, failed } = await pushedButUnrecorded(nth);
+    const own = originMain(b, failed);
+    // Another fetch in the worktree, just before each search, gets a branch that is still at B.
+    for (const repo of ['api', 'web']) {
+      const origin = git(b.origins[repo].path, 'remote', 'get-url', 'origin');
+      git(origin, 'update-ref', 'refs/heads/other', /** @type {string} */ (stateOf(b).joined?.[repo]));
+    }
+    const bin = gitBefore('log', 'git fetch -q origin other || exit $?');
+    const { result } = await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => runMerge(b));
+    assert.equal(result, 'success', `repo ${nth}`);
     assert.equal(stateOf(b).merged?.[failed], own, `repo ${nth}: merged has the pushed commit`);
   }
 });
