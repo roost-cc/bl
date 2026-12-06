@@ -365,6 +365,24 @@ const REWRITE_CASES = [
   [`cd ${W} && git add "$PWD/a.md"`, '/tmp', null],
   [`cd ${W} && git add $OLDPWD/a.md`, '/tmp', null],
   [`cd ${W};`, '/tmp', null],
+  // The shell expands an unquoted glob in its own directory, which the dropped cd would have moved.
+  ...['*.md', 'a?.md', '[ab].md', '"x"*.md', "'x'?.md"].flatMap((glob) => [
+    [`cd ${W} && git add ${glob}`, '/tmp', null],
+    [`cd ${W} && git rm -- ${glob}`, '/tmp', null],
+    [`cd ${W} && git checkout -- ${glob}`, '/tmp', null],
+    [`cd ${W} && git status | git add ${glob}`, '/tmp', null],
+    [`cd ${W} && git ls-files | head ${glob}`, '/tmp', null],
+  ]),
+  [`cd ${W} && git ls-files | xargs wc -l *.md`, '/tmp', null],
+  // A quoted or escaped glob is git's pathspec, read in <dir>; a brace expands to words, and $VAR is the same in both.
+  ...["'*.md'", '"a?.md"', '\\[ab\\].md', '{a,b}.md', '$X'].map((word) => [
+    `cd ${W} && git add ${word}`,
+    '/tmp',
+    `git -C ${W} add ${word}`,
+  ]),
+  // An unquoted glob or brace in <dir> expands; the rewrite would quote it.
+  ...['/tmp/w*', '/tmp/w?', '/tmp/[w]', '/tmp/{a,b}', 'w*'].map((dir) => [`cd ${dir} && git status`, '/tmp', null]),
+  ['cd "/tmp/w*" && git status', '/tmp', "git -C '/tmp/w*' status"], // a quoted glob is a literal name
 ];
 
 for (const [cmd, cwd, expected] of REWRITE_CASES) {

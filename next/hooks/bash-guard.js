@@ -735,6 +735,13 @@ export function checkCommand(command, { backlogDir, cwd } = {}) {
 }
 
 /**
+ * The source text of a word with its quoted and escaped parts taken out: the
+ * part where the shell reads `<`, `>` and glob characters as such.
+ * @param {string} raw
+ */
+const unquoted = (raw) => raw.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/gs, '');
+
+/**
  * True when a word of `seg` redirects to or from a relative file: the shell
  * finds that file from its own directory, which a dropped `cd` would have
  * moved. A here-string and a file-descriptor copy (`2>&1`) name no file. The
@@ -745,7 +752,7 @@ export function checkCommand(command, { backlogDir, cwd } = {}) {
 function redirectsRelative({ words, raw }) {
   return raw.some((w, k) => {
     const m = REDIRECT.exec(w);
-    if (!m) return /[<>]/.test(w.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/gs, ''));
+    if (!m) return /[<>]/.test(unquoted(w));
     if (m[0].endsWith('<<<')) return false;
     const target = m[0] === w ? words[k + 1] : words[k].slice(m[0].length);
     if (target === undefined) return true;
@@ -771,10 +778,12 @@ const REWRITE_SEPARATORS = Object.freeze({
  * (`git log | head`) stays as it is. `<dir>` is
  * written absolute (resolved against `cwd`) as a shell word, because the
  * allow rules `git -C <dir>` name absolute directories. Null for a `cd` that
- * the guard cannot follow (an option, `-`, `~`, a `$`), a relative `<dir>`
- * with no absolute `cwd`, a substitution, a heredoc, a `$PWD` or `$OLDPWD`
- * (which the dropped `cd` would have changed), a grouping, a command that is
- * not git, a redirection to or from a relative file, and an operator other
+ * the guard cannot follow (an option, `-`, `~`, a `$`, an unquoted glob or
+ * brace), a relative `<dir>` with no absolute `cwd`, a substitution, a
+ * heredoc, a `$PWD` or `$OLDPWD` (which the dropped `cd` would have changed),
+ * a grouping, a command that is not git, a redirection to or from a relative
+ * file, an unquoted glob (`*.md`, which the shell expands in its own
+ * directory), and an operator other
  * than `&&`, `||`, `;`, a newline or a pipe.
  * @param {string} command
  * @param {string} [cwd]  the directory the command starts in
@@ -789,6 +798,8 @@ export function rewriteCdGit(command, cwd) {
   if (cd.raw.length !== 2 || cd.raw[0] !== 'cd' || !CD_SEPARATORS.has(cd.sep)) return null;
   const dir = cd.words[1];
   if (dir.startsWith('-') || dir.startsWith('~') || cd.raw[1].includes('$')) return null;
+  // An unquoted glob or brace in <dir> expands; the rewrite would quote it.
+  if (/[*?[{]/.test(unquoted(cd.raw[1]))) return null;
   if (!isAbsolute(dir) && !(cwd && isAbsolute(cwd))) return null;
   const target = shellWord(isAbsolute(dir) ? dir : resolve(/** @type {string} */ (cwd), dir));
   // A trailing `;` or newline leaves an empty last segment.
@@ -800,6 +811,8 @@ export function rewriteCdGit(command, cwd) {
     const pipeTail = ['|', '|&'].includes((k === 0 ? cd : rest[k - 1]).sep);
     const isGit = seg.raw[0] === 'git';
     if (seg.words.length === 0 || (!pipeTail && !isGit) || redirectsRelative(seg)) return null;
+    // The shell expands an unquoted glob in its own directory, which the dropped cd would have moved.
+    if (seg.raw.some((w) => /[*?[]/.test(unquoted(w)))) return null;
     out += (isGit ? ['git', '-C', target, ...seg.raw.slice(1)] : seg.raw).join(' ');
     if (k < rest.length - 1) {
       if (!Object.hasOwn(REWRITE_SEPARATORS, seg.sep)) return null;
