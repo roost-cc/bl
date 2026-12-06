@@ -24,9 +24,10 @@
  *    the tip that `git ls-remote` gave;
  * 5. deletes the local branch when it exists, with `git update-ref -d` on the
  *    tip that `git rev-parse` gave, and then its configuration; a branch that
- *    a worktree uses (has checked out, rebases or bisects) stays. The branch need not be merged into
- *    the main checkout's own branch: its tip is a parent of the pushed merge
- *    commit, but that branch may be behind `origin`.
+ *    a worktree uses (has checked out, rebases or bisects) stays. The branch
+ *    need not be merged into the main checkout's own branch: its tip is a
+ *    parent of the pushed merge commit, but that branch may be behind
+ *    `origin`.
  *
  * Then it looks up every repo's branches again, and commits the item's
  * `state.json` without `bases` (`commitState`), so the item has no repo
