@@ -113,7 +113,8 @@ export function repoContexts(ctx) {
 /**
  * The git command `args` in `cwd`, which must succeed: its trimmed stdout;
  * else an error that names the repo `repo` and the command. The steps that
- * run git in a repo (`prepare`, `open_pr`, `join`, `merge`, `cleanup`) use it.
+ * run git in a repo (`prepare`, `open_pr`, `join`, `fast_forward`, `merge`,
+ * `cleanup`) use it.
  * @param {string} repo
  * @param {string} cwd
  * @param {string[]} args
