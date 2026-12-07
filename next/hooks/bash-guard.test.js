@@ -1082,8 +1082,10 @@ test("runHook: a rule that the rewritten command still breaks denies it, with on
   for (const [command, rule] of denied) assert.equal(reasonOf(b, command), message(rule), command);
 });
 
-// A rewrite that gave a command the parser cannot read would pass every rule on the recheck (review 2026-12-07).
-test('runHook denies a command whose rewrite the parser cannot read', () => {
+// The command of review 2026-12-07 (round 1), whose rewrite the parser could not read. `inlineVariables`
+// now refuses its heredoc, so the test reaches that refusal; no known input reaches `runHook`'s own
+// `parseShell(next)` check (review 2026-12-07, round 2).
+test('runHook denies a heredoc command that inlineVariables refuses, with every rule it breaks', () => {
   const b = guardBacklog();
   const message = (rules) => rules.map((r) => `${r}: in ${b.backlog} under ${b.roost}`).join('\n\n');
   const command = `cat <<EOF; W=/a\nbody\nEOF\necho $W; git -C ${b.backlog} commit -m x; docker rm c`;

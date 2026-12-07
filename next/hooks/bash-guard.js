@@ -1221,6 +1221,7 @@ export function runHook(input, env = process.env) {
     if (!checkCommand(current, { backlogDir, cwd }).includes(rule)) continue;
     const next = rewrite(current, { cwd, env });
     // `checkCommand` passes a command that the parser cannot read, so such a rewrite is never kept.
+    // No known input reaches this check: each rewrite gives null where it would give such a command.
     if (next !== null && parseShell(next)) current = next;
   }
   const rules = checkCommand(current, { backlogDir, cwd });
