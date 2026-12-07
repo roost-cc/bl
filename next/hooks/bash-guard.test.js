@@ -381,9 +381,19 @@ const REWRITE_CASES = [
   [`cd ${W} && git apply < p.diff`, '/tmp', null],
   [`cd ${W} && git diff>p.diff`, '/tmp', null], // the shell splits the word at `>`
   [`cd ${W} && git log -m "a > b"`, '/tmp', `git -C ${W} log -m "a > b"`], // a quoted `>` is text
-  // The dropped cd would have changed $PWD and $OLDPWD.
+  // The dropped cd would have changed $PWD and $OLDPWD, which `~+` and `~-` expand to.
   [`cd ${W} && git add "$PWD/a.md"`, '/tmp', null],
   [`cd ${W} && git add $OLDPWD/a.md`, '/tmp', null],
+  ...['~+/a.md', '~-/a.md', '~+', 'X=~+/a.md'].flatMap((word) => [
+    [`cd ${W} && git add ${word}`, '/tmp', null],
+    [`cd ${W} && git status | git add ${word}`, '/tmp', null],
+  ]),
+  // `~` is the home directory in both, and a quoted or escaped `~+` is text.
+  ...['~/a.md', "'~+/a.md'", '\\~+/a.md'].map((word) => [
+    `cd ${W} && git add ${word}`,
+    '/tmp',
+    `git -C ${W} add ${word}`,
+  ]),
   [`cd ${W};`, '/tmp', null],
   // The shell expands an unquoted glob in its own directory, which the dropped cd would have moved.
   ...['*.md', 'a?.md', '[ab].md', '"x"*.md', "'x'?.md"].flatMap((glob) => [

@@ -794,16 +794,15 @@ const REWRITE_SEPARATORS = Object.freeze({
  * each git command and no `cd`, or null when the command has another shape.
  * A git command after a pipe gets `-C` too; a filter after a pipe that opens
  * no file (`git log | head -5`, `isPipeFilter`) stays as it is, and any other
- * command after a pipe gives null. `<dir>` is
- * written absolute (resolved against `cwd`) as a shell word, because the
- * allow rules `git -C <dir>` name absolute directories. Null for a `cd` that
- * the guard cannot follow (an option, `-`, `~`, a `$`, an unquoted glob or
- * brace), a relative `<dir>` with no absolute `cwd`, a substitution, a
- * heredoc, a `$PWD` or `$OLDPWD` (which the dropped `cd` would have changed),
- * a grouping, a command that is not git, a redirection to or from a relative
- * file, an unquoted glob (`*.md`, which the shell expands in its own
- * directory), and an operator other
- * than `&&`, `||`, `;`, a newline or a pipe.
+ * command after a pipe gives null. `<dir>` is written absolute (resolved
+ * against `cwd`) as a shell word, because the allow rules `git -C <dir>` name
+ * absolute directories. Null for a `cd` that the guard cannot follow (an
+ * option, `-`, `~`, a `$`, an unquoted glob or brace), a relative `<dir>` with
+ * no absolute `cwd`, a substitution, a heredoc, a `$PWD`, `$OLDPWD`, `~+` or
+ * `~-` (which the dropped `cd` would have changed), a grouping, a command that
+ * is not git, a redirection to or from a relative file, an unquoted glob
+ * (`*.md`, which the shell expands in its own directory), and an operator
+ * other than `&&`, `||`, `;`, a newline or a pipe.
  * @param {string} command
  * @param {string} [cwd]  the directory the command starts in
  * @returns {string | null}
@@ -831,8 +830,9 @@ export function rewriteCdGit(command, cwd) {
     const pipeTail = ['|', '|&'].includes((k === 0 ? cd : rest[k - 1]).sep);
     const isGit = seg.raw[0] === 'git';
     if (seg.words.length === 0 || !(isGit || (pipeTail && isPipeFilter(seg))) || redirectsRelative(seg)) return null;
-    // The shell expands an unquoted glob in its own directory, which the dropped cd would have moved.
-    if (seg.raw.some((w) => /[*?[]/.test(unquoted(w)))) return null;
+    // The shell expands an unquoted glob in its own directory, and `~+` and `~-` to $PWD and $OLDPWD,
+    // which the dropped cd would have moved.
+    if (seg.raw.some((w) => /[*?[]|(^|[=:])~[+-]/.test(unquoted(w)))) return null;
     out += (isGit ? ['git', '-C', target, ...seg.raw.slice(1)] : seg.raw).join(' ');
     if (k < rest.length - 1) {
       if (!Object.hasOwn(REWRITE_SEPARATORS, seg.sep)) return null;
