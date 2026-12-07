@@ -8,17 +8,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { createItems, engineBacklog, setGraph, withItemDefinition } from '../test/helpers/engine-backlog.js';
+import { createItems, engineBacklog, setGraph, WITH_RANK, withItemDefinition } from '../test/helpers/engine-backlog.js';
 import { itemDir } from './items.js';
 import { backlogFindings, graphFindings, itemFindings } from './validate.js';
 import { storeWrite } from './write.js';
 
 /**
  * A backlog that passes every check: the features F-1 (open) and F-2 (closed), the stories S-1
- * and S-2, S-1 in F-1, and S-3, whose `created` entry names S-2.
+ * and S-2, S-1 in F-1, and S-3, whose `created` entry names S-2. It has a rank graph `rank`.
  */
 async function backlog() {
-  const ctx = engineBacklog();
+  const ctx = engineBacklog({}, WITH_RANK);
   await createItems(ctx, [
     { type: 'feature', state: { status: 'in_progress', run: 'idle' } },
     { type: 'feature', state: { status: 'done', run: 'idle' } },
@@ -79,9 +79,67 @@ test('itemFindings gives only the findings of the named items and of their graph
     ['S-3', 'log.jsonl', 'no-item'],
     ['S-3', 'graphs/containment.json', 'closed-parent'],
   ]);
-  // The closed parent's side of the same edge, under the parent's id.
-  assert.deepEqual(brief(itemFindings(ctx, ['F-2'])), [['F-2', 'graphs/containment.json', 'closed-parent']]);
-  assert.deepEqual(itemFindings(ctx, ['F-1']), []);
+  // The closed parent takes part in the same edge, which the whole run gives under the child's id.
+  assert.deepEqual(brief(itemFindings(ctx, ['F-2'])), [['S-3', 'graphs/containment.json', 'closed-parent']]);
+  // S-9's entry, which names no item, names F-1.
+  assert.deepEqual(brief(itemFindings(ctx, ['F-1'])), [['S-9', 'graphs/containment.json', 'no-item']]);
+});
+
+test('itemFindings reports the cycle, the repeat and the incoming edges of a named item', async () => {
+  const ctx = await backlog();
+  const cases = [
+    {
+      what: 'a dependency cycle whose fault is under another key',
+      files: {
+        'graphs/dependency.json': {
+          'S-1': { done: [{ 'S-2': 'true' }] },
+          'S-2': { done: [{ 'S-3': 'true' }] },
+          'S-3': { done: [{ 'S-1': 'true' }] },
+        },
+      },
+      id: 'S-3',
+      want: [['S-1', 'graphs/dependency.json', 'cycle']],
+    },
+    {
+      what: 'a containment cycle',
+      files: { 'graphs/containment.json': { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'S-3' }, 'S-3': { unit: 'S-2' } } },
+      id: 'S-3',
+      want: [
+        ['S-2', 'graphs/containment.json', 'cycle'],
+        ['S-2', 'graphs/containment.json', 'parent-type'],
+        ['S-3', 'graphs/containment.json', 'parent-type'],
+      ],
+    },
+    {
+      what: 'a rank repeat',
+      files: { 'graphs/rank.json': ['F-1', 'F-1'] },
+      id: 'F-1',
+      want: [['F-1', 'graphs/rank.json', 'repeat']],
+    },
+    {
+      what: "another item's dependency entry that names it",
+      files: { 'graphs/dependency.json': { 'S-2': { done: [{ 'S-1': '(((' }] } } },
+      id: 'S-1',
+      want: [['S-2', 'graphs/dependency.json', 'cel']],
+    },
+    {
+      what: "a child's entry that names it",
+      files: { 'graphs/containment.json': { 'S-1': { nosuchslot: 'F-1' } } },
+      id: 'F-1',
+      want: [['S-1', 'graphs/containment.json', 'slot']],
+    },
+  ];
+  const clean = {
+    'graphs/containment.json': { 'S-1': { unit: 'F-1' } },
+    'graphs/dependency.json': {},
+    'graphs/rank.json': [],
+  };
+  for (const { what, files, id, want } of cases) {
+    for (const [path, value] of Object.entries({ ...clean, ...files })) edit(ctx, path, JSON.stringify(value));
+    // The whole run gives the same findings, and the named run gives them too.
+    assert.deepEqual(brief(backlogFindings(ctx)), want, what);
+    assert.deepEqual(brief(itemFindings(ctx, [id])), want, what);
+  }
 });
 
 test('itemFindings checks an item that two ids name once, and gives one no-item for an id named twice', async () => {

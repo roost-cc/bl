@@ -279,6 +279,29 @@ test("item_valid() is true for a valid item and false after a hand edit breaks i
   assert.equal(await valid('S-3'), true, 'another item');
 });
 
+test("item_valid() is false, and does not throw, after a hand edit breaks a graph file or adds a cycle through the item under another item's key (F-145)", async () => {
+  for (const [what, name, text] of [
+    ['a graph file that is not JSON', 'dependency', '<<<<<<< HEAD\n{}\n'],
+    ['a graph file that fails its schema', 'dependency', '[]'],
+    [
+      'a dependency cycle',
+      'dependency',
+      JSON.stringify({
+        'S-1': { done: [{ 'S-2': 'true' }] },
+        'S-2': { done: [{ 'S-3': 'true' }] },
+        'S-3': { done: [{ 'S-1': 'true' }] },
+      }),
+    ],
+  ]) {
+    const ctx = await backlog();
+    const story = engineRecord(ctx, recordReader(ctx)('S-3'));
+    const valid = () => bindConditions(ctx, 'S-3').evaluate('item_valid()', story);
+    assert.equal(await valid(), true, what);
+    writeFileSync(join(ctx.backlogDir, `graphs/${name}.json`), text);
+    assert.equal(await valid(), false, what);
+  }
+});
+
 test('graph_valid() is true on a valid backlog and false after a hand edit adds a cycle or breaks a kind rule (F-145)', async () => {
   for (const [what, name, value] of [
     [

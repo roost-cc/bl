@@ -6,78 +6,125 @@
  * Each pass calls the checks that a store write makes, and adds no rule of
  * its own: `checkItem` with `base` `() => null`, so every log line's `items`
  * ids are checked (D-623), and `checkGraphs` with the status of each item on
- * disk (`statusOnDisk`, D-624). A write checks only what it changes; these
- * passes find what direct edits broke.
+ * disk (D-624). A write checks only what it changes; these passes find what
+ * direct edits broke. A pass collects every finding: a read that fails is a
+ * `read` finding, and two directories for one id a `duplicate` finding, and
+ * the pass goes on with the rest.
  *
- *   - `itemFindings(ctx, ids)`: the named items and the graph entries of
- *     each, an id that names no item a `no-item` finding.
+ *   - `itemFindings(ctx, ids)`: the named items, an id that names no item a
+ *     `no-item` finding, and each finding of the whole graph pass that an
+ *     edge of a named item takes part in (`ofEdges`).
  *   - `graphFindings(ctx)`: the faults of the graph configuration
- *     (`graphFaults`), then every graph file as changed from no file and every
- *     item id, so every key gets the kind rule, `no-item`, `node-type` and the
- *     engine's `check`.
- *   - `backlogFindings(ctx)`: every item's checks, then `graphFindings`. It
- *     does not call `itemFindings`, whose graph checks `graphFindings` makes
- *     for every item already.
+ *     (`graphFaults`), then the whole graph pass (`graphPass`).
+ *   - `backlogFindings(ctx)`: every item's checks, then `graphFindings`.
  */
 
 import { MARKER as BACKLOG_YAML } from '../config/files.js';
-import { checkGraphs, graphFaults, graphs } from './graphs.js';
+import { checkGraphs, graphFaults, graphs, parseGraph, checkGraphText } from './graphs.js';
 import { IdError, parseId } from './ids.js';
-import { statusOnDisk } from './item-json.js';
-import { backlogText, idPrefixes, itemDir, listItems, typeDir } from './items.js';
+import { jsonText, statusReader } from './item-json.js';
+import {
+  backlogText,
+  duplicateDirs,
+  idPrefixes,
+  itemDefinition,
+  itemDirsOf,
+  itemTypes,
+  printedType,
+  typeDir,
+} from './items.js';
 import { checkItem } from './write.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
  * @typedef {import('./items.js').Item} Item
  * @typedef {import('./write.js').Finding} Finding
+ * @typedef {{ items: Item[], byId: Map<string, Item>, findings: Finding[] }} Listing
+ *   every item directory of the backlog, two of one id included; the first
+ *   directory of each id; and the findings of the listing
  */
 
 /**
- * Whether an item with a printed id exists, by one listing of the backlog:
- * the passes ask it for each id that a log line or a graph entry names.
- * @param {Item[]} all  every item of the backlog (`listItems`)
- * @returns {(id: string) => boolean}
+ * The `read` finding of a backlog file or directory that a pass cannot read.
+ * @param {string|null} item
+ * @param {string} file
+ * @param {unknown} error
+ * @returns {Finding}
  */
-function existsIn(all) {
-  const ids = new Set(all.map((item) => item.id));
-  return (id) => ids.has(id);
+const unreadable = (item, file, error) => ({
+  item,
+  file,
+  rule: 'read',
+  message: error instanceof Error ? error.message : String(error),
+});
+
+/**
+ * Every item directory of the backlog (`itemDirsOf`), each type in
+ * `id_prefixes` order, with a `duplicate` finding for each second directory
+ * of one id (`duplicateDirs`) and a `read` finding for each type's `dir`
+ * that cannot be listed.
+ * @param {StoreContext} ctx
+ * @returns {Listing}
+ */
+export function listing(ctx) {
+  /** @type {Finding[]} */
+  const findings = [];
+  const items = itemTypes(ctx).flatMap((type) => {
+    try {
+      return itemDirsOf(ctx, type);
+    } catch (error) {
+      findings.push(unreadable(null, itemDefinition(ctx, type).dir, error));
+      return [];
+    }
+  });
+  for (const { item, message } of duplicateDirs(items)) {
+    findings.push({ item: item.id, file: item.path, rule: 'duplicate', message });
+  }
+  /** @type {Map<string, Item>} */
+  const byId = new Map();
+  for (const item of items) if (!byId.has(item.id)) byId.set(item.id, item);
+  return { items, byId, findings };
 }
 
 /**
- * The context of a graph check of the files on disk: `ctx` with the status of
- * each item in its `state.json` (`statusOnDisk`, D-624).
- * @param {StoreContext} ctx
- */
-const onDisk = (ctx) => ({ ...ctx, statusOf: statusOnDisk(ctx) });
-
-/**
- * The item checks of `items`, their files read from disk.
+ * The item checks of `items`, their files read from disk. An item whose file
+ * cannot be read (a directory, a link out of the backlog) is one `read`
+ * finding of that file.
  * @param {StoreContext} ctx
  * @param {Item[]} items
- * @param {(id: string) => boolean} exists
+ * @param {Listing} list
  * @returns {Finding[]}
  */
-const itemChecks = (ctx, items, exists) =>
-  items.flatMap((item) =>
-    checkItem(
-      ctx,
-      item,
-      (path) => backlogText(ctx, path),
-      () => null,
-      exists,
-    ),
-  );
+const itemChecks = (ctx, items, list) =>
+  items.flatMap((item) => {
+    let reading = item.path;
+    const read = (/** @type {string} */ path) => {
+      reading = path;
+      return backlogText(ctx, path);
+    };
+    try {
+      return checkItem(
+        ctx,
+        item,
+        read,
+        () => null,
+        (id) => list.byId.has(id),
+      );
+    } catch (error) {
+      return [unreadable(item.id, reading, error)];
+    }
+  });
 
 /**
  * The item `text` names, or the `no-item` finding of a text that names no
  * item: in its type's `dir` for an id, in `backlog.yaml`'s `id_prefixes` for
  * a text that is not an id.
  * @param {StoreContext} ctx
+ * @param {Listing} list
  * @param {string} text
  * @returns {{ item: Item } | { finding: Finding }}
  */
-function named(ctx, text) {
+function named(ctx, list, text) {
   let parsed;
   try {
     parsed = parseId(text, idPrefixes(ctx));
@@ -85,74 +132,153 @@ function named(ctx, text) {
     if (!(error instanceof IdError)) throw error;
     return { finding: { item: text, file: BACKLOG_YAML, rule: 'no-item', message: error.message } };
   }
-  const item = itemDir(ctx, parsed.id);
-  if (item !== null) return { item };
+  const item = list.byId.get(parsed.id);
+  if (item !== undefined) return { item };
   const message = `there is no item ${text} in the backlog`;
   return { finding: { item: text, file: typeDir(ctx, parsed.type), rule: 'no-item', message } };
 }
 
 /**
+ * The whole graph pass: `checkGraphs` with every graph file that is there as
+ * changed from no file and with every item id, so every key gets the kind
+ * rule, `no-item`, `node-type` and the engine's `check`, with the status of
+ * each item on disk (D-624). A graph file that cannot be read is a `read`
+ * finding, and the pass reads it as its engine's empty. It gives each graph's
+ * value too, for `ofEdges`: a file that fails its schema has none.
+ * @param {StoreContext} ctx
+ * @param {Listing} list
+ * @returns {{ findings: Finding[], values: Map<string, unknown> }}
+ */
+function graphPass(ctx, list) {
+  /** @type {Finding[]} */
+  const findings = [];
+  const read = (/** @type {string} */ path) => {
+    try {
+      return backlogText(ctx, path);
+    } catch {
+      // The item checks report the file.
+      return null;
+    }
+  };
+  /** @type {Map<string, unknown>} */
+  const values = new Map();
+  const files = graphs(ctx).flatMap((graph) => {
+    let text;
+    try {
+      text = backlogText(ctx, graph.path);
+    } catch (error) {
+      findings.push(unreadable(null, graph.path, error));
+      text = jsonText(graph.module.empty);
+    }
+    if (text === null) return [];
+    if (checkGraphText(graph, text).length === 0) values.set(graph.path, parseGraph(graph, text));
+    return [{ graph, base: null, text }];
+  });
+  const statusOf = statusReader((id) => list.byId.get(id) ?? null, read);
+  const checked = checkGraphs({ ...ctx, statusOf }, files, [...list.byId.keys()], (id) => list.byId.has(id));
+  return { findings: [...findings, ...checked.findings], values };
+}
+
+/**
+ * The ids that the edges of a graph value lead to from `start`, at any depth,
+ * by the ids that each entry names (`names`).
+ * @param {import('./graphs.js').Graph} graph
+ * @param {any} value  a value that passes the engine's schema
+ * @param {string} start
+ * @returns {Set<string>}
+ */
+function reachable(graph, value, start) {
+  const seen = new Set();
+  const todo = [start];
+  while (todo.length > 0) {
+    for (const id of graph.module.names(value, /** @type {string} */ (todo.pop()))) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      todo.push(id);
+    }
+  }
+  return seen;
+}
+
+/**
+ * Whether a finding of the whole graph pass is one of an edge that an item
+ * of `ids` takes part in (D-621): the finding's key is one of `ids`, its
+ * entry names one of them, or it is a `cycle` through one of them (each
+ * reaches the other). A fault of a whole graph file counts when the graph's
+ * `nodes` hold the type of one of `ids`.
+ * @param {StoreContext} ctx
+ * @param {Set<string>} ids
+ * @param {Map<string, unknown>} values
+ * @returns {(finding: Finding) => boolean}
+ */
+function ofEdges(ctx, ids, values) {
+  const byPath = new Map(graphs(ctx).map((g) => [g.path, g]));
+  return (finding) => {
+    const graph = byPath.get(finding.file);
+    if (graph === undefined) return false;
+    const key = finding.item;
+    if (key === null) return [...ids].some((id) => graph.nodes.includes(printedType(ctx, id) ?? ''));
+    if (ids.has(key)) return true;
+    const value = values.get(graph.path);
+    if (value === undefined) return false;
+    if (graph.module.names(/** @type {any} */ (value), key).some((id) => ids.has(id))) return true;
+    if (finding.rule !== 'cycle') return false;
+    const fromKey = reachable(graph, value, key);
+    return [...ids].some((id) => fromKey.has(id) && reachable(graph, value, id).has(key));
+  };
+}
+
+/**
  * The findings of the items that `ids` name (D-621): each item's checks, and
- * the graph rules of the entries of each (`checkGraphs` with no changed
- * file). An id that names no item is a `no-item` finding. An item that two
- * ids name (`S-3 s3`) is checked once. A graph file that fails its schema is
- * an error that names it (`parseGraph`).
+ * each finding of the whole graph pass that an edge of a named item takes
+ * part in (`ofEdges`), as an edge of another item that names it. An id that
+ * names no item is a `no-item` finding. An item that two ids name (`S-3 s3`)
+ * is checked once, and so is each of its directories when it has two.
  * @param {StoreContext} ctx
  * @param {string[]} ids  item ids in any form `parseId` reads
  * @returns {Finding[]}
  */
 export function itemFindings(ctx, ids) {
-  const found = [...new Set(ids)].map((text) => named(ctx, text));
-  const items = [
-    ...new Map(found.flatMap((result) => ('item' in result ? [[result.item.id, result.item]] : []))).values(),
-  ];
-  const exists = existsIn(listItems(ctx));
+  const list = listing(ctx);
+  const found = [...new Set(ids)].map((text) => named(ctx, list, text));
+  const namedIds = new Set(found.flatMap((result) => ('item' in result ? [result.item.id] : [])));
+  const pass = graphPass(ctx, list);
   return [
     ...found.flatMap((result) => ('finding' in result ? [result.finding] : [])),
-    ...itemChecks(ctx, items, exists),
-    ...checkGraphs(
-      onDisk(ctx),
-      [],
-      items.map((item) => item.id),
-      exists,
-    ).findings,
+    ...list.findings.filter((finding) => finding.item !== null && namedIds.has(finding.item)),
+    ...itemChecks(
+      ctx,
+      list.items.filter((item) => namedIds.has(item.id)),
+      list,
+    ),
+    ...pass.findings.filter(ofEdges(ctx, namedIds, pass.values)),
   ];
 }
 
 /**
  * The findings of the graphs (F-148 D5): one `graphs` finding in
  * `backlog.yaml` per fault of the graph configuration (`graphFaults`), and,
- * when there is none, the rules of `checkGraphs` with every graph file that
- * is there as changed from no file and with every item id. A missing graph
+ * when there is none, the whole graph pass (`graphPass`). A missing graph
  * file is its engine's `empty`, which breaks no rule.
  * @param {StoreContext} ctx
+ * @param {Listing} [list]  the backlog's items (`listing`), when the caller has listed them
  * @returns {Finding[]}
  */
-export function graphFindings(ctx) {
+export function graphFindings(ctx, list = listing(ctx)) {
   const faults = graphFaults(ctx);
   if (faults.length > 0) {
     return faults.map((message) => ({ item: null, file: BACKLOG_YAML, rule: 'graphs', message }));
   }
-  const all = listItems(ctx);
-  const files = graphs(ctx).flatMap((graph) => {
-    const text = backlogText(ctx, graph.path);
-    return text === null ? [] : [{ graph, base: null, text }];
-  });
-  return checkGraphs(
-    onDisk(ctx),
-    files,
-    all.map((item) => item.id),
-    existsIn(all),
-  ).findings;
+  return graphPass(ctx, list).findings;
 }
 
 /**
- * The findings of the whole backlog (D-621): every item's checks, then the
- * graphs' (`graphFindings`).
+ * The findings of the whole backlog (D-621): the findings of the listing,
+ * every item directory's checks, then the graphs' (`graphFindings`).
  * @param {StoreContext} ctx
  * @returns {Finding[]}
  */
 export function backlogFindings(ctx) {
-  const all = listItems(ctx);
-  return [...itemChecks(ctx, all, existsIn(all)), ...graphFindings(ctx)];
+  const list = listing(ctx);
+  return [...list.findings, ...itemChecks(ctx, list.items, list), ...graphFindings(ctx, list)];
 }

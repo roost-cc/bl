@@ -30,8 +30,8 @@ import { STEPS } from '../engine/flow-set.js';
 import { checkAgainstFlow } from '../engine/run-state.js';
 import { keepDaysFault } from '../lib/command-history.js';
 import { STATE, checkState, faultText, jsonFile } from '../store/item-json.js';
-import { backlogText, listItems } from '../store/items.js';
-import { backlogFindings, itemFindings } from '../store/validate.js';
+import { backlogText } from '../store/items.js';
+import { backlogFindings, itemFindings, listing } from '../store/validate.js';
 import { start } from './start.js';
 
 /** The program's name, which starts each line it prints on stderr. */
@@ -86,15 +86,20 @@ const storeRecord = (finding) => ({
 /**
  * The `flow-reset` finding of each item of a type that has a flow, whose
  * `state.json` passes its schema and names a status or a box that the
- * flow-change reset would reset (D-46). A state that fails its schema is the
- * item check's finding.
+ * flow-change reset would reset (D-46). A state that fails its schema or
+ * cannot be read is the item check's finding.
  * @param {import('./start.js').Started} started
  * @returns {import('../store/write.js').Finding[]}
  */
 function flowResets(started) {
-  return listItems(started).flatMap((item) => {
+  return listing(started).items.flatMap((item) => {
     if (!Object.hasOwn(started.flowSet.flows, item.type)) return [];
-    const text = backlogText(started, `${item.path}/${STATE}`);
+    let text;
+    try {
+      text = backlogText(started, `${item.path}/${STATE}`);
+    } catch {
+      return [];
+    }
     const state = text === null ? undefined : jsonFile(text, checkState).value;
     if (state === undefined) return [];
     const reset = checkAgainstFlow(started, item.type, /** @type {any} */ (state));

@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'fs';
+import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { checkValue } from '../config/check.js';
@@ -122,7 +122,102 @@ test('bl-validate <id>... reports only the named items and their edges, and no-i
     BROKEN['S-3 parent'],
   ]);
   assert.equal(named.status, 1);
-  assert.deepEqual(await blValidate(ctx, ['F-1']), { status: 0, stderr: '', records: [], stdout: '' });
+  // S-9's entry, which names no item, names F-1: an edge that F-1 takes part in.
+  assert.deepEqual((await blValidate(ctx, ['F-1'])).records, [BROKEN['S-9']]);
+  // A closed parent takes part in its open child's edge, which the whole run gives under the child.
+  assert.deepEqual((await blValidate(ctx, ['F-2'])).records, [BROKEN['S-3 parent']]);
+});
+
+test('bl-validate gives a record for each unreadable item, graph or backlog.yaml and still checks the rest', async () => {
+  const yamlOf = (/** @type {any} */ ctx) => readFileSync(join(ctx.backlogDir, 'backlog.yaml'), 'utf8');
+  const s3 = (/** @type {any} */ ctx) => join(ctx.backlogDir, itemDir(ctx, 'S-3').path);
+  /** Each case: a hand edit, the argv, and the records as [where, rule]; S-1's attributes are broken too. */
+  const cases = [
+    {
+      what: 'two directories for one id',
+      edit: (/** @type {any} */ ctx) => cpSync(s3(ctx), join(ctx.backlogDir, 'stories/S3-other'), { recursive: true }),
+      argv: [],
+      want: [
+        ['S-3', 'duplicate'],
+        ['S-1', 'additionalProperties'],
+      ],
+    },
+    {
+      what: 'two directories for an id that is not named',
+      edit: (/** @type {any} */ ctx) => cpSync(s3(ctx), join(ctx.backlogDir, 'stories/S3-other'), { recursive: true }),
+      argv: ['S-1'],
+      want: [['S-1', 'additionalProperties']],
+    },
+    {
+      what: 'an item file that is a directory',
+      edit: (/** @type {any} */ ctx) => {
+        rmSync(join(s3(ctx), 'index.md'));
+        mkdirSync(join(s3(ctx), 'index.md'));
+      },
+      argv: [],
+      want: [
+        ['S-1', 'additionalProperties'],
+        ['S-3', 'read'],
+      ],
+    },
+    {
+      what: 'an item file that links out of the backlog',
+      edit: (/** @type {any} */ ctx) => {
+        rmSync(join(s3(ctx), 'index.md'));
+        symlinkSync(join(dirname(ctx.backlogDir), 'outside.md'), join(s3(ctx), 'index.md'));
+        writeFileSync(join(dirname(ctx.backlogDir), 'outside.md'), '# Outside\n');
+      },
+      argv: [],
+      want: [
+        ['S-1', 'additionalProperties'],
+        ['S-3', 'read'],
+      ],
+    },
+    {
+      what: 'an id_prefixes type with no item definition',
+      edit: (/** @type {any} */ ctx) =>
+        edit(ctx, 'backlog.yaml', yamlOf(ctx).replace('S: story', 'S: story, Z: zebra')),
+      argv: [],
+      want: [['backlog.yaml', 'id_prefixes']],
+    },
+    {
+      what: 'with ids, a graph file that is not JSON',
+      edit: (/** @type {any} */ ctx) => edit(ctx, 'graphs/containment.json', '<<<<<<< HEAD\n{}\n'),
+      argv: ['S-1'],
+      want: [
+        ['S-1', 'additionalProperties'],
+        ['graphs/containment.json', 'schema'],
+      ],
+    },
+    {
+      what: 'with ids, a graph file that fails its schema',
+      edit: (/** @type {any} */ ctx) => edit(ctx, 'graphs/containment.json', '[]'),
+      argv: ['S-1'],
+      want: [
+        ['S-1', 'additionalProperties'],
+        ['graphs/containment.json', 'schema'],
+      ],
+    },
+    {
+      what: 'a backlog.yaml that is not YAML',
+      edit: (/** @type {any} */ ctx) => edit(ctx, 'backlog.yaml', `${yamlOf(ctx)}a: [\n`),
+      argv: [],
+      want: [['backlog.yaml', 'yaml']],
+    },
+  ];
+  for (const { what, edit: change, argv, want } of cases) {
+    const ctx = await backlog();
+    edit(ctx, `${itemDir(ctx, 'S-1').path}/attributes.json`, '{ "bogus": true }\n');
+    change(ctx);
+    const { status, stderr, records } = await blValidate(ctx, argv);
+    assert.equal(stderr, '', what);
+    assert.deepEqual(
+      records.map((record) => [record.where, record.rule]),
+      want,
+      what,
+    );
+    assert.equal(status, 1, what);
+  }
 });
 
 test('bl-validate on a configuration that does not load prints one record per configuration fault, checks no item, and exits 1', async () => {
