@@ -60,7 +60,9 @@
  * Known risks, accepted (S-1896): `env cmd` runs the program `cmd`, never a
  * shell function or alias of that name. The hook's environment can differ
  * from the session shell's when a shell profile exports a variable;
- * `inlineVariables` checks the hook's environment.
+ * `inlineVariables` checks the hook's environment. A shell function that the
+ * session defined and the command calls can change an inlined variable
+ * unseen.
  *
  * Known risk, accepted (S-1880): the rewrite and the `cd` tracking resolve a
  * relative `<dir>` against the session's directory. If the shell sets
