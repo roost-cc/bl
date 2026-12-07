@@ -43,7 +43,8 @@ test('the uTop flow set loads with no fault, and file(flows, story.yaml) gives t
   const config = load(flowSet());
   const story = config.file('flows', 'story.yaml');
   assert.deepEqual(Object.keys(story), ['flows']);
-  assert.equal(story.flows.story.initial, 'draft');
+  // A flow's statuses hold only the status gates; the item definition gives the statuses (F-191 D2).
+  assert.deepEqual(Object.keys(story.flows.story.statuses), ['done']);
   assert.deepEqual(story.flows.story.steps.refine, {
     success: { status: 'refined', next: 'stop' },
     failure: { status: 'draft', next: 'stop' },
@@ -77,10 +78,21 @@ test('each bad shape in a flow file gives a fault at one path, with the file', (
       'additionalProperties',
     ],
     [
-      'a property named closed',
+      'an initial, which the item definition gives',
       'story.yaml',
-      (t) => t.replace('    properties:\n', '    properties:\n      closed: \'status == "done"\'\n'),
-      '/flows/story/properties/closed',
+      (t) => t.replace('  story:\n    statuses:\n', '  story:\n    initial: draft\n    statuses:\n'),
+      '/flows/story/initial',
+      'additionalProperties',
+    ],
+    [
+      'properties, which the item definition gives',
+      'story.yaml',
+      (t) =>
+        t.replace(
+          '  story:\n    statuses:\n',
+          '  story:\n    properties: { ready: \'status == "refined"\' }\n    statuses:\n',
+        ),
+      '/flows/story/properties',
       'additionalProperties',
     ],
     [
@@ -94,8 +106,8 @@ test('each bad shape in a flow file gives a fault at one path, with the file', (
     [
       'a name that holds /',
       'feature.yaml',
-      (t) => t.replace('      superseded: {}', '      super/seded: {}'),
-      '/flows/feature/statuses/super~1seded',
+      (t) => t.replace('      done: { gate:', '      do/ne: { gate:'),
+      '/flows/feature/statuses/do~1ne',
       'pattern',
     ],
     ['an unknown top-level key', 'flow-set.yaml', (t) => `${t}max_visits: 3\n`, '/max_visits', 'additionalProperties'],
@@ -111,7 +123,7 @@ test('each bad shape in a flow file gives a fault at one path, with the file', (
   }
 });
 
-test('a gate condition, an after entry or a property that does not compile is a cel fault with the file and path', () => {
+test('a gate condition or an after entry that does not compile is a cel fault with the file and path', () => {
   const cases = [
     [
       'a status gate condition',
@@ -136,12 +148,6 @@ test('a gate condition, an after entry or a property that does not compile is a 
       'defined-steps.yaml',
       (t) => t.replace("after: ['item_valid()']", "after: ['item_valid( ']"),
       '/defined_steps/refine/after/0',
-    ],
-    [
-      'a property that is not bool',
-      'story.yaml',
-      (t) => t.replace(`in_scope: 'status != "superseded"'`, `in_scope: 'status'`),
-      '/flows/story/properties/in_scope',
     ],
   ];
   for (const [what, file, edit, path] of cases) {

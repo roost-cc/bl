@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
-import { isMap, isScalar, parseDocument } from 'yaml';
+import { isMap, isScalar, parse, parseDocument, stringify } from 'yaml';
 import { ConfigurationFaults } from '../../config/check.js';
 import { KINDS } from '../../config/kinds.js';
 import { loadConfiguration } from '../../config/load.js';
@@ -85,6 +85,24 @@ export const fixtureText = (/** @type {string} */ name) =>
   readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
 
 /**
+ * The `initial`, `statuses` and `properties` of the uTop item type `type`, from
+ * its copy in `next/test/fixtures/items/`, as YAML lines (F-191 D1). A test's
+ * item definition that writes only `dir:` and its parents adds them.
+ * @param {'story'|'feature'|'batch'|'task'} type
+ * @returns {string}
+ */
+export function itemStatusLines(type) {
+  const { initial, statuses, properties } = parse(fixtureText(`items/${type}.yaml`));
+  return stringify({ initial, statuses, properties });
+}
+
+/**
+ * The statuses of a test's item type that uTop does not have (an epic, a
+ * theme), as YAML lines: `open` and `closed`, one each, and no properties.
+ */
+export const OPEN_CLOSED_LINES = 'initial: open\nstatuses: { open: [open], closed: [closed] }\n';
+
+/**
  * The agent files of every fixture backlog (F-141 D2): the uTop sample's
  * profiles, and each prompt and outcome schema of `next/test/fixtures/`: those
  * of `implement` and of the session at a wait box (F-156 D2), the five
@@ -128,6 +146,13 @@ export function fixture(files) {
 export function load({ home, backlogDir, operatorDir }, kinds = KINDS) {
   return withEnv({ HOME: home }, () => loadConfiguration({ backlogDir, operatorDir, kinds }));
 }
+
+/**
+ * The store context of the fixture (`StoreContext`, `store/items.js`): its backlog, the load on
+ * it, and no task-list sections, as a backlog with no flow set has none (F-144 D2).
+ * @param {{ home: string, backlogDir: string, operatorDir: string }} dirs
+ */
+export const storeContext = (dirs) => ({ backlogDir: dirs.backlogDir, config: load(dirs), taskLists: {} });
 
 /**
  * The fault lines of a load that must fail.

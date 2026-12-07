@@ -195,7 +195,7 @@ test("bl-next history --commits gives the trailers that the store write and the 
   const set = (/** @type {string} */ status) => (/** @type {any} */ w) => w.state('S-1', { status, run: 'idle' });
   // Each case: a write of S-1, and the trailer fields of its commit in the record.
   const cases = [
-    { write: () => storeWrite(ctx, { message: 'm' }, set('in_refinement')), fields: { items: ['S-1'] } },
+    { write: () => storeWrite(ctx, { message: 'm' }, set('in_review')), fields: { items: ['S-1'] } },
     { write: () => flowWrite(ctx, 'story', 'm', null, set('refined')), fields: { items: ['S-1'], flow: 'story' } },
     {
       write: () => flowWrite(ctx, 'story', 'm', box, set('in_progress')),

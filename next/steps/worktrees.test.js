@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { fixture, load } from '../test/helpers/config-fixture.js';
+import { fixture, itemStatusLines, storeContext } from '../test/helpers/config-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 import { conflictedMerge, git, initRepo, tempRepo } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
@@ -67,12 +67,12 @@ test('repoContexts gives [] with no bases, and one context per repo of bases, so
       '  api: { path: ../code/api }',
       '',
     ].join('\n'),
-    'backlog/config/items/story.yaml': 'dir: stories\n',
+    'backlog/config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}`,
     'backlog/stories/S1-not-prepared/state.json': state(undefined),
     'backlog/stories/S2-Two-Repos/state.json': state({ web: 'main', api: 'develop' }),
     'backlog/stories/S3-gone/state.json': state({ gone: 'main' }),
   });
-  const ctx = { backlogDir: dirs.backlogDir, config: load(dirs) };
+  const ctx = storeContext(dirs);
   assert.deepEqual(repoContexts({ ...ctx, id: 'S-1' }), []);
   const branch = 's2-two-repos';
   const worktree = (/** @type {string} */ repo) => join(dirs.home, 'trees', branch, repo);

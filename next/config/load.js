@@ -19,6 +19,7 @@ import { celEnvironment, celSelfTest, predicateArity } from './cel.js';
 import { ConfigurationFaults, attribute, compileCel, shapeChecker } from './check.js';
 import { pointerToken, readYaml } from './files.js';
 import { applyLayers, bothAxes, reposLayers, scopesOf, whoAxis, whoEntries } from './layers.js';
+import FLOWS_SCHEMA from './schemas/flows.schema.json' with { type: 'json' };
 
 /** @typedef {import('./kinds.js').Kind} Kind */
 /** @typedef {import('./layers.js').Layer} Layer */
@@ -334,7 +335,8 @@ function deepFreeze(value) {
  * @throws {ConfigurationFaults} with every fault of every file
  */
 export function loadConfiguration({ backlogDir, operatorDir, kinds }) {
-  const checker = shapeChecker();
+  // The item definitions' schema names a status and a property as the flow schema does (F-191 D1).
+  const checker = shapeChecker([FLOWS_SCHEMA]);
   /** @type {Fault[]} */
   const faults = [];
   /**

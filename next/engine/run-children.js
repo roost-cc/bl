@@ -104,7 +104,7 @@ function lockReleased(backlogDir, ids) {
 function stuckNote(step, stuck) {
   const read = recordReader(step);
   const each = stuck.map(({ id, why }) => {
-    const { status, run } = engineRecord(step, step.flowSet, read(id));
+    const { status, run } = engineRecord(step, read(id));
     return `${id} (status ${status}, run state ${run}): ${why}`;
   });
   return `no child is running or ready: ${each.join('. ')}`;

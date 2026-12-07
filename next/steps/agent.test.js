@@ -40,8 +40,6 @@ const story = (/** @type {string} */ args) => ({
   'story.yaml': [
     'flows:',
     '  story:',
-    '    initial: draft',
-    '    statuses: { draft: {} }',
     '    steps:',
     `      work: { use: agent, with: ${args}, success: stop, failure: stop }`,
     '',

@@ -18,8 +18,10 @@ import { canonical } from '../lib/lock.js';
 import { IdError, parseId, printedId } from './ids.js';
 
 /**
- * @typedef {{ backlogDir: string, config: import('../config/load.js').Configuration }} StoreContext
- *   the backlog's root and the frozen configuration
+ * @typedef {{ backlogDir: string, config: import('../config/load.js').Configuration,
+ *   taskLists: Record<string, string[]> }} StoreContext
+ *   the backlog's root, the frozen configuration, and each type's task-list sections, the
+ *   sections that its flow's `run_task_list` nodes name (F-144 Decision A1, `taskListSections`)
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
  */
@@ -80,6 +82,20 @@ export function itemDefinition(ctx, type) {
   const definition = ctx.config.file('items', `${type}.yaml`);
   if (definition === undefined) throw new Error(`no item definition for type ${type}: config/items/${type}.yaml`);
   return definition;
+}
+
+/**
+ * A type's statuses, from its item definition (F-191 D1; D-767): `initial`,
+ * the `open` and the `closed` list, and `all`, the `open` statuses then the
+ * `closed` ones. It is the one reader of a type's statuses.
+ *
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @returns {{ initial: string, open: string[], closed: string[], all: string[] }}
+ */
+export function statusesOf(ctx, type) {
+  const { initial, statuses } = itemDefinition(ctx, type);
+  return { initial, open: statuses.open, closed: statuses.closed, all: [...statuses.open, ...statuses.closed] };
 }
 
 /**

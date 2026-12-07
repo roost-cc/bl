@@ -1,0 +1,19 @@
+# A batch: a work unit that groups stories which are already refined, with no spec of its own
+# (commands.md, "Commands": `batch`). `bl new batch --title …`, then `bl attach <story> <batch>`.
+type: batch
+initial: approved
+statuses:
+  open: [approved, in_progress, ready_for_review, in_review, changes_requested, ready_for_merge, merged]
+  closed: [done, superseded]
+properties: # statuses.md, "Statuses in the default configuration"; closed is the closed list
+  in_scope: 'status != "superseded"'
+  ready: 'status in ["approved"]'
+  approved: 'status in ["approved"]'
+  started: 'status in ["in_progress", "ready_for_review", "in_review", "changes_requested", "ready_for_merge", "merged"]'
+parents: []
+attributes: []
+sections:
+  - name: Notes
+    initial: 'None.'
+  - name: Escalation
+    initial: 'None.'

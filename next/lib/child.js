@@ -69,8 +69,10 @@
  * through `recorded` (`command-history.js`), which writes one line of the
  * command history and keeps the child's captured output in the history's
  * files (the `keep` option of `child-stdio.js`). The line's `argv` is the
- * argv that starts the child; a command line is `['sh', '-c', <line>]`. The
- * line is written before `settle` raises an interrupt, so a child that
+ * argv that starts the child; a command line is `['sh', '-c', <line>]`. A
+ * wrapper that execs the requested child (`systemd-run --scope`,
+ * `process-scope.js`) passes `opts.recordArgv`, the requested child's argv,
+ * and the line records that instead. The line is written before `settle` raises an interrupt, so a child that
  * Ctrl+C ends has its line. Outside the recorder (`withRecorder`), nothing
  * is recorded.
  *
@@ -137,7 +139,9 @@ process.on('exit', () => {
  * result. An interrupt that ends it returns to the caller too (F-128 D3).
  * @param {string} command
  * @param {readonly string[]} [args]
- * @param {import('child_process').SpawnOptions & { encoding?: BufferEncoding | 'buffer', record?: boolean }} [opts]
+ * @param {import('child_process').SpawnOptions & { encoding?: BufferEncoding | 'buffer', record?: boolean,
+ *   recordArgv?: readonly string[] }} [opts]
+ *   `opts.recordArgv` is the argv the command history records, when a wrapper execs it;
  *   `opts.signal` sends SIGTERM to the child when it fires, then SIGKILL if
  *   the child still runs `SIGKILL_AFTER_MS` later
  * @returns {Promise<ChildResult>}
@@ -422,19 +426,19 @@ function spawnArgv(command, args, opts) {
 
 /**
  * Start a child through `spawn(rest, keep)`, recorded in the command history
- * as `argv` unless `opts.record` is `false` (F-175 D3). `rest` is `opts`
- * without `record`; `keep` is the base path of the output files that
- * `recorded` gives, or `undefined`.
+ * as `opts.recordArgv`, else `argv`, unless `opts.record` is `false`
+ * (F-175 D3). `rest` is `opts` without `record` and `recordArgv`; `keep` is
+ * the base path of the output files that `recorded` gives, or `undefined`.
  * @template R
  * @param {readonly string[]} argv
- * @param {{ record?: boolean, cwd?: string | URL }} opts
+ * @param {{ record?: boolean, recordArgv?: readonly string[], cwd?: string | URL }} opts
  * @param {(rest: object, keep: string | undefined) => R} spawn
  * @returns {R}
  */
 function spawnRecorded(argv, opts, spawn) {
-  const { record = true, ...rest } = opts;
+  const { record = true, recordArgv = argv, ...rest } = opts;
   if (!record) return spawn(rest, undefined);
-  return recorded(argv, String(rest.cwd ?? process.cwd()), (keep) => spawn(rest, keep));
+  return recorded(recordArgv, String(rest.cwd ?? process.cwd()), (keep) => spawn(rest, keep));
 }
 
 /** The interrupt whose exit code (`EXIT_CODES`) is `status`, or null. */

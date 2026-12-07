@@ -10,7 +10,7 @@ import { join } from 'path';
 import { ConfigurationFaults } from '../config/check.js';
 import { KINDS } from '../config/kinds.js';
 import { loadConfiguration } from '../config/load.js';
-import { ALERTS, TEMPLATES, withRequiredKeys } from '../test/helpers/config-fixture.js';
+import { ALERTS, itemStatusLines, TEMPLATES, withRequiredKeys } from '../test/helpers/config-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 import { buildLoaded, step } from '../test/helpers/flow-fixture.js';
 import { ESCAPE, recorder } from '../test/helpers/streams.js';
@@ -76,8 +76,9 @@ const MOCHA = 'match: [bold, "#f9e2af"]\n';
  * `mocha`; `schemes` are the shop's color-scheme files, name → text, and
  * `operatorSchemes` the operator's. `registry` is added to backlog.yaml, and
  * `withRequiredKeys` adds the required keys it does not set.
- * `alerts` is config/alerts.yaml, and `templates` the shop's language files,
- * name → text. The context's flow set is `FLOW_SET`.
+ * `alerts` is config/alerts.yaml, `templates` the shop's language files and
+ * `items` its item definitions, name → text. The context's flow set is
+ * `FLOW_SET`.
  */
 function fixture(
   commands = COMMANDS,
@@ -89,6 +90,7 @@ function fixture(
     registry = '',
     alerts = ALERTS,
     templates = { 'en.yaml': TEMPLATES },
+    items = {},
   } = {},
 ) {
   const backlogDir = mkTempDir('bl-dispatch-');
@@ -110,6 +112,10 @@ function fixture(
   mkdirSync(join(backlogDir, 'config', 'templates'), { recursive: true });
   for (const [name, text] of Object.entries(templates)) {
     writeFileSync(join(backlogDir, 'config', 'templates', name), text);
+  }
+  mkdirSync(join(backlogDir, 'config', 'items'), { recursive: true });
+  for (const [name, text] of Object.entries(items)) {
+    writeFileSync(join(backlogDir, 'config', 'items', name), text);
   }
   if (views !== undefined) writeFileSync(join(backlogDir, 'config', 'views.yaml'), views);
   if (operatorViews !== undefined) writeFileSync(join(operatorDir, 'views.yaml'), operatorViews);
@@ -375,8 +381,6 @@ test('an entry command needs the id, suggests its options, and runs the entry wi
  */
 function entryArgLines(story, task = {}) {
   const flow = (/** @type {Record<string, object>} */ args) => ({
-    initial: 'draft',
-    statuses: { draft: {} },
     entries: { fix: { from: ['draft'], start: 'fix', args } },
     steps: { fix: { success: 'stop', failure: 'stop' } },
   });
@@ -642,6 +646,17 @@ test('startFaults gives one fault for a language that has no template file, at /
     new ConfigurationFaults(startFaults(at.config, OPS), at.backlogDir).message,
     "backlog.yaml: /language: language: the language 'en' has no template file templates/en.yaml",
   );
+});
+
+test('startFaults gives the item-definition fault of an initial that is not open, at /initial (F-191 D1)', () => {
+  const story = 'dir: stories\ninitial: done\nstatuses: { open: [draft], closed: [done] }\n';
+  const at = fixture(COMMANDS, { items: { 'story.yaml': story } });
+  assert.equal(
+    new ConfigurationFaults(startFaults(at.config, OPS), at.backlogDir).message,
+    "config/items/story.yaml: /initial: initial: initial 'done' is not an open status of the item type 'story'",
+  );
+  const fine = fixture(COMMANDS, { items: { 'story.yaml': `dir: stories\n${itemStatusLines('story')}` } });
+  assert.deepEqual(startFaults(fine.config, OPS), []);
 });
 
 // ---------------------------------------------------------------------------

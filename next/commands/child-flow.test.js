@@ -32,8 +32,6 @@ const WITH_UTOP_STEPS = join(import.meta.dirname, '..', 'test', 'helpers', 'bl-c
 const TASK_FLOW = [
   'flows:',
   '  task:',
-  '    initial: draft',
-  '    statuses: { draft: {}, done: {}, superseded: {} }',
   '    entries:',
   '      pass: { from: [draft], start: pass }',
   '      run: { from: [draft], start: hold }',

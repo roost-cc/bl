@@ -12,7 +12,7 @@ import { postConditions, stepGate, statusGate } from './gates.js';
 const IDLE = { run: 'idle' };
 
 /** The record of `id` as conditions read it. */
-const recordOf = (ctx, id) => engineRecord(ctx, ctx.flowSet, record(ctx, id));
+const recordOf = (ctx, id) => engineRecord(ctx, record(ctx, id));
 
 /** Set the status of each item of `statuses` in one store write. */
 const setStatuses = (ctx, statuses) =>
@@ -93,8 +93,6 @@ test("the status gate gives the flow's failing entries, then the dependency entr
 const ORDER = `
 flows:
   chore:
-    initial: open
-    statuses: { open: {}, shut: {} }
     entries: { run: { from: [open], start: checked } }
     steps:
       checked: { success: { status: shut, next: stop }, failure: stop }
@@ -106,7 +104,9 @@ step_gates:
 `;
 
 test("a node's step gate and its after entries give their failing entries in order: the defined step's, then the code step's", async () => {
-  const ctx = engineBacklog({ 'order.yaml': ORDER });
+  const ctx = engineBacklog({ 'order.yaml': ORDER }, undefined, undefined, {
+    'config/items/chore.yaml': 'dir: chores\ninitial: open\nstatuses: { open: [open], closed: [shut] }\n',
+  });
   await createItems(ctx, [{ type: 'story', state: { status: 'refined', ...IDLE } }]);
   const node = ctx.flowSet.flows.chore.nodes.checked;
   const story = recordOf(ctx, 'S-1');

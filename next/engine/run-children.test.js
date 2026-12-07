@@ -39,15 +39,13 @@ const BOXES = {
   hold_one: { type: 'task', entry: 'hold', until: 'done', parallel: 1, pick: 'id' },
   hold_two: { type: 'task', entry: 'hold', until: 'done', parallel: 2, pick: 'critical_path' },
   crash_tasks: { type: 'task', entry: 'crash', until: 'done', parallel: 2, pick: 'id' },
-  linger_tasks: { type: 'task', entry: 'linger', until: 'done', parallel: 1, pick: 'id' },
+  linger_tasks: { type: 'task', entry: 'linger', until: 'marked', parallel: 1, pick: 'id' },
 };
 
 /** The feature flow: each entry starts its run_children box, which sets done on success. */
 const FEATURE_FLOW = JSON.stringify({
   flows: {
     feature: {
-      initial: 'in_progress',
-      statuses: { in_progress: {}, done: {} },
       entries: Object.fromEntries(Object.keys(BOXES).map((name) => [name, { from: ['in_progress'], start: name }])),
       steps: Object.fromEntries(
         Object.entries(BOXES).map(([name, args]) => [
@@ -61,13 +59,12 @@ const FEATURE_FLOW = JSON.stringify({
 
 /**
  * The task flow: `hold` waits for an outcome; `crash` asserts a condition whose evaluation
- * throws (D-496); `linger` sets done, then waits for an outcome at `linger`.
+ * throws (D-496); `linger` sets marked, then waits for an outcome at `linger`. A flow ends when
+ * it sets a closed status (D-768), so `linger`'s child reaches its `until` at an open status.
  */
 const TASK_FLOW = [
   'flows:',
   '  task:',
-  '    initial: draft',
-  '    statuses: { draft: {}, done: {}, superseded: {} }',
   '    entries:',
   '      hold: { from: [draft], start: hold }',
   '      crash: { from: [draft], start: crash }',
@@ -75,8 +72,21 @@ const TASK_FLOW = [
   '    steps:',
   '      hold: { use: operator_session, success: { status: done, next: stop }, failure: { status: superseded, next: stop } }',
   '      crash: { use: assert, with: [\'int("x") == 1\'], success: { status: done, next: stop }, failure: { status: superseded, next: stop } }',
-  '      mark: { use: succeed, success: { status: done, next: linger } }',
+  '      mark: { use: succeed, success: { status: marked, next: linger } }',
   '      linger: { use: operator_session, success: stop, failure: stop }',
+  '',
+].join('\n');
+
+/** The task's item definition, with the open status `marked` that `linger` sets. */
+const TASK_ITEM = [
+  'dir: tasks',
+  'initial: draft',
+  'statuses: { open: [draft, marked], closed: [done, superseded] }',
+  'properties:',
+  `  in_scope: 'status != "superseded"'`,
+  `  ready: 'status in ["draft"]'`,
+  'parents:',
+  '  - { name: parent, types: [feature, story], min: 0, max: 1 }',
   '',
 ].join('\n');
 
@@ -89,6 +99,7 @@ async function backlog(specs) {
   const ctx = utopBacklog({
     flows: { 'feature.yaml': FEATURE_FLOW, 'task.yaml': TASK_FLOW },
     catalogue: CATALOGUE,
+    files: { 'config/items/task.yaml': TASK_ITEM },
   });
   const [, ...ids] = await createItems(ctx, [
     { type: 'feature', state: { status: 'in_progress', run: 'idle' } },
@@ -266,7 +277,7 @@ test('the step does not end while a process it started is alive, though its chil
   let result;
   const parent = runParent(ctx, 'linger_tasks').then((value) => (result = value));
   await waiting(ctx, id, 'linger');
-  assert.equal(record(ctx, id).status, 'done');
+  assert.equal(record(ctx, id).status, 'marked');
   await sleep(1500);
   assert.equal(result, undefined, 'the step still runs');
   assert.equal(record(ctx, 'F-1').run, 'active: linger_tasks');
@@ -411,8 +422,6 @@ test('a run_children box without pick, or with parallel: 0, fails the load of th
     'story.yaml': {
       flows: {
         story: {
-          initial: 'draft',
-          statuses: { draft: {}, done: {} },
           entries: { run: { from: ['draft'], start: 'children' } },
           steps: {
             children: { use: 'run_children', with: args, success: { status: 'done', next: 'stop' }, failure: 'stop' },

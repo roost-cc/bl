@@ -10,7 +10,7 @@ import { ConfigurationFaults } from '../config/check.js';
 import { STEPS } from '../steps/index.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
-import { fixtureText } from '../test/helpers/config-fixture.js';
+import { fixtureText, itemStatusLines } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
@@ -34,8 +34,6 @@ const taskFlow = (/** @type {string} */ args) =>
   [
     'flows:',
     '  task:',
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {}, superseded: {} }',
     '    entries:',
     '      run: { from: [draft], start: first }',
     '    steps:',
@@ -543,9 +541,11 @@ async function triageFeature(kind) {
   const flow = taskFlow(`${box}${after}`).replace('  task:', '  feature:');
   const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
     'config/prompts/triage.md': 'Triage {{item_id}}\n',
-    'config/items/feature.yaml': 'dir: features\nsections:\n  - { name: Deferred, initial: None. }\n',
+    'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}sections:\n  - { name: Deferred, initial: None. }\n`,
+    // The story definition's initial is not the story flow's draft, so a new story shows where its status comes from.
     'config/items/story.yaml': [
       'dir: stories',
+      itemStatusLines('story').replace('initial: draft', 'initial: refined').trimEnd(),
       'sections:',
       '  - { name: Acceptance Criteria }',
       'parents:',
@@ -655,9 +655,9 @@ test('a result: triage_resolution box applies drop, carry and create in one comm
     ),
   );
   assert.match(documentOf(ctx, 'S-2'), /## Acceptance Criteria\n\n- \[ \] split the module\n$/);
-  // The new story takes the bullet's text as its title, the story flow's initial status, and F-1's unit slot.
+  // The new story takes the bullet's text as its title, the story definition's initial status, and F-1's unit slot.
   assert.match(documentOf(ctx, 'S-3'), /^# add a dark theme\n/);
-  assert.deepEqual(stateAt(ctx, 'S-3'), { status: ctx.flowSet.flows.story.initial, run: 'idle' });
+  assert.deepEqual(stateAt(ctx, 'S-3'), { status: 'refined', run: 'idle' });
   assert.deepEqual(JSON.parse(fileAt(ctx, 'HEAD', 'graphs/containment.json'))['S-3'], { unit: 'F-1' });
   assert.equal(
     fileAt(ctx, 'HEAD', `${itemDir(ctx, 'F-1').path}/change.md`),
@@ -1277,8 +1277,6 @@ function plainFix() {
 const FIX_THEN_SECOND = [
   'flows:',
   '  task:',
-  '    initial: draft',
-  '    statuses: { draft: {}, done: {}, superseded: {} }',
   '    entries:',
   '      run: { from: [draft], start: fix }',
   '    steps:',

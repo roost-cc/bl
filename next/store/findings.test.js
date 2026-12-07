@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import FINDINGS_SCHEMA from '../config/schemas/findings.schema.json' with { type: 'json' };
-import { fixture, load } from '../test/helpers/config-fixture.js';
+import { fixture, itemStatusLines, storeContext } from '../test/helpers/config-fixture.js';
 import { checkFindings, readFindings } from './findings.js';
 import { jsonText } from './item-json.js';
 import { itemDir } from './items.js';
@@ -17,11 +17,11 @@ import { itemDir } from './items.js';
 function backlog(files = {}) {
   const dirs = fixture({
     'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n',
-    'backlog/config/items/story.yaml': 'dir: stories\n',
+    'backlog/config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}`,
     'backlog/stories/S1-one/index.md': '# One\n',
     ...Object.fromEntries(Object.entries(files).map(([name, text]) => [`backlog/stories/S1-one/${name}`, text])),
   });
-  return { backlogDir: dirs.backlogDir, config: load(dirs) };
+  return storeContext(dirs);
 }
 
 /** S-1 of a backlog. */

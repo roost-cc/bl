@@ -54,11 +54,11 @@ test('selectTimelines gives the selected items, closed ones included, with their
     await setGraph(made, 'containment', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-1' }, 'T-1': { parent: 'F-1' } });
     return made;
   });
-  // A flow commit sets S-1 to in_refinement with no log entry.
+  // A flow commit sets S-1 to in_review with no log entry.
   const T = '2026-03-02T08:00:00Z';
   await withEnv({ GIT_COMMITTER_DATE: T }, () =>
     storeWrite(ctx, { message: 'refine: write', trailers: ['Bl-Flow: story'] }, (w) =>
-      w.state('S-1', { status: 'in_refinement', run: 'idle' }),
+      w.state('S-1', { status: 'in_review', run: 'idle' }),
     ),
   );
   /** @type {string[]} */
@@ -82,14 +82,14 @@ test('selectTimelines gives the selected items, closed ones included, with their
   assert.deepEqual(
     selected.map(({ record }) => [record.item_id, record.status, record.closed]),
     [
-      ['S-1', 'in_refinement', false],
+      ['S-1', 'in_review', false],
       ['S-2', 'done', true],
     ],
   );
   const [s1, s2] = selected;
   assert.deepEqual(
     s1.timeline.map(({ status }) => status),
-    ['draft', 'in_refinement'],
+    ['draft', 'in_review'],
   );
   assert.equal(s1.timeline[1].at, T, 'the flow commit counts from its commit');
   assert.deepEqual(

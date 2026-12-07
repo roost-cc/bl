@@ -1,14 +1,39 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "An item definition, config/items/<type>.yaml",
-  "description": "One item type's definition (items.md, \"What a section definition holds\", \"Item attributes\"; F-137 D1 and D9). `additionalProperties` is false at each level, so a typo is a fault. `parents` and `child_limits` configure the containment graph (graphs.md, \"Containment\", D-603; F-148 D1). The loader adds no defaults (tenet 6).",
+  "description": "One item type's definition (items.md, \"What a section definition holds\", \"Item attributes\", \"Statuses of an item type\"; F-137 D1 and D9). `additionalProperties` is false at each level, so a typo is a fault. `parents` and `child_limits` configure the containment graph (graphs.md, \"Containment\", D-603; F-148 D1). `initial`, `statuses` and `properties` describe the statuses of every item of the type, with or without a flow (D-767 to D-769; F-191 D1); the checks across them are `itemStatusFaults` (`config/item-statuses.js`). The `cel` keyword marks each property, so the load compiles it. The loader adds no defaults (tenet 6).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["dir"],
+  "required": ["dir", "initial", "statuses"],
   "properties": {
     "type": {
       "type": "string",
       "description": "The item type's name."
+    },
+    "initial": {
+      "type": "string",
+      "description": "The status of a new item: one of the `open` statuses (D-767)."
+    },
+    "statuses": {
+      "type": "object",
+      "description": "Every status an item of the type can hold, each in exactly one list (D-767). `bl` reads `closed` from the `closed` list (D-768).",
+      "additionalProperties": false,
+      "required": ["open", "closed"],
+      "properties": {
+        "open": { "$ref": "#/$defs/Statuses" },
+        "closed": { "$ref": "#/$defs/Statuses" }
+      }
+    },
+    "properties": {
+      "type": "object",
+      "description": "The status properties as conditions over the record (statuses.md, \"Status properties\", D-64, D-769). A property that the definition leaves out matches no status. `closed` is the `closed` list, so no definition writes it.",
+      "additionalProperties": false,
+      "properties": {
+        "in_scope": { "$ref": "flows.schema.json#/$defs/Condition" },
+        "ready": { "$ref": "flows.schema.json#/$defs/Condition" },
+        "approved": { "$ref": "flows.schema.json#/$defs/Condition" },
+        "started": { "$ref": "flows.schema.json#/$defs/Condition" }
+      }
     },
     "dir": {
       "type": "string",
@@ -98,6 +123,14 @@
           "max": { "type": "integer", "minimum": 0, "description": "The most children of those types." }
         }
       }
+    }
+  },
+  "$defs": {
+    "Statuses": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Status names, each a flow's `Name` (flows.schema.json).",
+      "items": { "$ref": "flows.schema.json#/$defs/Name" }
     }
   }
 }

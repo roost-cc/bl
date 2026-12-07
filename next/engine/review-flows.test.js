@@ -11,7 +11,7 @@ import { join } from 'path';
 import { STEPS } from '../steps/index.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
-import { fixtureText } from '../test/helpers/config-fixture.js';
+import { fixtureText, itemStatusLines } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
@@ -35,7 +35,7 @@ const NO_TERMINAL = '/nonexistent/tty';
 async function feature(state) {
   const ctx = engineBacklog({}, 'repos: {}\n', CATALOGUE, {
     'config/templates/en.yaml': fixtureText('templates/en.yaml'),
-    'config/items/feature.yaml': 'dir: features\nsections:\n  - { name: Deferred, initial: None. }\n',
+    'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}sections:\n  - { name: Deferred, initial: None. }\n`,
   });
   const [id] = await createItems(ctx, [{ type: 'feature', state }]);
   return { ctx, id };

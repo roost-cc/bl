@@ -8,7 +8,7 @@ const [id] = await createItems(ctx, [
   { type: 'story', state: { status: 'draft', run: 'idle' } },
 ]);
 await storeWrite(ctx, { message: 'refine: write', trailers: ['Bl-Flow: story'] }, (w) =>
-  w.state(id, { status: 'in_refinement', run: 'idle' }),
+  w.state(id, { status: 'in_review', run: 'idle' }),
 );
 
 export default { argv: ['--type', 'story', '--measure', '1'], ctx };

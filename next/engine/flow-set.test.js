@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ConfigurationFaults } from '../config/check.js';
 import { STEPS } from '../steps/index.js';
-import { build, faultLines, step, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
+import { build, faultLines, statusItem, step, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
+import { taskListSections } from './flow-set.js';
 
 /** A node's arrows without their sources: outcome → `{ status?, next }` or `null`. */
 const arrowsOf = (node) =>
@@ -28,7 +29,8 @@ test('the uTop flow set gives a flat flow per item type, with box paths and retu
   assert.equal(set.gateRecheckMinutes, 15);
 
   const story = set.flows.story;
-  assert.equal(story.initial, 'draft');
+  // The item definition gives initial, the statuses and the properties (F-191 D2).
+  assert.deepEqual(Object.keys(story).sort(), ['entries', 'nodes', 'source', 'statuses']);
   const verify = story.nodes['deliver/self_check/self_review/self_verify'];
   assert.equal(verify.kind, 'step');
   assert.equal(verify.step, 'agent');
@@ -98,8 +100,6 @@ test('a box under another name runs that defined step with its gate; a code step
       'story.yaml': {
         flows: {
           story: {
-            initial: 'draft',
-            statuses: { draft: {} },
             steps: {
               fix_again: { use: 'fix_it', success: 'ask', failure: 'stop' },
               ask: { use: 'agent', with: { prompt: 'ask.md' }, success: 'stop', failure: 'stop' },
@@ -151,7 +151,7 @@ test('a step_gates entry for a subflow is an entry gate on its first node only, 
           inner: { start: 'a', steps: { a: { success: 'a', failure: { return: 'failure' } } } },
         },
         flows: {
-          story: { initial: 'draft', statuses: { draft: {} }, steps: { outer: { success: 'stop', failure: 'stop' } } },
+          story: { steps: { outer: { success: 'stop', failure: 'stop' } } },
         },
       },
     },
@@ -182,8 +182,6 @@ test('the flow set gives the levels: a flow with its configured entries, a subfl
         },
         flows: {
           story: {
-            initial: 'draft',
-            statuses: { draft: {} },
             entries: { run: { from: ['draft'], start: 'outer' } },
             steps: { outer: { success: 'stop', failure: 'stop' } },
           },
@@ -221,8 +219,6 @@ function returnCase(subflow, caller, extra = {}) {
     'story.yaml': {
       flows: {
         story: {
-          initial: 'draft',
-          statuses: { draft: {}, implemented: {}, ready_for_merge: {}, blocked: {} },
           steps: { build: caller, open_pr: { success: 'stop', failure: 'stop' } },
         },
       },
@@ -337,8 +333,6 @@ test('the eight cases of "How a `return` is flattened" give the flat graph or th
       'story.yaml': {
         flows: {
           story: {
-            initial: 'draft',
-            statuses: { draft: {} },
             steps: { deliver: { success: 'stop', failure: 'stop' } },
           },
         },
@@ -365,8 +359,6 @@ const BASE = {
   'story.yaml': {
     flows: {
       story: {
-        initial: 'draft',
-        statuses: { draft: {}, done: {} },
         entries: { run: { from: ['draft'], start: 'work' } },
         steps: {
           work: { success: 'tally', failure: 'stop' },
@@ -403,6 +395,9 @@ const callOne = (s) => ({
   call: { use: 'one', success: 'tally', failure: 'stop' },
 });
 
+/** A story item definition with the status `stop`, so 'stop as a status name' gives only the reserved-name fault. */
+const STOP_ITEMS = { 'story.yaml': statusItem(['draft', 'stop'], ['done']) };
+
 test('each fault of names, settings, boxes, with: and subflow calls is one fault with the file and the path', () => {
   assert.doesNotThrow(() => build(BASE, BASE_STEPS));
   const sub = (start, steps) => ({ start, steps });
@@ -428,7 +423,7 @@ test('each fault of names, settings, boxes, with: and subflow calls is one fault
     ],
     [
       'a flow in two files',
-      withSteps((s) => s, { 'a.yaml': { flows: { story: { initial: 'draft', statuses: { draft: {} } } } } }),
+      withSteps((s) => s, { 'a.yaml': { flows: { story: {} } } }),
       BASE_STEPS,
       'config/flows/story.yaml: /flows/story: name',
     ],
@@ -460,7 +455,7 @@ test('each fault of names, settings, boxes, with: and subflow calls is one fault
       {
         ...BASE,
         'story.yaml': {
-          flows: { story: { ...BASE['story.yaml'].flows.story, statuses: { draft: {}, done: {}, stop: {} } } },
+          flows: { story: { ...BASE['story.yaml'].flows.story, statuses: { stop: { gate: ['1 == 1'] } } } },
         },
       },
       BASE_STEPS,
@@ -604,14 +599,16 @@ test('each fault of names, settings, boxes, with: and subflow calls is one fault
     ],
   ];
   for (const [what, files, catalogue, where] of cases) {
-    const lines = faultLines(files, catalogue);
+    const lines = faultLines(files, catalogue, STOP_ITEMS);
     assert.equal(lines.length, 1, `${what}:\n${lines.join('\n')}`);
     assert.ok(lines[0].startsWith(`${where}: `), `${what}: ${lines[0]}`);
   }
 });
 
 test('buildFlowSet_rejects_cross_kind_duplicates_and_reserved_code_step', () => {
-  const flow = { initial: 'draft', statuses: { draft: {} } };
+  const flow = {};
+  // The item definitions of the flows review and work, so each case gives its one fault.
+  const items = { 'review.yaml': statusItem(['draft']), 'work.yaml': statusItem(['draft']) };
   const sub = { start: 'work', steps: { work: { success: { return: 'success' }, failure: { return: 'failure' } } } };
   const cases = [
     // [what, files, catalogue, the `<file>: <path>: <rule>` of the fault]
@@ -654,7 +651,7 @@ test('buildFlowSet_rejects_cross_kind_duplicates_and_reserved_code_step', () => 
     ['a code step named stop', BASE, { ...BASE_STEPS, stop: step() }, 'config/flows: : name'],
   ];
   for (const [what, files, catalogue, where] of cases) {
-    const lines = faultLines(files, catalogue);
+    const lines = faultLines(files, catalogue, items);
     assert.equal(lines.length, 1, `${what}:\n${lines.join('\n')}`);
     assert.ok(lines[0].startsWith(`${where}: `), `${what}: ${lines[0]}`);
   }
@@ -696,6 +693,21 @@ test('buildFlowSet_rejects_missing_required_with_in_every_box_form', () => {
   // A step whose schema takes the omitted with: (null) passes in every form.
   const any = { ...BASE_STEPS, count: step({}) };
   for (const [what, files] of cases) assert.doesNotThrow(() => build(files, any), what);
+});
+
+test('a flow whose type has no item definition is a fault at the flow, and its statuses are not checked (F-191 D2)', () => {
+  const chore = {
+    statuses: { shut: { gate: ['1 == 1'] } },
+    entries: { run: { from: ['open'], start: 'work' } },
+    steps: { work: { success: { status: 'shut', next: 'stop' }, failure: 'stop' } },
+  };
+  const files = { ...BASE, 'chore.yaml': { flows: { chore } } };
+  assert.deepEqual(faultLines(files, BASE_STEPS), [
+    "config/flows/chore.yaml: /flows/chore: flow: the flow 'chore' has no item definition: config/items/chore.yaml",
+  ]);
+  // With its item definition, the same flow loads.
+  const set = build(files, BASE_STEPS, { 'chore.yaml': statusItem(['open'], ['shut']) });
+  assert.deepEqual(set.flows.chore.nodes.work.arrows.success?.from, ['open']);
 });
 
 test('faults in two files are both reported, in one ConfigurationFaults', () => {
@@ -776,8 +788,6 @@ const OPTION_STEPS = { agent: step({ type: 'object', properties: { agents: {} } 
  */
 const optionFlows = (story, task) => {
   const flow = (/** @type {object|undefined} */ option) => ({
-    initial: 'draft',
-    statuses: { draft: {} },
     entries: {
       fix: { from: ['draft'], start: 'fix', ...(option === undefined ? {} : { args: { '--agent': option } }) },
     },
@@ -838,4 +848,25 @@ test('buildFlowSet takes an entry option with sets and steps, and refuses a wron
   assert.deepEqual(faultLines(optionFlows(agent, { ...agent, help: 'another help' }), OPTION_STEPS), [
     "config/flows/task.yaml: /flows/task/entries/fix/args/--agent: args: the entry 'fix' declares --agent differently in story.yaml",
   ]);
+});
+
+test('taskListSections gives each type the sections its run_task_list nodes name, once each, in node order (F-144 D2)', () => {
+  assert.deepEqual(taskListSections(build(UTOP, UTOP_STEPS)), { task: ['Task List'] });
+  assert.deepEqual(taskListSections(build(BASE, BASE_STEPS)), {});
+
+  const SECTION = { type: 'object', required: ['section'], properties: { section: { type: 'string' } } };
+  const list = (section, next) => ({ use: 'run_task_list', with: { section }, success: next, failure: 'stop' });
+  const files = {
+    ...BASE,
+    'task.yaml': {
+      flows: {
+        task: {
+          entries: { run: { from: ['draft'], start: 'first' } },
+          steps: { first: list('Steps', 'second'), second: list('Checks', 'third'), third: list('Steps', 'stop') },
+        },
+      },
+    },
+  };
+  const set = build(files, { ...BASE_STEPS, run_task_list: step(SECTION) });
+  assert.deepEqual(taskListSections(set), { task: ['Steps', 'Checks'] });
 });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
-import { fixture, load } from '../test/helpers/config-fixture.js';
+import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import * as containment from './engines/containment.js';
 import * as rank from './engines/rank.js';
@@ -44,12 +44,12 @@ const GRAPHS = [
 function context(graphsYaml = GRAPHS, files = {}) {
   const all = {
     'backlog.yaml': `color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n  F: feature\n${graphsYaml}\n`,
-    'config/items/story.yaml': 'dir: stories\nparents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n',
-    'config/items/feature.yaml': 'dir: features\n',
+    'config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}parents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n`,
+    'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}`,
     ...files,
   };
   const dirs = fixture(Object.fromEntries(Object.entries(all).map(([path, text]) => [`backlog/${path}`, text])));
-  return { backlogDir: dirs.backlogDir, config: load(dirs) };
+  return storeContext(dirs);
 }
 
 test('the configured graphs come in backlog.yaml order, each with its file and its engine module', () => {
@@ -101,7 +101,7 @@ test('a type that id_prefixes does not give, in nodes, work_types or a slot, is 
   const ctx = context(
     'work_types: [feature, batch]\ngraphs:\n  - { name: rank, engine: rank, nodes: [feature, task] }',
     {
-      'config/items/story.yaml': 'dir: stories\nparents:\n  - { name: unit, types: [feature, epic], min: 0, max: 1 }\n',
+      'config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}parents:\n  - { name: unit, types: [feature, epic], min: 0, max: 1 }\n`,
     },
   );
   assert.deepEqual(graphFaults(ctx), [
@@ -258,16 +258,16 @@ const unitContext = (files = {}) =>
     ].join('\n'),
     'config/items/story.yaml': [
       'dir: stories',
+      itemStatusLines('story').trimEnd(),
       'parents:',
       '  - { name: unit, types: [feature], min: 0, max: 1 }',
       '  - { name: batch, types: [batch], min: 0, max: 1 }',
       '  - { name: epics, types: [epic], min: 0, max: 2 }',
       '',
     ].join('\n'),
-    'config/items/feature.yaml':
-      'dir: features\nparents:\n  - { name: within, types: [batch, feature], min: 0, max: 1 }\n',
-    'config/items/batch.yaml': 'dir: batches\n',
-    'config/items/epic.yaml': 'dir: epics\n',
+    'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}parents:\n  - { name: within, types: [batch, feature], min: 0, max: 1 }\n`,
+    'config/items/batch.yaml': `dir: batches\n${itemStatusLines('batch')}`,
+    'config/items/epic.yaml': `dir: epics\n${OPEN_CLOSED_LINES}`,
     ...files,
   });
 

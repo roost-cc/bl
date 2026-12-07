@@ -11,29 +11,10 @@
 
 flows:
   story:
-    initial: draft
     statuses:
-      draft: {}
-      refined: {}
-      in_progress: {}
-      implemented: {}
-      ready_for_review: {} # the code passed tests and self-review; a PR may be open
-      in_review: {}
-      changes_requested: {} # the review entry found work to fix (bl refactor 0634625f9)
-      ready_for_merge: {}
-      merged: {}
       # "Work after the merge": done waits for the unit's tasks. A loose story can hold tasks
       # (config/items/task.yaml: parent types feature, story).
       done: { gate: [{ condition: 'children("task").all(c, c.closed)', class: expected }] }
-      superseded: {}
-
-    # The properties table in "Statuses in the default configuration". `closed` is derived.
-    # The story has no `approved` status, so it has no `approved` property (it matches no status).
-    # started: work has begun and is not over, so done does not have it (operator, 2026-11-18).
-    properties:
-      in_scope: 'status != "superseded"'
-      ready: 'status in ["refined"]'
-      started: 'status in ["in_progress", "implemented", "ready_for_review", "in_review", "changes_requested", "ready_for_merge", "merged"]'
 
     entries:
       refine: { from: [draft, refined], start: refine } # the "Entries" example

@@ -702,6 +702,22 @@ test('record: false records nothing at any entry point, and the option never rea
   assert.deepEqual(lines, []);
 });
 
+test('recordArgv is the argv the history records at each entry point, and the option never reaches Node', async () => {
+  const { result, lines } = await recording(async () => [
+    runChild('sh', ['-c', 'echo a'], { encoding: 'utf8', recordArgv: ['wrapped', 'a'] }),
+    (await runLongChild('sh', ['-c', 'echo c'], { encoding: 'utf8', recordArgv: ['wrapped', 'c'] })).stdout,
+  ]);
+  assert.equal(result[0].stdout, 'a\n');
+  assert.equal(result[1], 'c\n');
+  assert.deepEqual(
+    lines.map((l) => l.argv),
+    [
+      ['wrapped', 'a'],
+      ['wrapped', 'c'],
+    ],
+  );
+});
+
 test('git records the forms that change state and no read', async () => {
   const dir = mkTempDir('bl-child-rec-git-');
   const { lines } = await recording(() => {

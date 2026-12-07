@@ -9,6 +9,7 @@ import { repoContexts } from '../../steps/worktrees.js';
 import { branchOf, existingItem, itemDir } from '../../store/items.js';
 import { record } from '../../store/record.js';
 import { storeWrite } from '../../store/write.js';
+import { itemStatusLines } from './config-fixture.js';
 import { engineBacklog } from './engine-backlog.js';
 import { commitFile, git, initRepo, withOrigin } from './git.js';
 import { mkTempDir } from './tempdir.js';
@@ -96,12 +97,13 @@ export async function prepareBacklog({
     '',
   ].join('\n');
   const storyItem = [
-    'dir: stories\nparents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n' + REPOS_ATTRIBUTE,
+    `dir: stories\n${itemStatusLines('story')}parents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n` +
+      REPOS_ATTRIBUTE,
     ...(sections.length > 0 ? ['sections:\n', ...sections.map((line) => `  - ${line}\n`)] : []),
   ].join('');
   // A test's own feature type in `files` replaces this one.
   const ctx = engineBacklog(flows, yaml, catalogue, {
-    'config/items/feature.yaml': `dir: features\n${REPOS_ATTRIBUTE}`,
+    'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}${REPOS_ATTRIBUTE}`,
     ...more,
     'config/items/story.yaml': storyItem,
   });

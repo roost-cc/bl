@@ -294,6 +294,56 @@ export function celEnvironment(inputs) {
   );
 }
 
+/** A node of the parse tree of `@marcbachmann/cel-js` (`env.parse(expr).ast`). */
+/** @typedef {{ op: string, args: unknown }} CelNode */
+
+/**
+ * Each node of the parse tree `ast`, the root first, then the nodes in its
+ * `args`, depth first. The status literals of a property (D-40) and the
+ * `has_capacity()` call of a gate entry (`engine/wake.js`, F-152 D3) are both
+ * found by this walk.
+ * @param {unknown} ast
+ * @returns {Generator<CelNode>}
+ */
+export function* celNodes(ast) {
+  if (Array.isArray(ast)) {
+    for (const node of ast) yield* celNodes(node);
+    return;
+  }
+  if (ast === null || typeof ast !== 'object') return;
+  const node = /** @type {CelNode} */ (ast);
+  yield node;
+  yield* celNodes(node.args);
+}
+
+/** @type {(node: any) => boolean} the variable `status` */
+const isStatus = (node) => node?.op === 'id' && node.args === 'status';
+/** @type {(node: any) => boolean} a string literal */
+const isString = (node) => node?.op === 'value' && typeof node.args === 'string';
+
+/**
+ * The string literals that `ast` compares `status` with: `status == "x"`,
+ * `"x" != status` and `status in ["x", "y"]`, anywhere in the expression.
+ * @param {unknown} ast
+ * @returns {Generator<string>}
+ */
+export function* statusLiterals(ast) {
+  for (const node of celNodes(ast)) {
+    const [a, b] = Array.isArray(node.args) ? node.args : [];
+    if (node.op === '==' || node.op === '!=') {
+      for (const [x, y] of [
+        [a, b],
+        [b, a],
+      ]) {
+        if (isStatus(x) && isString(y)) yield y.args;
+      }
+    }
+    if (node.op === 'in' && isStatus(a) && b?.op === 'list') {
+      for (const item of b.args) if (isString(item)) yield item.args;
+    }
+  }
+}
+
 /** A handler's result as CEL takes it, after the promise when it gives one. */
 const celResult = (node, result) =>
   typeof result?.then === 'function' ? result.then((v) => toCelValue(node, v)) : toCelValue(node, result);

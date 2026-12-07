@@ -11,12 +11,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { fixture, load } from '../test/helpers/config-fixture.js';
+import { fixture, itemStatusLines, storeContext } from '../test/helpers/config-fixture.js';
 import { cloneRepo, git, initRepo } from '../test/helpers/git.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { storeWrite } from './write.js';
 
-const STORY = 'dir: stories\nparents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n';
+const STORY = `dir: stories\n${itemStatusLines('story')}parents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n`;
 
 /** `value` as the store writes JSON. */
 const jsonOf = (value) => `${JSON.stringify(value, null, 2)}\n`;
@@ -43,7 +43,7 @@ const FILES = {
     '',
   ].join('\n'),
   'config/items/story.yaml': STORY,
-  'config/items/feature.yaml': 'dir: features\n',
+  'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}`,
   '.gitignore': '.bl/\n',
   '.gitattributes': '*.md text\n',
   'features/F1-one/index.md': '# One\n',
@@ -67,7 +67,7 @@ function clones() {
   const clone = (/** @type {string} */ name) => {
     const backlogDir = join(dirs.home, name);
     cloneRepo(origin, backlogDir);
-    return { backlogDir, config: load({ ...dirs, backlogDir }) };
+    return storeContext({ ...dirs, backlogDir });
   };
   return { origin, alice: clone('alice'), bob: clone('bob') };
 }

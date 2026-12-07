@@ -47,6 +47,7 @@ import { lstatSync, mkdirSync, rmdirSync, unlinkSync } from 'fs';
 import { dirname, join } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { recordingFor } from '../lib/command-history.js';
+import { notStatus } from '../config/item-statuses.js';
 import { canonical, withLock } from '../lib/lock.js';
 import { commitPaths, TRAILER } from './commit.js';
 import { DOCUMENT, checkDocument, parseDocument } from './document.js';
@@ -72,7 +73,7 @@ import {
   parseJson,
   throwFaults,
 } from './item-json.js';
-import { backlogText, idPrefixes, itemDefinition, itemDir, nextNumber, typeDir } from './items.js';
+import { backlogText, idPrefixes, itemDefinition, itemDir, nextNumber, statusesOf, typeDir } from './items.js';
 import {
   LOG,
   USAGE,
@@ -86,6 +87,7 @@ import {
 import { CHANGE } from './record.js';
 import * as sections from './sections.js';
 import { pushBacklog } from './sync.js';
+import { taskList } from './task-list.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -100,12 +102,12 @@ import { pushBacklog } from './sync.js';
  * @property {string} file  the item file, for example `index.md`, or the
  *   graph file, for example `graphs/rank.json`
  * @property {string} rule  the rule it breaks, for example `missing-section`
- *   in `index.md`, the schema keyword (`required`) or `json` in an item's
+ *   or `task-list` in `index.md`, the schema keyword (`required`) or `json` in an item's
  *   JSON file, or in a graph file `schema` or a graph rule (`cycle`,
  *   `no-item`, `slot`, ...; F-148 D5)
  * @property {string|null} [section]  in `index.md`, the section the rule names, or null
  * @property {string} [path]  in a JSON file, the JSON pointer of the failing value
- * @property {string} [message]  in a JSON file or a graph file, what is wrong
+ * @property {string} [message]  in a JSON file, a graph file or a task list, what is wrong
  * @property {number} [line]  in a JSON Lines file, the line, from 1
  *
  * @typedef {object} Writer  the operations of one store write
@@ -333,12 +335,15 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  * The findings of every check of one item, its files read as the write
  * leaves them (`read`): a `missing-file` finding for each of
  * `REQUIRED_FILES` that the item does not have; the document check of
- * `index.md`; the schema check of `state.json`, of `attributes.json` and of
- * `findings.json` (F-142 D1); the check of each line of `log.jsonl`, with its
+ * `index.md`; one `task-list` finding for each fault of each task-list section
+ * of the item's type (`ctx.taskLists`, F-144 D2) that the document has; the schema check of `state.json`, of `attributes.json` and of
+ * `findings.json` (F-142 D1); a `status` finding when `state.json`'s `status`
+ * is not one of the type's statuses (`statusesOf`, F-191 D3); the check of each line of `log.jsonl`, with its
  * `items` (`exists`), and of `usage.jsonl`; and the status and log rule, when
  * `state.json` and `log.jsonl` pass their checks. A file that the item does
  * not have gets no other check. `sync --commit` checks the items it commits
- * with it, their files read from disk (F-153 Decision A4).
+ * with it, their files read from disk (F-153 Decision A4). A context with no
+ * `taskLists` is an error.
  *
  * @param {StoreContext} ctx
  * @param {Item} item
@@ -347,6 +352,9 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  * @returns {Finding[]}
  */
 export function checkItem(ctx, item, read, exists) {
+  if (typeof ctx.taskLists !== 'object' || ctx.taskLists === null) {
+    throw new Error('the store context has no taskLists, the task-list sections of each type (F-144 D2)');
+  }
   const definition = itemDefinition(ctx, item.type);
   const missing = REQUIRED_FILES.filter((file) => read(`${item.path}/${file}`) === null).map((file) => ({
     item: item.id,
@@ -354,15 +362,29 @@ export function checkItem(ctx, item, read, exists) {
     rule: 'missing-file',
   }));
   const text = read(`${item.path}/${DOCUMENT}`);
+  const parsed = text === null ? null : parseDocument(text);
   const documentFindings =
-    text === null
+    parsed === null
       ? []
-      : checkDocument(parseDocument(text), definition).map(({ rule, section }) => ({
+      : checkDocument(parsed, definition).map(({ rule, section }) => ({
           item: item.id,
           file: DOCUMENT,
           rule,
           section,
         }));
+  // The task-list sections of the type, from the flow set (F-144 Decision A1). A missing one is
+  // the document check's `missing-section` when it is required.
+  const taskListFindings = (ctx.taskLists[item.type] ?? []).flatMap((name) => {
+    const section = parsed?.sections.find((s) => s.name === name);
+    if (section === undefined) return [];
+    return taskList(section).faults.map(({ message }) => ({
+      item: item.id,
+      file: DOCUMENT,
+      rule: 'task-list',
+      section: name,
+      message,
+    }));
+  });
   /**
    * The findings of faults in the item's file `file`, each with its `line`
    * in a JSON Lines file.
@@ -405,7 +427,12 @@ export function checkItem(ctx, item, read, exists) {
     return { findings: findingsOf(file, faults), entries };
   };
   const prefixes = idPrefixes(ctx);
-  const state = json(STATE, checkState);
+  const statuses = statusesOf(ctx, item.type).all;
+  const state = json(STATE, (value) => {
+    const faults = checkState(value);
+    if (faults.length > 0 || statuses.includes(value.status)) return faults;
+    return [{ file: STATE, path: '/status', rule: 'status', message: notStatus(item.type, value.status) }];
+  });
   const log = jsonl(LOG, (entry) => checkLogLine(entry, prefixes, exists));
   const rule =
     state.value === undefined || log.entries === undefined
@@ -414,6 +441,7 @@ export function checkItem(ctx, item, read, exists) {
   return [
     ...missing,
     ...documentFindings,
+    ...taskListFindings,
     ...state.findings,
     ...json(ATTRIBUTES, (value) => checkAttributes(value, definition)).findings,
     ...json(FINDINGS, checkFindings).findings,

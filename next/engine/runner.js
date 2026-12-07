@@ -52,7 +52,9 @@
  *      session id at once (F-141 D8), and `ctx.commit`, which commits the
  *      effects of an agent's result at once (F-142 Decision A3); a note it
  *      gives is printed as `<box>: <note>` and goes first in the box's notes,
- *      so a `flow_end` at this box holds it (F-140 Decision A2);
+ *      so a `flow_end` at this box holds it (F-140 Decision A2); a `flow_end`
+ *      at a later wait box of the invocation holds the notes of the newest
+ *      box that had any, whatever that box's outcome (F-144 Decision A2);
  *   5. when the item's newest state entry is an `outcome` for the box that
  *      `bl outcome` wrote while the step ran, that outcome wins over the
  *      step's, with no post-conditions (D-9); the box's commit then logs a
@@ -91,6 +93,9 @@
  * still held, commits nothing, and suspends again; the line is printed again
  * only when it changed. When the stored run state is no longer the one the
  * process suspended at (a `bl force`), the process prints so and returns.
+ * A resumed invocation on a closed item throws `closedRefusal`'s message and
+ * writes nothing (D-768), so a `bl force` that closes the item of a suspended
+ * process wakes it (`open`) and ends it with that error.
  * Without `wake`, `runFlow` returns at the first suspend. While it holds the
  * item lock, `runFlow` keeps a SIGUSR2 listener that does nothing, so the
  * signal of `bl resume` (D-22) does not end a running step.
@@ -123,7 +128,7 @@ import { record as readRecord } from '../store/record.js';
 import { pullBacklog, reportPull } from '../store/sync.js';
 import { now, storeWrite } from '../store/write.js';
 import { arrowsFrom, previousOf } from './arrows.js';
-import { bindConditions, engineRecord, hasTerminal } from './conditions.js';
+import { bindConditions, closedRefusal, engineRecord, hasTerminal } from './conditions.js';
 import { outcomeFor, wayOn } from './continuation.js';
 import { OUTCOMES, STOP } from './flow-set.js';
 import { postConditions, statusGate, stepGate } from './gates.js';
@@ -321,8 +326,9 @@ export async function runFlow(
   let lock;
   try {
     lock = tryLockOnce(path, `the flow of ${item.id}`);
+    // An entry never ends the process that holds the lock, running or suspended (F-144 Decision A4).
     if (!('taken' in lock)) {
-      throw new Error(`${item.id}: another process (pid ${lock.holder}) runs its flow and holds ${path}`);
+      throw new Error(`${item.id}: process ${lock.holder} runs or waits on this item; bl stop ${item.id} ends it`);
     }
   } catch (error) {
     // A refused lock, and a lock file that cannot be opened (EISDIR), leave no listener.
@@ -353,6 +359,8 @@ export async function runFlow(
         const open = async () => {
           const stored = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
           if (stored.run !== run) return true;
+          // A closed item wakes the process, and the new invocation ends it (D-768).
+          if (closedRefusal(ctx, item.id, item.type, stored.status) !== undefined) return true;
           try {
             return !('held' in (await wayNow(ctx, item, stored, invocation)));
           } catch {
@@ -434,7 +442,7 @@ export async function entryRefusal(ctx, item, flow, name, stored, options) {
     return `the run state is ${run}; it starts only from ${accepted.join(', ')}`;
   }
   if (!from.includes(stored.status)) return `the status is ${stored.status}; it starts only from ${from.join(', ')}`;
-  const record = engineRecord(ctx, ctx.flowSet, readRecord(ctx, item.id));
+  const record = engineRecord(ctx, readRecord(ctx, item.id));
   const node = flow.nodes[start];
   const gated = await stepGate(ctx, record, node, null, options);
   if (gated.length > 0) return `the step gate of ${start} fails: ${texts(gated)}`;
@@ -517,7 +525,7 @@ async function invoke(
    * invocation has reached: a status gate after a return node sees the status
    * that the arrow into the return node set.
    */
-  const current = () => engineRecord(ctx, ctx.flowSet, { ...readRecord(ctx, id), status });
+  const current = () => engineRecord(ctx, { ...readRecord(ctx, id), status });
 
   // The checks below decide on what other clones pushed (F-153 D3). The item lock is held, and
   // the pull takes the backlog lock after it.
@@ -526,7 +534,13 @@ async function invoke(
   if (pull.state === 'unsafe') {
     throw new Error(`${id}: the pull of the backlog ${ctx.backlogDir} left its checkout unsafe; the flow does not run`);
   }
-  const reset = checkAgainstFlow(ctx.flowSet, type, /** @type {any} */ (readState(ctx, item)));
+  if (resume) {
+    // No flow goes on on a closed item (D-768): a `bl force` that closed it ends a suspended process.
+    // The check comes before the flow-change reset, so the process writes nothing.
+    const closed = closedRefusal(ctx, id, type, /** @type {any} */ (readState(ctx, item)).status);
+    if (closed !== undefined) throw new Error(closed);
+  }
+  const reset = checkAgainstFlow(ctx, type, /** @type {any} */ (readState(ctx, item)));
   if (reset !== null) {
     await flowCommit(`${id}: reset to the ${type} flow`, null, (w) => {
       w.state(id, reset.state);
@@ -603,6 +617,8 @@ async function invoke(
   let previous = null;
   /** @type {string|undefined} */
   let last;
+  /** @type {string|undefined} the notes of the newest box that had any, for a wait box's `flow_end` */
+  let lastNote;
   /**
    * A `flow_end` entry; JSON drops the fields that are undefined.
    * @param {string} ended
@@ -717,7 +733,8 @@ async function invoke(
           const ended = `waiting: ${box}`;
           await flowCommit(`${id}: ${box} waiting`, box, (w) => {
             setState(w, status, ended);
-            w.log(id, flowEnd(ended, last, undefined));
+            // The note of a failure before the wait, such as a failed task item's (F-144 Decision A2).
+            w.log(id, flowEnd(ended, last, lastNote));
           });
           return { result: endedBefore(ended), suspend: { run: ended, failing: [] } };
         }
@@ -838,6 +855,7 @@ async function invoke(
       // comes from the subflow box, outside the subflow (Decision A4).
       previous = previousOf(flow, from);
       last = outcome;
+      lastNote = note ?? lastNote;
       box = next;
     } catch (error) {
       // Every crash is made here once and sends one ended.crash alert (F-140 D10).

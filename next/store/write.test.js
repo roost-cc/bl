@@ -4,8 +4,9 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, symlinkSync
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
-import { fixture, load } from '../test/helpers/config-fixture.js';
+import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
 import { _hooks } from '../lib/atomic-write.js';
+import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
 import { git, gitBefore, initRepo, withOrigin } from '../test/helpers/git.js';
@@ -13,10 +14,13 @@ import { recording } from '../test/helpers/recording.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { LOCK_FILE } from '../lib/lock.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
+import { parseDocument } from './document.js';
+import { taskList } from './task-list.js';
 import { StoreCheckError, storeWrite } from './write.js';
 
 const STORY = [
   'dir: stories',
+  itemStatusLines('story').trimEnd(),
   'sections:',
   '  - name: Summary',
   '    required: true',
@@ -58,7 +62,7 @@ function backlog(files = {}) {
   const all = {
     'backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n  T: task\n',
     'config/items/story.yaml': STORY,
-    'config/items/task.yaml': 'dir: tasks\n',
+    'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}`,
     '.gitignore': '.bl/\n',
     ...storyFiles('stories/S1-one', 'One'),
     ...storyFiles('stories/S2-two', 'Two'),
@@ -75,7 +79,7 @@ function backlog(files = {}) {
   initRepo(dirs.backlogDir);
   git(dirs.backlogDir, 'add', '.');
   git(dirs.backlogDir, 'commit', '-q', '-m', 'init');
-  return { backlogDir: dirs.backlogDir, config: load(dirs) };
+  return storeContext(dirs);
 }
 
 const read = (ctx, path) => readFileSync(join(ctx.backlogDir, path), 'utf8');
@@ -377,7 +381,7 @@ test('an error in fn, such as an unknown item or section, ends the write before 
 test('w.state and w.attributes that pass their checks commit the files, as two-space JSON', async () => {
   const ctx = backlog({ 'stories/S1-one/state.json': '{ "status": "draft", "run": "idle" }\n' });
   await storeWrite(ctx, { message: 'm' }, (w) => {
-    w.state('S-1', { status: 'review', run: 'active: review', counters: { rounds: { value: 1, threshold: 3 } } });
+    w.state('S-1', { status: 'in_review', run: 'active: review', counters: { rounds: { value: 1, threshold: 3 } } });
     w.attributes('S-1', { category: 'bug' });
     w.attributes('S-2', { category: 'chore' });
   });
@@ -388,7 +392,7 @@ test('w.state and w.attributes that pass their checks commit the files, as two-s
   ]);
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%B'), 'm\n\nBl-Item: S-1\nBl-Item: S-2');
   assert.deepEqual(JSON.parse(read(ctx, 'stories/S1-one/state.json')), {
-    status: 'review',
+    status: 'in_review',
     run: 'active: review',
     counters: { rounds: { value: 1, threshold: 3 } },
   });
@@ -403,7 +407,7 @@ test('a w.state or w.attributes that fails its check changes no file and makes n
   await assert.rejects(
     storeWrite(ctx, { message: 'm' }, (w) => {
       w.set('S-1', 'Summary', 'Changed.');
-      w.state('S-1', { status: 'review', run: 'interrupted: review' });
+      w.state('S-1', { status: 'in_review', run: 'interrupted: review' });
       w.attributes('S-2', { category: 'fix', owner: 'alice' });
     }),
     (error) => {
@@ -421,6 +425,31 @@ test('a w.state or w.attributes that fails its check changes no file and makes n
     },
   );
   assert.equal(read(ctx, S1), doc('One'));
+  assert.equal(read(ctx, 'stories/S1-one/state.json'), state);
+  assert.equal(head(ctx), before);
+  assert.deepEqual(status(ctx), []);
+});
+
+test("a w.state whose status is not one of the type's statuses is a status finding, and changes no file", async () => {
+  const state = '{ "status": "draft", "run": "idle" }\n';
+  const ctx = backlog({ 'stories/S1-one/state.json': state });
+  const before = head(ctx);
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.state('S-1', { status: 'finished', run: 'idle' })),
+    (error) => {
+      assert.ok(error instanceof StoreCheckError);
+      assert.deepEqual(error.findings, [
+        {
+          item: 'S-1',
+          file: 'state.json',
+          rule: 'status',
+          path: '/status',
+          message: "'finished' is not a status of the item type 'story'",
+        },
+      ]);
+      return true;
+    },
+  );
   assert.equal(read(ctx, 'stories/S1-one/state.json'), state);
   assert.equal(head(ctx), before);
   assert.deepEqual(status(ctx), []);
@@ -1132,6 +1161,152 @@ test('storeWrite_rejects_missing_required_item_files', async () => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// the task-list check (F-144 D2)
+// ---------------------------------------------------------------------------
+
+const T1 = 'tasks/T1-deploy/index.md';
+const FENCE = '```';
+
+/**
+ * A backlog whose task type has the section `Task List`, with the task T-1, and its store
+ * context, whose `taskLists` names that section for the type task.
+ */
+function taskBacklog() {
+  const ctx = backlog({
+    'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}sections:\n  - name: Task List\n`,
+    [T1]: '# Deploy\n\n## Task List\n\n- [ ] `true`\n',
+    'tasks/T1-deploy/state.json': '{ "status": "draft", "run": "idle" }\n',
+    'tasks/T1-deploy/attributes.json': '{}\n',
+    'tasks/T1-deploy/log.jsonl': '{"at":"2026-11-14T13:08:57Z","event":"created","by":"operator"}\n',
+  });
+  return { ...ctx, taskLists: { task: ['Task List'] } };
+}
+
+test('a store write that leaves a malformed task list throws a StoreCheckError with one task-list finding per fault, and writes no file', async () => {
+  const CASES = [
+    // [what, the section's content, the fault messages]
+    ['no list', 'Nothing to run.', ['a paragraph before the list', 'the section has no list']],
+    ['a fence at column 0', `- [ ] Migrate\n\n${FENCE}sh\nmigrate\n${FENCE}`, ['a code block after the list']],
+    ['an empty box', '- [ ] `true`\n- [ ]', ['item 2: has no checkbox']],
+    ['a nested list', '- [ ] `true`\n- [ ] Two\n  - [ ] `inner`', ['item 2: has a nested list']],
+    [
+      'a block before the list that is not sh',
+      `${FENCE}bash\nset -u\n${FENCE}\n\n- [ ] \`true\``,
+      ['a code block before the list is "bash", not "sh"'],
+    ],
+  ];
+  for (const [what, content, messages] of CASES) await assertTaskListRefused(what, content, messages);
+});
+
+/**
+ * A store write that sets T-1's `Task List` to `content` throws a StoreCheckError with one
+ * task-list finding for each of `messages`, and writes no file.
+ * @param {string} what  the case, for the assertion messages
+ * @param {string} content
+ * @param {string[]} messages
+ */
+async function assertTaskListRefused(what, content, messages) {
+  const ctx = taskBacklog();
+  const before = head(ctx);
+  const text = read(ctx, T1);
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.set('T-1', 'Task List', content)),
+    (error) => {
+      assert.ok(error instanceof StoreCheckError, what);
+      const expected = messages.map((message) => ({
+        item: 'T-1',
+        file: 'index.md',
+        rule: 'task-list',
+        section: 'Task List',
+        message,
+      }));
+      assert.deepEqual(error.findings, expected, what);
+      assert.ok(error.message.includes(`T-1 index.md: task-list (Task List): ${messages[0]}`), error.message);
+      return true;
+    },
+    what,
+  );
+  assert.equal(read(ctx, T1), text, what);
+  assert.equal(head(ctx), before, what);
+  assert.deepEqual(status(ctx), [], what);
+}
+
+test('task_list_rejects_shapes_outside_D90_syntax: a list marker other than "-" and a code block without a fence', async () => {
+  const CASES = [
+    // [what, the section's content, the fault messages]
+    ['an ordered list', '1. [ ] `echo yes`', ['item 1: starts with a number, not "-"']],
+    ['an ordered list with ")"', '1) [ ] `echo yes`', ['item 1: starts with a number, not "-"']],
+    ['a "*" list', '* [ ] `echo yes`', ['item 1: starts with "*", not "-"']],
+    ['a "+" list', '+ [ ] `echo yes`', ['item 1: starts with "+", not "-"']],
+    ['an indented item code block', '- [ ] Run it\n\n      echo yes', ['item 1: has a code block that is not fenced']],
+    ['an indented setup block', '    X=1\n\n- [ ] `true`', ['a code block before the list is not fenced']],
+  ];
+  for (const [what, content, messages] of CASES) {
+    await assertTaskListRefused(what, content, messages);
+    // The step reads a direct edit through the same checker (`run_task_list`).
+    const section = parseDocument(`# T\n\n## Task List\n\n${content}\n`).sections[0];
+    assert.deepEqual(
+      taskList(section).faults.map((f) => f.message),
+      messages,
+      what,
+    );
+  }
+  // A tilde fence is a fence too.
+  const ctx = taskBacklog();
+  await storeWrite(ctx, { message: 'm' }, (w) =>
+    w.set('T-1', 'Task List', '~~~sh\nexport A=1\n~~~\n\n- [ ] Migrate\n\n  ~~~sh\n  migrate\n  ~~~'),
+  );
+});
+
+test('task_list_rejects_an_item_with_no_code: an empty or blank code block or inline command', async () => {
+  const CASES = [
+    // [what, the section's content, the fault messages]
+    ['an empty fenced block', `- [ ] Run\n\n  ${FENCE}sh\n  ${FENCE}`, ['item 1: has no code']],
+    ['a fenced block of only white space', `- [ ] Run\n\n  ${FENCE}sh\n     \n  ${FENCE}`, ['item 1: has no code']],
+    ['an inline command of only white space', '- [ ] `true`\n- [ ] `   `', ['item 2: has no code']],
+  ];
+  for (const [what, content, messages] of CASES) await assertTaskListRefused(what, content, messages);
+});
+
+test('a well-formed task list with a setup block and a command, a script and a label item commits', async () => {
+  const ctx = taskBacklog();
+  const list = [
+    `${FENCE}sh\nexport A=1\n${FENCE}`,
+    '',
+    '- [ ] `true`',
+    '- [ ] Migrate',
+    '',
+    `  ${FENCE}sh\n  migrate\n  ${FENCE}`,
+    '',
+    '- [x] Tell the team',
+  ].join('\n');
+  await storeWrite(ctx, { message: 'm' }, (w) => w.set('T-1', 'Task List', list));
+  assert.deepEqual(changedIn(ctx, 'HEAD'), [T1]);
+  assert.equal(read(ctx, T1), `# Deploy\n\n## Task List\n\n${list}\n`);
+});
+
+test('a task whose document has no task-list section gets no task-list finding: a task of the engine fixture writes', async () => {
+  // The engine fixture's task type has no sections, and its flow set names `Task List`.
+  const ctx = engineBacklog();
+  assert.deepEqual(ctx.taskLists, { task: ['Task List'] });
+  const [id] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
+  const before = head(ctx);
+  await storeWrite(ctx, { message: 'm' }, (w) => w.change(id, 'a note'));
+  assert.notEqual(head(ctx), before);
+});
+
+test('a store write with a context that has no taskLists throws an error that names the field, and writes no file', async () => {
+  const { taskLists, ...ctx } = taskBacklog();
+  const before = head(ctx);
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.set('T-1', 'Task List', '- [ ] `false`')),
+    /the store context has no taskLists/,
+  );
+  assert.equal(head(ctx), before);
+  assert.deepEqual(status(ctx), []);
+});
+
 /**
  * The files of a backlog with the types feature and epic, the items F-1, F-2,
  * E-1, E-2 and T-1 (each only its document: no write here changes them), and
@@ -1162,8 +1337,8 @@ const GRAPH_FILES = {
     '  - { name: epics, types: [epic], min: 0, max: 2 }',
     '',
   ].join('\n')}`,
-  'config/items/feature.yaml': 'dir: features\n',
-  'config/items/epic.yaml': 'dir: epics\n',
+  'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}`,
+  'config/items/epic.yaml': `dir: epics\n${OPEN_CLOSED_LINES}`,
   'features/F1-one/index.md': '# One\n',
   'features/F2-two/index.md': '# Two\n',
   'epics/E1-one/index.md': '# One\n',
@@ -1385,13 +1560,14 @@ const RULE_FILES = {
   ...GRAPH_FILES,
   'config/items/feature.yaml': [
     'dir: features',
+    itemStatusLines('feature').trimEnd(),
     'parents:',
     '  - { name: epic, types: [epic], min: 0, max: 1 }',
     'child_limits:',
     '  - { types: [story], max: 1 }',
     '',
   ].join('\n'),
-  'config/items/epic.yaml': 'dir: epics\nparents:\n  - { name: within, types: [feature], min: 1, max: 1 }\n',
+  'config/items/epic.yaml': `dir: epics\n${OPEN_CLOSED_LINES}parents:\n  - { name: within, types: [feature], min: 1, max: 1 }\n`,
 };
 
 /**
@@ -1470,7 +1646,7 @@ test('containment entries that keep every rule pass, with a Bl-Item for each key
 });
 
 test('a w.create of a type with a min: 1 slot is refused unless the same write sets that slot', async () => {
-  const create = (w) => w.create('epic', 'Three', { state: DRAFT, by: 'operator' });
+  const create = (w) => w.create('epic', 'Three', { state: { status: 'open', run: 'idle' }, by: 'operator' });
   await refused({}, create, [['E-3', 'slot-count']]);
   const ctx = backlog(RULE_FILES);
   const id = await storeWrite(ctx, { message: 'm' }, (w) => {

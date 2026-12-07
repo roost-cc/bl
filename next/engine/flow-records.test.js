@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { flowSetRecords } from './flow-records.js';
-import { build, step } from '../test/helpers/flow-fixture.js';
+import { build, statusItem, step } from '../test/helpers/flow-fixture.js';
 
 /**
  * Two types that reach the subflow `build`, which runs the subflow `check`. The story runs
@@ -31,8 +31,7 @@ const SET = build(
     'story.yaml': {
       flows: {
         story: {
-          initial: 'draft',
-          statuses: { draft: {}, built: { gate: ['1 == 1', { condition: '2 == 2', class: 'expected' }] }, done: {} },
+          statuses: { built: { gate: ['1 == 1', { condition: '2 == 2', class: 'expected' }] } },
           entries: { run: { from: ['draft'], start: 'build' }, fix: { from: ['built'], start: 'fixer' } },
           steps: {
             build: { success: { status: 'done', next: 'stop' }, failure: 'fixer' },
@@ -45,8 +44,7 @@ const SET = build(
     'task.yaml': {
       flows: {
         task: {
-          initial: 'draft',
-          statuses: { draft: {}, built: { gate: ['3 == 3'] } },
+          statuses: { built: { gate: ['3 == 3'] } },
           entries: { run: { from: ['draft'], start: 'build' } },
           steps: { build: { success: 'stop', failure: 'stop' } },
         },
@@ -54,6 +52,7 @@ const SET = build(
     },
   },
   { work: step(), lint: step() },
+  { 'story.yaml': statusItem(['draft', 'built'], ['done']), 'task.yaml': statusItem(['draft', 'built']) },
 );
 
 /** The records of the subflows `build` and `check`, as `type` reaches them. */
