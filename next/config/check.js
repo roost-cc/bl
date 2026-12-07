@@ -296,7 +296,7 @@ export function shapeChecker(shipped = []) {
 
 /** The shape checker of `checkValue`, made at its first call, and each schema it compiled. */
 let valueChecker;
-/** @type {WeakMap<object, ReturnType<ReturnType<typeof shapeChecker>['compile']>>} */
+/** @type {WeakMap<object, ReturnType<typeof compiledValue>>} */
 const compiledValues = new WeakMap();
 
 /**
@@ -307,7 +307,8 @@ const compiledValues = new WeakMap();
  * compile (strict mode refuses an unknown format or keyword, it is no valid
  * JSON Schema, or a `$ref` does not resolve) gives every value one fault with
  * the rule `schema` and ajv's message: an attribute's `schema` comes from the
- * shop's item definition, and the configuration load does not compile it.
+ * shop's item definition, and the start check gives the same message
+ * (`schemaError`, `itemStatusFaults`).
  * The checker knows `state.schema.json` and `findings.schema.json` from the
  * start, so the record schema's `$ref`s to them resolve (F-148 D7, F-142 D1).
  * @param {Record<string, unknown>} schema
@@ -325,19 +326,38 @@ export const checkValue = (schema, value) => checkMarked(schema, value).faults;
  * @returns {{ faults: Fault[], cel: CelString[] }}
  */
 export function checkMarked(schema, value) {
-  valueChecker ??= shapeChecker([STATE_SCHEMA, FINDINGS_SCHEMA]);
-  let check = compiledValues.get(schema);
-  if (check === undefined) {
-    try {
-      check = valueChecker.compile(schema);
-    } catch (e) {
-      const faults = [{ file: '', path: '', rule: 'schema', message: /** @type {Error} */ (e).message }];
-      check = () => ({ faults, cel: [] });
-    }
-    compiledValues.set(schema, check);
-  }
-  return check(value, [{ file: '', pointer: '', patch: value }]);
+  return compiledValue(schema).check(value, [{ file: '', pointer: '', patch: value }]);
 }
+
+/**
+ * The check of `schema` for `checkMarked`, compiled at the first call, and the message of
+ * the error when ajv does not compile it (else undefined).
+ * @param {Record<string, unknown>} schema
+ * @returns {{ check: ReturnType<ReturnType<typeof shapeChecker>['compile']>, error?: string }}
+ */
+function compiledValue(schema) {
+  valueChecker ??= shapeChecker([STATE_SCHEMA, FINDINGS_SCHEMA]);
+  let compiled = compiledValues.get(schema);
+  if (compiled === undefined) {
+    try {
+      compiled = { check: valueChecker.compile(schema) };
+    } catch (e) {
+      const error = /** @type {Error} */ (e).message;
+      const faults = [{ file: '', path: '', rule: 'schema', message: error }];
+      compiled = { check: () => ({ faults, cel: [] }), error };
+    }
+    compiledValues.set(schema, compiled);
+  }
+  return compiled;
+}
+
+/**
+ * The message of the error when the value checker (`checkValue`) does not compile `schema`,
+ * else undefined: the load's check of an attribute's `schema` (F-145 S-1902).
+ * @param {Record<string, unknown>} schema
+ * @returns {string|undefined}
+ */
+export const schemaError = (schema) => compiledValue(schema).error;
 
 /**
  * The faults of the recorded CEL strings in `env`: a string that does not

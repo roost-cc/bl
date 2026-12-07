@@ -10,13 +10,16 @@
  *   - a status in both the `open` and the `closed` list;
  *   - an `initial` that is not in the `open` list;
  *   - a property that compares `status` with a literal that is not a status
- *     of the type (D-40).
+ *     of the type (D-40);
+ *   - an attribute's `schema` that the value checker does not compile
+ *     (`schemaError`, F-145 S-1902; items.md, D-610). The store would refuse
+ *     every write of the type; the start check names it at load.
  *
  * `notStatus` is the message that the flow set's check (`engine/derive.js`,
  * `checkFlow`) and the store check (`store/write.js`) share.
  */
 
-import { attribute } from './check.js';
+import { attribute, schemaError } from './check.js';
 import { celEnvironment, statusLiterals } from './cel.js';
 import { pointerToken } from './files.js';
 
@@ -40,7 +43,7 @@ export function itemStatusFaults(config) {
   const env = celEnvironment(config.celInputs);
   return config.names('items').flatMap((name) => {
     const type = name.replace(/\.yaml$/, '');
-    const { initial, statuses, properties = {} } = config.file('items', name);
+    const { initial, statuses, properties = {}, attributes = [] } = config.file('items', name);
     const layers = /** @type {import('./layers.js').Layer[]} */ (config.layers('items', name));
     /** @type {(path: string, rule: string, message: string) => Fault} */
     const fault = (path, rule, message) => ({ ...attribute(path, layers), rule, message });
@@ -62,6 +65,11 @@ export function itemStatusFaults(config) {
             fault(`/properties/${pointerToken(name)}`, 'property', `compares status with ${notStatus(type, literal)}`),
           ),
       ),
+      // An attribute schema that the value checker does not compile, at load, not at the first write.
+      ...attributes.flatMap((/** @type {{ schema: Record<string, unknown> }} */ { schema }, i) => {
+        const error = schemaError(schema);
+        return error === undefined ? [] : [fault(`/attributes/${i}/schema`, 'schema', error)];
+      }),
     ];
   });
 }
