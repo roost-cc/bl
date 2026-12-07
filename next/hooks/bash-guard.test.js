@@ -515,7 +515,12 @@ const INLINE_CASES = [
   ['A=/a; B=/b; cp $A $B', 'cp /a /b'], // two assignment segments
   ['A=/a U=1; ls $A', 'ls /a'], // an unread name in a flagged segment
   ['W=/a; echo $(ls $W)', 'echo $(ls /a)'], // a read inside $(…)
-  ['W=/a; echo $W\\ b ${W}[1] $W/x', 'echo /a\\ b /a[1] /a/x'],
+  ['W=/a; echo $W\\ b $W/x', 'echo /a\\ b /a/x'],
+  // the characters around a read that `BEFORE_READ`, `AFTER_READ` and `AFTER_BRACED_READ` allow
+  ['W=/a; echo ${W}_x ${W}$HOME_ "$W"x x="$W" $W >f', 'echo /a_x /a$HOME_ "/a"x x="/a" /a >f'],
+  ['W=/a\n$W/bin/x|cat', '/a/bin/x|cat'],
+  ['W=/a; ($W/x);ls|$W/y', '(/a/x);ls|/a/y'],
+  ['W=/a; cd $W && echo $W; pwd', 'cd /a && echo /a; pwd'], // builtins of `INLINE_BUILTINS`
   ['W=x:y@z+1-2_3; echo $W', 'echo x:y@z+1-2_3'],
   ['A=/a; B=b; echo ${A}${B} $A/$B', 'echo /ab /a/b'], // a `${…}` before a read is no brace
   ['A=/a; echo "{$A}" "~$A"', 'echo "{/a}" "~/a"'], // a quoted read
@@ -550,6 +555,48 @@ const INLINE_CASES = [
   ['A=root; ls ~$A', null], // bash: a tilde expansion first, so no home directory
   ['A=x; $A=1 node', null], // the value and the `=` make an assignment
   ['C=time; $C ls', null], // a reserved word in a command's place
+  // --- null: a character next to a read joins the value to the text around it (review 2026-12-07, (a) to (c)) ---
+  ['N=2; echo $N>f', null], // a redirection of descriptor 2
+  ['N=3; echo ${N}>f', null],
+  ['N=2; echo x $N>>f', null],
+  ['N=0; echo $N<s.sh', null],
+  ['N=2; echo 1$N>f', null],
+  ['N=2; echo ${N}1>f', null], // a digit after a braced read
+  ['W=/a; echo ${W}[1]', null],
+  ['S=_x; echo $USER$S', null], // `$USER_x`
+  ['S=_x; echo "$USER$S"', null],
+  ['S=:t; echo $HOME$S', null], // zsh: a modifier
+  ['W=/a; echo $$W', null], // `$/a`
+  ['W=ab; WX=zz; echo $W\\\nX', null], // a line continuation after the read
+  ['W=ab; echo "$W\\\nX"', null],
+  ['W=/a; echo $W\\\n:h', null],
+  ['S=_x; echo $USER\\\n$S', null], // a line continuation before the read
+  // --- null: the assignment runs in a background list (review 2026-12-07, (d)) ---
+  ['W=/a && true & wait; echo $W', null],
+  ['W=/a && true && true & wait; echo $W', null],
+  ['W=/a && false || true & echo $W', null],
+  // --- null: an assignment in a function body or a process substitution (review 2026-12-07, (e)) ---
+  ['f () {\n  W=/a\n  true\n}\necho $W', null],
+  ['f ( ) {\nW=/a\ntrue\n}\nls $W', null],
+  ['f () (\ntrue\nW=/a\ntrue\n)\nls $W', null],
+  ['cat <(true; W=/a; true); echo $W', null],
+  ['diff x >(true; W=/a; true); ls $W', null],
+  // --- null: a heredoc, whose body the dropped text can hold (review 2026-12-07, (f)) ---
+  ['cat <<EOF >out; W=/a\nbody\nEOF\necho $W', null],
+  ['cat <<EOF; W=/a\nbody\nEOF\necho $W', null],
+  ['W=/a; cat <<EOF\nbody\nEOF\necho $W', null],
+  // --- null: shell state that sees the assignment go (review 2026-12-07, (g)) ---
+  ['set -a; Q=1; node x.js $Q', null], // `node` gets Q in its environment
+  ['setopt allexport; Q=1; node x.js $Q', null],
+  ['D=/a; . ./s.sh; echo $D', null],
+  ['D=/a; source s.sh; echo $D', null],
+  ['W=/a; command . ./s.sh; ls $W', null],
+  ['W=/a; if true; then set -a; fi; ls $W', null],
+  ["IFS=:; P=a:b; printf '%s\\n' $P", null],
+  ['false; W=/a; echo $? $W', null],
+  ['false; W=/a; echo ${?} $W', null],
+  ['echo x; W=/a; echo $_ $W', null],
+  ['W=/a\necho $LINENO $W', null],
   // --- null: an assignment in a compound command can be conditional ---
   ['if c; then\n  W=/a\n  foo\nfi\nls $W', null],
   ['f() {\nW=/a\n}\nls $W', null],
@@ -661,6 +708,7 @@ test('inlineVariables and prefixEnv: the rewritten command prints what the origi
     'A=x:y; echo $A ${A}z "$A"',
     'A=-n; echo $A x',
     'A=x; B=y; echo ${A}${B} $A/$B "{$A}" "~$A"',
+    'A=x; echo ${A}_y "$A"z q="$A" $A >f; cat f; (echo $A);echo $A|cat',
     `X="a b" Y='$1' Z="$HOME" sh -c 'echo "$X|$Y|$Z"'`,
     `sort <<< $'b\\na' | X=1 sh -c 'cat; echo "$X"'`,
   ];

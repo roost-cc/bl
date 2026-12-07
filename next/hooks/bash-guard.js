@@ -148,7 +148,7 @@ const REDIRECT = /^(\d*(>>|>\||>&|>|<<<|<&|<)|&>>|&>)/;
  * none).
  *
  * Also reports every command substitution (`$(` or a backtick outside single
- * quotes) and every `$NAME` / `${NAME}` reference outside single quotes, with
+ * quotes) and every `$NAME` / `${NAME}` reference (and `$?`, as the name `?`) outside single quotes, with
  * the index of the segment it occurs in, the offsets of its `$` (`at`) and
  * just past its end (`end`, past the `}` of `${NAME}`), and `plain`: true for
  * a `$NAME` or `${NAME}` that its value can replace as it is.
@@ -202,8 +202,8 @@ function parseShell(src) {
       if (src[at + 2] !== '(') substitutions++; // `$((` is arithmetic
       return;
     }
-    // `${#X}` and `${!X}` read X too; only `$X` and `${X}` are plain.
-    const m = /^\{([#!]?)([A-Za-z_][A-Za-z0-9_]*)(\}?)|^([A-Za-z_][A-Za-z0-9_]*)/.exec(src.slice(at + 1));
+    // `${#X}` and `${!X}` read X too; only `$X` and `${X}` are plain. `$?` is a ref named `?`.
+    const m = /^\{([#!]?)([A-Za-z_][A-Za-z0-9_]*|\?)(\}?)|^([A-Za-z_][A-Za-z0-9_]*|\?)/.exec(src.slice(at + 1));
     if (!m) return;
     const end = at + 1 + m[0].length;
     // After a bare `$X`, zsh reads `[` as a subscript and `:` as a modifier (`$X:h`), and bash
@@ -419,6 +419,13 @@ function assignedThenUsed(segments, refs) {
     return refs.some((r) => r.seg > idx && names.includes(r.name)) ? [idx] : [];
   });
 }
+
+/**
+ * True when a segment starts a heredoc. Its body sits in the source between
+ * two segments, so a rewrite that drops or moves text there can lose it.
+ * @param {{ raw: string[] }[]} segments
+ */
+const hasHeredoc = (segments) => segments.some((seg) => seg.raw.includes('<<'));
 
 /** The `env` short options: those that take no value, and those that take one (attached or the next word). */
 const ENV_SHORT_FLAGS = new Set(['i', '0', 'v']);
@@ -894,7 +901,7 @@ export function rewriteCdGit(command, cwd) {
   if (parsed.refs.some((r) => CD_STATE.has(r.name))) return null;
   // Arithmetic reads a variable by its bare name (`$((PWD))`), which the parser does not record.
   if (/\$(\(\(|\[)/.test(command)) return null;
-  if (parsed.segments.some((seg) => seg.raw.includes('<<'))) return null;
+  if (hasHeredoc(parsed.segments)) return null;
   const [cd, ...rest] = parsed.segments;
   if (cd.raw.length !== 2 || cd.raw[0] !== 'cd' || !SEQUENCE_SEPARATORS.has(cd.sep)) return null;
   const dir = cd.words[1];
@@ -945,6 +952,55 @@ function spliced(text, edits) {
 const LITERAL = /^[A-Za-z0-9_./:@+-]+$/;
 
 /**
+ * The characters that may stand just before a read that `inlineVariables`
+ * replaces, and just after it: none of them joins the value to the text
+ * around it (`$USER$S`, `$N>f`, `$W\<newline>X`). A newline before a read
+ * counts only when no `\` makes it a line continuation; a `\` after a read
+ * counts only when it escapes a character that is no newline. After the `}`
+ * of `${W}`, a letter, `_` or `$` counts too; a digit does not
+ * (`${N}1>f` would give `21>f`, a redirection of descriptor 21).
+ */
+const BEFORE_READ = /^[ \t"'=/{}~(;|]$/;
+const AFTER_READ = /^[ \t\n"'/;|)}]$/;
+const AFTER_BRACED_READ = /^[A-Za-z_$]$/;
+
+/**
+ * True when the read `[at, end)` of `command` stands apart from the text
+ * around it (`BEFORE_READ`, `AFTER_READ`, `AFTER_BRACED_READ`).
+ * @param {string} command
+ * @param {{ at: number, end: number }} read
+ */
+function readStandsApart(command, { at, end }) {
+  const before = command[at - 1] ?? '';
+  const after = command[end];
+  return (
+    (BEFORE_READ.test(before) || (before === '\n' && command[at - 2] !== '\\')) &&
+    (after === undefined ||
+      AFTER_READ.test(after) ||
+      (after === '\\' && command[end + 1] !== '\n') ||
+      (command[at + 1] === '{' && AFTER_BRACED_READ.test(after)))
+  );
+}
+
+/**
+ * The builtins that `inlineVariables` allows in a command: none of them
+ * changes a variable or an option that it does not name. Any other builtin
+ * (`set -a`, `.`, `source`, `export`, `eval`) gives null.
+ */
+const INLINE_BUILTINS = new Set(['cd', 'echo', 'printf', 'print', 'pwd', 'test', '[', 'true', 'false', ':']);
+
+/**
+ * The word in a command's place in `seg`, past grouping, reserved words
+ * (`then`, `do`, `!`) and assignments; undefined when there is none.
+ * @param {{ raw: string[] }} seg
+ */
+function commandName({ raw }) {
+  let k = 0;
+  while (k < raw.length && (raw[k] === '(' || SHELL_RESERVED_WORDS.has(raw[k]))) k++;
+  return raw[k + assignmentCount(raw.slice(k))];
+}
+
+/**
  * `command` with each shell variable that a segment of its own assigns
  * (`W=/abs/path;`) and a later segment reads written in place of each read
  * (`$W`, `${W}`), and the assignment dropped with its separator; or null when
@@ -952,12 +1008,20 @@ const LITERAL = /^[A-Za-z0-9_./:@+-]+$/;
  * for:
  *
  *   - a command that the parser cannot read;
- *   - an assignment in a group or a compound command, or in a segment after
- *     one: a segment up to it starts with `(`, a reserved word
- *     (`SHELL_RESERVED_WORDS`: `{`, `if`, `then`, `do`) or a word that ends
- *     with `)` (`f()`), so that the assignment can be conditional;
+ *   - a command with a heredoc: the dropped text can hold its body
+ *     (`cat <<EOF >out; W=/a\nbody\nEOF\n…`);
+ *   - a command that runs a builtin that is not in `INLINE_BUILTINS`
+ *     (`set -a`, `. ./s.sh`), that assigns a name of `SHELL_VARIABLES`
+ *     (`IFS=:`), or that reads `$?` or a name of `SHELL_VARIABLES` (`$_`,
+ *     `$LINENO`): each can see that the assignment is gone;
+ *   - an assignment in a group, a compound command, a function body or a
+ *     process substitution, or in a segment after one: a segment up to it
+ *     starts with a reserved word (`SHELL_RESERVED_WORDS`: `{`, `if`, `then`,
+ *     `do`), or has a word with an unquoted `(`, `)`, `{` or `}` (`f () {`,
+ *     `<(true`), so that the assignment can be conditional or in a subshell;
  *   - an assignment that can fail to run or runs in a subshell: one after
- *     `&&`, `||`, `|` or `&`, or one before `|`, `&` or `||`;
+ *     `&&`, `||`, `|` or `&`, one before `|`, `&` or `||`, or one in a list
+ *     that ends with `&` (`W=/a && true & wait`);
  *   - an assignment with no command after it (`W=x; ; echo $W`);
  *   - a value that is not `LITERAL`: a blank, a quote, a glob, a brace, `~`,
  *     `=`, `,`, `$`, a backtick, or the empty value; or a value that is a
@@ -967,6 +1031,9 @@ const LITERAL = /^[A-Za-z0-9_./:@+-]+$/;
  *   - a read before the assignment, or one that is not plain (`${W:-x}`,
  *     `${#W}`, after a bare `$W` a `[`, `:` or `{`, after any read a `=`,
  *     and unquoted, a `~` or a brace before it in its word);
+ *   - a read with a character just before or after it that is not in
+ *     `BEFORE_READ` or `AFTER_READ` (`$N>f`, `1$N`, `$USER$S`, `$$W`,
+ *     `$W\<newline>X`);
  *   - a name that occurs as a whole word anywhere else in the command: a
  *     second assignment, `read W`, `unset W`, `$((W))`, `'$W'`, `\$W`,
  *     `eval '…$W'`, a heredoc body, a comment, or a value that holds the name
@@ -974,6 +1041,8 @@ const LITERAL = /^[A-Za-z0-9_./:@+-]+$/;
  *
  * The last check counts every whole-word use of the name in the source: it
  * must be the one assignment and the plain reads that the parser recorded.
+ * A shell function that the session defined and the command calls can still
+ * change the variable unseen: an accepted risk, as for `env cmd`.
  * @param {string} command
  * @param {Record<string, string | undefined>} env  the session's environment
  * @returns {string | null}
@@ -984,15 +1053,30 @@ export function inlineVariables(command, env) {
   if (!parsed) return null;
   const { segments, refs } = parsed;
   const targets = assignedThenUsed(segments, refs);
-  if (targets.length === 0) return null;
+  if (targets.length === 0 || hasHeredoc(segments)) return null;
+  // Shell state that sees the assignment go: a builtin, a variable of the shell, `$?`.
+  for (const seg of segments) {
+    const name = commandName(seg);
+    if (name !== undefined && SHELL_BUILTINS.has(name) && !INLINE_BUILTINS.has(name)) return null;
+    const { raw } = commandWords(seg);
+    if (raw.slice(0, assignmentCount(raw)).some((w) => SHELL_VARIABLES.has(ASSIGNMENT.exec(w)?.[1] ?? ''))) return null;
+  }
+  if (refs.some((r) => r.name === '?' || SHELL_VARIABLES.has(r.name))) return null;
+  // A word that opens or closes a group, a function body or a process substitution (`${…}` is none).
+  const opens = (/** @type {{ raw: string[] }} */ s) =>
+    SHELL_RESERVED_WORDS.has(s.raw[0] ?? '') ||
+    s.raw.some((w) => /[(){}]/.test(unquoted(w).replace(/\$\{[^}]*\}/g, '')));
   const edits = [];
   for (const idx of targets) {
     const seg = segments[idx];
     const next = segments[idx + 1];
-    const opens = (/** @type {string} */ w) => /^\(|\)$/.test(w) || SHELL_RESERVED_WORDS.has(w);
-    if (segments.slice(0, idx + 1).some((s) => opens(s.raw[0] ?? ''))) return null;
+    if (segments.slice(0, idx + 1).some(opens)) return null;
     if (idx > 0 && ![';', '\n'].includes(segments[idx - 1].sep)) return null;
     if (!SEQUENCE_SEPARATORS.has(seg.sep) || next?.start === undefined) return null;
+    // The list that the assignment starts runs in a subshell when it ends with `&`.
+    let last = idx;
+    while (['&&', '||', '|', '|&'].includes(segments[last].sep)) last++;
+    if (segments[last].sep === '&') return null;
     edits.push({ from: /** @type {number} */ (seg.start), to: next.start, text: '' });
     for (const [k, word] of seg.raw.entries()) {
       const name = /** @type {RegExpExecArray} */ (ASSIGNMENT.exec(word))[1];
@@ -1000,7 +1084,7 @@ export function inlineVariables(command, env) {
       if (!LITERAL.test(value) || SHELL_RESERVED_WORDS.has(value)) return null;
       if (Object.hasOwn(env, name) || SHELL_VARIABLES.has(name)) return null;
       const reads = refs.filter((r) => r.name === name);
-      if (reads.some((r) => r.seg <= idx || !r.plain)) return null;
+      if (reads.some((r) => r.seg <= idx || !r.plain || !readStandsApart(command, r))) return null;
       const uses = command.match(new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`, 'g'))?.length;
       if (uses !== reads.length + 1) return null;
       for (const r of reads) edits.push({ from: r.at, to: r.end, text: value });
