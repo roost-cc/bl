@@ -214,6 +214,20 @@ test("slotFor gives the first slot of the child's type that takes the parent's t
   assert.throws(() => slotFor(ctx, 'F-1', 'E-1'), { message: 'the type feature has no parent slot that takes a epic' });
 });
 
+test('slotFor names a parent that is not a printed id', () => {
+  const ctx = context();
+  for (const [child, parent, id] of [
+    ['S-1', 'f-1', 'f-1'],
+    ['S-1', 'nonsense', 'nonsense'],
+    ['S-1', '', ''],
+    ['S-1', 'X-1', 'X-1'],
+    ['s-1', 'F-1', 's-1'],
+    ['', 'F-1', ''],
+  ]) {
+    assert.throws(() => slotFor(ctx, child, parent), { message: `'${id}' is not an item id` }, `${child} ${parent}`);
+  }
+});
+
 test('withEdge puts the parent in an id slot as an id and in a list slot in a list, and keeps the value it was given', () => {
   const ctx = context();
   const value = Object.freeze({ 'S-1': Object.freeze({ epics: Object.freeze(['E-1']) }) });

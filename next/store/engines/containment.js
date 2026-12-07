@@ -88,18 +88,22 @@ export const names = (value, id) => (Object.hasOwn(value, id) ? [id, ...parentsO
 /**
  * The slot of the child's type that takes the parent (F-190 D1): the first
  * of its type's `parents`, in their order, whose `types` holds the parent's
- * type. A type with no such slot is an error.
+ * type. An id that is not in its printed form (`printedType`), and a type
+ * with no such slot, are errors.
  * @param {StoreContext} ctx
  * @param {string} child  an id in its printed form
  * @param {string} parent  an id in its printed form
  * @returns {Slot}
  */
 export function slotFor(ctx, child, parent) {
-  const type = /** @type {string} */ (printedType(ctx, child));
-  const parentType = printedType(ctx, parent);
+  const [type, parentType] = [child, parent].map((id) => {
+    const found = printedType(ctx, id);
+    if (found === undefined) throw new Error(`'${id}' is not an item id`);
+    return found;
+  });
   /** @type {Slot[]} */
   const slots = itemDefinition(ctx, type).parents ?? [];
-  const slot = slots.find(({ types }) => parentType !== undefined && types.includes(parentType));
+  const slot = slots.find(({ types }) => types.includes(parentType));
   if (slot === undefined) throw new Error(`the type ${type} has no parent slot that takes a ${parentType}`);
   return slot;
 }

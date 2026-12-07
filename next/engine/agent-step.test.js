@@ -742,6 +742,7 @@ test('a carry to a type that lacks the section, or a create in a container the r
       'first: unknown section "Acceptance Criteria": the type\'s sections are \n',
     ],
     [[3, 'create:story', 'S-2', 'S-2 holds it'], 'first: the type story has no parent slot that takes a story\n'],
+    [[3, 'create:story', 'f-1', 'f-1 holds it'], "first: 'f-1' is not an item id\n"],
   ])) {
     const ctx = await triageFeature('triage_resolution');
     const before = documentOf(ctx, 'F-1');
