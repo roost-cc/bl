@@ -50,6 +50,7 @@ const EXCEPTIONS = new Map([
   // The replay adapter's start (adapters/replay.js) is async; the shared start of the programs is not (F-171 D4).
   ['commands/start.js start', "a different function named start: start.js's sync start, which startProcess calls"],
   ['commands/complete.js start', "a different function named start: start.js's sync start of bl-complete"],
+  ['commands/validate.js start', "a different function named start: start.js's sync start of bl-validate"],
 ]);
 
 const isFunction = (n) => /Function/.test(n.type);

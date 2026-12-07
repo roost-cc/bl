@@ -119,6 +119,18 @@ let lastMs = -1;
 let countInMs = 0;
 
 /**
+ * The fault of `history.keep_days` as the configuration gives it, or null: a
+ * value that is not a whole number of at least 1 is not set. `recorded`
+ * throws it, and `bl-validate` reports it (`history.md`, "Sweep").
+ * @param {unknown} keepDays
+ * @returns {string|null}
+ */
+export const keepDaysFault = (keepDays) =>
+  Number.isInteger(keepDays) && /** @type {number} */ (keepDays) >= 1
+    ? null
+    : 'backlog.yaml: history.keep_days is not set';
+
+/**
  * Run `fn` with recording on, for the backlog `backlogDir`.
  * @template T
  * @param {{ backlogDir: string, keepDays: unknown, bl: string[] }} recorder
@@ -162,9 +174,8 @@ export function recorded(argv, cwd, spawn) {
   if (!store) return spawn(undefined);
   const { recorder, items } = store;
   const { keepDays } = recorder;
-  if (!Number.isInteger(keepDays) || /** @type {number} */ (keepDays) < 1) {
-    throw new Error('backlog.yaml: history.keep_days is not set');
-  }
+  const unset = keepDaysFault(keepDays);
+  if (unset !== null) throw new Error(unset);
   const root = join(recorder.backlogDir, HISTORY_DIR);
   ownerOnlyDir(root);
   const { id, started } = nextId();
