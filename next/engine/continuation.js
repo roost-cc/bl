@@ -75,7 +75,7 @@ export async function wayOn(ctx, item, state, newestState, { repos, overrides = 
         'and if that host is gone for good, move the item with bl force',
     );
   }
-  const record = () => engineRecord(ctx, ctx.flowSet, readRecord(ctx, item.id));
+  const record = () => engineRecord(ctx, readRecord(ctx, item.id));
   const given = outcomeFor(newestState, arg);
   const logged = given === undefined ? {} : { outcome: given };
   switch (kind) {

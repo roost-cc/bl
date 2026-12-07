@@ -14,8 +14,6 @@ const flows = (edit = (/** @type {any} */ hold) => hold) => ({
   'story.yaml': {
     flows: {
       story: {
-        initial: 'draft',
-        statuses: { draft: {}, done: {} },
         entries: { run: { from: ['draft'], start: 'work' } },
         steps: {
           work: { success: 'hold', failure: 'stop' },

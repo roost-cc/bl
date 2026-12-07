@@ -93,6 +93,9 @@
  * still held, commits nothing, and suspends again; the line is printed again
  * only when it changed. When the stored run state is no longer the one the
  * process suspended at (a `bl force`), the process prints so and returns.
+ * A resumed invocation on a closed item throws `closedRefusal`'s message and
+ * writes nothing (D-768), so a `bl force` that closes the item of a suspended
+ * process wakes it (`open`) and ends it with that error.
  * Without `wake`, `runFlow` returns at the first suspend. While it holds the
  * item lock, `runFlow` keeps a SIGUSR2 listener that does nothing, so the
  * signal of `bl resume` (D-22) does not end a running step.
@@ -125,7 +128,7 @@ import { record as readRecord } from '../store/record.js';
 import { pullBacklog, reportPull } from '../store/sync.js';
 import { now, storeWrite } from '../store/write.js';
 import { arrowsFrom, previousOf } from './arrows.js';
-import { bindConditions, engineRecord, hasTerminal } from './conditions.js';
+import { bindConditions, closedRefusal, engineRecord, hasTerminal } from './conditions.js';
 import { outcomeFor, wayOn } from './continuation.js';
 import { OUTCOMES, STOP } from './flow-set.js';
 import { postConditions, statusGate, stepGate } from './gates.js';
@@ -356,6 +359,8 @@ export async function runFlow(
         const open = async () => {
           const stored = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
           if (stored.run !== run) return true;
+          // A closed item wakes the process, and the new invocation ends it (D-768).
+          if (closedRefusal(ctx, item.id, item.type, stored.status) !== undefined) return true;
           try {
             return !('held' in (await wayNow(ctx, item, stored, invocation)));
           } catch {
@@ -437,7 +442,7 @@ export async function entryRefusal(ctx, item, flow, name, stored, options) {
     return `the run state is ${run}; it starts only from ${accepted.join(', ')}`;
   }
   if (!from.includes(stored.status)) return `the status is ${stored.status}; it starts only from ${from.join(', ')}`;
-  const record = engineRecord(ctx, ctx.flowSet, readRecord(ctx, item.id));
+  const record = engineRecord(ctx, readRecord(ctx, item.id));
   const node = flow.nodes[start];
   const gated = await stepGate(ctx, record, node, null, options);
   if (gated.length > 0) return `the step gate of ${start} fails: ${texts(gated)}`;
@@ -520,7 +525,7 @@ async function invoke(
    * invocation has reached: a status gate after a return node sees the status
    * that the arrow into the return node set.
    */
-  const current = () => engineRecord(ctx, ctx.flowSet, { ...readRecord(ctx, id), status });
+  const current = () => engineRecord(ctx, { ...readRecord(ctx, id), status });
 
   // The checks below decide on what other clones pushed (F-153 D3). The item lock is held, and
   // the pull takes the backlog lock after it.
@@ -529,7 +534,13 @@ async function invoke(
   if (pull.state === 'unsafe') {
     throw new Error(`${id}: the pull of the backlog ${ctx.backlogDir} left its checkout unsafe; the flow does not run`);
   }
-  const reset = checkAgainstFlow(ctx.flowSet, type, /** @type {any} */ (readState(ctx, item)));
+  if (resume) {
+    // No flow goes on on a closed item (D-768): a `bl force` that closed it ends a suspended process.
+    // The check comes before the flow-change reset, so the process writes nothing.
+    const closed = closedRefusal(ctx, id, type, /** @type {any} */ (readState(ctx, item)).status);
+    if (closed !== undefined) throw new Error(closed);
+  }
+  const reset = checkAgainstFlow(ctx, type, /** @type {any} */ (readState(ctx, item)));
   if (reset !== null) {
     await flowCommit(`${id}: reset to the ${type} flow`, null, (w) => {
       w.state(id, reset.state);

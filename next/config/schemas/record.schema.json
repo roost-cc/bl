@@ -87,7 +87,7 @@
         "depth": { "type": "integer", "description": "The depth in the tree, with --tree." },
         "closed": {
           "type": "boolean",
-          "description": "True when the status is terminal for the item's type (statuses.md D-65); the engine sets it on each record that conditions read (F-139 Decision A5, `engineRecord`)."
+          "description": "True when the status is in the closed list of the item's type (items.md D-767); the engine sets it on each record that conditions read (F-139 Decision A5, `engineRecord`)."
         }
       },
       "required": [

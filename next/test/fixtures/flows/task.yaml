@@ -6,16 +6,6 @@
 
 flows:
   task:
-    initial: draft
-    statuses:
-      draft: {}
-      done: {}
-      superseded: {}
-
-    properties:
-      in_scope: 'status != "superseded"'
-      ready: 'status in ["draft"]' # a task runs from draft (bl refactor, 2026-11-18)
-
     entries:
       # bl run T-<n>: a bl-owned task, once its unit is merged (run_task is a defined step on
       # run_task_list; its step gates are in defined-steps.yaml).

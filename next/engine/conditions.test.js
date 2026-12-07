@@ -15,7 +15,7 @@ import { LOG, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
 import { signedText } from '../store/signatures.js';
 import { storeWrite } from '../store/write.js';
-import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { createItems, engineBacklog, setGraph, withItemDefinition } from '../test/helpers/engine-backlog.js';
 import { conflictedMerge, git, tempRepo } from '../test/helpers/git.js';
 import { withEnv } from '../test/helpers/env.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
@@ -23,7 +23,7 @@ import { noReplayPath, replayEnv } from '../test/helpers/replay.js';
 import { ALLOWED_SIGNERS_PATHS, blSign, editDocument, keyPair, signingBacklog } from '../test/helpers/signing.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { snapshot } from '../steps/worktrees.js';
-import { bindConditions, engineRecord, statusHas } from './conditions.js';
+import { bindConditions, closedRefusal, engineRecord, statusHas } from './conditions.js';
 
 const BOX = 'deliver/self_check/test_unit';
 
@@ -55,7 +55,7 @@ async function backlog(config) {
 test('engineRecord: closed for a story in done and superseded, not in in_progress; a crashed active reads interrupted', async () => {
   const ctx = await backlog();
   const read = recordReader(ctx);
-  const records = ['S-1', 'S-2', 'S-3'].map((id) => engineRecord(ctx, ctx.flowSet, read(id)));
+  const records = ['S-1', 'S-2', 'S-3'].map((id) => engineRecord(ctx, read(id)));
   assert.deepEqual(
     records.map(({ status, run, closed }) => ({ status, run, closed })),
     [
@@ -68,13 +68,13 @@ test('engineRecord: closed for a story in done and superseded, not in in_progres
 
   const held = holdLock(itemLockPath(ctx.backlogDir, 'S-3'));
   try {
-    assert.equal(engineRecord(ctx, ctx.flowSet, read('S-3')).run, `active: ${BOX}`, 'a live invocation');
+    assert.equal(engineRecord(ctx, read('S-3')).run, `active: ${BOX}`, 'a live invocation');
   } finally {
     held.release();
   }
 });
 
-test("statusHas: closed for the type's terminal statuses; started by the uTop story flow's expression; false for a property the flow leaves out and for a type with no flow", async () => {
+test("statusHas: closed for the type's closed list; started by the uTop story definition's expression; false for a property the definition leaves out", async () => {
   const ctx = await backlog();
   const read = recordReader(ctx);
   const [done, superseded, active] = ['S-1', 'S-2', 'S-3'].map(read);
@@ -84,18 +84,40 @@ test("statusHas: closed for the type's terminal statuses; started by the uTop st
   assert.equal(await has({ ...done, status: 'implemented' }, 'started'), true, 'a status in the expression');
   assert.equal(await has({ ...done, status: 'draft' }, 'started'), false);
   assert.equal(await has({ ...done, status: 'draft' }, 'in_scope'), true);
-  assert.equal(await has(active, 'approved'), false, 'the story flow has no approved property');
+  assert.equal(await has(active, 'approved'), false, 'the story definition has no approved property');
   assert.equal(await has(active, 'constructor'), false, 'a name of Object.prototype');
-  for (const property of ['closed', 'started']) {
-    assert.equal(await has({ ...done, type: 'no_flow' }, property), false, `no flow: ${property}`);
-  }
+});
+
+test('engineRecord and statusHas read closed and the properties from the item definition of a type with no flow', async () => {
+  const base = await backlog();
+  const { task: _, ...flows } = base.flowSet.flows;
+  const ctx = { ...base, flowSet: { ...base.flowSet, flows } };
+  const read = recordReader(ctx);
+  // T-1 is draft, T-2 done; uTop's task definition gives ready to draft only.
+  const [draft, done] = ['T-1', 'T-2'].map(read);
+  assert.deepEqual(
+    [draft, done].map((r) => engineRecord(ctx, r).closed),
+    [false, true],
+  );
+  const has = (/** @type {any} */ record, /** @type {string} */ property) => statusHas(ctx, record, property);
+  assert.deepEqual(await Promise.all([draft, done].map((r) => has(r, 'closed'))), [false, true]);
+  assert.deepEqual(await Promise.all([draft, done].map((r) => has(r, 'ready'))), [true, false]);
+  assert.equal(await has(draft, 'started'), false, 'the task definition has no started property');
+});
+
+test('closedRefusal gives the one message for a closed status of the type, and undefined for an open one (D-768)', () => {
+  const ctx = engineBacklog({});
+  assert.equal(
+    closedRefusal(ctx, 'S-1', 'story', 'superseded'),
+    'S-1 is closed (status superseded); no flow runs on a closed item; bl force S-1 /status <open status> reopens it',
+  );
+  assert.equal(closedRefusal(ctx, 'S-1', 'story', 'in_progress'), undefined);
 });
 
 test('statusHas evaluates a property that reads closed, item(item_id) or a shop predicate as of the status it is given', async () => {
   const base = await backlog(
     ['repos: {}', 'plugin_registry:', '  predicates:', `    status_is: 'test {{status}} = {{args.0}}'`, ''].join('\n'),
   );
-  const story = base.flowSet.flows.story;
   const properties = {
     open: '!closed',
     item_status: 'item(item_id).status == status',
@@ -103,13 +125,10 @@ test('statusHas evaluates a property that reads closed, item(item_id) or a shop 
     item_run: 'item(item_id).run == "idle"',
     predicate_status: 'predicates.status_is(status)',
   };
-  const ctx = {
-    ...base,
-    flowSet: { ...base.flowSet, flows: { ...base.flowSet.flows, story: { ...story, properties } } },
-  };
+  const ctx = withItemDefinition(base, 'story', (story) => ({ ...story, properties }));
   const read = recordReader(ctx);
   // S-1 is done in the store; each input class asks as of draft and as of done.
-  const inputs = { recordReader: read('S-1'), engineRecord: engineRecord(ctx, ctx.flowSet, read('S-1')) };
+  const inputs = { recordReader: read('S-1'), engineRecord: engineRecord(ctx, read('S-1')) };
   for (const [name, record] of Object.entries(inputs)) {
     for (const [status, open] of [
       ['draft', true],
@@ -126,7 +145,7 @@ test('statusHas evaluates a property that reads closed, item(item_id) or a shop 
 
 test('the records of item(id) and children(type) carry closed and the run state as bl reads it', async () => {
   const ctx = await backlog();
-  const feature = engineRecord(ctx, ctx.flowSet, recordReader(ctx)('F-1'));
+  const feature = engineRecord(ctx, recordReader(ctx)('F-1'));
   const conditions = bindConditions(ctx, 'F-1');
   assert.equal(await conditions.evaluate('item("S-3").run', feature), `interrupted: ${BOX}`);
   assert.equal(await conditions.evaluate('item("S-2").closed', feature), true);
@@ -140,7 +159,7 @@ test('the records of item(id) and children(type) carry closed and the run state 
   ]);
   assert.deepEqual(await conditions.evaluate('children("task").map(c, c.item_id)', feature), ['T-1']);
   assert.equal(await conditions.evaluate('children("task").all(c, c.closed)', feature), false);
-  const story = engineRecord(ctx, ctx.flowSet, recordReader(ctx)('S-1'));
+  const story = engineRecord(ctx, recordReader(ctx)('S-1'));
   assert.equal(await bindConditions(ctx, 'S-1').evaluate('children("task").all(c, c.closed)', story), true);
   assert.deepEqual(await bindConditions(ctx, 'S-2').evaluate('children("task")', story), []);
 });
@@ -149,8 +168,8 @@ test('item(id) of the item whose flow runs gives its current record, from its ow
   const ctx = await backlog();
   const read = recordReader(ctx);
   // S-3's invocation has reached done; its committed status is in_progress.
-  const current = engineRecord(ctx, ctx.flowSet, { ...read('S-3'), status: 'done' });
-  const feature = engineRecord(ctx, ctx.flowSet, read('F-1'));
+  const current = engineRecord(ctx, { ...read('S-3'), status: 'done' });
+  const feature = engineRecord(ctx, read('F-1'));
   for (const [what, id, record] of [
     ['its own conditions', 'S-3', current],
     ['a dependency entry of another item', 'F-1', feature],
@@ -177,7 +196,7 @@ test('item(id) of the item whose flow runs gives its current record, from its ow
 
 test('has_terminal() is true when the process can open the terminal, and false when it cannot', async () => {
   const ctx = await backlog();
-  const story = engineRecord(ctx, ctx.flowSet, recordReader(ctx)('S-1'));
+  const story = engineRecord(ctx, recordReader(ctx)('S-1'));
   const tty = join(mkTempDir('bl-tty-'), 'tty');
   writeFileSync(tty, '');
   assert.equal(await bindConditions(ctx, 'S-1', { tty }).evaluate('has_terminal()', story), true);
@@ -186,13 +205,13 @@ test('has_terminal() is true when the process can open the terminal, and false w
 
 test('has_terminal() is false with tty null, the terminal of a bl-child process (F-184 D1)', async () => {
   const ctx = await backlog();
-  const story = engineRecord(ctx, ctx.flowSet, recordReader(ctx)('S-1'));
+  const story = engineRecord(ctx, recordReader(ctx)('S-1'));
   assert.equal(await bindConditions(ctx, 'S-1', { tty: null }).evaluate('has_terminal()', story), false);
 });
 
 test('worktree_clean() and worktree_unchanged() read the repo contexts and the snapshot (F-141 D6)', async () => {
   const ctx = await backlog();
-  const story = engineRecord(ctx, ctx.flowSet, recordReader(ctx)('S-1'));
+  const story = engineRecord(ctx, recordReader(ctx)('S-1'));
   const repos = [tempRepo('a'), tempRepo('b')];
   const before = snapshot(repos);
   const conditions = bindConditions(ctx, 'S-1', { repos, snapshot: before });
@@ -213,7 +232,7 @@ test("conflict_free() reads joined from the item's state.json and checks the rep
   const ctx = await backlog();
   const { repo, cwd, joined } = conflictedMerge('a');
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle', joined } }]);
-  const story = engineRecord(ctx, ctx.flowSet, recordReader(ctx)(id));
+  const story = engineRecord(ctx, recordReader(ctx)(id));
   const conflictFree = () => bindConditions(ctx, id, { repos: [repo] }).evaluate('conflict_free()', story);
   assert.equal(await conflictFree(), false, 'a conflicted merge in progress');
   // The conflict in `a` hides no later repo's missing entry.
@@ -233,7 +252,7 @@ test("conflict_free() reads joined from the item's state.json and checks the rep
 
 test("has_capacity() is true when an entry of the box's agents has capacity, through its adapter (F-141 D7)", async () => {
   const ctx = await backlog();
-  const story = engineRecord(ctx, ctx.flowSet, recordReader(ctx)('S-1'));
+  const story = engineRecord(ctx, recordReader(ctx)('S-1'));
   const available = join(mkTempDir('bl-capacity-'), 'script.yaml');
   writeFileSync(available, 'entries: []\n');
   const none = join(mkTempDir('bl-capacity-'), 'script.yaml');
@@ -250,7 +269,7 @@ test("has_capacity() is true when an entry of the box's agents has capacity, thr
 
 test('an absent key, an unbound function, and an unknown item throw an error that names the expression', async () => {
   const ctx = await backlog();
-  const story = engineRecord(ctx, ctx.flowSet, recordReader(ctx)('S-1'));
+  const story = engineRecord(ctx, recordReader(ctx)('S-1'));
   const conditions = bindConditions(ctx, 'S-1');
   for (const [expr, message] of [
     ['attributes.owner == "bl"', 'No such key: owner'],
@@ -284,7 +303,7 @@ async function signedStory() {
   });
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle' } }]);
   const check = (/** @type {string} */ expr) =>
-    bindConditions(ctx, id).evaluate(expr, engineRecord(ctx, ctx.flowSet, recordReader(ctx)(id)));
+    bindConditions(ctx, id).evaluate(expr, engineRecord(ctx, recordReader(ctx)(id)));
   return { ctx, id, check };
 }
 
@@ -445,7 +464,7 @@ async function predicateBacklog() {
   const ctx = engineBacklog({}, PREDICATES);
   writeFileSync(join(ctx.backlogDir, 'README.md'), 'a widget\n');
   await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
-  return { ctx, story: engineRecord(ctx, ctx.flowSet, recordReader(ctx)('S-1')) };
+  return { ctx, story: engineRecord(ctx, recordReader(ctx)('S-1')) };
 }
 
 test('a shop predicate runs its command in the backlog root: true at exit 0, false at exit 1, and by its exit_codes', async () => {

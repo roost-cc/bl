@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture, storeContext } from '../test/helpers/config-fixture.js';
+import { fixture, itemStatusLines, storeContext } from '../test/helpers/config-fixture.js';
 import { checkAttributes, checkState, jsonText, parseJson, readAttributes, readState } from './item-json.js';
 import { itemDefinition, itemDir } from './items.js';
 
 const STORY = [
   'dir: stories',
+  itemStatusLines('story').trimEnd(),
   'attributes:',
   '  - name: category',
   '    schema: { enum: [feature, bug, chore] }',
@@ -249,7 +250,7 @@ test('checkAttributes_with_unknown_format_gives_a_fault_or_config_load_refuses_i
   for (const [name, schema, message] of UNCOMPILED_SCHEMAS) {
     const dirs = fixture({
       'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n',
-      'backlog/config/items/story.yaml': `dir: stories\nattributes:\n  - name: due\n    schema: ${schema}\n`,
+      'backlog/config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}attributes:\n  - name: due\n    schema: ${schema}\n`,
       'backlog/stories/S1-one/index.md': '# One\n',
       'backlog/stories/S1-one/attributes.json': '{ "due": "2026-01-01" }\n',
     });

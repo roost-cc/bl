@@ -6,18 +6,20 @@
  *     stored `active: <box>` of this host whose item lock no process holds is
  *     `interrupted: <box>` (D-3, D-50). The lock is local, so an `active` of
  *     another host reads as stored (D-4).
- *   - `checkAgainstFlow(flowSet, type, state)` finds what the stored state
- *     names that the current flow no longer has, and gives the reset state and
- *     its `reset` log entry (D-46, Decision A3). It is pure: the runner writes
- *     the reset, under the item lock, before an invocation starts.
+ *   - `checkAgainstFlow(ctx, type, state)` finds what the stored state names
+ *     that the type's statuses (`statusesOf`) or its current flow no longer
+ *     have, and gives the reset state and its `reset` log entry (D-46,
+ *     Decision A3). It writes nothing: the runner writes the reset, under the
+ *     item lock, before an invocation starts.
  */
 
 import { hostname } from 'os';
 import STATE_SCHEMA from '../config/schemas/state.schema.json' with { type: 'json' };
 import { holderOf } from '../lib/kernel-lock.js';
 import { itemLockPath } from '../lib/lock.js';
+import { statusesOf } from '../store/items.js';
 
-/** @typedef {import('./flow-set.js').FlowSet} FlowSet */
+/** @typedef {import('./conditions.js').EngineContext} EngineContext */
 
 /**
  * @typedef {object} State  an item's `state.json` (`config/schemas/state.schema.json`)
@@ -106,21 +108,22 @@ export function lockedRunState(state) {
 
 /**
  * The flow-change reset of an item of the type `type` (D-46), or `null` when
- * everything its stored state names exists in the type's flat flow: the
- * status; the node of `active`, `waiting` or `gated before`; the `to` status
- * of `gated`, the arrow that `held` names, and that arrow's `status`, which
- * must be `to`; the node of `next`. Otherwise the state becomes `idle` with
- * no `next`, `held` or `host`, the status stays or, when it is gone, becomes
- * the type's `initial`, and every field that the runner does not own stays
- * (`keptFields`).
- * @param {FlowSet} flowSet
+ * everything its stored state names exists: the status and the `to` status
+ * of `gated` among the type's statuses (`statusesOf`); in the type's flat
+ * flow, the node of `active`, `waiting` or `gated before`, the arrow that
+ * `held` names, and that arrow's `status`, which must be `to`; the node of
+ * `next`. Otherwise the state becomes `idle` with no `next`, `held` or
+ * `host`, the status stays or, when it is gone, becomes the type's `initial`,
+ * and every field that the runner does not own stays (`keptFields`).
+ * @param {EngineContext} ctx
  * @param {string} type  an item type that has a flow
  * @param {State} state  the item's stored state
  * @returns {Reset|null}
  */
-export function checkAgainstFlow(flowSet, type, state) {
-  const flow = flowSet.flows[type];
-  const hasStatus = (/** @type {string} */ status) => Object.hasOwn(flow.statuses, status);
+export function checkAgainstFlow(ctx, type, state) {
+  const flow = ctx.flowSet.flows[type];
+  const statuses = statusesOf(ctx, type);
+  const hasStatus = (/** @type {string} */ status) => statuses.all.includes(status);
   const hasNode = (/** @type {string} */ id) => Object.hasOwn(flow.nodes, id);
   /** @type {string[]} */
   const gone = [];
@@ -139,7 +142,7 @@ export function checkAgainstFlow(flowSet, type, state) {
   if (state.next !== undefined && !hasNode(state.next)) gone.push(`the box '${state.next}'`);
   if (gone.length === 0) return null;
 
-  const status = hasStatus(state.status) ? state.status : flow.initial;
+  const status = hasStatus(state.status) ? state.status : statuses.initial;
   return {
     state: { status, run: 'idle', ...keptFields(state) },
     entry: {

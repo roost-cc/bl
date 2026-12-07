@@ -181,6 +181,23 @@ test('an item that fails its checks stops sync --commit with exit 1, one line pe
   assert.equal(head(ctx.backlogDir, 'origin/main'), before, 'nothing is pushed');
 });
 
+test('a hand-edited state.json whose status the item definition does not give stops sync --commit with a status finding (F-191 D3)', async () => {
+  const { ctx, ids } = await backlog();
+  const [id] = ids;
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json'), '{ "status": "finished", "run": "idle" }\n');
+  const before = head(ctx.backlogDir);
+  const out = await blNextOn(ctx, ['sync', '--commit', '-m', 'broken', '--item', id]);
+  assert.equal(out.status, 1, out.stderr);
+  assert.match(
+    out.stderr,
+    new RegExp(
+      `\\n {2}${id} state\\.json: status at /status: 'finished' is not a status of the item type 'story'$`,
+      'm',
+    ),
+  );
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
 test('-m, --item or --path without --commit, --commit without a message or an item, and a --path inside an item are usage errors', async () => {
   const { ctx, ids } = await backlog();
   const [id] = ids;

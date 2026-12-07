@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, symlinkSync
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
-import { fixture, storeContext } from '../test/helpers/config-fixture.js';
+import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
 import { _hooks } from '../lib/atomic-write.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
@@ -20,6 +20,7 @@ import { StoreCheckError, storeWrite } from './write.js';
 
 const STORY = [
   'dir: stories',
+  itemStatusLines('story').trimEnd(),
   'sections:',
   '  - name: Summary',
   '    required: true',
@@ -61,7 +62,7 @@ function backlog(files = {}) {
   const all = {
     'backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n  T: task\n',
     'config/items/story.yaml': STORY,
-    'config/items/task.yaml': 'dir: tasks\n',
+    'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}`,
     '.gitignore': '.bl/\n',
     ...storyFiles('stories/S1-one', 'One'),
     ...storyFiles('stories/S2-two', 'Two'),
@@ -380,7 +381,7 @@ test('an error in fn, such as an unknown item or section, ends the write before 
 test('w.state and w.attributes that pass their checks commit the files, as two-space JSON', async () => {
   const ctx = backlog({ 'stories/S1-one/state.json': '{ "status": "draft", "run": "idle" }\n' });
   await storeWrite(ctx, { message: 'm' }, (w) => {
-    w.state('S-1', { status: 'review', run: 'active: review', counters: { rounds: { value: 1, threshold: 3 } } });
+    w.state('S-1', { status: 'in_review', run: 'active: review', counters: { rounds: { value: 1, threshold: 3 } } });
     w.attributes('S-1', { category: 'bug' });
     w.attributes('S-2', { category: 'chore' });
   });
@@ -391,7 +392,7 @@ test('w.state and w.attributes that pass their checks commit the files, as two-s
   ]);
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%B'), 'm\n\nBl-Item: S-1\nBl-Item: S-2');
   assert.deepEqual(JSON.parse(read(ctx, 'stories/S1-one/state.json')), {
-    status: 'review',
+    status: 'in_review',
     run: 'active: review',
     counters: { rounds: { value: 1, threshold: 3 } },
   });
@@ -406,7 +407,7 @@ test('a w.state or w.attributes that fails its check changes no file and makes n
   await assert.rejects(
     storeWrite(ctx, { message: 'm' }, (w) => {
       w.set('S-1', 'Summary', 'Changed.');
-      w.state('S-1', { status: 'review', run: 'interrupted: review' });
+      w.state('S-1', { status: 'in_review', run: 'interrupted: review' });
       w.attributes('S-2', { category: 'fix', owner: 'alice' });
     }),
     (error) => {
@@ -424,6 +425,31 @@ test('a w.state or w.attributes that fails its check changes no file and makes n
     },
   );
   assert.equal(read(ctx, S1), doc('One'));
+  assert.equal(read(ctx, 'stories/S1-one/state.json'), state);
+  assert.equal(head(ctx), before);
+  assert.deepEqual(status(ctx), []);
+});
+
+test("a w.state whose status is not one of the type's statuses is a status finding, and changes no file", async () => {
+  const state = '{ "status": "draft", "run": "idle" }\n';
+  const ctx = backlog({ 'stories/S1-one/state.json': state });
+  const before = head(ctx);
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.state('S-1', { status: 'finished', run: 'idle' })),
+    (error) => {
+      assert.ok(error instanceof StoreCheckError);
+      assert.deepEqual(error.findings, [
+        {
+          item: 'S-1',
+          file: 'state.json',
+          rule: 'status',
+          path: '/status',
+          message: "'finished' is not a status of the item type 'story'",
+        },
+      ]);
+      return true;
+    },
+  );
   assert.equal(read(ctx, 'stories/S1-one/state.json'), state);
   assert.equal(head(ctx), before);
   assert.deepEqual(status(ctx), []);
@@ -1148,7 +1174,7 @@ const FENCE = '```';
  */
 function taskBacklog() {
   const ctx = backlog({
-    'config/items/task.yaml': 'dir: tasks\nsections:\n  - name: Task List\n',
+    'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}sections:\n  - name: Task List\n`,
     [T1]: '# Deploy\n\n## Task List\n\n- [ ] `true`\n',
     'tasks/T1-deploy/state.json': '{ "status": "draft", "run": "idle" }\n',
     'tasks/T1-deploy/attributes.json': '{}\n',
@@ -1311,8 +1337,8 @@ const GRAPH_FILES = {
     '  - { name: epics, types: [epic], min: 0, max: 2 }',
     '',
   ].join('\n')}`,
-  'config/items/feature.yaml': 'dir: features\n',
-  'config/items/epic.yaml': 'dir: epics\n',
+  'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}`,
+  'config/items/epic.yaml': `dir: epics\n${OPEN_CLOSED_LINES}`,
   'features/F1-one/index.md': '# One\n',
   'features/F2-two/index.md': '# Two\n',
   'epics/E1-one/index.md': '# One\n',
@@ -1534,13 +1560,14 @@ const RULE_FILES = {
   ...GRAPH_FILES,
   'config/items/feature.yaml': [
     'dir: features',
+    itemStatusLines('feature').trimEnd(),
     'parents:',
     '  - { name: epic, types: [epic], min: 0, max: 1 }',
     'child_limits:',
     '  - { types: [story], max: 1 }',
     '',
   ].join('\n'),
-  'config/items/epic.yaml': 'dir: epics\nparents:\n  - { name: within, types: [feature], min: 1, max: 1 }\n',
+  'config/items/epic.yaml': `dir: epics\n${OPEN_CLOSED_LINES}parents:\n  - { name: within, types: [feature], min: 1, max: 1 }\n`,
 };
 
 /**
@@ -1619,7 +1646,7 @@ test('containment entries that keep every rule pass, with a Bl-Item for each key
 });
 
 test('a w.create of a type with a min: 1 slot is refused unless the same write sets that slot', async () => {
-  const create = (w) => w.create('epic', 'Three', { state: DRAFT, by: 'operator' });
+  const create = (w) => w.create('epic', 'Three', { state: { status: 'open', run: 'idle' }, by: 'operator' });
   await refused({}, create, [['E-3', 'slot-count']]);
   const ctx = backlog(RULE_FILES);
   const id = await storeWrite(ctx, { message: 'm' }, (w) => {

@@ -1,6 +1,7 @@
 // A committed backlog for the tests of `bl findings` and `bl defer` (F-142 D3): feature F-1 with a
 // Deferred section and the findings `FINDINGS` in its findings.json, story S-1 in F-1, loose story
 // S-2, and the `findings` and `defer` lines of `commands.yaml`.
+import { itemStatusLines } from './config-fixture.js';
 import { createItems, engineBacklog, setGraph } from './engine-backlog.js';
 import { storeWrite } from '../../store/write.js';
 
@@ -31,7 +32,7 @@ export const FINDINGS = Object.freeze([
  */
 export async function findingsBacklog() {
   const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
-    'config/items/feature.yaml': 'dir: features\nsections:\n  - { name: Deferred, initial: None. }\n',
+    'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}sections:\n  - { name: Deferred, initial: None. }\n`,
     'config/commands.yaml': COMMANDS,
   });
   const idle = { status: 'draft', run: 'idle' };

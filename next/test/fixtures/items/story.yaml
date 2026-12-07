@@ -1,0 +1,67 @@
+type: story
+initial: draft
+statuses:
+  open:
+    [draft, refined, in_progress, implemented, ready_for_review, in_review, changes_requested, ready_for_merge, merged]
+  closed: [done, superseded]
+properties: # statuses.md, "Statuses in the default configuration"; closed is the closed list
+  # The story has no `approved` status, so it has no `approved` property (it matches no status).
+  # started: work has begun and is not over, so done does not have it (operator, 2026-11-18).
+  in_scope: 'status != "superseded"'
+  ready: 'status in ["refined"]'
+  started: 'status in ["in_progress", "implemented", "ready_for_review", "in_review", "changes_requested", "ready_for_merge", "merged"]'
+parents:
+  - name: unit
+    types: [feature, batch]
+    min: 0 # none = a loose story, which is its own work unit
+    max: 1
+attributes:
+  - name: points
+    schema: { type: integer, minimum: 0 }
+    required: true
+  - name: effort
+    schema: { enum: [low, medium, high] }
+  - name: category
+    schema: { enum: [feature, bug, chore] }
+    # the seed's values (items.md, "Story category", 2026-11-20)
+sections:
+  - name: Summary
+    purpose: |
+      One paragraph: what this story delivers, as the user sees it.
+    required: true
+  - name: Justification
+    purpose: |
+      Why do this now, for prioritization: what it unblocks, or which goal or theme it moves
+      forward. For example "unblocks F-123, email management" or "moves this year's
+      self-service theme forward".
+  - name: Acceptance Criteria
+    purpose: |
+      Observable, testable conditions for done, one checkbox each.
+    required: true
+  - name: Design Notes
+    purpose: |
+      Choices made for this story, with what was not chosen and why: UI and UX notes,
+      wireframe references. `N/A` if there are none.
+  - name: Implementation Plan
+    purpose: |
+      Numbered steps for the implementing agent, each `<step> → verify: <check>`.
+  - name: Dependencies
+    purpose: |
+      What must happen first, in plain words. The dependency graph holds the gates; this
+      section explains them.
+    initial: 'None.'
+  - name: Deferred
+    purpose: |
+      Follow-up code work found and not done here, one bullet each, with no size. Small work is
+      done in the session. A record goes under Notes; work for the operator is a task. Triage
+      settles each bullet after the merge.
+    initial: 'None.'
+  - name: Notes
+    purpose: |
+      Facts found while working: ad-hoc fixes, links, decisions made on the way.
+    initial: 'None.'
+  - name: Escalation
+    purpose: |
+      Why the flow waits for the operator, and the question to answer. `None.` when nothing
+      waits: implement's step gate requires it.
+    initial: 'None.'

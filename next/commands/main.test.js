@@ -13,6 +13,7 @@ import {
   ALERTS,
   ALERTS_PATH,
   BACKLOG_PATH,
+  itemStatusLines,
   TEMPLATES,
   TEMPLATES_PATH,
   withRequiredKeys,
@@ -296,15 +297,17 @@ test('bl-next fails with the inner message when a {{#bl}} command fails', async 
   assert.equal(stdout, '');
 });
 
+/** The story's item definition, which a flow's statuses come from (F-191 D2). */
+const STORY_ITEM = { 'backlog/config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}` };
+
 test('bl-next exits 1 on two entry options with one dest, at the second, and runs no command', async () => {
   const files = {
     'backlog/backlog.yaml': BACKLOG,
     'backlog/config/commands.yaml': FIXTURE_COMMANDS,
+    ...STORY_ITEM,
     'backlog/config/flows/story.yaml': [
       'flows:',
       '  story:',
-      '    initial: draft',
-      '    statuses: { draft: {} }',
       '    entries:',
       "      fix: { from: [draft], start: work, args: { '--a': { dest: shared }, '--b': { dest: shared } } }",
       '    steps:',
@@ -325,15 +328,10 @@ test('bl-next exits 1 on a flow set with a missing arrow, with the fault on stde
   const files = {
     'backlog/backlog.yaml': BACKLOG,
     'backlog/config/commands.yaml': FIXTURE_COMMANDS,
-    'backlog/config/flows/story.yaml': [
-      'flows:',
-      '  story:',
-      '    initial: draft',
-      '    statuses: { draft: {} }',
-      '    steps:',
-      '      work: { success: stop }',
-      '',
-    ].join('\n'),
+    ...STORY_ITEM,
+    'backlog/config/flows/story.yaml': ['flows:', '  story:', '    steps:', '      work: { success: stop }', ''].join(
+      '\n',
+    ),
   };
   const { status, stdout, stderr } = await runBlNext(files, { bin: WITH_FIXTURE_OPS, argv: ['story', 'S-1'] });
   assert.equal(
@@ -567,6 +565,7 @@ const BURNUP_FILES = {
 `,
   'config/items/story.yaml': [
     'dir: stories',
+    itemStatusLines('story').trimEnd(),
     'parents:',
     '  - { name: unit, types: [feature], min: 0, max: 1 }',
     'attributes:',
@@ -595,7 +594,7 @@ test('bl-next burnup with the uTop line and view prints a line per day; --json g
   });
   await withEnv({ GIT_COMMITTER_DATE: '2026-03-02T09:00:00Z' }, () =>
     storeWrite(ctx, { message: 'refine: S-1', trailers: ['Bl-Flow: story'] }, (w) =>
-      w.state('S-1', { status: 'in_refinement', run: 'idle' }),
+      w.state('S-1', { status: 'in_review', run: 'idle' }),
     ),
   );
   const run = (/** @type {string[]} */ argv) =>
@@ -605,7 +604,7 @@ test('bl-next burnup with the uTop line and view prints a line per day; --json g
   assert.equal(text.status, 0);
   assert.equal(
     text.stdout,
-    ['Date        Points', '2026-03-01  draft: 8', '2026-03-02  in_refinement: 3, draft: 5', ''].join('\n'),
+    ['Date        Points', '2026-03-01  draft: 8', '2026-03-02  in_review: 3, draft: 5', ''].join('\n'),
   );
   const json = await run(['--json']);
   assert.equal(json.stderr, '');
@@ -616,7 +615,7 @@ test('bl-next burnup with the uTop line and view prints a line per day; --json g
       .map((line) => JSON.parse(line)),
     [
       { date: '2026-03-01', by_status: { draft: 8 } },
-      { date: '2026-03-02', by_status: { draft: 5, in_refinement: 3 } },
+      { date: '2026-03-02', by_status: { draft: 5, in_review: 3 } },
     ],
   );
 });
@@ -709,7 +708,7 @@ burnup-chart:
 progress:
   columns:
     - { field: 'by_status.?draft.orValue(0)', header: Draft, justify: right, truncate: false }
-    - { field: 'by_status.?in_refinement.orValue(0)', header: Refining, justify: right, truncate: false }
+    - { field: 'by_status.?in_review.orValue(0)', header: Reviewing, justify: right, truncate: false }
 cost:
   columns:
     - { field: item_id, header: ID, justify: left, truncate: false }
@@ -756,7 +755,7 @@ test('bl-next report writes a page of a burnup chart, a progress table and a cos
   });
   await withEnv({ GIT_COMMITTER_DATE: '2026-03-02T09:00:00Z' }, () =>
     storeWrite(ctx, { message: 'refine: S-1', trailers: ['Bl-Flow: story'] }, (w) =>
-      w.state('S-1', { status: 'in_refinement', run: 'idle' }),
+      w.state('S-1', { status: 'in_review', run: 'idle' }),
     ),
   );
   const run = (/** @type {string[]} */ argv) =>
@@ -775,7 +774,7 @@ test('bl-next report writes a page of a burnup chart, a progress table and a cos
   assert.ok(chart, page);
   assert.deepEqual(JSON.parse(chart[1]), [
     { date: '2026-03-01', by_status: { draft: 8 } },
-    { date: '2026-03-02', by_status: { draft: 5, in_refinement: 3 } },
+    { date: '2026-03-02', by_status: { draft: 5, in_review: 3 } },
   ]);
   const progress = page.split('\n').filter((line) => /^\|\s*\d/.test(line) && !line.includes('S-'));
   assert.deepEqual(
@@ -827,15 +826,8 @@ const SHOP = `${BACKLOG}plugin_registry: { steps: { tag_release: { command: 'tag
 const shopFiles = (/** @type {string} */ box) => ({
   'backlog/backlog.yaml': SHOP,
   'backlog/config/commands.yaml': `${FIXTURE_COMMANDS}catalogue:\n  op: catalogue\n  help: list the steps\n`,
-  'backlog/config/flows/story.yaml': [
-    'flows:',
-    '  story:',
-    '    initial: draft',
-    '    statuses: { draft: {} }',
-    '    steps:',
-    `      tag: ${box}`,
-    '',
-  ].join('\n'),
+  ...STORY_ITEM,
+  'backlog/config/flows/story.yaml': ['flows:', '  story:', '    steps:', `      tag: ${box}`, ''].join('\n'),
 });
 
 const ARROWS = 'success: stop, failure: stop';
@@ -911,6 +903,7 @@ test('bl-next exits 1 on a rank box when backlog.yaml has no graph of the engine
   const files = {
     'backlog/backlog.yaml': BACKLOG,
     'backlog/config/commands.yaml': ENTRIES,
+    ...STORY_ITEM,
     'backlog/config/flows/story.yaml': shopFiles('{ use: rank, with: { at: last }, success: stop }')[
       'backlog/config/flows/story.yaml'
     ],
@@ -946,6 +939,7 @@ const REPLAY_AGENTS = 'replay: { adapter: replay }\nreplay-x: { adapter: replay,
 const sessionBoxFiles = (box, agents = REPLAY_AGENTS) => ({
   'backlog/backlog.yaml': BACKLOG,
   'backlog/config/commands.yaml': ENTRIES,
+  ...STORY_ITEM,
   'backlog/config/flows/story.yaml': shopFiles(box)['backlog/config/flows/story.yaml'],
   'backlog/config/agents.yaml': agents,
   'backlog/config/prompts/work.md': 'Work {{item_id}}\n',

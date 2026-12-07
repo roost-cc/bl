@@ -15,6 +15,7 @@ import { existingItem } from '../store/items.js';
 import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
 import { STEPS } from '../steps/index.js';
+import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { BACKLOG_YAML, setGraph } from '../test/helpers/engine-backlog.js';
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
@@ -32,6 +33,7 @@ const CATALOGUE = Object.freeze({ ...UTOP_STEPS, ...STEPS });
 /** The task definition of the seed (F-145): an owner, and the sections of a task. */
 const TASK = [
   'dir: tasks',
+  itemStatusLines('task').trimEnd(),
   'parents:',
   '  - { name: parent, types: [feature, story], min: 0, max: 1 }',
   'sections:',

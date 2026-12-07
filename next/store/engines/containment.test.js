@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkValue } from '../../config/check.js';
-import { fixture, storeContext } from '../../test/helpers/config-fixture.js';
+import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../../test/helpers/config-fixture.js';
 import { canonical, changed, check, empty, kind, merge, names, schema } from './containment.js';
 
 /**
@@ -14,13 +14,14 @@ function context() {
     'backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n  F: feature\n  E: epic\n',
     'config/items/story.yaml': [
       'dir: stories',
+      itemStatusLines('story').trimEnd(),
       'parents:',
       '  - { name: unit, types: [feature], min: 0, max: 1 }',
       '  - { name: epics, types: [epic], min: 0, max: 2 }',
       '',
     ].join('\n'),
-    'config/items/feature.yaml': 'dir: features\nchild_limits:\n  - { types: [story], max: 2 }\n',
-    'config/items/epic.yaml': 'dir: epics\nparents:\n  - { name: within, types: [feature], min: 1, max: 1 }\n',
+    'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}child_limits:\n  - { types: [story], max: 2 }\n`,
+    'config/items/epic.yaml': `dir: epics\n${OPEN_CLOSED_LINES}parents:\n  - { name: within, types: [feature], min: 1, max: 1 }\n`,
   };
   const dirs = fixture(Object.fromEntries(Object.entries(files).map(([path, text]) => [`backlog/${path}`, text])));
   return storeContext(dirs);

@@ -33,10 +33,9 @@
 
 import { watch } from 'fs';
 import { basename, dirname, resolve } from 'path';
-import { celEnvironment } from '../config/cel.js';
+import { celEnvironment, celNodes } from '../config/cel.js';
 import { gitOut } from '../lib/child.js';
 import { capacityOf } from '../steps/capacity.js';
-import { celNodes } from './derive.js';
 
 /**
  * @typedef {import('./conditions.js').EngineContext} EngineContext

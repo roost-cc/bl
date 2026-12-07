@@ -1,18 +1,22 @@
 /**
  * The `items` configuration kind and `id_prefixes` (F-137 D9 item 1): the
  * item definitions and the prefix-to-type map through the frozen
- * configuration, and the faults of their schemas.
+ * configuration, and the faults of their schemas, with the statuses of
+ * F-191 D1.
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { faultLines, fixture, load } from '../test/helpers/config-fixture.js';
+import { parse } from 'yaml';
+import { faultLines, fixture, fixtureText, itemStatusLines, load } from '../test/helpers/config-fixture.js';
 
 const BACKLOG = 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n  F: feature\n';
 
+const STORY_STATUSES = itemStatusLines('story');
+
 const STORY = `type: story
 dir: stories
-sections:
+${STORY_STATUSES}sections:
   - name: Summary
     purpose: |
       One paragraph: what this story delivers.
@@ -25,7 +29,7 @@ attributes:
     required: true
 `;
 
-const FEATURE = 'dir: features\nsections:\n  - name: Goal\n    required: true\n';
+const FEATURE = `dir: features\n${itemStatusLines('feature')}sections:\n  - name: Goal\n    required: true\n`;
 
 test('the item definitions come through file(items, <name>.yaml), id_prefixes through scope(null)', () => {
   const config = load(
@@ -38,6 +42,7 @@ test('the item definitions come through file(items, <name>.yaml), id_prefixes th
   assert.deepEqual(config.file('items', 'story.yaml'), {
     type: 'story',
     dir: 'stories',
+    ...parse(STORY_STATUSES),
     sections: [
       { name: 'Summary', purpose: 'One paragraph: what this story delivers.\n', required: true },
       { name: 'Notes', initial: 'None.' },
@@ -46,6 +51,7 @@ test('the item definitions come through file(items, <name>.yaml), id_prefixes th
   });
   assert.deepEqual(config.file('items', 'feature.yaml'), {
     dir: 'features',
+    ...parse(itemStatusLines('feature')),
     sections: [{ name: 'Goal', required: true }],
   });
   assert.equal(config.file('items', 'task.yaml'), undefined);
@@ -53,8 +59,93 @@ test('the item definitions come through file(items, <name>.yaml), id_prefixes th
 });
 
 test('an item definition with no dir is a fault that names its file, /dir and required', () => {
-  const dirs = fixture({ 'backlog/backlog.yaml': BACKLOG, 'backlog/config/items/story.yaml': 'type: story\n' });
+  const dirs = fixture({
+    'backlog/backlog.yaml': BACKLOG,
+    'backlog/config/items/story.yaml': `type: story\n${STORY_STATUSES}`,
+  });
   assert.deepEqual(faultLines(dirs), ["config/items/story.yaml: /dir: required: must have required property 'dir'"]);
+});
+
+test('each uTop item definition of the fixture loads, with a dir added (F-191 D1)', () => {
+  const types = ['story', 'feature', 'batch', 'task'];
+  const config = load(
+    fixture({
+      'backlog/backlog.yaml': BACKLOG,
+      ...Object.fromEntries(
+        types.map((type) => [
+          `backlog/config/items/${type}.yaml`,
+          `dir: ${type}\n${fixtureText(`items/${type}.yaml`)}`,
+        ]),
+      ),
+    }),
+  );
+  for (const type of types) {
+    assert.deepEqual(
+      config.file('items', `${type}.yaml`),
+      { dir: type, ...parse(fixtureText(`items/${type}.yaml`)) },
+      type,
+    );
+  }
+});
+
+test('an item definition with no initial or no statuses, or statuses without open or closed, is a required fault', () => {
+  const cases = [
+    ['dir: stories\nstatuses: { open: [draft], closed: [done] }\n', ['/initial']],
+    ['dir: stories\ninitial: draft\n', ['/statuses']],
+    ['dir: stories\ninitial: draft\nstatuses: { open: [draft] }\n', ['/statuses/closed']],
+    ['dir: stories\ninitial: draft\nstatuses: { closed: [done] }\n', ['/statuses/open']],
+  ];
+  for (const [text, paths] of cases) {
+    const dirs = fixture({ 'backlog/backlog.yaml': BACKLOG, 'backlog/config/items/story.yaml': text });
+    assert.deepEqual(
+      faultLines(dirs).map((line) => line.split(': must')[0]),
+      paths.map((path) => `config/items/story.yaml: ${path}: required`),
+      text,
+    );
+  }
+});
+
+test('a status list with a repeated name or a reserved name, or a third list, is a fault', () => {
+  const dirs = fixture({
+    'backlog/backlog.yaml': BACKLOG,
+    'backlog/config/items/story.yaml':
+      'dir: stories\ninitial: draft\nstatuses: { open: [draft, draft], closed: [_done], held: [x] }\n',
+  });
+  assert.deepEqual(
+    faultLines(dirs).map((line) => line.split(': must')[0]),
+    [
+      'config/items/story.yaml: /statuses/closed/0: pattern',
+      'config/items/story.yaml: /statuses/held: additionalProperties',
+      'config/items/story.yaml: /statuses/open: uniqueItems',
+    ],
+  );
+});
+
+test('a closed property, or a property that does not compile to a condition, is a fault', () => {
+  const dirs = fixture({
+    'backlog/backlog.yaml': BACKLOG,
+    'backlog/config/items/story.yaml': `dir: stories
+initial: draft
+statuses: { open: [draft], closed: [done] }
+properties:
+  closed: 'status == "done"'
+`,
+  });
+  assert.deepEqual(faultLines(dirs), [
+    'config/items/story.yaml: /properties/closed: additionalProperties: must NOT have additional properties',
+  ]);
+  const notBool = fixture({
+    'backlog/backlog.yaml': BACKLOG,
+    'backlog/config/items/story.yaml': `dir: stories
+initial: draft
+statuses: { open: [draft], closed: [done] }
+properties:
+  ready: 'status'
+`,
+  });
+  const lines = faultLines(notBool);
+  assert.equal(lines.length, 1, lines.join('\n'));
+  assert.ok(lines[0].startsWith('config/items/story.yaml: /properties/ready: '), lines[0]);
 });
 
 test('item_definition_rejects_invalid_dir_paths', () => {
@@ -73,7 +164,7 @@ test('item_definition_rejects_invalid_dir_paths', () => {
   for (const dir of [...bad, ...more]) {
     const dirs = fixture({
       'backlog/backlog.yaml': BACKLOG,
-      'backlog/config/items/story.yaml': `dir: ${JSON.stringify(dir)}\n`,
+      'backlog/config/items/story.yaml': `dir: ${JSON.stringify(dir)}\n${STORY_STATUSES}`,
     });
     assert.deepEqual(
       faultLines(dirs).map((line) => line.split(': must match')[0]),
@@ -84,7 +175,7 @@ test('item_definition_rejects_invalid_dir_paths', () => {
   for (const dir of ['stories', 'work/items', '.items', 'a..b']) {
     const dirs = fixture({
       'backlog/backlog.yaml': BACKLOG,
-      'backlog/config/items/story.yaml': `dir: ${JSON.stringify(dir)}\n`,
+      'backlog/config/items/story.yaml': `dir: ${JSON.stringify(dir)}\n${STORY_STATUSES}`,
     });
     assert.equal(load(dirs).file('items', 'story.yaml').dir, dir);
   }
@@ -94,7 +185,7 @@ test('an unknown key in an item, a section or an attribute definition is an addi
   const dirs = fixture({
     'backlog/backlog.yaml': BACKLOG,
     'backlog/config/items/story.yaml': `dir: stories
-children: [task]
+${STORY_STATUSES}children: [task]
 sections:
   - name: Summary
     purpose: x
@@ -111,7 +202,7 @@ attributes:
 
 test('parents and child_limits (F-148 D1) load; a slot without min is a fault that names /parents/<n>/min', () => {
   const story = `dir: stories
-parents:
+${STORY_STATUSES}parents:
   - name: component
     types: [component]
     min: 0
@@ -121,7 +212,7 @@ parents:
     min: 1
     max: 1
 `;
-  const feature = 'dir: features\nchild_limits:\n  - types: [story]\n    max: 12\n';
+  const feature = `dir: features\n${itemStatusLines('feature')}child_limits:\n  - types: [story]\n    max: 12\n`;
   const config = load(
     fixture({
       'backlog/backlog.yaml': BACKLOG,
@@ -136,7 +227,7 @@ parents:
   assert.deepEqual(config.file('items', 'feature.yaml').child_limits, [{ types: ['story'], max: 12 }]);
   const dirs = fixture({
     'backlog/backlog.yaml': BACKLOG,
-    'backlog/config/items/story.yaml': 'dir: stories\nparents:\n  - name: unit\n    types: [feature]\n    max: 1\n',
+    'backlog/config/items/story.yaml': `dir: stories\n${STORY_STATUSES}parents:\n  - name: unit\n    types: [feature]\n    max: 1\n`,
   });
   assert.deepEqual(faultLines(dirs), [
     "config/items/story.yaml: /parents/0/min: required: must have required property 'min'",
@@ -146,9 +237,8 @@ parents:
 test('a slot or child limit with a negative count, or a child limit without max, is a fault', () => {
   const dirs = fixture({
     'backlog/backlog.yaml': BACKLOG,
-    'backlog/config/items/story.yaml':
-      'dir: stories\nparents:\n  - { name: unit, types: [feature], min: -1, max: 1.5 }\n',
-    'backlog/config/items/feature.yaml': 'dir: features\nchild_limits:\n  - { types: [story] }\n',
+    'backlog/config/items/story.yaml': `dir: stories\n${STORY_STATUSES}parents:\n  - { name: unit, types: [feature], min: -1, max: 1.5 }\n`,
+    'backlog/config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}child_limits:\n  - { types: [story] }\n`,
   });
   assert.deepEqual(
     faultLines(dirs).map((line) => line.split(': must')[0]),
@@ -163,7 +253,7 @@ test('a slot or child limit with a negative count, or a child limit without max,
 test('a section definition with only a name is accepted', () => {
   const dirs = fixture({
     'backlog/backlog.yaml': BACKLOG,
-    'backlog/config/items/batch.yaml': 'dir: batches\nsections:\n  - name: Notes\n',
+    'backlog/config/items/batch.yaml': `dir: batches\n${itemStatusLines('batch')}sections:\n  - name: Notes\n`,
   });
   assert.deepEqual(load(dirs).file('items', 'batch.yaml').sections, [{ name: 'Notes' }]);
 });

@@ -74,7 +74,7 @@ export const next = {
     /** @type {Map<string, Record<string, any>>} */
     const open = new Map();
     for (const { id } of listItems(ctx)) {
-      const record = engineRecord(ctx, ctx.flowSet, read(id));
+      const record = engineRecord(ctx, read(id));
       if (record.unit === record.item_id && !record.closed) open.set(id, record);
     }
     const chain = /** @type {string[]} */ (graphs('rank')).filter((id) => open.has(id));
@@ -106,7 +106,7 @@ export const next = {
       for (const item of [id, ...descendantsOf(graphs, id)]) {
         const entries = dependencyEntries(graphs, item).filter((e) => workUnit(ctx, graphs, e.item) !== id);
         if (entries.length === 0) continue;
-        const gated = item === id ? record : engineRecord(ctx, ctx.flowSet, read(item));
+        const gated = item === id ? record : engineRecord(ctx, read(item));
         for (const { entry } of await failingDependencies(ctx, gated, entries)) {
           const unit = workUnit(ctx, graphs, /** @type {{ item: string }} */ (entry).item);
           if (unit !== null && open.has(unit)) blockers.add(unit);

@@ -60,7 +60,7 @@ export async function childStates(ctx, parent, { type, entry, until }) {
   /** @type {ChildStates} */
   const states = { finished: [], running: [], locked: [], ready: [], stuck: [] };
   const records = childrenOf(graphValues(ctx), parent)
-    .map((id) => engineRecord(ctx, ctx.flowSet, read(id)))
+    .map((id) => engineRecord(ctx, read(id)))
     .filter((record) => record.type === type)
     .sort((a, b) => byId(a.item_id, b.item_id));
   for (const record of records) {
@@ -81,7 +81,7 @@ export async function childStates(ctx, parent, { type, entry, until }) {
       continue;
     }
     const flow = flowOf(ctx, item);
-    const stored = checkAgainstFlow(ctx.flowSet, type, state)?.state ?? state;
+    const stored = checkAgainstFlow(ctx, type, state)?.state ?? state;
     const why = await entryRefusal(ctx, item, flow, entry, stored, {
       repos: repoContexts({ ...ctx, id }),
       agents: agentList(flow.nodes[entryOf(item, flow, entry).start]),

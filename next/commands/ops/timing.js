@@ -3,8 +3,8 @@
  * flow metrics (F-174 Decision A6, D5; commands.md, the `timing` line).
  *
  * The op names no item type, attribute or status: the shop's `commands.yaml` line gives `--type`
- * and `--where`, and the flow's status properties (D-64) say which statuses count. It runs these
- * steps:
+ * and `--where`, and the item definition's status properties (D-64, D-769) say which statuses
+ * count. It runs these steps:
  *
  * 1. Selection and timelines: `selectTimelines` with `--type`, `--under` and `--where`, as
  *    `burnup` (F-174 D4): closed items kept, no gates, each item's log and status timeline, so a

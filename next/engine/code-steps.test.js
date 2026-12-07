@@ -12,6 +12,7 @@ import { shopSteps } from '../steps/shop.js';
 import { checkState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
+import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
@@ -31,8 +32,6 @@ const taskFlow = (/** @type {string} */ box, type = 'task') =>
   [
     'flows:',
     `  ${type}:`,
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {}, superseded: {} }',
     '    entries:',
     '      run: { from: [draft], start: first }',
     '    steps:',
@@ -391,8 +390,6 @@ const notifyFlow = (/** @type {string} */ box) =>
   [
     'flows:',
     '  task:',
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {}, superseded: {} }',
     '    entries:',
     '      run: { from: [draft], start: self_round_cap }',
     '    steps:',
@@ -467,8 +464,6 @@ const prepareFlow = (/** @type {string} */ box) =>
   [
     'flows:',
     '  story:',
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {} }',
     '    entries:',
     '      run: { from: [draft], start: first }',
     '    steps:',
@@ -505,8 +500,6 @@ test('bl-next run on a loose story goes from prepare through an agent session an
   const flow = [
     'flows:',
     '  story:',
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {} }',
     '    entries:',
     '      run: { from: [draft], start: first }',
     '    steps:',
@@ -553,8 +546,6 @@ test('bl-next run on a loose story goes from prepare through join to merge, and 
   const flow = [
     'flows:',
     '  story:',
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {} }',
     '    entries:',
     '      run: { from: [draft], start: first }',
     '    steps:',
@@ -592,8 +583,6 @@ test('bl-next run starts a cleanup box on a story whose worktree is gone, and th
   const flow = [
     'flows:',
     '  story:',
-    '    initial: draft',
-    '    statuses: { draft: {}, done: {} }',
     '    entries:',
     '      run: { from: [draft], start: first }',
     '    steps:',
@@ -633,7 +622,7 @@ const RUN_TASK_LIST = `{ use: run_task_list, with: { section: Task List }, ${ARR
 /** A backlog whose task flow's box `first` is `box` and whose task type has the section `Task List`. */
 const taskListBacklog = (box = RUN_TASK_LIST) =>
   engineBacklog({ 'task.yaml': taskFlow(box) }, undefined, CATALOGUE, {
-    'config/items/task.yaml': 'dir: tasks\nsections:\n  - name: Task List\n',
+    'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}sections:\n  - name: Task List\n`,
   });
 
 /** A task of `ctx` whose `Task List` is `list`. */

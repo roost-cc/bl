@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { fixture, storeContext } from '../test/helpers/config-fixture.js';
-import { backlogText, branchOf, itemDir, listItems, nextNumber } from './items.js';
+import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
+import { backlogText, branchOf, itemDir, listItems, nextNumber, statusesOf } from './items.js';
 
 const BACKLOG =
   'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n  F: feature\n  T: task\n  TH: theme\n';
@@ -17,10 +17,10 @@ const BACKLOG =
 function backlog(files) {
   const dirs = fixture({
     'backlog/backlog.yaml': BACKLOG,
-    'backlog/config/items/story.yaml': 'dir: stories\n',
-    'backlog/config/items/feature.yaml': 'dir: features\n',
-    'backlog/config/items/task.yaml': 'dir: work\n',
-    'backlog/config/items/theme.yaml': 'dir: work\n',
+    'backlog/config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}`,
+    'backlog/config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}`,
+    'backlog/config/items/task.yaml': `dir: work\n${itemStatusLines('task')}`,
+    'backlog/config/items/theme.yaml': `dir: work\n${OPEN_CLOSED_LINES}`,
     ...Object.fromEntries(Object.entries(files).map(([path, text]) => [`backlog/${path}`, text])),
   });
   return storeContext(dirs);
@@ -38,6 +38,45 @@ const TWO_TYPES = {
   'work/T1-a-task/index.md': '',
   'work/TH1-a-theme/index.md': '',
 };
+
+test('statusesOf gives initial, open, closed and all, open then closed, from the item definition (F-191 D1)', () => {
+  const ctx = backlog({});
+  assert.deepEqual(statusesOf(ctx, 'story'), {
+    initial: 'draft',
+    open: [
+      'draft',
+      'refined',
+      'in_progress',
+      'implemented',
+      'ready_for_review',
+      'in_review',
+      'changes_requested',
+      'ready_for_merge',
+      'merged',
+    ],
+    closed: ['done', 'superseded'],
+    all: [
+      'draft',
+      'refined',
+      'in_progress',
+      'implemented',
+      'ready_for_review',
+      'in_review',
+      'changes_requested',
+      'ready_for_merge',
+      'merged',
+      'done',
+      'superseded',
+    ],
+  });
+  // A type with no flow has its statuses too.
+  assert.deepEqual(statusesOf(ctx, 'theme'), {
+    initial: 'open',
+    open: ['open'],
+    closed: ['closed'],
+    all: ['open', 'closed'],
+  });
+});
 
 test("itemDir finds an item's directory under its type's dir, in any id form", () => {
   const ctx = backlog(TWO_TYPES);
@@ -117,7 +156,10 @@ test('item_directory_stays_inside_the_backlog: a dir or an item file that leaves
     ['gone', (root) => symlinkSync(join(outside, 'missing'), join(root, 'gone')), /gone is a link to a missing file/],
   ];
   for (const [dir, link, message] of cases) {
-    const dirs = fixture({ 'backlog/backlog.yaml': BACKLOG, 'backlog/config/items/story.yaml': `dir: ${dir}\n` });
+    const dirs = fixture({
+      'backlog/backlog.yaml': BACKLOG,
+      'backlog/config/items/story.yaml': `dir: ${dir}\n${itemStatusLines('story')}`,
+    });
     link(dirs.backlogDir);
     const ctx = storeContext(dirs);
     assert.throws(() => listItems(ctx), { message }, dir);

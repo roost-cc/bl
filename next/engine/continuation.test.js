@@ -129,7 +129,7 @@ async function held(ctx, state, task = false) {
     const [child] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
     await setGraph(ctx, 'containment', { [child]: { parent: id } });
   }
-  const record = engineRecord(ctx, ctx.flowSet, recordReader(ctx)(id));
+  const record = engineRecord(ctx, recordReader(ctx)(id));
   return heldBy(ctx, ctx.flowSet.flows.story, state, record);
 }
 

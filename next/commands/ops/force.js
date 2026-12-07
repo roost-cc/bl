@@ -9,12 +9,13 @@
  * `fast-json-patch` library: `remove` for `null`, otherwise `add`. All in one
  * store write, so under the backlog lock and after each store write that this
  * process queued before it: it reads `state.json`, checks the whole patched
- * `state.json` against the state schema (`checkState`) and the statuses of
- * the item's type in the flow set, and writes nothing when a check fails.
- * Then it writes the state and `{ at, event: 'force', path, from, to, status,
- * by: 'operator', note }`, and gives that entry as its record (D-462). `from`
- * is absent when the path did not exist. The log entry schema requires `note`: with no `<note>`,
- * it is empty.
+ * `state.json` against the state schema (`checkState`), and writes nothing
+ * when the check fails. Then it writes the state and `{ at, event: 'force',
+ * path, from, to, status, by: 'operator', note }`, and gives that entry as
+ * its record (D-462). `from` is absent when the path did not exist. The log
+ * entry schema requires `note`: with no `<note>`, it is empty. The store
+ * write's check (`checkItem`) refuses a status that the item definition does
+ * not give, for a type with a flow and for one without (F-191 D3).
  *
  * It refuses while the stored run state is `active: <box>` and a process
  * holds the item lock (`itemHolder`): a step runs, and its next commit would
@@ -85,9 +86,6 @@ export const force = {
       }
       throwFaults(`${item.path}/${STATE}`, checkState(patched));
       const { status } = patched;
-      if (!Object.hasOwn(ctx.flowSet.flows[item.type].statuses, status)) {
-        throw new Error(`${item.id}: '${status}' is not a status of the item type '${item.type}'`);
-      }
       // The patch succeeded, so the parent of the path exists, and the read gives undefined only for a new value.
       const from = getValueByPointer(state, pointer);
       const entry = {

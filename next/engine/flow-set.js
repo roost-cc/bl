@@ -22,8 +22,9 @@
  *      boxes, node ids are box paths (D-37), a `return:` becomes a return node
  *      (D-43), and a subflow's step gate becomes an entry gate on its first
  *      node (Decision A4);
- *   7. each flat flow checked, and its `from` and terminal statuses derived
- *      (`derive.js`, D5).
+ *   7. each flat flow checked against its type's item definition, and each
+ *      arrow's `from` derived (`derive.js`, D5; F-191 D2). A flow whose type
+ *      has no item definition is a fault.
  *
  * Beside the flat flows, the flow set gives the levels of step 3: each flow and
  * subflow with its boxes as configured, which `bl flow` reads (F-171 D3).
@@ -41,7 +42,8 @@ import { attribute, checkMarked, checkValue, compileCel, ConfigurationFaults } f
 import { pointerToken } from '../config/files.js';
 import { KINDS } from '../config/kinds.js';
 import { STEPS as CODE_STEPS } from '../steps/index.js';
-import { checkFlow, deriveStatuses } from './derive.js';
+import { statusesOf } from '../store/items.js';
+import { checkFlow, deriveStatuses, STOP } from './derive.js';
 import { takesKey } from './overrides.js';
 import { run_children } from './run-children.js';
 
@@ -76,8 +78,7 @@ export { runBacklogStage, stageFaults } from '../steps/stage.js';
 const KIND = 'flows';
 const FLOWS_KIND = /** @type {import('../config/kinds.js').Kind} */ (KINDS.find((k) => k.name === KIND));
 
-/** The arrow target that ends a flow invocation (D-26); no name may be it. */
-export const STOP = 'stop';
+export { STOP };
 
 /** The outcomes a box has arrows for (D-26): the ones the schema lets `return:` name. */
 export const OUTCOMES = /** @type {readonly ('success'|'failure')[]} */ (
@@ -130,16 +131,15 @@ const SETTINGS = Object.freeze(['max_box_visits', 'gate_recheck_minutes']);
  */
 
 /**
- * @typedef {object} Flow  one item type's flat flow
- * @property {string} initial
- * @property {Record<string, { gate?: GateEntry[] }>} statuses
- * @property {Record<string, string>} properties
+ * @typedef {object} Flow  one item type's flat flow; its type's item
+ *   definition gives the statuses, `initial` and the properties (F-191 D2)
+ * @property {Record<string, { gate?: GateEntry[] }>} statuses  status name →
+ *   its status gate, for the statuses that have one
  * @property {Record<string, { from: string[], start: string, run_states?: string[], args?: object }>} entries
  *   as the configuration writes them, with `start` the node id that the start
  *   box enters (the box name itself when the flow has no such box)
  * @property {Record<string, Node>} nodes  node id (the box path) → node
  * @property {Source} source  the flow
- * @property {readonly string[]} terminal  the terminal statuses (D-65), written by `deriveStatuses`
  */
 
 /**
@@ -614,18 +614,17 @@ export function buildFlowSet(config, catalogue, backlogDir) {
         { ...entry, start: level.boxes.has(entry.start) ? enter(level, '', entry.start, []) : entry.start },
       ]),
     );
-    const flow = /** @type {Flow} */ ({
-      initial: def.value.initial,
-      statuses: def.value.statuses ?? {},
-      properties: def.value.properties ?? {},
-      entries,
-      nodes,
-      source: sourceOf(def.file, def.path),
-    });
-    // ---- 7. the checks of the flat flow, and its derived statuses ----
-    faults.push(...checkFlow(type, flow, env));
-    deriveStatuses(flow);
+    /** @type {Flow} */
+    const flow = { statuses: def.value.statuses ?? {}, entries, nodes, source: sourceOf(def.file, def.path) };
     flatFlows[type] = flow;
+    // ---- 7. the checks of the flat flow against its item definition, and its derived statuses ----
+    if (config.file('items', `${type}.yaml`) === undefined) {
+      fault(def.file, def.path, 'flow', `the flow '${type}' has no item definition: config/items/${type}.yaml`);
+      continue;
+    }
+    const statuses = statusesOf({ backlogDir, config }, type);
+    faults.push(...checkFlow(type, flow, statuses));
+    deriveStatuses(flow, statuses.all);
   }
 
   if (faults.length > 0) throw new ConfigurationFaults(faults, backlogDir);

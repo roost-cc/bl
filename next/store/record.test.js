@@ -5,7 +5,7 @@ import { join } from 'path';
 import { test } from 'node:test';
 import { checkValue } from '../config/check.js';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
-import { fixture, storeContext } from '../test/helpers/config-fixture.js';
+import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
 import { itemRepos, record, recordReader } from './record.js';
 import { digest, signedText } from './signatures.js';
 import USAGE_ENTRY_SCHEMA from './schemas/usage-entry.schema.json' with { type: 'json' };
@@ -25,9 +25,10 @@ const FILES = {
     '  - { name: rank, engine: rank, nodes: [feature, story] }',
     '',
   ].join('\n'),
-  'config/items/feature.yaml': 'dir: features\nparents:\n  - { name: epics, types: [epic], min: 0, max: 2 }\n',
+  'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}parents:\n  - { name: epics, types: [epic], min: 0, max: 2 }\n`,
   'config/items/story.yaml': [
     'dir: stories',
+    itemStatusLines('story').trimEnd(),
     'parents:',
     '  - { name: unit, types: [feature], min: 0, max: 1 }',
     'attributes:',
@@ -36,7 +37,7 @@ const FILES = {
     '  - { name: category, schema: { type: string } }',
     '',
   ].join('\n'),
-  'config/items/epic.yaml': 'dir: epics\n',
+  'config/items/epic.yaml': `dir: epics\n${OPEN_CLOSED_LINES}`,
   'graphs/containment.json': '{ "F-1": { "epics": ["E-1"] }, "S-1": { "unit": "F-1" } }\n',
   'graphs/rank.json': '["F-1", "S-2"]\n',
   'features/F1-a-feature/index.md': '# A feature\n\n## Summary\n\nThe feature.\n',
@@ -310,14 +311,15 @@ function reposBacklog(attributes) {
       '  - { name: containment, engine: containment, nodes: [feature, story, task] }',
       '',
     ].join('\n'),
-    'backlog/config/items/feature.yaml': `dir: features\n${REPOS}`,
+    'backlog/config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}${REPOS}`,
     'backlog/config/items/story.yaml': [
       'dir: stories',
+      itemStatusLines('story').trimEnd(),
       'parents:',
       '  - { name: unit, types: [feature], min: 0, max: 1 }',
       REPOS,
     ].join('\n'),
-    'backlog/config/items/task.yaml': 'dir: tasks\nparents:\n  - { name: parent, types: [feature], min: 0, max: 1 }\n',
+    'backlog/config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}parents:\n  - { name: parent, types: [feature], min: 0, max: 1 }\n`,
     'backlog/graphs/containment.json': JSON.stringify({
       'S-1': { unit: 'F-1' },
       'S-2': { unit: 'F-1' },
