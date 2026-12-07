@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
-import { backlogText, branchOf, itemDir, listItems, nextNumber, statusesOf } from './items.js';
+import { backlogText, branchOf, itemDir, listItems, nextNumber, prefixFaults, statusesOf } from './items.js';
 
 const BACKLOG =
   'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n  F: feature\n  T: task\n  TH: theme\n';
@@ -76,6 +76,28 @@ test('statusesOf gives initial, open, closed and all, open then closed, from the
     closed: ['closed'],
     all: ['open', 'closed'],
   });
+});
+
+test('prefixFaults names both id_prefixes keys that are equal when case is ignored, once per later key (D-601)', () => {
+  assert.deepEqual(prefixFaults(backlog({}).config), []);
+  const dirs = fixture({ 'backlog/backlog.yaml': `${BACKLOG}  s: other\n  Th: other\n` });
+  const faults = prefixFaults(storeContext(dirs).config);
+  assert.deepEqual(
+    faults.map(({ path, rule, message }) => ({ path, rule, message })),
+    [
+      {
+        path: '/id_prefixes/s',
+        rule: 'id_prefixes',
+        message: "the prefixes 'S' and 's' are equal when case is ignored",
+      },
+      {
+        path: '/id_prefixes/Th',
+        rule: 'id_prefixes',
+        message: "the prefixes 'TH' and 'Th' are equal when case is ignored",
+      },
+    ],
+  );
+  assert.equal(faults[0].file, join(dirs.backlogDir, 'backlog.yaml'));
 });
 
 test("itemDir finds an item's directory under its type's dir, in any id form", () => {

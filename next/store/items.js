@@ -8,12 +8,14 @@
  * that type and a number, followed by `-` (`ids.js` reads it). Two such
  * directories for one id are an error that names both. `idPrefixes` and
  * `backlogText` (one backlog file) are the reads that the store's other
- * modules share. An item's branch is its directory name, lowercased
- * (`branchOf`, F-143 D2).
+ * modules share; `prefixFaults` is the start check of `id_prefixes`. An
+ * item's branch is its directory name, lowercased (`branchOf`, F-143 D2).
  */
 
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'fs';
 import { basename, join, sep } from 'path';
+import { attribute } from '../config/check.js';
+import { pointerToken } from '../config/files.js';
 import { canonical } from '../lib/lock.js';
 import { IdError, parseId, printedId } from './ids.js';
 
@@ -34,6 +36,32 @@ import { IdError, parseId, printedId } from './ids.js';
  */
 export function idPrefixes(ctx) {
   return ctx.config.scope(null).id_prefixes ?? {};
+}
+
+/**
+ * The start faults of `id_prefixes` (items.md, D-601): each key that equals an earlier key when
+ * case is ignored is a fault at its path, which names both keys. An id is read with its case
+ * ignored, so such keys would read one id two ways.
+ * @param {import('../config/load.js').Configuration} config
+ * @returns {import('../config/files.js').Fault[]}
+ */
+export function prefixFaults(config) {
+  /** @type {Map<string, string>} each key, case ignored → the first key */
+  const first = new Map();
+  return Object.keys(idPrefixes({ backlogDir: '', config, taskLists: {} })).flatMap((prefix) => {
+    const earlier = first.get(prefix.toLowerCase());
+    if (earlier === undefined) {
+      first.set(prefix.toLowerCase(), prefix);
+      return [];
+    }
+    return [
+      {
+        ...attribute(`/id_prefixes/${pointerToken(prefix)}`, config.layers('backlog')),
+        rule: 'id_prefixes',
+        message: `the prefixes '${earlier}' and '${prefix}' are equal when case is ignored`,
+      },
+    ];
+  });
 }
 
 /**

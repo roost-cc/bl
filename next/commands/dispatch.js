@@ -19,6 +19,7 @@ import { attribute, compileCel } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
 import { itemStatusFaults } from '../config/item-statuses.js';
 import { checkNotifications, pluginFaults, stageFaults } from '../engine/flow-set.js';
+import { prefixFaults } from '../store/items.js';
 import { COMMAND_ARGS, addArgs, addOpArgs } from './args.js';
 import { ENTRY_RECORD_SCHEMA, entryArgs, entryOp } from './entry.js';
 import { commandView, markdownForm, matchOf } from './output.js';
@@ -138,7 +139,10 @@ function viewExpressions(at, view) {
  *     `language` with no template file (`checkNotifications`, F-140 D9);
  *   - each item definition's status in both lists, `initial` that is not
  *     open, and property that names a status the type does not have
- *     (`itemStatusFaults`, F-191 D1).
+ *     (`itemStatusFaults`, F-191 D1), and attribute schema that does not
+ *     compile (F-145 S-1902);
+ *   - each `id_prefixes` key that equals an earlier one when case is ignored
+ *     (`prefixFaults`, D-601).
  * @param {Configuration} config
  * @param {Readonly<Record<string, Op>>} ops
  * @returns {Fault[]}
@@ -175,6 +179,7 @@ export function startFaults(config, ops) {
     ...stageFaults(config),
     ...checkNotifications(config),
     ...itemStatusFaults(config),
+    ...prefixFaults(config),
   ];
 }
 

@@ -675,6 +675,14 @@ test('startFaults gives the item-definition fault of an initial that is not open
   assert.deepEqual(startFaults(fine.config, OPS), []);
 });
 
+test('startFaults gives the fault of two id_prefixes keys that are equal when case is ignored, at the second (D-601)', () => {
+  const at = fixture(COMMANDS, { registry: 'id_prefixes: { S: story, F: feature, s: other }\n' });
+  assert.equal(
+    new ConfigurationFaults(startFaults(at.config, OPS), at.backlogDir).message,
+    "backlog.yaml: /id_prefixes/s: id_prefixes: the prefixes 'S' and 's' are equal when case is ignored",
+  );
+});
+
 // ---------------------------------------------------------------------------
 // runInProcess: the {{#bl}} lambda (D7)
 // ---------------------------------------------------------------------------
