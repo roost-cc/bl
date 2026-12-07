@@ -23,7 +23,7 @@ import { COMMAND_ARGS, addArgs, addOpArgs } from './args.js';
 import { ENTRY_RECORD_SCHEMA, entryArgs, entryOp } from './entry.js';
 import { commandView, markdownForm, matchOf } from './output.js';
 import { colorScheme, refusedFormats } from './style.js';
-import { suggest } from './suggest.js';
+import { suggest } from '../lib/suggest.js';
 import { viewEnvironment } from './view-cel.js';
 
 /** @typedef {import('../config/files.js').Fault} Fault */
