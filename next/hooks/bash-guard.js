@@ -12,7 +12,6 @@
  *
  *   - `cd`: `cd <dir>` and then another command;
  *   - `cd-git`: `cd <dir>` and then `git`;
- *   - `cd-search`: `cd <dir>` and then a search tool (`SEARCH_TOOLS`);
  *   - `env-prefix`: a bare `VAR=val cmd`;
  *   - `shell-construct`: a shell variable assigned and then used
  *     (`W=…; git -C $W …`), a `for`, `while` or `until` loop, or a `$(…)` or
@@ -27,12 +26,31 @@
  *   - `docker`: `docker restart|stop|start|exec|inspect|run|kill|rm …`, also
  *     as `docker container <verb>`.
  *
- * The `cd-git`, `cd-search`, `backlog-commit` and `docker` rules see a
+ * The `cd-git`, `backlog-commit` and `docker` rules see a
  * command past its wrappers (`unwrap`: `VAR=val`, `env`, `command`, `exec`,
  * `nohup`), so `env git commit` is a `git commit`, and a `GIT_DIR` that a
  * wrapper sets (and no later `env -u` or `env -i` clears) selects the Git
  * directory as `--git-dir` does. `env -C` moves the command's directory, and
  * `env -S` splits its string into the command's words.
+ *
+ * A `cd-git` hit is rewritten, not denied, when the command is only
+ * `cd <dir>` and then git commands, with at most a filter such as `head -5`
+ * after a pipe (`rewriteCdGit`): each git command, also one after a pipe,
+ * becomes `git -C <dir> …` with `<dir>` absolute, and the hook returns that
+ * command as `updatedInput` with no permission decision. Claude Code then checks the
+ * rewritten command against its normal permission rules, which allow
+ * `git -C <dir>` for the session's directories, and runs it. Claude Code asks
+ * for every `cd` and then git, and a headless session cannot answer; only a
+ * hook removes that prompt. The rules then check the rewritten command, and a
+ * rule it breaks (`backlog-commit`) denies it.
+ *
+ * Known risk, accepted (S-1880): the rewrite and the `cd` tracking resolve a
+ * relative `<dir>` against the session's directory. If the shell sets
+ * `CDPATH`, `cd sub` can go to `<CDPATH entry>/sub` instead, and the rewrite
+ * then names another directory. The hook cannot read `CDPATH` reliably,
+ * because a shell profile can set it without exporting it. `CDPATH` is not
+ * set on the workstation. A `<dir>` that starts with `/`, `./` or `../` is
+ * safe, because the shell does not search `CDPATH` for it.
  *
  * A rule's message is the backlog's partial `guard-<rule>` (`readPartial`, the
  * operator's over the shop's), rendered with `roost_dir` (the backlog's
@@ -57,18 +75,7 @@ import { shellWord } from '../lib/shell-word.js';
 import { warn } from '../lib/stderr.js';
 
 /** The rules, in the order their messages are given (D7). */
-export const RULES = Object.freeze([
-  'cd',
-  'cd-git',
-  'cd-search',
-  'env-prefix',
-  'shell-construct',
-  'backlog-commit',
-  'docker',
-]);
-
-/** The search tools of the `cd-search` rule (today's cd-then-search hook). */
-const SEARCH_TOOLS = new Set(['rg', 'fdfind', 'fd', 'ast-grep', 'grep', 'find', 'ls', 'ack']);
+export const RULES = Object.freeze(['cd', 'cd-git', 'env-prefix', 'shell-construct', 'backlog-commit', 'docker']);
 
 /** The separators after which a `cd` moves the next command's directory. */
 const CD_SEPARATORS = new Set(['&&', ';', '\n']);
@@ -165,7 +172,7 @@ function parseShell(src) {
       if (src[at + 2] !== '(') substitutions++; // `$((` is arithmetic
       return;
     }
-    const m = /^\{?([A-Za-z_][A-Za-z0-9_]*)/.exec(src.slice(at + 1));
+    const m = /^(?:\{[#!]?)?([A-Za-z_][A-Za-z0-9_]*)/.exec(src.slice(at + 1)); // `${#X}` and `${!X}` read X too
     if (m) refs.push({ name: m[1], seg: segments.length });
   };
   const skipHeredocBodies = () => {
@@ -273,7 +280,8 @@ function parseShell(src) {
       continue;
     }
 
-    if (c === '<' && src[i + 1] === '<' && src[i + 2] !== '<') {
+    // The second and third `<` of a here-string `<<<` are no heredoc.
+    if (c === '<' && src[i + 1] === '<' && src[i + 2] !== '<' && src[i - 1] !== '<') {
       // Heredoc: `<<DELIM`, `<<-DELIM`, `<<'DELIM'`, `<<"DELIM"`.
       endWord();
       let j = i + 2;
@@ -648,10 +656,10 @@ function usesBacklogIndex(git, backlog) {
 
 /**
  * The rule of a `cd` followed by the command `next`: `cd-git` before `git`,
- * `cd-search` before a search tool, else `cd`.
+ * else `cd`.
  * @param {string} next  the next command's first word
  */
-const cdRule = (next) => (next === 'git' ? 'cd-git' : SEARCH_TOOLS.has(next) ? 'cd-search' : 'cd');
+const cdRule = (next) => (next === 'git' ? 'cd-git' : 'cd');
 
 /**
  * Classify a Bash command. Returns the rules it breaks, in the order of
@@ -735,13 +743,137 @@ export function checkCommand(command, { backlogDir, cwd } = {}) {
 }
 
 /**
- * The hook (A5): Claude Code's `PreToolUse` input in, a deny decision or `''`
- * (allow) out. The backlog is `env.BL_BACKLOG_DIR`, which the launch sets for
- * every agent (`agentEnv`, `next/adapters/launch.js`); the operator's
- * directory is `operatorDir()`. The command starts in the input's `cwd`. Each
- * rule the command breaks gives its partial `guard-<rule>`, rendered with
- * `roost_dir` (the backlog's parent) and `backlog_dir` as shell words; a rule
- * with no partial is left out, and with none left the command is allowed.
+ * The source text of a word with its quoted and escaped parts taken out: the
+ * part where the shell reads `<`, `>` and glob characters as such.
+ * @param {string} raw
+ */
+const unquoted = (raw) => raw.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/gs, '');
+
+/**
+ * True when a word of `seg` redirects to or from a relative file: the shell
+ * finds that file from its own directory, which a dropped `cd` would have
+ * moved. A here-string and a file-descriptor copy (`2>&1`) name no file. The
+ * parser does not split a word at `<` or `>` (`diff>p.diff`), but the shell
+ * does, so an unquoted `<` or `>` inside a word counts as such a redirection.
+ * @param {{ words: string[], raw: string[] }} seg
+ */
+function redirectsRelative({ words, raw }) {
+  return raw.some((w, k) => {
+    const m = REDIRECT.exec(w);
+    if (!m) return /[<>]/.test(unquoted(w));
+    if (m[0].endsWith('<<<')) return false;
+    const target = m[0] === w ? words[k + 1] : words[k].slice(m[0].length);
+    if (target === undefined) return true;
+    if (m[0].endsWith('&') && /^(\d+|-)$/.test(target)) return false;
+    return !isAbsolute(target);
+  });
+}
+
+/**
+ * The commands that `rewriteCdGit` keeps after a pipe: filters of their
+ * stdin, which open no file when they have short options only. `sort` is not
+ * one: `sort -o<file>` writes a file.
+ */
+const PIPE_FILTERS = new Set(['cat', 'head', 'tail', 'uniq', 'wc']);
+
+/**
+ * True when `seg` is a command of `PIPE_FILTERS` with short options only
+ * (`-5`, `-n5`, `-l`, `-`), so it reads its stdin and no file of the
+ * directory. A `--long` option can name a file (`wc --files0-from -` reads
+ * file names from the pipe), so it gives false.
+ * @param {{ words: string[], raw: string[] }} seg
+ */
+function isPipeFilter({ words, raw }) {
+  const [name, ...args] = withoutRedirects(words, raw);
+  return PIPE_FILTERS.has(name) && args.every((w) => /^-[0-9A-Za-z]*$/.test(w));
+}
+
+/** The shell variables that a `cd` changes: `rewriteCdGit` gives null for a command that reads one. */
+const CD_STATE = new Set(['PWD', 'OLDPWD', 'DIRSTACK', '_']);
+
+/** The separators between the git commands that `rewriteCdGit` keeps, as it writes them. */
+const REWRITE_SEPARATORS = Object.freeze({
+  '&&': ' && ',
+  '||': ' || ',
+  ';': '; ',
+  '\n': '\n',
+  '|': ' | ',
+  '|&': ' |& ',
+});
+
+/**
+ * `cd <dir>` and then only git commands, rewritten with `git -C <dir>` for
+ * each git command and no `cd`, or null when the command has another shape.
+ * A git command after a pipe gets `-C` too; a filter after a pipe that opens
+ * no file (`git log | head -5`, `isPipeFilter`) stays as it is, and any other
+ * command after a pipe gives null. `<dir>` is written absolute (resolved
+ * against `cwd`) as a shell word, because the allow rules `git -C <dir>` name
+ * absolute directories. An unquoted glob gives null, in `<dir>` (with a brace:
+ * the rewrite would quote it) and in a kept word (`*.md`: the shell expands it
+ * in its own directory). Null too for a `cd` that the guard cannot follow (an
+ * option, `-`, `~`, a `$`), a relative `<dir>` with no absolute `cwd`, a
+ * substitution, arithmetic, a heredoc, a read of state that the dropped `cd`
+ * would have changed (`CD_STATE`, `~+`, `~0`, `~-`, also inside a brace), a
+ * grouping, a command that is not git, a redirection to or from a relative
+ * file, and an operator other than `&&`, `||`, `;`, a newline or a pipe.
+ * An unquoted `$X` in a kept word is not checked: a variable that holds a glob
+ * expands in the session's directory, but only the session's environment can
+ * set it.
+ * @param {string} command
+ * @param {string} [cwd]  the directory the command starts in
+ * @returns {string | null}
+ */
+export function rewriteCdGit(command, cwd) {
+  if (typeof command !== 'string') return null;
+  const parsed = parseShell(command);
+  if (!parsed || parsed.substitutions > 0) return null;
+  // State that the dropped cd would have changed: `$_` is the last word of the cd.
+  if (parsed.refs.some((r) => CD_STATE.has(r.name))) return null;
+  // Arithmetic reads a variable by its bare name (`$((PWD))`), which the parser does not record.
+  if (/\$(\(\(|\[)/.test(command)) return null;
+  if (parsed.segments.some((seg) => seg.raw.includes('<<'))) return null;
+  const [cd, ...rest] = parsed.segments;
+  if (cd.raw.length !== 2 || cd.raw[0] !== 'cd' || !CD_SEPARATORS.has(cd.sep)) return null;
+  const dir = cd.words[1];
+  if (dir.startsWith('-') || dir.startsWith('~') || cd.raw[1].includes('$')) return null;
+  // An unquoted glob or brace in <dir> expands; the rewrite would quote it.
+  if (/[*?[{]/.test(unquoted(cd.raw[1]))) return null;
+  if (!isAbsolute(dir) && !(cwd && isAbsolute(cwd))) return null;
+  const target = shellWord(isAbsolute(dir) ? dir : resolve(/** @type {string} */ (cwd), dir));
+  // A trailing `;` or newline leaves an empty last segment.
+  const last = rest.at(-1);
+  if (last?.words.length === 0 && [';', '\n'].includes(rest.at(-2)?.sep ?? cd.sep)) rest.pop();
+  if (rest.length === 0) return null;
+  let out = '';
+  for (const [k, seg] of rest.entries()) {
+    const pipeTail = ['|', '|&'].includes((k === 0 ? cd : rest[k - 1]).sep);
+    const isGit = seg.raw[0] === 'git';
+    if (seg.words.length === 0 || !(isGit || (pipeTail && isPipeFilter(seg))) || redirectsRelative(seg)) return null;
+    // The shell expands an unquoted glob in its own directory, and `~+`, `~0` and `~-` to $PWD and $OLDPWD,
+    // which the dropped cd would have moved. A brace makes a word start after `{` or `,`.
+    if (seg.raw.some((w) => /[*?[]|(^|[=:{,])~[-+0-9]/.test(unquoted(w)))) return null;
+    out += (isGit ? ['git', '-C', target, ...seg.raw.slice(1)] : seg.raw).join(' ');
+    if (k < rest.length - 1) {
+      if (!Object.hasOwn(REWRITE_SEPARATORS, seg.sep)) return null;
+      out += REWRITE_SEPARATORS[seg.sep];
+    }
+  }
+  return out;
+}
+
+/**
+ * The hook (A5): Claude Code's `PreToolUse` input in, a deny decision, a
+ * rewritten command or `''` (allow) out. The backlog is
+ * `env.BL_BACKLOG_DIR`, which the launch sets for every agent (`agentEnv`,
+ * `next/adapters/launch.js`); the operator's directory is `operatorDir()`.
+ * The command starts in the input's `cwd`. When it breaks `cd-git` and
+ * `rewriteCdGit` rewrites it, the rules check the rewritten command instead.
+ * Each rule the command breaks gives its partial `guard-<rule>`, rendered
+ * with `roost_dir` (the backlog's parent) and `backlog_dir` as shell words; a
+ * rule with no partial is left out. With a message left the command is
+ * denied. Else a rewritten command goes back as `updatedInput`, the other
+ * fields of `tool_input` kept, with no `permissionDecision`, so Claude Code's
+ * permission rules decide on it; with no rewrite the command is allowed.
  * @param {string} input  the hook's stdin
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {string} stdout, `''` to allow
@@ -752,10 +884,11 @@ export function runHook(input, env = process.env) {
   const backlogDir = env.BL_BACKLOG_DIR;
   if (!backlogDir) throw new Error('BL_BACKLOG_DIR is not set');
   if (payload?.tool_name !== 'Bash') return '';
-  const rules = checkCommand(payload.tool_input?.command, {
-    backlogDir,
-    cwd: typeof payload.cwd === 'string' ? payload.cwd : undefined,
-  });
+  const command = payload.tool_input?.command;
+  const cwd = typeof payload.cwd === 'string' ? payload.cwd : undefined;
+  let rules = checkCommand(command, { backlogDir, cwd });
+  const rewritten = rules.includes('cd-git') ? rewriteCdGit(command, cwd) : null;
+  if (rewritten !== null) rules = checkCommand(rewritten, { backlogDir, cwd });
   const operator = operatorDir();
   const partial = (/** @type {string} */ name) => readPartial(backlogDir, operator, name);
   const view = { roost_dir: shellWord(dirname(resolve(backlogDir))), backlog_dir: shellWord(backlogDir) };
@@ -763,12 +896,19 @@ export function runHook(input, env = process.env) {
     const text = partial(`guard-${rule}`);
     return text === undefined ? [] : [render(text, view, { partial }).trim()];
   });
-  if (messages.length === 0) return '';
-  const hookSpecificOutput = {
-    hookEventName: 'PreToolUse',
-    permissionDecision: 'deny',
-    permissionDecisionReason: messages.join('\n\n'),
-  };
+  /** @type {Record<string, unknown>} */
+  let hookSpecificOutput;
+  if (messages.length > 0) {
+    hookSpecificOutput = {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      permissionDecisionReason: messages.join('\n\n'),
+    };
+  } else if (rewritten !== null) {
+    hookSpecificOutput = { hookEventName: 'PreToolUse', updatedInput: { ...payload.tool_input, command: rewritten } };
+  } else {
+    return '';
+  }
   return `${JSON.stringify({ hookSpecificOutput })}\n`;
 }
 
