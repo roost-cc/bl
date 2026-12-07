@@ -8,7 +8,8 @@ import { record } from '../store/record.js';
 import { createItems } from '../test/helpers/engine-backlog.js';
 import { fixtureText } from '../test/helpers/config-fixture.js';
 import { channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
-import { routeChannels, sendAlert, templateText } from './notify.js';
+import { build, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
+import { alertFaults, routeChannels, sendAlert, templateText } from './notify.js';
 
 const fixture = (/** @type {string} */ name) => parse(fixtureText(name));
 
@@ -55,6 +56,54 @@ test('templateText throws an error that names a language with no file, and a mis
   assert.throws(() => templateText(config('en'), 'missing', 'why'), {
     message: "templates/en.yaml has no template named 'missing.why' or 'missing'",
   });
+});
+
+/**
+ * The faults of `alertFaults` on the uTop flow set, with the alerts layers `alerts` (shop first)
+ * and the language files `files`, name → texts, as `file: path: rule: message` lines.
+ * @param {Record<string, any>[]} alerts
+ * @param {Record<string, Record<string, string>>} files
+ */
+function alertLines(alerts, files) {
+  const alertLayers = alerts.map((patch, i) => ({
+    file: i === 0 ? 'alerts.yaml' : '~/alerts.yaml',
+    pointer: '',
+    patch,
+  }));
+  const configured = /** @type {any} */ ({
+    file: (/** @type {string} */ kind, /** @type {string} */ name) =>
+      kind === 'alerts' ? Object.assign({}, ...alerts) : files[name],
+    layers: (/** @type {string} */ kind, /** @type {string} */ name) =>
+      kind === 'alerts' ? alertLayers : [{ file: `templates/${name}`, pointer: '', patch: files[name] }],
+    names: () => Object.keys(files),
+  });
+  return alertFaults(configured, UTOP_SET).map((f) => `${f.file}: ${f.path}: ${f.rule}: ${f.message}`);
+}
+
+const UTOP_SET = build(UTOP, UTOP_STEPS);
+
+test('alertFaults gives no fault for the uTop flow set, alerts and language file (F-145 S-1902)', () => {
+  assert.deepEqual(alertLines([ALERTS], { 'en.yaml': EN }), []);
+});
+
+test("alertFaults gives a fault for a gated.<class> key that no gate entry gives, in the shop's or the operator's alerts (D-97)", () => {
+  const shop = { ...ALERTS, 'gated.expectd': [] };
+  const operator = { 'gated.needs_operater_action': ['bell'], 'gated.expected': ['bell'] };
+  assert.deepEqual(alertLines([shop, operator], { 'en.yaml': EN }), [
+    "alerts.yaml: /gated.expectd: alert: no gate entry has the class 'expectd'",
+    "~/alerts.yaml: /gated.needs_operater_action: alert: no gate entry has the class 'needs_operater_action'",
+  ]);
+});
+
+test("alertFaults gives a fault for each alert kind's text and notify box's template that a language file lacks (D-472)", () => {
+  const without = (/** @type {string[]} */ ...names) =>
+    Object.fromEntries(Object.entries(EN).filter(([name]) => !names.includes(name)));
+  const files = { 'en.yaml': without('gated', 'escalation_waiting'), 'de.yaml': without('ended') };
+  assert.deepEqual(alertLines([ALERTS], files).sort(), [
+    "templates/de.yaml: /ended: template: templates/de.yaml has no template named 'ended'",
+    "templates/en.yaml: /escalation_waiting: template: templates/en.yaml has no template named 'escalation_waiting'",
+    "templates/en.yaml: /gated: template: templates/en.yaml has no template named 'gated'",
+  ]);
 });
 
 /**

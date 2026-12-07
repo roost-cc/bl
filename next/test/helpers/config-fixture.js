@@ -23,9 +23,11 @@ export const ALERTS_PATH = 'backlog/config/alerts.yaml';
 
 /**
  * The smallest language file, `config/templates/en.yaml`: `bl-next`'s start
- * check needs a template file for the backlog's `language: en` (F-140 D9).
+ * check needs a template file for the backlog's `language: en` (F-140 D9),
+ * with a text for each alert kind (D-472, F-145 S-1902). A flow set with
+ * `notify` boxes needs their templates too, as uTop's `templates/en.yaml` has.
  */
-export const TEMPLATES = '{}\n';
+export const TEMPLATES = "gated: '{{item_id}} is held'\nended: '{{item_id}}: bl ended'\n";
 
 /** The path of the shop's English language file under a fixture home. */
 export const TEMPLATES_PATH = 'backlog/config/templates/en.yaml';

@@ -7,7 +7,7 @@
 import { existsSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
-import { fixtureText, TEMPLATES } from './config-fixture.js';
+import { fixtureText } from './config-fixture.js';
 import { definedSteps, engineBacklog } from './engine-backlog.js';
 import { fakeAgentPath } from './fake-agent.js';
 import { SESSION_STEPS, UTOP_STEPS } from './flow-fixture.js';
@@ -66,7 +66,8 @@ const OUTCOME_SCHEMA = fixtureText('schemas/implement.json');
 
 /**
  * The files of a backlog, beside its flow set, that the start check of `bl-next` and `bl-child`
- * needs (F-140 D9): the commands `commands`, the color scheme `mocha` and the English templates.
+ * needs (F-140 D9): the commands `commands`, the color scheme `mocha` and uTop's English templates,
+ * which give the text of each alert kind and notify box (F-145 S-1902).
  * Path under the backlog → text.
  * @param {string} [commands]  the text of `config/commands.yaml`
  * @returns {Record<string, string>}
@@ -74,7 +75,7 @@ const OUTCOME_SCHEMA = fixtureText('schemas/implement.json');
 export const startFiles = (commands = 'run:\n  entry: run\n  help: run a story\n') => ({
   'config/commands.yaml': commands,
   'config/color-schemes/mocha.yaml': MOCHA,
-  'config/templates/en.yaml': TEMPLATES,
+  'config/templates/en.yaml': fixtureText('templates/en.yaml'),
 });
 
 /**

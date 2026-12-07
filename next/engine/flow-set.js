@@ -67,7 +67,7 @@ export const STEPS = Object.freeze({ ...CODE_STEPS, run_children });
  * import `engine/` but not `steps/`.
  */
 export { checkAgentBoxes } from '../steps/agent.js';
-export { checkNotifications } from '../steps/notify.js';
+export { alertFaults, checkNotifications } from '../steps/notify.js';
 export { pluginFaults } from '../steps/plugin.js';
 export { checkRankGraph } from '../steps/rank.js';
 export { shopSteps } from '../steps/shop.js';

@@ -23,6 +23,7 @@ import { findBacklogRoot, operatorDir } from '../config/files.js';
 import { KINDS } from '../config/kinds.js';
 import { loadConfiguration } from '../config/load.js';
 import {
+  alertFaults,
   buildFlowSet,
   checkAgentBoxes,
   checkRankGraph,
@@ -77,8 +78,10 @@ export function start({ ops = OPS, steps = STEPS } = {}) {
   // A rank box needs the rank graph (F-140 D8), and an agent box the names it gives (F-141 D5);
   // only the flow set says which boxes there are, and which entry options (F-152 D6).
   // A run_children box needs an entry and a status of its child type (F-184), and a box's
-  // step a definition of each stage it calls in every repo entry (D-82).
+  // step a definition of each stage it calls in every repo entry (D-82). A gated.<class> alert key
+  // needs a gate entry of that class, and each language file the texts of the notify boxes (D-97, D-472).
   const boxFaults = [
+    ...alertFaults(config, flowSet),
     ...checkRankGraph({ backlogDir, config, taskLists }, flowSet),
     ...runChildrenFaults({ backlogDir, config, taskLists }, flowSet),
     ...stageUseFaults(config, flowSet, catalogue),
