@@ -33,16 +33,34 @@
  * directory as `--git-dir` does. `env -C` moves the command's directory, and
  * `env -S` splits its string into the command's words.
  *
- * A `cd-git` hit is rewritten, not denied, when the command is only
- * `cd <dir>` and then git commands, with at most a filter such as `head -5`
- * after a pipe (`rewriteCdGit`): each git command, also one after a pipe,
- * becomes `git -C <dir> …` with `<dir>` absolute, and the hook returns that
- * command as `updatedInput` with no permission decision. Claude Code then checks the
- * rewritten command against its normal permission rules, which allow
- * `git -C <dir>` for the session's directories, and runs it. Claude Code asks
- * for every `cd` and then git, and a headless session cannot answer; only a
- * hook removes that prompt. The rules then check the rewritten command, and a
- * rule it breaks (`backlog-commit`) denies it.
+ * Three rules rewrite a hit, not deny it, when they can do so with
+ * confidence. The hook tries them in this order (`REWRITES`, S-1896):
+ *
+ *   1. `shell-construct`: a variable that a segment of its own assigns a
+ *      literal value (`W=/abs/path;`) and later segments read is written in
+ *      place of each read, and the assignment is dropped (`inlineVariables`).
+ *      It comes first, so that `cd $W` becomes a `cd` that rule 3 can follow.
+ *   2. `env-prefix`: `env ` is written before each `VAR=val cmd`
+ *      (`prefixEnv`).
+ *   3. `cd-git`: a command that is only `cd <dir>` and then git commands, with
+ *      at most a filter such as `head -5` after a pipe (`rewriteCdGit`): each
+ *      git command, also one after a pipe, becomes `git -C <dir> …` with
+ *      `<dir>` absolute.
+ *
+ * The hook returns the rewritten command as `updatedInput` with no permission
+ * decision. Claude Code then checks it against its normal permission rules,
+ * which allow `env` and `git -C <dir>` for the session's directories, and runs
+ * it. Claude Code asks for every `cd` and then git, and a headless session
+ * cannot answer; only a hook removes that prompt. The rules then check the
+ * rewritten command, and a rule it breaks (`cd`, `backlog-commit`) denies it
+ * with that rule's message only. A wrong rewrite runs a command that the agent
+ * did not mean, so each rewrite errs towards the deny: it gives null for every
+ * shape that it cannot rewrite with confidence, and its rule then denies.
+ *
+ * Known risks, accepted (S-1896): `env cmd` runs the program `cmd`, never a
+ * shell function or alias of that name. The hook's environment can differ
+ * from the session shell's when a shell profile exports a variable;
+ * `inlineVariables` checks the hook's environment.
  *
  * Known risk, accepted (S-1880): the rewrite and the `cd` tracking resolve a
  * relative `<dir>` against the session's directory. If the shell sets
@@ -73,12 +91,16 @@ import { render } from '../config/template.js';
 import { isWithin, realOrResolved } from '../lib/real-path.js';
 import { shellWord } from '../lib/shell-word.js';
 import { warn } from '../lib/stderr.js';
+import { SHELL_BUILTINS, SHELL_VARIABLES } from './shell-names.js';
 
 /** The rules, in the order their messages are given (D7). */
 export const RULES = Object.freeze(['cd', 'cd-git', 'env-prefix', 'shell-construct', 'backlog-commit', 'docker']);
 
-/** The separators after which a `cd` moves the next command's directory. */
-const CD_SEPARATORS = new Set(['&&', ';', '\n']);
+/**
+ * The separators after which the next command runs in the same shell, once
+ * this one ends: a `cd` moves its directory, an assignment sets its variables.
+ */
+const SEQUENCE_SEPARATORS = new Set(['&&', ';', '\n']);
 
 const DOCKER_VERBS = new Set(['restart', 'stop', 'start', 'exec', 'inspect', 'run', 'kill', 'rm']);
 
@@ -118,18 +140,23 @@ const REDIRECT = /^(\d*(>>|>\||>&|>|<<<|<&|<)|&>>|&>)/;
  * Split a shell command into simple commands. Returns `null` when the command
  * cannot be parsed confidently (unterminated quote, unterminated heredoc…).
  *
- * Each segment is `{ words: string[], raw: string[], sep: string }`: `words`
- * are the unquoted word texts, `raw` the source text of each word (quotes
- * kept, so `"A=b"` is not mistaken for an assignment), and `sep` the operator
- * that ended the segment (`&&`, `||`, `;`, `|`, `&`, `\n`, or `""` at the end).
+ * Each segment is `{ words: string[], raw: string[], sep: string, start?: number }`:
+ * `words` are the unquoted word texts, `raw` the source text of each word
+ * (quotes kept, so `"A=b"` is not mistaken for an assignment), `sep` the
+ * operator that ended the segment (`&&`, `||`, `;`, `|`, `&`, `\n`, or `""` at
+ * the end), and `start` the offset of its first word (undefined when it has
+ * none).
  *
  * Also reports every command substitution (`$(` or a backtick outside single
  * quotes) and every `$NAME` / `${NAME}` reference outside single quotes, with
- * the index of the segment it occurs in.
+ * the index of the segment it occurs in, the offsets of its `$` (`at`) and
+ * just past its end (`end`, past the `}` of `${NAME}`), and `plain`: true for
+ * a `$NAME` or `${NAME}` that its value can replace as it is.
  *
  * @param {string} src
- * @returns {{ segments: {words: string[], raw: string[], sep: string}[],
- *             substitutions: number, refs: {name: string, seg: number}[] } | null}
+ * @returns {{ segments: {words: string[], raw: string[], sep: string, start?: number}[],
+ *             substitutions: number,
+ *             refs: {name: string, seg: number, at: number, end: number, plain: boolean}[] } | null}
  */
 function parseShell(src) {
   const segments = [];
@@ -137,6 +164,7 @@ function parseShell(src) {
   let substitutions = 0;
   let words = [];
   let raw = [];
+  let start; // the offset of the segment's first word
   let word = null; // current word text, or null when between words
   let wordRaw = '';
   let pendingHeredocs = []; // delimiters whose bodies start at the next newline
@@ -145,6 +173,7 @@ function parseShell(src) {
 
   const startWord = () => {
     if (word === null) {
+      if (words.length === 0) start = i;
       word = '';
       wordRaw = '';
     }
@@ -160,10 +189,11 @@ function parseShell(src) {
   const endSegment = (sep) => {
     endWord();
     if (words.length > 0 || sep !== '\n') {
-      segments.push({ words, raw, sep });
+      segments.push({ words, raw, sep, start });
     }
     words = [];
     raw = [];
+    start = undefined;
   };
   const noteDollar = (at) => {
     // `src[at]` is `$`. Records a substitution or a variable reference.
@@ -172,8 +202,14 @@ function parseShell(src) {
       if (src[at + 2] !== '(') substitutions++; // `$((` is arithmetic
       return;
     }
-    const m = /^(?:\{[#!]?)?([A-Za-z_][A-Za-z0-9_]*)/.exec(src.slice(at + 1)); // `${#X}` and `${!X}` read X too
-    if (m) refs.push({ name: m[1], seg: segments.length });
+    // `${#X}` and `${!X}` read X too; only `$X` and `${X}` are plain.
+    const m = /^\{([#!]?)([A-Za-z_][A-Za-z0-9_]*)(\}?)|^([A-Za-z_][A-Za-z0-9_]*)/.exec(src.slice(at + 1));
+    if (!m) return;
+    const end = at + 1 + m[0].length;
+    // After a bare `$X`, zsh reads `[` as a subscript and `:` as a modifier (`$X:h`), and bash
+    // reads `{` as a brace expansion before it expands `$X` (`$X{a,b}` is `$Xa $Xb`).
+    const plain = m[4] !== undefined ? !/[[:{]/.test(src[end] ?? '') : m[1] === '' && m[3] === '}';
+    refs.push({ name: m[2] ?? m[4], seg: segments.length, at, end, plain });
   };
   const skipHeredocBodies = () => {
     // `i` points just past a newline. Consume each pending heredoc body.
@@ -291,6 +327,7 @@ function parseShell(src) {
       const m = /^(['"]?)([A-Za-z0-9_.-]+)\1/.exec(src.slice(j));
       if (!m) return null;
       pendingHeredocs.push({ delim: m[2], stripTabs });
+      if (words.length === 0) start = i;
       words.push('<<');
       raw.push('<<');
       i = j + m[0].length;
@@ -347,6 +384,34 @@ function commandWords(seg) {
   let k = 0;
   while (k < seg.raw.length && (seg.raw[k] === '(' || seg.raw[k] === '{')) k++;
   return { words: seg.words.slice(k), raw: seg.raw.slice(k) };
+}
+
+/**
+ * The number of assignments (`VAR=val`) at the head of `raw`, the source text
+ * of a command's words.
+ * @param {string[]} raw
+ */
+function assignmentCount(raw) {
+  let k = 0;
+  while (k < raw.length && ASSIGNMENT.test(raw[k])) k++;
+  return k;
+}
+
+/**
+ * The indexes of the segments that only assign (`W=…`, past a grouping) a
+ * variable that a later segment reads.
+ * @param {{ words: string[], raw: string[] }[]} segments
+ * @param {{ name: string, seg: number }[]} refs
+ * @returns {number[]}
+ */
+function assignedThenUsed(segments, refs) {
+  return segments.flatMap((seg, idx) => {
+    const { raw } = commandWords(seg);
+    const k = assignmentCount(raw);
+    if (k === 0 || k < raw.length) return [];
+    const names = raw.map((r) => ASSIGNMENT.exec(r)[1]);
+    return refs.some((r) => r.seg > idx && names.includes(r.name)) ? [idx] : [];
+  });
 }
 
 /** The `env` short options: those that take no value, and those that take one (attached or the next word). */
@@ -708,24 +773,15 @@ export function checkCommand(command, { backlogDir, cwd } = {}) {
     }
 
     // cd <path> followed by another command.
-    if (raw[0] === 'cd' && CD_SEPARATORS.has(seg.sep)) {
+    if (raw[0] === 'cd' && SEQUENCE_SEPARATORS.has(seg.sep)) {
       const next = segments[idx + 1];
       const nextWords = next ? unwrap(commandWords(next)).words : [];
       if (nextWords.length > 0) hits.add(cdRule(nextWords[0]));
     }
 
-    // Assignments at the head of the command.
-    let k = 0;
-    while (k < raw.length && ASSIGNMENT.test(raw[k])) k++;
-    if (k > 0 && k < words.length) {
-      hits.add('env-prefix'); // `VAR=val cmd`
-    } else if (k > 0 && k === words.length) {
-      // `W=…` on its own: flag only when a later command uses it.
-      const names = raw.slice(0, k).map((r) => ASSIGNMENT.exec(r)[1]);
-      if (refs.some((r) => r.seg > idx && names.includes(r.name))) {
-        hits.add('shell-construct');
-      }
-    }
+    // Assignments at the head of the command: `VAR=val cmd`.
+    const k = assignmentCount(raw);
+    if (k > 0 && k < words.length) hits.add('env-prefix');
 
     // Loops.
     if (LOOP_KEYWORDS.has(raw[0])) hits.add('shell-construct');
@@ -737,7 +793,8 @@ export function checkCommand(command, { backlogDir, cwd } = {}) {
     }
   });
 
-  if (substitutions > 0) hits.add('shell-construct');
+  // A substitution, or a `W=…` on its own that a later command uses.
+  if (substitutions > 0 || assignedThenUsed(segments, refs).length > 0) hits.add('shell-construct');
 
   return RULES.filter((r) => hits.has(r));
 }
@@ -833,7 +890,7 @@ export function rewriteCdGit(command, cwd) {
   if (/\$(\(\(|\[)/.test(command)) return null;
   if (parsed.segments.some((seg) => seg.raw.includes('<<'))) return null;
   const [cd, ...rest] = parsed.segments;
-  if (cd.raw.length !== 2 || cd.raw[0] !== 'cd' || !CD_SEPARATORS.has(cd.sep)) return null;
+  if (cd.raw.length !== 2 || cd.raw[0] !== 'cd' || !SEQUENCE_SEPARATORS.has(cd.sep)) return null;
   const dir = cd.words[1];
   if (dir.startsWith('-') || dir.startsWith('~') || cd.raw[1].includes('$')) return null;
   // An unquoted glob or brace in <dir> expands; the rewrite would quote it.
@@ -862,15 +919,144 @@ export function rewriteCdGit(command, cwd) {
 }
 
 /**
+ * `text` with the span `[from, to)` of each edit replaced by its `text`. The
+ * edits apply from the last offset to the first, so that each offset still
+ * points into the original text.
+ * @param {string} text
+ * @param {{ from: number, to: number, text: string }[]} edits
+ */
+function spliced(text, edits) {
+  return [...edits]
+    .sort((a, b) => b.from - a.from)
+    .reduce((out, e) => out.slice(0, e.from) + e.text + out.slice(e.to), text);
+}
+
+/**
+ * The values that read the same bare and quoted, in bash and in zsh:
+ * `shellWord`'s safe set less `%`, `=` and `,`. zsh expands `=cmd` at the
+ * start of a word, and a `,` inside a brace splits the brace.
+ */
+const LITERAL = /^[A-Za-z0-9_./:@+-]+$/;
+
+/**
+ * `command` with each shell variable that a segment of its own assigns
+ * (`W=/abs/path;`) and a later segment reads written in place of each read
+ * (`$W`, `${W}`), and the assignment dropped with its separator; or null when
+ * there is none, or when one of them cannot be inlined with confidence. Null
+ * for:
+ *
+ *   - a command that the parser cannot read;
+ *   - an assignment in a group (`( … )`, `{ …; }`), or in a segment after one;
+ *   - an assignment that can fail to run or runs in a subshell: one after
+ *     `&&`, `||`, `|` or `&`, or one before `|`, `&` or `||`;
+ *   - an assignment with no command after it (`W=x; ; echo $W`);
+ *   - a value that is not `LITERAL`: a blank, a quote, a glob, a brace, `~`,
+ *     `=`, `,`, `$`, a backtick, or the empty value;
+ *   - a name in `env` (a child reads it), or one that bash or zsh reads
+ *     (`SHELL_VARIABLES`: `IFS`, `CDPATH`, `path`);
+ *   - a read before the assignment, or one that is not plain (`${W:-x}`,
+ *     `${#W}`, and after a bare `$W` a `[`, `:` or `{`);
+ *   - a name that occurs as a whole word anywhere else in the command: a
+ *     second assignment, `read W`, `unset W`, `$((W))`, `'$W'`, `\$W`,
+ *     `eval '…$W'`, a heredoc body, a comment, or a value that holds the name
+ *     (`W=/x/W`).
+ *
+ * The last check counts every whole-word use of the name in the source: it
+ * must be the one assignment and the plain reads that the parser recorded.
+ * @param {string} command
+ * @param {Record<string, string | undefined>} env  the session's environment
+ * @returns {string | null}
+ */
+export function inlineVariables(command, env) {
+  if (typeof command !== 'string') return null;
+  const parsed = parseShell(command);
+  if (!parsed) return null;
+  const { segments, refs } = parsed;
+  const targets = assignedThenUsed(segments, refs);
+  if (targets.length === 0) return null;
+  const edits = [];
+  for (const idx of targets) {
+    const seg = segments[idx];
+    const next = segments[idx + 1];
+    if (segments.slice(0, idx + 1).some((s) => /^[({]/.test(s.raw[0] ?? ''))) return null;
+    if (idx > 0 && ![';', '\n'].includes(segments[idx - 1].sep)) return null;
+    if (!SEQUENCE_SEPARATORS.has(seg.sep) || next?.start === undefined) return null;
+    edits.push({ from: /** @type {number} */ (seg.start), to: next.start, text: '' });
+    for (const [k, word] of seg.raw.entries()) {
+      const name = /** @type {RegExpExecArray} */ (ASSIGNMENT.exec(word))[1];
+      const value = seg.words[k].slice(name.length + 1);
+      if (!LITERAL.test(value) || Object.hasOwn(env, name) || SHELL_VARIABLES.has(name)) return null;
+      const reads = refs.filter((r) => r.name === name);
+      if (reads.some((r) => r.seg <= idx || !r.plain)) return null;
+      const uses = command.match(new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`, 'g'))?.length;
+      if (uses !== reads.length + 1) return null;
+      for (const r of reads) edits.push({ from: r.at, to: r.end, text: value });
+    }
+  }
+  return spliced(command, edits);
+}
+
+/**
+ * `command` with `env ` written before each `VAR=val cmd` segment, or null
+ * when there is none, or when one of them cannot be rewritten with
+ * confidence: all or nothing. Null for:
+ *
+ *   - a command that the parser cannot read;
+ *   - a segment in a group (`( A=1 node )`, `{ A=1 node; }`);
+ *   - an assignment whose unquoted part holds `$`, a backtick, `~`, `*`, `?`,
+ *     `[` or `{`: the shell reads it otherwise in an assignment than in an
+ *     argument (zsh expands no `~` in an argument of `env`, and an unmatched
+ *     glob there is an error);
+ *   - a command word that is not a plain word (`$CMD`, `"node"`, `>out`), or
+ *     a builtin or reserved word of bash or zsh (`SHELL_BUILTINS`), which
+ *     `env` cannot run.
+ * @param {string} command
+ * @returns {string | null}
+ */
+export function prefixEnv(command) {
+  if (typeof command !== 'string') return null;
+  const parsed = parseShell(command);
+  if (!parsed) return null;
+  const edits = [];
+  for (const seg of parsed.segments) {
+    const { raw } = commandWords(seg);
+    const k = assignmentCount(raw);
+    if (k === 0 || k === raw.length) continue;
+    if (raw.length !== seg.raw.length) return null;
+    if (raw.slice(0, k).some((w) => /[$`~*?[{]/.test(unquoted(w)))) return null;
+    if (!/^[A-Za-z0-9_./+-]+$/.test(raw[k]) || SHELL_BUILTINS.has(raw[k])) return null;
+    edits.push({ from: /** @type {number} */ (seg.start), to: /** @type {number} */ (seg.start), text: 'env ' });
+  }
+  return edits.length === 0 ? null : spliced(command, edits);
+}
+
+/**
+ * The rewrites, in the order `runHook` tries them, each with the rule whose
+ * hit it rewrites. Variables come first, so that `cd $W` becomes a `cd` that
+ * `rewriteCdGit` can follow.
+ * @typedef {{ cwd?: string, env: Record<string, string | undefined> }} RewriteContext
+ * @type {readonly [string, (command: string, at: RewriteContext) => string | null][]}
+ */
+const REWRITES = Object.freeze([
+  ['shell-construct', (command, { env }) => inlineVariables(command, env)],
+  ['env-prefix', (command) => prefixEnv(command)],
+  ['cd-git', (command, { cwd }) => rewriteCdGit(command, cwd)],
+]);
+
+/**
  * The hook (A5): Claude Code's `PreToolUse` input in, a deny decision, a
  * rewritten command or `''` (allow) out. The backlog is
  * `env.BL_BACKLOG_DIR`, which the launch sets for every agent (`agentEnv`,
  * `next/adapters/launch.js`); the operator's directory is `operatorDir()`.
- * The command starts in the input's `cwd`. When it breaks `cd-git` and
- * `rewriteCdGit` rewrites it, the rules check the rewritten command instead.
- * Each rule the command breaks gives its partial `guard-<rule>`, rendered
- * with `roost_dir` (the backlog's parent) and `backlog_dir` as shell words; a
- * rule with no partial is left out. With a message left the command is
+ * The command starts in the input's `cwd`. The hook tries the rewrites of
+ * `REWRITES` in their order, variables (`inlineVariables`, with `env` as the
+ * session's environment), then `env` (`prefixEnv`), then cd-then-git
+ * (`rewriteCdGit`): each one when the command so far breaks its rule. A
+ * rewrite that gives null leaves the command as it is, and its rule denies
+ * it. The rules then check the command that the rewrites give. Each rule
+ * the command breaks gives its partial `guard-<rule>`, rendered with
+ * `roost_dir` (the backlog's parent) and `backlog_dir` as shell words; a rule
+ * with no partial is left out. With a message left the command is
  * denied. Else a rewritten command goes back as `updatedInput`, the other
  * fields of `tool_input` kept, with no `permissionDecision`, so Claude Code's
  * permission rules decide on it; with no rewrite the command is allowed.
@@ -886,9 +1072,12 @@ export function runHook(input, env = process.env) {
   if (payload?.tool_name !== 'Bash') return '';
   const command = payload.tool_input?.command;
   const cwd = typeof payload.cwd === 'string' ? payload.cwd : undefined;
-  let rules = checkCommand(command, { backlogDir, cwd });
-  const rewritten = rules.includes('cd-git') ? rewriteCdGit(command, cwd) : null;
-  if (rewritten !== null) rules = checkCommand(rewritten, { backlogDir, cwd });
+  let current = command;
+  for (const [rule, rewrite] of REWRITES) {
+    if (checkCommand(current, { backlogDir, cwd }).includes(rule)) current = rewrite(current, { cwd, env }) ?? current;
+  }
+  const rules = checkCommand(current, { backlogDir, cwd });
+  const rewritten = current === command ? null : current;
   const operator = operatorDir();
   const partial = (/** @type {string} */ name) => readPartial(backlogDir, operator, name);
   const view = { roost_dir: shellWord(dirname(resolve(backlogDir))), backlog_dir: shellWord(backlogDir) };
