@@ -16,7 +16,8 @@ import { LOCK_FILE } from '../lib/lock.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
 import { parseDocument } from './document.js';
 import { taskList } from './task-list.js';
-import { StoreCheckError, storeWrite } from './write.js';
+import { backlogText } from './items.js';
+import { StoreCheckError, checkItem, storeWrite } from './write.js';
 
 const STORY = [
   'dir: stories',
@@ -842,16 +843,64 @@ test('a log line that is not JSON, an entry that fails its schema and an unknown
     (error) => {
       assert.deepEqual(findingsOf(error), [
         ['S-1', 'log.jsonl', 2, 'json', ''],
-        ['S-1', 'log.jsonl', 3, 'item', '/items/found_by'],
+        ['S-1', 'log.jsonl', 3, 'no-item', '/items/found_by'],
         ['S-2', 'log.jsonl', 2, 'required', '/by'],
         ['S-2', 'usage.jsonl', 1, 'minimum', '/input'],
       ]);
       assert.match(error.message, /S-1 log\.jsonl line 2: json: /);
-      assert.match(error.message, /S-1 log\.jsonl line 3: item at \/items\/found_by: no item S-9 in the backlog/);
+      assert.match(error.message, /S-1 log\.jsonl line 3: no-item at \/items\/found_by: no item S-9 in the backlog/);
       return true;
     },
   );
   assert.deepEqual(status(ctx), []);
+});
+
+test('a write checks the items of only the log lines it appends; checkItem with no base checks every line (D-623)', async () => {
+  const DANGLING = { ...CREATED, items: { found_by: 'S-9' } };
+  const ctx = backlog({ 'stories/S1-one/log.jsonl': line(CREATED) + line(DANGLING) });
+  await storeWrite(ctx, { message: 'm' }, (w) => {
+    w.set('S-1', 'Summary', 'Changed.');
+    w.log('S-1', { ...CREATED, items: { found_by: 'S-2' } });
+  });
+  assert.deepEqual(status(ctx), []);
+  const before = head(ctx);
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.log('S-1', { ...CREATED, items: { blocked_by: 'S-8' } })),
+    (error) => {
+      assert.deepEqual(findingsOf(error), [['S-1', 'log.jsonl', 4, 'no-item', '/items/blocked_by']]);
+      return true;
+    },
+  );
+  assert.equal(head(ctx), before);
+
+  const item = { id: 'S-1', type: 'story', number: 1, path: 'stories/S1-one' };
+  const fromDisk = (/** @type {string} */ path) => backlogText(ctx, path);
+  const exists = (/** @type {string} */ id) => ['S-1', 'S-2'].includes(id);
+  const all = checkItem(ctx, item, fromDisk, () => null, exists);
+  assert.deepEqual(
+    all.map(({ line, rule, path }) => [line, rule, path]),
+    [[2, 'no-item', '/items/found_by']],
+  );
+  assert.deepEqual(checkItem(ctx, item, fromDisk, fromDisk, exists), []);
+});
+
+test('a write that sets a repos attribute with a name backlog.yaml has no repo entry for is refused (F-143)', async () => {
+  const ctx = backlog({
+    'backlog.yaml':
+      'color_scheme: mocha\nlanguage: en\nrepos: { web: { path: ../web, deployable: false } }\nid_prefixes:\n  S: story\n  T: task\n',
+    'config/items/story.yaml': `${STORY}  - name: repos\n    schema: { type: array, items: { type: string } }\n`,
+  });
+  await storeWrite(ctx, { message: 'm' }, (w) => w.attributes('S-1', { category: 'bug', repos: ['web'] }));
+  const before = head(ctx);
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.attributes('S-1', { category: 'bug', repos: ['web', 'api'] })),
+    (error) => {
+      assert.deepEqual(findingsOf(error), [['S-1', 'attributes.json', undefined, 'repo', '/repos/1']]);
+      assert.match(error.message, /backlog\.yaml has no repo api/);
+      return true;
+    },
+  );
+  assert.equal(head(ctx), before);
 });
 
 test('a store write to an item file that links outside the backlog throws and leaves the target as it was', async () => {

@@ -184,7 +184,7 @@ export function itemHistory(ctx, items) {
   logs.forEach(({ item, name }, i) => {
     const text = texts[pairs.length + i];
     const entry = /** @type {{ log: Entry[] }} */ (history.get(item.id));
-    if (text !== null) entry.log = jsonlEntries(ctx, name, LOG, text);
+    if (text !== null) entry.log = jsonlEntries(name, LOG, text);
   });
   return history;
 }

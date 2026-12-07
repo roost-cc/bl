@@ -3,8 +3,9 @@
  * (F-137 D8).
  *
  * Both files hold one JSON object per line. A log entry is checked against
- * `schemas/log-entry.schema.json` (the seven events of D-617 and F-155 D2),
- * and each id in its `items` must name an existing item (history.md,
+ * `schemas/log-entry.schema.json` (the seven events of D-617 and F-155 D2).
+ * Each id in the `items` of a line that a write appends must name an existing
+ * item (`checkLogLine`); a read checks only the schema (D-623; history.md,
  * "References in the log"). A usage entry is checked against
  * `schemas/usage-entry.schema.json`. A reader of the log finds entries by
  * event type with `newest`, never by the file's last line (history.md,
@@ -18,7 +19,7 @@ import { checkValue } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
 import { parseId } from './ids.js';
 import { parseJson, throwFaults } from './item-json.js';
-import { backlogText, idPrefixes, itemDir } from './items.js';
+import { backlogText } from './items.js';
 import LOG_ENTRY_SCHEMA from './schemas/log-entry.schema.json' with { type: 'json' };
 import USAGE_ENTRY_SCHEMA from './schemas/usage-entry.schema.json' with { type: 'json' };
 
@@ -77,17 +78,20 @@ export function parseJsonl(text) {
 }
 
 /**
- * A JSON Lines file's text, each line checked by `check`: the faults of
- * every line, each with its `line`, and the entries when there is none. The
- * store write and `readJsonl` share it.
+ * A JSON Lines file's text, each line checked by `check`, which also gets the
+ * line's number: the faults of every line, each with its `line`, and the
+ * entries when there is none. The store write and `readJsonl` share it.
  * @param {string} text
- * @param {(entry: any) => Fault[]} check
+ * @param {(entry: any, line: number) => Fault[]} check
  * @returns {{ faults: Array<Fault & { line: number }>, entries: Entry[]|undefined }}
  */
 export function jsonlFile(text, check) {
   const lines = parseJsonl(text);
   const faults = lines.flatMap((parsed) =>
-    ('fault' in parsed ? [parsed.fault] : check(parsed.value)).map((fault) => ({ ...fault, line: parsed.line })),
+    ('fault' in parsed ? [parsed.fault] : check(parsed.value, parsed.line)).map((fault) => ({
+      ...fault,
+      line: parsed.line,
+    })),
   );
   return {
     faults,
@@ -111,9 +115,10 @@ export function checkLogLine(entry, idPrefixes, exists) {
 /**
  * The entries of the item's JSON Lines file `file`, in file order, or `[]`
  * when it is not there. Each line of `log.jsonl` is checked by
- * `checkLogLine`, against the items in the backlog, and each line of
- * `usage.jsonl` by `checkUsageEntry`. A line that is not JSON or fails its
- * check is an error that names the file, the line and each fault.
+ * `checkLogEntry`, and each line of `usage.jsonl` by `checkUsageEntry`. A
+ * read does not check the ids of a log line's `items`: an item that a log
+ * line names may have been deleted since (D-623). A line that is not JSON or
+ * fails its check is an error that names the file, the line and each fault.
  * @param {StoreContext} ctx
  * @param {Item} item
  * @param {string} file  `LOG` or `USAGE`
@@ -122,7 +127,7 @@ export function checkLogLine(entry, idPrefixes, exists) {
 export function readJsonl(ctx, item, file) {
   const path = `${item.path}/${file}`;
   const text = backlogText(ctx, path);
-  return text === null ? [] : jsonlEntries(ctx, path, file, text);
+  return text === null ? [] : jsonlEntries(path, file, text);
 }
 
 /**
@@ -130,18 +135,13 @@ export function readJsonl(ctx, item, file) {
  * `readJsonl` checks them. A line that is not JSON or fails its check is an
  * error that names `path`, the line and each fault. The history reader reads
  * a log from a commit through it.
- * @param {StoreContext} ctx
  * @param {string} path  the name of the text in an error
  * @param {string} file  `LOG` or `USAGE`
  * @param {string} text
  * @returns {Entry[]}
  */
-export function jsonlEntries(ctx, path, file, text) {
-  const prefixes = idPrefixes(ctx);
-  const checks = {
-    [LOG]: (/** @type {unknown} */ entry) => checkLogLine(entry, prefixes, (id) => itemDir(ctx, id) !== null),
-    [USAGE]: checkUsageEntry,
-  };
+export function jsonlEntries(path, file, text) {
+  const checks = { [LOG]: checkLogEntry, [USAGE]: checkUsageEntry };
   const { faults, entries } = jsonlFile(text, checks[file]);
   throwFaults(path, faults);
   return /** @type {Entry[]} */ (entries);
@@ -173,7 +173,7 @@ export const checkLogEntry = (entry) => checkValue(LOG_ENTRY_SCHEMA, entry).filt
 export const checkUsageEntry = (entry) => checkValue(USAGE_ENTRY_SCHEMA, entry);
 
 /**
- * The faults of a log entry's `items`: one `item` fault for each value that
+ * The faults of a log entry's `items`: one `no-item` fault for each value that
  * names no item, by `exists`.
  * @param {Entry} entry  an entry that passed `checkLogEntry`
  * @param {Record<string, string>} idPrefixes  prefix → type
@@ -190,7 +190,7 @@ export function checkLogItems(entry, idPrefixes, exists) {
     }
     if (id !== null && exists(id)) return [];
     return [
-      { file: '', path: `/items/${pointerToken(role)}`, rule: 'item', message: `no item ${text} in the backlog` },
+      { file: '', path: `/items/${pointerToken(role)}`, rule: 'no-item', message: `no item ${text} in the backlog` },
     ];
   });
 }

@@ -198,6 +198,30 @@ test('a hand-edited state.json whose status the item definition does not give st
   assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
 });
 
+test('sync --commit checks the items of only the log lines its commit adds: an old dangling line passes (D-623)', async () => {
+  const { ctx, ids } = await backlog();
+  const [id] = ids;
+  const log = `${itemDir(ctx, id).path}/log.jsonl`;
+  const entry = (/** @type {string} */ found) =>
+    `${JSON.stringify({ at: '2026-12-07T10:00:00Z', event: 'created', by: 'operator', items: { found_by: found } })}\n`;
+  // HEAD holds a line that names an item no longer in the backlog.
+  commitFile(ctx.backlogDir, log, readFileSync(join(ctx.backlogDir, log), 'utf8') + entry('S-9001'), 'old line');
+  edit(ctx, documentOf(ctx, id));
+  const { result } = await run(ctx, 'sync', '--commit', '-m', 'old', '--item', id);
+  assert.equal(result.commit, head(ctx.backlogDir), 'the old line does not stop the commit');
+
+  edit(ctx, log, entry('S-9002'));
+  const before = head(ctx.backlogDir);
+  const out = await blNextOn(ctx, ['sync', '--commit', '-m', 'new', '--item', id]);
+  assert.equal(out.status, 1, out.stderr);
+  assert.match(
+    out.stderr,
+    new RegExp(`\\n {2}${id} log\\.jsonl line \\d+: no-item at /items/found_by: no item S-9002`),
+  );
+  assert.doesNotMatch(out.stderr, /S-9001/);
+  assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
+});
+
 test('-m, --item or --path without --commit, --commit without a message or an item, and a --path inside an item are usage errors', async () => {
   const { ctx, ids } = await backlog();
   const [id] = ids;

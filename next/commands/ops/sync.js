@@ -24,7 +24,7 @@ import { runBacklogStage } from '../../engine/flow-set.js';
 import { parseRun } from '../../engine/run-state.js';
 import { withLock } from '../../lib/lock.js';
 import { warn } from '../../lib/stderr.js';
-import { commitPaths, TRAILER } from '../../store/commit.js';
+import { commitPaths, committedText, TRAILER } from '../../store/commit.js';
 import { readState } from '../../store/item-json.js';
 import { backlogText, existingItem, itemDir } from '../../store/items.js';
 import { committablePaths, markdownFiles, namedPaths, oldItemDirs, PathRefused } from '../../store/paths.js';
@@ -121,8 +121,10 @@ async function commitNamed(ctx, { message, ids, paths }) {
     checked.set(path, text);
     return text;
   };
+  // The commit adds the log lines after the text at HEAD; only their items are checked (D-623).
+  const base = (/** @type {string} */ path) => committedText(ctx.backlogDir, path);
   const exists = (/** @type {string} */ id) => itemDir(ctx, id) !== null;
-  const findings = items.flatMap((item) => checkItem(ctx, item, read, exists));
+  const findings = items.flatMap((item) => checkItem(ctx, item, read, base, exists));
   if (findings.length > 0) {
     throw new StoreCheckError(findings, 'the items break these rules, so nothing was committed:');
   }
