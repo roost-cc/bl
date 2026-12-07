@@ -111,6 +111,9 @@ test('bl-next new --found-by writes found_by on the created entry; two --parent 
 
   const { item_id: task } = await made(ctx, 'task', '--title', 'Both', '--parent', 'F-1', '--parent', 'F-2');
   assert.deepEqual(containment(ctx)[task], { parent: ['F-1', 'F-2'] });
+
+  const { item_id: once } = await made(ctx, 'task', '--title', 'Once', '--parent', 'F-1', '--parent', 'F-1');
+  assert.deepEqual(containment(ctx)[once], { parent: ['F-1'] }, 'one --parent given twice makes one edge');
 });
 
 test('bl-next new refuses, and writes no file and makes no commit, for each bad input', async () => {
