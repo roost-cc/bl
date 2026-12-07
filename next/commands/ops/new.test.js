@@ -152,16 +152,17 @@ test('bl-next new refuses, and writes no file and makes no commit, for each bad 
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
 });
 
-test('a body file with a BOM gives the same sections as the same file without it', async () => {
+test('a body file with one, two or three leading BOMs gives the same sections as the same file with none', async () => {
   const ctx = await backlog();
   const text = '## Summary\nA goal\n\n## Acceptance Criteria\n\n- [ ] it works\n';
   const documents = [];
-  for (const body of [text, `﻿${text}`]) {
+  for (const marks of [0, 1, 2, 3]) {
+    const body = `${'﻿'.repeat(marks)}${text}`;
     const { item_id: id } = await made(ctx, 'story', '--title', 'Body', '--points', '1', '--body-file', bodyFile(body));
     documents.push(fileOf(ctx, id, 'index.md'));
   }
   assert.match(documents[0], /\n## Summary\n\nA goal\n\n/);
-  assert.equal(documents[1], documents[0]);
+  for (const [marks, document] of documents.entries()) assert.equal(document, documents[0], `${marks} BOMs`);
 });
 
 test('bl-next new component makes an item of a type with no flow at its initial status', async () => {

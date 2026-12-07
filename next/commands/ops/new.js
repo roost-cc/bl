@@ -45,8 +45,8 @@ import { COMMAND_ARGS, yamlValue } from '../args.js';
  * @returns {Array<[string, string]>}
  */
 function bodySections(path) {
-  // A leading byte-order mark is no text of the file: `parseDocument` counts its offsets without it.
-  const text = readFileSync(path, 'utf8').replace(/^﻿/, '');
+  // Leading byte-order marks are no text of the file: `parseDocument` counts its offsets without them.
+  const text = readFileSync(path, 'utf8').replace(/^﻿+/, '');
   const { sections } = parseDocument(text);
   const before = text.slice(0, sections[0]?.heading.start ?? text.length);
   if (before.trim() !== '') {
