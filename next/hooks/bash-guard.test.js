@@ -674,6 +674,17 @@ const ENV_PREFIX_CASES = [
     'test',
   ].map((builtin) => [`A=1 ${builtin} x`, null]),
   ...['$B', '`x`', '~/x', 'a:~/x', '*.md', 'a?', '[ab]', '{a,b}', '$(x)'].map((value) => [`A=${value} node`, null]),
+  // an assignment that reads an earlier one of the same prefix (review 2026-12-07, (a))
+  ...['"$A"', '"${A}"', '"$((A+1))"', '"${A:-x}"', '"x`echo $A`"', '"$1"'].map((value) => [
+    `A=1 B=${value} node`,
+    null,
+  ]),
+  ['B="$A" A=1 node', null],
+  ['A=1 B="$E" C="${D}x" node', 'env A=1 B="$E" C="${D}x" node'], // reads of names that the prefix does not assign
+  // a value that the shell reads otherwise as an argument (review 2026-12-07, (b) and (c))
+  ['A==ls node', null], // zsh: `=ls` is a path
+  ['A=(1) node', null], // an array
+  ['A=x(1) node', null], // zsh: a glob qualifier
   ['A=1 $CMD x', null],
   ['A=1 "node" x', null],
   ['A=1 >out node', null],

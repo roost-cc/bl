@@ -1094,16 +1094,42 @@ export function inlineVariables(command, env) {
 }
 
 /**
+ * The unquoted part of an assignment that reads the same as an argument of
+ * `env`: a name, `=`, and characters that neither shell expands.
+ */
+const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:@%+,-]*$/;
+
+/**
+ * True when the double-quoted parts of the assignment word `word` expand
+ * nothing but plain reads (`$NAME`, `${NAME}`) of names not in `names`.
+ * @param {string} word  the source text of the word
+ * @param {string[]} names  the names that the segment assigns
+ */
+function quotedReadsOnly(word, names) {
+  const quoted = [...word.matchAll(/\\.|'[^']*'|"((?:\\.|[^"\\])*)"/gs)].map((m) => m[1] ?? '').join(' ');
+  if (quoted.includes('`')) return false;
+  return (quoted.match(/\$(\{[^}]*\}?|[A-Za-z_]\w*)?/g) ?? []).every((read) => {
+    const m = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})$/.exec(read);
+    return m !== null && !names.includes(m[1] ?? m[2]);
+  });
+}
+
+/**
  * `command` with `env ` written before each `VAR=val cmd` segment, or null
  * when there is none, or when one of them cannot be rewritten with
  * confidence: all or nothing. Null for:
  *
  *   - a command that the parser cannot read;
  *   - a segment in a group (`( A=1 node )`, `{ A=1 node; }`);
- *   - an assignment whose unquoted part holds `$`, a backtick, `~`, `*`, `?`,
- *     `[` or `{`: the shell reads it otherwise in an assignment than in an
- *     argument (zsh expands no `~` in an argument of `env`, and an unmatched
- *     glob there is an error);
+ *   - an assignment whose unquoted part is not `ENV_ASSIGNMENT`: one with
+ *     `$`, a backtick, `~`, a glob, a brace, `=`, `(` or `)` in it, which the
+ *     shell reads otherwise in an assignment than in an argument (zsh expands
+ *     no `~` in an argument of `env`, an unmatched glob there is an error,
+ *     `A==ls` is a path in zsh, and `A=(1)` is an array);
+ *   - an assignment whose double-quoted part holds a backtick, or a `$` that
+ *     is not a plain `$NAME` or `${NAME}` of a name that the segment does not
+ *     assign (`B="$A"`, `"$((A+1))"`): the shell reads `A` after the earlier
+ *     assignment, and `env` gets the value from before it;
  *   - a command word that is not a plain word (`$CMD`, `"node"`, `>out`), or
  *     a builtin or reserved word of bash or zsh (`SHELL_BUILTINS`), which
  *     `env` cannot run.
@@ -1120,7 +1146,9 @@ export function prefixEnv(command) {
     const k = assignmentCount(raw);
     if (k === 0 || k === raw.length) continue;
     if (raw.length !== seg.raw.length) return null;
-    if (raw.slice(0, k).some((w) => /[$`~*?[{]/.test(unquoted(w)))) return null;
+    const assigns = raw.slice(0, k);
+    const names = assigns.map((w) => /** @type {RegExpExecArray} */ (ASSIGNMENT.exec(w))[1]);
+    if (assigns.some((w) => !ENV_ASSIGNMENT.test(unquoted(w)) || !quotedReadsOnly(w, names))) return null;
     if (!/^[A-Za-z0-9_./+-]+$/.test(raw[k]) || SHELL_BUILTINS.has(raw[k])) return null;
     edits.push({ from: /** @type {number} */ (seg.start), to: /** @type {number} */ (seg.start), text: 'env ' });
   }
