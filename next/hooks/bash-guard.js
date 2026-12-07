@@ -763,8 +763,8 @@ function redirectsRelative({ words, raw }) {
 
 /**
  * The commands that `rewriteCdGit` keeps after a pipe: filters of their
- * stdin, which open no file when they have options only. `sort` is not one:
- * `sort -o<file>` writes a file.
+ * stdin, which open no file when they have short options only. `sort` is not
+ * one: `sort -o<file>` writes a file.
  */
 const PIPE_FILTERS = new Set(['cat', 'head', 'tail', 'uniq', 'wc']);
 

@@ -332,7 +332,7 @@ const REWRITE_CASES = [
   [`cd ${W} && git status |& git log`, '/tmp', `git -C ${W} status |& git -C ${W} log`],
   [`cd ${W} && git log | head | git apply`, '/tmp', `git -C ${W} log | head | git -C ${W} apply`],
   [`cd ${W} && git log |`, '/tmp', null], // an empty pipe tail
-  // After a pipe, only a filter with options only stays: any other command would open its files in the wrong directory.
+  // After a pipe, only a filter with short options only stays: any other command would open its files in the wrong directory.
   ...['head -5', 'head -n5 -q', 'tail -n3', 'wc -l', 'cat', 'uniq -c', 'cat -', 'head -5 2>&1'].flatMap((filter) => [
     [`cd ${W} && git log | ${filter}`, '/tmp', `git -C ${W} log | ${filter}`],
     [`cd ${W} && git log |& ${filter}`, '/tmp', `git -C ${W} log |& ${filter}`],
