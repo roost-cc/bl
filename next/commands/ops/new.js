@@ -160,7 +160,7 @@ export const newItem = {
                     required: required === true,
                     help:
                       `the attribute ${name}, a YAML value of the schema ${JSON.stringify(schema)}; ` +
-                      `quote a string that reads as a number, null or a mapping, such as "'123'"`,
+                      `quote a string that reads as a number, a boolean, null, a list or a mapping, such as "'123'"`,
                   },
                 ]),
             ),
