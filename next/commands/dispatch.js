@@ -219,31 +219,35 @@ export class UsageError extends Error {}
 
 /**
  * The op of a `commands.yaml` line: the op that an `op` line names, or the
- * entry op of an `entry` line (`entryOp`, F-152 D6). `bl-complete` walks its
- * declarations (F-171 D4).
+ * entry op of an `entry` line (`entryOp`, F-152 D6). An op with `configured`
+ * gives the op as the configuration shapes it (F-190 D2). `dispatch` and
+ * `bl-complete` read the op here, so help, parsing and completion agree
+ * (F-171 D4).
  * @param {Record<string, any>} line
- * @param {Readonly<Record<string, Op>>} ops
- * @param {FlowSet} flowSet
+ * @param {Pick<Context, 'ops' | 'flowSet' | 'config'>} ctx
  * @returns {Op}
  */
-export const opOf = (line, ops, flowSet) => (line.op === undefined ? entryOp(line.entry, flowSet) : ops[line.op]);
+export function opOf(line, { ops, flowSet, config }) {
+  if (line.op === undefined) return entryOp(line.entry, flowSet);
+  const op = ops[line.op];
+  return op.configured === undefined ? op : op.configured(config);
+}
 
 /**
  * The parser: one subparser per line, with its op's arguments and actions
  * (`addOpArgs`, D3 step 2, F-150 D2); an `entry` line's `args` are its
  * entry's options (F-152 D6).
  * @param {Record<string, any>} commands
- * @param {Readonly<Record<string, Op>>} ops
- * @param {FlowSet} flowSet
+ * @param {Pick<Context, 'ops' | 'flowSet' | 'config'>} ctx
  * @returns {{ root: Parser, parsers: Map<string, { parser: Parser, actions: Map<string, Parser> }> }}
  */
-function buildParser(commands, ops, flowSet) {
+function buildParser(commands, ctx) {
   const root = new Parser({ prog: PROG });
   const sub = root.add_subparsers({ metavar: 'command', required: true });
   const parsers = new Map();
   for (const [name, line] of Object.entries(commands)) {
     const parser = sub.add_parser(name, { help: line.help, description: line.description });
-    parsers.set(name, { parser, actions: addOpArgs(parser, opOf(line, ops, flowSet)) });
+    parsers.set(name, { parser, actions: addOpArgs(parser, opOf(line, ctx)) });
   }
   return { root, parsers };
 }
@@ -310,7 +314,8 @@ export function entryArgFaults(config, flowSet) {
  *   `config` has passed `startFaults` with `ops`
  * @returns {Promise<Exit|Run>}
  */
-export async function dispatch(argv, { ops, ...ctx }) {
+export async function dispatch(argv, context) {
+  const { ops, ...ctx } = context;
   const { config } = ctx;
   const commands = commandsOf(config);
   const [name, ...rest] = argv;
@@ -318,7 +323,7 @@ export async function dispatch(argv, { ops, ...ctx }) {
   if (named && !Object.hasOwn(commands, name)) {
     return usageError(`${PROG}: '${name}' is not a command.${didYouMean(suggest(name, Object.keys(commands)))}\n`);
   }
-  const { root, parsers } = buildParser(commands, ops, ctx.flowSet);
+  const { root, parsers } = buildParser(commands, context);
   let parsed;
   let extras;
   const commandArgv = named ? [...(commands[name].args ?? []), ...rest] : [];
@@ -330,7 +335,7 @@ export async function dispatch(argv, { ops, ...ctx }) {
   }
   // With no command, `argparse` has stopped above: help, or the command is required.
   const line = commands[name];
-  const op = opOf(line, ops, ctx.flowSet);
+  const op = opOf(line, context);
   const unknownOptions = extras.filter((arg) => arg.startsWith('-'));
   const words = extras.filter((arg) => !arg.startsWith('-'));
   const args = { ...parsed };

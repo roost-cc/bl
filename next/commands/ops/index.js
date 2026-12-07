@@ -63,6 +63,9 @@ import { watch } from './watch.js';
  * @property {(records: any[]) => number} [status]  the exit code of an op whose run ends with a
  *   status of its own, from the records of its run (an array): the command prints every record
  *   first, then exits with it (F-153 D5)
+ * @property {(config: import('../../config/load.js').Configuration) => Op} [configured]  the op as
+ *   the configuration shapes it, such as one action per item type; help, parsing and completion
+ *   read that op (`opOf`, F-190 D2)
  */
 
 /**

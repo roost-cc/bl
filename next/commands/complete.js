@@ -124,7 +124,7 @@ export function candidates(words, current, ctx) {
   const [name, ...typed] = words;
   if (!Object.hasOwn(commands, name)) return [];
   const line = commands[name];
-  const op = opOf(line, ctx.ops, ctx.flowSet);
+  const op = opOf(line, ctx);
 
   /** The declarations of the parser that reads the next word: the command's, then its action's. */
   let declarations = { ...op.args, ...(op.actions === undefined ? COMMAND_ARGS : {}), ...HELP_ARGS };
