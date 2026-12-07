@@ -6,6 +6,7 @@ import { git, initRepo } from '../test/helpers/git.js';
 import * as containment from './engines/containment.js';
 import * as rank from './engines/rank.js';
 import {
+  attachEdge,
   checkGraphText,
   checkGraphs,
   changedIds,
@@ -13,6 +14,7 @@ import {
   acyclic,
   depthFirst,
   descendantsOf,
+  detachEdge,
   graph,
   graphFaults,
   graphOfEngine,
@@ -25,7 +27,9 @@ import {
   workUnit,
 } from './graphs.js';
 import { printedId } from './ids.js';
+import { statusesOf } from './items.js';
 import { record } from './record.js';
+import { storeWrite } from './write.js';
 
 const GRAPHS = [
   'work_types: [feature, story]',
@@ -50,6 +54,28 @@ function context(graphsYaml = GRAPHS, files = {}) {
   };
   const dirs = fixture(Object.fromEntries(Object.entries(all).map(([path, text]) => [`backlog/${path}`, text])));
   return storeContext(dirs);
+}
+
+/**
+ * A store context on a committed backlog git repo with the graphs
+ * `graphsYaml` and the items S-1, F-1 and F-2, which one store write made.
+ * @param {string} graphsYaml  the `graphs` lines of backlog.yaml
+ */
+async function edgeBacklog(graphsYaml) {
+  const ctx = context(graphsYaml, { '.gitignore': '.bl/\n' });
+  initRepo(ctx.backlogDir);
+  git(ctx.backlogDir, 'add', '.');
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'init');
+  await storeWrite(ctx, { message: 'items' }, (w) => {
+    const options = (/** @type {string} */ type) => ({
+      state: { status: statusesOf(ctx, type).initial, run: 'idle' },
+      by: 'operator',
+    });
+    w.create('story', 'One', options('story'));
+    w.create('feature', 'One', options('feature'));
+    w.create('feature', 'Two', options('feature'));
+  });
+  return ctx;
 }
 
 test('the configured graphs come in backlog.yaml order, each with its file and its engine module', () => {
@@ -562,4 +588,37 @@ test('waitsFor gives the items that the dependency entries of an item name, each
   const values = () => value;
   assert.deepEqual(waitsFor(values, 'S-1'), ['S-2', 'S-3']);
   assert.deepEqual(waitsFor(values, 'S-2'), []);
+});
+
+test('attachEdge and detachEdge stage the edge on the containment graph by any name, and give the slot', async () => {
+  const ctx = await edgeBacklog('graphs:\n  - { name: parents, engine: containment, nodes: [story, feature] }');
+  const slot = await storeWrite(ctx, { message: 'attach' }, (w) => attachEdge(ctx, w, 'S-1', 'F-1'));
+  assert.equal(slot, 'unit');
+  assert.deepEqual(readGraph(ctx, 'parents'), { 'S-1': { unit: 'F-1' } });
+  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), 'attach');
+  const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+  await assert.rejects(
+    storeWrite(ctx, { message: 'second' }, (w) => attachEdge(ctx, w, 'S-1', 'F-2')),
+    { message: "S-1's slot unit holds F-1; detach first: bl detach S-1 F-1" },
+  );
+  assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), head);
+  assert.equal(await storeWrite(ctx, { message: 'detach' }, (w) => detachEdge(ctx, w, 'S-1', 'F-1')), 'unit');
+  assert.deepEqual(readGraph(ctx, 'parents'), {});
+  await assert.rejects(
+    storeWrite(ctx, { message: 'again' }, (w) => detachEdge(ctx, w, 'S-1', 'F-1')),
+    { message: 'S-1 is not in F-1' },
+  );
+});
+
+test('attachEdge and detachEdge on a backlog with no containment graph throw an error that says so', async () => {
+  const ctx = await edgeBacklog('graphs:\n  - { name: rank, engine: rank, nodes: [story, feature] }');
+  const message = 'backlog.yaml gives no graph whose engine is containment';
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => attachEdge(ctx, w, 'S-1', 'F-1')),
+    { message },
+  );
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => detachEdge(ctx, w, 'S-1', 'F-1')),
+    { message },
+  );
 });

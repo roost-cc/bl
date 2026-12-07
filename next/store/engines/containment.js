@@ -81,6 +81,86 @@ export const childrenOf = (value, parent) =>
 export const names = (value, id) => (Object.hasOwn(value, id) ? [id, ...parentsOf(value, id)] : []);
 
 /**
+ * @typedef {{ name: string, types: string[], min: number, max: number }} Slot
+ *   one parent slot of an item definition's `parents`
+ */
+
+/**
+ * The slot of the child's type that takes the parent (F-190 D1): the first
+ * of its type's `parents`, in their order, whose `types` holds the parent's
+ * type. A type with no such slot is an error.
+ * @param {StoreContext} ctx
+ * @param {string} child  an id in its printed form
+ * @param {string} parent  an id in its printed form
+ * @returns {Slot}
+ */
+export function slotFor(ctx, child, parent) {
+  const type = /** @type {string} */ (printedType(ctx, child));
+  const parentType = printedType(ctx, parent);
+  /** @type {Slot[]} */
+  const slots = itemDefinition(ctx, type).parents ?? [];
+  const slot = slots.find(({ types }) => parentType !== undefined && types.includes(parentType));
+  if (slot === undefined) throw new Error(`the type ${type} has no parent slot that takes a ${parentType}`);
+  return slot;
+}
+
+/**
+ * The name of the slot of the child's entry that holds `parent`, or
+ * `undefined` when none does.
+ * @param {Containment} value
+ * @param {string} child
+ * @param {string} parent
+ */
+export function slotHolding(value, child, parent) {
+  const entry = entryOf(value, child);
+  return Object.keys(entry).find((name) => listOf(entry[name]).includes(parent));
+}
+
+/**
+ * The value with `parent` in the child's slot that takes it (`slotFor`;
+ * F-190 D1): as an id for a slot whose `max` is 1, and in a list otherwise
+ * (D-604). An edge that is already there gives the value unchanged. A full
+ * slot is an error that names its holders and `bl detach` (D-426). The value
+ * passed in does not change.
+ * @param {Containment} value
+ * @param {string} child  an id in its printed form
+ * @param {string} parent  an id in its printed form
+ * @param {StoreContext} ctx
+ * @returns {Containment}
+ */
+export function withEdge(value, child, parent, ctx) {
+  const { name, max } = slotFor(ctx, child, parent);
+  const entry = entryOf(value, child);
+  const held = Object.hasOwn(entry, name) ? listOf(entry[name]) : [];
+  if (held.includes(parent)) return value;
+  if (held.length >= max) {
+    throw new Error(`${child}'s slot ${name} holds ${held.join(', ')}; detach first: bl detach ${child} ${held[0]}`);
+  }
+  return { ...value, [child]: { ...entry, [name]: max <= 1 ? parent : [...held, parent] } };
+}
+
+/**
+ * The value with `parent` taken out of whichever slot of the child holds it
+ * (F-190 D1). A slot left empty, and an entry left with no slot, go. A child
+ * whose slots do not hold the parent is an error. The value passed in does
+ * not change.
+ * @param {Containment} value
+ * @param {string} child
+ * @param {string} parent
+ * @returns {Containment}
+ */
+export function withoutEdge(value, child, parent) {
+  const name = slotHolding(value, child, parent);
+  if (name === undefined) throw new Error(`${child} is not in ${parent}`);
+  const { [name]: held, ...slots } = entryOf(value, child);
+  const rest = listOf(held).filter((id) => id !== parent);
+  // An id slot holds only the parent, so only a list slot keeps others.
+  if (rest.length > 0) slots[name] = rest;
+  const { [child]: _, ...others } = value;
+  return Object.keys(slots).length === 0 ? others : { ...others, [child]: slots };
+}
+
+/**
  * The faults of the whole file by the kind rule (D5): containment has no
  * cycle, so no item is its own ancestor (`cycles`, from child to parent).
  * @param {Containment} value  a value that passes `schema`
@@ -233,7 +313,7 @@ export function check(value, ids, ctx) {
         .flatMap(({ types, max }) => {
           const children = childrenOf(value, parent).filter((other) => types.includes(typeOf(other) ?? '')).length;
           if (children <= max) return [];
-          const slot = /** @type {string} */ (Object.keys(entry).find((name) => listOf(entry[name]).includes(parent)));
+          const slot = /** @type {string} */ (slotHolding(value, child, parent));
           return [
             fault('child-limit', slot, `${parent} holds ${children} children of ${types.join(', ')}; it takes ${max}`),
           ];

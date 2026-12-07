@@ -2,7 +2,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkValue } from '../../config/check.js';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../../test/helpers/config-fixture.js';
-import { canonical, changed, check, empty, kind, merge, names, schema } from './containment.js';
+import {
+  canonical,
+  changed,
+  check,
+  empty,
+  kind,
+  merge,
+  names,
+  schema,
+  slotFor,
+  withEdge,
+  withoutEdge,
+} from './containment.js';
 
 /**
  * A store context with the types story, feature and epic. A story has a
@@ -191,4 +203,59 @@ test('merge merges a list slot as a set', () => {
 test('merge gives null for a slot that it leaves holding an id and a list', () => {
   assert.equal(merge(empty, { 'S-1': { epics: 'E-1' } }, { 'S-1': { epics: ['E-2'] } }), null);
   assert.equal(merge(empty, { 'S-1': { epics: ['E-2'] } }, { 'S-1': { epics: 'E-1' } }), null);
+});
+
+test("slotFor gives the first slot of the child's type that takes the parent's type, and throws when none does", () => {
+  const ctx = context();
+  assert.deepEqual(slotFor(ctx, 'S-1', 'F-1'), { name: 'unit', types: ['feature'], min: 0, max: 1 });
+  assert.equal(slotFor(ctx, 'S-1', 'E-1').name, 'epics');
+  assert.equal(slotFor(ctx, 'E-1', 'F-1').name, 'within');
+  assert.throws(() => slotFor(ctx, 'S-1', 'S-2'), { message: 'the type story has no parent slot that takes a story' });
+  assert.throws(() => slotFor(ctx, 'F-1', 'E-1'), { message: 'the type feature has no parent slot that takes a epic' });
+});
+
+test('withEdge puts the parent in an id slot as an id and in a list slot in a list, and keeps the value it was given', () => {
+  const ctx = context();
+  const value = Object.freeze({ 'S-1': Object.freeze({ epics: Object.freeze(['E-1']) }) });
+  assert.deepEqual(withEdge(value, 'S-1', 'F-1', ctx), { 'S-1': { epics: ['E-1'], unit: 'F-1' } });
+  assert.deepEqual(withEdge(value, 'S-1', 'E-2', ctx), { 'S-1': { epics: ['E-1', 'E-2'] } });
+  assert.deepEqual(withEdge(empty, 'S-2', 'E-2', ctx), { 'S-2': { epics: ['E-2'] } });
+  assert.deepEqual(value, { 'S-1': { epics: ['E-1'] } });
+});
+
+test('withEdge gives the value unchanged for an edge already there, and throws for a full slot, naming the holders', () => {
+  const ctx = context();
+  const value = { 'S-1': { unit: 'F-1', epics: ['E-1', 'E-2'] } };
+  assert.equal(withEdge(value, 'S-1', 'F-1', ctx), value);
+  assert.equal(withEdge(value, 'S-1', 'E-2', ctx), value);
+  assert.throws(() => withEdge(value, 'S-1', 'F-2', ctx), {
+    message: "S-1's slot unit holds F-1; detach first: bl detach S-1 F-1",
+  });
+  assert.throws(() => withEdge(value, 'S-1', 'E-3', ctx), {
+    message: "S-1's slot epics holds E-1, E-2; detach first: bl detach S-1 E-1",
+  });
+  assert.throws(() => withEdge(value, 'S-1', 'S-2', ctx), {
+    message: 'the type story has no parent slot that takes a story',
+  });
+});
+
+test('withoutEdge takes the parent out of its slot, drops an empty slot and an empty entry, and keeps the value it was given', () => {
+  const value = Object.freeze({
+    'S-1': Object.freeze({ unit: 'F-1', epics: Object.freeze(['E-1', 'E-2']) }),
+    'S-2': Object.freeze({ unit: 'F-1' }),
+  });
+  assert.deepEqual(withoutEdge(value, 'S-1', 'E-1'), {
+    'S-1': { unit: 'F-1', epics: ['E-2'] },
+    'S-2': { unit: 'F-1' },
+  });
+  assert.deepEqual(withoutEdge(value, 'S-1', 'F-1'), { 'S-1': { epics: ['E-1', 'E-2'] }, 'S-2': { unit: 'F-1' } });
+  assert.deepEqual(withoutEdge(value, 'S-2', 'F-1'), { 'S-1': { unit: 'F-1', epics: ['E-1', 'E-2'] } });
+  assert.deepEqual(withoutEdge({ 'S-3': { epics: ['E-1'] } }, 'S-3', 'E-1'), {});
+  assert.deepEqual(value['S-1'], { unit: 'F-1', epics: ['E-1', 'E-2'] });
+});
+
+test('withoutEdge throws when no slot of the child holds the parent', () => {
+  const value = { 'S-1': { unit: 'F-1' } };
+  assert.throws(() => withoutEdge(value, 'S-1', 'F-2'), { message: 'S-1 is not in F-2' });
+  assert.throws(() => withoutEdge(value, 'S-2', 'F-1'), { message: 'S-2 is not in F-1' });
 });

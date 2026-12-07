@@ -741,11 +741,7 @@ test('a carry to a type that lacks the section, or a create in a container the r
       [2, 'carry:Acceptance Criteria', 'T-1', 'T-1 holds it'],
       'first: unknown section "Acceptance Criteria": the type\'s sections are \n',
     ],
-    [
-      [3, 'create:story', 'S-2', 'S-2 holds it'],
-      'first: the store write breaks these rules, so it changed no file:\n' +
-        '  S-3 graphs/containment.json: parent-type at /S-3/unit: S-2 is a story; the slot unit takes feature\n',
-    ],
+    [[3, 'create:story', 'S-2', 'S-2 holds it'], 'first: the type story has no parent slot that takes a story\n'],
   ])) {
     const ctx = await triageFeature('triage_resolution');
     const before = documentOf(ctx, 'F-1');

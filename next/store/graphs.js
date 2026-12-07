@@ -110,6 +110,56 @@ export function graphs(ctx) {
 export const graphOfEngine = (ctx, engine) => graphs(ctx).find((g) => g.engine === engine) ?? null;
 
 /**
+ * The configured graph whose engine is containment (`graphOfEngine`). A
+ * backlog with none is an error that says so.
+ * @param {StoreContext} ctx
+ * @returns {Graph}
+ */
+function containmentGraph(ctx) {
+  const found = graphOfEngine(ctx, 'containment');
+  if (found === null) throw new Error('backlog.yaml gives no graph whose engine is containment');
+  return found;
+}
+
+/**
+ * Stage, in the store write `w`, the edge from `child` to `parent` in the
+ * containment graph, whatever its name (F-190 D1, `containment.withEdge`),
+ * and give the name of the slot that takes it. The store write's graph checks
+ * (`checkGraphs`) still run on the result.
+ * @param {StoreContext} ctx
+ * @param {import('./write.js').Writer} w
+ * @param {string} child  an id in its printed form
+ * @param {string} parent  an id in its printed form
+ * @returns {string}
+ */
+export function attachEdge(ctx, w, child, parent) {
+  const g = containmentGraph(ctx);
+  w.graph(g.name, (value) => containment.withEdge(value, child, parent, ctx));
+  return containment.slotFor(ctx, child, parent).name;
+}
+
+/**
+ * Stage, in the store write `w`, the removal of the edge from `child` to
+ * `parent` in the containment graph, whatever its name (F-190 D1,
+ * `containment.withoutEdge`), and give the name of the slot that held it.
+ * @param {StoreContext} ctx
+ * @param {import('./write.js').Writer} w
+ * @param {string} child  an id in its printed form
+ * @param {string} parent  an id in its printed form
+ * @returns {string}
+ */
+export function detachEdge(ctx, w, child, parent) {
+  const g = containmentGraph(ctx);
+  /** @type {string} */
+  let slot = '';
+  w.graph(g.name, (value) => {
+    slot = /** @type {string} */ (containment.slotHolding(value, child, parent));
+    return containment.withoutEdge(value, child, parent);
+  });
+  return slot;
+}
+
+/**
  * The configured graph `name`. A name that `backlog.yaml` does not give is an
  * error.
  * @param {StoreContext} ctx
