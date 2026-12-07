@@ -404,7 +404,7 @@ export function checkGraphs(ctx, files, items, exists) {
   const keys = new Map(valid.map(({ graph, base, text }) => [graph.path, changedIds(graph, base, text)]));
   // The value of each changed file before the write, for the rules on a change (D-624).
   const befores = new Map(valid.map(({ graph, base }) => [graph.path, parseGraph(graph, base)]));
-  // A changed file that fails its schema reads as its engine's empty: the write is refused for it already.
+  // A changed file that cannot be read or fails its schema reads as its engine's empty: it has its finding already.
   const values = new Map(
     files.map(({ graph, text }) => [
       graph.path,
