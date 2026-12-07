@@ -347,6 +347,13 @@ const REWRITE_CASES = [
     'head -- a.md',
     'wc --files0-from=list',
     'wc --files0-from list',
+    // A --long option can name a file: `--files0-from -` reads file names from the pipe.
+    'wc --files0-from -',
+    'wc --files0 -',
+    'wc -l --files0-from -',
+    'head --lines=5',
+    'tail --pid 5',
+    'cat --number',
     'head -n 5',
   ].flatMap((tail) => [
     [`cd ${W} && git ls-files -o | ${tail}`, '/tmp', null],
@@ -426,18 +433,21 @@ test('rewriteCdGit gives null for a command that is not a string', () => {
     assert.equal(rewriteCdGit(/** @type {any} */ (command), '/tmp'), null);
 });
 
-// The rewrite's invariant: the rewritten command reads and changes the same files as the original.
+// The rewrite's invariant: the rewritten command reads and changes the same files as the original,
+// or there is no rewrite (null), and the cd-git rule denies the command.
 test('rewriteCdGit: the rewritten command does on disk what the original does', () => {
   const tails = [
     "git add '*.md' && git status --short", // a quoted glob is git's pathspec
     'git diff | git apply -R --check && git status --short', // a git command after a pipe
     'git ls-files | head -1',
     'git status --short |& cat',
+    'git ls-files -z | wc -c --files0-from -', // wc opens the listed files: no rewrite
   ];
   for (const tail of tails) {
     const original = `cd ../w && ${tail}`;
     const [before, after] = [false, true].map((rewrite) => {
-      // <root>/w: a repo with a changed doc.md and a new new.md; <root>/session, where the command starts: secret.md.
+      // <root>/w: a repo with a changed doc.md and a new new.md; <root>/session, where the command starts:
+      // secret.md and a doc.md of another size.
       const root = mkTempDir('bl-bash-guard-disk-');
       const w = join(root, 'w');
       const session = join(root, 'session');
@@ -449,13 +459,15 @@ test('rewriteCdGit: the rewritten command does on disk what the original does', 
       writeFileSync(join(w, 'new.md'), 'n\n');
       initRepo(session);
       writeFileSync(join(session, 'secret.md'), 's\n');
+      writeFileSync(join(session, 'doc.md'), 'session doc\n');
       const command = rewrite ? rewriteCdGit(original, session) : original;
-      assert.equal(typeof command, 'string', original);
-      const r = spawnSyncFiles('bash', ['-c', String(command)], { cwd: session, encoding: 'utf8', stdio: 'pipe' });
+      if (command === null) return null;
+      const r = spawnSyncFiles('bash', ['-c', command], { cwd: session, encoding: 'utf8', stdio: 'pipe' });
       return [r.status, r.stdout, r.stderr, git(w, 'status', '--short'), git(session, 'status', '--short')];
     });
-    assert.equal(before[0], 0, original);
-    assert.deepEqual(after, before, original);
+    assert.equal(before?.[0], 0, original);
+    if (tail.includes('--files0-from')) assert.equal(after, null, original);
+    else assert.deepEqual(after, before, original);
   }
 });
 

@@ -769,13 +769,15 @@ function redirectsRelative({ words, raw }) {
 const PIPE_FILTERS = new Set(['cat', 'head', 'tail', 'uniq', 'wc']);
 
 /**
- * True when `seg` is a command of `PIPE_FILTERS` with options only (no `--`,
- * no `--opt=value`), so it reads its stdin and no file of the directory.
+ * True when `seg` is a command of `PIPE_FILTERS` with short options only
+ * (`-5`, `-n5`, `-l`, `-`), so it reads its stdin and no file of the
+ * directory. A `--long` option can name a file (`wc --files0-from -` reads
+ * file names from the pipe), so it gives false.
  * @param {{ words: string[], raw: string[] }} seg
  */
 function isPipeFilter({ words, raw }) {
   const [name, ...args] = withoutRedirects(words, raw);
-  return PIPE_FILTERS.has(name) && args.every((w) => w.startsWith('-') && w !== '--' && !w.includes('='));
+  return PIPE_FILTERS.has(name) && args.every((w) => /^-[0-9A-Za-z]*$/.test(w));
 }
 
 /** The separators between the git commands that `rewriteCdGit` keeps, as it writes them. */
