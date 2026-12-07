@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { basename } from 'path';
+import { itemStatusFaults } from '../config/item-statuses.js';
 import { fixture, itemStatusLines, storeContext } from '../test/helpers/config-fixture.js';
 import {
   checkAttributes,
@@ -189,6 +191,54 @@ test('attributes.json: an undeclared key, a value that fails its schema and a mi
     'minimum /points',
   ]);
   assert.deepEqual(rules(checkAttributes([], definition)), ['type ']);
+});
+
+test('an attribute schema with a local $ref is a start fault, or a write accepts its value', () => {
+  const string = { type: 'string' };
+  // Each case: the attributes of story and of feature, and the paths of the start's faults.
+  const cases = [
+    ['a local $ref', [{ $defs: { n: string }, $ref: '#/$defs/n' }], [], ['story /attributes/0/schema']],
+    [
+      'a $id with a local $ref under it',
+      [{ $id: 'f145-a.json', $defs: { n: string }, $ref: '#/$defs/n' }],
+      [],
+      ['story /attributes/0/schema'],
+    ],
+    ['a $id', [{ $id: 'f145-b.json', ...string }], [], []],
+    [
+      'a $id that two attributes give',
+      [
+        { $id: 'f145-c.json', ...string },
+        { $id: 'f145-c.json', ...string },
+      ],
+      [],
+      ['story /attributes'],
+    ],
+    // A write compiles each type's attributes alone, so two types may give one $id.
+    ['a $id that two types give', [{ $id: 'f145-d.json', ...string }], [{ $id: 'f145-d.json', type: 'integer' }], []],
+    ['an unknown keyword', [{ $anchor: 'n', ...string }], [], ['story /attributes/0/schema']],
+  ];
+  for (const [what, story, feature, refused] of cases) {
+    const definition = (/** @type {string} */ dir, /** @type {object[]} */ schemas) =>
+      `dir: ${dir}\n${itemStatusLines('story')}attributes: ${JSON.stringify(schemas.map((schema, i) => ({ name: `a${i}`, schema })))}\n`;
+    const ctx = storeContext(
+      fixture({
+        'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes: { S: story, F: feature }\n',
+        'backlog/config/items/story.yaml': definition('stories', /** @type {object[]} */ (story)),
+        'backlog/config/items/feature.yaml': definition('features', /** @type {object[]} */ (feature)),
+      }),
+    );
+    const faults = itemStatusFaults(ctx.config).map(({ file, path }) => `${basename(file, '.yaml')} ${path}`);
+    assert.deepEqual(faults, refused, what);
+    for (const type of ['story', 'feature']) {
+      if (faults.some((fault) => fault.startsWith(`${type} `))) continue;
+      const attributes = itemDefinition(ctx, type).attributes ?? [];
+      const value = Object.fromEntries(
+        attributes.map((/** @type {any} */ a) => [a.name, a.schema.type === 'integer' ? 1 : 'v']),
+      );
+      assert.deepEqual(checkAttributes(value, itemDefinition(ctx, type)), [], `${what}: ${type}`);
+    }
+  }
 });
 
 test('a type that declares no attributes accepts only an empty attributes.json', () => {
