@@ -514,13 +514,13 @@ const INLINE_CASES = [
   ['A=/a B=/b; cp $A $B', 'cp /a /b'], // two names in one segment
   ['A=/a; B=/b; cp $A $B', 'cp /a /b'], // two assignment segments
   ['A=/a U=1; ls $A', 'ls /a'], // an unread name in a flagged segment
-  ['W=/a; echo $(ls $W)', 'echo $(ls /a)'], // a read inside $(…)
   ['W=/a; echo $W\\ b $W/x', 'echo /a\\ b /a/x'],
   // the characters around a read that `BEFORE_READ`, `AFTER_READ` and `AFTER_BRACED_READ` allow
   ['W=/a; echo ${W}_x ${W}$HOME_ "$W"x x="$W" $W >f', 'echo /a_x /a$HOME_ "/a"x x="/a" /a >f'],
-  ['W=/a\n$W/bin/x|cat', '/a/bin/x|cat'],
-  ['W=/a; ($W/x);ls|$W/y', '(/a/x);ls|/a/y'],
+  ['W=/a\necho $W;ls|cat $W', 'echo /a;ls|cat /a'],
   ['W=/a; cd $W && echo $W; pwd', 'cd /a && echo /a; pwd'], // builtins of `INLINE_BUILTINS`
+  ['W=/a; >f echo $W; echo $W 2>/dev/null; : $W; [ -d $W ]', '>f echo /a; echo /a 2>/dev/null; : /a; [ -d /a ]'],
+  ["W=/a; printf '%s' $W; print -r $W", "printf '%s' /a; print -r /a"], // `printf` and `print` with no `-v`
   ['W=x:y@z+1-2_3; echo $W', 'echo x:y@z+1-2_3'],
   ['A=/a; B=b; echo ${A}${B} $A/$B', 'echo /ab /a/b'], // a `${…}` before a read is no brace
   ['A=/a; echo "{$A}" "~$A"', 'echo "{/a}" "~/a"'], // a quoted read
@@ -572,8 +572,8 @@ const INLINE_CASES = [
   ['W=/a; echo $W\\\n:h', null],
   ['S=_x; echo $USER\\\n$S', null], // a line continuation before the read
   // --- null: the assignment runs in a background list (review 2026-12-07, (d)) ---
-  ['W=/a && true & wait; echo $W', null],
-  ['W=/a && true && true & wait; echo $W', null],
+  ['W=/a && true & echo $W', null],
+  ['W=/a && true && true & echo $W', null],
   ['W=/a && false || true & echo $W', null],
   // --- null: an assignment in a function body or a process substitution (review 2026-12-07, (e)) ---
   ['f () {\n  W=/a\n  true\n}\necho $W', null],
@@ -607,6 +607,58 @@ const INLINE_CASES = [
   ['false; W=/a; echo ${?} $W', null],
   ['echo x; W=/a; echo $_ $W', null],
   ['W=/a\necho $LINENO $W', null],
+  // --- null: any segment of the whole command that `inlineKeeps` refuses (review 2026-12-07, round 2) ---
+  // (a) a background list that holds a compound command or a substitution
+  ['W=/a && { true; true; } & echo $W', null],
+  ['W=/a && (true; true) & echo $W', null],
+  ['W=/a && if true; then true; fi & echo $W', null],
+  ['W=/a && echo $(true; echo y) & echo $W', null],
+  ['W=/a && true | { cat; true; } & echo $W', null],
+  ['W=/a; true & echo $W', null], // a `&` after the assignment
+  // a group, a substitution or a compound command anywhere, also after the assignment
+  ['W=/a; (true); echo $W', null],
+  ['W=/a; echo $(ls $W)', null], // the hook denies the substitution anyway
+  ['W=/a; ($W/x)', null],
+  ['W=/a; { echo $W; }', null],
+  ['W=/a; echo {x,y} $W', null],
+  // (b) a builtin in a spelling or a place that the command word shows
+  ...[
+    '\\. ./s.sh',
+    '"source" ./s.sh',
+    "'.' ./s.sh",
+    '2>/dev/null . ./s.sh',
+    '>x set -a',
+    '"set" -a',
+    '\\set -a',
+    '\\eval D=/b',
+    'S=.; $S ./s.sh',
+    '(. ./s.sh; echo $D)',
+    'case x in x) . ./s.sh;; esac',
+    'f() { . ./s.sh; }; f',
+  ].map((state) => [`D=/a; ${state}; echo $D`, null]),
+  ['W=/a\n$W/bin/x', null], // a command word that is not a plain word in the source
+  // (c) an allowed builtin or a syntax that assigns out of sight
+  ...[
+    'printf -v IFS :',
+    'printf -vW /b',
+    'print -vW /b',
+    'print -rv IFS :',
+    'for IFS in :; do true; done',
+    '>x IFS=:',
+    '2>/dev/null IFS=:',
+    'IFS+=:',
+    ': $((IFS=1))',
+    ': $[IFS=1]',
+    'case x in x) IFS=:;; esac',
+  ].map((state) => [`P=a:b; ${state}; printf '%s\\n' $P`, null]),
+  ['W=/a; W+=b; echo $W', null],
+  // (d) a read that sees the dropped assignment
+  ['false; W=/a; echo $((?)) $W', null],
+  ['false; W=/a; echo $(( $? )) $W', null],
+  // (e) a command word with a read, which the value would make an assignment
+  ['W=x; ${W}a=1 env', null],
+  ['W=x; x${W}=1 env', null],
+  ['W=x; $W.a=1 env', null],
   // --- null: an assignment in a compound command can be conditional ---
   ['if c; then\n  W=/a\n  foo\nfi\nls $W', null],
   ['f() {\nW=/a\n}\nls $W', null],
@@ -729,7 +781,8 @@ test('inlineVariables and prefixEnv: the rewritten command prints what the origi
     'A=x:y; echo $A ${A}z "$A"',
     'A=-n; echo $A x',
     'A=x; B=y; echo ${A}${B} $A/$B "{$A}" "~$A"',
-    'A=x; echo ${A}_y "$A"z q="$A" $A >f; cat f; (echo $A);echo $A|cat',
+    'A=x; echo ${A}_y "$A"z q="$A" $A >f; cat f; echo $A;echo $A|cat',
+    "A=x; >g echo $A; cat g; printf '%s\\n' $A; : $A; [ -n $A ]",
     `X="a b" Y='$1' Z="$HOME" sh -c 'echo "$X|$Y|$Z"'`,
     `sort <<< $'b\\na' | X=1 sh -c 'cat; echo "$X"'`,
   ];

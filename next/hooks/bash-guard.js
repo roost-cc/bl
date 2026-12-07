@@ -428,6 +428,14 @@ function assignedThenUsed(segments, refs) {
  */
 const hasHeredoc = (segments) => segments.some((seg) => seg.raw.includes('<<'));
 
+/**
+ * True when `command` holds arithmetic (`$((…))`, `$[…]`): it reads and
+ * assigns variables by their bare names (`$((IFS=1))`), which the parser does
+ * not record.
+ * @param {string} command
+ */
+const hasArithmetic = (command) => /\$(\(\(|\[)/.test(command);
+
 /** The `env` short options: those that take no value, and those that take one (attached or the next word). */
 const ENV_SHORT_FLAGS = new Set(['i', '0', 'v']);
 const ENV_SHORT_VALUE = new Set(['u', 'C', 'S', 'a']);
@@ -900,8 +908,7 @@ export function rewriteCdGit(command, cwd) {
   if (!parsed || parsed.substitutions > 0) return null;
   // State that the dropped cd would have changed: `$_` is the last word of the cd.
   if (parsed.refs.some((r) => CD_STATE.has(r.name))) return null;
-  // Arithmetic reads a variable by its bare name (`$((PWD))`), which the parser does not record.
-  if (/\$(\(\(|\[)/.test(command)) return null;
+  if (hasArithmetic(command)) return null;
   if (hasHeredoc(parsed.segments)) return null;
   const [cd, ...rest] = parsed.segments;
   if (cd.raw.length !== 2 || cd.raw[0] !== 'cd' || !SEQUENCE_SEPARATORS.has(cd.sep)) return null;
@@ -992,22 +999,34 @@ function readStandsApart(command, { at, end }) {
  */
 const INLINE_BUILTINS = new Set(['cd', 'echo', 'printf', 'print', 'pwd', 'test', '[', 'true', 'false', ':']);
 
-/**
- * The reserved words of zsh that declare variables: bash has them as
- * builtins, and `inlineVariables` reads them as builtins.
- */
-const DECLARATIONS = new Set(['declare', 'export', 'float', 'integer', 'local', 'readonly', 'typeset']);
+/** A command word that the shell reads as it is written: no quote, escape, expansion or `=`. */
+const PLAIN_COMMAND = /^([A-Za-z0-9_./+-]+|\[|:)$/;
 
 /**
- * The source text of the words of `seg` past grouping and the reserved words
- * that are no declaration (`then`, `do`, `!`): its assignments, then the word
- * in a command's place.
- * @param {{ raw: string[] }} seg
+ * True when the segment `seg` lets `inlineVariables` drop an assignment of
+ * the command: it holds nothing that can run in the background, open a
+ * group, a compound command, a function body or a subshell, or change a
+ * variable or a shell option that `inlineVariables` does not see. Refused by
+ * default: the segment may end only with a separator other than `&`, have no
+ * unquoted `(`, `)`, `{` or `}` (`${…}` is none), assign no name of
+ * `SHELL_VARIABLES`, and its command word (past assignments and
+ * redirections) must be `PLAIN_COMMAND`, and either no builtin or reserved
+ * word or one of `INLINE_BUILTINS`. `printf` and `print` may have no `-v`.
+ * @param {{ words: string[], raw: string[], sep: string }} seg
  */
-function commandHead({ raw }) {
-  let k = 0;
-  while (k < raw.length && (raw[k] === '(' || (SHELL_RESERVED_WORDS.has(raw[k]) && !DECLARATIONS.has(raw[k])))) k++;
-  return raw.slice(k);
+function inlineKeeps(seg) {
+  if (seg.sep === '&') return false;
+  if (seg.raw.some((w) => /[(){}]/.test(unquoted(w).replace(/\$\{[^}]*\}/g, '')))) return false;
+  const raw = withoutRedirects(seg.raw, seg.raw);
+  const words = withoutRedirects(seg.words, seg.raw);
+  const k = assignmentCount(raw);
+  if (raw.slice(0, k).some((w) => SHELL_VARIABLES.has(/** @type {RegExpExecArray} */ (ASSIGNMENT.exec(w))[1]))) {
+    return false;
+  }
+  if (k === raw.length) return true;
+  const name = raw[k];
+  if (!PLAIN_COMMAND.test(name) || (SHELL_BUILTINS.has(name) && !INLINE_BUILTINS.has(name))) return false;
+  return !(['printf', 'print'].includes(name) && words.slice(k + 1).some((w) => /^-.*v/.test(w)));
 }
 
 /**
@@ -1020,19 +1039,22 @@ function commandHead({ raw }) {
  *   - a command that the parser cannot read;
  *   - a command with a heredoc: the dropped text can hold its body
  *     (`cat <<EOF >out; W=/a\nbody\nEOF\n…`);
- *   - a command that runs a builtin that is not in `INLINE_BUILTINS`
- *     (`set -a`, `. ./s.sh`, `declare -p`), that assigns a name of
- *     `SHELL_VARIABLES` (`IFS=:`, `then IFS=:`), or that reads `$?` or a
- *     name of `SHELL_VARIABLES` (`$_`, `$LINENO`): each can see that the
- *     assignment is gone;
- *   - an assignment in a group, a compound command, a function body or a
- *     process substitution, or in a segment after one: a segment up to it
- *     starts with a reserved word (`SHELL_RESERVED_WORDS`: `{`, `if`, `then`,
- *     `do`), or has a word with an unquoted `(`, `)`, `{` or `}` (`f () {`,
- *     `<(true`), so that the assignment can be conditional or in a subshell;
+ *   - a command with arithmetic (`$((IFS=1))`, `$[IFS=1]`, `$((?))`), which
+ *     reads and assigns names that the parser does not record;
+ *   - a command with a segment that `inlineKeeps` refuses, anywhere in the
+ *     command: a `&` (`W=/a && (true) & echo $W`); an unquoted `(`, `)`, `{`
+ *     or `}` (a group, a compound command, a function body, a `case` arm, a
+ *     process substitution, `$(…)`); an assignment of a name of
+ *     `SHELL_VARIABLES` (`IFS=:`, `>x IFS=:`); a command word that is not a
+ *     plain word (`\.`, `"set"`, `$S`, `IFS+=:`, and `${W}a=1`, which the
+ *     value would make an assignment), or that is a builtin or
+ *     reserved word outside `INLINE_BUILTINS` (`set -a`, `. ./s.sh`,
+ *     `2>/dev/null . ./s.sh`, `for IFS in :`, `then IFS=:`); and `printf` or
+ *     `print` with `-v` (`printf -vW /b`): each can run the assignment
+ *     elsewhere, or change state that sees it go;
+ *   - a read of `$?` or of a name of `SHELL_VARIABLES` (`$_`, `$LINENO`);
  *   - an assignment that can fail to run or runs in a subshell: one after
- *     `&&`, `||`, `|` or `&`, one before `|`, `&` or `||`, or one in a list
- *     that ends with `&` (`W=/a && true & wait`);
+ *     `&&`, `||`, `|` or `&`, or one before `|` or `||`;
  *   - an assignment with no command after it (`W=x; ; echo $W`);
  *   - a value that is not `LITERAL`: a blank, a quote, a glob, a brace, `~`,
  *     `=`, `,`, `$`, a backtick, or the empty value; or a value that is a
@@ -1064,30 +1086,15 @@ export function inlineVariables(command, env) {
   if (!parsed) return null;
   const { segments, refs } = parsed;
   const targets = assignedThenUsed(segments, refs);
-  if (targets.length === 0 || hasHeredoc(segments)) return null;
-  // Shell state that sees the assignment go: a builtin, a variable of the shell, `$?`.
-  for (const seg of segments) {
-    const raw = commandHead(seg);
-    const k = assignmentCount(raw);
-    if (k < raw.length && SHELL_BUILTINS.has(raw[k]) && !INLINE_BUILTINS.has(raw[k])) return null;
-    if (raw.slice(0, k).some((w) => SHELL_VARIABLES.has(ASSIGNMENT.exec(w)?.[1] ?? ''))) return null;
-  }
+  if (targets.length === 0 || hasHeredoc(segments) || hasArithmetic(command)) return null;
+  if (!segments.every(inlineKeeps)) return null;
   if (refs.some((r) => r.name === '?' || SHELL_VARIABLES.has(r.name))) return null;
-  // A word that opens or closes a group, a function body or a process substitution (`${…}` is none).
-  const opens = (/** @type {{ raw: string[] }} */ s) =>
-    SHELL_RESERVED_WORDS.has(s.raw[0] ?? '') ||
-    s.raw.some((w) => /[(){}]/.test(unquoted(w).replace(/\$\{[^}]*\}/g, '')));
   const edits = [];
   for (const idx of targets) {
     const seg = segments[idx];
     const next = segments[idx + 1];
-    if (segments.slice(0, idx + 1).some(opens)) return null;
     if (idx > 0 && ![';', '\n'].includes(segments[idx - 1].sep)) return null;
     if (!SEQUENCE_SEPARATORS.has(seg.sep) || next?.start === undefined) return null;
-    // The list that the assignment starts runs in a subshell when it ends with `&`.
-    let last = idx;
-    while (['&&', '||', '|', '|&'].includes(segments[last].sep)) last++;
-    if (segments[last].sep === '&') return null;
     edits.push({ from: /** @type {number} */ (seg.start), to: next.start, text: '' });
     for (const [k, word] of seg.raw.entries()) {
       const name = /** @type {RegExpExecArray} */ (ASSIGNMENT.exec(word))[1];
