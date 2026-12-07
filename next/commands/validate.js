@@ -25,6 +25,7 @@
  */
 
 import { ConfigurationFaults } from '../config/check.js';
+import { MARKER } from '../config/files.js';
 import { STEPS } from '../engine/flow-set.js';
 import { checkAgainstFlow } from '../engine/run-state.js';
 import { keepDaysFault } from '../lib/command-history.js';
@@ -110,7 +111,7 @@ function backlogRecords(started) {
   const unset = keepDaysFault(started.config.scope(null).history?.keep_days);
   return [
     ...[...backlogFindings(started), ...flowResets(started)].map(storeRecord),
-    ...(unset === null ? [] : [{ where: 'backlog.yaml', rule: 'history', message: unset }]),
+    ...(unset === null ? [] : [{ where: MARKER, rule: 'history', message: unset }]),
   ];
 }
 

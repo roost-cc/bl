@@ -20,6 +20,7 @@
  *     for every item already.
  */
 
+import { MARKER as BACKLOG_YAML } from '../config/files.js';
 import { checkGraphs, graphFaults, graphs } from './graphs.js';
 import { IdError, parseId } from './ids.js';
 import { statusOnDisk } from './item-json.js';
@@ -32,9 +33,6 @@ import { checkItem } from './write.js';
  * @typedef {import('./write.js').Finding} Finding
  */
 
-/** The file that gives the graphs, `id_prefixes` and the repos. */
-const BACKLOG_YAML = 'backlog.yaml';
-
 /**
  * Whether an item with a printed id exists, by one listing of the backlog:
  * the passes ask it for each id that a log line or a graph entry names.
@@ -45,6 +43,13 @@ function existsIn(all) {
   const ids = new Set(all.map((item) => item.id));
   return (id) => ids.has(id);
 }
+
+/**
+ * The context of a graph check of the files on disk: `ctx` with the status of
+ * each item in its `state.json` (`statusOnDisk`, D-624).
+ * @param {StoreContext} ctx
+ */
+const onDisk = (ctx) => ({ ...ctx, statusOf: statusOnDisk(ctx) });
 
 /**
  * The item checks of `items`, their files read from disk.
@@ -102,12 +107,11 @@ export function itemFindings(ctx, ids) {
     ...new Map(found.flatMap((result) => ('item' in result ? [[result.item.id, result.item]] : []))).values(),
   ];
   const exists = existsIn(listItems(ctx));
-  const graphCtx = { ...ctx, statusOf: statusOnDisk(ctx) };
   return [
     ...found.flatMap((result) => ('finding' in result ? [result.finding] : [])),
     ...itemChecks(ctx, items, exists),
     ...checkGraphs(
-      graphCtx,
+      onDisk(ctx),
       [],
       items.map((item) => item.id),
       exists,
@@ -134,9 +138,8 @@ export function graphFindings(ctx) {
     const text = backlogText(ctx, graph.path);
     return text === null ? [] : [{ graph, base: null, text }];
   });
-  const graphCtx = { ...ctx, statusOf: statusOnDisk(ctx) };
   return checkGraphs(
-    graphCtx,
+    onDisk(ctx),
     files,
     all.map((item) => item.id),
     existsIn(all),
