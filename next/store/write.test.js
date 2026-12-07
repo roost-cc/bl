@@ -16,6 +16,7 @@ import { LOCK_FILE } from '../lib/lock.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
 import { parseDocument } from './document.js';
 import { taskList } from './task-list.js';
+import { attachEdge } from './graphs.js';
 import { backlogText } from './items.js';
 import { StoreCheckError, checkItem, storeWrite } from './write.js';
 
@@ -1845,16 +1846,50 @@ test('a closed item under a closed parent passes, and a write to it succeeds (D-
     by: 'operator',
     note: 'x',
   };
+  // The edge from the closed S-2 to the closed F-2 is there already.
   const ctx = backlog({
     ...RULE_FILES,
     ...CLOSED_PARENT,
     'stories/S2-two/state.json': jsonOf(stateOf('done')),
-    [CONTAINMENT]: jsonOf({ 'S-1': { unit: 'F-1' } }),
+    [CONTAINMENT]: jsonOf({ 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-2' } }),
   });
-  await storeWrite(ctx, { message: 'm' }, contain({ 'S-2': { unit: 'F-2' } }));
   await storeWrite(ctx, { message: 'n' }, (w) => w.log('S-2', FORCE));
   assert.equal(read(ctx, 'stories/S2-two/log.jsonl'), line(CREATED) + line(FORCE));
   assert.deepEqual(status(ctx), []);
+});
+
+test('a write that adds an edge from a closed child to a closed parent is refused (D-624)', async () => {
+  // S-2 is closed. Each case: the containment file on disk, and the write.
+  const cases = [
+    ['add an edge', { 'S-1': { unit: 'F-1' } }, contain({ 'S-2': { unit: 'F-2' } })],
+    ['move an edge', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-1' } }, contain({ 'S-2': { unit: 'F-2' } })],
+    [
+      'attach a closed item',
+      { 'S-1': { unit: 'F-1' } },
+      (/** @type {any} */ w, /** @type {any} */ ctx) => attachEdge(ctx, w, 'S-2', 'F-2'),
+    ],
+  ];
+  for (const [what, onDisk, write] of cases) {
+    const files = {
+      ...CLOSED_PARENT,
+      'stories/S2-two/state.json': jsonOf(stateOf('done')),
+      [CONTAINMENT]: jsonOf(onDisk),
+    };
+    const ctx = backlog({ ...RULE_FILES, ...files });
+    const before = head(ctx);
+    await assert.rejects(
+      storeWrite(ctx, { message: 'm' }, (w) => /** @type {any} */ (write)(w, ctx)),
+      (error) => {
+        assert.deepEqual(findingsOf(error), [
+          ['S-2', 'graphs/containment.json', undefined, 'closed-parent', '/S-2/unit'],
+        ]);
+        assert.match(String(error.message), /the edge from S-2 to the closed item F-2 \(done\) is new/);
+        return true;
+      },
+      what,
+    );
+    assert.equal(head(ctx), before, what);
+  }
 });
 
 const DEPENDENCY = 'graphs/dependency.json';

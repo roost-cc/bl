@@ -175,7 +175,10 @@ function graphPass(ctx, list) {
     return [{ graph, base: null, text }];
   });
   const statusOf = statusReader((id) => list.byId.get(id) ?? null, read);
-  const checked = checkGraphs({ ...ctx, statusOf }, files, [...list.byId.keys()], (id) => list.byId.has(id));
+  // The files as they are: no rule on a change applies (D-624).
+  const checked = checkGraphs({ ...ctx, statusOf, asIs: true }, files, [...list.byId.keys()], (id) =>
+    list.byId.has(id),
+  );
   return { findings: [...findings, ...checked.findings], values };
 }
 

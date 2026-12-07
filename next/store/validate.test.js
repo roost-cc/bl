@@ -142,6 +142,14 @@ test('itemFindings reports the cycle, the repeat and the incoming edges of a nam
   }
 });
 
+test('a closed item under a closed parent is no finding of a pass: the rule on a new edge is a rule of a write (D-624)', async () => {
+  const ctx = await backlog();
+  edit(ctx, `${itemDir(ctx, 'S-2').path}/state.json`, '{ "status": "done", "run": "idle" }\n');
+  edit(ctx, 'graphs/containment.json', JSON.stringify({ 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-2' } }));
+  assert.deepEqual(backlogFindings(ctx), []);
+  assert.deepEqual(itemFindings(ctx, ['S-2', 'F-2']), []);
+});
+
 test('itemFindings checks an item that two ids name once, and gives one no-item for an id named twice', async () => {
   const ctx = await backlog();
   breakBacklog(ctx);

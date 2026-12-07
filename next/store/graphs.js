@@ -14,9 +14,10 @@
  * (`engines/`) gives the same shape: `schema`, `empty`, `canonical(value)`,
  * `changed(before, after)`, the keys of the value that changed,
  * `names(value, id)`, the ids that the entry of `id` names, `kind(value)`, the
- * faults of the whole file, and `check(value, ids, ctx, unitOf)`, the faults
- * of the entries of `ids` by the engine's per-item rules, `unitOf(id)` the
- * work unit of an item (`workUnit`), and `merge(base, ours, theirs)`, the
+ * faults of the whole file, and `check(value, ids, ctx, unitOf, before)`, the
+ * faults of the entries of `ids` by the engine's per-item rules, `unitOf(id)`
+ * the work unit of an item (`workUnit`) and `before` the value before the
+ * change, and `merge(base, ours, theirs)`, the
  * three-way merge of three values, or `null` for a conflict. This module is the only place that picks
  * an engine module; it never branches on the engine otherwise. The store
  * write (`write.js`) writes the files.
@@ -371,7 +372,12 @@ export function configureMergeDrivers(backlogDir) {
  *    of each item as the write leaves the containment graph (`workUnit`),
  *    and with the status of each item that `ctx.statusOf` gives: the store
  *    write gives each status as the write leaves it, and a check outside a
- *    write the status on disk (`statusOnDisk`, D-624).
+ *    write the status on disk (`statusOnDisk`, D-624). It gets the file's
+ *    value before the write too (the `base`; the value itself for a file the
+ *    write did not change), for a rule on the change: the containment engine
+ *    refuses an edge that the write adds to a closed parent. A check of the
+ *    files as they are (`bl-validate`, `ctx.asIs`) makes no rule on a change:
+ *    each file's value before is the value itself.
  *
  * An entry that the write did not touch gets no rule, so its fault does not
  * refuse the write; `bl-validate` (F-145) reports it. A graph file that the
@@ -392,6 +398,8 @@ export function checkGraphs(ctx, files, items, exists) {
   const failed = new Set(schemaFindings.map(({ file }) => file));
   const valid = files.filter(({ graph }) => !failed.has(graph.path));
   const keys = new Map(valid.map(({ graph, base, text }) => [graph.path, changedIds(graph, base, text)]));
+  // The value of each changed file before the write, for the rules on a change (D-624).
+  const befores = new Map(valid.map(({ graph, base }) => [graph.path, parseGraph(graph, base)]));
   // A changed file that fails its schema reads as its engine's empty: the write is refused for it already.
   const values = new Map(
     files.map(({ graph, text }) => [
@@ -424,7 +432,13 @@ export function checkGraphs(ctx, files, items, exists) {
       return [
         ...(keys.has(g.path) ? g.module.kind(value) : []),
         ...nodeFindings,
-        ...g.module.check(value, ofNodes.filter(exists), ctx, unitOf),
+        ...g.module.check(
+          value,
+          ofNodes.filter(exists),
+          ctx,
+          unitOf,
+          ctx.asIs ? value : (befores.get(g.path) ?? value),
+        ),
       ].map((finding) => ({ ...finding, file: g.path }));
     });
   return { findings: [...schemaFindings, ...findings], touched };
