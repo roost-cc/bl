@@ -78,7 +78,7 @@ const FIXED_ARGS = Object.freeze({
 });
 
 /** The option strings that an action of `bl new` has before its attributes: no attribute takes one. */
-const TAKEN = new Set([...Object.keys(FIXED_ARGS), ...Object.keys(COMMAND_ARGS), '-h', '--help']);
+const TAKEN = new Set([...Object.keys(FIXED_ARGS), ...Object.keys(COMMAND_ARGS), '--help']);
 
 /**
  * Whether the option of the attribute `name` would be a taken option string (`TAKEN`).
