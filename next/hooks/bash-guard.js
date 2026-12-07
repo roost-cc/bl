@@ -800,14 +800,17 @@ const REWRITE_SEPARATORS = Object.freeze({
  * no file (`git log | head -5`, `isPipeFilter`) stays as it is, and any other
  * command after a pipe gives null. `<dir>` is written absolute (resolved
  * against `cwd`) as a shell word, because the allow rules `git -C <dir>` name
- * absolute directories. Null for a `cd` that the guard cannot follow (an
- * option, `-`, `~`, a `$`, an unquoted glob or brace), a relative `<dir>` with
- * no absolute `cwd`, a substitution, arithmetic, a heredoc, a read of state
- * that the dropped `cd` would have changed (`CD_STATE`, `~+`, `~0`, `~-`, also
- * inside a brace), a grouping, a command that
- * is not git, a redirection to or from a relative file, an unquoted glob
- * (`*.md`, which the shell expands in its own directory), and an operator
- * other than `&&`, `||`, `;`, a newline or a pipe.
+ * absolute directories. An unquoted glob gives null, in `<dir>` (with a brace:
+ * the rewrite would quote it) and in a kept word (`*.md`: the shell expands it
+ * in its own directory). Null too for a `cd` that the guard cannot follow (an
+ * option, `-`, `~`, a `$`), a relative `<dir>` with no absolute `cwd`, a
+ * substitution, arithmetic, a heredoc, a read of state that the dropped `cd`
+ * would have changed (`CD_STATE`, `~+`, `~0`, `~-`, also inside a brace), a
+ * grouping, a command that is not git, a redirection to or from a relative
+ * file, and an operator other than `&&`, `||`, `;`, a newline or a pipe.
+ * An unquoted `$X` in a kept word is not checked: a variable that holds a glob
+ * expands in the session's directory, but only the session's environment can
+ * set it.
  * @param {string} command
  * @param {string} [cwd]  the directory the command starts in
  * @returns {string | null}
