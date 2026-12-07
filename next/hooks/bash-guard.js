@@ -35,10 +35,9 @@
  *
  * A `cd-git` hit is rewritten, not denied, when the command is only
  * `cd <dir>` and then git commands, with at most a filter such as `head -5`
- * after a pipe (`rewriteCdGit`): each git command, also
- * one after a pipe, becomes `git -C <dir> …` with `<dir>` absolute, and the
- * hook returns that command as
- * `updatedInput` with no permission decision. Claude Code then checks the
+ * after a pipe (`rewriteCdGit`): each git command, also one after a pipe,
+ * becomes `git -C <dir> …` with `<dir>` absolute, and the hook returns that
+ * command as `updatedInput` with no permission decision. Claude Code then checks the
  * rewritten command against its normal permission rules, which allow
  * `git -C <dir>` for the session's directories, and runs it. Claude Code asks
  * for every `cd` and then git, and a headless session cannot answer; only a
