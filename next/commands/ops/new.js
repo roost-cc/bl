@@ -8,9 +8,11 @@
  * one action per item type, each with the fixed options and one option per
  * attribute of the type, `required` when the attribute is. So `bl new --help`
  * lists the types, `bl new <type> --help` lists the type's options, and
- * `bl-complete` offers them. An attribute whose name is one of the fixed
- * options is a configuration fault that `argparse` reports when it builds the
- * parser. An attribute's value is read as YAML 1.2 (`yamlValue`), so `3` is a
+ * `bl-complete` offers them. An attribute whose option would be one of the
+ * fixed options, `--json` or `--help` (`TAKEN`) gets no option, so the fixed
+ * option keeps its meaning and the parser of every command builds; `bl new`
+ * of its type is then an error that names the attribute and the type
+ * (`refuseClash`). An attribute's value is read as YAML 1.2 (`yamlValue`), so `3` is a
  * number and `[bl, km]` a list; the store write checks it against its schema
  * (`checkAttributes`).
  *
@@ -33,7 +35,7 @@ import { parseDocument } from '../../store/document.js';
 import { attachEdge } from '../../store/graphs.js';
 import { attributesOf, existingItem, itemTypes, statusesOf } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
-import { yamlValue } from '../args.js';
+import { COMMAND_ARGS, yamlValue } from '../args.js';
 
 /**
  * The sections of the body file `path`, by name → content. Text before the
@@ -65,6 +67,40 @@ function bodySections(path) {
  */
 const attributeDest = (name) => `attribute:${name}`;
 
+/** The fixed options of each action of `bl new`. */
+const FIXED_ARGS = Object.freeze({
+  '--title': { required: true, help: 'the title' },
+  '--parent': { action: 'append', complete: 'item', help: 'a parent item; repeat it for more' },
+  '--found-by': { complete: 'item', help: 'the item whose work found this one' },
+  '--body-file': { help: "a Markdown file of the type's level-2 sections" },
+});
+
+/** The option strings that an action of `bl new` has before its attributes: no attribute takes one. */
+const TAKEN = new Set([...Object.keys(FIXED_ARGS), ...Object.keys(COMMAND_ARGS), '-h', '--help']);
+
+/**
+ * Whether the option of the attribute `name` would be a taken option string (`TAKEN`).
+ * @param {{ name: string }} attribute
+ */
+const clashes = ({ name }) => TAKEN.has(`--${name}`);
+
+/**
+ * Refuse a type whose attributes clash with a taken option (`clashes`), with
+ * an error that names each such attribute and the type.
+ * @param {import('../../store/items.js').StoreContext} ctx
+ * @param {string} type
+ */
+function refuseClash(ctx, type) {
+  const names = attributesOf(ctx, type)
+    .filter(clashes)
+    .map(({ name }) => name);
+  if (names.length === 0) return;
+  throw new Error(
+    `the type ${type} has the attribute ${names.join(', ')}, whose option is an option of bl new itself; ` +
+      `rename it in items/${type}.yaml`,
+  );
+}
+
 /** @type {import('./index.js').Op} */
 export const newItem = {
   args: {},
@@ -82,20 +118,19 @@ export const newItem = {
         {
           help: `make a ${type}`,
           args: {
-            '--title': { required: true, help: 'the title' },
-            '--parent': { action: 'append', complete: 'item', help: 'a parent item; repeat it for more' },
-            '--found-by': { complete: 'item', help: 'the item whose work found this one' },
-            '--body-file': { help: "a Markdown file of the type's level-2 sections" },
+            ...FIXED_ARGS,
             ...Object.fromEntries(
-              attributesOf({ config }, type).map(({ name, schema, required }) => [
-                `--${name}`,
-                {
-                  dest: attributeDest(name),
-                  metavar: name.toUpperCase(),
-                  required: required === true,
-                  help: `the attribute ${name}, a YAML value of the schema ${JSON.stringify(schema)}`,
-                },
-              ]),
+              attributesOf({ config }, type)
+                .filter((attribute) => !clashes(attribute))
+                .map(({ name, schema, required }) => [
+                  `--${name}`,
+                  {
+                    dest: attributeDest(name),
+                    metavar: name.toUpperCase(),
+                    required: required === true,
+                    help: `the attribute ${name}, a YAML value of the schema ${JSON.stringify(schema)}`,
+                  },
+                ]),
             ),
           },
         },
@@ -104,6 +139,7 @@ export const newItem = {
   }),
   run: async (args, ctx) => {
     const type = /** @type {string} */ (args.action);
+    refuseClash(ctx, type);
     const title = /** @type {string} */ (args.title);
     const attributes = Object.fromEntries(
       attributesOf(ctx, type).flatMap(({ name }) => {

@@ -28,7 +28,7 @@ async function backlog() {
     'config/items/story.yaml': `dir: stories\n${fixtureText('items/story.yaml')}`,
     'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}parents:\n  - { name: parent, types: [feature, story], min: 0, max: 2 }\n`,
     'config/items/component.yaml': `dir: components\n${OPEN_CLOSED_LINES}`,
-    'config/commands.yaml': 'new: { op: new, help: make an item }\n',
+    'config/commands.yaml': 'new: { op: new, help: make an item }\nlist: { op: list, help: list the items }\n',
   });
   const idle = (status) => ({ status, run: 'idle' });
   await createItems(ctx, [
@@ -165,6 +165,30 @@ test("an attribute named as a fixed option's value (action, found_by, body_file)
   const { item_id: id } = await made(ctx, ...argv);
   assert.deepEqual(jsonOf(ctx, id, 'attributes.json'), { action: 1, body_file: 3, found_by: 2 });
   assert.equal(logOf(ctx, id)[0].items, undefined, 'no found_by entry');
+});
+
+test('bl new refuses an attribute named as a fixed option: title, parent, found-by, body-file, json, help', async () => {
+  for (const name of ['title', 'parent', 'found-by', 'body-file', 'json', 'help']) {
+    const ctx = withItemDefinition(await backlog(), 'component', (definition) => ({
+      ...definition,
+      attributes: [{ name, schema: { type: 'string' } }],
+    }));
+    const base = head(ctx);
+    await assert.rejects(
+      run(ctx, 'component', '--title', 'Clash', '--parent', 'F-1'),
+      new RegExp(`^Error: the type component has the attribute ${name}, whose option is an option of bl new itself`),
+      name,
+    );
+    assert.equal(head(ctx), base, `${name}: no commit`);
+    assert.equal(existsSync(join(ctx.backlogDir, 'components')), false, `${name}: no component directory`);
+    // The clash is the only fault: every other command, and `bl new` of another type, still works.
+    const list = /** @type {any} */ (await dispatch(['list'], { ...ctx, ops: OPS }));
+    assert.equal(list.name, 'list', `${name}: bl list runs`);
+    const { item_id: task } = await made(ctx, 'task', '--title', 'Fine', '--parent', 'F-1');
+    assert.deepEqual(containment(ctx)[task], { parent: ['F-1'] }, `${name}: --parent keeps its meaning`);
+    const words = candidates(['new', 'component'], '--', { ...ctx, ops: OPS }).map(({ word }) => word);
+    assert.ok(words.includes('--title'), `${name}: bl-complete offers the fixed options`);
+  }
 });
 
 test('bl-next new --help lists the item types; new story --help its options; bl-complete offers them', async () => {
