@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { itemDir } from '../../store/items.js';
 import { OPEN_CLOSED_LINES, fixtureText, itemStatusLines } from '../../test/helpers/config-fixture.js';
-import { BACKLOG_YAML, createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
+import { BACKLOG_YAML, createItems, engineBacklog, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { candidates } from '../complete.js';
@@ -154,6 +154,17 @@ test('bl-next new component makes an item of a type with no flow at its initial 
   const { item_id: id } = await made(ctx, 'component', '--title', 'Store');
   assert.equal(id, 'C-1');
   assert.deepEqual(jsonOf(ctx, id, 'state.json'), { status: 'open', run: 'idle' });
+});
+
+test("an attribute named as a fixed option's value (action, found_by, body_file) keeps its own value", async () => {
+  const ctx = withItemDefinition(await backlog(), 'component', (definition) => ({
+    ...definition,
+    attributes: ['action', 'found_by', 'body_file'].map((name) => ({ name, schema: { type: 'integer' } })),
+  }));
+  const argv = ['component', '--title', 'Odd', '--action', '1', '--found_by', '2', '--body_file', '3'];
+  const { item_id: id } = await made(ctx, ...argv);
+  assert.deepEqual(jsonOf(ctx, id, 'attributes.json'), { action: 1, body_file: 3, found_by: 2 });
+  assert.equal(logOf(ctx, id)[0].items, undefined, 'no found_by entry');
 });
 
 test('bl-next new --help lists the item types; new story --help its options; bl-complete offers them', async () => {

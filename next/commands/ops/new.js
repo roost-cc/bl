@@ -58,6 +58,14 @@ function bodySections(path) {
 }
 
 /**
+ * The `dest` of the option of the attribute `name`. Its prefix keeps an
+ * attribute such as `action` or `found_by` apart from the action's name and
+ * the fixed options' values, whose option strings differ from it.
+ * @param {string} name
+ */
+const attributeDest = (name) => `attribute:${name}`;
+
+/**
  * The attributes of a type's item definition.
  * @param {{ config: any }} ctx
  * @param {string} type
@@ -90,7 +98,8 @@ export const newItem = {
               attributesOf({ config }, type).map(({ name, schema, required }) => [
                 `--${name}`,
                 {
-                  dest: name,
+                  dest: attributeDest(name),
+                  metavar: name.toUpperCase(),
                   required: required === true,
                   help: `the attribute ${name}, a YAML value of the schema ${JSON.stringify(schema)}`,
                 },
@@ -105,9 +114,10 @@ export const newItem = {
     const type = /** @type {string} */ (args.action);
     const title = /** @type {string} */ (args.title);
     const attributes = Object.fromEntries(
-      attributesOf(ctx, type).flatMap(({ name }) =>
-        args[name] === undefined ? [] : [[name, yamlValue(/** @type {string} */ (args[name]))]],
-      ),
+      attributesOf(ctx, type).flatMap(({ name }) => {
+        const text = args[attributeDest(name)];
+        return text === undefined ? [] : [[name, yamlValue(/** @type {string} */ (text))]];
+      }),
     );
     const parents = /** @type {string[]} */ (args.parent ?? []).map((id) => existingItem(ctx, id).id);
     const foundBy =
