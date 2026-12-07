@@ -443,15 +443,16 @@ export function checkItem(ctx, item, read, base, exists) {
     return [{ file: STATE, path: '/status', rule: 'status', message: notStatus(item.type, value.status) }];
   });
   const repoNames = Object.keys(ctx.config.scope(null).repos ?? {});
-  const attributes = json(ATTRIBUTES, (value) => {
-    const faults = checkAttributes(value, definition);
-    if (faults.length > 0 || !Array.isArray(value.repos)) return faults;
-    return value.repos.flatMap((/** @type {unknown} */ name, /** @type {number} */ index) =>
-      repoNames.includes(/** @type {string} */ (name))
-        ? []
-        : [{ file: ATTRIBUTES, path: `/repos/${index}`, rule: 'repo', message: `backlog.yaml has no repo ${name}` }],
-    );
-  });
+  // A name of the repos attribute that has no repo entry is a fault, beside any other fault of the file.
+  const attributes = json(ATTRIBUTES, (value) => [
+    ...checkAttributes(value, definition),
+    ...(Array.isArray(value?.repos) ? value.repos : []).flatMap(
+      (/** @type {unknown} */ name, /** @type {number} */ index) =>
+        typeof name !== 'string' || repoNames.includes(name)
+          ? []
+          : [{ file: ATTRIBUTES, path: `/repos/${index}`, rule: 'repo', message: `backlog.yaml has no repo ${name}` }],
+    ),
+  ]);
   // A line that the base holds was checked when it was added (D-623).
   const logPath = `${item.path}/${LOG}`;
   const logText = read(logPath);

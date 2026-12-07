@@ -932,6 +932,20 @@ test('a write that sets a repos attribute with a name backlog.yaml has no repo e
       return true;
     },
   );
+  // Another fault of the file does not hide it.
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.attributes('S-1', { category: 'nope', repos: ['api'] })),
+    (error) => {
+      assert.deepEqual(
+        findingsOf(error).map(([, , , rule, path]) => [rule, path]),
+        [
+          ['enum', '/category'],
+          ['repo', '/repos/0'],
+        ],
+      );
+      return true;
+    },
+  );
   assert.equal(head(ctx), before);
 });
 
