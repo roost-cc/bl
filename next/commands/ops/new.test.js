@@ -135,7 +135,11 @@ test('bl-next new refuses, and writes no file and makes no commit, for each bad 
     ['prose with no section', [...story, ...body('Some prose.\n')], /text before its first section/],
     ['a --parent that no slot takes', [...story, '--parent', 'T-1'], /type story has no parent slot that takes a task/],
     ['a type with no slot', ['component', '--title', 'Bad', '--parent', 'F-1'], /component has no parent slot/],
-    ['a second parent in a slot of one', [...story, '--parent', 'F-1', '--parent', 'F-2'], /slot unit holds F-1/],
+    [
+      'a second parent in a slot of one',
+      [...story, '--parent', 'F-1', '--parent', 'F-2'],
+      /the slot unit of a story holds at most 1, and the --parent options give F-1, F-2/,
+    ],
     ['a --parent that names no item', [...story, '--parent', 'F-9'], /there is no item F-9 in the backlog/],
     ['a --found-by that names no item', [...story, '--found-by', 'F-9'], /there is no item F-9 in the backlog/],
   ])) {
@@ -149,6 +153,33 @@ test('bl-next new refuses, and writes no file and makes no commit, for each bad 
   assert.equal(head(ctx), base, 'no commit');
   assert.equal(existsSync(join(ctx.backlogDir, 'stories')), false, 'no story directory');
   assert.equal(existsSync(join(ctx.backlogDir, 'components')), false, 'no component directory');
+  assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
+});
+
+test('bl new with two parents for a slot of one names the two parents and does not tell the operator to detach the new item', async () => {
+  const ctx = await backlog();
+  await made(ctx, 'story', '--title', 'Parent', '--points', '1');
+  const base = head(ctx);
+  for (const [name, argv, message] of /** @type {Array<[string, string[], string]>} */ ([
+    [
+      'two parents for a slot of one',
+      ['story', '--title', 'Bad', '--points', '1', '--parent', 'F-1', '--parent', 'F-2'],
+      'the slot unit of a story holds at most 1, and the --parent options give F-1, F-2',
+    ],
+    [
+      'three parents for a slot of two',
+      ['task', '--title', 'Bad', '--parent', 'F-1', '--parent', 'S-1', '--parent', 'F-2'],
+      'the slot parent of a task holds at most 2, and the --parent options give F-1, S-1, F-2',
+    ],
+  ])) {
+    const error = await run(ctx, ...argv).then(
+      () => assert.fail(`${name}: no error`),
+      (e) => e,
+    );
+    assert.equal(error.message, message, name);
+    assert.doesNotMatch(error.message, /detach/, name);
+  }
+  assert.equal(head(ctx), base, 'no commit');
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
 });
 

@@ -32,6 +32,7 @@
 
 import { readFileSync } from 'fs';
 import { parseDocument } from '../../store/document.js';
+import { slotFor } from '../../store/engines/containment.js';
 import { attachEdge } from '../../store/graphs.js';
 import { attributesOf, existingItem, itemTypes, statusesOf } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
@@ -102,6 +103,34 @@ function refuseClash(ctx, type) {
   );
 }
 
+/**
+ * Refuse `--parent` options that give a slot of the new item `made` more parents
+ * than its `max`, with an error that names the slot and those parents. The new
+ * item has no edge yet, so only its own `--parent` options can fill a slot, and
+ * the edge helper's advice to run `bl detach` on it does not fit.
+ * @param {import('../../store/items.js').StoreContext} ctx
+ * @param {string} made
+ * @param {string} type
+ * @param {string[]} parents  ids in their printed form
+ */
+function refuseOverfull(ctx, made, type, parents) {
+  /** @type {Map<string, { max: number, ids: string[] }>} */
+  const bySlot = new Map();
+  for (const parent of new Set(parents)) {
+    const { name, max } = slotFor(ctx, made, parent);
+    const slot = bySlot.get(name) ?? { max, ids: [] };
+    slot.ids.push(parent);
+    bySlot.set(name, slot);
+  }
+  for (const [name, { max, ids }] of bySlot) {
+    if (ids.length > max) {
+      throw new Error(
+        `the slot ${name} of a ${type} holds at most ${max}, and the --parent options give ${ids.join(', ')}`,
+      );
+    }
+  }
+}
+
 /** @type {import('./index.js').Op} */
 export const newItem = {
   args: {},
@@ -162,6 +191,7 @@ export const newItem = {
         ...(foundBy === undefined ? {} : { items: { found_by: foundBy } }),
       });
       for (const [name, content] of body) w.set(made, name, content);
+      refuseOverfull(ctx, made, type, parents);
       for (const parent of parents) attachEdge(ctx, w, made, parent);
       return made;
     });
