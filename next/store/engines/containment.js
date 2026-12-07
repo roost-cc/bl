@@ -1,19 +1,23 @@
 /**
  * containment.js — the containment engine (graphs.md, "Containment", D-603,
  * D-604; F-148 D2, D3, D5, D6): the schema, the empty value, the canonical
- * form, the rules and the merge of its file. The file is keyed by child: each child maps slot
- * name → parent id, or → a list of parent ids for a slot whose `max` is above
- * 1. The child's item definition gives its slots (`parents`), and a parent's
- * gives its `child_limits`.
+ * form, the rules and the merge of its file. One rule reads statuses: an open
+ * item names no closed parent (D-624). The file is keyed by child: each child
+ * maps slot name → parent id, or → a list of parent ids for a slot whose `max`
+ * is above 1. The child's item definition gives its slots (`parents`), and a
+ * parent's gives its `child_limits`.
  */
 
 import SCHEMA from '../schemas/graph-containment.schema.json' with { type: 'json' };
-import { itemDefinition, printedType } from '../items.js';
+import { itemDefinition, printedType, statusesOf } from '../items.js';
 import { byText, changedKeys, cycles, mergeByKey, sortedObject } from './keyed.js';
 
 /**
  * @typedef {Record<string, Record<string, string|string[]>>} Containment
  * @typedef {import('../items.js').StoreContext} StoreContext
+ * @typedef {StoreContext & { statusOf: import('../item-json.js').StatusOf }} GraphContext
+ *   the context of a graph check: a store context and the status of each item,
+ *   which the caller of `checkGraphs` gives (D-624)
  * @typedef {{ item: string, rule: string, path: string, message: string }} Fault
  *   one broken rule; the check runner (`graphs.js`) adds the file
  */
@@ -259,16 +263,18 @@ export function workUnit(value, id, ctx) {
  * type is in its slot's `types` (`parent-type`); each slot of the child's type holds from `min` to
  * `max` parents (`slot-count`), so a child with no entry holds none; and each
  * parent holds no more children of the types of one of its `child_limits`
- * than its `max` (`child-limit`). A parent that is not an id in its printed
- * form gets no rule here: the check runner gives it `no-item`.
+ * than its `max` (`child-limit`). An open item names no closed parent, and a
+ * closed item holds no open child (`closed-parent`, `closedParents`). A
+ * parent that is not an id in its printed form gets no rule here: the check
+ * runner gives it `no-item`.
  * @param {Containment} value  a value that passes `schema`
  * @param {string[]} ids
- * @param {StoreContext} ctx
+ * @param {GraphContext} ctx
  * @returns {Fault[]}
  */
 export function check(value, ids, ctx) {
   const typeOf = (/** @type {string} */ id) => printedType(ctx, id);
-  return ids.flatMap((child) => {
+  const faults = ids.flatMap((child) => {
     const type = /** @type {string} */ (typeOf(child));
     /** @type {Array<{ name: string, types: string[], min: number, max: number }>} */
     const slots = itemDefinition(ctx, type).parents ?? [];
@@ -326,4 +332,58 @@ export function check(value, ids, ctx) {
     });
     return [...unknown, ...bySlot, ...overLimit];
   });
+  return [...faults, ...closedParents(value, ids, ctx)];
+}
+
+/**
+ * The `closed-parent` faults of the entries of `ids` (graphs.md,
+ * "Containment", D-624): each edge from an open child to a closed parent, by
+ * the statuses that `ctx.statusOf` gives and the `open` and `closed` lists of
+ * each type (`statusesOf`). Each edge gets one fault: from the child when
+ * `ids` holds it, else from the parent, so the fault of a write that closes a
+ * parent names each open child. An item whose status `statusOf` does not give,
+ * or that is not one of its type's statuses, gets no fault here: the item
+ * checks report it.
+ * @param {Containment} value  a value that passes `schema`
+ * @param {string[]} ids
+ * @param {GraphContext} ctx
+ * @returns {Fault[]}
+ */
+function closedParents(value, ids, ctx) {
+  if (typeof ctx.statusOf !== 'function') {
+    throw new Error("the graph check's context has no statusOf, the status of each item (D-624)");
+  }
+  /** @type {Map<string, { status: string, open: boolean } | null>} */
+  const states = new Map();
+  /** The status of an item and whether it is open, or null when it is neither open nor closed. */
+  const stateOf = (/** @type {string} */ id) => {
+    if (!states.has(id)) {
+      const type = printedType(ctx, id);
+      const status = type === undefined ? undefined : ctx.statusOf(id);
+      const lists = status === undefined ? null : statusesOf(ctx, /** @type {string} */ (type));
+      const open = lists?.open.includes(/** @type {string} */ (status)) ?? false;
+      const known = open || (lists?.closed.includes(/** @type {string} */ (status)) ?? false);
+      states.set(id, known ? { status: /** @type {string} */ (status), open } : null);
+    }
+    return states.get(id) ?? null;
+  };
+  const named = new Set(ids);
+  return Object.keys(value).flatMap((child) =>
+    [...new Set(parentsOf(value, child))].flatMap((parent) => {
+      const item = named.has(child) ? child : named.has(parent) ? parent : null;
+      if (item === null) return [];
+      // The parent first: a write touches few parents, and their children are read only when one is closed.
+      const above = stateOf(parent);
+      const below = above === null || above.open ? null : stateOf(child);
+      if (above === null || below === null || !below.open) return [];
+      return [
+        {
+          item,
+          rule: 'closed-parent',
+          path: `/${child}/${slotHolding(value, child, parent)}`,
+          message: `the open item ${child} (${below.status}) has the closed parent ${parent} (${above.status})`,
+        },
+      ];
+    }),
+  );
 }

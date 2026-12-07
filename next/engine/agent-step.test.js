@@ -528,9 +528,10 @@ const DEFERRED_BULLETS = ['cache the list', 'split the module', 'add a dark them
 
 /**
  * Feature F-1 (its own work unit) with `DEFERRED_BULLETS` in its Deferred section, stories S-1 and
- * S-2 with an Acceptance Criteria section, and task T-1, which has no sections. F-1's flow is the
- * task flow's one box, with the result kind `kind` and the post-condition that every Deferred
- * bullet is ticked.
+ * S-2 with an Acceptance Criteria section, task T-1, which has no sections, and feature F-2, a
+ * container for a new story. F-1's flow is the task flow's one box, with the result kind `kind`
+ * and the post-condition that every Deferred bullet is ticked. The box closes F-1, so a new story
+ * goes to F-2: a feature with an open story does not close (D-624).
  * @param {'triage'|'triage_resolution'} kind
  */
 async function triageFeature(kind) {
@@ -560,6 +561,7 @@ async function triageFeature(kind) {
     { type: 'story', state: idle },
     { type: 'story', state: idle },
     { type: 'task', state: idle },
+    { type: 'feature', state: idle },
   ]);
   await storeWrite(ctx, { message: 'chore: deferred' }, (w) =>
     w.set('F-1', 'Deferred', DEFERRED_BULLETS.map((text) => `- [ ] ${text}`).join('\n')),
@@ -622,7 +624,7 @@ test('a result: triage_resolution box applies drop, carry and create in one comm
   const resolutions = triageResult('resolutions', [
     [1, 'drop', null, 'the list is short'],
     [2, 'carry:Acceptance Criteria', 'S-2', 'S-2 splits it'],
-    [3, 'create:story', 'F-1', 'a story of its own'],
+    [3, 'create:story', 'F-2', 'a story of its own'],
   ]);
   const result = await run(ctx, 'F-1', script('^Triage F-1\\n$', resolutions));
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
@@ -655,10 +657,10 @@ test('a result: triage_resolution box applies drop, carry and create in one comm
     ),
   );
   assert.match(documentOf(ctx, 'S-2'), /## Acceptance Criteria\n\n- \[ \] split the module\n$/);
-  // The new story takes the bullet's text as its title, the story definition's initial status, and F-1's unit slot.
+  // The new story takes the bullet's text as its title, the story definition's initial status, and F-2's unit slot.
   assert.match(documentOf(ctx, 'S-3'), /^# add a dark theme\n/);
   assert.deepEqual(stateAt(ctx, 'S-3'), { status: 'refined', run: 'idle' });
-  assert.deepEqual(JSON.parse(fileAt(ctx, 'HEAD', 'graphs/containment.json'))['S-3'], { unit: 'F-1' });
+  assert.deepEqual(JSON.parse(fileAt(ctx, 'HEAD', 'graphs/containment.json'))['S-3'], { unit: 'F-2' });
   assert.equal(
     fileAt(ctx, 'HEAD', `${itemDir(ctx, 'F-1').path}/change.md`),
     [
@@ -701,7 +703,7 @@ test('text that bl writes into a bullet or a title becomes one line: a wrapped b
     const resolutions = [
       { bullet: 1, choice: 'drop', target: null, title: null, reason: injected },
       { bullet: 2, choice: 'carry:Acceptance Criteria', target: 'S-2', title: null, reason: 'S-2\nsplits it' },
-      { bullet: 3, choice: 'create:story', target: 'F-1', title, reason: 'its\nown' },
+      { bullet: 3, choice: 'create:story', target: 'F-2', title, reason: 'its\nown' },
     ];
     const result = JSON.stringify({ outcome: 'success', resolutions });
     const value = await run(ctx, 'F-1', script('^Triage', result));
@@ -810,7 +812,7 @@ test('a box that crashed after its result commit is resumed with the kept step r
   const all = [
     [1, 'drop', null, 'short'],
     [2, 'carry:Acceptance Criteria', 'S-2', 'S-2 splits it'],
-    [3, 'create:story', 'F-1', 'its own'],
+    [3, 'create:story', 'F-2', 'its own'],
   ];
   const kinds = /** @type {const} */ ([
     [

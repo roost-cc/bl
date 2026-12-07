@@ -61,6 +61,7 @@ const FEATURE_FLOW = JSON.stringify({
  * The task flow: `hold` waits for an outcome; `crash` asserts a condition whose evaluation
  * throws (D-496); `linger` sets marked, then waits for an outcome at `linger`. A flow ends when
  * it sets a closed status (D-768), so `linger`'s child reaches its `until` at an open status.
+ * After the outcome, `linger` closes the child, so the parent may close (D-624).
  */
 const TASK_FLOW = [
   'flows:',
@@ -73,7 +74,7 @@ const TASK_FLOW = [
   '      hold: { use: operator_session, success: { status: done, next: stop }, failure: { status: superseded, next: stop } }',
   '      crash: { use: assert, with: [\'int("x") == 1\'], success: { status: done, next: stop }, failure: { status: superseded, next: stop } }',
   '      mark: { use: succeed, success: { status: marked, next: linger } }',
-  '      linger: { use: operator_session, success: stop, failure: stop }',
+  '      linger: { use: operator_session, success: { status: done, next: stop }, failure: stop }',
   '',
 ].join('\n');
 
@@ -185,7 +186,8 @@ test("run_children with entry close and until done closes three implemented chil
 });
 
 test('a parent with no child of the type gives success at once and starts no process', async () => {
-  const { ctx } = await backlog([{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
+  // A closed task: the parent closes, and a parent with an open child does not (D-624).
+  const { ctx } = await backlog([{ type: 'task', state: { status: 'done', run: 'idle' } }]);
   const dir = mkTempDir('bl-run-children-');
   const starts = join(dir, 'starts');
   const program = join(dir, 'records-start.mjs');

@@ -84,6 +84,13 @@ test('a feature whose join conflicts is resolved, tested, reviewed, merged on th
   ]);
   // The story is the feature's: the feature takes the repos of its stories.
   await setGraph(b.ctx, 'containment', { [b.id]: { unit: F } });
+  // close_stories is a fake here, so the story is closed before the run: a feature with an open
+  // story does not close (D-624).
+  await b
+    .itemOf(b.id)
+    .commit('done', (/** @type {any} */ w) =>
+      w.state(b.id, { ...readState(b.ctx, existingItem(b.ctx, b.id)), status: 'done' }),
+    );
   const { worktree_path: wt } = await readyForMerge(b, F);
   commitFile(wt, 'a', 'a\nbranch\n', 'branch work');
   b.origins.web.bobPushes('a', 'a\nbob\n', 'Bob on main');

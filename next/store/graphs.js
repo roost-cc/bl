@@ -368,7 +368,10 @@ export function configureMergeDrivers(backlogDir) {
  *    created, the id in its printed form) of a type in `nodes` (`node-type`).
  * 4. In each graph, each id of `touched` that is an item of a type in
  *    `nodes` gets its engine's per-item rules (`check`), with the work unit
- *    of each item as the write leaves the containment graph (`workUnit`).
+ *    of each item as the write leaves the containment graph (`workUnit`),
+ *    and with the status of each item that `ctx.statusOf` gives: the store
+ *    write gives each status as the write leaves it, and a check outside a
+ *    write the status on disk (`statusOnDisk`, D-624).
  *
  * An entry that the write did not touch gets no rule, so its fault does not
  * refuse the write; `bl-validate` (F-145) reports it. A graph file that the
@@ -377,7 +380,7 @@ export function configureMergeDrivers(backlogDir) {
  * unit of a touched node. A file that then fails its schema is an error
  * (`parseGraph`).
  *
- * @param {StoreContext} ctx
+ * @param {import('./engines/containment.js').GraphContext} ctx
  * @param {Array<{ graph: Graph, base: string|null, text: string }>} files
  *   each graph file the write changed: its text before (null for no file) and after
  * @param {string[]} items  the ids of the items whose files the write changed

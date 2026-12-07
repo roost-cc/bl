@@ -1574,18 +1574,21 @@ const RULE_FILES = {
  * Run `write` on a backlog of RULE_FILES and `files`, and assert that it
  * throws a StoreCheckError with exactly the `expected` findings (each
  * `[item, rule]` in the containment file, or `[item, rule, file]`), writes no
- * file and makes no commit.
+ * file and makes no commit. It gives the error's message.
  * @param {Record<string, string>} files
  * @param {(w: any) => unknown} write
  * @param {Array<[string, string] | [string, string, string]>} expected
+ * @returns {Promise<string>}
  */
 async function refused(files, write, expected) {
   const ctx = backlog({ ...RULE_FILES, ...files });
   const before = head(ctx);
   const containment = () => (existsSync(join(ctx.backlogDir, CONTAINMENT)) ? read(ctx, CONTAINMENT) : null);
   const text = containment();
+  let message = '';
   await assert.rejects(storeWrite(ctx, { message: 'm' }, write), (error) => {
     assert.ok(error instanceof StoreCheckError);
+    message = error.message;
     assert.deepEqual(
       error.findings.map(({ item, file, rule }) => ({ item, file, rule })),
       expected.map(([item, rule, file = CONTAINMENT]) => ({ item, file, rule })),
@@ -1599,6 +1602,7 @@ async function refused(files, write, expected) {
   assert.equal(containment(), text);
   assert.equal(head(ctx), before);
   assert.deepEqual(status(ctx), []);
+  return message;
 }
 
 /** A write whose one operation adds `entries` to the containment graph. */
@@ -1673,6 +1677,104 @@ test('a fault in a containment entry that the write did not touch does not refus
 test('a cycle that a changed containment file already held refuses the write: it is a fault of the whole file', async () => {
   const cycle = { 'E-1': { within: 'F-1' }, 'F-1': { epic: 'E-1' } };
   await refused({ [CONTAINMENT]: jsonOf(cycle) }, contain({ 'S-1': { epics: ['E-2'] } }), [['E-1', 'cycle']]);
+});
+
+/**
+ * The files of a feature in `dir` that passes every check, with `status` in its `state.json`.
+ * @param {string} dir  backlog-relative
+ * @param {string} status
+ */
+const featureFiles = (dir, status) => ({
+  [`${dir}/index.md`]: '# Feature\n',
+  [`${dir}/state.json`]: `${JSON.stringify({ status, run: 'idle' })}\n`,
+  [`${dir}/attributes.json`]: '{}\n',
+  [`${dir}/log.jsonl`]: line(CREATED),
+});
+
+/**
+ * Files on RULE_FILES for the closed-parent rule (D-624): a feature holds any
+ * number of stories; F-1 is open (`in_progress`) and holds the open stories
+ * S-1 and S-2; F-2 is closed (`done`).
+ */
+const CLOSED_PARENT = {
+  'config/items/feature.yaml': GRAPH_FILES['config/items/feature.yaml'],
+  ...featureFiles('features/F1-one', 'in_progress'),
+  ...featureFiles('features/F2-two', 'done'),
+  [CONTAINMENT]: jsonOf({ 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-1' } }),
+};
+
+/** A state.json of `status`, idle. */
+const stateOf = (/** @type {string} */ status) => ({ status, run: 'idle' });
+
+test('a write that closes an item with open children is refused and names each open child (D-624)', async () => {
+  const message = await refused(CLOSED_PARENT, (w) => w.state('F-1', stateOf('done')), [
+    ['F-1', 'closed-parent'],
+    ['F-1', 'closed-parent'],
+  ]);
+  assert.match(
+    message,
+    /F-1 graphs\/containment\.json: closed-parent at \/S-1\/unit: the open item S-1 \(draft\) has the closed parent F-1 \(done\)/,
+  );
+  assert.match(
+    message,
+    /F-1 graphs\/containment\.json: closed-parent at \/S-2\/unit: the open item S-2 \(draft\) has the closed parent F-1 \(done\)/,
+  );
+  // With its children closed in the same write, the parent closes.
+  const ctx = backlog({ ...RULE_FILES, ...CLOSED_PARENT });
+  await storeWrite(ctx, { message: 'm' }, (w) => {
+    for (const id of ['S-1', 'S-2', 'F-1']) w.state(id, stateOf('done'));
+  });
+  assert.equal(read(ctx, 'features/F1-one/state.json'), jsonOf(stateOf('done')));
+});
+
+test('a write that opens an item under a closed parent is refused and names the parent (D-624)', async () => {
+  const files = {
+    ...CLOSED_PARENT,
+    'stories/S2-two/state.json': jsonOf(stateOf('done')),
+    [CONTAINMENT]: jsonOf({ 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-2' } }),
+  };
+  const message = await refused(files, (w) => w.state('S-2', stateOf('draft')), [['S-2', 'closed-parent']]);
+  assert.match(
+    message,
+    /S-2 graphs\/containment\.json: closed-parent at \/S-2\/unit: the open item S-2 \(draft\) has the closed parent F-2 \(done\)/,
+  );
+});
+
+test('a write that adds or moves a parent edge of an open item to a closed item is refused and names it (D-624)', async () => {
+  const files = { ...CLOSED_PARENT, [CONTAINMENT]: jsonOf({ 'S-1': { unit: 'F-1' } }) };
+  const moved = await refused(files, contain({ 'S-1': { unit: 'F-2' } }), [['S-1', 'closed-parent']]);
+  assert.match(moved, /closed-parent at \/S-1\/unit: the open item S-1 \(draft\) has the closed parent F-2 \(done\)/);
+  const added = await refused(files, contain({ 'S-2': { unit: 'F-2' } }), [['S-2', 'closed-parent']]);
+  assert.match(added, /the open item S-2 \(draft\) has the closed parent F-2 \(done\)/);
+  // A new item takes its type's initial status, an open one.
+  const create = (w) => {
+    const id = w.create('story', 'Three', { state: DRAFT, attributes: { category: 'bug' }, by: 'operator' });
+    w.graph('containment', (g) => ({ ...g, [id]: { unit: 'F-2' } }));
+  };
+  await refused(files, create, [['S-3', 'closed-parent']]);
+});
+
+test('a closed item under a closed parent passes, and a write to it succeeds (D-624)', async () => {
+  const FORCE = {
+    at: AT,
+    event: 'force',
+    path: '/status',
+    from: 'draft',
+    to: 'done',
+    status: 'done',
+    by: 'operator',
+    note: 'x',
+  };
+  const ctx = backlog({
+    ...RULE_FILES,
+    ...CLOSED_PARENT,
+    'stories/S2-two/state.json': jsonOf(stateOf('done')),
+    [CONTAINMENT]: jsonOf({ 'S-1': { unit: 'F-1' } }),
+  });
+  await storeWrite(ctx, { message: 'm' }, contain({ 'S-2': { unit: 'F-2' } }));
+  await storeWrite(ctx, { message: 'n' }, (w) => w.log('S-2', FORCE));
+  assert.equal(read(ctx, 'stories/S2-two/log.jsonl'), line(CREATED) + line(FORCE));
+  assert.deepEqual(status(ctx), []);
 });
 
 const DEPENDENCY = 'graphs/dependency.json';

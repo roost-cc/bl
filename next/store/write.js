@@ -71,6 +71,7 @@ import {
   jsonFile,
   jsonText,
   parseJson,
+  statusReader,
   throwFaults,
 } from './item-json.js';
 import { backlogText, idPrefixes, itemDefinition, itemDir, nextNumber, statusesOf, typeDir } from './items.js';
@@ -611,7 +612,9 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
   const exists = (/** @type {string} */ id) => created.has(id) || itemDir(ctx, id) !== null;
   const graphFiles = changed.flatMap(({ graph, base, text }) => (graph === undefined ? [] : [{ graph, base, text }]));
   const ids = items.map((item) => item.id);
-  const { findings: graphFindings, touched } = checkGraphs(ctx, graphFiles, ids, exists);
+  // The closed-parent rule reads each status as the write leaves it (D-624).
+  const statusOf = statusReader((id) => findItem(ctx, created, id), read);
+  const { findings: graphFindings, touched } = checkGraphs({ ...ctx, statusOf }, graphFiles, ids, exists);
   const findings = [...items.flatMap((item) => checkItem(ctx, item, read, exists)), ...graphFindings];
   if (findings.length > 0) throw new StoreCheckError(findings);
   const links = changed.filter(({ path }) =>

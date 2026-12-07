@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, itemStatusLines, storeContext } from '../test/helpers/config-fixture.js';
-import { checkAttributes, checkState, jsonText, parseJson, readAttributes, readState } from './item-json.js';
+import {
+  checkAttributes,
+  checkState,
+  jsonText,
+  parseJson,
+  readAttributes,
+  readState,
+  statusOnDisk,
+  statusReader,
+} from './item-json.js';
 import { itemDefinition, itemDir } from './items.js';
 
 const STORY = [
@@ -270,4 +279,30 @@ test('jsonText writes two spaces of indent and one newline; parseJson gives a js
   assert.ok('fault' in parsed);
   assert.equal(parsed.fault.rule, 'json');
   assert.equal(parsed.fault.path, '');
+});
+
+test('statusReader gives the status of the state.json that read gives, and undefined for no item, no file or no text status', () => {
+  /** @type {Record<string, string>} path → text */
+  const files = {
+    'stories/S1-one/state.json': '{ "status": "draft", "run": "idle" }\n',
+    'stories/S2-two/state.json': '{ not json',
+    'stories/S3-three/state.json': '{ "status": 5 }\n',
+    'stories/S4-four/state.json': 'null\n',
+  };
+  const find = (/** @type {string} */ id) => {
+    const number = Number(id.slice(2));
+    const names = ['one', 'two', 'three', 'four', 'five'];
+    return number > names.length ? null : /** @type {any} */ ({ id, path: `stories/S${number}-${names[number - 1]}` });
+  };
+  const statusOf = statusReader(find, (path) => files[path] ?? null);
+  assert.deepEqual(
+    ['S-1', 'S-2', 'S-3', 'S-4', 'S-5', 'S-6'].map((id) => statusOf(id)),
+    ['draft', undefined, undefined, undefined, undefined, undefined],
+  );
+});
+
+test('statusOnDisk reads the status of an item on disk, and undefined for an id with no item', () => {
+  const ctx = backlog({ 'state.json': '{ "status": "done", "run": "idle" }\n' });
+  assert.equal(statusOnDisk(ctx)('S-1'), 'done');
+  assert.equal(statusOnDisk(ctx)('S-2'), undefined);
 });

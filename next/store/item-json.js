@@ -12,7 +12,7 @@
 
 import { checkValue } from '../config/check.js';
 import STATE_SCHEMA from '../config/schemas/state.schema.json' with { type: 'json' };
-import { backlogText, itemDefinition } from './items.js';
+import { backlogText, itemDefinition, itemDir } from './items.js';
 
 /**
  * @typedef {import('../config/files.js').Fault} Fault
@@ -106,6 +106,43 @@ export function readJson(ctx, item, file, check) {
  * @param {Item} item
  */
 export const readState = (ctx, item) => readJson(ctx, item, STATE, checkState);
+
+/**
+ * @typedef {(id: string) => string|undefined} StatusOf
+ *   the status of the item with this printed id, as a graph check reads it
+ */
+
+/**
+ * The status reader of a graph check (`containment.check`, D-624): the
+ * `status` of the item's `state.json`, the item found by `find` and the file's
+ * text read by `read`. It gives undefined for an id that `find` gives no item
+ * for, and for a `state.json` that is missing, is not JSON or holds no text
+ * `status`: the item checks report those faults.
+ * @param {(id: string) => Item|null} find
+ * @param {(path: string) => string|null} read
+ * @returns {StatusOf}
+ */
+export function statusReader(find, read) {
+  return (id) => {
+    const item = find(id);
+    const text = item === null ? null : read(`${item.path}/${STATE}`);
+    const parsed = text === null ? null : parseJson(text);
+    const status = parsed !== null && 'value' in parsed ? /** @type {any} */ (parsed.value)?.status : undefined;
+    return typeof status === 'string' ? status : undefined;
+  };
+}
+
+/**
+ * The status reader of the files on disk (`statusReader`), for a graph check
+ * outside a store write, such as the one of `bl-validate` (F-145).
+ * @param {StoreContext} ctx
+ * @returns {StatusOf}
+ */
+export const statusOnDisk = (ctx) =>
+  statusReader(
+    (id) => itemDir(ctx, id),
+    (path) => backlogText(ctx, path),
+  );
 
 /**
  * The item's `attributes.json`, checked against its type's attributes, or

@@ -231,8 +231,10 @@ const RANK_LAST = '{ use: rank, with: { at: last }, success: { status: done, nex
 
 /**
  * A backlog whose feature, story and task flows each run `box`, with the rank
- * graph `order` holding `chain`, and a feature F, its story S and a task T,
+ * graph `order` holding `chain`, and a feature F, a story S and a task T,
  * each a draft. `chain` names the items by key: `F`, `S` or `X`, an item outside the flows.
+ * S is in no feature: the box closes the item it runs on, and a feature
+ * with an open story does not close (D-624).
  */
 async function rankBacklog(/** @type {string} */ box, /** @type {string[]} */ chain = []) {
   const flows = Object.fromEntries(['feature', 'story', 'task'].map((type) => [`${type}.yaml`, taskFlow(box, type)]));
@@ -243,7 +245,6 @@ async function rankBacklog(/** @type {string} */ box, /** @type {string[]} */ ch
     ['feature', 'story', 'feature', 'task'].map((type) => ({ type, state: draft })),
   );
   const ids = { F, S, X, T };
-  await setGraph(ctx, 'containment', { [S]: { unit: F } });
   if (chain.length > 0)
     await setGraph(
       ctx,
@@ -282,6 +283,7 @@ test('rank on a unit that the chain holds changes no chain, and its note names t
 
 test("rank on a story places the story's feature, and its note names the feature", async () => {
   const { ctx, F, S } = await rankBacklog(RANK_LAST);
+  await setGraph(ctx, 'containment', { [S]: { unit: F } });
   assert.equal((await run(ctx, S)).outcome, 'success');
   assert.deepEqual(chainAtHead(ctx), [F]);
   assert.match(
