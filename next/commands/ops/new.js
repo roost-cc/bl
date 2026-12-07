@@ -129,7 +129,9 @@ export const newItem = {
                     dest: attributeDest(name),
                     metavar: name.toUpperCase(),
                     required: required === true,
-                    help: `the attribute ${name}, a YAML value of the schema ${JSON.stringify(schema)}`,
+                    help:
+                      `the attribute ${name}, a YAML value of the schema ${JSON.stringify(schema)}; ` +
+                      `quote a string that reads as a number, null or a mapping, such as "'123'"`,
                   },
                 ]),
             ),
