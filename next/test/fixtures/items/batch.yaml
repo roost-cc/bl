@@ -13,6 +13,8 @@ properties: # statuses.md, "Statuses in the default configuration"; closed is th
 parents: []
 attributes: []
 sections:
+  - name: Deferred
+    initial: 'None.'
   - name: Notes
     initial: 'None.'
   - name: Escalation

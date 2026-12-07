@@ -16,6 +16,7 @@ import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { git } from '../test/helpers/git.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { BL_CHILD_STEPS } from '../test/helpers/utop-process-steps.js';
+import { TASK_SUPERSEDE } from '../test/helpers/flow-fixture.js';
 import { blNextEnv, utopBacklog } from '../test/helpers/utop-backlog.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
 import { dispatch } from './dispatch.js';
@@ -37,7 +38,9 @@ const TASK_FLOW = [
   '      run: { from: [draft], start: hold }',
   '      probe: { from: [draft], start: probe }',
   '      crash: { from: [draft], start: crash }',
+  TASK_SUPERSEDE.entry,
   '    steps:',
+  TASK_SUPERSEDE.step,
   '      pass: { use: succeed, success: { status: done, next: stop } }',
   '      hold: { use: operator_session, success: { status: done, next: stop }, failure: { status: superseded, next: stop } }',
   "      probe: { use: assert, with: ['has_terminal()'], success: { status: done, next: stop }, failure: { status: superseded, next: stop } }",

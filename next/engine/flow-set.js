@@ -24,7 +24,10 @@
  *      node (Decision A4);
  *   7. each flat flow checked against its type's item definition, and each
  *      arrow's `from` derived (`derive.js`, D5; F-191 D2). A flow whose type
- *      has no item definition is a fault.
+ *      has no item definition is a fault, and so is a section that the flow
+ *      names and the definition does not define: a step's `with.section`, a
+ *      `sections["X"]` or a `signed("X", …)` in a gate or a condition
+ *      (items.md, "Sections named in configuration").
  *
  * Beside the flat flows, the flow set gives the levels of step 3: each flow and
  * subflow with its boxes as configured, which `bl flow` reads (F-171 D3).
@@ -37,7 +40,7 @@
 
 import { join } from 'path';
 import { isDeepStrictEqual } from 'util';
-import { celEnvironment } from '../config/cel.js';
+import { celEnvironment, sectionLiterals } from '../config/cel.js';
 import { attribute, checkMarked, checkValue, compileCel, ConfigurationFaults } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
 import { KINDS } from '../config/kinds.js';
@@ -140,6 +143,16 @@ const SETTINGS = Object.freeze(['max_box_visits', 'gate_recheck_minutes']);
  *   box enters (the box name itself when the flow has no such box)
  * @property {Record<string, Node>} nodes  node id (the box path) → node
  * @property {Source} source  the flow
+ * @property {readonly Condition[]} conditions  each CEL condition of the flow, parsed: the
+ *   start checks that read literals in them use it (sections, D-112's categories)
+ */
+
+/**
+ * @typedef {object} Condition  one CEL condition of a flat flow, with its place
+ * @property {Source} source  the box, or the status gate
+ * @property {string} what  where in its place: `a gate`, `a post-condition`, `the with`, or
+ *   `the gate of the status '<status>'`
+ * @property {unknown} ast  its parse tree (`celNodes`)
  */
 
 /**
@@ -601,6 +614,79 @@ export function buildFlowSet(config, catalogue, backlogDir) {
     }
   };
 
+  // ---- 7. (part) the conditions of a flat flow, and the sections it names ----
+  /** The condition of a gate entry. */
+  const conditionOf = (/** @type {GateEntry} */ entry) => (typeof entry === 'string' ? entry : entry.condition);
+  /**
+   * Each CEL condition of the flat flow `flow` that parses, with its place: the status gates,
+   * and each step node's gates, post-conditions and the CEL of its `with`. A CEL that does not
+   * compile is a fault of step 2 already.
+   * @param {Omit<Flow, 'conditions'>} flow
+   * @returns {Condition[]}
+   */
+  const conditionsOf = (flow) => {
+    /** @type {Condition[]} */
+    const found = [];
+    /** @type {(source: Source, what: string, exprs: readonly string[]) => void} */
+    const add = (source, what, exprs) => {
+      for (const expr of exprs) {
+        try {
+          found.push({ source, what, ast: env.parse(expr).ast });
+        } catch {
+          // Not compiled: step 2 gave its fault.
+        }
+      }
+    };
+    for (const [status, { gate = [] }] of Object.entries(flow.statuses)) {
+      const at = { file: flow.source.file, path: `${flow.source.path}/statuses/${pointerToken(status)}/gate` };
+      add(at, `the gate of the status '${status}'`, gate.map(conditionOf));
+    }
+    for (const node of Object.values(flow.nodes)) {
+      if (node.kind !== 'step') continue;
+      add(node.source, 'a gate', [...node.gate, ...node.entryGates.flatMap((entry) => entry.gate)].map(conditionOf));
+      add(node.source, 'a post-condition', node.after);
+      const schema = node.step !== null && isCode(node.step) ? catalogue[node.step].with : null;
+      if (schema !== null && node.with !== null) {
+        add(
+          node.source,
+          'the with',
+          checkMarked(schema, node.with).cel.map((c) => c.expr),
+        );
+      }
+    }
+    return found;
+  };
+  /**
+   * The faults of the sections that the flat flow of `type` names and its item definition does
+   * not define (items.md, "Sections named in configuration"): a step node's `with.section`, and
+   * each section literal of its conditions (`sectionLiterals`). A fault is at the box or at the
+   * status gate, once per section and place.
+   * @param {string} type
+   * @param {Flow} flow
+   * @returns {Fault[]}
+   */
+  const sectionFaults = (type, flow) => {
+    const known = new Set(
+      /** @type {Array<{ name: string }>} */ (config.file('items', `${type}.yaml`).sections ?? []).map((s) => s.name),
+    );
+    /** @type {Map<string, Fault>} */
+    const found = new Map();
+    /** @type {(source: Source, what: string, names: Iterable<string>) => void} */
+    const check = (source, what, names) => {
+      for (const name of names) {
+        if (known.has(name)) continue;
+        const message = `${what} names the section '${name}', which the type '${type}' does not define`;
+        found.set(`${source.file}\0${source.path}\0${message}`, { ...source, rule: 'section', message });
+      }
+    };
+    for (const node of Object.values(flow.nodes)) {
+      const section = /** @type {any} */ (node.with)?.section;
+      if (node.kind === 'step' && typeof section === 'string') check(node.source, 'with.section', [section]);
+    }
+    for (const { source, what, ast } of flow.conditions) check(source, what, sectionLiterals(ast));
+    return [...found.values()];
+  };
+
   /** @type {Record<string, Flow>} */
   const flatFlows = {};
   for (const [type, level] of flowLevels) {
@@ -614,8 +700,9 @@ export function buildFlowSet(config, catalogue, backlogDir) {
         { ...entry, start: level.boxes.has(entry.start) ? enter(level, '', entry.start, []) : entry.start },
       ]),
     );
+    const shape = { statuses: def.value.statuses ?? {}, entries, nodes, source: sourceOf(def.file, def.path) };
     /** @type {Flow} */
-    const flow = { statuses: def.value.statuses ?? {}, entries, nodes, source: sourceOf(def.file, def.path) };
+    const flow = { ...shape, conditions: conditionsOf(shape) };
     flatFlows[type] = flow;
     // ---- 7. the checks of the flat flow against its item definition, and its derived statuses ----
     if (config.file('items', `${type}.yaml`) === undefined) {
@@ -623,7 +710,7 @@ export function buildFlowSet(config, catalogue, backlogDir) {
       continue;
     }
     const statuses = statusesOf({ backlogDir, config }, type);
-    faults.push(...checkFlow(type, flow, statuses));
+    faults.push(...checkFlow(type, flow, statuses), ...sectionFaults(type, flow));
     deriveStatuses(flow, statuses.all);
   }
 

@@ -4,10 +4,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'fs';
 import { fileURLToPath } from 'url';
-import { stringify } from 'yaml';
+import { parse, stringify } from 'yaml';
+import { sectionLiterals } from '../../config/cel.js';
 import { ConfigurationFaults } from '../../config/check.js';
 import { buildFlowSet } from '../../engine/flow-set.js';
-import { fixture, itemStatusLines, load } from './config-fixture.js';
+import { fixture, itemSectionLines, itemStatusLines, load, TASK_LIST } from './config-fixture.js';
 
 // The code steps whose boxes need agent files at start (F-156 D2), for tests of
 // layers that may not import steps/.
@@ -25,13 +26,14 @@ export const UTOP = Object.fromEntries(yamlNames(FLOWS).map((name) => [name, rea
 
 /**
  * An item definition for each uTop type, with its `initial`, statuses and properties
- * (`itemStatusLines`): file name → text. Each flow names its type's statuses (F-191 D2).
+ * (`itemStatusLines`) and its sections (`itemSectionLines`): file name → text. Each flow names
+ * its type's statuses (F-191 D2) and sections (F-145 S-1900).
  */
 const UTOP_ITEMS = Object.fromEntries(
-  yamlNames(ITEMS).map((name) => [
-    name,
-    `dir: items\n${itemStatusLines(/** @type {any} */ (name.replace(/\.yaml$/, '')))}`,
-  ]),
+  yamlNames(ITEMS).map((name) => {
+    const type = /** @type {any} */ (name.replace(/\.yaml$/, ''));
+    return [name, `dir: items\n${itemStatusLines(type)}${itemSectionLines(type)}`];
+  }),
 );
 
 /**
@@ -91,8 +93,9 @@ export function buildLoaded(files, catalogue, items = {}) {
   for (const [name, value] of Object.entries(files)) {
     written[`backlog/config/flows/${name}`] = typeof value === 'string' ? value : stringify(value);
   }
-  for (const [name, text] of Object.entries({ ...UTOP_ITEMS, ...items }))
-    written[`backlog/config/items/${name}`] = text;
+  for (const [name, text] of Object.entries(UTOP_ITEMS)) written[`backlog/config/items/${name}`] = text;
+  for (const [name, text] of Object.entries(items))
+    written[`backlog/config/items/${name}`] = withUtopSections(name.replace(/\.yaml$/, ''), text);
   const dirs = fixture(written);
   const config = load(dirs);
   return { config, backlogDir: dirs.backlogDir, flowSet: buildFlowSet(config, catalogue, dirs.backlogDir) };
@@ -105,6 +108,52 @@ export function buildLoaded(files, catalogue, items = {}) {
  * @param {Record<string, string>} [items]  item definition file name → YAML text
  */
 export const build = (files, catalogue, items) => buildLoaded(files, catalogue, items).flowSet;
+
+/**
+ * The `supersede` entry of a test's own task flow, and the box it starts, as YAML lines under
+ * `entries:` and `steps:`: the uTop story, feature and batch flows run that entry on their tasks
+ * (`run_children`), which the start checks (F-145 S-1900). The box `drop` runs `succeed`.
+ */
+export const TASK_SUPERSEDE = Object.freeze({
+  entry: '      supersede: { from: [draft], run_states: [idle, waiting, gated, interrupted], start: drop }',
+  step: '      drop: { use: succeed, success: { status: superseded, next: stop } }',
+});
+
+/** @type {Record<string, Set<string>>|undefined} each uTop type → the sections its flow names */
+let flowSections;
+
+/**
+ * The item definition `text` of the type `type`, given each section that the uTop flow of `type`
+ * names and `text` lacks, after its own: by name alone, and the task list with `TASK_LIST`. The
+ * flow set checks those names (F-145 S-1900), so a test's own definition of a uTop type needs
+ * them. The names come from the uTop flow set: each node's `with.section` and each section
+ * literal of its conditions (`sectionLiterals`).
+ * @param {string} type
+ * @param {string} text
+ * @returns {string}
+ */
+export function withUtopSections(type, text) {
+  flowSections ??= Object.fromEntries(
+    Object.entries(build(UTOP, UTOP_STEPS).flows).map(([name, flow]) => [
+      name,
+      new Set([
+        ...Object.values(flow.nodes).flatMap((node) => {
+          const section = /** @type {any} */ (node.with)?.section;
+          return typeof section === 'string' ? [section] : [];
+        }),
+        ...flow.conditions.flatMap(({ ast }) => [...sectionLiterals(ast)]),
+      ]),
+    ]),
+  );
+  const named = flowSections[type];
+  if (named === undefined) return text;
+  const definition = parse(text) ?? {};
+  const own = /** @type {Array<{ name: string }>} */ (definition.sections ?? []);
+  const added = [...named]
+    .filter((name) => !own.some((section) => section.name === name))
+    .map((name) => (name === TASK_LIST.name ? TASK_LIST : { name }));
+  return added.length === 0 ? text : stringify({ ...definition, sections: [...own, ...added] });
+}
 
 /**
  * The fault lines of a flow set that must fail.

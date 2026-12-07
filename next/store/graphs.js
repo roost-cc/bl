@@ -53,8 +53,8 @@ const ENGINES = { containment, dependency, rank };
  * The faults of the graph configuration (D1), one line each: a second graph
  * of one engine or of one name, which names both graphs, and each type that a
  * graph's `nodes`, `work_types` or a parent slot's `types` names and
- * `id_prefixes` does not give. `graphs` throws them; `bl-validate` (F-145)
- * reports them.
+ * `id_prefixes` does not give. `start` (`commands/start.js`) refuses them as
+ * configuration faults, which `bl-validate` reports (F-145); `graphs` throws them.
  * @param {StoreContext} ctx
  * @returns {string[]}
  */

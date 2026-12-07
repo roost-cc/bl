@@ -18,7 +18,8 @@
  *   `apply` throws when it cannot make its writes.
  *
  * `checkAgentBoxes` (`agent.js`) reports `lacks`, `schemaFaults` and `faults`
- * at start. The `agent` step calls `apply` after a session gives a valid
+ * at start, and `categoryFaults`: a category literal in a condition that no
+ * findings schema gives (D-112). The `agent` step calls `apply` after a session gives a valid
  * result, and commits its writes at once through `ctx.commit` (Decision A3).
  *
  * The kind `findings` adds a review pass's findings to the work unit's
@@ -45,6 +46,7 @@
  * step read.
  */
 
+import { categoryLiterals } from '../config/cel.js';
 import { tokensOf } from '../config/check.js';
 import { oneLine } from '../lib/follow.js';
 import { DEFERRED, OPEN, readFindings } from '../store/findings.js';
@@ -191,6 +193,43 @@ const FINDING = '/properties/findings/items/properties';
 
 /** The `category` enum of a `findings` schema: its order is the hierarchy (D-112). */
 const CATEGORY = `${FINDING}/category/enum`;
+
+/**
+ * The category enum of the outcome schema `schema` of a `result: findings` box, or none when it
+ * has no such enum (`lacks` reports that).
+ * @param {Record<string, unknown>} schema
+ * @returns {string[]}
+ */
+export function categoriesOf(schema) {
+  const values = valueAt(schema, CATEGORY);
+  return Array.isArray(values) ? values.filter((value) => typeof value === 'string') : [];
+}
+
+/**
+ * The start faults of the category literals (D-112): each string literal that a condition of
+ * the flow set compares with `f.category` (`categoryLiterals`) and that `categories` does not
+ * hold, so a misspelled category cannot make a gate pass. `categories` is every category of the
+ * outcome schemas of the `result: findings` boxes of the flow set: the boxes that compare
+ * categories (an `assert` box, a post-condition of `fix`) are not the boxes that record the
+ * findings. Each fault is at the box or status gate, once.
+ * @param {ReadonlySet<string>} categories
+ * @param {FlowSet} flowSet
+ * @returns {import('../config/files.js').Fault[]}
+ */
+export function categoryFaults(categories, flowSet) {
+  /** @type {Map<string, import('../config/files.js').Fault>} */
+  const faults = new Map();
+  for (const flow of Object.values(flowSet.flows)) {
+    for (const { source, what, ast } of flow.conditions) {
+      for (const literal of categoryLiterals(ast)) {
+        if (categories.has(literal)) continue;
+        const message = `${what} compares f.category with '${literal}', which no category enum of a result: findings schema gives`;
+        faults.set(`${source.file}\0${source.path}\0${message}`, { ...source, rule: 'category', message });
+      }
+    }
+  }
+  return [...faults.values()];
+}
 
 /**
  * The `change.md` block of the findings `added` of the round `round` at the

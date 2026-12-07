@@ -58,7 +58,7 @@ import { record as readRecord } from '../store/record.js';
 import { now } from '../store/write.js';
 import { firstWithCapacity, profileFaults, profileOf, SESSION_STEPS } from './capacity.js';
 import { DENIALS_FILE, permissionsOf } from './permissions.js';
-import { lacks, RESULT_KINDS } from './results.js';
+import { categoriesOf, categoryFaults, lacks, RESULT_KINDS } from './results.js';
 import { runStageOrCrash } from './stage.js';
 import { changed, snapshot } from './worktrees.js';
 
@@ -735,7 +735,8 @@ const filesOf = (value) => (typeof value === 'string' ? [value] : Object.values(
  * schema that the kind reads and the schema lacks, does not require or does
  * not type as the kind reads it (`lacks`), each fault of the schema
  * that the kind refuses, and each fault of its other arguments (F-142 D2,
- * `results.js`).
+ * `results.js`). Then each category literal of a condition that no schema of a
+ * `result: findings` box gives (`categoryFaults`, D-112).
  * Each is at the box's file and path, once. `start.js` calls it right after
  * `buildFlowSet`.
  * @param {Configuration} config
@@ -745,6 +746,8 @@ const filesOf = (value) => (typeof value === 'string' ? [value] : Object.values(
 export function checkAgentBoxes(config, flowSet) {
   /** @type {Map<string, Fault>} */
   const faults = new Map();
+  /** @type {Set<string>} the categories of the outcome schemas of the `result: findings` boxes */
+  const categories = new Set();
   for (const flow of Object.values(flowSet.flows)) {
     for (const node of Object.values(flow.nodes)) {
       const step = /** @type {string} */ (node.step);
@@ -767,10 +770,11 @@ export function checkAgentBoxes(config, flowSet) {
             add(`the schema file config/schemas/${name} ${fault}, which result: ${args.result} needs`);
           }
           for (const fault of kind.schemaFaults(outcome.schema)) add(`the schema file config/schemas/${name} ${fault}`);
+          if (args.result === 'findings') for (const category of categoriesOf(outcome.schema)) categories.add(category);
         }
       }
       if (kind !== undefined) for (const fault of kind.faults(args, flowSet)) add(fault);
     }
   }
-  return [...faults.values()];
+  return [...faults.values(), ...categoryFaults(categories, flowSet)];
 }

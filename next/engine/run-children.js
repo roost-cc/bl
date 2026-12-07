@@ -47,6 +47,7 @@ import { exitStatus, gitOut } from '../lib/child.js';
 import { itemHolder } from '../lib/lock.js';
 import { runScopedChild } from '../lib/process-scope.js';
 import { info } from '../lib/stderr.js';
+import { statusesOf } from '../store/items.js';
 import { recordReader } from '../store/record.js';
 import { childStates, pickOrder } from './children.js';
 import { engineRecord } from './conditions.js';
@@ -65,6 +66,9 @@ import { waitForWake } from './wake.js';
 
 /** A non-empty string of the `with` schema. */
 const NAME = Object.freeze({ type: 'string', minLength: 1 });
+
+/** The step's name in the catalogue (`STEPS` of `flow-set.js`). */
+const RUN_CHILDREN = 'run_children';
 
 /** How often the step checks the item locks of the running children while it waits, in ms. */
 const LOCK_POLL_MS = 500;
@@ -177,6 +181,41 @@ async function runChildren(step, { type, entry, until, parallel, pick }) {
     await Promise.all(alive.values());
     throw error;
   }
+}
+
+/**
+ * The start faults of the `run_children` boxes of the flow set (F-184; children.md, "Running
+ * children"): a box whose `entry` is not an entry of the flow of its `type`, or whose `until` is
+ * not a status of that type. Each fault is at the box's file and path. `start.js` calls it right
+ * after `buildFlowSet`, as it calls the other box checks.
+ * @param {import('../store/items.js').StoreContext} storeCtx
+ * @param {import('./flow-set.js').FlowSet} flowSet
+ * @returns {import('../config/files.js').Fault[]}
+ */
+export function runChildrenFaults(storeCtx, flowSet) {
+  /** @type {Map<string, import('../config/files.js').Fault>} */
+  const faults = new Map();
+  for (const flow of Object.values(flowSet.flows)) {
+    for (const node of Object.values(flow.nodes)) {
+      if (node.step !== RUN_CHILDREN) continue;
+      const { type, entry, until } = /** @type {RunChildren} */ (node.with);
+      const problems = [];
+      const childFlow = flowSet.flows[type];
+      if (childFlow === undefined) problems.push(`the type '${type}' has no flow, so no entry '${entry}'`);
+      else if (!Object.hasOwn(childFlow.entries, entry))
+        problems.push(`'${entry}' is not an entry of the flow '${type}'`);
+      const definition = storeCtx.config.file('items', `${type}.yaml`);
+      if (definition === undefined) problems.push(`the type '${type}' has no item definition, so no status '${until}'`);
+      else if (!statusesOf(storeCtx, type).all.includes(until))
+        problems.push(`until '${until}' is not a status of the type '${type}'`);
+      // A subflow that two boxes run gives its box twice in the flat graph: one fault per problem of a box.
+      const { file, path } = node.source;
+      for (const message of problems) {
+        faults.set(`${file}\0${path}\0${message}`, { file, path, rule: RUN_CHILDREN, message });
+      }
+    }
+  }
+  return [...faults.values()];
 }
 
 /** @type {Step} */

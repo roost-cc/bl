@@ -97,6 +97,29 @@ export function itemStatusLines(type) {
 }
 
 /**
+ * The section names of the uTop item type `type`, from its copy in `next/test/fixtures/items/`,
+ * as YAML lines: each section with its `name` alone, so no section is required and none has an
+ * initial text, but `TASK_LIST`. The uTop flow set names some of them, which the flow set checks
+ * (F-145 S-1900), so a test's item definition for the uTop flows adds them.
+ * @param {'story'|'feature'|'batch'|'task'} type
+ * @returns {string}
+ */
+export function itemSectionLines(type) {
+  const { sections } = parse(fixtureText(`items/${type}.yaml`));
+  return stringify({
+    sections: sections.map((/** @type {{ name: string }} */ { name }) =>
+      name === TASK_LIST.name ? TASK_LIST : { name },
+    ),
+  });
+}
+
+/**
+ * The uTop task's task list section, whose list the store checks (F-144 D2): its initial text is
+ * a list of one item, so a test's new task passes that check.
+ */
+export const TASK_LIST = Object.freeze({ name: 'Task List', initial: '- [ ] `true`' });
+
+/**
  * The statuses of a test's item type that uTop does not have (an epic, a
  * theme), as YAML lines: `open` and `closed`, one each, and no properties.
  */

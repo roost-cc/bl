@@ -321,13 +321,21 @@ const isStatus = (node) => node?.op === 'id' && node.args === 'status';
 /** @type {(node: any) => boolean} a string literal */
 const isString = (node) => node?.op === 'value' && typeof node.args === 'string';
 
+/** @type {(node: any) => boolean} the field `category` of any value, as `f.category` (D-112) */
+const isCategory = (node) => node?.op === '.' && node.args?.[1] === 'category';
+/** @type {(node: any) => boolean} the item's sections: `sections` or `record.sections` */
+const isSections = (node) =>
+  (node?.op === 'id' && node.args === 'sections') ||
+  (node?.op === '.' && node.args?.[1] === 'sections' && node.args[0]?.op === 'id' && node.args[0].args === 'record');
+
 /**
- * The string literals that `ast` compares `status` with: `status == "x"`,
- * `"x" != status` and `status in ["x", "y"]`, anywhere in the expression.
+ * The string literals that `ast` compares a subject with, where `isSubject` is true of the
+ * subject's node: `s == "x"`, `"x" != s` and `s in ["x", "y"]`, anywhere in the expression.
  * @param {unknown} ast
+ * @param {(node: any) => boolean} isSubject
  * @returns {Generator<string>}
  */
-export function* statusLiterals(ast) {
+function* comparedLiterals(ast, isSubject) {
   for (const node of celNodes(ast)) {
     const [a, b] = Array.isArray(node.args) ? node.args : [];
     if (node.op === '==' || node.op === '!=') {
@@ -335,12 +343,42 @@ export function* statusLiterals(ast) {
         [a, b],
         [b, a],
       ]) {
-        if (isStatus(x) && isString(y)) yield y.args;
+        if (isSubject(x) && isString(y)) yield y.args;
       }
     }
-    if (node.op === 'in' && isStatus(a) && b?.op === 'list') {
+    if (node.op === 'in' && isSubject(a) && b?.op === 'list') {
       for (const item of b.args) if (isString(item)) yield item.args;
     }
+  }
+}
+
+/**
+ * The string literals that `ast` compares `status` with (`comparedLiterals`).
+ * @param {unknown} ast
+ * @returns {Generator<string>}
+ */
+export const statusLiterals = (ast) => comparedLiterals(ast, isStatus);
+
+/**
+ * The string literals that `ast` compares a `category` field with, as `f.category == "Bug"` in
+ * a condition over the findings (D-112; `comparedLiterals`).
+ * @param {unknown} ast
+ * @returns {Generator<string>}
+ */
+export const categoryLiterals = (ast) => comparedLiterals(ast, isCategory);
+
+/**
+ * The section names that `ast` gives as string literals (items.md, "Sections named in
+ * configuration"): `sections["X"]` and `record.sections["X"]` of the item itself, and the first
+ * argument of `signed("X", …)`, anywhere in the expression.
+ * @param {unknown} ast
+ * @returns {Generator<string>}
+ */
+export function* sectionLiterals(ast) {
+  for (const node of celNodes(ast)) {
+    const args = Array.isArray(node.args) ? node.args : [];
+    if (node.op === '[]' && isSections(args[0]) && isString(args[1])) yield args[1].args;
+    if (node.op === 'call' && args[0] === 'signed' && isString(args[1]?.[0])) yield args[1][0].args;
   }
 }
 

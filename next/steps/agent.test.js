@@ -11,7 +11,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { basename, delimiter, dirname, join } from 'path';
 import { codexEventsPath } from '../adapters/codex.js';
 import { KINDS } from '../config/kinds.js';
-import { fixture, load } from '../test/helpers/config-fixture.js';
+import { fixture, fixtureText, load } from '../test/helpers/config-fixture.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
@@ -104,6 +104,30 @@ test("checkAgentBoxes gives each fault of a profile's adapter", () => {
     "the profile 'claude': claude is not on the PATH",
     "the profile 'claude-opus': claude is not on the PATH",
     "the profile 'codex': codex is not on the PATH",
+  ]);
+});
+
+test('checkAgentBoxes gives a category literal of a condition that the findings schemas do not give (D-112, F-145 S-1900)', () => {
+  const schema = (/** @type {string[]} */ categories) =>
+    fixtureText('schemas/review-findings.json').replace(
+      '["Must fix", "Should fix", "Nit"]',
+      JSON.stringify(categories),
+    );
+  const categoryLines = (/** @type {string[]} */ categories) => {
+    const { config, flowSet } = engineBacklog(
+      {},
+      undefined,
+      { ...UTOP_STEPS, agent },
+      {
+        'config/schemas/review-findings.json': schema(categories),
+      },
+    );
+    const faults = withEnv({ PATH: fakeAgentPath('claude', 'codex') }, () => checkAgentBoxes(config, flowSet));
+    return [...new Set(faults.filter(({ rule }) => rule === 'category').map(({ message }) => message))];
+  };
+  assert.deepEqual(categoryLines(['Must fix', 'Should fix', 'Nit']), []);
+  assert.deepEqual(categoryLines(['Must fix', 'Nit']), [
+    "a post-condition compares f.category with 'Should fix', which no category enum of a result: findings schema gives",
   ]);
 });
 

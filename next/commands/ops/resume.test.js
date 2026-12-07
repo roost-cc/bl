@@ -20,7 +20,7 @@ import { fixtureText } from '../../test/helpers/config-fixture.js';
 import { createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
-import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
+import { TASK_SUPERSEDE, UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { git } from '../../test/helpers/git.js';
 import { underPty } from '../../test/helpers/pty.js';
 import { replayEnv, scriptOf } from '../../test/helpers/replay.js';
@@ -214,8 +214,10 @@ const TASK_FLOW = [
   '  task:',
   '    entries:',
   '      run: { from: [draft], start: hold }',
+  TASK_SUPERSEDE.entry,
   '    steps:',
   '      hold: { use: operator_session, success: { status: done, next: stop }, failure: { status: superseded, next: stop } }',
+  TASK_SUPERSEDE.step,
   '',
 ].join('\n');
 

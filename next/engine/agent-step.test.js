@@ -528,7 +528,8 @@ const DEFERRED_BULLETS = ['cache the list', 'split the module', 'add a dark them
 
 /**
  * Feature F-1 (its own work unit) with `DEFERRED_BULLETS` in its Deferred section, stories S-1 and
- * S-2 with an Acceptance Criteria section, task T-1, which has no sections, and feature F-2, a
+ * S-2 with an Acceptance Criteria section, task T-1, whose one section is the Task List that the
+ * uTop task flow names, and feature F-2, a
  * container for a new story. F-1's flow is the task flow's one box, with the result kind `kind`
  * and the post-condition that every Deferred bullet is ticked. The box closes F-1, so a new story
  * goes to F-2: a feature with an open story does not close (D-624).
@@ -656,7 +657,7 @@ test('a result: triage_resolution box applies drop, carry and create in one comm
       ].join('\n'),
     ),
   );
-  assert.match(documentOf(ctx, 'S-2'), /## Acceptance Criteria\n\n- \[ \] split the module\n$/);
+  assert.match(documentOf(ctx, 'S-2'), /## Acceptance Criteria\n\n- \[ \] split the module\n(\n## |$)/);
   // The new story takes the bullet's text as its title, the story definition's initial status, and F-2's unit slot.
   assert.match(documentOf(ctx, 'S-3'), /^# add a dark theme\n/);
   assert.deepEqual(stateAt(ctx, 'S-3'), { status: 'refined', run: 'idle' });
@@ -721,7 +722,11 @@ test('text that bl writes into a bullet or a title becomes one line: a wrapped b
       ),
       String(title),
     );
-    assert.match(documentOf(ctx, 'S-2'), /## Acceptance Criteria\n\n- \[ \] split the module\n$/, String(title));
+    assert.match(
+      documentOf(ctx, 'S-2'),
+      /## Acceptance Criteria\n\n- \[ \] split the module\n(\n## |$)/,
+      String(title),
+    );
     assert.match(documentOf(ctx, 'S-3'), new RegExp(`^# ${want}\n`), String(title));
     assert.equal(
       fileAt(ctx, 'HEAD', `${itemDir(ctx, 'F-1').path}/change.md`),
@@ -741,7 +746,7 @@ test('a carry to a type that lacks the section, or a create in a container the r
   for (const [entry, error] of /** @type {const} */ ([
     [
       [2, 'carry:Acceptance Criteria', 'T-1', 'T-1 holds it'],
-      'first: unknown section "Acceptance Criteria": the type\'s sections are \n',
+      'first: unknown section "Acceptance Criteria": the type\'s sections are Task List\n',
     ],
     [[3, 'create:story', 'S-2', 'S-2 holds it'], 'first: the type story has no parent slot that takes a story\n'],
     [[3, 'create:story', 'f-1', 'f-1 holds it'], "first: 'f-1' is not an item id\n"],

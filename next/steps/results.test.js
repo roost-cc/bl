@@ -3,9 +3,82 @@
 // are in engine/agent-step.test.js, and the start check in steps/agent.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answersBlock, findingsBlock, lacks, newFindings, RESULT_KINDS } from './results.js';
+import { build, step, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
+import {
+  answersBlock,
+  categoriesOf,
+  categoryFaults,
+  findingsBlock,
+  lacks,
+  newFindings,
+  RESULT_KINDS,
+} from './results.js';
 
 const CATEGORIES = ['Must fix', 'Should fix', 'Nit'];
+
+test('categoriesOf gives the category enum of a findings schema, through a local $ref, and none without one', () => {
+  const findings = (/** @type {unknown} */ category) => ({
+    type: 'object',
+    properties: { findings: { type: 'array', items: { type: 'object', properties: { category } } } },
+  });
+  assert.deepEqual(categoriesOf(findings({ enum: CATEGORIES })), CATEGORIES);
+  assert.deepEqual(
+    categoriesOf({ ...findings({ $ref: '#/$defs/Category' }), $defs: { Category: { enum: ['Bug'] } } }),
+    ['Bug'],
+  );
+  assert.deepEqual(categoriesOf(findings({ type: 'string' })), []);
+});
+
+test('categoryFaults: a literal compared with f.category that no findings schema gives is a fault at its box, once (D-112, F-145 S-1900)', () => {
+  // The uTop flow set compares "Must fix" and "Should fix" in fix's post-condition.
+  const utop = build(UTOP, UTOP_STEPS);
+  assert.deepEqual(categoryFaults(new Set(CATEGORIES), utop), []);
+  const missing = categoryFaults(new Set(['Must fix', 'Nit']), utop);
+  assert.ok(missing.length > 0);
+  assert.deepEqual(
+    [...new Set(missing.map(({ rule, message }) => `${rule}: ${message}`))],
+    [
+      "category: a post-condition compares f.category with 'Should fix', which no category enum of a result: findings schema gives",
+    ],
+  );
+  // A gate and the CEL of a with, in each form of comparison.
+  const set = build(
+    {
+      'flow-set.yaml': { max_box_visits: 20, gate_recheck_minutes: 15 },
+      'story.yaml': {
+        flows: {
+          story: {
+            entries: { run: { from: ['draft'], start: 'check' } },
+            steps: {
+              check: {
+                use: 'assert',
+                with: ['!findings.exists(f, "Nits" == f.category || f.category != "Nit")'],
+                success: { status: 'done', next: 'stop' },
+                failure: 'stop',
+              },
+            },
+          },
+        },
+      },
+      'gates.yaml': { step_gates: { assert: ['findings.all(f, f.category in ["Nit", "Bug"])'] } },
+    },
+    { assert: step({ type: 'array', items: { type: 'string', cel: 'bool' } }) },
+  );
+  const at = '/flows/story/steps/check';
+  assert.deepEqual(
+    categoryFaults(new Set(['Nit']), set).map(({ path, message }) => ({ path, message })),
+    [
+      {
+        path: at,
+        message: "a gate compares f.category with 'Bug', which no category enum of a result: findings schema gives",
+      },
+      {
+        path: at,
+        message: "the with compares f.category with 'Nits', which no category enum of a result: findings schema gives",
+      },
+    ],
+  );
+});
 
 /**
  * Each kind: the array it reads, and each field of its items with a subschema
