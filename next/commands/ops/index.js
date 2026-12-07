@@ -17,6 +17,7 @@ import { force } from './force.js';
 import { history } from './history.js';
 import { item } from './item.js';
 import { list } from './list.js';
+import { newItem } from './new.js';
 import { next } from './next.js';
 import { outcome } from './outcome.js';
 import { rank } from './rank.js';
@@ -87,6 +88,7 @@ export const OPS = Object.freeze({
   history,
   item,
   list,
+  new: newItem,
   next,
   outcome,
   rank,

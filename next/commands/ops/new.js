@@ -1,0 +1,129 @@
+/**
+ * new.js — `bl new <type> --title <t> [--parent <id>]… [--found-by <id>]
+ * [--body-file <path>] [--<attribute> <value>]…`: a new item with its
+ * attributes, its body and its parent edges, in one store write (F-190 D3;
+ * commands.md, "`new`", D-457).
+ *
+ * The op's arguments come from the configuration (`configured`, F-190 D2):
+ * one action per item type, each with the fixed options and one option per
+ * attribute of the type, `required` when the attribute is. So `bl new --help`
+ * lists the types, `bl new <type> --help` lists the type's options, and
+ * `bl-complete` offers them. An attribute whose name is one of the fixed
+ * options is a configuration fault that `argparse` reports when it builds the
+ * parser. An attribute's value is read as YAML 1.2 (`yamlValue`), so `3` is a
+ * number and `[bl, km]` a list; the store write checks it against its schema
+ * (`checkAttributes`).
+ *
+ * The body file holds only level-2 sections of the type. Text before the first
+ * section (frontmatter, a title, prose) and a section named twice are errors;
+ * an unknown section is the section writer's error, which lists the type's
+ * sections. A defined section that the body does not give keeps its
+ * `initial` content. The op strips no HTML comments (D-759).
+ *
+ * The one store write makes the item at its type's `initial` status
+ * (`statusesOf`, F-191 D1), with a `created` entry by `operator` that holds
+ * `found_by` (D-118, D-617), then sets the body's sections, then attaches
+ * each parent (`attachEdge`, F-190 D1). Any check that fails refuses the whole
+ * write, so no id is used and no file is left. Each `--parent` and
+ * `--found-by` id must name an item: the edge helpers trust their ids.
+ */
+
+import { readFileSync } from 'fs';
+import { parseDocument } from '../../store/document.js';
+import { attachEdge } from '../../store/graphs.js';
+import { existingItem, itemDefinition, itemTypes, statusesOf } from '../../store/items.js';
+import { storeWrite } from '../../store/write.js';
+import { yamlValue } from '../args.js';
+
+/**
+ * The sections of the body file `path`, by name → content. Text before the
+ * first level-2 heading, and a section named twice, are errors that name the
+ * file.
+ * @param {string} path
+ * @returns {Array<[string, string]>}
+ */
+function bodySections(path) {
+  const text = readFileSync(path, 'utf8');
+  const { sections } = parseDocument(text);
+  const before = text.slice(0, sections[0]?.heading.start ?? text.length);
+  if (before.trim() !== '') {
+    throw new Error(`the body file ${path} has text before its first section; it holds only level-2 sections`);
+  }
+  const seen = new Set();
+  for (const { name } of sections) {
+    if (seen.has(name)) throw new Error(`the body file ${path} names the section "${name}" twice`);
+    seen.add(name);
+  }
+  return sections.map(({ name, text: content }) => [name, content]);
+}
+
+/**
+ * The attributes of a type's item definition.
+ * @param {{ config: any }} ctx
+ * @param {string} type
+ * @returns {Array<{ name: string, schema: object, required?: boolean }>}
+ */
+const attributesOf = (ctx, type) => itemDefinition(ctx, type).attributes ?? [];
+
+/** @type {import('./index.js').Op} */
+export const newItem = {
+  args: {},
+  schema: {
+    type: 'object',
+    required: ['item_id'],
+    properties: { item_id: { type: 'string', description: 'the new item' } },
+    additionalProperties: false,
+  },
+  configured: (config) => ({
+    ...newItem,
+    actions: Object.fromEntries(
+      itemTypes({ config }).map((type) => [
+        type,
+        {
+          help: `make a ${type}`,
+          args: {
+            '--title': { required: true, help: 'the title' },
+            '--parent': { action: 'append', complete: 'item', help: 'a parent item; repeat it for more' },
+            '--found-by': { complete: 'item', help: 'the item whose work found this one' },
+            '--body-file': { help: "a Markdown file of the type's level-2 sections" },
+            ...Object.fromEntries(
+              attributesOf({ config }, type).map(({ name, schema, required }) => [
+                `--${name}`,
+                {
+                  dest: name,
+                  required: required === true,
+                  help: `the attribute ${name}, a YAML value of the schema ${JSON.stringify(schema)}`,
+                },
+              ]),
+            ),
+          },
+        },
+      ]),
+    ),
+  }),
+  run: async (args, ctx) => {
+    const type = /** @type {string} */ (args.action);
+    const title = /** @type {string} */ (args.title);
+    const attributes = Object.fromEntries(
+      attributesOf(ctx, type).flatMap(({ name }) =>
+        args[name] === undefined ? [] : [[name, yamlValue(/** @type {string} */ (args[name]))]],
+      ),
+    );
+    const parents = /** @type {string[]} */ (args.parent ?? []).map((id) => existingItem(ctx, id).id);
+    const foundBy =
+      args.found_by === undefined ? undefined : existingItem(ctx, /** @type {string} */ (args.found_by)).id;
+    const body = args.body_file === undefined ? [] : bodySections(/** @type {string} */ (args.body_file));
+    const id = await storeWrite(ctx, { message: (made) => `${made}: new ${type} (bl new)` }, (w) => {
+      const made = w.create(type, title, {
+        state: { status: statusesOf(ctx, type).initial, run: 'idle' },
+        attributes,
+        by: 'operator',
+        ...(foundBy === undefined ? {} : { items: { found_by: foundBy } }),
+      });
+      for (const [name, content] of body) w.set(made, name, content);
+      for (const parent of parents) attachEdge(ctx, w, made, parent);
+      return made;
+    });
+    return { item_id: id };
+  },
+};

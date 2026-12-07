@@ -16,7 +16,7 @@ import { existsSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { addOpArgs } from '../commands/args.js';
-import { Parser } from '../commands/dispatch.js';
+import { opOf, Parser } from '../commands/dispatch.js';
 import { OPS } from '../commands/ops/index.js';
 import { recordsOf } from '../commands/output.js';
 import { checkValue } from '../config/check.js';
@@ -42,7 +42,8 @@ async function opFaults(ops, mocksDir) {
     }
     const { argv, ctx } = (await import(pathToFileURL(mock).href)).default;
     const parser = new Parser({ prog: name });
-    addOpArgs(parser, op);
+    // An op with `configured` is the op its mock's configuration shapes, as `dispatch` reads it.
+    addOpArgs(parser, opOf({ op: name }, { ops, flowSet: ctx.flowSet, config: ctx.config }));
     let args;
     try {
       args = parser.parse_args(argv);
