@@ -676,7 +676,10 @@ test('startFaults gives the item-definition fault of an initial that is not open
 });
 
 test('startFaults gives the fault of two id_prefixes keys that are equal when case is ignored, at the second (D-601)', () => {
-  const at = fixture(COMMANDS, { registry: 'id_prefixes: { S: story, F: feature, s: other }\n' });
+  const items = Object.fromEntries(
+    ['story', 'feature', 'other'].map((type) => [`${type}.yaml`, `dir: ${type}\n${itemStatusLines('story')}`]),
+  );
+  const at = fixture(COMMANDS, { registry: 'id_prefixes: { S: story, F: feature, s: other }\n', items });
   assert.equal(
     new ConfigurationFaults(startFaults(at.config, OPS), at.backlogDir).message,
     "backlog.yaml: /id_prefixes/s: id_prefixes: the prefixes 'S' and 's' are equal when case is ignored",
