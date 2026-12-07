@@ -267,7 +267,37 @@ test("has_capacity() is true when an entry of the box's agents has capacity, thr
   assert.equal(await has(available, noReplayPath()), false);
 });
 
-test('an absent key, an unbound function, and an unknown item throw an error that names the expression', async () => {
+test("item_valid() is true for a valid item and false after a hand edit breaks it; another item's break leaves it true (F-145)", async () => {
+  const ctx = await backlog();
+  // The records are read before the edit: the record reader refuses the broken file.
+  const records = Object.fromEntries(['S-1', 'S-3'].map((id) => [id, engineRecord(ctx, recordReader(ctx)(id))]));
+  const valid = (/** @type {'S-1'|'S-3'} */ id) => bindConditions(ctx, id).evaluate('item_valid()', records[id]);
+  assert.equal(await valid('S-1'), true);
+  const attributes = join(ctx.backlogDir, itemDir(ctx, 'S-1').path, 'attributes.json');
+  writeFileSync(attributes, '{ "bogus": true }\n');
+  assert.equal(await valid('S-1'), false, 'a key its type does not declare');
+  assert.equal(await valid('S-3'), true, 'another item');
+});
+
+test('graph_valid() is true on a valid backlog and false after a hand edit adds a cycle or breaks a kind rule (F-145)', async () => {
+  for (const [what, name, value] of [
+    [
+      'a dependency cycle',
+      'dependency',
+      { 'S-1': { done: [{ 'S-3': 'closed' }] }, 'S-3': { done: [{ 'S-1': 'closed' }] } },
+    ],
+    ['a story under a story', 'containment', { 'S-1': { unit: 'F-1' }, 'S-3': { unit: 'S-1' } }],
+  ]) {
+    const ctx = await backlog();
+    const story = engineRecord(ctx, recordReader(ctx)('S-1'));
+    const valid = () => bindConditions(ctx, 'S-1').evaluate('graph_valid()', story);
+    assert.equal(await valid(), true, what);
+    writeFileSync(join(ctx.backlogDir, `graphs/${name}.json`), JSON.stringify(value));
+    assert.equal(await valid(), false, what);
+  }
+});
+
+test('an absent key, a function outside its context, and an unknown item throw an error that names the expression', async () => {
   const ctx = await backlog();
   const story = engineRecord(ctx, recordReader(ctx)('S-1'));
   const conditions = bindConditions(ctx, 'S-1');
@@ -275,7 +305,6 @@ test('an absent key, an unbound function, and an unknown item throw an error tha
     ['attributes.owner == "bl"', 'No such key: owner'],
     ['!attributes.owner.startsWith("x")', 'No such key: owner'],
     ['has_capacity()', 'has_capacity() needs an agent box'],
-    ['!item_valid()', 'not bound: item_valid'],
     ['item("S-9").closed', 'there is no item S-9 in the backlog'],
   ]) {
     await assert.rejects(async () => conditions.evaluate(expr, story), { message: `${expr}: ${message}` }, expr);
