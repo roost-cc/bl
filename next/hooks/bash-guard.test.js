@@ -517,6 +517,8 @@ const INLINE_CASES = [
   ['W=/a; echo $(ls $W)', 'echo $(ls /a)'], // a read inside $(…)
   ['W=/a; echo $W\\ b ${W}[1] $W/x', 'echo /a\\ b /a[1] /a/x'],
   ['W=x:y@z+1-2_3; echo $W', 'echo x:y@z+1-2_3'],
+  ['A=/a; B=b; echo ${A}${B} $A/$B', 'echo /ab /a/b'], // a `${…}` before a read is no brace
+  ['A=/a; echo "{$A}" "~$A"', 'echo "{/a}" "~/a"'], // a quoted read
   // --- null: a value that is not LITERAL ---
   ...['*.md', 'a?', '[ab]', '{a,b}', '~/x', 'a=b', 'a,b', '$HOME/x', '"$HOME"', "'$x'", '`x`', '$(x)', '', '"a b"'].map(
     (value) => [`W=${value}; ls $W`, null],
@@ -544,6 +546,16 @@ const INLINE_CASES = [
   ['W=/a; echo $W:h', null], // zsh: a modifier
   ['W=/a; echo $W[1]', null], // zsh: a subscript
   ['W=/a; echo $W{b,c}', null], // bash: a brace expansion first
+  ['N=3; echo {1..$N}', null], // bash: a brace expansion first, so no sequence
+  ['A=root; ls ~$A', null], // bash: a tilde expansion first, so no home directory
+  ['A=x; $A=1 node', null], // the value and the `=` make an assignment
+  ['C=time; $C ls', null], // a reserved word in a command's place
+  // --- null: an assignment in a compound command can be conditional ---
+  ['if c; then\n  W=/a\n  foo\nfi\nls $W', null],
+  ['f() {\nW=/a\n}\nls $W', null],
+  ['function f {\nW=/a\n}\nls $W', null],
+  ['ls && {\nW=/a\n}\nls $W', null],
+  ['(ls\nW=/a\nls $W)', null],
   // --- null: the assignment can fail to run, or runs in a subshell ---
   ['ls && W=/a; ls $W', null],
   ['ls || W=/a; ls $W', null],
@@ -648,6 +660,7 @@ test('inlineVariables and prefixEnv: the rewritten command prints what the origi
     `D=${root}/w; ls -d "$D d"; cd $D\\ d && cat b.md`,
     'A=x:y; echo $A ${A}z "$A"',
     'A=-n; echo $A x',
+    'A=x; B=y; echo ${A}${B} $A/$B "{$A}" "~$A"',
     `X="a b" Y='$1' Z="$HOME" sh -c 'echo "$X|$Y|$Z"'`,
     `sort <<< $'b\\na' | X=1 sh -c 'cat; echo "$X"'`,
   ];

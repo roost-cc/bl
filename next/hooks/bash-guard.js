@@ -91,7 +91,7 @@ import { render } from '../config/template.js';
 import { isWithin, realOrResolved } from '../lib/real-path.js';
 import { shellWord } from '../lib/shell-word.js';
 import { warn } from '../lib/stderr.js';
-import { SHELL_BUILTINS, SHELL_VARIABLES } from './shell-names.js';
+import { SHELL_BUILTINS, SHELL_RESERVED_WORDS, SHELL_VARIABLES } from './shell-names.js';
 
 /** The rules, in the order their messages are given (D7). */
 export const RULES = Object.freeze(['cd', 'cd-git', 'env-prefix', 'shell-construct', 'backlog-commit', 'docker']);
@@ -195,7 +195,7 @@ function parseShell(src) {
     raw = [];
     start = undefined;
   };
-  const noteDollar = (at) => {
+  const noteDollar = (at, quoted = false) => {
     // `src[at]` is `$`. Records a substitution or a variable reference.
     const next = src[at + 1];
     if (next === '(') {
@@ -207,8 +207,14 @@ function parseShell(src) {
     if (!m) return;
     const end = at + 1 + m[0].length;
     // After a bare `$X`, zsh reads `[` as a subscript and `:` as a modifier (`$X:h`), and bash
-    // reads `{` as a brace expansion before it expands `$X` (`$X{a,b}` is `$Xa $Xb`).
-    const plain = m[4] !== undefined ? !/[[:{]/.test(src[end] ?? '') : m[1] === '' && m[3] === '}';
+    // reads `{` as a brace expansion before it expands `$X` (`$X{a,b}` is `$Xa $Xb`). After any
+    // ref, a `=` can make an assignment of the value (`$X=1 cmd`). Unquoted, bash expands a `~`
+    // or a brace before the ref in its word first (`~$X`, `{1..$X}`); `${…}` is no brace.
+    const before = quoted ? '' : wordRaw.replace(/\$\{[^}]*\}/g, '');
+    const plain =
+      (m[4] !== undefined ? !/[[:{]/.test(src[end] ?? '') : m[1] === '' && m[3] === '}') &&
+      src[end] !== '=' &&
+      !/[~{]/.test(before);
     refs.push({ name: m[2] ?? m[4], seg: segments.length, at, end, plain });
   };
   const skipHeredocBodies = () => {
@@ -267,7 +273,7 @@ function parseShell(src) {
           continue;
         }
         if (d === '`') substitutions++;
-        if (d === '$') noteDollar(j);
+        if (d === '$') noteDollar(j, true);
         text += d;
         j++;
       }
@@ -946,16 +952,21 @@ const LITERAL = /^[A-Za-z0-9_./:@+-]+$/;
  * for:
  *
  *   - a command that the parser cannot read;
- *   - an assignment in a group (`( … )`, `{ …; }`), or in a segment after one;
+ *   - an assignment in a group or a compound command, or in a segment after
+ *     one: a segment up to it starts with `(`, a reserved word
+ *     (`SHELL_RESERVED_WORDS`: `{`, `if`, `then`, `do`) or a word that ends
+ *     with `)` (`f()`), so that the assignment can be conditional;
  *   - an assignment that can fail to run or runs in a subshell: one after
  *     `&&`, `||`, `|` or `&`, or one before `|`, `&` or `||`;
  *   - an assignment with no command after it (`W=x; ; echo $W`);
  *   - a value that is not `LITERAL`: a blank, a quote, a glob, a brace, `~`,
- *     `=`, `,`, `$`, a backtick, or the empty value;
+ *     `=`, `,`, `$`, a backtick, or the empty value; or a value that is a
+ *     reserved word, which the shell reads as one in a command's place;
  *   - a name in `env` (a child reads it), or one that bash or zsh reads
  *     (`SHELL_VARIABLES`: `IFS`, `CDPATH`, `path`);
  *   - a read before the assignment, or one that is not plain (`${W:-x}`,
- *     `${#W}`, and after a bare `$W` a `[`, `:` or `{`);
+ *     `${#W}`, after a bare `$W` a `[`, `:` or `{`, after any read a `=`,
+ *     and unquoted, a `~` or a brace before it in its word);
  *   - a name that occurs as a whole word anywhere else in the command: a
  *     second assignment, `read W`, `unset W`, `$((W))`, `'$W'`, `\$W`,
  *     `eval '…$W'`, a heredoc body, a comment, or a value that holds the name
@@ -978,14 +989,16 @@ export function inlineVariables(command, env) {
   for (const idx of targets) {
     const seg = segments[idx];
     const next = segments[idx + 1];
-    if (segments.slice(0, idx + 1).some((s) => /^[({]/.test(s.raw[0] ?? ''))) return null;
+    const opens = (/** @type {string} */ w) => /^\(|\)$/.test(w) || SHELL_RESERVED_WORDS.has(w);
+    if (segments.slice(0, idx + 1).some((s) => opens(s.raw[0] ?? ''))) return null;
     if (idx > 0 && ![';', '\n'].includes(segments[idx - 1].sep)) return null;
     if (!SEQUENCE_SEPARATORS.has(seg.sep) || next?.start === undefined) return null;
     edits.push({ from: /** @type {number} */ (seg.start), to: next.start, text: '' });
     for (const [k, word] of seg.raw.entries()) {
       const name = /** @type {RegExpExecArray} */ (ASSIGNMENT.exec(word))[1];
       const value = seg.words[k].slice(name.length + 1);
-      if (!LITERAL.test(value) || Object.hasOwn(env, name) || SHELL_VARIABLES.has(name)) return null;
+      if (!LITERAL.test(value) || SHELL_RESERVED_WORDS.has(value)) return null;
+      if (Object.hasOwn(env, name) || SHELL_VARIABLES.has(name)) return null;
       const reads = refs.filter((r) => r.name === name);
       if (reads.some((r) => r.seg <= idx || !r.plain)) return null;
       const uses = command.match(new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`, 'g'))?.length;

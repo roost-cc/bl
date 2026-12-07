@@ -3,14 +3,20 @@
  * variables that the two shells set or read (S-1896). The Bash guard reads
  * them before it rewrites a command (`bash-guard.js`): `env` runs only
  * programs, so `prefixEnv` leaves a builtin alone, and `inlineVariables`
- * never drops the assignment of a variable that the shell itself reads.
+ * never drops the assignment of a variable that the shell itself reads, nor
+ * one that a reserved word (`if`, `then`, `{`) can make conditional.
  *
  * The lists are a copy, generated once and sorted. The hook never runs a
  * shell itself, and the manual sections list variables that a shell reads
  * while they are unset (`CDPATH`, `GLOBIGNORE`), which `compgen -v` does
  * not print. `shell-names.test.js` checks the copy against the shells.
  *
- * `SHELL_BUILTINS`, from:
+ * `SHELL_RESERVED_WORDS`, from:
+ *
+ *   - `env -i bash --norc --noprofile -c 'compgen -k'`
+ *   - `env -i zsh -f -c 'print -rl -- ${(k)reswords}'`
+ *
+ * `SHELL_BUILTINS`, those and the builtins, from:
  *
  *   - `env -i bash --norc --noprofile -c 'compgen -b -k'`
  *   - `env -i zsh -f -c 'print -rl -- ${(k)builtins} ${(k)reswords}'`
@@ -27,15 +33,49 @@
  *     less the word `The` and the `S` / `Z` markers that it picks up.
  */
 
+/** @type {ReadonlySet<string>} The reserved words of bash and zsh. */
+export const SHELL_RESERVED_WORDS = new Set([
+  '!',
+  '[[',
+  ']]',
+  'case',
+  'coproc',
+  'declare',
+  'do',
+  'done',
+  'elif',
+  'else',
+  'end',
+  'esac',
+  'export',
+  'fi',
+  'float',
+  'for',
+  'foreach',
+  'function',
+  'if',
+  'in',
+  'integer',
+  'local',
+  'nocorrect',
+  'readonly',
+  'repeat',
+  'select',
+  'then',
+  'time',
+  'typeset',
+  'until',
+  'while',
+  '{',
+  '}',
+]);
+
 /** @type {ReadonlySet<string>} The builtins and reserved words of bash and zsh. */
 export const SHELL_BUILTINS = new Set([
-  '!',
   '-',
   '.',
   ':',
   '[',
-  '[[',
-  ']]',
   'alias',
   'autoload',
   'bg',
@@ -45,7 +85,6 @@ export const SHELL_BUILTINS = new Set([
   'builtin',
   'bye',
   'caller',
-  'case',
   'cd',
   'chdir',
   'command',
@@ -65,52 +104,33 @@ export const SHELL_BUILTINS = new Set([
   'comptry',
   'compvalues',
   'continue',
-  'coproc',
-  'declare',
   'dirs',
   'disable',
   'disown',
-  'do',
-  'done',
   'echo',
   'echotc',
   'echoti',
-  'elif',
-  'else',
   'emulate',
   'enable',
-  'end',
-  'esac',
   'eval',
   'exec',
   'exit',
-  'export',
   'false',
   'fc',
   'fg',
-  'fi',
-  'float',
-  'for',
-  'foreach',
-  'function',
   'functions',
   'getln',
   'getopts',
   'hash',
   'help',
   'history',
-  'if',
-  'in',
-  'integer',
   'jobs',
   'kill',
   'let',
   'limit',
-  'local',
   'log',
   'logout',
   'mapfile',
-  'nocorrect',
   'noglob',
   'popd',
   'print',
@@ -122,12 +142,9 @@ export const SHELL_BUILTINS = new Set([
   'r',
   'read',
   'readarray',
-  'readonly',
   'rehash',
-  'repeat',
   'return',
   'sched',
-  'select',
   'set',
   'setopt',
   'shift',
@@ -135,14 +152,11 @@ export const SHELL_BUILTINS = new Set([
   'source',
   'suspend',
   'test',
-  'then',
-  'time',
   'times',
   'trap',
   'true',
   'ttyctl',
   'type',
-  'typeset',
   'ulimit',
   'umask',
   'unalias',
@@ -151,13 +165,11 @@ export const SHELL_BUILTINS = new Set([
   'unlimit',
   'unset',
   'unsetopt',
-  'until',
   'vared',
   'wait',
   'whence',
   'where',
   'which',
-  'while',
   'zcompile',
   'zformat',
   'zle',
@@ -165,8 +177,7 @@ export const SHELL_BUILTINS = new Set([
   'zparseopts',
   'zregexparse',
   'zstyle',
-  '{',
-  '}',
+  ...SHELL_RESERVED_WORDS,
 ]);
 
 /** @type {ReadonlySet<string>} The variables that bash or zsh sets or reads. */
