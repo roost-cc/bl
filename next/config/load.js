@@ -54,6 +54,14 @@ const NO_CEL_INPUTS = Object.freeze({ predicates: Object.freeze({}) });
  * @property {import('./cel.js').CelInputs} celInputs  the inputs of `bindCel`
  */
 
+/**
+ * The names of the repos, in the order of the merged `repos` map of the top-level scope: none
+ * when it gives no map.
+ * @param {Configuration} config
+ * @returns {string[]}
+ */
+export const repoNames = (config) => Object.keys(config.scope(null)?.repos ?? {});
+
 const isFile = (path) => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 const isDirectory = (path) => statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
 

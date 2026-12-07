@@ -10,6 +10,7 @@
 
 import { attribute } from '../config/check.js';
 import { isMapping, pointerToken } from '../config/files.js';
+import { repoNames } from '../config/load.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { failureSummary } from './command-output.js';
 import { runPlugin } from './plugin.js';
@@ -146,7 +147,7 @@ const SINGLE = new Set(
  * @returns {import('../config/files.js').Fault[]}
  */
 export function stageFaults(config) {
-  const repos = Object.keys(config.scope(null)?.repos ?? {});
+  const repos = repoNames(config);
   /** @type {Map<string, import('../config/files.js').Fault>} */
   const faults = new Map();
   for (const repo of [null, ...repos]) {
@@ -175,7 +176,7 @@ export function stageFaults(config) {
  * @returns {import('../config/files.js').Fault[]}
  */
 export function stageUseFaults(config, flowSet, catalogue) {
-  const repos = Object.keys(config.scope(null)?.repos ?? {});
+  const repos = repoNames(config);
   /** @type {Map<string, import('../config/files.js').Fault>} */
   const faults = new Map();
   for (const flow of Object.values(flowSet.flows)) {

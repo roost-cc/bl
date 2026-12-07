@@ -48,6 +48,7 @@ import { dirname, join } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { recordingFor } from '../lib/command-history.js';
 import { notStatus } from '../config/item-statuses.js';
+import { repoNames } from '../config/load.js';
 import { canonical, withLock } from '../lib/lock.js';
 import { commitPaths, TRAILER } from './commit.js';
 import { DOCUMENT, checkDocument, parseDocument } from './document.js';
@@ -442,13 +443,13 @@ export function checkItem(ctx, item, read, base, exists) {
     if (faults.length > 0 || statuses.includes(value.status)) return faults;
     return [{ file: STATE, path: '/status', rule: 'status', message: notStatus(item.type, value.status) }];
   });
-  const repoNames = Object.keys(ctx.config.scope(null).repos ?? {});
+  const repos = repoNames(ctx.config);
   // A name of the repos attribute that has no repo entry is a fault, beside any other fault of the file.
   const attributes = json(ATTRIBUTES, (value) => [
     ...checkAttributes(value, definition),
     ...(Array.isArray(value?.repos) ? value.repos : []).flatMap(
       (/** @type {unknown} */ name, /** @type {number} */ index) =>
-        typeof name !== 'string' || repoNames.includes(name)
+        typeof name !== 'string' || repos.includes(name)
           ? []
           : [{ file: ATTRIBUTES, path: `/repos/${index}`, rule: 'repo', message: `backlog.yaml has no repo ${name}` }],
     ),

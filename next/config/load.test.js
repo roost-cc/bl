@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { KINDS } from './kinds.js';
-import { readPartial } from './load.js';
+import { readPartial, repoNames } from './load.js';
 import { render } from './template.js';
 import {
   BACKLOG_PATH,
@@ -286,6 +286,31 @@ test('a repo name that is not one path segment is a fault (F-143 D3)', () => {
       [name],
     );
   }
+});
+
+test('repoNames gives the names of the merged repos map in its order, and none for an empty map', () => {
+  const TOP = 'color_scheme: mocha\nlanguage: en\n';
+  const CASES = [
+    { name: 'an empty map', files: { 'backlog/backlog.yaml': `${TOP}repos: {}\n` }, names: [] },
+    {
+      name: 'the shop map',
+      files: { 'backlog/backlog.yaml': `${TOP}repos: { web: {}, utop: {} }\n` },
+      names: ['web', 'utop'],
+    },
+    {
+      name: 'an operator null deletes a repo, an operator repo comes last',
+      files: {
+        'backlog/backlog.yaml': `${TOP}repos: { web: {}, utop: {} }\n`,
+        '.config/bl/config.yaml': 'repos: { web: null, api: { path: ../api, deployable: false } }\n',
+      },
+      names: ['utop', 'api'],
+    },
+  ];
+  for (const { name, files, names } of CASES) {
+    assert.deepEqual(repoNames(load(fixture(files))), names, name);
+  }
+  // A configuration whose top level gives no map, as a test double may.
+  assert.deepEqual(repoNames(/** @type {any} */ ({ scope: () => ({}) })), [], 'no map');
 });
 
 /** A fixture `none` kind: one shop file, with a condition the schema marks `cel: bool`. */
