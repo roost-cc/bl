@@ -120,6 +120,7 @@ test('bl-next new refuses, and writes no file and makes no commit, for each bad 
   const story = ['story', '--title', 'Bad', '--points', '1'];
   for (const [name, argv, error] of /** @type {Array<[string, string[], RegExp]>} */ ([
     ['a value that fails its schema', ['story', '--title', 'Bad', '--points', 'many'], /attributes\.json.*\/points/s],
+    ['a circular YAML alias', ['story', '--title', 'Bad', '--points', '&a [*a]'], /the value '&a \[\*a\]' has no JSON/],
     ['an unknown section', [...story, ...body('## Summery\n\nx\n')], /unknown section "Summery"/],
     [
       'a section named twice',

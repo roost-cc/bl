@@ -37,17 +37,25 @@ export function regexArg(option, value, flags) {
 /**
  * The value of an argument's `text` read as YAML 1.2 with the `yaml` library,
  * so `3` is a number, `[bl, km]` a list and `done` a string (`bl force`'s
- * value, `bl new`'s attributes; F-190 D3). A text that is not YAML is an
- * error that names it.
+ * value, `bl new`'s attributes; F-190 D3). A text that is not YAML, and a
+ * value that JSON cannot hold (an alias that holds itself, `&a [*a]`), are
+ * errors that name the text: the store writes the value as JSON.
  * @param {string} text
  * @returns {unknown}
  */
 export function yamlValue(text) {
+  let value;
   try {
-    return parse(text);
+    value = parse(text);
   } catch (e) {
     throw new Error(`the value '${text}' is not YAML: ${/** @type {Error} */ (e).message}`);
   }
+  try {
+    JSON.stringify(value);
+  } catch (e) {
+    throw new Error(`the value '${text}' has no JSON form: ${/** @type {Error} */ (e).message}`);
+  }
+  return value;
 }
 
 /**

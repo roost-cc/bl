@@ -22,6 +22,15 @@ test('yamlValue reads a value as YAML 1.2, and names a text that is not YAML (F-
   assert.throws(() => yamlValue('[bl'), /^Error: the value '\[bl' is not YAML: /);
 });
 
+test('a circular YAML alias in an attribute is refused with the value named', () => {
+  for (const text of ['&a [*a]', '&a { self: *a }', '[1, &b [2, *b]]']) {
+    assert.throws(() => yamlValue(text), {
+      message: new RegExp(`^the value '${RegExp.escape(text)}' has no JSON form: `),
+    });
+  }
+  assert.deepEqual(yamlValue('[&a [1], *a]'), [[1], [1]], 'an alias that does not hold itself is a value');
+});
+
 test('addArgs adds an option and a positional, by the key as it is typed', () => {
   const args = { id: { help: 'the item' }, '--limit': { help: 'at most this many' } };
   assert.deepEqual(parse(args, ['F-1', '--limit', '5']), { id: 'F-1', limit: '5' });
