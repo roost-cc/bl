@@ -391,7 +391,25 @@ const REWRITE_CASES = [
   // The dropped cd would have changed $PWD and $OLDPWD, which `~+` and `~-` expand to.
   [`cd ${W} && git add "$PWD/a.md"`, '/tmp', null],
   [`cd ${W} && git add $OLDPWD/a.md`, '/tmp', null],
-  ...['~+/a.md', '~-/a.md', '~+', 'X=~+/a.md'].flatMap((word) => [
+  // `$_` is the cd's last word, and a brace makes a word that starts with `~+` or `~-`.
+  ...[
+    '~+/a.md',
+    '~-/a.md',
+    '~+',
+    '~0/a.md',
+    'X=~+/a.md',
+    '{~+/a.md,b}',
+    '{b,~-/a.md}',
+    '"$_"',
+    '$_',
+    '${_}',
+    '${#PWD}',
+    '"${!OLDPWD}"',
+    '${DIRSTACK[0]}',
+    '$((PWD))',
+    '"$((_))"',
+    '$[PWD]',
+  ].flatMap((word) => [
     [`cd ${W} && git add ${word}`, '/tmp', null],
     [`cd ${W} && git status | git add ${word}`, '/tmp', null],
   ]),

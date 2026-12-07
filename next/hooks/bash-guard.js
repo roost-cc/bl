@@ -164,7 +164,7 @@ function parseShell(src) {
       if (src[at + 2] !== '(') substitutions++; // `$((` is arithmetic
       return;
     }
-    const m = /^\{?([A-Za-z_][A-Za-z0-9_]*)/.exec(src.slice(at + 1));
+    const m = /^(?:\{[#!]?)?([A-Za-z_][A-Za-z0-9_]*)/.exec(src.slice(at + 1)); // `${#X}` and `${!X}` read X too
     if (m) refs.push({ name: m[1], seg: segments.length });
   };
   const skipHeredocBodies = () => {
@@ -780,6 +780,9 @@ function isPipeFilter({ words, raw }) {
   return PIPE_FILTERS.has(name) && args.every((w) => /^-[0-9A-Za-z]*$/.test(w));
 }
 
+/** The shell variables that a `cd` changes: `rewriteCdGit` gives null for a command that reads one. */
+const CD_STATE = new Set(['PWD', 'OLDPWD', 'DIRSTACK', '_']);
+
 /** The separators between the git commands that `rewriteCdGit` keeps, as it writes them. */
 const REWRITE_SEPARATORS = Object.freeze({
   '&&': ' && ',
@@ -799,8 +802,9 @@ const REWRITE_SEPARATORS = Object.freeze({
  * against `cwd`) as a shell word, because the allow rules `git -C <dir>` name
  * absolute directories. Null for a `cd` that the guard cannot follow (an
  * option, `-`, `~`, a `$`, an unquoted glob or brace), a relative `<dir>` with
- * no absolute `cwd`, a substitution, a heredoc, a `$PWD`, `$OLDPWD`, `~+` or
- * `~-` (which the dropped `cd` would have changed), a grouping, a command that
+ * no absolute `cwd`, a substitution, arithmetic, a heredoc, a read of state
+ * that the dropped `cd` would have changed (`CD_STATE`, `~+`, `~0`, `~-`, also
+ * inside a brace), a grouping, a command that
  * is not git, a redirection to or from a relative file, an unquoted glob
  * (`*.md`, which the shell expands in its own directory), and an operator
  * other than `&&`, `||`, `;`, a newline or a pipe.
@@ -812,7 +816,10 @@ export function rewriteCdGit(command, cwd) {
   if (typeof command !== 'string') return null;
   const parsed = parseShell(command);
   if (!parsed || parsed.substitutions > 0) return null;
-  if (parsed.refs.some((r) => r.name === 'PWD' || r.name === 'OLDPWD')) return null;
+  // State that the dropped cd would have changed: `$_` is the last word of the cd.
+  if (parsed.refs.some((r) => CD_STATE.has(r.name))) return null;
+  // Arithmetic reads a variable by its bare name (`$((PWD))`), which the parser does not record.
+  if (/\$(\(\(|\[)/.test(command)) return null;
   if (parsed.segments.some((seg) => seg.raw.includes('<<'))) return null;
   const [cd, ...rest] = parsed.segments;
   if (cd.raw.length !== 2 || cd.raw[0] !== 'cd' || !CD_SEPARATORS.has(cd.sep)) return null;
@@ -831,9 +838,9 @@ export function rewriteCdGit(command, cwd) {
     const pipeTail = ['|', '|&'].includes((k === 0 ? cd : rest[k - 1]).sep);
     const isGit = seg.raw[0] === 'git';
     if (seg.words.length === 0 || !(isGit || (pipeTail && isPipeFilter(seg))) || redirectsRelative(seg)) return null;
-    // The shell expands an unquoted glob in its own directory, and `~+` and `~-` to $PWD and $OLDPWD,
-    // which the dropped cd would have moved.
-    if (seg.raw.some((w) => /[*?[]|(^|[=:])~[+-]/.test(unquoted(w)))) return null;
+    // The shell expands an unquoted glob in its own directory, and `~+`, `~0` and `~-` to $PWD and $OLDPWD,
+    // which the dropped cd would have moved. A brace makes a word start after `{` or `,`.
+    if (seg.raw.some((w) => /[*?[]|(^|[=:{,])~[-+0-9]/.test(unquoted(w)))) return null;
     out += (isGit ? ['git', '-C', target, ...seg.raw.slice(1)] : seg.raw).join(' ');
     if (k < rest.length - 1) {
       if (!Object.hasOwn(REWRITE_SEPARATORS, seg.sep)) return null;
