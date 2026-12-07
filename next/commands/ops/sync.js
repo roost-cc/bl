@@ -121,16 +121,24 @@ async function commitNamed(ctx, { message, ids, paths }) {
     checked.set(path, text);
     return text;
   };
-  // The commit adds the log lines after the text at HEAD; only their items are checked (D-623).
-  const base = (/** @type {string} */ path) => committedText(ctx.backlogDir, path);
+  const olds = new Map(items.map((item) => [item.id, oldItemDirs(ctx, item)]));
+  // The commit adds the log lines that the text at HEAD does not hold; only their items are checked
+  // (D-623). A renamed item's text at HEAD is in its old directory.
+  const baseOf = (/** @type {import('../../store/items.js').Item} */ item) => (/** @type {string} */ path) => {
+    const rest = path.slice(item.path.length);
+    const dirs = [item.path, .../** @type {Map<string, string[]>} */ (olds.get(item.id)).keys()];
+    return dirs.map((dir) => committedText(ctx.backlogDir, `${dir}${rest}`)).find((text) => text !== null) ?? null;
+  };
   const exists = (/** @type {string} */ id) => itemDir(ctx, id) !== null;
-  const findings = items.flatMap((item) => checkItem(ctx, item, read, base, exists));
+  const findings = items.flatMap((item) => checkItem(ctx, item, read, baseOf(item), exists));
   if (findings.length > 0) {
     throw new StoreCheckError(findings, 'the items break these rules, so nothing was committed:');
   }
   // An item's old directory is committed as gone: none of its files may come back.
   for (const item of items) {
-    for (const file of [...oldItemDirs(ctx, item).values()].flat()) checked.set(file, null);
+    for (const file of [.../** @type {Map<string, string[]>} */ (olds.get(item.id)).values()].flat()) {
+      checked.set(file, null);
+    }
   }
   // A path that holds only ignored files has nothing to commit; an item's directory must hold a file to commit.
   const committable = committablePaths(ctx, all);

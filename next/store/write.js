@@ -78,6 +78,7 @@ import { backlogText, idPrefixes, itemDefinition, itemDir, nextNumber, statusesO
 import {
   LOG,
   USAGE,
+  addedLines,
   appendLine,
   checkLogEntry,
   checkLogLine,
@@ -85,7 +86,6 @@ import {
   checkUsageEntry,
   jsonlFile,
   lastState,
-  parseJsonl,
 } from './jsonl.js';
 import { CHANGE } from './record.js';
 import * as sections from './sections.js';
@@ -346,9 +346,10 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  * for (F-143); the check of each line of `log.jsonl` and of `usage.jsonl`; and
  * the status and log rule, when `state.json` and `log.jsonl` pass their
  * checks. The `items` ids of a `log.jsonl` line are checked (`exists`) only on
- * the lines after the lines of `base` (D-623): a store write passes the staged
- * base, `sync --commit` the text at `HEAD`, and `bl-validate` `() => null`, so
- * that every line is checked. A file that the item does not have gets no other
+ * the lines that `base` does not hold (`addedLines`, D-623): a store write
+ * passes the staged base, `sync --commit` the text at `HEAD`, at the item's
+ * old directory when it was renamed, and `bl-validate` `() => null`, so that
+ * every line is checked. A file that the item does not have gets no other
  * check. `sync --commit` checks the items it commits with it, their files read
  * from disk (F-153 Decision A4). A context with no `taskLists` is an error.
  *
@@ -451,10 +452,13 @@ export function checkItem(ctx, item, read, base, exists) {
         : [{ file: ATTRIBUTES, path: `/repos/${index}`, rule: 'repo', message: `backlog.yaml has no repo ${name}` }],
     );
   });
-  // A line before the base's lines was checked when it was appended (D-623).
-  const logBase = base(`${item.path}/${LOG}`);
-  const kept = logBase === null ? 0 : parseJsonl(logBase).length;
-  const log = jsonl(LOG, (entry, line) => (line > kept ? checkLogLine(entry, prefixes, exists) : checkLogEntry(entry)));
+  // A line that the base holds was checked when it was added (D-623).
+  const logPath = `${item.path}/${LOG}`;
+  const logText = read(logPath);
+  const added = logText === null ? new Set() : addedLines(base(logPath), logText);
+  const log = jsonl(LOG, (entry, line) =>
+    added.has(line) ? checkLogLine(entry, prefixes, exists) : checkLogEntry(entry),
+  );
   const rule =
     state.value === undefined || log.entries === undefined
       ? []

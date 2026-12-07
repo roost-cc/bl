@@ -884,6 +884,37 @@ test('a write checks the items of only the log lines it appends; checkItem with 
   assert.deepEqual(checkItem(ctx, item, fromDisk, fromDisk, exists), []);
 });
 
+test('an inserted log line is checked and an old one is not (D-623)', () => {
+  const ctx = backlog({});
+  const item = { id: 'S-1', type: 'story', number: 1, path: 'stories/S1-one' };
+  const path = `${item.path}/log.jsonl`;
+  const named = (/** @type {string} */ id) => line({ ...CREATED, items: { found_by: id } });
+  const [ok, old, other] = [line(CREATED), named('S-98'), named('S-97')];
+  // Each case: the base, the text now, and the lines whose items are checked (each names no item).
+  for (const [what, base, now, checked] of [
+    ['no base: every line', null, ok + old, [2]],
+    ['appended', ok + old, ok + old + named('S-99'), [3]],
+    ['inserted before the end', ok + old, named('S-99') + ok + old, [1]],
+    ['replaced', ok + old + other, ok + named('S-99') + other, [2]],
+    ['kept lines in another order', ok + old + other, other + ok + old, []],
+    ['a kept line and an added copy of it', ok + old, ok + old + old, [3]],
+  ]) {
+    const read = (/** @type {string} */ p) => (p === path ? now : backlogText(ctx, p));
+    const findings = checkItem(
+      ctx,
+      item,
+      read,
+      (p) => (p === path ? base : null),
+      () => false,
+    );
+    assert.deepEqual(
+      findings.filter(({ file }) => file === 'log.jsonl').map(({ line: at, rule }) => [at, rule]),
+      checked.map((at) => [at, 'no-item']),
+      what,
+    );
+  }
+});
+
 test('a write that sets a repos attribute with a name backlog.yaml has no repo entry for is refused (F-143)', async () => {
   const ctx = backlog({
     'backlog.yaml':

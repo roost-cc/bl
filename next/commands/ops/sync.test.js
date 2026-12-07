@@ -222,6 +222,37 @@ test('sync --commit checks the items of only the log lines its commit adds: an o
   assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
 });
 
+test('sync --commit of a renamed item accepts the old log lines that name a deleted item (D-623)', async () => {
+  for (const [how, move] of [
+    [
+      'mv',
+      (/** @type {string} */ r, /** @type {string} */ from, /** @type {string} */ to) =>
+        renameSync(join(r, from), join(r, to)),
+    ],
+    [
+      'git mv',
+      (/** @type {string} */ r, /** @type {string} */ from, /** @type {string} */ to) => git(r, 'mv', from, to),
+    ],
+  ]) {
+    const { ctx, ids } = await backlog();
+    const [id] = ids;
+    const from = itemDir(ctx, id).path;
+    const entry = (/** @type {string} */ found) =>
+      `${JSON.stringify({ at: '2026-12-07T10:00:00Z', event: 'created', by: 'operator', items: { found_by: found } })}\n`;
+    // HEAD holds a line that names an item no longer in the backlog.
+    const log = `${from}/log.jsonl`;
+    commitFile(ctx.backlogDir, log, readFileSync(join(ctx.backlogDir, log), 'utf8') + entry('S-9001'), 'old line');
+    const to = from.replace(/-[^/]*$/, '-renamed');
+    move(ctx.backlogDir, from, to);
+    const { result } = await run(ctx, 'sync', '--commit', '-m', 'rename', '--item', id);
+    assert.equal(result.commit, head(ctx.backlogDir), `${how}: the old line does not stop the commit`);
+    // A line that the commit adds is still checked.
+    move(ctx.backlogDir, to, from);
+    edit(ctx, log, entry('S-9002'));
+    await assert.rejects(run(ctx, 'sync', '--commit', '-m', 'back', '--item', id), /no item S-9002/, how);
+  }
+});
+
 test('-m, --item or --path without --commit, --commit without a message or an item, and a --path inside an item are usage errors', async () => {
   const { ctx, ids } = await backlog();
   const [id] = ids;

@@ -70,11 +70,38 @@ export const lastState = (entries) => newest(entries, STATE_EVENTS);
  * @returns {Array<{ line: number } & ({ value: unknown } | { fault: Fault })>}
  */
 export function parseJsonl(text) {
-  if (text === '') return [];
-  return text
-    .replace(/\n$/, '')
-    .split('\n')
-    .map((line, index) => ({ line: index + 1, ...parseJson(line) }));
+  return linesOf(text).map((line, index) => ({ line: index + 1, ...parseJson(line) }));
+}
+
+/**
+ * The lines of a JSON Lines text. A trailing newline ends the last line; it
+ * does not start another.
+ * @param {string} text
+ * @returns {string[]}
+ */
+const linesOf = (text) => (text === '' ? [] : text.replace(/\n$/, '').split('\n'));
+
+/**
+ * The numbers (from 1) of the lines of `after` that `before` does not hold
+ * (D-623): each line of `before` matches one equal line of `after`, so a line
+ * that a change appended, inserted or replaced is in the set, and a line that
+ * it kept is not, wherever it now is. A `before` of null holds no line.
+ * @param {string|null} before
+ * @param {string} after
+ * @returns {Set<number>}
+ */
+export function addedLines(before, after) {
+  /** @type {Map<string, number>} each line of `before` → how many times it is still unmatched */
+  const held = new Map();
+  for (const line of linesOf(before ?? '')) held.set(line, (held.get(line) ?? 0) + 1);
+  /** @type {Set<number>} */
+  const added = new Set();
+  linesOf(after).forEach((line, index) => {
+    const left = held.get(line) ?? 0;
+    if (left > 0) held.set(line, left - 1);
+    else added.add(index + 1);
+  });
+  return added;
 }
 
 /**
