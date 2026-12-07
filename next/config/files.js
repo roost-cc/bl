@@ -23,47 +23,65 @@ export const isMapping = (value) => value !== null && typeof value === 'object' 
 export const pointerToken = (name) => name.replaceAll('~', '~0').replaceAll('/', '~1');
 
 /**
- * True when `dir` holds a `backlog.yaml` that is a regular file and parses to
- * a mapping with a `repos` key. Any error reading or parsing it is "no". The
- * key's value does not count (`repos: null` qualifies): the shape check
- * reports a bad value with the file and the rule (D5). For a `dir` that
- * `$BL_BACKLOG_DIR` names (`named`), a regular file is enough: the load
- * reports a file that does not parse or has no `repos`, and `bl-validate`
- * prints those faults (D-421).
+ * What the `backlog.yaml` of `dir` makes it, null when it is no regular file
+ * (only a regular file: reading a FIFO there would block for ever):
+ *
+ *   - `backlog`: the file parses to a mapping with a `repos` key. The key's
+ *     value does not count (`repos: null` qualifies): the shape check reports
+ *     a bad value with the file and the rule (D5).
+ *   - `broken`: the file does not parse (a syntax error, merge conflict
+ *     markers, a duplicate key). The load reports its faults, and
+ *     `bl-validate` prints them (D-421).
+ *   - `file`: any other regular file, such as one that parses with no
+ *     `repos` (F-136) or cannot be read: no backlog for the search, but one
+ *     that `$BL_BACKLOG_DIR` may name.
  * @param {string} dir
- * @param {boolean} [named]
+ * @returns {'backlog'|'broken'|'file'|null}
  */
-function isBacklogRoot(dir, named = false) {
+function markerKind(dir) {
   const file = join(dir, MARKER);
   try {
-    // Only a regular file: reading a FIFO there would block for ever.
-    if (!statSync(file).isFile()) return false;
-    if (named) return true;
-    const value = parse(readFileSync(file, 'utf8'));
-    return isMapping(value) && Object.hasOwn(value, 'repos');
+    if (!statSync(file).isFile()) return null;
   } catch {
-    return false;
+    return null;
   }
+  let text;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return 'file';
+  }
+  let value;
+  try {
+    value = parse(text);
+  } catch {
+    return 'broken';
+  }
+  return isMapping(value) && Object.hasOwn(value, 'repos') ? 'backlog' : 'file';
 }
 
 /**
- * The subdirectories of `dir` (one level down, hidden names skipped) that are
- * backlogs, sorted. A `dir` that cannot be read has none.
+ * The subdirectories of `dir` (one level down, hidden names skipped) whose
+ * `backlog.yaml` is a backlog's, and those whose `backlog.yaml` does not
+ * parse (`markerKind`), each list sorted. A `dir` that cannot be read has
+ * none.
  * @param {string} dir
- * @returns {string[]} absolute paths
+ * @returns {{ backlog: string[], broken: string[] }} absolute paths
  */
 function backlogsIn(dir) {
   let names;
   try {
     names = readdirSync(dir);
   } catch {
-    return [];
+    return { backlog: [], broken: [] };
   }
-  return names
+  const kinds = names
     .filter((name) => !name.startsWith('.'))
     .map((name) => join(dir, name))
-    .filter((path) => isBacklogRoot(path))
-    .sort();
+    .sort()
+    .map((path) => ({ path, kind: markerKind(path) }));
+  const of = (/** @type {string} */ kind) => kinds.filter((k) => k.kind === kind).map((k) => k.path);
+  return { backlog: of('backlog'), broken: of('broken') };
 }
 
 /**
@@ -84,8 +102,10 @@ function ceilingDirs() {
  *   1. `$BL_BACKLOG_DIR`, if it holds a `backlog.yaml` that is a regular
  *      file, whether or not the file loads.
  *   2. For `start`, then each directory above it up to the filesystem root:
- *      the one subdirectory that is a backlog. The nearest level wins; two at
- *      one level is an error. The walk does not move up into a directory in
+ *      the one subdirectory that is a backlog. At a level with none, the one
+ *      subdirectory whose `backlog.yaml` does not parse, so that the load
+ *      reports its faults (D-421). The nearest level wins; two at one level
+ *      is an error. The walk does not move up into a directory in
  *      `$BL_CEILING_DIRECTORIES`; `start` itself is always searched.
  *
  * @param {string} [start] the directory to start from (default the cwd)
@@ -93,13 +113,14 @@ function ceilingDirs() {
  */
 export function findBacklogRoot(start = process.cwd()) {
   const envDir = process.env.BL_BACKLOG_DIR;
-  if (envDir && isBacklogRoot(envDir, true)) return resolve(envDir);
+  if (envDir && markerKind(envDir) !== null) return resolve(envDir);
 
   const from = resolve(start);
   const ceilings = ceilingDirs();
   let dir = from;
   while (true) {
-    const found = backlogsIn(dir);
+    const { backlog, broken } = backlogsIn(dir);
+    const found = backlog.length > 0 ? backlog : broken;
     if (found.length === 1) return found[0];
     if (found.length > 1) {
       throw new Error(`several backlogs under ${dir}: ${found.join(', ')} (set BL_BACKLOG_DIR to choose one)`);

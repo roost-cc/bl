@@ -53,14 +53,37 @@ test('a backlog with any name is found from its parent, a sibling repo, and insi
   for (const start of [root, deep, plans, story]) assert.equal(findBacklogRoot(start), plans, start);
 });
 
-test('a backlog.yaml without repos, with a list at the top, or not valid YAML does not qualify', () => {
+test('a backlog.yaml without repos, with a list at the top, or empty does not qualify', () => {
   const root = mkTempDir('bl-find-');
   const mid = dirAt(root, 'mid');
   backlogAt(mid, 'no-repos', 'other: 1\n');
   backlogAt(mid, 'list', '- repos\n');
-  backlogAt(mid, 'broken', 'repos: [\n');
+  backlogAt(mid, 'empty', '');
   const real = backlogAt(root, 'real');
   assert.equal(findBacklogRoot(mid), real);
+});
+
+test('a backlog.yaml that does not parse is the backlog of a level that holds no other, and never hides one or makes two', () => {
+  // The load reports its faults, and bl-validate prints them (D-421).
+  for (const yaml of [
+    'repos: [\n',
+    '<<<<<<< HEAD\nrepos: {}\n=======\nrepos: {}\n>>>>>>> x\n',
+    'repos: {}\nrepos: {}\n',
+  ]) {
+    const root = mkTempDir('bl-find-');
+    const broken = backlogAt(root, 'broken', yaml);
+    const inside = dirAt(broken, 'stories/S1-x');
+    for (const start of [root, broken, inside]) assert.equal(findBacklogRoot(start), broken, `${yaml} from ${start}`);
+    // A backlog beside it is the backlog, and not one of several.
+    const real = backlogAt(root, 'real');
+    assert.equal(findBacklogRoot(root), real, yaml);
+    // Two that do not parse, and no other, are several.
+    const level = mkTempDir('bl-find-');
+    const [a, b] = [backlogAt(level, 'a', yaml), backlogAt(level, 'b', yaml)];
+    assert.throws(() => findBacklogRoot(level), {
+      message: `several backlogs under ${level}: ${a}, ${b} (set BL_BACKLOG_DIR to choose one)`,
+    });
+  }
 });
 
 test('a backlog.yaml whose repos value is null, false, 0 or empty qualifies, by the walk and by BL_BACKLOG_DIR', () => {

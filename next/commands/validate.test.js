@@ -220,6 +220,34 @@ test('bl-validate gives a record for each unreadable item, graph or backlog.yaml
   }
 });
 
+test('bl-validate run in a backlog whose backlog.yaml does not parse prints the yaml record without BL_BACKLOG_DIR', async () => {
+  // Each case: how the file is broken; each is run beside the backlog and inside it.
+  const cases = [
+    ['a syntax error', (/** @type {string} */ yaml) => `${yaml}a: [\n`],
+    ['merge conflict markers', (/** @type {string} */ yaml) => `<<<<<<< HEAD\n${yaml}=======\n${yaml}>>>>>>> x\n`],
+    ['a duplicate key', (/** @type {string} */ yaml) => `${yaml}repos: {}\n`],
+  ];
+  for (const [what, broken] of cases) {
+    const ctx = await backlog();
+    const file = join(ctx.backlogDir, 'backlog.yaml');
+    writeFileSync(file, /** @type {Function} */ (broken)(readFileSync(file, 'utf8')));
+    const home = dirname(ctx.backlogDir);
+    const env = blNextEnv(home, {});
+    delete env.BL_BACKLOG_DIR;
+    for (const cwd of [home, ctx.backlogDir]) {
+      const { status, stdout, stderr } = await spawnToFiles(process.execPath, [WITH_UTOP_STEPS], { cwd, env }).closed;
+      const records = stdout
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+      assert.equal(stderr, '', `${what} from ${cwd}`);
+      assert.ok(records.length > 0, `${what} from ${cwd}`);
+      assert.deepEqual(new Set(records.map(({ where, rule }) => `${where} ${rule}`)), new Set(['backlog.yaml yaml']));
+      assert.equal(status, 1, `${what} from ${cwd}`);
+    }
+  }
+});
+
 test('bl-validate "" names backlog.yaml, a whole-file fault has no leading ": ", and --help prints the usage', async () => {
   const ctx = await backlog();
   const empty = await blValidate(ctx, ['']);
