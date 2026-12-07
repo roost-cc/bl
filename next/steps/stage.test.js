@@ -4,8 +4,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
+import { dirname, join, resolve } from 'path';
+import { fileURLToPath } from 'url';
 import { ConfigurationFaults } from '../config/check.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { record } from '../store/record.js';
@@ -14,7 +15,16 @@ import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { stderrOf } from '../test/helpers/streams.js';
-import { runBacklogStage, runStage, stageDefinitions, stageFailureSummary, stageFaults, stageGroup } from './stage.js';
+import { STEPS } from './index.js';
+import {
+  runBacklogStage,
+  runStage,
+  stageDefinitions,
+  stageFailureSummary,
+  stageFaults,
+  stageGroup,
+  stageUseFaults,
+} from './stage.js';
 
 /** The uTop sample's repos and stages (`utop-backlog/backlog.yaml`), and three repos that patch them. */
 const REGISTRY = [
@@ -185,6 +195,111 @@ test('special_stage_kinds_come_from_the_schema', () => {
   for (const definition of special) {
     assert.deepEqual(stageFaultLines(`repos: {}\nplugin_registry: { stages: { ${definition} } }\n`), [], definition);
   }
+});
+
+/**
+ * A flat flow set of one flow whose nodes run these steps, each at `flows/story.yaml`, `/steps/<step>`.
+ * @param {Array<string|null>} steps  a code step's name, or `null` for a return node
+ */
+const flowSetOf = (steps) => ({
+  flows: {
+    story: {
+      nodes: Object.fromEntries(
+        steps.map((step, i) => [`n${i}`, { step, source: { file: '/b/flows/story.yaml', path: `/steps/${step}` } }]),
+      ),
+    },
+  },
+});
+
+test('stageUseFaults names the stage, the step and the repo of each stage a repo entry does not define; none passes (D-82, F-145 S-1901)', () => {
+  const c = load(
+    fixture({
+      'backlog/backlog.yaml': [
+        'color_scheme: mocha',
+        'language: en',
+        'repos:',
+        '  quiet: { plugin_registry: { stages: { bl.pre-checkout: none, bl.regenerate: none } } }',
+        '  bare: {}',
+        'plugin_registry: { stages: { bl.post-checkout: npm ci } }',
+        '',
+      ].join('\n'),
+    }),
+  );
+  const faults = (steps) =>
+    stageUseFaults(/** @type {any} */ (c), /** @type {any} */ (flowSetOf(steps)), STEPS).map(
+      ({ path, rule, message }) => `${path}: ${rule}: ${message}`,
+    );
+  const fault = (step, stage, repo) =>
+    `/steps/${step}: stage: the step '${step}' calls the stage '${stage}', and the repo '${repo}' has no definition for it (a command, or none)`;
+  // prepare: bl.post-checkout comes from the top level; quiet defines bl.pre-checkout as none, bare not at all.
+  assert.deepEqual(faults(['prepare']), [fault('prepare', 'bl.pre-checkout', 'bare')]);
+  assert.deepEqual(faults(['join']), [fault('join', 'bl.regenerate', 'bare')]);
+  assert.deepEqual(faults(['cleanup']), [
+    fault('cleanup', 'bl.cleanup', 'quiet'),
+    fault('cleanup', 'bl.cleanup', 'bare'),
+  ]);
+  // A step with no stages, a return node and a box run twice (the same source) give no fault of their own.
+  assert.deepEqual(faults(['succeed', null, 'join', 'join']), [fault('join', 'bl.regenerate', 'bare')]);
+});
+
+/** The functions of `stage.js` that read a repo's stage definition (`definedStages`). */
+const STAGE_READERS = /\b(stageDefinitions|stageGroup|runStageOrCrash|runStage)\(([^)]*)\)/g;
+
+/**
+ * The stages that the module `file` and the modules it imports pass to a reader of
+ * `STAGE_READERS`; a call with no `'bl.…'` literal gives `?`. The scan does not go into
+ * `stage.js`, nor into another step's module: a step that imports one (`wait` reads the
+ * `agent` step's `with` schema) does not run it.
+ * @param {string} file  absolute
+ * @param {ReadonlySet<string>} stepModules  the modules that export a code step
+ * @param {Set<string>} [seen]
+ * @returns {Set<string>}
+ */
+function calledStages(file, stepModules, seen = new Set()) {
+  const stages = new Set();
+  if (seen.has(file) || file === STAGE_JS || !file.endsWith('.js')) return stages;
+  if (seen.size > 0 && stepModules.has(file)) return stages;
+  seen.add(file);
+  const text = readFileSync(file, 'utf8');
+  for (const [, , args] of text.matchAll(STAGE_READERS)) stages.add(/'(bl\.[a-z.-]+)'/.exec(args)?.[1] ?? '?');
+  for (const [, specifier] of text.matchAll(/from '(\.{1,2}\/[^']+)'/g)) {
+    for (const stage of calledStages(resolve(dirname(file), specifier), stepModules, seen)) stages.add(stage);
+  }
+  return stages;
+}
+
+const STEPS_DIR = dirname(fileURLToPath(import.meta.url));
+const STAGE_JS = join(STEPS_DIR, 'stage.js');
+
+test("each code step's stages are the stages that its code reads a definition of (D-82, F-145 S-1901)", async () => {
+  // Each step's module: the file in steps/ that exports it.
+  /** @type {Map<unknown, string>} */
+  const moduleOf = new Map();
+  for (const name of readdirSync(STEPS_DIR).filter((f) => f.endsWith('.js') && !f.endsWith('.test.js'))) {
+    const exported = await import(join(STEPS_DIR, name));
+    for (const value of Object.values(exported)) moduleOf.set(value, join(STEPS_DIR, name));
+  }
+  const stepModules = new Set(Object.values(STEPS).map((step) => /** @type {string} */ (moduleOf.get(step))));
+  // Both ways: a stage the code reads and the step does not list fails, and so does a listed stage
+  // the code does not read, so a scan that finds nothing fails too.
+  for (const [name, step] of Object.entries(STEPS)) {
+    const file = moduleOf.get(step);
+    assert.ok(file !== undefined, `no module exports the step '${name}'`);
+    const called = [...calledStages(file, stepModules)].sort();
+    assert.deepEqual(called, [...(step.stages ?? [])].sort(), `the step '${name}' (${file})`);
+  }
+});
+
+test("the stage scan sees a reader call with a literal and one with none, in imported modules but another step's", () => {
+  const dir = mkTempDir('stage-scan-');
+  writeFileSync(
+    join(dir, 'a.js'),
+    "import { b } from './b.js';\nimport { s } from './s.js';\nrunStageOrCrash(ctx, 'bl.pre-agent', 'pre-agent', r);\n",
+  );
+  writeFileSync(join(dir, 'b.js'), 'stageDefinitions(\n  config,\n  repo,\n  stage,\n);\n');
+  writeFileSync(join(dir, 's.js'), "stageGroup(config, repo, 'bl.change');\n");
+  const stepModules = new Set([join(dir, 'a.js'), join(dir, 's.js')]);
+  assert.deepEqual([...calledStages(join(dir, 'a.js'), stepModules)].sort(), ['?', 'bl.pre-agent']);
 });
 
 /**

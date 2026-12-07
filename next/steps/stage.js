@@ -59,6 +59,14 @@ export function stageGroup(config, repo, stage) {
 }
 
 /**
+ * The stages of `repo` over its layers, or of the top-level scope for `null`.
+ * @param {import('../config/load.js').Configuration} config
+ * @param {string|null} repo
+ * @returns {Record<string, unknown>}
+ */
+const stagesOf = (config, repo) => config.scope(repo)?.plugin_registry?.stages ?? {};
+
+/**
  * The stages of `repo`, which define `stage`.
  * @param {import('../config/load.js').Configuration} config
  * @param {string} repo
@@ -67,7 +75,7 @@ export function stageGroup(config, repo, stage) {
  * @throws {Error} when the repo has no definition for the stage
  */
 function definedStages(config, repo, stage) {
-  const stages = config.scope(repo)?.plugin_registry?.stages ?? {};
+  const stages = stagesOf(config, repo);
   if (stages[stage] === undefined) {
     throw new Error(`repo '${repo}' has no definition for the stage '${stage}' (steps.md, "Plugins")`);
   }
@@ -142,7 +150,7 @@ export function stageFaults(config) {
   /** @type {Map<string, import('../config/files.js').Fault>} */
   const faults = new Map();
   for (const repo of [null, ...repos]) {
-    const stages = config.scope(repo)?.plugin_registry?.stages ?? {};
+    const stages = stagesOf(config, repo);
     const layers = /** @type {import('../config/layers.js').Layer[]} */ (config.layers('backlog', repo));
     for (const stage of Object.keys(stages)) {
       if (!SINGLE.has(stage)) continue;
@@ -150,6 +158,38 @@ export function stageFaults(config) {
       if (!('problem' in resolved)) continue;
       const at = attribute(`/plugin_registry/stages/${resolved.at.map(pointerToken).join('/')}`, layers);
       faults.set(`${at.file}\0${at.path}\0${resolved.problem}`, { ...at, rule: 'stage', message: resolved.problem });
+    }
+  }
+  return [...faults.values()];
+}
+
+/**
+ * The start faults of the stages that the boxes of the flow set call (steps.md,
+ * "Plugins", D-82): one `stage` fault for each box whose step lists a stage in
+ * its `stages` that a repo entry does not define. A repo that defines the stage
+ * as `none` passes. Each fault is at the box's file and path. `start.js` calls
+ * it right after `buildFlowSet`, as it calls the other box checks.
+ * @param {import('../config/load.js').Configuration} config
+ * @param {import('../engine/flow-set.js').FlowSet} flowSet
+ * @param {Readonly<Record<string, import('./index.js').Step>>} catalogue  the code steps and the shop's
+ * @returns {import('../config/files.js').Fault[]}
+ */
+export function stageUseFaults(config, flowSet, catalogue) {
+  const repos = Object.keys(config.scope(null)?.repos ?? {});
+  /** @type {Map<string, import('../config/files.js').Fault>} */
+  const faults = new Map();
+  for (const flow of Object.values(flowSet.flows)) {
+    for (const node of Object.values(flow.nodes)) {
+      const step = node.step === null ? undefined : catalogue[node.step];
+      for (const stage of step?.stages ?? []) {
+        for (const repo of repos) {
+          if (stagesOf(config, repo)[stage] !== undefined) continue;
+          const message = `the step '${node.step}' calls the stage '${stage}', and the repo '${repo}' has no definition for it (a command, or none)`;
+          // A subflow that two boxes run gives its box twice in the flat graph: one fault per problem of a box.
+          const { file, path } = node.source;
+          faults.set(`${file}\0${path}\0${message}`, { file, path, rule: 'stage', message });
+        }
+      }
     }
   }
   return [...faults.values()];
