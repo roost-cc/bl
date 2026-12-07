@@ -124,8 +124,8 @@ function containmentGraph(ctx) {
 /**
  * Stage, in the store write `w`, the edge from `child` to `parent` in the
  * containment graph, whatever its name (F-190 D1, `containment.withEdge`),
- * and give the name of the slot that takes it. The store write's graph checks
- * (`checkGraphs`) still run on the result.
+ * and give the name of the slot that holds it after the change. The store
+ * write's graph checks (`checkGraphs`) still run on the result.
  * @param {StoreContext} ctx
  * @param {import('./write.js').Writer} w
  * @param {string} child  an id in its printed form
@@ -134,8 +134,14 @@ function containmentGraph(ctx) {
  */
 export function attachEdge(ctx, w, child, parent) {
   const g = containmentGraph(ctx);
-  w.graph(g.name, (value) => containment.withEdge(value, child, parent, ctx));
-  return containment.slotFor(ctx, child, parent).name;
+  /** @type {string} */
+  let slot = '';
+  w.graph(g.name, (value) => {
+    const after = containment.withEdge(value, child, parent, ctx);
+    slot = /** @type {string} */ (containment.slotHolding(after, child, parent));
+    return after;
+  });
+  return slot;
 }
 
 /**

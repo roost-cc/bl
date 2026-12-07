@@ -60,9 +60,10 @@ function context(graphsYaml = GRAPHS, files = {}) {
  * A store context on a committed backlog git repo with the graphs
  * `graphsYaml` and the items S-1, F-1 and F-2, which one store write made.
  * @param {string} graphsYaml  the `graphs` lines of backlog.yaml
+ * @param {Record<string, string>} [files]  path under the backlog → text
  */
-async function edgeBacklog(graphsYaml) {
-  const ctx = context(graphsYaml, { '.gitignore': '.bl/\n' });
+async function edgeBacklog(graphsYaml, files = {}) {
+  const ctx = context(graphsYaml, { '.gitignore': '.bl/\n', ...files });
   initRepo(ctx.backlogDir);
   git(ctx.backlogDir, 'add', '.');
   git(ctx.backlogDir, 'commit', '-q', '-m', 'init');
@@ -608,6 +609,26 @@ test('attachEdge and detachEdge stage the edge on the containment graph by any n
     storeWrite(ctx, { message: 'again' }, (w) => detachEdge(ctx, w, 'S-1', 'F-1')),
     { message: 'S-1 is not in F-1' },
   );
+});
+
+test('attach of an edge held in another slot that takes the type changes nothing and names that slot', async () => {
+  // Both slots of a story take a feature: `a` holds one, `b` a list of two.
+  const ctx = await edgeBacklog('graphs:\n  - { name: parents, engine: containment, nodes: [story, feature] }', {
+    'config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}parents:\n  - { name: a, types: [feature], min: 0, max: 1 }\n  - { name: b, types: [feature], min: 0, max: 2 }\n`,
+  });
+  for (const [held, slot] of [
+    [{ 'S-1': { a: 'F-1' } }, 'a'],
+    [{ 'S-1': { b: ['F-1'] } }, 'b'],
+    [{ 'S-1': { a: 'F-2', b: ['F-1'] } }, 'b'],
+  ]) {
+    await storeWrite(ctx, { message: 'set' }, (w) => w.graph('parents', () => held));
+    const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+    assert.equal(await storeWrite(ctx, { message: 'attach' }, (w) => attachEdge(ctx, w, 'S-1', 'F-1')), slot);
+    assert.deepEqual(readGraph(ctx, 'parents'), held, `${slot}: the value is unchanged`);
+    assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), head, `${slot}: no commit`);
+    assert.equal(await storeWrite(ctx, { message: 'detach' }, (w) => detachEdge(ctx, w, 'S-1', 'F-1')), slot);
+    assert.equal(containment.slotHolding(readGraph(ctx, 'parents'), 'S-1', 'F-1'), undefined, `${slot}: detached`);
+  }
 });
 
 test('attachEdge and detachEdge on a backlog with no containment graph throw an error that says so', async () => {

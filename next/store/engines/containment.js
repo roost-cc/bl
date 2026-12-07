@@ -119,9 +119,10 @@ export function slotHolding(value, child, parent) {
 /**
  * The value with `parent` in the child's slot that takes it (`slotFor`;
  * F-190 D1): as an id for a slot whose `max` is 1, and in a list otherwise
- * (D-604). An edge that is already there gives the value unchanged. A full
- * slot is an error that names its holders and `bl detach` (D-426). The value
- * passed in does not change.
+ * (D-604). An edge that is already there, in any slot of the child
+ * (`slotHolding`), gives the value unchanged. A full slot is an error that
+ * names its holders and `bl detach` (D-426). The value passed in does not
+ * change.
  * @param {Containment} value
  * @param {string} child  an id in its printed form
  * @param {string} parent  an id in its printed form
@@ -129,10 +130,10 @@ export function slotHolding(value, child, parent) {
  * @returns {Containment}
  */
 export function withEdge(value, child, parent, ctx) {
+  if (slotHolding(value, child, parent) !== undefined) return value;
   const { name, max } = slotFor(ctx, child, parent);
   const entry = entryOf(value, child);
   const held = Object.hasOwn(entry, name) ? listOf(entry[name]) : [];
-  if (held.includes(parent)) return value;
   if (held.length >= max) {
     throw new Error(`${child}'s slot ${name} holds ${held.join(', ')}; detach first: bl detach ${child} ${held[0]}`);
   }
