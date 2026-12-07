@@ -182,6 +182,7 @@ test('a category literal over filtered or indexed findings is checked, and a reu
     ['record.findings.filter(f, true).all(g, g.category != "Misspelled")', ['Misspelled']],
     ['findings.size() == 0 || findings[0].category == "Misspelled"', ['Misspelled']],
     ['findings.filter(f, true)[0]["category"] == "Misspelled"', ['Misspelled']],
+    ['findings.exists(f, [f].exists(g, g.category == "Misspelled"))', ['Misspelled']],
     ['findings.exists(f, f.category == "Blocker")', []],
     // One variable name for two child types: each takes the type of its own list.
     [

@@ -350,7 +350,8 @@ const COMPREHENSIONS = new Set(['all', 'exists', 'exists_one', 'filter', 'map'])
  * What `node` is in `scope` (`Denoted`), or undefined: a variable by the scope, else `record` the
  * item and `findings` its findings; `x.findings` the findings of an item or a child `x` (of any
  * other value, findings of no known owner); `children("<type>")` its list; a list `filter`ed the
- * same list; and an index into a list one element.
+ * same list; an index into a list one element; and a list literal of findings or of children
+ * of one owner, as `[f]`, that list.
  * @param {any} node
  * @param {Scope} scope
  * @returns {Denoted|undefined}
@@ -373,6 +374,13 @@ function denote(node, scope) {
   }
   if (node?.op === 'rcall' && args[0] === 'filter') return denote(args[1], scope);
   if (node?.op === '[]') return elementOf(denote(args[0], scope));
+  if (node?.op === 'list') {
+    const [first, ...rest] = args.map((element) => denote(element, scope));
+    const kind = first?.kind === 'finding' ? 'findings' : first?.kind === 'child' ? 'children' : undefined;
+    if (kind !== undefined && rest.every((other) => other?.kind === first?.kind && other?.owner === first?.owner)) {
+      return { kind, owner: first?.owner };
+    }
+  }
   return undefined;
 }
 
