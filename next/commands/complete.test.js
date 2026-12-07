@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { fixture, TEMPLATES, TEMPLATES_PATH } from '../test/helpers/config-fixture.js';
+import { perType } from '../test/helpers/configured-op.js';
 import { createItems } from '../test/helpers/engine-backlog.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -98,6 +99,14 @@ test('bl-complete gives the choices of a positional, the actions of an op, and n
   assert.deepEqual(wordsAt(ctx, ['item', 'get', 'S-1', '--r']), ['--raw']);
   assert.deepEqual(wordsAt(ctx, ['item', 'nope', '']), []);
   assert.deepEqual(wordsAt(ctx, ['list', '']), []);
+});
+
+test("bl-complete reads the op as its configured gives it: the item types as actions, and an action's options (F-190 D2)", () => {
+  const ctx = { ...utopBacklog({ commands: 'make: { op: perType, help: make an item }\n' }), ops: { ...OPS, perType } };
+  const types = wordsAt(ctx, ['make', '']);
+  assert.ok(types.includes('story') && types.includes('feature'), types.join(' '));
+  assert.deepEqual(candidates(['make'], 'stor', ctx), [{ word: 'story', description: 'make a story' }]);
+  assert.deepEqual(candidates(['make', 'story'], '--x', ctx), [{ word: '--x', description: "the story's x" }]);
 });
 
 test("bl-complete gives item ids at rank's and next's id arguments, and counts --option=value as given", async () => {

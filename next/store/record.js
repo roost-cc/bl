@@ -20,7 +20,7 @@ import { DOCUMENT, parseDocument } from './document.js';
 import { readFindings } from './findings.js';
 import { childrenOf, graphValues, workUnit } from './graphs.js';
 import { ATTRIBUTES, STATE, readAttributes, readState } from './item-json.js';
-import { backlogText, existingItem, itemDefinition, itemDir } from './items.js';
+import { attributesOf, backlogText, existingItem, itemDir } from './items.js';
 import { LOG, USAGE, readJsonl } from './jsonl.js';
 import { signatureFacts } from './signatures.js';
 import USAGE_ENTRY_SCHEMA from './schemas/usage-entry.schema.json' with { type: 'json' };
@@ -98,8 +98,7 @@ export function recordReader(ctx) {
     const attributes = /** @type {Record<string, unknown>} */ (
       present(readAttributes(ctx, item), `${item.path}/${ATTRIBUTES}`)
     );
-    /** @type {Array<{ name: string }>} */
-    const declared = itemDefinition(ctx, item.type).attributes ?? [];
+    const declared = attributesOf(ctx, item.type);
     const containment = graphs('containment');
     const place = graphs('rank').indexOf(item.id);
     return {

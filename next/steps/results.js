@@ -48,7 +48,8 @@
 import { tokensOf } from '../config/check.js';
 import { oneLine } from '../lib/follow.js';
 import { DEFERRED, OPEN, readFindings } from '../store/findings.js';
-import { existingItem, itemDefinition, printedType, statusesOf } from '../store/items.js';
+import { attachEdge } from '../store/graphs.js';
+import { existingItem, statusesOf } from '../store/items.js';
 import { checkbox } from '../store/sections.js';
 
 /**
@@ -466,9 +467,9 @@ const triage = Object.freeze({
 /**
  * Create an item of `type` from a bullet (`create:<type>`, D4): titled
  * `title`, in its type's `initial` status (`statusesOf`) and run state `idle`.
- * With a `target`, the new item goes in the first of its type's parent slots
- * that takes the target's type, else in its first slot, which the store
- * write's graph check then refuses.
+ * With a `target`, the new item goes in the target as its type's slot that
+ * takes the target's type holds it (`attachEdge`, F-190 D1); a type with no
+ * such slot is an error, so the step writes nothing.
  * @param {StepContext} ctx
  * @param {Writer} w
  * @param {string} type
@@ -479,13 +480,7 @@ const triage = Object.freeze({
 function createFrom(ctx, w, type, title, target) {
   const state = { status: statusesOf(ctx, type).initial, run: 'idle' };
   const id = w.create(type, title, { state, by: ctx.id });
-  if (target === null) return id;
-  /** @type {Array<{ name: string, types: string[], max: number }>} */
-  const slots = itemDefinition(ctx, type).parents ?? [];
-  const targetType = printedType(ctx, target);
-  const slot = slots.find(({ types }) => targetType !== undefined && types.includes(targetType)) ?? slots[0];
-  if (slot === undefined) throw new Error(`the type ${type} has no parent slot, so ${target} cannot hold ${id}`);
-  w.graph('containment', (value) => ({ ...value, [id]: { [slot.name]: slot.max > 1 ? [target] : target } }));
+  if (target !== null) attachEdge(ctx, w, id, target);
   return id;
 }
 

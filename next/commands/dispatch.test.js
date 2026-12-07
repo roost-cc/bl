@@ -13,6 +13,7 @@ import { loadConfiguration } from '../config/load.js';
 import { ALERTS, itemStatusLines, TEMPLATES, withRequiredKeys } from '../test/helpers/config-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 import { buildLoaded, step } from '../test/helpers/flow-fixture.js';
+import { perType } from '../test/helpers/configured-op.js';
 import { ESCAPE, recorder } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { blIn, CommandFailed, dispatch, entryArgFaults, runInProcess, startFaults } from './dispatch.js';
@@ -260,6 +261,21 @@ test("<name> <action> --help shows that action's help and arguments", async () =
   assert.match(stdout, /\n {2}n +the box\n/);
   assert.doesNotMatch(stdout, /--raw/);
   assert.match((await runActs(['item', '--help'])).stdout, /\n {4}get +read a section\n {4}check +check a box\n/);
+});
+
+test("an op's configured gives the op that help and parsing read: one action per item type (F-190 D2)", async () => {
+  const at = fixture(`${COMMANDS}\nmake:\n  op: perType\n  help: make an item\n`, {
+    registry: 'id_prefixes:\n  F: feature\n  S: story\n',
+  });
+  const runMake = (argv) => dispatch(argv, { ...at, ops: Object.freeze({ ...OPS, perType }) });
+  const outcome = await runMake(['make', 'story', '--x', '1']);
+  assert.deepEqual(outcome.args, { action: 'story', x: 1, json: false });
+  assert.deepEqual(Object.keys(outcome.op.actions), ['feature', 'story']);
+  const help = await runMake(['make', '--help']);
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /\n {4}feature +make a feature\n {4}story +make a story\n/);
+  assert.match((await runMake(['make', 'story', '--help'])).stdout, /\n {2}--x X +the story's x\n/);
+  assert.equal((await runMake(['make', 'task'])).status, 2);
 });
 
 test('a missing or unknown action is a usage error, exit 2', async () => {

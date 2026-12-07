@@ -7,6 +7,7 @@
  */
 
 import { allow } from './allow.js';
+import { attach, detach } from './attach.js';
 import { backlogPlugin } from './backlog-plugin.js';
 import { burnup } from './burnup.js';
 import { capacity } from './capacity.js';
@@ -17,6 +18,7 @@ import { force } from './force.js';
 import { history } from './history.js';
 import { item } from './item.js';
 import { list } from './list.js';
+import { newItem } from './new.js';
 import { next } from './next.js';
 import { outcome } from './outcome.js';
 import { rank } from './rank.js';
@@ -63,6 +65,9 @@ import { watch } from './watch.js';
  * @property {(records: any[]) => number} [status]  the exit code of an op whose run ends with a
  *   status of its own, from the records of its run (an array): the command prints every record
  *   first, then exits with it (F-153 D5)
+ * @property {(config: import('../../config/load.js').Configuration) => Op} [configured]  the op as
+ *   the configuration shapes it, such as one action per item type; help, parsing and completion
+ *   read that op (`opOf`, F-190 D2)
  */
 
 /**
@@ -74,16 +79,19 @@ import { watch } from './watch.js';
 /** @type {Readonly<Record<string, Op>>} op name → op */
 export const OPS = Object.freeze({
   allow,
+  attach,
   backlog_plugin: backlogPlugin,
   burnup,
   capacity,
   defer,
+  detach,
   findings,
   flow,
   force,
   history,
   item,
   list,
+  new: newItem,
   next,
   outcome,
   rank,

@@ -9,6 +9,9 @@
  * removed too.
  */
 
+import { isDeepStrictEqual } from 'util';
+import { parse } from 'yaml';
+
 /** The arguments that every command has after its op's `args` (F-138 D3 step 2). */
 export const COMMAND_ARGS = Object.freeze({ '--json': { action: 'store_true', help: 'print the records as JSON' } });
 
@@ -30,6 +33,35 @@ export function regexArg(option, value, flags) {
   } catch (e) {
     throw new Error(`${option}: ${/** @type {Error} */ (e).message}`);
   }
+}
+
+/**
+ * The value of an argument's `text` read as YAML 1.2 with the `yaml` library,
+ * so `3` is a number, `[bl, km]` a list and `done` a string (`bl force`'s
+ * value, `bl new`'s attributes; F-190 D3). A text that is not YAML, and a
+ * value that JSON cannot hold (an alias that holds itself, `&a [*a]`, or
+ * `.inf` and `.nan`, which JSON writes as `null`), are errors that name the
+ * text: the store writes the value as JSON.
+ * @param {string} text
+ * @returns {unknown}
+ */
+export function yamlValue(text) {
+  let value;
+  try {
+    value = parse(text);
+  } catch (e) {
+    throw new Error(`the value '${text}' is not YAML: ${/** @type {Error} */ (e).message}`);
+  }
+  let json;
+  try {
+    json = JSON.stringify(value);
+  } catch (e) {
+    throw new Error(`the value '${text}' has no JSON form: ${/** @type {Error} */ (e).message}`);
+  }
+  if (!isDeepStrictEqual(JSON.parse(json), value)) {
+    throw new Error(`the value '${text}' has no JSON form: JSON writes it as ${json}`);
+  }
+  return value;
 }
 
 /**

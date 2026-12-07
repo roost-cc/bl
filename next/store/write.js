@@ -508,7 +508,9 @@ function putBack(ctx, written, made) {
  * 4. when a graph file changed, add the missing graph lines to
  *    `.gitattributes` with the other changed files, and name the merge
  *    driver in the clone's git config before the commit (F-148 D4);
- * 5. commit exactly those paths in one commit: `message`, then `trailers`,
+ * 5. commit exactly those paths in one commit: `message` (or, for a function,
+ *    what it gives for `fn`'s result: a write that makes an item names the new
+ *    id), then `trailers`,
  *    then one `Bl-Item: <id>` trailer for each item whose files changed and
  *    each graph key that changed (F-148 D4), once each, in id order. The
  *    command history lines of its `git add` and `git commit` name those ids
@@ -545,7 +547,8 @@ function putBack(ctx, written, made) {
  *
  * @template T
  * @param {StoreContext} ctx
- * @param {{ message: string, trailers?: string[] }} commit  each trailer `Key: value`
+ * @param {{ message: string | ((result: T) => string), trailers?: string[] }} commit  each trailer
+ *   `Key: value`
  * @param {(w: Writer) => T | Promise<T>} fn
  * @returns {Promise<T>}  what `fn` returned
  */
@@ -582,7 +585,7 @@ const queues = new Map();
  *
  * @template T
  * @param {StoreContext} ctx
- * @param {{ message: string, trailers?: string[] }} commit
+ * @param {{ message: string | ((result: T) => string), trailers?: string[] }} commit
  * @param {(w: Writer) => T | Promise<T>} fn
  * @returns {Promise<{ result: T, made: string|null }>}
  */
@@ -646,7 +649,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
       commitPaths(
         ctx.backlogDir,
         changed.map(({ path }) => path),
-        message,
+        typeof message === 'function' ? message(result) : message,
         [...trailers, ...itemTrailers],
         new Map(changed.map(({ path, text }) => [path, text])),
       ),
