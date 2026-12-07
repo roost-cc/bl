@@ -23,7 +23,8 @@ test('yamlValue reads a value as YAML 1.2, and names a text that is not YAML (F-
 });
 
 test('a circular YAML alias in an attribute is refused with the value named', () => {
-  for (const text of ['&a [*a]', '&a { self: *a }', '[1, &b [2, *b]]']) {
+  // A cycle, and a number that JSON writes as null, which the store would write in its place.
+  for (const text of ['&a [*a]', '&a { self: *a }', '[1, &b [2, *b]]', '.inf', '-.inf', '.nan', '[1, .nan]']) {
     assert.throws(() => yamlValue(text), {
       message: new RegExp(`^the value '${RegExp.escape(text)}' has no JSON form: `),
     });
