@@ -7,6 +7,7 @@
  */
 
 import { allow } from './allow.js';
+import { attach, detach } from './attach.js';
 import { backlogPlugin } from './backlog-plugin.js';
 import { burnup } from './burnup.js';
 import { capacity } from './capacity.js';
@@ -78,10 +79,12 @@ import { watch } from './watch.js';
 /** @type {Readonly<Record<string, Op>>} op name → op */
 export const OPS = Object.freeze({
   allow,
+  attach,
   backlog_plugin: backlogPlugin,
   burnup,
   capacity,
   defer,
+  detach,
   findings,
   flow,
   force,
