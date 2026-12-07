@@ -47,8 +47,12 @@ async function backlog(config) {
     'S-2': { unit: 'F-1' },
     'S-3': { unit: 'F-1' },
     'T-1': { parent: 'F-1' },
-    'T-2': { parent: 'S-1' },
   });
+  // A write adds no edge to the closed S-1 (D-624): the edge of the closed T-2 was there before S-1 closed.
+  const containment = join(ctx.backlogDir, 'graphs/containment.json');
+  const value = JSON.parse(readFileSync(containment, 'utf8'));
+  writeFileSync(containment, `${JSON.stringify({ ...value, 'T-2': { parent: 'S-1' } }, null, 2)}\n`);
+  git(ctx.backlogDir, 'commit', '-q', '-am', 'T-2 in S-1');
   return ctx;
 }
 
