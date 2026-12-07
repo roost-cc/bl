@@ -194,7 +194,7 @@ const REFUSALS = [
     name: "an unknown section, listing the type's sections",
     argv: ['Design'],
     reason: () =>
-      'unknown section "Design": the type\'s sections are Summary, Implementation Plan, Notes, Deferred, Escalation',
+      'unknown section "Design": the type\'s sections are Summary, Implementation Plan, Notes, Deferred, Escalation, Acceptance Criteria',
   },
   {
     name: 'a defined section that the document does not have',
