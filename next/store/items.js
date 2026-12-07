@@ -85,6 +85,14 @@ export function itemDefinition(ctx, type) {
 }
 
 /**
+ * The attributes of a type's item definition: none when it gives none.
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @returns {Array<{ name: string, schema: object, required?: boolean }>}
+ */
+export const attributesOf = (ctx, type) => itemDefinition(ctx, type).attributes ?? [];
+
+/**
  * A type's statuses, from its item definition (F-191 D1; D-767): `initial`,
  * the `open` and the `closed` list, and `all`, the `open` statuses then the
  * `closed` ones. It is the one reader of a type's statuses.

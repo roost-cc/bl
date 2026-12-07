@@ -31,7 +31,7 @@
 import { readFileSync } from 'fs';
 import { parseDocument } from '../../store/document.js';
 import { attachEdge } from '../../store/graphs.js';
-import { existingItem, itemDefinition, itemTypes, statusesOf } from '../../store/items.js';
+import { attributesOf, existingItem, itemTypes, statusesOf } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { yamlValue } from '../args.js';
 
@@ -64,14 +64,6 @@ function bodySections(path) {
  * @param {string} name
  */
 const attributeDest = (name) => `attribute:${name}`;
-
-/**
- * The attributes of a type's item definition.
- * @param {{ config: any }} ctx
- * @param {string} type
- * @returns {Array<{ name: string, schema: object, required?: boolean }>}
- */
-const attributesOf = (ctx, type) => itemDefinition(ctx, type).attributes ?? [];
 
 /** @type {import('./index.js').Op} */
 export const newItem = {
