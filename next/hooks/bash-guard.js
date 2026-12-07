@@ -44,6 +44,14 @@
  * hook removes that prompt. The rules then check the rewritten command, and a
  * rule it breaks (`backlog-commit`) denies it.
  *
+ * Known risk, accepted (S-1880): the rewrite and the `cd` tracking resolve a
+ * relative `<dir>` against the session's directory. If the shell sets
+ * `CDPATH`, `cd sub` can go to `<CDPATH entry>/sub` instead, and the rewrite
+ * then names another directory. The hook cannot read `CDPATH` reliably,
+ * because a shell profile can set it without exporting it. `CDPATH` is not
+ * set on the workstation. A `<dir>` that starts with `/`, `./` or `../` is
+ * safe, because the shell does not search `CDPATH` for it.
+ *
  * A rule's message is the backlog's partial `guard-<rule>` (`readPartial`, the
  * operator's over the shop's), rendered with `roost_dir` (the backlog's
  * parent) and `backlog_dir` as shell words. A rule with no partial allows, so
