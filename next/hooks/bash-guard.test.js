@@ -429,7 +429,7 @@ const REWRITE_CASES = [
   ]),
   [`cd ${W};`, '/tmp', null],
   // The shell expands an unquoted glob in its own directory, which the dropped cd would have moved.
-  ...['*.md', 'a?.md', '[ab].md', '"x"*.md', "'x'?.md"].flatMap((glob) => [
+  ...['*.md', 'a?.md', '[ab].md', '"x"*.md', "'x'?.md", "$'a\\'b'*'d'"].flatMap((glob) => [
     [`cd ${W} && git add ${glob}`, '/tmp', null],
     [`cd ${W} && git rm -- ${glob}`, '/tmp', null],
     [`cd ${W} && git checkout -- ${glob}`, '/tmp', null],
@@ -438,7 +438,7 @@ const REWRITE_CASES = [
   ]),
   [`cd ${W} && git ls-files | xargs wc -l *.md`, '/tmp', null],
   // A quoted or escaped glob is git's pathspec, read in <dir>; a brace expands to words, and $VAR is the same in both.
-  ...["'*.md'", '"a?.md"', '\\[ab\\].md', '{a,b}.md', '$X'].map((word) => [
+  ...["'*.md'", '"a?.md"', '\\[ab\\].md', '{a,b}.md', '$X', "$'*\\'?.md'"].map((word) => [
     `cd ${W} && git add ${word}`,
     '/tmp',
     `git -C ${W} add ${word}`,
@@ -524,7 +524,7 @@ const INLINE_CASES = [
   ['W=/a; echo ${W}:/b ${W},c', 'echo /a:/b /a,c'],
   ['W=/a; cd $W && echo $W; pwd', 'cd /a && echo /a; pwd'], // builtins of `INLINE_BUILTINS`
   ['W=/a; >f echo $W; echo $W 2>/dev/null; : $W; [ -d $W ]', '>f echo /a; echo /a 2>/dev/null; : /a; [ -d /a ]'],
-  ["W=/a; printf '%s' $W; print -r $W", "printf '%s' /a; print -r /a"], // `printf` and `print` with no `-v`
+  ["W=/a; echo $'x\\'y' $W", "echo $'x\\'y' /a"], // a `\'` inside an ANSI-C string
   ['W=x:y@z+1-2_3; echo $W', 'echo x:y@z+1-2_3'],
   ['A=/a; B=b; echo ${A}${B} $A/$B', 'echo /ab /a/b'], // a `${…}` before a read is no brace
   ['A=/a; echo "{$A}" "~$A"', 'echo "{/a}" "~/a"'], // a quoted read
@@ -658,6 +658,21 @@ const INLINE_CASES = [
     'case x in x) IFS=:;; esac',
   ].map((state) => [`P=a:b; ${state}; printf '%s\\n' $P`, null]),
   ['W=/a; W+=b; echo $W', null],
+  // --- null: a shape that the parser or `inlineKeeps` misread (review 2026-12-07, round 3) ---
+  // (a) a `\'` inside an ANSI-C string does not end it
+  ["W=/a; echo $'\\''; . ./s.sh; echo \\'; echo $W", null],
+  ["P=a:b; echo $'\\''; IFS=:; echo \\'; printf '[%s]\\n' $P", null],
+  ["P=a:b; printf $'-v' IFS :; printf '[%s]\\n' $P", null],
+  ["W=/a; echo $'\\'$W'; ls $W", null], // the name inside the string
+  // (b) a zsh redirection that bash reads otherwise
+  ...['>!', '>>|', '>>!', '&>!', '&>|', '&>>|', '2>!', '>&!', '>&|'].map((op) => [
+    `W=/a; ${op} x . ./s.sh; echo $W`,
+    null,
+  ]),
+  // (c) `printf` and `print`, whose `-v` can come from a read
+  ["O=-vIFS; P=a:b; printf $O :; printf '[%s]\\n' $P", null],
+  ["O=-vIFS; P=a:b; print $O :; printf '[%s]\\n' $P", null],
+  ["W=/a; printf '%s' $W; print -r $W", null],
   // (d) a read that sees the dropped assignment
   ['false; W=/a; echo $((?)) $W', null],
   ['false; W=/a; echo $(( $? )) $W', null],
@@ -760,6 +775,10 @@ const ENV_PREFIX_CASES = [
   ['{ A=1 node; }', null],
   ['A=1 node && B=2 read x', null], // only one of two segments can be rewritten
   ['A=1 node "x', null], // an unterminated quote
+  // a `\'` inside an ANSI-C string does not end it (review 2026-12-07, round 3, (a))
+  ["echo $'\\'; A=1 node ' # '", null],
+  ["A=1 B=$'a\\'b'\"$A\"'c' node", null], // a read of A outside the ANSI-C string
+  ["A=$'x\\'y' node", "env A=$'x\\'y' node"],
 ];
 
 for (const [cmd, expected] of ENV_PREFIX_CASES) {
@@ -788,11 +807,13 @@ test('inlineVariables and prefixEnv: the rewritten command prints what the origi
     'A=-n; echo $A x',
     'A=x; B=y; echo ${A}${B} $A/$B "{$A}" "~$A"',
     'A=x; echo ${A}_y "$A"z q="$A" $A >f; cat f; echo $A;echo $A|cat',
-    "A=x; >g echo $A; cat g; printf '%s\\n' $A; : $A; [ -n $A ]",
+    'A=x; >g echo $A; cat g; : $A; [ -n $A ]',
     'W=d; F=a.md; mkdir -p $W ${W}-old; echo x >$W/log; ls nope 2>$W/err; cat <$W/log; cp $F $F.bak; cat ${F}.bak',
     'W=d; mkdir -p $W-x; ls -d ${W}-x $W-x; echo ${W}:/b ${W},c $W.',
     `X="a b" Y='$1' Z="$HOME" sh -c 'echo "$X|$Y|$Z"'`,
     `sort <<< $'b\\na' | X=1 sh -c 'cat; echo "$X"'`,
+    `X=$'a\\'b' sh -c 'echo "$X"'`,
+    "W=x; echo $'a\\'b' $W",
   ];
   const shells = ['bash', 'zsh'].filter(
     (shell) => shell === 'bash' || spawnSyncFiles(shell, ['-c', 'true'], { stdio: 'pipe' }).status === 0,

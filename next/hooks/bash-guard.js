@@ -139,6 +139,14 @@ const COMMIT_OPTIONAL_SHORT = new Set(['S', 'u']);
 const REDIRECT = /^(\d*(>>|>\||>&|>|<<<|<&|<)|&>>|&>)/;
 
 /**
+ * True for a redirection word that goes on with a `!` or a `|`: zsh reads
+ * `>!`, `>>|`, `>>!`, `&>!` and `&>|` as one redirection, bash as another
+ * thing (a file named `!`, a pipe).
+ * @param {string} w  the source text of a word
+ */
+const zshRedirect = (w) => /^[!|]/.test(w.slice(REDIRECT.exec(w)?.[0].length ?? w.length));
+
+/**
  * Split a shell command into simple commands. Returns `null` when the command
  * cannot be parsed confidently (unterminated quote, unterminated heredoc…).
  *
@@ -297,6 +305,18 @@ function parseShell(src) {
       continue;
     }
 
+    // ANSI-C quoting: `$'…'`, where a `\` escapes the next character, also a `'`.
+    if (c === '$' && src[i + 1] === "'") {
+      let j = i + 2;
+      while (j < n && src[j] !== "'") j += src[j] === '\\' ? 2 : 1;
+      if (j >= n) return null;
+      startWord();
+      word += src.slice(i + 2, j);
+      wordRaw += src.slice(i, j + 1);
+      i = j + 1;
+      continue;
+    }
+
     if (c === '$') {
       noteDollar(i);
       startWord();
@@ -352,8 +372,8 @@ function parseShell(src) {
         i++;
         continue;
       }
-      // Noclobber override: `>|file`.
-      if (c === '|' && word !== null && prev === '>') {
+      // Noclobber override: `>|file`, and zsh's `>&|file`.
+      if (c === '|' && word !== null && (prev === '>' || wordRaw.endsWith('>&'))) {
         word += c;
         wordRaw += c;
         i++;
@@ -828,7 +848,7 @@ export function checkCommand(command, { backlogDir, cwd } = {}) {
  * part where the shell reads `<`, `>` and glob characters as such.
  * @param {string} raw
  */
-const unquoted = (raw) => raw.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/gs, '');
+const unquoted = (raw) => raw.replace(/\\.|\$'(?:\\.|[^\\'])*'|'[^']*'|"(?:\\.|[^"\\])*"/gs, '');
 
 /**
  * True when a word of `seg` redirects to or from a relative file: the shell
@@ -1002,9 +1022,11 @@ function readStandsApart(command, { at, end }) {
 /**
  * The builtins that `inlineVariables` allows in a command: none of them
  * changes a variable or an option that it does not name. Any other builtin
- * (`set -a`, `.`, `source`, `export`, `eval`) gives null.
+ * (`set -a`, `.`, `source`, `export`, `eval`) gives null, also `printf` and
+ * `print`, whose `-v` can come from a read (`printf $O :`) or an ANSI-C
+ * string.
  */
-const INLINE_BUILTINS = new Set(['cd', 'echo', 'printf', 'print', 'pwd', 'test', '[', 'true', 'false', ':']);
+const INLINE_BUILTINS = new Set(['cd', 'echo', 'pwd', 'test', '[', 'true', 'false', ':']);
 
 /** A command word that the shell reads as it is written: no quote, escape, expansion or `=`. */
 const PLAIN_COMMAND = /^([A-Za-z0-9_./+-]+|\[|:)$/;
@@ -1016,24 +1038,24 @@ const PLAIN_COMMAND = /^([A-Za-z0-9_./+-]+|\[|:)$/;
  * variable or a shell option that `inlineVariables` does not see. Refused by
  * default: the segment may end only with a separator other than `&`, have no
  * unquoted `(`, `)`, `{` or `}` (`${…}` is none), assign no name of
- * `SHELL_VARIABLES`, and its command word (past assignments and
- * redirections) must be `PLAIN_COMMAND`, and either no builtin or reserved
- * word or one of `INLINE_BUILTINS`. `printf` and `print` may have no `-v`.
+ * `SHELL_VARIABLES`, have no zsh redirection that bash reads otherwise
+ * (`zshRedirect`: `>! x`, `>>| x`), and its command word (past assignments
+ * and redirections) must be `PLAIN_COMMAND`, and either no builtin or
+ * reserved word or one of `INLINE_BUILTINS`.
  * @param {{ words: string[], raw: string[], sep: string }} seg
  */
 function inlineKeeps(seg) {
   if (seg.sep === '&') return false;
   if (seg.raw.some((w) => /[(){}]/.test(unquoted(w).replace(/\$\{[^}]*\}/g, '')))) return false;
+  if (seg.raw.some(zshRedirect)) return false;
   const raw = withoutRedirects(seg.raw, seg.raw);
-  const words = withoutRedirects(seg.words, seg.raw);
   const k = assignmentCount(raw);
   if (raw.slice(0, k).some((w) => SHELL_VARIABLES.has(/** @type {RegExpExecArray} */ (ASSIGNMENT.exec(w))[1]))) {
     return false;
   }
   if (k === raw.length) return true;
   const name = raw[k];
-  if (!PLAIN_COMMAND.test(name) || (SHELL_BUILTINS.has(name) && !INLINE_BUILTINS.has(name))) return false;
-  return !(['printf', 'print'].includes(name) && words.slice(k + 1).some((w) => /^-.*v/.test(w)));
+  return PLAIN_COMMAND.test(name) && (!SHELL_BUILTINS.has(name) || INLINE_BUILTINS.has(name));
 }
 
 /**
@@ -1056,9 +1078,9 @@ function inlineKeeps(seg) {
  *     plain word (`\.`, `"set"`, `$S`, `IFS+=:`, and `${W}a=1`, which the
  *     value would make an assignment), or that is a builtin or
  *     reserved word outside `INLINE_BUILTINS` (`set -a`, `. ./s.sh`,
- *     `2>/dev/null . ./s.sh`, `for IFS in :`, `then IFS=:`); and `printf` or
- *     `print` with `-v` (`printf -vW /b`): each can run the assignment
- *     elsewhere, or change state that sees it go;
+ *     `2>/dev/null . ./s.sh`, `for IFS in :`, `then IFS=:`, `printf -vW /b`);
+ *     and a zsh redirection (`>! x . ./s.sh`, `>>| x`): each can run the
+ *     assignment elsewhere, or change state that sees it go;
  *   - a read of `$?` or of a name of `SHELL_VARIABLES` (`$_`, `$LINENO`);
  *   - an assignment that can fail to run or runs in a subshell: one after
  *     `&&`, `||`, `|` or `&`, or one before `|` or `||`;
@@ -1131,7 +1153,9 @@ const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:@%+,-]*$/;
  * @param {string[]} names  the names that the segment assigns
  */
 function quotedReadsOnly(word, names) {
-  const quoted = [...word.matchAll(/\\.|'[^']*'|"((?:\\.|[^"\\])*)"/gs)].map((m) => m[1] ?? '').join(' ');
+  const quoted = [...word.matchAll(/\\.|\$'(?:\\.|[^\\'])*'|'[^']*'|"((?:\\.|[^"\\])*)"/gs)]
+    .map((m) => m[1] ?? '')
+    .join(' ');
   if (quoted.includes('`')) return false;
   return (quoted.match(/\$(\{[^}]*\}?|[A-Za-z_]\w*)?/g) ?? []).every((read) => {
     const m = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})$/.exec(read);
