@@ -18,7 +18,9 @@
 
 import Ajv2020, { _ } from 'ajv/dist/2020.js';
 import { isAbsolute, relative, sep } from 'path';
+import { didYouMean, suggest } from '../lib/suggest.js';
 import { isMapping, pointerToken } from './files.js';
+import BACKLOG_SCHEMA from './schemas/backlog.schema.json' with { type: 'json' };
 import FINDINGS_SCHEMA from './schemas/findings.schema.json' with { type: 'json' };
 import STATE_SCHEMA from './schemas/state.schema.json' with { type: 'json' };
 
@@ -90,6 +92,25 @@ function errorPath(error) {
     error.params.propertyName ??
     error.propertyName;
   return property === undefined ? error.instancePath : `${error.instancePath}/${pointerToken(property)}`;
+}
+
+/** The stage names that `bl` calls (steps.md, D-80): the `bl.` keys of the `Stages` schema. */
+const STAGE_NAMES = Object.keys(BACKLOG_SCHEMA.$defs.Stages.properties);
+
+/**
+ * The message of an ajv error. An unknown `bl.` name under `plugin_registry.stages`
+ * also names the closest stage names that `bl` calls (steps.md, "Stage names", D-79).
+ */
+function errorMessage(error) {
+  const message = error.message ?? '';
+  const name = error.params.additionalProperty;
+  const unknownStage =
+    error.keyword === 'additionalProperties' &&
+    error.instancePath.endsWith('/plugin_registry/stages') &&
+    name?.startsWith('bl.');
+  return unknownStage
+    ? `${message}: '${name}' is not a stage that bl calls.${didYouMean(suggest(name, STAGE_NAMES))}`
+    : message;
 }
 
 /**
@@ -264,7 +285,7 @@ export function shapeChecker(shipped = []) {
         const faults = (validate.errors ?? []).map((error) => ({
           ...attribute(errorPath(error), layers),
           rule: error.keyword,
-          message: error.message ?? '',
+          message: errorMessage(error),
         }));
         const cel = recorded.map(({ path, expr, type }) => ({ ...attribute(path, layers), expr, type }));
         return { faults, cel };

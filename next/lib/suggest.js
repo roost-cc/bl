@@ -24,3 +24,11 @@ export function suggest(word, names) {
   const best = Math.min(...scored.map(({ d }) => d));
   return best > MAX_DISTANCE ? [] : scored.filter(({ d }) => d === best).map(({ name }) => name);
 }
+
+/**
+ * The sentence that offers `names`, as `suggest` gives them: empty for none.
+ * @param {readonly string[]} names
+ * @returns {string}  for example ` Did you mean 'last' or 'list'?`
+ */
+export const didYouMean = (names) =>
+  names.length === 0 ? '' : ` Did you mean ${names.map((n) => `'${n}'`).join(' or ')}?`;

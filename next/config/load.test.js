@@ -545,15 +545,25 @@ test('a none kind: a CEL string that does not compile, or types to string, is a 
 test('each refused plugin_registry or language is one fault with its file and path (F-140 D2)', () => {
   const TOP = 'color_scheme: mocha\nlanguage: en\n';
   const additional = (at) => `${at}: additionalProperties: must NOT have additional properties`;
+  const unknownStage = (at, name, close) =>
+    `${additional(at)}: '${name}' is not a stage that bl calls.${close === '' ? '' : ` Did you mean ${close}?`}`;
   const rows = [
-    // An unknown bl. stage, at the top level and in a repo entry.
+    // An unknown bl. stage, at the top level and in a repo entry, names the closest stages (D-79, F-145 S-1901).
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { bl.precheckout: none } }\n`,
-      [additional('backlog.yaml: /plugin_registry/stages/bl.precheckout')],
+      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.precheckout', 'bl.precheckout', "'bl.pre-checkout'")],
     ],
     [
       `${TOP}repos: { utop: { plugin_registry: { stages: { bl.tests: none } } } }\n`,
-      [additional('backlog.yaml: /repos/utop/plugin_registry/stages/bl.tests')],
+      [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/bl.tests', 'bl.tests', "'bl.test'")],
+    ],
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { bl.lnit: none } }\n`,
+      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.lnit', 'bl.lnit', "'bl.lint'")],
+    ],
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { bl.deploy: none } }\n`,
+      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.deploy', 'bl.deploy', '')],
     ],
     // A key of plugin_registry other than the three sections.
     [

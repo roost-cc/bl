@@ -23,7 +23,7 @@ import { COMMAND_ARGS, addArgs, addOpArgs } from './args.js';
 import { ENTRY_RECORD_SCHEMA, entryArgs, entryOp } from './entry.js';
 import { commandView, markdownForm, matchOf } from './output.js';
 import { colorScheme, refusedFormats } from './style.js';
-import { suggest } from '../lib/suggest.js';
+import { didYouMean, suggest } from '../lib/suggest.js';
 import { viewEnvironment } from './view-cel.js';
 
 /** @typedef {import('../config/files.js').Fault} Fault */
@@ -203,9 +203,6 @@ function colorSchemeFaults(config) {
     message: `'${format}' is not a util.styleText format`,
   }));
 }
-
-/** ` Did you mean 'a' or 'b'?`, or nothing with no names. */
-const didYouMean = (names) => (names.length === 0 ? '' : ` Did you mean ${names.map((n) => `'${n}'`).join(' or ')}?`);
 
 /** @returns {Exit} */
 const usageError = (text) => ({ status: 2, stdout: '', stderr: text });
