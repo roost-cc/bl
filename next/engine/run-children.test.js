@@ -385,6 +385,17 @@ test('run_children_fails_after_lock_release_during_classification: a child lock 
     }
     return count;
   })();
+  // Whether childStates is on the stack. A stack holds 10 frames by default; the deepest reads of
+  // childStates are further down, so the check reads the whole stack.
+  const inChildStates = () => {
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = Infinity;
+    try {
+      return new Error().stack?.includes('childStates') ?? false;
+    } finally {
+      Error.stackTraceLimit = limit;
+    }
+  };
   for (let at = 0; at < reads; at++) {
     await t.test(`released before file read ${at} of ${reads}`, async () => {
       const lock = holdLock(lockPath);
@@ -393,7 +404,7 @@ test('run_children_fails_after_lock_release_during_classification: a child lock 
       const config = {
         ...ctx.config,
         file: (/** @type {any[]} */ ...args) => {
-          if (new Error().stack?.includes('childStates') && inside++ === at) lock.release();
+          if (inChildStates() && inside++ === at) lock.release();
           return file(...args);
         },
       };
