@@ -1174,7 +1174,7 @@ export function prefixEnv(command) {
     const assigns = raw.slice(0, k);
     const names = assigns.map((w) => /** @type {RegExpExecArray} */ (ASSIGNMENT.exec(w))[1]);
     if (assigns.some((w) => !ENV_ASSIGNMENT.test(unquoted(w)) || !quotedReadsOnly(w, names))) return null;
-    if (!/^[A-Za-z0-9_./+-]+$/.test(raw[k]) || SHELL_BUILTINS.has(raw[k])) return null;
+    if (!PLAIN_COMMAND.test(raw[k]) || SHELL_BUILTINS.has(raw[k])) return null;
     edits.push({ from: /** @type {number} */ (seg.start), to: /** @type {number} */ (seg.start), text: 'env ' });
   }
   return edits.length === 0 ? null : spliced(command, edits);
