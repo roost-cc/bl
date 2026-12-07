@@ -148,8 +148,9 @@ const REDIRECT = /^(\d*(>>|>\||>&|>|<<<|<&|<)|&>>|&>)/;
  * none).
  *
  * Also reports every command substitution (`$(` or a backtick outside single
- * quotes) and every `$NAME` / `${NAME}` reference (and `$?`, as the name `?`) outside single quotes, with
- * the index of the segment it occurs in, the offsets of its `$` (`at`) and
+ * quotes) and every `$NAME` / `${NAME}` reference (and `$?`, as the name
+ * `?`) outside single quotes, with the index of the segment it occurs in, the
+ * offsets of its `$` (`at`) and
  * just past its end (`end`, past the `}` of `${NAME}`), and `plain`: true for
  * a `$NAME` or `${NAME}` that its value can replace as it is.
  *
@@ -992,14 +993,21 @@ function readStandsApart(command, { at, end }) {
 const INLINE_BUILTINS = new Set(['cd', 'echo', 'printf', 'print', 'pwd', 'test', '[', 'true', 'false', ':']);
 
 /**
- * The word in a command's place in `seg`, past grouping, reserved words
- * (`then`, `do`, `!`) and assignments; undefined when there is none.
+ * The reserved words of zsh that declare variables: bash has them as
+ * builtins, and `inlineVariables` reads them as builtins.
+ */
+const DECLARATIONS = new Set(['declare', 'export', 'float', 'integer', 'local', 'readonly', 'typeset']);
+
+/**
+ * The source text of the words of `seg` past grouping and the reserved words
+ * that are no declaration (`then`, `do`, `!`): its assignments, then the word
+ * in a command's place.
  * @param {{ raw: string[] }} seg
  */
-function commandName({ raw }) {
+function commandHead({ raw }) {
   let k = 0;
-  while (k < raw.length && (raw[k] === '(' || SHELL_RESERVED_WORDS.has(raw[k]))) k++;
-  return raw[k + assignmentCount(raw.slice(k))];
+  while (k < raw.length && (raw[k] === '(' || (SHELL_RESERVED_WORDS.has(raw[k]) && !DECLARATIONS.has(raw[k])))) k++;
+  return raw.slice(k);
 }
 
 /**
@@ -1013,9 +1021,10 @@ function commandName({ raw }) {
  *   - a command with a heredoc: the dropped text can hold its body
  *     (`cat <<EOF >out; W=/a\nbody\nEOF\n…`);
  *   - a command that runs a builtin that is not in `INLINE_BUILTINS`
- *     (`set -a`, `. ./s.sh`), that assigns a name of `SHELL_VARIABLES`
- *     (`IFS=:`), or that reads `$?` or a name of `SHELL_VARIABLES` (`$_`,
- *     `$LINENO`): each can see that the assignment is gone;
+ *     (`set -a`, `. ./s.sh`, `declare -p`), that assigns a name of
+ *     `SHELL_VARIABLES` (`IFS=:`, `then IFS=:`), or that reads `$?` or a
+ *     name of `SHELL_VARIABLES` (`$_`, `$LINENO`): each can see that the
+ *     assignment is gone;
  *   - an assignment in a group, a compound command, a function body or a
  *     process substitution, or in a segment after one: a segment up to it
  *     starts with a reserved word (`SHELL_RESERVED_WORDS`: `{`, `if`, `then`,
@@ -1058,10 +1067,10 @@ export function inlineVariables(command, env) {
   if (targets.length === 0 || hasHeredoc(segments)) return null;
   // Shell state that sees the assignment go: a builtin, a variable of the shell, `$?`.
   for (const seg of segments) {
-    const name = commandName(seg);
-    if (name !== undefined && SHELL_BUILTINS.has(name) && !INLINE_BUILTINS.has(name)) return null;
-    const { raw } = commandWords(seg);
-    if (raw.slice(0, assignmentCount(raw)).some((w) => SHELL_VARIABLES.has(ASSIGNMENT.exec(w)?.[1] ?? ''))) return null;
+    const raw = commandHead(seg);
+    const k = assignmentCount(raw);
+    if (k < raw.length && SHELL_BUILTINS.has(raw[k]) && !INLINE_BUILTINS.has(raw[k])) return null;
+    if (raw.slice(0, k).some((w) => SHELL_VARIABLES.has(ASSIGNMENT.exec(w)?.[1] ?? ''))) return null;
   }
   if (refs.some((r) => r.name === '?' || SHELL_VARIABLES.has(r.name))) return null;
   // A word that opens or closes a group, a function body or a process substitution (`${…}` is none).
@@ -1180,8 +1189,9 @@ const REWRITES = Object.freeze([
  * session's environment), then `env` (`prefixEnv`), then cd-then-git
  * (`rewriteCdGit`): each one when the command so far breaks its rule. A
  * rewrite that gives null, or a command that the parser cannot read, leaves
- * the command as it is, and its rule denies it. The rules then check the command that the rewrites give. Each rule
- * the command breaks gives its partial `guard-<rule>`, rendered with
+ * the command as it is, and its rule denies it. The rules then check the
+ * command that the rewrites give. Each rule the command breaks gives its
+ * partial `guard-<rule>`, rendered with
  * `roost_dir` (the backlog's parent) and `backlog_dir` as shell words; a rule
  * with no partial is left out. With a message left the command is
  * denied. Else a rewritten command goes back as `updatedInput`, the other

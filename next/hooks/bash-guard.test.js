@@ -593,6 +593,16 @@ const INLINE_CASES = [
   ['W=/a; command . ./s.sh; ls $W', null],
   ['W=/a; if true; then set -a; fi; ls $W', null],
   ["IFS=:; P=a:b; printf '%s\\n' $P", null],
+  // an assignment past a reserved word, and a declaration, which zsh reads as a reserved word
+  ...[
+    'if true; then IFS=:; fi',
+    '! IFS=:',
+    'for x in 1; do IFS=:; done',
+    'export IFS=:',
+    'local IFS=:',
+    'typeset IFS=:',
+  ].map((state) => [`P=a:b; ${state}; printf '%s\\n' $P`, null]),
+  ['W=/a; declare -p; ls $W', null], // bash prints W
   ['false; W=/a; echo $? $W', null],
   ['false; W=/a; echo ${?} $W', null],
   ['echo x; W=/a; echo $_ $W', null],
