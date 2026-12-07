@@ -89,15 +89,18 @@ function named(ctx, text) {
 /**
  * The findings of the items that `ids` name (D-621): each item's checks, and
  * the graph rules of the entries of each (`checkGraphs` with no changed
- * file). An id that names no item is a `no-item` finding. A graph file that
- * fails its schema is an error that names it (`parseGraph`).
+ * file). An id that names no item is a `no-item` finding. An item that two
+ * ids name (`S-3 s3`) is checked once. A graph file that fails its schema is
+ * an error that names it (`parseGraph`).
  * @param {StoreContext} ctx
  * @param {string[]} ids  item ids in any form `parseId` reads
  * @returns {Finding[]}
  */
 export function itemFindings(ctx, ids) {
-  const found = ids.map((text) => named(ctx, text));
-  const items = found.flatMap((result) => ('item' in result ? [result.item] : []));
+  const found = [...new Set(ids)].map((text) => named(ctx, text));
+  const items = [
+    ...new Map(found.flatMap((result) => ('item' in result ? [[result.item.id, result.item]] : []))).values(),
+  ];
   const exists = existsIn(listItems(ctx));
   const graphCtx = { ...ctx, statusOf: statusOnDisk(ctx) };
   return [

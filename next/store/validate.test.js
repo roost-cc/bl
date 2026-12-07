@@ -84,6 +84,16 @@ test('itemFindings gives only the findings of the named items and of their graph
   assert.deepEqual(itemFindings(ctx, ['F-1']), []);
 });
 
+test('itemFindings checks an item that two ids name once, and gives one no-item for an id named twice', async () => {
+  const ctx = await backlog();
+  breakBacklog(ctx);
+  assert.deepEqual(brief(itemFindings(ctx, ['S-3', 's3', 'S-7', 'S-7'])), [
+    ['S-7', 'stories', 'no-item'],
+    ['S-3', 'log.jsonl', 'no-item'],
+    ['S-3', 'graphs/containment.json', 'closed-parent'],
+  ]);
+});
+
 test('itemFindings gives no-item for an id that names no item, and for a text that is no id', async () => {
   const ctx = await backlog();
   assert.deepEqual(itemFindings(ctx, ['S-9', 'X-1']), [
