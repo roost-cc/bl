@@ -166,7 +166,7 @@ test('the headless settings hold one PreToolUse hook for Bash, which runs node o
 
 // F-154 D7 and Decision A5: the guard runs per headless session, from --settings, with its
 // messages in the backlog's partials guard-<rule>; nothing is written under ~/.claude/.
-test("a headless session's guard hook denies cd x && git status with guard-cd-git, and allows it with no partial", async () => {
+test("a headless session's guard hook rewrites cd x && git status to git -C, and denies another cd-git shape with guard-cd-git", async () => {
   const s = setup();
   const home = mkTempDir('bl-claude-home-');
   const run = { ...s.run, profile: { ...s.run.profile, env: { ...s.run.profile.env, HOME: home } } };
@@ -176,18 +176,29 @@ test("a headless session's guard hook denies cd x && git status with guard-cd-gi
   const [{ matcher, hooks }] = settings.hooks.PreToolUse;
   assert.equal(matcher, 'Bash');
   // Claude Code runs the hook's command through a shell, in the session's environment.
-  const hook = () =>
+  const hook = (/** @type {string} */ command) =>
     spawnSyncFiles('sh', ['-c', hooks[0].command], {
-      input: JSON.stringify({ tool_name: 'Bash', cwd: s.cwd, tool_input: { command: 'cd x && git status' } }),
+      input: JSON.stringify({ tool_name: 'Bash', cwd: s.cwd, tool_input: { command } }),
       encoding: 'utf8',
       env: { ...call.env, XDG_CONFIG_HOME: join(home, 'xdg') },
       stdio: 'pipe',
     });
-  const allowed = hook();
+  const rewrite = {
+    hookEventName: 'PreToolUse',
+    updatedInput: { command: `git -C ${shellWord(join(s.cwd, 'x'))} status` },
+  };
+  const rewritten = () => {
+    const r = hook('cd x && git status');
+    assert.deepEqual([r.status, r.stderr], [0, '']);
+    assert.deepEqual(JSON.parse(String(r.stdout)).hookSpecificOutput, rewrite);
+  };
+  rewritten();
+  const allowed = hook('cd x && git status && npm test');
   assert.deepEqual([allowed.status, allowed.stdout, allowed.stderr], [0, '', '']);
   mkdirSync(join(s.backlog, 'config', 'partials'), { recursive: true });
   writeFileSync(join(s.backlog, 'config', 'partials', 'guard-cd-git.mustache'), 'Use git -C {{backlog_dir}}.\n');
-  const denied = hook();
+  rewritten();
+  const denied = hook('cd x && git status && npm test');
   assert.equal(denied.status, 0);
   assert.deepEqual(JSON.parse(String(denied.stdout)).hookSpecificOutput, {
     hookEventName: 'PreToolUse',

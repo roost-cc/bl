@@ -11,6 +11,7 @@ import { git } from '../test/helpers/git.js';
 import { replayEnv } from '../test/helpers/replay.js';
 import { sendUsr2 } from '../test/helpers/sigusr2.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { assertWoke } from '../test/helpers/woke.js';
 import { BURST_MS, waitForWake } from './wake.js';
 
 /** A replay script with the top-level `capacity` text `capacity`. */
@@ -44,6 +45,10 @@ function backlog(minutes = 15, more = []) {
   const ctx = engineBacklog({}, 'repos: {}\n', undefined, { 'config/agents.yaml': agents });
   return { ...ctx, flowSet: { ...ctx.flowSet, gateRecheckMinutes: minutes } };
 }
+
+/** The time of the timer (gate_recheck_minutes) of `ctx`, in ms. */
+const timerMs = (/** @type {{ flowSet: { gateRecheckMinutes: number } }} */ ctx) =>
+  ctx.flowSet.gateRecheckMinutes * 60_000;
 
 const commit = (/** @type {{ backlogDir: string }} */ ctx) =>
   git(ctx.backlogDir, 'commit', '-q', '--allow-empty', '-m', 'a commit');
@@ -97,9 +102,7 @@ test('SIGUSR2 wakes it, and its listener is removed', async () => {
   const before = usr2();
   const wake = timed(waitForWake(ctx, { failing: PLAIN }));
   sendUsr2();
-  const { source, ms } = await wake;
-  assert.equal(source, 'signal');
-  assert.ok(ms < AT_ONCE_MS, `woke after ${ms} ms`);
+  assertWoke(await wake, 'signal', timerMs(ctx));
   assert.equal(usr2(), before);
 });
 
@@ -112,9 +115,7 @@ test('a child promise that settles wakes it with child, and its watchers are rem
     const child = new Promise((resolve, reject) => (end = settle === 'resolve' ? resolve : reject));
     const wake = timed(waitForWake(ctx, { failing: [], child }));
     setTimeout(() => end(new Error('ended')), 50);
-    const { source, ms } = await wake;
-    assert.equal(source, 'child', settle);
-    assert.ok(ms < AT_ONCE_MS, `${settle}: woke after ${ms} ms`);
+    assertWoke(await wake, 'child', timerMs(ctx), settle);
     // The reflog watcher and the timer keep no handle open either: the test file ends.
     assert.equal(usr2(), before, `${settle}: the SIGUSR2 listener is removed`);
   }
@@ -126,9 +127,7 @@ test('open, checked after the watchers start, wakes it at once when it gives tru
   /** @type {number[]} the SIGUSR2 listeners when open runs */
   const seen = [];
   const open = async () => (seen.push(usr2()), true);
-  const { source, ms } = await timed(waitForWake(ctx, { failing: PLAIN, open }));
-  assert.equal(source, 'recheck');
-  assert.ok(ms < AT_ONCE_MS, `woke after ${ms} ms`);
+  assertWoke(await timed(waitForWake(ctx, { failing: PLAIN, open })), 'recheck', timerMs(ctx));
   assert.deepEqual(seen, [before + 1], 'the signal listener is on before open runs');
   assert.equal(usr2(), before);
 });
@@ -148,31 +147,25 @@ test('a capacity reset that passes while open runs still wakes it at once', asyn
 test('wake_capacity_becomes_available_after_open: a profile that gets capacity while open runs wakes it at once', async () => {
   const NONE = 'capacity: { available: false, resets_at: null }\nentries: []\n';
   const script = capacityScript('{ available: false, resets_at: null }');
-  const ctx = backlog(undefined, [`switch: { adapter: replay, env: { REPLAY_SCRIPT: '${script}' } }`]);
-  // A case that expects the timer takes a short one (600 ms), so it does not wait LONG_MINUTES.
-  const timerOf = (/** @type {string} */ expected) => (expected === 'timer' ? 0.01 : LONG_MINUTES);
-  for (const [what, names, gets, expected] of /** @type {const} */ ([
-    ['one profile', ['switch'], true, 'capacity'],
-    ['a mixed list with another profile that has no capacity', ['never', 'switch'], true, 'capacity'],
-    ['a profile that stays without capacity', ['switch'], false, 'timer'],
-    ['a profile that had capacity before open too', ['free'], false, 'timer'],
+  const base = backlog(15, [`switch: { adapter: replay, env: { REPLAY_SCRIPT: '${script}' } }`]);
+  // The timer: LONG_MINUTES (6 s), which a capacity wake must come well before, or 600 ms, which wins.
+  for (const [what, names, gets, minutes, expected] of /** @type {const} */ ([
+    ['one profile', ['switch'], true, LONG_MINUTES, 'capacity'],
+    ['a mixed list with another profile that has no capacity', ['never', 'switch'], true, LONG_MINUTES, 'capacity'],
+    ['a profile that stays without capacity', ['switch'], false, 0.01, 'timer'],
+    ['a profile that had capacity before open too', ['free'], false, 0.01, 'timer'],
   ])) {
+    const ctx = { ...base, flowSet: { ...base.flowSet, gateRecheckMinutes: minutes } };
     writeFileSync(script, NONE);
     // open checks the gate, then the profile gets capacity, before open returns.
     const open = async () => {
       if (gets) writeFileSync(script, NONE.replace('available: false', 'available: true'));
       return false;
     };
-    const { source, ms } = await withEnv(replayEnv(script), () =>
-      timed(
-        waitForWake(
-          { ...ctx, flowSet: { ...ctx.flowSet, gateRecheckMinutes: timerOf(expected) } },
-          { failing: CAPACITY, agents: names, open },
-        ),
-      ),
+    const woke = await withEnv(replayEnv(script), () =>
+      timed(waitForWake(ctx, { failing: CAPACITY, agents: names, open })),
     );
-    assert.equal(source, expected, what);
-    if (expected === 'capacity') assert.ok(ms < AT_ONCE_MS, `${what}: woke after ${ms} ms`);
+    assertWoke(woke, expected, timerMs(ctx), what);
   }
 });
 

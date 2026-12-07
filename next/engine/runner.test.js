@@ -26,6 +26,7 @@ import { blSign, editDocument, keyPair, signingBacklog } from '../test/helpers/s
 import { recordingWake, suspending } from '../test/helpers/suspending.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
+import { assertWoke } from '../test/helpers/woke.js';
 import { readRunState } from './run-state.js';
 import { FlowCrash, runFlow } from './runner.js';
 import { BURST_MS, waitForWake } from './wake.js';
@@ -1776,25 +1777,40 @@ test('SIGUSR2 to a process whose step is running does not end it', async () => {
 });
 
 test('SIGUSR2 wakes a suspended process, and so does gate_recheck_minutes, with no commit and no signal', async (t) => {
-  for (const [how, minutes, poke] of [
-    ['SIGUSR2', 15, sendUsr2],
-    // 0.001 minutes is 60 ms: the margin to BURST_MS holds under the suite's parallel load.
-    ['the timer', 0.001, () => {}],
+  for (const [how, minutes, poke, expected] of [
+    ['SIGUSR2', 15, sendUsr2, 'signal'],
+    ['the timer', 0.02, () => {}, 'timer'],
   ]) {
     const base = backlog();
     const ctx = { ...base, flowSet: { ...base.flowSet, gateRecheckMinutes: minutes } };
     const { id, task } = await storyWithTask(ctx);
     const { catalogue } = fakeSteps();
-    const run = suspending(t, ctx, { id, resume: true, catalogue });
-    await until('the suspend', () => run.lines().some((line) => line.startsWith(`${id}: suspended`)));
-    closeTaskUncommitted(ctx, task);
-    const at = Date.now();
+    /** @type {{ source: unknown, ms: number }[]} each wake, and its time after the poke */
+    const wakes = [];
+    let closed = false;
+    let at = 0;
+    // The task closes just after the wake's own check (open) found it open, so the recheck
+    // source cannot win: only the poke wakes the process.
+    const wake = async (/** @type {any} */ c, /** @type {any} */ suspend) => {
+      const open = async () => {
+        const opened = await suspend.open();
+        if (!closed) closeTaskUncommitted(ctx, task);
+        closed = true;
+        return opened;
+      };
+      const source = await waitForWake(c, { ...suspend, open });
+      wakes.push({ source, ms: Date.now() - at });
+      return source;
+    };
+    const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
+    await until('the task closes', () => closed);
+    at = Date.now();
     /** @type {() => void} */ (poke)();
     const result = await run.pending;
-    const ms = Date.now() - at;
     t.mock.restoreAll();
     assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' }, how);
-    assert.ok(ms < BURST_MS, `${how}: woke after ${ms} ms`);
+    assert.equal(wakes.length, 1, how);
+    assertWoke(wakes[0], String(expected), Number(minutes) * 60_000, String(how));
   }
 });
 

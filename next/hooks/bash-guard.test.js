@@ -10,11 +10,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RULES, checkCommand, commitTakesWholeIndex, runHook } from './bash-guard.js';
+import { RULES, checkCommand, commitTakesWholeIndex, rewriteCdGit, runHook } from './bash-guard.js';
 import { spawnSyncFiles } from '../lib/child-stdio.js';
 import { shellWord } from '../lib/shell-word.js';
 import { withEnv } from '../test/helpers/env.js';
-import { git, initRepo } from '../test/helpers/git.js';
+import { commitFile, git, initRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
 const HOOK = fileURLToPath(new URL('./bash-guard.js', import.meta.url));
@@ -41,18 +41,19 @@ const CASES = [
   ['docker container stop synapse-s650', ['docker']],
   ['docker run --rm -d --name comms-proto node:22', ['docker']],
   ['curl -s localhost && docker start x', ['docker']],
+  ['docker exec -i x sh <<< "ls"', ['docker']], // a here-string, not a heredoc
   ['( for x in a b; do echo $x; done )', ['shell-construct']],
   [`cd ${W} && NODE_ENV=test node --test`, ['cd', 'env-prefix']],
-  // --- denied: cd before git or a search tool (today's two grep hooks) ---
+  // --- denied: cd before git (rewritten by runHook where it can be), or before a search tool ---
   [`cd ${W} && git status`, ['cd-git']],
   [`cd ${W}; git log -1`, ['cd-git']],
   [`cd ${W}\ngit diff`, ['cd-git']],
   [`ls; cd ${W} && git status`, ['cd-git']],
-  [`cd ${W} && rg foo`, ['cd-search']],
-  [`cd ${W}; fdfind x`, ['cd-search']],
-  [`cd ${W}\nls -la`, ['cd-search']],
-  ...['fd', 'ast-grep', 'grep', 'find', 'ack'].map((tool) => [`cd ${W} && ${tool} x`, ['cd-search']]),
-  [`cd ${W} && git status && cd /tmp && rg x && cd /y && npm test`, ['cd', 'cd-git', 'cd-search']],
+  [`cd ${W} && rg foo`, ['cd']],
+  [`cd ${W}; fdfind x`, ['cd']],
+  [`cd ${W}\nls -la`, ['cd']],
+  ...['fd', 'ast-grep', 'grep', 'find', 'ack'].map((tool) => [`cd ${W} && ${tool} x`, ['cd']]),
+  [`cd ${W} && git status && cd /tmp && rg x && cd /y && npm test`, ['cd', 'cd-git']],
 
   // --- allowed: legitimate commands must pass untouched ---
   ['env NODE_ENV=test NODE_NO_WARNINGS=1 node --test t.js', []],
@@ -189,7 +190,7 @@ const WRAPPED_CASES = [
   ['A=1 git commit -m x', IN_BACKLOG, ['env-prefix', 'backlog-commit']],
   [`cd ${BACKLOG} && env git commit -m x`, AT_BACKLOG, ['cd-git', 'backlog-commit']],
   [`cd ${BACKLOG} && command git status`, AT_BACKLOG, ['cd-git']],
-  [`cd ${W} && env rg x`, AT_BACKLOG, ['cd-search']],
+  [`cd ${W} && env rg x`, AT_BACKLOG, ['cd']],
   // A GIT_DIR of another repository, a lookup, and a wrapper option the guard cannot follow allow.
   ['env GIT_DIR=/tmp/other/.git git commit -m x', IN_BACKLOG, []],
   [`env GIT_DIR=${BACKLOG}/.git git commit -m x -- a.md`, AT_BACKLOG, []],
@@ -274,8 +275,8 @@ const ENV_CASES = [
   ]),
   [`cd /tmp && env -C ${BACKLOG} git status`, AT_TMP, ['cd-git']],
   ["cd /tmp && env -S 'git status'", AT_TMP, ['cd-git']],
-  ["cd /tmp && env -S 'rg x'", AT_TMP, ['cd-search']],
-  ['cd /tmp && env -C /x rg x', AT_TMP, ['cd-search']],
+  ["cd /tmp && env -S 'rg x'", AT_TMP, ['cd']],
+  ['cd /tmp && env -C /x rg x', AT_TMP, ['cd']],
   // An env option the guard does not know, or one with no value, allows.
   ['env --frob git commit -m x', IN_BACKLOG, []],
   ['env -x git commit -m x', IN_BACKLOG, []],
@@ -312,6 +313,180 @@ for (const [cmd, where, expected] of ENV_CASES) {
 
 test('checkCommand follows a cd into the backlog: the cd-git rule and the backlog-commit rule', () => {
   assert.deepEqual(checkCommand('cd /r/backlog && git commit -m x', AT_BACKLOG), ['cd-git', 'backlog-commit']);
+});
+
+// S-1870: `cd <dir>` and then only git commands becomes `git -C <abs-dir> …`; any other shape gives null.
+// [command, cwd, expected]
+const REWRITE_CASES = [
+  [`cd ${W} && git status`, '/tmp', `git -C ${W} status`],
+  [`cd ${W}; git log -1`, '/tmp', `git -C ${W} log -1`],
+  [`cd ${W}\ngit diff`, '/tmp', `git -C ${W} diff`],
+  [
+    `cd ${W} && git add a.md && git commit -m "x y" -- a.md`,
+    '/tmp',
+    `git -C ${W} add a.md && git -C ${W} commit -m "x y" -- a.md`,
+  ],
+  [`cd ${W} && git log --oneline | head -5`, '/tmp', `git -C ${W} log --oneline | head -5`],
+  // A git command after a pipe runs in <dir> too.
+  [`cd ${W} && git diff | git apply`, '/tmp', `git -C ${W} diff | git -C ${W} apply`],
+  [`cd ${W} && git status |& git log`, '/tmp', `git -C ${W} status |& git -C ${W} log`],
+  [`cd ${W} && git log | head | git apply`, '/tmp', `git -C ${W} log | head | git -C ${W} apply`],
+  [`cd ${W} && git log |`, '/tmp', null], // an empty pipe tail
+  // After a pipe, only a filter with short options only stays: any other command would open its files in the wrong directory.
+  ...['head -5', 'head -n5 -q', 'tail -n3', 'wc -l', 'cat', 'uniq -c', 'cat -', 'head -5 2>&1'].flatMap((filter) => [
+    [`cd ${W} && git log | ${filter}`, '/tmp', `git -C ${W} log | ${filter}`],
+    [`cd ${W} && git log |& ${filter}`, '/tmp', `git -C ${W} log |& ${filter}`],
+  ]),
+  ...[
+    'xargs rm',
+    'xargs wc -l',
+    'tee out.txt',
+    'wc -l a.md',
+    "sh -c 'rm x'",
+    'sort',
+    'head -- a.md',
+    'wc --files0-from=list',
+    'wc --files0-from list',
+    // A --long option can name a file: `--files0-from -` reads file names from the pipe.
+    'wc --files0-from -',
+    'wc --files0 -',
+    'wc -l --files0-from -',
+    'head --lines=5',
+    'tail --pid 5',
+    'cat --number',
+    'head -n 5',
+  ].flatMap((tail) => [
+    [`cd ${W} && git ls-files -o | ${tail}`, '/tmp', null],
+    [`cd ${W} && git ls-files -o |& ${tail}`, '/tmp', null],
+  ]),
+  [`cd ${W} && git status || git stash list`, '/tmp', `git -C ${W} status || git -C ${W} stash list`],
+  [`cd ${W} && git status;`, '/tmp', `git -C ${W} status`],
+  [`cd ${W} && git status\n`, '/tmp', `git -C ${W} status`],
+  [`cd ${W} && git log 2>&1 > /tmp/out`, '/tmp', `git -C ${W} log 2>&1 > /tmp/out`],
+  [`cd ${W} && git log -1 <<< x`, '/tmp', `git -C ${W} log -1 <<< x`],
+  ['cd "/tmp/my dir" && git status', '/tmp', "git -C '/tmp/my dir' status"],
+  ['cd sub && git status', W, `git -C ${W}/sub status`],
+  // --- null: another shape, which the cd-git rule denies ---
+  [`cd ${W} && git status && npm test`, '/tmp', null],
+  [`ls; cd ${W} && git status`, '/tmp', null],
+  [`cd ${W} && git log $(echo x)`, '/tmp', null],
+  [`cd ${W} && git log \`x\``, '/tmp', null],
+  [`cd ${W} && git commit -F - <<'EOF'\nmsg\nEOF`, '/tmp', null],
+  [`cd ${W} && git status &`, '/tmp', null],
+  [`cd ${W} && git status &&`, '/tmp', null],
+  [`cd -P ${W} && git status`, '/tmp', null],
+  ['cd - && git status', '/tmp', null],
+  ['cd ~/x && git status', '/tmp', null],
+  ['cd $W && git status', '/tmp', null],
+  ['cd sub && git status', undefined, null],
+  [`cd ${W} && env git status`, '/tmp', null],
+  [`(cd ${W} && git status)`, '/tmp', null],
+  [`cd ${W} && git log | head && rg x`, '/tmp', null],
+  // A relative file that the shell, not git, opens: the dropped cd would have moved it.
+  [`cd ${W} && git log > out.txt`, '/tmp', null],
+  [`cd ${W} && git log | tee >out.txt`, '/tmp', null],
+  [`cd ${W} && git apply < p.diff`, '/tmp', null],
+  [`cd ${W} && git diff>p.diff`, '/tmp', null], // the shell splits the word at `>`
+  [`cd ${W} && git log -m "a > b"`, '/tmp', `git -C ${W} log -m "a > b"`], // a quoted `>` is text
+  // The dropped cd would have changed $PWD and $OLDPWD, which `~+` and `~-` expand to.
+  [`cd ${W} && git add "$PWD/a.md"`, '/tmp', null],
+  [`cd ${W} && git add $OLDPWD/a.md`, '/tmp', null],
+  // `$_` is the cd's last word, and a brace makes a word that starts with `~+` or `~-`.
+  ...[
+    '~+/a.md',
+    '~-/a.md',
+    '~+',
+    '~0/a.md',
+    'X=~+/a.md',
+    '{~+/a.md,b}',
+    '{b,~-/a.md}',
+    '"$_"',
+    '$_',
+    '${_}',
+    '${#PWD}',
+    '"${!OLDPWD}"',
+    '${DIRSTACK[0]}',
+    '$((PWD))',
+    '"$((_))"',
+    '$[PWD]',
+  ].flatMap((word) => [
+    [`cd ${W} && git add ${word}`, '/tmp', null],
+    [`cd ${W} && git status | git add ${word}`, '/tmp', null],
+  ]),
+  // `~` is the home directory in both, and a quoted or escaped `~+` is text.
+  ...['~/a.md', "'~+/a.md'", '\\~+/a.md'].map((word) => [
+    `cd ${W} && git add ${word}`,
+    '/tmp',
+    `git -C ${W} add ${word}`,
+  ]),
+  [`cd ${W};`, '/tmp', null],
+  // The shell expands an unquoted glob in its own directory, which the dropped cd would have moved.
+  ...['*.md', 'a?.md', '[ab].md', '"x"*.md', "'x'?.md"].flatMap((glob) => [
+    [`cd ${W} && git add ${glob}`, '/tmp', null],
+    [`cd ${W} && git rm -- ${glob}`, '/tmp', null],
+    [`cd ${W} && git checkout -- ${glob}`, '/tmp', null],
+    [`cd ${W} && git status | git add ${glob}`, '/tmp', null],
+    [`cd ${W} && git ls-files | head ${glob}`, '/tmp', null],
+  ]),
+  [`cd ${W} && git ls-files | xargs wc -l *.md`, '/tmp', null],
+  // A quoted or escaped glob is git's pathspec, read in <dir>; a brace expands to words, and $VAR is the same in both.
+  ...["'*.md'", '"a?.md"', '\\[ab\\].md', '{a,b}.md', '$X'].map((word) => [
+    `cd ${W} && git add ${word}`,
+    '/tmp',
+    `git -C ${W} add ${word}`,
+  ]),
+  // An unquoted glob or brace in <dir> expands; the rewrite would quote it.
+  ...['/tmp/w*', '/tmp/w?', '/tmp/[w]', '/tmp/{a,b}', 'w*'].map((dir) => [`cd ${dir} && git status`, '/tmp', null]),
+  ['cd "/tmp/w*" && git status', '/tmp', "git -C '/tmp/w*' status"], // a quoted glob is a literal name
+];
+
+for (const [cmd, cwd, expected] of REWRITE_CASES) {
+  test(`rewriteCdGit: ${JSON.stringify(cmd).slice(0, 80)} in ${cwd}`, () => {
+    assert.equal(rewriteCdGit(String(cmd), cwd ?? undefined), expected);
+  });
+}
+
+test('rewriteCdGit gives null for a command that is not a string', () => {
+  for (const command of [undefined, null, 1, {}])
+    assert.equal(rewriteCdGit(/** @type {any} */ (command), '/tmp'), null);
+});
+
+// The rewrite's invariant: the rewritten command reads and changes the same files as the original,
+// or there is no rewrite (null), and the cd-git rule denies the command.
+test('rewriteCdGit: the rewritten command does on disk what the original does', () => {
+  const tails = [
+    "git add '*.md' && git status --short", // a quoted glob is git's pathspec
+    'git diff | git apply -R --check && git status --short', // a git command after a pipe
+    'git ls-files | head -1',
+    'git status --short |& cat',
+    'git ls-files -z | wc -c --files0-from -', // wc opens the listed files: no rewrite
+  ];
+  for (const tail of tails) {
+    const original = `cd ../w && ${tail}`;
+    const [before, after] = [false, true].map((rewrite) => {
+      // <root>/w: a repo with a changed doc.md and a new new.md; <root>/session, where the command starts:
+      // secret.md and a doc.md of another size.
+      const root = mkTempDir('bl-bash-guard-disk-');
+      const w = join(root, 'w');
+      const session = join(root, 'session');
+      mkdirSync(w);
+      mkdirSync(session);
+      initRepo(w);
+      commitFile(w, 'doc.md', 'a\n', 'doc');
+      writeFileSync(join(w, 'doc.md'), 'b\n');
+      writeFileSync(join(w, 'new.md'), 'n\n');
+      initRepo(session);
+      writeFileSync(join(session, 'secret.md'), 's\n');
+      writeFileSync(join(session, 'doc.md'), 'session doc\n');
+      const command = rewrite ? rewriteCdGit(original, session) : original;
+      if (command === null) return null;
+      const r = spawnSyncFiles('bash', ['-c', command], { cwd: session, encoding: 'utf8', stdio: 'pipe' });
+      return [r.status, r.stdout, r.stderr, git(w, 'status', '--short'), git(session, 'status', '--short')];
+    });
+    assert.equal(before?.[0], 0, original);
+    if (tail.includes('--files0-from')) assert.equal(after, null, original);
+    else assert.deepEqual(after, before, original);
+  }
 });
 
 // Repository identity is the index a commit uses, read from disk, not where
@@ -409,8 +584,7 @@ test('commitTakesWholeIndex: options that take a value never count as a pathspec
 /** A command that breaks each rule, and nothing else. */
 const BREAKS = {
   cd: `cd ${W} && npm test`,
-  'cd-git': `cd ${W} && git status`,
-  'cd-search': `cd ${W} && rg y`,
+  'cd-git': `cd ${W} && git status && npm test`, // not only git, so not rewritten
   'env-prefix': 'NODE_ENV=test node --test',
   'shell-construct': 'echo $(date)',
   'backlog-commit': 'git commit -m x',
@@ -494,6 +668,67 @@ test('runHook allows a tool other than Bash, and a command that breaks no rule',
   assert.equal(reasonOf(b, `git -C ${b.backlog} status`), '');
 });
 
+/** `runHook` in process for the backlog `b` with the hook input `payload`; its `hookSpecificOutput`, or `''`. */
+function outputOf(b, payload) {
+  const out = withEnv({ XDG_CONFIG_HOME: b.xdg }, () =>
+    runHook(JSON.stringify(payload), { BL_BACKLOG_DIR: b.backlog }),
+  );
+  return out === '' ? '' : JSON.parse(out).hookSpecificOutput;
+}
+
+test('runHook rewrites cd-then-git with updatedInput and no decision', () => {
+  const payload = (b) => ({
+    tool_name: 'Bash',
+    cwd: b.backlog,
+    tool_input: { command: 'cd sub && git status', description: 'd', timeout: 5 },
+  });
+  const expected = (b) => ({
+    hookEventName: 'PreToolUse',
+    updatedInput: { command: `git -C ${b.backlog}/sub status`, description: 'd', timeout: 5 },
+  });
+  const b = guardBacklog();
+  assert.deepEqual(outputOf(b, payload(b)), expected(b));
+  const none = guardBacklog({ rules: RULES.filter((r) => r !== 'cd-git') });
+  assert.deepEqual(outputOf(none, payload(none)), expected(none));
+  // A git command after a pipe gets -C too, and a filter after a pipe stays.
+  const piped = {
+    tool_name: 'Bash',
+    cwd: b.backlog,
+    tool_input: { command: 'cd sub && git diff | git apply | head -5' },
+  };
+  const dir = `${b.backlog}/sub`;
+  assert.deepEqual(outputOf(b, piped), {
+    hookEventName: 'PreToolUse',
+    updatedInput: { command: `git -C ${dir} diff | git -C ${dir} apply | head -5` },
+  });
+});
+
+test('runHook: a command after a pipe that is no filter is not rewritten, and every rule it breaks denies it', () => {
+  const b = guardBacklog();
+  const message = (rules) => rules.map((r) => `${r}: in ${b.backlog} under ${b.roost}`).join('\n\n');
+  assert.equal(reasonOf(b, `cd ${W} && git log | docker exec x y`), message(['cd-git', 'docker']));
+  assert.equal(reasonOf(b, `cd ${W} && git ls-files -o | xargs rm`), message(['cd-git']));
+});
+
+test('runHook: a rule that the rewritten command breaks denies it', () => {
+  const b = guardBacklog();
+  const command = `cd ${b.backlog} && git commit -m x`;
+  assert.equal(reasonOf(b, command), `backlog-commit: in ${b.backlog} under ${b.roost}`);
+  // A git command after a pipe is checked in <dir> too.
+  const tail = `cd ${b.backlog} && git log | git commit -m x`;
+  assert.equal(reasonOf(b, tail, '/tmp'), `backlog-commit: in ${b.backlog} under ${b.roost}`);
+  const none = guardBacklog({ rules: RULES.filter((r) => r !== 'backlog-commit') });
+  const payload = {
+    tool_name: 'Bash',
+    cwd: none.backlog,
+    tool_input: { command: `cd ${none.backlog} && git commit -m x` },
+  };
+  assert.deepEqual(outputOf(none, payload), {
+    hookEventName: 'PreToolUse',
+    updatedInput: { command: `git -C ${none.backlog} commit -m x` },
+  });
+});
+
 // A command that a message names runs as written for any backlog path: both
 // paths are shell words (`next/lib/shell-word.test.js` reads them back).
 for (const name of ['queue', 'acme workspace', 'it$s', "o'brien", 'a;b&c', 'x$&y']) {
@@ -528,6 +763,11 @@ test('the script denies on its stdin with the partial, and allows a command that
   assert.equal(out.permissionDecisionReason, `cd-git: in ${b.backlog} under ${b.roost}`);
   const allowed = script(input('npm test', b.backlog), b);
   assert.deepEqual([allowed.status, allowed.stdout, allowed.stderr], [0, '', '']);
+  const rewritten = script(input(`cd ${W} && git status`, b.backlog), b);
+  assert.deepEqual([rewritten.status, rewritten.stderr], [0, '']);
+  assert.deepEqual(JSON.parse(rewritten.stdout), {
+    hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { command: `git -C ${W} status` } },
+  });
 });
 
 test('a bad stdin, no BL_BACKLOG_DIR or a throw allows, with one line on stderr', () => {
