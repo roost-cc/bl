@@ -14,6 +14,7 @@ import {
   celSelfTest,
   celTypeOf,
   fromCelValue,
+  sectionLiterals,
   statusLiterals,
   toCelValue,
   UNBOUND,
@@ -361,4 +362,21 @@ test('statusLiterals gives each literal that status is compared with by ==, != o
   // The item's status in each form; another value's status is not the item's.
   assert.deepEqual(literals('record.status == "g" || record["status"] in ["h"]'), ['g', 'h']);
   assert.deepEqual(literals('item("S-1").status == "i"'), []);
+});
+
+test('a comprehension variable named status, sections or record hides the item field of its name', () => {
+  const env = celEnvironment({ predicates: {} });
+  const status = (expr) => [...statusLiterals(env.parse(expr).ast)];
+  const sections = (expr) => [...sectionLiterals(env.parse(expr).ast)];
+  // Each case: the expression, then the literals the item's own status or sections give.
+  for (const [of, expr, want] of [
+    [status, 'children("story").exists(status, status.closed) && status == "a"', ['a']],
+    [status, '["x"].exists(status, status == "b")', []],
+    [status, 'children("story").exists(record, record.status == "c")', []],
+    [sections, 'children("story").exists(sections, has(sections.Nope)) && has(sections.Yes)', ['Yes']],
+    [sections, 'children("story").exists(record, record.checkboxes["Nope"].size() > 0)', []],
+    [sections, 'children("story").exists(c, record.sections["Yes"] != "")', ['Yes']],
+  ]) {
+    assert.deepEqual(/** @type {Function} */ (of)(expr), want, String(expr));
+  }
 });

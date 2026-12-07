@@ -171,6 +171,39 @@ test("a category of another type's findings schema is a fault", () => {
   assert.deepEqual(literalsOf(categoryFaults(shared, categories, flowSet)), []);
 });
 
+test('a category literal over filtered or indexed findings is checked, and a reused child variable takes its own type', () => {
+  const categories = new Map([
+    ['story', new Set(['Nit'])],
+    ['feature', new Set(['Blocker'])],
+  ]);
+  // Each condition of the feature flow, and the literals that are faults in it.
+  const cases = [
+    ['findings.filter(f, f.state == "open").exists(g, g.category == "Misspelled")', ['Misspelled']],
+    ['record.findings.filter(f, true).all(g, g.category != "Misspelled")', ['Misspelled']],
+    ['findings.size() == 0 || findings[0].category == "Misspelled"', ['Misspelled']],
+    ['findings.filter(f, true)[0]["category"] == "Misspelled"', ['Misspelled']],
+    ['findings.exists(f, f.category == "Blocker")', []],
+    // One variable name for two child types: each takes the type of its own list.
+    [
+      'children("feature").all(c, c.findings.all(f, f.category != "Blocker")) && children("story").all(c, c.findings.all(f, f.category != "Nit"))',
+      [],
+    ],
+    [
+      'children("feature").all(c, c.findings.all(f, f.category != "Nit")) && children("story").all(c, c.findings.all(f, f.category != "Blocker"))',
+      ['Nit', 'Blocker'],
+    ],
+    // A filtered or indexed children list keeps its type.
+    ['children("story").filter(c, c.closed).all(d, d.findings.all(f, f.category != "Blocker"))', ['Blocker']],
+    ['children("story")[0].findings.exists(f, f.category == "Blocker")', ['Blocker']],
+    // A variable of a list of other values hides `findings`: its category is no finding's.
+    ['attributes.tags.exists(findings, findings.exists(f, f.category == "x"))', []],
+  ];
+  for (const [condition, want] of cases) {
+    const { config, flowSet } = assertFlows({ feature: [/** @type {string} */ (condition)] });
+    assert.deepEqual(literalsOf(categoryFaults(config, categories, flowSet)), want, String(condition));
+  }
+});
+
 /**
  * Each kind: the array it reads, and each field of its items with a subschema
  * that gives the type the kind reads.
