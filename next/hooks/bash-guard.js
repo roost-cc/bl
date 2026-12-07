@@ -946,8 +946,10 @@ function spliced(text, edits) {
 
 /**
  * The values that read the same bare and quoted, in bash and in zsh:
- * `shellWord`'s safe set less `%`, `=` and `,`. zsh expands `=cmd` at the
- * start of a word, and a `,` inside a brace splits the brace.
+ * `shellWord`'s safe set less `%`, `=` and `,`. A written `%1` in a
+ * command's place is a job (`fg %1`), and in zsh an expanded one is not.
+ * zsh expands `=cmd` at the start of a word, and a `,` inside a brace splits
+ * the brace.
  */
 const LITERAL = /^[A-Za-z0-9_./:@+-]+$/;
 
