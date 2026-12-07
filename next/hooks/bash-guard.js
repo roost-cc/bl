@@ -1177,8 +1177,8 @@ const REWRITES = Object.freeze([
  * `REWRITES` in their order, variables (`inlineVariables`, with `env` as the
  * session's environment), then `env` (`prefixEnv`), then cd-then-git
  * (`rewriteCdGit`): each one when the command so far breaks its rule. A
- * rewrite that gives null leaves the command as it is, and its rule denies
- * it. The rules then check the command that the rewrites give. Each rule
+ * rewrite that gives null, or a command that the parser cannot read, leaves
+ * the command as it is, and its rule denies it. The rules then check the command that the rewrites give. Each rule
  * the command breaks gives its partial `guard-<rule>`, rendered with
  * `roost_dir` (the backlog's parent) and `backlog_dir` as shell words; a rule
  * with no partial is left out. With a message left the command is
@@ -1199,7 +1199,10 @@ export function runHook(input, env = process.env) {
   const cwd = typeof payload.cwd === 'string' ? payload.cwd : undefined;
   let current = command;
   for (const [rule, rewrite] of REWRITES) {
-    if (checkCommand(current, { backlogDir, cwd }).includes(rule)) current = rewrite(current, { cwd, env }) ?? current;
+    if (!checkCommand(current, { backlogDir, cwd }).includes(rule)) continue;
+    const next = rewrite(current, { cwd, env });
+    // `checkCommand` passes a command that the parser cannot read, so such a rewrite is never kept.
+    if (next !== null && parseShell(next)) current = next;
   }
   const rules = checkCommand(current, { backlogDir, cwd });
   const rewritten = current === command ? null : current;

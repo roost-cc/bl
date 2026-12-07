@@ -1019,6 +1019,14 @@ test("runHook: a rule that the rewritten command still breaks denies it, with on
   for (const [command, rule] of denied) assert.equal(reasonOf(b, command), message(rule), command);
 });
 
+// A rewrite that gave a command the parser cannot read would pass every rule on the recheck (review 2026-12-07).
+test('runHook denies a command whose rewrite the parser cannot read', () => {
+  const b = guardBacklog();
+  const message = (rules) => rules.map((r) => `${r}: in ${b.backlog} under ${b.roost}`).join('\n\n');
+  const command = `cat <<EOF; W=/a\nbody\nEOF\necho $W; git -C ${b.backlog} commit -m x; docker rm c`;
+  assert.equal(reasonOf(b, command), message(['shell-construct', 'backlog-commit', 'docker']));
+});
+
 // A command that a message names runs as written for any backlog path: both
 // paths are shell words (`next/lib/shell-word.test.js` reads them back).
 for (const name of ['queue', 'acme workspace', 'it$s', "o'brien", 'a;b&c', 'x$&y']) {
