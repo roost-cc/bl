@@ -74,6 +74,14 @@ test('a backlog.yaml whose repos value is null, false, 0 or empty qualifies, by 
   }
 });
 
+test('BL_BACKLOG_DIR names a backlog whose backlog.yaml does not parse, holds a duplicate key, a list or no repos', () => {
+  // The load reports these faults, and bl-validate prints them (D-421).
+  for (const yaml of ['repos: [\n', 'repos: {}\nrepos: {}\n', '- repos\n', 'other: 1\n']) {
+    const named = backlogAt(mkTempDir('bl-find-'), 'named', yaml);
+    withEnv({ BL_BACKLOG_DIR: named }, () => assert.equal(findBacklogRoot(mkTempDir('bl-find-')), named, yaml));
+  }
+});
+
 test('a backlog.json alone does not qualify', () => {
   const root = mkTempDir('bl-find-');
   const mid = dirAt(root, 'mid');

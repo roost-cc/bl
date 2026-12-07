@@ -39,27 +39,37 @@ export function idPrefixes(ctx) {
 }
 
 /**
- * The start faults of `id_prefixes` (items.md, D-601): each key that equals an earlier key when
- * case is ignored is a fault at its path, which names both keys. An id is read with its case
- * ignored, so such keys would read one id two ways.
+ * The start faults of `id_prefixes` (items.md, D-601), each at the path of its key: a key that
+ * equals an earlier key when case is ignored, which names both keys, and the first key of a type
+ * that has no item definition (`config/items/<type>.yaml`). An id is read with its case ignored,
+ * so such keys would read one id two ways; and every read of an item needs its definition.
  * @param {import('../config/load.js').Configuration} config
  * @returns {import('../config/files.js').Fault[]}
  */
 export function prefixFaults(config) {
+  const fault = (/** @type {string} */ prefix, /** @type {string} */ message) => ({
+    ...attribute(`/id_prefixes/${pointerToken(prefix)}`, config.layers('backlog')),
+    rule: 'id_prefixes',
+    message,
+  });
   /** @type {Map<string, string>} each key, case ignored → the first key */
   const first = new Map();
-  return Object.keys(idPrefixes({ backlogDir: '', config, taskLists: {} })).flatMap((prefix) => {
+  /** @type {Set<string>} the types whose first key was seen */
+  const types = new Set();
+  return Object.entries(idPrefixes({ backlogDir: '', config, taskLists: {} })).flatMap(([prefix, type]) => {
+    const undefinedType =
+      types.has(type) || config.file('items', `${type}.yaml`) !== undefined
+        ? []
+        : [fault(prefix, `the type ${type} has no item definition: config/items/${type}.yaml`)];
+    types.add(type);
     const earlier = first.get(prefix.toLowerCase());
     if (earlier === undefined) {
       first.set(prefix.toLowerCase(), prefix);
-      return [];
+      return undefinedType;
     }
     return [
-      {
-        ...attribute(`/id_prefixes/${pointerToken(prefix)}`, config.layers('backlog')),
-        rule: 'id_prefixes',
-        message: `the prefixes '${earlier}' and '${prefix}' are equal when case is ignored`,
-      },
+      ...undefinedType,
+      fault(prefix, `the prefixes '${earlier}' and '${prefix}' are equal when case is ignored`),
     ];
   });
 }
@@ -172,13 +182,50 @@ export function typeDir(ctx, type) {
 
 /**
  * The items of one type, in number order. A `dir` that does not exist yet
- * holds none.
+ * holds none. Two directories for one id are an error (`duplicateDirs`).
  *
  * @param {StoreContext} ctx
  * @param {string} type
  * @returns {Item[]}
  */
 function itemsOf(ctx, type) {
+  const items = itemDirsOf(ctx, type);
+  const [twice] = duplicateDirs(items);
+  if (twice !== undefined) throw new Error(twice.message);
+  return items;
+}
+
+/**
+ * Each directory in `items` whose id an earlier one has, with the message
+ * that names both. `bl-validate` reports each one (F-145); a read throws the
+ * first (`itemsOf`).
+ *
+ * @param {Item[]} items
+ * @returns {Array<{ item: Item, message: string }>}
+ */
+export function duplicateDirs(items) {
+  /** @type {Map<string, Item>} */
+  const first = new Map();
+  return items.flatMap((item) => {
+    const other = first.get(item.id);
+    if (other === undefined) {
+      first.set(item.id, item);
+      return [];
+    }
+    return [{ item, message: `two directories for ${item.id}: ${other.path} and ${item.path}` }];
+  });
+}
+
+/**
+ * Every directory of a type's `dir` whose name reads as an id of the type, in
+ * number order, two directories for one id included. A `dir` that does not
+ * exist yet holds none.
+ *
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @returns {Item[]}
+ */
+export function itemDirsOf(ctx, type) {
   const prefixes = idPrefixes(ctx);
   const dir = typeDir(ctx, type);
   let entries;
@@ -190,17 +237,12 @@ function itemsOf(ctx, type) {
     if (code === 'ENOTDIR') throw new Error(`the dir of type ${type}, ${dir}, is not a directory`);
     throw error;
   }
-  /** @type {Map<string, Item>} */
-  const byId = new Map();
-  for (const entry of entries) {
-    const id = entry.isDirectory() ? idOfName(prefixes, type, entry.name) : null;
-    if (id === null) continue;
-    const item = { ...id, path: `${dir}/${entry.name}` };
-    const other = byId.get(id.id);
-    if (other !== undefined) throw new Error(`two directories for ${id.id}: ${other.path} and ${item.path}`);
-    byId.set(id.id, item);
-  }
-  return [...byId.values()].sort((a, b) => a.number - b.number);
+  return entries
+    .flatMap((entry) => {
+      const id = entry.isDirectory() ? idOfName(prefixes, type, entry.name) : null;
+      return id === null ? [] : [{ ...id, path: `${dir}/${entry.name}` }];
+    })
+    .sort((a, b) => a.number - b.number);
 }
 
 /**

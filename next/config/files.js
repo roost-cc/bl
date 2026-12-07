@@ -26,14 +26,19 @@ export const pointerToken = (name) => name.replaceAll('~', '~0').replaceAll('/',
  * True when `dir` holds a `backlog.yaml` that is a regular file and parses to
  * a mapping with a `repos` key. Any error reading or parsing it is "no". The
  * key's value does not count (`repos: null` qualifies): the shape check
- * reports a bad value with the file and the rule (D5).
+ * reports a bad value with the file and the rule (D5). For a `dir` that
+ * `$BL_BACKLOG_DIR` names (`named`), a regular file is enough: the load
+ * reports a file that does not parse or has no `repos`, and `bl-validate`
+ * prints those faults (D-421).
  * @param {string} dir
+ * @param {boolean} [named]
  */
-function isBacklogRoot(dir) {
+function isBacklogRoot(dir, named = false) {
   const file = join(dir, MARKER);
   try {
     // Only a regular file: reading a FIFO there would block for ever.
     if (!statSync(file).isFile()) return false;
+    if (named) return true;
     const value = parse(readFileSync(file, 'utf8'));
     return isMapping(value) && Object.hasOwn(value, 'repos');
   } catch {
@@ -57,7 +62,7 @@ function backlogsIn(dir) {
   return names
     .filter((name) => !name.startsWith('.'))
     .map((name) => join(dir, name))
-    .filter(isBacklogRoot)
+    .filter((path) => isBacklogRoot(path))
     .sort();
 }
 
@@ -76,7 +81,8 @@ function ceilingDirs() {
 /**
  * The backlog's root directory.
  *
- *   1. `$BL_BACKLOG_DIR`, if it names a backlog.
+ *   1. `$BL_BACKLOG_DIR`, if it holds a `backlog.yaml` that is a regular
+ *      file, whether or not the file loads.
  *   2. For `start`, then each directory above it up to the filesystem root:
  *      the one subdirectory that is a backlog. The nearest level wins; two at
  *      one level is an error. The walk does not move up into a directory in
@@ -87,7 +93,7 @@ function ceilingDirs() {
  */
 export function findBacklogRoot(start = process.cwd()) {
   const envDir = process.env.BL_BACKLOG_DIR;
-  if (envDir && isBacklogRoot(envDir)) return resolve(envDir);
+  if (envDir && isBacklogRoot(envDir, true)) return resolve(envDir);
 
   const from = resolve(start);
   const ceilings = ceilingDirs();

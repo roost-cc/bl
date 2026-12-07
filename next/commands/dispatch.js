@@ -141,8 +141,9 @@ function viewExpressions(at, view) {
  *     open, and property that names a status the type does not have
  *     (`itemStatusFaults`, F-191 D1), and attribute schema that does not
  *     compile (F-145 S-1902);
- *   - each `id_prefixes` key that equals an earlier one when case is ignored
- *     (`prefixFaults`, D-601).
+ *   - each `id_prefixes` key that equals an earlier one when case is ignored,
+ *     and each type of `id_prefixes` with no item definition (`prefixFaults`,
+ *     D-601).
  * @param {Configuration} config
  * @param {Readonly<Record<string, Op>>} ops
  * @returns {Fault[]}

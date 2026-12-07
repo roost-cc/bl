@@ -80,8 +80,8 @@ test('statusesOf gives initial, open, closed and all, open then closed, from the
 
 test('prefixFaults names both id_prefixes keys that are equal when case is ignored, once per later key (D-601)', () => {
   assert.deepEqual(prefixFaults(backlog({}).config), []);
-  const dirs = fixture({ 'backlog/backlog.yaml': `${BACKLOG}  s: other\n  Th: other\n` });
-  const faults = prefixFaults(storeContext(dirs).config);
+  const ctx = backlog({ 'backlog.yaml': `${BACKLOG}  s: story\n  Th: theme\n` });
+  const faults = prefixFaults(ctx.config);
   assert.deepEqual(
     faults.map(({ path, rule, message }) => ({ path, rule, message })),
     [
@@ -97,7 +97,21 @@ test('prefixFaults names both id_prefixes keys that are equal when case is ignor
       },
     ],
   );
-  assert.equal(faults[0].file, join(dirs.backlogDir, 'backlog.yaml'));
+  assert.equal(faults[0].file, join(ctx.backlogDir, 'backlog.yaml'));
+});
+
+test('prefixFaults names the first id_prefixes key of each type that has no item definition', () => {
+  const ctx = backlog({ 'backlog.yaml': `${BACKLOG}  Z: zebra\n  ZZ: zebra\n` });
+  assert.deepEqual(
+    prefixFaults(ctx.config).map(({ path, rule, message }) => ({ path, rule, message })),
+    [
+      {
+        path: '/id_prefixes/Z',
+        rule: 'id_prefixes',
+        message: 'the type zebra has no item definition: config/items/zebra.yaml',
+      },
+    ],
+  );
 });
 
 test("itemDir finds an item's directory under its type's dir, in any id form", () => {
