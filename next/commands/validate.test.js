@@ -152,6 +152,17 @@ test('next/bin/bl-validate on a configuration that fails a start check prints on
   assert.equal(status, 1);
 });
 
+test('bl-validate reports a box check of the start, a gated.<class> alert key that no gate entry gives, as a configuration fault (F-145 S-1902)', async () => {
+  const ctx = await backlog();
+  edit(ctx, 'config/alerts.yaml', 'gated: []\nended: []\nnotify: []\ngated.nope: []\n');
+  const { status, stderr, records } = await blValidate(ctx);
+  assert.equal(stderr, '');
+  assert.deepEqual(records, [
+    { where: 'config/alerts.yaml', rule: 'alert', message: "/gated.nope: no gate entry has the class 'nope'" },
+  ]);
+  assert.equal(status, 1);
+});
+
 test('bl-validate reports a missing history.keep_days and an item that the flow-change reset would reset; bl-next starts without the key', async () => {
   const ctx = await backlog();
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle', next: 'gone' } }]);
