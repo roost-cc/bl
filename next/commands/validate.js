@@ -18,6 +18,8 @@
  *    (`checkAgainstFlow`, D-46; F-145 Decision A5).
  * 3. With ids, it gives `itemFindings` of them.
  *
+ * `--help` or `-h` prints its usage line and exits 0.
+ *
  * It prints JSON Lines, one record `{ where, rule, message }` per finding
  * (`VALIDATE_RECORD_SCHEMA`), and exits 1 when there is one, else 0 with no
  * output. Any other error is one line `bl-validate: <message>` on stderr and
@@ -60,25 +62,26 @@ export const VALIDATE_RECORD_SCHEMA = Object.freeze({
 
 /**
  * The record of a configuration fault: `where` its file, as
- * `ConfigurationFaults` shows it, and `message` `<path>: <message>`.
+ * `ConfigurationFaults` shows it, and `message` `<path>: <message>`, or the
+ * message alone for a fault of the whole file (an empty path).
  * @param {import('../config/files.js').Fault} fault
  * @returns {ValidateRecord}
  */
 const configurationRecord = (fault) => ({
   where: fault.file,
   rule: fault.rule,
-  message: `${fault.path}: ${fault.message}`,
+  message: fault.path === '' ? fault.message : `${fault.path}: ${fault.message}`,
 });
 
 /**
  * The record of a store finding: `where` its item, or its file for a fault
- * of the whole file, and `message` the file and the fault, as
- * `StoreCheckError` prints them.
+ * of the whole file or of an empty id, and `message` the file and the fault,
+ * as `StoreCheckError` prints them.
  * @param {import('../store/write.js').Finding} finding
  * @returns {ValidateRecord}
  */
 const storeRecord = (finding) => ({
-  where: finding.item ?? finding.file,
+  where: finding.item || finding.file,
   rule: finding.rule,
   message: `${finding.file}${faultText(finding)}`,
 });
@@ -138,6 +141,10 @@ function print(records) {
  * @returns {number} the exit code: 1 when there is a finding or an error, else 0
  */
 export function validate(argv, { steps = STEPS } = {}) {
+  if (argv.includes('--help') || argv.includes('-h')) {
+    process.stdout.write(`usage: ${PROG} [<id>...]\n`);
+    return 0;
+  }
   try {
     let started;
     try {

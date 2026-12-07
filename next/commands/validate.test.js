@@ -220,6 +220,23 @@ test('bl-validate gives a record for each unreadable item, graph or backlog.yaml
   }
 });
 
+test('bl-validate "" names backlog.yaml, a whole-file fault has no leading ": ", and --help prints the usage', async () => {
+  const ctx = await backlog();
+  const empty = await blValidate(ctx, ['']);
+  assert.deepEqual(
+    empty.records.map(({ where, rule }) => [where, rule]),
+    [['backlog.yaml', 'no-item']],
+  );
+  for (const flag of ['--help', '-h']) {
+    const env = blNextEnv(dirname(ctx.backlogDir), { BL_BACKLOG_DIR: ctx.backlogDir });
+    const help = await spawnToFiles(process.execPath, [WITH_UTOP_STEPS, flag], { env }).closed;
+    assert.deepEqual([help.status, help.stdout], [0, 'usage: bl-validate [<id>...]\n'], flag);
+  }
+  edit(ctx, 'backlog.yaml', `${readFileSync(join(ctx.backlogDir, 'backlog.yaml'), 'utf8')}a: [\n`);
+  const [yaml] = (await blValidate(ctx)).records;
+  assert.match(yaml.message, /^line \d+: /);
+});
+
 test('bl-validate on a configuration that does not load prints one record per configuration fault, checks no item, and exits 1', async () => {
   const ctx = await backlog();
   breakBacklog(ctx);
