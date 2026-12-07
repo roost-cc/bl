@@ -25,35 +25,29 @@
  */
 
 import jsonPatch from 'fast-json-patch';
-import { parse } from 'yaml';
 import { parseRun } from '../../engine/run-state.js';
 import { itemHolder } from '../../lib/lock.js';
 import { checkState, readState, STATE, throwFaults } from '../../store/item-json.js';
 import { existingItem } from '../../store/items.js';
 import { now, storeWrite } from '../../store/write.js';
 import LOG_ENTRY_SCHEMA from '../../store/schemas/log-entry.schema.json' with { type: 'json' };
-import { ITEM_ID } from '../args.js';
+import { ITEM_ID, yamlValue } from '../args.js';
 
 const { applyOperation, getValueByPointer } = jsonPatch;
 
 /**
- * The value of `text` as one YAML 1.2 scalar: a string, a number, a boolean
- * or `null`. A text that is not YAML, or that is a mapping or a sequence, is
- * an error that names it.
+ * The value of `text` as one YAML 1.2 scalar (`yamlValue`): a string, a
+ * number, a boolean or `null`. A mapping or a sequence is an error that names
+ * the text.
  * @param {string} text
  * @returns {string | number | boolean | null}
  */
 function scalar(text) {
-  let value;
-  try {
-    value = parse(text);
-  } catch (e) {
-    throw new Error(`the value '${text}' is not YAML: ${/** @type {Error} */ (e).message}`);
-  }
+  const value = yamlValue(text);
   if (value !== null && typeof value === 'object') {
     throw new Error(`the value '${text}' is not one YAML scalar (a string, a number, a boolean or null)`);
   }
-  return value;
+  return /** @type {string | number | boolean | null} */ (value);
 }
 
 /** @type {import('./index.js').Op} */

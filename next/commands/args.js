@@ -9,6 +9,8 @@
  * removed too.
  */
 
+import { parse } from 'yaml';
+
 /** The arguments that every command has after its op's `args` (F-138 D3 step 2). */
 export const COMMAND_ARGS = Object.freeze({ '--json': { action: 'store_true', help: 'print the records as JSON' } });
 
@@ -29,6 +31,22 @@ export function regexArg(option, value, flags) {
     return new RegExp(value, flags);
   } catch (e) {
     throw new Error(`${option}: ${/** @type {Error} */ (e).message}`);
+  }
+}
+
+/**
+ * The value of an argument's `text` read as YAML 1.2 with the `yaml` library,
+ * so `3` is a number, `[bl, km]` a list and `done` a string (`bl force`'s
+ * value, `bl new`'s attributes; F-190 D3). A text that is not YAML is an
+ * error that names it.
+ * @param {string} text
+ * @returns {unknown}
+ */
+export function yamlValue(text) {
+  try {
+    return parse(text);
+  } catch (e) {
+    throw new Error(`the value '${text}' is not YAML: ${/** @type {Error} */ (e).message}`);
   }
 }
 

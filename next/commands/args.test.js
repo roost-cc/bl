@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ArgumentParser } from 'argparse';
-import { addArgs, addOpArgs, ITEM_ID } from './args.js';
+import { addArgs, addOpArgs, ITEM_ID, yamlValue } from './args.js';
 import { Parser } from './dispatch.js';
 import { entryArgs } from './entry.js';
 import { OPS } from './ops/index.js';
@@ -14,6 +14,13 @@ function parse(args, argv) {
   addArgs(parser, args);
   return { ...parser.parse_args(argv) };
 }
+
+test('yamlValue reads a value as YAML 1.2, and names a text that is not YAML (F-190 D3)', () => {
+  assert.equal(yamlValue('3'), 3);
+  assert.deepEqual(yamlValue('[bl, km]'), ['bl', 'km']);
+  assert.equal(yamlValue('done'), 'done');
+  assert.throws(() => yamlValue('[bl'), /^Error: the value '\[bl' is not YAML: /);
+});
 
 test('addArgs adds an option and a positional, by the key as it is typed', () => {
   const args = { id: { help: 'the item' }, '--limit': { help: 'at most this many' } };
