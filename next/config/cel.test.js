@@ -358,4 +358,7 @@ test('statusLiterals gives each literal that status is compared with by ==, != o
   assert.deepEqual(literals('status == "a" || "b" != status'), ['a', 'b']);
   assert.deepEqual(literals('status in ["c", "d"] && title == "e"'), ['c', 'd']);
   assert.deepEqual(literals('title in ["f"]'), []);
+  // The item's status in each form; another value's status is not the item's.
+  assert.deepEqual(literals('record.status == "g" || record["status"] in ["h"]'), ['g', 'h']);
+  assert.deepEqual(literals('item("S-1").status == "i"'), []);
 });

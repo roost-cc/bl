@@ -907,3 +907,39 @@ test('a section that a with.section, a sections["X"] or a signed("X", …) names
     "config/flows/task.yaml: /flows/task/steps/list: section: with.section names the section 'Steps', which the type 'task' does not define",
   ]);
 });
+
+test('a checkboxes or dot-form section name that the type lacks is a section fault', () => {
+  // Each form names its own section; a child's sections are another type's, and no fault here.
+  const forms = {
+    A: 'checkboxes["A"].all(c, c.checked)',
+    B: 'record.checkboxes["B"].all(c, c.checked)',
+    C: 'sections.C == ""',
+    D: 'has(sections.D)',
+    E: '"E" in sections',
+    F: 'record.sections.F == ""',
+    G: '"G" in record.checkboxes',
+    H: 'record["sections"]["H"] == ""',
+  };
+  const files = {
+    ...BASE,
+    'task.yaml': {
+      flows: {
+        task: {
+          statuses: {
+            done: { gate: [...Object.values(forms), 'children("task").all(c, c.sections["Other"] == "")'] },
+          },
+          entries: { run: { from: ['draft'], start: 'end' } },
+          steps: { end: { use: 'succeed', success: { status: 'done', next: 'stop' } } },
+        },
+      },
+    },
+  };
+  const task = `${statusItem(['draft'], ['done'])}sections:\n  - name: Notes\n`;
+  assert.deepEqual(
+    faultLines(files, { ...BASE_STEPS, ...OPTION_STEPS }, { 'task.yaml': task }),
+    Object.keys(forms).map(
+      (name) =>
+        `config/flows/task.yaml: /flows/task/statuses/done/gate: section: the gate of the status 'done' names the section '${name}', which the type 'task' does not define`,
+    ),
+  );
+});

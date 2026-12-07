@@ -206,23 +206,54 @@ export function categoriesOf(schema) {
 }
 
 /**
+ * The types whose items can share a work unit with an item of `type` (items.md, "Work types and
+ * work units"; `workUnit`): `type`, and, when it is in `work_types`, each work type that a parent
+ * slot of one of them names, or whose parent slot names one of them, at any depth. An item's
+ * `findings` are its work unit's, so the `result: findings` boxes of these types' flows write
+ * them.
+ * @param {import('../config/load.js').Configuration} config
+ * @param {string} type
+ * @returns {string[]}
+ */
+function unitTypes(config, type) {
+  /** @type {string[]} */
+  const workTypes = config.scope(null).work_types ?? [];
+  if (!workTypes.includes(type)) return [type];
+  const parentsOf = (/** @type {string} */ t) =>
+    /** @type {Array<{ types: string[] }>} */ (config.file('items', `${t}.yaml`)?.parents ?? []).flatMap(
+      (slot) => slot.types,
+    );
+  const found = new Set([type]);
+  for (const t of found) {
+    for (const u of workTypes) if (parentsOf(t).includes(u) || parentsOf(u).includes(t)) found.add(u);
+  }
+  return [...found];
+}
+
+/**
  * The start faults of the category literals (D-112): each string literal that a condition of
- * the flow set compares with `f.category` (`categoryLiterals`) and that `categories` does not
- * hold, so a misspelled category cannot make a gate pass. `categories` is every category of the
- * outcome schemas of the `result: findings` boxes of the flow set: the boxes that compare
+ * the flow set compares with a finding's category (`categoryLiterals`) and that the findings it
+ * reads cannot hold, so a misspelled category cannot make a gate pass. The findings of an item
+ * of type `T` can hold the categories of the outcome schemas of the `result: findings` boxes of
+ * the flows of the types that share its work unit (`unitTypes`): the boxes that compare
  * categories (an `assert` box, a post-condition of `fix`) are not the boxes that record the
- * findings. Each fault is at the box or status gate, once.
- * @param {ReadonlySet<string>} categories
+ * findings. `T` is the flow's type for the item's own findings, the child type for a child's,
+ * and any type for the findings of another value. Each fault is at the box or status gate, once.
+ * @param {import('../config/load.js').Configuration} config
+ * @param {ReadonlyMap<string, ReadonlySet<string>>} categories  each type → the categories of its flow's
+ *   `result: findings` boxes
  * @param {FlowSet} flowSet
  * @returns {import('../config/files.js').Fault[]}
  */
-export function categoryFaults(categories, flowSet) {
+export function categoryFaults(config, categories, flowSet) {
+  const of = (/** @type {string[]} */ types) => new Set(types.flatMap((t) => [...(categories.get(t) ?? [])]));
+  const any = of([...categories.keys()]);
   /** @type {Map<string, import('../config/files.js').Fault>} */
   const faults = new Map();
-  for (const flow of Object.values(flowSet.flows)) {
+  for (const [type, flow] of Object.entries(flowSet.flows)) {
     for (const { source, what, ast } of flow.conditions) {
-      for (const literal of categoryLiterals(ast)) {
-        if (categories.has(literal)) continue;
+      for (const { literal, owner } of categoryLiterals(ast)) {
+        if ((owner === undefined ? any : of(unitTypes(config, owner ?? type))).has(literal)) continue;
         const message = `${what} compares f.category with '${literal}', which no category enum of a result: findings schema gives`;
         faults.set(`${source.file}\0${source.path}\0${message}`, { ...source, rule: 'category', message });
       }

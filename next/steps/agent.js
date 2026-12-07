@@ -737,7 +737,8 @@ const filesOf = (value) => (typeof value === 'string' ? [value] : Object.values(
  * not type as the kind reads it (`lacks`), each fault of the schema
  * that the kind refuses, and each fault of its other arguments (F-142 D2,
  * `results.js`). Then each category literal of a condition that no schema of a
- * `result: findings` box gives (`categoryFaults`, D-112).
+ * `result: findings` box of the types that share the findings gives
+ * (`categoryFaults`, D-112).
  * Each is at the box's file and path, once. `start.js` calls it right after
  * `buildFlowSet`.
  * @param {Configuration} config
@@ -747,9 +748,9 @@ const filesOf = (value) => (typeof value === 'string' ? [value] : Object.values(
 export function checkAgentBoxes(config, flowSet) {
   /** @type {Map<string, Fault>} */
   const faults = new Map();
-  /** @type {Set<string>} the categories of the outcome schemas of the `result: findings` boxes */
-  const categories = new Set();
-  for (const flow of Object.values(flowSet.flows)) {
+  /** @type {Map<string, Set<string>>} each type → the categories of its flow's `result: findings` boxes */
+  const categories = new Map();
+  for (const [type, flow] of Object.entries(flowSet.flows)) {
     for (const node of Object.values(flow.nodes)) {
       const step = /** @type {string} */ (node.step);
       if (!SESSION_STEPS.includes(step)) continue;
@@ -771,11 +772,13 @@ export function checkAgentBoxes(config, flowSet) {
             add(`the schema file config/schemas/${name} ${fault}, which result: ${args.result} needs`);
           }
           for (const fault of kind.schemaFaults(outcome.schema)) add(`the schema file config/schemas/${name} ${fault}`);
-          if (args.result === 'findings') for (const category of categoriesOf(outcome.schema)) categories.add(category);
+          if (args.result === 'findings') {
+            categories.set(type, new Set([...(categories.get(type) ?? []), ...categoriesOf(outcome.schema)]));
+          }
         }
       }
       if (kind !== undefined) for (const fault of kind.faults(args, flowSet)) add(fault);
     }
   }
-  return [...faults.values(), ...categoryFaults(categories, flowSet)];
+  return [...faults.values(), ...categoryFaults(config, categories, flowSet)];
 }

@@ -316,17 +316,53 @@ export function* celNodes(ast) {
   yield* celNodes(node.args);
 }
 
-/** @type {(node: any) => boolean} the variable `status` */
-const isStatus = (node) => node?.op === 'id' && node.args === 'status';
 /** @type {(node: any) => boolean} a string literal */
 const isString = (node) => node?.op === 'value' && typeof node.args === 'string';
+/** @type {(node: any, name: string) => boolean} the variable `name` */
+const isId = (node, name) => node?.op === 'id' && node.args === name;
 
-/** @type {(node: any) => boolean} the field `category` of any value, as `f.category` (D-112) */
-const isCategory = (node) => node?.op === '.' && node.args?.[1] === 'category';
-/** @type {(node: any) => boolean} the item's sections: `sections` or `record.sections` */
-const isSections = (node) =>
-  (node?.op === 'id' && node.args === 'sections') ||
-  (node?.op === '.' && node.args?.[1] === 'sections' && node.args[0]?.op === 'id' && node.args[0].args === 'record');
+/**
+ * The value and the name of a field that `node` reads, `x.name` or `x["name"]`, else undefined.
+ * @param {any} node
+ * @returns {{ object: any, name: string } | undefined}
+ */
+function fieldOf(node) {
+  if (node?.op === '.' && typeof node.args?.[1] === 'string') return { object: node.args[0], name: node.args[1] };
+  if (node?.op === '[]' && isString(node.args?.[1])) return { object: node.args[0], name: node.args[1].args };
+  return undefined;
+}
+
+/**
+ * Whether `node` is the item's own field `name`: the variable `name`, or the field `name` of
+ * `record`, in either form (`fieldOf`).
+ * @param {any} node
+ * @param {string} name
+ */
+function isOwn(node, name) {
+  const field = fieldOf(node);
+  return isId(node, name) || (field?.name === name && isId(field.object, 'record'));
+}
+
+/** @type {(node: any) => boolean} the item's `status`: `status`, `record.status` or `record["status"]` */
+const isStatus = (node) => isOwn(node, 'status');
+/** @type {(node: any) => boolean} a map of the item's sections: `sections` or `checkboxes`, or the same of `record` */
+const isSectionMap = (node) => isOwn(node, 'sections') || isOwn(node, 'checkboxes');
+
+/** The CEL macros that bind a variable to each element of a list (cel-spec, "Macros"). */
+const COMPREHENSIONS = new Set(['all', 'exists', 'exists_one', 'filter', 'map']);
+
+/**
+ * Each comprehension of `ast` (`list.exists(v, body)` and the other `COMPREHENSIONS`): its list,
+ * the name of its variable and its body.
+ * @param {unknown} ast
+ * @returns {Generator<{ list: any, name: string, body: unknown[] }>}
+ */
+function* comprehensions(ast) {
+  for (const node of celNodes(ast)) {
+    const [macro, list, [variable, ...body] = []] = node.op === 'rcall' ? /** @type {any[]} */ (node.args) : [];
+    if (COMPREHENSIONS.has(macro) && variable?.op === 'id') yield { list, name: variable.args, body };
+  }
+}
 
 /**
  * The string literals that `ast` compares a subject with, where `isSubject` is true of the
@@ -353,31 +389,62 @@ function* comparedLiterals(ast, isSubject) {
 }
 
 /**
- * The string literals that `ast` compares `status` with (`comparedLiterals`).
+ * The string literals that `ast` compares the item's `status` with (`isStatus`,
+ * `comparedLiterals`).
  * @param {unknown} ast
  * @returns {Generator<string>}
  */
 export const statusLiterals = (ast) => comparedLiterals(ast, isStatus);
 
 /**
- * The string literals that `ast` compares a `category` field with, as `f.category == "Bug"` in
- * a condition over the findings (D-112; `comparedLiterals`).
+ * The string literals that `ast` compares the category of a finding with (D-112), each with the
+ * owner of the findings: in a comprehension over a list of findings, as
+ * `findings.exists(f, f.category == "Bug")`, the field `category` of its variable, in either form
+ * (`fieldOf`). `owner` is null for the item's own `findings` or `record.findings`, the type of a
+ * child for `c.findings` where `c` is the variable of a comprehension over `children("<type>")`,
+ * and undefined for the findings of any other value. A field named `category` of another value,
+ * such as `attributes.category`, is no finding's category.
  * @param {unknown} ast
- * @returns {Generator<string>}
+ * @returns {Generator<{ literal: string, owner: string|null|undefined }>}
  */
-export const categoryLiterals = (ast) => comparedLiterals(ast, isCategory);
+export function* categoryLiterals(ast) {
+  /** @type {Map<string, string>} each variable of a comprehension over `children("<type>")` → the type */
+  const children = new Map();
+  for (const { list, name } of comprehensions(ast)) {
+    const [fn, [type] = []] = list?.op === 'call' ? list.args : [];
+    if (fn === 'children' && isString(type)) children.set(name, type.args);
+  }
+  for (const { list, name, body } of comprehensions(ast)) {
+    const field = fieldOf(list);
+    if (!isOwn(list, 'findings') && field?.name !== 'findings') continue;
+    const owner = isOwn(list, 'findings')
+      ? null
+      : field?.object?.op === 'id'
+        ? children.get(field.object.args)
+        : undefined;
+    const isCategory = (/** @type {any} */ node) => {
+      const read = fieldOf(node);
+      return read?.name === 'category' && isId(read.object, name);
+    };
+    for (const literal of comparedLiterals(body, isCategory)) yield { literal, owner };
+  }
+}
 
 /**
  * The section names that `ast` gives as string literals (items.md, "Sections named in
- * configuration"): `sections["X"]` and `record.sections["X"]` of the item itself, and the first
- * argument of `signed("X", …)`, anywhere in the expression.
+ * configuration"), anywhere in the expression: a field of a map of the item's own sections
+ * (`isSectionMap`: `sections` or `checkboxes`, or the same of `record`) in either form,
+ * `sections["X"]` or `sections.X` (so `has(sections.X)` too), the left side of
+ * `"X" in sections`, and the first argument of `signed("X", …)`.
  * @param {unknown} ast
  * @returns {Generator<string>}
  */
 export function* sectionLiterals(ast) {
   for (const node of celNodes(ast)) {
     const args = Array.isArray(node.args) ? node.args : [];
-    if (node.op === '[]' && isSections(args[0]) && isString(args[1])) yield args[1].args;
+    const field = fieldOf(node);
+    if (field !== undefined && isSectionMap(field.object)) yield field.name;
+    if (node.op === 'in' && isString(args[0]) && isSectionMap(args[1])) yield args[0].args;
     if (node.op === 'call' && args[0] === 'signed' && isString(args[1]?.[0])) yield args[1][0].args;
   }
 }
