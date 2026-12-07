@@ -10,7 +10,6 @@ import {
   parseJson,
   readAttributes,
   readState,
-  statusOnDisk,
   statusReader,
 } from './item-json.js';
 import { itemDefinition, itemDir } from './items.js';
@@ -349,10 +348,4 @@ test('statusReader gives the status of the state.json that read gives, and undef
     ['S-1', 'S-2', 'S-3', 'S-4', 'S-5', 'S-6'].map((id) => statusOf(id)),
     ['draft', undefined, undefined, undefined, undefined, undefined],
   );
-});
-
-test('statusOnDisk reads the status of an item on disk, and undefined for an id with no item', () => {
-  const ctx = backlog({ 'state.json': '{ "status": "done", "run": "idle" }\n' });
-  assert.equal(statusOnDisk(ctx)('S-1'), 'done');
-  assert.equal(statusOnDisk(ctx)('S-2'), undefined);
 });

@@ -371,8 +371,9 @@ export function configureMergeDrivers(backlogDir) {
  *    `nodes` gets its engine's per-item rules (`check`), with the work unit
  *    of each item as the write leaves the containment graph (`workUnit`),
  *    and with the status of each item that `ctx.statusOf` gives: the store
- *    write gives each status as the write leaves it, and a check outside a
- *    write the status on disk (`statusOnDisk`, D-624). It gets the file's
+ *    write gives each status as the write leaves it, and the whole graph
+ *    pass of `bl-validate` (`next/store/validate.js`) the status on disk
+ *    (`statusReader`, D-624). It gets the file's
  *    value before the write too (the `base`; the value itself for a file the
  *    write did not change), for a rule on the change: the containment engine
  *    refuses an edge that the write adds to a closed parent. A check of the

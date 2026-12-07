@@ -27,8 +27,8 @@ import {
   workUnit,
 } from './graphs.js';
 import { printedId } from './ids.js';
-import { statusOnDisk } from './item-json.js';
-import { statusesOf } from './items.js';
+import { statusReader } from './item-json.js';
+import { backlogText, itemDir, statusesOf } from './items.js';
 import { record } from './record.js';
 import { storeWrite } from './write.js';
 
@@ -43,7 +43,7 @@ const GRAPHS = [
 /**
  * A store context on a backlog with the types story and feature, the graphs
  * `graphsYaml` and `files`, and the statuses on disk for the graph check
- * (`statusOnDisk`).
+ * (`statusReader`).
  * @param {string} [graphsYaml]  the `graphs` and `work_types` lines of backlog.yaml
  * @param {Record<string, string>} [files]  path under the backlog → text
  */
@@ -56,7 +56,11 @@ function context(graphsYaml = GRAPHS, files = {}) {
   };
   const dirs = fixture(Object.fromEntries(Object.entries(all).map(([path, text]) => [`backlog/${path}`, text])));
   const ctx = storeContext(dirs);
-  return { ...ctx, statusOf: statusOnDisk(ctx) };
+  const statusOf = statusReader(
+    (id) => itemDir(ctx, id),
+    (path) => backlogText(ctx, path),
+  );
+  return { ...ctx, statusOf };
 }
 
 /**

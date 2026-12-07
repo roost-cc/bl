@@ -13,7 +13,7 @@
 import { checkValue } from '../config/check.js';
 import { attributesSchema } from '../config/item-statuses.js';
 import STATE_SCHEMA from '../config/schemas/state.schema.json' with { type: 'json' };
-import { backlogText, itemDefinition, itemDir } from './items.js';
+import { backlogText, itemDefinition } from './items.js';
 
 /**
  * @typedef {import('../config/files.js').Fault} Fault
@@ -132,18 +132,6 @@ export function statusReader(find, read) {
     return typeof status === 'string' ? status : undefined;
   };
 }
-
-/**
- * The status reader of the files on disk (`statusReader`), for a graph check
- * outside a store write, such as the one of `bl-validate` (F-145).
- * @param {StoreContext} ctx
- * @returns {StatusOf}
- */
-export const statusOnDisk = (ctx) =>
-  statusReader(
-    (id) => itemDir(ctx, id),
-    (path) => backlogText(ctx, path),
-  );
 
 /**
  * The item's `attributes.json`, checked against its type's attributes, or
