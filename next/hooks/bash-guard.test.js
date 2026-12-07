@@ -518,6 +518,10 @@ const INLINE_CASES = [
   // the characters around a read that `BEFORE_READ`, `AFTER_READ` and `AFTER_BRACED_READ` allow
   ['W=/a; echo ${W}_x ${W}$HOME_ "$W"x x="$W" $W >f', 'echo /a_x /a$HOME_ "/a"x x="/a" /a >f'],
   ['W=/a\necho $W;ls|cat $W', 'echo /a;ls|cat /a'],
+  // a redirection before a read, and `.`, `-`, `:` or `,` after one (review 2026-12-07, round 2)
+  ['W=/a; npm test >$W/log 2>$W/err <$W/in', 'npm test >/a/log 2>/a/err </a/in'],
+  ['F=a.md; cp $F $F.bak ${F}.old $F-x ${F}-y', 'cp a.md a.md.bak a.md.old a.md-x a.md-y'],
+  ['W=/a; echo ${W}:/b ${W},c', 'echo /a:/b /a,c'],
   ['W=/a; cd $W && echo $W; pwd', 'cd /a && echo /a; pwd'], // builtins of `INLINE_BUILTINS`
   ['W=/a; >f echo $W; echo $W 2>/dev/null; : $W; [ -d $W ]', '>f echo /a; echo /a 2>/dev/null; : /a; [ -d /a ]'],
   ["W=/a; printf '%s' $W; print -r $W", "printf '%s' /a; print -r /a"], // `printf` and `print` with no `-v`
@@ -562,6 +566,8 @@ const INLINE_CASES = [
   ['N=0; echo $N<s.sh', null],
   ['N=2; echo 1$N>f', null],
   ['N=2; echo ${N}1>f', null], // a digit after a braced read
+  ['N=1; echo <$N-9>', null], // zsh: `<1-9>` is a glob of numbers
+  ['N=1; echo x<${N}-9>', null],
   ['W=/a; echo ${W}[1]', null],
   ['S=_x; echo $USER$S', null], // `$USER_x`
   ['S=_x; echo "$USER$S"', null],
@@ -783,6 +789,8 @@ test('inlineVariables and prefixEnv: the rewritten command prints what the origi
     'A=x; B=y; echo ${A}${B} $A/$B "{$A}" "~$A"',
     'A=x; echo ${A}_y "$A"z q="$A" $A >f; cat f; echo $A;echo $A|cat',
     "A=x; >g echo $A; cat g; printf '%s\\n' $A; : $A; [ -n $A ]",
+    'W=d; F=a.md; mkdir -p $W ${W}-old; echo x >$W/log; ls nope 2>$W/err; cat <$W/log; cp $F $F.bak; cat ${F}.bak',
+    'W=d; mkdir -p $W-x; ls -d ${W}-x $W-x; echo ${W}:/b ${W},c $W.',
     `X="a b" Y='$1' Z="$HOME" sh -c 'echo "$X|$Y|$Z"'`,
     `sort <<< $'b\\na' | X=1 sh -c 'cat; echo "$X"'`,
   ];

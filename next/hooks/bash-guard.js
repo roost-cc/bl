@@ -967,12 +967,16 @@ const LITERAL = /^[A-Za-z0-9_./:@+-]+$/;
  * around it (`$USER$S`, `$N>f`, `$W\<newline>X`). A newline before a read
  * counts only when no `\` makes it a line continuation; a `\` after a read
  * counts only when it escapes a character that is no newline. After the `}`
- * of `${W}`, a letter, `_` or `$` counts too; a digit does not
- * (`${N}1>f` would give `21>f`, a redirection of descriptor 21).
+ * of `${W}`, a letter, `_`, `$`, `:` or `,` counts too; a digit does not
+ * (`${N}1>f` would give `21>f`, a redirection of descriptor 21). A `>` or
+ * `<` before a read is a redirection to or from the value (`>$W/log`), but
+ * a `>` or `<` after one is not allowed (`$N>f`). After `<`, a `-` is not
+ * allowed either: zsh reads `<1-9>` as a glob of numbers, and `<$N-9>` as a
+ * redirection.
  */
-const BEFORE_READ = /^[ \t"'=/{}~(;|]$/;
-const AFTER_READ = /^[ \t\n"'/;|)}]$/;
-const AFTER_BRACED_READ = /^[A-Za-z_$]$/;
+const BEFORE_READ = /^[ \t"'=/{}~(;|<>]$/;
+const AFTER_READ = /^[ \t\n"'/;|)}.-]$/;
+const AFTER_BRACED_READ = /^[A-Za-z_$:,]$/;
 
 /**
  * True when the read `[at, end)` of `command` stands apart from the text
@@ -985,6 +989,7 @@ function readStandsApart(command, { at, end }) {
   const after = command[end];
   return (
     (BEFORE_READ.test(before) || (before === '\n' && command[at - 2] !== '\\')) &&
+    !(before === '<' && after === '-') &&
     (after === undefined ||
       AFTER_READ.test(after) ||
       (after === '\\' && command[end + 1] !== '\n') ||
