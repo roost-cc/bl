@@ -1174,7 +1174,7 @@ const FENCE = '```';
  */
 function taskBacklog() {
   const ctx = backlog({
-    'config/items/task.yaml': 'dir: tasks\nsections:\n  - name: Task List\n',
+    'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}sections:\n  - name: Task List\n`,
     [T1]: '# Deploy\n\n## Task List\n\n- [ ] `true`\n',
     'tasks/T1-deploy/state.json': '{ "status": "draft", "run": "idle" }\n',
     'tasks/T1-deploy/attributes.json': '{}\n',

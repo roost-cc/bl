@@ -12,6 +12,7 @@ import { shopSteps } from '../steps/shop.js';
 import { checkState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
+import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
@@ -621,7 +622,7 @@ const RUN_TASK_LIST = `{ use: run_task_list, with: { section: Task List }, ${ARR
 /** A backlog whose task flow's box `first` is `box` and whose task type has the section `Task List`. */
 const taskListBacklog = (box = RUN_TASK_LIST) =>
   engineBacklog({ 'task.yaml': taskFlow(box) }, undefined, CATALOGUE, {
-    'config/items/task.yaml': 'dir: tasks\nsections:\n  - name: Task List\n',
+    'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}sections:\n  - name: Task List\n`,
   });
 
 /** A task of `ctx` whose `Task List` is `list`. */

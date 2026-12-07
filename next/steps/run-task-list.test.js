@@ -15,6 +15,7 @@ import { join } from 'path';
 import { DOCUMENT } from '../store/document.js';
 import { existingItem } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
+import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
 import { recording } from '../test/helpers/recording.js';
@@ -23,7 +24,7 @@ import { run_task_list } from './run-task-list.js';
 
 const FENCE = '```';
 const SECTION = { section: 'Task List' };
-const TASK = 'dir: tasks\nsections:\n  - name: Task List\n';
+const TASK = `dir: tasks\n${itemStatusLines('task')}sections:\n  - name: Task List\n`;
 
 /** A script item: `label`, with the block of `lines` indented under it. */
 const script = (/** @type {string} */ label, /** @type {string[]} */ lines, box = ' ') =>
