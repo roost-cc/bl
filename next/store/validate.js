@@ -208,7 +208,9 @@ function reachable(graph, value, start) {
  * of `ids` takes part in (D-621): the finding's key is one of `ids`, its
  * entry names one of them, or it is a `cycle` through one of them (each
  * reaches the other). A fault of a whole graph file counts when the graph's
- * `nodes` hold the type of one of `ids`.
+ * `nodes` hold the type of one of `ids`, and so does every finding of a
+ * graph file with no value (`values`): its fault, under any key, is why the
+ * file's other rules did not run.
  * @param {StoreContext} ctx
  * @param {Set<string>} ids
  * @param {Map<string, unknown>} values
@@ -220,10 +222,11 @@ function ofEdges(ctx, ids, values) {
     const graph = byPath.get(finding.file);
     if (graph === undefined) return false;
     const key = finding.item;
-    if (key === null) return [...ids].some((id) => graph.nodes.includes(printedType(ctx, id) ?? ''));
-    if (ids.has(key)) return true;
+    if (key !== null && ids.has(key)) return true;
     const value = values.get(graph.path);
-    if (value === undefined) return false;
+    if (key === null || value === undefined) {
+      return [...ids].some((id) => graph.nodes.includes(printedType(ctx, id) ?? ''));
+    }
     if (graph.module.names(/** @type {any} */ (value), key).some((id) => ids.has(id))) return true;
     if (finding.rule !== 'cycle') return false;
     const fromKey = reachable(graph, value, key);
@@ -245,10 +248,15 @@ export function itemFindings(ctx, ids) {
   const list = listing(ctx);
   const found = [...new Set(ids)].map((text) => named(ctx, list, text));
   const namedIds = new Set(found.flatMap((result) => ('item' in result ? [result.item.id] : [])));
+  const missing = found.flatMap((result) => ('finding' in result ? [result.finding] : []));
+  // A type's `dir` that cannot be listed is why an id of that type names no item.
+  const missingDirs = new Set(missing.map((finding) => finding.file));
   const pass = graphPass(ctx, list);
   return [
-    ...found.flatMap((result) => ('finding' in result ? [result.finding] : [])),
-    ...list.findings.filter((finding) => finding.item !== null && namedIds.has(finding.item)),
+    ...missing,
+    ...list.findings.filter((finding) =>
+      finding.item === null ? missingDirs.has(finding.file) : namedIds.has(finding.item),
+    ),
     ...itemChecks(
       ctx,
       list.items.filter((item) => namedIds.has(item.id)),

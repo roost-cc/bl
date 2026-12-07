@@ -287,6 +287,7 @@ test("item_valid() is false, and does not throw, after a hand edit breaks a grap
   for (const [what, name, text] of [
     ['a graph file that is not JSON', 'dependency', '<<<<<<< HEAD\n{}\n'],
     ['a graph file that fails its schema', 'dependency', '[]'],
+    ["a schema fault under another item's key", 'dependency', JSON.stringify({ 'S-1': 5 })],
     [
       'a dependency cycle',
       'dependency',

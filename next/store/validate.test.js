@@ -142,6 +142,59 @@ test('itemFindings reports the cycle, the repeat and the incoming edges of a nam
   }
 });
 
+test("bl-validate <id> and item_valid() fail when another entry of an item's graph fails its schema", async () => {
+  // Each case: a hand edit that hides S-1's faults behind a fault under another key, and the
+  // findings that the whole run and `itemFindings(ctx, ['S-1'])` give for it.
+  const cases = [
+    {
+      what: 'S-1 in the closed F-2, and an entry of S-2 that fails the schema',
+      files: { 'graphs/containment.json': { 'S-1': { unit: 'F-2' }, 'S-2': 5 } },
+      want: [['S-2', 'graphs/containment.json', 'schema']],
+    },
+    {
+      what: 'a dependency cycle through S-1, and an entry of F-1 that fails the schema',
+      files: {
+        'graphs/dependency.json': {
+          'S-1': { done: [{ 'S-2': 'true' }] },
+          'S-2': { done: [{ 'S-1': 'true' }] },
+          'F-1': 5,
+        },
+      },
+      want: [['F-1', 'graphs/dependency.json', 'schema']],
+    },
+    {
+      what: 'a rank that repeats S-1 and holds an empty string',
+      files: { 'graphs/rank.json': ['S-1', 'S-1', ''] },
+      want: [['', 'graphs/rank.json', 'schema']],
+    },
+    {
+      what: 'a rank that repeats S-1 and holds a number',
+      files: { 'graphs/rank.json': ['S-1', 'S-1', 7] },
+      want: [[null, 'graphs/rank.json', 'schema']],
+    },
+  ];
+  const clean = {
+    'graphs/containment.json': { 'S-1': { unit: 'F-1' } },
+    'graphs/dependency.json': {},
+    'graphs/rank.json': [],
+  };
+  const ctx = await backlog();
+  for (const { what, files, want } of cases) {
+    for (const [path, value] of Object.entries({ ...clean, ...files })) edit(ctx, path, JSON.stringify(value));
+    assert.deepEqual(brief(backlogFindings(ctx)), want, what);
+    // `item_valid()` is `itemFindings(ctx, [id]).length === 0`.
+    assert.deepEqual(brief(itemFindings(ctx, ['S-1'])), want, what);
+  }
+  // A type's dir that cannot be listed is why an id of that type names no item.
+  const listed = await backlog();
+  rmSync(join(listed.backlogDir, 'features'), { recursive: true });
+  edit(listed, 'features', 'x\n');
+  assert.deepEqual(brief(itemFindings(listed, ['F-1'])), [
+    ['F-1', 'features', 'no-item'],
+    [null, 'features', 'read'],
+  ]);
+});
+
 test('a closed item under a closed parent is no finding of a pass: the rule on a new edge is a rule of a write (D-624)', async () => {
   const ctx = await backlog();
   edit(ctx, `${itemDir(ctx, 'S-2').path}/state.json`, '{ "status": "done", "run": "idle" }\n');
