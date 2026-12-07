@@ -40,7 +40,7 @@ test('categoryFaults: a literal compared with f.category that no findings schema
   assert.deepEqual(
     [...new Set(missing.map(({ rule, message }) => `${rule}: ${message}`))],
     [
-      "category: a post-condition compares f.category with 'Should fix', which no category enum of a result: findings schema gives",
+      "category: a post-condition compares f.category with 'Should fix', which no category enum of a result: findings schema of a type that shares the work unit gives",
     ],
   );
   // A gate and the CEL of a with, in each form of comparison.
@@ -75,11 +75,13 @@ test('categoryFaults: a literal compared with f.category that no findings schema
     [
       {
         path: at,
-        message: "a gate compares f.category with 'Bug', which no category enum of a result: findings schema gives",
+        message:
+          "a gate compares f.category with 'Bug', which no category enum of a result: findings schema of a type that shares the work unit gives",
       },
       {
         path: at,
-        message: "the with compares f.category with 'Nits', which no category enum of a result: findings schema gives",
+        message:
+          "the with compares f.category with 'Nits', which no category enum of a result: findings schema of a type that shares the work unit gives",
       },
     ],
   );
@@ -145,6 +147,17 @@ test("a category of another type's findings schema is a fault", () => {
     faults.map(({ path }, i) => `${path} ${literalsOf(faults)[i]}`),
     ['/flows/feature/steps/check Blocker', '/flows/feature/steps/check Nit', '/flows/story/steps/check Blocker'],
   );
+  // The message says whose schemas were read: the feature's schema gives Blocker.
+  assert.match(
+    faults[2].message,
+    /'Blocker', which no category enum of a result: findings schema of a type that shares the work unit gives$/,
+  );
+  const other = categoryFaults(
+    config,
+    categories,
+    assertFlows({ story: ['item("S-1").findings.exists(f, f.category == "Bug")'] }).flowSet,
+  );
+  assert.match(other[0].message, /'Bug', which no category enum of a result: findings schema gives$/);
   // A story in a feature reads the feature's findings (its work unit), which the feature's boxes write.
   const shared = {
     ...config,

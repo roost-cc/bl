@@ -127,7 +127,7 @@ test('checkAgentBoxes gives a category literal of a condition that the findings 
   };
   assert.deepEqual(categoryLines(['Must fix', 'Should fix', 'Nit']), []);
   assert.deepEqual(categoryLines(['Must fix', 'Nit']), [
-    "a post-condition compares f.category with 'Should fix', which no category enum of a result: findings schema gives",
+    "a post-condition compares f.category with 'Should fix', which no category enum of a result: findings schema of a type that shares the work unit gives",
   ]);
 });
 

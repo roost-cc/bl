@@ -253,8 +253,14 @@ export function categoryFaults(config, categories, flowSet) {
   for (const [type, flow] of Object.entries(flowSet.flows)) {
     for (const { source, what, ast } of flow.conditions) {
       for (const { literal, owner } of categoryLiterals(ast)) {
-        if ((owner === undefined ? any : of(unitTypes(config, owner ?? type))).has(literal)) continue;
-        const message = `${what} compares f.category with '${literal}', which no category enum of a result: findings schema gives`;
+        const types = owner === undefined ? null : unitTypes(config, owner ?? type);
+        if ((types === null ? any : of(types)).has(literal)) continue;
+        // Another type's schema may give the literal, so the message says whose schemas were read.
+        const schemas =
+          types === null
+            ? 'a result: findings schema'
+            : 'a result: findings schema of a type that shares the work unit';
+        const message = `${what} compares f.category with '${literal}', which no category enum of ${schemas} gives`;
         faults.set(`${source.file}\0${source.path}\0${message}`, { ...source, rule: 'category', message });
       }
     }
