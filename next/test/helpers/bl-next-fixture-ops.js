@@ -8,7 +8,9 @@
  *   - `stories`: a record set from an async iterable, one record per id.
  *   - `graded`: a record set as an array, one record per id, whose `status` gives 3.
  *   - `catalogue`: one record per step name of the op context's `catalogue`.
+ *   - `task_lists`: one record per type of the op context's `taskLists`, its sections as the title.
  *   - the step `work`: it can end with `success` or `failure`, and takes no `with:`.
+ *   - the step `run_task_list`: as `work`, with the `with:` `{ section }` (F-144 D3).
  */
 
 import { main } from '../../commands/main.js';
@@ -41,10 +43,20 @@ const ops = Object.freeze({
       for (const name of Object.keys(ctx.catalogue)) yield { id: name, title: name };
     },
   },
+  task_lists: {
+    args: {},
+    schema: STORY_SCHEMA,
+    run: async function* (_args, ctx) {
+      for (const [type, sections] of Object.entries(ctx.taskLists)) yield { id: type, title: sections.join(', ') };
+    },
+  },
 });
+
+const SECTION = { type: 'object', required: ['section'], properties: { section: { type: 'string' } } };
 
 const steps = Object.freeze({
   work: { outcomes: ['success', 'failure'], with: null, run: async () => 'success' },
+  run_task_list: { outcomes: ['success', 'failure'], with: SECTION, run: async () => 'success' },
 });
 
 process.exitCode = await main(process.argv.slice(2), { ops, steps });

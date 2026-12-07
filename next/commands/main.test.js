@@ -844,8 +844,21 @@ test("the op context's catalogue holds the code steps and each shop step as step
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line).id),
-    ['work', 'steps.tag_release', 'steps.plain'],
+    ['work', 'run_task_list', 'steps.tag_release', 'steps.plain'],
   );
+});
+
+test("the op context's taskLists gives each type the sections that its run_task_list boxes name (F-144 D2)", async () => {
+  const files = {
+    ...shopFiles(`{ use: run_task_list, with: { section: Task List }, success: again, failure: stop }`),
+    'backlog/config/commands.yaml': `${FIXTURE_COMMANDS}task-lists:\n  op: task_lists\n  help: list the task lists\n`,
+  };
+  files['backlog/config/flows/story.yaml'] +=
+    '      again: { use: run_task_list, with: { section: Task List }, success: stop, failure: stop }\n';
+  const { status, stdout, stderr } = await runBlNext(files, { bin: WITH_FIXTURE_OPS, argv: ['task-lists', '--json'] });
+  assert.equal(stderr, '');
+  assert.equal(status, 0);
+  assert.deepEqual(JSON.parse(stdout), { id: 'story', title: 'Task List' });
 });
 
 test('bl-next exits 1 on a shop step box whose with: lacks or adds a name, or that names no shop step', async () => {

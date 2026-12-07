@@ -12,7 +12,7 @@
 // environment, the removal of the session directory fails (`failSessionRemoval`).
 import { writeFileSync } from 'fs';
 import { dirname, join } from 'path';
-import { buildFlowSet } from '../../engine/flow-set.js';
+import { buildFlowSet, taskListSections } from '../../engine/flow-set.js';
 import { openSession } from '../../engine/wait-session.js';
 import { STEPS } from '../../steps/index.js';
 import { existingItem } from '../../store/items.js';
@@ -25,10 +25,12 @@ const [backlogDir, id, resultFile, overrides = '[]'] = process.argv.slice(2);
 const home = dirname(backlogDir);
 const config = load({ home, backlogDir, operatorDir: join(home, '.config', 'bl') });
 const catalogue = { ...UTOP_STEPS, ...STEPS };
+const flowSet = buildFlowSet(config, catalogue, backlogDir);
 const ctx = {
   backlogDir,
   config,
-  flowSet: buildFlowSet(config, catalogue, backlogDir),
+  flowSet,
+  taskLists: taskListSections(flowSet),
   bl: async (/** @type {string} */ line) => `[${line}]`,
 };
 const options = { catalogue, overrides: JSON.parse(overrides) };

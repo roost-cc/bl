@@ -52,7 +52,9 @@
  *      session id at once (F-141 D8), and `ctx.commit`, which commits the
  *      effects of an agent's result at once (F-142 Decision A3); a note it
  *      gives is printed as `<box>: <note>` and goes first in the box's notes,
- *      so a `flow_end` at this box holds it (F-140 Decision A2);
+ *      so a `flow_end` at this box holds it (F-140 Decision A2); a `flow_end`
+ *      at a later wait box of the invocation holds the notes of the newest
+ *      box that had any, whatever that box's outcome (F-144 Decision A2);
  *   5. when the item's newest state entry is an `outcome` for the box that
  *      `bl outcome` wrote while the step ran, that outcome wins over the
  *      step's, with no post-conditions (D-9); the box's commit then logs a
@@ -324,8 +326,9 @@ export async function runFlow(
   let lock;
   try {
     lock = tryLockOnce(path, `the flow of ${item.id}`);
+    // An entry never ends the process that holds the lock, running or suspended (F-144 Decision A4).
     if (!('taken' in lock)) {
-      throw new Error(`${item.id}: another process (pid ${lock.holder}) runs its flow and holds ${path}`);
+      throw new Error(`${item.id}: process ${lock.holder} runs or waits on this item; bl stop ${item.id} ends it`);
     }
   } catch (error) {
     // A refused lock, and a lock file that cannot be opened (EISDIR), leave no listener.
@@ -614,6 +617,8 @@ async function invoke(
   let previous = null;
   /** @type {string|undefined} */
   let last;
+  /** @type {string|undefined} the notes of the newest box that had any, for a wait box's `flow_end` */
+  let lastNote;
   /**
    * A `flow_end` entry; JSON drops the fields that are undefined.
    * @param {string} ended
@@ -728,7 +733,8 @@ async function invoke(
           const ended = `waiting: ${box}`;
           await flowCommit(`${id}: ${box} waiting`, box, (w) => {
             setState(w, status, ended);
-            w.log(id, flowEnd(ended, last, undefined));
+            // The note of a failure before the wait, such as a failed task item's (F-144 Decision A2).
+            w.log(id, flowEnd(ended, last, lastNote));
           });
           return { result: endedBefore(ended), suspend: { run: ended, failing: [] } };
         }
@@ -849,6 +855,7 @@ async function invoke(
       // comes from the subflow box, outside the subflow (Decision A4).
       previous = previousOf(flow, from);
       last = outcome;
+      lastNote = note ?? lastNote;
       box = next;
     } catch (error) {
       // Every crash is made here once and sends one ended.crash alert (F-140 D10).

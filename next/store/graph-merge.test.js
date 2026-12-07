@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { fixture, itemStatusLines, load } from '../test/helpers/config-fixture.js';
+import { fixture, itemStatusLines, storeContext } from '../test/helpers/config-fixture.js';
 import { cloneRepo, git, initRepo } from '../test/helpers/git.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { storeWrite } from './write.js';
@@ -67,7 +67,7 @@ function clones() {
   const clone = (/** @type {string} */ name) => {
     const backlogDir = join(dirs.home, name);
     cloneRepo(origin, backlogDir);
-    return { backlogDir, config: load({ ...dirs, backlogDir }) };
+    return storeContext({ ...dirs, backlogDir });
   };
   return { origin, alice: clone('alice'), bob: clone('bob') };
 }

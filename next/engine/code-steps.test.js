@@ -1,16 +1,19 @@
 // The code steps succeed, assert and increment (F-140 D5), shop steps (D6), rank (D8), notify (D9), and prepare,
-// test and open_pr (F-143 D4, D6, D7), on a fixture task or story flow beside the uTop
+// test and open_pr (F-143 D4, D6, D7), run_task_list (F-144 D3), on a fixture task or story flow beside the uTop
 // flow set, run by F-139's runner with the real step catalogue. They are here, not in steps/,
 // because only engine/ may import the runner (the layer rule, F-135 D3).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, realpathSync, rmSync } from 'fs';
 import { join } from 'path';
+import { spawnSyncFiles } from '../lib/child-stdio.js';
 import { STEPS } from '../steps/index.js';
 import { shopSteps } from '../steps/shop.js';
 import { checkState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
+import { storeWrite } from '../store/write.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { commitFile, git } from '../test/helpers/git.js';
 import { channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
@@ -18,6 +21,7 @@ import { withEnv } from '../test/helpers/env.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { replayEnv, scriptOf } from '../test/helpers/replay.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
 import { runFlow } from './runner.js';
 
 const CATALOGUE = { ...UTOP_STEPS, ...STEPS };
@@ -608,6 +612,61 @@ test('bl-next run starts a cleanup box on a story whose worktree is gone, and th
   assert.equal(existsSync(join(root, 'worktrees', branch)), false);
   const state = JSON.parse(readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json'), 'utf8'));
   assert.equal(Object.hasOwn(state, 'bases'), false);
+});
+
+// ---- run_task_list (F-144 D3) ----
+
+const RUN_TASK_LIST = `{ use: run_task_list, with: { section: Task List }, ${ARROWS} }`;
+
+/** A backlog whose task flow's box `first` is `box` and whose task type has the section `Task List`. */
+const taskListBacklog = (box = RUN_TASK_LIST) =>
+  engineBacklog({ 'task.yaml': taskFlow(box) }, undefined, CATALOGUE, {
+    'config/items/task.yaml': 'dir: tasks\nsections:\n  - name: Task List\n',
+  });
+
+/** A task of `ctx` whose `Task List` is `list`. */
+const listTask = (/** @type {any} */ ctx, /** @type {string} */ list) =>
+  storeWrite(ctx, { message: 'chore: task' }, (w) => {
+    const id = w.create('task', 'Deploy', { state: { status: 'draft', run: 'idle' }, by: 'operator' });
+    w.set(id, 'Task List', list);
+    return id;
+  });
+
+test('bl-next run on a task whose box runs run_task_list ticks every item and reaches done', async () => {
+  const ctx = taskListBacklog();
+  const id = await listTask(
+    ctx,
+    ['```sh', 'export A=1', '```', '', '- [ ] `test "$A" = 1`', '- [ ] `true`'].join('\n'),
+  );
+  assert.deepEqual(await run(ctx, id), { ended: 'stop', status: 'done', outcome: 'success' });
+  const document = readFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'index.md'), 'utf8');
+  assert.match(document, /^- \[x\] `test "\$A" = 1`\n- \[x\] `true`$/m);
+  assert.deepEqual(git(ctx.backlogDir, 'log', '-3', '--format=%s').split('\n'), [
+    `${id}: first success`,
+    `${id}: first item 2 of 2 passed`,
+    `${id}: first item 1 of 2 passed`,
+  ]);
+});
+
+test("a task item's stdout and stderr reach bl's stderr, and nothing reaches bl's stdout", async () => {
+  const ctx = taskListBacklog();
+  const id = await listTask(ctx, '- [ ] `echo to-stdout; echo to-stderr >&2`');
+  const resultFile = join(mkTempDir('bl-task-result-'), 'result.json');
+  const child = spawnSyncFiles(process.execPath, [FLOW_CHILD, ctx.backlogDir, id, 'run', resultFile], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  assert.deepEqual(JSON.parse(readFileSync(resultFile, 'utf8')), { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.equal(child.stdout, '');
+  assert.match(child.stderr, /^to-stdout\nto-stderr$/m);
+});
+
+test('a run_task_list box needs a with of one string section, and no other key', () => {
+  assert.doesNotThrow(() => taskListBacklog());
+  for (const args of ['with: {},', 'with: { section: 1 },', 'with: { section: Task List, other: x },', '']) {
+    const box = RUN_TASK_LIST.replace('with: { section: Task List },', args);
+    assert.throws(() => taskListBacklog(box), /\/flows\/task\/steps\/first(\/with\/\w+)?: /, args);
+  }
 });
 
 test('a prepare box takes an optional base, and no other key', async () => {

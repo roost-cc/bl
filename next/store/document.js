@@ -32,6 +32,9 @@ export const DOCUMENT = 'index.md';
  * @property {Range} content   from the heading's end to the next level-2 heading, or to the end of the text
  * @property {string} text     the content without its leading blank lines and its trailing white space
  * @property {Checkbox[]} checkboxes  the section's task list items at any depth, in file order
+ * @property {any[]} nodes  the section's top-level mdast nodes, in file order; a task list item
+ *   with a checkbox also has `checkRange`, the `Range` of its `[ ]` or `[x]`; every list item has
+ *   `marker` (`sourceForms`), and a fenced code node has `fenced: true`
  *
  * @typedef {{ title: string|null, sections: Section[] }} ParsedDocument
  */
@@ -47,6 +50,30 @@ const checkRange = {
     /** @this {any} @param {any} token */
     taskListCheck(token) {
       this.stack[this.stack.length - 2].checkRange = { start: token.start.offset, end: token.end.offset };
+    },
+  },
+};
+
+/**
+ * Records two source forms that mdast drops and the task-list shape rules
+ * need (F-144 D1, D-90): the marker of each list item (`-`, `*`, `+`, or `.`
+ * or `)` after a number) as `marker` on the list item node, and
+ * `fenced: true` on a code node with a fence (a code node without it is an
+ * indented code block). The list item and the code node are the top of the
+ * stack when their marker or opening fence sequence is read; at the closing
+ * fence the top is a buffer that mdast drops.
+ */
+const sourceForms = {
+  enter: {
+    /** @this {any} */
+    codeFencedFenceSequence() {
+      this.stack[this.stack.length - 1].fenced = true;
+    },
+  },
+  exit: {
+    /** @this {any} @param {any} token */
+    listItemMarker(token) {
+      this.stack[this.stack.length - 1].marker = this.sliceSerialize(token);
     },
   },
 };
@@ -74,7 +101,7 @@ function walk(node, visit) {
 export function parseDocument(text) {
   const tree = fromMarkdown(text, {
     extensions: [gfmTaskListItem()],
-    mdastExtensions: [gfmTaskListItemFromMarkdown(), checkRange],
+    mdastExtensions: [gfmTaskListItemFromMarkdown(), checkRange, sourceForms],
   });
   const top = tree.children;
   const titleNode = top.find((n) => n.type === 'heading' && n.depth === 1);
@@ -83,10 +110,10 @@ export function parseDocument(text) {
   const sections = headings.map((heading, i) => {
     const start = heading.position.end.offset;
     const end = i + 1 < headings.length ? headings[i + 1].position.start.offset : text.length;
+    const nodes = top.filter((node) => node.position.start.offset >= start && node.position.end.offset <= end);
     /** @type {Checkbox[]} */
     const checkboxes = [];
-    for (const node of top) {
-      if (node.position.start.offset < start || node.position.end.offset > end) continue;
+    for (const node of nodes) {
       walk(node, (n) => {
         if (n.type !== 'listItem' || typeof n.checked !== 'boolean') return;
         const box = n.checkRange;
@@ -105,6 +132,7 @@ export function parseDocument(text) {
       content: { start, end },
       text: contentText(text.slice(start, end)),
       checkboxes,
+      nodes,
     };
   });
 

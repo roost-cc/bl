@@ -635,3 +635,24 @@ export function buildFlowSet(config, catalogue, backlogDir) {
     gateRecheckMinutes: /** @type {number} */ (settings.gate_recheck_minutes),
   };
 }
+
+/** The code step that runs a task list (F-144 D3): the section its `with.section` names is one. */
+const RUN_TASK_LIST = 'run_task_list';
+
+/**
+ * Each item type's task-list sections (F-144 Decision A1): the `with.section` of every node of
+ * its flow whose step is `run_task_list`, each name once, in node order. A type with no such node
+ * is not a key. The store write checks the shape of these sections (`checkItem`, D2).
+ * @param {FlowSet} flowSet
+ * @returns {Record<string, string[]>}
+ */
+export function taskListSections(flowSet) {
+  return Object.fromEntries(
+    Object.entries(flowSet.flows).flatMap(([type, flow]) => {
+      const names = Object.values(flow.nodes)
+        .filter((node) => node.step === RUN_TASK_LIST)
+        .map((node) => /** @type {{ section: string }} */ (node.with).section);
+      return names.length === 0 ? [] : [[type, [...new Set(names)]]];
+    }),
+  );
+}

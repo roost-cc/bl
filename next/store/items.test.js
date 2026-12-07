@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { fixture, itemStatusLines, load, OPEN_CLOSED_LINES } from '../test/helpers/config-fixture.js';
+import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
 import { backlogText, branchOf, itemDir, listItems, nextNumber, statusesOf } from './items.js';
 
 const BACKLOG =
@@ -23,7 +23,7 @@ function backlog(files) {
     'backlog/config/items/theme.yaml': `dir: work\n${OPEN_CLOSED_LINES}`,
     ...Object.fromEntries(Object.entries(files).map(([path, text]) => [`backlog/${path}`, text])),
   });
-  return { backlogDir: dirs.backlogDir, config: load(dirs) };
+  return storeContext(dirs);
 }
 
 const TWO_TYPES = {
@@ -161,7 +161,7 @@ test('item_directory_stays_inside_the_backlog: a dir or an item file that leaves
       'backlog/config/items/story.yaml': `dir: ${dir}\n${itemStatusLines('story')}`,
     });
     link(dirs.backlogDir);
-    const ctx = { backlogDir: dirs.backlogDir, config: load(dirs) };
+    const ctx = storeContext(dirs);
     assert.throws(() => listItems(ctx), { message }, dir);
     assert.throws(() => itemDir(ctx, 'S-3'), { message }, dir);
     assert.throws(() => nextNumber(ctx, 'story'), { message }, dir);
