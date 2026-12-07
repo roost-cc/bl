@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync, writeFileSync } from 'fs';
+import { mkdirSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { createItems, engineBacklog, setGraph, WITH_RANK, withItemDefinition } from '../test/helpers/engine-backlog.js';
 import { itemDir } from './items.js';
@@ -193,6 +193,29 @@ test("bl-validate <id> and item_valid() fail when another entry of an item's gra
     ['F-1', 'features', 'no-item'],
     [null, 'features', 'read'],
   ]);
+});
+
+test('an unreadable graph file is one read finding and gives no slot-count finding', async () => {
+  // Every story takes one parent; S-1 has one, and S-2 and S-3 get one below.
+  const ctx = withItemDefinition(await backlog(), 'story', (definition) => ({
+    ...definition,
+    parents: [{ name: 'unit', types: ['feature'], min: 1, max: 1 }],
+  }));
+  const parents = { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-1' }, 'S-3': { unit: 'F-1' } };
+  edit(ctx, 'graphs/containment.json', JSON.stringify(parents));
+  assert.deepEqual(backlogFindings(ctx), []);
+  rmSync(join(ctx.backlogDir, 'graphs/containment.json'));
+  mkdirSync(join(ctx.backlogDir, 'graphs/containment.json'));
+  const read = [[null, 'graphs/containment.json', 'read']];
+  assert.deepEqual(brief(backlogFindings(ctx)), read);
+  assert.deepEqual(brief(itemFindings(ctx, ['S-1'])), read);
+  // An unreadable state.json is the item checks' read finding, and gives no status to a graph rule.
+  rmSync(join(ctx.backlogDir, 'graphs/containment.json'), { recursive: true });
+  edit(ctx, 'graphs/containment.json', JSON.stringify(parents));
+  const state = `${itemDir(ctx, 'F-1').path}/state.json`;
+  rmSync(join(ctx.backlogDir, state));
+  mkdirSync(join(ctx.backlogDir, state));
+  assert.deepEqual(brief(backlogFindings(ctx)), [['F-1', state, 'read']]);
 });
 
 test('a closed item under a closed parent is no finding of a pass: the rule on a new edge is a rule of a write (D-624)', async () => {

@@ -387,15 +387,18 @@ export function configureMergeDrivers(backlogDir) {
  * (`parseGraph`).
  *
  * @param {import('./engines/containment.js').GraphContext} ctx
- * @param {Array<{ graph: Graph, base: string|null, text: string }>} files
- *   each graph file the write changed: its text before (null for no file) and after
+ * @param {Array<{ graph: Graph, base: string|null, text: string|null }>} files
+ *   each graph file the write changed: its text before (null for no file) and after (null for a
+ *   file that cannot be read, which the caller reports: like a file that fails its schema, it
+ *   gets no other check)
  * @param {string[]} items  the ids of the items whose files the write changed
  * @param {(id: string) => boolean} exists  whether the item with this printed id exists
  * @returns {{ findings: GraphFinding[], touched: Set<string> }}
  */
 export function checkGraphs(ctx, files, items, exists) {
-  const schemaFindings = files.flatMap(({ graph, text }) => checkGraphText(graph, text));
-  const failed = new Set(schemaFindings.map(({ file }) => file));
+  const schemaFindings = files.flatMap(({ graph, text }) => (text === null ? [] : checkGraphText(graph, text)));
+  const unread = files.filter(({ text }) => text === null).map(({ graph }) => graph.path);
+  const failed = new Set([...unread, ...schemaFindings.map(({ file }) => file)]);
   const valid = files.filter(({ graph }) => !failed.has(graph.path));
   const keys = new Map(valid.map(({ graph, base, text }) => [graph.path, changedIds(graph, base, text)]));
   // The value of each changed file before the write, for the rules on a change (D-624).

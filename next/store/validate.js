@@ -22,7 +22,7 @@
 import { MARKER as BACKLOG_YAML } from '../config/files.js';
 import { checkGraphs, graphFaults, graphs, parseGraph, checkGraphText } from './graphs.js';
 import { IdError, parseId } from './ids.js';
-import { jsonText, statusReader } from './item-json.js';
+import { statusReader } from './item-json.js';
 import {
   backlogText,
   duplicateDirs,
@@ -143,8 +143,9 @@ function named(ctx, list, text) {
  * changed from no file and with every item id, so every key gets the kind
  * rule, `no-item`, `node-type` and the engine's `check`, with the status of
  * each item on disk (D-624). A graph file that cannot be read is a `read`
- * finding, and the pass reads it as its engine's empty. It gives each graph's
- * value too, for `ofEdges`: a file that fails its schema has none.
+ * finding, and, as a file that fails its schema, gets no other rule. It gives
+ * each graph's value too, for `ofEdges`: a file that cannot be read or fails
+ * its schema has none.
  * @param {StoreContext} ctx
  * @param {Listing} list
  * @returns {{ findings: Finding[], values: Map<string, unknown> }}
@@ -168,7 +169,7 @@ function graphPass(ctx, list) {
       text = backlogText(ctx, graph.path);
     } catch (error) {
       findings.push(unreadable(null, graph.path, error));
-      text = jsonText(graph.module.empty);
+      return [{ graph, base: null, text: null }];
     }
     if (text === null) return [];
     if (checkGraphText(graph, text).length === 0) values.set(graph.path, parseGraph(graph, text));
