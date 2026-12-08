@@ -9,6 +9,7 @@
 import { celEnvironment } from '../../config/cel.js';
 import { compileCel } from '../../config/check.js';
 import SCHEMA from '../schemas/graph-dependency.schema.json' with { type: 'json' };
+import { printedType, statusesOf } from '../items.js';
 import { byText, changedKeys, cycles, mergeByKey, sortedObject } from './keyed.js';
 
 /** @typedef {Record<string, Record<string, Array<Record<string, string>>>>} Dependency */
@@ -82,6 +83,47 @@ export function entriesOf(value, id, status) {
 }
 
 /**
+ * The value with the entry `{ [item]: expression }` added under
+ * `value[gated][status]` (F-206 D1). An entry that is already there gives the
+ * value unchanged, because `canonical` drops a repeat. The value passed in
+ * does not change.
+ * @param {Dependency} value  a value that passes `schema`
+ * @param {string} gated  an id in its printed form
+ * @param {string} status
+ * @param {string} item  an id in its printed form
+ * @param {string} expression
+ * @returns {Dependency}
+ */
+export function withEntry(value, gated, status, item, expression) {
+  const held = entriesOf(value, gated, status);
+  if (held.some((entry) => entry.item === item && entry.expression === expression)) return value;
+  const statuses = Object.hasOwn(value, gated) ? value[gated] : {};
+  return { ...value, [gated]: { ...statuses, [status]: [...(statuses[status] ?? []), { [item]: expression }] } };
+}
+
+/**
+ * The value without every entry of `item` under `value[gated][status]`, and
+ * the removed expressions, in the file's order (F-206 D1). A status left with
+ * no entry, and a gated item left with no status, go. When there is no such
+ * entry, it throws. The value passed in does not change.
+ * @param {Dependency} value  a value that passes `schema`
+ * @param {string} gated
+ * @param {string} status
+ * @param {string} item
+ * @returns {{ value: Dependency, removed: string[] }}
+ */
+export function withoutEntries(value, gated, status, item) {
+  const held = entriesOf(value, gated, status);
+  const removed = held.filter((entry) => entry.item === item).map((entry) => entry.expression);
+  if (removed.length === 0) throw new Error(`${gated} has no entry of ${item} under ${status}`);
+  const { [status]: _, ...statuses } = value[gated];
+  const rest = held.filter((entry) => entry.item !== item).map((entry) => ({ [entry.item]: entry.expression }));
+  if (rest.length > 0) statuses[status] = rest;
+  const { [gated]: __, ...others } = value;
+  return { value: Object.keys(statuses).length === 0 ? others : { ...others, [gated]: statuses }, removed };
+}
+
+/**
  * The faults of the whole file by the kind rule (D5): the dependency graph
  * has no cycle (`cycles`, from gated item to the item of each entry). A
  * self-entry, an entry of the gated item itself (graphs.md, "Self-entries"),
@@ -132,10 +174,13 @@ export function merge(base, ours, theirs) {
 }
 
 /**
- * The faults of the entries of `ids` by the per-item rule (D5): each
- * expression compiles and type-checks as `bool` in the one CEL environment
- * (`celEnvironment`, `compileCel`). A fault is `cel`, with the compiler's
- * message and the path of the expression.
+ * The faults of the entries of `ids`, each an existing item of one of the
+ * graph's node types, by the per-item rules (D5): each status key of a gated
+ * item is a status of its type (`status`, `statusesOf`; F-206 D1), so a typo
+ * such as `in_progres` gates nothing unseen; and each expression compiles and
+ * type-checks as `bool` in the one CEL environment (`celEnvironment`,
+ * `compileCel`), a `cel` fault with the compiler's message and the path of the
+ * expression.
  * @param {Dependency} value  a value that passes `schema`
  * @param {string[]} ids
  * @param {import('../items.js').StoreContext} ctx
@@ -146,6 +191,16 @@ export function check(value, ids, ctx) {
   if (gated.length === 0) return [];
   const env = celEnvironment(ctx.config.celInputs);
   return gated.flatMap((id) => {
+    const type = /** @type {string} */ (printedType(ctx, id));
+    const known = statusesOf(ctx, type).all;
+    const unknown = Object.keys(value[id])
+      .filter((status) => !known.includes(status))
+      .map((status) => ({
+        item: id,
+        rule: 'status',
+        path: `/${id}/${status}`,
+        message: `the type ${type} has no status ${status}`,
+      }));
     const expressions = Object.entries(value[id]).flatMap(([status, entries]) =>
       entries.flatMap((entry, i) =>
         Object.entries(entry).map(([item, expr]) => ({
@@ -156,6 +211,9 @@ export function check(value, ids, ctx) {
         })),
       ),
     );
-    return compileCel(expressions, env).map(({ rule, path, message }) => ({ item: id, rule, path, message }));
+    return [
+      ...unknown,
+      ...compileCel(expressions, env).map(({ rule, path, message }) => ({ item: id, rule, path, message })),
+    ];
   });
 }

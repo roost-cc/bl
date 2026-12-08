@@ -128,6 +128,24 @@ test('bl-validate <id>... reports only the named items and their edges, and no-i
   assert.deepEqual((await blValidate(ctx, ['F-2'])).records, [BROKEN['S-3 parent']]);
 });
 
+test('bl-validate reports the rule status for a dependency status key that the gated item type does not have (F-206 D1)', async () => {
+  const ctx = await backlog();
+  edit(
+    ctx,
+    'graphs/dependency.json',
+    JSON.stringify({ 'S-2': { in_progres: [{ 'S-1': 'status == "implemented"' }] } }),
+  );
+  const { status, records } = await blValidate(ctx, ['S-2']);
+  assert.deepEqual(records, [
+    {
+      where: 'S-2',
+      rule: 'status',
+      message: 'graphs/dependency.json: status at /S-2/in_progres: the type story has no status in_progres',
+    },
+  ]);
+  assert.equal(status, 1);
+});
+
 test('bl-validate gives a record for each unreadable item, graph or backlog.yaml and still checks the rest', async () => {
   const yamlOf = (/** @type {any} */ ctx) => readFileSync(join(ctx.backlogDir, 'backlog.yaml'), 'utf8');
   const s3 = (/** @type {any} */ ctx) => join(ctx.backlogDir, itemDir(ctx, 'S-3').path);

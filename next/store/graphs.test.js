@@ -6,6 +6,7 @@ import { git, initRepo } from '../test/helpers/git.js';
 import * as containment from './engines/containment.js';
 import * as rank from './engines/rank.js';
 import {
+  addDependency,
   attachEdge,
   checkGraphText,
   checkGraphs,
@@ -23,6 +24,7 @@ import {
   graphs,
   mergeGraph,
   readGraph,
+  removeDependencies,
   waitsFor,
   workUnit,
 } from './graphs.js';
@@ -669,5 +671,37 @@ test('attachEdge and detachEdge on a backlog with no containment graph throw an 
   await assert.rejects(
     storeWrite(ctx, { message: 'm' }, (w) => detachEdge(ctx, w, 'S-1', 'F-1')),
     { message },
+  );
+});
+
+test('addDependency and removeDependencies stage entries on the dependency graph by any name (F-206 D1)', async () => {
+  const ctx = await edgeBacklog('graphs:\n  - { name: waits, engine: dependency, nodes: [story, feature] }');
+  const closed = 'status == "done"';
+  await storeWrite(ctx, { message: 'add' }, (w) => addDependency(ctx, w, 'S-1', 'in_progress', 'F-1', closed));
+  await storeWrite(ctx, { message: 'add' }, (w) => addDependency(ctx, w, 'S-1', 'in_progress', 'F-1', 'true'));
+  assert.deepEqual(readGraph(ctx, 'waits'), { 'S-1': { in_progress: [{ 'F-1': closed }, { 'F-1': 'true' }] } });
+  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), 'add');
+  const removed = await storeWrite(ctx, { message: 'remove' }, (w) =>
+    removeDependencies(ctx, w, 'S-1', 'in_progress', 'F-1'),
+  );
+  assert.deepEqual(removed, [closed, 'true']);
+  assert.deepEqual(readGraph(ctx, 'waits'), {});
+  const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+  await assert.rejects(
+    storeWrite(ctx, { message: 'status' }, (w) => addDependency(ctx, w, 'S-1', 'in_progres', 'F-1', closed)),
+    /the type story has no status in_progres/,
+  );
+  await assert.rejects(
+    storeWrite(ctx, { message: 'again' }, (w) => removeDependencies(ctx, w, 'S-1', 'in_progress', 'F-1')),
+    { message: 'S-1 has no entry of F-1 under in_progress' },
+  );
+  assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), head);
+});
+
+test('addDependency on a backlog with no dependency graph throws an error that says so', async () => {
+  const ctx = await edgeBacklog('graphs:\n  - { name: rank, engine: rank, nodes: [story, feature] }');
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => addDependency(ctx, w, 'S-1', 'done', 'F-1', 'true')),
+    { message: 'backlog.yaml gives no graph whose engine is dependency' },
   );
 });

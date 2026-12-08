@@ -2,12 +2,35 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { celEnvironment } from '../../config/cel.js';
 import { checkValue } from '../../config/check.js';
-import { canonical, changed, check, empty, kind, merge, names, schema } from './dependency.js';
+import {
+  canonical,
+  changed,
+  check,
+  empty,
+  kind,
+  merge,
+  names,
+  schema,
+  withEntry,
+  withoutEntries,
+} from './dependency.js';
 
 const DONE = 'status == "done"';
 
-/** The part of a store context that the dependency check reads: the CEL inputs of a load. */
-const CTX = { config: { celInputs: { predicates: {} } } };
+/**
+ * The part of a store context that the dependency check reads: the CEL inputs of a load, the
+ * prefix S of the type story, and the statuses of a story.
+ */
+const CTX = {
+  config: {
+    celInputs: { predicates: {} },
+    scope: () => ({ id_prefixes: { S: 'story' } }),
+    file: (/** @type {string} */ _kind, /** @type {string} */ name) =>
+      name === 'story.yaml'
+        ? { initial: 'draft', statuses: { open: ['draft', 'in_progress', 'refined'], closed: ['done'] } }
+        : undefined,
+  },
+};
 
 test('the schema takes gated items, statuses and one-item entries, and refuses other shapes', () => {
   assert.deepEqual(checkValue(schema, { 'S-12': { in_progress: [{ 'S-44': DONE }, { 'S-45': DONE }] } }), []);
@@ -115,4 +138,34 @@ test('merge keeps an entry that both sides added once, and drops one that both r
   const both = { 'S-1': { done: [{ 'S-3': DONE }] } };
   assert.deepEqual(merge(base, both, both), both);
   assert.deepEqual(merge(base, empty, empty), empty);
+});
+
+test('check gives a status fault at the path of a status key that the gated item type does not have', () => {
+  const value = { 'S-1': { in_progres: [{ 'S-2': DONE }], done: [{ 'S-3': DONE }] } };
+  assert.deepEqual(check(value, ['S-1'], CTX), [
+    { item: 'S-1', rule: 'status', path: '/S-1/in_progres', message: 'the type story has no status in_progres' },
+  ]);
+});
+
+test('withEntry adds an entry under a new or held status, and gives a value that holds it unchanged', () => {
+  const before = { 'S-1': { done: [{ 'S-2': DONE }] } };
+  const added = withEntry(before, 'S-1', 'done', 'S-3', 'true');
+  assert.deepEqual(added, { 'S-1': { done: [{ 'S-2': DONE }, { 'S-3': 'true' }] } });
+  assert.deepEqual(before, { 'S-1': { done: [{ 'S-2': DONE }] } }, 'the value passed in does not change');
+  assert.deepEqual(withEntry(empty, 'S-4', 'refined', 'S-1', DONE), { 'S-4': { refined: [{ 'S-1': DONE }] } });
+  assert.equal(withEntry(added, 'S-1', 'done', 'S-3', 'true'), added, 'a repeat');
+});
+
+test('withoutEntries removes every entry of the item and gives their expressions; none is an error', () => {
+  const value = { 'S-1': { done: [{ 'S-2': DONE }, { 'S-3': DONE }, { 'S-2': 'true' }], refined: [{ 'S-2': DONE }] } };
+  assert.deepEqual(withoutEntries(value, 'S-1', 'done', 'S-2'), {
+    value: { 'S-1': { done: [{ 'S-3': DONE }], refined: [{ 'S-2': DONE }] } },
+    removed: [DONE, 'true'],
+  });
+  assert.deepEqual(withoutEntries({ 'S-1': { done: [{ 'S-2': DONE }] }, 'S-5': { done: [] } }, 'S-1', 'done', 'S-2'), {
+    value: { 'S-5': { done: [] } },
+    removed: [DONE],
+  });
+  assert.throws(() => withoutEntries(value, 'S-1', 'done', 'S-4'), { message: 'S-1 has no entry of S-4 under done' });
+  assert.throws(() => withoutEntries(empty, 'S-1', 'done', 'S-2'), { message: 'S-1 has no entry of S-2 under done' });
 });
