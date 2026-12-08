@@ -17,7 +17,7 @@ with the operator**.
 
 1. Read the story file. Do not search for it.
 {{#parents.unit}}
-   Read the unit's file first: its Premise, Design, Acceptance and Deferred. The Design is the
+   Then read the unit's file: its Premise, Design, Acceptance and Deferred. The Design is the
    contract that this story implements, and the story's plan says which part.
 {{/parents.unit}}
 2. Do not set the story's status: the flow sets it from your outcome.
