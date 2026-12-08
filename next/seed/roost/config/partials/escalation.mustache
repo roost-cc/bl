@@ -15,8 +15,9 @@ To escalate, do these steps in order:
 operator. The **Outcome** section of this prompt says what yours does. After `implement`, `fix`,
 `fix_test_failure`, `resolve_conflict`, a verify pass or the cross-story pass, the flow notifies
 the operator and waits at a `wait` box, whose session starts from the Escalation section. The
-`implement` step does not start again until the section is exactly `None.`. A review pass is the
-exception: nobody reads the section after it, so it writes its question as a finding.
+`implement` step does not start again until the section is exactly `None.`. A review pass and
+`triage` are the exceptions: nobody reads the section after them. A review pass writes its
+question as a finding, and `triage` writes nothing there.
 
 ### The shape of an escalation
 
