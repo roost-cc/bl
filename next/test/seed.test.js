@@ -301,7 +301,8 @@ const gitCommands = (/** @type {string} */ text) =>
   [...text.matchAll(/`(git -C [^`]+)`/g)].map(([, command]) => command);
 
 /** The trimmed stdout of a prompt's shell command. */
-const sh = (/** @type {string} */ command) => execFileSync('sh', ['-c', command], { encoding: 'utf8' }).trim();
+const sh = (/** @type {string} */ command) =>
+  execFileSync('sh', ['-c', command], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 /**
  * The seed prompt `name` rendered for the item `id` of the `prepareBacklog`
