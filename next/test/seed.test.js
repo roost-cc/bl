@@ -500,6 +500,7 @@ const CLAIMS = [
   { name: 'review-failure-paths.md', has: ['`failure`: do not choose it'] },
   { name: 'resolution-correctness.md', has: ['`failure`: do not choose it'] },
   { name: 'fix.md', has: ['with `Operator decision:` is always such a finding'] },
+  { name: 'review-verify.md', has: ['starts with `Operator decision:` needs no repro. Keep it `open`'] },
   { name: 'triage.md', has: ['Give an empty list of proposals'], lacks: ['Escalation section first'] },
   { name: 'implement.md', lacks: ['While the section holds anything other than', '`bl deliver` run this'] },
   {

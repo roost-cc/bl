@@ -22,6 +22,9 @@ The verify pass runs headless: nobody answers a question, so do not ask one.
      so many words; it is out of the item's scope; it duplicates another open finding, which the
      reason names; or it has no repro, no named test, and you cannot write one. A `Must fix` with
      no repro that you can run is rejected.
+   - **An operator question**: a finding whose text starts with `Operator decision:` needs no
+     repro. Keep it `open`, so that `fix` escalates it, unless the Design already answers its
+     question. Then reject it, and name that answer.
    - **Not introduced**: file it as a story (see **Filing a defect as a story**), and
      answer `rejected` with the reason "pre-existing: <the story's id>".
 4. If the item has a Premise, check it against what was built. If the code shows that it does not
