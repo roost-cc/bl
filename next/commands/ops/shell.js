@@ -6,7 +6,7 @@
  * The line gives the command line in its `args`, as `line`; every word the
  * caller types after the command name goes to the program as `"$@"`, options
  * too (`argparse`'s `REMAINDER`), and the command name is its `$0`. The
- * program runs through `sh -c` in the backlog's root, on the operator's
+ * program runs through `bash -c` in the backlog's root, on the operator's
  * terminal (`runInTerminal`, D2). The op is a pass-through op: it gives the
  * program's exit status and no records, so `bl` prints nothing and the
  * command has no `--json`.

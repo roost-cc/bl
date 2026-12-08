@@ -11,6 +11,7 @@ import { blNextOn, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { readHistory } from '../../store/history.js';
 import { DOCUMENT } from '../../store/document.js';
 import { itemDir } from '../../store/items.js';
+import { SHELL } from '../terminal.js';
 
 /**
  * A fake editor: it writes its working directory to `<dir>/cwd` and appends
@@ -40,7 +41,7 @@ test('bl-next edit S-1 runs $VISUAL on its index.md in the backlog root, and pri
   assert.deepEqual([run.status, run.stdout, run.stderr], [0, '', '']);
   assert.equal(readFileSync(document, 'utf8'), `${before}One more line.\n`);
   assert.equal(editor.cwd(), ctx.backlogDir);
-  const shells = readHistory(ctx.backlogDir).filter(({ argv }) => argv.includes(editor.path) || argv[0] === '/bin/sh');
+  const shells = readHistory(ctx.backlogDir).filter(({ argv }) => argv.includes(editor.path) || argv[0] === SHELL);
   assert.deepEqual(shells, [], 'the editor is not in the command history');
 });
 
