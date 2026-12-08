@@ -32,8 +32,7 @@ Item file: `{{path}}`
    5. Answer `fixed`, with a reason that gives the commit, every instance of the class that you
       fixed, and the test that proves it.
 4. An instance of the class in code that the branch does not change is not part of this fix. File
-   it with `bl new story --title "<the defect>" --found-by {{item_id}} --points <n> --body-file <file>`,
-   with no `--parent`, so that the operator ranks it. The exception is an instance of about one
+   it as a story (see **Filing a defect as a story**). The exception is an instance of about one
    point in code that the branch already changes: fix it here.
 5. For each open `Nit`: fix it only when the fix cannot change behaviour, and answer `fixed`.
    Otherwise answer `rejected` with the reason "nit dropped".
@@ -66,6 +65,8 @@ Item file: `{{path}}`
 {{> task-filing}}
 
 {{> task-list}}
+
+{{> defect-story}}
 
 {{> side-changes}}
 

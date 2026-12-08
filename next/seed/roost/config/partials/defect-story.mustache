@@ -1,0 +1,11 @@
+## Filing a defect as a story
+
+A defect that this branch did not introduce, and that you do not fix here, is not left
+unrecorded. File it as a story of its own, with no parent, so that it stands alone and the
+operator ranks it:
+
+1. Write the story's body to a file: `## Summary` (the defect, its repro and where it lives),
+   `## Acceptance Criteria` and `## Dependencies`.
+2. Run `bl new story --title "<the defect>" --found-by {{item_id}} --points <n> --body-file <file>`,
+   with no `--parent`. Add `--category bug` for a bug. It prints the story's id.
+3. Commit the backlog with the story's `--item` (see **Commits**).

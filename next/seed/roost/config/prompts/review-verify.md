@@ -22,7 +22,7 @@ The verify pass runs headless: nobody answers a question, so do not ask one.
      so many words; it is out of the item's scope; it duplicates another open finding, which the
      reason names; or it has no repro, no named test, and you cannot write one. A `Must fix` with
      no repro that you can run is rejected.
-   - **Not introduced**: file it as a story (see **Only an introduced defect is a finding**), and
+   - **Not introduced**: file it as a story (see **Filing a defect as a story**), and
      answer `rejected` with the reason "pre-existing: <the story's id>".
 4. If the item has a Premise, check it against what was built. If the code shows that it does not
    hold, escalate.

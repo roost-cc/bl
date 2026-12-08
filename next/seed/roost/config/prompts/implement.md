@@ -35,9 +35,8 @@ operator**.
    - A record of what you did or found, or a hand-off to a later story: a dated bullet in the
      Notes section, `- <YYYY-MM-DD>: …`.
    - Work for the operator, or a step after the merge: a task (see **Tasks**).
-   - A defect that this branch did not introduce and does not touch: a story of its own,
-     `bl new story --title "<the defect>" --found-by {{item_id}} --points <n> --body-file <file>`,
-     with no `--parent`, so that the operator ranks it.
+   - A defect that this branch did not introduce and does not touch: a story of its own (see
+     **Filing a defect as a story**).
 6. If a real bug blocks you, even outside this story's scope, fix it yourself. "Flaky" and "not
    caused by this branch" are not reasons to stop. Reproduce the failure, find its cause, write a
    test that fails because of it, and fix it in a commit of its own whose message names the bug.
@@ -49,8 +48,8 @@ operator**.
 9. Before you end, commit every change in every worktree, and commit the backlog with
    `--item {{item_id}}` and an `--item` for each item that you created or changed. Then write the
    result file.
-
 {{#parents.unit}}
+
 If the unit's Premise turns out false, the design rests on something that the code does not
 support: escalate.
 {{/parents.unit}}
@@ -70,6 +69,8 @@ The `summary` is one line: what the session did.
 {{> task-filing}}
 
 {{> task-list}}
+
+{{> defect-story}}
 
 {{> side-changes}}
 

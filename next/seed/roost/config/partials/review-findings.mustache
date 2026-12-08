@@ -20,14 +20,7 @@ A defect is introduced by the branch in two cases:
 each repo against its base (see **Working directories**), with
 `git -C <worktree> diff <base>...HEAD` or `git -C <worktree> blame <file>`. Do not guess.
 
-Any other defect is not a finding, and it is not left unrecorded either. File it as a story of its
-own, with no parent, so that it stands alone and the operator ranks it:
-
-1. Write the story's body to a file: `## Summary` (the defect, its repro and where it lives),
-   `## Acceptance Criteria` and `## Dependencies`.
-2. Run `bl new story --title "<the defect>" --found-by {{item_id}} --points <n> --body-file <file>`,
-   with no `--parent`. Add `--category bug` for a bug. It prints the story's id.
-3. Commit the backlog with the story's `--item` (see **Commits**).
+Any other defect is not a finding: file it as a story (see **Filing a defect as a story**).
 
 ### How to write a finding
 
@@ -66,3 +59,5 @@ Find them by these rules:
 A change that the Design or an acceptance criterion asks for in so many words is not a defect. If
 you think that the Design or the criterion itself is wrong, that is the operator's decision:
 escalate.
+
+{{> defect-story}}
