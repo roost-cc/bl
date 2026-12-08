@@ -138,6 +138,41 @@ test('the sweep keeps the worktree of a closed item with an uncommitted change',
   assert.deepEqual(left(closed), [false, false, true, true]);
 });
 
+// Each kind of uncommitted change, under each `status.showUntrackedFiles`: the sweep keeps the worktree.
+for (const show of ['no', 'normal', 'all']) {
+  for (const [kind, change] of /** @type {const} */ ([
+    ['an untracked file', (/** @type {string} */ wt) => writeFileSync(join(wt, 'notes.txt'), 'work\n')],
+    [
+      'an untracked file in a new directory',
+      (/** @type {string} */ wt) => {
+        mkdirSync(join(wt, 'new'));
+        writeFileSync(join(wt, 'new', 'notes.txt'), 'work\n');
+      },
+    ],
+    [
+      'a changed tracked file',
+      (/** @type {string} */ wt) => writeFileSync(join(wt, git(wt, 'ls-files').split('\n')[0]), 'changed\n'),
+    ],
+  ])) {
+    test(`the sweep keeps a worktree with ${kind} when status.showUntrackedFiles is ${show}`, async () => {
+      const b = await sweepBacklog();
+      const { closed } = b;
+      git(b.main, 'config', 'status.showUntrackedFiles', show);
+      change(closed.worktree);
+      const records = sweep(b.ctx, { dryRun: false });
+      assert.deepEqual(
+        records.map(({ path, action, reason }) => [path, action, reason]),
+        [
+          [closed.session, 'removed', null],
+          [closed.events, 'removed', null],
+          [closed.worktree, 'kept', 'uncommitted changes'],
+        ],
+      );
+      assert.deepEqual(left(closed), [false, false, true, true]);
+    });
+  }
+}
+
 test('the sweep leaves a file that is not a worktree at the path of a worktree, and its directory, with no record', async () => {
   const b = await sweepBacklog();
   const { closed } = b;

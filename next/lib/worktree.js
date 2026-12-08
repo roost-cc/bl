@@ -55,13 +55,15 @@ export function listWorktrees(repoPath, { detached = false, strict = false } = {
 
 /**
  * Uncommitted changes in a worktree (tracked or untracked). Null when git
- * cannot tell.
+ * cannot tell. The command line names `--untracked-files=all`, so an untracked
+ * file counts whatever `status.showUntrackedFiles` says: `bl gc` removes a
+ * worktree on this answer.
  *
  * @param {string} worktreePath
  * @returns {string[] | null}
  */
 export function worktreeChanges(worktreePath) {
-  const r = git(worktreePath, ['status', '--porcelain']);
+  const r = git(worktreePath, ['status', '--porcelain', '--untracked-files=all']);
   return r.status === 0 ? r.stdout.split('\n').filter((l) => l.trim()) : null;
 }
 
