@@ -7,17 +7,16 @@ Item file: `{{path}}`
 
 ## Checks
 
-In each repo, the resolution is the newest merge that `bl` made to merge the base in. Its message
-is `Merge <base ref> into <branch> ({{item_id}})`, and this command names it, `<merge>` below:
+In each repo, the resolution is the newest merge that `bl` made to merge the base in, `<merge>`
+below. Find it by its parents, not by its message: every round's merge of the base has the same
+message, and someone may have changed it. This command lists the merges that the branch itself
+made, newest first:
 
 {{#repos}}
-- `{{repo}}`: `git -C {{worktree_path}} log -1 --merges --format=%H --fixed-strings --grep='Merge {{base_ref}} into {{branch}} ({{item_id}})'`
+- `{{repo}}`: `git -C {{worktree_path}} log --merges --first-parent --format=%H {{base_ref}}..HEAD`
 {{/repos}}
 
-If the command prints nothing, the merge may have a message that someone changed. List the
-merges that the branch itself made:
-`git -C <worktree> log --merges --first-parent --format='%H %s' <base ref>..HEAD`. The newest one
-whose second parent is a commit of the base is `<merge>`:
+The first one whose second parent is a commit of the base is `<merge>`:
 `git -C <worktree> merge-base --is-ancestor <sha>^2 <base ref>` exits 0 for it. If no merge
 passes, `bl` made no merge in the repo: skip the repo. Another merge on the branch is not the
 resolution. The change document (`bl change {{item_id}}`) has a block

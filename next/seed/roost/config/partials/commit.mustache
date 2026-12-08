@@ -7,8 +7,7 @@ Code and backlog changes are committed in different places.
   wrap the body at 100 columns. Commit as you go. Do not push, and do not open a pull request:
   the flow does both. A review or verify pass changes no code, so it makes no such commit. A
   merge that `bl` left in progress is the exception to the subject rule: commit it with
-  `git -C <worktree> commit --no-edit`, which keeps the message that `bl` wrote. The review of
-  the resolution finds the merge by that message.
+  `git -C <worktree> commit --no-edit`, which keeps the message that `bl` wrote.
 - **Backlog** changes, your edits to items, go in one command:
   `bl sync --commit -m "<message>" --item <id> [--item <id> …] [--path <path> …]`. Name each item
   you created or changed with its own `--item`, and any other backlog file with `--path`. The

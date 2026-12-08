@@ -46,9 +46,9 @@ In a repo with a merge in progress, `MERGE_HEAD` is the base side and `HEAD` is 
 5. When `git -C <worktree> status` shows no unmerged path, commit the merge with
    `git -C <worktree> commit --no-edit`, and add
    `--trailer 'Resolution: <file> takes one side: <why>'` for each file of step 3. Keep the
-   message that `bl` wrote: the review of your resolution finds the merge by it. After that, a fix
-   that the merged tree needs is an ordinary commit on top (see **Commits**). Examples are a call
-   site that the base renamed, or a test that the two sides now break together.
+   message that `bl` wrote. After that, a fix that the merged tree needs is an ordinary commit on
+   top (see **Commits**). Examples are a call site that the base renamed, or a test that the two
+   sides now break together.
 6. Run the tests that cover the files that you resolved. After you, the flow tests the merged
    tree, and in a merge into the base, one review pass reads your resolution.
 7. Before you end, check each repo: no merge in progress, no unmerged path, and no conflict

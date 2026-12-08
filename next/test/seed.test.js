@@ -364,14 +364,8 @@ test("the seed's git commands select only the branch's commits, for a loose item
 
   // The resolution under review is the merge of the base that join made, not another merge.
   git(wt, 'merge', '-q', '--no-ff', '-m', 'an unrelated merge', 'origin/x');
-  const named = async () => {
-    const commands = gitCommands(
-      await renderFor(loose, loose.id, 'resolution-correctness.md', 'resolution_correctness'),
-    );
-    const command = commands.find((c) => c.includes('--merges'));
-    assert.ok(command !== undefined, 'resolution-correctness names the merge');
-    return sh(command);
-  };
+  const named = async () =>
+    resolutionMerge(await renderFor(loose, loose.id, 'resolution-correctness.md', 'resolution_correctness'), wt);
   assert.equal(await named(), '', 'no merge of the base yet');
   assert.equal(await joinStep.run(loose.stepOf(loose.id, 'join'), null), 'success');
   assert.equal(await named(), git(wt, 'rev-parse', 'HEAD'));
@@ -382,9 +376,33 @@ test("the seed's git commands select only the branch's commits, for a loose item
   );
 });
 
-// The review of a resolution finds the merge that resolve_conflict or the operator committed: by
-// bl's message, which the prompts tell them to keep, and by the merge's parents when someone
-// changed it. An unrelated merge on the branch is never the one.
+/**
+ * The merge that the rendered resolution-correctness `text` names in the worktree `wt`: the
+ * first merge of its list whose second parent passes its check, with the placeholders filled in as
+ * the agent fills them; '' when no merge passes.
+ * @param {string} text
+ * @param {string} wt
+ */
+function resolutionMerge(text, wt) {
+  const commands = gitCommands(text);
+  const list = commands.find((c) => c.includes('--first-parent'));
+  const check = commands.find((c) => c.includes('--is-ancestor'));
+  assert.ok(list !== undefined && check !== undefined, 'resolution-correctness names the list and the check');
+  const baseRef = /** @type {RegExpMatchArray} */ (list.match(/ (\S+)\.\.HEAD$/))[1];
+  const passes = (/** @type {string} */ sha) => {
+    try {
+      sh(check.replaceAll('<worktree>', shellWord(wt)).replaceAll('<base ref>', baseRef).replaceAll('<sha>', sha));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return sh(list).split('\n').filter(Boolean).find(passes) ?? '';
+}
+
+// The review of a resolution finds the merge that resolve_conflict or the operator committed by
+// the merge's parents, whatever its message, also when an earlier round's merge of the base has
+// bl's message. An unrelated merge on the branch is never the one.
 test('a real conflict, resolved as the prompts say or with a new message, is the merge that resolution-correctness names', async () => {
   // Both prompts that may commit a merge in progress keep bl's message (`commit` is in operator-session too).
   const resolve = SEED_FILES['prompts/resolve-conflict.md'].replace(/\s+/g, ' ');
@@ -401,6 +419,11 @@ test('a real conflict, resolved as the prompts say or with a new message, is the
     assert.equal(await prepare.run(b.stepOf(b.id, 'prepare'), null), 'success');
     const wt = b.worktree('web');
     commitFile(wt, 'a', 'ours\n', 'ours on the branch');
+    // An earlier round's join: a clean merge of the base, with bl's message.
+    b.origins.web.bobPushes('early', 'e\n', 'early on the base');
+    assert.equal(await joinStep.run(b.stepOf(b.id, 'join'), null), 'success', `${how}: the earlier join is clean`);
+    const earlier = git(wt, 'rev-parse', 'HEAD');
+    assert.equal(git(wt, 'rev-list', '--parents', '-n1', earlier).split(' ').length, 3, `${how}: a merge`);
     b.origins.web.bobPushes('a', 'theirs\n', 'theirs on the base');
     const result = await joinStep.run(b.stepOf(b.id, 'join'), null);
     assert.equal(/** @type {any} */ (result).outcome, 'failure', `${how}: the merge has a conflict`);
@@ -413,32 +436,17 @@ test('a real conflict, resolved as the prompts say or with a new message, is the
     // A merge on the branch that is not of the base, made after the resolution.
     git(wt, 'merge', '-q', '--no-ff', '-m', 'an unrelated merge', 'origin/x');
 
+    // A search for bl's message names the earlier round's merge when the resolution has another.
+    const message = git(wt, 'log', '-1', '--format=%s', earlier);
+    const byMessage = git(wt, 'log', '-1', '--merges', '--format=%H', '--fixed-strings', `--grep=${message}`);
+    assert.equal(byMessage, how === 'as the prompts say' ? resolution : earlier, `${how}: the search by message`);
+
     const text = await renderFor(b, b.id, 'resolution-correctness.md', 'resolution_correctness');
-    const commands = gitCommands(text);
-    const named = sh(/** @type {string} */ (commands.find((c) => c.includes('--grep='))));
-    if (how === 'as the prompts say') {
-      assert.equal(named, resolution, `${how}: bl's message names the merge`);
-      continue;
-    }
-    assert.equal(named, '', `${how}: bl's message is gone`);
-    // The fallback of the prompt, with its placeholders filled in as the agent fills them.
-    const fill = (/** @type {string} */ c, sha = '') =>
-      c.replaceAll('<worktree>', shellWord(wt)).replaceAll('<base ref>', 'origin/main').replaceAll('<sha>', sha);
-    const list = commands.find((c) => c.includes('--first-parent'));
-    const check = commands.find((c) => c.includes('--is-ancestor'));
-    assert.ok(list !== undefined && check !== undefined, 'resolution-correctness names the fallback');
-    const merges = sh(fill(list))
-      .split('\n')
-      .map((line) => line.split(' ')[0]);
-    const passes = (/** @type {string} */ sha) => {
-      try {
-        sh(fill(check, sha));
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    assert.equal(merges.find(passes), resolution, `${how}: the parents name the merge`);
+    assert.ok(
+      !gitCommands(text).some((c) => c.includes('--grep')),
+      'resolution-correctness does not search by message',
+    );
+    assert.equal(resolutionMerge(text, wt), resolution, `${how}: the parents name the merge`);
   }
 });
 
