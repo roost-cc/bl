@@ -152,7 +152,10 @@ export async function getDeniedTools(mode, { backlogRoot, config } = {}) {
  * criteria ask, abstractions follow shared behaviour, every changed line
  * traces to the story or a named finding); it rides with
  * `selfConsistencyGuide`, in every refine and implementation prompt and the
- * two prompts that review for it. `effortGuide` is the effort-level rubric
+ * two prompts that review for it. `libraryGapGuide` is the refiner's
+ * library-gap rule (a gap in a library whose repo the backlog lists becomes a
+ * story in that repo); `refine`, `re-refine` and `feature-refine` carry it.
+ * `effortGuide` is the effort-level rubric
  * (F-85 D6) that every refine prompt carries, so the refiner sets `effort:`.
  * `executionInputs` is the planning rules that feed the execution plan
  * (F-125 D3), carried by every refine, implementing and resolving prompt.
