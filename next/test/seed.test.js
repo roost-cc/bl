@@ -750,7 +750,8 @@ test('each bl new line of the seed comes after a search for the item, and a retr
   // Each filing step says what to do with an open item that the search finds.
   const FOUND = {
     'partials/defect-story.mustache': 'If an open item covers the defect, file nothing',
-    'partials/side-changes.mustache': 'If an open story covers the change, make no new one, and check who owns it',
+    'partials/side-changes.mustache':
+      'If an open story covers the change, make no new one, and check its status and who owns it',
     'partials/task-filing.mustache': 'If an open task covers the step, file nothing',
     'partials/guard-docker.mustache': 'if an open item holds it, file nothing',
     'prompts/refine-feature.md': 'If an open story outside the feature covers one, move it in',
@@ -780,9 +781,46 @@ test('each bl new line of the seed comes after a search for the item, and a retr
   assert.deepEqual(entries.start.from, toStart);
   assert.deepEqual(entries.deliver.from, toChange);
   assert.deepEqual([entries.start.run_states ?? [], entries.deliver.run_states ?? []], [[], []]);
-  assert.match(sides, /- `implemented`, `merged` or `done`: the side story is delivered\./);
   assert.match(sides, /- `ready_for_merge`: the side story waits for the operator's merge\./);
   assert.match(sides, /- Any other status: go to step 7\. The side story is not delivered\./);
+  // A delivered story counts as delivered whatever its run state and, unless it waits on the
+  // unit's merge, its owner: the delivered rule is step 2's first rule, before the tests that
+  // only `bl start` and `bl deliver` need.
+  const rules = [
+    ...SEED_FILES[`partials/side-changes${PARTIAL}`].matchAll(/^ {3}- ((?:.|\n(?! {3}- | ?\d\. ))*)/gm),
+  ].map(([, rule]) => rule.replace(/\s+/g, ' '));
+  const delivered = rules[0].match(
+    /^Its status is ((?:`\w+`(?:, | or )?)+), or it is in \{\{unit\}\} and its status is `(\w+)`: the side story is delivered, whatever its run state and owner\./,
+  );
+  assert.ok(delivered, rules[0]);
+  assert.doesNotMatch(rules[0], /idle/);
+  assert.match(rules[1], /^Else, if it is in \{\{unit\}\}, or an earlier session/);
+  assert.match(rules[2], /^Else another unit or session owns it/);
+  const anyOwner = [...delivered[1].matchAll(/`(\w+)`/g)].map(([, status]) => status);
+  const inUnit = delivered[2];
+  /** Where step 2 sends a found story, by the text's first rule and its `idle` and owner tests. */
+  const route = (/** @type {{status: string, unit: boolean, own: boolean, run: string}} */ s) =>
+    anyOwner.includes(s.status) || (s.unit && s.status === inUnit)
+      ? 'delivered'
+      : (s.unit || s.own) && s.run === 'idle'
+        ? ({ draft: 'step 3', in_progress: 'step 4', ready_for_merge: 'notes' }[s.status] ?? 'not delivered')
+        : 'not delivered';
+  const cases = [
+    [{ status: 'merged', unit: false, own: true, run: 'gated: done' }, 'delivered'],
+    [{ status: 'merged', unit: false, own: true, run: 'waiting: triage' }, 'delivered'],
+    [{ status: 'merged', unit: false, own: true, run: 'gated before: triage' }, 'delivered'],
+    [{ status: 'merged', unit: false, own: false, run: 'idle' }, 'delivered'],
+    [{ status: 'done', unit: false, own: false, run: 'idle' }, 'delivered'],
+    [{ status: 'implemented', unit: true, own: false, run: 'interrupted: cleanup' }, 'delivered'],
+    [{ status: 'implemented', unit: false, own: false, run: 'idle' }, 'not delivered'],
+    [{ status: 'ready_for_merge', unit: false, own: true, run: 'active: review' }, 'not delivered'],
+    [{ status: 'ready_for_merge', unit: false, own: true, run: 'idle' }, 'notes'],
+    [{ status: 'draft', unit: true, own: false, run: 'idle' }, 'step 3'],
+    [{ status: 'draft', unit: true, own: false, run: 'waiting: triage' }, 'not delivered'],
+    [{ status: 'in_progress', unit: false, own: true, run: 'idle' }, 'step 4'],
+    [{ status: 'in_progress', unit: false, own: false, run: 'idle' }, 'not delivered'],
+  ];
+  for (const [story, expected] of cases) assert.equal(route(story), expected, JSON.stringify(story));
   assert.match(SEED_FILES['prompts/refine-feature.md'], /search for that feature first/);
   assert.match(SEED_FILES['prompts/retro.md'], /search for an item that holds the change/);
   assert.match(SEED_FILES['prompts/retro.md'], /name this one `retros\/<today>-2\.md`, or the next free number/);

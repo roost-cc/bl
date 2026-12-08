@@ -14,15 +14,16 @@ covers, is not a side change: escalate it.
    names. Add `--category bug` for a bug. It prints the story's id. If {{unit}} cannot take a story in,
    for example because it is a story itself, leave out `--parent {{unit}}`: the side story is then
    a work unit of its own.
-   If an open story covers the change, make no new one, and check who owns it.
+   If an open story covers the change, make no new one, and check its status and who owns it.
    `bl list --under {{unit}}` lists the stories of {{unit}}, and `bl state <story id>` shows the
    story's status and its run state.
-   - It is in {{unit}}, or an earlier session of {{item_id}} made it, and its run state is
-     `idle`: it is yours. Its status says where to go on:
+   - Its status is `merged` or `done`, or it is in {{unit}} and its status is `implemented`: the
+     side story is delivered, whatever its run state and owner. Do nothing more for it.
+   - Else, if it is in {{unit}}, or an earlier session of {{item_id}} made it, and its run state
+     is `idle`: it is yours. Its status says where to go on:
      - `draft`: go on from step 3.
      - `in_progress`: an earlier session ran `bl start`. Go on from step 4, in the worktree that
        `git -C <the repo's main checkout> worktree list` names.
-     - `implemented`, `merged` or `done`: the side story is delivered. Do nothing more for it.
      - `ready_for_merge`: the side story waits for the operator's merge. Name it in a dated
        bullet in the Notes of {{item_id}}, as in step 6.
      - Any other status: go to step 7. The side story is not delivered.
