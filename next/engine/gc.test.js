@@ -6,7 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { itemLockPath, sessionLockPath } from '../lib/lock.js';
 import { STAGING_DIR, itemStagingName } from '../lib/staging.js';
@@ -172,6 +172,28 @@ for (const show of ['no', 'normal', 'all']) {
       assert.deepEqual(left(closed), [false, false, true, true]);
     });
   }
+}
+
+// A regular file or a symlink (to an empty directory) where the item's directory `<worktrees>/<branch>` goes.
+for (const [kind, make] of /** @type {const} */ ([
+  ['a regular file', (/** @type {string} */ dir) => writeFileSync(dir, 'x')],
+  ['a symlink', (/** @type {string} */ dir) => symlinkSync(mkTempDir('bl-gc-target-'), dir)],
+])) {
+  test(`the sweep leaves ${kind} at the item's directory, with no record`, async () => {
+    const b = await sweepBacklog();
+    const { closed } = b;
+    git(b.main, 'worktree', 'remove', closed.worktree);
+    rmSync(closed.dir, { recursive: true });
+    make(closed.dir);
+    assert.deepEqual(
+      sweep(b.ctx, { dryRun: false }).map(({ path, action }) => [path, action]),
+      [
+        [closed.session, 'removed'],
+        [closed.events, 'removed'],
+      ],
+    );
+    assert.ok(lstatSync(closed.dir), 'it stays');
+  });
 }
 
 test('the sweep leaves a file that is not a worktree at the path of a worktree, and its directory, with no record', async () => {

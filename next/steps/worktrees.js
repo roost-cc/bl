@@ -292,7 +292,8 @@ export function isWorktree(context) {
 }
 
 /**
- * Remove the directory `dir` when it is empty; one that is gone or not empty stays. `cleanup` and
+ * Remove the directory `dir` when it is empty; one that is gone or not empty stays, and so does a
+ * file or a symlink at `dir`. `cleanup` and
  * `bl gc` remove an item's directory under the worktree root, `<worktrees>/<branch>`, with it.
  * @param {string} dir
  */
@@ -301,7 +302,7 @@ export function removeIfEmpty(dir) {
     rmdirSync(dir);
   } catch (error) {
     const { code } = /** @type {NodeJS.ErrnoException} */ (error);
-    if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error;
+    if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'ENOTDIR') throw error;
   }
 }
 
