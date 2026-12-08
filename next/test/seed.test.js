@@ -377,6 +377,28 @@ test("the seed's git commands select only the branch's commits, for a loose item
   );
 });
 
+/** Each `bl new` command of the seed's prompts and partials, with the path of its file. */
+const NEW_LINES = Object.entries(SEED_FILES)
+  .filter(([path]) => !path.startsWith('schemas/'))
+  .flatMap(([path, text]) => [...text.matchAll(/`(bl new [^`]+)`/g)].map(([, line]) => ({ path, line })));
+
+// An item's repos come only from its `repos` attribute (F-143 Decision A1): a story without it
+// gets no branch and no worktree.
+test('each bl new story line of the seed names --repos, and refine-story sets the attribute', () => {
+  const stories = NEW_LINES.filter(({ line }) => line.startsWith('bl new story '));
+  assert.ok(stories.length >= 4, 'refine-feature, refine-story, side-changes and defect-story make stories');
+  assert.deepEqual(
+    stories.filter(({ line }) => !/ --repos '\[<repo>\]'/.test(line)),
+    [],
+  );
+  assert.match(SEED_FILES['prompts/refine-story.md'], /Set the story's attributes: its `repos`/);
+  // No prompt still says that a story's repo is its component's.
+  assert.deepEqual(
+    Object.keys(SEED_FILES).filter((path) => /component's repo|its component's/.test(SEED_FILES[path])),
+    [],
+  );
+});
+
 /** The names of the partials that `template` includes (`{{> name}}`), in sections too. */
 function includes(/** @type {string} */ template) {
   /** @type {string[]} */

@@ -49,13 +49,14 @@ The feature's stories now:
      A story of 8 points or more is too big for one session: split it.
    - Make no story that only checks ("confirm…", "verify…"). A check is an acceptance criterion
      of the story that made the change.
-   - A story changes one repo, its component's. Every repo that the work changes needs a story in
-     one of its components.
+   - A story changes one repo, which its `repos` attribute names. `bl` prepares a branch and a
+     worktree only in the repos that this attribute names, so a story without it gets none. Every
+     repo that the work changes needs a story.
    - Write each story's Implementation Plan in 40 lines or fewer, as numbered steps
      `<step> → verify: <check>`. Name each file that it changes, in backticks. End it with
      `### Sources of truth`: for each concept, where it is defined and how the code reaches it.
    - Create each story with its body in a file:
-     `bl new story --title "<title>" --parent {{item_id}} --parent <component> --points <n> --category <feature|bug|chore> --effort <low|medium|high> --body-file <file>`.
+     `bl new story --title "<title>" --parent {{item_id}} --parent <component> --repos '[<repo>]' --points <n> --category <feature|bug|chore> --effort <low|medium|high> --body-file <file>`.
    - Write each order between stories once, as a dependency entry on the later story:
      `bl depend <later story> in_progress <earlier story> 'status == "implemented"'`. A
      dependency on work outside the feature must be done first, or be pulled into the feature.

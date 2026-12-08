@@ -6,7 +6,7 @@ Story file: `{{path}}`
 Work unit: {{parents.unit}}. Its Design is the contract that this story implements.
 {{/parents.unit}}
 {{#parents.component}}
-Component: {{parents.component}}. The story's repo is this component's repo.
+Component: {{parents.component}}.
 {{/parents.component}}
 
 ## Steps
@@ -28,16 +28,20 @@ Component: {{parents.component}}. The story's repo is this component's repo.
      changes, in backticks, and the tests to add. End it with `### Sources of truth`: for each
      concept, where it is defined and how the code reaches it.
    - **Design Notes**, **Justification** and **Dependencies** where they apply.
-4. Set the story's attributes: its `points` (1, 2, 3, 5, 8 or 13), its `category` (`feature`,
-   `bug` or `chore`) and its `effort` (`low`, `medium` or `high`, by how much the plan leaves to
-   the implementing agent's judgment). A story of 8 points or more is too big for one session:
-   split it with `bl new story`, and divide the work among the new stories.
+4. Set the story's attributes: its `repos` (the one repo that it changes, as a list such as
+   `[web]`; see step 6), its `points` (1, 2, 3, 5, 8 or 13), its `category` (`feature`, `bug` or
+   `chore`) and its `effort` (`low`, `medium` or `high`, by how much the plan leaves to the
+   implementing agent's judgment). A story of 8 points or more is too big for one session: split
+   it into new stories as step 6 makes them, and divide the work among them.
 5. If the story needs other work first, add one dependency entry for each, for example
    `bl depend {{item_id}} in_progress S-12 'status == "implemented"'`. Say why in the
    Dependencies section, in plain words.
-6. A story changes one repo, its component's. If the work also needs a change in another repo,
-   that change is another story, in a component of that repo, with a dependency entry between the
-   two.
+6. A story changes one repo, which its `repos` attribute names. `bl` prepares a branch and a
+   worktree only in the repos that this attribute names, so a story without it gets none. If the
+   work also needs a change in another repo, that change is another story, with a dependency
+   entry between the two. Make a new story with its body in a file:
+   `bl new story --title "<title>" --repos '[<repo>]' --points <n> --body-file <file>`. Add
+   `--parent <unit>` when {{item_id}} has a unit, so that the new story is in it too.
 7. If a step of the work must run after the merge, file it as a task (see **Tasks**).
 8. Commit the backlog (see **Commits**), with one `--item` for the story and for each item that
    you created.

@@ -8,8 +8,9 @@ covers, is not a side change: escalate it.
 1. Write the side story's body to a file: `## Summary`, `## Acceptance Criteria` and
    `## Dependencies`.
 2. Create the story in the unit, under a component of the other repo, found by {{item_id}}:
-   `bl new story --title "<the change>" --parent {{unit}} --parent <component> --found-by {{item_id}} --points <n> --body-file <file>`.
-   Add `--category bug` for a bug. It prints the story's id. If {{unit}} cannot take a story in,
+   `bl new story --title "<the change>" --parent {{unit}} --parent <component> --repos '[<repo>]' --found-by {{item_id}} --points <n> --body-file <file>`.
+   `--repos` names the other repo: `bl start` prepares a worktree only in the repos that it
+   names. Add `--category bug` for a bug. It prints the story's id. If {{unit}} cannot take a story in,
    for example because it is a story itself, leave out `--parent {{unit}}`: the side story is then
    a work unit of its own.
 3. Run `bl start <story id>`. It prepares the story's branch and worktree, and stops.
