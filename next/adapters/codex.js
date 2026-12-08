@@ -41,7 +41,7 @@ import { git } from '../lib/child.js';
 import { followJsonl, oneLine } from '../lib/follow.js';
 import { withFileLock } from '../lib/lock-wait.js';
 import { isWithin } from '../lib/real-path.js';
-import { STAGING_DIR } from '../lib/staging.js';
+import { itemStagingName, STAGING_DIR } from '../lib/staging.js';
 import { warn } from '../lib/stderr.js';
 import { CODEX_CAPACITY_TIMEOUT_MS, codexWindows, readCodexRateLimits } from './codex-capacity.js';
 import {
@@ -78,7 +78,8 @@ const PROGRAM = 'codex';
  * its `thread.started` record (`codexStreamEvents`).
  * @param {{ backlogDir: string, unit: string }} session  an `AgentRun` or a `FollowedSession`
  */
-export const codexEventsPath = ({ backlogDir, unit }) => join(backlogDir, STAGING_DIR, `agent-${unit}.events.jsonl`);
+export const codexEventsPath = ({ backlogDir, unit }) =>
+  join(backlogDir, STAGING_DIR, `${itemStagingName('agent', unit)}.events.jsonl`);
 
 /** @type {string[]|undefined} */
 let repoVars;

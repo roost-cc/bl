@@ -50,7 +50,7 @@ import { adapterOf } from '../adapters/index.js';
 import { AGENT_OUTCOMES } from '../config/load.js';
 import { localeOf, surfaceOf, variantPartial } from '../config/locale.js';
 import { renderAsync } from '../config/template.js';
-import { makeStagingDir } from '../lib/staging.js';
+import { itemStagingName, makeStagingDir } from '../lib/staging.js';
 import { warn } from '../lib/stderr.js';
 import { OPEN } from '../store/findings.js';
 import { readState } from '../store/item-json.js';
@@ -175,7 +175,7 @@ export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaP
  * `agent-<id>-` (F-157 Decision A2).
  * @param {string} id
  */
-const sessionDirPrefix = (id) => `agent-${id}-`;
+const sessionDirPrefix = (id) => `${itemStagingName('agent', id)}-`;
 
 /**
  * Make a session's directory `<backlog>/.bl/tmp/agent-<item id>-XXXXXX` and
