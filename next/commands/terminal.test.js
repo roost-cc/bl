@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'child_process';
-import { readFileSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { createItems } from '../test/helpers/engine-backlog.js';
@@ -29,10 +29,10 @@ test("runInTerminal gives the program's exit status", async () => {
 
 /**
  * A program that handles SIGINT and SIGQUIT itself, as a REPL or an editor's shell-out does,
- * prints `ready`, and exits with its first argument a second later.
+ * writes the file its second argument names, and exits with its first argument a second later.
  */
 const HANDLER = `for (const s of ['SIGINT', 'SIGQUIT']) process.on(s, () => {});
-console.log('ready');
+require('fs').writeFileSync(process.argv[3], '');
 setTimeout(() => process.exit(Number(process.argv[2])), 1000);
 `;
 
@@ -47,15 +47,16 @@ for (const [signal, group] of SIGNALS) {
   test(`a ${signal} to ${group ? "bl's process group" : 'bl alone'} leaves bl waiting, and bl gives the program's status`, async () => {
     const program = join(mkTempDir('bl-terminal-'), 'program.js');
     writeFileSync(program, HANDLER);
-    const line = (/** @type {number} */ code) => `'${process.execPath}' '${program}' ${code}`;
+    const line = (/** @type {number} */ code, /** @type {string} */ ready) =>
+      `'${process.execPath}' '${program}' ${code} '${ready}'`;
     const ctx = utopBacklog({
-      commands: `top: { op: shell, args: [${JSON.stringify(line(5))}], help: x }\nedit: { op: edit, help: x }\n`,
+      commands: `top: { op: shell, args: [${JSON.stringify(line(5, join(dirname(program), 'top')))}], help: x }\nedit: { op: edit, help: x }\n`,
     });
     await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
     // `bl edit` exits 0 when the editor exits 0 and the item has no finding.
-    for (const [argv, extra, expected] of /** @type {const} */ ([
-      [['top'], {}, 5],
-      [['edit', 'S-1'], { VISUAL: line(0) }, 0],
+    for (const [argv, extra, expected, ready] of /** @type {const} */ ([
+      [['top'], {}, 5, 'top'],
+      [['edit', 'S-1'], { VISUAL: line(0, join(dirname(program), 'edit')) }, 0, 'edit'],
     ])) {
       const home = dirname(ctx.backlogDir);
       const env = blNextEnv(home, { BL_BACKLOG_DIR: ctx.backlogDir, PATH: fakeAgentPath('claude', 'codex'), ...extra });
@@ -63,17 +64,17 @@ for (const [signal, group] of SIGNALS) {
         cwd: home,
         env,
         detached: true,
-        stdio: ['ignore', 'pipe', 'ignore'],
+        stdio: 'ignore',
       });
-      let sent = false;
-      child.stdout.on('data', (data) => {
-        if (sent || !String(data).includes('ready')) return;
-        sent = true;
-        process.kill(group ? -(/** @type {number} */ (child.pid)) : /** @type {number} */ (child.pid), signal);
-      });
-      const ended = await new Promise((resolve) => child.on('exit', (code, sig) => resolve({ code, sig })));
-      assert.equal(sent, true, `${argv[0]}: the program started`);
-      assert.deepEqual(ended, { code: expected, sig: null }, `${argv[0]} under ${signal}`);
+      const ended = new Promise((resolve) => child.on('exit', (code, sig) => resolve({ code, sig })));
+      const deadline = Date.now() + 10_000;
+      while (!existsSync(join(dirname(program), ready))) {
+        assert.ok(Date.now() < deadline, `${argv[0]}: the program started`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      const pid = /** @type {number} */ (child.pid);
+      process.kill(group ? -pid : pid, signal);
+      assert.deepEqual(await ended, { code: expected, sig: null }, `${argv[0]} under ${signal}`);
     }
   });
 }
