@@ -6,8 +6,8 @@ the operator changes its state. The answers so far, with their reasons, are in t
 document: `change.md`, beside the file that `bl which {{unit}}` prints.
 
 A session that answers findings gives no answer to a finding that it escalates. `bl` applies the
-answers of a `failure` result too, and an answer closes the finding for good, so the operator
-would not see it.
+answers of a `failure` result too, and an answer `fixed` or `rejected` closes the finding for
+good, so the operator would not see it.
 
 {{#findings}}
 - `{{id}}` ({{state}}, {{category}}{{#file}}, `{{file}}`{{/file}}): {{text}}
