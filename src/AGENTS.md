@@ -2722,7 +2722,7 @@ An escalation stops `bl run` until the operator decides. So it is written for so
 read the code. Every prompt that can escalate carries `prompts/_escalation.md` in its
 `{{escalationGuide}}` slot (`PROMPT_PARTIALS`). These prompts are `feature-story`,
 `feature-workon`, `feature-self-review`, `feature-workon-review`, `feature-fix-self-review`,
-`feature-fix-tests` and `review-verify`. The guide sets the shape, with these bold headings:
+`feature-fix-tests`, `review-verify`, `story-run`, `merge-resolve`, `workon` and `workon-review`. The guide sets the shape, with these bold headings:
 
 1. **The rule at stake:** the rule or promise at risk, in one plain sentence.
 2. **How it works:** what the code does today, as a few numbered steps in plain words.

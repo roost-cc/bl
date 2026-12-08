@@ -29,7 +29,8 @@ Backlog repo : {{backlogDir}}
 2. Address each unchecked item in the latest session: change the code in this worktree. Commit
    your changes with Conventional Commits messages: a valid type, the subject ending in
    ` ({{storyId}})`, and the body wrapped at 100 columns. Make one commit per logical fix, as
-   usual.
+   usual. If an item needs a change that you must escalate (such as a library change), write
+   **## Escalation** in the story file, as **Writing an escalation** below describes.
 
 3. As you resolve each item, edit the change document in the backlog repo:
    1. Flip `- [ ]` to `- [x]` in place.
@@ -73,6 +74,8 @@ Backlog repo : {{backlogDir}}
 {{validateBeforeSync}}
 
 {{simplicityGuide}}
+
+{{escalationGuide}}
 
 {{writingGuide}}
 

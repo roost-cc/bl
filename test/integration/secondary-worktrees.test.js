@@ -17,7 +17,7 @@ import { join } from 'path';
 import { loadConfig, normalizeId, parseFrontmatter } from '../../src/config.js';
 import { statusOf as logStatusOf } from '../../src/transition.js';
 import { findStoryDir, findExistingWorktree, sessionLockPath } from '../../src/story.js';
-import { prepareStoryRun, resolveWorkonTargets } from '../../src/workon.js';
+import { prepareStoryRun, prepareStoryWorktree, resolveWorkonTargets } from '../../src/workon.js';
 import { prepareFeatureWorktree } from '../../src/feature-cmd.js';
 import { findFeature, normalizeFeatureId } from '../../src/feature.js';
 import { cleanupOneRepo } from '../../src/cleanup.js';
@@ -331,6 +331,38 @@ test('bl implement on an escalated feature or story whose review position is fix
       fix ? 'fixing by ' + (last.to === 'fixing' ? last.by : 'fix') : 'in_progress by implement',
       `feature, ${name}: the start bl records`,
     );
+  }
+});
+
+// Both story sessions can escalate (a library gap), so both carry the
+// escalation guide, rendered from workon.js's own variables: no {{unitKind}} left.
+test('workon and workon-review render the escalation guide', async () => {
+  const log = [
+    "  - { at: '2026-11-01T00:00:00Z', to: draft, by: new }",
+    "  - { at: '2026-11-02T00:00:00Z', to: in_progress, by: force }",
+    "  - { at: '2026-11-03T00:00:00Z', to: in_review, by: run }",
+    "  - { at: '2026-11-04T00:00:00Z', to: fixing, by: review }",
+  ];
+  for (const [promptName, transitions] of [
+    ['workon', log.slice(0, 2)],
+    ['workon-review', log],
+  ]) {
+    const { backlog } = build();
+    const s7 = join(backlog, 'stories', 'S7-two', 'index.md');
+    writeFileSync(
+      s7,
+      readFileSync(s7, 'utf8').replace('status: refined\n', `transitions:\n${transitions.join('\n')}\n`),
+    );
+    const p = await withBacklog(backlog, () => {
+      const config = loadConfig({ backlogRoot: backlog });
+      const parsed = normalizeId('S-7');
+      return prepareStoryWorktree(parsed, findStoryDir(parsed, config), config);
+    });
+    assert.equal(p.promptName, promptName);
+    const text = loadPrompt(p.promptName, p.promptVars);
+    assert.ok(text.includes('## Writing an escalation'), promptName);
+    assert.ok(text.includes("the story file's **## Escalation**"), promptName);
+    assert.doesNotMatch(text, /\{\{unitKind\}\}/, promptName);
   }
 });
 

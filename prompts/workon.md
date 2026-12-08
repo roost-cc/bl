@@ -107,6 +107,8 @@ The backlog is a **separate git repo** from the code. That means:
 
 {{simplicityGuide}}
 
+{{escalationGuide}}
+
 {{validateBeforeSync}}
 
 {{sideChangeGuide}}

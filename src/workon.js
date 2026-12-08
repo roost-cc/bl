@@ -242,7 +242,7 @@ export function otherWorktreesLine(list) {
  * uncommitted changes, local main ahead) — same guards as a single workon.
  * `strict` makes the preparation strict (`bl run`).
  */
-async function prepareStoryWorktree(parsed, found, config, { strict = false } = {}) {
+export async function prepareStoryWorktree(parsed, found, config, { strict = false } = {}) {
   const { componentEntry, storyEntry, indexPath } = found;
 
   const content = readFileSync(indexPath, 'utf8');
@@ -287,6 +287,7 @@ async function prepareStoryWorktree(parsed, found, config, { strict = false } = 
     roostDir: config.roostDir,
     backlogDir: config.backlogRoot,
     storyRepos: repoName,
+    unitKind: 'story',
   };
 
   const unitState = unitChange(dirname(indexPath), repoName);
