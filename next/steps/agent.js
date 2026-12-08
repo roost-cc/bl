@@ -61,7 +61,7 @@ import { firstWithCapacity, profileFaults, profileOf, SESSION_STEPS } from './ca
 import { DENIALS_FILE, permissionsOf } from './permissions.js';
 import { categoriesOf, categoryFaults, lacks, RESULT_KINDS } from './results.js';
 import { runStageOrCrash } from './stage.js';
-import { changed, snapshot } from './worktrees.js';
+import { baseRef, changed, snapshot } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 /** @typedef {import('./index.js').StepContext} StepContext */
@@ -259,8 +259,9 @@ export async function inSessionDir(ctx, schemaName, sessions) {
 /**
  * The box's prompt file for the item's type (D-73), rendered with `{{#bl}}`
  * and `config` (D-494) over the record, the box's `choices`, the step's repo
- * contexts as `repos` (`RepoContext`, an empty list for an item with no repo
- * context; F-192 Decision A4), `view`, the session's paths as `session` and
+ * contexts as `repos` (`RepoContext`, each with the ref of its base as
+ * `base_ref` (`baseRef`), an empty list for an item with no repo context;
+ * F-192 Decision A4), `view`, the session's paths as `session` and
  * the host surface as `surface`. A session
  * with no paths (`bl session`, F-157 D3) gets no `session` key. Each
  * `{{> name}}` takes the variant of the partial for the profile's adapter and
@@ -281,7 +282,7 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
     {
       ...ctx.record,
       ...(choices === undefined ? {} : { choices }),
-      repos: ctx.repos,
+      repos: ctx.repos.map((context) => ({ ...context, base_ref: baseRef(ctx, context) })),
       ...view,
       ...(paths === null ? {} : { session: { result_path: paths.resultPath, schema_path: paths.schemaPath } }),
       surface: surfaceOf(scope),

@@ -9,6 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,12 +18,16 @@ import { render } from '../config/template.js';
 import { RULES, runHook } from '../hooks/bash-guard.js';
 import { shellWord } from '../lib/shell-word.js';
 import { agent, checkAgentBoxes, renderPrompt } from '../steps/agent.js';
+import { join as joinStep } from '../steps/join.js';
+import { prepare } from '../steps/prepare.js';
 import { lacks, RESULT_KINDS } from '../steps/results.js';
 import { engineBacklog } from './helpers/engine-backlog.js';
 import { withEnv } from './helpers/env.js';
 import { fakeAgentPath } from './helpers/fake-agent.js';
 import { UTOP_STEPS } from './helpers/flow-fixture.js';
+import { commitFile, git } from './helpers/git.js';
 import { GUARD_BREAKS } from './helpers/guard-breaks.js';
+import { prepareBacklog } from './helpers/prepare-backlog.js';
 import { mkTempDir } from './helpers/tempdir.js';
 
 /** The seed pattern's directory, laid out as a backlog's `config/` (F-192 Decision A2). */
@@ -219,7 +224,7 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
     repo_path: join(dirname(backlogDir), 'app'),
     worktree_path: join(dirname(backlogDir), 'worktrees', 'f1-x', 'app'),
     branch: 'f1-x',
-    base: '0123abc',
+    base: 'main',
   };
   const paths = { dir: '/s', schemaPath: '/s/outcome.json', resultPath: '/s/result.json' };
   const answering = agentBoxes(flowSet)
@@ -284,6 +289,91 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
     ['triage.md', 'triage-resolution.md'].filter((name) => !choosing.includes(name) || !PROMPTS.includes(name)),
     [],
     'check 3 lists the choices of the triage prompts',
+  );
+});
+
+/** The code spans of `text` that hold a git command, in their order. */
+const gitCommands = (/** @type {string} */ text) =>
+  [...text.matchAll(/`(git -C [^`]+)`/g)].map(([, command]) => command);
+
+/** The trimmed stdout of a prompt's shell command. */
+const sh = (/** @type {string} */ command) => execFileSync('sh', ['-c', command], { encoding: 'utf8' }).trim();
+
+/**
+ * The seed prompt `name` rendered for the item `id` of the `prepareBacklog`
+ * `b`, at the box `box`, with its record and repo contexts as they are now.
+ * @param {any} b
+ * @param {string} id
+ * @param {string} name
+ * @param {string} box
+ */
+async function renderFor(b, id, name, box) {
+  const step = b.stepOf(id, box);
+  const ctx = /** @type {any} */ ({
+    config: seedBacklog().config,
+    type: step.type,
+    box,
+    id,
+    record: step.record,
+    repos: step.repos,
+    bl: async () => '',
+  });
+  const paths = { dir: '/s', schemaPath: '/s/outcome.json', resultPath: '/s/result.json' };
+  return await renderPrompt(ctx, { prompt: name }, {}, { paths, profile: /** @type {any} */ ({ adapter: 'claude' }) });
+}
+
+// Each git command of a seed prompt selects the commits that the prompt says. `prepare` records a
+// base as a branch name; a loose item's branch is cut from `origin/<base>`, and the local base
+// stays behind. A child's base is its parent's branch, which a sibling's join moves on.
+test("the seed's git commands select only the branch's commits, for a loose item and for a child", async () => {
+  // A loose story: origin's main moves ahead of the main checkout's before prepare, and again after.
+  const loose = await prepareBacklog();
+  loose.origins.web.bobPushes('theirs-before', 't\n', 'theirs before the cut');
+  assert.equal(await prepare.run(loose.stepOf(loose.id, 'prepare'), null), 'success');
+  const wt = loose.worktree('web');
+  commitFile(wt, 'ours', 'o\n', 'ours on the branch');
+  loose.origins.web.bobPushes('theirs-after', 't\n', 'theirs after the cut');
+  git(loose.origins.web.path, 'fetch', '-q', 'origin');
+  // The stale local base selects other people's commits: the fault that base_ref avoids.
+  assert.match(git(wt, 'diff', '--stat', 'main...HEAD'), /theirs-before/);
+
+  // A child: a sibling's work joins the parent's branch after the child is cut.
+  const tree = await prepareBacklog({ feature: ['web'], stories: 2 });
+  const [child] = tree.ids;
+  assert.equal(await prepare.run(tree.stepOf(child, 'prepare'), null), 'success');
+  commitFile(tree.itemOf(/** @type {string} */ (tree.feature)).worktree('web'), 'sibling', 's\n', 'sibling joined');
+  commitFile(tree.itemOf(child).worktree('web'), 'ours', 'o\n', 'ours on the branch');
+  assert.match(git(tree.itemOf(child).worktree('web'), 'diff', '--stat', tree.itemOf(tree.feature).branch), /sibling/);
+
+  for (const [what, b, id] of /** @type {const} */ ([
+    ['loose', loose, loose.id],
+    ['child', tree, child],
+  ])) {
+    const commands = gitCommands(await renderFor(b, id, 'implement.md', 'implement'));
+    const diff = commands.find((command) => command.includes(' diff '));
+    const log = commands.find((command) => command.includes(' log '));
+    assert.ok(diff !== undefined && log !== undefined, `${what}: working-dir names a diff and a log`);
+    assert.equal(sh(`${diff} --name-only`), 'ours', `${what}: ${diff}`);
+    assert.deepEqual(sh(`${log} --format=%s`).split('\n'), ['ours on the branch'], `${what}: ${log}`);
+  }
+
+  // The resolution under review is the merge of the base that join made, not another merge.
+  git(wt, 'merge', '-q', '--no-ff', '-m', 'an unrelated merge', 'origin/x');
+  const named = async () => {
+    const commands = gitCommands(
+      await renderFor(loose, loose.id, 'resolution-correctness.md', 'resolution_correctness'),
+    );
+    const command = commands.find((c) => c.includes('--merges'));
+    assert.ok(command !== undefined, 'resolution-correctness names the merge');
+    return sh(command);
+  };
+  assert.equal(await named(), '', 'no merge of the base yet');
+  assert.equal(await joinStep.run(loose.stepOf(loose.id, 'join'), null), 'success');
+  assert.equal(await named(), git(wt, 'rev-parse', 'HEAD'));
+  // Every other command names the base by its ref, as working-dir gives it.
+  assert.deepEqual(
+    Object.keys(SEED_FILES).filter((path) => SEED_FILES[path].includes('<base>')),
+    [],
   );
 });
 

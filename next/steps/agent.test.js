@@ -433,6 +433,7 @@ test("renderPrompt picks each partial's variant for the profile's adapter and th
     type: 'story',
     box: 'work',
     record: { item_id: 'S-1' },
+    repos: [],
   });
   const paths = { dir: '/d', schemaPath: '/d/s.json', resultPath: '/d/result.json' };
   const rendered = (/** @type {string} */ adapter) =>
@@ -463,6 +464,7 @@ test('renderPrompt with no paths gives the view no session key', async () => {
     type: null,
     box: null,
     record: {},
+    repos: [],
   });
   assert.equal(
     await renderPrompt(ctx, { prompt: 'p.md' }, {}, { paths: null, profile: { adapter: 'claude' } }),
@@ -470,14 +472,14 @@ test('renderPrompt with no paths gives the view no session key', async () => {
   );
 });
 
-// F-192 Decision A4: a prompt sees the step's repo contexts.
-test('renderPrompt gives the view repos, the repo contexts of the step, and an empty list with none', async () => {
+// F-192 Decision A4: a prompt sees the step's repo contexts, each with the ref of its base (`baseRef`).
+test('renderPrompt gives the view repos, the repo contexts of the step with base_ref, and an empty list with none', async () => {
   const dirs = fixture({
     'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
     'backlog/config/prompts/p.md':
-      '[{{#repos}}{{repo}} {{worktree_path}} {{branch}} {{base}};{{/repos}}{{^repos}}no repo{{/repos}}]',
+      '[{{#repos}}{{repo}} {{worktree_path}} {{branch}} {{base}} {{base_ref}};{{/repos}}{{^repos}}no repo{{/repos}}]',
   });
-  const ctx = (/** @type {unknown[]} */ repos) =>
+  const ctx = (/** @type {unknown[]} */ repos, /** @type {string} */ unit = 'S-1') =>
     /** @type {any} */ ({
       config: load(
         dirs,
@@ -485,19 +487,23 @@ test('renderPrompt gives the view repos, the repo contexts of the step, and an e
       ),
       type: 'story',
       box: 'work',
-      record: {},
+      id: 'S-1',
+      record: { unit },
       repos,
     });
-  const repo = {
+  // `prepare` records a base as a branch name, not a commit.
+  const repo = (/** @type {string} */ base) => ({
     repo: 'app',
     repo_path: '/w/app',
     worktree_path: '/w/units/s1-x/app',
     branch: 's1-x',
-    base: 'abc123',
-  };
-  const rendered = (/** @type {unknown[]} */ repos) =>
-    renderPrompt(ctx(repos), { prompt: 'p.md' }, {}, { paths: null, profile: { adapter: 'claude' } });
-  assert.equal(await rendered([repo]), '[app /w/units/s1-x/app s1-x abc123;]');
+    base,
+  });
+  const rendered = (/** @type {unknown[]} */ repos, /** @type {string} */ unit = 'S-1') =>
+    renderPrompt(ctx(repos, unit), { prompt: 'p.md' }, {}, { paths: null, profile: { adapter: 'claude' } });
+  // A loose item's base lives on origin; a child's is its parent's local branch.
+  assert.equal(await rendered([repo('main')]), '[app /w/units/s1-x/app s1-x main origin/main;]');
+  assert.equal(await rendered([repo('f1-y')], 'F-1'), '[app /w/units/s1-x/app s1-x f1-y f1-y;]');
   assert.equal(await rendered([]), '[no repo]');
 });
 
@@ -627,6 +633,7 @@ test('renderPrompt gives p for an adapter and a locale that no variant names', a
     type: 'story',
     box: 'work',
     record: {},
+    repos: [],
   });
   const args = { agents: ['codex'], prompt: 'p.md', schema: 's.json', mode: /** @type {const} */ ('headless') };
   const paths = { dir: '/d', schemaPath: '/d/s.json', resultPath: '/d/result.json' };

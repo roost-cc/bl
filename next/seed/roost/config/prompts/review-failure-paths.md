@@ -7,7 +7,7 @@ Item file: `{{path}}`
 
 ## Checks
 
-The change is the whole change of the branch: `git -C <worktree> diff <base>...HEAD`. For each
+The change is the whole change of the branch: `git -C <worktree> diff <base ref>...HEAD`. For each
 error path that you flag, check the other error paths of the same function too. To get a
 `Repro:`, inject the failure: a stub that throws, a malformed record, a second call at the same
 time. Then show the state that it leaves.

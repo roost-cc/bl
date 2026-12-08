@@ -18,7 +18,7 @@ A defect is introduced by the branch in two cases:
 
 "Introduced" wins: a defect in changed lines is introduced even if the base behaves the same. Check
 each repo against its base (see **Working directories**), with
-`git -C <worktree> diff <base>...HEAD` or `git -C <worktree> blame <file>`. Do not guess.
+`git -C <worktree> diff <base ref>...HEAD` or `git -C <worktree> blame <file>`. Do not guess.
 
 Any other defect is not a finding: file it as a story (see **Filing a defect as a story**).
 

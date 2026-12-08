@@ -18,7 +18,7 @@ Item file: `{{path}}`
 3. For each open `Must fix` and `Should fix` finding, in order:
    1. **Fix the class, not only the instance.** The finding names a class and the instances that
       the reviewer found. That list is where you start. Search the change of the branch
-      (`git -C <worktree> diff <base>...HEAD`) for every instance of the class: the function's
+      (`git -C <worktree> diff <base ref>...HEAD`) for every instance of the class: the function's
       other classes of input, the paired operation (read and write, create and roll back, acquire
       and release), the other callers of the same helper. Fix them together, often with one shared
       check or helper instead of several patches.

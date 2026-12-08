@@ -6,7 +6,7 @@ Item file: `{{path}}`
 
 ## Checks
 
-The change is the whole change of the branch: `git -C <worktree> diff <base>...HEAD`.
+The change is the whole change of the branch: `git -C <worktree> diff <base ref>...HEAD`.
 
 1. **Each criterion holds.** For each acceptance criterion, find the code and the test that meet
    it. A criterion with no test that proves it is a finding.

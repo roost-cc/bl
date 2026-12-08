@@ -8,12 +8,16 @@ repo's code in its main checkout, and change no code there.
 `bl` prepared a branch and a worktree in each repo of this work:
 
 {{#repos}}
-- `{{repo}}`: worktree `{{worktree_path}}`, branch `{{branch}}`, base `{{base}}`. The main
-  checkout `{{repo_path}}` is not yours: never edit, switch or commit there.
+- `{{repo}}`: worktree `{{worktree_path}}`, branch `{{branch}}`, base ref `{{base_ref}}`. The
+  main checkout `{{repo_path}}` is not yours: never edit, switch or commit there.
+  - The whole change of the branch: `git -C {{worktree_path}} diff {{base_ref}}...HEAD`
+  - Its commits: `git -C {{worktree_path}} log {{base_ref}}..HEAD`
 {{/repos}}
 
-The base is the commit that `bl` cut the branch from. `git -C <worktree> diff <base>` shows the
-whole change of the branch, and `git -C <worktree> log <base>..` its commits.
+The base is the branch that `bl` cut this branch from, and that the work merges into. Its ref,
+the `<base ref>` of the other commands, moves on when other work merges into it. So compare with
+it only as above, three dots for a diff and two for a log: both leave out the base's newer
+commits. `git diff <base ref>`, with no dots, shows those commits too, reversed.
 
 With one repo, this session runs in that repo's worktree. With two or more, it runs in the unit
 directory, the directory that holds their worktrees. The unit directory is not a git repository,

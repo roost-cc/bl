@@ -7,9 +7,19 @@ Item file: `{{path}}`
 
 ## Checks
 
-In each repo, the resolution is the newest merge commit on the branch:
-`git -C <worktree> log --merges -1` names it, `<merge>` below. Its first parent `<merge>^1` is
-the branch, and its second parent `<merge>^2` is the base.
+In each repo, the resolution is the newest merge that `bl` made to merge the base in. Its message
+is `Merge <base ref> into <branch> ({{item_id}})`, and this command names it, `<merge>` below:
+
+{{#repos}}
+- `{{repo}}`: `git -C {{worktree_path}} log -1 --merges --format=%H --fixed-strings --grep='Merge {{base_ref}} into {{branch}} ({{item_id}})'`
+{{/repos}}
+
+If the command prints nothing, the repo has no such merge: skip the repo. Another merge on the
+branch is not the resolution. The change document (`bl change {{item_id}}`) has a block
+`## <box>: <repo>` for each repo whose merge had a conflict, and it keeps the blocks of earlier
+merges too. So take the files of this merge's conflicts from the `--remerge-diff` below, not from
+the blocks. The first parent `<merge>^1` is the branch, and the second parent `<merge>^2` is the
+base.
 
 - `git -C <worktree> show --remerge-diff <merge>` shows the resolution: how the committed result
   differs from git's own merge with its conflict markers.
