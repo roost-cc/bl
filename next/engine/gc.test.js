@@ -1,0 +1,194 @@
+/**
+ * The sweep of `bl gc` (`next/engine/gc.js`, F-206 D6), on a backlog of `prepareBacklog` with the
+ * repo `web`: two stories, each with a worktree at `<worktrees>/<branch>/web` and two entries in
+ * `.bl/tmp/`. The first story is superseded (closed), the second stays a draft (open).
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
+import { itemLockPath } from '../lib/lock.js';
+import { STAGING_DIR, itemStagingName } from '../lib/staging.js';
+import { storeWrite } from '../store/write.js';
+import { git } from '../test/helpers/git.js';
+import { holdLock } from '../test/helpers/hold-lock.js';
+import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
+import { sizeOf, sweep } from './gc.js';
+
+/**
+ * The backlog: the closed story `closed` and the open story `open`, each with a clean worktree and
+ * the entries `agent-<id>-abc123/` (a directory with one file) and `agent-<id>.events.jsonl`.
+ */
+async function sweepBacklog() {
+  const b = await prepareBacklog({ stories: 2 });
+  const [closed, open] = b.ids;
+  const main = b.origins.web.path;
+  const staging = join(b.ctx.backlogDir, STAGING_DIR);
+  mkdirSync(staging, { recursive: true });
+  /** @param {string} id */
+  const of = (id) => {
+    const { branch, worktree } = b.itemOf(id);
+    const name = itemStagingName('agent', id);
+    return {
+      branch,
+      worktree: worktree('web'),
+      dir: dirname(worktree('web')),
+      session: join(staging, `${name}-abc123`),
+      events: join(staging, `${name}.events.jsonl`),
+    };
+  };
+  for (const id of b.ids) {
+    const item = of(id);
+    git(main, 'worktree', 'add', '-q', '-b', item.branch, item.worktree, 'main');
+    mkdirSync(item.session);
+    writeFileSync(join(item.session, 'prompt.md'), 'a prompt\n');
+    writeFileSync(item.events, '{}\n');
+  }
+  await storeWrite(b.ctx, { message: 'chore: supersede' }, (w) => {
+    w.state(closed, { status: 'superseded', run: 'idle' });
+    return [];
+  });
+  return { ...b, main, closed: { id: closed, ...of(closed) }, open: { id: open, ...of(open) } };
+}
+
+/** Whether each of the item's paths is still there: its entries, its worktree and its directory. */
+const left = (/** @type {{ session: string, events: string, worktree: string, dir: string }} */ item) =>
+  [item.session, item.events, item.worktree, item.dir].map((path) => existsSync(path));
+
+/** The commit and the status of the backlog repo. */
+const backlogState = (/** @type {{ backlogDir: string }} */ ctx) => [
+  git(ctx.backlogDir, 'rev-parse', 'HEAD'),
+  git(ctx.backlogDir, 'status', '--porcelain'),
+];
+
+test('sizeOf counts a symlink, never its target; a missing path is 0', () => {
+  const root = mkTempDir('bl-gc-size-');
+  const tree = join(root, 'tree');
+  mkdirSync(join(tree, 'sub'), { recursive: true });
+  writeFileSync(join(tree, 'a'), 'abc');
+  writeFileSync(join(tree, 'sub', 'b'), 'de');
+  const big = join(root, 'big');
+  writeFileSync(big, Buffer.alloc(100_000));
+  symlinkSync(big, join(tree, 'link'));
+  assert.equal(sizeOf(tree), 5 + big.length);
+  assert.equal(sizeOf(join(root, 'gone')), 0);
+  assert.equal(sizeOf(big), 100_000);
+});
+
+test('the sweep with dryRun gives one would_remove record per path of a closed item, with its bytes, and removes nothing', async () => {
+  const b = await sweepBacklog();
+  const before = backlogState(b.ctx);
+  const { closed } = b;
+  const bytes = sizeOf(closed.worktree);
+  assert.ok(bytes > 0);
+  assert.deepEqual(sweep(b.ctx, { dryRun: true }), [
+    { item_id: closed.id, path: closed.session, action: 'would_remove', reason: null, bytes: 9 },
+    { item_id: closed.id, path: closed.events, action: 'would_remove', reason: null, bytes: 3 },
+    { item_id: closed.id, path: closed.worktree, action: 'would_remove', reason: null, bytes },
+  ]);
+  assert.deepEqual(left(closed), [true, true, true, true]);
+  assert.deepEqual(left(b.open), [true, true, true, true]);
+  assert.deepEqual(backlogState(b.ctx), before);
+});
+
+test('the sweep removes the entries and the clean worktree of a closed item with git, its empty directory, and prunes; it deletes no branch and writes no backlog file', async () => {
+  const b = await sweepBacklog();
+  const before = backlogState(b.ctx);
+  const { closed, open } = b;
+  // A worktree record whose directory is gone: only `git worktree prune` drops it.
+  const stale = join(mkTempDir('bl-gc-stale-'), 'wt');
+  git(b.main, 'worktree', 'add', '-q', '-b', 'stale', stale, 'main');
+  rmSync(stale, { recursive: true });
+  const bytes = sizeOf(closed.worktree);
+  assert.deepEqual(sweep(b.ctx, { dryRun: false }), [
+    { item_id: closed.id, path: closed.session, action: 'removed', reason: null, bytes: 9 },
+    { item_id: closed.id, path: closed.events, action: 'removed', reason: null, bytes: 3 },
+    { item_id: closed.id, path: closed.worktree, action: 'removed', reason: null, bytes },
+  ]);
+  assert.deepEqual(left(closed), [false, false, false, false]);
+  assert.deepEqual(left(open), [true, true, true, true], 'the open item is not touched');
+  const list = git(b.main, 'worktree', 'list', '--porcelain');
+  assert.ok(!list.includes(closed.worktree), list);
+  assert.ok(!list.includes(stale), 'git worktree prune ran');
+  assert.ok(list.includes(open.worktree), list);
+  assert.notEqual(git(b.main, 'branch', '--list', closed.branch), '', 'the branch stays');
+  assert.deepEqual(backlogState(b.ctx), before);
+  assert.deepEqual(sweep(b.ctx, { dryRun: false }), [], 'nothing is left');
+});
+
+test('the sweep keeps the worktree of a closed item with an uncommitted change', async () => {
+  const b = await sweepBacklog();
+  const { closed } = b;
+  writeFileSync(join(closed.worktree, 'u'), 'work\n');
+  const bytes = sizeOf(closed.worktree);
+  const records = sweep(b.ctx, { dryRun: false });
+  assert.deepEqual(records.at(-1), {
+    item_id: closed.id,
+    path: closed.worktree,
+    action: 'kept',
+    reason: 'uncommitted changes',
+    bytes,
+  });
+  assert.deepEqual(
+    records.slice(0, -1).map(({ action }) => action),
+    ['removed', 'removed'],
+  );
+  assert.deepEqual(left(closed), [false, false, true, true]);
+});
+
+test('the sweep leaves a file that is not a worktree at the path of a worktree, and its directory, with no record', async () => {
+  const b = await sweepBacklog();
+  const { closed } = b;
+  git(b.main, 'worktree', 'remove', closed.worktree);
+  writeFileSync(closed.worktree, 'not a worktree\n');
+  assert.deepEqual(
+    sweep(b.ctx, { dryRun: false }).map(({ path, action }) => [path, action]),
+    [
+      [closed.session, 'removed'],
+      [closed.events, 'removed'],
+    ],
+  );
+  assert.deepEqual(left(closed), [false, false, true, true]);
+});
+
+test('the sweep keeps a closed item that a live process holds with one record, and removes nothing of it', async () => {
+  const b = await sweepBacklog();
+  const { closed } = b;
+  const lock = holdLock(itemLockPath(b.ctx.backlogDir, closed.id));
+  try {
+    assert.deepEqual(sweep(b.ctx, { dryRun: false }), [
+      { item_id: closed.id, path: null, action: 'kept', reason: `held by process ${process.pid}`, bytes: 0 },
+    ]);
+  } finally {
+    lock.release();
+  }
+  assert.deepEqual(left(closed), [true, true, true, true]);
+});
+
+test('a removal that fails gives a failed record, and the sweep goes on', async () => {
+  const b = await sweepBacklog();
+  const { closed } = b;
+  // A directory whose files cannot be deleted: the removal of the session directory fails.
+  const locked = join(closed.session, 'locked');
+  mkdirSync(locked);
+  writeFileSync(join(locked, 'f'), 'x');
+  chmodSync(locked, 0o500);
+  try {
+    const records = sweep(b.ctx, { dryRun: false });
+    assert.deepEqual(
+      records.map(({ path, action }) => [path, action]),
+      [
+        [closed.session, 'failed'],
+        [closed.events, 'removed'],
+        [closed.worktree, 'removed'],
+      ],
+    );
+    assert.match(/** @type {string} */ (records[0].reason), /EACCES/);
+    assert.equal(records[0].bytes, 10);
+  } finally {
+    chmodSync(locked, 0o700);
+  }
+  assert.deepEqual(left(closed), [true, false, false, false]);
+});
