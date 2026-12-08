@@ -16,9 +16,16 @@ covers, is not a side change: escalate it.
    a work unit of its own.
    If an open story covers the change, make no new one, and check who owns it.
    `bl list --under {{unit}}` lists the stories of {{unit}}, and `bl state <story id>` shows the
-   story's run state.
+   story's status and its run state.
    - It is in {{unit}}, or an earlier session of {{item_id}} made it, and no flow runs it now: it
-     is yours. Go on with it from step 3.
+     is yours. Its status says where to go on:
+     - `draft`: go on from step 3.
+     - `in_progress`: an earlier session ran `bl start`. Go on from step 4, in the worktree that
+       `git -C <the repo's main checkout> worktree list` names.
+     - `implemented` or `done`: the side story is delivered. Do nothing more for it.
+     - `ready_for_merge`: the side story waits for the operator's merge. Name it in a dated
+       bullet in the Notes of {{item_id}}, as in step 6.
+     - Any other status: go to step 7. The side story is not delivered.
    - Else another unit or session owns it: do not start or deliver it. Go to step 7: the side
      story is not delivered.
 3. Run `bl start <story id>`. It prepares the story's branch and worktree, and stops.
