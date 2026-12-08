@@ -187,6 +187,7 @@ const PROMPT_PARTIALS = {
   writingGuide: '_plain-writing',
   collaborationGuide: '_collaboration',
   simplicityGuide: '_simplicity',
+  libraryGapGuide: '_library-gaps',
   effortGuide: '_effort',
   executionInputs: '_execution-inputs',
   originRule: '_origin-rule',

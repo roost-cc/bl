@@ -58,6 +58,10 @@ test('the rule makes its points and assumes no project', () => {
   assert.match(rule, /Do not make an abstraction for one use/);
   assert.match(rule, /Never add one more copy, and never fix one copy and leave the others/);
   assert.match(rule, /flag it to the operator as a design question/);
+  assert.match(rule, /Existing code includes the repo's dependencies/);
+  assert.match(rule, /use the library and do not write your own/);
+  assert.match(rule, /If you write code and a library whose repo this backlog lists/);
+  assert.match(rule, /A workaround here is tech debt/);
   assert.match(rule, /"Smallest" never means one more copy of a repeated pattern: DRY comes first/);
   assert.match(rule, /Every changed line traces to the story, to a named finding or to a DRY merge/);
   assert.match(rule, /goes in its own commit, and the message names the finding/);
@@ -71,6 +75,24 @@ for (const name of REFINE) {
     assert.match(prose(name), /shared abstraction/);
   });
 }
+
+// A refiner plans across repos: a gap in a library the backlog lists becomes
+// a story in the library's repo, never a workaround in the project.
+const LIBRARY_GAPS = readFileSync(new URL('../../prompts/_library-gaps.md', import.meta.url), 'utf8');
+
+for (const name of REFINE) {
+  test(`${name} renders the library-gap rule exactly once`, () => {
+    const text = loadPrompt(name, VARS);
+    assert.equal(count(text, LIBRARY_GAPS.trim()), 1, name);
+    assert.doesNotMatch(text, /\{\{libraryGapGuide\}\}/);
+  });
+}
+
+test('the library-gap rule changes the library and assumes no project', () => {
+  const rule = LIBRARY_GAPS.replace(/\s+/g, ' ');
+  assert.match(rule, /add a story in the library's repo, ordered before the stories that use it/);
+  assert.doesNotMatch(rule, /roost/i);
+});
 
 test('feature-self-review checks simplicity', () => {
   assert.match(prose('feature-self-review'), /\*\*Simplicity\.\*\* Look for code the criteria do not need/);

@@ -28,6 +28,8 @@ Backlog repo : {{backlogDir}}
    - Name the behaviour the story shares with existing code, and whether it gets a shared
      abstraction (see **Simple, surgical changes** below).
 
+   {{libraryGapGuide}}
+
 4. If the story is too large, use `bl new` to split it into smaller stories.
 
 5. Update the frontmatter to link the story to each other story that it depends on or that
