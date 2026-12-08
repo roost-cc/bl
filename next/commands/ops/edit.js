@@ -3,10 +3,10 @@
  * editor, then give the findings of `bl-validate <id>` (F-206 D3; commands.md,
  * "edit").
  *
- * The op runs `${VISUAL:-${EDITOR:-vi}} "$1"` in the backlog's root, with the
- * item's document as `$1` (`runInTerminal`, D2). The editor value is a command
- * line, which the shell reads with its quotes (`EDITOR_LINE`), so `code --wait`
- * works, and an empty `$VISUAL` falls through to `$EDITOR`. If the editor exits nonzero, the op throws
+ * The op runs `eval "${VISUAL:-${EDITOR:-vi}}" '"$1"'` (`EDITOR_LINE`) in the
+ * backlog's root, with the item's document as `$1` (`runInTerminal`, D2). The
+ * editor value is a command line, which the shell reads with its quotes, so
+ * `code --wait` works, and an empty `$VISUAL` falls through to `$EDITOR`. If the editor exits nonzero, the op throws
  * `the editor exited <status>` and runs no check. Otherwise it gives the
  * item's findings (`itemFindings`) as `bl-validate` gives them (`storeRecord`),
  * and exits 1 when there is one, else 0.
