@@ -31,34 +31,18 @@ import { MARKER } from '../config/files.js';
 import { STEPS } from '../engine/flow-set.js';
 import { checkAgainstFlow } from '../engine/run-state.js';
 import { keepDaysFault } from '../lib/command-history.js';
-import { STATE, checkState, faultText, jsonFile } from '../store/item-json.js';
+import { STATE, checkState, jsonFile } from '../store/item-json.js';
 import { backlogText } from '../store/items.js';
 import { backlogFindings, itemFindings, listing } from '../store/validate.js';
 import { start } from './start.js';
+import { storeRecord } from './validate-record.js';
+
+export { VALIDATE_RECORD_SCHEMA } from './validate-record.js';
 
 /** The program's name, which starts each line it prints on stderr. */
 const PROG = 'bl-validate';
 
-/**
- * @typedef {{ where: string, rule: string, message: string }} ValidateRecord
- *   one finding of `bl-validate` (D-462)
- */
-
-/** The JSON Schema of one line of `bl-validate`'s output (D-461, D-462). */
-export const VALIDATE_RECORD_SCHEMA = Object.freeze({
-  $schema: 'https://json-schema.org/draft/2020-12/schema',
-  $id: 'validate-record.schema.json',
-  title: 'One finding of bl-validate',
-  description: 'where is an item id or a file path; rule the rule the finding breaks; message what is wrong.',
-  type: 'object',
-  required: ['where', 'rule', 'message'],
-  properties: {
-    where: { type: 'string', minLength: 1 },
-    rule: { type: 'string', minLength: 1 },
-    message: { type: 'string', minLength: 1 },
-  },
-  additionalProperties: false,
-});
+/** @typedef {import('./validate-record.js').ValidateRecord} ValidateRecord */
 
 /**
  * The record of a configuration fault: `where` its file, as
@@ -71,19 +55,6 @@ const configurationRecord = (fault) => ({
   where: fault.file,
   rule: fault.rule,
   message: fault.path === '' ? fault.message : `${fault.path}: ${fault.message}`,
-});
-
-/**
- * The record of a store finding: `where` its item, or its file for a fault
- * of the whole file or of an empty id, and `message` the file and the fault,
- * as `StoreCheckError` prints them.
- * @param {import('../store/write.js').Finding} finding
- * @returns {ValidateRecord}
- */
-const storeRecord = (finding) => ({
-  where: finding.item || finding.file,
-  rule: finding.rule,
-  message: `${finding.file}${faultText(finding)}`,
 });
 
 /**
