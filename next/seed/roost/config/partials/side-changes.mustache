@@ -16,7 +16,8 @@ covers, is not a side change: escalate it.
    a work unit of its own.
 3. Run `bl start <story id>`. It prepares the story's branch and worktree, and stops.
    `git -C <the repo's main checkout> worktree list` names the worktree.
-4. Make the change in that worktree, commit it there, and run the tests that cover it.
+4. Make the change in that worktree, commit it there, and run the tests that cover it. End each
+   commit's subject in ` (<story id>)`, the side story's id, not {{item_id}}.
 5. Tick the side story's acceptance criteria (see **Reading and writing an item**), and commit
    the backlog with its `--item`.
 6. Run `bl deliver <story id>`. Its flow tests the story and reviews it. A side story in {{unit}}
