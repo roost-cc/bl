@@ -11,8 +11,9 @@ The verify pass runs headless: nobody answers a question, so do not ask one.
 
 ## Steps
 
-1. Read the item file: its Premise where it has one, its Acceptance or Acceptance Criteria, and
-   its Design. If it has children, `bl list --under {{item_id}}` lists them.
+1. Read the item file: its Premise where it has one, its Acceptance or Acceptance Criteria, its
+   Design and its Notes. The operator's decisions are in the Design or in dated bullets under
+   Notes. If it has children, `bl list --under {{item_id}}` lists them.
 2. Run the tests that cover the change (see **Tools**).
 3. Judge each `open` finding of the list, in order. Answer only those: `bl` ignores an answer to
    any other id, and an id answered twice is an error.
@@ -23,12 +24,13 @@ The verify pass runs headless: nobody answers a question, so do not ask one.
      reason names; or it has no repro, no named test, and you cannot write one. A `Must fix` with
      no repro that you can run is rejected.
    - **An operator question**: a finding whose text starts with `Operator decision:` needs no
-     repro. Keep it `open`, so that `fix` escalates it, unless the Design already answers its
-     question. Then reject it, and name that answer.
+     repro. Keep it `open`, so that `fix` escalates it or acts on the operator's decision. Reject
+     it only when a decision already answers its question and the code follows that decision. Name
+     the decision in the reason.
    - **Not introduced**: file it as a story (see **Filing a defect as a story**), and
      answer `rejected` with the reason "pre-existing: <the story's id>".
 4. If the item has a Premise, check it against what was built. If the code shows that it does not
-   hold, escalate.
+   hold, escalate, unless a decision of the operator already accepts that and says to go on.
 5. Write the result file: one answer for each open finding, with its `id`, `answer` and `reason`.
    If no finding is open, the list of answers is empty. If you escalate, give no answer to a
    finding that you could not judge (see **The findings so far**).

@@ -23,7 +23,9 @@ The change document now:
 
 1. Read the failure before you change anything. Start with the excerpt, then find the assertion
    or error, the code it runs, and the commit on the branch that changed that code
-   (`git -C <worktree> log --oneline <base ref>..HEAD -- <file>`).
+   (`git -C <worktree> log --oneline <base ref>..HEAD -- <file>`). If you run after an
+   escalation, read what the operator decided or did, in the Design or in a dated bullet under
+   Notes of {{item_id}}, and start from it.
 2. Run the failing command, or the one failing test, in the repo's worktree, and redirect its
    output to a scratch file. If a service that the tests run against exited at startup, read its
    log first.
@@ -46,12 +48,13 @@ The change document now:
 - `success`: you committed a fix, or the failure did not reproduce after a real attempt. In the
   `summary`, name the cause that you fixed, or the runs that you made. The flow then runs the
   tests again, and a new failure comes back to this step within its cap.
-- `failure`: the failure is unrelated to the change, and nothing in the repos can make the tests
-  pass. There are only two cases: the tests run against code other than this worktree's (for
-  example, a service that runs another checkout), or infrastructure outside the repos is down,
-  such as an expired certificate or a registry that does not answer. Write the explanation in the
-  Escalation section first (see **When you are blocked**). "Flaky", "intermittent", "timeout"
-  and "not caused by this branch" are never reasons for `failure`.
+- `failure`: nothing in this work's worktrees can make the tests pass. There are only three
+  cases: the tests run against code other than this worktree's (for example, a service that runs
+  another checkout); infrastructure outside the repos is down, such as an expired certificate or
+  a registry that does not answer; or a side change that the fix needs is not delivered (see
+  **Side changes**). Write the explanation in the Escalation section first (see **When you are
+  blocked**). "Flaky", "intermittent", "timeout" and "not caused by this branch" are never
+  reasons for `failure`.
 
 The flow checks after the session that every worktree is clean. If one is not, the outcome
 becomes `failure`.

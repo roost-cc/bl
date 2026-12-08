@@ -12,13 +12,16 @@ Item file: `{{path}}`
 
 The review starts with a push. If the repo's git pre-push hook refused it, the flow sends the
 item here with a block `## open_pr: <repo>` in the change document (`bl change {{item_id}}`),
-maybe with no open finding. If that block is the newest one, its output says why the hook
-refused. Fix the cause in that repo's worktree as you fix a finding: the code, not the hook.
-Commit the fix, and name the block in the message. Otherwise the next push is refused again.
+maybe with no open finding. The newest such block of a repo says why the hook refused, also when
+other blocks follow it, such as the `## fix: answers` of an earlier session. Run the command that
+failed in its output again. If it still fails, fix the cause in that repo's worktree as you fix a
+finding: the code, not the hook. Commit the fix, and name the block in the message. Otherwise the
+next push is refused again.
 
 ## Steps
 
-1. Read the item file: its Acceptance or Acceptance Criteria, and its Design. Read the change
+1. Read the item file: its Acceptance or Acceptance Criteria, its Design and its Notes. The
+   operator's decisions are in the Design or in dated bullets under Notes. Read the change
    document for the answers of the verify pass. A finding that is `fixed` or `rejected` is history:
    leave it.
 2. Answer only the `open` findings of the list. `bl` ignores an answer to any other id, and an id
@@ -47,9 +50,13 @@ Commit the fix, and name the block in the message. Otherwise the next push is re
 6. If a finding is wrong (it does not reproduce, or its fix would break an acceptance criterion),
    answer `rejected`, with what you ran and what you saw.
 7. If a finding needs more than a fix, such as a new abstraction, a redesign of a contract or a
-   decision about a business rule, do not make the change: escalate. A finding whose text starts
-   with `Operator decision:` is always such a finding. Give the finding no answer (see **The
-   findings so far**).
+   decision about a business rule, look for the operator's decision on it first (step 1).
+   - **Decided**: act on the decision as on any finding. Make the change that it asks for and
+     answer `fixed`, or answer `rejected` when it leaves the code as it is. The reason names the
+     decision.
+   - **Not decided**: do not make the change: escalate. A finding whose text starts with
+     `Operator decision:` and has no recorded decision is always such a finding. Give the finding
+     no answer (see **The findings so far**).
 8. Before you end, read your whole fix as if someone else wrote it:
    - Each change serves a finding or an instance of its class. Revert the others.
    - The callers of each function whose behaviour or signature changed still work. The documents
@@ -67,8 +74,9 @@ Commit the fix, and name the block in the message. Otherwise the next push is re
   After the session, the flow checks both: no `Must fix` or `Should fix` finding is still open,
   and no worktree has a change that is not committed. If a check fails, the outcome becomes
   `failure`.
-- `failure`: a finding needs a decision from the operator. Write the problem in the Escalation
-  section first (see **When you are blocked**).
+- `failure`: a finding needs a decision from the operator, or a side change that your fix needs
+  is not delivered (see **Side changes**). Write the problem in the Escalation section first (see
+  **When you are blocked**).
 
 {{> review-categories}}
 

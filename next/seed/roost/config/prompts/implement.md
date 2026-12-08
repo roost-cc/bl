@@ -58,7 +58,8 @@ support: escalate.
 
 - `success`: every acceptance criterion of {{item_id}} is ticked, and every worktree is clean.
   The flow checks both after the session; if a check fails, the outcome becomes `failure`.
-- `failure`: you are blocked and need a decision from the operator. Write the problem in the
+- `failure`: you are blocked and need a decision from the operator, or a side change that your
+  work needs is not delivered (see **Side changes**). Write the problem in the
   Escalation section first (see **When you are blocked**). A criterion that you could not meet is
   such a case: leave it unticked, and say why in the escalation.
 

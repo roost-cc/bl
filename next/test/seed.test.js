@@ -559,7 +559,7 @@ const CLAIMS = [
   { name: 'review-correctness.md', has: ['`failure`: do not choose it', 'starts with `Operator decision:`'] },
   { name: 'review-failure-paths.md', has: ['`failure`: do not choose it'] },
   { name: 'resolution-correctness.md', has: ['`failure`: do not choose it'] },
-  { name: 'fix.md', has: ['with `Operator decision:` is always such a finding'] },
+  { name: 'fix.md', has: ['with `Operator decision:` and has no recorded decision is always such a finding'] },
   { name: 'review-verify.md', has: ['starts with `Operator decision:` needs no repro. Keep it `open`'] },
   { name: 'triage.md', has: ['Give an empty list of proposals'], lacks: ['Escalation section first'] },
   { name: 'implement.md', lacks: ['While the section holds anything other than', '`bl deliver` run this'] },
@@ -633,6 +633,87 @@ test('each seed prompt says what to do on each path that reaches or leaves its s
     // `bl` refuses a triage list that leaves out an open bullet.
     { name: 'triage.md', has: ['`bl` refuses a list that leaves out an open bullet'] },
   ]);
+});
+
+// After a wait box's `success`, the flow runs the step that escalated again (`wait_fix` → `fix`,
+// `wait_resolve_conflict` → `resolve_conflict`, …). The operator session records the decision in
+// the Design or the Notes, and each step that runs after it reads it there and acts on it.
+test('fix.md acts on an Operator decision finding whose decision is recorded', async () => {
+  const { flowSet } = seedBacklog();
+  // The boxes that each wait box's `success` runs again.
+  const again = new Set();
+  for (const flow of Object.values(flowSet.flows)) {
+    for (const node of Object.values(/** @type {Record<string, any>} */ (flow.nodes))) {
+      if (node.step !== 'wait') continue;
+      const next = flow.nodes[node.arrows.success?.next];
+      if (next?.step === 'agent') again.add(next.defined);
+    }
+  }
+  for (const step of ['fix', 'resolve_conflict', 'fix_test_failure']) assert.ok(again.has(step), `${step} runs again`);
+  await assertSays([
+    // fix: a decided finding is fixed or rejected by the decision; only an undecided one escalates.
+    {
+      name: 'fix.md',
+      has: [
+        'its Design and its Notes',
+        "The operator's decisions are in the Design or in dated bullets under Notes",
+        '**Decided**: act on the decision as on any finding',
+        'answer `fixed`, or answer `rejected` when it leaves the code as it is',
+        '**Not decided**: do not make the change: escalate',
+      ],
+      lacks: ['with `Operator decision:` is always such a finding'],
+    },
+    // The verify pass reads the same places, and keeps a decided finding open until the code follows.
+    {
+      name: 'review-verify.md',
+      has: [
+        'its Design and its Notes',
+        "so that `fix` escalates it or acts on the operator's decision",
+        'a decision already answers its question and the code follows that decision',
+        'unless a decision of the operator already accepts that and says to go on',
+      ],
+      lacks: ['unless the Design already answers its question'],
+    },
+    { name: 'resolve-conflict.md', has: ["holds the operator's decision on the conflict: follow it"] },
+    {
+      name: 'fix-test-failure.md',
+      has: ['read what the operator decided or did, in the Design or in a dated bullet under Notes'],
+    },
+    // The operator session records a decision where these read it, and can put a finding off.
+    {
+      name: 'operator-session.md',
+      has: [
+        'dated decision in the Design or a bullet under Notes',
+        "Name the finding's id in the decision",
+        'run `bl defer F-1 <finding id>`',
+      ],
+    },
+  ]);
+});
+
+// One failure path has one instruction: a side story that is not delivered is a `failure` of each
+// prompt that includes side-changes, and the escalation partial allows it.
+test('each failure path of a seed prompt has one instruction that its Outcome and the escalation partial allow', async () => {
+  const sides = PROMPTS.filter((name) => includedBy(name).has('side-changes'));
+  assert.deepEqual(sides.sort(), ['fix-test-failure.md', 'fix.md', 'implement.md']);
+  await assertSays([
+    ...sides.map((name) => ({
+      name,
+      has: ['If your work needs the side change, escalate', 'is not delivered (see **Side changes**)'],
+      lacks: ['only two cases', 'three things only'],
+    })),
+    { name: 'fix-test-failure.md', has: ['There are only three cases'] },
+    // A refused push stays the push to fix when later blocks follow its block.
+    {
+      name: 'fix.md',
+      has: ['also when other blocks follow it, such as the `## fix: answers` of an earlier session'],
+      lacks: ['If that block is the newest one'],
+    },
+  ]);
+  assert.match(
+    SEED_FILES[`partials/escalation${PARTIAL}`].replace(/\s+/g, ' '),
+    /a case that the \*\*Outcome\*\* section of this prompt gives for `failure`/,
+  );
 });
 
 // A session can run again, and a later pass reads the same code: each filing step searches first.

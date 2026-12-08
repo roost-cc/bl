@@ -34,7 +34,8 @@ In a repo with a merge in progress, `MERGE_HEAD` is the base side and `HEAD` is 
 1. Work only in the worktrees (see **Working directories**). Never run `git merge --abort`,
    `git reset` or `git rebase`, and never switch branches: `bl` checks the merge that you leave.
 2. Read both sides before you edit a file with a conflict. Then read the item file for the
-   intent of the branch.
+   intent of the branch. If you run after an escalation, its Design or a dated bullet under Notes
+   holds the operator's decision on the conflict: follow it.
 3. Keep the intent of both sides. A conflict is two changes that must both survive. Never take
    one side whole (`git checkout --ours` or `--theirs`), unless the other side's change is
    already in it or the other side truly supersedes it. If you do, say which in a trailer of the

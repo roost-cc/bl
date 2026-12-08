@@ -25,7 +25,10 @@ or for a task that only the operator can do. These commands show why:
    (see **Working directories**).
 4. When the operator decides an escalation, record the decision where it belongs, for example as a
    dated decision in the Design or a bullet under Notes. Then put the Escalation section back to
-   `None.` with `bl item reset {{item_id}} Escalation`.
+   `None.` with `bl item reset {{item_id}} Escalation`. Name the finding's id in the decision when
+   it decides a finding: the next `fix` or verify pass reads the decision and acts on it. If the
+   operator puts a finding off to later, run `bl defer {{unit}} <finding id>`: `bl` sets its state
+   to `deferred` and adds it to the Deferred section.
 5. Commit every change with `bl sync --commit` before you write the result (see **Commits**).
    After a `success`, `bl` checks the step gate of the next box against the committed record, not
    against your working tree. A change that is not committed does not count.
