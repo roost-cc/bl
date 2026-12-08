@@ -7,7 +7,8 @@
  * `sweep(ctx, { dryRun })` goes through every item whose record is `closed`
  * (`engineRecord`, D-767):
  *
- * 1. An item that a live process holds (`itemHolder`) gets one `kept` record,
+ * 1. An item that a live process holds (`liveHolder`: its item lock, or its
+ *    session lock that a live `bl resume` holds) gets one `kept` record,
  *    and nothing of it is touched: a merge flow's `cleanup` may still run on it.
  * 2. It removes each of the item's entries in `.bl/tmp/` (`itemStagingEntries`,
  *    F-206 D5), with everything in it.
@@ -35,7 +36,7 @@
 
 import { lstatSync, readdirSync, rmSync } from 'fs';
 import { dirname, join } from 'path';
-import { itemHolder } from '../lib/lock.js';
+import { liveHolder } from '../lib/lock.js';
 import { STAGING_DIR, itemStagingEntries } from '../lib/staging.js';
 import { worktreeChanges } from '../lib/worktree.js';
 import { gitIn, isWorktree, removeIfEmpty, repoContext } from '../steps/worktrees.js';
@@ -94,7 +95,7 @@ export function sweep(ctx, { dryRun }) {
   const closed = listItems(ctx)
     .filter((item) => engineRecord(ctx, read(item.id)).closed)
     .map((item) => {
-      const holder = itemHolder(ctx.backlogDir, item.id);
+      const holder = liveHolder(ctx.backlogDir, item.id);
       const free = holder === null;
       return {
         id: item.id,

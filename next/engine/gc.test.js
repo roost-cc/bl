@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
-import { itemLockPath } from '../lib/lock.js';
+import { itemLockPath, sessionLockPath } from '../lib/lock.js';
 import { STAGING_DIR, itemStagingName } from '../lib/staging.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
@@ -189,19 +189,25 @@ test('the sweep leaves a file that is not a worktree at the path of a worktree, 
   assert.deepEqual(left(closed), [false, false, true, true]);
 });
 
-test('the sweep keeps a closed item that a live process holds with one record, and removes nothing of it', async () => {
-  const b = await sweepBacklog();
-  const { closed } = b;
-  const lock = holdLock(itemLockPath(b.ctx.backlogDir, closed.id));
-  try {
-    assert.deepEqual(sweep(b.ctx, { dryRun: false }), [
-      { item_id: closed.id, path: null, action: 'kept', reason: `held by process ${process.pid}`, bytes: 0 },
-    ]);
-  } finally {
-    lock.release();
-  }
-  assert.deepEqual(left(closed), [true, true, true, true]);
-});
+// A live process holds an item by its item lock (a flow) or by its session lock (a live `bl resume`).
+for (const [lockName, lockPath] of /** @type {const} */ ([
+  ['item lock', itemLockPath],
+  ['session lock', sessionLockPath],
+])) {
+  test(`the sweep keeps a closed item whose ${lockName} a live process holds with one record, and removes nothing of it`, async () => {
+    const b = await sweepBacklog();
+    const { closed } = b;
+    const lock = holdLock(lockPath(b.ctx.backlogDir, closed.id));
+    try {
+      assert.deepEqual(sweep(b.ctx, { dryRun: false }), [
+        { item_id: closed.id, path: null, action: 'kept', reason: `held by process ${process.pid}`, bytes: 0 },
+      ]);
+    } finally {
+      lock.release();
+    }
+    assert.deepEqual(left(closed), [true, true, true, true]);
+  });
+}
 
 // Each read that decides the sweep, failing for the second closed item: the sweep throws before
 // it removes the first item's paths.
