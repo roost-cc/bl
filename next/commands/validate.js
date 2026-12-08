@@ -37,8 +37,6 @@ import { backlogFindings, itemFindings, listing } from '../store/validate.js';
 import { start } from './start.js';
 import { storeRecord } from './validate-record.js';
 
-export { VALIDATE_RECORD_SCHEMA } from './validate-record.js';
-
 /** The program's name, which starts each line it prints on stderr. */
 const PROG = 'bl-validate';
 

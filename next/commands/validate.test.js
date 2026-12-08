@@ -14,7 +14,7 @@ import { storeWrite } from '../store/write.js';
 import { createItems, setGraph } from '../test/helpers/engine-backlog.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { blNextEnv, blNextOn, utopBacklog } from '../test/helpers/utop-backlog.js';
-import { VALIDATE_RECORD_SCHEMA } from './validate.js';
+import { VALIDATE_RECORD_SCHEMA } from './validate-record.js';
 
 /** bl-validate with the fake steps of the uTop flow set, which its start needs. */
 const WITH_UTOP_STEPS = fileURLToPath(new URL('../test/helpers/bl-validate-utop-steps.js', import.meta.url));
