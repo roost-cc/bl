@@ -1,0 +1,26 @@
+## The choices
+
+Each bullet gets one of these choices, exactly as written:
+
+{{#choices}}
+- `{{.}}`
+{{/choices}}
+
+What each kind of choice does, and its `target`:
+
+- `drop`: the bullet is not worth doing, or it is done already. `bl` strikes it through and ticks
+  it, with the reason. The `target` is `null`.
+- `carry:<section>`: the bullet joins the named section of an existing item, for a small piece of
+  work that belongs to that item. The `target` is that item's id. The item's type must define the
+  section (`bl item describe <type>`), and the item must still be open.
+- `create:<type>`: `bl` creates a new item of that type from the bullet, for work too large to
+  carry. The `target` is a container for the new item, or `null` for an item that stands alone.
+  The item types' containment rules decide the containers: in the default configuration, a
+  feature for a story, and a feature or a story for a task.
+
+`bl` ticks each bullet that it acts on, and records where the bullet went: `→ carried to <id>`,
+or the new item's id.
+
+Never give {{item_id}} itself as a `target`, nor an item inside it. {{item_id}} closes after
+triage, and `bl` refuses to close an item that holds an open item. For a new story, give another
+open feature that the work belongs to, or `null`, so that the operator ranks it.

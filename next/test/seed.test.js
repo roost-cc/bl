@@ -141,11 +141,21 @@ const FINDINGS = [
   { id: 'R1-2', round: 1, category: 'Nit', text: 'name the flag', file: '', state: 'open' },
 ];
 
+/** A failing test that the fixture record's change document names. */
+const FAILING_TEST = 'parse keeps the key order';
+
+/** The fixture record's change document: the summary block of a failed `test` step. */
+const CHANGE = `## test_unit: app\n\nThe command \`npm test\` exited 1.\n\nnot ok 3 - ${FAILING_TEST}\n`;
+
+/** The prompts that show the record's change document: the failure, the conflicts or the proposals. */
+const CHANGE_PROMPTS = ['fix-test-failure.md', 'resolve-conflict.md', 'triage-resolution.md'];
+
 /** The number of times that `part` occurs in `text`. */
 const count = (/** @type {string} */ text, /** @type {string} */ part) => text.split(part).length - 1;
 
-// Check 3: every seed prompt renders for each adapter. The prompt of a `result: answers` box lists
-// the record's findings, and names the unanswered ids of a resumed session (F-142 D3).
+// Check 3: every seed prompt renders for each adapter, with the `with` of its box, so a triage
+// prompt lists the box's `choices`. The prompt of a `result: answers` box lists the record's
+// findings, and names the unanswered ids of a resumed session (F-142 D3).
 test('every seed prompt renders through renderPrompt for claude and codex, with its session paths', async () => {
   const { backlogDir, config, flowSet } = seedBacklog();
   const repo = {
@@ -165,18 +175,23 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       config,
       type: session ? null : 'feature',
       box: session ? null : 'work',
-      record: session ? {} : { item_id: 'F-1', type: 'feature', title: 'A feature', unit: 'F-1', findings: FINDINGS },
+      record: session
+        ? {}
+        : { item_id: 'F-1', type: 'feature', title: 'A feature', unit: 'F-1', findings: FINDINGS, change: CHANGE },
       repos: session ? [] : [repo],
       bl: async (/** @type {string} */ line) => `(bl ${line})`,
     });
+    const args = agentBoxes(flowSet).find(({ prompt }) => filesOf(prompt).includes(name)) ?? { prompt: name };
     for (const adapter of ['claude', 'codex']) {
       const render = (/** @type {Record<string, unknown>} */ view) =>
-        renderPrompt(ctx, { prompt: name }, view, {
+        renderPrompt(ctx, { ...args, prompt: name }, view, {
           paths: session ? null : paths,
           profile: /** @type {any} */ ({ adapter }),
         });
       const text = await render({});
       if (!session) assert.ok(text.includes(paths.resultPath), `${name} for ${adapter} names the result path`);
+      for (const choice of args.choices ?? []) assert.ok(text.includes(`\`${choice}\``), `${name} lists ${choice}`);
+      if (CHANGE_PROMPTS.includes(name)) assert.ok(text.includes(FAILING_TEST), `${name} shows the change document`);
       if (!answering.includes(name)) continue;
       for (const { id } of FINDINGS) assert.ok(text.includes(`\`${id}\``), `${name} lists ${id}`);
       const resumed = await render({ unanswered: ['R1-2'] });
@@ -188,6 +203,19 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
     ['fix.md', 'review-verify.md'].filter((name) => !answering.includes(name) || !PROMPTS.includes(name)),
     [],
     'check 3 lists the findings of the answering prompts',
+  );
+  assert.deepEqual(
+    CHANGE_PROMPTS.filter((name) => !PROMPTS.includes(name)),
+    [],
+    'check 3 shows the change document in each prompt that reads it',
+  );
+  const choosing = agentBoxes(flowSet)
+    .filter(({ choices }) => choices !== undefined && choices.length > 0)
+    .flatMap(({ prompt }) => filesOf(prompt));
+  assert.deepEqual(
+    ['triage.md', 'triage-resolution.md'].filter((name) => !choosing.includes(name) || !PROMPTS.includes(name)),
+    [],
+    'check 3 lists the choices of the triage prompts',
   );
 });
 
