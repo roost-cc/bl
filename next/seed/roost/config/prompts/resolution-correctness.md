@@ -54,6 +54,10 @@ is**.
 
 {{> task-list}}
 
+{{> self-consistency}}
+
+{{> simplicity}}
+
 {{> item-writer}}
 
 {{> commit}}

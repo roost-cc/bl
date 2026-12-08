@@ -602,6 +602,85 @@ function includes(/** @type {string} */ template) {
   return names;
 }
 
+/** The partials that the prompt `name` includes, at any depth. */
+function includedBy(/** @type {string} */ name) {
+  const seen = new Set();
+  const walk = (/** @type {string} */ text) => {
+    for (const partial of includes(text)) {
+      const file = SEED_FILES[`partials/${partial}${PARTIAL}`];
+      if (seen.has(partial) || file === undefined) continue;
+      seen.add(partial);
+      walk(file);
+    }
+  };
+  walk(SEED_FILES[`prompts/${name}`]);
+  return seen;
+}
+
+/** The review passes and the verify pass: the "review prompts" of the Design's table. */
+const REVIEW = ['review-correctness.md', 'review-failure-paths.md', 'resolution-correctness.md', 'review-verify.md'];
+
+/** The prompts of the refine, implement, fix and review rows of the Design's table. */
+const WORK = ['refine-story.md', 'refine-feature.md', 'implement.md', 'fix.md', ...REVIEW];
+
+/**
+ * A difference from the Design's table that the feature's Notes record:
+ * `<partial> <prompt>`. The triage prompts have no `task-list` (S-1962): `bl`
+ * makes their tasks after the session. `retro.md` has no `commit`: with no new
+ * item, the operator commits its file by hand (fix round 1).
+ */
+const RECORDED = ['task-list triage.md', 'task-list triage-resolution.md', 'commit retro.md'];
+
+// The F-192 Design's table "Sub-prompts", column "Included by": each prompt includes the
+// partials that its row gives it, at any depth, unless a Note records the difference.
+test("each seed prompt includes the sub-prompts that the Design's table gives it", () => {
+  const { flowSet } = seedBacklog();
+  const promptsOf = (/** @type {(args: any) => boolean} */ keep) => [
+    ...new Set(
+      Object.values(flowSet.flows).flatMap((/** @type {any} */ flow) =>
+        Object.values(flow.nodes)
+          .filter((/** @type {any} */ node) => node.with?.prompt !== undefined && keep(node))
+          .flatMap((/** @type {any} */ node) => filesOf(node.with.prompt)),
+      ),
+    ),
+  ];
+  const headless = promptsOf((node) => node.with.mode === 'headless');
+  const interactive = [...promptsOf((node) => node.with.mode !== 'headless'), ...SESSION_PROMPTS];
+  const commits = [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', 'cross-story-pass.md', 'operator-session.md'];
+  const changesCode = ['implement.md', 'fix.md', 'fix-test-failure.md', 'resolve-conflict.md', 'operator-session.md'];
+  /** @type {Record<string, string[]>} */
+  const rows = {
+    'outcome-file': PROMPTS.filter((name) => !SESSION_PROMPTS.includes(name)),
+    escalation: headless,
+    collaboration: interactive,
+    'plain-writing': PROMPTS,
+    dictionaries: PROMPTS,
+    'working-dir': [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', 'operator-session.md'],
+    'tool-guide': changesCode,
+    'item-writer': [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', 'operator-session.md', 'retro.md'],
+    commit: [...commits, 'retro.md'],
+    'task-list': [...WORK, 'triage.md', 'triage-resolution.md'],
+    'task-filing': ['implement.md', 'fix.md', ...REVIEW],
+    'review-categories': [...REVIEW, 'fix.md'],
+    'review-findings': ['review-correctness.md', 'review-failure-paths.md', 'resolution-correctness.md'],
+    'side-changes': ['implement.md', 'fix.md', 'fix-test-failure.md'],
+    'self-consistency': WORK,
+    simplicity: WORK,
+  };
+  const missing = Object.entries(rows).flatMap(([partial, prompts]) =>
+    prompts.filter((name) => !includedBy(name).has(partial)).map((name) => `${partial} ${name}`),
+  );
+  assert.deepEqual(
+    missing.filter((pair) => !RECORDED.includes(pair)),
+    [],
+  );
+  assert.deepEqual(
+    RECORDED.filter((pair) => !missing.includes(pair)),
+    [],
+    'each recorded difference is still one',
+  );
+});
+
 // Check 4: no partial is left over. A variant `<name>.<tag>` counts as included with `<name>`
 // (`variantPartial`, `config/locale.js`).
 test('every seed partial but the guard partials is included by a prompt or another partial', () => {

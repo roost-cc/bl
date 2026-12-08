@@ -72,6 +72,8 @@ The outcome is the operator's decision. It chooses the box's arrow that the flow
 
 {{> working-dir}}
 
+{{> tool-guide}}
+
 {{> plain-writing}}
 
 {{> outcome-file}}

@@ -43,6 +43,14 @@ The verify pass runs headless: nobody answers a question, so do not ask one.
 
 {{> review-findings}}
 
+{{> task-filing}}
+
+{{> task-list}}
+
+{{> self-consistency}}
+
+{{> simplicity}}
+
 {{> item-writer}}
 
 {{> commit}}
