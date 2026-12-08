@@ -9,7 +9,9 @@ covers, is not a side change: escalate it.
    `## Dependencies`.
 2. Create the story in the unit, under a component of the other repo, found by {{item_id}}:
    `bl new story --title "<the change>" --parent {{unit}} --parent <component> --found-by {{item_id}} --points <n> --body-file <file>`.
-   Add `--category bug` for a bug. It prints the story's id.
+   Add `--category bug` for a bug. It prints the story's id. If {{unit}} cannot take a story in,
+   for example because it is a story itself, leave out `--parent {{unit}}`: the side story is then
+   a work unit of its own.
 3. Run `bl start <story id>`. It prepares the story's branch and worktree, and stops.
    `git -C <the repo's main checkout> worktree list` names the worktree.
 4. Make the change in that worktree, commit it there, and run the tests that cover it.
