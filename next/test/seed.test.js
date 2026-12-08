@@ -1,0 +1,1042 @@
+/**
+ * The seed pattern `roost` (F-192, "The seed test"): its prompts, partials and
+ * outcome schemas in `next/seed/roost/config/`, loaded into a backlog of the
+ * uTop flow set (`engineBacklog`). Each check runs over the seed files that
+ * exist, so a story that adds prompts and partials keeps them green.
+ *
+ * This file sits outside the pattern, so `bl-init` (F-193) never copies it.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import Mustache from 'mustache';
+import { parse as parseYaml } from 'yaml';
+import { addOpArgs, regexArg } from '../commands/args.js';
+import { Parser } from '../commands/dispatch.js';
+import { newItem } from '../commands/ops/new.js';
+import { render } from '../config/template.js';
+import { RULES, runHook } from '../hooks/bash-guard.js';
+import { shellWord } from '../lib/shell-word.js';
+import { agent, checkAgentBoxes, renderPrompt } from '../steps/agent.js';
+import { join as joinStep } from '../steps/join.js';
+import { prepare } from '../steps/prepare.js';
+import { lacks, RESULT_KINDS } from '../steps/results.js';
+import { engineBacklog, withItemDefinition } from './helpers/engine-backlog.js';
+import { withEnv } from './helpers/env.js';
+import { fakeAgentPath } from './helpers/fake-agent.js';
+import { UTOP_STEPS } from './helpers/flow-fixture.js';
+import { commitFile, git } from './helpers/git.js';
+import { GUARD_BREAKS } from './helpers/guard-breaks.js';
+import { prepareBacklog } from './helpers/prepare-backlog.js';
+import { mkTempDir } from './helpers/tempdir.js';
+
+/** The seed pattern's directory, laid out as a backlog's `config/` (F-192 Decision A2). */
+const SEED = fileURLToPath(new URL('../seed/roost/config/', import.meta.url));
+
+/** The extension of a partial's file (`readPartials`, `config/load.js`). */
+const PARTIAL = '.mustache';
+
+/** Each file under `dir`, at any depth, as its path relative to `dir`. */
+const filesUnder = (/** @type {string} */ dir) =>
+  readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(dir, join(entry.parentPath, entry.name)));
+
+/** Every seed file: its path under `config/` → its text. */
+const SEED_FILES = Object.fromEntries(filesUnder(SEED).map((path) => [path, readFileSync(join(SEED, path), 'utf8')]));
+
+/** The names of the seed's files in the directory `kind` of `config/`, with their extension. */
+const namesIn = (/** @type {string} */ kind) =>
+  Object.keys(SEED_FILES)
+    .filter((path) => dirname(path) === kind)
+    .map((path) => path.slice(kind.length + 1));
+
+const PROMPTS = namesIn('prompts');
+const SCHEMAS = namesIn('schemas');
+const PARTIALS = namesIn('partials').map((name) => name.slice(0, -PARTIAL.length));
+
+/**
+ * A backlog of the uTop flow set whose `config/` holds the seed's files, but
+ * those of `omit` (paths under `config/`).
+ */
+const seedBacklog = (/** @type {string[]} */ omit = []) =>
+  engineBacklog(
+    {},
+    undefined,
+    { ...UTOP_STEPS, agent },
+    Object.fromEntries(
+      Object.entries(SEED_FILES)
+        .filter(([path]) => !omit.includes(path))
+        .map(([path, text]) => [`config/${path}`, text]),
+    ),
+  );
+
+/** The keywords that a seed schema must not use: each agent CLI gets the schema file alone. */
+const BANNED = ['$ref', '$defs', 'definitions', 'if', 'then', 'else', 'allOf', 'anyOf', 'oneOf', 'not'];
+
+/**
+ * The faults of the schema rules (F-192, "Outcome schemas") in `schema`, at
+ * the JSON Pointer `at`: each object sets `additionalProperties: false` and
+ * requires every property, and no subschema uses a keyword of `BANNED`.
+ * @param {any} schema
+ * @param {string} [at]
+ * @returns {string[]}
+ */
+function ruleFaults(schema, at = '') {
+  const faults = BANNED.filter((key) => Object.hasOwn(schema, key)).map((key) => `${at} uses ${key}`);
+  if (schema.type === 'object') {
+    if (schema.additionalProperties !== false) faults.push(`${at} allows additional properties`);
+    const names = Object.keys(schema.properties ?? {});
+    const required = schema.required ?? [];
+    if (names.length !== required.length || !names.every((name) => required.includes(name))) {
+      faults.push(`${at} does not require exactly its properties`);
+    }
+  }
+  for (const [name, sub] of Object.entries(schema.properties ?? {}))
+    faults.push(...ruleFaults(sub, `${at}/properties/${name}`));
+  if (schema.items !== undefined) faults.push(...ruleFaults(schema.items, `${at}/items`));
+  return faults;
+}
+
+/**
+ * The arguments of each `agent` box of the flow set.
+ * @param {any} flowSet
+ * @returns {import('../steps/agent.js').AgentArgs[]}
+ */
+const agentBoxes = (flowSet) =>
+  Object.values(flowSet.flows).flatMap((/** @type {any} */ flow) =>
+    Object.values(flow.nodes)
+      .filter((/** @type {any} */ node) => node.step === 'agent')
+      .map((/** @type {any} */ node) => node.with),
+  );
+
+/** The files of a box's `prompt` or `schema`: one file, or a file per item type (D-73). */
+const filesOf = (/** @type {string|Record<string, string>} */ files) =>
+  typeof files === 'string' ? [files] : Object.values(files);
+
+// Check 1: every seed schema loads, follows the schema rules, and passes the checks of the result
+// kind that reads it.
+test('every seed schema loads with no fault, follows the schema rules and passes its result kind', () => {
+  // The load throws on a fault of a schema file (`readSchemas`).
+  const { config, flowSet } = seedBacklog();
+  for (const name of SCHEMAS) {
+    const loaded = config.schema(name);
+    assert.ok(loaded !== undefined, `${name} loads`);
+    assert.deepEqual(ruleFaults(loaded.schema), [], name);
+  }
+  // The result kind of each schema, as the boxes of the uTop flow set give it.
+  /** @type {Map<string, Set<string>>} */
+  const kinds = new Map();
+  for (const { schema, result } of agentBoxes(flowSet)) {
+    if (result === undefined) continue;
+    for (const file of filesOf(schema)) kinds.set(file, new Set([...(kinds.get(file) ?? []), result]));
+  }
+  assert.deepEqual(
+    Object.keys(RESULT_KINDS).filter((kind) => !SCHEMAS.some((name) => kinds.get(name)?.has(kind))),
+    [],
+    'a seed schema for each result kind',
+  );
+  for (const name of SCHEMAS) {
+    const { schema } = config.schema(name);
+    for (const kind of kinds.get(name) ?? []) {
+      assert.deepEqual(lacks(schema, RESULT_KINDS[kind].needs), [], `${name}, result: ${kind}`);
+      assert.deepEqual(RESULT_KINDS[kind].schemaFaults(schema), [], `${name}, result: ${kind}`);
+    }
+  }
+});
+
+/**
+ * The faults of `checkAgentBoxes` on a seed backlog without the files `omit`,
+ * with a fake program of each adapter of the fixture's profiles on `PATH`.
+ */
+const boxFaults = (/** @type {string[]} */ omit = []) => {
+  const { config, flowSet } = seedBacklog(omit);
+  return withEnv({ PATH: fakeAgentPath('claude', 'codex') }, () => checkAgentBoxes(config, flowSet));
+};
+
+// Check 2: the seed has every prompt and schema that a box of the uTop flow set names. The test
+// backlog also holds the fixtures of `next/test/fixtures/` (`engineBacklog`), so the check also
+// asserts that each named file is a seed file.
+test('checkAgentBoxes gives no fault on the uTop flow set over the seed, and each named file is a seed file', () => {
+  assert.deepEqual(boxFaults(), []);
+  const { flowSet } = seedBacklog();
+  const named = Object.values(flowSet.flows).flatMap((/** @type {any} */ flow) =>
+    Object.values(flow.nodes)
+      .filter((/** @type {any} */ node) => node.with?.prompt !== undefined)
+      .map((/** @type {any} */ node) => node.with),
+  );
+  assert.ok(
+    named.some(({ prompt }) => filesOf(prompt).includes('operator-session.md')),
+    'the wait boxes count',
+  );
+  assert.deepEqual(
+    [...new Set(named.flatMap(({ prompt }) => filesOf(prompt)))].filter((name) => !PROMPTS.includes(name)),
+    [],
+    'a seed prompt for each named prompt',
+  );
+  assert.deepEqual(
+    [...new Set(named.flatMap(({ schema }) => filesOf(schema)))].filter((name) => !SCHEMAS.includes(name)),
+    [],
+    'a seed schema for each named schema',
+  );
+  // A prompt that no fixture has: without its seed file, the check gives a fault.
+  assert.deepEqual(
+    [...new Set(boxFaults(['prompts/cross-story-pass.md']).map(({ message }) => message))],
+    ['the prompt file config/prompts/cross-story-pass.md does not exist'],
+  );
+});
+
+/** The prompts that `bl session` renders with an empty record and no session (F-157 D3). */
+const SESSION_PROMPTS = ['agent.md', 'retro.md'];
+
+/** Two findings of the fixture record: an open one with a file, and one with none. */
+const FINDINGS = [
+  { id: 'R1-1', round: 1, category: 'Must fix', text: 'parse() keeps the key order', file: 'src/a.js', state: 'open' },
+  { id: 'R1-2', round: 1, category: 'Nit', text: 'name the flag', file: '', state: 'open' },
+];
+
+/** A failing test that the fixture record's change document names. */
+const FAILING_TEST = 'parse keeps the key order';
+
+/** The fixture record's change document: the summary block of a failed `test` step. */
+const CHANGE = `## test_unit: app\n\nThe command \`npm test\` exited 1.\n\nnot ok 3 - ${FAILING_TEST}\n`;
+
+/** The prompts that show the record's change document: the failure, the conflicts or the proposals. */
+const CHANGE_PROMPTS = ['fix-test-failure.md', 'resolve-conflict.md', 'triage-resolution.md'];
+
+/** The prompt of the session at a `wait` box, with its section for a failing next step gate. */
+const GATE_PROMPT = 'operator-session.md';
+
+/** The `gate` view of a session whose next step gate fails (F-156 D4): one failing entry. */
+const GATE = { box: 'deliver_stories', failing: ['S-140: status == "done"'] };
+
+/** The number of times that `part` occurs in `text`. */
+const count = (/** @type {string} */ text, /** @type {string} */ part) => text.split(part).length - 1;
+
+// Check 3: every seed prompt renders for each adapter, with the `with` of its box, so a triage
+// prompt lists the box's `choices`. The prompt of a `result: answers` box lists the record's
+// findings, and names the unanswered ids of a resumed session (F-142 D3). The session at a `wait`
+// box shows a failing next step gate only with `gate` (F-156 D4), and `retro.md` runs `{{#bl}}`.
+test('every seed prompt renders through renderPrompt for claude and codex, with its session paths', async () => {
+  const { backlogDir, config, flowSet } = seedBacklog();
+  const repo = {
+    repo: 'app',
+    repo_path: join(dirname(backlogDir), 'app'),
+    worktree_path: join(dirname(backlogDir), 'worktrees', 'f1-x', 'app'),
+    branch: 'f1-x',
+    base: 'main',
+  };
+  const paths = { dir: '/s', schemaPath: '/s/outcome.json', resultPath: '/s/result.json' };
+  const answering = agentBoxes(flowSet)
+    .filter(({ result }) => result === 'answers')
+    .flatMap(({ prompt }) => filesOf(prompt));
+  for (const name of PROMPTS) {
+    const session = SESSION_PROMPTS.includes(name);
+    const ctx = /** @type {any} */ ({
+      config,
+      type: session ? null : 'feature',
+      box: session ? null : 'work',
+      record: session
+        ? {}
+        : { item_id: 'F-1', type: 'feature', title: 'A feature', unit: 'F-1', findings: FINDINGS, change: CHANGE },
+      repos: session ? [] : [repo],
+      bl: async (/** @type {string} */ line) => `(bl ${line})`,
+    });
+    const args = agentBoxes(flowSet).find(({ prompt }) => filesOf(prompt).includes(name)) ?? { prompt: name };
+    for (const adapter of ['claude', 'codex']) {
+      const render = (/** @type {Record<string, unknown>} */ view) =>
+        renderPrompt(ctx, { ...args, prompt: name }, view, {
+          paths: session ? null : paths,
+          profile: /** @type {any} */ ({ adapter }),
+        });
+      const text = await render({});
+      if (!session) assert.ok(text.includes(paths.resultPath), `${name} for ${adapter} names the result path`);
+      for (const choice of args.choices ?? []) assert.ok(text.includes(`\`${choice}\``), `${name} lists ${choice}`);
+      if (CHANGE_PROMPTS.includes(name)) assert.ok(text.includes(FAILING_TEST), `${name} shows the change document`);
+      if (name === 'retro.md') assert.ok(text.includes('(bl '), `${name} for ${adapter} runs a {{#bl}} line`);
+      if (name === GATE_PROMPT) {
+        const gated = await render({ gate: GATE });
+        assert.ok(gated.includes(`\`${GATE.failing[0]}\``), `${name} for ${adapter} shows the failing entry`);
+        assert.ok(gated.includes(GATE.box), `${name} for ${adapter} names the gated box`);
+        assert.ok(!text.includes(GATE.failing[0]) && !text.includes(GATE.box), `${name} without gate has no section`);
+      }
+      if (!answering.includes(name)) continue;
+      for (const { id } of FINDINGS) assert.ok(text.includes(`\`${id}\``), `${name} lists ${id}`);
+      const resumed = await render({ unanswered: ['R1-2'] });
+      assert.equal(count(resumed, '`R1-2`'), count(text, '`R1-2`') + 1, `${name} names the unanswered id`);
+      assert.equal(count(resumed, '`R1-1`'), count(text, '`R1-1`'), `${name} names only the unanswered id`);
+    }
+  }
+  assert.deepEqual(
+    ['fix.md', 'review-verify.md'].filter((name) => !answering.includes(name) || !PROMPTS.includes(name)),
+    [],
+    'check 3 lists the findings of the answering prompts',
+  );
+  assert.deepEqual(
+    CHANGE_PROMPTS.filter((name) => !PROMPTS.includes(name)),
+    [],
+    'check 3 shows the change document in each prompt that reads it',
+  );
+  assert.deepEqual(
+    [GATE_PROMPT, ...SESSION_PROMPTS].filter((name) => !PROMPTS.includes(name)),
+    [],
+    'check 3 renders the gate section and the session prompts',
+  );
+  const choosing = agentBoxes(flowSet)
+    .filter(({ choices }) => choices !== undefined && choices.length > 0)
+    .flatMap(({ prompt }) => filesOf(prompt));
+  assert.deepEqual(
+    ['triage.md', 'triage-resolution.md'].filter((name) => !choosing.includes(name) || !PROMPTS.includes(name)),
+    [],
+    'check 3 lists the choices of the triage prompts',
+  );
+});
+
+/** The code spans of `text` that hold a git command, in their order. */
+const gitCommands = (/** @type {string} */ text) =>
+  [...text.matchAll(/`(git -C [^`]+)`/g)].map(([, command]) => command);
+
+/** The trimmed stdout of a prompt's shell command. */
+const sh = (/** @type {string} */ command) =>
+  execFileSync('sh', ['-c', command], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+/**
+ * The seed prompt `name` rendered for the item `id` of the `prepareBacklog`
+ * `b`, at the box `box`, with its record and repo contexts as they are now.
+ * @param {any} b
+ * @param {string} id
+ * @param {string} name
+ * @param {string} box
+ */
+async function renderFor(b, id, name, box) {
+  const step = b.stepOf(id, box);
+  const ctx = /** @type {any} */ ({
+    config: seedBacklog().config,
+    type: step.type,
+    box,
+    id,
+    record: step.record,
+    repos: step.repos,
+    bl: async () => '',
+  });
+  const paths = { dir: '/s', schemaPath: '/s/outcome.json', resultPath: '/s/result.json' };
+  return await renderPrompt(ctx, { prompt: name }, {}, { paths, profile: /** @type {any} */ ({ adapter: 'claude' }) });
+}
+
+// Each git command of a seed prompt selects the commits that the prompt says. `prepare` records a
+// base as a branch name; a loose item's branch is cut from `origin/<base>`, and the local base
+// stays behind. A child's base is its parent's branch, which a sibling's join moves on.
+test("the seed's git commands select only the branch's commits, for a loose item and for a child", async () => {
+  // A loose story: origin's main moves ahead of the main checkout's before prepare, and again after.
+  const loose = await prepareBacklog();
+  loose.origins.web.bobPushes('theirs-before', 't\n', 'theirs before the cut');
+  assert.equal(await prepare.run(loose.stepOf(loose.id, 'prepare'), null), 'success');
+  const wt = loose.worktree('web');
+  commitFile(wt, 'ours', 'o\n', 'ours on the branch');
+  loose.origins.web.bobPushes('theirs-after', 't\n', 'theirs after the cut');
+  git(loose.origins.web.path, 'fetch', '-q', 'origin');
+  // The stale local base selects other people's commits: the fault that base_ref avoids.
+  assert.match(git(wt, 'diff', '--stat', 'main...HEAD'), /theirs-before/);
+
+  // A child: a sibling's work joins the parent's branch after the child is cut.
+  const tree = await prepareBacklog({ feature: ['web'], stories: 2 });
+  const [child] = tree.ids;
+  assert.equal(await prepare.run(tree.stepOf(child, 'prepare'), null), 'success');
+  commitFile(tree.itemOf(/** @type {string} */ (tree.feature)).worktree('web'), 'sibling', 's\n', 'sibling joined');
+  commitFile(tree.itemOf(child).worktree('web'), 'ours', 'o\n', 'ours on the branch');
+  assert.match(git(tree.itemOf(child).worktree('web'), 'diff', '--stat', tree.itemOf(tree.feature).branch), /sibling/);
+
+  for (const [what, b, id] of /** @type {const} */ ([
+    ['loose', loose, loose.id],
+    ['child', tree, child],
+  ])) {
+    const commands = gitCommands(await renderFor(b, id, 'implement.md', 'implement'));
+    const diff = commands.find((command) => command.includes(' diff '));
+    const log = commands.find((command) => command.includes(' log '));
+    assert.ok(diff !== undefined && log !== undefined, `${what}: working-dir names a diff and a log`);
+    assert.equal(sh(`${diff} --name-only`), 'ours', `${what}: ${diff}`);
+    assert.deepEqual(sh(`${log} --format=%s`).split('\n'), ['ours on the branch'], `${what}: ${log}`);
+  }
+
+  // The resolution under review is the merge of the base that join made, not another merge.
+  git(wt, 'merge', '-q', '--no-ff', '-m', 'an unrelated merge', 'origin/x');
+  const named = async () =>
+    resolutionMerge(await renderFor(loose, loose.id, 'resolution-correctness.md', 'resolution_correctness'), wt);
+  assert.equal(await named(), '', 'no merge of the base yet');
+  assert.equal(await joinStep.run(loose.stepOf(loose.id, 'join'), null), 'success');
+  assert.equal(await named(), git(wt, 'rev-parse', 'HEAD'));
+  // Every other command names the base by its ref, as working-dir gives it.
+  assert.deepEqual(
+    Object.keys(SEED_FILES).filter((path) => SEED_FILES[path].includes('<base>')),
+    [],
+  );
+});
+
+/**
+ * The merge that the rendered resolution-correctness `text` names in the worktree `wt`: the
+ * first merge of its list whose second parent passes its check, with the placeholders filled in as
+ * the agent fills them; '' when no merge passes.
+ * @param {string} text
+ * @param {string} wt
+ */
+function resolutionMerge(text, wt) {
+  const commands = gitCommands(text);
+  const list = commands.find((c) => c.includes('--first-parent'));
+  const check = commands.find((c) => c.includes('--is-ancestor'));
+  assert.ok(list !== undefined && check !== undefined, 'resolution-correctness names the list and the check');
+  const baseRef = /** @type {RegExpMatchArray} */ (list.match(/ (\S+)\.\.HEAD$/))[1];
+  const passes = (/** @type {string} */ sha) => {
+    try {
+      sh(check.replaceAll('<worktree>', shellWord(wt)).replaceAll('<base ref>', baseRef).replaceAll('<sha>', sha));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return sh(list).split('\n').filter(Boolean).find(passes) ?? '';
+}
+
+// The review of a resolution finds the merge that resolve_conflict or the operator committed by
+// the merge's parents, whatever its message, also when an earlier round's merge of the base has
+// bl's message. An unrelated merge on the branch is never the one.
+test('a real conflict, resolved as the prompts say or with a new message, is the merge that resolution-correctness names', async () => {
+  // Both prompts that may commit a merge in progress keep bl's message (`commit` is in operator-session too).
+  const resolve = SEED_FILES['prompts/resolve-conflict.md'].replace(/\s+/g, ' ');
+  assert.match(resolve, /`git -C <worktree> commit --no-edit`, and add `--trailer 'Resolution: /);
+  assert.ok(!resolve.includes("merge commit's body"), 'no note goes where --no-edit cannot put it');
+  assert.match(
+    SEED_FILES[`partials/commit${PARTIAL}`].replace(/\s+/g, ' '),
+    /commit it with `git -C <worktree> commit --no-edit`/,
+  );
+  assert.ok(includedBy('operator-session.md').has('commit'));
+
+  for (const how of ['as the prompts say', 'with a new message']) {
+    const b = await prepareBacklog({ stages: ["bl.regenerate: { regenerate: 'true', paths: ['*.lock'] }"] });
+    assert.equal(await prepare.run(b.stepOf(b.id, 'prepare'), null), 'success');
+    const wt = b.worktree('web');
+    commitFile(wt, 'a', 'ours\n', 'ours on the branch');
+    // An earlier round's join: a clean merge of the base, with bl's message.
+    b.origins.web.bobPushes('early', 'e\n', 'early on the base');
+    assert.equal(await joinStep.run(b.stepOf(b.id, 'join'), null), 'success', `${how}: the earlier join is clean`);
+    const earlier = git(wt, 'rev-parse', 'HEAD');
+    assert.equal(git(wt, 'rev-list', '--parents', '-n1', earlier).split(' ').length, 3, `${how}: a merge`);
+    b.origins.web.bobPushes('a', 'theirs\n', 'theirs on the base');
+    const result = await joinStep.run(b.stepOf(b.id, 'join'), null);
+    assert.equal(/** @type {any} */ (result).outcome, 'failure', `${how}: the merge has a conflict`);
+    writeFileSync(join(wt, 'a'), 'both\n');
+    git(wt, 'add', 'a');
+    if (how === 'as the prompts say')
+      git(wt, 'commit', '-q', '--no-edit', '--trailer', 'Resolution: a takes one side: x');
+    else git(wt, 'commit', '-q', '-m', `chore: merge main (${b.id})`, '-m', 'Took one side of a.');
+    const resolution = git(wt, 'rev-parse', 'HEAD');
+    // A merge on the branch that is not of the base, made after the resolution.
+    git(wt, 'merge', '-q', '--no-ff', '-m', 'an unrelated merge', 'origin/x');
+
+    // A search for bl's message names the earlier round's merge when the resolution has another.
+    const message = git(wt, 'log', '-1', '--format=%s', earlier);
+    const byMessage = git(wt, 'log', '-1', '--merges', '--format=%H', '--fixed-strings', `--grep=${message}`);
+    assert.equal(byMessage, how === 'as the prompts say' ? resolution : earlier, `${how}: the search by message`);
+
+    const text = await renderFor(b, b.id, 'resolution-correctness.md', 'resolution_correctness');
+    assert.ok(
+      !gitCommands(text).some((c) => c.includes('--grep')),
+      'resolution-correctness does not search by message',
+    );
+    assert.equal(resolutionMerge(text, wt), resolution, `${how}: the parents name the merge`);
+  }
+});
+
+/** Each `bl new` command of the seed's prompts and partials, with the path of its file. */
+const NEW_LINES = Object.entries(SEED_FILES)
+  .filter(([path]) => !path.startsWith('schemas/'))
+  .flatMap(([path, text]) => [...text.matchAll(/`(bl new [^`]+)`/g)].map(([, line]) => ({ path, line })));
+
+// An item's repos come only from its `repos` attribute (F-143 Decision A1): a story without it
+// gets no branch and no worktree.
+test('each bl new story line of the seed names --repos, and refine-story sets the attribute', () => {
+  const stories = NEW_LINES.filter(({ line }) => line.startsWith('bl new story '));
+  assert.ok(stories.length >= 4, 'refine-feature, refine-story, side-changes and defect-story make stories');
+  assert.deepEqual(
+    stories.filter(({ line }) => !/ --repos '\[<repo>\]'/.test(line)),
+    [],
+  );
+  assert.match(SEED_FILES['prompts/refine-story.md'], /Set the story's attributes: its `repos`/);
+  // No prompt still says that a story's repo is its component's.
+  assert.deepEqual(
+    Object.keys(SEED_FILES).filter((path) => /component's repo|its component's/.test(SEED_FILES[path])),
+    [],
+  );
+});
+
+/** The words of a command line as a shell splits it: quotes group, and are dropped. */
+const wordsOf = (/** @type {string} */ line) =>
+  [...line.matchAll(/'([^']*)'|"([^"]*)"|(\S+)/g)].map(([, single, double, bare]) => single ?? double ?? bare);
+
+// Each `bl new` line of the seed is one that `bl new` takes: over the uTop item types, with the
+// `repos` attribute that a shop declares on its story (F-143 Decision A1; F-193 writes the seed's).
+test('each bl new line of the seed parses over the uTop item types, and a commit with no item has a route', () => {
+  const types = ['story', 'task'];
+  // A line whose type is a placeholder is a synopsis, such as agent.md's `bl new <type> …`.
+  const lines = NEW_LINES.filter(({ line }) => !wordsOf(line)[2].startsWith('<'));
+  assert.deepEqual(
+    lines.filter(({ line }) => !types.includes(wordsOf(line)[2])),
+    [],
+    'the seed makes stories and tasks',
+  );
+  // The attributes of uTop's item types (`next/test/fixtures/items/`), and the shop's `repos`.
+  const repos = { name: 'repos', schema: { type: 'array', items: { type: 'string' } } };
+  const { config } = types.reduce((ctx, type) => {
+    const { attributes } = parseYaml(readFileSync(new URL(`./fixtures/items/${type}.yaml`, import.meta.url), 'utf8'));
+    return withItemDefinition(ctx, type, (definition) => ({
+      ...definition,
+      attributes: type === 'story' ? [...attributes, repos] : attributes,
+    }));
+  }, seedBacklog());
+  const parse = (/** @type {string} */ line) => {
+    const parser = new Parser({ prog: 'bl new' });
+    addOpArgs(parser, /** @type {any} */ (newItem.configured)(config));
+    return parser.parse_args(wordsOf(line.replace(/\{\{[^}]+\}\}/g, 'F-1')).slice(2));
+  };
+  assert.ok(
+    lines.some(({ path }) => path === 'partials/guard-docker.mustache'),
+    'the guard partials count',
+  );
+  for (const { path, line } of lines) {
+    assert.doesNotThrow(() => parse(line), `${path}: ${line}`);
+  }
+  // The parse refuses a task with no owner, as the guard's line was.
+  assert.throws(
+    () => parse('bl new task --parent <unit> --title "x" --body-file <file>'),
+    (/** @type {any} */ e) => /required: --owner/.test(e.exit?.stderr),
+  );
+
+  // `bl sync --commit` needs an --item: each prompt that commits says what to do with none.
+  assert.match(SEED_FILES[`partials/commit${PARTIAL}`], /needs at least one `--item`/);
+  assert.match(SEED_FILES['prompts/retro.md'], /`git commit -m "chore: retro <today>" -- retros\/<today>.md`/);
+  assert.match(SEED_FILES['prompts/cross-story-pass.md'], /If you\s+wrote no entry, there is nothing to commit/);
+});
+
+/**
+ * Whether the `failure` arrow of the node `id` of `flow` reaches a `wait` box,
+ * through `notify` boxes and the return nodes of subflows, before any other step.
+ * @param {any} flow
+ * @param {string} id
+ */
+function failureWaits(flow, id) {
+  let arrow = flow.nodes[id].arrows.failure;
+  for (const seen = new Set(); arrow && arrow.next !== 'stop' && !seen.has(arrow.next);) {
+    seen.add(arrow.next);
+    const node = flow.nodes[arrow.next];
+    if (node.step === 'wait') return true;
+    if (node.kind === 'return') arrow = node.arrows[node.outcomes[0]];
+    else if (node.step === 'notify') arrow = node.arrows.success;
+    else return false;
+  }
+  return false;
+}
+
+/** The text that the escalation partial uses for each defined step whose `failure` waits. */
+const WAITING = {
+  implement: '`implement`',
+  implement_live: '`implement`',
+  fix: '`fix`',
+  fix_test_failure: '`fix_test_failure`',
+  resolve_conflict: '`resolve_conflict`',
+  self_verify: 'a verify pass',
+  peer_verify: 'a verify pass',
+  resolution_verify: 'a verify pass',
+  cross_story_pass: 'the cross-story pass',
+};
+
+/** The agent steps whose `failure` reaches no `wait` box: their prompts (`CLAIMS`) say not to escalate by it. */
+const NOT_WAITING = [
+  'self_correctness',
+  'peer_correctness',
+  'self_failure_paths',
+  'peer_failure_paths',
+  'resolution_correctness',
+  'triage',
+];
+
+/** What a rendered seed prompt says about the flow (finding 4 of F-192's review, a to g): text, then has and lacks. */
+const CLAIMS = [
+  { name: 'review-correctness.md', has: ['`failure`: do not choose it', 'starts with `Operator decision:`'] },
+  { name: 'review-failure-paths.md', has: ['`failure`: do not choose it'] },
+  { name: 'resolution-correctness.md', has: ['`failure`: do not choose it'] },
+  { name: 'fix.md', has: ['with `Operator decision:` and has no recorded decision is always such a finding'] },
+  { name: 'review-verify.md', has: ['starts with `Operator decision:` needs no repro. Keep it `open`'] },
+  { name: 'triage.md', has: ['Give an empty list of proposals'], lacks: ['Escalation section first'] },
+  { name: 'implement.md', lacks: ['While the section holds anything other than', '`bl deliver` run this'] },
+  {
+    name: 'implement.md',
+    has: ['resumed for unanswered findings: the step ends with `failure`', 'stops at `ready_for_merge`'],
+  },
+  { name: 'operator-session.md', view: { gate: GATE }, has: [`run state \`gated before: ${GATE.box}\``] },
+  { name: 'operator-session.md', has: ["`bl list --type task --under F-1 --all`: the item's tasks, open and closed"] },
+  { name: 'refine-feature.md', has: ['each new story needs its own `bl refine <story>`'] },
+];
+
+// Each claim of a seed prompt about what the flow does next holds for the uTop flows.
+test("the seed prompts' claims about the flow hold for the uTop flow set", async () => {
+  const { flowSet } = seedBacklog();
+  const escalation = SEED_FILES[`partials/escalation${PARTIAL}`].replace(/\s+/g, ' ');
+  /** @type {Map<string, Set<boolean>>} */
+  const waits = new Map();
+  for (const flow of Object.values(flowSet.flows)) {
+    for (const [id, node] of Object.entries(/** @type {Record<string, any>} */ (flow.nodes))) {
+      if (node.step !== 'agent' || node.defined === null) continue;
+      waits.set(node.defined, new Set([...(waits.get(node.defined) ?? []), failureWaits(flow, id)]));
+    }
+  }
+  for (const [step, text] of Object.entries(WAITING)) {
+    assert.deepEqual([...(waits.get(step) ?? [])], [true], `${step}'s failure waits for the operator`);
+    assert.ok(escalation.includes(text), `escalation names ${text}`);
+  }
+  for (const step of NOT_WAITING) {
+    assert.deepEqual([...(waits.get(step) ?? [])], [false], `${step}'s failure reaches no wait box`);
+  }
+  await assertSays(CLAIMS);
+});
+
+/**
+ * Check that each seed prompt of `claims`, rendered for claude with the `with`
+ * of its box over the fixture record of check 3, holds each text of `has` and
+ * none of `lacks`, with its blanks made one space.
+ * @param {Array<{ name: string, view?: Record<string, unknown>, has?: string[], lacks?: string[] }>} claims
+ */
+async function assertSays(claims) {
+  const { config, flowSet } = seedBacklog();
+  const record = { item_id: 'F-1', type: 'feature', title: 'A feature', unit: 'F-1', findings: [], change: CHANGE };
+  const ctx = /** @type {any} */ ({ config, type: 'feature', box: 'work', id: 'F-1', record, repos: [] });
+  ctx.bl = async () => '';
+  const paths = { dir: '/s', schemaPath: '/s/outcome.json', resultPath: '/s/result.json' };
+  for (const { name, view = {}, has = [], lacks = [] } of claims) {
+    const args = agentBoxes(flowSet).find(({ prompt }) => filesOf(prompt).includes(name)) ?? { prompt: name };
+    const text = (
+      await renderPrompt(ctx, { ...args, prompt: name }, view, {
+        paths,
+        profile: /** @type {any} */ ({ adapter: 'claude' }),
+      })
+    ).replace(/\s+/g, ' ');
+    for (const part of has) assert.ok(text.includes(part), `${name} says: ${part}`);
+    for (const part of lacks) assert.ok(!text.includes(part), `${name} does not say: ${part}`);
+  }
+}
+
+// Each path that reaches or leaves a session has an instruction in its prompt.
+test('each seed prompt says what to do on each path that reaches or leaves its session', async () => {
+  await assertSays([
+    // A push that the pre-push hook refused sends the item to fix, maybe with no open finding.
+    { name: 'fix.md', has: ['a block `## open_pr: <repo>` in the change document'] },
+    // `bl` applies the answers of a `failure` result: an escalated finding gets none.
+    { name: 'fix.md', has: ['gives no answer to a finding that it escalates', 'Give the finding no answer'] },
+    { name: 'review-verify.md', has: ['give no answer to a finding that you could not judge'] },
+    // A side story whose start or deliver stops before its end is not delivered.
+    { name: 'implement.md', has: ['If `bl start` or `bl deliver` stops before its end'] },
+    { name: 'fix-test-failure.md', has: ['If `bl start` or `bl deliver` stops before its end'] },
+    // `bl` refuses a triage list that leaves out an open bullet.
+    { name: 'triage.md', has: ['`bl` refuses a list that leaves out an open bullet'] },
+  ]);
+});
+
+// After a wait box's `success`, the flow runs the step that escalated again (`wait_fix` → `fix`,
+// `wait_resolve_conflict` → `resolve_conflict`, …). The operator session records the decision in
+// the Design or the Notes, and each step that runs after it reads it there and acts on it.
+test('fix.md acts on an Operator decision finding whose decision is recorded', async () => {
+  const { flowSet } = seedBacklog();
+  // The boxes that each wait box's `success` runs again.
+  const again = new Set();
+  for (const flow of Object.values(flowSet.flows)) {
+    for (const node of Object.values(/** @type {Record<string, any>} */ (flow.nodes))) {
+      if (node.step !== 'wait') continue;
+      const next = flow.nodes[node.arrows.success?.next];
+      if (next?.step === 'agent') again.add(next.defined);
+    }
+  }
+  for (const step of ['fix', 'resolve_conflict', 'fix_test_failure']) assert.ok(again.has(step), `${step} runs again`);
+  await assertSays([
+    // fix: a decided finding is fixed or rejected by the decision; only an undecided one escalates.
+    {
+      name: 'fix.md',
+      has: [
+        'its Design and its Notes',
+        "The operator's decisions are in the Design or in dated bullets under Notes",
+        '**Decided**: act on the decision as on any finding',
+        'answer `fixed`, or answer `rejected` when it leaves the code as it is',
+        '**Not decided**: do not make the change: escalate',
+      ],
+      lacks: ['with `Operator decision:` is always such a finding'],
+    },
+    // The verify pass reads the same places, and keeps a decided finding open until the code follows.
+    {
+      name: 'review-verify.md',
+      has: [
+        'its Design and its Notes',
+        "so that `fix` escalates it or acts on the operator's decision",
+        'a decision already answers its question and the code follows that decision',
+        'unless a decision of the operator already accepts that and says to go on',
+      ],
+      lacks: ['unless the Design already answers its question'],
+    },
+    { name: 'resolve-conflict.md', has: ["holds the operator's decision on the conflict: follow it"] },
+    {
+      name: 'fix-test-failure.md',
+      has: ['read what the operator decided or did, in the Design or in a dated bullet under Notes'],
+    },
+    // The operator session records a decision where these read it, and can put a finding off.
+    {
+      name: 'operator-session.md',
+      has: [
+        'dated decision in the Design or a bullet under Notes',
+        "Name the finding's id in the decision",
+        'run `bl defer F-1 <finding id>`',
+      ],
+    },
+  ]);
+});
+
+// One failure path has one instruction: a side story that is not delivered is a `failure` of each
+// prompt that includes side-changes, and the escalation partial allows it.
+test('each failure path of a seed prompt has one instruction that its Outcome and the escalation partial allow', async () => {
+  const sides = PROMPTS.filter((name) => includedBy(name).has('side-changes'));
+  assert.deepEqual(sides.sort(), ['fix-test-failure.md', 'fix.md', 'implement.md']);
+  await assertSays([
+    ...sides.map((name) => ({
+      name,
+      has: ['If your work needs the side change, escalate', 'is not delivered (see **Side changes**)'],
+      lacks: ['only two cases', 'three things only'],
+    })),
+    { name: 'fix-test-failure.md', has: ['There are only three cases'] },
+    // A refused push stays the push to fix when later blocks follow its block.
+    {
+      name: 'fix.md',
+      has: ['also when other blocks follow it, such as the `## fix: answers` of an earlier session'],
+      lacks: ['If that block is the newest one'],
+    },
+  ]);
+  assert.match(
+    SEED_FILES[`partials/escalation${PARTIAL}`].replace(/\s+/g, ' '),
+    /a case that the \*\*Outcome\*\* section of this prompt gives for `failure`/,
+  );
+});
+
+// A session can run again, and a later pass reads the same code: each filing step searches first.
+test('each bl new line of the seed comes after a search for the item, and a retro file name is free', () => {
+  assert.match(SEED_FILES[`partials/item-writer${PARTIAL}`], /Before each `bl new`, look for the item/);
+  const filing = NEW_LINES.filter(({ line }) => !wordsOf(line)[2].startsWith('<'));
+  assert.ok(filing.length >= 6, 'defect-story, side-changes, task-filing, guard-docker and both refines file items');
+  for (const { path, line } of filing) {
+    const text = SEED_FILES[path];
+    const before = text.slice(Math.max(0, text.indexOf(line) - 300), text.indexOf(line));
+    assert.match(before, /[Ss]earch for/, `${path}: ${line}`);
+  }
+  // `bl list --grep` is a case-sensitive regex over index.md: the search asks for one token.
+  const search = SEED_FILES[`partials/item-writer${PARTIAL}`].replace(/\s+/g, ' ');
+  assert.match(search, /`--grep` takes a JavaScript regular expression, case sensitive/);
+  assert.match(search, /give it one distinctive token of the work/);
+  assert.deepEqual(
+    Object.keys(SEED_FILES).filter((path) => SEED_FILES[path].includes("--grep '<words>'")),
+    [],
+  );
+  const title = '# S-9 · Join drops the base tip on a retry\n';
+  for (const token of ['Join', 'retry', 'join\\(']) {
+    assert.doesNotThrow(() => regexArg('--grep', token, 'm'), token);
+  }
+  assert.ok(regexArg('--grep', 'retry', 'm').test(title));
+  // Each filing step says what to do with an open item that the search finds.
+  const FOUND = {
+    'partials/defect-story.mustache': 'If an open item covers the defect, file nothing',
+    'partials/side-changes.mustache':
+      'If an open story covers the change, make no new one, and check its status and who owns it',
+    'partials/task-filing.mustache': 'If an open task covers the step, file nothing',
+    'partials/guard-docker.mustache': 'if an open item holds it, file nothing',
+    'prompts/refine-feature.md': 'If an open story outside the feature covers one, move it in',
+    'prompts/refine-story.md': 'If an open story covers it, make none',
+  };
+  assert.deepEqual([...new Set(filing.map(({ path }) => path))].sort(), Object.keys(FOUND).sort());
+  for (const [path, found] of Object.entries(FOUND)) {
+    assert.ok(SEED_FILES[path].replace(/\s+/g, ' ').includes(found), `${path}: ${found}`);
+  }
+  // A found story that another unit or session owns, or that a flow holds, is not started or
+  // delivered: `bl start` and `bl deliver` accept only the run state `idle` (`entryRefusal`).
+  const sides = SEED_FILES[`partials/side-changes${PARTIAL}`].replace(/\s+/g, ' ');
+  assert.match(sides, /made it, and its run state is `idle`: it is yours\./);
+  assert.match(
+    sides,
+    /Else another unit or session owns it, or a flow holds it: do not start or deliver it\. Go to step 7/,
+  );
+  // A found side story of one's own goes on by its status: `bl start` only where bl accepts it,
+  // and a started story goes on to the change that `bl deliver` accepts.
+  const toStart = [...sides.matchAll(/- `(\w+)`: go on from step 3\./g)].map(([, status]) => status);
+  const toChange = [...sides.matchAll(/- `(\w+)`: an earlier session ran `bl start`\. Go on from step 4/g)].map(
+    ([, status]) => status,
+  );
+  assert.deepEqual(toStart, ['draft']);
+  assert.deepEqual(toChange, ['in_progress']);
+  const { entries } = engineBacklog().flowSet.flows.story;
+  assert.deepEqual(entries.start.from, toStart);
+  assert.deepEqual(entries.deliver.from, toChange);
+  assert.deepEqual([entries.start.run_states ?? [], entries.deliver.run_states ?? []], [[], []]);
+  assert.match(sides, /- `ready_for_merge`: the side story waits for the operator's merge\./);
+  assert.match(sides, /- Any other status: go to step 7\. The side story is not delivered\./);
+  // A delivered story counts as delivered whatever its run state and, unless it waits on the
+  // unit's merge, its owner: the delivered rule is step 2's first rule, before the tests that
+  // only `bl start` and `bl deliver` need.
+  const rules = [
+    ...SEED_FILES[`partials/side-changes${PARTIAL}`].matchAll(/^ {3}- ((?:.|\n(?! {3}- | ?\d\. ))*)/gm),
+  ].map(([, rule]) => rule.replace(/\s+/g, ' '));
+  const delivered = rules[0].match(
+    /^Its status is ((?:`\w+`(?:, | or )?)+), or it is in \{\{unit\}\} and its status is `(\w+)`: the side story is delivered, whatever its run state and owner\./,
+  );
+  assert.ok(delivered, rules[0]);
+  assert.doesNotMatch(rules[0], /idle/);
+  assert.match(rules[1], /^Else, if it is in \{\{unit\}\}, or an earlier session/);
+  assert.match(rules[2], /^Else another unit or session owns it/);
+  const anyOwner = [...delivered[1].matchAll(/`(\w+)`/g)].map(([, status]) => status);
+  const inUnit = delivered[2];
+  /** Where step 2 sends a found story, by the text's first rule and its `idle` and owner tests. */
+  const route = (/** @type {{status: string, unit: boolean, own: boolean, run: string}} */ s) =>
+    anyOwner.includes(s.status) || (s.unit && s.status === inUnit)
+      ? 'delivered'
+      : (s.unit || s.own) && s.run === 'idle'
+        ? ({ draft: 'step 3', in_progress: 'step 4', ready_for_merge: 'notes' }[s.status] ?? 'not delivered')
+        : 'not delivered';
+  const cases = [
+    [{ status: 'merged', unit: false, own: true, run: 'gated: done' }, 'delivered'],
+    [{ status: 'merged', unit: false, own: true, run: 'waiting: triage' }, 'delivered'],
+    [{ status: 'merged', unit: false, own: true, run: 'gated before: triage' }, 'delivered'],
+    [{ status: 'merged', unit: false, own: false, run: 'idle' }, 'delivered'],
+    [{ status: 'done', unit: false, own: false, run: 'idle' }, 'delivered'],
+    [{ status: 'implemented', unit: true, own: false, run: 'interrupted: cleanup' }, 'delivered'],
+    [{ status: 'implemented', unit: false, own: false, run: 'idle' }, 'not delivered'],
+    [{ status: 'ready_for_merge', unit: false, own: true, run: 'active: review' }, 'not delivered'],
+    [{ status: 'ready_for_merge', unit: false, own: true, run: 'idle' }, 'notes'],
+    [{ status: 'draft', unit: true, own: false, run: 'idle' }, 'step 3'],
+    [{ status: 'draft', unit: true, own: false, run: 'waiting: triage' }, 'not delivered'],
+    [{ status: 'in_progress', unit: false, own: true, run: 'idle' }, 'step 4'],
+    [{ status: 'in_progress', unit: false, own: false, run: 'idle' }, 'not delivered'],
+  ];
+  for (const [story, expected] of cases) assert.equal(route(story), expected, JSON.stringify(story));
+  assert.match(SEED_FILES['prompts/refine-feature.md'], /search for that feature first/);
+  assert.match(SEED_FILES['prompts/retro.md'], /search for an item that holds the change/);
+  assert.match(SEED_FILES['prompts/retro.md'], /name this one `retros\/<today>-2\.md`, or the next free number/);
+});
+
+/** The names of the partials that `template` includes (`{{> name}}`), in sections too. */
+function includes(/** @type {string} */ template) {
+  /** @type {string[]} */
+  const names = [];
+  const walk = (/** @type {any[]} */ tokens) => {
+    for (const [type, value, , , children] of tokens) {
+      if (type === '>') names.push(value);
+      if (Array.isArray(children)) walk(children);
+    }
+  };
+  walk(Mustache.parse(template));
+  return names;
+}
+
+/** The partials that the prompt `name` includes, at any depth. */
+function includedBy(/** @type {string} */ name) {
+  const seen = new Set();
+  const walk = (/** @type {string} */ text) => {
+    for (const partial of includes(text)) {
+      const file = SEED_FILES[`partials/${partial}${PARTIAL}`];
+      if (seen.has(partial) || file === undefined) continue;
+      seen.add(partial);
+      walk(file);
+    }
+  };
+  walk(SEED_FILES[`prompts/${name}`]);
+  return seen;
+}
+
+/** The review passes and the verify pass: the "review prompts" of the Design's table. */
+const REVIEW = ['review-correctness.md', 'review-failure-paths.md', 'resolution-correctness.md', 'review-verify.md'];
+
+/** The prompts of the refine, implement, fix and review rows of the Design's table. */
+const WORK = ['refine-story.md', 'refine-feature.md', 'implement.md', 'fix.md', ...REVIEW];
+
+/**
+ * A difference from the Design's table that the feature's Notes record:
+ * `<partial> <prompt>`. The triage prompts have no `task-list` (S-1962): `bl`
+ * makes their tasks after the session. `retro.md` has no `commit`: with no new
+ * item, the operator commits its file by hand (fix round 1).
+ */
+const RECORDED = ['task-list triage.md', 'task-list triage-resolution.md', 'commit retro.md'];
+
+// The F-192 Design's table "Sub-prompts", column "Included by": each prompt includes the
+// partials that its row gives it, at any depth, unless a Note records the difference.
+test("each seed prompt includes the sub-prompts that the Design's table gives it", () => {
+  const { flowSet } = seedBacklog();
+  const promptsOf = (/** @type {(args: any) => boolean} */ keep) => [
+    ...new Set(
+      Object.values(flowSet.flows).flatMap((/** @type {any} */ flow) =>
+        Object.values(flow.nodes)
+          .filter((/** @type {any} */ node) => node.with?.prompt !== undefined && keep(node))
+          .flatMap((/** @type {any} */ node) => filesOf(node.with.prompt)),
+      ),
+    ),
+  ];
+  const headless = promptsOf((node) => node.with.mode === 'headless');
+  const interactive = [...promptsOf((node) => node.with.mode !== 'headless'), ...SESSION_PROMPTS];
+  const commits = [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', 'cross-story-pass.md', 'operator-session.md'];
+  const changesCode = ['implement.md', 'fix.md', 'fix-test-failure.md', 'resolve-conflict.md', 'operator-session.md'];
+  /** @type {Record<string, string[]>} */
+  const rows = {
+    'outcome-file': PROMPTS.filter((name) => !SESSION_PROMPTS.includes(name)),
+    escalation: headless,
+    collaboration: interactive,
+    'plain-writing': PROMPTS,
+    dictionaries: PROMPTS,
+    'working-dir': [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', 'operator-session.md'],
+    'tool-guide': changesCode,
+    'item-writer': [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', 'operator-session.md', 'retro.md'],
+    commit: [...commits, 'retro.md'],
+    'task-list': [...WORK, 'triage.md', 'triage-resolution.md'],
+    'task-filing': ['implement.md', 'fix.md', ...REVIEW],
+    'review-categories': [...REVIEW, 'fix.md'],
+    'review-findings': ['review-correctness.md', 'review-failure-paths.md', 'resolution-correctness.md'],
+    'side-changes': ['implement.md', 'fix.md', 'fix-test-failure.md'],
+    'self-consistency': WORK,
+    simplicity: WORK,
+  };
+  const missing = Object.entries(rows).flatMap(([partial, prompts]) =>
+    prompts.filter((name) => !includedBy(name).has(partial)).map((name) => `${partial} ${name}`),
+  );
+  assert.deepEqual(
+    missing.filter((pair) => !RECORDED.includes(pair)),
+    [],
+  );
+  assert.deepEqual(
+    RECORDED.filter((pair) => !missing.includes(pair)),
+    [],
+    'each recorded difference is still one',
+  );
+});
+
+// Check 4: no partial is left over. A variant `<name>.<tag>` counts as included with `<name>`
+// (`variantPartial`, `config/locale.js`).
+test('every seed partial but the guard partials is included by a prompt or another partial', () => {
+  const texts = Object.entries(SEED_FILES)
+    .filter(([path]) => !path.startsWith('schemas/'))
+    .map(([path, text]) => ({ path, names: includes(text) }));
+  const unused = PARTIALS.filter(
+    (partial) =>
+      !partial.startsWith('guard-') &&
+      !texts.some(
+        ({ path, names }) =>
+          path !== `partials/${partial}${PARTIAL}` &&
+          names.some((name) => partial === name || partial.startsWith(`${name}.`)),
+      ),
+  );
+  assert.deepEqual(unused, []);
+});
+
+/** The fewest words of a paragraph that check 5 compares. */
+const MIN_WORDS = 12;
+
+/**
+ * The paragraphs of a seed file, each with its blanks made one space: the
+ * string values of a JSON file, and the blocks between blank lines of any
+ * other file. Only those of `MIN_WORDS` words or more.
+ * @param {string} path
+ * @param {string} text
+ * @returns {string[]}
+ */
+function paragraphsOf(path, text) {
+  /** @type {string[]} */
+  const strings = [];
+  const walk = (/** @type {unknown} */ value) => {
+    if (typeof value === 'string') strings.push(value);
+    else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
+  };
+  if (path.endsWith('.json')) walk(JSON.parse(text));
+  const blocks = path.endsWith('.json') ? strings : text.split(/\n[ \t]*\n/);
+  return blocks
+    .map((block) => block.trim().replace(/\s+/g, ' '))
+    .filter((block) => block.split(' ').length >= MIN_WORDS);
+}
+
+/**
+ * Each paragraph that two or more of `files` hold (D-410: a text that two
+ * files need is a partial), with the paths that hold it.
+ * @param {Record<string, string>} files  path → text
+ * @returns {Array<{ paragraph: string, paths: string[] }>}
+ */
+function sharedParagraphs(files) {
+  /** @type {Map<string, Set<string>>} */
+  const where = new Map();
+  for (const [path, text] of Object.entries(files)) {
+    for (const paragraph of paragraphsOf(path, text))
+      where.set(paragraph, new Set([...(where.get(paragraph) ?? []), path]));
+  }
+  return [...where]
+    .filter(([, paths]) => paths.size > 1)
+    .map(([paragraph, paths]) => ({ paragraph, paths: [...paths].sort() }));
+}
+
+// Check 5: one text, one file.
+test(`no paragraph of ${MIN_WORDS} or more words appears in two seed files`, () => {
+  assert.deepEqual(sharedParagraphs(SEED_FILES), []);
+});
+
+test('sharedParagraphs finds a paragraph in a partial and a schema string, and ignores a short one', () => {
+  const long = 'one two three four five six seven eight nine ten eleven twelve';
+  const files = {
+    'partials/a.mustache': `Intro.\n\n${long}\n\nShort shared text.\n`,
+    'schemas/b.json': JSON.stringify({ title: long.replace(/ /g, '\n  '), description: 'Short shared text.' }),
+  };
+  assert.deepEqual(sharedParagraphs(files), [{ paragraph: long, paths: ['partials/a.mustache', 'schemas/b.json'] }]);
+});
+
+/**
+ * The categories that a `review-categories` partial names, in its order: each
+ * list item that starts with a category in backticks and a colon.
+ * @param {string} text
+ * @returns {string[]}
+ */
+const namedCategories = (text) => [...text.matchAll(/^- `([^`]+)`:/gm)].map(([, name]) => name);
+
+// Check 6: the categories are defined once, in the enum of review-findings.json (D-112), and the
+// partial that explains them names exactly those, in the same order.
+test('review-categories names exactly the category enum of review-findings.json', () => {
+  const schema = JSON.parse(SEED_FILES['schemas/review-findings.json']);
+  const categories = schema.properties.findings.items.properties.category.enum;
+  const named = namedCategories(SEED_FILES[`partials/review-categories${PARTIAL}`]);
+  assert.deepEqual(named, categories);
+  // A copy of the enum with one value renamed no longer matches.
+  assert.notDeepEqual(
+    named,
+    categories.map((/** @type {string} */ name, /** @type {number} */ i) => (i === 0 ? `${name}s` : name)),
+  );
+});
+
+// Check 7: each guard rule denies with the seed's partial.
+test('for each guard rule, the hook on a backlog with the seed partials denies with the partial', () => {
+  assert.deepEqual(
+    RULES.filter((rule) => !PARTIALS.includes(`guard-${rule}`)),
+    [],
+    'the seed has a partial for each rule',
+  );
+  const { backlogDir } = seedBacklog();
+  const view = { roost_dir: shellWord(dirname(backlogDir)), backlog_dir: shellWord(backlogDir) };
+  // An empty operator directory, so the shop's partials are the ones read.
+  const xdg = mkTempDir('bl-seed-xdg-');
+  for (const rule of RULES) {
+    const payload = JSON.stringify({ tool_name: 'Bash', cwd: backlogDir, tool_input: { command: GUARD_BREAKS[rule] } });
+    const out = withEnv({ XDG_CONFIG_HOME: xdg }, () => runHook(payload, { BL_BACKLOG_DIR: backlogDir }));
+    assert.notEqual(out, '', `${rule} denies`);
+    const { hookSpecificOutput } = JSON.parse(out);
+    assert.equal(hookSpecificOutput.permissionDecision, 'deny', rule);
+    assert.equal(
+      hookSpecificOutput.permissionDecisionReason,
+      render(SEED_FILES[`partials/guard-${rule}${PARTIAL}`], view).trim(),
+      rule,
+    );
+  }
+});

@@ -1,0 +1,21 @@
+## Tenets and dictionaries
+
+The shop and each repo may keep a `TENETS.md` and a `dictionary.yaml` at their top: the shop's at
+the root of the backlog, a repo's at the root of its checkout. Read each one that exists before
+you design or write. A missing file is not an error.
+{{#repos.length}}
+
+The roots of the repos of this work:
+
+{{#repos}}
+- `{{worktree_path}}`
+{{/repos}}
+{{/repos.length}}
+
+- **Tenets** are the principles that work must not break. A repo's tenets take precedence over the
+  shop's. If a repo tenet conflicts with a shop tenet, tell the operator and go on. If your work
+  would break a tenet, stop and escalate.
+- **Dictionaries** give the names to use. You see one dictionary: the shop's entries, with a
+  repo's entry in place of the shop's entry for the same `term`. Use each entry's `term` for its
+  `meaning`, and never its `avoid` words. When your work introduces a concept, or an operator
+  decision renames a term, add or update the entry in the same commit.

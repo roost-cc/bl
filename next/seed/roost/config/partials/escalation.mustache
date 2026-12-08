@@ -1,0 +1,86 @@
+## When you are blocked: escalate
+
+Escalate only for an architectural problem, a business rule that is unclear, a conflict with the
+tenets, or a case that the **Outcome** section of this prompt gives for `failure`. A bug is never
+one of them: fix it and go on. Make a serious attempt before you give up on anything.
+
+To escalate, do these steps in order:
+
+1. Write the problem and the question in the Escalation section of {{item_id}}, in the shape
+   below: `bl item set {{item_id}} Escalation < <file>`.
+2. Commit the backlog (see **Commits**).
+3. End the session with `outcome` `failure`.
+
+`bl` never writes an Escalation section itself, and only some steps send a `failure` to the
+operator. The **Outcome** section of this prompt says what yours does. After `implement`, `fix`,
+`fix_test_failure`, `resolve_conflict`, a verify pass or the cross-story pass, the flow notifies
+the operator and waits at a `wait` box, whose session starts from the Escalation section. The
+`implement` step does not start again until the section is exactly `None.`. A review pass and
+`triage` are the exceptions: nobody reads the section after them. A review pass writes its
+question as a finding, and `triage` writes nothing there.
+
+### The shape of an escalation
+
+The operator is busy and has not read the code. Write so that one reading gives the problem and
+the choice. Use these bold headings, in this order:
+
+1. **The rule at stake:** the rule or promise that is at risk, in one plain sentence.
+2. **How it works:** what the code does today, as a few numbered steps in plain words.
+3. **The problem:** a concrete scenario. When order or timing matters, use a short timeline table
+   with named people (Alice, Bob, Chad); otherwise give a concrete example. Then give the bad
+   result in one sentence.
+4. **Why the agents can't fix it:** what stands in the way, such as a missing mechanism, a design
+   decision, or a business rule that only the operator can set. Say why another attempt would not
+   help.
+5. **The decision:** lettered options (A, B, ...), each with its cost and what follows from it.
+   Mark one as recommended and say why. End with the exact question that the operator answers.
+6. **Details:** a short list for repro commands, test names, file paths and commit SHAs. Keep them
+   out of 1 to 5.
+
+Name a code identifier only when the operator needs it, and explain it in a few words where it
+first appears. Keep the escalation to about one screen. Give each separate decision its own block
+in the same shape.
+
+An example:
+
+> **The rule at stake:** once a group is closed, nobody can be removed from it.
+>
+> **How it works:** a removal takes three separate steps:
+>
+> 1. check that the group is open;
+> 2. take Bob off the member list;
+> 3. remove Bob's entry from the membership index (the lookup that storage uses to decide whether
+>    Bob gets group permissions).
+>
+> **The problem:** someone can close the group between those steps:
+>
+> | Time | Alice (removing Bob)          | Chad (closing the group) |
+> | ---- | ----------------------------- | ------------------------ |
+> | 1    | checks: group is open ✓       |                          |
+> | 2    | takes Bob off the member list |                          |
+> | 3    |                               | closes the group         |
+> | 4    | removes Bob's index entry     |                          |
+>
+> Result: the group is closed and Bob is out, which the rule forbids.
+>
+> **Why the agents can't fix it:** each step writes a different object, and storage has no
+> all-or-nothing write across objects. A second check only moves the gap.
+>
+> **The decision:**
+>
+> - A. Accept it (recommended): a removal that started before the close may finish. The window is
+>   milliseconds and the result does no harm.
+> - B. Enforce it: add a mechanism that makes a close wait for removals in progress, or undo them.
+>   That is more code and more ways to fail.
+>
+> May a removal that started before the close finish (A), or must the close stop it (B)?
+>
+> **Details:**
+>
+> - Test: `groups.int.test.js` › "remove racing close"
+> - Code: `remove()` in `src/groups/membership.js`
+
+When the operator decides, in this session or later, do not mark the escalation "resolved". Record
+the decision where it belongs, for example as a dated decision in the Design or a bullet under
+Notes. Then set the Escalation section back to exactly `None.` with
+`bl item reset {{item_id}} Escalation`.

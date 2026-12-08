@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The result of a review pass: its findings (result: findings)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["outcome", "findings"],
+  "properties": {
+    "outcome": {
+      "enum": ["success", "failure"]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["category", "text", "file"],
+        "properties": {
+          "category": {
+            "enum": ["Must fix", "Should fix", "Nit"]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file": {
+            "type": "string",
+            "description": "The finding's file, or the empty string when it has none."
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+## Filing a defect as a story
+
+A defect that this branch did not introduce, and that you do not fix here, is not left
+unrecorded. File it as a story of its own, with no parent, so that it stands alone and the
+operator ranks it:
+
+1. Write the story's body to a file: `## Summary` (the defect, its repro and where it lives),
+   `## Acceptance Criteria` and `## Dependencies`.
+2. Search for the story first (see **Reading and writing an item**): another pass or round may
+   have filed it. If no item covers it, run `bl new story --title "<the defect>" --repos '[<repo>]' --found-by {{item_id}} --points <n> --body-file <file>`,
+   with no `--parent`. `--repos` names the repo of the defect, where `bl` prepares the story's
+   worktree. Add `--category bug` for a bug. It prints the story's id. If an open item covers
+   the defect, file nothing: its id is the story's id wherever your prompt names it, and the
+   item stays as it is.
+3. Commit the backlog with the story's `--item` (see **Commits**). If you filed nothing, skip
+   this step.

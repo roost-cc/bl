@@ -23,6 +23,7 @@ import { spawnSyncFiles } from '../lib/child-stdio.js';
 import { shellWord } from '../lib/shell-word.js';
 import { withEnv } from '../test/helpers/env.js';
 import { commitFile, git, initRepo } from '../test/helpers/git.js';
+import { GUARD_BREAKS } from '../test/helpers/guard-breaks.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
 const HOOK = fileURLToPath(new URL('./bash-guard.js', import.meta.url));
@@ -931,16 +932,6 @@ test('commitTakesWholeIndex: options that take a value never count as a pathspec
 
 // --- runHook: the messages are the backlog's partials guard-<rule> ---
 
-/** A command that breaks each rule, and nothing else. */
-const BREAKS = {
-  cd: `cd ${W} && npm test`,
-  'cd-git': `cd ${W} && git status && npm test`, // not only git, so not rewritten
-  'env-prefix': 'IFS=, read a b', // a builtin, which env cannot run, so not rewritten
-  'shell-construct': 'echo $(date)',
-  'backlog-commit': 'git commit -m x',
-  docker: 'docker stop x',
-};
-
 /** A partial that names its rule and both paths. */
 const PARTIAL = (rule) => `${rule}: in {{backlog_dir}} under {{roost_dir}}\n`;
 
@@ -976,15 +967,15 @@ function reasonOf(b, command, cwd = b.backlog) {
 }
 
 test('every rule of RULES has a command that breaks it alone', () => {
-  assert.deepEqual(Object.keys(BREAKS), [...RULES]);
+  assert.deepEqual(Object.keys(GUARD_BREAKS), [...RULES]);
   const b = guardBacklog();
-  for (const [rule, command] of Object.entries(BREAKS)) {
+  for (const [rule, command] of Object.entries(GUARD_BREAKS)) {
     assert.deepEqual(checkCommand(command, { backlogDir: b.backlog, cwd: b.backlog }), [rule], rule);
   }
 });
 
 test('each rule denies its command with its partial, rendered with both paths; with no partial it allows', () => {
-  for (const [rule, command] of Object.entries(BREAKS)) {
+  for (const [rule, command] of Object.entries(GUARD_BREAKS)) {
     const b = guardBacklog();
     assert.equal(reasonOf(b, command), `${rule}: in ${b.backlog} under ${b.roost}`, rule);
     const none = guardBacklog({ rules: RULES.filter((r) => r !== rule) });
@@ -993,7 +984,7 @@ test('each rule denies its command with its partial, rendered with both paths; w
 });
 
 test('several hits give their messages in the order of RULES; a hit with no partial is left out', () => {
-  const command = Object.values(BREAKS).reverse().join('; ');
+  const command = Object.values(GUARD_BREAKS).reverse().join('; ');
   const b = guardBacklog();
   assert.deepEqual(checkCommand(command, { backlogDir: b.backlog, cwd: b.backlog }), [...RULES]);
   const message = (rules) => rules.map((r) => `${r}: in ${b.backlog} under ${b.roost}`).join('\n\n');
@@ -1147,7 +1138,7 @@ function script(stdin, b) {
 
 test('the script denies on its stdin with the partial, and allows a command that breaks no rule', () => {
   const b = guardBacklog();
-  const denied = script(input(BREAKS['cd-git'], b.backlog), b);
+  const denied = script(input(GUARD_BREAKS['cd-git'], b.backlog), b);
   assert.equal(denied.status, 0);
   assert.equal(denied.stderr, '');
   const out = JSON.parse(denied.stdout).hookSpecificOutput;
@@ -1168,8 +1159,8 @@ test('a bad stdin, no BL_BACKLOG_DIR or a throw allows, with one line on stderr'
   writeFileSync(join(b.backlog, 'config', 'partials', 'guard-docker.mustache'), '{{#a}}x');
   const rows = [
     ['not json', b],
-    [input(BREAKS['cd-git'], b.backlog), null],
-    [input(BREAKS.docker, b.backlog), b],
+    [input(GUARD_BREAKS['cd-git'], b.backlog), null],
+    [input(GUARD_BREAKS.docker, b.backlog), b],
   ];
   for (const [stdin, backlog] of rows) {
     const r = script(stdin, backlog);
