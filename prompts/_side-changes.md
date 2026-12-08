@@ -1,10 +1,13 @@
 ## Side changes
 
-A side change is a change outside the repos of your own work unit. Examples are a fix in a
-dependency, a doc your change makes stale, a blocking bug in another repo, and a roadmap or
-tenet docs edit from a refine. It is a story of its own, made with `bl side`, which gives it a
-worktree and a change document. Work the design is missing (a part of the Goal nobody cut a
-story for) is not a side change: escalate it instead (see **Writing an escalation**).
+A side change is a change outside the repos of your own work unit. Examples are a doc your
+change makes stale, a blocking bug in another repo, and a roadmap or tenet docs edit from a
+refine. It is a story of its own, made with `bl side`, which gives it a worktree and a change
+document. Work the design is missing (a part of the Goal nobody cut a story for) is not a side
+change: escalate it instead (see **Writing an escalation**). A library gap is not a side change
+either. If you write code and a library whose repo this backlog lists almost does it, escalate
+the library change, as **Simple, surgical changes** says. A refine plans that change as a story
+in the library's repo instead.
 
 1. Write the side story's body (`## Summary`, `## Acceptance Criteria`, `## Dependencies`) to a
    file under `{{backlogDir}}/.bl/run/` with the {{writeTool}} tool.

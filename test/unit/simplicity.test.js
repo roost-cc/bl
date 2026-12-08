@@ -94,6 +94,18 @@ test('the library-gap rule changes the library and assumes no project', () => {
   assert.doesNotMatch(rule, /roost/i);
 });
 
+// An implementer gets one instruction for a library gap: escalate it. The
+// side-change rule names the exception and gives no dependency fix as a side
+// change; a refine still plans a story in the library's repo.
+for (const name of ['story-run', 'feature-story', 'feature-workon', 'workon', ...REFINE]) {
+  test(`${name} says a library gap is not a side change`, () => {
+    const text = prose(name);
+    assert.match(text, /A library gap is not a side change either/);
+    assert.match(text, /A refine plans that change as a story in the library's repo/);
+    assert.doesNotMatch(text, /a fix in a dependency/i);
+  });
+}
+
 test('feature-self-review checks simplicity', () => {
   assert.match(prose('feature-self-review'), /\*\*Simplicity\.\*\* Look for code the criteria do not need/);
 });

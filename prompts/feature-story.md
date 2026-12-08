@@ -52,8 +52,8 @@ The feature's repos are derived from its stories ({{storyRepos}}, in the order b
 reviews and merges them: `bl` first, then by first story): a story's one repo is its
 component's. Work in a repo that is not listed is one of two things:
 
-- A drive-by change the work needs or found (a fix in a dependency, a doc the change makes stale,
-  a blocking bug in another repo): make it with `bl side`, as **Side changes** below says. It
+- A drive-by change the work needs or found (a doc the change makes stale, a blocking bug in
+  another repo): make it with `bl side`, as **Side changes** below says. It
   joins this feature, and `bl run` gates and reviews its repo with the others.
 - Work the feature's design is missing (a part of the Goal nobody cut a story for): escalate it,
   and name the repo and the work (see **Writing an escalation**). The operator can then add a story
