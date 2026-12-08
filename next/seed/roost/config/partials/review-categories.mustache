@@ -1,0 +1,16 @@
+## Review categories
+
+Each finding has one category. The categories, most serious first:
+
+- `Must fix`: the change is wrong. It breaks an acceptance criterion, loses or corrupts data, opens
+  a security hole, or breaks a rule that says **must**, **never** or **always**. A `Must fix` needs
+  a repro: a command, a test or a call that fails.
+- `Should fix`: the change works, but it leaves a defect that the next change pays for: a missing
+  test, a restated source of truth, a second copy of a behaviour, code that nothing needs, or a
+  documented convention that it does not follow.
+- `Nit`: a defect whose fix cannot alter behaviour, such as a name, a comment, wording or
+  formatting.
+
+In the default flows, an open `Must fix` or `Should fix` finding sends the work to `fix`, and an
+open `Nit` holds nothing. A nit is fixed or dropped, and never deferred. An agent never defers a
+finding: only the operator does, with `bl defer <unit> <finding id>`.

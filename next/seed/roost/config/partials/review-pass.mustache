@@ -1,0 +1,27 @@
+A review pass runs headless: nobody answers a question, so do not ask one.
+
+{{> finding-list}}
+
+## Steps
+
+1. Read the item file: its Acceptance or Acceptance Criteria, and its Design. If it has children,
+   `bl list --under {{item_id}}` lists them, and `bl item get <id> "Acceptance Criteria"` gives each
+   child's criteria.
+2. Read the `AGENTS.md` and `CLAUDE.md` files that govern the changed paths: the one at the root
+   of each repo, and each one in a directory above a changed file. Read the documents that they
+   point to for the kind of change made.
+3. In each repo (see **Working directories**), read the change that **Checks** names.
+4. Run the tests that cover the change. Then make the **Checks**, and apply **What a finding is**
+   to every changed function.
+5. Write the result file with your findings. Do not write a finding of the list above again: one
+   that is `open` or `rejected` stays as it is.
+
+## Outcome
+
+- `success`: you reviewed the change, and the result lists your findings, maybe none.
+- `failure`: you are blocked and need a decision from the operator. Write the problem in the
+  Escalation section first (see **When you are blocked**).
+
+{{> review-categories}}
+
+{{> review-findings}}

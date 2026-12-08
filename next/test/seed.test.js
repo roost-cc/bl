@@ -85,6 +85,22 @@ function ruleFaults(schema, at = '') {
   return faults;
 }
 
+/**
+ * The arguments of each `agent` box of the flow set.
+ * @param {any} flowSet
+ * @returns {import('../steps/agent.js').AgentArgs[]}
+ */
+const agentBoxes = (flowSet) =>
+  Object.values(flowSet.flows).flatMap((/** @type {any} */ flow) =>
+    Object.values(flow.nodes)
+      .filter((/** @type {any} */ node) => node.step === 'agent')
+      .map((/** @type {any} */ node) => node.with),
+  );
+
+/** The files of a box's `prompt` or `schema`: one file, or a file per item type (D-73). */
+const filesOf = (/** @type {string|Record<string, string>} */ files) =>
+  typeof files === 'string' ? [files] : Object.values(files);
+
 // Check 1: every seed schema loads, follows the schema rules, and passes the checks of the result
 // kind that reads it.
 test('every seed schema loads with no fault, follows the schema rules and passes its result kind', () => {
@@ -98,13 +114,9 @@ test('every seed schema loads with no fault, follows the schema rules and passes
   // The result kind of each schema, as the boxes of the uTop flow set give it.
   /** @type {Map<string, Set<string>>} */
   const kinds = new Map();
-  for (const flow of Object.values(flowSet.flows)) {
-    for (const node of Object.values(flow.nodes)) {
-      const args = /** @type {import('../steps/agent.js').AgentArgs} */ (node.with);
-      if (node.step !== 'agent' || args.result === undefined) continue;
-      const files = typeof args.schema === 'string' ? [args.schema] : Object.values(args.schema);
-      for (const file of files) kinds.set(file, new Set([...(kinds.get(file) ?? []), args.result]));
-    }
+  for (const { schema, result } of agentBoxes(flowSet)) {
+    if (result === undefined) continue;
+    for (const file of filesOf(schema)) kinds.set(file, new Set([...(kinds.get(file) ?? []), result]));
   }
   assert.deepEqual(
     Object.keys(RESULT_KINDS).filter((kind) => !SCHEMAS.some((name) => kinds.get(name)?.has(kind))),
@@ -123,9 +135,19 @@ test('every seed schema loads with no fault, follows the schema rules and passes
 /** The prompts that `bl session` renders with an empty record and no session (F-157 D3). */
 const SESSION_PROMPTS = ['agent.md', 'retro.md'];
 
-// Check 3: every seed prompt renders for each adapter.
+/** Two findings of the fixture record: an open one with a file, and one with none. */
+const FINDINGS = [
+  { id: 'R1-1', round: 1, category: 'Must fix', text: 'parse() keeps the key order', file: 'src/a.js', state: 'open' },
+  { id: 'R1-2', round: 1, category: 'Nit', text: 'name the flag', file: '', state: 'open' },
+];
+
+/** The number of times that `part` occurs in `text`. */
+const count = (/** @type {string} */ text, /** @type {string} */ part) => text.split(part).length - 1;
+
+// Check 3: every seed prompt renders for each adapter. The prompt of a `result: answers` box lists
+// the record's findings, and names the unanswered ids of a resumed session (F-142 D3).
 test('every seed prompt renders through renderPrompt for claude and codex, with its session paths', async () => {
-  const { backlogDir, config } = seedBacklog();
+  const { backlogDir, config, flowSet } = seedBacklog();
   const repo = {
     repo: 'app',
     repo_path: join(dirname(backlogDir), 'app'),
@@ -134,26 +156,39 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
     base: '0123abc',
   };
   const paths = { dir: '/s', schemaPath: '/s/outcome.json', resultPath: '/s/result.json' };
+  const answering = agentBoxes(flowSet)
+    .filter(({ result }) => result === 'answers')
+    .flatMap(({ prompt }) => filesOf(prompt));
   for (const name of PROMPTS) {
     const session = SESSION_PROMPTS.includes(name);
     const ctx = /** @type {any} */ ({
       config,
       type: session ? null : 'feature',
       box: session ? null : 'work',
-      record: session ? {} : { item_id: 'F-1', type: 'feature', title: 'A feature', findings: [] },
+      record: session ? {} : { item_id: 'F-1', type: 'feature', title: 'A feature', unit: 'F-1', findings: FINDINGS },
       repos: session ? [] : [repo],
       bl: async (/** @type {string} */ line) => `(bl ${line})`,
     });
     for (const adapter of ['claude', 'codex']) {
-      const text = await renderPrompt(
-        ctx,
-        { prompt: name },
-        {},
-        { paths: session ? null : paths, profile: /** @type {any} */ ({ adapter }) },
-      );
+      const render = (/** @type {Record<string, unknown>} */ view) =>
+        renderPrompt(ctx, { prompt: name }, view, {
+          paths: session ? null : paths,
+          profile: /** @type {any} */ ({ adapter }),
+        });
+      const text = await render({});
       if (!session) assert.ok(text.includes(paths.resultPath), `${name} for ${adapter} names the result path`);
+      if (!answering.includes(name)) continue;
+      for (const { id } of FINDINGS) assert.ok(text.includes(`\`${id}\``), `${name} lists ${id}`);
+      const resumed = await render({ unanswered: ['R1-2'] });
+      assert.equal(count(resumed, '`R1-2`'), count(text, '`R1-2`') + 1, `${name} names the unanswered id`);
+      assert.equal(count(resumed, '`R1-1`'), count(text, '`R1-1`'), `${name} names only the unanswered id`);
     }
   }
+  assert.deepEqual(
+    ['fix.md', 'review-verify.md'].filter((name) => !answering.includes(name) || !PROMPTS.includes(name)),
+    [],
+    'check 3 lists the findings of the answering prompts',
+  );
 });
 
 /** The names of the partials that `template` includes (`{{> name}}`), in sections too. */
@@ -243,6 +278,28 @@ test('sharedParagraphs finds a paragraph in a partial and a schema string, and i
     'schemas/b.json': JSON.stringify({ title: long.replace(/ /g, '\n  '), description: 'Short shared text.' }),
   };
   assert.deepEqual(sharedParagraphs(files), [{ paragraph: long, paths: ['partials/a.mustache', 'schemas/b.json'] }]);
+});
+
+/**
+ * The categories that a `review-categories` partial names, in its order: each
+ * list item that starts with a category in backticks and a colon.
+ * @param {string} text
+ * @returns {string[]}
+ */
+const namedCategories = (text) => [...text.matchAll(/^- `([^`]+)`:/gm)].map(([, name]) => name);
+
+// Check 6: the categories are defined once, in the enum of review-findings.json (D-112), and the
+// partial that explains them names exactly those, in the same order.
+test('review-categories names exactly the category enum of review-findings.json', () => {
+  const schema = JSON.parse(SEED_FILES['schemas/review-findings.json']);
+  const categories = schema.properties.findings.items.properties.category.enum;
+  const named = namedCategories(SEED_FILES[`partials/review-categories${PARTIAL}`]);
+  assert.deepEqual(named, categories);
+  // A copy of the enum with one value renamed no longer matches.
+  assert.notDeepEqual(
+    named,
+    categories.map((/** @type {string} */ name, /** @type {number} */ i) => (i === 0 ? `${name}s` : name)),
+  );
 });
 
 // Check 7: each guard rule denies with the seed's partial.

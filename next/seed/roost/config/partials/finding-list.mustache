@@ -1,0 +1,25 @@
+## The findings so far
+
+`bl` keeps the findings of the unit {{unit}}, one per line below: its id, its state, its category,
+its file and its text. `bl` gives each new finding its id. A finding is `open` until an answer or
+the operator changes its state. The answers so far, with their reasons, are in the unit's change
+document: `change.md`, beside the file that `bl which {{unit}}` prints.
+
+{{#findings}}
+- `{{id}}` ({{state}}, {{category}}{{#file}}, `{{file}}`{{/file}}): {{text}}
+{{/findings}}
+{{^findings}}
+None.
+{{/findings}}
+{{#unanswered.length}}
+
+### Still to answer
+
+This session was resumed, because its result left these open findings unanswered:
+{{#unanswered}}
+- `{{.}}`
+{{/unanswered}}
+
+Write the result file again, with an answer for each of these ids. `bl` has already applied your
+other answers.
+{{/unanswered.length}}
