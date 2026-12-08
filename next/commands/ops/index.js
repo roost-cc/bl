@@ -13,6 +13,7 @@ import { burnup } from './burnup.js';
 import { capacity } from './capacity.js';
 import { defer } from './defer.js';
 import { depend } from './depend.js';
+import { edit } from './edit.js';
 import { findings } from './findings.js';
 import { flow } from './flow.js';
 import { force } from './force.js';
@@ -87,6 +88,7 @@ export const OPS = Object.freeze({
   defer,
   depend,
   detach,
+  edit,
   findings,
   flow,
   force,
