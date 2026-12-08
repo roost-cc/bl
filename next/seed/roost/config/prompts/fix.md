@@ -8,6 +8,14 @@ Item file: `{{path}}`
 
 {{> finding-list}}
 
+## A refused push
+
+The review starts with a push. If the repo's git pre-push hook refused it, the flow sends the
+item here with a block `## open_pr: <repo>` in the change document (`bl change {{item_id}}`),
+maybe with no open finding. If that block is the newest one, its output says why the hook
+refused. Fix the cause in that repo's worktree as you fix a finding: the code, not the hook.
+Commit the fix, and name the block in the message. Otherwise the next push is refused again.
+
 ## Steps
 
 1. Read the item file: its Acceptance or Acceptance Criteria, and its Design. Read the change
@@ -40,7 +48,8 @@ Item file: `{{path}}`
    answer `rejected`, with what you ran and what you saw.
 7. If a finding needs more than a fix, such as a new abstraction, a redesign of a contract or a
    decision about a business rule, do not make the change: escalate. A finding whose text starts
-   with `Operator decision:` is always such a finding.
+   with `Operator decision:` is always such a finding. Give the finding no answer (see **The
+   findings so far**).
 8. Before you end, read your whole fix as if someone else wrote it:
    - Each change serves a finding or an instance of its class. Revert the others.
    - The callers of each function whose behaviour or signature changed still work. The documents
@@ -48,11 +57,13 @@ Item file: `{{path}}`
    - The tests that cover the change pass, and the changed files are formatted.
 9. If the fix alters what one of the unit's tasks runs, update that task's Task List.
 10. Commit every change in every worktree, and commit the backlog with the `--item` of each item
-    that you created or changed. Then write the result file.
+    that you created or changed. Then write the result file, with no answer for a finding that
+    you escalated.
 
 ## Outcome
 
-- `success`: every open finding that you were given has an answer, and every worktree is clean.
+- `success`: every open finding that you were given has an answer, a refused push is fixed, and
+  every worktree is clean.
   After the session, the flow checks both: no `Must fix` or `Should fix` finding is still open,
   and no worktree has a change that is not committed. If a check fails, the outcome becomes
   `failure`.

@@ -27,7 +27,8 @@ The verify pass runs headless: nobody answers a question, so do not ask one.
 4. If the item has a Premise, check it against what was built. If the code shows that it does not
    hold, escalate.
 5. Write the result file: one answer for each open finding, with its `id`, `answer` and `reason`.
-   If no finding is open, the list of answers is empty.
+   If no finding is open, the list of answers is empty. If you escalate, give no answer to a
+   finding that you could not judge (see **The findings so far**).
 
 ## Outcome
 

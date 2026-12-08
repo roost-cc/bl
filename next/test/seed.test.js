@@ -512,7 +512,7 @@ const CLAIMS = [
 
 // Each claim of a seed prompt about what the flow does next holds for the uTop flows.
 test("the seed prompts' claims about the flow hold for the uTop flow set", async () => {
-  const { config, flowSet } = seedBacklog();
+  const { flowSet } = seedBacklog();
   const escalation = SEED_FILES[`partials/escalation${PARTIAL}`].replace(/\s+/g, ' ');
   /** @type {Map<string, Set<boolean>>} */
   const waits = new Map();
@@ -529,11 +529,22 @@ test("the seed prompts' claims about the flow hold for the uTop flow set", async
   for (const step of NOT_WAITING) {
     assert.deepEqual([...(waits.get(step) ?? [])], [false], `${step}'s failure reaches no wait box`);
   }
+  await assertSays(CLAIMS);
+});
+
+/**
+ * Check that each seed prompt of `claims`, rendered for claude with the `with`
+ * of its box over the fixture record of check 3, holds each text of `has` and
+ * none of `lacks`, with its blanks made one space.
+ * @param {Array<{ name: string, view?: Record<string, unknown>, has?: string[], lacks?: string[] }>} claims
+ */
+async function assertSays(claims) {
+  const { config, flowSet } = seedBacklog();
   const record = { item_id: 'F-1', type: 'feature', title: 'A feature', unit: 'F-1', findings: [], change: CHANGE };
   const ctx = /** @type {any} */ ({ config, type: 'feature', box: 'work', id: 'F-1', record, repos: [] });
   ctx.bl = async () => '';
   const paths = { dir: '/s', schemaPath: '/s/outcome.json', resultPath: '/s/result.json' };
-  for (const { name, view = {}, has = [], lacks = [] } of CLAIMS) {
+  for (const { name, view = {}, has = [], lacks = [] } of claims) {
     const args = agentBoxes(flowSet).find(({ prompt }) => filesOf(prompt).includes(name)) ?? { prompt: name };
     const text = (
       await renderPrompt(ctx, { ...args, prompt: name }, view, {
@@ -544,6 +555,22 @@ test("the seed prompts' claims about the flow hold for the uTop flow set", async
     for (const part of has) assert.ok(text.includes(part), `${name} says: ${part}`);
     for (const part of lacks) assert.ok(!text.includes(part), `${name} does not say: ${part}`);
   }
+}
+
+// Each path that reaches or leaves a session has an instruction in its prompt.
+test('each seed prompt says what to do on each path that reaches or leaves its session', async () => {
+  await assertSays([
+    // A push that the pre-push hook refused sends the item to fix, maybe with no open finding.
+    { name: 'fix.md', has: ['a block `## open_pr: <repo>` in the change document'] },
+    // `bl` applies the answers of a `failure` result: an escalated finding gets none.
+    { name: 'fix.md', has: ['gives no answer to a finding that it escalates', 'Give the finding no answer'] },
+    { name: 'review-verify.md', has: ['give no answer to a finding that you could not judge'] },
+    // A side story whose start or deliver stops before its end is not delivered.
+    { name: 'implement.md', has: ['If `bl start` or `bl deliver` stops before its end'] },
+    { name: 'fix-test-failure.md', has: ['If `bl start` or `bl deliver` stops before its end'] },
+    // `bl` refuses a triage list that leaves out an open bullet.
+    { name: 'triage.md', has: ['`bl` refuses a list that leaves out an open bullet'] },
+  ]);
 });
 
 /** The names of the partials that `template` includes (`{{> name}}`), in sections too. */
