@@ -10,6 +10,13 @@
  * 1. An item that a live process holds (`liveHolder`: its item lock, or its
  *    session lock that a live `bl resume` holds) gets one `kept` record,
  *    and nothing of it is touched: a merge flow's `cleanup` may still run on it.
+ *    The sweep reads the holder before the first removal, and again just
+ *    before the item's own removals, because a process may take the item
+ *    during the sweep. Then it reads the item's record again: an item that a
+ *    flow reopened during the sweep is open, and gets no record. If one of
+ *    these second reads throws, the item gets one `failed` record, and the
+ *    sweep goes on with the next item. An entry in `.bl/tmp/` made after the
+ *    first reads stays until the next sweep.
  * 2. It removes each of the item's entries in `.bl/tmp/` (`itemStagingEntries`,
  *    F-206 D5), with everything in it.
  * 3. For each repo of the top-level `repos`, it takes the item's repo context
@@ -47,7 +54,7 @@ import { engineRecord } from './conditions.js';
 /**
  * @typedef {object} GcRecord  one path of `bl gc`
  * @property {string|null} item_id  the closed item; null for a failed `git worktree prune`, which is a repo's
- * @property {string|null} path  the path; null for an item that a live process holds
+ * @property {string|null} path  the path; null for an item that a live process holds, or whose holder cannot be read
  * @property {'removed'|'would_remove'|'kept'|'failed'} action
  * @property {string|null} reason  why the path is kept or failed; null for `removed` and `would_remove`
  * @property {number} bytes  the size of the path before the removal (`sizeOf`)
@@ -104,7 +111,25 @@ export function sweep(ctx, { dryRun }) {
         contexts: free ? repos.map((repo) => repoContext(ctx, repo, branchOf(item), '')) : [],
       };
     });
-  for (const { id, holder, entries, contexts } of closed) {
+  for (const { id, holder: earlyHolder, entries, contexts } of closed) {
+    let holder;
+    let reopened;
+    try {
+      // A process may take or reopen the item after the reads above: read its holder, then its
+      // record, again just before its removals.
+      holder = earlyHolder ?? liveHolder(ctx.backlogDir, id);
+      reopened = holder === null && !engineRecord(ctx, recordReader(ctx)(id)).closed;
+    } catch (error) {
+      records.push({
+        item_id: id,
+        path: null,
+        action: 'failed',
+        reason: /** @type {Error} */ (error).message,
+        bytes: 0,
+      });
+      continue;
+    }
+    if (reopened) continue;
     if (holder !== null) {
       records.push({ item_id: id, path: null, action: 'kept', reason: `held by process ${holder}`, bytes: 0 });
       continue;

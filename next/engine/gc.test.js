@@ -4,9 +4,10 @@
  * `.bl/tmp/`. The first story is superseded (closed), the second stays a draft (open).
  */
 
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import fs, { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { syncBuiltinESMExports } from 'module';
 import { dirname, join } from 'path';
 import { itemLockPath, sessionLockPath } from '../lib/lock.js';
 import { STAGING_DIR, itemStagingName } from '../lib/staging.js';
@@ -268,6 +269,85 @@ for (const [what, breakRead] of /** @type {const} */ ([
     }
     assert.deepEqual(left(closed), [true, true, true, true]);
     assert.deepEqual(left(open), [true, true, true, true]);
+  });
+}
+
+// During the removals of the first closed item, a process takes the second one (by its item lock or
+// its session lock), a flow reopens it, or its item lock becomes one that cannot be read. The sweep
+// reads the second item's holder and record again before its removals: it keeps the item with one
+// record, gives it no record because it is open, or gives one failed record.
+const HELD = [['kept', new RegExp(`^held by process ${process.pid}$`)]];
+for (const [what, take, expected] of /** @type {const} */ ([
+  [
+    'whose item lock a process takes',
+    (/** @type {any} */ b, /** @type {string} */ id) => holdLock(itemLockPath(b.ctx.backlogDir, id)),
+    HELD,
+  ],
+  [
+    'whose session lock a process takes',
+    (/** @type {any} */ b, /** @type {string} */ id) => holdLock(sessionLockPath(b.ctx.backlogDir, id)),
+    HELD,
+  ],
+  [
+    'that a flow reopens',
+    (/** @type {any} */ b, /** @type {string} */ id) => {
+      const path = join(b.ctx.backlogDir, itemDir(b.ctx, id).path, 'state.json');
+      writeFileSync(path, `${JSON.stringify({ status: 'draft', run: 'idle' })}\n`);
+      return { release: () => {} };
+    },
+    [],
+  ],
+  [
+    'whose item lock becomes unreadable',
+    (/** @type {any} */ b, /** @type {string} */ id) => {
+      const path = itemLockPath(b.ctx.backlogDir, id);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '');
+      chmodSync(path, 0o000);
+      return { release: () => chmodSync(path, 0o600) };
+    },
+    [['failed', /EACCES/]],
+  ],
+])) {
+  test(`an item ${what} during the sweep keeps its paths, and the earlier removals keep their records`, async () => {
+    const b = await sweepBacklog();
+    const { closed, open } = b;
+    await storeWrite(b.ctx, { message: 'chore: supersede' }, (w) => {
+      w.state(open.id, { status: 'superseded', run: 'idle' });
+      return [];
+    });
+    const rm = fs.rmSync;
+    /** @type {{ release: () => void } | null} */
+    let taken = null;
+    mock.method(fs, 'rmSync', (/** @type {string} */ path, /** @type {any} */ options) => {
+      taken ??= take(b, open.id);
+      return rm(path, options);
+    });
+    syncBuiltinESMExports();
+    let records;
+    try {
+      records = sweep(b.ctx, { dryRun: false });
+    } finally {
+      mock.restoreAll();
+      syncBuiltinESMExports();
+      taken?.release();
+    }
+    assert.ok(taken, 'the first item had a removal');
+    assert.deepEqual(
+      records.slice(0, 3).map(({ item_id, path, action }) => [item_id, path, action]),
+      [
+        [closed.id, closed.session, 'removed'],
+        [closed.id, closed.events, 'removed'],
+        [closed.id, closed.worktree, 'removed'],
+      ],
+    );
+    const rest = records.slice(3);
+    assert.deepEqual(
+      rest.map(({ item_id, path, action, bytes }) => [item_id, path, action, bytes]),
+      expected.map(([action]) => [open.id, null, action, 0]),
+    );
+    rest.forEach(({ reason }, i) => assert.match(/** @type {string} */ (reason), expected[i][1]));
+    assert.deepEqual(left(open), [true, true, true, true], 'nothing of the second item is removed');
   });
 }
 
