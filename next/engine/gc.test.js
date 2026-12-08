@@ -10,6 +10,7 @@ import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } 
 import { dirname, join } from 'path';
 import { itemLockPath } from '../lib/lock.js';
 import { STAGING_DIR, itemStagingName } from '../lib/staging.js';
+import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { git } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
@@ -201,6 +202,46 @@ test('the sweep keeps a closed item that a live process holds with one record, a
   }
   assert.deepEqual(left(closed), [true, true, true, true]);
 });
+
+// Each read that decides the sweep, failing for the second closed item: the sweep throws before
+// it removes the first item's paths.
+for (const [what, breakRead] of /** @type {const} */ ([
+  [
+    'whose record cannot be read',
+    (/** @type {any} */ b, /** @type {string} */ id) =>
+      writeFileSync(join(b.ctx.backlogDir, itemDir(b.ctx, id).path, 'state.json'), '<<<<<<< conflict\n'),
+  ],
+  [
+    'whose item lock cannot be read',
+    (/** @type {any} */ b, /** @type {string} */ id) => {
+      const path = itemLockPath(b.ctx.backlogDir, id);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '');
+      chmodSync(path, 0o000);
+    },
+  ],
+  [
+    'whose staging entries cannot be listed',
+    (/** @type {any} */ b) => chmodSync(join(b.ctx.backlogDir, STAGING_DIR), 0o300),
+  ],
+])) {
+  test(`an item ${what} stops the sweep before it removes anything`, async () => {
+    const b = await sweepBacklog();
+    const { closed, open } = b;
+    await storeWrite(b.ctx, { message: 'chore: supersede' }, (w) => {
+      w.state(open.id, { status: 'superseded', run: 'idle' });
+      return [];
+    });
+    breakRead(b, open.id);
+    try {
+      assert.throws(() => sweep(b.ctx, { dryRun: false }));
+    } finally {
+      chmodSync(join(b.ctx.backlogDir, STAGING_DIR), 0o700);
+    }
+    assert.deepEqual(left(closed), [true, true, true, true]);
+    assert.deepEqual(left(open), [true, true, true, true]);
+  });
+}
 
 test('a removal that fails gives a failed record, and the sweep goes on', async () => {
   const b = await sweepBacklog();

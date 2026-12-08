@@ -28,7 +28,9 @@
  * so its `bases` stay.
  *
  * A removal or a git check that throws is a `failed` record for that path, and
- * the sweep goes on with the next path.
+ * the sweep goes on with the next path. The reads that decide the sweep (each
+ * item's record, its holder, its entries and its repo contexts) all run before
+ * the first removal, so a read that throws stops the sweep with nothing removed.
  */
 
 import { lstatSync, readdirSync, rmSync } from 'fs';
@@ -87,10 +89,21 @@ export function sweep(ctx, { dryRun }) {
   const pruned = new Map();
   const repos = Object.keys(ctx.config.scope(null).repos).sort();
   const read = recordReader(ctx);
-  for (const item of listItems(ctx)) {
-    if (!engineRecord(ctx, read(item.id)).closed) continue;
-    const id = item.id;
-    const holder = itemHolder(ctx.backlogDir, id);
+  // Every read that may throw runs here, before the first removal: an error stops the sweep with
+  // nothing removed, so no removal goes without its record (D6 step 1).
+  const closed = listItems(ctx)
+    .filter((item) => engineRecord(ctx, read(item.id)).closed)
+    .map((item) => {
+      const holder = itemHolder(ctx.backlogDir, item.id);
+      const free = holder === null;
+      return {
+        id: item.id,
+        holder,
+        entries: free ? itemStagingEntries(ctx.backlogDir, item.id) : [],
+        contexts: free ? repos.map((repo) => repoContext(ctx, repo, branchOf(item), '')) : [],
+      };
+    });
+  for (const { id, holder, entries, contexts } of closed) {
     if (holder !== null) {
       records.push({ item_id: id, path: null, action: 'kept', reason: `held by process ${holder}`, bytes: 0 });
       continue;
@@ -118,12 +131,11 @@ export function sweep(ctx, { dryRun }) {
     const failed = (/** @type {string} */ path, /** @type {unknown} */ error) =>
       records.push({ item_id: id, path, action: 'failed', reason: /** @type {Error} */ (error).message, bytes: 0 });
 
-    for (const name of itemStagingEntries(ctx.backlogDir, id)) {
+    for (const name of entries) {
       const path = join(ctx.backlogDir, STAGING_DIR, name);
       removal(path, () => rmSync(path, { recursive: true, force: true }));
     }
 
-    const contexts = repos.map((repo) => repoContext(ctx, repo, branchOf(item), ''));
     for (const context of contexts) {
       const { repo, repo_path, worktree_path: path } = context;
       try {
