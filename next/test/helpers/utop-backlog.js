@@ -48,11 +48,12 @@ export function blNextEnv(home, extra = {}) {
  * @param {{ backlogDir: string }} ctx
  * @param {string[]} argv
  * @param {Record<string, string|undefined>} [extra]
+ * @param {{ stdin?: string }} [opts]  `stdin`: a file that the child reads as its stdin
  */
-export function blNextOn(ctx, argv, extra = {}) {
+export function blNextOn(ctx, argv, extra = {}, { stdin } = {}) {
   const home = dirname(ctx.backlogDir);
   const env = blNextEnv(home, { BL_BACKLOG_DIR: ctx.backlogDir, PATH: fakeAgentPath('claude', 'codex'), ...extra });
-  return spawnToFiles(process.execPath, [WITH_UTOP_STEPS, ...argv], { cwd: home, env }).closed;
+  return spawnToFiles(process.execPath, [WITH_UTOP_STEPS, ...argv], { cwd: home, env, stdin }).closed;
 }
 
 /** The color scheme `mocha`, which the start check of `bl-next` needs (D8). */

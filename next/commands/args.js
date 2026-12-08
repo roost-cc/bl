@@ -84,7 +84,8 @@ export function addArgs(parser, args) {
 
 /**
  * Add an op's arguments to the parser of its command (F-150 D2): `op.args`,
- * then, for an op without `actions`, `COMMAND_ARGS`. For an op with `actions`,
+ * then, for an op without `actions`, `COMMAND_ARGS`. A pass-through op prints
+ * no records, so it gets no `COMMAND_ARGS` (F-206 D4). For an op with `actions`,
  * a required nested subparser that stores the action's name under `action`,
  * with one parser per action that holds its `args` and `COMMAND_ARGS`, so
  * `<command> <action> --help` gives that action's help.
@@ -97,7 +98,7 @@ export function addOpArgs(parser, op) {
   addArgs(parser, op.args);
   const actions = new Map();
   if (op.actions === undefined) {
-    addArgs(parser, COMMAND_ARGS);
+    if (!op.passthrough) addArgs(parser, COMMAND_ARGS);
     return actions;
   }
   const sub = parser.add_subparsers({ dest: 'action', metavar: 'action', required: true });

@@ -235,6 +235,19 @@ test("bl-next <command> whose op has a status prints every record, then exits wi
   assert.equal(run.stdout, '{"id":"S-1","title":"Story S-1"}\n{"id":"S-2","title":"Story S-2"}\n');
 });
 
+test('bl-next <command> whose op is a pass-through op prints nothing and exits with the status its run gave (F-206 D4)', async () => {
+  const files = {
+    'backlog/backlog.yaml': BACKLOG,
+    'backlog/config/commands.yaml': 'exits:\n  op: exits\n  help: exit with a status\n',
+  };
+  const run = await runBlNext(files, { bin: WITH_FIXTURE_OPS, argv: ['exits', '4'] });
+  assert.deepEqual([run.status, run.stdout, run.stderr], [4, '', '']);
+  // A pass-through op has no --json.
+  const json = await runBlNext(files, { bin: WITH_FIXTURE_OPS, argv: ['exits', '0', '--json'] });
+  assert.equal(json.status, 2);
+  assert.match(json.stderr, /'--json' is not an option of 'exits'/);
+});
+
 const STORIES_VIEW = `
 stories:
   columns:

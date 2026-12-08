@@ -9,6 +9,7 @@
  *   - `graded`: a record set as an array, one record per id, whose `status` gives 3.
  *   - `catalogue`: one record per step name of the op context's `catalogue`.
  *   - `task_lists`: one record per type of the op context's `taskLists`, its sections as the title.
+ *   - `exits`: a pass-through op whose run gives the status it is given, and prints nothing.
  *   - the step `work`: it can end with `success` or `failure`, and takes no `with:`.
  *   - the step `run_task_list`: as `work`, with the `with:` `{ section }` (F-144 D3).
  */
@@ -49,6 +50,11 @@ const ops = Object.freeze({
     run: async function* (_args, ctx) {
       for (const [type, sections] of Object.entries(ctx.taskLists)) yield { id: type, title: sections.join(', ') };
     },
+  },
+  exits: {
+    passthrough: true,
+    args: { status: { type: 'int', help: 'the exit status' } },
+    run: (args) => args.status,
   },
 });
 

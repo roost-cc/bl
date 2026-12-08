@@ -27,6 +27,7 @@ import { rank } from './rank.js';
 import { report } from './report.js';
 import { resume } from './resume.js';
 import { session } from './session.js';
+import { shell } from './shell.js';
 import { sign } from './sign.js';
 import { stop } from './stop.js';
 import { sync } from './sync.js';
@@ -47,6 +48,8 @@ import { watch } from './watch.js';
  *   (`session`, F-157 D3)
  * @property {import('stream').Readable} [stdin]  the answers of an op that asks, `process.stdin` by
  *   default; a test seam (`allow`, F-157 D4)
+ * @property {string} [command]  the name of the command that runs the op, which `dispatch` gives
+ *   (`shell` passes it to its program as `$0`, F-206 D4)
  */
 
 /**
@@ -57,7 +60,11 @@ import { watch } from './watch.js';
  *   is an item id, which `bl-complete` completes and `addArgs` removes (F-171 D4)
  * @property {Record<string, OpAction>} [actions]  action name → the action, each with a parser of
  *   its own after the op's `args`; `run` gets the action's name as `args.action` (F-150 D2)
- * @property {Record<string, unknown>} schema  the JSON Schema of one output record (D-461)
+ * @property {Record<string, unknown>} [schema]  the JSON Schema of one output record (D-461);
+ *   a pass-through op has none
+ * @property {boolean} [passthrough]  the op runs a program and prints nothing (F-206 D4): its
+ *   `run` gives the program's exit status, a number, and no records; the command has no `--json`
+ *   and exits with that status, and a `{{#bl}}` line cannot run it (`runInProcess`)
  * @property {string} [pattern]  the argument whose value is a search pattern (D-469)
  * @property {string} [rest]  the argument that takes the words `argparse` leaves
  *   over, in order; a leftover option is still a usage error (F-157 D3)
@@ -102,6 +109,7 @@ export const OPS = Object.freeze({
   report,
   resume,
   session,
+  shell,
   sign,
   stop,
   sync,
