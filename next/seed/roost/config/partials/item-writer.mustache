@@ -1,0 +1,21 @@
+## Reading and writing an item
+
+An item is a Markdown document with level-2 sections, which its type defines. Write an item's
+sections only through `bl item`, which knows those definitions. Longer text goes on stdin from a
+file that you wrote, for example `bl item set <id> Notes < <file>`.
+
+- `bl item describe <type>` prints the type's sections and the purpose of each one.
+- `bl item get <id> <section>` prints a section, with its checkboxes numbered.
+  `bl item get <id> <section> <N>` prints only the Nth checkbox.
+- `bl item check <id> <section> <N>` ticks the Nth checkbox, and `bl item uncheck` clears it.
+- `bl item set <id> <section> <text>` replaces a section. `bl item append` adds to its end, and
+  `bl item reset` puts back the section's initial text, for example `None.`.
+
+Quote a section name that has a space: `bl item check <id> "Acceptance Criteria" 2`. You may read
+an item's `index.md` directly. If you edit it directly, check the item with `bl-validate <id>`
+before you commit, and fix what it reports on the items you touched. Never check the whole
+backlog: another session's item is not yours to fix.
+
+An item's attributes, parents and status are not in its document. `bl new` sets them, `bl attach`
+and `bl detach` change a parent, and the flows change the status. To change an attribute later,
+edit `attributes.json` in the item's directory, then run `bl-validate <id>`.

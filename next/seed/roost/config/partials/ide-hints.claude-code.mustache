@@ -1,0 +1,10 @@
+### Hints for Claude Code
+
+- `/loop <interval> <command>` runs a command again at each interval. Without the interval, the
+  agent sets its own pace. Use it to watch CI or pull requests.
+- `/schedule` creates remote agent runs, once or on a schedule.
+- `/code-review ultra` starts a multi-agent cloud review of the current branch. Only the operator
+  can start it, and it is billed.
+- `/fast` turns fast output on or off.
+- If the operator must run an interactive shell command, such as `gcloud auth login`, suggest
+  that they type `! <command>`. The command then runs in this session, and its output shows here.

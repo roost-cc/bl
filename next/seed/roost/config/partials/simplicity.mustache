@@ -1,0 +1,21 @@
+## Simple, surgical changes
+
+- Build what the item and its acceptance criteria ask for. Add no feature, option, configuration
+  or extension point that nobody asked for.
+- Do not handle cases that cannot happen. Check input where bad input can arrive (a user, the
+  network, a file), and trust the code inside that boundary.
+- **DRY (Don't Repeat Yourself).** Each behaviour lives in one place: one helper, one module, one
+  wrapper. Call sites use it and never copy it. Before you add code, look for code that does the
+  same thing, and use it.
+  - When two or more parts of the system do the same thing, give them one shared abstraction,
+    even when no item asks for it. Do not make an abstraction for one use.
+  - If your change touches a repeated pattern, merge the copies into the shared abstraction.
+    Never add one more copy, and never fix one copy and leave the others.
+  - If that merge reaches far beyond the item's scope, do not copy the pattern either. Name the
+    missing abstraction and raise it with the operator as a design question.
+- Make the smallest change that meets the criteria. If 200 lines could be 50, write 50.
+  "Smallest" never means one more copy of a repeated pattern: DRY comes first.
+- Every changed line traces to the item, to a named finding or to a DRY merge. Do not reformat,
+  rename, re-comment or refactor nearby code that is none of these.
+- A fix that you make on the way goes in its own commit, and its message names what it fixes.
+  Remove code that your own change left unused.

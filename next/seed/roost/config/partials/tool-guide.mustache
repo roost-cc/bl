@@ -1,0 +1,34 @@
+## Tools
+
+{{> dedicated-tools}}
+
+### Shell
+
+A headless session cannot answer a permission prompt, so `bl`'s guard hook denies the command
+shapes that would need one, and its message names the fix. Each part of a compound command must
+be allowed on its own. The habits that cause most denials:
+
+| Denied                                       | Use instead                                                      |
+| -------------------------------------------- | ---------------------------------------------------------------- |
+| `cd <path> && <command>`                     | a path argument: `git -C <path>`, `rg <pattern> <path>`          |
+| `VAR=value command`                          | `env VAR=value command`                                          |
+| a loop, `$(…)`, backticks, `X=…; … $X`       | a script file, run with `node <file>.mjs` or `python3 <file>.py` |
+| `git commit` in the backlog with no pathspec | `bl sync --commit` (see **Commits**)                             |
+| `docker restart`, `exec`, `run` and the like | the session stack's script, which the guard's message names      |
+
+- Write a file with your file tool, not with a heredoc. The shell may have `noclobber` set, so `>`
+  can refuse to overwrite a file: `>|` overwrites and `>>` appends.
+- Compare versions with git, not with copies: `git diff <sha> -- <path>` or
+  `git show <sha>:<path>`.
+- A literal `$(` or backtick goes in single quotes. A commit message with one goes in a file:
+  `git commit -F <file>`.
+- Write scratch files outside every worktree and outside the backlog's tracked files. A file left
+  in a worktree makes it unclean, and the step then fails.
+
+### Format, lint and tests
+
+- Backlog Markdown: `bl sync --commit` formats each changed file with the shop's `bl.format`
+  stage. `bl lint <id>` runs the shop's `bl.lint` stage on an item.
+- Code: after this session, the flow's `test` step runs each repo's `bl.test` stage. Before you
+  end, format the files you changed and run the tests that cover them, with the commands that the
+  repo's own guidance gives (its `AGENTS.md`, `README.md` or package manifest).

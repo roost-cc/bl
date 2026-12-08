@@ -1,0 +1,21 @@
+## Working directories
+
+{{^repos}}
+{{item_id}} has no repo context, so this session runs in the backlog's root directory. Read a
+repo's code in its main checkout, and change no code there.
+{{/repos}}
+{{#repos.length}}
+`bl` prepared a branch and a worktree in each repo of this work:
+
+{{#repos}}
+- `{{repo}}`: worktree `{{worktree_path}}`, branch `{{branch}}`, base `{{base}}`. The main
+  checkout `{{repo_path}}` is not yours: never edit, switch or commit there.
+{{/repos}}
+
+The base is the commit that `bl` cut the branch from. `git -C <worktree> diff <base>` shows the
+whole change of the branch, and `git -C <worktree> log <base>..` its commits.
+
+With one repo, this session runs in that repo's worktree. With two or more, it runs in the unit
+directory, the directory that holds their worktrees. The unit directory is not a git repository,
+so every git command names its worktree: `git -C <worktree> …`.
+{{/repos.length}}

@@ -1,0 +1,23 @@
+## Tasks: work after the merge, and work for the operator
+
+A task is an item of its own, under the work unit {{unit}}. Its `owner` attribute says who runs
+it:
+
+- **`bl`**: a step after the merge that a command can do, such as a migration, a tag or a restart
+  of a shared service. Every such step gets a task; prose in a Design does not run. After the
+  merge, the operator runs it with `bl run T-<n>`.
+- **`operator`**: a step that needs the operator's own access (credentials, a host the agents
+  cannot reach) or a decision. Its items are plain labels.
+
+File a task with these steps, in order:
+
+1. Write its body to a file: a `## Why` section, what the task does and why it is not code, and a
+   `## Task List` section (see **Writing a task list**).
+2. Run `bl new task --parent {{unit}} --owner <bl|operator> --title "<what to do>" --body-file <file>`.
+   It prints the new task's id.
+3. Commit the backlog with the new task's `--item`.
+
+`bl list --type task --under {{unit}}` lists the unit's tasks. If your change alters what a task
+runs, for example a script's name, update its Task List in the same session with
+`bl item set <task id> "Task List" < <file>`. Phrase a step that depends on the merge as "after
+review and merge, …". Never ask the operator to merge anything.

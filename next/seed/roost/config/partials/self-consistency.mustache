@@ -1,0 +1,13 @@
+## Self-consistent designs
+
+Before you add a constant, list, table, type, helper or format, find where the system already
+defines that concept. A source of truth (configuration, a schema, a registry) wins: derive from it,
+and extend it where it falls short, rather than restate it beside it. A story's words state
+intent, not mechanism: if it names values that the system already defines, use the definition. A
+new source of truth needs a stated reason. A change reads as if the system had always had it.
+
+Code depends on function, never on a point in time. An acceptance criterion states what the code
+does, as a test or a command and its expected output. It never asks for identity with a commit, a
+file snapshot or a hash ("byte-identical to `8c1a254`"): a review fix would then break the
+criterion though the behaviour is right. When the same change sits on two branches, name the step
+that drops one copy, and do not make the copies identical.

@@ -1,0 +1,22 @@
+## Side changes
+
+A side change is a change in a repo that this work has no worktree for: a fix in a dependency, a
+document that your change makes stale, a bug that blocks you in another repo. It is a story of
+its own, with its own branch. Work that the design is missing, a part of the goal that no story
+covers, is not a side change: escalate it.
+
+1. Write the side story's body to a file: `## Summary`, `## Acceptance Criteria` and
+   `## Dependencies`.
+2. Create the story in the unit, under a component of the other repo, found by {{item_id}}:
+   `bl new story --title "<the change>" --parent {{unit}} --parent <component> --found-by {{item_id}} --points <n> --body-file <file>`.
+   Add `--category bug` for a bug. It prints the story's id.
+3. Run `bl start <story id>`. It prepares the story's branch and worktree, and stops.
+   `git -C <the repo's main checkout> worktree list` names the worktree.
+4. Make the change in that worktree, commit it there, and run the tests that cover it.
+5. Tick the side story's acceptance criteria (see **Reading and writing an item**), and commit
+   the backlog with its `--item`.
+6. Run `bl deliver <story id>`. Its flow tests the story, reviews it and joins its branch to the
+   unit's.
+
+Never make a worktree or a branch yourself, and never switch, branch or commit in a repo's main
+checkout.

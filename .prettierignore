@@ -4,6 +4,10 @@
 # prompts/: templates that bl renders as plain text, not Markdown documents. Prettier changes
 # what they say: it collapses the aligned "Unit dir     :" headers, and it re-indents a wrapped
 # line that starts with a placeholder such as <slug> because it reads it as HTML.
+# next/seed/*/config/prompts/: the seed's prompts are Mustache templates of the same kind. Prettier
+# moves a list item's continuation lines that follow a {{#section}} tag to column 0, which ends the
+# list in the rendered text.
 # test/fixtures/: test inputs, kept byte for byte as the tests expect them.
 prompts/
+next/seed/*/config/prompts/
 test/fixtures/

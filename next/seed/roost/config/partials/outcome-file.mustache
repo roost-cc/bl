@@ -1,0 +1,12 @@
+{{#session}}
+## The result file
+
+End the session by writing your result, and do this last. The result is one JSON object that
+matches the schema in `{{session.schema_path}}`. Write it, and nothing else, to
+`{{session.result_path}}` with your file tool. `bl` reads that file when the session ends, and
+nothing of your other text. A missing or invalid file is not an outcome: `bl` then tries the next
+agent or stops with a crash.
+
+Its `outcome` is `success` or `failure`, as the **Outcome** section above says. Write the other
+fields that the schema requires beside it.
+{{/session}}
