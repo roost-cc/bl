@@ -55,15 +55,17 @@ The feature's stories now:
    - Write each story's Implementation Plan in 40 lines or fewer, as numbered steps
      `<step> → verify: <check>`. Name each file that it changes, in backticks. End it with
      `### Sources of truth`: for each concept, where it is defined and how the code reaches it.
-   - Create each story with its body in a file:
+   - Search for each story first, outside the feature too (see **Reading and writing an item**).
+     Create each story that no item covers, with its body in a file:
      `bl new story --title "<title>" --parent {{item_id}} --parent <component> --repos '[<repo>]' --points <n> --category <feature|bug|chore> --effort <low|medium|high> --body-file <file>`.
    - Write each order between stories once, as a dependency entry on the later story:
      `bl depend <later story> in_progress <earlier story> 'status == "implemented"'`. A
      dependency on work outside the feature must be done first, or be pulled into the feature.
 8. If a step of the work must run after the merge, file it as a task with its task list (see
    **Tasks**), so that `bl approve` sees the real task.
-9. If you split work out of this feature into a new feature, rank each new feature directly after
-   the feature it came from: `bl rank <new feature> --after {{item_id}}`. With several new
+9. If you split work out of this feature into a new feature, search for that feature first (see
+   **Reading and writing an item**), and make it only if no item covers the work. Rank each new
+   feature directly after the feature it came from: `bl rank <new feature> --after {{item_id}}`. With several new
    features, rank them in the order they build on each other, each after the one before it. Tell
    the operator in your summary; the operator may move them.
 10. Record each decision that the operator makes in this session where it belongs: a dated bullet

@@ -573,6 +573,21 @@ test('each seed prompt says what to do on each path that reaches or leaves its s
   ]);
 });
 
+// A session can run again, and a later pass reads the same code: each filing step searches first.
+test('each bl new line of the seed comes after a search for the item, and a retro file name is free', () => {
+  assert.match(SEED_FILES[`partials/item-writer${PARTIAL}`], /Before each `bl new`, look for the item/);
+  const filing = NEW_LINES.filter(({ line }) => !wordsOf(line)[2].startsWith('<'));
+  assert.ok(filing.length >= 6, 'defect-story, side-changes, task-filing, guard-docker and both refines file items');
+  for (const { path, line } of filing) {
+    const text = SEED_FILES[path];
+    const before = text.slice(Math.max(0, text.indexOf(line) - 300), text.indexOf(line));
+    assert.match(before, /[Ss]earch for/, `${path}: ${line}`);
+  }
+  assert.match(SEED_FILES['prompts/refine-feature.md'], /search for that feature first/);
+  assert.match(SEED_FILES['prompts/retro.md'], /search for an item that holds the change/);
+  assert.match(SEED_FILES['prompts/retro.md'], /name this one `retros\/<today>-2\.md`, or the next free number/);
+});
+
 /** The names of the partials that `template` includes (`{{> name}}`), in sections too. */
 function includes(/** @type {string} */ template) {
   /** @type {string[]} */

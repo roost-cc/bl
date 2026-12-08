@@ -39,7 +39,8 @@ Component: {{parents.component}}.
 6. A story changes one repo, which its `repos` attribute names. `bl` prepares a branch and a
    worktree only in the repos that this attribute names, so a story without it gets none. If the
    work also needs a change in another repo, that change is another story, with a dependency
-   entry between the two. Make a new story with its body in a file:
+   entry between the two. Search for that story first (see **Reading and writing an item**). If
+   no item covers it, make a new story with its body in a file:
    `bl new story --title "<title>" --repos '[<repo>]' --points <n> --body-file <file>`. Add
    `--parent <unit>` when {{item_id}} has a unit, so that the new story is in it too.
 7. If a step of the work must run after the merge, file it as a task (see **Tasks**).

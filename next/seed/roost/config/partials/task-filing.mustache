@@ -13,7 +13,8 @@ File a task with these steps, in order:
 
 1. Write its body to a file: a `## Why` section, what the task does and why it is not code, and a
    `## Task List` section (see **Writing a task list**).
-2. Run `bl new task --parent {{unit}} --owner <bl|operator> --title "<what to do>" --body-file <file>`.
+2. Search for the task first (see **Reading and writing an item**). If no item covers it, run
+   `bl new task --parent {{unit}} --owner <bl|operator> --title "<what to do>" --body-file <file>`.
    It prints the new task's id.
 3. Commit the backlog with the new task's `--item`.
 

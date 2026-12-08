@@ -10,7 +10,8 @@ When each item was created, started and closed (`bl timing`):
 
 {{#bl}}timing{{/bl}}
 
-Each retrospective is a file `retros/<YYYY-MM-DD>.md` in the backlog. The newest one's date starts
+Each retrospective is a file `retros/<YYYY-MM-DD>.md` in the backlog, or
+`retros/<YYYY-MM-DD>-<n>.md` for a second one on a day. The newest one's date starts
 the window; with none, the window has no start. The units of this retrospective are the work units
 that closed in the window and that no earlier retrospective lists. Ask the operator to approve
 the window and the list of units before you go on.
@@ -28,15 +29,18 @@ the window and the list of units before you go on.
    - **fix regression**: a fix brought it in, or did not hold.
 
    A finding that you cannot place is `unclassified`, with the reason.
-3. Write the retrospective file `retros/<today>.md`: a `units:` list of the unit ids, sorted, in
+3. Write the retrospective file `retros/<today>.md`. If a retrospective ran today already, that
+   file exists: name this one `retros/<today>-2.md`, or the next free number, and use that name
+   in the commands below. The file holds a `units:` list of the unit ids, sorted, in
    YAML front matter; then `## Numbers` (units, points, review rounds and the data above, in
    short); `## Classification`, one line per finding,
    `- <unit> r<round> · <origin> · <reason> · <what it traces to>`; and `## Decisions`.
 4. Show the operator the classification by origin, and discuss with the operator what to change: a
    refine or review prompt, the configuration, `bl`, or a rule for the points. Take one decision at
    a time.
-5. For each decision that the operator approves, create an item with `bl new` that describes the
-   change, and add a line under `## Decisions`: `- <change> → <file to change> (<new item's id>)`.
+5. For each decision that the operator approves, search for an item that holds the change (see
+   **Reading and writing an item**). If none does, create one with `bl new` that describes the
+   change. Add a line under `## Decisions`: `- <change> → <file to change> (<item's id>)`.
 6. Commit the file and the new items in one command:
    `bl sync --commit -m "chore: retro <today>" --path retros/<today>.md --item <id> …`.
    `bl sync --commit` needs at least one `--item`. If the operator approved no decision, there
