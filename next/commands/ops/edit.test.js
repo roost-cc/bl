@@ -78,6 +78,17 @@ test('bl-next edit runs $EDITOR when $VISUAL is empty, and vi when both are empt
   assert.ok(existsSync(join(vi.dir, 'cwd')), 'vi ran');
 });
 
+test('bl-next edit reads $VISUAL as a command line with its quotes: a quoted path with a space, and arguments', async () => {
+  const { ctx, document } = await backlog();
+  const before = readFileSync(document, 'utf8');
+  const editor = fakeEditor('my editor');
+  // The fake editor appends to its first argument, so the wrapper `sh -c '...' wrap` drops `--wait` first.
+  const VISUAL = `sh -c 'shift; exec "$0" "$@"' '${editor.path}' --wait`;
+  const run = await blNextOn(ctx, ['edit', 'S-1'], { VISUAL, APPEND: 'C.\n' });
+  assert.deepEqual([run.status, run.stderr], [0, '']);
+  assert.equal(readFileSync(document, 'utf8'), `${before}C.\n`);
+});
+
 test('bl-next edit ends with "the editor exited <status>" when the editor fails, and runs no check', async () => {
   const { ctx, document } = await backlog();
   // A broken document: the check would give a finding, so an empty stdout shows that none ran.
