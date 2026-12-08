@@ -14,6 +14,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Mustache from 'mustache';
+import { parse as parseYaml } from 'yaml';
+import { addOpArgs } from '../commands/args.js';
+import { Parser } from '../commands/dispatch.js';
+import { newItem } from '../commands/ops/new.js';
 import { render } from '../config/template.js';
 import { RULES, runHook } from '../hooks/bash-guard.js';
 import { shellWord } from '../lib/shell-word.js';
@@ -21,7 +25,7 @@ import { agent, checkAgentBoxes, renderPrompt } from '../steps/agent.js';
 import { join as joinStep } from '../steps/join.js';
 import { prepare } from '../steps/prepare.js';
 import { lacks, RESULT_KINDS } from '../steps/results.js';
-import { engineBacklog } from './helpers/engine-backlog.js';
+import { engineBacklog, withItemDefinition } from './helpers/engine-backlog.js';
 import { withEnv } from './helpers/env.js';
 import { fakeAgentPath } from './helpers/fake-agent.js';
 import { UTOP_STEPS } from './helpers/flow-fixture.js';
@@ -397,6 +401,54 @@ test('each bl new story line of the seed names --repos, and refine-story sets th
     Object.keys(SEED_FILES).filter((path) => /component's repo|its component's/.test(SEED_FILES[path])),
     [],
   );
+});
+
+/** The words of a command line as a shell splits it: quotes group, and are dropped. */
+const wordsOf = (/** @type {string} */ line) =>
+  [...line.matchAll(/'([^']*)'|"([^"]*)"|(\S+)/g)].map(([, single, double, bare]) => single ?? double ?? bare);
+
+// Each `bl new` line of the seed is one that `bl new` takes: over the uTop item types, with the
+// `repos` attribute that a shop declares on its story (F-143 Decision A1; F-193 writes the seed's).
+test('each bl new line of the seed parses over the uTop item types, and a commit with no item has a route', () => {
+  const types = ['story', 'task'];
+  // A line whose type is a placeholder is a synopsis, such as agent.md's `bl new <type> …`.
+  const lines = NEW_LINES.filter(({ line }) => !wordsOf(line)[2].startsWith('<'));
+  assert.deepEqual(
+    lines.filter(({ line }) => !types.includes(wordsOf(line)[2])),
+    [],
+    'the seed makes stories and tasks',
+  );
+  // The attributes of uTop's item types (`next/test/fixtures/items/`), and the shop's `repos`.
+  const repos = { name: 'repos', schema: { type: 'array', items: { type: 'string' } } };
+  const { config } = types.reduce((ctx, type) => {
+    const { attributes } = parseYaml(readFileSync(new URL(`./fixtures/items/${type}.yaml`, import.meta.url), 'utf8'));
+    return withItemDefinition(ctx, type, (definition) => ({
+      ...definition,
+      attributes: type === 'story' ? [...attributes, repos] : attributes,
+    }));
+  }, seedBacklog());
+  const parse = (/** @type {string} */ line) => {
+    const parser = new Parser({ prog: 'bl new' });
+    addOpArgs(parser, /** @type {any} */ (newItem.configured)(config));
+    return parser.parse_args(wordsOf(line.replace(/\{\{[^}]+\}\}/g, 'F-1')).slice(2));
+  };
+  assert.ok(
+    lines.some(({ path }) => path === 'partials/guard-docker.mustache'),
+    'the guard partials count',
+  );
+  for (const { path, line } of lines) {
+    assert.doesNotThrow(() => parse(line), `${path}: ${line}`);
+  }
+  // The parse refuses a task with no owner, as the guard's line was.
+  assert.throws(
+    () => parse('bl new task --parent <unit> --title "x" --body-file <file>'),
+    (/** @type {any} */ e) => /required: --owner/.test(e.exit?.stderr),
+  );
+
+  // `bl sync --commit` needs an --item: each prompt that commits says what to do with none.
+  assert.match(SEED_FILES[`partials/commit${PARTIAL}`], /needs at least one `--item`/);
+  assert.match(SEED_FILES['prompts/retro.md'], /`git commit -m "chore: retro <today>" -- retros\/<today>.md`/);
+  assert.match(SEED_FILES['prompts/cross-story-pass.md'], /If you\s+wrote no entry, there is nothing to commit/);
 });
 
 /** The names of the partials that `template` includes (`{{> name}}`), in sections too. */

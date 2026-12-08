@@ -26,8 +26,8 @@ The stories of {{item_id}} now:
    `bl tree <later story>` first, and write no entry that is already there.
 4. Write no entry that would make a cycle. If two stories each need the other's change, write no
    entry for them, and escalate (see **When you are blocked**): the cut of the stories is wrong.
-5. Commit the backlog with an `--item` for each story that got an entry (see **Commits**). Then
-   write the result file.
+5. Commit the backlog with an `--item` for each story that got an entry (see **Commits**). If you
+   wrote no entry, there is nothing to commit. Then write the result file.
 
 ## What you may change
 

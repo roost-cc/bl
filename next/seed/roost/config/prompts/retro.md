@@ -39,6 +39,10 @@ the window and the list of units before you go on.
    change, and add a line under `## Decisions`: `- <change> → <file to change> (<new item's id>)`.
 6. Commit the file and the new items in one command:
    `bl sync --commit -m "chore: retro <today>" --path retros/<today>.md --item <id> …`.
+   `bl sync --commit` needs at least one `--item`. If the operator approved no decision, there
+   is no new item, so ask the operator to commit the file by hand in the backlog's root:
+   `git add retros/<today>.md`, then
+   `git commit -m "chore: retro <today>" -- retros/<today>.md`, then `bl sync` to push it.
 
 Change nothing else in the backlog, and no code.
 

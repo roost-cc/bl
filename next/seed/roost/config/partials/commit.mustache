@@ -10,7 +10,9 @@ Code and backlog changes are committed in different places.
   `bl sync --commit -m "<message>" --item <id> [--item <id> …] [--path <path> …]`. Name each item
   you created or changed with its own `--item`, and any other backlog file with `--path`. The
   command takes the backlog lock, formats the changed Markdown, checks the named items, commits
-  only what you named, and pushes. A second `-m` becomes a paragraph of the message body.
+  only what you named, and pushes. A second `-m` becomes a paragraph of the message body. It
+  needs at least one `--item`. If you created or changed no item, the backlog has nothing of
+  yours to commit: skip this command.
 
 Never run `git add` or `git commit` in the backlog: every session shares its working tree, and a
 plain commit takes the changes that another session left there. Never commit a file that the
