@@ -58,6 +58,10 @@ The feature's stories now:
    - Search for each story first, outside the feature too (see **Reading and writing an item**).
      Create each story that no item covers, with its body in a file:
      `bl new story --title "<title>" --parent {{item_id}} --parent <component> --repos '[<repo>]' --points <n> --category <feature|bug|chore> --effort <low|medium|high> --body-file <file>`.
+     If an open story outside the feature covers one, move it in with
+     `bl attach <story> {{item_id}}` when it has not started and belongs to no other unit. Else
+     leave it where it is, and give the stories that need it a dependency entry on it (next
+     bullet).
    - Write each order between stories once, as a dependency entry on the later story:
      `bl depend <later story> in_progress <earlier story> 'status == "implemented"'`. A
      dependency on work outside the feature must be done first, or be pulled into the feature.

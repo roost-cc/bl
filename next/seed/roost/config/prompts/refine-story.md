@@ -42,7 +42,8 @@ Component: {{parents.component}}.
    entry between the two. Search for that story first (see **Reading and writing an item**). If
    no item covers it, make a new story with its body in a file:
    `bl new story --title "<title>" --repos '[<repo>]' --points <n> --body-file <file>`. Add
-   `--parent <unit>` when {{item_id}} has a unit, so that the new story is in it too.
+   `--parent <unit>` when {{item_id}} has a unit, so that the new story is in it too. If an open
+   story covers it, make none: the dependency entry names that story.
 7. If a step of the work must run after the merge, file it as a task (see **Tasks**).
 8. Commit the backlog (see **Commits**), with one `--item` for the story and for each item that
    you created.

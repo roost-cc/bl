@@ -15,8 +15,9 @@ File a task with these steps, in order:
    `## Task List` section (see **Writing a task list**).
 2. Search for the task first (see **Reading and writing an item**). If no item covers it, run
    `bl new task --parent {{unit}} --owner <bl|operator> --title "<what to do>" --body-file <file>`.
-   It prints the new task's id.
-3. Commit the backlog with the new task's `--item`.
+   It prints the new task's id. If an open task covers the step, file nothing: update that
+   task's Task List if your change alters it (see below).
+3. Commit the backlog with the `--item` of the task that you filed or changed.
 
 `bl list --type task --under {{unit}}` lists the unit's tasks. If your change alters what a task
 runs, for example a script's name, update its Task List in the same session with

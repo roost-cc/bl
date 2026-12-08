@@ -18,9 +18,17 @@ backlog: another session's item is not yours to fix.
 
 Before each `bl new`, look for the item that you are about to make: a session can run again, and
 a later review pass reads the same code, so it may exist already. Search all items, closed ones
-too, with words of its title or its defect: `bl list --all --grep '<words>'`. If an open item
-covers it, use that item and make no new one. If a closed item covered it and the problem is
-back, name that item in the new item's Summary.
+too: `bl list --all --grep '<token>'`. `--grep` takes a JavaScript regular expression, case
+sensitive, and matches it against each item's `index.md`. So give it one distinctive token of the
+work, such as a function, file or command name, with a `\` before each of `.*+?^$()[]{}|`. A
+phrase finds only items that hold those exact words in that order. If the token finds nothing,
+search again with another one. Then act on what you found:
+
+- An open item covers the work: make no new one. The step that sent you here says what to do
+  with the item that you found.
+- Only a closed item covered it, and the problem is back: make the new item, and name the closed
+  one in its Summary.
+- No item covers it: make the new item.
 
 An item's attributes, parents and status are not in its document. `bl new` sets them, `bl attach`
 and `bl detach` change a parent, and the flows change the status. To change an attribute later,

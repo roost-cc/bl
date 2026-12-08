@@ -15,7 +15,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Mustache from 'mustache';
 import { parse as parseYaml } from 'yaml';
-import { addOpArgs } from '../commands/args.js';
+import { addOpArgs, regexArg } from '../commands/args.js';
 import { Parser } from '../commands/dispatch.js';
 import { newItem } from '../commands/ops/new.js';
 import { render } from '../config/template.js';
@@ -726,6 +726,37 @@ test('each bl new line of the seed comes after a search for the item, and a retr
     const before = text.slice(Math.max(0, text.indexOf(line) - 300), text.indexOf(line));
     assert.match(before, /[Ss]earch for/, `${path}: ${line}`);
   }
+  // `bl list --grep` is a case-sensitive regex over index.md: the search asks for one token.
+  const search = SEED_FILES[`partials/item-writer${PARTIAL}`].replace(/\s+/g, ' ');
+  assert.match(search, /`--grep` takes a JavaScript regular expression, case sensitive/);
+  assert.match(search, /give it one distinctive token of the work/);
+  assert.deepEqual(
+    Object.keys(SEED_FILES).filter((path) => SEED_FILES[path].includes("--grep '<words>'")),
+    [],
+  );
+  const title = '# S-9 · Join drops the base tip on a retry\n';
+  for (const token of ['Join', 'retry', 'join\\(']) {
+    assert.doesNotThrow(() => regexArg('--grep', token, 'm'), token);
+  }
+  assert.ok(regexArg('--grep', 'retry', 'm').test(title));
+  // Each filing step says what to do with an open item that the search finds.
+  const FOUND = {
+    'partials/defect-story.mustache': 'If an open item covers the defect, file nothing',
+    'partials/side-changes.mustache': 'If an open story covers the change, make no new one, and check who owns it',
+    'partials/task-filing.mustache': 'If an open task covers the step, file nothing',
+    'partials/guard-docker.mustache': 'if an open item holds it, file nothing',
+    'prompts/refine-feature.md': 'If an open story outside the feature covers one, move it in',
+    'prompts/refine-story.md': 'If an open story covers it, make none',
+  };
+  assert.deepEqual([...new Set(filing.map(({ path }) => path))].sort(), Object.keys(FOUND).sort());
+  for (const [path, found] of Object.entries(FOUND)) {
+    assert.ok(SEED_FILES[path].replace(/\s+/g, ' ').includes(found), `${path}: ${found}`);
+  }
+  // A found story that another unit or session owns is not started or delivered.
+  assert.match(
+    SEED_FILES[`partials/side-changes${PARTIAL}`].replace(/\s+/g, ' '),
+    /Else another unit or session owns it: do not start or deliver it\. Go to step 7/,
+  );
   assert.match(SEED_FILES['prompts/refine-feature.md'], /search for that feature first/);
   assert.match(SEED_FILES['prompts/retro.md'], /search for an item that holds the change/);
   assert.match(SEED_FILES['prompts/retro.md'], /name this one `retros\/<today>-2\.md`, or the next free number/);

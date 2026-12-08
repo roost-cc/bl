@@ -9,5 +9,8 @@ operator ranks it:
 2. Search for the story first (see **Reading and writing an item**): another pass or round may
    have filed it. If no item covers it, run `bl new story --title "<the defect>" --repos '[<repo>]' --found-by {{item_id}} --points <n> --body-file <file>`,
    with no `--parent`. `--repos` names the repo of the defect, where `bl` prepares the story's
-   worktree. Add `--category bug` for a bug. It prints the story's id.
-3. Commit the backlog with the story's `--item` (see **Commits**).
+   worktree. Add `--category bug` for a bug. It prints the story's id. If an open item covers
+   the defect, file nothing: its id is the story's id wherever your prompt names it, and the
+   item stays as it is.
+3. Commit the backlog with the story's `--item` (see **Commits**). If you filed nothing, skip
+   this step.
