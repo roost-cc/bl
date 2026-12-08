@@ -110,6 +110,26 @@ test('bl-next depend refuses an unknown status, a broken expression, a cycle and
   assert.deepEqual(dependency(ctx), { 'S-1': { in_progress: [{ 'S-2': IMPLEMENTED }] } });
 });
 
+test('a status that names an Object.prototype property is refused as an unknown status', async () => {
+  const ctx = await backlog();
+  // S-1 already gates on S-2 under in_progress; S-3 gates on nothing.
+  await run(ctx, 'depend', 'S-1', 'in_progress', 'S-2', IMPLEMENTED);
+  const base = head(ctx);
+  for (const status of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+    for (const gated of ['S-1', 'S-3']) {
+      await assert.rejects(run(ctx, 'depend', gated, status, 'S-2', IMPLEMENTED), {
+        name: 'StoreCheckError',
+        message: new RegExp(`status at /${gated}/${status}: the type story has no status ${status}$`, 'm'),
+      });
+      await assert.rejects(run(ctx, 'depend', '--remove', gated, status, 'S-2'), {
+        message: `${gated} has no entry of S-2 under ${status}`,
+      });
+    }
+  }
+  unchanged(ctx, base);
+  assert.deepEqual(dependency(ctx), { 'S-1': { in_progress: [{ 'S-2': IMPLEMENTED }] } });
+});
+
 test('bl-complete gives item ids at the item and the other item of depend', async () => {
   const ctx = await backlog();
   const words = (line) => candidates(line, '', ctx).map(({ word }) => word);

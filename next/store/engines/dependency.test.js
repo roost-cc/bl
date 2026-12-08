@@ -147,6 +147,21 @@ test('check gives a status fault at the path of a status key that the gated item
   ]);
 });
 
+test('a status key that names an Object.prototype property is an own key: withEntry adds it, canonical keeps it, check reports it', () => {
+  for (const status of ['constructor', 'toString', '__proto__']) {
+    const value = canonical(withEntry({ 'S-1': { done: [{ 'S-2': DONE }] } }, 'S-1', status, 'S-3', 'true'));
+    assert.ok(Object.hasOwn(value['S-1'], status), status);
+    assert.deepEqual(value['S-1'][status], [{ 'S-3': 'true' }]);
+    // A hand-edited file: JSON.parse makes the key an own key too.
+    const parsed = canonical(JSON.parse(`{ "S-1": { "${status}": [{ "S-3": "true" }] } }`));
+    for (const v of [value, parsed]) {
+      assert.deepEqual(check(v, ['S-1'], CTX), [
+        { item: 'S-1', rule: 'status', path: `/S-1/${status}`, message: `the type story has no status ${status}` },
+      ]);
+    }
+  }
+});
+
 test('withEntry adds an entry under a new or held status, and gives a value that holds it unchanged', () => {
   const before = { 'S-1': { done: [{ 'S-2': DONE }] } };
   const added = withEntry(before, 'S-1', 'done', 'S-3', 'true');

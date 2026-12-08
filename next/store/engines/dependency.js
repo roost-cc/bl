@@ -98,7 +98,8 @@ export function withEntry(value, gated, status, item, expression) {
   const held = entriesOf(value, gated, status);
   if (held.some((entry) => entry.item === item && entry.expression === expression)) return value;
   const statuses = Object.hasOwn(value, gated) ? value[gated] : {};
-  return { ...value, [gated]: { ...statuses, [status]: [...(statuses[status] ?? []), { [item]: expression }] } };
+  const entries = Object.hasOwn(statuses, status) ? statuses[status] : [];
+  return { ...value, [gated]: { ...statuses, [status]: [...entries, { [item]: expression }] } };
 }
 
 /**
