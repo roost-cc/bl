@@ -39,7 +39,8 @@ Item file: `{{path}}`
 6. If a finding is wrong (it does not reproduce, or its fix would break an acceptance criterion),
    answer `rejected`, with what you ran and what you saw.
 7. If a finding needs more than a fix, such as a new abstraction, a redesign of a contract or a
-   decision about a business rule, do not make the change: escalate.
+   decision about a business rule, do not make the change: escalate. A finding whose text starts
+   with `Operator decision:` is always such a finding.
 8. Before you end, read your whole fix as if someone else wrote it:
    - Each change serves a finding or an instance of its class. Revert the others.
    - The callers of each function whose behaviour or signature changed still work. The documents

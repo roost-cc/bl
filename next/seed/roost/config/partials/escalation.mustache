@@ -11,8 +11,12 @@ To escalate, do these steps in order:
 2. Commit the backlog (see **Commits**).
 3. End the session with `outcome` `failure`.
 
-`bl` never writes an Escalation section itself. While the section holds anything other than
-exactly `None.`, the flow waits for the operator.
+`bl` never writes an Escalation section itself, and only some steps send a `failure` to the
+operator. The **Outcome** section of this prompt says what yours does. After `implement`, `fix`,
+`fix_test_failure`, `resolve_conflict`, a verify pass or the cross-story pass, the flow notifies
+the operator and waits at a `wait` box, whose session starts from the Escalation section. The
+`implement` step does not start again until the section is exactly `None.`. A review pass is the
+exception: nobody reads the section after it, so it writes its question as a finding.
 
 ### The shape of an escalation
 

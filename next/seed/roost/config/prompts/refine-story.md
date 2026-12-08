@@ -57,7 +57,9 @@ Do not implement the story: refine and plan only.
 - `success`: the story is refined, and `bl-validate {{item_id}}` reports nothing. The flow checks
   this after the session; if the check fails, the outcome becomes `failure`.
 - `failure`: the story is not ready, for example because its premise does not hold or a question
-  is still open. Write the reason in the Escalation section first (see **When you are blocked**).
+  is still open. Write the reason in the Escalation section first (see **When you are blocked**),
+  and tell the operator, who is in this session. The flow puts the story back in `draft`, and the
+  section stays in the story file for the next refine.
 
 The `summary` is one line: what you decided and planned.
 

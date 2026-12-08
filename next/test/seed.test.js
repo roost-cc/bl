@@ -451,6 +451,101 @@ test('each bl new line of the seed parses over the uTop item types, and a commit
   assert.match(SEED_FILES['prompts/cross-story-pass.md'], /If you\s+wrote no entry, there is nothing to commit/);
 });
 
+/**
+ * Whether the `failure` arrow of the node `id` of `flow` reaches a `wait` box,
+ * through `notify` boxes and the return nodes of subflows, before any other step.
+ * @param {any} flow
+ * @param {string} id
+ */
+function failureWaits(flow, id) {
+  let arrow = flow.nodes[id].arrows.failure;
+  for (const seen = new Set(); arrow && arrow.next !== 'stop' && !seen.has(arrow.next);) {
+    seen.add(arrow.next);
+    const node = flow.nodes[arrow.next];
+    if (node.step === 'wait') return true;
+    if (node.kind === 'return') arrow = node.arrows[node.outcomes[0]];
+    else if (node.step === 'notify') arrow = node.arrows.success;
+    else return false;
+  }
+  return false;
+}
+
+/** The text that the escalation partial uses for each defined step whose `failure` waits. */
+const WAITING = {
+  implement: '`implement`',
+  implement_live: '`implement`',
+  fix: '`fix`',
+  fix_test_failure: '`fix_test_failure`',
+  resolve_conflict: '`resolve_conflict`',
+  self_verify: 'a verify pass',
+  peer_verify: 'a verify pass',
+  resolution_verify: 'a verify pass',
+  cross_story_pass: 'the cross-story pass',
+};
+
+/** The agent steps whose `failure` reaches no `wait` box: their prompts (`CLAIMS`) say not to escalate by it. */
+const NOT_WAITING = [
+  'self_correctness',
+  'peer_correctness',
+  'self_failure_paths',
+  'peer_failure_paths',
+  'resolution_correctness',
+  'triage',
+];
+
+/** What a rendered seed prompt says about the flow (finding 4 of F-192's review, a to g): text, then has and lacks. */
+const CLAIMS = [
+  { name: 'review-correctness.md', has: ['`failure`: do not choose it', 'starts with `Operator decision:`'] },
+  { name: 'review-failure-paths.md', has: ['`failure`: do not choose it'] },
+  { name: 'resolution-correctness.md', has: ['`failure`: do not choose it'] },
+  { name: 'fix.md', has: ['with `Operator decision:` is always such a finding'] },
+  { name: 'triage.md', has: ['Give an empty list of proposals'], lacks: ['Escalation section first'] },
+  { name: 'implement.md', lacks: ['While the section holds anything other than', '`bl deliver` run this'] },
+  {
+    name: 'implement.md',
+    has: ['resumed for unanswered findings: the step ends with `failure`', 'stops at `ready_for_merge`'],
+  },
+  { name: 'operator-session.md', view: { gate: GATE }, has: [`run state \`gated before: ${GATE.box}\``] },
+  { name: 'operator-session.md', has: ["`bl list --type task --under F-1 --all`: the item's tasks, open and closed"] },
+  { name: 'refine-feature.md', has: ['each new story needs its own `bl refine <story>`'] },
+];
+
+// Each claim of a seed prompt about what the flow does next holds for the uTop flows.
+test("the seed prompts' claims about the flow hold for the uTop flow set", async () => {
+  const { config, flowSet } = seedBacklog();
+  const escalation = SEED_FILES[`partials/escalation${PARTIAL}`].replace(/\s+/g, ' ');
+  /** @type {Map<string, Set<boolean>>} */
+  const waits = new Map();
+  for (const flow of Object.values(flowSet.flows)) {
+    for (const [id, node] of Object.entries(/** @type {Record<string, any>} */ (flow.nodes))) {
+      if (node.step !== 'agent' || node.defined === null) continue;
+      waits.set(node.defined, new Set([...(waits.get(node.defined) ?? []), failureWaits(flow, id)]));
+    }
+  }
+  for (const [step, text] of Object.entries(WAITING)) {
+    assert.deepEqual([...(waits.get(step) ?? [])], [true], `${step}'s failure waits for the operator`);
+    assert.ok(escalation.includes(text), `escalation names ${text}`);
+  }
+  for (const step of NOT_WAITING) {
+    assert.deepEqual([...(waits.get(step) ?? [])], [false], `${step}'s failure reaches no wait box`);
+  }
+  const record = { item_id: 'F-1', type: 'feature', title: 'A feature', unit: 'F-1', findings: [], change: CHANGE };
+  const ctx = /** @type {any} */ ({ config, type: 'feature', box: 'work', id: 'F-1', record, repos: [] });
+  ctx.bl = async () => '';
+  const paths = { dir: '/s', schemaPath: '/s/outcome.json', resultPath: '/s/result.json' };
+  for (const { name, view = {}, has = [], lacks = [] } of CLAIMS) {
+    const args = agentBoxes(flowSet).find(({ prompt }) => filesOf(prompt).includes(name)) ?? { prompt: name };
+    const text = (
+      await renderPrompt(ctx, { ...args, prompt: name }, view, {
+        paths,
+        profile: /** @type {any} */ ({ adapter: 'claude' }),
+      })
+    ).replace(/\s+/g, ' ');
+    for (const part of has) assert.ok(text.includes(part), `${name} says: ${part}`);
+    for (const part of lacks) assert.ok(!text.includes(part), `${name} does not say: ${part}`);
+  }
+});
+
 /** The names of the partials that `template` includes (`{{> name}}`), in sections too. */
 function includes(/** @type {string} */ template) {
   /** @type {string[]} */

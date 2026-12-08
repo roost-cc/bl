@@ -57,7 +57,9 @@ Find them by these rules:
    change does.
 
 A change that the Design or an acceptance criterion asks for in so many words is not a defect. If
-you think that the Design or the criterion itself is wrong, that is the operator's decision:
-escalate.
+you think that the Design or the criterion itself is wrong, that is the operator's decision. A
+review pass writes it as a `Must fix` finding whose text starts with `Operator decision:` and
+gives the question. The verify pass keeps such a finding `open` when the Design does not already
+answer the question, and `fix` escalates it, so that the flow waits for the operator.
 
 {{> defect-story}}

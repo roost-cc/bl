@@ -9,9 +9,9 @@ The unit's tasks now:
 
 {{#bl}}list --type task --under {{unit}}{{/bl}}
 
-`bl run` and `bl deliver` run this session headless: nobody answers a question, so do not ask
-one. `bl implement` runs it with the operator in the session; then follow **Working with the
-operator**.
+`bl run`, of the story or of its unit, runs this session headless: nobody answers a question, so
+do not ask one. `bl implement` runs it with the operator in the session; then follow **Working
+with the operator**.
 
 ## Steps
 

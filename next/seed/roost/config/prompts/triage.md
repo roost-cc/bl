@@ -32,8 +32,10 @@ open bullets. The `bullet` of a proposal is the bullet's number in that list.
 ## Outcome
 
 - `success`: every open bullet has a proposal, or no bullet is open.
-- `failure`: you could not write a proposal for every open bullet. Write the reason in the
-  Escalation section first (see **When you are blocked**).
+- `failure`: you could not write a proposal for every open bullet. Give an empty list of
+  proposals: `bl` refuses a list that leaves out an open bullet. The next step,
+  `triage_resolution`, puts every open bullet to the operator, and it does not read the
+  Escalation section, so write nothing there.
 
 {{> commit}}
 

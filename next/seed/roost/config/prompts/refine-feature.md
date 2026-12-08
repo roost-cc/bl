@@ -81,6 +81,10 @@ The feature's stories now:
 Do not implement anything: refine and plan only. After this session, the operator approves the
 feature with `bl approve {{item_id}}`. Write for that reader.
 
+`bl new` makes each story in `draft`, and the run of {{item_id}} starts only stories that are
+`refined`. So each new story needs its own `bl refine <story>` before the feature runs. Name the
+stories that need it in your summary.
+
 ## Outcome
 
 - `success`: the feature is ready for `bl approve`, and `bl-validate {{item_id}}` reports
@@ -88,7 +92,8 @@ feature with `bl approve {{item_id}}`. Write for that reader.
   `failure`.
 - `failure`: the feature is not ready, for example because its premise does not hold, or an open
   question blocks the cut. Write the reason in the Escalation section first (see **When you are
-  blocked**).
+  blocked**), and tell the operator, who is in this session. The flow puts the feature back in
+  `draft`, and the section stays in the feature file for the next refine.
 
 The `summary` is one line: what you decided and planned, and the features that you ranked.
 

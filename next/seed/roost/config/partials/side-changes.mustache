@@ -18,8 +18,9 @@ covers, is not a side change: escalate it.
 4. Make the change in that worktree, commit it there, and run the tests that cover it.
 5. Tick the side story's acceptance criteria (see **Reading and writing an item**), and commit
    the backlog with its `--item`.
-6. Run `bl deliver <story id>`. Its flow tests the story, reviews it and joins its branch to the
-   unit's.
+6. Run `bl deliver <story id>`. Its flow tests the story and reviews it. A side story in {{unit}}
+   then joins its branch to the unit's. A side story with no unit gets a pull request of its own
+   and stops at `ready_for_merge`: the operator merges it, so name it in your summary.
 
 Never make a worktree or a branch yourself, and never switch, branch or commit in a repo's main
 checkout.

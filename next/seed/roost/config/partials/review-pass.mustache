@@ -18,9 +18,11 @@ A review pass runs headless: nobody answers a question, so do not ask one.
 
 ## Outcome
 
-- `success`: you reviewed the change, and the result lists your findings, maybe none.
-- `failure`: you are blocked and need a decision from the operator. Write the problem in the
-  Escalation section first (see **When you are blocked**).
+- `success`: you reviewed the change, and the result lists your findings, maybe none. This is
+  also the outcome when you need a decision from the operator: write the question as a finding
+  (see **What a finding is**).
+- `failure`: do not choose it. After a review pass, the flow takes a `failure` as open findings
+  and goes on to `fix`, and nobody reads the Escalation section.
 
 {{> review-categories}}
 

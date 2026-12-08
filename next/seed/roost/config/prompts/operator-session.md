@@ -13,7 +13,7 @@ or for a task that only the operator can do. These commands show why:
 - `bl item get {{item_id}} Escalation`: an escalation, when the section holds anything other than
   `None.`.
 - `bl change {{item_id}}`: the change document of the item's unit, with its newest entries last.
-- `bl list --type task --under {{item_id}}`: the item's tasks, open and closed.
+- `bl list --type task --under {{item_id}} --all`: the item's tasks, open and closed.
 - `bl findings {{item_id}}`: the review findings of the item's unit.
 
 ## Steps
@@ -42,8 +42,14 @@ still fails. Its failing entries:
 {{/failing}}
 
 Show the operator each entry, and work on it with the operator as in the steps above. Commit with
-`bl sync --commit` again, then write the result file again. If the operator wants the flow to go
-on and the gate still fails, the flow stops before `{{box}}` until the gate passes.
+`bl sync --commit` again, then write the result file again. The earlier `success` now counts
+until you write another result:
+
+- `success` again: while the gate still fails, this session goes on again with its entries.
+- `failure`: the flow follows the box's `failure` arrow instead.
+- No result, if the operator stops: `bl` records the earlier `success`. The item no longer waits
+  here: the flow stops before `{{box}}`, with the run state `gated before: {{box}}`, until the
+  gate passes.
 {{/gate}}
 
 ## Outcome
@@ -54,8 +60,9 @@ The outcome is the operator's decision. It chooses the box's arrow that the flow
   box's `success` arrow. While the next step's gate fails, this session goes on with its failing
   entries.
 - `failure`: the operator wants the flow to follow the box's `failure` arrow, for example to send
-  the item back. If the operator stops before deciding, write no result: the item still waits,
-  and the next `bl resume {{item_id}}` continues this session.
+  the item back. If the operator stops before deciding, and before any `success` of this session,
+  write no result: the item still waits, and the next `bl resume {{item_id}}` continues this
+  session.
 
 {{> item-writer}}
 
