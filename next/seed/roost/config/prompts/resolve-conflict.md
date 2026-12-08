@@ -37,15 +37,17 @@ In a repo with a merge in progress, `MERGE_HEAD` is the base side and `HEAD` is 
    intent of the branch.
 3. Keep the intent of both sides. A conflict is two changes that must both survive. Never take
    one side whole (`git checkout --ours` or `--theirs`), unless the other side's change is
-   already in it or the other side truly supersedes it. If you do, say which in the merge commit's
-   body. Leave no conflict marker (`<<<<<<<`, `=======`, `>>>>>>>`) in any file.
+   already in it or the other side truly supersedes it. If you do, say which in a trailer of the
+   merge commit (step 5). Leave no conflict marker (`<<<<<<<`, `=======`, `>>>>>>>`) in any file.
 4. Do not edit a file that the block lists as regenerated: `bl` took the branch's side and ran
    the repo's own tool on it, and it is already staged. A file whose regenerate command failed is
    yours to resolve. Run the tool again by hand if the tool can make the file.
 5. When `git -C <worktree> status` shows no unmerged path, commit the merge with
-   `git -C <worktree> commit --no-edit`. After that, a fix that the merged tree needs is an
-   ordinary commit on top (see **Commits**). Examples are a call site that the base renamed, or a
-   test that the two sides now break together.
+   `git -C <worktree> commit --no-edit`, and add
+   `--trailer 'Resolution: <file> takes one side: <why>'` for each file of step 3. Keep the
+   message that `bl` wrote: the review of your resolution finds the merge by it. After that, a fix
+   that the merged tree needs is an ordinary commit on top (see **Commits**). Examples are a call
+   site that the base renamed, or a test that the two sides now break together.
 6. Run the tests that cover the files that you resolved. After you, the flow tests the merged
    tree, and in a merge into the base, one review pass reads your resolution.
 7. Before you end, check each repo: no merge in progress, no unmerged path, and no conflict

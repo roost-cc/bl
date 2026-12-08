@@ -14,8 +14,13 @@ is `Merge <base ref> into <branch> ({{item_id}})`, and this command names it, `<
 - `{{repo}}`: `git -C {{worktree_path}} log -1 --merges --format=%H --fixed-strings --grep='Merge {{base_ref}} into {{branch}} ({{item_id}})'`
 {{/repos}}
 
-If the command prints nothing, the repo has no such merge: skip the repo. Another merge on the
-branch is not the resolution. The change document (`bl change {{item_id}}`) has a block
+If the command prints nothing, the merge may have a message that someone changed. List the
+merges that the branch itself made:
+`git -C <worktree> log --merges --first-parent --format='%H %s' <base ref>..HEAD`. The newest one
+whose second parent is a commit of the base is `<merge>`:
+`git -C <worktree> merge-base --is-ancestor <sha>^2 <base ref>` exits 0 for it. If no merge
+passes, `bl` made no merge in the repo: skip the repo. Another merge on the branch is not the
+resolution. The change document (`bl change {{item_id}}`) has a block
 `## <box>: <repo>` for each repo whose merge had a conflict, and it keeps the blocks of earlier
 merges too. So take the files of this merge's conflicts from the `--remerge-diff` below, not from
 the blocks. The first parent `<merge>^1` is the branch, and the second parent `<merge>^2` is the

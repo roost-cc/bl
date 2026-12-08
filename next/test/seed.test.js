@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Mustache from 'mustache';
@@ -380,6 +380,66 @@ test("the seed's git commands select only the branch's commits, for a loose item
     Object.keys(SEED_FILES).filter((path) => SEED_FILES[path].includes('<base>')),
     [],
   );
+});
+
+// The review of a resolution finds the merge that resolve_conflict or the operator committed: by
+// bl's message, which the prompts tell them to keep, and by the merge's parents when someone
+// changed it. An unrelated merge on the branch is never the one.
+test('a real conflict, resolved as the prompts say or with a new message, is the merge that resolution-correctness names', async () => {
+  // Both prompts that may commit a merge in progress keep bl's message (`commit` is in operator-session too).
+  const resolve = SEED_FILES['prompts/resolve-conflict.md'].replace(/\s+/g, ' ');
+  assert.match(resolve, /`git -C <worktree> commit --no-edit`, and add `--trailer 'Resolution: /);
+  assert.ok(!resolve.includes("merge commit's body"), 'no note goes where --no-edit cannot put it');
+  assert.match(
+    SEED_FILES[`partials/commit${PARTIAL}`].replace(/\s+/g, ' '),
+    /commit it with `git -C <worktree> commit --no-edit`/,
+  );
+  assert.ok(includedBy('operator-session.md').has('commit'));
+
+  for (const how of ['as the prompts say', 'with a new message']) {
+    const b = await prepareBacklog({ stages: ["bl.regenerate: { regenerate: 'true', paths: ['*.lock'] }"] });
+    assert.equal(await prepare.run(b.stepOf(b.id, 'prepare'), null), 'success');
+    const wt = b.worktree('web');
+    commitFile(wt, 'a', 'ours\n', 'ours on the branch');
+    b.origins.web.bobPushes('a', 'theirs\n', 'theirs on the base');
+    const result = await joinStep.run(b.stepOf(b.id, 'join'), null);
+    assert.equal(/** @type {any} */ (result).outcome, 'failure', `${how}: the merge has a conflict`);
+    writeFileSync(join(wt, 'a'), 'both\n');
+    git(wt, 'add', 'a');
+    if (how === 'as the prompts say')
+      git(wt, 'commit', '-q', '--no-edit', '--trailer', 'Resolution: a takes one side: x');
+    else git(wt, 'commit', '-q', '-m', `chore: merge main (${b.id})`, '-m', 'Took one side of a.');
+    const resolution = git(wt, 'rev-parse', 'HEAD');
+    // A merge on the branch that is not of the base, made after the resolution.
+    git(wt, 'merge', '-q', '--no-ff', '-m', 'an unrelated merge', 'origin/x');
+
+    const text = await renderFor(b, b.id, 'resolution-correctness.md', 'resolution_correctness');
+    const commands = gitCommands(text);
+    const named = sh(/** @type {string} */ (commands.find((c) => c.includes('--grep='))));
+    if (how === 'as the prompts say') {
+      assert.equal(named, resolution, `${how}: bl's message names the merge`);
+      continue;
+    }
+    assert.equal(named, '', `${how}: bl's message is gone`);
+    // The fallback of the prompt, with its placeholders filled in as the agent fills them.
+    const fill = (/** @type {string} */ c, sha = '') =>
+      c.replaceAll('<worktree>', shellWord(wt)).replaceAll('<base ref>', 'origin/main').replaceAll('<sha>', sha);
+    const list = commands.find((c) => c.includes('--first-parent'));
+    const check = commands.find((c) => c.includes('--is-ancestor'));
+    assert.ok(list !== undefined && check !== undefined, 'resolution-correctness names the fallback');
+    const merges = sh(fill(list))
+      .split('\n')
+      .map((line) => line.split(' ')[0]);
+    const passes = (/** @type {string} */ sha) => {
+      try {
+        sh(fill(check, sha));
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    assert.equal(merges.find(passes), resolution, `${how}: the parents name the merge`);
+  }
 });
 
 /** Each `bl new` command of the seed's prompts and partials, with the path of its file. */

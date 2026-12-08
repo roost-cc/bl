@@ -5,7 +5,10 @@ Code and backlog changes are committed in different places.
 - **Code** goes in the worktree of its repo, on the branch that `bl` prepared:
   `git -C <worktree> commit`. Use Conventional Commits, end the subject in ` ({{item_id}})`, and
   wrap the body at 100 columns. Commit as you go. Do not push, and do not open a pull request:
-  the flow does both. A review or verify pass changes no code, so it makes no such commit.
+  the flow does both. A review or verify pass changes no code, so it makes no such commit. A
+  merge that `bl` left in progress is the exception to the subject rule: commit it with
+  `git -C <worktree> commit --no-edit`, which keeps the message that `bl` wrote. The review of
+  the resolution finds the merge by that message.
 - **Backlog** changes, your edits to items, go in one command:
   `bl sync --commit -m "<message>" --item <id> [--item <id> …] [--path <path> …]`. Name each item
   you created or changed with its own `--item`, and any other backlog file with `--path`. The
