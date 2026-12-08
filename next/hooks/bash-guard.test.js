@@ -10,7 +10,15 @@ import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RULES, checkCommand, commitTakesWholeIndex, rewriteCdGit, runHook } from './bash-guard.js';
+import {
+  RULES,
+  checkCommand,
+  commitTakesWholeIndex,
+  inlineVariables,
+  prefixEnv,
+  rewriteCdGit,
+  runHook,
+} from './bash-guard.js';
 import { spawnSyncFiles } from '../lib/child-stdio.js';
 import { shellWord } from '../lib/shell-word.js';
 import { withEnv } from '../test/helpers/env.js';
@@ -421,7 +429,7 @@ const REWRITE_CASES = [
   ]),
   [`cd ${W};`, '/tmp', null],
   // The shell expands an unquoted glob in its own directory, which the dropped cd would have moved.
-  ...['*.md', 'a?.md', '[ab].md', '"x"*.md', "'x'?.md"].flatMap((glob) => [
+  ...['*.md', 'a?.md', '[ab].md', '"x"*.md', "'x'?.md", "$'a\\'b'*'d'"].flatMap((glob) => [
     [`cd ${W} && git add ${glob}`, '/tmp', null],
     [`cd ${W} && git rm -- ${glob}`, '/tmp', null],
     [`cd ${W} && git checkout -- ${glob}`, '/tmp', null],
@@ -430,7 +438,7 @@ const REWRITE_CASES = [
   ]),
   [`cd ${W} && git ls-files | xargs wc -l *.md`, '/tmp', null],
   // A quoted or escaped glob is git's pathspec, read in <dir>; a brace expands to words, and $VAR is the same in both.
-  ...["'*.md'", '"a?.md"', '\\[ab\\].md', '{a,b}.md', '$X'].map((word) => [
+  ...["'*.md'", '"a?.md"', '\\[ab\\].md', '{a,b}.md', '$X', "$'*\\'?.md'"].map((word) => [
     `cd ${W} && git add ${word}`,
     '/tmp',
     `git -C ${W} add ${word}`,
@@ -486,6 +494,348 @@ test('rewriteCdGit: the rewritten command does on disk what the original does', 
     assert.equal(before?.[0], 0, original);
     if (tail.includes('--files0-from')) assert.equal(after, null, original);
     else assert.deepEqual(after, before, original);
+  }
+});
+
+// --- the variable and env rewrites (S-1896) ---
+
+// [command, the command with its variables inlined, or null], with an empty environment
+const INLINE_CASES = [
+  // --- rewritten ---
+  ['W=/a; git -C $W add a.md', 'git -C /a add a.md'],
+  ['W=/a; cat ${W}/x.md', 'cat /a/x.md'],
+  ['W=/a; cat "$W/x.md"', 'cat "/a/x.md"'],
+  ['W="/a"; ls $W', 'ls /a'], // a value in quotes
+  ["W='/a'; ls $W", 'ls /a'],
+  ['ls; W=/a; ls $W', 'ls; ls /a'], // an assignment after a command
+  ['W=/a\ngit -C $W status', 'git -C /a status'],
+  ['W=/a && ls $W', 'ls /a'],
+  ['W=/a; ls $W; ls $W/b', 'ls /a; ls /a/b'],
+  ['A=/a B=/b; cp $A $B', 'cp /a /b'], // two names in one segment
+  ['A=/a; B=/b; cp $A $B', 'cp /a /b'], // two assignment segments
+  ['A=/a U=1; ls $A', 'ls /a'], // an unread name in a flagged segment
+  ['W=/a; echo $W\\ b $W/x', 'echo /a\\ b /a/x'],
+  // the characters around a read that `BEFORE_READ`, `AFTER_READ` and `AFTER_BRACED_READ` allow
+  ['W=/a; echo ${W}_x ${W}$HOME_ "$W"x x="$W" $W >f', 'echo /a_x /a$HOME_ "/a"x x="/a" /a >f'],
+  ['W=/a\necho $W;ls|cat $W', 'echo /a;ls|cat /a'],
+  // a redirection before a read, and `.`, `-`, `:` or `,` after one (review 2026-12-07, round 2)
+  ['W=/a; npm test >$W/log 2>$W/err <$W/in', 'npm test >/a/log 2>/a/err </a/in'],
+  ['F=a.md; cp $F $F.bak ${F}.old $F-x ${F}-y', 'cp a.md a.md.bak a.md.old a.md-x a.md-y'],
+  ['W=/a; echo ${W}:/b ${W},c', 'echo /a:/b /a,c'],
+  ['W=/a; cd $W && echo $W; pwd', 'cd /a && echo /a; pwd'], // builtins of `INLINE_BUILTINS`
+  ['W=/a; >f echo $W; echo $W 2>/dev/null; : $W; [ -d $W ]', '>f echo /a; echo /a 2>/dev/null; : /a; [ -d /a ]'],
+  ["W=/a; echo $'x\\'y' $W", "echo $'x\\'y' /a"], // a `\'` inside an ANSI-C string
+  ['W=x:y@z+1-2_3; echo $W', 'echo x:y@z+1-2_3'],
+  ['A=/a; B=b; echo ${A}${B} $A/$B', 'echo /ab /a/b'], // a `${…}` before a read is no brace
+  ['A=/a; echo "{$A}" "~$A"', 'echo "{/a}" "~/a"'], // a quoted read
+  // --- null: a value that is not LITERAL ---
+  ...['*.md', 'a?', '[ab]', '{a,b}', '~/x', 'a=b', 'a,b', '$HOME/x', '"$HOME"', "'$x'", '`x`', '$(x)', '', '"a b"'].map(
+    (value) => [`W=${value}; ls $W`, null],
+  ),
+  ['W=%x; ls $W', null],
+  // --- null: a name in the environment or one that the shell reads ---
+  ['IFS=/; ls $IFS', null],
+  ['CDPATH=/x; cd sub && ls $CDPATH', null],
+  ['path=/x; ls $path', null],
+  // --- null: the name occurs elsewhere ---
+  ['W=/a; W=/b; ls $W', null],
+  ['W=/a; read W; ls $W', null],
+  ['W=/a; unset W; ls $W', null],
+  ['W=/a; echo ${W:-x}', null],
+  ['W=/a; echo ${#W} $W', null],
+  ['W=/a; echo ${!W} $W', null],
+  ['W=/a; echo $W $((W))', null],
+  ["W=/a; echo '$W' $W", null],
+  ['W=/a; echo \\$W $W', null],
+  ["W=/a; eval 'echo $W'; ls $W", null],
+  ['W=/a; cat <<EOF\n$W\nEOF\nls $W', null], // a heredoc body
+  ['W=/a; ls $W # W', null], // a comment
+  ['W=/x/W; ls $W', null], // the value holds the name
+  ['ls $W; W=/a; ls $W', null], // a read before the assignment
+  ['W=/a; echo $W:h', null], // zsh: a modifier
+  ['W=/a; echo $W[1]', null], // zsh: a subscript
+  ['W=/a; echo $W{b,c}', null], // bash: a brace expansion first
+  ['N=3; echo {1..$N}', null], // bash: a brace expansion first, so no sequence
+  ['A=root; ls ~$A', null], // bash: a tilde expansion first, so no home directory
+  ['A=x; $A=1 node', null], // the value and the `=` make an assignment
+  ['C=time; $C ls', null], // a reserved word in a command's place
+  // --- null: a character next to a read joins the value to the text around it (review 2026-12-07, (a) to (c)) ---
+  ['N=2; echo $N>f', null], // a redirection of descriptor 2
+  ['N=3; echo ${N}>f', null],
+  ['N=2; echo x $N>>f', null],
+  ['N=0; echo $N<s.sh', null],
+  ['N=2; echo 1$N>f', null],
+  ['N=2; echo ${N}1>f', null], // a digit after a braced read
+  ['N=1; echo <$N-9>', null], // zsh: `<1-9>` is a glob of numbers
+  ['N=1; echo x<${N}-9>', null],
+  ['W=/a; echo ${W}[1]', null],
+  ['S=_x; echo $USER$S', null], // `$USER_x`
+  ['S=_x; echo "$USER$S"', null],
+  ['S=:t; echo $HOME$S', null], // zsh: a modifier
+  ['W=/a; echo $$W', null], // `$/a`
+  ['W=ab; WX=zz; echo $W\\\nX', null], // a line continuation after the read
+  ['W=ab; echo "$W\\\nX"', null],
+  ['W=/a; echo $W\\\n:h', null],
+  ['S=_x; echo $USER\\\n$S', null], // a line continuation before the read
+  // --- null: the assignment runs in a background list (review 2026-12-07, (d)) ---
+  ['W=/a && true & echo $W', null],
+  ['W=/a && true && true & echo $W', null],
+  ['W=/a && false || true & echo $W', null],
+  // --- null: an assignment in a function body or a process substitution (review 2026-12-07, (e)) ---
+  ['f () {\n  W=/a\n  true\n}\necho $W', null],
+  ['f ( ) {\nW=/a\ntrue\n}\nls $W', null],
+  ['f () (\ntrue\nW=/a\ntrue\n)\nls $W', null],
+  ['cat <(true; W=/a; true); echo $W', null],
+  ['diff x >(true; W=/a; true); ls $W', null],
+  // --- null: a heredoc, whose body the dropped text can hold (review 2026-12-07, (f)) ---
+  ['cat <<EOF >out; W=/a\nbody\nEOF\necho $W', null],
+  ['cat <<EOF; W=/a\nbody\nEOF\necho $W', null],
+  ['W=/a; cat <<EOF\nbody\nEOF\necho $W', null],
+  // --- null: shell state that sees the assignment go (review 2026-12-07, (g)) ---
+  ['set -a; Q=1; node x.js $Q', null], // `node` gets Q in its environment
+  ['setopt allexport; Q=1; node x.js $Q', null],
+  ['D=/a; . ./s.sh; echo $D', null],
+  ['D=/a; source s.sh; echo $D', null],
+  ['W=/a; command . ./s.sh; ls $W', null],
+  ['W=/a; if true; then set -a; fi; ls $W', null],
+  ["IFS=:; P=a:b; printf '%s\\n' $P", null],
+  // an assignment past a reserved word, and a declaration, which zsh reads as a reserved word
+  ...[
+    'if true; then IFS=:; fi',
+    '! IFS=:',
+    'for x in 1; do IFS=:; done',
+    'export IFS=:',
+    'local IFS=:',
+    'typeset IFS=:',
+  ].map((state) => [`P=a:b; ${state}; printf '%s\\n' $P`, null]),
+  ['W=/a; declare -p; ls $W', null], // bash prints W
+  ['false; W=/a; echo $? $W', null],
+  ['false; W=/a; echo ${?} $W', null],
+  ['echo x; W=/a; echo $_ $W', null],
+  ['W=/a\necho $LINENO $W', null],
+  // --- null: any segment of the whole command that `inlineKeeps` refuses (review 2026-12-07, round 2) ---
+  // (a) a background list that holds a compound command or a substitution
+  ['W=/a && { true; true; } & echo $W', null],
+  ['W=/a && (true; true) & echo $W', null],
+  ['W=/a && if true; then true; fi & echo $W', null],
+  ['W=/a && echo $(true; echo y) & echo $W', null],
+  ['W=/a && true | { cat; true; } & echo $W', null],
+  ['W=/a; true & echo $W', null], // a `&` after the assignment
+  // a group, a substitution or a compound command anywhere, also after the assignment
+  ['W=/a; (true); echo $W', null],
+  ['W=/a; echo $(ls $W)', null], // the hook denies the substitution anyway
+  ['W=/a; ($W/x)', null],
+  ['W=/a; { echo $W; }', null],
+  ['W=/a; echo {x,y} $W', null],
+  // (b) a builtin in a spelling or a place that the command word shows
+  ...[
+    '\\. ./s.sh',
+    '"source" ./s.sh',
+    "'.' ./s.sh",
+    '2>/dev/null . ./s.sh',
+    '>x set -a',
+    '"set" -a',
+    '\\set -a',
+    '\\eval D=/b',
+    'S=.; $S ./s.sh',
+    '(. ./s.sh; echo $D)',
+    'case x in x) . ./s.sh;; esac',
+    'f() { . ./s.sh; }; f',
+  ].map((state) => [`D=/a; ${state}; echo $D`, null]),
+  ['W=/a\n$W/bin/x', null], // a command word that is not a plain word in the source
+  // (c) an allowed builtin or a syntax that assigns out of sight
+  ...[
+    'printf -v IFS :',
+    'printf -vW /b',
+    'print -vW /b',
+    'print -rv IFS :',
+    'for IFS in :; do true; done',
+    '>x IFS=:',
+    '2>/dev/null IFS=:',
+    'IFS+=:',
+    ': $((IFS=1))',
+    ': $[IFS=1]',
+    'case x in x) IFS=:;; esac',
+  ].map((state) => [`P=a:b; ${state}; printf '%s\\n' $P`, null]),
+  ['W=/a; W+=b; echo $W', null],
+  // --- null: a shape that the parser or `inlineKeeps` misread (review 2026-12-07, round 3) ---
+  // (a) a `\'` inside an ANSI-C string does not end it
+  ["W=/a; echo $'\\''; . ./s.sh; echo \\'; echo $W", null],
+  ["P=a:b; echo $'\\''; IFS=:; echo \\'; printf '[%s]\\n' $P", null],
+  ["P=a:b; printf $'-v' IFS :; printf '[%s]\\n' $P", null],
+  ["W=/a; echo $'\\'$W'; ls $W", null], // the name inside the string
+  // (b) a zsh redirection that bash reads otherwise
+  ...['>!', '>>|', '>>!', '&>!', '&>|', '&>>|', '2>!', '>&!', '>&|'].map((op) => [
+    `W=/a; ${op} x . ./s.sh; echo $W`,
+    null,
+  ]),
+  // (c) `printf` and `print`, whose `-v` can come from a read
+  ["O=-vIFS; P=a:b; printf $O :; printf '[%s]\\n' $P", null],
+  ["O=-vIFS; P=a:b; print $O :; printf '[%s]\\n' $P", null],
+  ["W=/a; printf '%s' $W; print -r $W", null],
+  // (d) a read that sees the dropped assignment
+  ['false; W=/a; echo $((?)) $W', null],
+  ['false; W=/a; echo $(( $? )) $W', null],
+  // (e) a command word with a read, which the value would make an assignment
+  ['W=x; ${W}a=1 env', null],
+  ['W=x; x${W}=1 env', null],
+  ['W=x; $W.a=1 env', null],
+  // --- null: an assignment in a compound command can be conditional ---
+  ['if c; then\n  W=/a\n  foo\nfi\nls $W', null],
+  ['f() {\nW=/a\n}\nls $W', null],
+  ['function f {\nW=/a\n}\nls $W', null],
+  ['ls && {\nW=/a\n}\nls $W', null],
+  ['(ls\nW=/a\nls $W)', null],
+  // --- null: the assignment can fail to run, or runs in a subshell ---
+  ['ls && W=/a; ls $W', null],
+  ['ls || W=/a; ls $W', null],
+  ['ls | W=/a; ls $W', null],
+  ['ls & W=/a; ls $W', null],
+  ['W=/a | ls $W', null],
+  ['W=/a & ls $W', null],
+  ['W=/a || ls $W', null],
+  ['( W=/a; ls $W )', null],
+  ['{ W=/a; ls $W; }', null],
+  ['( ls ); W=/a; ls $W', null], // after a group
+  // --- null: other shapes ---
+  ['W=x; ; echo $W', null], // no command after the assignment
+  ['W=/a; for W in x y; do echo $W; done', null], // a loop that assigns the name
+  ['while true; do W=/a; ls $W; done', null], // an assignment in a loop
+  ['W=/a; echo "$W', null], // an unterminated quote
+  ['W=/a', null], // never read
+  ['ls /a', null],
+];
+
+for (const [cmd, expected] of INLINE_CASES) {
+  test(`inlineVariables: ${JSON.stringify(cmd).slice(0, 80)}`, () => {
+    assert.equal(inlineVariables(cmd, {}), expected);
+  });
+}
+
+test('inlineVariables gives null for a variable of the environment, which a child reads', () => {
+  const command = 'NODE_ENV=test; node x.js $NODE_ENV';
+  assert.equal(inlineVariables(command, { NODE_ENV: 'production' }), null);
+  assert.equal(inlineVariables(command, {}), 'node x.js test');
+});
+
+// [command, the command with env before each VAR=val cmd, or null]
+const ENV_PREFIX_CASES = [
+  // --- rewritten ---
+  ['NODE_ENV=test node --test', 'env NODE_ENV=test node --test'],
+  [
+    'NODE_ENV=test NODE_NO_WARNINGS=1 node --test t.js 2>&1 | tail -20',
+    'env NODE_ENV=test NODE_NO_WARNINGS=1 node --test t.js 2>&1 | tail -20',
+  ],
+  ['npm ci && NODE_ENV=test node x.js', 'npm ci && env NODE_ENV=test node x.js'],
+  ['A=1 node a.js | B=2 node b.js', 'env A=1 node a.js | env B=2 node b.js'],
+  [`A="a b" C='$x' D="$HOME/x" node x.js`, `env A="a b" C='$x' D="$HOME/x" node x.js`],
+  ['GIT_DIR=/r/.git git status', 'env GIT_DIR=/r/.git git status'],
+  ['A= node x.js', 'env A= node x.js'],
+  ['A=1 env B=2 node', 'env A=1 env B=2 node'],
+  ['A=1 ./bin/x', 'env A=1 ./bin/x'],
+  // --- null ---
+  ['node x.js', null],
+  ['env A=1 node', null],
+  ['A=1', null],
+  ['A=1; node x.js', null],
+  ...[
+    'read',
+    'cd',
+    'export',
+    'source',
+    '.',
+    'command',
+    'exec',
+    'eval',
+    'set',
+    'printf',
+    'echo',
+    'time',
+    '[[',
+    'print',
+    'whence',
+    'test',
+  ].map((builtin) => [`A=1 ${builtin} x`, null]),
+  ...['$B', '`x`', '~/x', 'a:~/x', '*.md', 'a?', '[ab]', '{a,b}', '$(x)'].map((value) => [`A=${value} node`, null]),
+  // an assignment that reads an earlier one of the same prefix (review 2026-12-07, (a))
+  ...['"$A"', '"${A}"', '"$((A+1))"', '"${A:-x}"', '"x`echo $A`"', '"$1"'].map((value) => [
+    `A=1 B=${value} node`,
+    null,
+  ]),
+  ['B="$A" A=1 node', null],
+  ['A=1 B="$E" C="${D}x" node', 'env A=1 B="$E" C="${D}x" node'], // reads of names that the prefix does not assign
+  // a value that the shell reads otherwise as an argument (review 2026-12-07, (b) and (c))
+  ['A==ls node', null], // zsh: `=ls` is a path
+  ['A=(1) node', null], // an array
+  ['A=x(1) node', null], // zsh: a glob qualifier
+  ['A=1 $CMD x', null],
+  ['A=1 "node" x', null],
+  ['A=1 >out node', null],
+  ['( A=1 node )', null],
+  ['{ A=1 node; }', null],
+  ['A=1 node && B=2 read x', null], // only one of two segments can be rewritten
+  ['A=1 node "x', null], // an unterminated quote
+  // a `\'` inside an ANSI-C string does not end it (review 2026-12-07, round 3, (a))
+  ["echo $'\\'; A=1 node ' # '", null],
+  ["A=1 B=$'a\\'b'\"$A\"'c' node", null], // a read of A outside the ANSI-C string
+  ["A=$'x\\'y' node", "env A=$'x\\'y' node"],
+];
+
+for (const [cmd, expected] of ENV_PREFIX_CASES) {
+  test(`prefixEnv: ${JSON.stringify(cmd).slice(0, 80)}`, () => {
+    assert.equal(prefixEnv(cmd), expected);
+  });
+}
+
+test('inlineVariables and prefixEnv give null for a command that is not a string', () => {
+  for (const command of [undefined, null, 1, {}]) {
+    assert.equal(inlineVariables(/** @type {any} */ (command), {}), null);
+    assert.equal(prefixEnv(/** @type {any} */ (command)), null);
+  }
+});
+
+// The rewrites' invariant: the rewritten command prints what the original prints, in each shell.
+test('inlineVariables and prefixEnv: the rewritten command prints what the original prints, in bash and zsh', () => {
+  const root = mkTempDir('bl-bash-guard-print-');
+  writeFileSync(join(root, 'a.md'), 'a\n');
+  mkdirSync(join(root, 'w d'));
+  writeFileSync(join(root, 'w d', 'b.md'), 'b\n');
+  const commands = [
+    `W=${root}; cat $W/a.md "\${W}"/a.md`,
+    `D=${root}/w; ls -d "$D d"; cd $D\\ d && cat b.md`,
+    'A=x:y; echo $A ${A}z "$A"',
+    'A=-n; echo $A x',
+    'A=x; B=y; echo ${A}${B} $A/$B "{$A}" "~$A"',
+    'A=x; echo ${A}_y "$A"z q="$A" $A >f; cat f; echo $A;echo $A|cat',
+    'A=x; >g echo $A; cat g; : $A; [ -n $A ]',
+    'W=d; F=a.md; mkdir -p $W ${W}-old; echo x >$W/log; ls nope 2>$W/err; cat <$W/log; cp $F $F.bak; cat ${F}.bak',
+    'W=d; mkdir -p $W-x; ls -d ${W}-x $W-x; echo ${W}:/b ${W},c $W.',
+    `X="a b" Y='$1' Z="$HOME" sh -c 'echo "$X|$Y|$Z"'`,
+    `sort <<< $'b\\na' | X=1 sh -c 'cat; echo "$X"'`,
+    `X=$'a\\'b' sh -c 'echo "$X"'`,
+    "W=x; echo $'a\\'b' $W",
+  ];
+  const shells = ['bash', 'zsh'].filter(
+    (shell) => shell === 'bash' || spawnSyncFiles(shell, ['-c', 'true'], { stdio: 'pipe' }).status === 0,
+  );
+  const run = (shell, command) => {
+    const r = spawnSyncFiles(shell, ['-c', command], {
+      cwd: root,
+      env: { PATH: process.env.PATH, HOME: root },
+      encoding: 'utf8',
+      stdio: 'pipe',
+    });
+    return [r.status, r.stdout, r.stderr];
+  };
+  for (const command of commands) {
+    const inlined = inlineVariables(command, {}) ?? command;
+    const rewritten = prefixEnv(inlined) ?? inlined;
+    assert.notEqual(rewritten, command, command);
+    for (const shell of shells) {
+      const before = run(shell, command);
+      assert.equal(before[0], 0, `${shell}: ${command}`);
+      assert.deepEqual(run(shell, rewritten), before, `${shell}: ${command} → ${rewritten}`);
+    }
   }
 });
 
@@ -585,7 +935,7 @@ test('commitTakesWholeIndex: options that take a value never count as a pathspec
 const BREAKS = {
   cd: `cd ${W} && npm test`,
   'cd-git': `cd ${W} && git status && npm test`, // not only git, so not rewritten
-  'env-prefix': 'NODE_ENV=test node --test',
+  'env-prefix': 'IFS=, read a b', // a builtin, which env cannot run, so not rewritten
   'shell-construct': 'echo $(date)',
   'backlog-commit': 'git commit -m x',
   docker: 'docker stop x',
@@ -727,6 +1077,48 @@ test('runHook: a rule that the rewritten command breaks denies it', () => {
     hookEventName: 'PreToolUse',
     updatedInput: { command: `git -C ${none.backlog} commit -m x` },
   });
+});
+
+test('runHook inlines a variable, then rewrites the cd-then-git it gives', () => {
+  const b = guardBacklog();
+  const rewrites = [
+    [`W=${W}; cd $W && git status`, `git -C ${W} status`],
+    ['NODE_ENV=test node --test', 'env NODE_ENV=test node --test'],
+    ['npm ci && NODE_ENV=test node x.js', 'npm ci && env NODE_ENV=test node x.js'],
+    [`W=${W}; git -C $W add a.md`, `git -C ${W} add a.md`],
+  ];
+  for (const [command, rewritten] of rewrites) {
+    const payload = { tool_name: 'Bash', cwd: b.backlog, tool_input: { command, description: 'd' } };
+    assert.deepEqual(
+      outputOf(b, payload),
+      { hookEventName: 'PreToolUse', updatedInput: { command: rewritten, description: 'd' } },
+      command,
+    );
+  }
+});
+
+test("runHook: a rule that the rewritten command still breaks denies it, with only that rule's message", () => {
+  const b = guardBacklog();
+  const message = (rule) => `${rule}: in ${b.backlog} under ${b.roost}`;
+  const denied = [
+    [`W=${W}; cd $W && npm test`, 'cd'],
+    ['NODE_ENV=test node $(cat f)', 'shell-construct'],
+    [`cd ${W} && NODE_ENV=test npm test`, 'cd'],
+    [`W=${b.backlog}; git -C $W commit -m x`, 'backlog-commit'],
+    ['W="a b"; ls $W', 'shell-construct'],
+    ['IFS=, read a b', 'env-prefix'],
+  ];
+  for (const [command, rule] of denied) assert.equal(reasonOf(b, command), message(rule), command);
+});
+
+// The command of review 2026-12-07 (round 1), whose rewrite the parser could not read. `inlineVariables`
+// now refuses its heredoc, so the test reaches that refusal; no known input reaches `runHook`'s own
+// `parseShell(next)` check (review 2026-12-07, round 2).
+test('runHook denies a heredoc command that inlineVariables refuses, with every rule it breaks', () => {
+  const b = guardBacklog();
+  const message = (rules) => rules.map((r) => `${r}: in ${b.backlog} under ${b.roost}`).join('\n\n');
+  const command = `cat <<EOF; W=/a\nbody\nEOF\necho $W; git -C ${b.backlog} commit -m x; docker rm c`;
+  assert.equal(reasonOf(b, command), message(['shell-construct', 'backlog-commit', 'docker']));
 });
 
 // A command that a message names runs as written for any backlog path: both
