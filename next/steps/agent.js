@@ -15,8 +15,9 @@
  *   (history.md, "Usage log").
  * - Each session gets the prompt rendered for its profile (`renderPrompt`):
  *   over the record, with `{{#bl}}`, the partials for the profile's adapter
- *   and the locale, the configuration as `config` (D-494), the session's paths
- *   as `session` and the host surface as `surface` (F-154 A3, A4). Its effort
+ *   and the locale, the configuration as `config` (D-494), the step's repo
+ *   contexts as `repos` (F-192 A4), the session's paths as `session` and the
+ *   host surface as `surface` (F-154 A3, A4). Its effort
  *   level is the box's `effort`, else the item's (F-154 A2).
  * - Each new session's id goes into `state.json` through `ctx.session` as
  *   soon as the adapter knows it. A session that `state.json` keeps for the
@@ -257,8 +258,10 @@ export async function inSessionDir(ctx, schemaName, sessions) {
 
 /**
  * The box's prompt file for the item's type (D-73), rendered with `{{#bl}}`
- * and `config` (D-494) over the record, the box's `choices`, `view`, the
- * session's paths as `session` and the host surface as `surface`. A session
+ * and `config` (D-494) over the record, the box's `choices`, the step's repo
+ * contexts as `repos` (`RepoContext`, an empty list for an item with no repo
+ * context; F-192 Decision A4), `view`, the session's paths as `session` and
+ * the host surface as `surface`. A session
  * with no paths (`bl session`, F-157 D3) gets no `session` key. Each
  * `{{> name}}` takes the variant of the partial for the profile's adapter and
  * the locale (F-154, Decision A4). The `agent` step, the session at a `wait`
@@ -278,6 +281,7 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
     {
       ...ctx.record,
       ...(choices === undefined ? {} : { choices }),
+      repos: ctx.repos,
       ...view,
       ...(paths === null ? {} : { session: { result_path: paths.resultPath, schema_path: paths.schemaPath } }),
       surface: surfaceOf(scope),

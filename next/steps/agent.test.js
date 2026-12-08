@@ -470,6 +470,37 @@ test('renderPrompt with no paths gives the view no session key', async () => {
   );
 });
 
+// F-192 Decision A4: a prompt sees the step's repo contexts.
+test('renderPrompt gives the view repos, the repo contexts of the step, and an empty list with none', async () => {
+  const dirs = fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
+    'backlog/config/prompts/p.md':
+      '[{{#repos}}{{repo}} {{worktree_path}} {{branch}} {{base}};{{/repos}}{{^repos}}no repo{{/repos}}]',
+  });
+  const ctx = (/** @type {unknown[]} */ repos) =>
+    /** @type {any} */ ({
+      config: load(
+        dirs,
+        KINDS.filter((kind) => kind.name === 'backlog'),
+      ),
+      type: 'story',
+      box: 'work',
+      record: {},
+      repos,
+    });
+  const repo = {
+    repo: 'app',
+    repo_path: '/w/app',
+    worktree_path: '/w/units/s1-x/app',
+    branch: 's1-x',
+    base: 'abc123',
+  };
+  const rendered = (/** @type {unknown[]} */ repos) =>
+    renderPrompt(ctx(repos), { prompt: 'p.md' }, {}, { paths: null, profile: { adapter: 'claude' } });
+  assert.equal(await rendered([repo]), '[app /w/units/s1-x/app s1-x abc123;]');
+  assert.equal(await rendered([]), '[no repo]');
+});
+
 test('plainSession starts one interactive session in the backlog root, with no session directory and no effort', async () => {
   const fake = fakeAgent('claude');
   const env = { PATH: `${fake.dir}${delimiter}${process.env.PATH}`, CLAUDE_CONFIG_DIR: mkTempDir('bl-plain-claude-') };
