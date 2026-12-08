@@ -760,14 +760,16 @@ test('each bl new line of the seed comes after a search for the item, and a retr
   for (const [path, found] of Object.entries(FOUND)) {
     assert.ok(SEED_FILES[path].replace(/\s+/g, ' ').includes(found), `${path}: ${found}`);
   }
-  // A found story that another unit or session owns is not started or delivered.
+  // A found story that another unit or session owns, or that a flow holds, is not started or
+  // delivered: `bl start` and `bl deliver` accept only the run state `idle` (`entryRefusal`).
+  const sides = SEED_FILES[`partials/side-changes${PARTIAL}`].replace(/\s+/g, ' ');
+  assert.match(sides, /made it, and its run state is `idle`: it is yours\./);
   assert.match(
-    SEED_FILES[`partials/side-changes${PARTIAL}`].replace(/\s+/g, ' '),
-    /Else another unit or session owns it: do not start or deliver it\. Go to step 7/,
+    sides,
+    /Else another unit or session owns it, or a flow holds it: do not start or deliver it\. Go to step 7/,
   );
   // A found side story of one's own goes on by its status: `bl start` only where bl accepts it,
   // and a started story goes on to the change that `bl deliver` accepts.
-  const sides = SEED_FILES[`partials/side-changes${PARTIAL}`].replace(/\s+/g, ' ');
   const toStart = [...sides.matchAll(/- `(\w+)`: go on from step 3\./g)].map(([, status]) => status);
   const toChange = [...sides.matchAll(/- `(\w+)`: an earlier session ran `bl start`\. Go on from step 4/g)].map(
     ([, status]) => status,
@@ -777,7 +779,8 @@ test('each bl new line of the seed comes after a search for the item, and a retr
   const { entries } = engineBacklog().flowSet.flows.story;
   assert.deepEqual(entries.start.from, toStart);
   assert.deepEqual(entries.deliver.from, toChange);
-  assert.match(sides, /- `implemented` or `done`: the side story is delivered\./);
+  assert.deepEqual([entries.start.run_states ?? [], entries.deliver.run_states ?? []], [[], []]);
+  assert.match(sides, /- `implemented`, `merged` or `done`: the side story is delivered\./);
   assert.match(sides, /- `ready_for_merge`: the side story waits for the operator's merge\./);
   assert.match(sides, /- Any other status: go to step 7\. The side story is not delivered\./);
   assert.match(SEED_FILES['prompts/refine-feature.md'], /search for that feature first/);
