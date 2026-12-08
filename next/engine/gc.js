@@ -118,7 +118,7 @@ export function sweep(ctx, { dryRun }) {
       // A process may take or reopen the item after the reads above: read its holder, then its
       // record, again just before its removals.
       holder = earlyHolder ?? liveHolder(ctx.backlogDir, id);
-      reopened = holder === null && !engineRecord(ctx, recordReader(ctx)(id)).closed;
+      reopened = holder === null && !engineRecord(ctx, read(id)).closed;
     } catch (error) {
       records.push({
         item_id: id,

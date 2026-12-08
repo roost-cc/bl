@@ -51,7 +51,7 @@ export const SHELL = '/bin/bash';
 const QUIT_TRAP = `trap 'case $? in 131) exit;; esac' QUIT`;
 
 /**
- * Run the command line `line` through `sh -c` on the operator's terminal, and
+ * Run the command line `line` through `bash -c` on the operator's terminal, and
  * give its exit status.
  * @param {string} line  the command line
  * @param {string} name  the line's `$0`, which names the program in a message
