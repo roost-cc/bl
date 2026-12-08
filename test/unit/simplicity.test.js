@@ -85,6 +85,11 @@ for (const name of REFINE) {
     const text = loadPrompt(name, VARS);
     assert.equal(count(text, LIBRARY_GAPS.trim()), 1, name);
     assert.doesNotMatch(text, /\{\{libraryGapGuide\}\}/);
+    // It renders inside the step on shared behaviour: after that sentence, before the next step.
+    const shared = text.search(/behaviour the (new work|story)\s+shares with existing code/);
+    const between = text.slice(shared, text.indexOf(LIBRARY_GAPS.trim()));
+    assert.ok(shared >= 0, name);
+    assert.doesNotMatch(between, /\n\d+\. /, `${name}: no new step between`);
   });
 }
 
