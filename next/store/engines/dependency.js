@@ -117,9 +117,9 @@ export function withoutEntries(value, gated, status, item) {
   const held = entriesOf(value, gated, status);
   const removed = held.filter((entry) => entry.item === item).map((entry) => entry.expression);
   if (removed.length === 0) throw new Error(`${gated} has no entry of ${item} under ${status}`);
-  const { [status]: _, ...statuses } = value[gated];
+  const { [status]: _, ...kept } = value[gated];
   const rest = held.filter((entry) => entry.item !== item).map((entry) => ({ [entry.item]: entry.expression }));
-  if (rest.length > 0) statuses[status] = rest;
+  const statuses = rest.length > 0 ? { ...kept, [status]: rest } : kept;
   const { [gated]: __, ...others } = value;
   return { value: Object.keys(statuses).length === 0 ? others : { ...others, [gated]: statuses }, removed };
 }

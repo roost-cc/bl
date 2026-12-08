@@ -147,9 +147,13 @@ test('check gives a status fault at the path of a status key that the gated item
   ]);
 });
 
-test('a status key that names an Object.prototype property is an own key: withEntry adds it, canonical keeps it, check reports it', () => {
+test('a status key that names an Object.prototype property is an own key: withEntry adds it, withoutEntries keeps the rest of it, canonical keeps it, check reports it', () => {
   for (const status of ['constructor', 'toString', '__proto__']) {
     const value = canonical(withEntry({ 'S-1': { done: [{ 'S-2': DONE }] } }, 'S-1', status, 'S-3', 'true'));
+    const two = canonical(withEntry(value, 'S-1', status, 'S-4', 'true'));
+    const { value: one } = withoutEntries(two, 'S-1', status, 'S-4');
+    assert.ok(Object.hasOwn(one['S-1'], status), status);
+    assert.deepEqual(canonical(one), value);
     assert.ok(Object.hasOwn(value['S-1'], status), status);
     assert.deepEqual(value['S-1'][status], [{ 'S-3': 'true' }]);
     // A hand-edited file: JSON.parse makes the key an own key too.
