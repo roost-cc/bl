@@ -2,8 +2,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'child_process';
-import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { execFileSync, spawn } from 'child_process';
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { createItems } from '../test/helpers/engine-backlog.js';
@@ -105,10 +105,19 @@ async function interrupted(dir, commands, argv, signal, extra = {}) {
   await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   const home = dirname(ctx.backlogDir);
   const env = blNextEnv(home, { BL_BACKLOG_DIR: ctx.backlogDir, PATH: fakeAgentPath('claude', 'codex'), ...extra });
-  // stdin stays an open pipe, so a `read` waits.
-  const child = spawn(process.execPath, [BL_NEXT, ...argv], { cwd: dir, env, detached: true, stdio: 'pipe' });
-  let stderr = '';
-  child.stderr.on('data', (data) => (stderr += data));
+  // stdin is a FIFO that this process holds open for writing, so a `read` waits; stderr is a file.
+  const fifo = join(dir, 'stdin');
+  execFileSync('mkfifo', [fifo], { stdio: 'ignore' });
+  const stdin = openSync(fifo, 'r+');
+  const errors = join(dir, 'stderr');
+  const stderrFd = openSync(errors, 'w');
+  const child = spawn(process.execPath, [BL_NEXT, ...argv], {
+    cwd: dir,
+    env,
+    detached: true,
+    stdio: [stdin, 'ignore', stderrFd],
+  });
+  closeSync(stderrFd);
   const ended = new Promise((resolve) => child.on('exit', (code, sig) => resolve({ code, sig })));
   const deadline = Date.now() + 10_000;
   while (!existsSync(join(dir, 'ready'))) {
@@ -123,7 +132,8 @@ async function interrupted(dir, commands, argv, signal, extra = {}) {
     new Promise((resolve) => setTimeout(() => resolve('still running'), 5000)),
   ]);
   if (result === 'still running') process.kill(-pid, 'SIGKILL');
-  return { result, stderr };
+  closeSync(stdin);
+  return { result, stderr: readFileSync(errors, 'utf8') };
 }
 
 for (const [label, line, signals] of ENDED_LINES) {
