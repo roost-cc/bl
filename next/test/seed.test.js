@@ -16,10 +16,11 @@ import Mustache from 'mustache';
 import { render } from '../config/template.js';
 import { RULES, runHook } from '../hooks/bash-guard.js';
 import { shellWord } from '../lib/shell-word.js';
-import { agent, renderPrompt } from '../steps/agent.js';
+import { agent, checkAgentBoxes, renderPrompt } from '../steps/agent.js';
 import { lacks, RESULT_KINDS } from '../steps/results.js';
 import { engineBacklog } from './helpers/engine-backlog.js';
 import { withEnv } from './helpers/env.js';
+import { fakeAgentPath } from './helpers/fake-agent.js';
 import { UTOP_STEPS } from './helpers/flow-fixture.js';
 import { GUARD_BREAKS } from './helpers/guard-breaks.js';
 import { mkTempDir } from './helpers/tempdir.js';
@@ -49,13 +50,20 @@ const PROMPTS = namesIn('prompts');
 const SCHEMAS = namesIn('schemas');
 const PARTIALS = namesIn('partials').map((name) => name.slice(0, -PARTIAL.length));
 
-/** A backlog of the uTop flow set whose `config/` holds the seed's files. */
-const seedBacklog = () =>
+/**
+ * A backlog of the uTop flow set whose `config/` holds the seed's files, but
+ * those of `omit` (paths under `config/`).
+ */
+const seedBacklog = (/** @type {string[]} */ omit = []) =>
   engineBacklog(
     {},
     undefined,
     { ...UTOP_STEPS, agent },
-    Object.fromEntries(Object.entries(SEED_FILES).map(([path, text]) => [`config/${path}`, text])),
+    Object.fromEntries(
+      Object.entries(SEED_FILES)
+        .filter(([path]) => !omit.includes(path))
+        .map(([path, text]) => [`config/${path}`, text]),
+    ),
   );
 
 /** The keywords that a seed schema must not use: each agent CLI gets the schema file alone. */
@@ -132,6 +140,47 @@ test('every seed schema loads with no fault, follows the schema rules and passes
   }
 });
 
+/**
+ * The faults of `checkAgentBoxes` on a seed backlog without the files `omit`,
+ * with a fake program of each adapter of the fixture's profiles on `PATH`.
+ */
+const boxFaults = (/** @type {string[]} */ omit = []) => {
+  const { config, flowSet } = seedBacklog(omit);
+  return withEnv({ PATH: fakeAgentPath('claude', 'codex') }, () => checkAgentBoxes(config, flowSet));
+};
+
+// Check 2: the seed has every prompt and schema that a box of the uTop flow set names. The test
+// backlog also holds the fixtures of `next/test/fixtures/` (`engineBacklog`), so the check also
+// asserts that each named file is a seed file.
+test('checkAgentBoxes gives no fault on the uTop flow set over the seed, and each named file is a seed file', () => {
+  assert.deepEqual(boxFaults(), []);
+  const { flowSet } = seedBacklog();
+  const named = Object.values(flowSet.flows).flatMap((/** @type {any} */ flow) =>
+    Object.values(flow.nodes)
+      .filter((/** @type {any} */ node) => node.with?.prompt !== undefined)
+      .map((/** @type {any} */ node) => node.with),
+  );
+  assert.ok(
+    named.some(({ prompt }) => filesOf(prompt).includes('operator-session.md')),
+    'the wait boxes count',
+  );
+  assert.deepEqual(
+    [...new Set(named.flatMap(({ prompt }) => filesOf(prompt)))].filter((name) => !PROMPTS.includes(name)),
+    [],
+    'a seed prompt for each named prompt',
+  );
+  assert.deepEqual(
+    [...new Set(named.flatMap(({ schema }) => filesOf(schema)))].filter((name) => !SCHEMAS.includes(name)),
+    [],
+    'a seed schema for each named schema',
+  );
+  // A prompt that no fixture has: without its seed file, the check gives a fault.
+  assert.deepEqual(
+    [...new Set(boxFaults(['prompts/cross-story-pass.md']).map(({ message }) => message))],
+    ['the prompt file config/prompts/cross-story-pass.md does not exist'],
+  );
+});
+
 /** The prompts that `bl session` renders with an empty record and no session (F-157 D3). */
 const SESSION_PROMPTS = ['agent.md', 'retro.md'];
 
@@ -150,12 +199,19 @@ const CHANGE = `## test_unit: app\n\nThe command \`npm test\` exited 1.\n\nnot o
 /** The prompts that show the record's change document: the failure, the conflicts or the proposals. */
 const CHANGE_PROMPTS = ['fix-test-failure.md', 'resolve-conflict.md', 'triage-resolution.md'];
 
+/** The prompt of the session at a `wait` box, with its section for a failing next step gate. */
+const GATE_PROMPT = 'operator-session.md';
+
+/** The `gate` view of a session whose next step gate fails (F-156 D4): one failing entry. */
+const GATE = { box: 'deliver_stories', failing: ['S-140: status == "done"'] };
+
 /** The number of times that `part` occurs in `text`. */
 const count = (/** @type {string} */ text, /** @type {string} */ part) => text.split(part).length - 1;
 
 // Check 3: every seed prompt renders for each adapter, with the `with` of its box, so a triage
 // prompt lists the box's `choices`. The prompt of a `result: answers` box lists the record's
-// findings, and names the unanswered ids of a resumed session (F-142 D3).
+// findings, and names the unanswered ids of a resumed session (F-142 D3). The session at a `wait`
+// box shows a failing next step gate only with `gate` (F-156 D4), and `retro.md` runs `{{#bl}}`.
 test('every seed prompt renders through renderPrompt for claude and codex, with its session paths', async () => {
   const { backlogDir, config, flowSet } = seedBacklog();
   const repo = {
@@ -192,6 +248,13 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       if (!session) assert.ok(text.includes(paths.resultPath), `${name} for ${adapter} names the result path`);
       for (const choice of args.choices ?? []) assert.ok(text.includes(`\`${choice}\``), `${name} lists ${choice}`);
       if (CHANGE_PROMPTS.includes(name)) assert.ok(text.includes(FAILING_TEST), `${name} shows the change document`);
+      if (name === 'retro.md') assert.ok(text.includes('(bl '), `${name} for ${adapter} runs a {{#bl}} line`);
+      if (name === GATE_PROMPT) {
+        const gated = await render({ gate: GATE });
+        assert.ok(gated.includes(`\`${GATE.failing[0]}\``), `${name} for ${adapter} shows the failing entry`);
+        assert.ok(gated.includes(GATE.box), `${name} for ${adapter} names the gated box`);
+        assert.ok(!text.includes(GATE.failing[0]) && !text.includes(GATE.box), `${name} without gate has no section`);
+      }
       if (!answering.includes(name)) continue;
       for (const { id } of FINDINGS) assert.ok(text.includes(`\`${id}\``), `${name} lists ${id}`);
       const resumed = await render({ unanswered: ['R1-2'] });
@@ -208,6 +271,11 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
     CHANGE_PROMPTS.filter((name) => !PROMPTS.includes(name)),
     [],
     'check 3 shows the change document in each prompt that reads it',
+  );
+  assert.deepEqual(
+    [GATE_PROMPT, ...SESSION_PROMPTS].filter((name) => !PROMPTS.includes(name)),
+    [],
+    'check 3 renders the gate section and the session prompts',
   );
   const choosing = agentBoxes(flowSet)
     .filter(({ choices }) => choices !== undefined && choices.length > 0)
