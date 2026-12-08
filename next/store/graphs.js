@@ -111,14 +111,16 @@ export function graphs(ctx) {
 export const graphOfEngine = (ctx, engine) => graphs(ctx).find((g) => g.engine === engine) ?? null;
 
 /**
- * The configured graph whose engine is containment (`graphOfEngine`). A
- * backlog with none is an error that says so.
+ * The configured graph whose engine is `engine` (`graphOfEngine`), for a
+ * helper that stages a change in it. A backlog with none is an error that
+ * says so.
  * @param {StoreContext} ctx
+ * @param {string} engine
  * @returns {Graph}
  */
-function containmentGraph(ctx) {
-  const found = graphOfEngine(ctx, 'containment');
-  if (found === null) throw new Error('backlog.yaml gives no graph whose engine is containment');
+function graphOf(ctx, engine) {
+  const found = graphOfEngine(ctx, engine);
+  if (found === null) throw new Error(`backlog.yaml gives no graph whose engine is ${engine}`);
   return found;
 }
 
@@ -134,7 +136,7 @@ function containmentGraph(ctx) {
  * @returns {string}
  */
 export function attachEdge(ctx, w, child, parent) {
-  const g = containmentGraph(ctx);
+  const g = graphOf(ctx, 'containment');
   /** @type {string} */
   let slot = '';
   w.graph(g.name, (value) => {
@@ -156,7 +158,7 @@ export function attachEdge(ctx, w, child, parent) {
  * @returns {string}
  */
 export function detachEdge(ctx, w, child, parent) {
-  const g = containmentGraph(ctx);
+  const g = graphOf(ctx, 'containment');
   /** @type {string} */
   let slot = '';
   w.graph(g.name, (value) => {
@@ -164,6 +166,44 @@ export function detachEdge(ctx, w, child, parent) {
     return containment.withoutEdge(value, child, parent);
   });
   return slot;
+}
+
+/**
+ * Stage, in the store write `w`, the entry `{ [item]: expression }` under
+ * `status` of `gated` in the dependency graph, whatever its name (F-206 D1,
+ * `dependency.withEntry`). The store write's graph checks still run on the
+ * result.
+ * @param {StoreContext} ctx
+ * @param {import('./write.js').Writer} w
+ * @param {string} gated  an id in its printed form
+ * @param {string} status
+ * @param {string} item  an id in its printed form
+ * @param {string} expression
+ */
+export function addDependency(ctx, w, gated, status, item, expression) {
+  w.graph(graphOf(ctx, 'dependency').name, (value) => dependency.withEntry(value, gated, status, item, expression));
+}
+
+/**
+ * Stage, in the store write `w`, the removal of every entry of `item` under
+ * `status` of `gated` in the dependency graph, whatever its name (F-206 D1,
+ * `dependency.withoutEntries`), and give the removed expressions.
+ * @param {StoreContext} ctx
+ * @param {import('./write.js').Writer} w
+ * @param {string} gated  an id in its printed form
+ * @param {string} status
+ * @param {string} item  an id in its printed form
+ * @returns {string[]}
+ */
+export function removeDependencies(ctx, w, gated, status, item) {
+  /** @type {string[]} */
+  let removed = [];
+  w.graph(graphOf(ctx, 'dependency').name, (value) => {
+    const after = dependency.withoutEntries(value, gated, status, item);
+    removed = after.removed;
+    return after.value;
+  });
+  return removed;
 }
 
 /**

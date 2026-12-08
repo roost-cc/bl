@@ -35,7 +35,7 @@ import { checkValue } from '../config/check.js';
 import { describeExit, exitStatus } from '../lib/child.js';
 import { detectGhCredentialHelper, formatGhCredentialHelperAdvisory } from '../lib/credential-helper.js';
 import { runScopedChild } from '../lib/process-scope.js';
-import { makeStagingDir } from '../lib/staging.js';
+import { itemStagingName, makeStagingDir } from '../lib/staging.js';
 import { runPlugin } from './plugin.js';
 import { stageFailureSummary, stageGroup, stageView } from './stage.js';
 import { commitState } from './state-fields.js';
@@ -128,7 +128,7 @@ async function runPrePushHook(ctx, context) {
   // The zero name of the repo's object format, for a branch the remote does not have.
   const remote = listed || '0'.repeat(local.length);
   const url = gitIn(repo, cwd, ['remote', 'get-url', '--push', 'origin']);
-  const dir = makeStagingDir(ctx.backlogDir, `pre-push-${ctx.id}-`);
+  const dir = makeStagingDir(ctx.backlogDir, `${itemStagingName('pre-push', ctx.id)}-`);
   let ran;
   try {
     const refs = join(dir, 'refs');

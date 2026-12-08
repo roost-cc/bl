@@ -42,7 +42,8 @@ const ACTION = Symbol('action');
 /**
  * The slot of the argument `name` by its `nargs` (D4 step 3): a number takes that many words,
  * `'?'` one, `'*'` and `'+'` any number, each of these three up to a word that starts with
- * `-`; no `nargs` takes one word.
+ * `-`; `'...'` (`argparse`'s `REMAINDER`) every word, and never stops (F-206 D4); no `nargs` takes
+ * one word.
  * @param {string|typeof ACTION} name
  * @param {Record<string, any>} declaration
  * @returns {Slot}
@@ -50,6 +51,7 @@ const ACTION = Symbol('action');
 function slotOf(name, declaration) {
   const { nargs } = declaration;
   if (typeof nargs === 'number') return { name, declaration, left: nargs, stops: false };
+  if (nargs === '...') return { name, declaration, left: Infinity, stops: false };
   if (nargs === '?') return { name, declaration, left: 1, stops: true };
   if (nargs === '*' || nargs === '+') return { name, declaration, left: Infinity, stops: true };
   return { name, declaration, left: 1, stops: false };
@@ -127,7 +129,11 @@ export function candidates(words, current, ctx) {
   const op = opOf(line, ctx);
 
   /** The declarations of the parser that reads the next word: the command's, then its action's. */
-  let declarations = { ...op.args, ...(op.actions === undefined ? COMMAND_ARGS : {}), ...HELP_ARGS };
+  let declarations = {
+    ...op.args,
+    ...(op.actions === undefined && !op.passthrough ? COMMAND_ARGS : {}),
+    ...HELP_ARGS,
+  };
   let positionals = positionalsOf(op.args);
   let actionTaken = op.actions === undefined;
   /** @type {Set<string>} */
@@ -142,10 +148,12 @@ export function candidates(words, current, ctx) {
     if (positional !== undefined) return slotOf(positional, declarations[positional]);
     return actionTaken ? null : slotOf(ACTION, {});
   };
+  /** Whether a `REMAINDER` positional takes the next word, options too, as `argparse` gives it. */
+  const remainderNext = () => (slot === null ? declarations[positionals[0]] : slot.declaration)?.nargs === '...';
 
   // The line's `args` go before the typed words, as `dispatch` puts them (D4 step 2).
   for (const word of [...(line.args ?? []), ...typed]) {
-    const dash = !optionsEnded && word.startsWith('-');
+    const dash = !optionsEnded && word.startsWith('-') && !remainderNext();
     if (slot !== null && !(slot.stops && dash)) {
       slot = take(slot);
       continue;
@@ -177,7 +185,7 @@ export function candidates(words, current, ctx) {
   }
 
   // The current word (D4 step 4).
-  if (!optionsEnded && current.startsWith('-')) {
+  if (!optionsEnded && current.startsWith('-') && !remainderNext()) {
     // `--option=<prefix>` gives the option's values as `--option=<value>`. argparse takes one
     // value after `=`, so an option with a number `nargs` other than 1 gets none.
     const equals = current.indexOf('=');

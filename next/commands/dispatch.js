@@ -372,7 +372,7 @@ export async function dispatch(argv, context) {
     return usageError(`${PROG} ${name}: error: a search pattern needs a columns view, and '${name}' has none\n`);
   }
   try {
-    return { name, op, args, result: await op.run(args, ctx) };
+    return { name, op, args, result: await op.run(args, { ...ctx, command: name }) };
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     return usageError(`${PROG} ${name}: error: ${error.message}\n`);
@@ -407,7 +407,8 @@ const END_TEXT = 'ABCDE';
  * trailing backslash are errors, before the op runs. The parse and
  * the op are those of `dispatch`; `--help` gives the help text. A command
  * that is in `chain`, the commands whose view, op or step prompt runs this
- * line, is an error before its op runs, so no command runs itself.
+ * line, is an error before its op runs, so no command runs itself. A command
+ * whose op is a pass-through op is an error before its op runs too (F-206 D4).
  * @param {string} line
  * @param {Context} context
  * @param {string[]} [chain]  the commands whose views, ops or step prompts run this line, outermost first
@@ -430,6 +431,11 @@ export async function runInProcess(line, context, chain = []) {
   if (chain.includes(command)) {
     const cycle = [...chain, command].join(' → ');
     throw new CommandFailed(usageError(`${PROG}: {{#bl}} ${line}: '${command}' runs itself: ${cycle}\n`));
+  }
+  // A pass-through op's program would write to bl's stdout, inside the page (F-206 D4).
+  const commands = commandsOf(context.config);
+  if (Object.hasOwn(commands, command) && opOf(commands[command], context).passthrough) {
+    throw new CommandFailed(usageError(`${PROG}: {{#bl}} ${line}: '${command}' runs a program and gives no records\n`));
   }
   // The op's own `bl` carries the chain too, so a line that its op renders (`report`) is checked.
   const outcome = await dispatch(/** @type {string[]} */ (words), {

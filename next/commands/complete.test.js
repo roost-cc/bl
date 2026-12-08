@@ -177,6 +177,21 @@ test("candidateLine writes a word alone, or with --describe in zsh's _describe f
   assert.equal(candidateLine({ word: 'success', description: '' }, true), 'success');
 });
 
+test("bl-complete offers no candidate after a shell command's name: its words go to the program (F-206 D4)", () => {
+  const top = `top: { op: shell, args: ['echo "$0" "$@"'], help: show the top }\n`;
+  const ctx = { ...utopBacklog({ commands: top }), ops: OPS };
+  for (const line of [
+    ['top', ''],
+    ['top', '-'],
+    ['top', '--'],
+    ['top', 'a', '-'],
+    ['top', '--help', '--j'],
+    ['top', '--', ''],
+  ]) {
+    assert.deepEqual(wordsAt(ctx, line), [], line.join(' '));
+  }
+});
+
 const BL_COMPLETE = fileURLToPath(new URL('../bin/bl-complete', import.meta.url));
 
 /** A backlog that `bl-next` starts on with its own steps, with two entry lines and `files`. */

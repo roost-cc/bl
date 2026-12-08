@@ -19,6 +19,7 @@
  *     is cut from and joins, and the name of its ref (F-184 D4): a child's
  *     base is its parent's local branch, with no fetch; any other item's is
  *     on `origin`, fetched first.
+ *   - `removeIfEmpty(dir)` removes the directory `dir` when it is empty.
  *   - `isWorktree(context)` is true when the context's worktree has its
  *     `.git` file, the main checkout's worktree record lists it
  *     (`isRecorded`), and git in it finds the main checkout's repository.
@@ -43,7 +44,7 @@
  */
 
 import { createHash } from 'crypto';
-import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'fs';
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, rmdirSync } from 'fs';
 import { join, resolve } from 'path';
 import { checkValue } from '../config/check.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
@@ -288,6 +289,21 @@ export function isWorktree(context) {
   const [common, top] = gitIn(repo, worktree_path, [...absolute, '--show-toplevel']).split('\n');
   const own = gitIn(repo, repo_path, absolute);
   return realpathSync(common) === realpathSync(own) && realpathSync(top) === realpathSync(worktree_path);
+}
+
+/**
+ * Remove the directory `dir` when it is empty; one that is gone or not empty stays, and so does a
+ * file or a symlink at `dir`. `cleanup` and
+ * `bl gc` remove an item's directory under the worktree root, `<worktrees>/<branch>`, with it.
+ * @param {string} dir
+ */
+export function removeIfEmpty(dir) {
+  try {
+    rmdirSync(dir);
+  } catch (error) {
+    const { code } = /** @type {NodeJS.ErrnoException} */ (error);
+    if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'ENOTDIR') throw error;
+  }
 }
 
 /**

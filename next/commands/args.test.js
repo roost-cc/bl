@@ -113,6 +113,16 @@ test('addOpArgs adds the args and --json of an op without actions', () => {
   assert.equal(actions.size, 0);
 });
 
+test('addOpArgs adds no --json to a pass-through op, whose REMAINDER takes every word after its line (F-206 D4)', () => {
+  const op = { passthrough: true, args: { line: {}, words: { nargs: '...' } } };
+  const { actions, args } = parseOp(op, ['echo', 'a', '--json', '--help', '--', 'b']);
+  assert.equal(actions.size, 0);
+  assert.deepEqual(args, { line: 'echo', words: ['a', '--json', '--help', '--', 'b'] });
+  // argparse drops a `--` right after the line, and only the first.
+  assert.deepEqual(parseOp(op, ['echo', '--', '--', 'a']).args, { line: 'echo', words: ['--', 'a'] });
+  assert.deepEqual(parseOp(OPS.shell, ['echo', '--json']).args, { line: 'echo', words: ['--json'] });
+});
+
 test('addOpArgs adds a required action with its own args and --json for an op with actions', () => {
   const op = {
     args: { '--dry': { action: 'store_true' } },

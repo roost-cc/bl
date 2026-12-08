@@ -10,11 +10,48 @@
  * merge driver may import.
  */
 
-import { mkdirSync, mkdtempSync } from 'fs';
+import { mkdirSync, mkdtempSync, readdirSync } from 'fs';
 import { join } from 'path';
 
 /** Staging directory under the backlog root. */
 export const STAGING_DIR = join('.bl', 'tmp');
+
+/**
+ * The kinds of `.bl/tmp/` entry named after an item (F-206 D5): the agent
+ * step's session directories and the codex events file (`agent`), and the
+ * pre-push check's directories (`pre-push`).
+ */
+export const ITEM_STAGING_KINDS = /** @type {const} */ (['agent', 'pre-push']);
+
+/**
+ * The name an item's `.bl/tmp/` entries of one kind start with: `<kind>-<id>`.
+ * A directory adds `-XXXXXX`, the codex events file `.events.jsonl`.
+ * @param {typeof ITEM_STAGING_KINDS[number]} kind
+ * @param {string} id  the item id, for example `S-1`
+ * @returns {string}
+ */
+export const itemStagingName = (kind, id) => `${kind}-${id}`;
+
+/**
+ * The names of an item's entries in `<backlogDir>/.bl/tmp/`: those that start
+ * with `itemStagingName(kind, id)` of a kind in `ITEM_STAGING_KINDS`, then `-`
+ * or `.`. The separator keeps `S-1`'s entries apart from `S-12`'s. A missing
+ * `.bl/tmp/` gives none.
+ * @param {string} backlogDir
+ * @param {string} id
+ * @returns {string[]}
+ */
+export function itemStagingEntries(backlogDir, id) {
+  let names;
+  try {
+    names = readdirSync(join(backlogDir, STAGING_DIR));
+  } catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err).code === 'ENOENT') return [];
+    throw err;
+  }
+  const stems = ITEM_STAGING_KINDS.map((kind) => itemStagingName(kind, id));
+  return names.filter((name) => stems.some((stem) => name.startsWith(`${stem}-`) || name.startsWith(`${stem}.`)));
+}
 
 /**
  * Make a new directory `<backlogDir>/.bl/tmp/<prefix>XXXXXX`, and `.bl/tmp/`

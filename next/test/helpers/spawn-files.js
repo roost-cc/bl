@@ -17,12 +17,13 @@ import { setTimeout as delay } from 'timers/promises';
 import { mkTempDir } from './tempdir.js';
 
 /**
- * Start `command args` with stdin ignored and stdout and stderr on files in a
- * fresh temp dir.
+ * Start `command args` with stdin ignored, or read from the file `stdin`, and
+ * stdout and stderr on files in a fresh temp dir.
  *
  * @param {string} command
  * @param {readonly string[]} args
- * @param {import('child_process').SpawnOptions} [opts]  spawn options; `stdio` is set here
+ * @param {import('child_process').SpawnOptions & { stdin?: string }} [opts]  spawn options;
+ *   `stdio` is set here, its stdin from `stdin`
  * @returns {{ child: import('child_process').ChildProcess,
  *            stderrPath: string,
  *            read: () => { stdout: string, stderr: string },
@@ -37,19 +38,21 @@ import { mkTempDir } from './tempdir.js';
  *          set, `status` and `signal` null), with everything it wrote; the
  *          files are removed then.
  */
-export function spawnToFiles(command, args, opts = {}) {
+export function spawnToFiles(command, args, { stdin, ...opts } = {}) {
   const dir = mkTempDir('bl-spawn-files-');
   const outPath = join(dir, 'stdout');
   const errPath = join(dir, 'stderr');
   const outFd = openSync(outPath, 'w');
   const errFd = openSync(errPath, 'w');
+  const inFd = stdin === undefined ? 'ignore' : openSync(stdin, 'r');
   let child;
   try {
-    child = spawn(command, args, { ...opts, stdio: ['ignore', outFd, errFd] });
+    child = spawn(command, args, { ...opts, stdio: [inFd, outFd, errFd] });
   } finally {
     // The child holds its own copies.
     closeSync(outFd);
     closeSync(errFd);
+    if (typeof inFd === 'number') closeSync(inFd);
   }
   const text = (path) => {
     try {

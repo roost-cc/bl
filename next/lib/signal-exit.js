@@ -15,7 +15,8 @@
  * ends (F-104). The handlers are registered once per process.
  * `takeInterrupts` lets `bl run`'s loop take the first interrupt as a stop
  * instead (F-128 D8), and `ignoreSignals` lets `bl view` ignore them while
- * its editor runs (S-1182).
+ * its editor runs (S-1182), and `runInTerminal` while the program of
+ * `bl edit` or `bl shell` runs (F-206).
  *
  * `INTERRUPT_SIGNALS` names the signals that interrupt `bl`, and
  * `raiseSignal` raises one of them again after a synchronous child ended on
@@ -139,7 +140,9 @@ const ignored = new Set();
  * `exitOnSignal`'s listener returns at once for them. `bl view` ignores
  * SIGINT and SIGQUIT while its editor runs, as `system(3)` does, and SIGTERM,
  * as its synchronous wait did before S-1182: a Ctrl-C or Ctrl-\ meant for the
- * editor does not end `bl` and leave its copy behind. One holder at a time:
+ * editor does not end `bl` and leave its copy behind. `runInTerminal`
+ * (`next/commands/terminal.js`) ignores the same three while the program of
+ * `bl edit` or `bl shell` runs (F-206). One holder at a time:
  * the set of ignored signals is shared, so the first release of two
  * overlapping calls for one signal would let `exitOnSignal` act on it again.
  * @param {readonly NodeJS.Signals[]} signals

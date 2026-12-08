@@ -114,6 +114,19 @@ export const sessionLockPath = (backlogRoot, id) => join(backlogRoot, LOCK_DIR, 
 export const itemHolder = (backlogRoot, id) => holderOf(itemLockPath(backlogRoot, id));
 
 /**
+ * The live process that holds the item `id`: the holder of its item lock
+ * (`itemHolder`), else the holder of its session lock (`sessionLockPath`, a
+ * live `bl resume`), as `itemHolder` gives it; `null` when neither lock is
+ * held. `bl watch` follows an item while it is held, and `bl gc` keeps it.
+ *
+ * @param {string} backlogRoot
+ * @param {string} id
+ * @returns {number | 'unknown' | null}
+ */
+export const liveHolder = (backlogRoot, id) =>
+  itemHolder(backlogRoot, id) ?? holderOf(sessionLockPath(backlogRoot, id));
+
+/**
  * Send `signal` to the process that holds the item lock of `id` (`itemHolder`),
  * and give its PID, or `null` when no process holds the lock. A signal needs a
  * PID, so in the instant before a new holder writes it, this throws and asks

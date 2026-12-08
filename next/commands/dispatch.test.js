@@ -126,7 +126,7 @@ function fixture(
 
 const run = (argv, at = fixture()) => dispatch(argv, { ...at, ops: OPS });
 
-test('dispatch runs the named op with the parsed arguments and the context', async () => {
+test('dispatch runs the named op with the parsed arguments and the context, which names the command', async () => {
   const at = fixture();
   const outcome = await run(['list', 'F-1', 'S-2', '--limit', '3'], at);
   assert.equal(outcome.name, 'list');
@@ -135,8 +135,10 @@ test('dispatch runs the named op with the parsed arguments and the context', asy
   assert.deepEqual(outcome.args, expected);
   assert.deepEqual(outcome.result, {
     args: expected,
-    ctx: { config: at.config, backlogDir: at.backlogDir, flowSet: FLOW_SET },
+    ctx: { config: at.config, backlogDir: at.backlogDir, flowSet: FLOW_SET, command: 'list' },
   });
+  // Two lines of one op: each run's context names its own command (F-206 D4).
+  assert.equal((await run(['open'], at)).result.ctx.command, 'open');
 });
 
 test("a line's args go before the caller's arguments, so the caller's win", async () => {
@@ -727,6 +729,22 @@ test('runInProcess renders a template view, whose own {{#bl}} lines run in the s
     await inProcess('page --flag x'),
     'S-1S-2\n| ID | Title |\n| :-- | --: |\n| S-1 | from S-1S-2 |\n| S-2 | a\\|b c |\n',
   );
+});
+
+test('runInProcess refuses a command whose op is a pass-through op, before its op runs (F-206 D4)', async () => {
+  let ran = false;
+  const exits = { passthrough: true, args: { words: { nargs: '...' } }, run: () => ((ran = true), 0) };
+  const at = fixture(`${BL_COMMANDS}\ntop:\n  op: exits\n  help: run a program\n`);
+  for (const line of ['top', 'top a --help']) {
+    await assert.rejects(
+      runInProcess(line, { ...at, ops: Object.freeze({ ...BL_OPS, exits }) }),
+      (error) =>
+        error instanceof CommandFailed &&
+        error.exit.status === 2 &&
+        error.exit.stderr === `bl-next: {{#bl}} ${line}: 'top' runs a program and gives no records\n`,
+    );
+  }
+  assert.equal(ran, false);
 });
 
 test('runInProcess with --json, or with no view, gives the structured form', async () => {

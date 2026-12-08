@@ -47,28 +47,15 @@
  *   a second run is safe (Decision A3).
  */
 
-import { lstatSync, rmdirSync, rmSync } from 'fs';
+import { lstatSync, rmSync } from 'fs';
 import { dirname } from 'path';
 import { describeExit, git } from '../lib/child.js';
 import { shellWord } from '../lib/shell-word.js';
 import { runStageOrCrash } from './stage.js';
 import { commitState } from './state-fields.js';
-import { gitAnswer, gitIn, isWorktree } from './worktrees.js';
+import { gitAnswer, gitIn, isWorktree, removeIfEmpty } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
-
-/**
- * Remove the directory `dir` when it is empty; one that is gone or not empty stays.
- * @param {string} dir
- */
-function removeIfEmpty(dir) {
-  try {
-    rmdirSync(dir);
-  } catch (error) {
-    const { code } = /** @type {NodeJS.ErrnoException} */ (error);
-    if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error;
-  }
-}
 
 /**
  * The tip of the branch `branch` on `origin`, as `git ls-remote` gives it now in the main checkout `main` of

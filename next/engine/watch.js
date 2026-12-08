@@ -16,8 +16,7 @@
  * It takes no lock and writes nothing.
  */
 
-import { holderOf } from '../lib/kernel-lock.js';
-import { itemHolder, sessionLockPath } from '../lib/lock.js';
+import { liveHolder } from '../lib/lock.js';
 import { warn } from '../lib/stderr.js';
 import { followSession } from '../steps/agent.js';
 import { repoContexts } from '../steps/worktrees.js';
@@ -85,8 +84,7 @@ const sameSession = (/** @type {Session} */ a, /** @type {Session|undefined} */ 
 export async function* watchItem(ctx, id, { fromStart = false, pollMs = WATCH_POLL_MS } = {}) {
   const item = existingItem(ctx, id);
   const step = /** @type {any} */ ({ ...ctx, id: item.id, repos: repoContexts({ ...ctx, id: item.id }) });
-  const held = () =>
-    itemHolder(ctx.backlogDir, item.id) !== null || holderOf(sessionLockPath(ctx.backlogDir, item.id)) !== null;
+  const held = () => liveHolder(ctx.backlogDir, item.id) !== null;
   const queue = recordQueue();
   /** @type {{ session: Session, stop: () => Promise<void> }|null} */
   let current = null;
