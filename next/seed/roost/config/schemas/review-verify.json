@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "The result of a verify pass: each open finding kept open or rejected (result: answers)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["outcome", "answers"],
+  "properties": {
+    "outcome": {
+      "enum": ["success", "failure"]
+    },
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "answer", "reason"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id of an open finding that the verify pass was given."
+          },
+          "answer": {
+            "enum": ["open", "rejected"]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

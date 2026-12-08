@@ -1,0 +1,271 @@
+/**
+ * The seed pattern `roost` (F-192, "The seed test"): its prompts, partials and
+ * outcome schemas in `next/seed/roost/config/`, loaded into a backlog of the
+ * uTop flow set (`engineBacklog`). Each check runs over the seed files that
+ * exist, so a story that adds prompts and partials keeps them green.
+ *
+ * This file sits outside the pattern, so `bl-init` (F-193) never copies it.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import Mustache from 'mustache';
+import { render } from '../config/template.js';
+import { RULES, runHook } from '../hooks/bash-guard.js';
+import { shellWord } from '../lib/shell-word.js';
+import { agent, renderPrompt } from '../steps/agent.js';
+import { lacks, RESULT_KINDS } from '../steps/results.js';
+import { engineBacklog } from './helpers/engine-backlog.js';
+import { withEnv } from './helpers/env.js';
+import { UTOP_STEPS } from './helpers/flow-fixture.js';
+import { GUARD_BREAKS } from './helpers/guard-breaks.js';
+import { mkTempDir } from './helpers/tempdir.js';
+
+/** The seed pattern's directory, laid out as a backlog's `config/` (F-192 Decision A2). */
+const SEED = fileURLToPath(new URL('../seed/roost/config/', import.meta.url));
+
+/** The extension of a partial's file (`readPartials`, `config/load.js`). */
+const PARTIAL = '.mustache';
+
+/** Each file under `dir`, at any depth, as its path relative to `dir`. */
+const filesUnder = (/** @type {string} */ dir) =>
+  readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(dir, join(entry.parentPath, entry.name)));
+
+/** Every seed file: its path under `config/` → its text. */
+const SEED_FILES = Object.fromEntries(filesUnder(SEED).map((path) => [path, readFileSync(join(SEED, path), 'utf8')]));
+
+/** The names of the seed's files in the directory `kind` of `config/`, with their extension. */
+const namesIn = (/** @type {string} */ kind) =>
+  Object.keys(SEED_FILES)
+    .filter((path) => dirname(path) === kind)
+    .map((path) => path.slice(kind.length + 1));
+
+const PROMPTS = namesIn('prompts');
+const SCHEMAS = namesIn('schemas');
+const PARTIALS = namesIn('partials').map((name) => name.slice(0, -PARTIAL.length));
+
+/** A backlog of the uTop flow set whose `config/` holds the seed's files. */
+const seedBacklog = () =>
+  engineBacklog(
+    {},
+    undefined,
+    { ...UTOP_STEPS, agent },
+    Object.fromEntries(Object.entries(SEED_FILES).map(([path, text]) => [`config/${path}`, text])),
+  );
+
+/** The keywords that a seed schema must not use: each agent CLI gets the schema file alone. */
+const BANNED = ['$ref', '$defs', 'definitions', 'if', 'then', 'else', 'allOf', 'anyOf', 'oneOf', 'not'];
+
+/**
+ * The faults of the schema rules (F-192, "Outcome schemas") in `schema`, at
+ * the JSON Pointer `at`: each object sets `additionalProperties: false` and
+ * requires every property, and no subschema uses a keyword of `BANNED`.
+ * @param {any} schema
+ * @param {string} [at]
+ * @returns {string[]}
+ */
+function ruleFaults(schema, at = '') {
+  const faults = BANNED.filter((key) => Object.hasOwn(schema, key)).map((key) => `${at} uses ${key}`);
+  if (schema.type === 'object') {
+    if (schema.additionalProperties !== false) faults.push(`${at} allows additional properties`);
+    const names = Object.keys(schema.properties ?? {});
+    const required = schema.required ?? [];
+    if (names.length !== required.length || !names.every((name) => required.includes(name))) {
+      faults.push(`${at} does not require exactly its properties`);
+    }
+  }
+  for (const [name, sub] of Object.entries(schema.properties ?? {}))
+    faults.push(...ruleFaults(sub, `${at}/properties/${name}`));
+  if (schema.items !== undefined) faults.push(...ruleFaults(schema.items, `${at}/items`));
+  return faults;
+}
+
+// Check 1: every seed schema loads, follows the schema rules, and passes the checks of the result
+// kind that reads it.
+test('every seed schema loads with no fault, follows the schema rules and passes its result kind', () => {
+  // The load throws on a fault of a schema file (`readSchemas`).
+  const { config, flowSet } = seedBacklog();
+  for (const name of SCHEMAS) {
+    const loaded = config.schema(name);
+    assert.ok(loaded !== undefined, `${name} loads`);
+    assert.deepEqual(ruleFaults(loaded.schema), [], name);
+  }
+  // The result kind of each schema, as the boxes of the uTop flow set give it.
+  /** @type {Map<string, Set<string>>} */
+  const kinds = new Map();
+  for (const flow of Object.values(flowSet.flows)) {
+    for (const node of Object.values(flow.nodes)) {
+      const args = /** @type {import('../steps/agent.js').AgentArgs} */ (node.with);
+      if (node.step !== 'agent' || args.result === undefined) continue;
+      const files = typeof args.schema === 'string' ? [args.schema] : Object.values(args.schema);
+      for (const file of files) kinds.set(file, new Set([...(kinds.get(file) ?? []), args.result]));
+    }
+  }
+  assert.deepEqual(
+    Object.keys(RESULT_KINDS).filter((kind) => !SCHEMAS.some((name) => kinds.get(name)?.has(kind))),
+    [],
+    'a seed schema for each result kind',
+  );
+  for (const name of SCHEMAS) {
+    const { schema } = config.schema(name);
+    for (const kind of kinds.get(name) ?? []) {
+      assert.deepEqual(lacks(schema, RESULT_KINDS[kind].needs), [], `${name}, result: ${kind}`);
+      assert.deepEqual(RESULT_KINDS[kind].schemaFaults(schema), [], `${name}, result: ${kind}`);
+    }
+  }
+});
+
+/** The prompts that `bl session` renders with an empty record and no session (F-157 D3). */
+const SESSION_PROMPTS = ['agent.md', 'retro.md'];
+
+// Check 3: every seed prompt renders for each adapter.
+test('every seed prompt renders through renderPrompt for claude and codex, with its session paths', async () => {
+  const { backlogDir, config } = seedBacklog();
+  const repo = {
+    repo: 'app',
+    repo_path: join(dirname(backlogDir), 'app'),
+    worktree_path: join(dirname(backlogDir), 'worktrees', 'f1-x', 'app'),
+    branch: 'f1-x',
+    base: '0123abc',
+  };
+  const paths = { dir: '/s', schemaPath: '/s/outcome.json', resultPath: '/s/result.json' };
+  for (const name of PROMPTS) {
+    const session = SESSION_PROMPTS.includes(name);
+    const ctx = /** @type {any} */ ({
+      config,
+      type: session ? null : 'feature',
+      box: session ? null : 'work',
+      record: session ? {} : { item_id: 'F-1', type: 'feature', title: 'A feature', findings: [] },
+      repos: session ? [] : [repo],
+      bl: async (/** @type {string} */ line) => `(bl ${line})`,
+    });
+    for (const adapter of ['claude', 'codex']) {
+      const text = await renderPrompt(
+        ctx,
+        { prompt: name },
+        {},
+        { paths: session ? null : paths, profile: /** @type {any} */ ({ adapter }) },
+      );
+      if (!session) assert.ok(text.includes(paths.resultPath), `${name} for ${adapter} names the result path`);
+    }
+  }
+});
+
+/** The names of the partials that `template` includes (`{{> name}}`), in sections too. */
+function includes(/** @type {string} */ template) {
+  /** @type {string[]} */
+  const names = [];
+  const walk = (/** @type {any[]} */ tokens) => {
+    for (const [type, value, , , children] of tokens) {
+      if (type === '>') names.push(value);
+      if (Array.isArray(children)) walk(children);
+    }
+  };
+  walk(Mustache.parse(template));
+  return names;
+}
+
+// Check 4: no partial is left over. A variant `<name>.<tag>` counts as included with `<name>`
+// (`variantPartial`, `config/locale.js`).
+test('every seed partial but the guard partials is included by a prompt or another partial', () => {
+  const texts = Object.entries(SEED_FILES)
+    .filter(([path]) => !path.startsWith('schemas/'))
+    .map(([path, text]) => ({ path, names: includes(text) }));
+  const unused = PARTIALS.filter(
+    (partial) =>
+      !partial.startsWith('guard-') &&
+      !texts.some(
+        ({ path, names }) =>
+          path !== `partials/${partial}${PARTIAL}` &&
+          names.some((name) => partial === name || partial.startsWith(`${name}.`)),
+      ),
+  );
+  assert.deepEqual(unused, []);
+});
+
+/** The fewest words of a paragraph that check 5 compares. */
+const MIN_WORDS = 12;
+
+/**
+ * The paragraphs of a seed file, each with its blanks made one space: the
+ * string values of a JSON file, and the blocks between blank lines of any
+ * other file. Only those of `MIN_WORDS` words or more.
+ * @param {string} path
+ * @param {string} text
+ * @returns {string[]}
+ */
+function paragraphsOf(path, text) {
+  /** @type {string[]} */
+  const strings = [];
+  const walk = (/** @type {unknown} */ value) => {
+    if (typeof value === 'string') strings.push(value);
+    else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
+  };
+  if (path.endsWith('.json')) walk(JSON.parse(text));
+  const blocks = path.endsWith('.json') ? strings : text.split(/\n[ \t]*\n/);
+  return blocks
+    .map((block) => block.trim().replace(/\s+/g, ' '))
+    .filter((block) => block.split(' ').length >= MIN_WORDS);
+}
+
+/**
+ * Each paragraph that two or more of `files` hold (D-410: a text that two
+ * files need is a partial), with the paths that hold it.
+ * @param {Record<string, string>} files  path → text
+ * @returns {Array<{ paragraph: string, paths: string[] }>}
+ */
+function sharedParagraphs(files) {
+  /** @type {Map<string, Set<string>>} */
+  const where = new Map();
+  for (const [path, text] of Object.entries(files)) {
+    for (const paragraph of paragraphsOf(path, text))
+      where.set(paragraph, new Set([...(where.get(paragraph) ?? []), path]));
+  }
+  return [...where]
+    .filter(([, paths]) => paths.size > 1)
+    .map(([paragraph, paths]) => ({ paragraph, paths: [...paths].sort() }));
+}
+
+// Check 5: one text, one file.
+test(`no paragraph of ${MIN_WORDS} or more words appears in two seed files`, () => {
+  assert.deepEqual(sharedParagraphs(SEED_FILES), []);
+});
+
+test('sharedParagraphs finds a paragraph in a partial and a schema string, and ignores a short one', () => {
+  const long = 'one two three four five six seven eight nine ten eleven twelve';
+  const files = {
+    'partials/a.mustache': `Intro.\n\n${long}\n\nShort shared text.\n`,
+    'schemas/b.json': JSON.stringify({ title: long.replace(/ /g, '\n  '), description: 'Short shared text.' }),
+  };
+  assert.deepEqual(sharedParagraphs(files), [{ paragraph: long, paths: ['partials/a.mustache', 'schemas/b.json'] }]);
+});
+
+// Check 7: each guard rule denies with the seed's partial.
+test('for each guard rule, the hook on a backlog with the seed partials denies with the partial', () => {
+  assert.deepEqual(
+    RULES.filter((rule) => !PARTIALS.includes(`guard-${rule}`)),
+    [],
+    'the seed has a partial for each rule',
+  );
+  const { backlogDir } = seedBacklog();
+  const view = { roost_dir: shellWord(dirname(backlogDir)), backlog_dir: shellWord(backlogDir) };
+  // An empty operator directory, so the shop's partials are the ones read.
+  const xdg = mkTempDir('bl-seed-xdg-');
+  for (const rule of RULES) {
+    const payload = JSON.stringify({ tool_name: 'Bash', cwd: backlogDir, tool_input: { command: GUARD_BREAKS[rule] } });
+    const out = withEnv({ XDG_CONFIG_HOME: xdg }, () => runHook(payload, { BL_BACKLOG_DIR: backlogDir }));
+    assert.notEqual(out, '', `${rule} denies`);
+    const { hookSpecificOutput } = JSON.parse(out);
+    assert.equal(hookSpecificOutput.permissionDecision, 'deny', rule);
+    assert.equal(
+      hookSpecificOutput.permissionDecisionReason,
+      render(SEED_FILES[`partials/guard-${rule}${PARTIAL}`], view).trim(),
+      rule,
+    );
+  }
+});

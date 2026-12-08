@@ -1,0 +1,1 @@
+Do not `cd` before a command. Give the directory to the command instead: `git -C <path> …`, `pnpm --dir <path> …`, `npm --prefix <path> …`, `rg <pattern> <path>`, or an absolute file path. A headless session cannot answer a permission prompt, and each part of a compound command must be allowed on its own, so `cd <path> && <command>` is denied.
