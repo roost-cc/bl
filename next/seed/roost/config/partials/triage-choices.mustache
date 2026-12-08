@@ -16,7 +16,7 @@ What each kind of choice does, and its `target`:
 - `create:<type>`: `bl` creates a new item of that type from the bullet, for work too large to
   carry. The `target` is a container for the new item, or `null` for an item that stands alone.
   The item types' containment rules decide the containers: in the default configuration, a
-  feature for a story, and a feature or a story for a task.
+  feature or a batch for a story, and a feature, a story or a batch for a task.
 
 `bl` ticks each bullet that it acts on, and records where the bullet went: `→ carried to <id>`,
 or the new item's id.
