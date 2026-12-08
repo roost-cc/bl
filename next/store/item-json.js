@@ -11,6 +11,7 @@
  */
 
 import { checkValue } from '../config/check.js';
+import { attributesSchema } from '../config/item-statuses.js';
 import STATE_SCHEMA from '../config/schemas/state.schema.json' with { type: 'json' };
 import { backlogText, itemDefinition } from './items.js';
 
@@ -108,6 +109,31 @@ export function readJson(ctx, item, file, check) {
 export const readState = (ctx, item) => readJson(ctx, item, STATE, checkState);
 
 /**
+ * @typedef {(id: string) => string|undefined} StatusOf
+ *   the status of the item with this printed id, as a graph check reads it
+ */
+
+/**
+ * The status reader of a graph check (`containment.check`, D-624): the
+ * `status` of the item's `state.json`, the item found by `find` and the file's
+ * text read by `read`. It gives undefined for an id that `find` gives no item
+ * for, and for a `state.json` that is missing, is not JSON or holds no text
+ * `status`: the item checks report those faults.
+ * @param {(id: string) => Item|null} find
+ * @param {(path: string) => string|null} read
+ * @returns {StatusOf}
+ */
+export function statusReader(find, read) {
+  return (id) => {
+    const item = find(id);
+    const text = item === null ? null : read(`${item.path}/${STATE}`);
+    const parsed = text === null ? null : parseJson(text);
+    const status = parsed !== null && 'value' in parsed ? /** @type {any} */ (parsed.value)?.status : undefined;
+    return typeof status === 'string' ? status : undefined;
+  };
+}
+
+/**
  * The item's `attributes.json`, checked against its type's attributes, or
  * `null` when it has none.
  * @param {StoreContext} ctx
@@ -153,22 +179,14 @@ export function checkState(state) {
 const attributeSchemas = new WeakMap();
 
 /**
- * The schema of `attributes.json` for an item definition: an object whose
- * keys are the declared attributes, each with its `schema`, and whose
- * `required` attributes must be there.
+ * The schema of `attributes.json` for an item definition
+ * (`attributesSchema` of its `attributes`), made once.
  * @param {Record<string, any>} definition
  */
-function attributesSchema(definition) {
+function attributesSchemaOf(definition) {
   let schema = attributeSchemas.get(definition);
   if (schema === undefined) {
-    /** @type {Array<{ name: string, schema: object, required?: boolean }>} */
-    const attributes = definition.attributes ?? [];
-    schema = {
-      type: 'object',
-      properties: Object.fromEntries(attributes.map((a) => [a.name, a.schema])),
-      required: attributes.filter((a) => a.required === true).map((a) => a.name),
-      additionalProperties: false,
-    };
+    schema = attributesSchema(definition.attributes ?? []);
     attributeSchemas.set(definition, schema);
   }
   return schema;
@@ -182,4 +200,4 @@ function attributesSchema(definition) {
  * @param {Record<string, any>} definition  the item definition
  * @returns {Fault[]}
  */
-export const checkAttributes = (attributes, definition) => checkValue(attributesSchema(definition), attributes);
+export const checkAttributes = (attributes, definition) => checkValue(attributesSchemaOf(definition), attributes);

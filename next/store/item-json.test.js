@@ -1,7 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { basename } from 'path';
+import { itemStatusFaults } from '../config/item-statuses.js';
 import { fixture, itemStatusLines, storeContext } from '../test/helpers/config-fixture.js';
-import { checkAttributes, checkState, jsonText, parseJson, readAttributes, readState } from './item-json.js';
+import {
+  checkAttributes,
+  checkState,
+  jsonText,
+  parseJson,
+  readAttributes,
+  readState,
+  statusReader,
+} from './item-json.js';
 import { itemDefinition, itemDir } from './items.js';
 
 const STORY = [
@@ -182,6 +192,54 @@ test('attributes.json: an undeclared key, a value that fails its schema and a mi
   assert.deepEqual(rules(checkAttributes([], definition)), ['type ']);
 });
 
+test('an attribute schema with a local $ref is a start fault, or a write accepts its value', () => {
+  const string = { type: 'string' };
+  // Each case: the attributes of story and of feature, and the paths of the start's faults.
+  const cases = [
+    ['a local $ref', [{ $defs: { n: string }, $ref: '#/$defs/n' }], [], ['story /attributes/0/schema']],
+    [
+      'a $id with a local $ref under it',
+      [{ $id: 'f145-a.json', $defs: { n: string }, $ref: '#/$defs/n' }],
+      [],
+      ['story /attributes/0/schema'],
+    ],
+    ['a $id', [{ $id: 'f145-b.json', ...string }], [], []],
+    [
+      'a $id that two attributes give',
+      [
+        { $id: 'f145-c.json', ...string },
+        { $id: 'f145-c.json', ...string },
+      ],
+      [],
+      ['story /attributes'],
+    ],
+    // A write compiles each type's attributes alone, so two types may give one $id.
+    ['a $id that two types give', [{ $id: 'f145-d.json', ...string }], [{ $id: 'f145-d.json', type: 'integer' }], []],
+    ['an unknown keyword', [{ $anchor: 'n', ...string }], [], ['story /attributes/0/schema']],
+  ];
+  for (const [what, story, feature, refused] of cases) {
+    const definition = (/** @type {string} */ dir, /** @type {object[]} */ schemas) =>
+      `dir: ${dir}\n${itemStatusLines('story')}attributes: ${JSON.stringify(schemas.map((schema, i) => ({ name: `a${i}`, schema })))}\n`;
+    const ctx = storeContext(
+      fixture({
+        'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes: { S: story, F: feature }\n',
+        'backlog/config/items/story.yaml': definition('stories', /** @type {object[]} */ (story)),
+        'backlog/config/items/feature.yaml': definition('features', /** @type {object[]} */ (feature)),
+      }),
+    );
+    const faults = itemStatusFaults(ctx.config).map(({ file, path }) => `${basename(file, '.yaml')} ${path}`);
+    assert.deepEqual(faults, refused, what);
+    for (const type of ['story', 'feature']) {
+      if (faults.some((fault) => fault.startsWith(`${type} `))) continue;
+      const attributes = itemDefinition(ctx, type).attributes ?? [];
+      const value = Object.fromEntries(
+        attributes.map((/** @type {any} */ a) => [a.name, a.schema.type === 'integer' ? 1 : 'v']),
+      );
+      assert.deepEqual(checkAttributes(value, itemDefinition(ctx, type)), [], `${what}: ${type}`);
+    }
+  }
+});
+
 test('a type that declares no attributes accepts only an empty attributes.json', () => {
   const definition = { dir: 'tasks' };
   assert.deepEqual(checkAttributes({}, definition), []);
@@ -270,4 +328,24 @@ test('jsonText writes two spaces of indent and one newline; parseJson gives a js
   assert.ok('fault' in parsed);
   assert.equal(parsed.fault.rule, 'json');
   assert.equal(parsed.fault.path, '');
+});
+
+test('statusReader gives the status of the state.json that read gives, and undefined for no item, no file or no text status', () => {
+  /** @type {Record<string, string>} path → text */
+  const files = {
+    'stories/S1-one/state.json': '{ "status": "draft", "run": "idle" }\n',
+    'stories/S2-two/state.json': '{ not json',
+    'stories/S3-three/state.json': '{ "status": 5 }\n',
+    'stories/S4-four/state.json': 'null\n',
+  };
+  const find = (/** @type {string} */ id) => {
+    const number = Number(id.slice(2));
+    const names = ['one', 'two', 'three', 'four', 'five'];
+    return number > names.length ? null : /** @type {any} */ ({ id, path: `stories/S${number}-${names[number - 1]}` });
+  };
+  const statusOf = statusReader(find, (path) => files[path] ?? null);
+  assert.deepEqual(
+    ['S-1', 'S-2', 'S-3', 'S-4', 'S-5', 'S-6'].map((id) => statusOf(id)),
+    ['draft', undefined, undefined, undefined, undefined, undefined],
+  );
 });

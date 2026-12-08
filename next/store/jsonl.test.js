@@ -8,6 +8,7 @@ import {
   checkLogItems,
   checkStatusAndLog,
   checkUsageEntry,
+  jsonlEntries,
   lastState,
   newest,
   parseJsonl,
@@ -208,14 +209,14 @@ test("usage-entry.schema.json accepts the example's entry and rejects a negative
   assert.deepEqual(rules(checkUsageEntry(noAgent)), ['required /agent']);
 });
 
-test('checkLogItems gives an item fault for each id in items that names no item, or is not an id', () => {
+test('checkLogItems gives a no-item fault for each id in items that names no item, or is not an id', () => {
   const prefixes = { S: 'story', F: 'feature' };
   const exists = (id) => id === 'S-1';
   assert.deepEqual(checkLogItems({ items: { found_by: 's1' } }, prefixes, exists), []);
   assert.deepEqual(checkLogItems({ event: 'created' }, prefixes, exists), []);
   assert.deepEqual(checkLogItems({ items: { found_by: 'S-1', blocked_by: 'S-9', other: 'Q-1' } }, prefixes, exists), [
-    { file: '', path: '/items/blocked_by', rule: 'item', message: 'no item S-9 in the backlog' },
-    { file: '', path: '/items/other', rule: 'item', message: 'no item Q-1 in the backlog' },
+    { file: '', path: '/items/blocked_by', rule: 'no-item', message: 'no item S-9 in the backlog' },
+    { file: '', path: '/items/other', rule: 'no-item', message: 'no item Q-1 in the backlog' },
   ]);
 });
 
@@ -246,11 +247,6 @@ test('readJsonl_rejects_invalid_entry', () => {
     ['log.jsonl', `${line(CREATED_S1)}{ nope\n`, /^stories\/S1-one\/log\.jsonl line 2: json: /],
     ['log.jsonl', line({ at: AT, event: 'deleted', by: 'operator' }), /log\.jsonl line 1: enum at \/event: /],
     ['log.jsonl', line({ ...EVENTS.created, at: '2026-99-99T00:00:00Z' }), /log\.jsonl line 1: format at \/at: /],
-    [
-      'log.jsonl',
-      line(CREATED_S1) + line(EVENTS.created),
-      /^stories\/S1-one\/log\.jsonl line 2: item at \/items\/found_by: no item S-1112 in the backlog$/,
-    ],
     ['usage.jsonl', line({ ...USAGE, input: -1 }), /^stories\/S1-one\/usage\.jsonl line 1: minimum at \/input: /],
     ['usage.jsonl', line(USAGE) + line({ ...USAGE, agent: '' }), /usage\.jsonl line 2: minLength at \/agent: /],
   ];
@@ -282,6 +278,22 @@ test('readJsonl gives the entries in order, [] for a missing file, and an error 
     message: /^stories\/S1-one\/usage\.jsonl line 2: json: /,
   });
   assert.deepEqual(readJsonl(ctx, item, 'missing.jsonl'), []);
+});
+
+test('readJsonl and jsonlEntries read a log line whose items name no item, and still refuse a schema fault (D-623)', () => {
+  const dangling = `${JSON.stringify(CREATED_S1)}\n${JSON.stringify(EVENTS.created)}\n`;
+  const dirs = fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n',
+    'backlog/config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}`,
+    'backlog/stories/S1-one/index.md': '# One\n',
+    'backlog/stories/S1-one/log.jsonl': dangling,
+  });
+  const ctx = storeContext(dirs);
+  const item = /** @type {import('./items.js').Item} */ (itemDir(ctx, 'S-1'));
+  assert.deepEqual(readJsonl(ctx, item, 'log.jsonl'), [CREATED_S1, EVENTS.created]);
+  assert.deepEqual(jsonlEntries('old', 'log.jsonl', dangling), [CREATED_S1, EVENTS.created]);
+  const bad = `${dangling}${JSON.stringify({ ...EVENTS.created, event: 'deleted' })}\n`;
+  assert.throws(() => jsonlEntries('old', 'log.jsonl', bad), { message: /^old line 3: enum at \/event: / });
 });
 
 test('parseJsonl numbers the lines from 1 and gives a json fault for a line that is not JSON; appendLine adds one line', () => {

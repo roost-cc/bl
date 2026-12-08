@@ -14,7 +14,7 @@ import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
 import { createItems, setGraph } from '../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
-import { faultLines, build } from '../test/helpers/flow-fixture.js';
+import { faultLines, build, buildLoaded, TASK_SUPERSEDE } from '../test/helpers/flow-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
 import { holdLock, holdLockInChild } from '../test/helpers/hold-lock.js';
@@ -25,6 +25,7 @@ import { waitUntil } from '../test/helpers/wait-until.js';
 import { childStates } from './children.js';
 import { STEPS } from './flow-set.js';
 import { recordOutcome } from './outcome.js';
+import { runChildrenFaults } from './run-children.js';
 import { runFlow } from './runner.js';
 
 /** The child program: bl-child with the catalogue `BL_CHILD_STEPS`. */
@@ -61,6 +62,7 @@ const FEATURE_FLOW = JSON.stringify({
  * The task flow: `hold` waits for an outcome; `crash` asserts a condition whose evaluation
  * throws (D-496); `linger` sets marked, then waits for an outcome at `linger`. A flow ends when
  * it sets a closed status (D-768), so `linger`'s child reaches its `until` at an open status.
+ * After the outcome, `linger` closes the child, so the parent may close (D-624).
  */
 const TASK_FLOW = [
   'flows:',
@@ -69,11 +71,13 @@ const TASK_FLOW = [
   '      hold: { from: [draft], start: hold }',
   '      crash: { from: [draft], start: crash }',
   '      linger: { from: [draft], start: mark }',
+  TASK_SUPERSEDE.entry,
   '    steps:',
+  TASK_SUPERSEDE.step,
   '      hold: { use: operator_session, success: { status: done, next: stop }, failure: { status: superseded, next: stop } }',
   '      crash: { use: assert, with: [\'int("x") == 1\'], success: { status: done, next: stop }, failure: { status: superseded, next: stop } }',
   '      mark: { use: succeed, success: { status: marked, next: linger } }',
-  '      linger: { use: operator_session, success: stop, failure: stop }',
+  '      linger: { use: operator_session, success: { status: done, next: stop }, failure: stop }',
   '',
 ].join('\n');
 
@@ -185,7 +189,8 @@ test("run_children with entry close and until done closes three implemented chil
 });
 
 test('a parent with no child of the type gives success at once and starts no process', async () => {
-  const { ctx } = await backlog([{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
+  // A closed task: the parent closes, and a parent with an open child does not (D-624).
+  const { ctx } = await backlog([{ type: 'task', state: { status: 'done', run: 'idle' } }]);
   const dir = mkTempDir('bl-run-children-');
   const starts = join(dir, 'starts');
   const program = join(dir, 'records-start.mjs');
@@ -380,6 +385,17 @@ test('run_children_fails_after_lock_release_during_classification: a child lock 
     }
     return count;
   })();
+  // Whether childStates is on the stack. A stack holds 10 frames by default; the deepest reads of
+  // childStates are further down, so the check reads the whole stack.
+  const inChildStates = () => {
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = Infinity;
+    try {
+      return new Error().stack?.includes('childStates') ?? false;
+    } finally {
+      Error.stackTraceLimit = limit;
+    }
+  };
   for (let at = 0; at < reads; at++) {
     await t.test(`released before file read ${at} of ${reads}`, async () => {
       const lock = holdLock(lockPath);
@@ -388,7 +404,7 @@ test('run_children_fails_after_lock_release_during_classification: a child lock 
       const config = {
         ...ctx.config,
         file: (/** @type {any[]} */ ...args) => {
-          if (new Error().stack?.includes('childStates') && inside++ === at) lock.release();
+          if (inChildStates() && inside++ === at) lock.release();
           return file(...args);
         },
       };
@@ -413,6 +429,49 @@ test('run_children_fails_after_lock_release_during_classification: a child lock 
       );
     });
   }
+});
+
+test('runChildrenFaults: an entry that is not an entry of the child flow, an until that is not a status, or a type with neither, is a fault at the box', () => {
+  const WITH = { type: 'story', entry: 'run', until: 'done', parallel: 1, pick: 'id' };
+  const faultsOf = (/** @type {Record<string, unknown>} */ args) => {
+    const { config, backlogDir, flowSet } = buildLoaded(
+      {
+        'flow-set.yaml': { max_box_visits: 20, gate_recheck_minutes: 15 },
+        'story.yaml': {
+          flows: {
+            story: {
+              entries: { run: { from: ['draft'], start: 'children' } },
+              steps: {
+                children: {
+                  use: 'run_children',
+                  with: args,
+                  success: { status: 'done', next: 'stop' },
+                  failure: 'stop',
+                },
+              },
+            },
+          },
+        },
+      },
+      { run_children: STEPS.run_children },
+    );
+    return runChildrenFaults({ backlogDir, config, taskLists: {} }, flowSet).map(({ path, rule, message }) => ({
+      path,
+      rule,
+      message,
+    }));
+  };
+  assert.deepEqual(faultsOf(WITH), []);
+  const path = '/flows/story/steps/children';
+  const rule = 'run_children';
+  assert.deepEqual(faultsOf({ ...WITH, entry: 'close', until: 'nowhere' }), [
+    { path, rule, message: "'close' is not an entry of the flow 'story'" },
+    { path, rule, message: "until 'nowhere' is not a status of the type 'story'" },
+  ]);
+  assert.deepEqual(faultsOf({ ...WITH, type: 'ghost' }), [
+    { path, rule, message: "the type 'ghost' has no flow, so no entry 'run'" },
+    { path, rule, message: "the type 'ghost' has no item definition, so no status 'done'" },
+  ]);
 });
 
 test('a run_children box without pick, or with parallel: 0, fails the load of the flow set', () => {

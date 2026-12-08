@@ -48,6 +48,7 @@ import { dirname, join } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { recordingFor } from '../lib/command-history.js';
 import { notStatus } from '../config/item-statuses.js';
+import { repoNames } from '../config/load.js';
 import { canonical, withLock } from '../lib/lock.js';
 import { commitPaths, TRAILER } from './commit.js';
 import { DOCUMENT, checkDocument, parseDocument } from './document.js';
@@ -71,13 +72,16 @@ import {
   jsonFile,
   jsonText,
   parseJson,
+  statusReader,
   throwFaults,
 } from './item-json.js';
 import { backlogText, idPrefixes, itemDefinition, itemDir, nextNumber, statusesOf, typeDir } from './items.js';
 import {
   LOG,
   USAGE,
+  addedLines,
   appendLine,
+  checkLogEntry,
   checkLogLine,
   checkStatusAndLog,
   checkUsageEntry,
@@ -338,20 +342,26 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  * `index.md`; one `task-list` finding for each fault of each task-list section
  * of the item's type (`ctx.taskLists`, F-144 D2) that the document has; the schema check of `state.json`, of `attributes.json` and of
  * `findings.json` (F-142 D1); a `status` finding when `state.json`'s `status`
- * is not one of the type's statuses (`statusesOf`, F-191 D3); the check of each line of `log.jsonl`, with its
- * `items` (`exists`), and of `usage.jsonl`; and the status and log rule, when
- * `state.json` and `log.jsonl` pass their checks. A file that the item does
- * not have gets no other check. `sync --commit` checks the items it commits
- * with it, their files read from disk (F-153 Decision A4). A context with no
- * `taskLists` is an error.
+ * is not one of the type's statuses (`statusesOf`, F-191 D3); a `repo` finding
+ * for each name in the `repos` attribute that `backlog.yaml` has no repo entry
+ * for (F-143); the check of each line of `log.jsonl` and of `usage.jsonl`; and
+ * the status and log rule, when `state.json` and `log.jsonl` pass their
+ * checks. The `items` ids of a `log.jsonl` line are checked (`exists`) only on
+ * the lines that `base` does not hold (`addedLines`, D-623): a store write
+ * passes the staged base, `sync --commit` the text at `HEAD`, at the item's
+ * old directory when it was renamed, and `bl-validate` `() => null`, so that
+ * every line is checked. A file that the item does not have gets no other
+ * check. `sync --commit` checks the items it commits with it, their files read
+ * from disk (F-153 Decision A4). A context with no `taskLists` is an error.
  *
  * @param {StoreContext} ctx
  * @param {Item} item
  * @param {(path: string) => string|null} read
+ * @param {(path: string) => string|null} base  the file's text before the change, or null
  * @param {(id: string) => boolean} exists  whether the item with this printed id exists
  * @returns {Finding[]}
  */
-export function checkItem(ctx, item, read, exists) {
+export function checkItem(ctx, item, read, base, exists) {
   if (typeof ctx.taskLists !== 'object' || ctx.taskLists === null) {
     throw new Error('the store context has no taskLists, the task-list sections of each type (F-144 D2)');
   }
@@ -418,7 +428,7 @@ export function checkItem(ctx, item, read, exists) {
    * (`jsonlFile`): its findings, and its entries when it is there and every
    * line passes.
    * @param {string} file
-   * @param {(entry: any) => import('../config/files.js').Fault[]} check
+   * @param {(entry: any, line: number) => import('../config/files.js').Fault[]} check
    */
   const jsonl = (file, check) => {
     const content = read(`${item.path}/${file}`);
@@ -433,7 +443,24 @@ export function checkItem(ctx, item, read, exists) {
     if (faults.length > 0 || statuses.includes(value.status)) return faults;
     return [{ file: STATE, path: '/status', rule: 'status', message: notStatus(item.type, value.status) }];
   });
-  const log = jsonl(LOG, (entry) => checkLogLine(entry, prefixes, exists));
+  const repos = repoNames(ctx.config);
+  // A name of the repos attribute that has no repo entry is a fault, beside any other fault of the file.
+  const attributes = json(ATTRIBUTES, (value) => [
+    ...checkAttributes(value, definition),
+    ...(Array.isArray(value?.repos) ? value.repos : []).flatMap(
+      (/** @type {unknown} */ name, /** @type {number} */ index) =>
+        typeof name !== 'string' || repos.includes(name)
+          ? []
+          : [{ file: ATTRIBUTES, path: `/repos/${index}`, rule: 'repo', message: `backlog.yaml has no repo ${name}` }],
+    ),
+  ]);
+  // A line that the base holds was checked when it was added (D-623).
+  const logPath = `${item.path}/${LOG}`;
+  const logText = read(logPath);
+  const added = logText === null ? new Set() : addedLines(base(logPath), logText);
+  const log = jsonl(LOG, (entry, line) =>
+    added.has(line) ? checkLogLine(entry, prefixes, exists) : checkLogEntry(entry),
+  );
   const rule =
     state.value === undefined || log.entries === undefined
       ? []
@@ -443,7 +470,7 @@ export function checkItem(ctx, item, read, exists) {
     ...documentFindings,
     ...taskListFindings,
     ...state.findings,
-    ...json(ATTRIBUTES, (value) => checkAttributes(value, definition)).findings,
+    ...attributes.findings,
     ...json(FINDINGS, checkFindings).findings,
     ...log.findings,
     ...jsonl(USAGE, checkUsageEntry).findings,
@@ -608,11 +635,18 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
     (a, b) => byId(a.id, b.id),
   );
   const read = (/** @type {string} */ path) => staged.get(path)?.text ?? backlogText(ctx, path);
+  /** @type {(path: string) => string|null} */
+  const base = (path) => {
+    const entry = staged.get(path);
+    return entry === undefined ? backlogText(ctx, path) : entry.base;
+  };
   const exists = (/** @type {string} */ id) => created.has(id) || itemDir(ctx, id) !== null;
   const graphFiles = changed.flatMap(({ graph, base, text }) => (graph === undefined ? [] : [{ graph, base, text }]));
   const ids = items.map((item) => item.id);
-  const { findings: graphFindings, touched } = checkGraphs(ctx, graphFiles, ids, exists);
-  const findings = [...items.flatMap((item) => checkItem(ctx, item, read, exists)), ...graphFindings];
+  // The closed-parent rule reads each status as the write leaves it (D-624).
+  const statusOf = statusReader((id) => findItem(ctx, created, id), read);
+  const { findings: graphFindings, touched } = checkGraphs({ ...ctx, statusOf }, graphFiles, ids, exists);
+  const findings = [...items.flatMap((item) => checkItem(ctx, item, read, base, exists)), ...graphFindings];
   if (findings.length > 0) throw new StoreCheckError(findings);
   const links = changed.filter(({ path }) =>
     lstatSync(join(ctx.backlogDir, path), { throwIfNoEntry: false })?.isSymbolicLink(),

@@ -4,7 +4,7 @@
 import { parse, stringify } from 'yaml';
 import { git, initRepo } from './git.js';
 import { fixture, itemStatusLines, load } from './config-fixture.js';
-import { UTOP, UTOP_STEPS } from './flow-fixture.js';
+import { UTOP, UTOP_STEPS, withUtopSections } from './flow-fixture.js';
 import { buildFlowSet, taskListSections } from '../../engine/flow-set.js';
 import { storeWrite } from '../../store/write.js';
 
@@ -33,11 +33,18 @@ const FILES = {
     '  - { name: dependency, engine: dependency, nodes: [feature, story, task] }',
     '',
   ].join('\n'),
-  // The uTop flow set has a batch flow, and every flow needs its type's item definition (F-191 D2).
-  'config/items/batch.yaml': `dir: batches\n${itemStatusLines('batch')}`,
-  'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}`,
-  'config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}parents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n`,
-  'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}parents:\n  - { name: parent, types: [feature, story], min: 0, max: 1 }\n`,
+  // The uTop flow set has a batch flow, and every flow needs its type's item definition (F-191 D2),
+  // with the sections that the flow names (`withUtopSections`, F-145 S-1900).
+  'config/items/batch.yaml': withUtopSections('batch', `dir: batches\n${itemStatusLines('batch')}`),
+  'config/items/feature.yaml': withUtopSections('feature', `dir: features\n${itemStatusLines('feature')}`),
+  'config/items/story.yaml': withUtopSections(
+    'story',
+    `dir: stories\n${itemStatusLines('story')}parents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n`,
+  ),
+  'config/items/task.yaml': withUtopSections(
+    'task',
+    `dir: tasks\n${itemStatusLines('task')}parents:\n  - { name: parent, types: [feature, story], min: 0, max: 1 }\n`,
+  ),
   '.gitignore': '.bl/\n',
 };
 
@@ -71,7 +78,12 @@ export const WITH_RANK = '  - { name: rank, engine: rank, nodes: [feature, story
 export function engineBacklog(flows = {}, backlogYaml = 'repos: {}\n', catalogue = UTOP_STEPS, files = {}) {
   const all = {
     ...FILES,
-    ...files,
+    ...Object.fromEntries(
+      Object.entries(files).map(([path, text]) => {
+        const name = /^config\/items\/([^/]+)\.yaml$/.exec(path)?.[1];
+        return [path, name === undefined ? text : withUtopSections(name, text)];
+      }),
+    ),
     'backlog.yaml': (files['backlog.yaml'] ?? BACKLOG_YAML) + backlogYaml,
     ...Object.fromEntries(Object.entries({ ...UTOP, ...flows }).map(([name, text]) => [`config/flows/${name}`, text])),
   };

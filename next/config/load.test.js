@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { KINDS } from './kinds.js';
-import { readPartial } from './load.js';
+import { readPartial, repoNames } from './load.js';
 import { render } from './template.js';
 import {
   BACKLOG_PATH,
@@ -288,6 +288,31 @@ test('a repo name that is not one path segment is a fault (F-143 D3)', () => {
   }
 });
 
+test('repoNames gives the names of the merged repos map in its order, and none for an empty map', () => {
+  const TOP = 'color_scheme: mocha\nlanguage: en\n';
+  const CASES = [
+    { name: 'an empty map', files: { 'backlog/backlog.yaml': `${TOP}repos: {}\n` }, names: [] },
+    {
+      name: 'the shop map',
+      files: { 'backlog/backlog.yaml': `${TOP}repos: { web: {}, utop: {} }\n` },
+      names: ['web', 'utop'],
+    },
+    {
+      name: 'an operator null deletes a repo, an operator repo comes last',
+      files: {
+        'backlog/backlog.yaml': `${TOP}repos: { web: {}, utop: {} }\n`,
+        '.config/bl/config.yaml': 'repos: { web: null, api: { path: ../api, deployable: false } }\n',
+      },
+      names: ['utop', 'api'],
+    },
+  ];
+  for (const { name, files, names } of CASES) {
+    assert.deepEqual(repoNames(load(fixture(files))), names, name);
+  }
+  // A configuration whose top level gives no map, as a test double may.
+  assert.deepEqual(repoNames(/** @type {any} */ ({ scope: () => ({}) })), [], 'no map');
+});
+
 /** A fixture `none` kind: one shop file, with a condition the schema marks `cel: bool`. */
 const FLOW = {
   name: 'flow',
@@ -545,15 +570,25 @@ test('a none kind: a CEL string that does not compile, or types to string, is a 
 test('each refused plugin_registry or language is one fault with its file and path (F-140 D2)', () => {
   const TOP = 'color_scheme: mocha\nlanguage: en\n';
   const additional = (at) => `${at}: additionalProperties: must NOT have additional properties`;
+  const unknownStage = (at, name, close) =>
+    `${additional(at)}: '${name}' is not a stage that bl calls.${close === '' ? '' : ` Did you mean ${close}?`}`;
   const rows = [
-    // An unknown bl. stage, at the top level and in a repo entry.
+    // An unknown bl. stage, at the top level and in a repo entry, names the closest stages (D-79, F-145 S-1901).
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { bl.precheckout: none } }\n`,
-      [additional('backlog.yaml: /plugin_registry/stages/bl.precheckout')],
+      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.precheckout', 'bl.precheckout', "'bl.pre-checkout'")],
     ],
     [
       `${TOP}repos: { utop: { plugin_registry: { stages: { bl.tests: none } } } }\n`,
-      [additional('backlog.yaml: /repos/utop/plugin_registry/stages/bl.tests')],
+      [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/bl.tests', 'bl.tests', "'bl.test'")],
+    ],
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { bl.lnit: none } }\n`,
+      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.lnit', 'bl.lnit', "'bl.lint'")],
+    ],
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { bl.deploy: none } }\n`,
+      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.deploy', 'bl.deploy', '')],
     ],
     // A key of plugin_registry other than the three sections.
     [

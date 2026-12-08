@@ -2,8 +2,9 @@
  * start.js — the start that `bl-next` and `bl-complete` share (F-171 D4, Decision A1).
  *
  * It finds the backlog and loads the configuration once, then runs the start
- * checks and builds the step catalogue and the flow set (F-139 D5 step 6),
- * and runs the checks of the boxes. A fault stops it with an error: a
+ * checks with the faults of the graph configuration (`graphFaults`), and
+ * builds the step catalogue and the flow set (F-139 D5 step 6), and runs the
+ * checks of the boxes. A fault stops it with an error: a
  * `ConfigurationFaults` for a configuration fault or a fault of the flow set,
  * or the error of the step that failed. Each caller prints the error in its
  * own way (`main` as D-423 says; `bl-complete` prints nothing).
@@ -17,18 +18,22 @@
 
 import { withRecorder } from '../lib/command-history.js';
 import { exitOnSignal } from '../lib/signal-exit.js';
-import { ConfigurationFaults } from '../config/check.js';
+import { attribute, ConfigurationFaults } from '../config/check.js';
 import { findBacklogRoot, operatorDir } from '../config/files.js';
 import { KINDS } from '../config/kinds.js';
 import { loadConfiguration } from '../config/load.js';
 import {
+  alertFaults,
   buildFlowSet,
   checkAgentBoxes,
   checkRankGraph,
   shopSteps,
+  stageUseFaults,
   STEPS,
   taskListSections,
 } from '../engine/flow-set.js';
+import { runChildrenFaults } from '../engine/run-children.js';
+import { graphFaults } from '../store/graphs.js';
 import { entryArgFaults, startFaults } from './dispatch.js';
 import { OPS } from './ops/index.js';
 
@@ -54,7 +59,16 @@ import { OPS } from './ops/index.js';
 export function start({ ops = OPS, steps = STEPS } = {}) {
   const backlogDir = findBacklogRoot();
   const config = loadConfiguration({ backlogDir, operatorDir: operatorDir(), kinds: KINDS });
-  const faults = startFaults(config, ops);
+  // A fault of the graph configuration stops the start, not only the first graph read (F-148 D1).
+  const graphLayers = config.layers('backlog');
+  const faults = [
+    ...startFaults(config, ops),
+    ...graphFaults({ backlogDir, config }).map((message) => ({
+      ...attribute('/graphs', graphLayers),
+      rule: 'graphs',
+      message,
+    })),
+  ];
   if (faults.length > 0) throw new ConfigurationFaults(faults, backlogDir);
   // The shop's steps are ordinary entries of the catalogue (F-140 D6). A
   // `steps.` name cannot clash with a code step's name.
@@ -63,8 +77,14 @@ export function start({ ops = OPS, steps = STEPS } = {}) {
   const taskLists = taskListSections(flowSet);
   // A rank box needs the rank graph (F-140 D8), and an agent box the names it gives (F-141 D5);
   // only the flow set says which boxes there are, and which entry options (F-152 D6).
+  // A run_children box needs an entry and a status of its child type (F-184), and a box's
+  // step a definition of each stage it calls in every repo entry (D-82). A gated.<class> alert key
+  // needs a gate entry of that class, and each language file the texts of the notify boxes (D-97, D-472).
   const boxFaults = [
+    ...alertFaults(config, flowSet),
     ...checkRankGraph({ backlogDir, config, taskLists }, flowSet),
+    ...runChildrenFaults({ backlogDir, config, taskLists }, flowSet),
+    ...stageUseFaults(config, flowSet, catalogue),
     ...checkAgentBoxes(config, flowSet),
     ...entryArgFaults(config, flowSet),
   ];

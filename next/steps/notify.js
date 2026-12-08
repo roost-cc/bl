@@ -13,11 +13,14 @@
  *   never a crash.
  * - The `notify` step is a flow box's notification. `sendAlert` is the other
  *   caller: the runner's `gated` and `ended` alerts (D10).
- * - `checkNotifications` is the start check of the routes and the language.
+ * - `checkNotifications` is the start check of the routes and the language,
+ *   and `alertFaults` the start check that needs the flow set: the
+ *   `gated.<class>` keys and the names of every language file.
  */
 
 import { attribute } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
+import ALERTS_SCHEMA from '../config/schemas/alerts.schema.json' with { type: 'json' };
 import { render } from '../config/template.js';
 import { info } from '../lib/stderr.js';
 import { runPlugin } from './plugin.js';
@@ -206,4 +209,61 @@ export function checkNotifications(config) {
         ]
       : [];
   return [...routes, ...languageFaults];
+}
+
+/**
+ * The alert kinds (D-97): the kinds whose key `alerts.yaml` requires, but `notify`, which routes
+ * the `notify` boxes, whose texts are their `template`s.
+ */
+const ALERT_KINDS = ALERTS_SCHEMA.required.filter((key) => key !== 'notify');
+
+/**
+ * The start faults of the notifications that need the flow set (F-145 S-1902):
+ *
+ *   - each `gated.<class>` key of `alerts.yaml`, the shop's or the operator's, whose class no
+ *     gate entry of the flow set gives (D-97), at the key: it is most likely a typo;
+ *   - each name that a language file of `config/templates/` lacks, in every language file
+ *     (D-472), at `/<name>` in that file. The names are the alert kinds and the `template` of
+ *     each `notify` box.
+ * @param {Configuration} config
+ * @param {import('../engine/flow-set.js').FlowSet} flowSet
+ * @returns {Fault[]}
+ */
+export function alertFaults(config, flowSet) {
+  const flows = Object.values(flowSet.flows);
+  const nodes = flows.flatMap((flow) => Object.values(flow.nodes));
+  const entries = [
+    ...flows.flatMap((flow) => Object.values(flow.statuses).flatMap(({ gate = [] }) => gate)),
+    ...nodes.flatMap((node) => [...node.gate, ...node.entryGates.flatMap(({ gate }) => gate)]),
+  ];
+  const classes = new Set(entries.flatMap((entry) => (typeof entry === 'string' ? [] : [entry.class])));
+  const alertLayers = /** @type {import('../config/layers.js').Layer[]} */ (config.layers('alerts'));
+  const unused = Object.keys(config.file('alerts') ?? {}).flatMap((key) => {
+    const gateClass = key.startsWith('gated.') ? key.slice('gated.'.length) : undefined;
+    return gateClass === undefined || classes.has(gateClass)
+      ? []
+      : [
+          {
+            ...attribute(`/${pointerToken(key)}`, alertLayers),
+            rule: 'alert',
+            message: `no gate entry has the class '${gateClass}'`,
+          },
+        ];
+  });
+  const templates = nodes.flatMap((node) =>
+    node.step === 'notify' ? [/** @type {{ template: string }} */ (node.with).template] : [],
+  );
+  const names = [...new Set([...ALERT_KINDS, ...templates])];
+  const missing = config.names('templates').flatMap((file) => {
+    const texts = /** @type {Record<string, string>} */ (config.file('templates', file));
+    const layers = /** @type {import('../config/layers.js').Layer[]} */ (config.layers('templates', file));
+    return names
+      .filter((name) => !Object.hasOwn(texts, name))
+      .map((name) => ({
+        ...attribute(`/${pointerToken(name)}`, layers),
+        rule: 'template',
+        message: `templates/${file} has no template named '${name}'`,
+      }));
+  });
+  return [...unused, ...missing];
 }

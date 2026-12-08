@@ -420,9 +420,21 @@ function notAsChecked(root, checked) {
     if (text === null) return committed === '' ? [] : [file];
     if (committed === gitOut(root, ['hash-object', `--path=${at}`, '--stdin'], stdin(text))) return [];
     if (committed === '') return [file];
-    const checkout = git(root, ['cat-file', '--filters', `HEAD:${at}`]);
-    return checkout.status === 0 && checkout.stdout === text ? [] : [file];
+    return committedText(root, file) === text ? [] : [file];
   });
+}
+
+/**
+ * The text of the backlog file `path` at `HEAD`, as git checks it out (`git
+ * cat-file --filters`), or null when `HEAD` has no such file. A link inside
+ * the backlog is read at the file it resolves to.
+ * @param {string} root
+ * @param {string} path  relative to `root`
+ * @returns {string|null}
+ */
+export function committedText(root, path) {
+  const checkout = git(root, ['cat-file', '--filters', `HEAD:${resolved(root, path)}`]);
+  return checkout.status === 0 ? checkout.stdout : null;
 }
 
 /** The options of a git child that reads `input` on its stdin. */

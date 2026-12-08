@@ -16,7 +16,9 @@ import { LOCK_FILE } from '../lib/lock.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
 import { parseDocument } from './document.js';
 import { taskList } from './task-list.js';
-import { StoreCheckError, storeWrite } from './write.js';
+import { attachEdge } from './graphs.js';
+import { backlogText } from './items.js';
+import { StoreCheckError, checkItem, storeWrite } from './write.js';
 
 const STORY = [
   'dir: stories',
@@ -842,16 +844,109 @@ test('a log line that is not JSON, an entry that fails its schema and an unknown
     (error) => {
       assert.deepEqual(findingsOf(error), [
         ['S-1', 'log.jsonl', 2, 'json', ''],
-        ['S-1', 'log.jsonl', 3, 'item', '/items/found_by'],
+        ['S-1', 'log.jsonl', 3, 'no-item', '/items/found_by'],
         ['S-2', 'log.jsonl', 2, 'required', '/by'],
         ['S-2', 'usage.jsonl', 1, 'minimum', '/input'],
       ]);
       assert.match(error.message, /S-1 log\.jsonl line 2: json: /);
-      assert.match(error.message, /S-1 log\.jsonl line 3: item at \/items\/found_by: no item S-9 in the backlog/);
+      assert.match(error.message, /S-1 log\.jsonl line 3: no-item at \/items\/found_by: no item S-9 in the backlog/);
       return true;
     },
   );
   assert.deepEqual(status(ctx), []);
+});
+
+test('a write checks the items of only the log lines it appends; checkItem with no base checks every line (D-623)', async () => {
+  const DANGLING = { ...CREATED, items: { found_by: 'S-9' } };
+  const ctx = backlog({ 'stories/S1-one/log.jsonl': line(CREATED) + line(DANGLING) });
+  await storeWrite(ctx, { message: 'm' }, (w) => {
+    w.set('S-1', 'Summary', 'Changed.');
+    w.log('S-1', { ...CREATED, items: { found_by: 'S-2' } });
+  });
+  assert.deepEqual(status(ctx), []);
+  const before = head(ctx);
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.log('S-1', { ...CREATED, items: { blocked_by: 'S-8' } })),
+    (error) => {
+      assert.deepEqual(findingsOf(error), [['S-1', 'log.jsonl', 4, 'no-item', '/items/blocked_by']]);
+      return true;
+    },
+  );
+  assert.equal(head(ctx), before);
+
+  const item = { id: 'S-1', type: 'story', number: 1, path: 'stories/S1-one' };
+  const fromDisk = (/** @type {string} */ path) => backlogText(ctx, path);
+  const exists = (/** @type {string} */ id) => ['S-1', 'S-2'].includes(id);
+  const all = checkItem(ctx, item, fromDisk, () => null, exists);
+  assert.deepEqual(
+    all.map(({ line, rule, path }) => [line, rule, path]),
+    [[2, 'no-item', '/items/found_by']],
+  );
+  assert.deepEqual(checkItem(ctx, item, fromDisk, fromDisk, exists), []);
+});
+
+test('an inserted log line is checked and an old one is not (D-623)', () => {
+  const ctx = backlog({});
+  const item = { id: 'S-1', type: 'story', number: 1, path: 'stories/S1-one' };
+  const path = `${item.path}/log.jsonl`;
+  const named = (/** @type {string} */ id) => line({ ...CREATED, items: { found_by: id } });
+  const [ok, old, other] = [line(CREATED), named('S-98'), named('S-97')];
+  // Each case: the base, the text now, and the lines whose items are checked (each names no item).
+  for (const [what, base, now, checked] of [
+    ['no base: every line', null, ok + old, [2]],
+    ['appended', ok + old, ok + old + named('S-99'), [3]],
+    ['inserted before the end', ok + old, named('S-99') + ok + old, [1]],
+    ['replaced', ok + old + other, ok + named('S-99') + other, [2]],
+    ['kept lines in another order', ok + old + other, other + ok + old, []],
+    ['a kept line and an added copy of it', ok + old, ok + old + old, [3]],
+  ]) {
+    const read = (/** @type {string} */ p) => (p === path ? now : backlogText(ctx, p));
+    const findings = checkItem(
+      ctx,
+      item,
+      read,
+      (p) => (p === path ? base : null),
+      () => false,
+    );
+    assert.deepEqual(
+      findings.filter(({ file }) => file === 'log.jsonl').map(({ line: at, rule }) => [at, rule]),
+      checked.map((at) => [at, 'no-item']),
+      what,
+    );
+  }
+});
+
+test('a write that sets a repos attribute with a name backlog.yaml has no repo entry for is refused (F-143)', async () => {
+  const ctx = backlog({
+    'backlog.yaml':
+      'color_scheme: mocha\nlanguage: en\nrepos: { web: { path: ../web, deployable: false } }\nid_prefixes:\n  S: story\n  T: task\n',
+    'config/items/story.yaml': `${STORY}  - name: repos\n    schema: { type: array, items: { type: string } }\n`,
+  });
+  await storeWrite(ctx, { message: 'm' }, (w) => w.attributes('S-1', { category: 'bug', repos: ['web'] }));
+  const before = head(ctx);
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.attributes('S-1', { category: 'bug', repos: ['web', 'api'] })),
+    (error) => {
+      assert.deepEqual(findingsOf(error), [['S-1', 'attributes.json', undefined, 'repo', '/repos/1']]);
+      assert.match(error.message, /backlog\.yaml has no repo api/);
+      return true;
+    },
+  );
+  // Another fault of the file does not hide it.
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.attributes('S-1', { category: 'nope', repos: ['api'] })),
+    (error) => {
+      assert.deepEqual(
+        findingsOf(error).map(([, , , rule, path]) => [rule, path]),
+        [
+          ['enum', '/category'],
+          ['repo', '/repos/0'],
+        ],
+      );
+      return true;
+    },
+  );
+  assert.equal(head(ctx), before);
 });
 
 test('a store write to an item file that links outside the backlog throws and leaves the target as it was', async () => {
@@ -1574,18 +1669,21 @@ const RULE_FILES = {
  * Run `write` on a backlog of RULE_FILES and `files`, and assert that it
  * throws a StoreCheckError with exactly the `expected` findings (each
  * `[item, rule]` in the containment file, or `[item, rule, file]`), writes no
- * file and makes no commit.
+ * file and makes no commit. It gives the error's message.
  * @param {Record<string, string>} files
  * @param {(w: any) => unknown} write
  * @param {Array<[string, string] | [string, string, string]>} expected
+ * @returns {Promise<string>}
  */
 async function refused(files, write, expected) {
   const ctx = backlog({ ...RULE_FILES, ...files });
   const before = head(ctx);
   const containment = () => (existsSync(join(ctx.backlogDir, CONTAINMENT)) ? read(ctx, CONTAINMENT) : null);
   const text = containment();
+  let message = '';
   await assert.rejects(storeWrite(ctx, { message: 'm' }, write), (error) => {
     assert.ok(error instanceof StoreCheckError);
+    message = error.message;
     assert.deepEqual(
       error.findings.map(({ item, file, rule }) => ({ item, file, rule })),
       expected.map(([item, rule, file = CONTAINMENT]) => ({ item, file, rule })),
@@ -1599,6 +1697,7 @@ async function refused(files, write, expected) {
   assert.equal(containment(), text);
   assert.equal(head(ctx), before);
   assert.deepEqual(status(ctx), []);
+  return message;
 }
 
 /** A write whose one operation adds `entries` to the containment graph. */
@@ -1673,6 +1772,138 @@ test('a fault in a containment entry that the write did not touch does not refus
 test('a cycle that a changed containment file already held refuses the write: it is a fault of the whole file', async () => {
   const cycle = { 'E-1': { within: 'F-1' }, 'F-1': { epic: 'E-1' } };
   await refused({ [CONTAINMENT]: jsonOf(cycle) }, contain({ 'S-1': { epics: ['E-2'] } }), [['E-1', 'cycle']]);
+});
+
+/**
+ * The files of a feature in `dir` that passes every check, with `status` in its `state.json`.
+ * @param {string} dir  backlog-relative
+ * @param {string} status
+ */
+const featureFiles = (dir, status) => ({
+  [`${dir}/index.md`]: '# Feature\n',
+  [`${dir}/state.json`]: `${JSON.stringify({ status, run: 'idle' })}\n`,
+  [`${dir}/attributes.json`]: '{}\n',
+  [`${dir}/log.jsonl`]: line(CREATED),
+});
+
+/**
+ * Files on RULE_FILES for the closed-parent rule (D-624): a feature holds any
+ * number of stories; F-1 is open (`in_progress`) and holds the open stories
+ * S-1 and S-2; F-2 is closed (`done`).
+ */
+const CLOSED_PARENT = {
+  'config/items/feature.yaml': GRAPH_FILES['config/items/feature.yaml'],
+  ...featureFiles('features/F1-one', 'in_progress'),
+  ...featureFiles('features/F2-two', 'done'),
+  [CONTAINMENT]: jsonOf({ 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-1' } }),
+};
+
+/** A state.json of `status`, idle. */
+const stateOf = (/** @type {string} */ status) => ({ status, run: 'idle' });
+
+test('a write that closes an item with open children is refused and names each open child (D-624)', async () => {
+  const message = await refused(CLOSED_PARENT, (w) => w.state('F-1', stateOf('done')), [
+    ['F-1', 'closed-parent'],
+    ['F-1', 'closed-parent'],
+  ]);
+  assert.match(
+    message,
+    /F-1 graphs\/containment\.json: closed-parent at \/S-1\/unit: the open item S-1 \(draft\) has the closed parent F-1 \(done\)/,
+  );
+  assert.match(
+    message,
+    /F-1 graphs\/containment\.json: closed-parent at \/S-2\/unit: the open item S-2 \(draft\) has the closed parent F-1 \(done\)/,
+  );
+  // With its children closed in the same write, the parent closes.
+  const ctx = backlog({ ...RULE_FILES, ...CLOSED_PARENT });
+  await storeWrite(ctx, { message: 'm' }, (w) => {
+    for (const id of ['S-1', 'S-2', 'F-1']) w.state(id, stateOf('done'));
+  });
+  assert.equal(read(ctx, 'features/F1-one/state.json'), jsonOf(stateOf('done')));
+});
+
+test('a write that opens an item under a closed parent is refused and names the parent (D-624)', async () => {
+  const files = {
+    ...CLOSED_PARENT,
+    'stories/S2-two/state.json': jsonOf(stateOf('done')),
+    [CONTAINMENT]: jsonOf({ 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-2' } }),
+  };
+  const message = await refused(files, (w) => w.state('S-2', stateOf('draft')), [['S-2', 'closed-parent']]);
+  assert.match(
+    message,
+    /S-2 graphs\/containment\.json: closed-parent at \/S-2\/unit: the open item S-2 \(draft\) has the closed parent F-2 \(done\)/,
+  );
+});
+
+test('a write that adds or moves a parent edge of an open item to a closed item is refused and names it (D-624)', async () => {
+  const files = { ...CLOSED_PARENT, [CONTAINMENT]: jsonOf({ 'S-1': { unit: 'F-1' } }) };
+  const moved = await refused(files, contain({ 'S-1': { unit: 'F-2' } }), [['S-1', 'closed-parent']]);
+  assert.match(moved, /closed-parent at \/S-1\/unit: the open item S-1 \(draft\) has the closed parent F-2 \(done\)/);
+  const added = await refused(files, contain({ 'S-2': { unit: 'F-2' } }), [['S-2', 'closed-parent']]);
+  assert.match(added, /the open item S-2 \(draft\) has the closed parent F-2 \(done\)/);
+  // A new item takes its type's initial status, an open one.
+  const create = (w) => {
+    const id = w.create('story', 'Three', { state: DRAFT, attributes: { category: 'bug' }, by: 'operator' });
+    w.graph('containment', (g) => ({ ...g, [id]: { unit: 'F-2' } }));
+  };
+  await refused(files, create, [['S-3', 'closed-parent']]);
+});
+
+test('a closed item under a closed parent passes, and a write to it succeeds (D-624)', async () => {
+  const FORCE = {
+    at: AT,
+    event: 'force',
+    path: '/status',
+    from: 'draft',
+    to: 'done',
+    status: 'done',
+    by: 'operator',
+    note: 'x',
+  };
+  // The edge from the closed S-2 to the closed F-2 is there already.
+  const ctx = backlog({
+    ...RULE_FILES,
+    ...CLOSED_PARENT,
+    'stories/S2-two/state.json': jsonOf(stateOf('done')),
+    [CONTAINMENT]: jsonOf({ 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-2' } }),
+  });
+  await storeWrite(ctx, { message: 'n' }, (w) => w.log('S-2', FORCE));
+  assert.equal(read(ctx, 'stories/S2-two/log.jsonl'), line(CREATED) + line(FORCE));
+  assert.deepEqual(status(ctx), []);
+});
+
+test('a write that adds an edge from a closed child to a closed parent is refused (D-624)', async () => {
+  // S-2 is closed. Each case: the containment file on disk, and the write.
+  const cases = [
+    ['add an edge', { 'S-1': { unit: 'F-1' } }, contain({ 'S-2': { unit: 'F-2' } })],
+    ['move an edge', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-1' } }, contain({ 'S-2': { unit: 'F-2' } })],
+    [
+      'attach a closed item',
+      { 'S-1': { unit: 'F-1' } },
+      (/** @type {any} */ w, /** @type {any} */ ctx) => attachEdge(ctx, w, 'S-2', 'F-2'),
+    ],
+  ];
+  for (const [what, onDisk, write] of cases) {
+    const files = {
+      ...CLOSED_PARENT,
+      'stories/S2-two/state.json': jsonOf(stateOf('done')),
+      [CONTAINMENT]: jsonOf(onDisk),
+    };
+    const ctx = backlog({ ...RULE_FILES, ...files });
+    const before = head(ctx);
+    await assert.rejects(
+      storeWrite(ctx, { message: 'm' }, (w) => /** @type {any} */ (write)(w, ctx)),
+      (error) => {
+        assert.deepEqual(findingsOf(error), [
+          ['S-2', 'graphs/containment.json', undefined, 'closed-parent', '/S-2/unit'],
+        ]);
+        assert.match(String(error.message), /the edge from S-2 to the closed item F-2 \(done\) is new/);
+        return true;
+      },
+      what,
+    );
+    assert.equal(head(ctx), before, what);
+  }
 });
 
 const DEPENDENCY = 'graphs/dependency.json';

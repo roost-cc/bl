@@ -480,7 +480,10 @@ test('prepare crashes with a message on each fault of the repo, its remote or it
   const noBase = await prepareBacklog();
   await assert.rejects(runPrepare(noBase, { base: 'nope' }), /^Error: web: git fetch origin nope: .*nope/s);
 
-  const unknown = await prepareBacklog({ story: ['nope'] });
+  // A write refuses the unknown repo name (F-143), so a hand edit puts it there.
+  const unknown = await prepareBacklog();
+  const attributes = join(unknown.ctx.backlogDir, existingItem(unknown.ctx, unknown.id).path, 'attributes.json');
+  writeFileSync(attributes, '{ "repos": ["nope"] }\n');
   await assert.rejects(runPrepare(unknown), { message: 'backlog.yaml has no repo entry nope under repos' });
 
   const plain = await prepareBacklog({ repos: [], plain: ['docs'], story: ['docs'] });

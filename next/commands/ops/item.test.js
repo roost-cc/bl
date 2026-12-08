@@ -107,7 +107,10 @@ test('bl-next item: an unknown section lists the sections, a number past the las
   const ctx = await backlog();
   await item(ctx, ['set', 'S-1', 'Acceptance Criteria', CRITERIA]);
   const before = head(ctx);
-  const unknown = { message: 'unknown section "Plan": the type\'s sections are Summary, Acceptance Criteria, Notes' };
+  const unknown = {
+    message:
+      'unknown section "Plan": the type\'s sections are Summary, Acceptance Criteria, Notes, Deferred, Escalation',
+  };
   await assert.rejects(item(ctx, ['set', 'S-1', 'Plan', 'x']), unknown);
   await assert.rejects(item(ctx, ['get', 'S-1', 'Plan']), unknown);
   const past = { message: 'no checkbox 4 in section "Acceptance Criteria": it has 3 checkbox(es)' };
@@ -123,8 +126,13 @@ test('bl-next item describe gives one record per section definition; an unknown 
     { type: 'story', name: 'Summary', purpose: 'What the story does.', required: true, text: 'Summary' },
     { type: 'story', name: 'Acceptance Criteria', required: true, text: 'Acceptance Criteria' },
     { type: 'story', name: 'Notes', initial: 'None.', text: 'Notes' },
+    // The sections that the uTop story flow names (`withUtopSections`, F-145 S-1900).
+    { type: 'story', name: 'Deferred', text: 'Deferred' },
+    { type: 'story', name: 'Escalation', text: 'Escalation' },
   ]);
-  assert.deepEqual(await item(ctx, ['describe', 'task']), []);
+  assert.deepEqual(await item(ctx, ['describe', 'task']), [
+    { type: 'task', name: 'Task List', initial: '- [ ] `true`', text: 'Task List' },
+  ]);
   await assert.rejects(item(ctx, ['describe', 'epic']), {
     message: "'epic' is not an item type; the item types are feature, story, task",
   });
@@ -352,8 +360,8 @@ test('bl-next item prints only the text of each read through the view, nothing f
   assert.equal(await blNext(['set', 'S-1', 'Acceptance Criteria', '- [ ] one\n- [ ] two']), '');
   assert.equal(await blNext(['get', 'S-1', 'Acceptance Criteria']), '[1] - [ ] one\n[2] - [ ] two\n');
   assert.equal(await blNext(['get', 'S-1', 'Acceptance Criteria', '2']), '- [ ] two\n');
-  assert.equal(await blNext(['sections', 'S-1']), 'Summary\nAcceptance Criteria\nNotes\n');
-  assert.equal(await blNext(['describe', 'story']), 'Summary\nAcceptance Criteria\nNotes\n');
+  assert.equal(await blNext(['sections', 'S-1']), 'Summary\nAcceptance Criteria\nNotes\nDeferred\nEscalation\n');
+  assert.equal(await blNext(['describe', 'story']), 'Summary\nAcceptance Criteria\nNotes\nDeferred\nEscalation\n');
   assert.equal(await blNext(['search', 'two']), 'S-1  Acceptance Criteria  - [ ] two\n');
   const help = await blNext(['get', '--help']);
   assert.match(help, /^usage: bl-next item get \[-h\] \[--raw\] \[--json\] id section \[N\]\n/);

@@ -18,7 +18,8 @@
  *   `apply` throws when it cannot make its writes.
  *
  * `checkAgentBoxes` (`agent.js`) reports `lacks`, `schemaFaults` and `faults`
- * at start. The `agent` step calls `apply` after a session gives a valid
+ * at start, and `categoryFaults`: a category literal in a condition that no
+ * findings schema gives (D-112). The `agent` step calls `apply` after a session gives a valid
  * result, and commits its writes at once through `ctx.commit` (Decision A3).
  *
  * The kind `findings` adds a review pass's findings to the work unit's
@@ -45,6 +46,7 @@
  * step read.
  */
 
+import { categoryLiterals } from '../config/cel.js';
 import { tokensOf } from '../config/check.js';
 import { oneLine } from '../lib/follow.js';
 import { DEFERRED, OPEN, readFindings } from '../store/findings.js';
@@ -191,6 +193,80 @@ const FINDING = '/properties/findings/items/properties';
 
 /** The `category` enum of a `findings` schema: its order is the hierarchy (D-112). */
 const CATEGORY = `${FINDING}/category/enum`;
+
+/**
+ * The category enum of the outcome schema `schema` of a `result: findings` box, or none when it
+ * has no such enum (`lacks` reports that).
+ * @param {Record<string, unknown>} schema
+ * @returns {string[]}
+ */
+export function categoriesOf(schema) {
+  const values = valueAt(schema, CATEGORY);
+  return Array.isArray(values) ? values.filter((value) => typeof value === 'string') : [];
+}
+
+/**
+ * The types whose items can share a work unit with an item of `type` (items.md, "Work types and
+ * work units"; `workUnit`): `type`, and, when it is in `work_types`, each work type that a parent
+ * slot of one of them names, or whose parent slot names one of them, at any depth. An item's
+ * `findings` are its work unit's, so the `result: findings` boxes of these types' flows write
+ * them.
+ * @param {import('../config/load.js').Configuration} config
+ * @param {string} type
+ * @returns {string[]}
+ */
+function unitTypes(config, type) {
+  /** @type {string[]} */
+  const workTypes = config.scope(null).work_types ?? [];
+  if (!workTypes.includes(type)) return [type];
+  const parentsOf = (/** @type {string} */ t) =>
+    /** @type {Array<{ types: string[] }>} */ (config.file('items', `${t}.yaml`)?.parents ?? []).flatMap(
+      (slot) => slot.types,
+    );
+  const found = new Set([type]);
+  for (const t of found) {
+    for (const u of workTypes) if (parentsOf(t).includes(u) || parentsOf(u).includes(t)) found.add(u);
+  }
+  return [...found];
+}
+
+/**
+ * The start faults of the category literals (D-112): each string literal that a condition of
+ * the flow set compares with a finding's category (`categoryLiterals`) and that the findings it
+ * reads cannot hold, so a misspelled category cannot make a gate pass. The findings of an item
+ * of type `T` can hold the categories of the outcome schemas of the `result: findings` boxes of
+ * the flows of the types that share its work unit (`unitTypes`): the boxes that compare
+ * categories (an `assert` box, a post-condition of `fix`) are not the boxes that record the
+ * findings. `T` is the flow's type for the item's own findings, the child type for a child's,
+ * and any type for the findings of another value. Each fault is at the box or status gate, once.
+ * @param {import('../config/load.js').Configuration} config
+ * @param {ReadonlyMap<string, ReadonlySet<string>>} categories  each type → the categories of its flow's
+ *   `result: findings` boxes
+ * @param {FlowSet} flowSet
+ * @returns {import('../config/files.js').Fault[]}
+ */
+export function categoryFaults(config, categories, flowSet) {
+  const of = (/** @type {string[]} */ types) => new Set(types.flatMap((t) => [...(categories.get(t) ?? [])]));
+  const any = of([...categories.keys()]);
+  /** @type {Map<string, import('../config/files.js').Fault>} */
+  const faults = new Map();
+  for (const [type, flow] of Object.entries(flowSet.flows)) {
+    for (const { source, what, ast } of flow.conditions) {
+      for (const { literal, owner } of categoryLiterals(ast)) {
+        const types = owner === undefined ? null : unitTypes(config, owner ?? type);
+        if ((types === null ? any : of(types)).has(literal)) continue;
+        // Another type's schema may give the literal, so the message says whose schemas were read.
+        const schemas =
+          types === null
+            ? 'a result: findings schema'
+            : 'a result: findings schema of a type that shares the work unit';
+        const message = `${what} compares f.category with '${literal}', which no category enum of ${schemas} gives`;
+        faults.set(`${source.file}\0${source.path}\0${message}`, { ...source, rule: 'category', message });
+      }
+    }
+  }
+  return [...faults.values()];
+}
 
 /**
  * The `change.md` block of the findings `added` of the round `round` at the

@@ -846,13 +846,13 @@ test("runFlow_gives_step_evaluate: ctx.evaluate evaluates over the box's record 
       seen.push(await step.evaluate(`item("${id}").status`));
       return 'success';
     },
-    implement: (/** @type {any} */ step) => step.evaluate('item_valid()'),
+    implement: (/** @type {any} */ step) => step.evaluate('worktree_unchanged()'),
   });
   const crash = await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue }).catch((e) => e);
   // item() of the running item reads the status the invocation reached, as a gate's does.
   assert.deepEqual(seen, [true, 'refined']);
   assert.ok(crash instanceof FlowCrash);
-  assert.equal(crash.message, 'implement: item_valid(): not bound: item_valid');
+  assert.equal(crash.message, 'implement: worktree_unchanged(): worktree_unchanged() is a post-condition');
 });
 
 test('a shop predicate in a status gate passes or fails the gate by its exit status, and exit 127 is a FlowCrash that names the expression', async () => {

@@ -355,6 +355,7 @@ function isRepoTop(repo_path) {
 /** @type {Step} */
 export const prepare = Object.freeze({
   outcomes: Object.freeze(/** @type {const} */ (['success'])),
+  stages: Object.freeze(['bl.pre-checkout', 'bl.post-checkout']),
   // A box with no with: gets null (flow-set.js).
   with: {
     type: ['object', 'null'],

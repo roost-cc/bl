@@ -23,9 +23,11 @@ export const ALERTS_PATH = 'backlog/config/alerts.yaml';
 
 /**
  * The smallest language file, `config/templates/en.yaml`: `bl-next`'s start
- * check needs a template file for the backlog's `language: en` (F-140 D9).
+ * check needs a template file for the backlog's `language: en` (F-140 D9),
+ * with a text for each alert kind (D-472, F-145 S-1902). A flow set with
+ * `notify` boxes needs their templates too, as uTop's `templates/en.yaml` has.
  */
-export const TEMPLATES = '{}\n';
+export const TEMPLATES = "gated: '{{item_id}} is held'\nended: '{{item_id}}: bl ended'\n";
 
 /** The path of the shop's English language file under a fixture home. */
 export const TEMPLATES_PATH = 'backlog/config/templates/en.yaml';
@@ -95,6 +97,29 @@ export function itemStatusLines(type) {
   const { initial, statuses, properties } = parse(fixtureText(`items/${type}.yaml`));
   return stringify({ initial, statuses, properties });
 }
+
+/**
+ * The section names of the uTop item type `type`, from its copy in `next/test/fixtures/items/`,
+ * as YAML lines: each section with its `name` alone, so no section is required and none has an
+ * initial text, but `TASK_LIST`. The uTop flow set names some of them, which the flow set checks
+ * (F-145 S-1900), so a test's item definition for the uTop flows adds them.
+ * @param {'story'|'feature'|'batch'|'task'} type
+ * @returns {string}
+ */
+export function itemSectionLines(type) {
+  const { sections } = parse(fixtureText(`items/${type}.yaml`));
+  return stringify({
+    sections: sections.map((/** @type {{ name: string }} */ { name }) =>
+      name === TASK_LIST.name ? TASK_LIST : { name },
+    ),
+  });
+}
+
+/**
+ * The uTop task's task list section, whose list the store checks (F-144 D2): its initial text is
+ * a list of one item, so a test's new task passes that check.
+ */
+export const TASK_LIST = Object.freeze({ name: 'Task List', initial: '- [ ] `true`' });
 
 /**
  * The statuses of a test's item type that uTop does not have (an epic, a

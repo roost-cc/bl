@@ -3,9 +3,207 @@
 // are in engine/agent-step.test.js, and the start check in steps/agent.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answersBlock, findingsBlock, lacks, newFindings, RESULT_KINDS } from './results.js';
+import { buildLoaded, step, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
+import {
+  answersBlock,
+  categoriesOf,
+  categoryFaults,
+  findingsBlock,
+  lacks,
+  newFindings,
+  RESULT_KINDS,
+} from './results.js';
 
 const CATEGORIES = ['Must fix', 'Should fix', 'Nit'];
+
+test('categoriesOf gives the category enum of a findings schema, through a local $ref, and none without one', () => {
+  const findings = (/** @type {unknown} */ category) => ({
+    type: 'object',
+    properties: { findings: { type: 'array', items: { type: 'object', properties: { category } } } },
+  });
+  assert.deepEqual(categoriesOf(findings({ enum: CATEGORIES })), CATEGORIES);
+  assert.deepEqual(
+    categoriesOf({ ...findings({ $ref: '#/$defs/Category' }), $defs: { Category: { enum: ['Bug'] } } }),
+    ['Bug'],
+  );
+  assert.deepEqual(categoriesOf(findings({ type: 'string' })), []);
+});
+
+test('categoryFaults: a literal compared with f.category that no findings schema gives is a fault at its box, once (D-112, F-145 S-1900)', () => {
+  // The uTop flow set compares "Must fix" and "Should fix" in fix's post-condition.
+  const { config, flowSet: utop } = buildLoaded(UTOP, UTOP_STEPS);
+  const each = (/** @type {string[]} */ categories) =>
+    new Map(Object.keys(utop.flows).map((type) => [type, new Set(categories)]));
+  assert.deepEqual(categoryFaults(config, each(CATEGORIES), utop), []);
+  const missing = categoryFaults(config, each(['Must fix', 'Nit']), utop);
+  assert.ok(missing.length > 0);
+  assert.deepEqual(
+    [...new Set(missing.map(({ rule, message }) => `${rule}: ${message}`))],
+    [
+      "category: a post-condition compares f.category with 'Should fix', which no category enum of a result: findings schema of a type that shares the work unit gives",
+    ],
+  );
+  // A gate and the CEL of a with, in each form of comparison.
+  const { config: storyConfig, flowSet: set } = buildLoaded(
+    {
+      'flow-set.yaml': { max_box_visits: 20, gate_recheck_minutes: 15 },
+      'story.yaml': {
+        flows: {
+          story: {
+            entries: { run: { from: ['draft'], start: 'check' } },
+            steps: {
+              check: {
+                use: 'assert',
+                with: ['!findings.exists(f, "Nits" == f.category || f.category != "Nit")'],
+                success: { status: 'done', next: 'stop' },
+                failure: 'stop',
+              },
+            },
+          },
+        },
+      },
+      'gates.yaml': { step_gates: { assert: ['findings.all(f, f.category in ["Nit", "Bug"])'] } },
+    },
+    { assert: step({ type: 'array', items: { type: 'string', cel: 'bool' } }) },
+  );
+  const at = '/flows/story/steps/check';
+  assert.deepEqual(
+    categoryFaults(storyConfig, new Map([['story', new Set(['Nit'])]]), set).map(({ path, message }) => ({
+      path,
+      message,
+    })),
+    [
+      {
+        path: at,
+        message:
+          "a gate compares f.category with 'Bug', which no category enum of a result: findings schema of a type that shares the work unit gives",
+      },
+      {
+        path: at,
+        message:
+          "the with compares f.category with 'Nits', which no category enum of a result: findings schema of a type that shares the work unit gives",
+      },
+    ],
+  );
+});
+
+/**
+ * A flow set of a story flow and a feature flow, each with one `assert` box whose `with` holds
+ * `story` or `feature` (CEL conditions), and its configuration.
+ * @param {{ story?: string[], feature?: string[] }} conditions
+ */
+function assertFlows({ story = [], feature = [] }) {
+  const flow = (/** @type {string[]} */ checks) => ({
+    entries: { run: { from: ['draft'], start: 'check' } },
+    steps: { check: { use: 'assert', with: checks, success: { status: 'done', next: 'stop' }, failure: 'stop' } },
+  });
+  return buildLoaded(
+    {
+      'flow-set.yaml': { max_box_visits: 20, gate_recheck_minutes: 15 },
+      'story.yaml': { flows: { story: flow(story) } },
+      'feature.yaml': { flows: { feature: flow(feature) } },
+    },
+    { assert: step({ type: 'array', items: { type: 'string', cel: 'bool' } }) },
+  );
+}
+
+/** The literals of `categoryFaults` (each fault's message names one). */
+const literalsOf = (/** @type {Array<{ message: string }>} */ faults) =>
+  faults.map(({ message }) => /'([^']*)'/.exec(message)?.[1]);
+
+test('a condition over an attribute named category is no category fault', () => {
+  const { config, flowSet } = assertFlows({
+    story: [
+      'attributes.category == "ops"',
+      'record.attributes.category == "ops"',
+      'record.attributes["category"] in ["ops"]',
+      'children("task").exists(c, c.attributes.category == "ops")',
+      // The findings in each form of the field: these are category faults.
+      'findings.exists(f, f["category"] == "Bug")',
+      'record.findings.exists(f, f.category == "Blocker")',
+    ],
+  });
+  const faults = categoryFaults(config, new Map([['story', new Set(['Nit'])]]), flowSet);
+  assert.deepEqual(literalsOf(faults), ['Bug', 'Blocker']);
+});
+
+test("a category of another type's findings schema is a fault", () => {
+  const { config, flowSet } = assertFlows({
+    story: ['findings.exists(f, f.category == "Blocker")', 'findings.exists(f, f.category == "Nit")'],
+    feature: [
+      'children("story").exists(c, c.findings.exists(f, f.category == "Blocker"))',
+      'children("story").exists(c, c.findings.exists(f, f.category == "Nit"))',
+      'findings.exists(f, f.category == "Nit")',
+      // The findings of a value that is no child: any type's categories.
+      'item("S-1").findings.exists(f, f.category == "Nit")',
+    ],
+  });
+  const categories = new Map([
+    ['story', new Set(['Nit'])],
+    ['feature', new Set(['Blocker'])],
+  ]);
+  const faults = categoryFaults(config, categories, flowSet);
+  assert.deepEqual(
+    faults.map(({ path }, i) => `${path} ${literalsOf(faults)[i]}`),
+    ['/flows/feature/steps/check Blocker', '/flows/feature/steps/check Nit', '/flows/story/steps/check Blocker'],
+  );
+  // The message says whose schemas were read: the feature's schema gives Blocker.
+  assert.match(
+    faults[2].message,
+    /'Blocker', which no category enum of a result: findings schema of a type that shares the work unit gives$/,
+  );
+  const other = categoryFaults(
+    config,
+    categories,
+    assertFlows({ story: ['item("S-1").findings.exists(f, f.category == "Bug")'] }).flowSet,
+  );
+  assert.match(other[0].message, /'Bug', which no category enum of a result: findings schema gives$/);
+  // A story in a feature reads the feature's findings (its work unit), which the feature's boxes write.
+  const shared = {
+    ...config,
+    scope: (/** @type {string|null} */ name) =>
+      name === null ? { ...config.scope(null), work_types: ['feature', 'story'] } : config.scope(name),
+    file: (/** @type {string} */ kind, /** @type {string} */ name) =>
+      kind === 'items' && name === 'story.yaml'
+        ? { ...config.file(kind, name), parents: [{ name: 'unit', types: ['feature'], min: 0, max: 1 }] }
+        : config.file(kind, name),
+  };
+  assert.deepEqual(literalsOf(categoryFaults(shared, categories, flowSet)), []);
+});
+
+test('a category literal over filtered or indexed findings is checked, and a reused child variable takes its own type', () => {
+  const categories = new Map([
+    ['story', new Set(['Nit'])],
+    ['feature', new Set(['Blocker'])],
+  ]);
+  // Each condition of the feature flow, and the literals that are faults in it.
+  const cases = [
+    ['findings.filter(f, f.state == "open").exists(g, g.category == "Misspelled")', ['Misspelled']],
+    ['record.findings.filter(f, true).all(g, g.category != "Misspelled")', ['Misspelled']],
+    ['findings.size() == 0 || findings[0].category == "Misspelled"', ['Misspelled']],
+    ['findings.filter(f, true)[0]["category"] == "Misspelled"', ['Misspelled']],
+    ['findings.exists(f, [f].exists(g, g.category == "Misspelled"))', ['Misspelled']],
+    ['findings.exists(f, f.category == "Blocker")', []],
+    // One variable name for two child types: each takes the type of its own list.
+    [
+      'children("feature").all(c, c.findings.all(f, f.category != "Blocker")) && children("story").all(c, c.findings.all(f, f.category != "Nit"))',
+      [],
+    ],
+    [
+      'children("feature").all(c, c.findings.all(f, f.category != "Nit")) && children("story").all(c, c.findings.all(f, f.category != "Blocker"))',
+      ['Nit', 'Blocker'],
+    ],
+    // A filtered or indexed children list keeps its type.
+    ['children("story").filter(c, c.closed).all(d, d.findings.all(f, f.category != "Blocker"))', ['Blocker']],
+    ['children("story")[0].findings.exists(f, f.category == "Blocker")', ['Blocker']],
+    // A variable of a list of other values hides `findings`: its category is no finding's.
+    ['attributes.tags.exists(findings, findings.exists(f, f.category == "x"))', []],
+  ];
+  for (const [condition, want] of cases) {
+    const { config, flowSet } = assertFlows({ feature: [/** @type {string} */ (condition)] });
+    assert.deepEqual(literalsOf(categoryFaults(config, categories, flowSet)), want, String(condition));
+  }
+});
 
 /**
  * Each kind: the array it reads, and each field of its items with a subschema

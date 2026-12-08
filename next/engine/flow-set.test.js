@@ -30,7 +30,7 @@ test('the uTop flow set gives a flat flow per item type, with box paths and retu
 
   const story = set.flows.story;
   // The item definition gives initial, the statuses and the properties (F-191 D2).
-  assert.deepEqual(Object.keys(story).sort(), ['entries', 'nodes', 'source', 'statuses']);
+  assert.deepEqual(Object.keys(story).sort(), ['conditions', 'entries', 'nodes', 'source', 'statuses']);
   const verify = story.nodes['deliver/self_check/self_review/self_verify'];
   assert.equal(verify.kind, 'step');
   assert.equal(verify.step, 'agent');
@@ -867,6 +867,79 @@ test('taskListSections gives each type the sections its run_task_list nodes name
       },
     },
   };
-  const set = build(files, { ...BASE_STEPS, run_task_list: step(SECTION) });
+  const task = `${statusItem(['draft'], ['done'])}sections:\n  - name: Steps\n  - name: Checks\n`;
+  const set = build(files, { ...BASE_STEPS, run_task_list: step(SECTION) }, { 'task.yaml': task });
   assert.deepEqual(taskListSections(set), { task: ['Steps', 'Checks'] });
+});
+
+test('a section that a with.section, a sections["X"] or a signed("X", …) names, and the type does not define, is a fault at the box or the status gate (F-145 S-1900)', () => {
+  const SECTION = { type: 'object', properties: { section: { type: 'string' } } };
+  const ASSERT = { type: 'array', items: { type: 'string', cel: 'bool' } };
+  const files = {
+    ...BASE,
+    'task.yaml': {
+      flows: {
+        task: {
+          statuses: { done: { gate: ['sections["Notes"] == "None."', 'sections["Missing"] == ""'] } },
+          entries: { run: { from: ['draft'], start: 'list' } },
+          steps: {
+            list: { use: 'run_task_list', with: { section: 'Steps' }, success: 'check', failure: 'stop' },
+            check: {
+              use: 'assert',
+              with: ['signed("Plan", "eng") && record.sections["Steps"] != ""'],
+              after: ['sections["Notes"] != ""'],
+              success: { status: 'done', next: 'stop' },
+              failure: 'stop',
+            },
+          },
+        },
+      },
+    },
+  };
+  const catalogue = { ...BASE_STEPS, run_task_list: step(SECTION), assert: step(ASSERT) };
+  const task = (/** @type {string[]} */ sections) =>
+    `${statusItem(['draft'], ['done'])}sections:\n${sections.map((name) => `  - name: ${name}\n`).join('')}`;
+  assert.doesNotThrow(() => build(files, catalogue, { 'task.yaml': task(['Steps', 'Notes', 'Plan', 'Missing']) }));
+  assert.deepEqual(faultLines(files, catalogue, { 'task.yaml': task(['Notes']) }), [
+    "config/flows/task.yaml: /flows/task/statuses/done/gate: section: the gate of the status 'done' names the section 'Missing', which the type 'task' does not define",
+    "config/flows/task.yaml: /flows/task/steps/check: section: the with names the section 'Plan', which the type 'task' does not define",
+    "config/flows/task.yaml: /flows/task/steps/check: section: the with names the section 'Steps', which the type 'task' does not define",
+    "config/flows/task.yaml: /flows/task/steps/list: section: with.section names the section 'Steps', which the type 'task' does not define",
+  ]);
+});
+
+test('a checkboxes or dot-form section name that the type lacks is a section fault', () => {
+  // Each form names its own section; a child's sections are another type's, and no fault here.
+  const forms = {
+    A: 'checkboxes["A"].all(c, c.checked)',
+    B: 'record.checkboxes["B"].all(c, c.checked)',
+    C: 'sections.C == ""',
+    D: 'has(sections.D)',
+    E: '"E" in sections',
+    F: 'record.sections.F == ""',
+    G: '"G" in record.checkboxes',
+    H: 'record["sections"]["H"] == ""',
+  };
+  const files = {
+    ...BASE,
+    'task.yaml': {
+      flows: {
+        task: {
+          statuses: {
+            done: { gate: [...Object.values(forms), 'children("task").all(c, c.sections["Other"] == "")'] },
+          },
+          entries: { run: { from: ['draft'], start: 'end' } },
+          steps: { end: { use: 'succeed', success: { status: 'done', next: 'stop' } } },
+        },
+      },
+    },
+  };
+  const task = `${statusItem(['draft'], ['done'])}sections:\n  - name: Notes\n`;
+  assert.deepEqual(
+    faultLines(files, { ...BASE_STEPS, ...OPTION_STEPS }, { 'task.yaml': task }),
+    Object.keys(forms).map(
+      (name) =>
+        `config/flows/task.yaml: /flows/task/statuses/done/gate: section: the gate of the status 'done' names the section '${name}', which the type 'task' does not define`,
+    ),
+  );
 });

@@ -27,7 +27,8 @@ import {
   workUnit,
 } from './graphs.js';
 import { printedId } from './ids.js';
-import { statusesOf } from './items.js';
+import { statusReader } from './item-json.js';
+import { backlogText, itemDir, statusesOf } from './items.js';
 import { record } from './record.js';
 import { storeWrite } from './write.js';
 
@@ -41,7 +42,8 @@ const GRAPHS = [
 
 /**
  * A store context on a backlog with the types story and feature, the graphs
- * `graphsYaml` and `files`.
+ * `graphsYaml` and `files`, and the statuses on disk for the graph check
+ * (`statusReader`).
  * @param {string} [graphsYaml]  the `graphs` and `work_types` lines of backlog.yaml
  * @param {Record<string, string>} [files]  path under the backlog → text
  */
@@ -53,7 +55,12 @@ function context(graphsYaml = GRAPHS, files = {}) {
     ...files,
   };
   const dirs = fixture(Object.fromEntries(Object.entries(all).map(([path, text]) => [`backlog/${path}`, text])));
-  return storeContext(dirs);
+  const ctx = storeContext(dirs);
+  const statusOf = statusReader(
+    (id) => itemDir(ctx, id),
+    (path) => backlogText(ctx, path),
+  );
+  return { ...ctx, statusOf };
 }
 
 /**
@@ -262,6 +269,27 @@ test("checkGraphs runs the engine's kind rule on a changed file, and its per-ite
     checkGraphs(ctx, [], ['S-1'], exists).findings.map(({ item, file, rule }) => [item, file, rule]),
     [['S-1', 'graphs/containment.json', 'slot']],
   );
+});
+
+test('checkGraphs with the statuses on disk gives closed-parent to an open item of ids under a closed parent (D-624)', () => {
+  const state = (/** @type {string} */ status) => `${JSON.stringify({ status, run: 'idle' })}\n`;
+  const ctx = context(GRAPHS, {
+    'graphs/containment.json': '{ "S-1": { "unit": "F-1" }, "S-2": { "unit": "F-1" } }',
+    'stories/S1-one/state.json': state('draft'),
+    'stories/S2-two/state.json': state('done'),
+    'features/F1-one/state.json': state('done'),
+  });
+  // Every id, as the whole-graph pass of bl-validate gives them: the open S-1 only.
+  assert.deepEqual(
+    checkGraphs(ctx, [], ['S-1', 'S-2', 'F-1'], exists).findings.map(({ item, file, rule, message }) => [
+      item,
+      file,
+      rule,
+      message,
+    ]),
+    [['S-1', 'graphs/containment.json', 'closed-parent', 'the open item S-1 (draft) has the closed parent F-1 (done)']],
+  );
+  assert.deepEqual(checkGraphs(ctx, [], ['S-2'], exists).findings, []);
 });
 
 /**

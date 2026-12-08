@@ -316,31 +316,202 @@ export function* celNodes(ast) {
   yield* celNodes(node.args);
 }
 
-/** @type {(node: any) => boolean} the variable `status` */
-const isStatus = (node) => node?.op === 'id' && node.args === 'status';
 /** @type {(node: any) => boolean} a string literal */
 const isString = (node) => node?.op === 'value' && typeof node.args === 'string';
+/** @type {(node: any, name: string) => boolean} the variable `name` */
+const isId = (node, name) => node?.op === 'id' && node.args === name;
 
 /**
- * The string literals that `ast` compares `status` with: `status == "x"`,
- * `"x" != status` and `status in ["x", "y"]`, anywhere in the expression.
+ * The value and the name of a field that `node` reads, `x.name` or `x["name"]`, else undefined.
+ * @param {any} node
+ * @returns {{ object: any, name: string } | undefined}
+ */
+function fieldOf(node) {
+  if (node?.op === '.' && typeof node.args?.[1] === 'string') return { object: node.args[0], name: node.args[1] };
+  if (node?.op === '[]' && isString(node.args?.[1])) return { object: node.args[0], name: node.args[1].args };
+  return undefined;
+}
+
+/**
+ * What a node of a condition is, for the literal checks: the item itself (`record`), a list of
+ * findings or one finding, a list of children or one child. `owner` is null for the item's own,
+ * the type for a child's or a `children("<type>")` list's, and undefined for any other value's
+ * findings.
+ * @typedef {{ kind: 'item'|'findings'|'finding'|'children'|'child', owner: string|null|undefined }} Denoted
+ * @typedef {Map<string, Denoted|undefined>} Scope
+ *   each variable of a comprehension around a node → what it is bound to, or undefined when it
+ *   is none of `Denoted`; a variable hides the item's field of its name
+ */
+
+/** The CEL macros that bind a variable to each element of a list (cel-spec, "Macros"). */
+const COMPREHENSIONS = new Set(['all', 'exists', 'exists_one', 'filter', 'map']);
+
+/**
+ * What `node` is in `scope` (`Denoted`), or undefined: a variable by the scope, else `record` the
+ * item and `findings` its findings; `x.findings` the findings of an item or a child `x` (of any
+ * other value, findings of no known owner); `children("<type>")` its list; a list `filter`ed the
+ * same list; an index into a list one element; and a list literal of findings or of children
+ * of one owner, as `[f]`, that list.
+ * @param {any} node
+ * @param {Scope} scope
+ * @returns {Denoted|undefined}
+ */
+function denote(node, scope) {
+  if (node?.op === 'id') {
+    if (scope.has(node.args)) return scope.get(node.args);
+    if (node.args === 'record') return { kind: 'item', owner: null };
+    return node.args === 'findings' ? { kind: 'findings', owner: null } : undefined;
+  }
+  const field = fieldOf(node);
+  if (field !== undefined) {
+    if (field.name !== 'findings') return undefined;
+    const of = denote(field.object, scope);
+    return { kind: 'findings', owner: of?.kind === 'item' || of?.kind === 'child' ? of.owner : undefined };
+  }
+  const args = Array.isArray(node?.args) ? node.args : [];
+  if (node?.op === 'call' && args[0] === 'children' && isString(args[1]?.[0])) {
+    return { kind: 'children', owner: args[1][0].args };
+  }
+  if (node?.op === 'rcall' && args[0] === 'filter') return denote(args[1], scope);
+  if (node?.op === '[]') return elementOf(denote(args[0], scope));
+  if (node?.op === 'list') {
+    const [first, ...rest] = args.map((element) => denote(element, scope));
+    const kind = first?.kind === 'finding' ? 'findings' : first?.kind === 'child' ? 'children' : undefined;
+    if (kind !== undefined && rest.every((other) => other?.kind === first?.kind && other?.owner === first?.owner)) {
+      return { kind, owner: first?.owner };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * What one element of the list `list` is: a finding of a findings list, a child of a children list.
+ * @param {Denoted|undefined} list
+ * @returns {Denoted|undefined}
+ */
+function elementOf(list) {
+  if (list?.kind === 'findings') return { kind: 'finding', owner: list.owner };
+  return list?.kind === 'children' ? { kind: 'child', owner: list.owner } : undefined;
+}
+
+/**
+ * Each node of `ast`, as `celNodes` walks it, with the scope it is in: the body of a
+ * comprehension (`list.exists(v, body)` and the other `COMPREHENSIONS`) binds `v` to an element
+ * of `list` (`elementOf`).
+ * @param {unknown} ast
+ * @param {Scope} [scope]
+ * @returns {Generator<{ node: CelNode, scope: Scope }>}
+ */
+function* scoped(ast, scope = new Map()) {
+  if (Array.isArray(ast)) {
+    for (const node of ast) yield* scoped(node, scope);
+    return;
+  }
+  if (ast === null || typeof ast !== 'object') return;
+  const node = /** @type {CelNode} */ (ast);
+  yield { node, scope };
+  const [macro, list, [variable, ...body] = []] = node.op === 'rcall' ? /** @type {any[]} */ (node.args) : [];
+  if (!COMPREHENSIONS.has(macro) || variable?.op !== 'id') {
+    yield* scoped(node.args, scope);
+    return;
+  }
+  yield* scoped(list, scope);
+  yield* scoped(body, new Map([...scope, [variable.args, elementOf(denote(list, scope))]]));
+}
+
+/**
+ * Whether `node` is the item's own field `name` in `scope`: the variable `name` when no
+ * comprehension variable hides it, or the field `name` of the item (`record`), in either form
+ * (`fieldOf`).
+ * @param {any} node
+ * @param {string} name
+ * @param {Scope} scope
+ */
+function isOwn(node, name, scope) {
+  const field = fieldOf(node);
+  if (field !== undefined) return field.name === name && denote(field.object, scope)?.kind === 'item';
+  return isId(node, name) && !scope.has(name);
+}
+
+/** @type {(node: any, scope: Scope) => boolean} a map of the item's sections: `sections` or `checkboxes`, or the same of `record` */
+const isSectionMap = (node, scope) => isOwn(node, 'sections', scope) || isOwn(node, 'checkboxes', scope);
+
+/**
+ * The string literals that `ast` compares a subject with: `s == "x"`, `"x" != s` and
+ * `s in ["x", "y"]`, anywhere in the expression. `subjectOf` gives a node's subject in its scope,
+ * or undefined for a node that is none.
+ * @template S
+ * @param {unknown} ast
+ * @param {(node: any, scope: Scope) => S|undefined} subjectOf
+ * @returns {Generator<{ literal: string, subject: S }>}
+ */
+function* comparedLiterals(ast, subjectOf) {
+  for (const { node, scope } of scoped(ast)) {
+    const [a, b] = Array.isArray(node.args) ? node.args : [];
+    const pairs =
+      node.op === '==' || node.op === '!='
+        ? [
+            [a, b],
+            [b, a],
+          ]
+        : [];
+    for (const [x, y] of pairs) {
+      const subject = subjectOf(x, scope);
+      if (subject !== undefined && isString(y)) yield { literal: y.args, subject };
+    }
+    const subject = node.op === 'in' && b?.op === 'list' ? subjectOf(a, scope) : undefined;
+    if (subject !== undefined) for (const item of b.args) if (isString(item)) yield { literal: item.args, subject };
+  }
+}
+
+/**
+ * The string literals that `ast` compares the item's `status` with: `status`, `record.status` or
+ * `record["status"]` (`isOwn`, `comparedLiterals`).
  * @param {unknown} ast
  * @returns {Generator<string>}
  */
 export function* statusLiterals(ast) {
-  for (const node of celNodes(ast)) {
-    const [a, b] = Array.isArray(node.args) ? node.args : [];
-    if (node.op === '==' || node.op === '!=') {
-      for (const [x, y] of [
-        [a, b],
-        [b, a],
-      ]) {
-        if (isStatus(x) && isString(y)) yield y.args;
-      }
-    }
-    if (node.op === 'in' && isStatus(a) && b?.op === 'list') {
-      for (const item of b.args) if (isString(item)) yield item.args;
-    }
+  for (const { literal } of comparedLiterals(ast, (node, scope) => isOwn(node, 'status', scope) || undefined)) {
+    yield literal;
+  }
+}
+
+/**
+ * The string literals that `ast` compares the category of a finding with (D-112), each with the
+ * owner of the findings: the field `category`, in either form (`fieldOf`), of a node that is one
+ * finding (`denote`): the variable of a comprehension over a list of findings, a filtered one
+ * included, or an index into one, as `findings[0]`. `owner` is null for the item's own `findings`
+ * or `record.findings`, the type of a child for the findings of a child of `children("<type>")`,
+ * a filtered one included, and undefined for the findings of any other value. A field named
+ * `category` of another value, such as `attributes.category`, is no finding's category.
+ * @param {unknown} ast
+ * @returns {Generator<{ literal: string, owner: string|null|undefined }>}
+ */
+export function* categoryLiterals(ast) {
+  const findingOf = (/** @type {any} */ node, /** @type {Scope} */ scope) => {
+    const field = fieldOf(node);
+    const of = field?.name === 'category' ? denote(field.object, scope) : undefined;
+    return of?.kind === 'finding' ? of : undefined;
+  };
+  for (const { literal, subject } of comparedLiterals(ast, findingOf)) yield { literal, owner: subject.owner };
+}
+
+/**
+ * The section names that `ast` gives as string literals (items.md, "Sections named in
+ * configuration"), anywhere in the expression: a field of a map of the item's own sections
+ * (`isSectionMap`: `sections` or `checkboxes`, or the same of `record`, when no comprehension
+ * variable hides it) in either form, `sections["X"]` or `sections.X` (so `has(sections.X)` too),
+ * the left side of `"X" in sections`, and the first argument of `signed("X", …)`.
+ * @param {unknown} ast
+ * @returns {Generator<string>}
+ */
+export function* sectionLiterals(ast) {
+  for (const { node, scope } of scoped(ast)) {
+    const args = Array.isArray(node.args) ? node.args : [];
+    const field = fieldOf(node);
+    if (field !== undefined && isSectionMap(field.object, scope)) yield field.name;
+    if (node.op === 'in' && isString(args[0]) && isSectionMap(args[1], scope)) yield args[0].args;
+    if (node.op === 'call' && args[0] === 'signed' && isString(args[1]?.[0])) yield args[1][0].args;
   }
 }
 

@@ -250,10 +250,12 @@ test('triage with open Deferred bullets goes to at_terminal; with no terminal it
   const state = JSON.parse(readFileSync(join(ctx.backlogDir, itemDir(ctx, 'F-1').path, 'state.json'), 'utf8'));
   assert.deepEqual(state, { status: 'merged', run: 'idle', next: 'triage_resolution' });
 
-  // The resume runs in a child under a pseudo-terminal: the interactive session needs one.
+  // The resume runs in a child under a pseudo-terminal: the interactive session needs one. The
+  // resolution changes the proposed container to none: F-1 closes after triage, and a feature
+  // with an open story does not close (D-624).
   const resolutions =
     "result: { outcome: success, resolutions: [{ bullet: 1, choice: drop, target: null, title: null, reason: 'short' }, " +
-    "{ bullet: 2, choice: 'create:story', target: F-1, title: 'Offer a dark theme', reason: 'a story of its own' }] }";
+    "{ bullet: 2, choice: 'create:story', target: null, title: 'Offer a dark theme', reason: 'a story of its own' }] }";
   const resultFile = join(mkTempDir('bl-triage-'), 'result.json');
   // The proposals of triage reach triage_resolution's prompt through the change document.
   const script = scriptOf([['^Settle the triage of F-1[^]*- 2: add a dark theme → create:story F-1', [resolutions]]]);

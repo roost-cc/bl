@@ -54,3 +54,16 @@ properties:
     "config/items/story.yaml: /properties/started: property: compares status with 'working' is not a status of the item type 'story'",
   ]);
 });
+
+test('an attribute schema that the value checker does not compile is one fault at its schema, at load (F-145 S-1902)', () => {
+  const story = `dir: stories
+${itemStatusLines('story')}attributes:
+  - { name: owner, schema: { type: string } }
+  - { name: when, schema: { type: string, format: no-such-format } }
+  - { name: size, schema: { type: integer, minimum: two } }
+`;
+  const found = lines(story);
+  assert.equal(found.length, 2, found.join('\n'));
+  assert.match(found[0], /^config\/items\/story\.yaml: \/attributes\/1\/schema: schema: .*no-such-format/);
+  assert.match(found[1], /^config\/items\/story\.yaml: \/attributes\/2\/schema: schema: .*minimum/);
+});

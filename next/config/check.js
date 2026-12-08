@@ -18,7 +18,9 @@
 
 import Ajv2020, { _ } from 'ajv/dist/2020.js';
 import { isAbsolute, relative, sep } from 'path';
+import { didYouMean, suggest } from '../lib/suggest.js';
 import { isMapping, pointerToken } from './files.js';
+import BACKLOG_SCHEMA from './schemas/backlog.schema.json' with { type: 'json' };
 import FINDINGS_SCHEMA from './schemas/findings.schema.json' with { type: 'json' };
 import STATE_SCHEMA from './schemas/state.schema.json' with { type: 'json' };
 
@@ -90,6 +92,25 @@ function errorPath(error) {
     error.params.propertyName ??
     error.propertyName;
   return property === undefined ? error.instancePath : `${error.instancePath}/${pointerToken(property)}`;
+}
+
+/** The stage names that `bl` calls (steps.md, D-80): the `bl.` keys of the `Stages` schema. */
+const STAGE_NAMES = Object.keys(BACKLOG_SCHEMA.$defs.Stages.properties);
+
+/**
+ * The message of an ajv error. An unknown `bl.` name under `plugin_registry.stages`
+ * also names the closest stage names that `bl` calls (steps.md, "Stage names", D-79).
+ */
+function errorMessage(error) {
+  const message = error.message ?? '';
+  const name = error.params.additionalProperty;
+  const unknownStage =
+    error.keyword === 'additionalProperties' &&
+    error.instancePath.endsWith('/plugin_registry/stages') &&
+    name?.startsWith('bl.');
+  return unknownStage
+    ? `${message}: '${name}' is not a stage that bl calls.${didYouMean(suggest(name, STAGE_NAMES))}`
+    : message;
 }
 
 /**
@@ -264,7 +285,7 @@ export function shapeChecker(shipped = []) {
         const faults = (validate.errors ?? []).map((error) => ({
           ...attribute(errorPath(error), layers),
           rule: error.keyword,
-          message: error.message ?? '',
+          message: errorMessage(error),
         }));
         const cel = recorded.map(({ path, expr, type }) => ({ ...attribute(path, layers), expr, type }));
         return { faults, cel };
@@ -273,9 +294,12 @@ export function shapeChecker(shipped = []) {
   };
 }
 
+/** The schemas that the shape checker of `checkValue` knows from the start. */
+const VALUE_SCHEMAS = [STATE_SCHEMA, FINDINGS_SCHEMA];
+
 /** The shape checker of `checkValue`, made at its first call, and each schema it compiled. */
 let valueChecker;
-/** @type {WeakMap<object, ReturnType<ReturnType<typeof shapeChecker>['compile']>>} */
+/** @type {WeakMap<object, ReturnType<typeof compiledValue>>} */
 const compiledValues = new WeakMap();
 
 /**
@@ -286,7 +310,8 @@ const compiledValues = new WeakMap();
  * compile (strict mode refuses an unknown format or keyword, it is no valid
  * JSON Schema, or a `$ref` does not resolve) gives every value one fault with
  * the rule `schema` and ajv's message: an attribute's `schema` comes from the
- * shop's item definition, and the configuration load does not compile it.
+ * shop's item definition, and the start check gives the same message
+ * (`schemaErrors`, `itemStatusFaults`).
  * The checker knows `state.schema.json` and `findings.schema.json` from the
  * start, so the record schema's `$ref`s to them resolve (F-148 D7, F-142 D1).
  * @param {Record<string, unknown>} schema
@@ -304,18 +329,47 @@ export const checkValue = (schema, value) => checkMarked(schema, value).faults;
  * @returns {{ faults: Fault[], cel: CelString[] }}
  */
 export function checkMarked(schema, value) {
-  valueChecker ??= shapeChecker([STATE_SCHEMA, FINDINGS_SCHEMA]);
-  let check = compiledValues.get(schema);
-  if (check === undefined) {
+  return compiledValue(schema).check(value, [{ file: '', pointer: '', patch: value }]);
+}
+
+/**
+ * The check of `schema` for `checkMarked`, compiled at the first call.
+ * @param {Record<string, unknown>} schema
+ * @returns {{ check: ReturnType<ReturnType<typeof shapeChecker>['compile']> }}
+ */
+function compiledValue(schema) {
+  valueChecker ??= shapeChecker(VALUE_SCHEMAS);
+  let compiled = compiledValues.get(schema);
+  if (compiled === undefined) {
     try {
-      check = valueChecker.compile(schema);
+      compiled = { check: valueChecker.compile(schema) };
     } catch (e) {
       const faults = [{ file: '', path: '', rule: 'schema', message: /** @type {Error} */ (e).message }];
-      check = () => ({ faults, cel: [] });
+      compiled = { check: () => ({ faults, cel: [] }) };
     }
-    compiledValues.set(schema, check);
+    compiledValues.set(schema, compiled);
   }
-  return check(value, [{ file: '', pointer: '', patch: value }]);
+  return compiled;
+}
+
+/**
+ * For each schema of `schemas`, the message of the error when a checker set up as the value
+ * checker's (`checkValue`) does not compile it, else undefined: the load's check of each
+ * attribute's `schema` (F-145 S-1902). The schemas are compiled in one new checker, so the value
+ * checker, which a write uses, compiles none of them.
+ * @param {object[]} schemas
+ * @returns {Array<string|undefined>}
+ */
+export function schemaErrors(schemas) {
+  const checker = shapeChecker(VALUE_SCHEMAS);
+  return schemas.map((schema) => {
+    try {
+      checker.compile(/** @type {Record<string, unknown>} */ (schema));
+      return undefined;
+    } catch (e) {
+      return /** @type {Error} */ (e).message;
+    }
+  });
 }
 
 /**

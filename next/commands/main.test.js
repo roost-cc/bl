@@ -852,6 +852,8 @@ test("the op context's taskLists gives each type the sections that its run_task_
   const files = {
     ...shopFiles(`{ use: run_task_list, with: { section: Task List }, success: again, failure: stop }`),
     'backlog/config/commands.yaml': `${FIXTURE_COMMANDS}task-lists:\n  op: task_lists\n  help: list the task lists\n`,
+    // The story defines the section that its run_task_list boxes name (F-145 S-1900).
+    'backlog/config/items/story.yaml': `${STORY_ITEM['backlog/config/items/story.yaml']}sections:\n  - name: Task List\n`,
   };
   files['backlog/config/flows/story.yaml'] +=
     '      again: { use: run_task_list, with: { section: Task List }, success: stop, failure: stop }\n';
@@ -921,6 +923,23 @@ test('bl-next exits 1 on a rank box when backlog.yaml has no graph of the engine
   const ranked = await runBlNext({ ...files, 'backlog/backlog.yaml': `${BACKLOG}${graphs}` }, { argv: ['--help'] });
   assert.equal(ranked.stderr, '');
   assert.equal(ranked.status, 0);
+});
+
+test('bl-next exits 1 at start on a second graph of one engine, before any graph read (F-145 S-1900)', async () => {
+  const graphs =
+    'id_prefixes: { S: story }\ngraphs:\n  - { name: order, engine: rank, nodes: [story] }\n' +
+    '  - { name: again, engine: rank, nodes: [story] }\n';
+  const { status, stdout, stderr } = await runBlNext(
+    { 'backlog/backlog.yaml': `${BACKLOG}${graphs}`, ...STORY_ITEM },
+    { argv: ['--help'] },
+  );
+  assert.equal(
+    stderr,
+    'backlog.yaml: /graphs: graphs: the graphs order and again have the same engine, rank; each graph needs its own\n' +
+      DOES_NOT_LOAD,
+  );
+  assert.equal(status, 1);
+  assert.equal(stdout, '');
 });
 
 // ---------------------------------------------------------------------------

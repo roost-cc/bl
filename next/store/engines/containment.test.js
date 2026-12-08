@@ -20,8 +20,11 @@ import {
  * A store context with the types story, feature and epic. A story has a
  * `unit` slot of one feature and an `epics` slot of up to two epics; a
  * feature holds at most two stories; an epic needs one feature in `within`.
+ * `statusOf` gives the status of each id in `statuses`, and no status for
+ * any other.
+ * @param {Record<string, string>} [statuses]  id → status
  */
-function context() {
+function context(statuses = {}) {
   const files = {
     'backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n  F: feature\n  E: epic\n',
     'config/items/story.yaml': [
@@ -36,7 +39,7 @@ function context() {
     'config/items/epic.yaml': `dir: epics\n${OPEN_CLOSED_LINES}parents:\n  - { name: within, types: [feature], min: 1, max: 1 }\n`,
   };
   const dirs = fixture(Object.fromEntries(Object.entries(files).map(([path, text]) => [`backlog/${path}`, text])));
-  return storeContext(dirs);
+  return { ...storeContext(dirs), statusOf: (/** @type {string} */ id) => statuses[id] };
 }
 
 test('the schema takes a child with id slots and list slots, and refuses other shapes', () => {
@@ -156,6 +159,44 @@ test('check counts a child with no entry as holding no parent, against each slot
   ]);
   assert.deepEqual(check({ 'E-1': { within: 'F-1' } }, ['E-1'], ctx), []);
   assert.deepEqual(check(empty, ['S-1'], ctx), []);
+});
+
+test('check gives closed-parent to an open child of a closed parent, from the child or else from the parent', () => {
+  const value = { 'S-1': { unit: 'F-1', epics: ['E-1'] }, 'S-2': { unit: 'F-1' }, 'E-1': { within: 'F-2' } };
+  const faults = (/** @type {Record<string, string>} */ statuses, /** @type {string[]} */ ids) =>
+    check(value, ids, context(statuses))
+      .filter((fault) => fault.rule === 'closed-parent')
+      .map((fault) => [fault.item, fault.path, fault.message]);
+  const all = { 'S-1': 'draft', 'S-2': 'draft', 'E-1': 'open', 'F-1': 'draft', 'F-2': 'draft' };
+  // An open child of a closed parent, from the child.
+  assert.deepEqual(faults({ ...all, 'F-1': 'done' }, ['S-1']), [
+    ['S-1', '/S-1/unit', 'the open item S-1 (draft) has the closed parent F-1 (done)'],
+  ]);
+  // A closed parent with open children: one fault for each, from the parent.
+  assert.deepEqual(faults({ ...all, 'F-1': 'done' }, ['F-1']), [
+    ['F-1', '/S-1/unit', 'the open item S-1 (draft) has the closed parent F-1 (done)'],
+    ['F-1', '/S-2/unit', 'the open item S-2 (draft) has the closed parent F-1 (done)'],
+  ]);
+  // Each edge once when ids hold the child and the parent, as a whole-graph pass gives them.
+  assert.deepEqual(faults({ ...all, 'F-1': 'done' }, ['S-1', 'S-2', 'F-1', 'E-1', 'F-2']), [
+    ['S-1', '/S-1/unit', 'the open item S-1 (draft) has the closed parent F-1 (done)'],
+    ['S-2', '/S-2/unit', 'the open item S-2 (draft) has the closed parent F-1 (done)'],
+  ]);
+  // A list slot, and an item of a type with other statuses.
+  assert.deepEqual(faults({ ...all, 'E-1': 'closed', 'F-2': 'superseded' }, ['S-1', 'E-1']), [
+    ['S-1', '/S-1/epics', 'the open item S-1 (draft) has the closed parent E-1 (closed)'],
+  ]);
+  // A closed child of a closed parent, open children of an open parent, and a status that no item gives.
+  assert.deepEqual(faults({ ...all, 'S-1': 'done', 'S-2': 'superseded', 'F-1': 'done' }, ['S-1', 'S-2', 'F-1']), []);
+  assert.deepEqual(faults(all, ['S-1', 'S-2', 'F-1', 'E-1', 'F-2']), []);
+  assert.deepEqual(faults({ 'F-1': 'done', 'S-1': 'no-such-status' }, ['S-1', 'S-2', 'F-1']), []);
+  // An edge whose child and parent are both outside ids.
+  assert.deepEqual(faults({ ...all, 'F-1': 'done' }, ['E-1']), []);
+});
+
+test('check without a statusOf is an error', () => {
+  const { statusOf: _, ...ctx } = context();
+  assert.throws(() => check({}, [], /** @type {any} */ (ctx)), /^Error: the graph check's context has no statusOf/);
 });
 
 test('check gives the rules only to the entries of ids, and leaves a parent that is no printed id to the runner', () => {

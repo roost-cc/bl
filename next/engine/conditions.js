@@ -35,8 +35,10 @@
  *     A shop predicate runs its top-level plugin with `runPredicate`, in the
  *     backlog root, with the item's command view plus `args`: `0`, `1`, … to
  *     the call's arguments as plain JSON (`fromCelValue`; F-140 D7, Decision
- *     A6). Every other function throws `not bound: <name>` (`UNBOUND`) until
- *     the feature that builds it binds it.
+ *     A6). `item_valid()` is true when `bl-validate`'s pass over the item
+ *     finds nothing (`itemFindings`), and `graph_valid()` when its pass over
+ *     the graphs finds nothing (`graphFindings`; F-145). A function that no
+ *     feature binds yet throws `not bound: <name>` (`UNBOUND`).
  *
  * An evaluation that throws is an error whose message names the expression
  * (D-496): an absent key or an unbound function never counts as false.
@@ -58,6 +60,7 @@ import { backlogText, existingItem, itemDefinition, itemDir, printedType, status
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
 import { currentText, newestSignatures } from '../store/signatures.js';
+import { graphFindings, itemFindings } from '../store/validate.js';
 import { readRunState } from './run-state.js';
 
 /**
@@ -221,6 +224,8 @@ export function bindConditions(ctx, id, { tty, current, asOf, repos = [], snapsh
         .filter((child) => printedType(ctx, child) === type)
         .map((child) => itemRecord(ctx, child, current)),
     has_terminal: () => hasTerminal(tty),
+    item_valid: () => itemFindings(ctx, [id]).length === 0,
+    graph_valid: () => graphFindings(ctx).length === 0,
     signed: (section, principal) => {
       const item = existingItem(ctx, id);
       // The pair's newest signature entry (undefined for none) and its current text (null when it is not current).
