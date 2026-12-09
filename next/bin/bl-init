@@ -1,0 +1,13 @@
+#!/usr/bin/env node
+/**
+ * bl-init — copy a seed pattern of `next/seed/` into a directory (F-193,
+ * Design, "`bl-init`").
+ *
+ * It calls `init` of `commands/init.js`, so `bin/` imports only `commands/`
+ * (F-135 D3).
+ */
+
+import { fileURLToPath } from 'url';
+import { init } from '../commands/init.js';
+
+process.exitCode = init(process.argv.slice(2), { seedRoot: fileURLToPath(new URL('../seed/', import.meta.url)) });

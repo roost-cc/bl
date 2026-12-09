@@ -5,7 +5,9 @@
 // `%A`, and git then writes the backlog file; config/operator-file.js (F-157
 // D4) replaces a file of the operator's directory; commands/ops/report.js
 // (F-174 D6) writes the report page under `reports/`, which is gitignored output
-// and not backlog data. An import counts in every form the layer rule reads
+// and not backlog data; commands/init.js (F-193, "`bl-init`") copies a seed
+// pattern into a directory that is not a backlog yet, with no configuration to
+// start a store write on. An import counts in every form the layer rule reads
 // (`fileImports`), and a symlink counts as the file it points to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,6 +27,7 @@ const ALLOWED = [
   join('commands', 'merge-driver.js'),
   join('config', 'operator-file.js'),
   join('commands', 'ops', 'report.js'),
+  join('commands', 'init.js'),
 ];
 
 /**
