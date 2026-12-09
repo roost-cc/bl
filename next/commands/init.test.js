@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { parse, stringify } from 'yaml';
 import { checkValue } from '../config/check.js';
 import { _hooks } from '../lib/atomic-write.js';
+import { faultLines, fixture, itemStatusLines, load } from '../test/helpers/config-fixture.js';
 import { initRepo } from '../test/helpers/git.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -23,6 +24,9 @@ const BL_INIT = fileURLToPath(new URL('../bin/bl-init', import.meta.url));
 
 /** The bundled seeds' directory. */
 const SEED_DIR = fileURLToPath(new URL('../seed/', import.meta.url));
+
+/** A `backlog.yaml` for an item definition's load. */
+const ITEM_BACKLOG = 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n';
 
 /** The fixture seed `small`: path → text. */
 const SMALL = {
@@ -494,6 +498,20 @@ test('rejectConflictingSeedPathsBeforeWrite', async (t) => {
       assert.equal(result.stderr, stderr, argv);
       assert.deepEqual(readdirSync(dir), [], argv);
     }
+  }
+});
+
+test('seed and item directory paths share one relative path rule', () => {
+  const rejected = ['', '.', '..', '../b', 'a/../b', 'a/..', './a', 'a/./b', '/a', 'a/', 'a//b', 'a\\b', '\\a'];
+  const accepted = ['a', 'a/b', '.a', 'a..b', 'a/.b/c'];
+  for (const [path, ok] of [...rejected.map((p) => [p, false]), ...accepted.map((p) => [p, true])]) {
+    const dirs = fixture({
+      'backlog/backlog.yaml': ITEM_BACKLOG,
+      'backlog/config/items/story.yaml': `dir: ${JSON.stringify(path)}\n${itemStatusLines('story')}`,
+    });
+    if (ok) assert.equal(load(dirs).file('items', 'story.yaml').dir, path);
+    else assert.match(faultLines(dirs).join('\n'), /^config\/items\/story\.yaml: \/dir: pattern: /, `dir ${path}`);
+    assert.equal(checkValue(SEED_SCHEMA, { files: [path] }).length === 0, ok, `seed file ${JSON.stringify(path)}`);
   }
 });
 
