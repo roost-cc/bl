@@ -111,6 +111,31 @@ for (const name of ['story-run', 'feature-story', 'feature-workon', 'workon', ..
   });
 }
 
+// Every code-writing prompt that carries the DRY rule but not the side-change
+// guide gives one instruction for a library gap too: escalate it. A prompt
+// that sends a fix in another repo to a new story (`bl new <C-id>`) states the
+// exception. (`bl side` for a bug in another repo is the bug rule, and stays.)
+for (const name of [
+  'workon-review',
+  'feature-workon-review',
+  'feature-fix-tests',
+  'feature-fix-self-review',
+  'merge-resolve',
+]) {
+  test(`${name} gives one instruction for a library gap`, () => {
+    const text = prose(name);
+    if (/`bl new <C-id>/.test(text)) assert.match(text, /A library gap is the exception/, name);
+  });
+}
+
+test('workon-review gives one instruction for a library gap', () => {
+  const text = prose('workon-review');
+  assert.match(text, /`bl new <C-id> --depends-on S-7`/);
+  assert.match(text, /A library gap is the exception: .* Do not make a story for it: escalate it/);
+  assert.match(text, /such as a library gap, a capability that the library lacks/);
+  assert.doesNotMatch(text, /such as a library change/);
+});
+
 test('feature-self-review checks simplicity', () => {
   assert.match(prose('feature-self-review'), /\*\*Simplicity\.\*\* Look for code the criteria do not need/);
 });
