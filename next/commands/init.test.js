@@ -6,8 +6,20 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'fs';
+import { spawnSync } from 'child_process';
+import fs, {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'fs';
 import { createServer } from 'http';
+import { syncBuiltinESMExports } from 'module';
 import { dirname, join, relative } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { parse, stringify } from 'yaml';
@@ -432,11 +444,17 @@ test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA, a
   }
 });
 
-test('bl-init rejects listed paths whose resolved file leaves the seed directory', async () => {
+test('bl-init rejects external listed paths before reading', { timeout: 30_000 }, async () => {
   const { base, seedRoot, registry } = setup();
   const outside = join(base, 'outside');
   mkdirSync(outside);
   writeFileSync(join(outside, 'secret'), 'secret\n');
+  // A FIFO blocks a read until a writer opens it, so reading one would hang the test.
+  mkfifo(join(outside, 'fifo'));
+  writeSeed(join(seedRoot, 'fifo-link'), { m: 'm\n' }, { seed: { files: ['m', 'linked'] } });
+  symlinkSync(join(outside, 'fifo'), join(seedRoot, 'fifo-link', 'linked'));
+  writeSeed(join(seedRoot, 'fifo-inside'), { m: 'm\n' }, { seed: { files: ['m', 'fifo'] } });
+  mkfifo(join(seedRoot, 'fifo-inside', 'fifo'));
   writeSeed(join(seedRoot, 'file-link'), { m: 'm\n' }, { seed: { files: ['m', 'linked'] } });
   symlinkSync(join(outside, 'secret'), join(seedRoot, 'file-link', 'linked'));
   writeSeed(join(seedRoot, 'dir-link'), { m: 'm\n' }, { seed: { files: ['m', 'linked/secret'] } });
@@ -452,6 +470,16 @@ test('bl-init rejects listed paths whose resolved file leaves the seed directory
     { name: 'a listed symlink', argv: at('file-link'), stderr: leaves('file-link', 'linked') },
     { name: 'a symlink in the parent path', argv: at('dir-link'), stderr: leaves('dir-link', 'linked/secret') },
     { name: "a base seed's listed symlink", argv: at('base-link'), stderr: leaves('file-link', 'linked') },
+    {
+      name: 'a listed symlink to a FIFO outside',
+      argv: at('fifo-link'),
+      stderr: `bl-init: ${at('fifo-link/linked')} resolves to ${join(outside, 'fifo')}, outside its seed ${join(seedRoot, 'fifo-link')}\n`,
+    },
+    {
+      name: 'a FIFO inside the seed',
+      argv: at('fifo-inside'),
+      stderr: `bl-init: cannot read ${at('fifo-inside/fifo')}: ${join(seedRoot, 'fifo-inside', 'fifo')} is not a regular file\n`,
+    },
     { name: 'a symlink to a file inside the seed', argv: at('inner-link'), code: 0 },
     { name: 'a seed directory that is a symlink', argv: at('linked-seed'), code: 0 },
   ];
@@ -464,6 +492,119 @@ test('bl-init rejects listed paths whose resolved file leaves the seed directory
       assert.equal(result.stderr, stderr, name);
       assert.deepEqual(readdirSync(dir), [], name);
     }
+  }
+});
+
+/** Make a FIFO at `path`: Node has no call for it. */
+function mkfifo(path) {
+  assert.equal(spawnSync('mkfifo', [path]).status, 0, `mkfifo ${path}`);
+}
+
+/**
+ * Run `body` while `fs.openSync` calls `hook(path, 'before')` before it opens a path and
+ * `hook(path, 'after')` after it, also in `init.js`'s named import (`syncBuiltinESMExports`).
+ * @param {(path: string, when: 'before'|'after') => void} hook
+ * @param {() => Promise<T>} body
+ * @template T
+ */
+async function onOpen(hook, body) {
+  const original = fs.openSync;
+  fs.openSync = (path, ...rest) => {
+    hook(String(path), 'before');
+    const fd = original(path, ...rest);
+    hook(String(path), 'after');
+    return fd;
+  };
+  syncBuiltinESMExports();
+  try {
+    return await body();
+  } finally {
+    fs.openSync = original;
+    syncBuiltinESMExports();
+  }
+}
+
+test('rejectSourceSymlinkSwapBeforeCopy', async () => {
+  const { base, seedRoot, registry } = setup();
+  const outside = join(base, 'outside');
+  writeSeed(outside, { a: 'secret\n' });
+  const at = (/** @type {string} */ name) => pathToFileURL(join(seedRoot, name)).href;
+  const changed = (/** @type {string} */ seed, /** @type {string} */ path) =>
+    `bl-init: cannot read ${at(`${seed}/${path}`)}: ${join(seedRoot, seed, path)} changed while bl-init opened it\n`;
+  /** Swap the seed `swap`'s directory `p` for a symlink to `outside`, or swap it back. */
+  const p = join(seedRoot, 'swap', 'p');
+  const swap = () => {
+    renameSync(p, `${p}.real`);
+    symlinkSync(outside, p);
+  };
+  const back = () => {
+    unlinkSync(p);
+    renameSync(`${p}.real`, p);
+  };
+  /** Each case: its seed, and what happens before or after `init` opens the file `on`. */
+  const cases = [
+    {
+      name: 'a parent directory swapped to a symlink outside before the open',
+      argv: at('swap'),
+      on: join(p, 'a'),
+      before: swap,
+      stderr: changed('swap', 'p/a'),
+    },
+    {
+      name: 'a parent directory swapped before the open and back after it',
+      argv: at('swap'),
+      on: join(p, 'a'),
+      before: swap,
+      after: back,
+      stderr: changed('swap', 'p/a'),
+    },
+    {
+      name: "a base seed's parent directory swapped before the open",
+      argv: at('swap-base'),
+      on: join(p, 'a'),
+      before: swap,
+      stderr: changed('swap', 'p/a'),
+    },
+    {
+      name: 'a listed file that goes before the open',
+      argv: at('swap'),
+      on: join(seedRoot, 'swap', 'm'),
+      before: () => unlinkSync(join(seedRoot, 'swap', 'm')),
+      stderr: `bl-init: cannot read ${at('swap/m')}: ENOENT: no such file or directory, open '${join(seedRoot, 'swap', 'm')}'\n`,
+    },
+    {
+      name: 'a seed directory symlink that changes after seed.yaml is read',
+      argv: at('moving'),
+      on: join(seedRoot, 'one', 'seed.yaml'),
+      after: () => {
+        unlinkSync(join(seedRoot, 'moving'));
+        symlinkSync(join(seedRoot, 'two'), join(seedRoot, 'moving'));
+      },
+      stderr: `bl-init: ${at('moving/m')} resolves to ${join(seedRoot, 'two', 'm')}, outside its seed ${join(seedRoot, 'one')}\n`,
+    },
+  ];
+  for (const [index, { name, argv, on, before, after, stderr }] of cases.entries()) {
+    for (const seed of ['swap', 'swap-base', 'one', 'two', 'moving'])
+      rmSync(join(seedRoot, seed), { recursive: true, force: true });
+    writeSeed(join(seedRoot, 'swap'), { m: 'm\n', 'p/a': 'inside\n' });
+    writeSeed(join(seedRoot, 'swap-base'), { n: 'n\n' }, { base: '../swap/' });
+    writeSeed(join(seedRoot, 'one'), { m: 'one\n' });
+    writeSeed(join(seedRoot, 'two'), { m: 'two\n' });
+    symlinkSync(join(seedRoot, 'one'), join(seedRoot, 'moving'));
+    const dir = join(base, `backlog-${index}`);
+    mkdirSync(dir);
+    const done = new Set();
+    const result = await onOpen(
+      (path, when) => {
+        if (path !== on || done.has(when)) return;
+        done.add(when);
+        (when === 'before' ? before : after)?.();
+      },
+      () => run([argv, dir], registry),
+    );
+    assert.equal(result.code, 1, `${name}: ${result.stderr}`);
+    assert.equal(result.stderr, stderr, name);
+    assert.deepEqual(readdirSync(dir), [], name);
   }
 });
 

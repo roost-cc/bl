@@ -16,7 +16,8 @@
  *    path, the seed nearer to the one named on the command line wins. `seed.yaml` itself is never
  *    copied. A seed read over HTTP cannot have a `file:` base, so a remote seed never copies a
  *    file of this machine into the backlog. A listed file of a local seed must resolve inside its
- *    seed directory, through any symlink, and no listed path may be a directory of another.
+ *    seed directory, through any symlink, before `bl-init` reads it (`readLocal`), and no listed
+ *    path may be a directory of another.
  * 3. It reads every seed file before it writes anything (`readUrl`: a file, or a plain GET with
  *    Node's `fetch`, no authentication, cache or retry). A failed read, a status other than 2xx, a
  *    `seed.yaml` or `seeds.yaml` that fails its schema, a cycle, a `file:` base of an HTTP seed, a
@@ -37,7 +38,7 @@
  * and exit 1.
  */
 
-import { mkdirSync, readFileSync, realpathSync, statSync } from 'fs';
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from 'fs';
 import { dirname, join, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { parse } from 'yaml';
@@ -106,20 +107,16 @@ export const SEEDS_SCHEMA = Object.freeze({
 });
 
 /**
- * The bytes at `url`: a `file:` URL is read from the disk, an `http:` or `https:` URL with a plain
- * GET. A failed read, a status other than 2xx and any other scheme are an error that names the URL.
+ * The bytes at `url`: a `file:` URL is read from the disk (`readLocal`), an `http:` or `https:` URL
+ * with a plain GET. A failed read, a status other than 2xx and any other scheme are an error that
+ * names the URL.
  * @param {URL} url
+ * @param {string} [root]  for a `file:` URL, the real path of the directory that must hold the file
  * @returns {Promise<Buffer>}
  */
-export async function readUrl(url) {
+export async function readUrl(url, root) {
   const fail = (/** @type {string} */ reason) => new Error(`cannot read ${url.href}: ${reason}`);
-  if (url.protocol === 'file:') {
-    try {
-      return readFileSync(fileURLToPath(url));
-    } catch (error) {
-      throw fail(/** @type {Error} */ (error).message);
-    }
-  }
+  if (url.protocol === 'file:') return readLocal(url, root, fail);
   if (!SCHEMES.includes(url.protocol)) throw fail(`${url.protocol} is not ${SCHEMES.join(', ')}`);
   let response;
   try {
@@ -133,12 +130,61 @@ export async function readUrl(url) {
 }
 
 /**
+ * The bytes of the regular file at the `file:` URL `url`. Before it reads a byte, it establishes
+ * which file it reads:
+ *
+ * 1. The real path of `url` (all symlinks resolved) must be inside `root`, when `root` is given.
+ * 2. It opens that real path without following a symlink at its end and without blocking (a FIFO
+ *    opens at once), and the open file must be a regular file.
+ * 3. The real path must still have no symlink, and still name the open file. So a symlink swapped
+ *    into the path before the open, also one swapped back after it, is an error.
+ *
+ * Then it reads the open file, which stays the checked file when its path changes or goes.
+ * @param {URL} url
+ * @param {string|undefined} root
+ * @param {(reason: string) => Error} fail  makes the error of a failed read
+ * @returns {Buffer}
+ */
+function readLocal(url, root, fail) {
+  let real;
+  try {
+    real = realpathSync(fileURLToPath(url));
+  } catch (error) {
+    throw fail(/** @type {Error} */ (error).message);
+  }
+  if (root !== undefined && !real.startsWith(root + sep)) {
+    throw new Error(`${url.href} resolves to ${real}, outside its seed ${root}`);
+  }
+  let fd;
+  try {
+    fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    throw fail(/** @type {Error} */ (error).message);
+  }
+  try {
+    const open = fstatSync(fd);
+    if (!open.isFile()) throw fail(`${real} is not a regular file`);
+    const now = statSync(real, { throwIfNoEntry: false });
+    if (realpathSync(real) !== real || now?.dev !== open.dev || now?.ino !== open.ino) {
+      throw fail(`${real} changed while ${PROG} opened it`);
+    }
+    return readFileSync(fd);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === undefined) throw error;
+    throw fail(/** @type {Error} */ (error).message);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
  * The YAML file at `url`, parsed and checked against `schema`; a fault is an error.
  * @param {URL} url
  * @param {Record<string, unknown>} schema
+ * @param {string} [root]  as `readUrl` takes it
  */
-async function readChecked(url, schema) {
-  const text = (await readUrl(url)).toString('utf8');
+async function readChecked(url, schema, root) {
+  const text = (await readUrl(url, root)).toString('utf8');
   let value;
   try {
     value = parse(text);
@@ -168,15 +214,16 @@ function seedUrl(url) {
  * @returns {Promise<Map<string, Buffer>>}
  */
 async function readSeed(url) {
-  /** @type {{ url: URL, files: string[] }[]} nearest first */
+  /** @type {{ url: URL, root: string|undefined, files: string[] }[]} nearest first */
   const chain = [];
   for (let next = url; next !== undefined;) {
     if (chain.some((seed) => seed.url.href === next.href)) {
       throw new Error(`base cycle: ${[...chain.map((seed) => seed.url.href), next.href].join(' -> ')}`);
     }
     const file = new URL(SEED_FILE, next);
-    const seed = await readChecked(file, SEED_SCHEMA);
-    chain.push({ url: next, files: seed.files });
+    const root = localRoot(next, file);
+    const seed = await readChecked(file, SEED_SCHEMA, root);
+    chain.push({ url: next, root, files: seed.files });
     const base = seed.base === undefined ? undefined : seedUrl(new URL(seed.base, file));
     if (base?.protocol === 'file:' && next.protocol !== 'file:') {
       throw new Error(`${file.href}: a seed read over HTTP cannot have the file: base ${base.href}`);
@@ -190,9 +237,7 @@ async function readSeed(url) {
     for (const path of seed.files) {
       // Each segment is encoded, so a path is never read as a scheme, a query or a fragment.
       const url = new URL(path.split('/').map(encodeURIComponent).join('/'), seed.url);
-      const bytes = await readUrl(url);
-      inside(seed.url, url);
-      files.set(path, bytes);
+      files.set(path, await readUrl(url, seed.root));
     }
   }
   return files;
@@ -213,17 +258,21 @@ function oneTree(paths) {
 }
 
 /**
- * Throw when the file `url` of the local seed at `seed` resolves outside the seed directory: a
- * symlink, at the file or in its parent path, would copy a file of this machine that the seed does
- * not hold. A seed read over HTTP has no symlinks.
+ * The real path of the local seed directory at `seed`, taken once per seed, so every file of the
+ * seed comes from one directory, also when a symlink on the way to it changes: a symlink, at a
+ * listed file or in its parent path, must not copy a file of this machine that the seed does not
+ * hold. A seed read over HTTP has no symlinks, so it gives undefined.
  * @param {URL} seed  a seed URL
- * @param {URL} url  a listed file of that seed
+ * @param {URL} file  its `seed.yaml`, which an error names
+ * @returns {string|undefined}
  */
-function inside(seed, url) {
-  if (seed.protocol !== 'file:') return;
-  const root = realpathSync(fileURLToPath(seed));
-  const real = realpathSync(fileURLToPath(url));
-  if (!real.startsWith(root + sep)) throw new Error(`${url.href} resolves to ${real}, outside its seed ${root}`);
+function localRoot(seed, file) {
+  if (seed.protocol !== 'file:') return undefined;
+  try {
+    return realpathSync(fileURLToPath(seed));
+  } catch (error) {
+    throw new Error(`cannot read ${file.href}: ${/** @type {Error} */ (error).message}`);
+  }
 }
 
 /**
