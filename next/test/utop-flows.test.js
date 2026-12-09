@@ -83,7 +83,14 @@ async function utopBacklog(script) {
     assert.equal(others.length, 1, others.join(', '));
     return others[0];
   };
-  return { ...u, bl, file, story, state, itemText, stateJson, starts, heads, branch };
+  /** Asserts that `open_pr` pushed the unit's branch at its worktree's commit, and gives the branch. */
+  const pushed = () => {
+    const name = branch();
+    const head = git(join(u.home, 'worktrees', name, 'utop'), 'rev-parse', 'HEAD');
+    assert.equal(onOrigin(u.repo, `refs/heads/${name}`), head, 'open_pr pushed the branch commit');
+    return name;
+  };
+  return { ...u, bl, file, story, state, itemText, stateJson, starts, heads, branch, pushed };
 }
 
 /**
@@ -172,9 +179,7 @@ test('scenario 1: bl run takes a loose story from refined to ready_for_merge, an
   await s.bl(['run', 'S-1']);
   assert.equal(await s.state(), 'S-1: ready_for_merge, idle\n');
   assert.deepEqual(boxes(s, 'S-1'), ['prepare success', ...DELIVERED]);
-  const branch = s.branch();
-  const worktree = join(s.home, 'worktrees', branch, 'utop');
-  assert.equal(onOrigin(s.repo, `refs/heads/${branch}`), git(worktree, 'rev-parse', 'HEAD'), 'open_pr pushed');
+  const branch = s.pushed();
 
   const merge = await s.bl(['merge', 'S-1']);
   assert.equal(await s.state(), 'S-1: done, idle\n');
@@ -214,11 +219,7 @@ test('scenario 2: a Must fix of the peer review leads to fix, self_check and a s
     ...peerReview('success'),
   ]);
   // The second open_pr pushed the fix.
-  const branch = s.branch();
-  assert.equal(
-    onOrigin(s.repo, `refs/heads/${branch}`),
-    git(join(s.home, 'worktrees', branch, 'utop'), 'rev-parse', 'HEAD'),
-  );
+  const branch = s.pushed();
   assert.match(git(s.origin, 'log', '--format=%s', branch), /^fix: utop\.txt names its version \(S-1\)$/m);
   assert.deepEqual(s.notices(), [], 'the path sends no notice');
 });
@@ -244,6 +245,7 @@ test('scenario 3: the implement session exits with code 3, and bl resume continu
   await s.bl(['resume', 'S-1']);
   assert.equal(await s.state(), 'S-1: ready_for_merge, idle\n');
   assert.deepEqual(boxes(s, 'S-1'), ['prepare success', ...DELIVERED]);
+  s.pushed();
   // The resume continued the session: the one implement session has its result now.
   const implement = sessions()[session.id];
   assert.deepEqual(implement?.result, { outcome: 'success', summary: 'Wrote utop.txt.' });
@@ -276,8 +278,8 @@ async function runAndMerge(s, unit, start, released) {
     assert.equal(await s.state(id), `${id}: implemented, idle\n`);
     assert.deepEqual(boxes(s, id), CHILD_DELIVERED, id);
   }
-  // cleanup removed each story's branch: the unit's is the one left beside main.
-  const branch = s.branch();
+  // cleanup removed each story's branch: the unit's is the one left beside main, and open_pr pushed it.
+  const branch = s.pushed();
 
   const merge = await s.bl(['merge', unit]);
   assert.equal(await s.state(unit), `${unit}: done, idle\n`);
