@@ -10,6 +10,8 @@ import assert from 'node:assert/strict';
 import { readdirSync } from 'fs';
 import { join } from 'path';
 import { parse } from 'yaml';
+import { SEED_SCHEMA } from '../commands/init.js';
+import { checkValue } from './check.js';
 import { faultLines, fixture, itemStatusLines, load } from '../test/helpers/config-fixture.js';
 import { utopDir, utopText } from '../test/helpers/utop-pattern.js';
 
@@ -171,6 +173,20 @@ test('item_definition_rejects_invalid_dir_paths', () => {
       'backlog/config/items/story.yaml': `dir: ${JSON.stringify(dir)}\n${STORY_STATUSES}`,
     });
     assert.equal(load(dirs).file('items', 'story.yaml').dir, dir);
+  }
+});
+
+test('seed and item directory paths share one relative path rule', () => {
+  const rejected = ['', '.', '..', '../b', 'a/../b', 'a/..', './a', 'a/./b', '/a', 'a/', 'a//b', 'a\\b', '\\a'];
+  const accepted = ['a', 'a/b', '.a', 'a..b', 'a/.b/c'];
+  for (const [path, ok] of [...rejected.map((p) => [p, false]), ...accepted.map((p) => [p, true])]) {
+    const dirs = fixture({
+      'backlog/backlog.yaml': BACKLOG,
+      'backlog/config/items/story.yaml': `dir: ${JSON.stringify(path)}\n${STORY_STATUSES}`,
+    });
+    if (ok) assert.equal(load(dirs).file('items', 'story.yaml').dir, path);
+    else assert.match(faultLines(dirs).join('\n'), /^config\/items\/story\.yaml: \/dir: pattern: /, `dir ${path}`);
+    assert.equal(checkValue(SEED_SCHEMA, { files: [path] }).length === 0, ok, `seed file ${JSON.stringify(path)}`);
   }
 });
 

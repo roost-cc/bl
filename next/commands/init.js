@@ -42,6 +42,7 @@ import { dirname, join, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { parse } from 'yaml';
 import { checkValue, lineOf } from '../config/check.js';
+import ITEMS_SCHEMA from '../config/schemas/items.schema.json' with { type: 'json' };
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { gitTry } from '../lib/child.js';
 
@@ -77,7 +78,7 @@ export const SEED_SCHEMA = Object.freeze({
   $id: 'seed.schema.json',
   title: "A seed's files and base",
   description:
-    'files are the paths to copy, relative to the seed directory: no leading /, no empty, . or .. segment. ' +
+    'files are the paths to copy, relative to the seed directory: no leading /, no empty, . or .. segment, no \\. ' +
     'base is the URL of the seed that this one builds on, relative to this file.',
   type: 'object',
   required: ['files'],
@@ -86,11 +87,8 @@ export const SEED_SCHEMA = Object.freeze({
       type: 'array',
       minItems: 1,
       uniqueItems: true,
-      items: {
-        type: 'string',
-        pattern: '^(?!\\.\\.?(?:/|$))[^/]+(?:/(?!\\.\\.?(?:/|$))[^/]+)*$',
-        not: { const: SEED_FILE },
-      },
+      // The one relative path rule, which an item type's `dir` uses too.
+      items: { ...ITEMS_SCHEMA.$defs.RelativePath, not: { const: SEED_FILE } },
     },
     base: { type: 'string', minLength: 1 },
   },
