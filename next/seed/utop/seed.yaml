@@ -1,0 +1,7 @@
+# The seed pattern `utop` (F-194, Design, "The pattern `utop`"; Decision A1): the uTop sample and
+# the flow test fixture. It builds on the pattern `roost` and holds only its three own files.
+base: ../roost/
+files:
+  - backlog.yaml
+  - config/agents.yaml
+  - config/flows/defined-steps.yaml

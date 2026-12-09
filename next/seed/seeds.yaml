@@ -3,3 +3,4 @@
 # who type the command; `bl-init` also takes the absolute `file:`, `http:` or `https:` URL of any
 # seed.
 roost: roost/
+utop: utop/
