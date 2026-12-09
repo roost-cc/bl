@@ -497,7 +497,7 @@ test('bl-init rejects external listed paths before reading', { timeout: 30_000 }
 
 /** Make a FIFO at `path`: Node has no call for it. */
 function mkfifo(path) {
-  assert.equal(spawnSync('mkfifo', [path]).status, 0, `mkfifo ${path}`);
+  assert.equal(spawnSync('mkfifo', [path], { stdio: ['ignore', 'pipe', 'pipe'] }).status, 0, `mkfifo ${path}`);
 }
 
 /**
