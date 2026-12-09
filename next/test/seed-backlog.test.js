@@ -9,12 +9,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { buildFlowSet, shopSteps, STEPS } from '../engine/flow-set.js';
 import { EFFORT_LEVELS } from '../steps/agent.js';
+import { pluginCommand } from '../steps/plugin.js';
 import { load } from './helpers/config-fixture.js';
 import { fakeAgentPath } from './helpers/fake-agent.js';
 import { git, initRepo } from './helpers/git.js';
@@ -57,9 +58,15 @@ async function seedBacklog() {
 }
 
 test('bl-validate finds nothing on a fresh seed backlog, over its flow set with the real steps', async () => {
-  const { run, copied } = await seedBacklog();
-  for (const path of ['backlog.yaml', 'TENETS.md', '.gitignore', 'config/alerts.yaml', 'config/flows/story.yaml'])
-    assert.ok(copied.includes(path), path);
+  const { run, copied, backlogDir } = await seedBacklog();
+  // One record per file of the pattern, and each copy holds the pattern's text.
+  const pattern = fileURLToPath(new URL('../seed/roost/', import.meta.url));
+  const files = readdirSync(pattern, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(pattern, join(entry.parentPath, entry.name)));
+  assert.deepEqual([...copied].sort(), files.sort());
+  for (const path of files)
+    assert.equal(readFileSync(join(backlogDir, path), 'utf8'), readFileSync(join(pattern, path), 'utf8'), path);
   const { status, stdout, stderr } = await run('bl-validate');
   assert.equal(stdout, '');
   assert.equal(stderr, '');
@@ -99,6 +106,11 @@ test("the seed's backlog.yaml, item definitions and files for people hold what F
   assert.deepEqual([stages['bl.format'], stages['bl.lint']], ['none', 'none']);
   assert.deepEqual(Object.keys(stages['bl.notify']).sort(), ['desktop', 'terminal']);
   assert.match(stages['bl.change']['change.find'], / --state open /);
+  // bl refuses a command that fills a value where the shell may not pass it as data
+  // (`pluginCommand`), so each channel and change command must pass that check.
+  for (const stage of ['bl.notify', 'bl.change'])
+    for (const [name, template] of Object.entries(stages[stage]))
+      assert.doesNotThrow(() => pluginCommand(template, { item_id: 'S-1', message: 'm' }), `${stage} ${name}`);
 
   const item = (/** @type {string} */ type) => yaml(`config/items/${type}.yaml`);
   const slots = (/** @type {string} */ type) => (item(type).parents ?? []).map((/** @type {any} */ p) => p.name);
