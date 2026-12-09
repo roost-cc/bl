@@ -1,0 +1,35 @@
+# A task: a task list that bl or the operator runs (tasks.md; items.md, D-758).
+type: task
+dir: tasks
+initial: draft
+statuses:
+  open: [draft]
+  closed: [done, superseded]
+properties: # statuses.md, "Statuses in the default configuration"; closed is the closed list
+  in_scope: 'status != "superseded"'
+  ready: 'status in ["draft"]' # a task runs from draft (bl refactor, 2026-11-18)
+parents: # graphs.md, "Containment"
+  - name: unit
+    types: [feature, story, batch]
+    min: 0
+    max: 1
+attributes:
+  - name: owner
+    schema: { enum: [operator, bl] }
+    required: true
+sections:
+  - name: Why
+    purpose: |
+      What the task does and why it is needed.
+    required: true
+  - name: Task List
+    purpose: |
+      One task list item per command (tasks.md, "The `run_task_list` step"). An item is
+      `- [ ] ` and inline code with one command, or `- [ ] <label>` with one fenced code block
+      indented under it. An optional `sh` block before the list runs at the start of every item.
+      bl ticks an item when its script exits 0. A plain label is work for the operator, who ticks it.
+    required: true
+  - name: Notes
+    purpose: |
+      What happened when it ran, for example the cause of a failed item.
+    initial: 'None.'

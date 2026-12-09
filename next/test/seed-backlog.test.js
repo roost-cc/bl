@@ -1,0 +1,117 @@
+/**
+ * The seed backlog (F-193, Design, "The seed backlog test"): the real `next/bin/bl-init roost`
+ * copies the pattern into a temp directory, which becomes a git repo with one commit, and the
+ * real `next/bin/bl-validate` and `next/bin/bl-next` run there with a fake `claude` and `codex` on
+ * the `PATH`. Each story of F-193 adds its checks to this file.
+ *
+ * This file sits outside the pattern, so `bl-init` never copies it.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parse as parseYaml } from 'yaml';
+import { EFFORT_LEVELS } from '../steps/agent.js';
+import { fakeAgentPath } from './helpers/fake-agent.js';
+import { git, initRepo } from './helpers/git.js';
+import { spawnToFiles } from './helpers/spawn-files.js';
+import { mkTempDir } from './helpers/tempdir.js';
+import { blNextEnv } from './helpers/utop-backlog.js';
+
+/** A program of `next/bin/`. */
+const bin = (/** @type {string} */ name) => fileURLToPath(new URL(`../bin/${name}`, import.meta.url));
+
+/**
+ * A fresh seed backlog: `bl-init roost` into `<home>/backlog`, then `git init` and one commit.
+ * `run(prog, argv)` runs a program of `next/bin/` in the backlog, with `blNextEnv` and a fake
+ * `claude` and `codex` first on the `PATH`.
+ */
+async function seedBacklog() {
+  const home = mkTempDir('bl-seed-backlog-');
+  const backlogDir = join(home, 'backlog');
+  mkdirSync(backlogDir);
+  initRepo(backlogDir);
+  const env = blNextEnv(home, { PATH: fakeAgentPath('claude', 'codex'), GIT_CEILING_DIRECTORIES: home });
+  const run = (/** @type {string} */ prog, /** @type {string[]} */ argv = []) =>
+    spawnToFiles(process.execPath, [bin(prog), ...argv], { cwd: backlogDir, env }).closed;
+  const init = await run('bl-init', ['roost', backlogDir]);
+  assert.equal(init.status, 0, init.stderr);
+  git(backlogDir, 'add', '.');
+  git(backlogDir, 'commit', '-q', '-m', 'bl-init roost');
+  /** The text of a file of the backlog, parsed as YAML. */
+  const yaml = (/** @type {string} */ path) => parseYaml(readFileSync(join(backlogDir, path), 'utf8'));
+  return {
+    backlogDir,
+    run,
+    yaml,
+    copied: init.stdout
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line).path),
+  };
+}
+
+/**
+ * The findings that `bl-validate` gives until the seed has its flow set (S-1972): D-101's route
+ * `gated.expected` names a gate class that only the flow set's gates give. S-1972 empties it.
+ */
+const UNTIL_FLOW_SET = [
+  { where: 'config/alerts.yaml', rule: 'alert', message: "/gated.expected: no gate entry has the class 'expected'" },
+];
+
+test('bl-validate finds nothing on a fresh seed backlog but the findings of UNTIL_FLOW_SET', async () => {
+  const { run, copied } = await seedBacklog();
+  for (const path of ['backlog.yaml', 'TENETS.md', '.gitignore', 'config/alerts.yaml'])
+    assert.ok(copied.includes(path), path);
+  const { status, stdout, stderr } = await run('bl-validate');
+  const records =
+    stdout === ''
+      ? []
+      : stdout
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line));
+  assert.deepEqual(records, UNTIL_FLOW_SET);
+  assert.equal(stderr, '');
+  assert.equal(status, UNTIL_FLOW_SET.length > 0 ? 1 : 0);
+});
+
+test("the seed's backlog.yaml, item definitions and files for people hold what F-193's Design gives them", async () => {
+  const { backlogDir, yaml } = await seedBacklog();
+  const backlog = yaml('backlog.yaml');
+  assert.equal(backlog.time_zone, 'UTC');
+  const { stages } = backlog.plugin_registry;
+  assert.deepEqual([stages['bl.format'], stages['bl.lint']], ['none', 'none']);
+  assert.deepEqual(Object.keys(stages['bl.notify']).sort(), ['desktop', 'terminal']);
+  assert.match(stages['bl.change']['change.find'], / --state open /);
+
+  const item = (/** @type {string} */ type) => yaml(`config/items/${type}.yaml`);
+  const slots = (/** @type {string} */ type) => (item(type).parents ?? []).map((/** @type {any} */ p) => p.name);
+  const story = item('story');
+  const attribute = (/** @type {string} */ name) => story.attributes.find((/** @type {any} */ a) => a.name === name);
+  assert.deepEqual(slots('story'), ['component', 'unit']);
+  assert.equal(attribute('repos').schema.maxItems, 1);
+  assert.deepEqual(attribute('effort').schema.enum, EFFORT_LEVELS);
+  assert.deepEqual(slots('feature'), ['epic', 'theme']);
+  for (const type of ['epic', 'theme', 'component']) {
+    assert.deepEqual(item(type).statuses, { open: ['open'], closed: ['closed'] }, type);
+    assert.deepEqual(slots(type), [], `${type} has no parent slot, so the epic has no theme slot`);
+  }
+
+  // Each language file gives the same names: the alert kinds and the fixture's notify templates.
+  const fixture = Object.keys(parseYaml(readFileSync(new URL('fixtures/templates/en.yaml', import.meta.url), 'utf8')));
+  for (const language of ['en', 'de'])
+    assert.deepEqual(Object.keys(yaml(`config/templates/${language}.yaml`)).sort(), fixture.sort(), language);
+
+  assert.deepEqual(Object.keys(yaml('config/alerts.yaml')).sort(), [
+    'ended',
+    'ended.crash',
+    'gated',
+    'gated.expected',
+    'notify',
+  ]);
+  assert.match(readFileSync(join(backlogDir, 'TENETS.md'), 'utf8'), /repo's tenets take precedence over the shop's/);
+  assert.equal(git(backlogDir, 'check-ignore', '.bl/x'), '.bl/x');
+});

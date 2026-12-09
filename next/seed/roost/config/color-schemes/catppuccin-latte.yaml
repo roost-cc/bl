@@ -1,0 +1,7 @@
+# Catppuccin Latte (a light terminal), with the same style names as catppuccin-mocha.yaml.
+closed: ['#9ca0b0']
+waiting: ['#fe640b']
+ok: ['#40a02b']
+fail: [bold, '#d20f39']
+command: ['#1e66f5']
+match: [bold, '#df8e1d']

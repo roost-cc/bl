@@ -1,0 +1,14 @@
+# Notification texts in German (views.md, "Files for people", D-470, D-472): the keys of
+# config/templates/en.yaml. Set `language: de` to use them.
+triage_waiting: '{{item_id}} hat zurückgestellte Arbeit zu sichten: {{title}}'
+escalation_waiting: '{{item_id}}{{#parents.unit}} (in {{parents.unit}}){{/parents.unit}} braucht dich nach {{box.name}}: {{title}}'
+tests_failing: '{{item_id}}: Tests schlagen nach den Korrekturrunden noch fehl ({{box.name}})'
+conflict_unresolved: '{{item_id}}: ein Merge-Konflikt braucht dich ({{box.name}})'
+children_stuck: '{{item_id}}: ein Kind-Item braucht dich, bevor die Arbeitseinheit weitergehen kann'
+task_item_failed: '{{item_id}}: ein Punkt der Aufgabenliste ist fehlgeschlagen; siehe die Task List'
+triage_resolution_failed: '{{item_id}}: nach der Sichtung sind noch Deferred-Punkte offen; führe bl resume {{item_id}} aus'
+release_failed: '{{item_id}}: gemergt, aber die Release-Tags oder das Manifest sind fehlgeschlagen; siehe das Log'
+# Alert texts: <kind>.<reason> wins over <kind>.
+gated: '{{item_id}} wird gehalten{{#box}} vor {{box.name}}{{/box}}: {{condition}}{{#class}} [{{class}}]{{/class}}'
+ended: '{{item_id}}: bl hat beendet ({{reason}})'
+ended.crash: '{{item_id}} ist bei {{box.path}} abgestürzt: {{error}}'

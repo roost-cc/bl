@@ -1,0 +1,9 @@
+# The seed's alert routing (alerts.md, "The seed's notification", D-101). A key is an alert kind,
+# <kind>.<reason>, notify or notify.<topic>; its value is a list of channels from bl.notify in
+# backlog.yaml. The reason key wins over the kind key; [] sends nothing. Every kind key is
+# required. ~/.config/bl/alerts.yaml is patched over this file.
+gated: [terminal]
+gated.expected: [] # the seed's has_capacity() gate
+ended: []
+ended.crash: [terminal, desktop]
+notify: [terminal]

@@ -1,0 +1,19 @@
+# An epic: a large outcome that features deliver together (items.md, D-767). It has no flow.
+# A feature joins it through its `epic` slot. The epic has no `theme` slot: its themes are the set
+# of its features' themes (F-193, Decision A6).
+type: epic
+dir: epics
+initial: open
+statuses:
+  open: [open]
+  closed: [closed]
+properties:
+  in_scope: 'true'
+parents: []
+attributes: []
+sections:
+  - name: Outcome
+    purpose: |
+      The outcome this epic delivers, in one paragraph: what is true for the user once every
+      feature under it is done.
+    required: true
