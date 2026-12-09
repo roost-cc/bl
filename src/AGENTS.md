@@ -6717,7 +6717,8 @@ Adding a test:
   `mkTempBacklog(fixture, { parent })`.
 - **CLI.** Write `test/cli/<topic>.sh`. Source `helpers/tempdir.sh`, call `mk_temp_backlog`, then
   drive `"$BL"` with the assert\_\* helpers. `cli/scripts.test.js` finds the script without a
-  list, and runs it as one `node:test` test at the same time as the other scripts. So the script uses only its own `mktemp` paths.
+  list, and runs it as one `node:test` test at the same time as the other scripts. So the script
+  uses only its own `mktemp` paths.
   `unit/bash-temp-paths.test.js` fails on a fixed path under `/tmp`, `/var/tmp`, `/dev/shm`,
   `$TMPDIR` or `${TMPDIR}`.
 - **File time.** No file in `unit/` or `integration/` takes more than 15 s alone
