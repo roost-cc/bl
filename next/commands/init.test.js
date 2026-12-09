@@ -173,10 +173,13 @@ test('a missing or unknown pattern, or a wrong number of arguments, prints the u
   assert.deepEqual(readdirSync(base).sort(), ['seed']);
 });
 
-test('next/bin/bl-init with no argument exits 2 and names roost on stderr', async () => {
-  const { status, stdout, stderr } = await spawnToFiles(process.execPath, [BL_INIT], { cwd: mkTempDir('bl-init-') })
-    .closed;
-  assert.equal(status, 2);
-  assert.equal(stdout, '');
-  assert.match(stderr, /^usage: bl-init <pattern> \[<dir>\]\npatterns: .*\broost\b/);
+test('next/bin/bl-init with no pattern or an unknown pattern exits 2 and names roost on stderr', async () => {
+  for (const argv of [[], ['nope']]) {
+    const { status, stdout, stderr } = await spawnToFiles(process.execPath, [BL_INIT, ...argv], {
+      cwd: mkTempDir('bl-init-'),
+    }).closed;
+    assert.equal(status, 2, JSON.stringify(argv));
+    assert.equal(stdout, '');
+    assert.match(stderr, /^usage: bl-init <pattern> \[<dir>\]\npatterns: .*\broost\b/);
+  }
 });
