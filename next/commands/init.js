@@ -29,7 +29,10 @@
  *    as `writeSeed` of `src/init.js` leaves it. Anything else at a seed path (a directory, a
  *    symlink that does not end at a regular file) is an error. Every file and directory that it
  *    makes is inside `<dir>`: a symlink in the directory path of a seed file, or in `.bl/tmp`, is
- *    an error (`enter`).
+ *    an error (`enter`). One limit stays: `atomicWriteFile` names its staging file by its path in
+ *    `.bl/tmp`. So if another process swaps `.bl` or `.bl/tmp` for a symlink while `bl-init` runs,
+ *    a staging file (which `atomicWriteFile` removes) or a `tmp` directory can land outside
+ *    `<dir>`. Node has no call that opens a path relative to an open directory.
  * 5. It prints one JSON line `{ "path": <path relative to dir> }` per copied file
  *    (`INIT_RECORD_SCHEMA`), and exits 0.
  * 6. When `<dir>` is not inside a git work tree, it prints one warning on stderr, also when it
