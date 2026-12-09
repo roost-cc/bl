@@ -667,6 +667,26 @@ test('time_zone (F-193 A5) is required and an IANA zone, and the operator config
   assert.deepEqual(faultLines(bad), ['~/.config/bl/config.yaml: /time_zone: format: must match format "time-zone"']);
 });
 
+test('time_zone rejects numeric offset identifiers in both configuration layers', () => {
+  const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ${WORKTREES}\nrepos: {}\n`;
+  const shop = { 'backlog/backlog.yaml': `${TOP}time_zone: UTC\n` };
+  for (const name of ['+03:00', '-08:30', '+0300', '-08', '−03:00']) {
+    assert.deepEqual(
+      faultLines(fixture({ 'backlog/backlog.yaml': `${TOP}time_zone: '${name}'\n` })),
+      ['backlog.yaml: /time_zone: format: must match format "time-zone"'],
+      `backlog.yaml ${name}`,
+    );
+    assert.deepEqual(
+      faultLines(fixture({ ...shop, '.config/bl/config.yaml': `time_zone: '${name}'\n` })),
+      ['~/.config/bl/config.yaml: /time_zone: format: must match format "time-zone"'],
+      `config.yaml ${name}`,
+    );
+  }
+  for (const name of ['UTC', 'Etc/GMT+5', 'US/Eastern']) {
+    assert.equal(load(fixture({ 'backlog/backlog.yaml': `${TOP}time_zone: '${name}'\n` })).scope(null).time_zone, name);
+  }
+});
+
 /**
  * A fixture whose backlog.yaml is `text` as it is: it is written after
  * `fixture`, so `withRequiredKeys` adds no stage.

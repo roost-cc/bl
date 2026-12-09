@@ -212,15 +212,16 @@ export function isUtcTimestamp(text) {
 }
 
 /**
- * Whether `name` is a time zone that `Intl.DateTimeFormat` takes, for example
- * `Europe/Berlin` or `UTC` (F-193, Decision A5). The schemas name it as
- * `"format": "time-zone"`.
+ * Whether `name` is an IANA time zone name that `Intl.DateTimeFormat` takes,
+ * for example `Europe/Berlin` or `UTC` (F-193, Decision A5). The schemas name
+ * it as `"format": "time-zone"`. `Intl.DateTimeFormat` also takes a numeric
+ * offset such as `+03:00`, `-0830` or `−03` (U+2212) and resolves it to the
+ * `±HH:MM` form; such a name is not an IANA name, so it is rejected.
  * @param {string} name
  */
 export function isTimeZone(name) {
   try {
-    new Intl.DateTimeFormat('en', { timeZone: name });
-    return true;
+    return !/^[+-]/.test(new Intl.DateTimeFormat('en', { timeZone: name }).resolvedOptions().timeZone);
   } catch {
     return false;
   }
