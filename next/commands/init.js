@@ -14,11 +14,12 @@
  *    it, and a seed URL gets a final `/` when it has none. `bl-init` follows `base` until a seed
  *    has none; a seed that comes up twice in one chain is an error. When two seeds list the same
  *    path, the seed nearer to the one named on the command line wins. `seed.yaml` itself is never
- *    copied.
+ *    copied. A seed read over HTTP cannot have a `file:` base, so a remote seed never copies a
+ *    file of this machine into the backlog.
  * 3. It reads every seed file before it writes anything (`readUrl`: a file, or a plain GET with
  *    Node's `fetch`, no authentication, cache or retry). A failed read, a status other than 2xx, a
- *    `seed.yaml` or `seeds.yaml` that fails its schema, and a cycle each end it with nothing
- *    written.
+ *    `seed.yaml` or `seeds.yaml` that fails its schema, a cycle and a `file:` base of an HTTP seed
+ *    each end it with nothing written.
  * 4. It creates `<dir>` when it does not exist, and writes each file in sorted path order. Each
  *    file is written whole or not at all, and never over a file that exists or appears meanwhile
  *    (`atomicWriteFile(..., { exclusive: true })`): such a file keeps its text and is not printed,
@@ -119,8 +120,7 @@ export async function readUrl(url) {
       throw fail(/** @type {Error} */ (error).message);
     }
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:')
-    throw fail(`${url.protocol} is not file:, http: or https:`);
+  if (!SCHEMES.includes(url.protocol)) throw fail(`${url.protocol} is not ${SCHEMES.join(', ')}`);
   let response;
   try {
     response = await fetch(url);
@@ -177,7 +177,11 @@ async function readSeed(url) {
     const file = new URL(SEED_FILE, next);
     const seed = await readChecked(file, SEED_SCHEMA);
     chain.push({ url: next, files: seed.files });
-    next = seed.base === undefined ? undefined : seedUrl(new URL(seed.base, file));
+    const base = seed.base === undefined ? undefined : seedUrl(new URL(seed.base, file));
+    if (base?.protocol === 'file:' && next.protocol !== 'file:') {
+      throw new Error(`${file.href}: a seed read over HTTP cannot have the file: base ${base.href}`);
+    }
+    next = base;
   }
   /** @type {Map<string, Buffer>} the farthest base first, so a nearer seed's file replaces its path */
   const files = new Map();

@@ -369,7 +369,7 @@ test('a relative URL in seeds.yaml and in base resolves against the file that ho
   );
 });
 
-test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA and an HTTP 404 each exit 1 and write nothing', async (t) => {
+test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA, an HTTP 404, a file: base of an HTTP seed and a base of another scheme each exit 1 and write nothing', async (t) => {
   const { base, seedRoot, registry } = setup();
   const server = await serve(t, seedRoot);
   writeSeed(join(seedRoot, 'a'), { a: 'a\n' }, { base: '../b/' });
@@ -382,6 +382,8 @@ test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA an
   writeSeed(join(seedRoot, 'dot-dot'), { m: 'm\n' }, { seed: { files: ['m', '../small/backlog.yaml'] } });
   writeSeed(join(seedRoot, 'absolute'), { m: 'm\n' }, { seed: { files: ['/etc/hostname'] } });
   writeSeed(join(seedRoot, 'lists-itself'), { m: 'm\n' }, { seed: { files: ['m', 'seed.yaml'] } });
+  writeSeed(join(seedRoot, 'file-base'), { m: 'm\n' }, { base: pathToFileURL(join(seedRoot, 'small')).href });
+  writeSeed(join(seedRoot, 'ftp-base'), { m: 'm\n' }, { base: 'ftp://127.0.0.1/small/' });
   writeSeed(join(seedRoot, 'not-yaml'), { m: 'm\n' }, { seed: 'x' });
   writeFileSync(join(seedRoot, 'not-yaml', 'seed.yaml'), 'files: [m\n');
   const at = (/** @type {string} */ name) => pathToFileURL(join(seedRoot, name)).href;
@@ -406,6 +408,13 @@ test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA an
       argv: new URL('missing/', server).href,
       message: exactly(`cannot read ${server.href}missing/gone.md: HTTP 404 Not Found\n`),
     },
+    {
+      argv: new URL('file-base/', server).href,
+      message: exactly(
+        `${server.href}file-base/seed.yaml: a seed read over HTTP cannot have the file: base ${at('small')}/\n`,
+      ),
+    },
+    { argv: at('ftp-base'), message: exactly('cannot read ftp://127.0.0.1/small/seed.yaml: ftp: is not file:') },
   ];
   for (const { argv, message } of cases) {
     const dir = join(base, 'backlog');
