@@ -1,6 +1,6 @@
 /**
- * F-99 D1: run_bash_suite runs the bash test scripts of `test/cli/` and
- * `test/e2e/` at the same time, so a script uses only its own `mktemp`
+ * F-99 D1: `test/helpers/bash-scripts.js` runs the bash test scripts of
+ * `test/cli/` and `test/e2e/` at the same time, so a script uses only its own `mktemp`
  * paths (`src/AGENTS.md`). A fixed temp path, such as `/tmp/bl-x` or
  * `$TMPDIR/bl-x`, is shared by two scripts or two runs. This guard fails on
  * any `/tmp`, `/var/tmp`, `/dev/shm` or `$TMPDIR/` path outside a whole-line
