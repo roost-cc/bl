@@ -1,0 +1,26 @@
+# Scenario 1 of next/test/utop-flows.test.js (F-194, Decision A2): the replay answers of a loose
+# story's `bl run` to ready_for_merge and its `bl merge` to done. Each entry matches the start of
+# the seed prompt that it answers, and does what that prompt asks on its success path.
+entries:
+  - match: '^You are implementing story (?<id>S-\d+)'
+    turns:
+      - write: { path: utop.txt, content: "uTop\n" }
+      - run: [git, add, utop.txt]
+      - run: [git, commit, -q, -m, 'feat: utop.txt ({{id}})']
+      - run: [bl, item, check, '{{id}}', Acceptance Criteria, '1']
+      - result: { outcome: success, summary: 'Wrote utop.txt.' }
+  - match: '^You are a review pass on S-\d+, "[^"]*"\. Your dimension is \*\*correctness'
+    times: 2
+    turns:
+      - result: { outcome: success, findings: [] }
+  - match: '^You are a review pass on S-\d+, "[^"]*"\. Your dimension is \*\*failure paths'
+    times: 2
+    turns:
+      - result: { outcome: success, findings: [] }
+  - match: '^You are the verify pass of a review of S-\d+'
+    times: 2
+    turns:
+      - result: { outcome: success, answers: [] }
+  - match: '^You are triaging the Deferred section of S-\d+'
+    turns:
+      - result: { outcome: success, proposals: [] }

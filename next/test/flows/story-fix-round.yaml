@@ -1,0 +1,40 @@
+# Scenario 2 of next/test/utop-flows.test.js (F-194, Decision A2): the replay answers of a loose
+# story's `bl run` whose first peer review finds one Must fix, which fix answers.
+entries:
+  - match: '^You are implementing story (?<id>S-\d+)'
+    turns:
+      - write: { path: utop.txt, content: "uTop\n" }
+      - run: [git, add, utop.txt]
+      - run: [git, commit, -q, -m, 'feat: utop.txt ({{id}})']
+      - run: [bl, item, check, '{{id}}', Acceptance Criteria, '1']
+      - result: { outcome: success, summary: 'Wrote utop.txt.' }
+  # The correctness passes come in the order self, peer, self, peer: the first peer pass finds one Must fix.
+  - match: '^You are a review pass on S-\d+, "[^"]*"\. Your dimension is \*\*correctness'
+    turns:
+      - result: { outcome: success, findings: [] }
+  - match: '^You are a review pass on S-\d+, "[^"]*"\. Your dimension is \*\*correctness'
+    turns:
+      - result:
+          { outcome: success, findings: [{ category: Must fix, text: 'utop.txt names no version.', file: utop.txt }] }
+  - match: '^You are a review pass on S-\d+, "[^"]*"\. Your dimension is \*\*correctness'
+    times: 2
+    turns:
+      - result: { outcome: success, findings: [] }
+  - match: '^You are a review pass on S-\d+, "[^"]*"\. Your dimension is \*\*failure paths'
+    times: 4
+    turns:
+      - result: { outcome: success, findings: [] }
+  # The verify pass that gets the open finding keeps it; the other three have none open.
+  - match: '^You are the verify pass of a review of S-\d+[^]*?\n- `(?<finding>[^`]+)` \(open, Must fix'
+    turns:
+      - result:
+          { outcome: success, answers: [{ id: '{{finding}}', answer: open, reason: 'utop.txt has no version line.' }] }
+  - match: '^You are the verify pass of a review of S-\d+'
+    times: 3
+    turns:
+      - result: { outcome: success, answers: [] }
+  - match: '^You are fixing the open findings of a review of (?<id>S-\d+)[^]*?\n- `(?<finding>[^`]+)` \(open, Must fix'
+    turns:
+      - write: { path: utop.txt, content: "uTop 1.0\n" }
+      - run: [git, commit, -q, -am, 'fix: utop.txt names its version ({{id}})']
+      - result: { outcome: success, answers: [{ id: '{{finding}}', answer: fixed, reason: 'utop.txt now names 1.0.' }] }
