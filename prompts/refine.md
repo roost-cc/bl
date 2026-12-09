@@ -32,6 +32,8 @@ Backlog repo : {{backlogDir}}
    - A `### Sources of truth` part: for each concept the story touches, where it is defined and
      how the code reaches it. The story reads these paths and does not change them.
 
+   {{libraryGapGuide}}
+
 5. Update the story frontmatter:
    - Check that `component:` names the code boundary of the main work. The story's repo is that
      component's repo. If the main work is in another repo, set `component:` to a component of

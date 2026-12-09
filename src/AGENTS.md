@@ -2722,7 +2722,8 @@ An escalation stops `bl run` until the operator decides. So it is written for so
 read the code. Every prompt that can escalate carries `prompts/_escalation.md` in its
 `{{escalationGuide}}` slot (`PROMPT_PARTIALS`). These prompts are `feature-story`,
 `feature-workon`, `feature-self-review`, `feature-workon-review`, `feature-fix-self-review`,
-`feature-fix-tests` and `review-verify`. The guide sets the shape, with these bold headings:
+`feature-fix-tests`, `review-verify`, `story-run`, `merge-resolve`, `workon` and
+`workon-review`. The guide sets the shape, with these bold headings:
 
 1. **The rule at stake:** the rule or promise at risk, in one plain sentence.
 2. **How it works:** what the code does today, as a few numbered steps in plain words.
@@ -2753,7 +2754,8 @@ rule: a refine records operator decisions in the Design and leaves `## Escalatio
 Where the text comes from:
 
 - Implement, self-review, review-fix, fix self-review and interactive workon sessions write
-  `## Escalation` in the feature file themselves. `bl run` sees it (`escalationOpen()`), and
+  `## Escalation` in the unit file themselves: the feature file, or the story file for
+  `workon` and `workon-review`. `bl run` sees it (`escalationOpen()`), and
   `writeEscalation()` leaves it as the session wrote it. The reason that `bl run` gives
   (`agent escalated while …`) goes only into the commit message and the run state.
 - The verifier of the closing round (`review-verify`) writes `## Escalation` itself, in the same
@@ -6844,10 +6846,12 @@ included via `{{slot}}` injection, not loaded as top-level prompts:
 | `_blocked-by-bug.md`             | `{{blockedByBug}}`: fix a blocking bug with an ad-hoc story, keep going.                                                                                                                                                                 |
 | `_blocked-by-bug-story.md`       | `{{blockedByBug}}` when `unitKind` is `story` (`bl run S-n`): fix the bug, note it in the story's `## Notes`; a story has no feature to hold an ad-hoc story.                                                                            |
 | `_escalation.md`                 | `{{escalationGuide}}`: the shape of an escalation the operator can read at a glance.                                                                                                                                                     |
+| `_story-escalation-end.md`       | `{{storyEscalationEnd}}`: how a story session ends after it escalates: commit the story file, stop, no `next:` line. `workon` and `workon-review`.                                                                                       |
 | `_validate-before-sync.md`       | `{{validateBeforeSync}}`: `bl validate` until clean, then a locked `bl sync --commit`. Every story-editing prompt carries it.                                                                                                            |
-| `_side-changes.md`               | `{{sideChangeGuide}}`: a change outside the unit's repos is a `bl side --from {{sideFrom}}` story, never a hand-made worktree, PR or operator task. Refine, workon, `feature-story` and `story-run`.                                     |
+| `_side-changes.md`               | `{{sideChangeGuide}}`: a change outside the unit's repos is a `bl side --from {{sideFrom}}` story, never a hand-made worktree, PR or operator task; escalate a library gap. Refine, workon, `feature-story` and `story-run`.             |
 | `_self-consistency.md`           | `{{selfConsistencyGuide}}`: derive from what the system already defines, never restate it. Refine, workon, `feature-story`, `story-run`, `review-correctness` and `feature-self-review`.                                                 |
 | `_simplicity.md`                 | `{{simplicityGuide}}`: build what the criteria ask, abstractions follow shared behaviour, every changed line traces to the story or a named finding. Wherever `{{selfConsistencyGuide}}` is.                                             |
+| `_library-gaps.md`               | `{{libraryGapGuide}}`: use a library the project depends on; change a library whose repo the backlog lists instead of working around its gap. `refine`, `re-refine` and `feature-refine`.                                                |
 | `_effort.md`                     | `{{effortGuide}}`: the effort-level rubric (F-85 D6); the refiner picks the lowest level that fits and writes the `**Effort:**` line. `refine`, `re-refine` and `feature-refine`.                                                        |
 | `_execution-inputs.md`           | `{{executionInputs}}`: the planning rules that feed the execution plan (F-125 D3): changed files in backticks, dependencies as edges, the plan wins during a run. Every refine prompt, `feature-story`, `story-run` and `merge-resolve`. |
 | `_origin-rule.md`                | `{{originRule}}`: the finding-origin rule; `introduced` wins when the branch added or changed the lines, even if main shows the same behavior (S-1442). `review-correctness`, `review-failure-paths` and `review-verify`.                |

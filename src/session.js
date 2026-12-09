@@ -129,6 +129,8 @@ export async function getDeniedTools(mode, { backlogRoot, config } = {}) {
  * shape an escalation takes so the operator can decide at a glance (the rule,
  * how it works, the problem, why the agents can't fix it, the decision,
  * details); every prompt that can escalate carries it, the verifier included.
+ * `storyEscalationEnd` is how a story session ends after it escalates (commit
+ * the story file, stop, no `next:` line); `workon` and `workon-review` carry it.
  * `validateBeforeSync` is the backlog commit flow (`bl validate` until clean,
  * then a locked `bl sync --commit`) every story-editing prompt ends with.
  * `sideChangeGuide` is the side-change rule (a change outside your own
@@ -152,7 +154,10 @@ export async function getDeniedTools(mode, { backlogRoot, config } = {}) {
  * criteria ask, abstractions follow shared behaviour, every changed line
  * traces to the story or a named finding); it rides with
  * `selfConsistencyGuide`, in every refine and implementation prompt and the
- * two prompts that review for it. `effortGuide` is the effort-level rubric
+ * two prompts that review for it. `libraryGapGuide` is the refiner's
+ * library-gap rule (a gap in a library whose repo the backlog lists becomes a
+ * story in that repo); `refine`, `re-refine` and `feature-refine` carry it.
+ * `effortGuide` is the effort-level rubric
  * (F-85 D6) that every refine prompt carries, so the refiner sets `effort:`.
  * `executionInputs` is the planning rules that feed the execution plan
  * (F-125 D3), carried by every refine, implementing and resolving prompt.
@@ -181,12 +186,14 @@ const PROMPT_PARTIALS = {
   implementOutcome: '_implement-outcome',
   blockedByBug: '_blocked-by-bug',
   escalationGuide: '_escalation',
+  storyEscalationEnd: '_story-escalation-end',
   validateBeforeSync: '_validate-before-sync',
   sideChangeGuide: '_side-changes',
   selfConsistencyGuide: '_self-consistency',
   writingGuide: '_plain-writing',
   collaborationGuide: '_collaboration',
   simplicityGuide: '_simplicity',
+  libraryGapGuide: '_library-gaps',
   effortGuide: '_effort',
   executionInputs: '_execution-inputs',
   originRule: '_origin-rule',

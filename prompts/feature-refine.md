@@ -73,6 +73,8 @@ separate deliverables. Your job is to make the feature ready for that. It needs 
    shares with existing code or with its sibling stories. Decide whether that behaviour gets
    a shared abstraction (see **Simple, surgical changes** below).
 
+   {{libraryGapGuide}}
+
 5. Write **## Acceptance**: feature-level outcomes. Each one is observable on the merged result,
    not on one story alone.
 

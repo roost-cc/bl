@@ -116,8 +116,8 @@ Backlog repo : {{backlogDir}}
    this session starts in the first. Make each repo's changes in its own worktree.
 
    A change in a repo that no story of the feature names is one of two things:
-   - A drive-by change the work needs or found (a fix in a dependency, a doc the change makes
-     stale, a blocking bug in another repo) is a side story. Make it with `bl side`, as
+   - A drive-by change the work needs or found (a doc the change makes stale, a blocking bug in
+     another repo) is a side story. Make it with `bl side`, as
      **Side changes** below says.
    - Work the feature's design is missing is a missing story, and adding one is the refine's
      call. Write it under **## Escalation** in the feature file, naming the repo and the work.
