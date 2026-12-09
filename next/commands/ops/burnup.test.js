@@ -1,6 +1,7 @@
 /**
- * The burnup op (F-151 A2, D5): the selection, the measure, and the sum per status for each UTC
- * day with a change, through `dispatch` on a fixture backlog whose commits have known dates.
+ * The burnup op (F-151 A2, D5): the selection, the measure, and the sum per status for each day
+ * with a change in the backlog's `time_zone` (UTC unless a test sets another, F-193 A5), through
+ * `dispatch` on a fixture backlog whose commits have known dates.
  */
 
 import { test } from 'node:test';
@@ -135,6 +136,21 @@ test('bl-next burnup --since leaves out the earlier days, and the first kept day
   await assert.rejects(burnup(ctx, [...STORIES, '--since', '2026-02-30']), {
     message: '--since 2026-02-30: not a date in the form YYYY-MM-DD',
   });
+});
+
+test("bl-next burnup's days and its --since are dates in the backlog's time_zone (F-193 A5)", async () => {
+  /** The records of one story made on 2026-12-06 and set to done at 2026-12-08T03:00:00Z, in `zone`. */
+  const records = async (/** @type {string} */ zone, /** @type {string[]} */ argv = []) => {
+    const ctx = engineBacklog({}, `repos: {}\ntime_zone: ${zone}\n`, undefined, FILES);
+    await at('2026-12-06T12:00:00Z', () => createItems(ctx, [{ type: 'story', state: DRAFT }]));
+    await setStatus(ctx, 'S-1', 'done', '2026-12-08T03:00:00Z');
+    return burnup(ctx, ['--measure', '1', ...argv]);
+  };
+  const made = { date: '2026-12-06', by_status: { draft: 1 } };
+  assert.deepEqual(await records('America/New_York'), [made, { date: '2026-12-07', by_status: { done: 1 } }]);
+  assert.deepEqual(await records('UTC'), [made, { date: '2026-12-08', by_status: { done: 1 } }]);
+  assert.deepEqual(await records('America/New_York', ['--since', '2026-12-08']), []);
+  assert.deepEqual(await records('UTC', ['--since', '2026-12-08']), [{ date: '2026-12-08', by_status: { done: 1 } }]);
 });
 
 test('bl-next burnup --last gives only the last record, and none when --since leaves out every day', async () => {

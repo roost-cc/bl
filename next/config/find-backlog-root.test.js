@@ -19,7 +19,7 @@ import { delimiter, join } from 'path';
 import { MARKER, findBacklogRoot } from './files.js';
 import { KINDS } from './kinds.js';
 import { loadConfiguration } from './load.js';
-import { BACKLOG_STAGES, WORKTREES, withRequiredKeys } from '../test/helpers/config-fixture.js';
+import { BACKLOG_STAGES, TOP_LEVEL_KEYS, withRequiredKeys } from '../test/helpers/config-fixture.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { withEnv } from '../test/helpers/env.js';
 
@@ -259,7 +259,7 @@ test("the marker that findBacklogRoot reads is the backlog kind's shop file, so 
     repos: { utop: { path: 'utop', deployable: false } },
     path: 'utop',
     deployable: false,
-    worktrees: WORKTREES,
+    ...TOP_LEVEL_KEYS,
     plugin_registry: { stages: BACKLOG_STAGES },
   });
   assert.equal(KINDS.find((kind) => kind.name === 'backlog')?.shop, MARKER);

@@ -212,8 +212,24 @@ export function isUtcTimestamp(text) {
 }
 
 /**
- * The shape checker of one load: one ajv instance, with the `cel` keyword
- * and the `utc-timestamp` format (`isUtcTimestamp`). Each schema of `shipped`
+ * Whether `name` is a time zone that `Intl.DateTimeFormat` takes, for example
+ * `Europe/Berlin` or `UTC` (F-193, Decision A5). The schemas name it as
+ * `"format": "time-zone"`.
+ * @param {string} name
+ */
+export function isTimeZone(name) {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: name });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The shape checker of one load: one ajv instance, with the `cel` keyword,
+ * the `utc-timestamp` format (`isUtcTimestamp`) and the `time-zone` format
+ * (`isTimeZone`). Each schema of `shipped`
  * is added to the instance first, so another schema's `$ref` to its `$id`
  * resolves whatever order the schemas are compiled in, and `compile` of a
  * schema with that `$id` gives the added schema's check.
@@ -230,6 +246,7 @@ export function shapeChecker(shipped = []) {
   // union type gives one fault for a bad object, where `anyOf` adds a fault per branch.
   const ajv = new Ajv2020({ strict: true, allErrors: true, useDefaults: false, allowUnionTypes: true });
   ajv.addFormat('utc-timestamp', { type: 'string', validate: isUtcTimestamp });
+  ajv.addFormat('time-zone', { type: 'string', validate: isTimeZone });
   ajv.addKeyword({
     keyword: 'cel',
     schemaType: 'string',
