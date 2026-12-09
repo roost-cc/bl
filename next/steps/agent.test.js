@@ -90,7 +90,7 @@ test('inherited profile names are configuration faults for boxes', () => {
 });
 
 test("checkAgentBoxes gives each fault of a profile's adapter", () => {
-  // The uTop flow set lists claude, claude-opus and codex.
+  // The uTop flow set lists replay, claude and codex.
   const { config, flowSet } = engineBacklog({}, undefined, { ...UTOP_STEPS, agent });
   const profileFaults = () =>
     checkAgentBoxes(config, flowSet).filter(
@@ -102,7 +102,6 @@ test("checkAgentBoxes gives each fault of a profile's adapter", () => {
   assert.ok(missing.length > 0);
   assert.deepEqual([...new Set(missing.map(({ message }) => message))].sort(), [
     "the profile 'claude': claude is not on the PATH",
-    "the profile 'claude-opus': claude is not on the PATH",
     "the profile 'codex': codex is not on the PATH",
   ]);
 });

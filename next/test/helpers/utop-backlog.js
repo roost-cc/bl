@@ -13,6 +13,7 @@ import { fakeAgentPath } from './fake-agent.js';
 import { SESSION_STEPS, UTOP_STEPS } from './flow-fixture.js';
 import { git } from './git.js';
 import { spawnToFiles } from './spawn-files.js';
+import { utopText } from './utop-pattern.js';
 
 /** bl-next with the fake steps of the uTop flow set, which its flow set needs. */
 const WITH_UTOP_STEPS = fileURLToPath(new URL('bl-next-utop-steps.js', import.meta.url));
@@ -76,7 +77,7 @@ const OUTCOME_SCHEMA = fixtureText('schemas/implement.json');
 export const startFiles = (commands = 'run:\n  entry: run\n  help: run a story\n') => ({
   'config/commands.yaml': commands,
   'config/color-schemes/mocha.yaml': MOCHA,
-  'config/templates/en.yaml': fixtureText('templates/en.yaml'),
+  'config/templates/en.yaml': utopText('config/templates/en.yaml'),
 });
 
 /**

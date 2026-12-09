@@ -36,7 +36,7 @@ test('an override with steps replaces the with key in the boxes of the defined s
     { ...nodes.implement.with, agents: ['replay-b'] },
     'the other keys are kept',
   );
-  assert.deepEqual(nodes.implement.with.agents, ['replay', 'claude-opus', 'codex'], 'the node is not changed');
+  assert.deepEqual(nodes.implement.with.agents, ['replay', 'claude', 'codex'], 'the node is not changed');
   assert.equal(applyOverrides(nodes.refine, only, CATALOGUE), nodes.refine.with, 'another defined step');
 });
 

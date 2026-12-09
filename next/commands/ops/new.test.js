@@ -5,10 +5,11 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { itemDir } from '../../store/items.js';
-import { OPEN_CLOSED_LINES, fixtureText, itemStatusLines } from '../../test/helpers/config-fixture.js';
+import { OPEN_CLOSED_LINES, itemStatusLines } from '../../test/helpers/config-fixture.js';
 import { BACKLOG_YAML, createItems, engineBacklog, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
+import { utopText } from '../../test/helpers/utop-pattern.js';
 import { candidates } from '../complete.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
@@ -25,7 +26,7 @@ async function backlog() {
       'nodes: [feature, story, task] }',
       'nodes: [feature, batch, story, task] }',
     ),
-    'config/items/story.yaml': `dir: stories\n${fixtureText('items/story.yaml')}`,
+    'config/items/story.yaml': utopText('config/items/story.yaml'),
     'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}parents:\n  - { name: parent, types: [feature, story], min: 0, max: 2 }\n`,
     'config/items/component.yaml': `dir: components\n${OPEN_CLOSED_LINES}`,
     'config/commands.yaml': 'new: { op: new, help: make an item }\nlist: { op: list, help: list the items }\n',

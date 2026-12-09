@@ -21,6 +21,7 @@ import { noReplayPath, REPLAY_BIN, replayEnv, replaySessions, scriptOf } from '.
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { utopText } from '../test/helpers/utop-pattern.js';
 import { runFlow } from './runner.js';
 import { waitForWake } from './wake.js';
 
@@ -1062,7 +1063,7 @@ test('every end of a step after a result commit is kept, and a crash in the resu
  */
 const PROFILES = {
   'config/agents.yaml': [
-    fixtureText('agents.yaml'),
+    utopText('config/agents.yaml'),
     ...['replay-b', 'replay-c'].map(
       (name) => `${name}: { adapter: replay, env: { PATH: '${REPLAY_BIN}${delimiter}${process.env.PATH}' } }`,
     ),

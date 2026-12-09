@@ -9,62 +9,26 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { buildFlowSet, shopSteps, STEPS } from '../engine/flow-set.js';
 import { EFFORT_LEVELS } from '../steps/agent.js';
 import { pluginCommand } from '../steps/plugin.js';
 import { load } from './helpers/config-fixture.js';
-import { fakeAgentPath } from './helpers/fake-agent.js';
-import { git, initRepo } from './helpers/git.js';
-import { spawnToFiles } from './helpers/spawn-files.js';
-import { mkTempDir } from './helpers/tempdir.js';
-import { blNextEnv } from './helpers/utop-backlog.js';
-
-/** A program of `next/bin/`. */
-const bin = (/** @type {string} */ name) => fileURLToPath(new URL(`../bin/${name}`, import.meta.url));
-
-/**
- * A fresh seed backlog: `bl-init roost` into `<home>/backlog`, then `git init` and one commit.
- * `run(prog, argv)` runs a program of `next/bin/` in the backlog, with `blNextEnv` and a fake
- * `claude` and `codex` first on the `PATH`.
- */
-async function seedBacklog() {
-  const home = mkTempDir('bl-seed-backlog-');
-  const backlogDir = join(home, 'backlog');
-  mkdirSync(backlogDir);
-  initRepo(backlogDir);
-  const env = blNextEnv(home, { PATH: fakeAgentPath('claude', 'codex'), GIT_CEILING_DIRECTORIES: home });
-  const run = (/** @type {string} */ prog, /** @type {string[]} */ argv = []) =>
-    spawnToFiles(process.execPath, [bin(prog), ...argv], { cwd: backlogDir, env }).closed;
-  const init = await run('bl-init', ['roost', backlogDir]);
-  assert.equal(init.status, 0, init.stderr);
-  git(backlogDir, 'add', '.');
-  git(backlogDir, 'commit', '-q', '-m', 'bl-init roost');
-  /** The text of a file of the backlog, parsed as YAML. */
-  const yaml = (/** @type {string} */ path) => parseYaml(readFileSync(join(backlogDir, path), 'utf8'));
-  return {
-    home,
-    backlogDir,
-    run,
-    yaml,
-    copied: init.stdout
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line).path),
-  };
-}
+import { git } from './helpers/git.js';
+import { seedBacklog } from './helpers/seed-backlog.js';
+import { utopText } from './helpers/utop-pattern.js';
 
 test('bl-validate finds nothing on a fresh seed backlog, over its flow set with the real steps', async () => {
-  const { run, copied, backlogDir } = await seedBacklog();
-  // One record per file of the pattern, and each copy holds the pattern's text.
+  const { run, copied, backlogDir } = await seedBacklog('roost');
+  // One record per file that the pattern's seed.yaml lists, in sorted order, each copy holds the
+  // pattern's text, and seed.yaml itself is not copied (F-194, Decision A1).
   const pattern = fileURLToPath(new URL('../seed/roost/', import.meta.url));
-  const files = readdirSync(pattern, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => relative(pattern, join(entry.parentPath, entry.name)));
-  assert.deepEqual([...copied].sort(), files.sort());
+  const { files } = parseYaml(readFileSync(join(pattern, 'seed.yaml'), 'utf8'));
+  assert.deepEqual(copied, [...files].sort());
+  assert.equal(existsSync(join(backlogDir, 'seed.yaml')), false);
   for (const path of files)
     assert.equal(readFileSync(join(backlogDir, path), 'utf8'), readFileSync(join(pattern, path), 'utf8'), path);
   const { status, stdout, stderr } = await run('bl-validate');
@@ -74,7 +38,7 @@ test('bl-validate finds nothing on a fresh seed backlog, over its flow set with 
 });
 
 test("the seed's flow set names no replay agent, and its profiles and permissions are D-498's and Decision A2's", async () => {
-  const { home, backlogDir, yaml } = await seedBacklog();
+  const { home, backlogDir, yaml } = await seedBacklog('roost');
   const config = load({ home, backlogDir, operatorDir: join(home, '.config', 'bl') });
   const flowSet = buildFlowSet(config, { ...STEPS, ...shopSteps(config) }, backlogDir);
   const named = new Set();
@@ -99,7 +63,7 @@ test("the seed's flow set names no replay agent, and its profiles and permission
 });
 
 test("the seed's backlog.yaml, item definitions and files for people hold what F-193's Design gives them", async () => {
-  const { backlogDir, yaml } = await seedBacklog();
+  const { backlogDir, yaml } = await seedBacklog('roost');
   const backlog = yaml('backlog.yaml');
   assert.equal(backlog.time_zone, 'UTC');
   const { stages } = backlog.plugin_registry;
@@ -125,10 +89,10 @@ test("the seed's backlog.yaml, item definitions and files for people hold what F
     assert.deepEqual(slots(type), [], `${type} has no parent slot, so the epic has no theme slot`);
   }
 
-  // Each language file gives the same names: the alert kinds and the fixture's notify templates.
-  const fixture = Object.keys(parseYaml(readFileSync(new URL('fixtures/templates/en.yaml', import.meta.url), 'utf8')));
+  // Each language file gives the same names: the alert kinds and the uTop pattern's notify templates.
+  const utop = Object.keys(parseYaml(utopText('config/templates/en.yaml')));
   for (const language of ['en', 'de'])
-    assert.deepEqual(Object.keys(yaml(`config/templates/${language}.yaml`)).sort(), fixture.sort(), language);
+    assert.deepEqual(Object.keys(yaml(`config/templates/${language}.yaml`)).sort(), utop.sort(), language);
 
   assert.deepEqual(Object.keys(yaml('config/alerts.yaml')).sort(), [
     'ended',
@@ -163,7 +127,7 @@ function styleNames(/** @type {string|undefined} */ expr) {
 }
 
 test("the seed's commands.yaml has every command of commands.md, and every view names styles of both schemes", async () => {
-  const { run, yaml } = await seedBacklog();
+  const { run, yaml } = await seedBacklog('roost');
   const commands = yaml('config/commands.yaml');
   assert.deepEqual(Object.keys(commands).sort(), [...COMMANDS].sort());
   for (const [name, line] of Object.entries(commands)) assert.ok(line.help, `${name} has a help`);
@@ -194,7 +158,7 @@ test("the seed's commands.yaml has every command of commands.md, and every view 
 });
 
 test('on a seed backlog, bl-next creates and shows items, and an epic page lists its features with their themes', async () => {
-  const { run } = await seedBacklog();
+  const { run } = await seedBacklog('roost');
   /** Runs `bl-next`, asserts exit 0, and gives stdout. */
   const bl = async (/** @type {string[]} */ ...argv) => {
     const { status, stdout, stderr } = await run('bl-next', argv);
@@ -243,7 +207,7 @@ const vegaLiteBlocks = (/** @type {string} */ text) =>
   [...text.matchAll(/^```vega-lite\n([^]*?)\n```$/gm)].map((m) => JSON.parse(m[1]));
 
 test('on a seed backlog, bl-next report writes each section, with a Vega-Lite chart per chart line', async () => {
-  const { run, yaml, backlogDir } = await seedBacklog();
+  const { run, yaml, backlogDir } = await seedBacklog('roost');
   const bl = async (/** @type {string[]} */ ...argv) => {
     const { status, stdout, stderr } = await run('bl-next', argv);
     assert.equal(status, 0, `bl-next ${argv.join(' ')}: ${stderr}`);

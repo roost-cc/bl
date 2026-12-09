@@ -1,0 +1,3 @@
+# Scenario 6 of next/test/utop-flows.test.js (F-194, Decision A2): a task's `bl run` runs its task
+# list and no agent. The script has no entry, so any session that starts fails the run.
+entries: []

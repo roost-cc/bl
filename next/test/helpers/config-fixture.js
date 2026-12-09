@@ -10,6 +10,7 @@ import { KINDS } from '../../config/kinds.js';
 import { loadConfiguration } from '../../config/load.js';
 import { withEnv } from './env.js';
 import { mkTempDir } from './tempdir.js';
+import { utopText } from './utop-pattern.js';
 
 /**
  * The smallest alert routing, `config/alerts.yaml`: each kind's key is
@@ -95,18 +96,18 @@ export const fixtureText = (/** @type {string} */ name) =>
 
 /**
  * The `initial`, `statuses` and `properties` of the uTop item type `type`, from
- * its copy in `next/test/fixtures/items/`, as YAML lines (F-191 D1). A test's
+ * the pattern `utop` (`utopText`), as YAML lines (F-191 D1). A test's
  * item definition that writes only `dir:` and its parents adds them.
  * @param {'story'|'feature'|'batch'|'task'} type
  * @returns {string}
  */
 export function itemStatusLines(type) {
-  const { initial, statuses, properties } = parse(fixtureText(`items/${type}.yaml`));
+  const { initial, statuses, properties } = parse(utopText(`config/items/${type}.yaml`));
   return stringify({ initial, statuses, properties });
 }
 
 /**
- * The section names of the uTop item type `type`, from its copy in `next/test/fixtures/items/`,
+ * The section names of the uTop item type `type`, from the pattern `utop` (`utopText`),
  * as YAML lines: each section with its `name` alone, so no section is required and none has an
  * initial text, but `TASK_LIST`. The uTop flow set names some of them, which the flow set checks
  * (F-145 S-1900), so a test's item definition for the uTop flows adds them.
@@ -114,7 +115,7 @@ export function itemStatusLines(type) {
  * @returns {string}
  */
 export function itemSectionLines(type) {
-  const { sections } = parse(fixtureText(`items/${type}.yaml`));
+  const { sections } = parse(utopText(`config/items/${type}.yaml`));
   return stringify({
     sections: sections.map((/** @type {{ name: string }} */ { name }) =>
       name === TASK_LIST.name ? TASK_LIST : { name },
@@ -135,14 +136,14 @@ export const TASK_LIST = Object.freeze({ name: 'Task List', initial: '- [ ] `tru
 export const OPEN_CLOSED_LINES = 'initial: open\nstatuses: { open: [open], closed: [closed] }\n';
 
 /**
- * The agent files of every fixture backlog (F-141 D2): the uTop sample's
- * profiles, and each prompt and outcome schema of `next/test/fixtures/`: those
+ * The agent files of every fixture backlog (F-141 D2): the profiles of the
+ * pattern `utop`, and each prompt and outcome schema of `next/test/fixtures/`: those
  * of `implement` and of the session at a wait box (F-156 D2), the five
  * result-kind schemas and the prompts of the review and triage boxes (F-142
  * Decision A6), path under the home → text.
  */
 export const AGENT_FILES = Object.freeze({
-  'backlog/config/agents.yaml': fixtureText('agents.yaml'),
+  'backlog/config/agents.yaml': utopText('config/agents.yaml'),
   ...Object.fromEntries(
     ['prompts', 'schemas'].flatMap((dir) =>
       readdirSync(new URL(`../fixtures/${dir}/`, import.meta.url)).map((name) => [

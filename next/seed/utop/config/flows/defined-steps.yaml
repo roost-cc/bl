@@ -1,10 +1,18 @@
-# uTop's defined steps and step gates (flow-config.md, "Defined steps", "Where gates are
+# The defined steps and step gates (flow-config.md, "Defined steps", "Where gates are
 # written"; agents.md, "Defined steps in the default configuration").
 #
 # A box's name is the name of what it runs ("Boxes"). Each name below is a defined step: `use:`
 # names a code step, `with:` passes its arguments, `after:` lists its post-conditions.
 #
-# defined_steps: and step_gates: both live here, as in the seed ("Flow files", bl refactor, 2026-11-19).
+# defined_steps: and step_gates: both live here ("Flow files", bl refactor, 2026-11-19).
+#
+# Agents (agents.md, D-479, D-497, D-498): the uTop sample is the flow test fixture, so every
+# list names `replay` first, then the seed pattern `roost`'s profiles. The implementing side
+# runs [replay, claude, codex]; the peer side runs [replay, codex, claude]. A drift test
+# (next/test/utop-seed.test.js) checks that this file without `replay` equals roost's.
+#
+# Effort (F-154, Decision A2): refine and every review and verify pass run at `effort: high`.
+# Every other agent box runs at the item's `effort` attribute.
 
 defined_steps:
   # ---- refine and implement ----
@@ -16,14 +24,14 @@ defined_steps:
       prompt: { story: refine-story.md, feature: refine-feature.md }
       schema: refine.json
       mode: interactive
+      effort: high
     after: ['item_valid()']
 
   implement:
     use: agent
     with:
       # Priority order; an entry without capacity passes to the next ("Agents and capacity").
-      # claude-opus is a profile in config/agents.yaml; codex runs with the account's model.
-      agents: [replay, claude-opus, codex]
+      agents: [replay, claude, codex]
       prompt: implement.md
       schema: implement.json
       mode: headless
@@ -50,6 +58,7 @@ defined_steps:
       # ("Defined steps in the default configuration", bl refactor 15d968351).
       schema: review-findings.json
       mode: headless
+      effort: high
       result: findings # F-142, Decisions A2 and A4
       round: self_rounds
     after: ['worktree_unchanged()']
@@ -60,6 +69,7 @@ defined_steps:
       prompt: review-failure-paths.md
       schema: review-findings.json
       mode: headless
+      effort: high
       result: findings # F-142, Decisions A2 and A4
       round: self_rounds
     after: ['worktree_unchanged()']
@@ -70,6 +80,7 @@ defined_steps:
       prompt: review-verify.md
       schema: review-verify.json
       mode: headless
+      effort: high
       result: answers # each finding open (kept) or rejected (F-142, Decision A2)
     after: ['worktree_unchanged()'] # the findings check is in the findings_closed box after it
 
@@ -81,6 +92,7 @@ defined_steps:
       prompt: review-correctness.md
       schema: review-findings.json
       mode: headless
+      effort: high
       result: findings # F-142, Decisions A2 and A4
       round: peer_rounds
     after: ['worktree_unchanged()']
@@ -91,6 +103,7 @@ defined_steps:
       prompt: review-failure-paths.md
       schema: review-findings.json
       mode: headless
+      effort: high
       result: findings # F-142, Decisions A2 and A4
       round: peer_rounds
     after: ['worktree_unchanged()']
@@ -101,6 +114,7 @@ defined_steps:
       prompt: review-verify.md
       schema: review-verify.json
       mode: headless
+      effort: high
       result: answers # each finding open (kept) or rejected (F-142, Decision A2)
     after: ['worktree_unchanged()'] # the findings check is in the findings_closed box after it
 
@@ -113,6 +127,7 @@ defined_steps:
       prompt: resolution-correctness.md # its own prompt: a review of a merge resolution
       schema: review-findings.json
       mode: headless
+      effort: high
       result: findings
       round: resolution_rounds
     after: ['worktree_unchanged()']
@@ -123,6 +138,7 @@ defined_steps:
       prompt: review-verify.md
       schema: review-verify.json
       mode: headless
+      effort: high
       result: answers # each finding open (kept) or rejected (F-142, Decision A2)
     after: ['worktree_unchanged()'] # the findings check is in the findings_closed box after it
 
@@ -206,7 +222,7 @@ defined_steps:
     with:
       { agents: [replay, claude, codex], prompt: cross-story-pass.md, schema: cross-story-pass.json, mode: headless }
     after: ['graph_valid()']
-  # ---- in the catalogue, but no uTop flow uses them ----
+  # ---- in the catalogue, but no flow of this set uses them ----
   rank_first: { use: rank, with: { at: first } }
   rank_last: { use: rank, with: { at: last } }
 

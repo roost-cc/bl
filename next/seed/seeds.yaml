@@ -1,0 +1,6 @@
+# The seed patterns that `bl-init <name>` knows (F-194, Decision A1): a map from a pattern name to
+# the URL of its seed directory, relative to this file. A pattern name is a convenience for people
+# who type the command; `bl-init` also takes the absolute `file:`, `http:` or `https:` URL of any
+# seed.
+roost: roost/
+utop: utop/

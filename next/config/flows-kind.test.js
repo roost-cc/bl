@@ -6,19 +6,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'fs';
-import { fileURLToPath } from 'url';
 import { faultLines, fixture, load } from '../test/helpers/config-fixture.js';
+import { UTOP } from '../test/helpers/flow-fixture.js';
 
-const FLOWS = fileURLToPath(new URL('../test/fixtures/flows/', import.meta.url));
 const BACKLOG = 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n';
-
-/** The uTop flow set: file name → text. */
-const UTOP = Object.fromEntries(
-  readdirSync(FLOWS)
-    .filter((name) => name.endsWith('.yaml'))
-    .map((name) => [name, readFileSync(FLOWS + name, 'utf8')]),
-);
 
 /**
  * A fixture backlog with the uTop flow set, its file `name` changed by `edit`.

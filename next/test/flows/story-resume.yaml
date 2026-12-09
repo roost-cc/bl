@@ -1,0 +1,25 @@
+# Scenario 3 of next/test/utop-flows.test.js (F-194, Decision A2): the replay answers of a loose
+# story's `bl run` whose implement session ends partway, and of the `bl resume` after it.
+entries:
+  # The session commits, then ends with exit code 3 before it ticks the criterion; `bl resume`
+  # continues the same session after the exit turn.
+  - match: '^You are implementing story (?<id>S-\d+)'
+    turns:
+      - write: { path: utop.txt, content: "uTop\n" }
+      - run: [git, add, utop.txt]
+      - run: [git, commit, -q, -m, 'feat: utop.txt ({{id}})']
+      - exit: 3
+      - run: [bl, item, check, '{{id}}', Acceptance Criteria, '1']
+      - result: { outcome: success, summary: 'Wrote utop.txt.' }
+  - match: '^You are a review pass on S-\d+, "[^"]*"\. Your dimension is \*\*correctness'
+    times: 2
+    turns:
+      - result: { outcome: success, findings: [] }
+  - match: '^You are a review pass on S-\d+, "[^"]*"\. Your dimension is \*\*failure paths'
+    times: 2
+    turns:
+      - result: { outcome: success, findings: [] }
+  - match: '^You are the verify pass of a review of S-\d+'
+    times: 2
+    turns:
+      - result: { outcome: success, answers: [] }

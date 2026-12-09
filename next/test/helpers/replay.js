@@ -74,12 +74,22 @@ export function replaySessions(env) {
 }
 
 /**
+ * The test's own `PATH` without each directory that holds one of `programs`.
+ * @param {...string} programs
+ * @returns {string}
+ */
+export const pathWithout = (...programs) =>
+  (process.env.PATH ?? '')
+    .split(delimiter)
+    .filter((dir) => !programs.some((name) => existsSync(join(dir, name))))
+    .join(delimiter);
+
+/**
  * `PATH` without each directory that holds a `replay`, so the adapter finds
  * no program (D-479). `npm run` puts `node_modules/.bin` on the `PATH` of the
  * tests, so the test's own `PATH` may hold one.
  * @returns {{ PATH: string }}
  */
 export function noReplayPath() {
-  const dirs = (process.env.PATH ?? '').split(delimiter).filter((dir) => !existsSync(join(dir, PROGRAM)));
-  return { PATH: dirs.join(delimiter) };
+  return { PATH: pathWithout(PROGRAM) };
 }

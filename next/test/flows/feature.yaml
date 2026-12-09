@@ -1,0 +1,32 @@
+# Scenario 4 of next/test/utop-flows.test.js (F-194, Decision A2): the replay answers of a
+# feature's `bl run` with two stories, each in bl-child, to ready_for_merge, and its `bl merge` to
+# done. Each entry matches the start of the seed prompt that it answers, and does what that prompt
+# asks on its success path.
+entries:
+  # Each story writes utop.txt, which the bl.test scopes check, and a file of its own. The two
+  # stories run side by side; both add the same utop.txt, so their joins merge cleanly.
+  - match: '^You are implementing story (?<id>S-\d+)'
+    times: 2
+    turns:
+      - write: { path: utop.txt, content: "uTop\n" }
+      - write: { path: '{{id}}.txt', content: "{{id}}\n" }
+      - run: [git, add, utop.txt, '{{id}}.txt']
+      - run: [git, commit, -q, -m, 'feat: {{id}}.txt ({{id}})']
+      - run: [bl, item, check, '{{id}}', Acceptance Criteria, '1']
+      - result: { outcome: success, summary: 'Wrote {{id}}.txt.' }
+  # One self-review per story; the feature's self-review and peer review.
+  - match: '^You are a review pass on [SF]-\d+, "[^"]*"\. Your dimension is \*\*correctness'
+    times: 4
+    turns:
+      - result: { outcome: success, findings: [] }
+  - match: '^You are a review pass on [SF]-\d+, "[^"]*"\. Your dimension is \*\*failure paths'
+    times: 4
+    turns:
+      - result: { outcome: success, findings: [] }
+  - match: '^You are the verify pass of a review of [SF]-\d+'
+    times: 4
+    turns:
+      - result: { outcome: success, answers: [] }
+  - match: '^You are triaging the Deferred section of F-\d+'
+    turns:
+      - result: { outcome: success, proposals: [] }

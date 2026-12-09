@@ -1,10 +1,28 @@
 // A committed engine backlog whose notifications reach test channels (F-140 D9, D10): the
-// top-level bl.notify, config/alerts.yaml and config/templates/en.yaml, by default the uTop
-// copies, and channels that append their {{message}} to a file under .bl/, which git ignores.
+// top-level bl.notify, config/alerts.yaml and config/templates/en.yaml, by default those of the
+// pattern utop, and channels that append their {{message}} to a file under .bl/, which git ignores.
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { fixtureText } from './config-fixture.js';
 import { engineBacklog } from './engine-backlog.js';
+import { utopText } from './utop-pattern.js';
+
+/**
+ * An alert routing of the tests' own, as YAML: each gate class, `ended.crash` and the notify topic
+ * `escalation` reach the channel `bell` beside `terminal`, and `gated.expected` and a normal end
+ * reach no channel. The pattern `utop` routes no reason to two channels, so the tests of routing
+ * by reason use this one.
+ */
+export const BELL_ROUTES = [
+  'gated: [terminal]',
+  'gated.expected: []',
+  'gated.needs_operator_action: [terminal, bell]',
+  'gated.should_always_be_true: [terminal, bell]',
+  'ended: []',
+  'ended.crash: [terminal, bell]',
+  'notify: [terminal]',
+  'notify.escalation: [terminal, bell]',
+  '',
+].join('\n');
 
 /** A channel command, as YAML, that appends its `{{message}}` to `.bl/<name>` and then exits `code`. */
 export const channel = (/** @type {string} */ name, code = 0) =>
@@ -26,8 +44,8 @@ export const channel = (/** @type {string} */ name, code = 0) =>
 export function notifyBacklog({
   flows = {},
   channels,
-  alerts = fixtureText('alerts.yaml'),
-  texts = fixtureText('templates/en.yaml'),
+  alerts = utopText('config/alerts.yaml'),
+  texts = utopText('config/templates/en.yaml'),
   catalogue,
   files = {},
 }) {

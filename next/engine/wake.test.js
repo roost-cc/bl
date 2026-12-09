@@ -4,13 +4,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'fs';
 import { join } from 'path';
-import { fixtureText } from '../test/helpers/config-fixture.js';
 import { engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
 import { replayEnv } from '../test/helpers/replay.js';
 import { sendUsr2 } from '../test/helpers/sigusr2.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { utopText } from '../test/helpers/utop-pattern.js';
 import { assertWoke } from '../test/helpers/woke.js';
 import { BURST_MS, waitForWake } from './wake.js';
 
@@ -34,7 +34,7 @@ function backlog(minutes = 15, more = []) {
   const profile = (/** @type {string} */ name, /** @type {string} */ capacity) =>
     `${name}: { adapter: replay, env: { REPLAY_SCRIPT: '${capacityScript(capacity)}' } }`;
   const agents = [
-    fixtureText('agents.yaml'),
+    utopText('config/agents.yaml'),
     profile('soon', `{ available: false, resets_at: '${inMs(300)}' }`),
     profile('later', `{ available: false, resets_at: '${inMs(5000)}' }`),
     profile('never', '{ available: false, resets_at: null }'),
@@ -274,7 +274,7 @@ test('waitForWake starts the capacity timer from the reset deadline after slow c
   const script = capacityScript('{ available: true }');
   const names = Array.from({ length: 10 }, (_, i) => `slow${i}`);
   const agents = [
-    fixtureText('agents.yaml'),
+    utopText('config/agents.yaml'),
     ...names.map((name) => `${name}: { adapter: replay, env: { REPLAY_SCRIPT: '${script}' } }`),
     '',
   ].join('\n');

@@ -17,10 +17,11 @@ import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-bac
 import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { commitFile, git } from '../test/helpers/git.js';
-import { channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
+import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { replayEnv, scriptOf } from '../test/helpers/replay.js';
+import { FORGE_CHANGE, fakeForge } from '../test/helpers/seed-backlog.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { runFlow } from './runner.js';
@@ -402,13 +403,14 @@ const notifyFlow = (/** @type {string} */ box) =>
 
 /**
  * One task of the notify flow of `box`, run once, with `channels` as the
- * top-level bl.notify (name → command YAML) and `alerts` as config/alerts.yaml;
+ * top-level bl.notify (name → command YAML) and `alerts` as config/alerts.yaml (by default
+ * `BELL_ROUTES`);
  * the uTop English texts. Its result, its id, its context and what bl wrote on stderr.
  */
 async function runNotifyTask(
   /** @type {string} */ box,
   /** @type {Record<string, string>} */ channels,
-  /** @type {string|undefined} */ alerts = undefined,
+  /** @type {string} */ alerts = BELL_ROUTES,
 ) {
   const ctx = notifyBacklog({ flows: { 'task.yaml': notifyFlow(box) }, channels, alerts, catalogue: CATALOGUE });
   const counters = { self_rounds: { value: 3, threshold: 3 } };
@@ -511,15 +513,13 @@ test('bl-next run on a loose story goes from prepare through an agent session an
     '      open: { use: open_pr, success: { status: done, next: stop }, failure: stop }',
     '',
   ].join('\n');
-  // The fake forge: change.open writes the change that change.find then lists, from the backlog's root.
-  const change = '[{"number":3,"url":"https://forge/3"}]';
   const { ctx, id, origins, branch, worktree } = await prepareBacklog({
     flows: { 'story.yaml': flow },
     catalogue: CATALOGUE,
     stages: [
       "bl.pre-agent: 'true'",
       "bl.test: { test: { unit: 'test -e b' } }",
-      `bl.change: { change.open: 'printf ''${change}'' > ../../../found', change.find: 'cat ../../../found 2>/dev/null || echo []', change.describe: 'true', change.close: 'true' }`,
+      `bl.change: ${JSON.stringify(fakeForge(mkTempDir('bl-forge-')))}`,
     ],
     files: { 'config/prompts/work.md': 'Work {{item_id}}\n' },
   });
@@ -537,7 +537,7 @@ test('bl-next run on a loose story goes from prepare through an agent session an
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: open success`);
   const state = JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/state.json`));
   assert.deepEqual(state.bases, { web: 'main' });
-  assert.deepEqual(state.changes, { web: { number: 3, url: 'https://forge/3' } });
+  assert.deepEqual(state.changes, { web: FORGE_CHANGE });
   const pushed = git(origins.web.path, 'ls-remote', 'origin', `refs/heads/${branch}`).split('\t')[0];
   assert.equal(pushed, git(worktree('web'), 'rev-parse', 'HEAD'));
 });

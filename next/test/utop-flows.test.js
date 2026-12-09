@@ -1,0 +1,377 @@
+/**
+ * The uTop flows end to end (F-194, Design, "The end-to-end flow tests"; Decision A2): the real
+ * `next/bin/bl-next` runs every real step on a `bl-init utop` backlog (`utopRun`), with the seed's
+ * prompts and schemas, and `replay` answers each session from a committed script of
+ * `next/test/flows/`. An item starts at its status by `bl force`, as an operator would, because
+ * the `refine` entry is interactive.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { findOnPath } from '../lib/child.js';
+import { git } from './helpers/git.js';
+import { boxes, onOrigin } from './helpers/prepare-backlog.js';
+import { replaySessions } from './helpers/replay.js';
+import { utopRun } from './helpers/seed-backlog.js';
+
+/** The story's body: one acceptance criterion, which the implement session ticks. */
+const BODY = '## Summary\n\nuTop shows a file.\n\n## Acceptance Criteria\n\n- [ ] `utop.txt` exists.\n';
+
+/**
+ * A `utopRun` for the script `script`. It checks that `bl-validate` finds nothing and that no
+ * `claude` or `codex` is on the `PATH`. `bl(argv, status)` runs `bl-next` and asserts its exit
+ * code, 0 unless `status` says otherwise; `story(argv)` makes a story of one point in the repo
+ * `utop` with the body `BODY` and the extra arguments `argv`.
+ * @param {string} script
+ */
+async function utopBacklog(script) {
+  const u = await utopRun(script);
+  for (const program of ['claude', 'codex']) assert.equal(findOnPath(program, u.env.PATH), undefined, program);
+  const validate = await u.run('bl-validate');
+  assert.deepEqual([validate.status, validate.stdout, validate.stderr], [0, '', '']);
+  const bl = async (/** @type {string[]} */ argv, status = 0) => {
+    const r = await u.bl(...argv);
+    assert.equal(r.status, status, `bl ${argv.join(' ')}: ${r.stderr}`);
+    return r;
+  };
+  /** Writes `text` to a file in the home directory and gives its path. */
+  const file = (/** @type {string} */ name, /** @type {string} */ text) => {
+    const path = join(u.home, name);
+    writeFileSync(path, text);
+    return path;
+  };
+  const story = (/** @type {string[]} */ argv = []) =>
+    bl([
+      'new',
+      'story',
+      '--title',
+      'A file',
+      '--points',
+      '1',
+      '--repos',
+      '[utop]',
+      '--body-file',
+      file('story.md', BODY),
+      ...argv,
+    ]);
+  /** The item's `bl state` line. */
+  const state = async (id = 'S-1') => (await bl(['state', id])).stdout;
+  /** The text of the file `name` in the item's directory in the backlog's work tree. */
+  const itemText = async (/** @type {string} */ id, /** @type {string} */ name) =>
+    readFileSync(join(dirname((await bl(['which', id])).stdout.trim()), name), 'utf8');
+  /** The item's `state.json`. */
+  const stateJson = async (id = 'S-1') => JSON.parse(await itemText(id, 'state.json'));
+  /** The `flow_start` events of the item's `log.jsonl`, each as its entry and who started it. */
+  const starts = async (/** @type {string} */ id) =>
+    (await itemText(id, 'log.jsonl'))
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+      .filter(({ event }) => event === 'flow_start')
+      .map(({ entry, by }) => ({ entry, by }));
+  /** The branches on `origin` of the repo `utop`. */
+  const heads = () =>
+    git(u.repo, 'ls-remote', '--heads', 'origin')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => line.split('\trefs/heads/')[1]);
+  /** The unit's branch: the one branch on `origin` beside `main`. */
+  const branch = () => {
+    const others = heads().filter((name) => name !== 'main');
+    assert.equal(others.length, 1, others.join(', '));
+    return others[0];
+  };
+  /** Asserts that `open_pr` pushed the unit's branch at its worktree's commit, and gives the branch. */
+  const pushed = () => {
+    const name = branch();
+    const head = git(join(u.home, 'worktrees', name, 'utop'), 'rev-parse', 'HEAD');
+    assert.equal(onOrigin(u.repo, `refs/heads/${name}`), head, 'open_pr pushed the branch commit');
+    return name;
+  };
+  return { ...u, bl, file, story, state, itemText, stateJson, starts, heads, branch, pushed };
+}
+
+/**
+ * A `utopBacklog` for the script `script` with the refined loose story S-1.
+ * @param {string} script
+ */
+async function refinedStory(script) {
+  const b = await utopBacklog(script);
+  await b.story();
+  await b.bl(['force', 'S-1', '/status', 'refined']);
+  return b;
+}
+
+/** The boxes of a self_check with no finding, in the subflow `subflow`. */
+const selfCheck = (/** @type {'deliver'|'deliver_child'} */ subflow) =>
+  [
+    'self_check/test_unit success',
+    'self_check/self_review/self_round success',
+    'self_check/self_review/self_closing_round failure',
+    'self_check/self_review/self_correctness success',
+    'self_check/self_review/self_failure_paths success',
+    'self_check/self_review/self_verify success',
+    'self_check/self_review/findings_closed success',
+  ].map((box) => `${subflow}/${box}`);
+
+/** The boxes of a self_check with no finding, in `deliver`. */
+const SELF_CHECK = selfCheck('deliver');
+
+/** The boxes of a peer review whose findings end `closed` (success) or open (failure), in `deliver`. */
+const peerReview = (/** @type {'success'|'failure'} */ closed) => [
+  'deliver/peer_review/peer_round success',
+  'deliver/peer_review/peer_closing_round failure',
+  'deliver/peer_review/peer_correctness success',
+  'deliver/peer_review/peer_failure_paths success',
+  'deliver/peer_review/peer_verify success',
+  `deliver/peer_review/findings_closed ${closed}`,
+];
+
+/** The boxes of a `deliver` from `self_check` to `ready_for_merge` with no finding. */
+const REVIEWED = [...SELF_CHECK, 'deliver/open_pr success', ...peerReview('success')];
+
+/** The boxes of a loose story's run from `implement` to `ready_for_merge` with no finding. */
+const DELIVERED = ['implement success', 'in_unit failure', ...REVIEWED];
+
+/** The boxes of a story's run in a unit, in `bl-child`, from `prepare` to `implemented`. */
+const CHILD_DELIVERED = [
+  'prepare success',
+  'implement success',
+  'in_unit success',
+  ...selfCheck('deliver_child'),
+  'deliver_child/join_child/join success',
+  'deliver_child/join_child/test_unit success',
+  'deliver_child/join_child/fast_forward success',
+  'deliver_child/cleanup success',
+];
+
+/** The first boxes of a `merge_unit` with no conflict and passing tests. */
+const MERGE_JOIN = ['merge_unit/join success', 'merge_unit/test_merge success', 'merge_unit/merge success'];
+
+/**
+ * The boxes of a unit's `bl merge`, which tags a release when `released` (a feature, not a batch:
+ * the `releasable` box), triages and closes the stories.
+ */
+const unitMerged = (/** @type {boolean} */ released) => [
+  ...MERGE_JOIN,
+  ...(released ? ['merge_unit/releasable success', 'merge_unit/release success'] : ['merge_unit/releasable failure']),
+  'merge_unit/cleanup success',
+  'triage success',
+  'deferred_closed success',
+  'close_stories success',
+];
+
+/**
+ * The `flow_end` record of the JSON Lines that `bl-next` printed.
+ * @param {string} stdout
+ */
+const flowEnd = (stdout) =>
+  stdout
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+    .find((record) => record.event === 'flow_end');
+
+test('scenario 1: bl run takes a loose story from refined to ready_for_merge, and bl merge to done', async () => {
+  const s = await refinedStory('story-run-merge.yaml');
+  await s.bl(['run', 'S-1']);
+  assert.equal(await s.state(), 'S-1: ready_for_merge, idle\n');
+  assert.deepEqual(boxes(s, 'S-1'), ['prepare success', ...DELIVERED]);
+  const branch = s.pushed();
+
+  const merge = await s.bl(['merge', 'S-1']);
+  assert.equal(await s.state(), 'S-1: done, idle\n');
+  assert.deepEqual(boxes(s, 'S-1').slice(1 + DELIVERED.length), [
+    ...MERGE_JOIN,
+    'merge_unit/releasable failure',
+    'merge_unit/cleanup success',
+    'triage success',
+    'deferred_closed success',
+  ]);
+  // The story's commit is on origin's main, at the commit that flow_end lists.
+  const main = onOrigin(s.repo, 'refs/heads/main');
+  assert.deepEqual(flowEnd(merge.stdout).commits, [{ repo: 'utop', sha: main }]);
+  assert.match(git(s.origin, 'log', '--format=%s', 'main'), /^feat: utop\.txt \(S-1\)$/m);
+  // Its branch and worktree are gone.
+  assert.deepEqual(s.heads(), ['main']);
+  assert.equal(git(s.repo, 'branch', '--list', branch), '');
+  assert.equal(existsSync(join(s.home, 'worktrees', branch)), false);
+  assert.deepEqual(s.notices(), [], 'the path sends no notice');
+});
+
+test('scenario 2: a Must fix of the peer review leads to fix, self_check and a second peer review, then ready_for_merge', async () => {
+  const s = await refinedStory('story-fix-round.yaml');
+  await s.bl(['run', 'S-1']);
+  assert.equal(await s.state(), 'S-1: ready_for_merge, idle\n');
+  assert.deepEqual(boxes(s, 'S-1'), [
+    'prepare success',
+    'implement success',
+    'in_unit failure',
+    ...SELF_CHECK,
+    'deliver/open_pr success',
+    ...peerReview('failure'),
+    'deliver/peer_round_cap success',
+    'deliver/fix success',
+    ...SELF_CHECK,
+    'deliver/open_pr success',
+    ...peerReview('success'),
+  ]);
+  // The second open_pr pushed the fix.
+  const branch = s.pushed();
+  assert.match(git(s.origin, 'log', '--format=%s', branch), /^fix: utop\.txt names its version \(S-1\)$/m);
+  assert.deepEqual(s.notices(), [], 'the path sends no notice');
+});
+
+test('scenario 3: the implement session exits with code 3, and bl resume continues the same session to ready_for_merge', async () => {
+  const s = await refinedStory('story-resume.yaml');
+  await s.bl(['run', 'S-1'], 1);
+  assert.equal(await s.state(), 'S-1: in_progress, interrupted: implement\n');
+  assert.deepEqual(boxes(s, 'S-1'), ['prepare success']);
+  const { session } = await s.stateJson();
+  assert.deepEqual([session.box, session.profile], ['implement', 'replay']);
+  const sessions = () => replaySessions(/** @type {any} */ (s.env));
+  assert.deepEqual(Object.keys(sessions()), [session.id]);
+  assert.equal(sessions()[session.id]?.result, undefined, 'the session ended before its result');
+  // The crash alert goes to both of its channels (config/alerts.yaml, ended.crash).
+  const crashed = /^S-1 S-1 crashed at implement: .*replay exited 3$/;
+  assert.deepEqual(
+    s.notices().map((line) => line.split(' ')[0]),
+    ['terminal', 'desktop'],
+  );
+  for (const line of s.notices()) assert.match(line.slice(line.indexOf(' ') + 1), crashed);
+
+  await s.bl(['resume', 'S-1']);
+  assert.equal(await s.state(), 'S-1: ready_for_merge, idle\n');
+  assert.deepEqual(boxes(s, 'S-1'), ['prepare success', ...DELIVERED]);
+  s.pushed();
+  // The resume continued the session: the one implement session has its result now.
+  const implement = sessions()[session.id];
+  assert.deepEqual(implement?.result, { outcome: 'success', summary: 'Wrote utop.txt.' });
+  assert.equal(s.notices().length, 2, 'the resumed path sends no other notice');
+});
+
+/** The feature's body: the sections that its type requires. */
+const FEATURE =
+  '## Goal\n\nuTop shows files.\n\n## Premise\n\nA file shows.\n\n## Acceptance\n\n- [ ] The files exist.\n';
+
+/** The two stories of the unit in scenarios 4 and 5. */
+const STORIES = Object.freeze(['S-1', 'S-2']);
+
+/**
+ * `bl run <unit>` to `ready_for_merge`, then `bl merge <unit>` to `done`, on a backlog whose unit
+ * holds the refined stories `STORIES`, and the checks that scenarios 4 and 5 share: each story ran
+ * its `run` and `close` entries in `bl-child`, started by the unit; the box commits; the unit's
+ * merge commit on `origin`'s `main`, which holds each story's commit; the release tag, or none;
+ * no branch left on `origin`; and no notice. Gives each story's commit on `main`.
+ * @param {Awaited<ReturnType<typeof utopBacklog>>} s
+ * @param {string} unit
+ * @param {string[]} start  the unit's boxes before `deliver_stories`
+ * @param {boolean} released  whether the merge tags a release
+ */
+async function runAndMerge(s, unit, start, released) {
+  await s.bl(['run', unit]);
+  assert.equal(await s.state(unit), `${unit}: ready_for_merge, idle\n`);
+  assert.deepEqual(boxes(s, unit), [...start, 'deliver_stories success', ...REVIEWED]);
+  for (const id of STORIES) {
+    assert.equal(await s.state(id), `${id}: implemented, idle\n`);
+    assert.deepEqual(boxes(s, id), CHILD_DELIVERED, id);
+  }
+  // cleanup removed each story's branch: the unit's is the one left beside main, and open_pr pushed it.
+  const branch = s.pushed();
+
+  const merge = await s.bl(['merge', unit]);
+  assert.equal(await s.state(unit), `${unit}: done, idle\n`);
+  assert.deepEqual(boxes(s, unit).slice(start.length + 1 + REVIEWED.length), unitMerged(released));
+  for (const id of STORIES) {
+    assert.equal(await s.state(id), `${id}: done, idle\n`);
+    assert.deepEqual(boxes(s, id), [...CHILD_DELIVERED, 'close success'], id);
+    assert.deepEqual(
+      await s.starts(id),
+      [
+        { entry: 'run', by: unit },
+        { entry: 'close', by: unit },
+      ],
+      id,
+    );
+  }
+  // The unit's merge commit is origin's main, the commit that flow_end lists, and the release's tag.
+  const main = onOrigin(s.repo, 'refs/heads/main');
+  assert.deepEqual(flowEnd(merge.stdout).commits, [{ repo: 'utop', sha: main }]);
+  assert.equal(git(s.origin, 'log', '-1', '--format=%s', 'main'), `Merge branch '${branch}' into main (${unit})`);
+  assert.equal(git(s.origin, 'tag', '--points-at', main), released ? unit : '');
+  const commits = STORIES.map((id) => {
+    const sha = git(s.origin, 'log', '--format=%H', '--fixed-strings', `--grep=feat: ${id}.txt (${id})`, 'main');
+    assert.match(sha, /^[0-9a-f]{40}$/, id);
+    return sha;
+  });
+  assert.deepEqual(s.heads(), ['main']);
+  assert.deepEqual(s.notices(), [], 'the path sends no notice');
+  return commits;
+}
+
+test('scenario 4: bl approve, bl run and bl merge take a feature with two stories to done, each story in bl-child', async () => {
+  const s = await utopBacklog('feature.yaml');
+  await s.bl(['new', 'feature', '--title', 'Files', '--body-file', s.file('feature.md', FEATURE)]);
+  for (const id of STORIES) {
+    await s.story(['--parent', 'F-1']);
+    await s.bl(['force', id, '/status', 'refined']);
+  }
+  await s.bl(['force', 'F-1', '/status', 'refined']);
+  await s.bl(['approve', 'F-1']);
+  assert.equal(await s.state('F-1'), 'F-1: approved, idle\n');
+  await runAndMerge(s, 'F-1', ['succeed success', 'prepare success'], true);
+});
+
+test('scenario 5: bl run and bl merge take a batch over two attached stories to done', async () => {
+  const s = await utopBacklog('batch.yaml');
+  await s.bl(['new', 'batch', '--title', 'Files']);
+  for (const id of STORIES) {
+    await s.story();
+    await s.bl(['force', id, '/status', 'refined']);
+    await s.bl(['attach', id, 'B-1']);
+  }
+  assert.equal(await s.state('B-1'), 'B-1: approved, idle\n');
+  const [first, second] = await runAndMerge(s, 'B-1', ['cross_story_pass success'], false);
+  // The cross-story pass made S-2 wait for S-1: S-2's branch was cut after S-1 joined the batch's.
+  // `git` throws when the command exits non-zero.
+  git(s.origin, 'merge-base', '--is-ancestor', first, second);
+});
+
+/** The task's body: two task list items, each of which appends a line to `log`. */
+const taskBody = (/** @type {string} */ log) =>
+  `## Why\n\nIt records the release.\n\n## Task List\n\n- [ ] \`echo one >> ${log}\`\n- [ ] \`echo two >> ${log}\`\n`;
+
+test('scenario 6: bl run takes a task under a merged story to done, runs its task list and starts no agent session', async () => {
+  const s = await utopBacklog('task.yaml');
+  await s.story();
+  await s.bl(['force', 'S-1', '/status', 'merged']);
+  const log = join(s.home, 'task.log');
+  await s.bl([
+    'new',
+    'task',
+    '--title',
+    'Record',
+    '--owner',
+    'bl',
+    '--parent',
+    'S-1',
+    '--body-file',
+    s.file('task.md', taskBody(log)),
+  ]);
+
+  await s.bl(['run', 'T-1']);
+  assert.equal(await s.state('T-1'), 'T-1: done, idle\n');
+  assert.deepEqual(boxes(s, 'T-1'), ['run_task success']);
+  assert.equal(readFileSync(log, 'utf8'), 'one\ntwo\n');
+  const items = (await s.itemText('T-1', 'index.md')).split('\n').filter((line) => line.startsWith('- ['));
+  assert.deepEqual(
+    items.map((line) => line.slice(0, 5)),
+    ['- [x]', '- [x]'],
+    'every task list item is ticked',
+  );
+  // The script has no entry, so a session would have failed the run; none started.
+  assert.deepEqual(replaySessions(/** @type {any} */ (s.env)), {});
+  assert.deepEqual(s.notices(), [], 'the path sends no notice');
+});

@@ -376,7 +376,7 @@ test('bl-next exits 1 on a flow set with a missing arrow, with the fault on stde
 /** bl-next with the fake steps of the uTop flow set; its agent step stages a usage entry. */
 const WITH_UTOP_STEPS = fileURLToPath(new URL('../test/helpers/bl-next-utop-steps.js', import.meta.url));
 
-/** A fake claude and codex on the PATH, which the start check needs for the uTop profiles claude, claude-opus and codex (D-479). */
+/** A fake claude and codex on the PATH, which the start check needs for the uTop profiles claude and codex (D-479). */
 const UTOP_AGENTS = { PATH: fakeAgentPath('claude', 'codex') };
 
 test('bl-next run <id> --json on a refined uTop story with fake steps starts at prepare, streams each log and usage entry with item_id as JSON Lines, and stops', async () => {

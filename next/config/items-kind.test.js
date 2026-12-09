@@ -7,8 +7,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync } from 'fs';
+import { join } from 'path';
 import { parse } from 'yaml';
-import { faultLines, fixture, fixtureText, itemStatusLines, load } from '../test/helpers/config-fixture.js';
+import { faultLines, fixture, itemStatusLines, load } from '../test/helpers/config-fixture.js';
+import { utopDir, utopText } from '../test/helpers/utop-pattern.js';
 
 const BACKLOG = 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n  F: feature\n';
 
@@ -66,26 +69,16 @@ test('an item definition with no dir is a fault that names its file, /dir and re
   assert.deepEqual(faultLines(dirs), ["config/items/story.yaml: /dir: required: must have required property 'dir'"]);
 });
 
-test('each uTop item definition of the fixture loads, with a dir added (F-191 D1)', () => {
-  const types = ['story', 'feature', 'batch', 'task'];
+test('each item definition of the pattern utop loads as it is (F-191 D1)', () => {
+  const names = readdirSync(join(utopDir(), 'config', 'items'));
+  const text = (/** @type {string} */ name) => utopText(`config/items/${name}`);
   const config = load(
     fixture({
       'backlog/backlog.yaml': BACKLOG,
-      ...Object.fromEntries(
-        types.map((type) => [
-          `backlog/config/items/${type}.yaml`,
-          `dir: ${type}\n${fixtureText(`items/${type}.yaml`)}`,
-        ]),
-      ),
+      ...Object.fromEntries(names.map((name) => [`backlog/config/items/${name}`, text(name)])),
     }),
   );
-  for (const type of types) {
-    assert.deepEqual(
-      config.file('items', `${type}.yaml`),
-      { dir: type, ...parse(fixtureText(`items/${type}.yaml`)) },
-      type,
-    );
-  }
+  for (const name of names) assert.deepEqual(config.file('items', name), parse(text(name)), name);
 });
 
 test('an item definition with no initial or no statuses, or statuses without open or closed, is a required fault', () => {
