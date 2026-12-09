@@ -94,7 +94,7 @@ test("agentList gives the agents of an agent box's with after the overrides, and
   const { flowSet } = engineBacklog({}, undefined, { ...UTOP_STEPS, agent });
   const { nodes } = flowSet.flows.story;
   const { implement } = nodes;
-  assert.deepEqual(agentList(implement), ['replay', 'claude-opus', 'codex'], "the box's own with");
+  assert.deepEqual(agentList(implement), ['replay', 'claude', 'codex'], "the box's own with");
   assert.deepEqual(agentList(implement, { ...implement.with, agents: ['replay-b'] }), ['replay-b']);
   assert.equal(agentList(nodes.in_unit, { agents: ['replay-b'] }), undefined, 'a box that runs no agent');
   // A wait box's list runs the session at the box (F-156 D3).

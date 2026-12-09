@@ -16,6 +16,7 @@ import { load } from './helpers/config-fixture.js';
 import { commitFile, initRepo } from './helpers/git.js';
 import { REPLAY_BIN } from './helpers/replay.js';
 import { seedBacklog } from './helpers/seed-backlog.js';
+import { utopText } from './helpers/utop-pattern.js';
 
 /** The directory of a bundled seed pattern. */
 const patternDir = (/** @type {string} */ name) => fileURLToPath(new URL(`../seed/${name}/`, import.meta.url));
@@ -107,5 +108,5 @@ const DIFFERENCES = {
 test("utop's own files are roost's apart from their stated difference (the drift test)", () => {
   assert.deepEqual(Object.keys(DIFFERENCES).sort(), seedFiles('utop').sort());
   for (const [path, without] of Object.entries(DIFFERENCES))
-    assert.deepEqual(without(patternYaml('utop', path)), patternYaml('roost', path), path);
+    assert.deepEqual(without(parseYaml(utopText(path))), patternYaml('roost', path), path);
 });

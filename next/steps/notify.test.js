@@ -1,35 +1,34 @@
-// The routing and the texts of notifications (F-140 D9), on the uTop copies of
-// config/alerts.yaml and config/templates/en.yaml. The notify step runs with
-// the runner in engine/code-steps.test.js.
+// The routing and the texts of notifications (F-140 D9), on the pattern utop's
+// config/alerts.yaml and config/templates/en.yaml, and on a routing of the tests' own
+// (`BELL_ROUTES`). The notify step runs with the runner in engine/code-steps.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
 import { record } from '../store/record.js';
 import { createItems } from '../test/helpers/engine-backlog.js';
-import { fixtureText } from '../test/helpers/config-fixture.js';
-import { channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
+import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { build, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
+import { utopText } from '../test/helpers/utop-pattern.js';
 import { alertFaults, routeChannels, sendAlert, templateText } from './notify.js';
 
-const fixture = (/** @type {string} */ name) => parse(fixtureText(name));
-
-const ALERTS = fixture('alerts.yaml');
-const EN = fixture('templates/en.yaml');
+const ALERTS = parse(utopText('config/alerts.yaml'));
+const EN = parse(utopText('config/templates/en.yaml'));
 
 test('routeChannels takes <kind>.<reason> before <kind>, and joins the lists of several reasons with no repeats', () => {
-  assert.deepEqual(routeChannels(ALERTS, 'notify', ['escalation']), ['terminal', 'bell']);
-  assert.deepEqual(routeChannels(ALERTS, 'notify', ['other']), ['terminal']);
-  assert.deepEqual(routeChannels(ALERTS, 'gated', ['expected']), []);
-  assert.deepEqual(routeChannels(ALERTS, 'gated', ['needs_operator_action', 'should_always_be_true']), [
+  const routes = parse(BELL_ROUTES);
+  assert.deepEqual(routeChannels(routes, 'notify', ['escalation']), ['terminal', 'bell']);
+  assert.deepEqual(routeChannels(routes, 'notify', ['other']), ['terminal']);
+  assert.deepEqual(routeChannels(routes, 'gated', ['expected']), []);
+  assert.deepEqual(routeChannels(routes, 'gated', ['needs_operator_action', 'should_always_be_true']), [
     'terminal',
     'bell',
   ]);
   // A reason with no key of its own adds the kind's list; with no reason, the kind's list.
-  assert.deepEqual(routeChannels(ALERTS, 'gated', ['expected', 'other']), ['terminal']);
+  assert.deepEqual(routeChannels(routes, 'gated', ['expected', 'other']), ['terminal']);
   // An undefined reason, a gate entry with no class, adds the kind's list too.
-  assert.deepEqual(routeChannels(ALERTS, 'gated', ['expected', undefined]), ['terminal']);
-  assert.deepEqual(routeChannels({ ...ALERTS, 'gated.undefined': ['bell'] }, 'gated', [undefined]), ['terminal']);
-  assert.deepEqual(routeChannels(ALERTS, 'ended'), []);
+  assert.deepEqual(routeChannels(routes, 'gated', ['expected', undefined]), ['terminal']);
+  assert.deepEqual(routeChannels({ ...routes, 'gated.undefined': ['bell'] }, 'gated', [undefined]), ['terminal']);
+  assert.deepEqual(routeChannels(routes, 'ended'), []);
 });
 
 /** A configuration with the language `language` and the language files `files`, name → texts. */
@@ -109,13 +108,13 @@ test("alertFaults gives a fault for each alert kind's text and notify box's temp
 /**
  * The step context of one task at the box `review/check`, in a backlog with
  * the channels `terminal` and `bell` (exit `codes`), `alerts` as
- * config/alerts.yaml (by default uTop's), and `texts` as the English texts
+ * config/alerts.yaml (by default `BELL_ROUTES`), and `texts` as the English texts
  * (by default uTop's; null for none).
  * @param {string} [alerts]
  * @param {Record<string, number>} [codes]
  * @param {string|null} [texts]
  */
-async function alertContext(alerts, codes = { terminal: 0, bell: 0 }, texts) {
+async function alertContext(alerts = BELL_ROUTES, codes = { terminal: 0, bell: 0 }, texts) {
   const channels = Object.fromEntries(Object.entries(codes).map(([name, code]) => [name, channel(name, code)]));
   const ctx = notifyBacklog({ channels, alerts, texts });
   const [id] = await createItems(ctx, [{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
@@ -151,7 +150,7 @@ test("sendAlert gives the text the first reason as reason, and an ended.crash te
 });
 
 test('sendAlert with a route of [] runs no channel and reads no text', async (t) => {
-  // The uTop routing sends ended.normal to []; with no language file, a read of its text would throw.
+  // BELL_ROUTES sends ended.normal to []; with no language file, a read of its text would throw.
   const ctx = await alertContext(undefined, undefined, null);
   const printed = /** @type {string[]} */ ([]);
   t.mock.method(process.stderr, 'write', (/** @type {string} */ text) => printed.push(text));

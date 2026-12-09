@@ -10,7 +10,6 @@ import { ensureLockDir, sessionLockPath } from '../lib/lock.js';
 import { STEPS } from '../steps/index.js';
 import { existingItem, itemDir } from '../store/items.js';
 import { now, storeWrite } from '../store/write.js';
-import { fixtureText } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
@@ -18,6 +17,7 @@ import { holdLockInChild } from '../test/helpers/hold-lock.js';
 import { underPty } from '../test/helpers/pty.js';
 import { replayEnv, replaySessions, scriptOf } from '../test/helpers/replay.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { utopText } from '../test/helpers/utop-pattern.js';
 import { recordOutcome } from './outcome.js';
 import { flowWrite, runFlow } from './runner.js';
 import { openSession } from './wait-session.js';
@@ -81,7 +81,7 @@ async function waitingTask(list = 'replay', flow = taskFlow(list)) {
     // A profile with no capacity: its PATH holds no replay (D-479).
     // A profile with a fault: replay takes no model.
     'config/agents.yaml':
-      `${fixtureText('agents.yaml')}offline: { adapter: replay, env: { PATH: /nonexistent } }\n` +
+      `${utopText('config/agents.yaml')}offline: { adapter: replay, env: { PATH: /nonexistent } }\n` +
       'modelled: { adapter: replay, model: big }\n',
   });
   const ctx = { ...base, bl: async (/** @type {string} */ line) => `[${line}]` };

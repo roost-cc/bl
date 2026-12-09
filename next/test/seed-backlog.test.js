@@ -19,6 +19,7 @@ import { pluginCommand } from '../steps/plugin.js';
 import { load } from './helpers/config-fixture.js';
 import { git } from './helpers/git.js';
 import { seedBacklog } from './helpers/seed-backlog.js';
+import { utopText } from './helpers/utop-pattern.js';
 
 test('bl-validate finds nothing on a fresh seed backlog, over its flow set with the real steps', async () => {
   const { run, copied, backlogDir } = await seedBacklog('roost');
@@ -88,10 +89,10 @@ test("the seed's backlog.yaml, item definitions and files for people hold what F
     assert.deepEqual(slots(type), [], `${type} has no parent slot, so the epic has no theme slot`);
   }
 
-  // Each language file gives the same names: the alert kinds and the fixture's notify templates.
-  const fixture = Object.keys(parseYaml(readFileSync(new URL('fixtures/templates/en.yaml', import.meta.url), 'utf8')));
+  // Each language file gives the same names: the alert kinds and the uTop pattern's notify templates.
+  const utop = Object.keys(parseYaml(utopText('config/templates/en.yaml')));
   for (const language of ['en', 'de'])
-    assert.deepEqual(Object.keys(yaml(`config/templates/${language}.yaml`)).sort(), fixture.sort(), language);
+    assert.deepEqual(Object.keys(yaml(`config/templates/${language}.yaml`)).sort(), utop.sort(), language);
 
   assert.deepEqual(Object.keys(yaml('config/alerts.yaml')).sort(), [
     'ended',

@@ -12,9 +12,9 @@ import {
   BACKLOG_STAGES,
   faultLines as fixtureFaultLines,
   fixture,
-  fixtureText,
   load as fixtureLoad,
 } from '../test/helpers/config-fixture.js';
+import { utopText } from '../test/helpers/utop-pattern.js';
 
 const SHOP = { 'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n' };
 
@@ -162,7 +162,10 @@ test('each refused shape is a configuration fault with its file and path', () =>
   }
 });
 
-/** The uTop sample's `repos` and `plugin_registry` (backlog.yaml), in a fixture backlog. */
+/**
+ * A fixture backlog with a repo entry `utop` and a top-level `plugin_registry`, in the shape of the
+ * uTop sample's `backlog.yaml`, with a `bell` channel and a predicate of the test's own.
+ */
 const UTOP_BACKLOG = `color_scheme: mocha
 language: en
 repos:
@@ -195,9 +198,9 @@ plugin_registry:
 test("the uTop sample's plugin_registry, alerts.yaml and templates/en.yaml load, with the operator's files patched over them", () => {
   const config = load({
     'backlog/backlog.yaml': UTOP_BACKLOG,
-    [ALERTS_PATH]: fixtureText('alerts.yaml'),
-    'backlog/config/templates/en.yaml': fixtureText('templates/en.yaml'),
-    '.config/bl/alerts.yaml': 'ended: [bell]\nnotify.escalation: null\n',
+    [ALERTS_PATH]: utopText('config/alerts.yaml'),
+    'backlog/config/templates/en.yaml': utopText('config/templates/en.yaml'),
+    '.config/bl/alerts.yaml': 'ended: [bell]\ngated.expected: null\n',
     '.config/bl/templates/en.yaml': "ended: '{{item_id}} stopped'\n",
   });
   const top = config.scope(null);
@@ -212,11 +215,8 @@ test("the uTop sample's plugin_registry, alerts.yaml and templates/en.yaml load,
   assert.deepEqual(config.celInputs, { predicates: { readme_mentions: 'grep -q {{args.0}} README.md' } });
   assert.deepEqual(config.file('alerts'), {
     gated: ['terminal'],
-    'gated.expected': [],
-    'gated.needs_operator_action': ['terminal', 'bell'],
-    'gated.should_always_be_true': ['terminal', 'bell'],
     ended: ['bell'],
-    'ended.crash': ['terminal', 'bell'],
+    'ended.crash': ['terminal', 'desktop'],
     notify: ['terminal'],
   });
   const en = config.file('templates', 'en.yaml');
@@ -251,12 +251,12 @@ test("the uTop sample's agents.yaml loads, and file('agents') gives its four pro
     (({ shop, operator, order }) => ({ shop, operator, order }))(KINDS.find((kind) => kind.name === 'agents') ?? {}),
     { shop: 'config/agents.yaml', operator: 'agents.yaml', order: 'who' },
   );
-  const config = load({ 'backlog/config/agents.yaml': fixtureText('agents.yaml') });
+  const config = load({ 'backlog/config/agents.yaml': utopText('config/agents.yaml') });
   assert.deepEqual(config.file('agents'), {
     replay: { adapter: 'replay' },
     claude: { adapter: 'claude' },
-    'claude-opus': { adapter: 'claude', model: 'opus' },
     codex: { adapter: 'codex' },
+    local: { adapter: 'local' },
   });
 });
 
@@ -279,7 +279,7 @@ test('each refused agent profile is a fault that names its file and path (F-141 
   // An operator layer that breaks a profile names the operator's file.
   assert.deepEqual(
     faultLines({
-      'backlog/config/agents.yaml': fixtureText('agents.yaml'),
+      'backlog/config/agents.yaml': utopText('config/agents.yaml'),
       '.config/bl/agents.yaml': 'codex: { args: x }\n',
     }),
     ['~/.config/bl/agents.yaml: /codex/args: type: must be array'],

@@ -16,7 +16,6 @@ import { holderOf, release, tryLockOnce } from '../../lib/kernel-lock.js';
 import { ensureLockDir, itemLockPath } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
 import { now, storeWrite } from '../../store/write.js';
-import { fixtureText } from '../../test/helpers/config-fixture.js';
 import { createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
@@ -27,6 +26,7 @@ import { replayEnv, scriptOf } from '../../test/helpers/replay.js';
 import { recordingWake, suspending } from '../../test/helpers/suspending.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { blNextEnv, utopBacklog } from '../../test/helpers/utop-backlog.js';
+import { utopText } from '../../test/helpers/utop-pattern.js';
 import { waitUntil } from '../../test/helpers/wait-until.js';
 import { dispatch } from '../dispatch.js';
 import { ENTRY_RECORD_SCHEMA } from '../entry.js';
@@ -232,7 +232,7 @@ async function sessionBacklog(/** @type {Record<string, unknown>} */ state) {
       'run: { entry: run, help: run a task }\nresume: { op: resume, help: continue an item }\n' +
       'outcome: { op: outcome, help: record an outcome }\n',
     catalogue: { ...UTOP_STEPS, wait: STEPS.wait },
-    files: { 'config/agents.yaml': `${fixtureText('agents.yaml')}replay-b: { adapter: replay }\n` },
+    files: { 'config/agents.yaml': `${utopText('config/agents.yaml')}replay-b: { adapter: replay }\n` },
   });
   return { ctx, id: await story(ctx, state, 'task') };
 }

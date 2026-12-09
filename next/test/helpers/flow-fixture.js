@@ -3,26 +3,27 @@
 // fixture backlog, and the fault lines of a flow set that must fail.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'fs';
-import { fileURLToPath } from 'url';
+import { join } from 'path';
 import { parse, stringify } from 'yaml';
 import { sectionLiterals } from '../../config/cel.js';
 import { ConfigurationFaults } from '../../config/check.js';
 import { buildFlowSet } from '../../engine/flow-set.js';
 import { fixture, itemSectionLines, itemStatusLines, load, TASK_LIST } from './config-fixture.js';
+import { utopDir } from './utop-pattern.js';
 
 // The code steps whose boxes need agent files at start (F-156 D2), for tests of
 // layers that may not import steps/.
 export { SESSION_STEPS } from '../../steps/capacity.js';
 
-const FLOWS = fileURLToPath(new URL('../fixtures/flows/', import.meta.url));
-const ITEMS = fileURLToPath(new URL('../fixtures/items/', import.meta.url));
+const FLOWS = join(utopDir(), 'config', 'flows');
+const ITEMS = join(utopDir(), 'config', 'items');
 const BACKLOG = 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n';
 
-/** The `.yaml` file names of the fixture directory `dir`. */
+/** The `.yaml` file names of the pattern directory `dir`. */
 const yamlNames = (/** @type {string} */ dir) => readdirSync(dir).filter((name) => name.endsWith('.yaml'));
 
-/** The uTop flow set: file name → text. */
-export const UTOP = Object.fromEntries(yamlNames(FLOWS).map((name) => [name, readFileSync(FLOWS + name, 'utf8')]));
+/** The uTop flow set of the pattern `utop`: file name → text. */
+export const UTOP = Object.fromEntries(yamlNames(FLOWS).map((name) => [name, readFileSync(join(FLOWS, name), 'utf8')]));
 
 /**
  * An item definition for each uTop type, with its `initial`, statuses and properties

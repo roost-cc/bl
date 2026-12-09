@@ -33,6 +33,7 @@ import { commitFile, git } from './helpers/git.js';
 import { GUARD_BREAKS } from './helpers/guard-breaks.js';
 import { prepareBacklog } from './helpers/prepare-backlog.js';
 import { mkTempDir } from './helpers/tempdir.js';
+import { utopText } from './helpers/utop-pattern.js';
 
 /** The seed pattern's directory, laid out as a backlog's `config/` (F-192 Decision A2). */
 const SEED = fileURLToPath(new URL('../seed/roost/config/', import.meta.url));
@@ -61,7 +62,7 @@ const PARTIALS = namesIn('partials').map((name) => name.slice(0, -PARTIAL.length
 
 /**
  * Whether a seed file belongs to the seed's flow set: a flow file, or the profiles its boxes name.
- * The uTop flow set keeps its own (its boxes name `replay` and `claude-opus`); the seed backlog
+ * The uTop flow set keeps its own (its boxes name `replay` first); the seed backlog
  * test (`seed-backlog.test.js`) checks the seed's.
  */
 const ofSeedFlowSet = (/** @type {string} */ path) => path.startsWith('flows/') || path === 'agents.yaml';
@@ -494,14 +495,10 @@ test('each bl new line of the seed parses over the uTop item types, and a commit
     [],
     'the seed makes stories and tasks',
   );
-  // The attributes of uTop's item types (`next/test/fixtures/items/`), and the shop's `repos`.
-  const repos = { name: 'repos', schema: { type: 'array', items: { type: 'string' } } };
+  // The attributes of uTop's item types (`utopText`), whose story declares the shop's `repos`.
   const { config } = types.reduce((ctx, type) => {
-    const { attributes } = parseYaml(readFileSync(new URL(`./fixtures/items/${type}.yaml`, import.meta.url), 'utf8'));
-    return withItemDefinition(ctx, type, (definition) => ({
-      ...definition,
-      attributes: type === 'story' ? [...attributes, repos] : attributes,
-    }));
+    const { attributes } = parseYaml(utopText(`config/items/${type}.yaml`));
+    return withItemDefinition(ctx, type, (definition) => ({ ...definition, attributes }));
   }, seedBacklog());
   const parse = (/** @type {string} */ line) => {
     const parser = new Parser({ prog: 'bl new' });

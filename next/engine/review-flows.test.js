@@ -11,7 +11,7 @@ import { join } from 'path';
 import { STEPS } from '../steps/index.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
-import { fixtureText, itemStatusLines } from '../test/helpers/config-fixture.js';
+import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
@@ -20,6 +20,7 @@ import { git } from '../test/helpers/git.js';
 import { underPty } from '../test/helpers/pty.js';
 import { replayEnv, scriptOf } from '../test/helpers/replay.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { utopText } from '../test/helpers/utop-pattern.js';
 import { runFlow } from './runner.js';
 
 const CATALOGUE = { ...UTOP_STEPS, ...STEPS };
@@ -34,7 +35,7 @@ const NO_TERMINAL = '/nonexistent/tty';
  */
 async function feature(state) {
   const ctx = engineBacklog({}, 'repos: {}\n', CATALOGUE, {
-    'config/templates/en.yaml': fixtureText('templates/en.yaml'),
+    'config/templates/en.yaml': utopText('config/templates/en.yaml'),
     'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}sections:\n  - { name: Deferred, initial: None. }\n`,
   });
   const [id] = await createItems(ctx, [{ type: 'feature', state }]);

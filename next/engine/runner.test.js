@@ -19,7 +19,7 @@ import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git, tempRepo, withOrigin as originOf } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
 import { recording } from '../test/helpers/recording.js';
-import { channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
+import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { sendUsr2 } from '../test/helpers/sigusr2.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { blSign, editDocument, keyPair, signingBacklog } from '../test/helpers/signing.js';
@@ -1028,7 +1028,7 @@ test('a flow_end at stop sends one ended.normal alert, which uTop routes to [], 
 });
 
 test("a step that throws sends one ended.crash alert with the box's path and the error, and runFlow still throws FlowCrash", async () => {
-  const ctx = alerting();
+  const ctx = alerting({}, BELL_ROUTES);
   const id = await story(ctx, { status: 'refined', run: 'idle' });
   const { catalogue } = fakeSteps({
     implement: () => {
@@ -1140,7 +1140,7 @@ test("the visit limit's ended.crash text holds started 21 times (max_box_visits)
 test('an alert whose channels all fail prints one line that names it, after the lines of send, and the invocation ends as it would', async (t) => {
   const gate = `step_gates:\n  close: [{ condition: 'false', class: needs_operator_action }]\n`;
   // bell exits 127, a crash code of a plugin, which send prints as a line of its own (D-101).
-  const ctx = alerting({ 'gates.yaml': gate }, undefined, { terminal: 1, bell: 127 });
+  const ctx = alerting({ 'gates.yaml': gate }, BELL_ROUTES, { terminal: 1, bell: 127 });
   const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
   const { catalogue } = fakeSteps();
   const printed = [];

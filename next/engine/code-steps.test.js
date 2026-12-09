@@ -17,7 +17,7 @@ import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-bac
 import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { commitFile, git } from '../test/helpers/git.js';
-import { channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
+import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { replayEnv, scriptOf } from '../test/helpers/replay.js';
@@ -402,13 +402,14 @@ const notifyFlow = (/** @type {string} */ box) =>
 
 /**
  * One task of the notify flow of `box`, run once, with `channels` as the
- * top-level bl.notify (name → command YAML) and `alerts` as config/alerts.yaml;
+ * top-level bl.notify (name → command YAML) and `alerts` as config/alerts.yaml (by default
+ * `BELL_ROUTES`);
  * the uTop English texts. Its result, its id, its context and what bl wrote on stderr.
  */
 async function runNotifyTask(
   /** @type {string} */ box,
   /** @type {Record<string, string>} */ channels,
-  /** @type {string|undefined} */ alerts = undefined,
+  /** @type {string} */ alerts = BELL_ROUTES,
 ) {
   const ctx = notifyBacklog({ flows: { 'task.yaml': notifyFlow(box) }, channels, alerts, catalogue: CATALOGUE });
   const counters = { self_rounds: { value: 3, threshold: 3 } };
