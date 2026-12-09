@@ -5,10 +5,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { checkValue } from '../config/check.js';
+import { _hooks } from '../lib/atomic-write.js';
 import { initRepo } from '../test/helpers/git.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -105,6 +106,55 @@ test('a file that exists keeps its text and is not printed, and a second run pri
   assert.equal(second.code, 0);
   assert.deepEqual(second.records, []);
   assert.equal(readFileSync(join(dir, 'config', 'b.yaml'), 'utf8'), 'mine\n');
+});
+
+test('bl-init rejects a directory at a seed path', () => {
+  const at = 'config/b.yaml';
+  /** Each case: what it puts at `at` (before the run, or in the race window) and the outcome. */
+  const cases = [
+    { name: 'regular file', before: (t) => writeFileSync(t, 'mine\n'), skipped: true },
+    {
+      name: 'symlink to a regular file',
+      before: (t) => {
+        writeFileSync(`${t}.real`, 'mine\n');
+        symlinkSync(`${t}.real`, t);
+      },
+      skipped: true,
+    },
+    { name: 'file made by a racing caller', race: (t) => writeFileSync(t, 'mine\n'), skipped: true },
+    { name: 'directory', before: (t) => mkdirSync(t), skipped: false },
+    {
+      name: 'symlink to a directory',
+      before: (t) => {
+        mkdirSync(`${t}.d`);
+        symlinkSync(`${t}.d`, t);
+      },
+      skipped: false,
+    },
+    { name: 'dangling symlink', before: (t) => symlinkSync(`${t}.gone`, t), skipped: false },
+  ];
+  for (const { name, before, race, skipped } of cases) {
+    const { base, seedRoot } = setup();
+    const dir = join(base, 'backlog');
+    const target = join(dir, at);
+    mkdirSync(dirname(target), { recursive: true });
+    before?.(target);
+    if (race) _hooks.beforeRename = (tmp) => tmp.includes('b.yaml') && race(target);
+    let result;
+    try {
+      result = run(['small', dir], seedRoot);
+    } finally {
+      _hooks.beforeRename = null;
+    }
+    if (skipped) {
+      assert.equal(result.code, 0, name);
+      assert.ok(!result.records.some((r) => r.path === at), name);
+      assert.equal(readFileSync(target, 'utf8'), 'mine\n', name);
+    } else {
+      assert.equal(result.code, 1, name);
+      assert.equal(result.stderr, `bl-init: ${at} exists in ${dir} and is not a regular file\n`, name);
+    }
+  }
 });
 
 test('bl-init creates a directory that does not exist', () => {

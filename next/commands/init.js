@@ -12,7 +12,9 @@
  *    path order. Each file is written whole or not at all, and never over a
  *    file that exists or appears meanwhile
  *    (`atomicWriteFile(..., { exclusive: true })`): such a file keeps its text
- *    and is not printed, as `writeSeed` of `src/init.js` leaves it.
+ *    and is not printed, as `writeSeed` of `src/init.js` leaves it. Anything
+ *    else at a seed path (a directory, a symlink that does not end at a
+ *    regular file) is an error.
  * 3. It prints one JSON line `{ "path": <path relative to dir> }` per copied
  *    file (`INIT_RECORD_SCHEMA`), and exits 0.
  * 4. When `<dir>` is not inside a git work tree, it prints one warning on
@@ -23,7 +25,7 @@
  * one line `bl-init: <message>` on stderr and exit 1.
  */
 
-import { mkdirSync, readFileSync, readdirSync } from 'fs';
+import { mkdirSync, readFileSync, readdirSync, statSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { gitTry } from '../lib/child.js';
@@ -77,7 +79,10 @@ function regularFiles(root, prefix = '') {
 }
 
 /**
- * Copy `path` of `pattern` into `dir`, unless a file is there.
+ * Copy `path` of `pattern` into `dir`, unless a regular file (or a symlink to
+ * one) is there. Anything else at `path` (a directory, a symlink to one, a
+ * dangling symlink) is an error, so `bl-init` never exits 0 with a seed file
+ * missing.
  * @returns {boolean} whether it copied the file
  */
 function copy(pattern, dir, path) {
@@ -87,8 +92,9 @@ function copy(pattern, dir, path) {
     atomicWriteFile(dir, target, readFileSync(join(pattern, path)), { exclusive: true });
     return true;
   } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'EEXIST') return false;
-    throw error;
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
+    if (statSync(target, { throwIfNoEntry: false })?.isFile()) return false;
+    throw new Error(`${path} exists in ${dir} and is not a regular file`);
   }
 }
 
