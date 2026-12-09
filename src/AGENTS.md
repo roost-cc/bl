@@ -2754,7 +2754,8 @@ rule: a refine records operator decisions in the Design and leaves `## Escalatio
 Where the text comes from:
 
 - Implement, self-review, review-fix, fix self-review and interactive workon sessions write
-  `## Escalation` in the feature file themselves. `bl run` sees it (`escalationOpen()`), and
+  `## Escalation` in the unit file themselves: the feature file, or the story file for
+  `workon` and `workon-review`. `bl run` sees it (`escalationOpen()`), and
   `writeEscalation()` leaves it as the session wrote it. The reason that `bl run` gives
   (`agent escalated while …`) goes only into the commit message and the run state.
 - The verifier of the closing round (`review-verify`) writes `## Escalation` itself, in the same
