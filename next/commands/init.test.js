@@ -428,6 +428,75 @@ test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA, a
   }
 });
 
+test('bl-init rejects listed paths whose resolved file leaves the seed directory', async () => {
+  const { base, seedRoot, registry } = setup();
+  const outside = join(base, 'outside');
+  mkdirSync(outside);
+  writeFileSync(join(outside, 'secret'), 'secret\n');
+  writeSeed(join(seedRoot, 'file-link'), { m: 'm\n' }, { seed: { files: ['m', 'linked'] } });
+  symlinkSync(join(outside, 'secret'), join(seedRoot, 'file-link', 'linked'));
+  writeSeed(join(seedRoot, 'dir-link'), { m: 'm\n' }, { seed: { files: ['m', 'linked/secret'] } });
+  symlinkSync(outside, join(seedRoot, 'dir-link', 'linked'));
+  writeSeed(join(seedRoot, 'base-link'), { m: 'm\n' }, { base: '../file-link/' });
+  writeSeed(join(seedRoot, 'inner-link'), { m: 'm\n' }, { seed: { files: ['m', 'again'] } });
+  symlinkSync('m', join(seedRoot, 'inner-link', 'again'));
+  symlinkSync(join(seedRoot, 'small'), join(seedRoot, 'linked-seed'));
+  const at = (/** @type {string} */ name) => pathToFileURL(join(seedRoot, name)).href;
+  const leaves = (/** @type {string} */ seed, /** @type {string} */ path) =>
+    `bl-init: ${at(`${seed}/${path}`)} resolves to ${join(outside, 'secret')}, outside its seed ${join(seedRoot, seed)}\n`;
+  const cases = [
+    { name: 'a listed symlink', argv: at('file-link'), stderr: leaves('file-link', 'linked') },
+    { name: 'a symlink in the parent path', argv: at('dir-link'), stderr: leaves('dir-link', 'linked/secret') },
+    { name: "a base seed's listed symlink", argv: at('base-link'), stderr: leaves('file-link', 'linked') },
+    { name: 'a symlink to a file inside the seed', argv: at('inner-link'), code: 0 },
+    { name: 'a seed directory that is a symlink', argv: at('linked-seed'), code: 0 },
+  ];
+  for (const { name, argv, stderr, code = 1 } of cases) {
+    const dir = join(base, `backlog-${relative(seedRoot, fileURLToPath(argv))}`);
+    mkdirSync(dir);
+    const result = await run([argv, dir], registry);
+    assert.equal(result.code, code, `${name}: ${result.stderr}`);
+    if (code === 1) {
+      assert.equal(result.stderr, stderr, name);
+      assert.deepEqual(readdirSync(dir), [], name);
+    }
+  }
+});
+
+test('rejectConflictingSeedPathsBeforeWrite', async (t) => {
+  const { base, seedRoot, registry } = setup();
+  const server = await serve(t, seedRoot);
+  writeSeed(join(seedRoot, 'one'), { m: 'm\n' }, { seed: { files: ['m', 'a', 'a/b'] } });
+  writeSeed(join(seedRoot, 'reversed'), { m: 'm\n' }, { seed: { files: ['a/b/c', 'm', 'a'] } });
+  writeSeed(join(seedRoot, 'file-base'), { a: 'a\n' });
+  writeSeed(join(seedRoot, 'dir-child'), { 'a/b': 'b\n' }, { base: '../file-base/' });
+  writeSeed(join(seedRoot, 'dir-base'), { 'a/b': 'b\n' });
+  writeSeed(join(seedRoot, 'file-child'), { a: 'a\n' }, { base: '../dir-base/' });
+  writeSeed(join(seedRoot, 'prefix'), { a: 'a\n', 'ab/c': 'c\n', 'a.d/e': 'e\n' });
+  const at = (/** @type {string} */ name) => pathToFileURL(join(seedRoot, name)).href;
+  const conflict = (/** @type {string} */ path) =>
+    `bl-init: the seed lists a both as a file and as a directory of ${path}\n`;
+  const cases = [
+    { argv: at('one'), stderr: conflict('a/b') },
+    { argv: at('reversed'), stderr: conflict('a/b/c') },
+    { argv: at('dir-child'), stderr: conflict('a/b') },
+    { argv: at('file-child'), stderr: conflict('a/b') },
+    { argv: new URL('dir-child/', server).href, stderr: conflict('a/b') },
+    { argv: new URL('file-child/', server).href, stderr: conflict('a/b') },
+    { argv: at('prefix'), code: 0 },
+  ];
+  for (const [index, { argv, stderr, code = 1 }] of cases.entries()) {
+    const dir = join(base, `backlog-${index}`);
+    mkdirSync(dir);
+    const result = await run([argv, dir], registry);
+    assert.equal(result.code, code, `${argv}: ${result.stderr}`);
+    if (code === 1) {
+      assert.equal(result.stderr, stderr, argv);
+      assert.deepEqual(readdirSync(dir), [], argv);
+    }
+  }
+});
+
 test('readUrl reads a file: URL, and an http: URL with a status of 200, and fails with the URL on a 404', async (t) => {
   const { seedRoot } = setup();
   const server = await serve(t, seedRoot);

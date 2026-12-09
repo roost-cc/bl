@@ -15,11 +15,13 @@
  *    has none; a seed that comes up twice in one chain is an error. When two seeds list the same
  *    path, the seed nearer to the one named on the command line wins. `seed.yaml` itself is never
  *    copied. A seed read over HTTP cannot have a `file:` base, so a remote seed never copies a
- *    file of this machine into the backlog.
+ *    file of this machine into the backlog. A listed file of a local seed must resolve inside its
+ *    seed directory, through any symlink, and no listed path may be a directory of another.
  * 3. It reads every seed file before it writes anything (`readUrl`: a file, or a plain GET with
  *    Node's `fetch`, no authentication, cache or retry). A failed read, a status other than 2xx, a
- *    `seed.yaml` or `seeds.yaml` that fails its schema, a cycle and a `file:` base of an HTTP seed
- *    each end it with nothing written.
+ *    `seed.yaml` or `seeds.yaml` that fails its schema, a cycle, a `file:` base of an HTTP seed, a
+ *    listed file outside its seed and two listed paths that conflict each end it with nothing
+ *    written.
  * 4. It creates `<dir>` when it does not exist, and writes each file in sorted path order. Each
  *    file is written whole or not at all, and never over a file that exists or appears meanwhile
  *    (`atomicWriteFile(..., { exclusive: true })`): such a file keeps its text and is not printed,
@@ -35,8 +37,8 @@
  * and exit 1.
  */
 
-import { mkdirSync, readFileSync, statSync } from 'fs';
-import { dirname, join, resolve } from 'path';
+import { mkdirSync, readFileSync, realpathSync, statSync } from 'fs';
+import { dirname, join, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { parse } from 'yaml';
 import { checkValue, lineOf } from '../config/check.js';
@@ -183,15 +185,47 @@ async function readSeed(url) {
     }
     next = base;
   }
+  oneTree(new Set(chain.flatMap((seed) => seed.files)));
   /** @type {Map<string, Buffer>} the farthest base first, so a nearer seed's file replaces its path */
   const files = new Map();
   for (const seed of chain.reverse()) {
     for (const path of seed.files) {
       // Each segment is encoded, so a path is never read as a scheme, a query or a fragment.
-      files.set(path, await readUrl(new URL(path.split('/').map(encodeURIComponent).join('/'), seed.url)));
+      const url = new URL(path.split('/').map(encodeURIComponent).join('/'), seed.url);
+      const bytes = await readUrl(url);
+      inside(seed.url, url);
+      files.set(path, bytes);
     }
   }
   return files;
+}
+
+/**
+ * Throw when one listed path is a directory of another, such as `a` and `a/b`, in one seed or
+ * across a chain: the copy would write one of them and then fail on the other.
+ * @param {Set<string>} paths
+ */
+function oneTree(paths) {
+  for (const path of [...paths].sort()) {
+    for (let at = path.indexOf('/'); at !== -1; at = path.indexOf('/', at + 1)) {
+      const dir = path.slice(0, at);
+      if (paths.has(dir)) throw new Error(`the seed lists ${dir} both as a file and as a directory of ${path}`);
+    }
+  }
+}
+
+/**
+ * Throw when the file `url` of the local seed at `seed` resolves outside the seed directory: a
+ * symlink, at the file or in its parent path, would copy a file of this machine that the seed does
+ * not hold. A seed read over HTTP has no symlinks.
+ * @param {URL} seed  a seed URL
+ * @param {URL} url  a listed file of that seed
+ */
+function inside(seed, url) {
+  if (seed.protocol !== 'file:') return;
+  const root = realpathSync(fileURLToPath(seed));
+  const real = realpathSync(fileURLToPath(url));
+  if (!real.startsWith(root + sep)) throw new Error(`${url.href} resolves to ${real}, outside its seed ${root}`);
 }
 
 /**
