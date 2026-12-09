@@ -131,6 +131,234 @@ timing:
     - { field: 'closed == null ? "" : closed', header: Closed, justify: left, truncate: false }
     - { field: title, header: Title, justify: left, truncate: true }
 
+# ---- the report page's figures (F-174, Decision A8; config/partials/report.mustache) ----
+# A chart is a ```vega-lite block whose data is the command's records, `records_json` (views.md,
+# D-464), reshaped by Vega-Lite's own transforms (F-174, Decision A3). A `burnup` record's
+# `by_status` has a key per status, and Vega-Lite folds only named fields, so `burnup-chart`,
+# `cfd` and `progress` name the story's statuses of config/items/story.yaml: a change to them
+# changes these views too. `date` is a day in the backlog's time_zone, so the charts read it as
+# a UTC date; `timing` gives UTC times, and the charts group them in the reader's local time
+# (F-193, Decision A5).
+
+# Scope (every status but superseded) and done points per day.
+burnup-chart:
+  records_template: |
+    ```vega-lite
+    {
+      "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+      "title": "Burn-up",
+      "description": "Scope and done story points per day. Scope leaves out superseded stories.",
+      "width": "container",
+      "data": {"values": {{{records_json}}}},
+      "transform": [
+        {
+          "fold": [
+            "by_status.draft", "by_status.refined", "by_status.in_progress", "by_status.implemented",
+            "by_status.ready_for_review", "by_status.in_review", "by_status.changes_requested",
+            "by_status.ready_for_merge", "by_status.merged", "by_status.done", "by_status.superseded"
+          ],
+          "as": ["status", "points"]
+        },
+        {"filter": "datum.points != null && datum.status != 'by_status.superseded'"},
+        {"calculate": "datum.status == 'by_status.done' ? datum.points : 0", "as": "done"},
+        {
+          "aggregate": [
+            {"op": "sum", "field": "points", "as": "Scope"},
+            {"op": "sum", "field": "done", "as": "Done"}
+          ],
+          "groupby": ["date"]
+        },
+        {"fold": ["Scope", "Done"], "as": ["measure", "total"]}
+      ],
+      "mark": {"type": "line", "point": true},
+      "encoding": {
+        "x": {"field": "date", "type": "temporal", "timeUnit": "utcyearmonthdate", "title": "Day"},
+        "y": {"field": "total", "type": "quantitative", "title": "Points"},
+        "color": {"field": "measure", "type": "nominal", "title": null}
+      }
+    }
+    ```
+
+# Cumulative flow: points per status per day, stacked with done at the bottom. The fold's order
+# gives the stack's order.
+cfd:
+  records_template: |
+    ```vega-lite
+    {
+      "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+      "title": "Cumulative flow",
+      "description": "Story points per status per day, stacked. A band that widens is work that piles up in that status.",
+      "width": "container",
+      "data": {"values": {{{records_json}}}},
+      "transform": [
+        {
+          "fold": [
+            "by_status.done", "by_status.merged", "by_status.ready_for_merge",
+            "by_status.changes_requested", "by_status.in_review", "by_status.ready_for_review",
+            "by_status.implemented", "by_status.in_progress", "by_status.refined", "by_status.draft",
+            "by_status.superseded"
+          ],
+          "as": ["key", "points"]
+        },
+        {"window": [{"op": "row_number", "as": "order"}], "groupby": ["date"]},
+        {"filter": "datum.points != null && datum.key != 'by_status.superseded'"},
+        {"calculate": "replace(datum.key, 'by_status.', '')", "as": "status"}
+      ],
+      "mark": "area",
+      "encoding": {
+        "x": {"field": "date", "type": "temporal", "timeUnit": "utcyearmonthdate", "title": "Day"},
+        "y": {"field": "points", "type": "quantitative", "stack": "zero", "title": "Points"},
+        "color": {"field": "status", "type": "nominal", "sort": {"field": "order", "op": "min"}, "title": "Status"},
+        "order": {"field": "order", "type": "quantitative"}
+      }
+    }
+    ```
+
+# The stories and points that the line selects (done stories), per week of their close.
+throughput:
+  records_template: |
+    ```vega-lite
+    {
+      "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+      "title": "Throughput",
+      "description": "Done stories and story points per week.",
+      "data": {"values": {{{records_json}}}},
+      "transform": [
+        {"filter": "datum.closed != null"},
+        {"calculate": "datum.attributes.points || 0", "as": "points"}
+      ],
+      "vconcat": [
+        {
+          "mark": "bar",
+          "encoding": {
+            "x": {"field": "closed", "type": "ordinal", "timeUnit": "yearweek", "title": "Week"},
+            "y": {"aggregate": "count", "type": "quantitative", "title": "Stories"}
+          }
+        },
+        {
+          "mark": "bar",
+          "encoding": {
+            "x": {"field": "closed", "type": "ordinal", "timeUnit": "yearweek", "title": "Week"},
+            "y": {"field": "points", "aggregate": "sum", "type": "quantitative", "title": "Points"}
+          }
+        }
+      ]
+    }
+    ```
+
+# Each done story's lead time (created to closed) and cycle time (started to closed) in days,
+# with the median and the 85th percentile of each as rules.
+cycle-time:
+  records_template: |
+    ```vega-lite
+    {
+      "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+      "title": "Lead and cycle time",
+      "description": "Each done story's lead time (created to closed) and cycle time (started to closed), in days. The solid rule is the median, the dashed rule the 85th percentile.",
+      "width": "container",
+      "data": {"values": {{{records_json}}}},
+      "transform": [
+        {"filter": "datum.closed != null"},
+        {"calculate": "datum.created == null ? null : (toDate(datum.closed) - toDate(datum.created)) / 864e5", "as": "Lead time"},
+        {"calculate": "datum.started == null ? null : (toDate(datum.closed) - toDate(datum.started)) / 864e5", "as": "Cycle time"},
+        {"fold": ["Lead time", "Cycle time"], "as": ["measure", "days"]},
+        {"filter": "datum.days != null"}
+      ],
+      "layer": [
+        {
+          "mark": {"type": "point", "filled": true},
+          "encoding": {
+            "x": {"field": "closed", "type": "temporal", "title": "Closed"},
+            "y": {"field": "days", "type": "quantitative", "title": "Days"},
+            "color": {"field": "measure", "type": "nominal", "title": null},
+            "tooltip": [
+              {"field": "item_id", "type": "nominal", "title": "Story"},
+              {"field": "title", "type": "nominal", "title": "Title"},
+              {"field": "days", "type": "quantitative", "format": ".1f", "title": "Days"}
+            ]
+          }
+        },
+        {
+          "transform": [{"quantile": "days", "probs": [0.5, 0.85], "groupby": ["measure"]}],
+          "mark": "rule",
+          "encoding": {
+            "y": {"field": "value", "type": "quantitative"},
+            "color": {"field": "measure", "type": "nominal", "title": null},
+            "strokeDash": {"field": "prob", "type": "ordinal", "title": "Percentile"}
+          }
+        }
+      ]
+    }
+    ```
+
+# Work item age: each started story that is not closed, and its days since it started.
+age:
+  records_template: |
+    ```vega-lite
+    {
+      "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+      "title": "Work item age",
+      "description": "Each started story that is not closed, and its age in days since it started.",
+      "width": "container",
+      "data": {"values": {{{records_json}}}},
+      "transform": [
+        {"filter": "datum.started != null"},
+        {"calculate": "(now() - toDate(datum.started)) / 864e5", "as": "age"}
+      ],
+      "mark": "bar",
+      "encoding": {
+        "y": {"field": "item_id", "type": "nominal", "sort": "-x", "title": "Story"},
+        "x": {"field": "age", "type": "quantitative", "title": "Age (days)"},
+        "color": {"field": "status", "type": "nominal", "title": "Status"},
+        "tooltip": [
+          {"field": "item_id", "type": "nominal", "title": "Story"},
+          {"field": "title", "type": "nominal", "title": "Title"},
+          {"field": "age", "type": "quantitative", "format": ".1f", "title": "Age (days)"}
+        ]
+      }
+    }
+    ```
+
+# The points per status as of now: one row, the last day with a change.
+progress:
+  columns:
+    - { field: date, header: Date, justify: left, truncate: false }
+    - { field: 'by_status.?draft.orValue(0)', header: draft, justify: right, truncate: false }
+    - { field: 'by_status.?refined.orValue(0)', header: refined, justify: right, truncate: false }
+    - { field: 'by_status.?in_progress.orValue(0)', header: in_progress, justify: right, truncate: false }
+    - { field: 'by_status.?implemented.orValue(0)', header: implemented, justify: right, truncate: false }
+    - field: 'by_status.?ready_for_review.orValue(0)'
+      header: ready_for_review
+      justify: right
+      truncate: false
+    - { field: 'by_status.?in_review.orValue(0)', header: in_review, justify: right, truncate: false }
+    - field: 'by_status.?changes_requested.orValue(0)'
+      header: changes_requested
+      justify: right
+      truncate: false
+    - field: 'by_status.?ready_for_merge.orValue(0)'
+      header: ready_for_merge
+      justify: right
+      truncate: false
+    - { field: 'by_status.?merged.orValue(0)', header: merged, justify: right, truncate: false }
+    - { field: 'by_status.?done.orValue(0)', header: done, justify: right, truncate: false }
+    - { field: 'by_status.?superseded.orValue(0)', header: superseded, justify: right, truncate: false }
+
+# The four token kinds of `usage` (F-174, Decision A7) per feature; 0 with no usage.
+cost:
+  style: 'status in ["done", "superseded"] ? "closed" : ""'
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false }
+    - { field: status, header: Status, justify: left, truncate: false }
+    - { field: 'usage == null ? 0 : usage.input', header: Input, justify: right, truncate: false }
+    - { field: 'usage == null ? 0 : usage.output', header: Output, justify: right, truncate: false }
+    - field: 'usage == null ? 0 : usage.cache_creation'
+      header: Cache creation
+      justify: right
+      truncate: false
+    - { field: 'usage == null ? 0 : usage.cache_read', header: Cache read, justify: right, truncate: false }
+    - { field: title, header: Title, justify: left, truncate: true }
+
 # One record per item: item_id, log (history.md, "Log entry shapes") and, with --commits, commits
 # and, with --commands, commands. The template runs once per record.
 history:

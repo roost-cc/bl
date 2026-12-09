@@ -46,11 +46,28 @@ flow: { op: flow, help: "Show a flow's boxes and entries" }
 flow-chart: { op: flow, help: Draw a flow as Mermaid }
 burnup:
   op: burnup
-  args: [--type, story, --measure, 'attributes.?points.orValue(0)']
+  args: &story-points [--type, story, --measure, 'attributes.?points.orValue(0)']
   help: Show points per status over time
 history: { op: history, help: "Show an item's history" }
 timing: { op: timing, help: 'Show when each item was created, started and closed' }
 report: { op: report, help: Write the report page and print its path }
+
+# ---- the report page's figures (F-174, Decision A8; config/partials/report.mustache) ----
+# Each line's view in config/views.yaml draws it: a Vega-Lite chart or a table.
+burnup-chart: { op: burnup, args: *story-points, help: Chart the scope and done points per day }
+cfd: { op: burnup, args: *story-points, help: Chart the points per status per day }
+throughput:
+  op: timing
+  args: &done-stories [--type, story, --where, 'status == "done"']
+  help: Chart the stories and points closed per week
+cycle-time: { op: timing, args: *done-stories, help: "Chart each done story's lead and cycle time" }
+# The view keeps the started stories: a status property is not a field of the record.
+age: { op: timing, args: [--type, story, --where, '!closed'], help: 'Chart the age of each started, open story' }
+progress:
+  op: burnup
+  args: [--type, story, --measure, 'attributes.?points.orValue(0)', --last]
+  help: Show the points per status as of now
+cost: { op: list, args: [--type, feature, --all], help: "Show each feature's tokens" }
 
 # ---- writing ----
 new: { op: new, help: Create an item }

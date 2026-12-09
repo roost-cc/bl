@@ -129,13 +129,15 @@ test("the seed's backlog.yaml, item definitions and files for people hold what F
   assert.equal(git(backlogDir, 'check-ignore', '.bl/x'), '.bl/x');
 });
 
-/** The commands of `commands.md`, "Command-line tools" (D-421 to D-460), written once. */
+/** The commands of `commands.md`, "Command-line tools" (D-421 to D-460), and the report's lines. */
 const COMMANDS = Object.freeze([
   ...['refine', 'approve', 'run', 'implement', 'review', 'fix', 'merge', 'close', 'supersede', 'start', 'deliver'],
   ...['list', 'state', 'view', 'which', 'change', 'tree', 'inbox', 'findings', 'next', 'flow', 'flow-chart'],
   ...['burnup', 'history', 'timing', 'report', 'new', 'edit', 'item', 'attach', 'detach', 'depend', 'rank'],
   ...['defer', 'force', 'sync', 'format', 'lint', 'resume', 'outcome', 'sign', 'watch', 'stop', 'capacity'],
   ...['session', 'agent', 'retro', 'allow', 'gc', 'top'],
+  // The report page's lines (F-193, Design, "The report page").
+  ...['burnup-chart', 'cfd', 'throughput', 'cycle-time', 'age', 'progress', 'cost'],
 ]);
 
 /**
@@ -211,4 +213,82 @@ test('on a seed backlog, bl-next creates and shows items, and an epic page lists
 
   assert.match(await bl('list'), /^ID +Rank +Status +Run +Theme +Title\n/);
   assert.match(await bl('flow-chart', 'story'), /^flowchart TD\n/);
+});
+
+/** The report page's sections (F-193, Design, "The report page"), in the page's order. */
+const REPORT_SECTIONS = Object.freeze([
+  '## Summary',
+  '## Backlog',
+  '## Flow',
+  '## Throughput',
+  '## Lead and cycle time',
+  '### Work item age',
+  '## Cost',
+]);
+
+/** Each ```vega-lite block of a Markdown text, parsed as JSON. */
+const vegaLiteBlocks = (/** @type {string} */ text) =>
+  [...text.matchAll(/^```vega-lite\n([^]*?)\n```$/gm)].map((m) => JSON.parse(m[1]));
+
+test('on a seed backlog, bl-next report writes each section, with a Vega-Lite chart per chart line', async () => {
+  const { run, yaml, backlogDir } = await seedBacklog();
+  const bl = async (/** @type {string[]} */ ...argv) => {
+    const { status, stdout, stderr } = await run('bl-next', argv);
+    assert.equal(status, 0, `bl-next ${argv.join(' ')}: ${stderr}`);
+    return stdout;
+  };
+  for (const points of ['1', '2', '3', '5']) await bl('new', 'story', '--title', `s${points}`, '--points', points);
+  await bl('new', 'feature', '--title', 'f');
+  await bl('force', 'S-2', '/status', 'in_progress');
+  await bl('force', 'S-3', '/status', 'in_progress');
+  await bl('force', 'S-3', '/status', 'done');
+  await bl('force', 'S-4', '/status', 'superseded');
+
+  const path = join(backlogDir, 'reports', 'index.md');
+  assert.equal(await bl('report'), `${path}\n`);
+  const page = readFileSync(path, 'utf8');
+  const headings = page.split('\n').filter((line) => line.startsWith('##'));
+  assert.deepEqual(headings, REPORT_SECTIONS);
+
+  // One chart per chart line, each whole JSON with the line's records as its data.
+  const charts = vegaLiteBlocks(page);
+  assert.deepEqual(
+    charts.map((chart) => chart.title),
+    ['Burn-up', 'Cumulative flow', 'Throughput', 'Lead and cycle time', 'Work item age'],
+  );
+  const byTitle = Object.fromEntries(charts.map((chart) => [chart.title, chart.data.values]));
+  assert.deepEqual(byTitle['Burn-up'], byTitle['Cumulative flow']);
+  assert.deepEqual(byTitle['Burn-up'].at(-1).by_status, { draft: 1, in_progress: 2, done: 3, superseded: 5 });
+  assert.deepEqual(
+    byTitle.Throughput.map((/** @type {any} */ r) => r.item_id),
+    ['S-3'],
+  );
+  assert.deepEqual(byTitle['Lead and cycle time'], byTitle.Throughput);
+  assert.ok(byTitle.Throughput[0].started && byTitle.Throughput[0].closed);
+  assert.deepEqual(
+    byTitle['Work item age'].map((/** @type {any} */ r) => r.item_id),
+    ['S-1', 'S-2'],
+  );
+
+  // The tables: the points per status as of now, and each feature's tokens.
+  assert.match(
+    page,
+    /\n\| Date \| draft \| refined \| in_progress \|[^\n]*\n\| :-- \| --: [^\n]*\n\| \d{4}-\d{2}-\d{2} \| 1 \| 0 \| 2 \|/,
+  );
+  assert.match(
+    page,
+    /\n\| ID \| Status \| Input \| Output \| Cache creation \| Cache read \| Title \|\n[^\n]*\n\| F-1 \| draft \| 0 \| 0 \| 0 \| 0 \| f \|\n/,
+  );
+
+  // burnup-chart, cfd and progress name each story status of the item definition, and no other.
+  const story = yaml('config/items/story.yaml');
+  const statuses = [...story.statuses.open, ...story.statuses.closed].sort();
+  const views = yaml('config/views.yaml');
+  for (const name of ['burnup-chart', 'cfd']) {
+    const [spec] = vegaLiteBlocks(views[name].records_template.replace('{{{records_json}}}', '[]'));
+    const folded = spec.transform[0].fold.map((/** @type {string} */ f) => f.replace(/^by_status\./, ''));
+    assert.deepEqual(folded.sort(), statuses, name);
+  }
+  const columns = views.progress.columns.slice(1).map((/** @type {any} */ c) => c.header);
+  assert.deepEqual([...columns].sort(), statuses);
 });

@@ -939,6 +939,9 @@ const templatesOf = (/** @type {string} */ path, /** @type {string} */ text) =>
 
 // Check 4: no partial is left over. A variant `<name>.<tag>` counts as included with `<name>`
 // (`variantPartial`, `config/locale.js`). A view includes a partial too (`view` includes `page`).
+// The `report` op renders the partial `report` by name (`next/commands/ops/report.js`), so no
+// template includes it.
+const RENDERED_BY_OP = Object.freeze(['report']);
 test('every seed partial but the guard partials is included by a prompt, a view or another partial', () => {
   const texts = Object.entries(SEED_FILES)
     .filter(([path]) => !path.startsWith('schemas/'))
@@ -946,6 +949,7 @@ test('every seed partial but the guard partials is included by a prompt, a view 
   const unused = PARTIALS.filter(
     (partial) =>
       !partial.startsWith('guard-') &&
+      !RENDERED_BY_OP.includes(partial) &&
       !texts.some(
         ({ path, names }) =>
           path !== `partials/${partial}${PARTIAL}` &&
