@@ -1,32 +1,44 @@
 /**
- * init.js — the program `bl-init` (F-193, Design, "`bl-init`"; D-462, D-501).
+ * init.js — the program `bl-init` (F-193, Design, "`bl-init`"; F-194, Decision A1; D-462, D-501,
+ * D-504).
  *
- * `bl-init <pattern> [<dir>]` copies the seed pattern `<seedRoot>/<pattern>/`
- * into `<dir>`, the current directory when it is not given:
+ * `bl-init <seed> [<dir>]` copies a seed into `<dir>`, the current directory when it is not given:
  *
- * 1. A missing or unknown pattern, or a wrong number of arguments, is a usage
- *    error: the usage line and the pattern names (the directories of
- *    `seedRoot`) go to stderr, nothing is written, and the exit code is 2.
- * 2. It creates `<dir>` when it does not exist, and copies every regular file
- *    of the pattern, dot files included, to the same relative path, in sorted
- *    path order. Each file is written whole or not at all, and never over a
- *    file that exists or appears meanwhile
- *    (`atomicWriteFile(..., { exclusive: true })`): such a file keeps its text
- *    and is not printed, as `writeSeed` of `src/init.js` leaves it. Anything
- *    else at a seed path (a directory, a symlink that does not end at a
- *    regular file) is an error.
- * 3. It prints one JSON line `{ "path": <path relative to dir> }` per copied
- *    file (`INIT_RECORD_SCHEMA`), and exits 0.
- * 4. When `<dir>` is not inside a git work tree, it prints one warning on
- *    stderr, also when it copied nothing. stdout holds only the records.
+ * 1. `<seed>` is a pattern name that the registry (`seeds.yaml`, a map from a name to a URL)
+ *    holds, or an absolute `file:`, `http:` or `https:` URL of a seed directory. Anything else, or
+ *    a wrong number of arguments, is a usage error: the usage line and the registry's names go to
+ *    stderr, nothing is written, and the exit code is 2.
+ * 2. Every seed has a file `seed.yaml` (`SEED_SCHEMA`): `files`, the paths to copy relative to the
+ *    seed directory, and an optional `base`, the URL of the seed that this one builds on. A
+ *    relative URL, in `seeds.yaml` or in `base`, resolves against the URL of the file that holds
+ *    it, and a seed URL gets a final `/` when it has none. `bl-init` follows `base` until a seed
+ *    has none; a seed that comes up twice in one chain is an error. When two seeds list the same
+ *    path, the seed nearer to the one named on the command line wins. `seed.yaml` itself is never
+ *    copied.
+ * 3. It reads every seed file before it writes anything (`readUrl`: a file, or a plain GET with
+ *    Node's `fetch`, no authentication, cache or retry). A failed read, a status other than 2xx, a
+ *    `seed.yaml` or `seeds.yaml` that fails its schema, and a cycle each end it with nothing
+ *    written.
+ * 4. It creates `<dir>` when it does not exist, and writes each file in sorted path order. Each
+ *    file is written whole or not at all, and never over a file that exists or appears meanwhile
+ *    (`atomicWriteFile(..., { exclusive: true })`): such a file keeps its text and is not printed,
+ *    as `writeSeed` of `src/init.js` leaves it. Anything else at a seed path (a directory, a
+ *    symlink that does not end at a regular file) is an error.
+ * 5. It prints one JSON line `{ "path": <path relative to dir> }` per copied file
+ *    (`INIT_RECORD_SCHEMA`), and exits 0.
+ * 6. When `<dir>` is not inside a git work tree, it prints one warning on stderr, also when it
+ *    copied nothing. stdout holds only the records.
  *
- * It loads no configuration and reads no view, as `bl-validate` does. It runs
- * no `git init`, makes no commit and writes no git config. Any other error is
- * one line `bl-init: <message>` on stderr and exit 1.
+ * It loads no configuration and reads no view, as `bl-validate` does. It runs no `git init`, makes
+ * no commit and writes no git config. Any other error is one line `bl-init: <message>` on stderr
+ * and exit 1.
  */
 
-import { mkdirSync, readFileSync, readdirSync, statSync } from 'fs';
+import { mkdirSync, readFileSync, statSync } from 'fs';
 import { dirname, join, resolve } from 'path';
+import { fileURLToPath } from 'url';
+import { parse } from 'yaml';
+import { checkValue, lineOf } from '../config/check.js';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { gitTry } from '../lib/child.js';
 
@@ -34,7 +46,13 @@ import { gitTry } from '../lib/child.js';
 const PROG = 'bl-init';
 
 /** The usage line. */
-const USAGE = `usage: ${PROG} <pattern> [<dir>]`;
+const USAGE = `usage: ${PROG} <seed> [<dir>]`;
+
+/** The URL schemes that `bl-init` reads. */
+const SCHEMES = ['file:', 'http:', 'https:'];
+
+/** The file of a seed that names its files and its base. */
+const SEED_FILE = 'seed.yaml';
 
 /** The JSON Schema of one line of `bl-init`'s output (D-461, D-462). */
 export const INIT_RECORD_SCHEMA = Object.freeze({
@@ -50,46 +68,139 @@ export const INIT_RECORD_SCHEMA = Object.freeze({
   additionalProperties: false,
 });
 
-/**
- * The names of the patterns: the directories of `seedRoot`, sorted.
- * @param {string} seedRoot
- * @returns {string[]}
- */
-const patternNames = (seedRoot) =>
-  readdirSync(seedRoot, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort();
+/** The JSON Schema of a seed's `seed.yaml` (F-194, Decision A1). */
+export const SEED_SCHEMA = Object.freeze({
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  $id: 'seed.schema.json',
+  title: "A seed's files and base",
+  description:
+    'files are the paths to copy, relative to the seed directory: no leading /, no empty, . or .. segment. ' +
+    'base is the URL of the seed that this one builds on, relative to this file.',
+  type: 'object',
+  required: ['files'],
+  properties: {
+    files: {
+      type: 'array',
+      minItems: 1,
+      uniqueItems: true,
+      items: {
+        type: 'string',
+        pattern: '^(?!\\.\\.?(?:/|$))[^/]+(?:/(?!\\.\\.?(?:/|$))[^/]+)*$',
+        not: { const: SEED_FILE },
+      },
+    },
+    base: { type: 'string', minLength: 1 },
+  },
+  additionalProperties: false,
+});
+
+/** The JSON Schema of the registry `seeds.yaml`: a map from a pattern name to a seed URL. */
+export const SEEDS_SCHEMA = Object.freeze({
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  $id: 'seeds.schema.json',
+  title: 'The seed patterns that bl-init knows by name',
+  description: 'Each value is the URL of a seed directory, relative to this file.',
+  type: 'object',
+  additionalProperties: { type: 'string', minLength: 1 },
+});
 
 /**
- * The paths of the regular files under `root`, relative to it, dot files
- * included, in sorted order.
- * @param {string} root
- * @param {string} [prefix]  the path of `root` relative to the pattern
- * @returns {string[]}
+ * The bytes at `url`: a `file:` URL is read from the disk, an `http:` or `https:` URL with a plain
+ * GET. A failed read, a status other than 2xx and any other scheme are an error that names the URL.
+ * @param {URL} url
+ * @returns {Promise<Buffer>}
  */
-function regularFiles(root, prefix = '') {
-  return readdirSync(root, { withFileTypes: true })
-    .flatMap((entry) => {
-      const path = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
-      if (entry.isDirectory()) return regularFiles(join(root, entry.name), path);
-      return entry.isFile() ? [path] : [];
-    })
-    .sort();
+export async function readUrl(url) {
+  const fail = (/** @type {string} */ reason) => new Error(`cannot read ${url.href}: ${reason}`);
+  if (url.protocol === 'file:') {
+    try {
+      return readFileSync(fileURLToPath(url));
+    } catch (error) {
+      throw fail(/** @type {Error} */ (error).message);
+    }
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:')
+    throw fail(`${url.protocol} is not file:, http: or https:`);
+  let response;
+  try {
+    response = await fetch(url);
+  } catch (error) {
+    const { message, cause } = /** @type {Error} */ (error);
+    throw fail(cause instanceof Error ? `${message}: ${cause.message}` : message);
+  }
+  if (!response.ok) throw fail(`HTTP ${response.status} ${response.statusText}`.trimEnd());
+  return Buffer.from(await response.arrayBuffer());
 }
 
 /**
- * Copy `path` of `pattern` into `dir`, unless a regular file (or a symlink to
- * one) is there. Anything else at `path` (a directory, a symlink to one, a
- * dangling symlink) is an error, so `bl-init` never exits 0 with a seed file
- * missing.
- * @returns {boolean} whether it copied the file
+ * The YAML file at `url`, parsed and checked against `schema`; a fault is an error.
+ * @param {URL} url
+ * @param {Record<string, unknown>} schema
  */
-function copy(pattern, dir, path) {
+async function readChecked(url, schema) {
+  const text = (await readUrl(url)).toString('utf8');
+  let value;
+  try {
+    value = parse(text);
+  } catch (error) {
+    throw new Error(`${url.href}: ${/** @type {Error} */ (error).message.split('\n')[0]}`);
+  }
+  const faults = checkValue(schema, value);
+  if (faults.length > 0) throw new Error(faults.map((fault) => lineOf({ ...fault, file: url.href })).join('; '));
+  return value;
+}
+
+/**
+ * `url` as a seed URL: with a final `/` on its path.
+ * @param {URL} url
+ */
+function seedUrl(url) {
+  const out = new URL(url);
+  if (!out.pathname.endsWith('/')) out.pathname += '/';
+  return out;
+}
+
+/**
+ * Every file of the seed at `url` and of its bases: path → bytes, where the seed nearer to `url`
+ * wins a path that two seeds list. It reads every `seed.yaml` of the chain first, then every
+ * listed file.
+ * @param {URL} url  a seed URL
+ * @returns {Promise<Map<string, Buffer>>}
+ */
+async function readSeed(url) {
+  /** @type {{ url: URL, files: string[] }[]} nearest first */
+  const chain = [];
+  for (let next = url; next !== undefined;) {
+    if (chain.some((seed) => seed.url.href === next.href)) {
+      throw new Error(`base cycle: ${[...chain.map((seed) => seed.url.href), next.href].join(' -> ')}`);
+    }
+    const file = new URL(SEED_FILE, next);
+    const seed = await readChecked(file, SEED_SCHEMA);
+    chain.push({ url: next, files: seed.files });
+    next = seed.base === undefined ? undefined : seedUrl(new URL(seed.base, file));
+  }
+  /** @type {Map<string, Buffer>} the farthest base first, so a nearer seed's file replaces its path */
+  const files = new Map();
+  for (const seed of chain.reverse()) {
+    for (const path of seed.files) {
+      // Each segment is encoded, so a path is never read as a scheme, a query or a fragment.
+      files.set(path, await readUrl(new URL(path.split('/').map(encodeURIComponent).join('/'), seed.url)));
+    }
+  }
+  return files;
+}
+
+/**
+ * Write `bytes` at `path` in `dir`, unless a regular file (or a symlink to one) is there. Anything
+ * else at `path` (a directory, a symlink to one, a dangling symlink) is an error, so `bl-init`
+ * never exits 0 with a seed file missing.
+ * @returns {boolean} whether it wrote the file
+ */
+function copy(dir, path, bytes) {
   const target = join(dir, path);
   mkdirSync(dirname(target), { recursive: true });
   try {
-    atomicWriteFile(dir, target, readFileSync(join(pattern, path)), { exclusive: true });
+    atomicWriteFile(dir, target, bytes, { exclusive: true });
     return true;
   } catch (error) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
@@ -99,24 +210,40 @@ function copy(pattern, dir, path) {
 }
 
 /**
- * Run `bl-init`.
- * @param {string[]} argv  the arguments after the program name: `<pattern> [<dir>]`
- * @param {{ seedRoot: string }} options  `seedRoot` is the directory that holds one directory per pattern
- * @returns {number} the exit code: 2 for a usage error, 1 for any other error, else 0
+ * The seed URL that the command line's `<seed>` names: a name of `registry`, resolved against
+ * `registryUrl`, or an absolute URL of a scheme that `bl-init` reads; else undefined.
+ * @param {string} given
+ * @param {Record<string, string>} registry
+ * @param {URL} registryUrl
+ * @returns {URL|undefined}
  */
-export function init(argv, { seedRoot }) {
+function namedSeed(given, registry, registryUrl) {
+  if (Object.hasOwn(registry, given)) return seedUrl(new URL(registry[given], registryUrl));
+  const url = URL.parse(given);
+  return url !== null && SCHEMES.includes(url.protocol) ? seedUrl(url) : undefined;
+}
+
+/**
+ * Run `bl-init`.
+ * @param {string[]} argv  the arguments after the program name: `<seed> [<dir>]`
+ * @param {{ registry: URL|string }} options  `registry` is the URL of `seeds.yaml`
+ * @returns {Promise<number>} the exit code: 2 for a usage error, 1 for any other error, else 0
+ */
+export async function init(argv, { registry }) {
   try {
-    const names = patternNames(seedRoot);
+    const registryUrl = new URL(registry);
+    const names = await readChecked(registryUrl, SEEDS_SCHEMA);
     const [name, given] = argv;
-    if (argv.length < 1 || argv.length > 2 || !names.includes(name)) {
-      process.stderr.write(`${USAGE}\npatterns: ${names.join(' ')}\n`);
+    const url = argv.length >= 1 && argv.length <= 2 ? namedSeed(name, names, registryUrl) : undefined;
+    if (url === undefined) {
+      process.stderr.write(`${USAGE}\npatterns: ${Object.keys(names).sort().join(' ')}\n`);
       return 2;
     }
+    const files = await readSeed(url);
     const dir = resolve(given ?? '.');
     mkdirSync(dir, { recursive: true });
-    const pattern = join(seedRoot, name);
-    for (const path of regularFiles(pattern)) {
-      if (copy(pattern, dir, path)) process.stdout.write(`${JSON.stringify({ path })}\n`);
+    for (const path of [...files.keys()].sort()) {
+      if (copy(dir, path, files.get(path))) process.stdout.write(`${JSON.stringify({ path })}\n`);
     }
     const inside = gitTry(dir, ['rev-parse', '--is-inside-work-tree']);
     if (inside.code !== 0 || inside.stdout.trim() !== 'true') {
