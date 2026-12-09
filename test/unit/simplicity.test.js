@@ -138,6 +138,25 @@ test('workon-review gives one instruction for a library gap', () => {
   assert.doesNotMatch(text, /such as a library change/);
 });
 
+// A story session that escalates commits the story file and stops, whatever
+// is still open, and prints no `next:` line.
+for (const name of ['workon', 'workon-review']) {
+  test(`${name} says how to end after an escalation`, () => {
+    const text = prose(name);
+    assert.equal(count(loadPrompt(name, VARS), '## Ending after an escalation'), 1, name);
+    assert.match(text, /Commit the story file to the backlog at once, even while items or criteria are still open/);
+    assert.match(text, /bl sync --commit -m "chore: escalate S-7" --story S-7/);
+    assert.match(text, /End the session, and leave out any `next:` line/);
+  });
+}
+
+test('workon prints next: bl review only when it did not escalate', () => {
+  assert.match(
+    prose('workon'),
+    /`next: bl review S-7`[^`]*If you ended with an Escalation, follow \*\*Ending after an escalation\*\* instead/,
+  );
+});
+
 test('feature-self-review checks simplicity', () => {
   assert.match(prose('feature-self-review'), /\*\*Simplicity\.\*\* Look for code the criteria do not need/);
 });

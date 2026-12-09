@@ -129,6 +129,8 @@ export async function getDeniedTools(mode, { backlogRoot, config } = {}) {
  * shape an escalation takes so the operator can decide at a glance (the rule,
  * how it works, the problem, why the agents can't fix it, the decision,
  * details); every prompt that can escalate carries it, the verifier included.
+ * `storyEscalationEnd` is how a story session ends after it escalates (commit
+ * the story file, stop, no `next:` line); `workon` and `workon-review` carry it.
  * `validateBeforeSync` is the backlog commit flow (`bl validate` until clean,
  * then a locked `bl sync --commit`) every story-editing prompt ends with.
  * `sideChangeGuide` is the side-change rule (a change outside your own
@@ -184,6 +186,7 @@ const PROMPT_PARTIALS = {
   implementOutcome: '_implement-outcome',
   blockedByBug: '_blocked-by-bug',
   escalationGuide: '_escalation',
+  storyEscalationEnd: '_story-escalation-end',
   validateBeforeSync: '_validate-before-sync',
   sideChangeGuide: '_side-changes',
   selfConsistencyGuide: '_self-consistency',

@@ -109,6 +109,8 @@ The backlog is a **separate git repo** from the code. That means:
 
 {{escalationGuide}}
 
+{{storyEscalationEnd}}
+
 {{validateBeforeSync}}
 
 {{sideChangeGuide}}
@@ -137,4 +139,5 @@ The backlog is a **separate git repo** from the code. That means:
   merges; it needs no task.
 - At the very end, print `next: bl review {{storyId}}` as the second-to-last
   line of your response and the PR URL as the final line. If you cannot produce a PR URL, the
-  story is not done.
+  story is not done. If you ended with an Escalation, follow **Ending after an escalation**
+  instead.

@@ -32,7 +32,8 @@ Backlog repo : {{backlogDir}}
    your changes with Conventional Commits messages: a valid type, the subject ending in
    ` ({{storyId}})`, and the body wrapped at 100 columns. Make one commit per logical fix, as
    usual. If an item needs a change that you must escalate (such as a library gap, a capability that the library lacks), write
-   **## Escalation** in the story file, as **Writing an escalation** below describes.
+   **## Escalation** in the story file, as **Writing an escalation** below describes, and end
+   the session as **Ending after an escalation** says.
 
 3. As you resolve each item, edit the change document in the backlog repo:
    1. Flip `- [ ]` to `- [x]` in place.
@@ -78,6 +79,8 @@ Backlog repo : {{backlogDir}}
 {{simplicityGuide}}
 
 {{escalationGuide}}
+
+{{storyEscalationEnd}}
 
 {{writingGuide}}
 
