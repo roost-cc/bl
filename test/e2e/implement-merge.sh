@@ -112,19 +112,19 @@ INDEX_REL=$("$BL" new C00 --title "E2E Story" --points 1 2>/dev/null)
 INDEX_ABS="$ROOT/backlog/$INDEX_REL"
 if [[ -f "$INDEX_ABS" ]]; then pass; else fail "bl new did not create $INDEX_ABS"; fi
 
-# Mark the story as refined so implement will proceed, at effort level $2.
-refine_at() {
+# Set the story's effort level to $2. bl implement takes a draft story, and bl
+# records status in transitions:, so the story needs no status edit.
+set_effort() {
   node -e '
     const fs = require("fs");
     const [p, effort] = process.argv.slice(1);
     const t = fs
       .readFileSync(p, "utf8")
-      .replace(/^status:.*$/m, "status: refined")
       .replace(/^effort:.*$/m, `effort: ${effort}`);
     fs.writeFileSync(p, t);
   ' "$1" "$2"
 }
-refine_at "$INDEX_ABS" low
+set_effort "$INDEX_ABS" low
 
 # The effort level the stub agent was last started with.
 effort_arg() { grep -A1 -x -- '--effort' "$ROOT/claude-args" | tail -1; }
@@ -182,11 +182,12 @@ else
   fail "main should contain the merged 'S-1: note' commit"
 fi
 
-# Story should be marked done where it is (F-49 D3).
-if grep -q '^status: done' "$INDEX_ABS"; then
+# Story should be marked done where it is (F-49 D3). bl status reads the
+# status from the story's transitions.
+if [[ -f "$INDEX_ABS" ]] && "$BL" status S-1 | grep -q '^status: done '; then
   pass
 else
-  fail "expected $INDEX_REL to be status: done after merge"
+  fail "expected S-1 at $INDEX_REL to be status: done after merge"
 fi
 
 # ---------------------------------------------------------------------------
@@ -222,7 +223,7 @@ None.
 MD
 for level in low medium; do
   rel=$("$BL" new F-1 C00 --title "Story $level" --points 1 2>/dev/null)
-  refine_at "$ROOT/backlog/$rel" "$level"
+  set_effort "$ROOT/backlog/$rel" "$level"
 done
 
 set +e
