@@ -926,12 +926,23 @@ test("each seed prompt includes the sub-prompts that the Design's table gives it
   );
 });
 
+/**
+ * The Mustache templates of a seed file: each view's `template` and `records_template` in
+ * `views.yaml`, each on its own, since one can change the delimiters; else the whole text.
+ */
+const templatesOf = (/** @type {string} */ path, /** @type {string} */ text) =>
+  path === 'views.yaml'
+    ? Object.values(parseYaml(text)).flatMap((/** @type {any} */ view) =>
+        [view.template, view.records_template].filter((template) => template !== undefined),
+      )
+    : [text];
+
 // Check 4: no partial is left over. A variant `<name>.<tag>` counts as included with `<name>`
-// (`variantPartial`, `config/locale.js`).
-test('every seed partial but the guard partials is included by a prompt or another partial', () => {
+// (`variantPartial`, `config/locale.js`). A view includes a partial too (`view` includes `page`).
+test('every seed partial but the guard partials is included by a prompt, a view or another partial', () => {
   const texts = Object.entries(SEED_FILES)
     .filter(([path]) => !path.startsWith('schemas/'))
-    .map(([path, text]) => ({ path, names: includes(text) }));
+    .map(([path, text]) => ({ path, names: templatesOf(path, text).flatMap(includes) }));
   const unused = PARTIALS.filter(
     (partial) =>
       !partial.startsWith('guard-') &&

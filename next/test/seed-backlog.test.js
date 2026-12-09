@@ -128,3 +128,87 @@ test("the seed's backlog.yaml, item definitions and files for people hold what F
   assert.match(readFileSync(join(backlogDir, 'TENETS.md'), 'utf8'), /repo's tenets take precedence over the shop's/);
   assert.equal(git(backlogDir, 'check-ignore', '.bl/x'), '.bl/x');
 });
+
+/** The commands of `commands.md`, "Command-line tools" (D-421 to D-460), written once. */
+const COMMANDS = Object.freeze([
+  ...['refine', 'approve', 'run', 'implement', 'review', 'fix', 'merge', 'close', 'supersede', 'start', 'deliver'],
+  ...['list', 'state', 'view', 'which', 'change', 'tree', 'inbox', 'findings', 'next', 'flow', 'flow-chart'],
+  ...['burnup', 'history', 'timing', 'report', 'new', 'edit', 'item', 'attach', 'detach', 'depend', 'rank'],
+  ...['defer', 'force', 'sync', 'format', 'lint', 'resume', 'outcome', 'sign', 'watch', 'stop', 'capacity'],
+  ...['session', 'agent', 'retro', 'allow', 'gc', 'top'],
+]);
+
+/**
+ * The style names a CEL `style` expression can give: each string literal after `?` or `:`, or
+ * the whole expression when it is one literal. "" names no style.
+ */
+function styleNames(/** @type {string|undefined} */ expr) {
+  if (expr === undefined) return [];
+  const literals = [...expr.matchAll(/(?:^|[?:])\s*"([^"]*)"/g)].map((m) => m[1]);
+  return literals.filter((name) => name !== '');
+}
+
+test("the seed's commands.yaml has every command of commands.md, and every view names styles of both schemes", async () => {
+  const { run, yaml } = await seedBacklog();
+  const commands = yaml('config/commands.yaml');
+  assert.deepEqual(Object.keys(commands).sort(), [...COMMANDS].sort());
+  for (const [name, line] of Object.entries(commands)) assert.ok(line.help, `${name} has a help`);
+  assert.deepEqual(commands.format, { op: 'backlog_plugin', args: ['bl.format'], help: commands.format.help });
+  assert.deepEqual(commands.lint, { op: 'backlog_plugin', args: ['bl.lint'], help: commands.lint.help });
+
+  const help = await run('bl-next', ['--help']);
+  assert.equal(help.status, 0, help.stderr);
+  const listed = [...help.stdout.matchAll(/^ {4}(\S+)/gm)].map((m) => m[1]);
+  assert.deepEqual(listed.sort(), [...COMMANDS].sort());
+  assert.ok(!listed.includes('validate'));
+
+  const views = yaml('config/views.yaml');
+  for (const name of ['list', 'capacity', 'watch', 'sign', 'timing', 'flow', 'flow-chart', 'report'])
+    assert.ok(views[name], `a view for ${name}`);
+  assert.ok(views.list.columns.some((/** @type {any} */ c) => c.header === 'Theme'));
+  assert.equal(views.report.template, '{{path}}\n');
+  assert.match(views['flow-chart'].records_template, /flowchart TD/);
+  const named = new Set();
+  for (const view of Object.values(views))
+    for (const expr of [view.style, ...(view.columns ?? []).map((/** @type {any} */ c) => c.style)])
+      for (const name of styleNames(expr)) named.add(name);
+  assert.ok(named.has('closed') && named.has('command'), [...named].join(', '));
+  for (const scheme of ['catppuccin-mocha', 'catppuccin-latte']) {
+    const styles = yaml(`config/color-schemes/${scheme}.yaml`);
+    for (const name of named) assert.ok(styles[name], `${scheme} has ${name}`);
+  }
+});
+
+test('on a seed backlog, bl-next creates and shows items, and an epic page lists its features with their themes', async () => {
+  const { run } = await seedBacklog();
+  /** Runs `bl-next`, asserts exit 0, and gives stdout. */
+  const bl = async (/** @type {string[]} */ ...argv) => {
+    const { status, stdout, stderr } = await run('bl-next', argv);
+    assert.equal(status, 0, `bl-next ${argv.join(' ')}: ${stderr}`);
+    return stdout;
+  };
+  assert.equal(await bl('new', 'story', '--title', 't', '--points', '1'), 'S-1\n');
+  assert.equal(await bl('state', 'S-1'), 'S-1: draft, idle\n');
+  const page = await bl('view', 'S-1');
+  assert.match(page, /^# t\n/);
+  assert.match(page, /\n## Metadata\n\n\| Field \| Value \|\n/);
+  assert.match(page, /\n\| ID \| S-1 \|\n/);
+  assert.match(page, /\n\| Status \| draft \|\n/);
+  assert.match(page, /\n\| points \| 1 \|\n/);
+  for (const slot of ['Unit', 'Component', 'Epic', 'Theme'])
+    assert.match(page, new RegExp(`\\n\\| ${slot} \\|  \\|\\n`));
+  assert.match(page, /\n## Children\n\n\| ID \| Rank \| Status \| Run \| Theme \| Title \|\n\| :-- [^\n]*\|\n*$/);
+
+  for (const title of ['One', 'Two']) await bl('new', 'theme', '--title', title);
+  await bl('new', 'epic', '--title', 'Epic');
+  await bl('new', 'feature', '--title', 'F one', '--parent', 'E-1', '--parent', 'TH-1');
+  await bl('new', 'feature', '--title', 'F two', '--parent', 'E-1', '--parent', 'TH-2');
+  const epic = await bl('view', 'E-1');
+  assert.match(epic, /\n\| F-1 \| [^\n]* \| TH-1 \| F one \|\n/);
+  assert.match(epic, /\n\| F-2 \| [^\n]* \| TH-2 \| F two \|\n/);
+  assert.match(epic, /\n\| Theme \|  \|\n/);
+  assert.match(await bl('view', 'F-1'), /\n\| Epic \| E-1 \|\n\| Theme \| TH-1 \|\n/);
+
+  assert.match(await bl('list'), /^ID +Rank +Status +Run +Theme +Title\n/);
+  assert.match(await bl('flow-chart', 'story'), /^flowchart TD\n/);
+});

@@ -1,0 +1,211 @@
+# The seed's views (views.md, "The form for people", D-463 to D-469). A view is keyed by command
+# name. A record set uses `columns` or a `records_template`; one record (`list --id`) uses a
+# Mustache `template`, rendered once per record when a command gives several (D-464).
+# `field`, `style`, `indent` and `footer` are CEL expressions; a style names a style in the
+# active color scheme (config/color-schemes/), or "" for none. With --json, bl reads no view
+# (D-466). A command with no view prints its structured form.
+
+list:
+  style: 'status in ["done", "superseded"] ? "closed" : ""'
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false }
+    - { field: rank, header: Rank, justify: right, truncate: false }
+    - { field: status, header: Status, justify: left, truncate: false }
+    - field: run
+      header: Run
+      justify: left
+      truncate: true
+      style: 'run.startsWith("waiting") ? "waiting" : ""'
+    # A feature's theme slot; an epic's themes are its features' themes (F-193, Decision A6).
+    - { field: 'parents.?theme.orValue("")', header: Theme, justify: left, truncate: false }
+    - { field: title, header: Title, justify: left, truncate: true }
+  footer: >-
+    string(size(records)) + " items ("
+    + string(size(records.filter(r, !(r.status in ["done", "superseded"])))) + " open)"
+
+tree:
+  style: 'status in ["done", "superseded"] ? "closed" : ""'
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false, indent: depth }
+    - { field: status, header: Status, justify: left, truncate: false }
+    - { field: title, header: Title, justify: left, truncate: true }
+
+inbox:
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false }
+    - { field: status, header: Status, justify: left, truncate: false }
+    - field: >-
+        run.startsWith("waiting") ? "bl resume " + item_id
+        : status == "ready_for_merge" ? "bl merge " + item_id
+        : status == "in_review" ? "bl review " + item_id
+        : status == "changes_requested" ? "bl fix " + item_id
+        : record.type == "task" ? "bl close " + item_id
+        : ""
+      header: Next
+      justify: left
+      truncate: false
+      style: '"command"'
+    - { field: title, header: Title, justify: left, truncate: true }
+
+findings:
+  style: 'state == "open" ? "" : "closed"'
+  columns:
+    - { field: id, header: ID, justify: left, truncate: false }
+    - { field: round, header: Round, justify: right, truncate: false }
+    - field: category
+      header: Category
+      justify: left
+      truncate: false
+      style: 'category == "Must fix" ? "fail" : ""'
+    - { field: state, header: State, justify: left, truncate: false }
+    - { field: file, header: File, justify: left, truncate: true }
+    - { field: text, header: Text, justify: left, truncate: true }
+
+# One record per box (type, flow, box, use, code_step, gate, arrows) and per entry (type, flow,
+# entry, from, start); a subflow's start is an entry record with entry: start and no from (D-451).
+flow:
+  columns:
+    - { field: record.type, header: Type, justify: left, truncate: false }
+    - { field: flow, header: Flow, justify: left, truncate: false }
+    - { field: entry, header: Entry, justify: left, truncate: false }
+    - { field: from, header: From, justify: left, truncate: true }
+    - { field: start, header: Start, justify: left, truncate: false }
+    - { field: box, header: Box, justify: left, truncate: false }
+    - { field: use, header: Step, justify: left, truncate: false }
+    - field: 'arrows.map(a, a.outcome + (has(a.status) ? ": " + a.status : "") + " → " + a.next).join(", ")'
+      header: Arrows
+      justify: left
+      truncate: true
+    - { field: gate, header: Gate, justify: left, truncate: true }
+
+# The same records drawn as Mermaid (D-464; flow-config.md, "Flow configuration: direction").
+# The first line changes Mustache's delimiters, because Mermaid's hexagon is {{ }}. A node's id
+# starts with the type, because a shared subflow appears once per type that reaches it. A box's
+# class is its code step, so the classDef lines give each kind of step its colour. An entry
+# with `from` statuses is a command; a subflow's start has none. A gate's hexagon has no text:
+# gates hold `"`, which ends a Mermaid label, and Mustache cannot escape it. `bl flow` prints
+# the gates.
+flow-chart:
+  records_template: |-
+    {{=<% %>=}}
+    flowchart TD
+      classDef agent fill:#dbeafe,stroke:#1d4ed8
+      classDef wait fill:#fef3c7,stroke:#b45309
+      classDef notify fill:#fce7f3,stroke:#be185d
+      classDef assert fill:#e5e7eb,stroke:#374151
+      classDef subflow fill:#dcfce7,stroke:#15803d
+      classDef gate fill:#fee2e2,stroke:#b91c1c
+    <%#records%>
+    <%#entry%>
+      <%type%>_<%flow%>__entry_<%entry%>(["<%#from.length%>bl <%/from.length%><%entry%>"]) --> <%type%>_<%flow%>_<%start%>
+    <%/entry%>
+    <%#box%>
+      <%type%>_<%flow%>_<%box%>["<%box%><br/><i><%use%> · <%code_step%></i>"]:::<%code_step%>
+    <%#gate%>
+      <%type%>_<%flow%>_<%box%>__gate{{"gate"}}:::gate -.-> <%type%>_<%flow%>_<%box%>
+    <%/gate%>
+    <%#arrows%>
+      <%type%>_<%flow%>_<%box%> -->|"<%outcome%><%#status%>: <%status%><%/status%>"| <%#status_gate%><%type%>_<%flow%>_<%box%>_<%outcome%>__sg{{"status gate"}}:::gate --> <%/status_gate%><%#stop%><%type%>_<%flow%>_<%box%>_<%outcome%>__stop((stop))<%/stop%><%#return%><%type%>_<%flow%>_<%box%>_<%outcome%>__ret(("return <%return%>"))<%/return%><%^stop%><%^return%><%type%>_<%flow%>_<%next%><%/return%><%/stop%>
+    <%/arrows%>
+    <%/box%>
+    <%/records%>
+
+# One record per day with a change, in the backlog's time_zone: the date and the measure's sum
+# per status (F-151, Decision A2; F-193, Decision A5).
+burnup:
+  columns:
+    - { field: date, header: Date, justify: left, truncate: false }
+    - field: 'by_status.map(s, s + ": " + string(by_status[s])).join(", ")'
+      header: Points
+      justify: left
+      truncate: true
+
+# One record per item: its list record plus created, started and closed, as UTC times
+# (F-174, Decision A6).
+timing:
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false }
+    - { field: status, header: Status, justify: left, truncate: false }
+    - { field: 'created == null ? "" : created', header: Created, justify: left, truncate: false }
+    - { field: 'started == null ? "" : started', header: Started, justify: left, truncate: false }
+    - { field: 'closed == null ? "" : closed', header: Closed, justify: left, truncate: false }
+    - { field: title, header: Title, justify: left, truncate: true }
+
+# One record per item: item_id, log (history.md, "Log entry shapes") and, with --commits, commits
+# and, with --commands, commands. The template runs once per record.
+history:
+  template: |-
+    {{item_id}}
+    {{#log}}
+      {{at}}  {{event}}{{#status}}  {{status}}{{/status}}{{#note}}  {{note}}{{/note}}
+    {{/log}}
+    {{#commits}}
+      {{at}}  {{sha}}{{#status}}  {{status}}{{/status}}  {{subject}}
+    {{/commits}}
+    {{#commands}}
+      {{id}}  exit {{exit}}  {{#argv}}{{.}} {{/argv}}
+    {{/commands}}
+
+# One record per agent profile (F-157, D2).
+capacity:
+  style: 'available ? "" : "waiting"'
+  columns:
+    - { field: profile, header: Profile, justify: left, truncate: false }
+    - { field: adapter, header: Adapter, justify: left, truncate: false }
+    - { field: 'model == null ? "" : model', header: Model, justify: left, truncate: false }
+    - field: 'available ? "available" : "waiting"'
+      header: State
+      justify: left
+      truncate: false
+      style: 'available ? "ok" : "waiting"'
+    - { field: 'resets_at == null ? "" : resets_at', header: Resets, justify: left, truncate: false }
+    - { field: 'message == null ? "" : message', header: Message, justify: left, truncate: true }
+
+# A box record prints as a header, a message or a tool call as one line, and the end record
+# names the run state (F-157's note for the seed). Each kind has a key that only it has.
+watch:
+  template: >-
+    {{#box}}── {{box}} · {{profile}} · {{session}} ──{{/box}}{{#text}}💬 {{text}}{{/text}}{{#tool}}🔧
+    {{tool}}  {{summary}}{{/tool}}{{#run}}── {{run}} ──{{/run}}
+
+# What bl-next gc removed or kept, one record per path (F-206, D6).
+gc:
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false }
+    - { field: action, header: Action, justify: left, truncate: false }
+    - { field: bytes, header: Bytes, justify: right, truncate: false }
+    - { field: path, header: Path, justify: left, truncate: true }
+    - { field: reason, header: Reason, justify: left, truncate: true }
+
+# The findings of bl-validate's checks after the editor closes (F-206, D3).
+edit:
+  style: '"fail"'
+  columns:
+    - { field: where, header: Where, justify: left, truncate: false }
+    - { field: rule, header: Rule, justify: left, truncate: false }
+    - { field: message, header: Message, justify: left, truncate: true }
+
+# ---- one record ----
+state:
+  template: |-
+    {{item_id}}: {{status}}, {{run}}{{#gates}}
+      gate fails: {{text}}{{/gates}}
+view:
+  template: '{{> page}}'
+which:
+  template: "{{path}}\n"
+change:
+  template: '{{change}}'
+new:
+  template: "{{item_id}}\n"
+# The path of the report's index.md (F-174, S-1762).
+report:
+  template: "{{path}}\n"
+# The signature log entry that bl sign wrote (F-155).
+sign:
+  template: "{{item_id}}: {{section}} signed by {{principal}}, sha256 {{sha256}}\n"
+# Each skipped unit with its reason, then the answer (D-447, D-448).
+next:
+  template: >-
+    {{#skipped}}{{item_id}}: skipped, {{skipped}}{{/skipped}}{{^skipped}}Next: {{item_id}}{{#after}}
+    (after {{after}}){{/after}}{{/skipped}}
