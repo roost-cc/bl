@@ -13,7 +13,9 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
+import { buildFlowSet, shopSteps, STEPS } from '../engine/flow-set.js';
 import { EFFORT_LEVELS } from '../steps/agent.js';
+import { load } from './helpers/config-fixture.js';
 import { fakeAgentPath } from './helpers/fake-agent.js';
 import { git, initRepo } from './helpers/git.js';
 import { spawnToFiles } from './helpers/spawn-files.js';
@@ -43,6 +45,7 @@ async function seedBacklog() {
   /** The text of a file of the backlog, parsed as YAML. */
   const yaml = (/** @type {string} */ path) => parseYaml(readFileSync(join(backlogDir, path), 'utf8'));
   return {
+    home,
     backlogDir,
     run,
     yaml,
@@ -53,29 +56,39 @@ async function seedBacklog() {
   };
 }
 
-/**
- * The findings that `bl-validate` gives until the seed has its flow set (S-1972): D-101's route
- * `gated.expected` names a gate class that only the flow set's gates give. S-1972 empties it.
- */
-const UNTIL_FLOW_SET = [
-  { where: 'config/alerts.yaml', rule: 'alert', message: "/gated.expected: no gate entry has the class 'expected'" },
-];
-
-test('bl-validate finds nothing on a fresh seed backlog but the findings of UNTIL_FLOW_SET', async () => {
+test('bl-validate finds nothing on a fresh seed backlog, over its flow set with the real steps', async () => {
   const { run, copied } = await seedBacklog();
-  for (const path of ['backlog.yaml', 'TENETS.md', '.gitignore', 'config/alerts.yaml'])
+  for (const path of ['backlog.yaml', 'TENETS.md', '.gitignore', 'config/alerts.yaml', 'config/flows/story.yaml'])
     assert.ok(copied.includes(path), path);
   const { status, stdout, stderr } = await run('bl-validate');
-  const records =
-    stdout === ''
-      ? []
-      : stdout
-          .trim()
-          .split('\n')
-          .map((line) => JSON.parse(line));
-  assert.deepEqual(records, UNTIL_FLOW_SET);
+  assert.equal(stdout, '');
   assert.equal(stderr, '');
-  assert.equal(status, UNTIL_FLOW_SET.length > 0 ? 1 : 0);
+  assert.equal(status, 0);
+});
+
+test("the seed's flow set names no replay agent, and its profiles and permissions are D-498's and Decision A2's", async () => {
+  const { home, backlogDir, yaml } = await seedBacklog();
+  const config = load({ home, backlogDir, operatorDir: join(home, '.config', 'bl') });
+  const flowSet = buildFlowSet(config, { ...STEPS, ...shopSteps(config) }, backlogDir);
+  const named = new Set();
+  for (const flow of Object.values(flowSet.flows))
+    for (const node of Object.values(flow.nodes)) for (const name of node.with?.agents ?? []) named.add(name);
+  assert.deepEqual([...named].sort(), ['claude', 'codex']);
+
+  // F-154 Decision A2: refine and every review and verify pass run at effort high; implement and
+  // fix at the item's effort.
+  const steps = yaml('config/flows/defined-steps.yaml').defined_steps;
+  const effort = (/** @type {string} */ name) => steps[name].with.effort;
+  for (const side of ['self', 'peer'])
+    for (const pass of ['correctness', 'failure_paths', 'verify']) assert.equal(effort(`${side}_${pass}`), 'high');
+  for (const name of ['refine', 'resolution_correctness', 'resolution_verify']) assert.equal(effort(name), 'high');
+  for (const name of ['implement', 'fix']) assert.equal(effort(name), undefined, name);
+
+  const agents = yaml('config/agents.yaml');
+  assert.deepEqual(agents, { claude: { adapter: 'claude' }, codex: { adapter: 'codex' }, local: { adapter: 'local' } });
+  const { allow, deny } = yaml('config/permissions.yaml');
+  assert.deepEqual(Object.keys(deny).sort(), ['bl close:*', 'bl force:*', 'gh pr merge:*', 'git push:*']);
+  for (const pattern of ['fs:read', 'fs:edit', 'git:*', 'bl:*']) assert.equal(allow[pattern], true, pattern);
 });
 
 test("the seed's backlog.yaml, item definitions and files for people hold what F-193's Design gives them", async () => {

@@ -1,0 +1,52 @@
+# The agent permissions of every agent session (agents.md, after D-498; F-154 Decision A1;
+# F-193 Decision A2). `allow` and `deny` are CLI-neutral tool patterns, and deny wins. Each
+# adapter translates them into its CLI's form. The operator's permissions.yaml adds an entry
+# with `true` and removes one with `null`.
+allow:
+  # File tools and sub-agents.
+  agent:spawn: true
+  plan:exit: true
+  fs:read: true
+  fs:edit: true
+  fs:write: true
+  fs:glob: true
+  fs:grep: true
+  # Shell commands, by command prefix.
+  git:*: true
+  find:*: true
+  grep:*: true
+  rg:*: true
+  fdfind:*: true
+  fd:*: true
+  mkdir:*: true
+  ls:*: true
+  cat:*: true
+  cd:*: true
+  awk:*: true
+  head:*: true
+  tail:*: true
+  echo:*: true
+  printf:*: true
+  curl:*: true
+  bl:*: true
+  node:*: true
+  npx:*: true
+  npm:*: true
+  env:*: true
+  jq:*: true
+  yq:*: true
+  python3:*: true
+  sed:*: true
+  file:*: true
+  test:*: true
+  wc:*: true
+  sort:*: true
+  sleep:*: true
+deny:
+  # bl makes every push (open_pr, sync) and every merge.
+  git push:*: true
+  gh pr merge:*: true
+  # An agent never closes an item and never forces its state. A prefix pattern cannot deny
+  # `bl depend --remove`, so only the prompts guard that.
+  bl close:*: true
+  bl force:*: true
