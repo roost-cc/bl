@@ -1,16 +1,19 @@
 /**
  * seed-backlog.js — a fresh backlog of a seed pattern (F-194, Design, "Shared behaviour"): the
  * one maker of a seed backlog for tests. The real `next/bin/bl-init <pattern>` copies the pattern
- * into a temp directory, which becomes a git repo with one commit.
+ * into a temp directory, which becomes a git repo with one commit. `utopRun` adds to a `utop`
+ * backlog what an operator's machine gives a run (F-194, Design, "The end-to-end flow tests"), and
+ * `fakeForge` is the one fake forge of the tests that open a change.
  */
 
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse as parseYaml } from 'yaml';
-import { fakeAgentPath } from './fake-agent.js';
-import { git, initRepo } from './git.js';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { fakeAgent } from './fake-agent.js';
+import { commitFile, git, initRepo, withOrigin } from './git.js';
+import { pathWithout, REPLAY_BIN } from './replay.js';
 import { spawnToFiles } from './spawn-files.js';
 import { mkTempDir } from './tempdir.js';
 import { blNextEnv } from './utop-backlog.js';
@@ -18,20 +21,26 @@ import { blNextEnv } from './utop-backlog.js';
 /** A program of `next/bin/`. */
 const bin = (/** @type {string} */ name) => fileURLToPath(new URL(`../../bin/${name}`, import.meta.url));
 
+/** The agent programs of the seed's profiles: no test runs a real one. */
+const AGENT_PROGRAMS = Object.freeze(['claude', 'codex']);
+
 /**
  * A fresh backlog of the seed pattern `pattern`: `bl-init <pattern>` into `<home>/backlog`, then
  * `git init` and one commit. `run(prog, argv)` runs a program of `next/bin/` in the backlog, with
- * `blNextEnv` and `PATH`: a fake `claude` and `codex` first, after the directories of `path`.
+ * `blNextEnv`, the variables `env`, and `PATH`: the directories of `path` first, then a fake
+ * agent of each name of `agents`, then the test's own `PATH` without a real `claude` or `codex`.
  * @param {string} pattern  a pattern name of `next/seed/seeds.yaml`
- * @param {{ path?: string[] }} [opts]  `path`: directories to put first on the `PATH`
+ * @param {{ path?: string[], agents?: readonly string[], env?: Record<string, string> }} [opts]
+ *   `path`: directories to put first on the `PATH`; `agents`: the fake agents, `claude` and
+ *   `codex` by default
  */
-export async function seedBacklog(pattern, { path = [] } = {}) {
+export async function seedBacklog(pattern, { path = [], agents = AGENT_PROGRAMS, env: extra = {} } = {}) {
   const home = mkTempDir(`bl-seed-${pattern}-`);
   const backlogDir = join(home, 'backlog');
   mkdirSync(backlogDir);
   initRepo(backlogDir);
-  const PATH = [...path, fakeAgentPath('claude', 'codex')].join(delimiter);
-  const env = blNextEnv(home, { PATH, GIT_CEILING_DIRECTORIES: home });
+  const PATH = [...path, ...agents.map((name) => fakeAgent(name).dir), pathWithout(...AGENT_PROGRAMS)].join(delimiter);
+  const env = blNextEnv(home, { ...extra, PATH, GIT_CEILING_DIRECTORIES: home });
   const run = (/** @type {string} */ prog, /** @type {string[]} */ argv = []) =>
     spawnToFiles(process.execPath, [bin(prog), ...argv], { cwd: backlogDir, env }).closed;
   const init = await run('bl-init', [pattern, backlogDir]);
@@ -43,6 +52,7 @@ export async function seedBacklog(pattern, { path = [] } = {}) {
   return {
     home,
     backlogDir,
+    env,
     run,
     yaml,
     copied: init.stdout
@@ -50,4 +60,88 @@ export async function seedBacklog(pattern, { path = [] } = {}) {
       .split('\n')
       .map((line) => JSON.parse(line).path),
   };
+}
+
+/** The change that the fake forge opens. */
+export const FORGE_CHANGE = Object.freeze({ number: 3, url: 'https://forge/3' });
+
+/**
+ * The fake forge: the four commands of `bl.change` (steps.md, "Stage names"). `change.open`
+ * writes `FORGE_CHANGE` to `<dir>/change.json`, and `change.find` lists what that file holds, or
+ * no change before it exists.
+ * @param {string} dir
+ * @returns {Record<string, string>}
+ */
+export function fakeForge(dir) {
+  const file = join(dir, 'change.json');
+  return {
+    'change.open': `printf '%s' '${JSON.stringify([FORGE_CHANGE])}' > ${file}`,
+    'change.find': `cat ${file} 2>/dev/null || echo []`,
+    'change.describe': 'true',
+    'change.close': 'true',
+  };
+}
+
+/** The directory of the end-to-end tests' replay scripts. */
+const FLOWS = fileURLToPath(new URL('../flows/', import.meta.url));
+
+/**
+ * A fresh `utop` backlog with what an operator's machine gives a run (F-194, Design, "The
+ * harness"), for the replay script `script` of `next/test/flows/`:
+ *
+ * 1. a repo `<home>/utop` with one commit and a bare `origin`, where the pattern's `path: ../utop`
+ *    finds it;
+ * 2. the operator's `<home>/.config/bl/config.yaml` (D-87): `repos.utop`'s `bl.test` scopes check
+ *    that the worktree holds the file `utop.txt`, `bl.change` is `fakeForge(home)`, and each
+ *    channel of `bl.notify` appends `<channel> <item> <message>` to `<home>/notify.log`;
+ * 3. the operator's `<home>/.config/bl/agents.yaml`: the profiles `claude` and `codex` run the
+ *    `replay` adapter. This machine has neither program, and the start check refuses a profile
+ *    whose program is not on the `PATH` (F-154 D2), so a test with no `claude` and no `codex`
+ *    needs it. No session reaches them: `replay` is first in every list (D-479);
+ * 4. `PATH`: `REPLAY_BIN`, then a directory whose `bl` is a link to `next/bin/bl-next`, then the
+ *    test's own `PATH` without `claude` or `codex`; `REPLAY_STATE` is new, and `REPLAY_SCRIPT`
+ *    names `script`.
+ *
+ * `bl(...argv)` runs `bl-next` in the backlog and gives its result; `notices()` gives the lines of
+ * `notify.log`.
+ * @param {string} script  a file name under `next/test/flows/`
+ */
+export async function utopRun(script) {
+  const links = mkTempDir('bl-link-');
+  symlinkSync(bin('bl-next'), join(links, 'bl'));
+  const replay = { REPLAY_STATE: mkTempDir('bl-replay-state-'), REPLAY_SCRIPT: join(FLOWS, script) };
+  const seeded = await seedBacklog('utop', { path: [REPLAY_BIN, links], agents: [], env: replay });
+  const { home } = seeded;
+
+  const repo = join(home, 'utop');
+  mkdirSync(repo);
+  initRepo(repo);
+  commitFile(repo, 'README.md', 'uTop\n', 'init');
+  const { origin } = withOrigin(repo);
+  git(repo, 'remote', 'set-head', 'origin', 'main');
+
+  const operatorDir = join(home, '.config', 'bl');
+  mkdirSync(operatorDir, { recursive: true });
+  const log = join(home, 'notify.log');
+  const notify = (/** @type {string} */ channel) => `echo ${channel} {{item_id}} {{message}} >> ${log}`;
+  const check = 'test -e utop.txt';
+  const config = {
+    repos: {
+      utop: { plugin_registry: { stages: { 'bl.test': { test: { unit: check, integration: check, merge: check } } } } },
+    },
+    plugin_registry: {
+      stages: {
+        'bl.notify': { terminal: notify('terminal'), desktop: notify('desktop') },
+        'bl.change': fakeForge(home),
+      },
+    },
+  };
+  writeFileSync(join(operatorDir, 'config.yaml'), stringifyYaml(config));
+  writeFileSync(join(operatorDir, 'agents.yaml'), 'claude: { adapter: replay }\ncodex: { adapter: replay }\n');
+
+  /** Runs `bl-next <argv>` in the backlog. */
+  const bl = (/** @type {string[]} */ ...argv) => seeded.run('bl-next', argv);
+  /** The lines of `notify.log`, none before a channel writes it. */
+  const notices = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : []);
+  return { ...seeded, repo, origin, bl, notices };
 }
