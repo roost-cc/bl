@@ -608,6 +608,72 @@ test('rejectSourceSymlinkSwapBeforeCopy', async () => {
   }
 });
 
+test('rejectDestinationParentSymlinkBeforeCopy', async () => {
+  const { base, seedRoot, registry } = setup();
+  const escape = join(base, 'escape');
+  const cwd = process.cwd();
+  const leads = (/** @type {string} */ dir, /** @type {string} */ path) =>
+    `bl-init: ${join(dir, path)} leads to ${escape}, which is not a directory inside ${dir}\n`;
+  /** Each case: what it puts in the destination `dir` before the run, or just before a write. */
+  const cases = [
+    {
+      name: 'a parent symlink to a directory outside',
+      before: (dir) => symlinkSync(escape, join(dir, 'config')),
+      at: 'config',
+    },
+    {
+      name: 'a deeper parent symlink to a directory outside',
+      before: (dir) => {
+        mkdirSync(join(dir, 'config'));
+        symlinkSync(escape, join(dir, 'config', 'a'));
+      },
+      at: 'config/a',
+    },
+    { name: 'a .bl symlink to a directory outside', before: (dir) => symlinkSync(escape, join(dir, '.bl')), at: '.bl' },
+    {
+      // The swap comes after `config/.hidden`'s directory is checked and before its write, which
+      // lands in the moved directory, inside `dir`; the next file in `config` is an error.
+      name: 'a parent swapped to a symlink outside just before a write',
+      race: (dir) => {
+        renameSync(join(dir, 'config'), join(dir, 'config.moved'));
+        symlinkSync(escape, join(dir, 'config'));
+      },
+      at: 'config',
+      moved: ['.hidden'],
+    },
+  ];
+  for (const [index, { name, before, race, at, moved }] of cases.entries()) {
+    rmSync(escape, { recursive: true, force: true });
+    mkdirSync(escape);
+    const dir = join(base, `backlog-${index}`);
+    mkdirSync(dir);
+    before?.(dir);
+    if (race) _hooks.beforeRename = (tmp) => tmp.includes('.hidden') && race(dir);
+    let result;
+    try {
+      result = await run(['small', dir], registry);
+    } finally {
+      _hooks.beforeRename = null;
+    }
+    assert.equal(result.code, 1, `${name}: ${result.stderr}`);
+    assert.equal(result.stderr, leads(dir, at), name);
+    assert.deepEqual(readdirSync(escape), [], name);
+    if (moved) assert.deepEqual(readdirSync(join(dir, 'config.moved')), moved, name);
+    assert.equal(process.cwd(), cwd, name);
+  }
+  // A parent symlink to a directory inside `dir` is an error too: no file goes through it.
+  const dir = join(base, 'inner');
+  mkdirSync(join(dir, 'real'), { recursive: true });
+  symlinkSync(join(dir, 'real'), join(dir, 'config'));
+  const result = await run(['small', dir], registry);
+  assert.equal(result.code, 1, result.stderr);
+  assert.equal(
+    result.stderr,
+    `bl-init: ${join(dir, 'config')} leads to ${join(dir, 'real')}, which is not a directory inside ${dir}\n`,
+  );
+  assert.deepEqual(readdirSync(join(dir, 'real')), []);
+});
+
 test('rejectConflictingSeedPathsBeforeWrite', async (t) => {
   const { base, seedRoot, registry } = setup();
   const server = await serve(t, seedRoot);

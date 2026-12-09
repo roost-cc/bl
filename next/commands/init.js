@@ -27,7 +27,9 @@
  *    file is written whole or not at all, and never over a file that exists or appears meanwhile
  *    (`atomicWriteFile(..., { exclusive: true })`): such a file keeps its text and is not printed,
  *    as `writeSeed` of `src/init.js` leaves it. Anything else at a seed path (a directory, a
- *    symlink that does not end at a regular file) is an error.
+ *    symlink that does not end at a regular file) is an error. Every file and directory that it
+ *    makes is inside `<dir>`: a symlink in the directory path of a seed file, or in `.bl/tmp`, is
+ *    an error (`enter`).
  * 5. It prints one JSON line `{ "path": <path relative to dir> }` per copied file
  *    (`INIT_RECORD_SCHEMA`), and exits 0.
  * 6. When `<dir>` is not inside a git work tree, it prints one warning on stderr, also when it
@@ -39,13 +41,14 @@
  */
 
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync } from 'fs';
-import { dirname, join, resolve, sep } from 'path';
+import { basename, dirname, join, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { parse } from 'yaml';
 import { checkValue, lineOf } from '../config/check.js';
 import ITEMS_SCHEMA from '../config/schemas/items.schema.json' with { type: 'json' };
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { gitTry } from '../lib/child.js';
+import { STAGING_DIR } from '../lib/staging.js';
 
 /** The program's name, which starts each line it prints on stderr. */
 const PROG = 'bl-init';
@@ -276,21 +279,56 @@ function localRoot(seed, file) {
 }
 
 /**
+ * Make the directory `rel` of `dir` the working directory, one segment at a time: it creates a
+ * missing segment in the working directory and enters it. After each step the working directory
+ * must be the segment inside the one before, so a symlink or a swapped directory on the way is an
+ * error and nothing is made outside `dir`. The working directory then holds that directory itself,
+ * also when its path changes later.
+ * @param {string} dir  a real path
+ * @param {string} rel  a directory relative to `dir`, `.` for `dir` itself
+ */
+function enter(dir, rel) {
+  process.chdir(dir);
+  let at = dir;
+  for (const segment of ['', ...rel.split(sep).filter((s) => s !== '.')]) {
+    if (segment !== '') {
+      try {
+        mkdirSync(segment);
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
+      }
+      process.chdir(segment);
+    }
+    const want = join(at, segment);
+    at = process.cwd();
+    if (at !== want) throw new Error(`${want} leads to ${at}, which is not a directory inside ${dir}`);
+  }
+}
+
+/**
  * Write `bytes` at `path` in `dir`, unless a regular file (or a symlink to one) is there. Anything
  * else at `path` (a directory, a symlink to one, a dangling symlink) is an error, so `bl-init`
- * never exits 0 with a seed file missing.
+ * never exits 0 with a seed file missing. The staging directory and `path`'s directory must be
+ * inside `dir` (`enter`), and the file is written in its directory by name, so it lands inside
+ * `dir`. The working directory is the same afterwards.
  * @returns {boolean} whether it wrote the file
  */
 function copy(dir, path, bytes) {
-  const target = join(dir, path);
-  mkdirSync(dirname(target), { recursive: true });
+  const cwd = process.cwd();
   try {
-    atomicWriteFile(dir, target, bytes, { exclusive: true });
-    return true;
-  } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
-    if (statSync(target, { throwIfNoEntry: false })?.isFile()) return false;
-    throw new Error(`${path} exists in ${dir} and is not a regular file`);
+    const real = realpathSync(dir);
+    enter(real, STAGING_DIR);
+    enter(real, dirname(path));
+    try {
+      atomicWriteFile(real, basename(path), bytes, { exclusive: true });
+      return true;
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
+      if (statSync(basename(path), { throwIfNoEntry: false })?.isFile()) return false;
+      throw new Error(`${path} exists in ${dir} and is not a regular file`);
+    }
+  } finally {
+    process.chdir(cwd);
   }
 }
 
