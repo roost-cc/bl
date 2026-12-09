@@ -1,0 +1,30 @@
+{{! The seed's one page for every item type (commands.md, D-436 and D-439: `view`). bl renders it
+    without HTML escaping. The body starts with the item's title as a heading. The bl lambda's
+    table renders as a Markdown table (D-443). This comment ends at the first pair of closing
+    braces, so it names no tag.
+    One row per parent slot of the seed's item definitions, empty when the item has none. The
+    dotted names read only `parents`, never the record's own `unit`. An epic has no theme slot,
+    so its Theme row is always empty: its features list their themes (F-193, Decision A6). }}
+{{body}}
+
+## Metadata
+
+| Field | Value |
+| :-- | :-- |
+| ID | {{item_id}} |
+| Type | {{type}} |
+| Status | {{status}} |
+| Run | {{run}} |
+| Rank | {{rank}} |
+| Unit | {{parents.unit}} |
+| Component | {{parents.component}} |
+| Epic | {{parents.epic}} |
+| Theme | {{parents.theme}} |
+{{! attribute_list: the attributes in definition order (D-438). }}
+{{#attribute_list}}
+| {{name}} | {{value}} |
+{{/attribute_list}}
+
+## Children
+
+{{#bl}}list --under {{item_id}}{{/bl}}

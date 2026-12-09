@@ -1,0 +1,22 @@
+# A theme: a value area that never finishes (items.md, D-767). It has no flow. A feature names its
+# theme through its `theme` slot.
+type: theme
+dir: themes
+initial: open
+statuses:
+  open: [open]
+  closed: [closed]
+properties:
+  in_scope: 'true'
+parents: []
+attributes: []
+sections:
+  - name: Overview
+    purpose: |
+      The value area this theme stands for, in one paragraph: who it serves and what it makes
+      better.
+    required: true
+  - name: State
+    purpose: |
+      Where the theme stands, newest last: a line for each feature that finishes here, and notes
+      between them.

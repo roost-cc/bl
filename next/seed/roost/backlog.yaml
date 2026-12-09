@@ -1,0 +1,90 @@
+# The seed's backlog.yaml: the shop's top-level configuration (core.md, "Configuration").
+# bl-init copies it into a new backlog; the shop changes it from here on. bl adds no defaults
+# (tenet 6), so every key that bl reads is written here.
+
+# Ids (items.md, "Ids", D-601): an id prefix → its item type. A theme's prefix is TH (D-605).
+id_prefixes:
+  S: story
+  F: feature
+  B: batch
+  T: task
+  E: epic
+  TH: theme
+  C: component
+
+# The item types whose items are work units, or belong to one (items.md, "Work types and work units").
+work_types: [feature, batch, story, task]
+
+# One graph per engine (graphs.md, "Graphs"): each graph's edges live in graphs/<name>.json.
+graphs:
+  - name: containment
+    engine: containment
+    nodes: [story, feature, batch, task, epic, theme, component]
+  - name: dependency
+    engine: dependency
+    nodes: [feature, batch, story, task]
+  - name: rank
+    engine: rank
+    nodes: [feature, batch, story, task] # only work items are ranked
+
+# Files for people (views.md, "Files for people", D-473): bl uses
+# config/color-schemes/<color_scheme>.yaml and config/templates/<language>.yaml. The operator's
+# ~/.config/bl/config.yaml may override both, and time_zone.
+color_scheme: catppuccin-mocha
+language: en
+
+# The backlog's time zone, an IANA zone name (commands.md, `burnup`; F-193, Decision A5): burnup
+# puts each status change into a day in it.
+time_zone: UTC
+
+# The worktree root, relative to the backlog's root (F-143, Decision A2): an item's unit
+# directory is <worktrees>/<branch>/, and each repo's worktree is <worktrees>/<branch>/<repo>.
+worktrees: ../worktrees
+
+# The command history (history.md, "Sweep"): bl deletes the day files older than this.
+history:
+  keep_days: 14
+
+# The repos that the backlog's work changes (F-143). A repo entry names its main checkout, relative
+# to the backlog's root, whether it is deployable (D-491), and the stages that work in it runs
+# (steps.md, "The stages `bl` calls"). For example:
+#
+#   repos:
+#     app:
+#       path: ../app
+#       deployable: true
+#       plugin_registry:
+#         stages:
+#           bl.test:
+#             test:
+#               unit: npm test
+#               merge: npm test
+#           bl.post-checkout: npm ci
+repos: {}
+
+plugin_registry:
+  stages:
+    # The backlog's Markdown (steps.md, "Backlog Markdown"; F-193, Decision A3): the seed formats
+    # and lints nothing. A shop sets its own commands, for example `prettier --write {{path}}`.
+    bl.format: none
+    bl.lint: none
+
+    # The channels (alerts.md, "The seed's notification", D-101): a channel name → its command.
+    # config/alerts.yaml routes the alerts and the notify topics to them. A command that fills a
+    # value has no command substitution, which bl refuses (steps.md, "Plugins"), so desktop looks
+    # for osascript (macOS) with `command -v`, not for the system's name with `$(uname)`.
+    bl.notify:
+      terminal: 'echo "bl: {{item_id}} {{message}}" > /dev/tty'
+      desktop: >-
+        if command -v osascript > /dev/null; then
+        osascript -e 'on run a' -e 'display notification (item 2 of a) with title ("bl " & item 1 of a)' -e 'end run' {{item_id}} {{message}};
+        else notify-send -a bl -- {{item_id}} {{message}}; fi
+
+    # The changes on the forge (steps.md, "Stage names", D-79), here GitHub's `gh`. bl runs them in
+    # the item's worktree, where gh finds the repo from its remote. change.find lists only open
+    # changes (F-143). A shop on another forge replaces them.
+    bl.change:
+      change.open: gh pr create --head {{branch}} --base {{base}} --title {{title}} --body {{body}}
+      change.find: gh pr list --head {{branch}} --state open --json number,url --limit 1
+      change.describe: gh pr edit {{change.number}} --body {{body}}
+      change.close: gh pr close {{change.number}} --comment {{comment}}

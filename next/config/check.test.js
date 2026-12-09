@@ -11,7 +11,7 @@ import { ConfigurationFaults, SUBSCHEMA_KEYWORDS, attribute, checkValue, compile
 import { applyLayers, bothAxes, reposLayers } from './layers.js';
 import BACKLOG_SCHEMA from './schemas/backlog.schema.json' with { type: 'json' };
 import STATE_SCHEMA from './schemas/state.schema.json' with { type: 'json' };
-import { BACKLOG_STAGES } from '../test/helpers/config-fixture.js';
+import { BACKLOG_STAGES, TOP_LEVEL_KEYS } from '../test/helpers/config-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 
 const SHOP = '/b/backlog.yaml';
@@ -19,9 +19,9 @@ const OPERATOR = '/home/o/.config/bl/config.yaml';
 
 /**
  * The top-level keys that every shop scope needs: `plugin_registry` (F-153
- * Decision A2) and `worktrees` (F-143 Decision A2).
+ * Decision A2), `worktrees` (F-143 Decision A2) and `time_zone` (F-193, Decision A5).
  */
-const REQUIRED = { plugin_registry: { stages: BACKLOG_STAGES }, worktrees: 'worktrees' };
+const REQUIRED = { plugin_registry: { stages: BACKLOG_STAGES }, ...TOP_LEVEL_KEYS };
 
 /** A repo entry with its required `path` (F-143 Decision A2) and `deployable` (D-491). */
 const UTOP = { path: '../utop', deployable: false };

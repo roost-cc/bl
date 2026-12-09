@@ -1,0 +1,7 @@
+# Agent profiles (agents.md, "Agent profiles", D-498). Each name maps to an adapter and,
+# optionally, a model, extra arguments and environment. Steps and --agent name a profile.
+# The profiles stay plain: the adapter alone, so each CLI runs with its account's model.
+# No box names `local`; set its `model` and its server's `env` before a box or --agent names it.
+claude: { adapter: claude }
+codex: { adapter: codex }
+local: { adapter: local }

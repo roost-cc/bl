@@ -1,0 +1,103 @@
+# The seed's commands (commands.md, "Command-line tools", D-421 to D-460). bl has no built-in
+# commands: every `bl <name>` is a line here. `op:` runs an operation in bl's code, `entry:` runs
+# the flow entry of that name in the item's flow. `args:` go before the caller's own arguments,
+# as a git alias does (D-434). An operation declares its arguments in bl's code; an entry declares
+# them under `args:` in its flow file. `bl --help` and completion read both (D-424).
+#
+# bl-init and bl-validate are separate programs; this file MUST NOT define `validate` (D-421).
+
+# ---- flow entries: run is the whole path; implement, review, fix and merge each do one step ----
+# (D-428 to D-431)
+refine: { entry: refine, help: "Write or improve an item's spec with an agent" }
+approve: { entry: approve, help: Approve a refined feature }
+run: { entry: run, help: Take a unit or task down its whole path }
+implement: { entry: implement, help: Implement a refined story with you in the session }
+review: { entry: review, help: "Review a unit's change once and stop" }
+fix: { entry: fix, help: Fix the findings of a review and run the unit tests }
+merge: { entry: merge, help: Merge a unit that is ready for merge }
+close: { entry: close, help: Close an item }
+supersede: { entry: supersede, help: Supersede an item and its open children }
+start: { entry: start, help: Make a branch and a worktree for a draft story and stop }
+deliver: { entry: deliver, help: 'Test, review and deliver a story you worked on' }
+
+# ---- reading: one `list` operation, with a view per command (D-433 to D-449) ----
+list: { op: list, help: List items }
+state: { op: list, args: [--id], help: "Show an item's status and run state" }
+view: { op: list, args: [--id], help: "Show an item's page" }
+which: { op: list, args: [--id], help: "Print the path of an item's index.md" }
+change: { op: list, args: [--id], help: "Show the change document of an item's unit" }
+tree: { op: list, args: [--tree], help: Show items along the dependency graph }
+inbox:
+  op: list
+  # What waits for the operator: waiting items, open operator tasks, and units in review, with
+  # changes requested, or ready for merge. Its view names the command that answers each one.
+  # CEL's own `type` hides the record's, so the expression reads `record.type`.
+  args:
+    - --where
+    - >-
+      run.startsWith("waiting")
+      || (record.type == "task" && has(attributes.owner) && attributes.owner == "operator"
+          && !(status in ["done", "superseded"]))
+      || (!has(parents.unit) && status in ["in_review", "changes_requested", "ready_for_merge"])
+  help: What waits for you
+findings: { op: findings, help: "List a unit's review findings" }
+next: { op: next, help: Name the item to work on next }
+flow: { op: flow, help: "Show a flow's boxes and entries" }
+flow-chart: { op: flow, help: Draw a flow as Mermaid }
+burnup:
+  op: burnup
+  args: &story-points [--type, story, --measure, 'attributes.?points.orValue(0)']
+  help: Show points per status over time
+history: { op: history, help: "Show an item's history" }
+timing: { op: timing, help: 'Show when each item was created, started and closed' }
+report: { op: report, help: Write the report page and print its path }
+
+# ---- the report page's figures (F-174, Decision A8; config/partials/report.mustache) ----
+# Each line's view in config/views.yaml draws it: a Vega-Lite chart or a table.
+burnup-chart: { op: burnup, args: *story-points, help: Chart the scope and done points per day }
+cfd: { op: burnup, args: *story-points, help: Chart the points per status per day }
+throughput:
+  op: timing
+  args: &done-stories [--type, story, --where, 'status == "done"']
+  help: Chart the stories and points closed per week
+cycle-time: { op: timing, args: *done-stories, help: "Chart each done story's lead and cycle time" }
+# The view keeps the started stories: a status property is not a field of the record.
+age: { op: timing, args: [--type, story, --where, '!closed'], help: 'Chart the age of each started, open story' }
+progress:
+  op: burnup
+  args: [--type, story, --measure, 'attributes.?points.orValue(0)', --last]
+  help: Show the points per status as of now
+cost: { op: list, args: [--type, feature, --all], help: "Show each feature's tokens" }
+
+# ---- writing ----
+new: { op: new, help: Create an item }
+edit: { op: edit, help: "Edit an item's index.md, then check it" }
+item: { op: item, help: "Change an item's sections and attributes" }
+attach: { op: attach, help: Put a child into a parent }
+detach: { op: detach, help: Take a child out of a parent }
+depend: { op: depend, help: Add or remove a dependency entry }
+rank: { op: rank, help: Move a unit in the ranking }
+defer: { op: defer, args: [--section, Deferred], help: Defer a review finding }
+force: { op: force, help: "Set a value in an item's state by hand" }
+sync: { op: sync, help: 'Rebase the backlog onto origin/main and push, or commit items' }
+format: { op: backlog_plugin, args: [bl.format], help: "Format items' Markdown" }
+lint: { op: backlog_plugin, args: [bl.lint], help: "Check items' writing" }
+
+# ---- runs and agents ----
+resume: { op: resume, help: "Continue an item's flow where it stopped" }
+outcome: { op: outcome, help: "Record a box's outcome by hand" }
+sign: { op: sign, help: "Sign an item's current text" }
+watch: { op: watch, help: "Follow the agent sessions of an item's run" }
+stop: { op: stop, help: Stop the process that holds an item }
+capacity: { op: capacity, help: "Show each agent's quota" }
+session: { op: session, help: Start an agent session with a named prompt }
+agent: { op: session, args: [agent.md], help: Ask an agent about this backlog }
+retro: { op: session, args: [retro.md], help: Hold a retrospective with an agent }
+allow: { op: allow, help: Turn denied agent tool calls into allowed patterns }
+gc: { op: gc, help: Remove what closed items left behind }
+
+# ---- other programs (shell: sh -c in the backlog root, the caller's arguments as "$@", D-456) ----
+top:
+  op: shell
+  args: ['echo "bl top is coming soon. Until then: bl inbox, bl list, bl state."']
+  help: A live dashboard (coming soon)

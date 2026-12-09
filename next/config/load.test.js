@@ -17,6 +17,7 @@ import {
   fixture,
   fixtureText,
   load as fixtureLoad,
+  TOP_LEVEL_KEYS,
   withRequiredKeys,
   WORKTREES,
 } from '../test/helpers/config-fixture.js';
@@ -30,8 +31,8 @@ const load = (dirs, kinds = BACKLOG_KINDS) => fixtureLoad(dirs, kinds);
 /** The shared fixture fault lines, with the backlog kind alone by default. */
 const faultLines = (dirs, kinds = BACKLOG_KINDS) => fixtureFaultLines(dirs, kinds);
 
-/** The `plugin_registry` and `worktrees` that `fixture` gives every backlog.yaml (`withRequiredKeys`). */
-const FILLED = { plugin_registry: { stages: BACKLOG_STAGES }, worktrees: WORKTREES };
+/** The `plugin_registry` and top-level keys that `fixture` gives every backlog.yaml (`withRequiredKeys`). */
+const FILLED = { plugin_registry: { stages: BACKLOG_STAGES }, ...TOP_LEVEL_KEYS };
 
 /** A `both` kind whose schema has `who` beside `repos`. */
 const BOTH = {
@@ -239,7 +240,7 @@ test('a missing operator file is no layer, not a fault', () => {
 test('backlog.yaml without worktrees, or with a repo entry without path or deployable, is a fault that names the key (F-143 Decision A2, D-491)', () => {
   const required = (at, key) => `backlog.yaml: ${at}/${key}: required: must have required property '${key}'`;
   const stages = `plugin_registry: { stages: ${JSON.stringify(BACKLOG_STAGES)} }\n`;
-  const TOP = `color_scheme: mocha\nlanguage: en\n${stages}`;
+  const TOP = `color_scheme: mocha\nlanguage: en\ntime_zone: ${TOP_LEVEL_KEYS.time_zone}\n${stages}`;
   const rows = [
     [`${TOP}repos: {}\n`, [required('', 'worktrees')]],
     [
@@ -270,7 +271,8 @@ test('backlog.yaml without worktrees, or with a repo entry without path or deplo
 
 test('a repo name that is not one path segment is a fault (F-143 D3)', () => {
   const stages = `plugin_registry: { stages: ${JSON.stringify(BACKLOG_STAGES)} }\n`;
-  const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ../worktrees\n${stages}`;
+  const zone = `time_zone: ${TOP_LEVEL_KEYS.time_zone}\n`;
+  const TOP = `color_scheme: mocha\nlanguage: en\n${zone}worktrees: ../worktrees\n${stages}`;
   for (const name of ['.', '..', 'a/b', '../other', '../../outside', '/abs']) {
     const lines = faultLines(rawBacklog(`${TOP}repos: { '${name}': { path: ../x, deployable: false } }\n`));
     assert.ok(
@@ -644,6 +646,47 @@ test('each refused plugin_registry or language is one fault with its file and pa
   assert.equal(Object.keys(top.plugin_registry.steps.tag.exit_codes).length, 125);
 });
 
+test('time_zone (F-193 A5) is required and an IANA zone, and the operator config.yaml overrides it', () => {
+  const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ${WORKTREES}\nrepos: {}\n`;
+  const stages = `plugin_registry: { stages: ${JSON.stringify(BACKLOG_STAGES)} }\n`;
+  assert.deepEqual(faultLines(rawBacklog(`${TOP}${stages}`)), [
+    "backlog.yaml: /time_zone: required: must have required property 'time_zone'",
+  ]);
+  for (const name of ['Mars/Base', '', 'UTC+25']) {
+    assert.deepEqual(
+      faultLines(fixture({ 'backlog/backlog.yaml': `${TOP}time_zone: '${name}'\n` })),
+      ['backlog.yaml: /time_zone: format: must match format "time-zone"'],
+      name,
+    );
+  }
+  const shop = { 'backlog/backlog.yaml': `${TOP}time_zone: America/New_York\n` };
+  assert.equal(load(fixture(shop)).scope(null).time_zone, 'America/New_York');
+  const operator = fixture({ ...shop, '.config/bl/config.yaml': 'time_zone: Europe/Berlin\n' });
+  assert.equal(load(operator).scope(null).time_zone, 'Europe/Berlin');
+  const bad = fixture({ ...shop, '.config/bl/config.yaml': 'time_zone: Mars/Base\n' });
+  assert.deepEqual(faultLines(bad), ['~/.config/bl/config.yaml: /time_zone: format: must match format "time-zone"']);
+});
+
+test('time_zone rejects numeric offset identifiers in both configuration layers', () => {
+  const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ${WORKTREES}\nrepos: {}\n`;
+  const shop = { 'backlog/backlog.yaml': `${TOP}time_zone: UTC\n` };
+  for (const name of ['+03:00', '-08:30', '+0300', '-08', '−03:00']) {
+    assert.deepEqual(
+      faultLines(fixture({ 'backlog/backlog.yaml': `${TOP}time_zone: '${name}'\n` })),
+      ['backlog.yaml: /time_zone: format: must match format "time-zone"'],
+      `backlog.yaml ${name}`,
+    );
+    assert.deepEqual(
+      faultLines(fixture({ ...shop, '.config/bl/config.yaml': `time_zone: '${name}'\n` })),
+      ['~/.config/bl/config.yaml: /time_zone: format: must match format "time-zone"'],
+      `config.yaml ${name}`,
+    );
+  }
+  for (const name of ['UTC', 'Etc/GMT+5', 'US/Eastern']) {
+    assert.equal(load(fixture({ 'backlog/backlog.yaml': `${TOP}time_zone: '${name}'\n` })).scope(null).time_zone, name);
+  }
+});
+
 /**
  * A fixture whose backlog.yaml is `text` as it is: it is written after
  * `fixture`, so `withRequiredKeys` adds no stage.
@@ -655,7 +698,7 @@ function rawBacklog(/** @type {string} */ text) {
 }
 
 test('bl.format and bl.lint are required at the top level, and refused in a repo entry (F-153 Decision A2)', () => {
-  const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ${WORKTREES}\n`;
+  const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ${WORKTREES}\ntime_zone: ${TOP_LEVEL_KEYS.time_zone}\n`;
   const required = (at, key) => `backlog.yaml: ${at}/${key}: required: must have required property '${key}'`;
   const rows = [
     [`${TOP}repos: {}\n`, [required('', 'plugin_registry')]],

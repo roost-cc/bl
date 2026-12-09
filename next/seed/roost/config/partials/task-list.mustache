@@ -25,6 +25,11 @@ REPO=~/work/example
    of several lines.
 3. `- [ ] <label>` alone: work for the operator, who does it and ticks the box. `bl` stops at it.
 
+If an operator item (shape 3) sends the operator to a web form, it names the page, then each field
+the form asks for, in the form's order, with the value to choose. For example, for a Cloudflare API
+token, name the policy kind (Account, Zone or User), then the permissions with their levels (Read,
+Edit), then the resources (for example Include → 20Doors, or the zone `roost.cc`).
+
 The `sh` block before the list is optional. It runs at the start of every item's shell. Each item
 runs in a new `sh -e` that starts in a new, empty temporary directory, and nothing carries over
 from the item before it. So each item names the paths it acts on (`git -C <path>`, `cd <path>`),

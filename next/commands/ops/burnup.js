@@ -1,6 +1,6 @@
 /**
- * burnup.js — `bl burnup`: a measure summed per status, for each UTC day with a change (F-151 A2,
- * D5; commands.md, the `burnup` line).
+ * burnup.js — `bl burnup`: a measure summed per status, for each day with a change in the backlog's
+ * `time_zone` (F-151 A2, D5; F-193, Decision A5; commands.md, the `burnup` line).
  *
  * The op names no item type and no attribute: the shop's `commands.yaml` line gives `--type` and
  * `--measure`. It runs these steps:
@@ -17,11 +17,12 @@
  *    `flow_start` and its `flow_end` counts from the day of its commit (Decision A1).
  *    `selectTimelines` reads the records and the history under the backlog lock, so no store
  *    write lands between them.
- * 5. Days: for each UTC day on which a timeline entry falls, in date order, `{ date, by_status }`:
+ * 5. Days: for each day on which a timeline entry falls, in date order, `{ date, by_status }`:
  *    each status → the sum of the measure over the items whose last entry on or before that day
- *    has that status. An item before its first entry is in no status, and a status with no item
- *    is not a key. `--since` leaves out the earlier days; their entries still give each item's
- *    status on the first kept day.
+ *    has that status. A day is a date in the top-level scope's `time_zone` (`dayIn`), which the
+ *    operator's `config.yaml` may override. An item before its first entry is in no status, and a
+ *    status with no item is not a key. `--since` is a date in that zone too: it leaves out the
+ *    earlier days, and their entries still give each item's status on the first kept day.
  * 6. Last: with `--last`, only the last kept record, the sums per status as of now (F-174 D2); with
  *    no kept record, none.
  */
@@ -29,7 +30,7 @@
 import { compiled, selectTimelines, SELECTION_ARGS, valueOf } from '../select.js';
 import { kindOf } from '../view-cel.js';
 
-/** The record: one UTC day and the measure's sum per status on it. */
+/** The record: one day in the backlog's time zone and the measure's sum per status on it. */
 const SCHEMA = Object.freeze({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   $id: 'burnup-record.schema.json',
@@ -55,6 +56,20 @@ function sinceArg(since) {
 }
 
 /**
+ * The day of a time in `timeZone`, an IANA zone name: a function of an ISO 8601 time that gives
+ * its `YYYY-MM-DD` date there (F-193, Decision A5).
+ * @param {string} timeZone
+ * @returns {(at: string) => string}
+ */
+function dayIn(timeZone) {
+  const format = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  return (at) => {
+    const parts = Object.fromEntries(format.formatToParts(new Date(at)).map(({ type, value }) => [type, value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  };
+}
+
+/**
  * The value of `--measure <expr>` over `record`, as a JavaScript number (step 3).
  * @param {string} expr
  * @param {Record<string, any>} record
@@ -71,7 +86,7 @@ export const burnup = {
   args: {
     ...SELECTION_ARGS,
     '--measure': { required: true, help: "the CEL expression over each item's record to sum per status" },
-    '--since': { help: 'only the days from this date (YYYY-MM-DD) on' },
+    '--since': { help: "only the days from this date (YYYY-MM-DD, in the backlog's time zone) on" },
     '--last': { action: 'store_true', help: 'only the last record: the sums as of now' },
   },
   schema: SCHEMA,
@@ -79,6 +94,7 @@ export const burnup = {
     const expr = /** @type {string} */ (measure);
     compiled('--measure', [expr]);
     const from = since == null ? null : sinceArg(/** @type {string} */ (since));
+    const dayOf = dayIn(ctx.config.scope(null).time_zone);
     const selected = await selectTimelines(ctx, /** @type {any} */ ({ types, under, where }));
     const tracks = selected.map(({ record, timeline }) => ({
       value: measureOf(expr, record),
@@ -86,14 +102,14 @@ export const burnup = {
       next: 0,
       status: /** @type {string | null} */ (null),
     }));
-    const days = [...new Set(tracks.flatMap(({ timeline }) => timeline.map(({ at }) => at.slice(0, 10))))].sort();
+    const days = [...new Set(tracks.flatMap(({ timeline }) => timeline.map(({ at }) => dayOf(at))))].sort();
     const out = [];
     for (const date of days) {
       // A Map, not an object: a status may be any string, `constructor` and `__proto__` too.
       /** @type {Map<string, number>} */
       const byStatus = new Map();
       for (const track of tracks) {
-        while (track.next < track.timeline.length && track.timeline[track.next].at.slice(0, 10) <= date) {
+        while (track.next < track.timeline.length && dayOf(track.timeline[track.next].at) <= date) {
           track.status = track.timeline[track.next].status;
           track.next += 1;
         }

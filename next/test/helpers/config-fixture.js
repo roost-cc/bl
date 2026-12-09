@@ -46,9 +46,16 @@ export const BACKLOG_STAGES = Object.freeze({ 'bl.format': 'none', 'bl.lint': 'n
 export const WORKTREES = 'worktrees';
 
 /**
+ * The required top-level keys of a fixture `backlog.yaml` that the tests do
+ * not vary, with their values: `worktrees` (`WORKTREES`) and `time_zone`
+ * (F-193, Decision A5).
+ */
+export const TOP_LEVEL_KEYS = Object.freeze({ worktrees: WORKTREES, time_zone: 'UTC' });
+
+/**
  * `text`, a `backlog.yaml`, with the required keys that it does not set: each
  * stage of `BACKLOG_STAGES` that its `plugin_registry.stages` does not set,
- * `worktrees` (`WORKTREES`), and the `path` of each repo entry that is a
+ * each key of `TOP_LEVEL_KEYS`, and the `path` of each repo entry that is a
  * mapping, which is the repo's name (F-143 Decision A2), and its `deployable`,
  * which is `false` (D-491). A text that does not
  * parse, is not a mapping, or has a `plugin_registry` or a `stages` that is
@@ -66,7 +73,7 @@ export function withRequiredKeys(text) {
     const path = ['plugin_registry', 'stages', stage];
     if (!doc.hasIn(path)) doc.setIn(path, value);
   }
-  if (!doc.has('worktrees')) doc.set('worktrees', WORKTREES);
+  for (const [key, value] of Object.entries(TOP_LEVEL_KEYS)) if (!doc.has(key)) doc.set(key, value);
   const repos = doc.get('repos', true);
   for (const { key, value } of isMap(repos) ? repos.items : []) {
     if (isMap(value) && !value.has('path')) value.set('path', String(isScalar(key) ? key.value : key));

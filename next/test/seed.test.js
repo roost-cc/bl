@@ -60,8 +60,15 @@ const SCHEMAS = namesIn('schemas');
 const PARTIALS = namesIn('partials').map((name) => name.slice(0, -PARTIAL.length));
 
 /**
+ * Whether a seed file belongs to the seed's flow set: a flow file, or the profiles its boxes name.
+ * The uTop flow set keeps its own (its boxes name `replay` and `claude-opus`); the seed backlog
+ * test (`seed-backlog.test.js`) checks the seed's.
+ */
+const ofSeedFlowSet = (/** @type {string} */ path) => path.startsWith('flows/') || path === 'agents.yaml';
+
+/**
  * A backlog of the uTop flow set whose `config/` holds the seed's files, but
- * those of `omit` (paths under `config/`).
+ * those of `omit` (paths under `config/`) and those of the seed's flow set.
  */
 const seedBacklog = (/** @type {string[]} */ omit = []) =>
   engineBacklog(
@@ -70,7 +77,7 @@ const seedBacklog = (/** @type {string[]} */ omit = []) =>
     { ...UTOP_STEPS, agent },
     Object.fromEntries(
       Object.entries(SEED_FILES)
-        .filter(([path]) => !omit.includes(path))
+        .filter(([path]) => !omit.includes(path) && !ofSeedFlowSet(path))
         .map(([path, text]) => [`config/${path}`, text]),
     ),
   );
@@ -919,15 +926,30 @@ test("each seed prompt includes the sub-prompts that the Design's table gives it
   );
 });
 
+/**
+ * The Mustache templates of a seed file: each view's `template` and `records_template` in
+ * `views.yaml`, each on its own, since one can change the delimiters; else the whole text.
+ */
+const templatesOf = (/** @type {string} */ path, /** @type {string} */ text) =>
+  path === 'views.yaml'
+    ? Object.values(parseYaml(text)).flatMap((/** @type {any} */ view) =>
+        [view.template, view.records_template].filter((template) => template !== undefined),
+      )
+    : [text];
+
 // Check 4: no partial is left over. A variant `<name>.<tag>` counts as included with `<name>`
-// (`variantPartial`, `config/locale.js`).
-test('every seed partial but the guard partials is included by a prompt or another partial', () => {
+// (`variantPartial`, `config/locale.js`). A view includes a partial too (`view` includes `page`).
+// The `report` op renders the partial `report` by name (`next/commands/ops/report.js`), so no
+// template includes it.
+const RENDERED_BY_OP = Object.freeze(['report']);
+test('every seed partial but the guard partials is included by a prompt, a view or another partial', () => {
   const texts = Object.entries(SEED_FILES)
     .filter(([path]) => !path.startsWith('schemas/'))
-    .map(([path, text]) => ({ path, names: includes(text) }));
+    .map(([path, text]) => ({ path, names: templatesOf(path, text).flatMap(includes) }));
   const unused = PARTIALS.filter(
     (partial) =>
       !partial.startsWith('guard-') &&
+      !RENDERED_BY_OP.includes(partial) &&
       !texts.some(
         ({ path, names }) =>
           path !== `partials/${partial}${PARTIAL}` &&
@@ -980,9 +1002,13 @@ function sharedParagraphs(files) {
     .map(([paragraph, paths]) => ({ paragraph, paths: [...paths].sort() }));
 }
 
-// Check 5: one text, one file.
-test(`no paragraph of ${MIN_WORDS} or more words appears in two seed files`, () => {
-  assert.deepEqual(sharedParagraphs(SEED_FILES), []);
+// Check 5: one text, one file. Only a prompt, a partial or a schema can take a shared text from a
+// partial; the flow files repeat boxes that two flows both need, such as feature's and batch's.
+test(`no paragraph of ${MIN_WORDS} or more words appears in two seed prompts, partials or schemas`, () => {
+  const texts = Object.fromEntries(
+    Object.entries(SEED_FILES).filter(([path]) => /^(prompts|partials|schemas)\//.test(path)),
+  );
+  assert.deepEqual(sharedParagraphs(texts), []);
 });
 
 test('sharedParagraphs finds a paragraph in a partial and a schema string, and ignores a short one', () => {

@@ -1,0 +1,50 @@
+{{! The report page that `bl report` writes to reports/index.md (F-174, Decision A8; F-193,
+    Design, "The report page"). Each figure is a bl section that runs a line of
+    config/commands.yaml, and that line's view in config/views.yaml draws it. }}
+# Backlog report
+
+The figures of the backlog's stories. `bl report` writes this page; run it again to refresh it.
+
+## Summary
+
+The story points per status as of now, over every story. `bl progress --under <id>` gives the same
+table for the stories under one item.
+
+{{#bl}}progress{{/bl}}
+
+## Backlog
+
+Scope and done story points per day. Scope leaves out superseded stories.
+
+{{#bl}}burnup-chart{{/bl}}
+
+## Flow
+
+Story points per status per day.
+
+{{#bl}}cfd{{/bl}}
+
+## Throughput
+
+The stories and story points that reached `done`, per week.
+
+{{#bl}}throughput{{/bl}}
+
+## Lead and cycle time
+
+Each done story's lead time (from created to closed) and cycle time (from started to closed), in
+days, with the median and the 85th percentile of each.
+
+{{#bl}}cycle-time{{/bl}}
+
+### Work item age
+
+Each started story that is not closed, and its age in days since it started.
+
+{{#bl}}age{{/bl}}
+
+## Cost
+
+The tokens of each feature's agent sessions.
+
+{{#bl}}cost{{/bl}}

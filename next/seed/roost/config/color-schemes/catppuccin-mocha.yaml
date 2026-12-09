@@ -1,0 +1,8 @@
+# Catppuccin Mocha (a dark terminal): style name → Node util.styleText styles
+# (views.md, "Files for people"). The views name these styles.
+closed: ['#6c7086'] # overlay0: done and superseded rows
+waiting: ['#fab387'] # peach: a run that waits for the operator
+ok: ['#a6e3a1'] # green ✓
+fail: [bold, '#f38ba8'] # red ✗, Must fix
+command: ['#89b4fa'] # blue: a command to type
+match: [bold, '#f9e2af'] # yellow: the search pattern

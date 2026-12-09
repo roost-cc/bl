@@ -1,0 +1,17 @@
+# A component: a code boundary that stories name through their `component` slot (items.md, D-767;
+# graphs.md, "Containment"). It has no flow.
+type: component
+dir: components
+initial: open
+statuses:
+  open: [open]
+  closed: [closed]
+properties:
+  in_scope: 'true'
+parents: []
+attributes: []
+sections:
+  - name: Boundary
+    purpose: |
+      The code this component covers: its repo, and the modules or paths in it.
+    required: true
