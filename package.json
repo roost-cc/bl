@@ -11,7 +11,7 @@
     "test:unit": "bash test/helpers/without-repo-env.sh node --test --test-concurrency=${BL_TEST_CONCURRENCY:-8} 'test/unit/*.test.js'",
     "test:integration": "bash test/helpers/without-repo-env.sh node --test --test-concurrency=${BL_TEST_CONCURRENCY:-8} 'test/integration/*.test.js'",
     "test:cli": "bash test/helpers/without-repo-env.sh bash test/cli/run-all.sh",
-    "test:top": "cd top && go test ./...",
+    "test:top": "mkdir -p reports && go -C top test -v -coverprofile=../reports/top.cover ./... 2>&1 | go -C top tool go-junit-report -iocopy -set-exit-code -out ../reports/top.xml && go -C top tool gcov2lcov -use-absolute-source-path -infile ../reports/top.cover -outfile ../reports/top.lcov",
     "test:next": "bash test/helpers/without-repo-env.sh node --test --test-concurrency=${BL_TEST_CONCURRENCY:-8} 'next/**/*.test.js'",
     "test:e2e": "bash test/helpers/without-repo-env.sh bash test/e2e/run-all.sh",
     "test:all": "npm test && npm run test:e2e"
