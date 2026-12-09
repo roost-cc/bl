@@ -87,8 +87,10 @@ for (const name of REFINE) {
     assert.doesNotMatch(text, /\{\{libraryGapGuide\}\}/);
     // It renders inside the step on shared behaviour: after that sentence, before the next step.
     const shared = text.search(/behaviour the (new work|story)\s+shares with existing code/);
-    const between = text.slice(shared, text.indexOf(LIBRARY_GAPS.trim()));
+    const rule = text.indexOf(LIBRARY_GAPS.trim());
+    const between = text.slice(shared, rule);
     assert.ok(shared >= 0, name);
+    assert.ok(rule > shared, `${name}: the rule renders after the shared-behaviour sentence`);
     assert.doesNotMatch(between, /\n\d+\. /, `${name}: no new step between`);
   });
 }
