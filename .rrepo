@@ -1,6 +1,8 @@
 {
   "instance": "roost-gh",
   "profile": "public-tool",
-  "overrides": {},
+  "overrides": {
+    "large_files_kb": 700
+  },
   "test_command": "bash -c 'npm ci && env BL_REQUIRE_PID_TESTS=1 npm test'"
 }
