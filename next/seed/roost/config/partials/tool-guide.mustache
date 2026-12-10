@@ -52,7 +52,8 @@ be allowed on its own. The habits that cause most denials:
   `repo_path`, `worktree_path`, `branch` or `base` (the branch that the work merges into), or a
   value of the item, such as `item_id` or `change.url`. A name that has no value yet, such as
   `change.url` before the change exists, becomes empty. If you run such a command, put in the
-  same values, each quoted as one shell word.
+  same values so that the shell reads each one as data. If the command already has the name
+  inside quotes, add no quotes of your own: they would become part of the value.
 <%={{ }}=%>
 {{#repos}}
 - `{{repo}}`, each command run in its worktree:
