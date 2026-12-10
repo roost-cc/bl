@@ -625,7 +625,7 @@ test('startFaults gives a raw-name fault for {{{with.a}}} in a shop step and {{&
   const registry = [
     'plugin_registry:',
     '  steps: { tag: "tag {{{with.a}}}", fine: "tag {{with.a}}" }',
-    '  stages: { bl.notify: { terminal: "echo {{& message}}" } }',
+    '  stages: { notify.terminal: "echo {{& message}}" }',
     '',
   ].join('\n');
   const at = fixture(COMMANDS, { registry });
@@ -633,7 +633,7 @@ test('startFaults gives a raw-name fault for {{{with.a}}} in a shop step and {{&
   assert.equal(
     new ConfigurationFaults(startFaults(at.config, OPS), at.backlogDir).message,
     [
-      `backlog.yaml: /plugin_registry/stages/bl.notify/terminal: raw-name: ${raw('message')}`,
+      `backlog.yaml: /plugin_registry/stages/notify.terminal: raw-name: ${raw('message')}`,
       `backlog.yaml: /plugin_registry/steps/tag: raw-name: ${raw('with.a')}`,
     ].join('\n'),
   );
@@ -645,15 +645,15 @@ test('startFaults gives a raw-name fault for {{{with.a}}} in a shop step and {{&
 // the start check of the notifications (F-140 D9)
 // ---------------------------------------------------------------------------
 
-test('startFaults gives one fault for a route to a channel that bl.notify does not define, at the route entry', () => {
-  const registry = 'plugin_registry: { stages: { bl.notify: { terminal: "echo {{message}}" } } }\n';
+test('startFaults gives one fault for a route to a channel that no notify.<channel> defines, at the route entry', () => {
+  const registry = 'plugin_registry: { stages: { notify.terminal: "echo {{message}}" } }\n';
   const alerts = 'gated: [terminal]\nended: []\nnotify: [terminal]\nnotify.escalation: [terminal, bel]\n';
   const at = fixture(COMMANDS, { registry, alerts });
   assert.equal(
     new ConfigurationFaults(startFaults(at.config, OPS), at.backlogDir).message,
-    "config/alerts.yaml: /notify.escalation/1: channel: no bl.notify channel named 'bel'",
+    "config/alerts.yaml: /notify.escalation/1: channel: no channel named 'bel': no stage notify.bel",
   );
-  // With no bl.notify at all, each named channel is a fault.
+  // With no notify.<channel> at all, each named channel is a fault.
   assert.equal(startFaults(fixture(COMMANDS, { alerts }).config, OPS).length, 4);
   assert.deepEqual(startFaults(fixture(COMMANDS, { registry }).config, OPS), []);
 });

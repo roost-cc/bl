@@ -180,7 +180,7 @@ export function gitList(root, args) {
  * inside the backlog, backlog-relative and sorted. With `changed: false`, they
  * are the files that git tracks or that are untracked and not ignored. With
  * `changed: true`, they are the files that `git status` lists. A link that
- * resolves outside the backlog is left out (`checkInside`), so `bl.format`
+ * resolves outside the backlog is left out (`checkInside`), so `backlog.format`
  * never rewrites a file outside it.
  * @param {StoreContext} ctx
  * @param {readonly string[]} paths  checked paths (`namedPaths`)

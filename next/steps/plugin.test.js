@@ -352,7 +352,7 @@ function faultLinesOf(registry) {
 const RAW = "'%s' is filled raw, which puts its value into the command; write {{%s}}";
 const raw = (name) => RAW.replaceAll('%s', name);
 
-test('a raw name in a shop step or a bl.notify channel is one raw-name fault at its file and path; {{with.a}} is none', () => {
+test('a raw name in a shop step or a notify.<channel> channel is one raw-name fault at its file and path; {{with.a}} is none', () => {
   assert.deepEqual(
     faultLinesOf(
       [
@@ -362,12 +362,12 @@ test('a raw name in a shop step or a bl.notify channel is one raw-name fault at 
         '    tag: { command: "tag {{{with.a}}}", exit_codes: {} }',
         '    fine: tag {{with.a}}',
         '  stages:',
-        '    bl.notify: { terminal: "echo {{& message}}" }',
+        '    notify.terminal: "echo {{& message}}"',
         '',
       ].join('\n'),
     ),
     [
-      `backlog.yaml: /plugin_registry/stages/bl.notify/terminal: raw-name: ${raw('message')}`,
+      `backlog.yaml: /plugin_registry/stages/notify.terminal: raw-name: ${raw('message')}`,
       `backlog.yaml: /plugin_registry/steps/tag/command: raw-name: ${raw('with.a')}`,
     ],
   );
@@ -378,7 +378,7 @@ test("a raw name in a repo's stage is a fault at the repo entry's path, and a to
   const lines = faultLinesOf(
     [
       'repos:',
-      '  a: { plugin_registry: { stages: { bl.pre-agent: "x {{{repo}}}" } } }',
+      '  a: { plugin_registry: { stages: { repo.pre-agent: "x {{{repo}}}" } } }',
       '  b: {}',
       'plugin_registry: { predicates: { p: "test {{{args.0}}}" } }',
       '',
@@ -386,7 +386,7 @@ test("a raw name in a repo's stage is a fault at the repo entry's path, and a to
   );
   assert.deepEqual(lines, [
     `backlog.yaml: /plugin_registry/predicates/p: raw-name: ${raw('args.0')}`,
-    `backlog.yaml: /repos/a/plugin_registry/stages/bl.pre-agent: raw-name: ${raw('repo')}`,
+    `backlog.yaml: /repos/a/plugin_registry/stages/repo.pre-agent: raw-name: ${raw('repo')}`,
   ]);
 });
 

@@ -3,7 +3,7 @@
  * D-59), carried with the cases of `test/integration/merge-regenerate.test.js`
  * that still apply. Each case is a repo whose branch `feat` and whose `main`
  * change the same paths, so `git merge main` on `feat` conflicts. The repo
- * `web` of the backlog has two `bl.regenerate` definitions: `first` runs
+ * `web` of the backlog has two `repo.regenerate` definitions: `first` runs
  * `.git/first.sh` for `a.lock`, and `locks` runs `.git/gen.sh` for
  * `**\/*.lock`.
  */
@@ -22,7 +22,7 @@ import { pathMatches, regenerateConflicts } from './regenerate.js';
 
 const backlog = await prepareBacklog({
   stages: [
-    'bl.regenerate: [first, locks]',
+    'repo.regenerate: [first, locks]',
     "first: { regenerate: 'sh .git/first.sh', paths: [a.lock] }",
     "locks: { regenerate: 'sh .git/gen.sh', paths: ['**/*.lock'] }",
   ],

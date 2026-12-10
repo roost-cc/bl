@@ -1,8 +1,8 @@
 # Notification texts in English (views.md, "Files for people", D-472). The keys are the names
 # that the notify boxes in config/flows/ give as `template`, and the alert kinds. A text is a
 # Mustache template over the item's state.json plus item_id, type, title, box.name, box.path, unit
-# and parents.unit; bl renders it without HTML escaping and passes the result to bl.notify as
-# {{message}}. config/templates/de.yaml has the same keys in German.
+# and parents.unit; bl renders it without HTML escaping and passes the result to each
+# notify.<channel> stage as {{message}}. config/templates/de.yaml has the same keys in German.
 triage_waiting: '{{item_id}} has deferred work to triage: {{title}}'
 escalation_waiting: '{{item_id}}{{#parents.unit}} (in {{parents.unit}}){{/parents.unit}} needs you after {{box.name}}: {{title}}'
 tests_failing: '{{item_id}}: tests still fail after the fix rounds ({{box.name}})'

@@ -5,11 +5,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
 import { record } from '../store/record.js';
+import { fixture, load } from '../test/helpers/config-fixture.js';
 import { createItems } from '../test/helpers/engine-backlog.js';
 import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
 import { build, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { utopText } from '../test/helpers/utop-pattern.js';
-import { alertFaults, routeChannels, sendAlert, templateText } from './notify.js';
+import { alertFaults, checkNotifications, notify, routeChannels, send, sendAlert, templateText } from './notify.js';
 
 const ALERTS = parse(utopText('config/alerts.yaml'));
 const EN = parse(utopText('config/templates/en.yaml'));
@@ -167,6 +168,37 @@ test('sendAlert prints one line that names an alert no channel delivers, after t
   await sendAlert(ctx, 'ended', ['crash'], { box: 'review/check', error: 'boom' });
   assert.notEqual(delivered(ctx, 'bell'), null);
   const lines = printed.join('').split('\n').filter(Boolean);
-  assert.match(lines[0], /^bl\.notify bell: .*exited 127/);
+  assert.match(lines[0], /^notify\.bell: .*exited 127/);
   assert.deepEqual(lines.slice(1), [`${ctx.id}: the ended.crash alert reached no channel`]);
+});
+
+test('a top-level notify.desktop delivers an alert and a notify box routed to desktop (F-205 D2)', async () => {
+  const routes = 'gated: []\nended: [desktop]\nnotify: []\nnotify.escalation: [desktop]\n';
+  const ctx = { ...(await alertContext(routes, { desktop: 0 })), from: 'review/check' };
+  await sendAlert(ctx, 'ended', ['normal'], { box: 'review/check' });
+  assert.equal(delivered(ctx, 'desktop'), `${ctx.id}: bl ended (normal)\n`);
+  const outcome = await notify.run(ctx, { template: 'escalation_waiting', topic: 'escalation' });
+  assert.equal(outcome, 'success');
+  assert.equal(delivered(ctx, 'desktop').split('\n').filter(Boolean).length, 2);
+});
+
+test("an operator's notify.<channel> in config.yaml adds a channel or replaces that one channel (F-205 D2)", async () => {
+  const shop = ['repos: {}', 'plugin_registry:', '  stages:', `    notify.terminal: ${channel('shop-terminal')}`];
+  const shopBell = `    notify.bell: ${channel('shop-bell')}`;
+  const operator = ['plugin_registry:', '  stages:', `    notify.bell: ${channel('own-bell')}`];
+  const routes = 'gated: [terminal, bell, desktop]\nended: []\nnotify: []\n';
+  const dirs = fixture({
+    'backlog/backlog.yaml': ['color_scheme: mocha', 'language: en', ...shop, shopBell, ''].join('\n'),
+    'backlog/config/alerts.yaml': routes,
+    'backlog/config/templates/en.yaml': utopText('config/templates/en.yaml'),
+    '.config/bl/config.yaml': [...operator, `    notify.desktop: ${channel('own-desktop')}`, ''].join('\n'),
+  });
+  const config = load(dirs);
+  assert.deepEqual(checkNotifications(config), []);
+  const ctx = /** @type {any} */ ({ backlogDir: dirs.backlogDir, config, id: 'T-1' });
+  assert.equal(await send(ctx, ['terminal', 'bell', 'desktop'], 'hi', {}), 3);
+  assert.deepEqual(
+    ['shop-terminal', 'shop-bell', 'own-bell', 'own-desktop'].map((name) => delivered(ctx, name)),
+    ['hi\n', null, 'hi\n', 'hi\n'],
+  );
 });

@@ -28,10 +28,10 @@ const NO_TERMINAL = '/nonexistent/tty';
 
 /** The stages of the repo `web`: tests whose `merge` scope runs `merge`, and no regenerate or cleanup command. */
 const stages = (/** @type {string} */ merge = 'true') => [
-  "bl.pre-agent: 'true'",
-  `bl.test: { test: { merge: '${merge}' } }`,
-  'bl.regenerate: none',
-  'bl.cleanup: none',
+  "repo.pre-agent: 'true'",
+  `repo.test: { test: { merge: '${merge}' } }`,
+  'repo.regenerate: none',
+  'repo.cleanup: none',
 ];
 
 /** The Deferred section that triage reads, and the feature type with it. */

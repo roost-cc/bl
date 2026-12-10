@@ -4,7 +4,7 @@
  *
  * It takes no `with:`. For each repo context, in order, the step:
  *
- * 1. when the worktree exists (`isWorktree`), runs the repo's `bl.cleanup` in it
+ * 1. when the worktree exists (`isWorktree`), runs the repo's `repo.cleanup` in it
  *    (`runStageOrCrash`). The step keeps no record of the commands that ran,
  *    so every repo's command must be safe to run twice (Decision A7). Then it
  *    removes the worktree from the repo's main
@@ -36,7 +36,7 @@
  * moved after its lookup, or made again, stays, and so does `bases`.
  *
  * - `success`: its only outcome.
- * - Crashes: a failed `bl.cleanup`, which leaves that worktree, a git
+ * - Crashes: a failed `repo.cleanup`, which leaves that worktree, a git
  *   command that fails, a leftover directory that cannot be deleted
  *   (the message names the file and the cause), and a path that cleanup does
  *   not own (the message names it and the command that deletes it), a
@@ -77,7 +77,6 @@ const localTip = (/** @type {string} */ repo, /** @type {string} */ main, /** @t
 /** @type {Step} */
 export const cleanup = Object.freeze({
   outcomes: Object.freeze(/** @type {const} */ (['success'])),
-  stages: Object.freeze(['bl.cleanup']),
   with: null,
   run: async (ctx) => {
     for (const context of ctx.repos) {
@@ -85,8 +84,8 @@ export const cleanup = Object.freeze({
       /** The worktree's directory, when this run's removal stopped partway and may have left it. */
       let left;
       if (isWorktree(context)) {
-        await runStageOrCrash(ctx, 'bl.cleanup', 'cleanup', [context]);
-        // `bl.cleanup` may delete the worktree itself (Decision A10). When the directory is gone, git's removal drops
+        await runStageOrCrash(ctx, 'repo.cleanup', 'cleanup', [context]);
+        // `repo.cleanup` may delete the worktree itself (Decision A10). When the directory is gone, git's removal drops
         // the record; when only its `.git` file is gone, the removal fails, and the record goes at the prune.
         const before = lstatSync(worktree, { throwIfNoEntry: false });
         const plain = git(main, ['worktree', 'remove', worktree]);

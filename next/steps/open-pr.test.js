@@ -1,7 +1,7 @@
 /**
  * The `open_pr` step of `next/steps/open-pr.js` (F-143 D7, Decision A5), on
  * worktrees that the real `prepare` step cuts, with a bare `origin`, a
- * `pre-push` hook and `bl.change` commands that are shell scripts.
+ * `pre-push` hook and `repo.change` commands that are shell scripts.
  */
 
 import { test } from 'node:test';
@@ -48,18 +48,21 @@ const OPEN = [
 
 /**
  * A backlog whose story's worktrees are cut in each repo of `repos`, whose
- * `bl.change` runs `find.sh` and `open.sh` in `<root>`, and whose main
+ * `repo.change` runs `find.sh` and `open.sh` in `<root>`, and whose main
  * checkouts use the hooks of `<root>/hooks`: a `pre-push` hook that appends
  * `hook <remote> <url>` and its stdin to `<root>/calls`, writes 100 lines,
- * and exits 1 with an `Error:` line while `<root>/refuse` exists.
+ * and exits 1 with an `Error:` line while `<root>/refuse` exists. Each repo
+ * of `none` sets its own `repo.change` to `none` (F-205 Decision A8).
  * @param {string[]} [repos]
+ * @param {string[]} [none]
  */
-async function forgeBacklog(repos = ['web']) {
+async function forgeBacklog(repos = ['web'], none = []) {
   const b = await prepareBacklog({
     repos,
     stages: [
-      "bl.change: { change.open: 'sh ../../../open.sh {{repo}} {{title}} {{body}}', change.find: 'sh ../../../find.sh {{repo}}', change.describe: 'true', change.close: 'true' }",
+      "repo.change: { change.open: 'sh ../../../open.sh {{repo}} {{title}} {{body}}', change.find: 'sh ../../../find.sh {{repo}}', change.describe: 'true', change.close: 'true' }",
     ],
+    repoStages: Object.fromEntries(none.map((repo) => [repo, ['repo.change: none']])),
   });
   writeFileSync(join(b.root, 'find.sh'), FIND);
   writeFileSync(join(b.root, 'open.sh'), OPEN);
@@ -204,6 +207,52 @@ test('a repo with no commits ahead of its base gets no hook, no push and no chan
   const none = await forgeBacklog();
   assert.deepEqual(await runOpenPr(none), { result: 'success', blocks: [], states: [], commits: [] });
   assert.deepEqual(calls(none), []);
+});
+
+test('with repo.change none, open_pr runs the hook and pushes, runs no change command and records no change', async () => {
+  const b = await forgeBacklog(['web'], ['web']);
+  commitFile(b.worktree('web'), 'b', 'b\n', 'b');
+  const sha = localSha(b, 'web');
+  const ref = `refs/heads/${b.branch}`;
+  const { result, blocks, states, commits } = await runOpenPr(b);
+  assert.equal(result, 'success');
+  assert.deepEqual(blocks, []);
+  assert.deepEqual(states, []);
+  assert.deepEqual(commits, []);
+  const zero = '0'.repeat(sha.length);
+  assert.deepEqual(calls(b), [`hook origin ${originUrl(b, 'web')}`, `${ref} ${sha} ${ref} ${zero}`]);
+  assert.equal(remoteSha(b, 'web'), sha);
+  assert.equal(changesOf(b), undefined);
+});
+
+test('with repo.change none, a refusing hook gives failure and one change.md block, as with a forge', async () => {
+  const b = await forgeBacklog(['web'], ['web']);
+  commitFile(b.worktree('web'), 'b', 'b\n', 'b');
+  writeFileSync(join(b.root, 'refuse'), '');
+  const { result, blocks, states } = await runOpenPr(b);
+  assert.deepEqual(result, { outcome: 'failure', note: 'web: the pre-push hook exited 1' });
+  assert.equal(remoteSha(b, 'web'), '');
+  assert.deepEqual(states, []);
+  assert.equal(changesOf(b), undefined);
+  assert.equal(blocks.length, 1);
+  assert.match(blocks[0], /^## deliver\/open_pr: web\n\nThe command `git hook run pre-push` exited 1\.\n\n/);
+  assert.match(blocks[0], /\nError: the hook refused\n```$/);
+});
+
+test('a repo with repo.change none beside a repo with the group: only the second gets its change', async () => {
+  const b = await forgeBacklog(['api', 'web'], ['api']);
+  commitFile(b.worktree('api'), 'b', 'b\n', 'b');
+  commitFile(b.worktree('web'), 'b', 'b\n', 'b');
+  const { result, commits } = await runOpenPr(b);
+  assert.equal(result, 'success');
+  assert.equal(remoteSha(b, 'api'), localSha(b, 'api'));
+  assert.equal(remoteSha(b, 'web'), localSha(b, 'web'));
+  assert.deepEqual(
+    calls(b).filter((line) => !line.startsWith('hook ') && !line.startsWith('refs/')),
+    ['find web', 'open web story 1', 'find web'],
+  );
+  assert.deepEqual(changesOf(b), { web: { number: 7, url: 'https://forge/web/7' } });
+  assert.deepEqual(commits, ['change web']);
 });
 
 test('a refusing hook gives failure and one change.md block, and the remote does not get the branch', async () => {

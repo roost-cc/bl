@@ -1,14 +1,16 @@
 /**
- * stage.js — stages (F-140 D4): a stage is a `bl.<stage>` name that each repo
- * fills with a command (steps.md, "The stages `bl` calls", D-80; "Plugins",
- * D-82). `stageDefinitions` resolves a stage for one repo, over the repo's
- * layers (`config.scope(repo)`), and `runStage` runs a single-command stage
- * for each repo of an item. `runBacklogStage` runs a top-level stage once
- * per backlog file (F-153 D4). The steps that call a stage (F-141, F-143) use
- * these, and never read `plugin_registry` themselves.
+ * stage.js — stages (F-140 D4): a stage is a name that `bl` calls, which the
+ * configuration fills with a command: a `repo.<stage>` for each repo, a
+ * `backlog.<stage>` for the backlog's files (steps.md, "The stages `bl`
+ * calls", D-80; "Plugins", D-82; F-205 Decision A1). `stageDefinitions`
+ * resolves a stage for one repo, over the repo's layers
+ * (`config.scope(repo)`), and `runStage` runs a single-command stage for each
+ * repo of an item. `runBacklogStage` runs a top-level stage once per backlog
+ * file (F-153 D4). The steps that call a stage (F-141, F-143) use these, and
+ * never read `plugin_registry` themselves.
  */
 
-import { attribute } from '../config/check.js';
+import { attribute, stageKey } from '../config/check.js';
 import { isMapping, pointerToken } from '../config/files.js';
 import { repoNames } from '../config/load.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
@@ -30,10 +32,10 @@ import { commandView } from './view.js';
  * The definitions of `stage` for `repo`, in the order they run: `[]` for
  * `none`, the shared definitions in list order for a list, and the one inline
  * definition otherwise. An inline command string is the definition that holds
- * it under the stage's key (`bl.post-checkout: x` is `{ post-checkout: x }`).
+ * it under the stage's key (`repo.post-checkout: x` is `{ post-checkout: x }`).
  * @param {import('../config/load.js').Configuration} config
  * @param {string} repo
- * @param {string} stage  a `bl.` name, for example `bl.regenerate`
+ * @param {string} stage  a stage name, for example `repo.regenerate`
  * @returns {Definition[]}
  * @throws {Error} when the repo has no definition for the stage, a list names a shared definition that does not
  *   exist, or a definition holds no command under the stage's key (`stageFaults` reports these at start)
@@ -45,18 +47,63 @@ export function stageDefinitions(config, repo, stage) {
   return resolved.definitions;
 }
 
+/** @typedef {{ lines: string[] }} CommandLines  a command as its lines */
 /**
- * The group stage `stage` for `repo`, over the repo's layers: its map of
- * command name to command, as the schema checked it (`bl.change`, D-79).
- * `stageDefinitions` is the reader of a single-command stage.
+ * @typedef {{ tests: Array<{ scope: string } & CommandLines>, format: CommandLines[], lint: CommandLines[] }} RepoCommands
+ *   a repo's test, format and lint commands, as the stage runner resolves them
+ */
+
+/**
+ * A command as its lines, with no empty last line, so that a prompt can
+ * indent each line of a multi-line command into its list entry.
+ * @param {string} command
+ * @returns {CommandLines}
+ */
+const asLines = (command) => ({ lines: command.trimEnd().split('\n') });
+
+/**
+ * The commands of `repo`'s `repo.test`, `repo.format` and `repo.lint`, from
+ * `stageDefinitions` (F-205 D6), for the prompt view, each as the
+ * configuration writes it, split into `lines`: `tests` gives one
+ * `{ scope, lines }` per scope of each `repo.test` definition, in order;
+ * `format` and `lint` give each definition's command. A stage that is `none`
+ * gives `[]`; a scope whose command is `none` keeps the line `none`.
  * @param {import('../config/load.js').Configuration} config
  * @param {string} repo
- * @param {string} stage  a group's `bl.` name, for example `bl.change`
- * @returns {Record<string, string>}  for example `change.find` → its command
+ * @returns {RepoCommands}
+ * @throws {Error} as `stageDefinitions` does
+ */
+export function repoCommands(config, repo) {
+  const commands = (/** @type {string} */ stage) =>
+    stageDefinitions(config, repo, stage).map((definition) =>
+      asLines(/** @type {string} */ (definition[stageKey(stage)])),
+    );
+  return {
+    tests: stageDefinitions(config, repo, 'repo.test').flatMap((definition) =>
+      Object.entries(/** @type {Record<string, string>} */ (definition.test)).map(([scope, command]) => ({
+        scope,
+        ...asLines(command),
+      })),
+    ),
+    format: commands('repo.format'),
+    lint: commands('repo.lint'),
+  };
+}
+
+/**
+ * The group stage `stage` for `repo`, over the repo's layers: its map of
+ * command name to command, as the schema checked it (`repo.change`, D-79).
+ * `stageDefinitions` is the reader of a single-command stage. A group that is
+ * `none` gives `null`: for `repo.change`, the shop has no forge (F-205 D5).
+ * @param {import('../config/load.js').Configuration} config
+ * @param {string} repo
+ * @param {string} stage  a group's name, for example `repo.change`
+ * @returns {Record<string, string>|null}  for example `change.find` → its command; `null` for `none`
  * @throws {Error} when the repo has no definition for the stage
  */
 export function stageGroup(config, repo, stage) {
-  return /** @type {Record<string, string>} */ (definedStages(config, repo, stage)[stage]);
+  const group = definedStages(config, repo, stage)[stage];
+  return group === 'none' ? null : /** @type {Record<string, string>} */ (group);
 }
 
 /**
@@ -77,17 +124,30 @@ const stagesOf = (config, repo) => config.scope(repo)?.plugin_registry?.stages ?
  */
 function definedStages(config, repo, stage) {
   const stages = stagesOf(config, repo);
-  if (stages[stage] === undefined) {
-    throw new Error(`repo '${repo}' has no definition for the stage '${stage}' (steps.md, "Plugins")`);
-  }
+  if (stages[stage] === undefined) throw new Error(noDefinition(repo, stage));
   return stages;
 }
 
-/** Whether `value` is the command of `stage`: a map of scope to command for `bl.test`, else a command. */
+/** The problem of a repo that has no definition for `stage` (F-205 D3). */
+const noDefinition = (/** @type {string|null} */ repo, /** @type {string} */ stage) =>
+  `repo '${repo}' has no definition for the stage '${stage}' (a command, a list of shared definitions, or none)`;
+
+/** Whether `value` is the command of `stage`: a map of scope to command for `repo.test`, else a command. */
 const isCommand = (stage, value) =>
-  stage === 'bl.test'
+  stage === 'repo.test'
     ? isMapping(value) && Object.values(value).every((command) => typeof command === 'string')
     : typeof value === 'string';
+
+/**
+ * A shared definition's key: a key under no reserved prefix, by the pattern
+ * of the `Stages` schema (F-205 D1): its negative lookahead, beside the
+ * `notify.` channel pattern (D2).
+ */
+const SHARED = new RegExp(
+  /** @type {string} */ (
+    Object.keys(BACKLOG_SCHEMA.$defs.Stages.patternProperties).find((pattern) => pattern.startsWith('^(?!'))
+  ),
+);
 
 /**
  * The definitions of the defined `stage` in `stages`, or the first problem
@@ -100,7 +160,7 @@ const isCommand = (stage, value) =>
 function resolveStage(stages, stage) {
   const value = stages[stage];
   if (value === 'none') return { definitions: [] };
-  const key = stage.slice('bl.'.length);
+  const key = stageKey(stage);
   /** @type {Array<{ definition: unknown, at: string[] }>} */
   let named;
   if (typeof value === 'string') named = [{ definition: { [key]: value }, at: [stage] }];
@@ -108,7 +168,7 @@ function resolveStage(stages, stage) {
   else {
     named = [];
     for (const [i, name] of value.entries()) {
-      if (!Object.hasOwn(stages, name) || name.startsWith('bl.')) {
+      if (!Object.hasOwn(stages, name) || !SHARED.test(name)) {
         return {
           problem: `stage '${stage}' names '${name}', which is not a shared definition`,
           at: [stage, String(i)],
@@ -117,7 +177,7 @@ function resolveStage(stages, stage) {
       named.push({ definition: stages[name], at: [name] });
     }
   }
-  const what = stage === 'bl.test' ? 'map of scope to command' : 'command';
+  const what = stage === 'repo.test' ? 'map of scope to command' : 'command';
   for (const { definition, at } of named) {
     if (!isCommand(stage, /** @type {Definition} */ (definition)[key])) {
       return { problem: `stage '${stage}' has no ${what} under '${key}' in '${at[0]}'`, at: [...at, key] };
@@ -127,9 +187,10 @@ function resolveStage(stages, stage) {
 }
 
 /**
- * The single-command stages: each `bl.` stage that the schema defines as a
- * `Stage`. The others hold a group or a map of channels, which their own
- * steps read (D4).
+ * The single-command stages: each named stage that the schema defines as a
+ * `Stage`. The other, `repo.change`, holds a group, which `open_pr` reads
+ * (D4); the `notify.<channel>` channels are a pattern of the schema, not a
+ * named stage.
  */
 const SINGLE = new Set(
   Object.entries(BACKLOG_SCHEMA.$defs.Stages.properties)
@@ -137,12 +198,19 @@ const SINGLE = new Set(
     .map(([stage]) => stage),
 );
 
+/** The repo stages: each named stage of the schema under `repo.`, which every repo resolves (F-205 D3). */
+export const REPO_STAGES = Object.freeze(
+  Object.keys(BACKLOG_SCHEMA.$defs.Stages.properties).filter((stage) => stage.startsWith('repo.')),
+);
+
 /**
  * The start faults of the stages of the top-level scope and of each repo
- * scope: one `stage` fault for each defined `SINGLE` stage whose list names no
- * shared definition, or whose definition holds no command under the stage's
- * key. Each is at the file and path that write it, once, though every repo
- * scope holds the top-level stages too.
+ * scope: one `stage` fault for each `repo.` stage that a repo cannot resolve
+ * from the top level or its own entry (F-205 D3), at the repo entry's file and
+ * path, and one for each defined `SINGLE` stage whose list names no shared
+ * definition, or whose definition holds no command under the stage's key.
+ * Each is at the file and path that write it, once, though every repo scope
+ * holds the top-level stages too.
  * @param {import('../config/load.js').Configuration} config
  * @returns {import('../config/files.js').Fault[]}
  */
@@ -150,47 +218,25 @@ export function stageFaults(config) {
   const repos = repoNames(config);
   /** @type {Map<string, import('../config/files.js').Fault>} */
   const faults = new Map();
+  const add = (/** @type {{ file: string, path: string }} */ at, /** @type {string} */ message) =>
+    faults.set(`${at.file}\0${at.path}\0${message}`, { ...at, rule: 'stage', message });
   for (const repo of [null, ...repos]) {
     const stages = stagesOf(config, repo);
     const layers = /** @type {import('../config/layers.js').Layer[]} */ (config.layers('backlog', repo));
+    if (repo !== null) {
+      for (const stage of REPO_STAGES) {
+        if (stages[stage] !== undefined) continue;
+        add(
+          attribute(`/repos/${pointerToken(repo)}/plugin_registry/stages/${stage}`, layers),
+          noDefinition(repo, stage),
+        );
+      }
+    }
     for (const stage of Object.keys(stages)) {
       if (!SINGLE.has(stage)) continue;
       const resolved = resolveStage(stages, stage);
       if (!('problem' in resolved)) continue;
-      const at = attribute(`/plugin_registry/stages/${resolved.at.map(pointerToken).join('/')}`, layers);
-      faults.set(`${at.file}\0${at.path}\0${resolved.problem}`, { ...at, rule: 'stage', message: resolved.problem });
-    }
-  }
-  return [...faults.values()];
-}
-
-/**
- * The start faults of the stages that the boxes of the flow set call (steps.md,
- * "Plugins", D-82): one `stage` fault for each box whose step lists a stage in
- * its `stages` that a repo entry does not define. A repo that defines the stage
- * as `none` passes. Each fault is at the box's file and path. `start.js` calls
- * it right after `buildFlowSet`, as it calls the other box checks.
- * @param {import('../config/load.js').Configuration} config
- * @param {import('../engine/flow-set.js').FlowSet} flowSet
- * @param {Readonly<Record<string, import('./index.js').Step>>} catalogue  the code steps and the shop's
- * @returns {import('../config/files.js').Fault[]}
- */
-export function stageUseFaults(config, flowSet, catalogue) {
-  const repos = repoNames(config);
-  /** @type {Map<string, import('../config/files.js').Fault>} */
-  const faults = new Map();
-  for (const flow of Object.values(flowSet.flows)) {
-    for (const node of Object.values(flow.nodes)) {
-      const step = node.step === null ? undefined : catalogue[node.step];
-      for (const stage of step?.stages ?? []) {
-        for (const repo of repos) {
-          if (stagesOf(config, repo)[stage] !== undefined) continue;
-          const message = `the step '${node.step}' calls the stage '${stage}', and the repo '${repo}' has no definition for it (a command, or none)`;
-          // A subflow that two boxes run gives its box twice in the flat graph: one fault per problem of a box.
-          const { file, path } = node.source;
-          faults.set(`${file}\0${path}\0${message}`, { file, path, rule: 'stage', message });
-        }
-      }
+      add(attribute(`/plugin_registry/stages/${resolved.at.map(pointerToken).join('/')}`, layers), resolved.problem);
     }
   }
   return [...faults.values()];
@@ -233,7 +279,7 @@ export function stageFailureSummary(ctx, repo, command, ran) {
  * command through `runPlugin`, in the repo's `worktree_path`, with the
  * `stageView`. It stops at the first failure.
  * @param {import('./index.js').StepContext} ctx
- * @param {string} stage  a single-command stage, for example `bl.post-checkout`
+ * @param {string} stage  a single-command stage, for example `repo.post-checkout`
  * @param {string} key  the stage's command key in a definition, for example `post-checkout`
  * @param {RepoContext[]} repos
  * @returns {Promise<{ outcome: 'success' } | { outcome: 'failure', repo: string, note?: string }>}
@@ -252,7 +298,7 @@ export async function runStage(ctx, stage, key, repos) {
 }
 
 /**
- * `runStage` for a stage whose failure is a crash: `bl.pre-agent` (F-141) and
+ * `runStage` for a stage whose failure is a crash: `repo.pre-agent` (F-141) and
  * the checkout stages of `prepare` (F-143 D4).
  * @param {import('./index.js').StepContext} ctx
  * @param {string} stage
@@ -275,7 +321,7 @@ export async function runStageOrCrash(ctx, stage, key, repos) {
  */
 
 /**
- * Run the top-level `stage` (`bl.format` or `bl.lint`) once for each backlog
+ * Run the top-level `stage` (`backlog.format` or `backlog.lint`) once for each backlog
  * file and definition, in the backlog root, with the view `{ path }`
  * (steps.md, "Backlog Markdown", D-80; F-153 D4). Unlike `runStage`, it goes
  * on after a failure and keeps every file's status: a crash (exit 126, 127,
@@ -288,7 +334,7 @@ export async function runStageOrCrash(ctx, stage, key, repos) {
  * @throws {Error} when the stage has no definition, or a plugin's leftovers cannot be stopped
  */
 export async function runBacklogStage(ctx, stage, files) {
-  const key = stage.slice('bl.'.length);
+  const key = stageKey(stage);
   const definitions = stageDefinitions(ctx.config, null, stage);
   const pluginCtx = /** @type {import('./index.js').StepContext} */ (/** @type {unknown} */ ({ id: stage }));
   /** @type {BacklogStageResult[]} */

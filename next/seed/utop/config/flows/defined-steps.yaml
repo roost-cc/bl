@@ -172,7 +172,7 @@ defined_steps:
 
   # ---- tests ("The `test` step") ----
   test_unit: { use: test, with: { scope: unit } }
-  test_merge: { use: test, with: { scope: merge } } # as the seed ships it; the repo's bl.test says what merge runs
+  test_merge: { use: test, with: { scope: merge } } # as the seed ships it; the repo's repo.test says what merge runs
   count_test_fix: { use: increment, with: { counter: test_fixes, threshold: 3 } }
   test_cap: { use: assert, with: ['counters.test_fixes.value < counters.test_fixes.threshold'] }
   fix_test_failure:

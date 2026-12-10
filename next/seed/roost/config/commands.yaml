@@ -80,8 +80,8 @@ rank: { op: rank, help: Move a unit in the ranking }
 defer: { op: defer, args: [--section, Deferred], help: Defer a review finding }
 force: { op: force, help: "Set a value in an item's state by hand" }
 sync: { op: sync, help: 'Rebase the backlog onto origin/main and push, or commit items' }
-format: { op: backlog_plugin, args: [bl.format], help: "Format items' Markdown" }
-lint: { op: backlog_plugin, args: [bl.lint], help: "Check items' writing" }
+format: { op: backlog_plugin, args: [backlog.format], help: "Format items' Markdown" }
+lint: { op: backlog_plugin, args: [backlog.lint], help: "Check items' writing" }
 
 # ---- runs and agents ----
 resume: { op: resume, help: "Continue an item's flow where it stopped" }

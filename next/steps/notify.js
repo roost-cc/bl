@@ -8,9 +8,9 @@
  * - `templateText` gives a text of the operator's language file
  *   (`config/templates/<language>.yaml`, views.md, D-472, D-473).
  * - `send` renders the text with the command view and runs each channel of
- *   the top-level `bl.notify` through the plugin runner, with the text as
- *   `{{message}}`. A channel that does not exit 0 is not delivered, and is
- *   never a crash.
+ *   the top-level `notify.<channel>` stages through the plugin runner, with
+ *   the text as `{{message}}`. A channel that does not exit 0 is not
+ *   delivered, and is never a crash.
  * - The `notify` step is a flow box's notification. `sendAlert` is the other
  *   caller: the runner's `gated` and `ended` alerts (D10).
  * - `checkNotifications` is the start check of the routes and the language,
@@ -18,7 +18,7 @@
  *   `gated.<class>` keys and the names of every language file.
  */
 
-import { attribute } from '../config/check.js';
+import { attribute, stageKey } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
 import ALERTS_SCHEMA from '../config/schemas/alerts.schema.json' with { type: 'json' };
 import { render } from '../config/template.js';
@@ -31,9 +31,18 @@ import { commandView } from './view.js';
 /** @typedef {import('./index.js').Step} Step */
 /** @typedef {import('./index.js').StepContext} StepContext */
 
-/** The top-level channels: channel name → command (Decision A1). */
-const channelsOf = (/** @type {Configuration} */ config) =>
-  /** @type {Record<string, string>} */ (config.scope(null)?.plugin_registry?.stages?.['bl.notify'] ?? {});
+/**
+ * The top-level channels: channel name → command, from the stages
+ * `notify.<channel>` with the prefix cut off (F-140 Decision A1; F-205 D2).
+ * @param {Configuration} config
+ * @returns {Record<string, string>}
+ */
+const channelsOf = (config) =>
+  Object.fromEntries(
+    Object.entries(config.scope(null)?.plugin_registry?.stages ?? {}).flatMap(([name, command]) =>
+      name.startsWith('notify.') ? [[stageKey(name), command]] : [],
+    ),
+  );
 
 /**
  * The channels of `kind` for `reasons` (D-97): for each reason the
@@ -88,10 +97,10 @@ export function templateText(config, kind, reason) {
 
 /**
  * Render `text` with `view`, with no escape, and run each channel's command
- * of the top-level `bl.notify` with `view` plus `message`, in the backlog
- * root. A channel is delivered when it exits 0. Any other exit, a crash code
- * too (127 when the command is not installed), is not delivered: one line on
- * stderr names the channel, and the invocation goes on (D-101).
+ * of the top-level `notify.<channel>` stages with `view` plus `message`, in
+ * the backlog root. A channel is delivered when it exits 0. Any other exit, a
+ * crash code too (127 when the command is not installed), is not delivered:
+ * one line on stderr names the channel, and the invocation goes on (D-101).
  * @param {StepContext} ctx
  * @param {string[]} channels  `[]` sends nothing
  * @param {string} text  a Mustache template (`templateText`)
@@ -107,7 +116,7 @@ export async function send(ctx, channels, text, view) {
       const { code } = await runPlugin(ctx, commands[channel], { ...view, message }, ctx.backlogDir);
       if (code === 0) delivered += 1;
     } catch (error) {
-      info(`bl.notify ${channel}: ${/** @type {Error} */ (error).message.replace(/\s*\n\s*/g, ' ')}`);
+      info(`notify.${channel}: ${/** @type {Error} */ (error).message.replace(/\s*\n\s*/g, ' ')}`);
     }
   }
   return delivered;
@@ -174,7 +183,7 @@ export const notify = Object.freeze({
 
 /**
  * The start faults of the notifications (D9): one for each channel that a
- * route of `alerts.yaml` names and the top-level `bl.notify` does not define
+ * route of `alerts.yaml` names and no top-level `notify.<channel>` defines
  * (D-99), at the route's entry, and one for a `language` that has no
  * template file (D-473), at `/language`.
  * @param {Configuration} config
@@ -192,7 +201,7 @@ export function checkNotifications(config) {
               {
                 ...attribute(`/${pointerToken(key)}/${i}`, alertLayers),
                 rule: 'channel',
-                message: `no bl.notify channel named '${channel}'`,
+                message: `no channel named '${channel}': no stage notify.${channel}`,
               },
             ],
       ),

@@ -47,7 +47,10 @@ history:
 
 # The repos that the backlog's work changes (F-143). A repo entry names its main checkout, relative
 # to the backlog's root, whether it is deployable (D-491), and the stages that work in it runs
-# (steps.md, "The stages `bl` calls"). For example:
+# (steps.md, "The stages `bl` calls"). Each repo resolves every repo stage, from its entry or the
+# top level, as a command, a list of shared definitions, or none; bl refuses at start a repo that
+# does not (F-205, Decision A3). Each command calls the repo's own entry point, and never copies
+# the commands that the entry point runs (Decision A6). For example:
 #
 #   repos:
 #     app:
@@ -55,35 +58,41 @@ history:
 #       deployable: true
 #       plugin_registry:
 #         stages:
-#           bl.test:
+#           repo.pre-checkout: none
+#           repo.post-checkout: npm ci
+#           repo.pre-agent: none
+#           repo.test:
 #             test:
 #               unit: npm test
 #               merge: npm test
-#           bl.post-checkout: npm ci
+#           repo.regenerate: none
+#           repo.cleanup: none
+#           repo.format: npm run format
+#           repo.lint: npm run lint
 repos: {}
 
 plugin_registry:
   stages:
     # The backlog's Markdown (steps.md, "Backlog Markdown"; F-193, Decision A3): the seed formats
     # and lints nothing. A shop sets its own commands, for example `prettier --write {{path}}`.
-    bl.format: none
-    bl.lint: none
+    backlog.format: none
+    backlog.lint: none
 
-    # The channels (alerts.md, "The seed's notification", D-101): a channel name → its command.
-    # config/alerts.yaml routes the alerts and the notify topics to them. A command that fills a
-    # value has no command substitution, which bl refuses (steps.md, "Plugins"), so desktop looks
-    # for osascript (macOS) with `command -v`, not for the system's name with `$(uname)`.
-    bl.notify:
-      terminal: 'echo "bl: {{item_id}} {{message}}" > /dev/tty'
-      desktop: >-
-        if command -v osascript > /dev/null; then
-        osascript -e 'on run a' -e 'display notification (item 2 of a) with title ("bl " & item 1 of a)' -e 'end run' {{item_id}} {{message}};
-        else notify-send -a bl -- {{item_id}} {{message}}; fi
+    # The channels (alerts.md, "The seed's notification", D-101): one stage notify.<channel> per
+    # channel, its command. config/alerts.yaml routes the alerts and the notify topics to the bare
+    # channel names. A command that fills a value has no command substitution, which bl refuses
+    # (steps.md, "Plugins"), so desktop looks for osascript (macOS) with `command -v`, not for the
+    # system's name with `$(uname)`.
+    notify.terminal: 'echo "bl: {{item_id}} {{message}}" > /dev/tty'
+    notify.desktop: >-
+      if command -v osascript > /dev/null; then
+      osascript -e 'on run a' -e 'display notification (item 2 of a) with title ("bl " & item 1 of a)' -e 'end run' {{item_id}} {{message}};
+      else notify-send -a bl -- {{item_id}} {{message}}; fi
 
     # The changes on the forge (steps.md, "Stage names", D-79), here GitHub's `gh`. bl runs them in
     # the item's worktree, where gh finds the repo from its remote. change.find lists only open
     # changes (F-143). A shop on another forge replaces them.
-    bl.change:
+    repo.change:
       change.open: gh pr create --head {{branch}} --base {{base}} --title {{title}} --body {{body}}
       change.find: gh pr list --head {{branch}} --state open --json number,url --limit 1
       change.describe: gh pr edit {{change.number}} --body {{body}}

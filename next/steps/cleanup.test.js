@@ -1,7 +1,7 @@
 /**
  * The `cleanup` step of `next/steps/cleanup.js` (F-183, "`cleanup`",
  * Decisions A3, A4, A7, A9 and A10), on worktrees that the real `prepare` step cuts, with a
- * bare `origin` that holds the branch. Each repo's `bl.cleanup` appends its
+ * bare `origin` that holds the branch. Each repo's `repo.cleanup` appends its
  * working directory to `<root>/cleanup.log`, and fails while the file
  * `<root>/fail-<repo>` exists.
  */
@@ -32,9 +32,9 @@ import { STEPS } from './index.js';
 import { prepare } from './prepare.js';
 import { repoContexts, snapshot } from './worktrees.js';
 
-/** `bl.cleanup`: the repo's main checkout is `<root>/<repo>`, so `{{repo_path}}/..` is `<root>`. */
+/** `repo.cleanup`: the repo's main checkout is `<root>/<repo>`, so `{{repo_path}}/..` is `<root>`. */
 const CLEANUP =
-  "bl.cleanup: 'pwd >> {{repo_path}}/../cleanup.log; " +
+  "repo.cleanup: 'pwd >> {{repo_path}}/../cleanup.log; " +
   "test ! -e {{repo_path}}/../fail-{{repo}} || { echo cleanup failed >&2; exit 1; }'";
 
 /** A step context of the story of `b` at the box `box`. */
@@ -46,7 +46,8 @@ const stepOf = (
 
 /**
  * A backlog whose story's worktrees are cut in each repo of `repos`, each with
- * a commit on the branch that is pushed to `origin`; `stage` is its `bl.cleanup` line.
+ * a commit on the branch that is pushed to `origin`; `stage` is its
+ * `repo.cleanup` line.
  */
 async function cutBacklog(/** @type {string[]} */ repos, stage = CLEANUP) {
   const b = await prepareBacklog({ repos, stages: [stage] });
@@ -64,7 +65,7 @@ const runCleanup = (/** @type {any} */ b) => cleanup.run(stepOf(b), null);
 /** The story's `state.json` in `b`. */
 const stateOf = (/** @type {any} */ b) => readState(b.ctx, existingItem(b.ctx, b.id));
 
-/** The working directories that `bl.cleanup` ran in, in order. */
+/** The working directories that `repo.cleanup` ran in, in order. */
 const cleanupLog = (/** @type {any} */ b) =>
   existsSync(join(b.root, 'cleanup.log')) ? readFileSync(join(b.root, 'cleanup.log'), 'utf8').trim().split('\n') : [];
 
@@ -83,7 +84,7 @@ test('the cleanup step is in STEPS, gives only success, and takes no with', () =
   assert.equal(cleanup.with, null);
 });
 
-test('cleanup runs bl.cleanup once per repo in its worktree, removes the worktrees, the unit directory and both branches, and drops bases', async () => {
+test('cleanup runs repo.cleanup once per repo in its worktree, removes the worktrees, the unit directory and both branches, and drops bases', async () => {
   const b = await cutBacklog(['api', 'web']);
   const worktrees = ['api', 'web'].map((repo) => realpathSync(b.worktree(repo)));
   const unit = join(b.root, 'worktrees', b.branch);
@@ -112,11 +113,11 @@ test('cleanup runs bl.cleanup once per repo in its worktree, removes the worktre
   assert.equal(git(b.ctx.backlogDir, 'rev-parse', 'HEAD'), head);
 });
 
-test('cleanup_succeeds_when_bl_cleanup_deletes_its_worktree: a bl.cleanup that deletes all or part of its worktree is no crash', async () => {
-  /** @type {Array<[string, string]>} the case, and the `bl.cleanup` line */
+test('cleanup_succeeds_when_bl_cleanup_deletes_its_worktree: a repo.cleanup that deletes all or part of its worktree is no crash', async () => {
+  /** @type {Array<[string, string]>} the case, and the `repo.cleanup` line */
   const cases = [
-    ['the whole worktree', `bl.cleanup: 'rm -rf "$PWD"'`],
-    ['the .git file of the worktree', `bl.cleanup: 'rm -f .git'`],
+    ['the whole worktree', `repo.cleanup: 'rm -rf "$PWD"'`],
+    ['the .git file of the worktree', `repo.cleanup: 'rm -f .git'`],
   ];
   for (const [name, stage] of cases) {
     const b = await cutBacklog(['web'], stage);
@@ -128,10 +129,10 @@ test('cleanup_succeeds_when_bl_cleanup_deletes_its_worktree: a bl.cleanup that d
   }
 });
 
-test('a bl.cleanup that fails is a crash that names the stage and the repo, and the worktree, the branches and bases stay', async () => {
+test('a repo.cleanup that fails is a crash that names the stage and the repo, and the worktree, the branches and bases stay', async () => {
   const b = await cutBacklog(['web']);
   writeFileSync(join(b.root, 'fail-web'), '');
-  await assert.rejects(runCleanup(b), { message: 'bl.cleanup failed in web: cleanup failed' });
+  await assert.rejects(runCleanup(b), { message: 'repo.cleanup failed in web: cleanup failed' });
   assert.equal(existsSync(b.worktree('web')), true);
   assert.deepEqual(branches(b, 'web'), { local: true, remote: true });
   assert.deepEqual(stateOf(b).bases, { web: 'main' });
@@ -141,22 +142,22 @@ test('a second run after a crash that came after the first repo was removed skip
   const b = await cutBacklog(['api', 'web']);
   const worktrees = ['api', 'web'].map((repo) => realpathSync(b.worktree(repo)));
   writeFileSync(join(b.root, 'fail-web'), '');
-  await assert.rejects(runCleanup(b), { message: 'bl.cleanup failed in web: cleanup failed' });
+  await assert.rejects(runCleanup(b), { message: 'repo.cleanup failed in web: cleanup failed' });
   assert.equal(existsSync(b.worktree('api')), false);
   assert.deepEqual(branches(b, 'api'), { local: false, remote: false });
   assert.equal(existsSync(b.worktree('web')), true);
 
   rmSync(join(b.root, 'fail-web'));
   assert.equal(await runCleanup(b), 'success');
-  // api's bl.cleanup ran once, in the first run; web's ran in both.
+  // api's repo.cleanup ran once, in the first run; web's ran in both.
   assert.deepEqual(cleanupLog(b), [worktrees[0], worktrees[1], worktrees[1]]);
   assert.equal(existsSync(join(b.root, 'worktrees', b.branch)), false);
   for (const repo of ['api', 'web']) assert.deepEqual(branches(b, repo), { local: false, remote: false });
   assert.equal(Object.hasOwn(stateOf(b), 'bases'), false);
 });
 
-test('cleanup_reruns_stage_while_worktree_exists: after any failure, a second run runs bl.cleanup again in each worktree that is left (Decision A7)', async () => {
-  // A failed bl.cleanup (and so a stopped one) is the test above: it ran again in the worktree that was left.
+test('cleanup_reruns_stage_while_worktree_exists: after any failure, a second run runs repo.cleanup again in each worktree that is left (Decision A7)', async () => {
+  // A failed repo.cleanup (and so a stopped one) is the test above: it ran again in the worktree that was left.
   /** @type {Array<[string, (b: any) => () => void, string[]]>} the case, the failure (it gives the undo), the repos whose command runs twice */
   const failures = [
     [
@@ -187,7 +188,7 @@ test('cleanup_reruns_stage_while_worktree_exists: after any failure, a second ru
     undo();
     assert.equal(await runCleanup(b), 'success', name);
     const expected = [...worktrees, ...twice.map((repo) => worktrees[['api', 'web'].indexOf(repo)])];
-    assert.deepEqual(cleanupLog(b), expected, `${name}: bl.cleanup ran again only where the worktree was left`);
+    assert.deepEqual(cleanupLog(b), expected, `${name}: repo.cleanup ran again only where the worktree was left`);
     for (const repo of ['api', 'web']) {
       assert.equal(existsSync(b.worktree(repo)), false, `${name}: ${repo}`);
       assert.deepEqual(branches(b, repo), { local: false, remote: false }, `${name}: ${repo}`);
@@ -415,7 +416,7 @@ test('cleanup_preserves_unowned_directory: cleanup deletes only its own worktree
       name,
     );
     assert.equal(readFileSync(join(wt, 'unrelated'), 'utf8'), 'data', `${name}: the path stays as it was`);
-    assert.deepEqual(cleanupLog(b), [], `${name}: bl.cleanup did not run in what is not a worktree`);
+    assert.deepEqual(cleanupLog(b), [], `${name}: repo.cleanup did not run in what is not a worktree`);
     assert.deepEqual(stateOf(b).bases, { web: 'main' }, name);
   }
 });

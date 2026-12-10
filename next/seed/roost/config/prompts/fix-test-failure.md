@@ -7,7 +7,7 @@ Item file: `{{path}}`
 
 ## The failure
 
-The `test` step runs each repo's `bl.test` command for one scope. When a command fails, the step
+The `test` step runs each repo's `repo.test` command for one scope. When a command fails, the step
 writes a summary to the change document: a block `## <box>: <repo>` with the command, its exit
 code, an excerpt of the lines around each failure marker, and the last lines of its output. The
 newest such block is the failure to fix. A block of the `open_pr` box has the same shape: the

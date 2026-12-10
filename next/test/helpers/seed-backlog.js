@@ -66,7 +66,7 @@ export async function seedBacklog(pattern, { path = [], agents = AGENT_PROGRAMS,
 export const FORGE_CHANGE = Object.freeze({ number: 3, url: 'https://forge/3' });
 
 /**
- * The fake forge: the four commands of `bl.change` (steps.md, "Stage names"). `change.open`
+ * The fake forge: the four commands of `repo.change` (steps.md, "Stage names"). `change.open`
  * writes `FORGE_CHANGE` to `<dir>/change.json`, and `change.find` lists what that file holds, or
  * no change before it exists.
  * @param {string} dir
@@ -91,9 +91,9 @@ const FLOWS = fileURLToPath(new URL('../flows/', import.meta.url));
  *
  * 1. a repo `<home>/utop` with one commit and a bare `origin`, where the pattern's `path: ../utop`
  *    finds it;
- * 2. the operator's `<home>/.config/bl/config.yaml` (D-87): `repos.utop`'s `bl.test` scopes check
- *    that the worktree holds the file `utop.txt`, `bl.change` is `fakeForge(home)`, and each
- *    channel of `bl.notify` appends `<channel> <item> <message>` to `<home>/notify.log`;
+ * 2. the operator's `<home>/.config/bl/config.yaml` (D-87): `repos.utop`'s `repo.test` scopes check
+ *    that the worktree holds the file `utop.txt`, `repo.change` is `fakeForge(home)`, and each
+ *    channel `notify.<channel>` appends `<channel> <item> <message>` to `<home>/notify.log`;
  * 3. the operator's `<home>/.config/bl/agents.yaml`: the profiles `claude` and `codex` run the
  *    `replay` adapter. This machine has neither program, and the start check refuses a profile
  *    whose program is not on the `PATH` (F-154 D2), so a test with no `claude` and no `codex`
@@ -127,12 +127,15 @@ export async function utopRun(script) {
   const check = 'test -e utop.txt';
   const config = {
     repos: {
-      utop: { plugin_registry: { stages: { 'bl.test': { test: { unit: check, integration: check, merge: check } } } } },
+      utop: {
+        plugin_registry: { stages: { 'repo.test': { test: { unit: check, integration: check, merge: check } } } },
+      },
     },
     plugin_registry: {
       stages: {
-        'bl.notify': { terminal: notify('terminal'), desktop: notify('desktop') },
-        'bl.change': fakeForge(home),
+        'notify.terminal': notify('terminal'),
+        'notify.desktop': notify('desktop'),
+        'repo.change': fakeForge(home),
       },
     },
   };

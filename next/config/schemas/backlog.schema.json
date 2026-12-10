@@ -43,7 +43,7 @@
     },
     "repos": {
       "type": "object",
-      "description": "Repo name to the repo's own entry, which the layers apply over the top level for work in that repo. A repo entry's `plugin_registry` defines only stages, and no `bl.notify`: shop steps, shop predicates and channels come from the top-level layers (steps.md, \"Plugins\", D-82; F-140 Decision A1).",
+      "description": "Repo name to the repo's own entry, which the layers apply over the top level for work in that repo. A repo entry's `plugin_registry` defines only stages, and no `notify.` channel: shop steps, shop predicates and channels come from the top-level layers (steps.md, \"Plugins\", D-82; F-140 Decision A1).",
       "propertyNames": {
         "type": "string",
         "pattern": "^(?!\\.\\.?$)[^/]+$",
@@ -124,9 +124,9 @@
         "stages": {
           "type": "object",
           "$ref": "#/$defs/Stages",
-          "description": "The top-level stages: `bl.format` and `bl.lint` are defined only here, each a command or `none`, with no default (steps.md, \"Backlog Markdown\", D-80; F-153 Decision A2).",
-          "required": ["bl.format", "bl.lint"],
-          "properties": { "bl.format": true, "bl.lint": true }
+          "description": "The top-level stages: `backlog.format` and `backlog.lint` are defined only here, each a command or `none`, with no default (steps.md, \"Backlog Markdown\", D-80; F-153 Decision A2).",
+          "required": ["backlog.format", "backlog.lint"],
+          "properties": { "backlog.format": true, "backlog.lint": true }
         },
         "steps": {
           "$ref": "#/$defs/Plugins",
@@ -146,20 +146,29 @@
     },
     "Stages": {
       "type": "object",
-      "description": "The stages that `bl` calls (steps.md, \"The stages `bl` calls\", D-80), and the shop's shared definitions: every key that does not start with `bl.`. A `bl.` name that `bl` does not call is a fault.",
+      "description": "The stages that `bl` calls (steps.md, \"The stages `bl` calls\", D-80), named by their target (`repo.`, `backlog.`, `notify.`; F-205 Decision A1), and the shop's shared definitions: every key that does not start with a reserved prefix (`bl.`, `repo.`, `backlog.`, `notify.`). Every name under `notify.` is a channel; any other name under a reserved prefix that `bl` does not call is a fault, and `bl.` holds no name. Every repo resolves every `repo.` stage, from the top level or its own entry: the start check `stageFaults` refuses a repo that does not (F-205 Decision A3, D3).",
       "additionalProperties": false,
       "properties": {
-        "bl.pre-checkout": { "$ref": "#/$defs/Stage" },
-        "bl.post-checkout": { "$ref": "#/$defs/Stage" },
-        "bl.pre-agent": { "$ref": "#/$defs/Stage" },
-        "bl.test": { "$ref": "#/$defs/Stage" },
-        "bl.regenerate": { "$ref": "#/$defs/Stage" },
-        "bl.cleanup": { "$ref": "#/$defs/Stage" },
-        "bl.format": { "$ref": "#/$defs/Stage" },
-        "bl.lint": { "$ref": "#/$defs/Stage" },
-        "bl.change": {
-          "type": "object",
-          "description": "The `bl.change` group, defined as a whole (\"Stage names\", D-79).",
+        "repo.pre-checkout": { "$ref": "#/$defs/Stage" },
+        "repo.post-checkout": { "$ref": "#/$defs/Stage" },
+        "repo.pre-agent": { "$ref": "#/$defs/Stage" },
+        "repo.test": { "$ref": "#/$defs/Stage" },
+        "repo.regenerate": { "$ref": "#/$defs/Stage" },
+        "repo.cleanup": { "$ref": "#/$defs/Stage" },
+        "repo.format": {
+          "$ref": "#/$defs/Stage",
+          "description": "The repo's format entry point. Only the prompt view names it; no flow step runs it (F-205 Decision A2)."
+        },
+        "repo.lint": {
+          "$ref": "#/$defs/Stage",
+          "description": "The repo's lint entry point. Only the prompt view names it; no flow step runs it (F-205 Decision A2)."
+        },
+        "backlog.format": { "$ref": "#/$defs/Stage" },
+        "backlog.lint": { "$ref": "#/$defs/Stage" },
+        "repo.change": {
+          "type": ["string", "object"],
+          "description": "The `repo.change` group, defined as a whole (\"Stage names\", D-79), or `none` for a shop with no forge (F-205 Decision A4, D5). A union type, not `oneOf`, so a bad group gives one fault: `pattern` applies only to a string, and the other keywords only to an object.",
+          "pattern": "^none$",
           "additionalProperties": false,
           "required": ["change.open", "change.find", "change.describe", "change.close"],
           "properties": {
@@ -168,15 +177,14 @@
             "change.describe": { "type": "string" },
             "change.close": { "type": "string" }
           }
-        },
-        "bl.notify": {
-          "type": "object",
-          "description": "The channels: a channel name to its command (alerts.md, \"Channels\", D-99).",
-          "additionalProperties": { "type": "string" }
         }
       },
       "patternProperties": {
-        "^(?!bl\\.)": {
+        "^notify\\..+$": {
+          "type": "string",
+          "description": "A channel: `notify.<channel>` to the channel's command (alerts.md, \"Channels\", D-99; F-205 D2). `config/alerts.yaml` routes to the bare `<channel>`."
+        },
+        "^(?!(bl|repo|backlog|notify)\\.)": {
           "type": "object",
           "description": "A shared definition: the stage's command under the stage's key (`regenerate: …`), plus that stage's fields (`paths`)."
         }
@@ -185,8 +193,9 @@
     "RepoStages": {
       "type": "object",
       "$ref": "#/$defs/Stages",
-      "description": "A repo entry's stages: no `bl.notify`, because the channels come from the top-level layers (F-140 Decision A1), and no `bl.format` or `bl.lint`, because they run on the backlog's own files (F-153 Decision A2).",
-      "properties": { "bl.notify": false, "bl.format": false, "bl.lint": false }
+      "description": "A repo entry's stages: no `notify.` channel, because the channels come from the top-level layers (F-140 Decision A1), and no `backlog.` stage, because those run on the backlog's own files (F-153 Decision A2).",
+      "properties": { "backlog.format": false, "backlog.lint": false },
+      "patternProperties": { "^notify\\.": false }
     },
     "Stage": {
       "type": ["string", "array", "object"],

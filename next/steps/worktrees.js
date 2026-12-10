@@ -38,7 +38,7 @@
  *     `gitAnswer(repo, cwd, args)` gives the stdout of a yes, or null.
  *
  * The runner takes a snapshot before each step, and the `agent` step takes it
- * again after `bl.pre-agent` (F-143 Decision A4). `worktree_unchanged()` and
+ * again after `repo.pre-agent` (F-143 Decision A4). `worktree_unchanged()` and
  * the D-120 rule of the `agent` step compare with the step's snapshot, so
  * both use one comparison.
  */
