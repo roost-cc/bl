@@ -1,6 +1,6 @@
 /**
  * plugin.js — the plugin runner (F-140 D3): every plugin command of the
- * rewrite (a stage, a shop step, a shop predicate, a `bl.notify` channel)
+ * rewrite (a stage, a shop step, a shop predicate, a `notify.<channel>` channel)
  * runs through it (steps.md, "Plugins", D-82, D-84).
  *
  * - `pluginCommand` renders a command template so that no value is in the

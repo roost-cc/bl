@@ -188,9 +188,8 @@ plugin_registry:
       change.find: gh pr list --repo utop-dev/{{repo}} --head {{branch}} --state all --json number,url --limit 1
       change.describe: gh pr edit {{change.number}} --repo utop-dev/{{repo}} --body {{body}}
       change.close: gh pr close {{change.number}} --repo utop-dev/{{repo}} --comment {{comment}}
-    bl.notify:
-      terminal: 'echo "bl: {{item_id}} {{message}}" > /dev/tty'
-      bell: printf '\\a' > /dev/tty
+    notify.terminal: 'echo "bl: {{item_id}} {{message}}" > /dev/tty'
+    notify.bell: printf '\\a' > /dev/tty
   predicates:
     readme_mentions: grep -q {{args.0}} README.md
 `;
@@ -208,7 +207,8 @@ test("the uTop sample's plugin_registry, alerts.yaml and templates/en.yaml load,
   assert.deepEqual(Object.keys(top.plugin_registry.stages), [
     'go-sum',
     'repo.change',
-    'bl.notify',
+    'notify.terminal',
+    'notify.bell',
     ...Object.keys(BACKLOG_STAGES),
   ]);
   assert.deepEqual(config.scope('utop').plugin_registry.stages['repo.regenerate'], ['go-sum']);

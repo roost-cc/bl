@@ -93,7 +93,7 @@ const FLOWS = fileURLToPath(new URL('../flows/', import.meta.url));
  *    finds it;
  * 2. the operator's `<home>/.config/bl/config.yaml` (D-87): `repos.utop`'s `repo.test` scopes check
  *    that the worktree holds the file `utop.txt`, `repo.change` is `fakeForge(home)`, and each
- *    channel of `bl.notify` appends `<channel> <item> <message>` to `<home>/notify.log`;
+ *    channel `notify.<channel>` appends `<channel> <item> <message>` to `<home>/notify.log`;
  * 3. the operator's `<home>/.config/bl/agents.yaml`: the profiles `claude` and `codex` run the
  *    `replay` adapter. This machine has neither program, and the start check refuses a profile
  *    whose program is not on the `PATH` (F-154 D2), so a test with no `claude` and no `codex`
@@ -133,7 +133,8 @@ export async function utopRun(script) {
     },
     plugin_registry: {
       stages: {
-        'bl.notify': { terminal: notify('terminal'), desktop: notify('desktop') },
+        'notify.terminal': notify('terminal'),
+        'notify.desktop': notify('desktop'),
         'repo.change': fakeForge(home),
       },
     },

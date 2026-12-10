@@ -196,19 +196,20 @@ test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
 });
 
 test('special_stage_kinds_come_from_the_schema', () => {
-  // Each named stage that the schema defines as a Stage is checked; repo.change and bl.notify are not.
+  // Each named stage that the schema defines as a Stage is checked; repo.change and the
+  // notify.<channel> channels (a pattern, not a name) are not.
   const stages = Object.entries(BACKLOG_SCHEMA.$defs.Stages.properties);
   const single = stages.filter(([, schema]) => schema.$ref === '#/$defs/Stage').map(([stage]) => stage);
   assert.deepEqual(
     stages.map(([stage]) => stage).filter((stage) => !single.includes(stage)),
-    ['repo.change', 'bl.notify'],
+    ['repo.change'],
   );
   for (const stage of single) {
     assert.equal(stageFaultLines(`repos: {}\nplugin_registry: { stages: { ${stage}: {} } }\n`).length, 1, stage);
   }
   const special = [
     'repo.change: { change.open: a, change.find: b, change.describe: c, change.close: d }',
-    'bl.notify: { terminal: echo }',
+    'notify.terminal: echo',
   ];
   for (const definition of special) {
     assert.deepEqual(stageFaultLines(`repos: {}\nplugin_registry: { stages: { ${definition} } }\n`), [], definition);

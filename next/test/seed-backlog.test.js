@@ -68,13 +68,14 @@ test("the seed's backlog.yaml, item definitions and files for people hold what F
   assert.equal(backlog.time_zone, 'UTC');
   const { stages } = backlog.plugin_registry;
   assert.deepEqual([stages['backlog.format'], stages['backlog.lint']], ['none', 'none']);
-  assert.deepEqual(Object.keys(stages['bl.notify']).sort(), ['desktop', 'terminal']);
+  const channels = Object.keys(stages).filter((name) => name.startsWith('notify.'));
+  assert.deepEqual(channels.sort(), ['notify.desktop', 'notify.terminal']);
   assert.match(stages['repo.change']['change.find'], / --state open /);
   // bl refuses a command that fills a value where the shell may not pass it as data
   // (`pluginCommand`), so each channel and change command must pass that check.
-  for (const stage of ['bl.notify', 'repo.change'])
-    for (const [name, template] of Object.entries(stages[stage]))
-      assert.doesNotThrow(() => pluginCommand(template, { item_id: 'S-1', message: 'm' }), `${stage} ${name}`);
+  const commands = [...channels.map((name) => [name, stages[name]]), ...Object.entries(stages['repo.change'])];
+  for (const [name, template] of commands)
+    assert.doesNotThrow(() => pluginCommand(template, { item_id: 'S-1', message: 'm' }), name);
 
   const item = (/** @type {string} */ type) => yaml(`config/items/${type}.yaml`);
   const slots = (/** @type {string} */ type) => (item(type).parents ?? []).map((/** @type {any} */ p) => p.name);

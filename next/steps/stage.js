@@ -91,9 +91,14 @@ const isCommand = (stage, value) =>
 
 /**
  * A shared definition's key: a key under no reserved prefix, by the pattern
- * of the `Stages` schema (F-205 D1).
+ * of the `Stages` schema (F-205 D1): its negative lookahead, beside the
+ * `notify.` channel pattern (D2).
  */
-const SHARED = new RegExp(Object.keys(BACKLOG_SCHEMA.$defs.Stages.patternProperties)[0]);
+const SHARED = new RegExp(
+  /** @type {string} */ (
+    Object.keys(BACKLOG_SCHEMA.$defs.Stages.patternProperties).find((pattern) => pattern.startsWith('^(?!'))
+  ),
+);
 
 /**
  * The definitions of the defined `stage` in `stages`, or the first problem

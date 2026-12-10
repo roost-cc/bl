@@ -1,5 +1,5 @@
 // A committed engine backlog whose notifications reach test channels (F-140 D9, D10): the
-// top-level bl.notify, config/alerts.yaml and config/templates/en.yaml, by default those of the
+// top-level notify.<channel> stages, config/alerts.yaml and config/templates/en.yaml, by default those of the
 // pattern utop, and channels that append their {{message}} to a file under .bl/, which git ignores.
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -29,7 +29,7 @@ export const channel = (/** @type {string} */ name, code = 0) =>
   `"mkdir -p .bl && printf '%s\\\\n' {{message}} >> .bl/${name} && exit ${code}"`;
 
 /**
- * `engineBacklog` with `channels` as the top-level `bl.notify`, `alerts` as
+ * `engineBacklog` with `channels` as the top-level `notify.<channel>` stages, `alerts` as
  * `config/alerts.yaml` and `texts` as `config/templates/en.yaml`; a `texts`
  * of null writes no language file. `files` are more files, as `engineBacklog`
  * takes them (for example an item definition).
@@ -49,8 +49,8 @@ export function notifyBacklog({
   catalogue,
   files = {},
 }) {
-  const notify = Object.entries(channels).map(([name, command]) => `      ${name}: ${command}`);
-  const registry = ['repos: {}', 'plugin_registry:', '  stages:', '    bl.notify:', ...notify, ''].join('\n');
+  const notify = Object.entries(channels).map(([name, command]) => `    notify.${name}: ${command}`);
+  const registry = ['repos: {}', 'plugin_registry:', '  stages:', ...notify, ''].join('\n');
   const all = {
     ...files,
     'config/alerts.yaml': alerts,

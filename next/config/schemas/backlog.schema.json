@@ -43,7 +43,7 @@
     },
     "repos": {
       "type": "object",
-      "description": "Repo name to the repo's own entry, which the layers apply over the top level for work in that repo. A repo entry's `plugin_registry` defines only stages, and no `bl.notify`: shop steps, shop predicates and channels come from the top-level layers (steps.md, \"Plugins\", D-82; F-140 Decision A1).",
+      "description": "Repo name to the repo's own entry, which the layers apply over the top level for work in that repo. A repo entry's `plugin_registry` defines only stages, and no `notify.` channel: shop steps, shop predicates and channels come from the top-level layers (steps.md, \"Plugins\", D-82; F-140 Decision A1).",
       "propertyNames": {
         "type": "string",
         "pattern": "^(?!\\.\\.?$)[^/]+$",
@@ -146,7 +146,7 @@
     },
     "Stages": {
       "type": "object",
-      "description": "The stages that `bl` calls (steps.md, \"The stages `bl` calls\", D-80), named by their target (`repo.`, `backlog.`; F-205 Decision A1), and the shop's shared definitions: every key that does not start with a reserved prefix (`bl.`, `repo.`, `backlog.`, `notify.`). A name under a reserved prefix that `bl` does not call is a fault; `bl.` holds only `bl.notify`.",
+      "description": "The stages that `bl` calls (steps.md, \"The stages `bl` calls\", D-80), named by their target (`repo.`, `backlog.`, `notify.`; F-205 Decision A1), and the shop's shared definitions: every key that does not start with a reserved prefix (`bl.`, `repo.`, `backlog.`, `notify.`). Every name under `notify.` is a channel; any other name under a reserved prefix that `bl` does not call is a fault, and `bl.` holds no name.",
       "additionalProperties": false,
       "properties": {
         "repo.pre-checkout": { "$ref": "#/$defs/Stage" },
@@ -168,14 +168,13 @@
             "change.describe": { "type": "string" },
             "change.close": { "type": "string" }
           }
-        },
-        "bl.notify": {
-          "type": "object",
-          "description": "The channels: a channel name to its command (alerts.md, \"Channels\", D-99).",
-          "additionalProperties": { "type": "string" }
         }
       },
       "patternProperties": {
+        "^notify\\..+$": {
+          "type": "string",
+          "description": "A channel: `notify.<channel>` to the channel's command (alerts.md, \"Channels\", D-99; F-205 D2). `config/alerts.yaml` routes to the bare `<channel>`."
+        },
         "^(?!(bl|repo|backlog|notify)\\.)": {
           "type": "object",
           "description": "A shared definition: the stage's command under the stage's key (`regenerate: …`), plus that stage's fields (`paths`)."
@@ -185,9 +184,8 @@
     "RepoStages": {
       "type": "object",
       "$ref": "#/$defs/Stages",
-      "description": "A repo entry's stages: no `bl.notify`, because the channels come from the top-level layers (F-140 Decision A1), and no `backlog.` stage, because those run on the backlog's own files (F-153 Decision A2).",
-      "properties": { "bl.notify": false },
-      "patternProperties": { "^backlog\\.": false }
+      "description": "A repo entry's stages: no `notify.` channel, because the channels come from the top-level layers (F-140 Decision A1), and no `backlog.` stage, because those run on the backlog's own files (F-153 Decision A2).",
+      "patternProperties": { "^backlog\\.": false, "^notify\\.": false }
     },
     "Stage": {
       "type": ["string", "array", "object"],

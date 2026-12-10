@@ -626,7 +626,7 @@ test('each refused plugin_registry or language is one fault with its file and pa
       `${TOP}repos: {}\nplugin_registry: { stages: {}, hooks: {} }\n`,
       [additional('backlog.yaml: /plugin_registry/hooks')],
     ],
-    // A repo entry defines only stages, and no bl.notify (Decision A1).
+    // A repo entry defines only stages, and no notify.<channel> (Decision A1; F-205 D2).
     [
       `${TOP}repos: { utop: { plugin_registry: { steps: { tick: date } } } }\n`,
       [additional('backlog.yaml: /repos/utop/plugin_registry/steps')],
@@ -636,8 +636,13 @@ test('each refused plugin_registry or language is one fault with its file and pa
       [additional('backlog.yaml: /repos/utop/plugin_registry/predicates')],
     ],
     [
-      `${TOP}repos: { utop: { plugin_registry: { stages: { bl.notify: { bell: x } } } } }\n`,
-      ['backlog.yaml: /repos/utop/plugin_registry/stages/bl.notify: false schema: boolean schema is false'],
+      `${TOP}repos: { utop: { plugin_registry: { stages: { notify.bell: x } } } }\n`,
+      ['backlog.yaml: /repos/utop/plugin_registry/stages/notify.bell: false schema: boolean schema is false'],
+    ],
+    // A channel is a command (F-205 D2).
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { notify.bell: { bell: x } } }\n`,
+      ['backlog.yaml: /plugin_registry/stages/notify.bell: type: must be string'],
     ],
     // exit_codes: a code from 1 to 125, to success or failure.
     ...['0', '126', '01', 'x'].map((code) => [

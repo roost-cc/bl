@@ -403,7 +403,7 @@ const notifyFlow = (/** @type {string} */ box) =>
 
 /**
  * One task of the notify flow of `box`, run once, with `channels` as the
- * top-level bl.notify (name → command YAML) and `alerts` as config/alerts.yaml (by default
+ * top-level notify.<channel> stages (channel name → command YAML) and `alerts` as config/alerts.yaml (by default
  * `BELL_ROUTES`);
  * the uTop English texts. Its result, its id, its context and what bl wrote on stderr.
  */
@@ -443,7 +443,7 @@ test('a notify box succeeds when one channel delivers, and fails, with the invoc
     bell: 'no-such-notifier-cmd {{message}}',
   });
   assert.deepEqual(none.result, { ended: 'stop', status: 'superseded', outcome: 'failure' });
-  assert.match(none.stderr, /^bl\.notify bell: plugin `no-such-notifier-cmd \{\{message\}\}` exited 127 \(exit 127\)/m);
+  assert.match(none.stderr, /^notify\.bell: plugin `no-such-notifier-cmd \{\{message\}\}` exited 127 \(exit 127\)/m);
 });
 
 test('a notify box whose topic routes to [] runs no channel and succeeds', async () => {
