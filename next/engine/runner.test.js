@@ -430,6 +430,55 @@ test("a box's post-conditions and the status gate of its arrow read the box's st
   });
 });
 
+test('runner_staged_gate_wake_same_value: a status gate that fails on a staged value fails again at the wake, with the same entry and no new commit, at a box and through a return node (F-182)', async () => {
+  const gate = 'counters.attempts.value == 2';
+  /** The uTop catalogue where every step stages the counter (`stageState`); in_unit fails. */
+  const staging = Object.fromEntries(
+    Object.entries(UTOP_STEPS).map(([name, step]) => [
+      name,
+      { ...step, run: async (/** @type {any} */ s) => (stageState(s), s.box === 'in_unit' ? 'failure' : 'success') },
+    ]),
+  );
+  /** The uTop catalogue where every step throws: a wake runs no step. */
+  const noStep = Object.fromEntries(
+    Object.entries(UTOP_STEPS).map(([name, step]) => [
+      name,
+      { ...step, run: async () => Promise.reject(new Error('a wake runs no step')) },
+    ]),
+  );
+  const cases = [
+    // [what, the status the gate holds, the flow change, the story's state, the run's start, the held box]
+    ['at a box', 'done', () => {}, { status: 'implemented', run: 'idle', next: 'close' }, { resume: true }, 'close'],
+    [
+      'through a return node',
+      'merged',
+      (/** @type {any} */ flow) => (flow.steps.deliver.success = { status: 'merged', next: 'stop' }),
+      { status: 'in_progress', run: 'idle' },
+      { entry: 'deliver' },
+      'deliver/_return_success',
+    ],
+  ];
+  for (const [what, to, edit, state, start, box] of cases) {
+    const ctx = backlog({
+      'story.yaml': storyFlow((flow) => {
+        edit(flow);
+        flow.statuses[to] = { gate: [gate] };
+      }),
+    });
+    const id = await story(ctx, state);
+    const first = await runFlow(ctx, { id, by: 'operator', ...start, catalogue: staging });
+    assert.equal(first.ended, `gated: ${to}`, what);
+    const gated = stateOf(ctx, id);
+    assert.deepEqual(gated.held, { box, outcome: 'success' }, what);
+    assert.deepEqual(gated.counters, ATTEMPTS, what);
+    const before = head(ctx);
+    const wake = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue: noStep });
+    assert.deepEqual(wake, { held: [{ entry: gate, text: gate }] }, what);
+    assert.equal(head(ctx), before, what);
+    assert.deepEqual(stateOf(ctx, id), gated, what);
+  }
+});
+
 test('runFlow_invalid_staged_files_reach_store_check: a staged file that breaks a rule crashes the box with the StoreCheckError of its commit, before the staged view is read (F-182 D3)', async () => {
   /** @type {Array<[string, (w: any, id: string) => void]>} */
   const cases = [
