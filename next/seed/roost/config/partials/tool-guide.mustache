@@ -38,10 +38,14 @@ be allowed on its own. The habits that cause most denials:
 - Code: this session has no repo worktree, so this guide lists no repo's commands.
 {{/repos}}
 - The commands of a repo that this guide does not list, for example the repo of a side change,
-  are in the backlog's `backlog.yaml`: the repo's `repo.test`, `repo.format` and `repo.lint`
-  stages under `plugin_registry.stages`, in its entry under `repos`, else at the top level. A
-  stage that is a list names shared definitions under `plugin_registry.stages`, in the same two
-  places.
+  are its `repo.test`, `repo.format` and `repo.lint` stages under `plugin_registry.stages`. `bl`
+  reads them from four layers, in this order: the top level of the backlog's `backlog.yaml`, the
+  repo's entry under `repos` in that file, the top level of the operator's `config.yaml` (in
+  `$XDG_CONFIG_HOME/bl`, else in `~/.config/bl`), and the repo's entry under `repos` in that file.
+  A later layer wins for each key. A map merges key by key, so the scopes of `repo.test` can come
+  from different layers; a string or a list replaces the value below it whole. A stage that is a
+  list names shared definitions under `plugin_registry.stages`, which `bl` reads from the same
+  four layers.
 {{=<% %>=}}
 - Each command is as the configuration writes it. A command that is none runs nothing. Before
   `bl` runs a command, it replaces each `{{name}}` in it with a value: the repo's `repo`,

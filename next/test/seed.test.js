@@ -373,7 +373,14 @@ test('tool-guide lists a command with a {{name}} and a multi-line command whole,
 test('tool-guide with no repos lists no commands and points to none, and always says where the others are', () => {
   const OTHERS =
     '- The commands of a repo that this guide does not list, for example the repo of a side change,\n' +
-    "  are in the backlog's `backlog.yaml`";
+    '  are its `repo.test`, `repo.format` and `repo.lint` stages under `plugin_registry.stages`. `bl`\n' +
+    "  reads them from four layers, in this order: the top level of the backlog's `backlog.yaml`, the\n" +
+    "  repo's entry under `repos` in that file, the top level of the operator's `config.yaml` (in\n" +
+    "  `$XDG_CONFIG_HOME/bl`, else in `~/.config/bl`), and the repo's entry under `repos` in that file.\n" +
+    '  A later layer wins for each key. A map merges key by key, so the scopes of `repo.test` can come\n' +
+    '  from different layers; a string or a list replaces the value below it whole. A stage that is a\n' +
+    '  list names shared definitions under `plugin_registry.stages`, which `bl` reads from the same\n' +
+    '  four layers.';
   const app = { repo: 'app', tests: [], format: [], lint: [] };
   for (const [repos, listed] of /** @type {const} */ ([
     [[], false],
@@ -384,6 +391,52 @@ test('tool-guide with no repos lists no commands and points to none, and always 
     assert.equal(text.includes("with each repo's commands below"), listed, `with ${repos.length} repos`);
     assert.equal(text.includes("the flow's `test` step"), listed, `with ${repos.length} repos`);
     assert.equal(text.includes('this session has no repo worktree'), !listed, `with ${repos.length} repos`);
+  }
+});
+
+// F-205 round 2: the layer order and the merge that tool-guide states for an unlisted repo are
+// the ones `repoCommands` (and so the `test` step) resolves.
+test("tool-guide's layer order for an unlisted repo is the order bl resolves its commands in", () => {
+  const HEAD = 'color_scheme: mocha\nlanguage: en\n';
+  const stages = (/** @type {string} */ s) => `plugin_registry: { stages: { ${s} } }`;
+  const entry = (/** @type {string} */ s) => `repos: { web: { ${stages(s)} } }`;
+  const lines = (/** @type {string} */ command) => ({ lines: [command] });
+  for (const [name, shop, operator, key, want] of /** @type {const} */ ([
+    [
+      'a map merges key by key over the shop top level and entry',
+      `${stages('repo.test: { test: { unit: top-unit } }')}\n${entry('repo.test: { test: { e2e: entry-e2e } }')}`,
+      undefined,
+      'tests',
+      [
+        { scope: 'unit', lines: ['top-unit'] },
+        { scope: 'e2e', lines: ['entry-e2e'] },
+      ],
+    ],
+    [
+      'the operator top level wins over the shop entry',
+      entry('repo.lint: shop-lint'),
+      stages('repo.lint: op-lint'),
+      'lint',
+      [lines('op-lint')],
+    ],
+    [
+      'the operator entry wins over the operator top level',
+      `${stages('repo.format: shop-top')}\n${entry('repo.format: shop-entry')}`,
+      `${stages('repo.format: op-top')}\n${entry('repo.format: op-entry')}`,
+      'format',
+      [lines('op-entry')],
+    ],
+    [
+      'a list replaces the value below it whole',
+      `${stages('fa: { lint: lint-a }, fb: { lint: lint-b }')}\n${entry('repo.lint: [fa, fb]')}`,
+      entry('repo.lint: [fb]'),
+      'lint',
+      [lines('lint-b')],
+    ],
+  ])) {
+    const files = { 'backlog/backlog.yaml': `${HEAD}${shop}\n` };
+    if (operator) files['.config/bl/config.yaml'] = `${operator}\n`;
+    assert.deepEqual(repoCommands(load(fixture(files)), 'web')[key], want, name);
   }
 });
 
