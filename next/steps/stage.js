@@ -1,7 +1,8 @@
 /**
- * stage.js — stages (F-140 D4): a stage is a `repo.<stage>` name that each repo
- * fills with a command (steps.md, "The stages `bl` calls", D-80; "Plugins",
- * D-82). `stageDefinitions` resolves a stage for one repo, over the repo's
+ * stage.js — stages (F-140 D4): a stage is a name that `bl` calls, which the
+ * configuration fills with a command: a `repo.<stage>` for each repo, a
+ * `backlog.<stage>` for the backlog's files (steps.md, "The stages `bl`
+ * calls", D-80; "Plugins", D-82; F-205 Decision A1). `stageDefinitions` resolves a stage for one repo, over the repo's
  * layers (`config.scope(repo)`), and `runStage` runs a single-command stage
  * for each repo of an item. `runBacklogStage` runs a top-level stage once
  * per backlog file (F-153 D4). The steps that call a stage (F-141, F-143) use
@@ -174,8 +175,9 @@ function resolveStage(stages, stage) {
 
 /**
  * The single-command stages: each named stage that the schema defines as a
- * `Stage`. The others hold a group or a map of channels, which their own
- * steps read (D4).
+ * `Stage`. The other, `repo.change`, holds a group, which `open_pr` reads
+ * (D4); the `notify.<channel>` channels are a pattern of the schema, not a
+ * named stage.
  */
 const SINGLE = new Set(
   Object.entries(BACKLOG_SCHEMA.$defs.Stages.properties)
