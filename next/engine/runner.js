@@ -807,8 +807,8 @@ async function invoke(
         } else if (outcome === 'success') {
           // The step's snapshot: an agent step takes a new one after bl.pre-agent (F-143 Decision A4).
           const reached = status;
-          const failed = await checked((v) =>
-            postConditions(v, current(v, reached), node, { repos, snapshot: step.snapshot }),
+          const failed = await checked(
+            async (v) => await postConditions(v, current(v, reached), node, { repos, snapshot: step.snapshot }),
           );
           if (failed.length > 0) {
             outcome = 'failure';
@@ -875,7 +875,7 @@ async function invoke(
           }
           const reached = status;
           const to = arrow.status;
-          const failing = await checked((v) => statusGate(v, current(v, reached), to));
+          const failing = await checked(async (v) => await statusGate(v, current(v, reached), to));
           if (failing.length > 0) {
             notes.push(`the status gate of ${arrow.status} failed: ${texts(failing)}`);
             end = { ended: `gated: ${arrow.status}`, held: { box: from, outcome: followed }, gated: failing };
