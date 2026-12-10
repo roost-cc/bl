@@ -16,7 +16,8 @@ import { StoreCheckError, storeWrite } from '../store/write.js';
 import { WITH_RANK, createItems, definedSteps, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { git, tempRepo, withOrigin as originOf } from '../test/helpers/git.js';
+import { withEnv } from '../test/helpers/env.js';
+import { git, gitBefore, tempRepo, withOrigin as originOf } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
 import { recording } from '../test/helpers/recording.js';
 import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
@@ -593,6 +594,56 @@ test('box_commits_when_another_writer_ranks_another_item: when another writer ch
     assert.ok(readFileSync(change, 'utf8').includes('Other block.'), what);
     if (stage === ranked) assert.ok(JSON.stringify(chain).includes(id), what);
     else assert.ok(readFileSync(change, 'utf8').includes('Staged block.'), what);
+  }
+});
+
+test('box_commit_does_not_retry_after_its_own_write: when the store write fails with ECHANGED after it began to write the files, the box crashes and stages nothing again, so no commit holds a staged write twice (F-182)', async () => {
+  const q = JSON.stringify;
+  /** @type {Array<[string, (dir: string, flag: string) => string | null, boolean]>} */
+  const cases = [
+    // [what, the shell line that `git add` runs first (or none), the staged function changes change.md in the commit]
+    [
+      'another writer appends to change.md as git add starts (commitPaths)',
+      (dir, flag) =>
+        `if [ ! -e ${q(flag)} ] && grep -q 'Staged block' ${q(join(dir, 'change.md'))}; then touch ${q(flag)}; printf '\\nOther block.\\n' >> ${q(join(dir, 'change.md'))}; fi`,
+      false,
+    ],
+    [
+      'another writer appends to log.jsonl as git add starts (commitPaths)',
+      (dir, flag) =>
+        `if [ ! -e ${q(flag)} ] && grep -q 'Staged block' ${q(join(dir, 'change.md'))}; then touch ${q(flag)}; tail -n 1 ${q(join(dir, 'log.jsonl'))} >> ${q(join(dir, 'log.jsonl'))}; fi`,
+      false,
+    ],
+    ['a file changes after the store write read it, as it writes the files (writeLocked)', () => null, true],
+  ];
+  for (const [what, before, inCommit] of cases) {
+    const ctx = backlog({ 'story.yaml': storyFlow((flow) => delete flow.statuses.done.gate) });
+    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
+    await storeWrite(ctx, { message: 'a first block' }, (w) => w.change(id, 'First block.'));
+    const dir = itemPath(ctx, id);
+    const base = head(ctx);
+    let calls = 0;
+    const { catalogue } = fakeSteps({
+      close: (/** @type {any} */ step) => {
+        step.stage((/** @type {any} */ w) => {
+          w.change(id, 'Staged block.');
+          // The second call is the commit's: the file changes after the store write read it.
+          if (++calls === 2 && inCommit) appendFileSync(join(dir, 'change.md'), '\nOther block.\n');
+        });
+        return 'success';
+      },
+    });
+    const line = before(dir, join(mkTempDir('f182-flag-'), 'done'));
+    const run = () => runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+    const crash =
+      line === null ? await run() : await withEnv({ PATH: `${gitBefore('add', line)}:${process.env.PATH}` }, run);
+    assert.ok(crash instanceof FlowCrash, `${what}: ${crash}`);
+    assert.equal(crash.cause?.code, 'ECHANGED', what);
+    assert.equal(calls, 2, `${what}: the staged function ran for the view and one commit only`);
+    for (const { sha } of commitsSince(ctx, base)) {
+      const text = git(ctx.backlogDir, 'show', `${sha}:${itemDir(ctx, id).path}/change.md`);
+      assert.ok(text.split('Staged block.').length - 1 <= 1, `${what}: ${sha} holds the staged block once at most`);
+    }
   }
 });
 

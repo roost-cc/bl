@@ -820,8 +820,11 @@ async function invoke(
       const printNote = () => stepNote !== undefined && info(`${box}: ${stepNote}`);
       /**
        * The box's one commit: its `flow_start` first when it has no commit of its own (`logStart`).
-       * When another writer changed a file that the staged view staged (`ECHANGED`), the box
-       * makes a new view and runs its condition checks again on it (F-182). If each check gives
+       * When `checkStagedView` refuses the commit because another writer changed a file that the
+       * staged view staged, the box makes a new view and runs its condition checks again on it
+       * (F-182). That refusal comes before the store write writes a file. An `ECHANGED` from the
+       * store write itself comes after it wrote files that may now hold the box's texts with the
+       * other change (`putBack`), so the box crashes and does not stage them again. If each check gives
        * the result it gave before, the box commits from the new view; else it crashes. A staged
        * function that throws on the new view crashes the box too. So the box never commits a
        * value that its conditions would judge differently. The staged texts that no condition
@@ -832,15 +835,22 @@ async function invoke(
        */
       const boxCommit = async (message, fn) => {
         for (;;) {
+          /** @type {unknown} */
+          let refused;
           try {
             await flowCommit(message, box, (w) => {
-              if (staging !== undefined) checkStagedView(ctx, staging);
+              try {
+                if (staging !== undefined) checkStagedView(ctx, staging);
+              } catch (error) {
+                refused = error;
+                throw error;
+              }
               logStart?.(w);
               fn(w);
             });
             break;
           } catch (error) {
-            if (staging === undefined || /** @type {any} */ (error)?.code !== 'ECHANGED') throw error;
+            if (refused === undefined || error !== refused) throw error;
             staging = viewOf(staged);
             for (const { again, result } of checks) if (texts(await again(staging)) !== result) throw error;
           }
