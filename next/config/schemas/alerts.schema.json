@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "config/alerts.yaml and the operator's alerts.yaml",
-  "description": "The alert routing (alerts.md, \"Alerts\", D-97; \"Channels\", D-99; F-140 D2): an alert kind, `<kind>.<reason>`, `notify` or `notify.<topic>` to a list of channel names from `bl.notify`. Each kind's key is required. A `gated` reason is a gate entry's class and a `notify` topic is a box's `topic`, both named by the shop; `ended` has the reasons `normal` and `crash` only. The operator's file is patched over the shop's (views.md, D-471).",
+  "description": "The alert routing (alerts.md, \"Alerts\", D-97; \"Channels\", D-99; F-140 D2): an alert kind, `<kind>.<reason>`, `notify` or `notify.<topic>` to a list of channel names, each defined by a top-level stage `notify.<channel>` (F-205 D2). Each kind's key is required. A `gated` reason is a gate entry's class and a `notify` topic is a box's `topic`, both named by the shop; `ended` has the reasons `normal` and `crash` only. The operator's file is patched over the shop's (views.md, D-471).",
   "type": "object",
   "additionalProperties": false,
   "required": ["gated", "ended", "notify"],

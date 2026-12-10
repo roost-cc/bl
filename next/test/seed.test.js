@@ -14,7 +14,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Mustache from 'mustache';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { addOpArgs, regexArg } from '../commands/args.js';
 import { Parser } from '../commands/dispatch.js';
 import { newItem } from '../commands/ops/new.js';
@@ -25,6 +25,8 @@ import { agent, checkAgentBoxes, renderPrompt } from '../steps/agent.js';
 import { join as joinStep } from '../steps/join.js';
 import { prepare } from '../steps/prepare.js';
 import { lacks, RESULT_KINDS } from '../steps/results.js';
+import { repoCommands } from '../steps/stage.js';
+import { fixture, load } from './helpers/config-fixture.js';
 import { engineBacklog, withItemDefinition } from './helpers/engine-backlog.js';
 import { withEnv } from './helpers/env.js';
 import { fakeAgentPath } from './helpers/fake-agent.js';
@@ -68,13 +70,26 @@ const PARTIALS = namesIn('partials').map((name) => name.slice(0, -PARTIAL.length
 const ofSeedFlowSet = (/** @type {string} */ path) => path.startsWith('flows/') || path === 'agents.yaml';
 
 /**
+ * The repos of `seedBacklog`: `app`, which check 3 renders, with one test scope and no format
+ * or lint command (F-205 D6), and `web`, the repo of `prepareBacklog`, whose stages are all none.
+ */
+const SEED_REPOS = [
+  'repos:',
+  '  app:',
+  '    plugin_registry:',
+  '      stages: { repo.test: { test: { unit: npm test } }, repo.format: none, repo.lint: none }',
+  '  web: {}',
+  '',
+].join('\n');
+
+/**
  * A backlog of the uTop flow set whose `config/` holds the seed's files, but
  * those of `omit` (paths under `config/`) and those of the seed's flow set.
  */
 const seedBacklog = (/** @type {string[]} */ omit = []) =>
   engineBacklog(
     {},
-    undefined,
+    SEED_REPOS,
     { ...UTOP_STEPS, agent },
     Object.fromEntries(
       Object.entries(SEED_FILES)
@@ -266,6 +281,20 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       for (const choice of args.choices ?? []) assert.ok(text.includes(`\`${choice}\``), `${name} lists ${choice}`);
       if (CHANGE_PROMPTS.includes(name)) assert.ok(text.includes(FAILING_TEST), `${name} shows the change document`);
       if (name === 'retro.md') assert.ok(text.includes('(bl '), `${name} for ${adapter} runs a {{#bl}} line`);
+      // F-205 D6: a prompt that changes code lists each repo's commands, none for an empty stage.
+      if (!session && includedBy(name).has('tool-guide')) {
+        assert.ok(
+          text.includes(
+            '- `app`, each command run in its worktree:\n  - Tests, by scope:\n    - `unit`:\n' +
+              '      ```sh\n      npm test\n      ```\n',
+          ),
+          `${name} for ${adapter} lists app's test scope`,
+        );
+        assert.ok(
+          text.includes('  - Format:\n    none\n  - Lint:\n    none\n'),
+          `${name} for ${adapter} shows none for format and lint`,
+        );
+      }
       if (name === GATE_PROMPT) {
         const gated = await render({ gate: GATE });
         assert.ok(gated.includes(`\`${GATE.failing[0]}\``), `${name} for ${adapter} shows the failing entry`);
@@ -284,6 +313,7 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
     [],
     'check 3 lists the findings of the answering prompts',
   );
+  assert.ok(includedBy('implement.md').has('tool-guide'), 'check 3 renders the repo commands of implement.md');
   assert.deepEqual(
     CHANGE_PROMPTS.filter((name) => !PROMPTS.includes(name)),
     [],
@@ -302,6 +332,113 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
     [],
     'check 3 lists the choices of the triage prompts',
   );
+});
+
+/** The seed's `tool-guide` partial rendered with `repos`, and the seed's partials. */
+const toolGuide = (/** @type {unknown[]} */ repos) =>
+  render(
+    SEED_FILES['partials/tool-guide.mustache'],
+    { repos },
+    { partial: (name) => SEED_FILES[`partials/${name}${PARTIAL}`] },
+  );
+
+// F-205 round 1: `tool-guide` lists each command of `repo.test`, `repo.format` and `repo.lint` as the
+// configuration writes it, inside its list entry: a `{{name}}` unfilled, which the guide explains, and
+// each line of a multi-line command (a YAML `|` block) indented under the entry.
+test('tool-guide lists a command with a {{name}} and a multi-line command whole, in its entry, for each stage', () => {
+  const COMMANDS = { named: 'npm test -- {{worktree_path}}', 'multi-line': 'npm run a\n  --flag\nnpm run b\n' };
+  /** The line that each stage's command block follows, and the block's indent. */
+  const ENTRY = {
+    'repo.test': { before: '    - `unit`:\n', indent: '      ' },
+    'repo.format': { before: '  - Format:\n', indent: '    ' },
+    'repo.lint': { before: '  - Lint:\n', indent: '    ' },
+  };
+  for (const [stage, { before, indent }] of Object.entries(ENTRY)) {
+    for (const [shape, command] of Object.entries(COMMANDS)) {
+      const stages = { [stage]: stage === 'repo.test' ? { test: { unit: command } } : command };
+      const repos = { app: { plugin_registry: { stages } } };
+      const config = load(
+        fixture({ 'backlog/backlog.yaml': stringifyYaml({ color_scheme: 'mocha', language: 'en', repos }) }),
+      );
+      const text = toolGuide([{ repo: 'app', ...repoCommands(config, 'app') }]);
+      const block = ['```sh', ...command.trimEnd().split('\n'), '```'].map((line) => `${indent}${line}\n`).join('');
+      assert.ok(text.includes(before + block), `${stage} ${shape} is whole in its entry:\n${text}`);
+    }
+  }
+  assert.ok(toolGuide([]).includes("replaces each `{{name}}` in it with a value: the repo's"), 'says what a name is');
+});
+
+// F-205 round 1: `tool-guide` points to listed commands only when it lists some, and says where the
+// commands of a repo that it does not list are (a side change's repo), with repos and with none.
+test('tool-guide with no repos lists no commands and points to none, and always says where the others are', () => {
+  const OTHERS =
+    '- The commands of a repo that this guide does not list, for example the repo of a side change,\n' +
+    '  are its `repo.test`, `repo.format` and `repo.lint` stages under `plugin_registry.stages`. `bl`\n' +
+    "  reads them from four layers, in this order: the top level of the backlog's `backlog.yaml`, the\n" +
+    "  repo's entry under `repos` in that file, the top level of the operator's `config.yaml` (in\n" +
+    "  `$XDG_CONFIG_HOME/bl`, else in `~/.config/bl`), and the repo's entry under `repos` in that file.\n" +
+    '  A later layer wins for each key. A map merges key by key, so the scopes of `repo.test` can come\n' +
+    '  from different layers; a string or a list replaces the value below it whole. A stage that is a\n' +
+    '  list names shared definitions under `plugin_registry.stages`, which `bl` reads from the same\n' +
+    '  four layers.';
+  const app = { repo: 'app', tests: [], format: [], lint: [] };
+  for (const [repos, listed] of /** @type {const} */ ([
+    [[], false],
+    [[app], true],
+  ])) {
+    const text = toolGuide(repos);
+    assert.ok(text.includes(OTHERS), `with ${repos.length} repos, says where an unlisted repo's commands are`);
+    assert.equal(text.includes("with each repo's commands below"), listed, `with ${repos.length} repos`);
+    assert.equal(text.includes("the flow's `test` step"), listed, `with ${repos.length} repos`);
+    assert.equal(text.includes('this session has no repo worktree'), !listed, `with ${repos.length} repos`);
+  }
+});
+
+// F-205 round 2: the layer order and the merge that tool-guide states for
+// an unlisted repo are the ones `repoCommands` (and so the `test` step)
+// resolves.
+test("tool-guide's layer order for an unlisted repo is the order bl resolves its commands in", () => {
+  const HEAD = 'color_scheme: mocha\nlanguage: en\n';
+  const stages = (/** @type {string} */ s) => `plugin_registry: { stages: { ${s} } }`;
+  const entry = (/** @type {string} */ s) => `repos: { web: { ${stages(s)} } }`;
+  const lines = (/** @type {string} */ command) => ({ lines: [command] });
+  for (const [name, shop, operator, key, want] of /** @type {const} */ ([
+    [
+      'a map merges key by key over the shop top level and entry',
+      `${stages('repo.test: { test: { unit: top-unit } }')}\n${entry('repo.test: { test: { e2e: entry-e2e } }')}`,
+      undefined,
+      'tests',
+      [
+        { scope: 'unit', lines: ['top-unit'] },
+        { scope: 'e2e', lines: ['entry-e2e'] },
+      ],
+    ],
+    [
+      'the operator top level wins over the shop entry',
+      entry('repo.lint: shop-lint'),
+      stages('repo.lint: op-lint'),
+      'lint',
+      [lines('op-lint')],
+    ],
+    [
+      'the operator entry wins over the operator top level',
+      `${stages('repo.format: shop-top')}\n${entry('repo.format: shop-entry')}`,
+      `${stages('repo.format: op-top')}\n${entry('repo.format: op-entry')}`,
+      'format',
+      [lines('op-entry')],
+    ],
+    [
+      'a list replaces the value below it whole',
+      `${stages('fa: { lint: lint-a }, fb: { lint: lint-b }')}\n${entry('repo.lint: [fa, fb]')}`,
+      entry('repo.lint: [fb]'),
+      'lint',
+      [lines('lint-b')],
+    ],
+  ])) {
+    const files = { 'backlog/backlog.yaml': `${HEAD}${shop}\n` };
+    if (operator) files['.config/bl/config.yaml'] = `${operator}\n`;
+    assert.deepEqual(repoCommands(load(fixture(files)), 'web')[key], want, name);
+  }
 });
 
 /** The code spans of `text` that hold a git command, in their order. */
@@ -423,7 +560,7 @@ test('a real conflict, resolved as the prompts say or with a new message, is the
   assert.ok(includedBy('operator-session.md').has('commit'));
 
   for (const how of ['as the prompts say', 'with a new message']) {
-    const b = await prepareBacklog({ stages: ["bl.regenerate: { regenerate: 'true', paths: ['*.lock'] }"] });
+    const b = await prepareBacklog({ stages: ["repo.regenerate: { regenerate: 'true', paths: ['*.lock'] }"] });
     assert.equal(await prepare.run(b.stepOf(b.id, 'prepare'), null), 'success');
     const wt = b.worktree('web');
     commitFile(wt, 'a', 'ours\n', 'ours on the branch');

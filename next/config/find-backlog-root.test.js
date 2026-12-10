@@ -19,7 +19,13 @@ import { delimiter, join } from 'path';
 import { MARKER, findBacklogRoot } from './files.js';
 import { KINDS } from './kinds.js';
 import { loadConfiguration } from './load.js';
-import { BACKLOG_STAGES, TOP_LEVEL_KEYS, withRequiredKeys } from '../test/helpers/config-fixture.js';
+import {
+  BACKLOG_STAGES,
+  filledEntry,
+  filledScope,
+  TOP_LEVEL_KEYS,
+  withRequiredKeys,
+} from '../test/helpers/config-fixture.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { withEnv } from '../test/helpers/env.js';
 
@@ -253,14 +259,13 @@ test("the marker that findBacklogRoot reads is the backlog kind's shop file, so 
   const found = findBacklogRoot(root);
   const kinds = KINDS.filter((kind) => kind.name === 'backlog');
   const config = loadConfiguration({ backlogDir: found, operatorDir: join(found, 'no-operator'), kinds });
-  assert.deepEqual(config.scope('utop'), {
+  const top = {
     color_scheme: 'mocha',
     language: 'en',
-    repos: { utop: { path: 'utop', deployable: false } },
-    path: 'utop',
-    deployable: false,
+    repos: { utop: filledEntry('utop') },
     ...TOP_LEVEL_KEYS,
     plugin_registry: { stages: BACKLOG_STAGES },
-  });
+  };
+  assert.deepEqual(config.scope('utop'), filledScope(top, 'utop'));
   assert.equal(KINDS.find((kind) => kind.name === 'backlog')?.shop, MARKER);
 });

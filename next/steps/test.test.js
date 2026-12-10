@@ -16,7 +16,7 @@ import { repoContext } from './worktrees.js';
 
 /**
  * A backlog whose story's worktrees are cut, in each repo of `repos`, and
- * whose `bl.test` has these scopes: `unit` appends `<repo> <cwd>` to the log
+ * whose `repo.test` has these scopes: `unit` appends `<repo> <cwd>` to the log
  * `<root>/tests` and then fails with exit 3 and an `Error:` line while the
  * worktree holds the file `fail`; `int` is `none`; `gone` runs a tool that
  * does not exist.
@@ -26,7 +26,7 @@ async function testBacklog(repos = ['web']) {
   const b = await prepareBacklog({
     repos,
     stages: [
-      `bl.test: { test: { unit: 'echo {{repo}} "$PWD" >> ../../../tests; seq 1 120; test ! -e fail || { echo "Error: {{repo}} broke" >&2; exit 3; }', int: none, gone: no-such-tool-for-bl-test } }`,
+      `repo.test: { test: { unit: 'echo {{repo}} "$PWD" >> ../../../tests; seq 1 120; test ! -e fail || { echo "Error: {{repo}} broke" >&2; exit 3; }', int: none, gone: no-such-tool-for-bl-test } }`,
     ],
   });
   await prepare.run(b.stepOf(b.id, 'prepare'), null);
@@ -95,7 +95,7 @@ test('a failing command gives failure, a note with the repo, and one change.md b
 
 test('a scope with no command is a crash that names the repo and the scope; a missing tool is a crash', async () => {
   const b = await testBacklog();
-  await assert.rejects(runTest(b, 'e2e'), { message: "repo 'web' has no bl.test command for the scope 'e2e'" });
+  await assert.rejects(runTest(b, 'e2e'), { message: "repo 'web' has no repo.test command for the scope 'e2e'" });
   await assert.rejects(runTest(b, 'gone'), /^Error: plugin `no-such-tool-for-bl-test` exited 127 \(exit 127\)/);
 });
 

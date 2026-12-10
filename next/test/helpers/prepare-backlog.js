@@ -42,15 +42,17 @@ function originRepo(root, name) {
  * a repo entry for each name of `repos`: a repo of `originRepo` at
  * `<root>/<name>`, and for each name of `plain` a directory that is no git
  * repo. The entries of the names of `deployable` set `deployable: true`, and
- * the others `false`. `bl.pre-checkout` and `bl.post-checkout` append
+ * the others `false`. `repo.pre-checkout` and `repo.post-checkout` append
  * `pre <repo> files|empty` and `post <repo> files|empty` to `log`, by whether
- * the worktree holds the file `a`; `bl.post-checkout` fails with the note
+ * the worktree holds the file `a`; `repo.post-checkout` fails with the note
  * `post-checkout failed` while the file `<root>/fail` exists. The backlog
  * has `stories` stories (one by default) whose `repos` attribute is `story`
  * (`repos` by default). They are loose, or, when `feature` is given, the
  * children of one feature whose `repos` attribute is `feature` (F-184 D4).
  * Each line of `stages` is one more stage under
- * `plugin_registry.stages`, for example `bl.test: { test: { unit: none } }`.
+ * `plugin_registry.stages`, for example `repo.test: { test: { unit: none } }`.
+ * Each entry of `repoStages` gives the repo of its name its own stages, one
+ * per line in the same form, for example `{ web: ['repo.change: none'] }`.
  * Each line of `sections` is one section of the story type, for example
  * `{ name: Deferred, initial: None. }`.
  *
@@ -59,7 +61,7 @@ function originRepo(root, name) {
  * `feature`; `itemOf(id)`, which gives those three for any item; and
  * `stepOf(id, box, over)`, a step context of any item.
  * @param {{ repos?: string[], plain?: string[], deployable?: string[], story?: string[], stories?: number,
- *   feature?: string[] | null, stages?: string[], sections?: string[],
+ *   feature?: string[] | null, stages?: string[], repoStages?: Record<string, string[]>, sections?: string[],
  *   flows?: Record<string, string>, catalogue?: Readonly<Record<string, any>>,
  *   files?: Record<string, string> }} [options]
  *   `flows`, `catalogue` and `files` (for example an agent box's prompt) as `engineBacklog` takes them
@@ -72,6 +74,7 @@ export async function prepareBacklog({
   stories = 1,
   feature = null,
   stages = [],
+  repoStages = {},
   sections = [],
   flows = {},
   catalogue,
@@ -86,13 +89,14 @@ export async function prepareBacklog({
   const yaml = [
     `worktrees: ${join(root, 'worktrees')}`,
     'repos:',
-    ...[...repos, ...plain].map(
-      (name) => `  ${name}: { path: ${join(root, name)}, deployable: ${deployable.includes(name)} }`,
-    ),
+    ...[...repos, ...plain].map((name) => {
+      const own = repoStages[name] ? `, plugin_registry: { stages: { ${repoStages[name].join(', ')} } }` : '';
+      return `  ${name}: { path: ${join(root, name)}, deployable: ${deployable.includes(name)}${own} }`;
+    }),
     'plugin_registry:',
     '  stages:',
-    `    bl.pre-checkout: '${files('pre')}'`,
-    `    bl.post-checkout: '${files('post')}; test ! -e ${join(root, 'fail')} || { echo post-checkout failed >&2; exit 1; }'`,
+    `    repo.pre-checkout: '${files('pre')}'`,
+    `    repo.post-checkout: '${files('post')}; test ! -e ${join(root, 'fail')} || { echo post-checkout failed >&2; exit 1; }'`,
     ...stages.map((line) => `    ${line}`),
     '',
   ].join('\n');

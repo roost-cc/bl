@@ -20,8 +20,8 @@ import { OPS } from './index.js';
 const KERNEL_LOCK = fileURLToPath(new URL('../../lib/kernel-lock.js', import.meta.url));
 
 const COMMANDS = [
-  'format: { op: backlog_plugin, args: [bl.format], help: format backlog Markdown }',
-  'lint: { op: backlog_plugin, args: [bl.lint], help: lint backlog Markdown }',
+  'format: { op: backlog_plugin, args: [backlog.format], help: format backlog Markdown }',
+  'lint: { op: backlog_plugin, args: [backlog.lint], help: lint backlog Markdown }',
   '',
 ].join('\n');
 
@@ -33,7 +33,7 @@ const COMMANDS = [
 async function backlog({ format = 'none', lint = 'none' }) {
   const ctx = utopBacklog({
     commands: COMMANDS,
-    backlogYaml: `plugin_registry: { stages: { bl.format: ${format}, bl.lint: ${lint} } }\n`,
+    backlogYaml: `plugin_registry: { stages: { backlog.format: ${format}, backlog.lint: ${lint} } }\n`,
     files: { 'docs/a.md': '# a\n', 'docs/b.md': '# b\n', 'docs/c.txt': 'c\n', 'roadmap.md': '# roadmap\n' },
   });
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
@@ -68,7 +68,7 @@ function lockProbe() {
 const run = async (/** @type {any} */ ctx, /** @type {string[]} */ ...argv) =>
   /** @type {any} */ (await dispatch(argv, { ...ctx, ops: OPS }));
 
-test('bl-next format <id> --path runs bl.format on every Markdown file of the item and the paths, under the backlog lock', async () => {
+test('bl-next format <id> --path runs backlog.format on every Markdown file of the item and the paths, under the backlog lock', async () => {
   const probe = lockProbe();
   const { ctx, id } = await backlog({ format: probe.command });
   const { result } = await run(ctx, 'format', id, '--path', 'docs', '--path', 'roadmap.md');
@@ -79,7 +79,7 @@ test('bl-next format <id> --path runs bl.format on every Markdown file of the it
   const files = [...itemFiles, 'docs/a.md', 'docs/b.md', 'roadmap.md'].sort();
   assert.deepEqual(
     result,
-    files.map((path) => ({ stage: 'bl.format', path, status: 0, note: null })),
+    files.map((path) => ({ stage: 'backlog.format', path, status: 0, note: null })),
   );
   for (const record of result) assert.deepEqual(checkValue(OPS.backlog_plugin.schema, record), []);
   assert.deepEqual(
@@ -89,15 +89,15 @@ test('bl-next format <id> --path runs bl.format on every Markdown file of the it
   assert.equal(OPS.backlog_plugin.status?.(result), 0);
 });
 
-test('bl-next lint runs bl.lint with no lock held, and bl-next format with bl.format none runs nothing', async () => {
+test('bl-next lint runs backlog.lint with no lock held, and bl-next format with backlog.format none runs nothing', async () => {
   const probe = lockProbe();
   const { ctx } = await backlog({ lint: probe.command });
   const { result } = await run(ctx, 'lint', '--path', 'docs');
   assert.deepEqual(
     result.map((/** @type {any} */ r) => [r.stage, r.path]),
     [
-      ['bl.lint', 'docs/a.md'],
-      ['bl.lint', 'docs/b.md'],
+      ['backlog.lint', 'docs/a.md'],
+      ['backlog.lint', 'docs/b.md'],
     ],
   );
   assert.deepEqual(probe.lines(), ['docs/a.md free', 'docs/b.md free']);
@@ -117,8 +117,8 @@ test('bl-next lint --json prints a record per file as JSON Lines and exits with 
       .slice(0, -1)
       .map((line) => JSON.parse(line)),
     [
-      { stage: 'bl.lint', path: 'docs/a.md', status: 0, note: null },
-      { stage: 'bl.lint', path: 'docs/b.md', status: 3, note: 'b is bad' },
+      { stage: 'backlog.lint', path: 'docs/a.md', status: 0, note: null },
+      { stage: 'backlog.lint', path: 'docs/b.md', status: 3, note: 'b is bad' },
     ],
   );
 });
@@ -167,7 +167,7 @@ test('backlog_plugin_format_lists_files_after_lock', async () => {
   symlinkSync(outside, join(ctx.backlogDir, 'docs/a.md'));
   lock.release();
   const { result } = await pending;
-  assert.deepEqual(result, [{ stage: 'bl.format', path: 'docs/new.md', status: 0, note: null }]);
+  assert.deepEqual(result, [{ stage: 'backlog.format', path: 'docs/new.md', status: 0, note: null }]);
   assert.equal(readFileSync(join(ctx.backlogDir, 'docs/new.md'), 'utf8'), '# new\nformatted\n');
   assert.equal(readFileSync(outside, 'utf8'), '# external\n');
 });

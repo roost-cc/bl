@@ -149,9 +149,30 @@ prints the most important unit whose dependencies are met, and nothing automated
 
 ## Tests
 
+The tests need these public tools:
+
+- Node.js 26 or later, with npm.
+- Go 1.26 or later, with `gofmt`, for `bl top`'s module in `top/`. `go -C top mod download`
+  fetches the module's report tools (`go-junit-report`, `gcov2lcov`).
+- git and bash.
+- `pgrep` and `pkill` (procps), for `test/cli/`.
+- `setsid` (util-linux), for `test/integration/` and `next/`.
+- `ssh-keygen` (OpenSSH), for the signature tests in `next/`.
+- GNU `env` (coreutils 8.31 or later): the test wrapper uses `env --default-signal`. BSD and
+  macOS `env` lack it.
+
 ```sh
+npm ci
+go -C top mod download
 npm test
 ```
+
+`npm test` runs every test script at the same time. Each script writes a JUnit report and an LCOV
+coverage report under `reports/`.
+
+`.ci-cd.json` declares the same scripts as the stages of a gate: `lint` (gofmt), `typecheck`
+(`go vet`), `unit`, `integration` and `e2e`. Every command in it is a plain shell command, so you
+can run each stage by hand. Roost's `ci` can run the file, but bl does not need it.
 
 ## License
 

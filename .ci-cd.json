@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "project": { "name": "bl" },
+  "targets": { "local": {} },
+  "platforms": ["linux/amd64"],
+  "promotion": "pre-push-gate",
+  "quarantine": "ci/quarantine.json",
+  "stages": {
+    "setup": {
+      "required_tools": ["npm", "go"],
+      "commands": ["npm ci", "go -C top mod download"],
+      "lockfiles": ["package-lock.json", "package.json", "top/go.mod", "top/go.sum"]
+    },
+    "lint": {
+      "required_tools": ["gofmt"],
+      "commands": ["test -z \"$(gofmt -l top)\""]
+    },
+    "typecheck": {
+      "required_tools": ["go"],
+      "commands": ["go -C top vet ./..."]
+    },
+    "unit": {
+      "required_tools": ["npm", "node", "bash", "git", "go"],
+      "env": { "BL_REQUIRE_PID_TESTS": "1" },
+      "commands": ["npm run test:unit", "npm run test:top"],
+      "reports": {
+        "junit": ["reports/unit.xml", "reports/top.xml"],
+        "coverage": ["reports/unit.lcov", "reports/top.lcov"]
+      }
+    },
+    "integration": {
+      "required_tools": ["npm", "node", "bash", "git", "setsid", "ssh-keygen"],
+      "env": { "BL_REQUIRE_PID_TESTS": "1" },
+      "commands": ["npm run test:integration", "npm run test:next"],
+      "reports": {
+        "junit": ["reports/integration.xml", "reports/next.xml"],
+        "coverage": ["reports/integration.lcov", "reports/next.lcov"]
+      }
+    },
+    "e2e": {
+      "required_tools": ["npm", "node", "bash", "git", "go", "pgrep", "pkill"],
+      "commands": ["npm run test:cli", "npm run test:e2e"],
+      "reports": {
+        "junit": ["reports/cli.xml", "reports/e2e.xml"],
+        "coverage": ["reports/cli.lcov", "reports/e2e.lcov"]
+      }
+    },
+    "coverage": { "changed_lines": 70, "floor": 93, "exclude": ["node_modules/**"] },
+    "vulns": { "fail_on": "high" }
+  }
+}

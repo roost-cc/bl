@@ -1400,7 +1400,7 @@ test('an alert whose channels all fail prints one line that names it, after the 
   assert.deepEqual(result, { ended: 'gated before: close', status: 'implemented' });
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'gated before: close' });
   const lines = printed.join('').split('\n').filter(Boolean);
-  assert.match(lines[0], /^bl\.notify bell: .*exited 127/);
+  assert.match(lines[0], /^notify\.bell: .*exited 127/);
   assert.deepEqual(lines.slice(1), [`${id}: the gated.needs_operator_action alert reached no channel`]);
 });
 

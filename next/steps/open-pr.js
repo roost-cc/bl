@@ -8,17 +8,22 @@
  * 1. runs the repo's pre-push hook, with the ref line that git gives a
  *    pre-push hook on its stdin, from a file under `.bl/tmp/`;
  * 2. pushes the branch with `--no-verify`, since the hook already ran;
- * 3. runs `bl.change`'s `change.find`, and when it lists no open change,
+ * 3. runs `repo.change`'s `change.find`, and when it lists no open change,
  *    `change.open` with the item's `title` and the unit's `change.md` as
  *    `body`, then `change.find` again;
  * 4. commits `changes.<repo>`, the `number` and `url` of the first change
  *    that `change.find` lists, in the item's `state.json` at once
  *    (`commitState`), so a crash in a later repo keeps it.
  *
+ * For a repo whose `repo.change` is `none` (the shop has no forge, F-205
+ * Decision A8), the step does steps 1 and 2 only: it runs no `change.*`
+ * command and records no change for that repo.
+ *
  * Before its first push it prints the `gh` credential helper advisory on
  * stderr, when git's config has that helper.
  *
- * - `success`: each repo with commits has an open change.
+ * - `success`: each repo with commits is pushed, and each such repo with a
+ *   `repo.change` group has an open change.
  * - `failure`: a pre-push hook exited non-zero, with any status. The step
  *   stages one `failureSummary` block in `change.md`, and the branch is not
  *   pushed.
@@ -60,7 +65,7 @@ const FOUND = {
 };
 
 /**
- * Run the `bl.change` command `name` of `group` in the worktree of `context`,
+ * Run the `repo.change` command `name` of `group` in the worktree of `context`,
  * with the stage view and `extras` over it; it must succeed.
  * @param {StepContext} ctx
  * @param {RepoContext} context
@@ -167,13 +172,12 @@ async function recordChange(ctx, repo, change) {
 /** @type {Step} */
 export const open_pr = Object.freeze({
   outcomes: Object.freeze(/** @type {const} */ (['success', 'failure'])),
-  stages: Object.freeze(['bl.change']),
   with: null,
   run: async (ctx) => {
     let advised = false;
     for (const context of ctx.repos) {
       const { repo, worktree_path: cwd, branch, base } = context;
-      const group = stageGroup(ctx.config, repo, 'bl.change');
+      const group = stageGroup(ctx.config, repo, 'repo.change');
       if (Number(gitIn(repo, cwd, ['rev-list', '--count', `origin/${base}..${branch}`])) === 0) continue;
       if (!advised) {
         const advisory = formatGhCredentialHelperAdvisory(detectGhCredentialHelper());
@@ -186,6 +190,8 @@ export const open_pr = Object.freeze({
         return { outcome: 'failure', note: `${repo}: the pre-push hook exited ${hook.code}` };
       }
       gitIn(repo, cwd, ['push', '--no-verify', '-u', 'origin', branch]);
+      // `repo.change: none`: the shop has no forge, so the push is all (F-205 Decision A8).
+      if (group === null) continue;
       let changes = await findChanges(ctx, context, group);
       if (changes.length === 0) {
         await changeCommand(ctx, context, group, 'change.open', { body: ctx.record.change });

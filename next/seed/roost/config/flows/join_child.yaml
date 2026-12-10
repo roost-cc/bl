@@ -7,7 +7,7 @@ subflows:
     start: join
     steps:
       join:
-        success: test_unit # clean, or every conflict regenerated (bl.regenerate: go mod tidy for go.sum)
+        success: test_unit # clean, or every conflict regenerated (repo.regenerate: go mod tidy for go.sum)
         failure: resolve_conflict
       resolve_conflict:
         success: test_unit

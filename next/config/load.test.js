@@ -5,7 +5,6 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { KINDS } from './kinds.js';
 import { readPartial, repoNames } from './load.js';
@@ -14,9 +13,12 @@ import {
   BACKLOG_PATH,
   BACKLOG_STAGES,
   faultLines as fixtureFaultLines,
+  filledEntry,
+  filledScope,
   fixture,
   fixtureText,
   load as fixtureLoad,
+  rawFixture,
   TOP_LEVEL_KEYS,
   withRequiredKeys,
   WORKTREES,
@@ -48,12 +50,12 @@ test('scope(utop) has the four layers applied, scope(null) the two top levels, a
   });
   const config = load(dirs, [BOTH]);
   const repos = {
-    utop: { who: 'operator utop', path: 'utop', deployable: false },
-    web: { path: 'web', deployable: false },
+    utop: { who: 'operator utop', ...filledEntry('utop') },
+    web: filledEntry('web'),
   };
   const top = { ...FILLED, color_scheme: 'mocha', language: 'en', repos };
-  assert.deepEqual(config.scope('utop'), { ...top, who: 'operator utop', path: 'utop', deployable: false });
-  assert.deepEqual(config.scope('web'), { ...top, who: 'operator top', path: 'web', deployable: false });
+  assert.deepEqual(config.scope('utop'), filledScope(top, 'utop', { who: 'operator utop' }));
+  assert.deepEqual(config.scope('web'), filledScope(top, 'web', { who: 'operator top' }));
   assert.deepEqual(config.scope(null), { ...top, who: 'operator top' });
   assert.equal(config.scope('nope'), undefined);
   assert.ok(Object.isFrozen(config));
@@ -219,22 +221,18 @@ test('a repo that the operator deletes with null has no scope, and its shop entr
     color_scheme: 'mocha',
     language: 'en',
     who: 'shop top',
-    repos: { y: { path: 'y', deployable: false } },
+    repos: { y: filledEntry('y') },
   };
-  assert.deepEqual(config.scope('y'), { ...top, path: 'y', deployable: false });
+  assert.deepEqual(config.scope('y'), filledScope(top, 'y'));
   assert.deepEqual(config.scope(null), top);
 });
 
 test('a missing operator file is no layer, not a fault', () => {
   const config = load(fixture({ 'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: { utop: {} }\n' }));
-  assert.deepEqual(config.scope('utop'), {
-    ...FILLED,
-    color_scheme: 'mocha',
-    language: 'en',
-    repos: { utop: { path: 'utop', deployable: false } },
-    path: 'utop',
-    deployable: false,
-  });
+  assert.deepEqual(
+    config.scope('utop'),
+    filledScope({ ...FILLED, color_scheme: 'mocha', language: 'en', repos: { utop: filledEntry('utop') } }, 'utop'),
+  );
 });
 
 test('backlog.yaml without worktrees, or with a repo entry without path or deployable, is a fault that names the key (F-143 Decision A2, D-491)', () => {
@@ -260,11 +258,11 @@ test('backlog.yaml without worktrees, or with a repo entry without path or deplo
       ],
     ],
   ];
-  for (const [text, lines] of rows) assert.deepEqual(faultLines(rawBacklog(text)), lines, text);
+  for (const [text, lines] of rows) assert.deepEqual(faultLines(rawFixture(text)), lines, text);
   // Both are paths relative to the backlog root: the top-level scope has `worktrees`, and the merged
   // `repos` map has each repo's `path`.
   const top = load(
-    rawBacklog(`${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop, deployable: false } }\n`),
+    rawFixture(`${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop, deployable: false } }\n`),
   ).scope(null);
   assert.deepEqual([top.worktrees, top.repos.utop.path], ['../worktrees', '../utop']);
 });
@@ -274,7 +272,7 @@ test('a repo name that is not one path segment is a fault (F-143 D3)', () => {
   const zone = `time_zone: ${TOP_LEVEL_KEYS.time_zone}\n`;
   const TOP = `color_scheme: mocha\nlanguage: en\n${zone}worktrees: ../worktrees\n${stages}`;
   for (const name of ['.', '..', 'a/b', '../other', '../../outside', '/abs']) {
-    const lines = faultLines(rawBacklog(`${TOP}repos: { '${name}': { path: ../x, deployable: false } }\n`));
+    const lines = faultLines(rawFixture(`${TOP}repos: { '${name}': { path: ../x, deployable: false } }\n`));
     assert.ok(
       lines.some((line) => line.includes('pattern: must match pattern')),
       `${name}: ${lines.join('\n')}`,
@@ -283,7 +281,7 @@ test('a repo name that is not one path segment is a fault (F-143 D3)', () => {
   for (const name of ['web', '.hidden', 'a..b', 'utop-2']) {
     assert.deepEqual(
       Object.keys(
-        load(rawBacklog(`${TOP}repos: { '${name}': { path: ../x, deployable: false } }\n`)).scope(null).repos,
+        load(rawFixture(`${TOP}repos: { '${name}': { path: ../x, deployable: false } }\n`)).scope(null).repos,
       ),
       [name],
     );
@@ -405,14 +403,10 @@ test('every repo name keeps its entry and its scope, or is a fault that names it
       }),
     );
     assert.deepEqual(Object.keys(config.scope(null).repos), [key]);
-    assert.deepEqual(config.scope(key), {
-      ...FILLED,
-      color_scheme: 'mocha',
-      language: 'en',
-      repos: { [key]: { path: key, deployable: false } },
-      path: key,
-      deployable: false,
-    });
+    assert.deepEqual(
+      config.scope(key),
+      filledScope({ ...FILLED, color_scheme: 'mocha', language: 'en', repos: { [key]: filledEntry(key) } }, key),
+    );
     assert.equal(config.scope('later'), undefined);
   }
 });
@@ -571,33 +565,67 @@ test('a none kind: a CEL string that does not compile, or types to string, is a 
 
 test('each refused plugin_registry or language is one fault with its file and path (F-140 D2)', () => {
   const TOP = 'color_scheme: mocha\nlanguage: en\n';
+  const OLD = 'bl.';
   const additional = (at) => `${at}: additionalProperties: must NOT have additional properties`;
   const unknownStage = (at, name, close) =>
     `${additional(at)}: '${name}' is not a stage that bl calls.${close === '' ? '' : ` Did you mean ${close}?`}`;
   const rows = [
-    // An unknown bl. stage, at the top level and in a repo entry, names the closest stages (D-79, F-145 S-1901).
+    // An unknown name under a reserved prefix, at the top level and in a repo entry, names the closest
+    // stages (D-79, F-145 S-1901). An old bl. name finds its new name by its command key (F-205 D1).
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { bl.precheckout: none } }\n`,
-      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.precheckout', 'bl.precheckout', "'bl.pre-checkout'")],
+      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.precheckout', 'bl.precheckout', "'repo.pre-checkout'")],
     ],
     [
       `${TOP}repos: { utop: { plugin_registry: { stages: { bl.tests: none } } } }\n`,
-      [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/bl.tests', 'bl.tests', "'bl.test'")],
+      [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/bl.tests', 'bl.tests', "'repo.test'")],
+    ],
+    // The old name itself; OLD keeps it out of the rename check `rg 'bl\.test\b' next` (S-2068).
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { ${OLD}test: none } }\n`,
+      [unknownStage(`backlog.yaml: /plugin_registry/stages/${OLD}test`, `${OLD}test`, "'repo.test'")],
+    ],
+    [
+      `${TOP}repos: { utop: { plugin_registry: { stages: { repo.tests: none } } } }\n`,
+      [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/repo.tests', 'repo.tests', "'repo.test'")],
     ],
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { bl.lnit: none } }\n`,
-      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.lnit', 'bl.lnit', "'bl.lint'")],
+      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.lnit', 'bl.lnit', "'repo.lint' or 'backlog.lint'")],
+    ],
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { backlog.lnit: none } }\n`,
+      [unknownStage('backlog.yaml: /plugin_registry/stages/backlog.lnit', 'backlog.lnit', "'backlog.lint'")],
     ],
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { bl.deploy: none } }\n`,
       [unknownStage('backlog.yaml: /plugin_registry/stages/bl.deploy', 'bl.deploy', '')],
+    ],
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { repo.deploy: none } }\n`,
+      [unknownStage('backlog.yaml: /plugin_registry/stages/repo.deploy', 'repo.deploy', '')],
+    ],
+    // A key under a reserved prefix is never a shared definition, even when it is an object (F-205 D1).
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { bl.x: { x: y } } }\n`,
+      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.x', 'bl.x', '')],
+    ],
+    // A repo entry defines no backlog. stage (F-153 Decision A2).
+    [
+      `${TOP}repos: { utop: { plugin_registry: { stages: { backlog.lint: none } } } }\n`,
+      ['backlog.yaml: /repos/utop/plugin_registry/stages/backlog.lint: false schema: boolean schema is false'],
+    ],
+    // An unknown backlog. name in a repo entry is one fault, the unknown name's (F-205 round 1).
+    [
+      `${TOP}repos: { utop: { plugin_registry: { stages: { backlog.lnit: none } } } }\n`,
+      [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/backlog.lnit', 'backlog.lnit', "'backlog.lint'")],
     ],
     // A key of plugin_registry other than the three sections.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: {}, hooks: {} }\n`,
       [additional('backlog.yaml: /plugin_registry/hooks')],
     ],
-    // A repo entry defines only stages, and no bl.notify (Decision A1).
+    // A repo entry defines only stages, and no notify.<channel> (Decision A1; F-205 D2).
     [
       `${TOP}repos: { utop: { plugin_registry: { steps: { tick: date } } } }\n`,
       [additional('backlog.yaml: /repos/utop/plugin_registry/steps')],
@@ -607,8 +635,13 @@ test('each refused plugin_registry or language is one fault with its file and pa
       [additional('backlog.yaml: /repos/utop/plugin_registry/predicates')],
     ],
     [
-      `${TOP}repos: { utop: { plugin_registry: { stages: { bl.notify: { bell: x } } } } }\n`,
-      ['backlog.yaml: /repos/utop/plugin_registry/stages/bl.notify: false schema: boolean schema is false'],
+      `${TOP}repos: { utop: { plugin_registry: { stages: { notify.bell: x } } } }\n`,
+      ['backlog.yaml: /repos/utop/plugin_registry/stages/notify.bell: false schema: boolean schema is false'],
+    ],
+    // A channel is a command (F-205 D2).
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { notify.bell: { bell: x } } }\n`,
+      ['backlog.yaml: /plugin_registry/stages/notify.bell: type: must be string'],
     ],
     // exit_codes: a code from 1 to 125, to success or failure.
     ...['0', '126', '01', 'x'].map((code) => [
@@ -623,12 +656,21 @@ test('each refused plugin_registry or language is one fault with its file and pa
       `${TOP}repos: {}\nplugin_registry: { steps: { tag: { command: x, exit_codes: {}, shell: bash } } }\n`,
       [additional('backlog.yaml: /plugin_registry/steps/tag/shell')],
     ],
-    // bl.change is defined as a whole.
+    // repo.change is defined as a whole.
     [
-      `${TOP}repos: {}\nplugin_registry: { stages: { bl.change: { change.open: x, change.find: x, change.describe: x } } }\n`,
+      `${TOP}repos: {}\nplugin_registry: { stages: { repo.change: { change.open: x, change.find: x, change.describe: x } } }\n`,
       [
-        "backlog.yaml: /plugin_registry/stages/bl.change/change.close: required: must have required property 'change.close'",
+        "backlog.yaml: /plugin_registry/stages/repo.change/change.close: required: must have required property 'change.close'",
       ],
+    ],
+    // repo.change is the group or none, and no other string or a list (F-205 D5).
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { repo.change: gh } }\n`,
+      ['backlog.yaml: /plugin_registry/stages/repo.change: pattern: must match pattern "^none$"'],
+    ],
+    [
+      `${TOP}repos: { utop: { plugin_registry: { stages: { repo.change: [x] } } } }\n`,
+      ['backlog.yaml: /repos/utop/plugin_registry/stages/repo.change: type: must be string,object'],
     ],
     // A missing language.
     ['color_scheme: mocha\nrepos: {}\n', ["backlog.yaml: /language: required: must have required property 'language'"]],
@@ -644,12 +686,20 @@ test('each refused plugin_registry or language is one fault with its file and pa
     }),
   ).scope(null);
   assert.equal(Object.keys(top.plugin_registry.steps.tag.exit_codes).length, 125);
+  // repo.change: none loads, at the top level and in a repo entry (F-205 Decision A4).
+  const none = load(
+    fixture({
+      'backlog/backlog.yaml': `${TOP}repos: { utop: { plugin_registry: { stages: { repo.change: none } } } }\nplugin_registry: { stages: { repo.change: none } }\n`,
+    }),
+  );
+  assert.equal(none.scope(null).plugin_registry.stages['repo.change'], 'none');
+  assert.equal(none.scope('utop').plugin_registry.stages['repo.change'], 'none');
 });
 
 test('time_zone (F-193 A5) is required and an IANA zone, and the operator config.yaml overrides it', () => {
   const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ${WORKTREES}\nrepos: {}\n`;
   const stages = `plugin_registry: { stages: ${JSON.stringify(BACKLOG_STAGES)} }\n`;
-  assert.deepEqual(faultLines(rawBacklog(`${TOP}${stages}`)), [
+  assert.deepEqual(faultLines(rawFixture(`${TOP}${stages}`)), [
     "backlog.yaml: /time_zone: required: must have required property 'time_zone'",
   ]);
   for (const name of ['Mars/Base', '', 'UTC+25']) {
@@ -687,43 +737,33 @@ test('time_zone rejects numeric offset identifiers in both configuration layers'
   }
 });
 
-/**
- * A fixture whose backlog.yaml is `text` as it is: it is written after
- * `fixture`, so `withRequiredKeys` adds no stage.
- */
-function rawBacklog(/** @type {string} */ text) {
-  const dirs = fixture({});
-  writeFileSync(join(dirs.backlogDir, 'backlog.yaml'), text);
-  return dirs;
-}
-
-test('bl.format and bl.lint are required at the top level, and refused in a repo entry (F-153 Decision A2)', () => {
+test('backlog.format and backlog.lint are required at the top level, and refused in a repo entry (F-153 Decision A2)', () => {
   const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ${WORKTREES}\ntime_zone: ${TOP_LEVEL_KEYS.time_zone}\n`;
   const required = (at, key) => `backlog.yaml: ${at}/${key}: required: must have required property '${key}'`;
   const rows = [
     [`${TOP}repos: {}\n`, [required('', 'plugin_registry')]],
     [`${TOP}repos: {}\nplugin_registry: { steps: {} }\n`, [required('/plugin_registry', 'stages')]],
     [
-      `${TOP}repos: {}\nplugin_registry: { stages: { bl.lint: none } }\n`,
-      [required('/plugin_registry/stages', 'bl.format')],
+      `${TOP}repos: {}\nplugin_registry: { stages: { backlog.lint: none } }\n`,
+      [required('/plugin_registry/stages', 'backlog.format')],
     ],
     [
-      `${TOP}repos: {}\nplugin_registry: { stages: { bl.format: none } }\n`,
-      [required('/plugin_registry/stages', 'bl.lint')],
+      `${TOP}repos: {}\nplugin_registry: { stages: { backlog.format: none } }\n`,
+      [required('/plugin_registry/stages', 'backlog.lint')],
     ],
-    ...['bl.format', 'bl.lint'].map((stage) => [
+    ...['backlog.format', 'backlog.lint'].map((stage) => [
       withRequiredKeys(`${TOP}repos: { utop: { plugin_registry: { stages: { ${stage}: none } } } }\n`),
       [`backlog.yaml: /repos/utop/plugin_registry/stages/${stage}: false schema: boolean schema is false`],
     ]),
   ];
-  for (const [text, lines] of rows) assert.deepEqual(faultLines(rawBacklog(text)), lines, text);
+  for (const [text, lines] of rows) assert.deepEqual(faultLines(rawFixture(text)), lines, text);
   // Each stage is `none` or a command (steps.md, "Backlog Markdown", D-80).
   for (const stages of [
     BACKLOG_STAGES,
-    { 'bl.format': 'prettier --write {{path}}', 'bl.lint': 'markdownlint {{path}}' },
+    { 'backlog.format': 'prettier --write {{path}}', 'backlog.lint': 'markdownlint {{path}}' },
   ]) {
     const text = `${TOP}repos: {}\nplugin_registry: { stages: ${JSON.stringify(stages)} }\n`;
-    assert.deepEqual(load(rawBacklog(text)).scope(null).plugin_registry.stages, stages, text);
+    assert.deepEqual(load(rawFixture(text)).scope(null).plugin_registry.stages, stages, text);
   }
 });
 

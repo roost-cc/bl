@@ -27,8 +27,56 @@ be allowed on its own. The habits that cause most denials:
 
 ### Format, lint and tests
 
-- Backlog Markdown: `bl sync --commit` formats each changed file with the shop's `bl.format`
-  stage. `bl lint <id>` runs the shop's `bl.lint` stage on an item.
-- Code: after this session, the flow's `test` step runs each repo's `bl.test` stage. Before you
-  end, format the files you changed and run the tests that cover them, with the commands that the
-  repo's own guidance gives (its `AGENTS.md`, `README.md` or package manifest).
+- Backlog Markdown: `bl sync --commit` formats each changed file with the shop's `backlog.format`
+  stage. `bl lint <id>` runs the shop's `backlog.lint` stage on an item.
+{{#repos.length}}
+- Code: before you end, format the files you changed, lint them, and run the tests that cover
+  them, with each repo's commands below. After this session, the flow's `test` step runs each
+  repo's `repo.test` commands, one scope at a time.
+{{/repos.length}}
+{{^repos}}
+- Code: this session has no repo worktree, so this guide lists no repo's commands.
+{{/repos}}
+- The commands of a repo that this guide does not list, for example the repo of a side change,
+  are its `repo.test`, `repo.format` and `repo.lint` stages under `plugin_registry.stages`. `bl`
+  reads them from four layers, in this order: the top level of the backlog's `backlog.yaml`, the
+  repo's entry under `repos` in that file, the top level of the operator's `config.yaml` (in
+  `$XDG_CONFIG_HOME/bl`, else in `~/.config/bl`), and the repo's entry under `repos` in that file.
+  A later layer wins for each key. A map merges key by key, so the scopes of `repo.test` can come
+  from different layers; a string or a list replaces the value below it whole. A stage that is a
+  list names shared definitions under `plugin_registry.stages`, which `bl` reads from the same
+  four layers.
+{{=<% %>=}}
+- Each command is as the configuration writes it. A command that is none runs nothing. Before
+  `bl` runs a command, it replaces each `{{name}}` in it with a value: the repo's `repo`,
+  `repo_path`, `worktree_path`, `branch` or `base` (the branch that the work merges into), or a
+  value of the item, such as `item_id` or `change.url`. A name that has no value yet, such as
+  `change.url` before the change exists, becomes empty. If you run such a command, put in the
+  same values so that the shell reads each one as data. If the command already has the name
+  inside quotes, add no quotes of your own: they would become part of the value.
+<%={{ }}=%>
+{{#repos}}
+- `{{repo}}`, each command run in its worktree:
+  - Tests, by scope:
+{{#tests}}
+    - `{{scope}}`:
+      {{> command-lines}}
+{{/tests}}
+{{^tests}}
+    - none
+{{/tests}}
+  - Format:
+{{#format}}
+    {{> command-lines}}
+{{/format}}
+{{^format}}
+    none
+{{/format}}
+  - Lint:
+{{#lint}}
+    {{> command-lines}}
+{{/lint}}
+{{^lint}}
+    none
+{{/lint}}
+{{/repos}}

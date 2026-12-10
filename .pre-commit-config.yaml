@@ -41,11 +41,42 @@ repos:
       - id: file-hygiene
         name: file hygiene (shared-config)
         entry: .rrepo-shared/bin/run-file-hygiene
-        args: [--max-kb=700]
         language: script
-        types: [file]
+        types_or:
+          - javascript
+          - jsx
+          - ts
+          - tsx
+          - json
+          - markdown
+          - html
+          - python
+          - pyi
+          - shell
+          - xml
+          - svg
+          - plain-text
+          - css
+          - scss
+          - yaml
+          - toml
+          - dockerfile
+          - gitignore
+          - gitattributes
+          - editorconfig
+          - prettierignore
+          - dotenv
+          - gitmodules
         exclude: ^\.rrepo-shared/
         stages: [pre-commit]
+      - id: large-files
+        name: large files (shared-config)
+        entry: .rrepo-shared/bin/run-file-hygiene --size-only
+        language: script
+        exclude: ^\.rrepo-shared/
+        stages: [pre-commit]
+        pass_filenames: false
+        always_run: true
       - id: commitlint
         name: commitlint (shared-config)
         entry: commitlint --config .rrepo-shared/commitlint.config.cjs --edit

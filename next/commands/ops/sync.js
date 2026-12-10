@@ -8,10 +8,11 @@
  *   is pushed.
  * - `bl sync --commit -m <msg>… --item <id>… [--path <p>…]` takes the backlog
  *   lock and, under it, resolves the named paths (`namedPaths`), formats
- *   their changed Markdown through `bl.format` (a failure is a warning, D-80),
- *   checks each item (`checkItem`, Decision A4), and commits the named paths
- *   (`commitPaths`) with the trailers of history.md, "Commit trailers". After
- *   it releases the lock, it pushes the commit (`pushBacklog`, Decision A5).
+ *   their changed Markdown through `backlog.format` (a failure is a warning,
+ *   D-80), checks each item (`checkItem`, Decision A4), and commits the
+ *   named paths (`commitPaths`) with the trailers of history.md, "Commit
+ *   trailers". After it releases the lock, it pushes the commit
+ *   (`pushBacklog`, Decision A5).
  *   At least one `--item` is required (commands.md), so every commit names
  *   its items in `Bl-Item`. An item that is not at a box gets `Bl-Item` only,
  *   as a store write outside a flow does.
@@ -104,7 +105,7 @@ async function commitNamed(ctx, { message, ids, paths }) {
     if (error instanceof PathRefused) throw new UsageError(error.message);
     throw error;
   }
-  for (const r of await runBacklogStage(ctx, 'bl.format', markdownFiles(ctx, all, { changed: true }))) {
+  for (const r of await runBacklogStage(ctx, 'backlog.format', markdownFiles(ctx, all, { changed: true }))) {
     if (r.status === 0) continue;
     warn(
       `${r.stage} failed on ${r.path} (exit ${r.status})${r.note === null ? '' : `: ${r.note}`}; committing it as it is`,

@@ -48,7 +48,7 @@
  *      `ctx.evaluate`, `ctx.from`,
  *      `ctx.repos` and `ctx.snapshot`, the item's repo contexts and their state
  *      before the step (F-141 D6), which an `agent` step takes again after
- *      `bl.pre-agent` (F-143 Decision A4), `ctx.session`, which commits the agent
+ *      `repo.pre-agent` (F-143 Decision A4), `ctx.session`, which commits the agent
  *      session id at once (F-141 D8), and `ctx.commit`, which commits the
  *      effects of an agent's result at once (F-142 Decision A3); a note it
  *      gives is printed as `<box>: <note>` and goes first in the box's notes,
@@ -805,7 +805,7 @@ async function invoke(
           const resumed = { at: now(), event: 'flow_start', resume: true, status, by };
           logStart = (w) => w.log(id, resumed);
         } else if (outcome === 'success') {
-          // The step's snapshot: an agent step takes a new one after bl.pre-agent (F-143 Decision A4).
+          // The step's snapshot: an agent step takes a new one after repo.pre-agent (F-143 Decision A4).
           const reached = status;
           const failed = await checked(
             async (v) => await postConditions(v, current(v, reached), node, { repos, snapshot: step.snapshot }),

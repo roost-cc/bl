@@ -21,14 +21,14 @@ import { OPS } from './index.js';
 const KERNEL_LOCK = fileURLToPath(new URL('../../lib/kernel-lock.js', import.meta.url));
 
 /**
- * Alice's committed backlog with the `sync` line, the stage `bl.format` (a YAML value),
+ * Alice's committed backlog with the `sync` line, the stage `backlog.format` (a YAML value),
  * `docs/a.md`, `docs/b.md` and `roadmap.md`, the stories of `states`, and a bare origin.
  * @param {{ format?: string, states?: Array<Record<string, unknown>> }} options
  */
 async function backlog({ format = 'none', states = [{ status: 'draft', run: 'idle' }] } = {}) {
   const ctx = utopBacklog({
     commands: 'sync: { op: sync, help: sync the backlog }\n',
-    backlogYaml: `plugin_registry: { stages: { bl.format: ${format}, bl.lint: none } }\n`,
+    backlogYaml: `plugin_registry: { stages: { backlog.format: ${format}, backlog.lint: none } }\n`,
     files: { 'docs/a.md': '# a\n', 'docs/b.md': '# b\n', 'roadmap.md': '# roadmap\n' },
   });
   const ids = await createItems(
@@ -143,15 +143,15 @@ test('the commit carries Bl-Flow and Bl-Step for each item whose run state is ac
   ]);
 });
 
-test('a bl.format failure, a non-zero exit or a command that is not found, prints a warning and the commit goes on', async () => {
+test('a backlog.format failure, a non-zero exit or a command that is not found, prints a warning and the commit goes on', async () => {
   for (const [format, line] of [
     [
       `'echo it broke >&2; exit 3'`,
-      /^warning: bl\.format failed on docs\/a\.md \(exit 3\): it broke; committing it as it is$/m,
+      /^warning: backlog\.format failed on docs\/a\.md \(exit 3\): it broke; committing it as it is$/m,
     ],
     [
       `'no-such-formatter-xyz {{path}}'`,
-      /^warning: bl\.format failed on docs\/a\.md \(exit 127\): .*not found.*; committing it as it is$/m,
+      /^warning: backlog\.format failed on docs\/a\.md \(exit 127\): .*not found.*; committing it as it is$/m,
     ],
   ]) {
     const { ctx, ids } = await backlog({ format });

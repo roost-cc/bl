@@ -1,10 +1,10 @@
 /**
- * regenerate.js — the `bl.regenerate` stage of `join` (F-183, "`join`";
+ * regenerate.js — the `repo.regenerate` stage of `join` (F-183, "`join`";
  * children.md, "Regenerated files in `join`", D-59): generated files that a
  * merge of the base left conflicted are regenerated, never merged by hand.
  *
  * Carried from `src/regenerate.js` (carry-over.md: adapt). Each definition
- * of `bl.regenerate` holds its command under `regenerate` and its globs under
+ * of `repo.regenerate` holds its command under `regenerate` and its globs under
  * `paths`. Each git step runs `gitTry()` with an argument list, so no path goes
  * through a shell; the command runs through `runPlugin` with the stage view.
  */
@@ -89,7 +89,7 @@ function statusPaths(/** @type {string} */ output) {
 
 /**
  * Regenerate the conflicted paths of the merge in progress in the worktree of
- * `repoContext`. For each `bl.regenerate` definition of the repo, in order,
+ * `repoContext`. For each `repo.regenerate` definition of the repo, in order,
  * the conflicted paths that its `paths` match and that no earlier definition
  * took: each is checked out from the branch side (`git checkout --ours`), or
  * removed when the branch deleted it; the command runs once; and those paths
@@ -106,7 +106,7 @@ function statusPaths(/** @type {string} */ output) {
  * @param {RepoContext} repoContext
  * @param {string[]} conflicted  the merge's conflicted paths
  * @returns {Promise<{ regenerated: string[], remaining: string[], failed: Failed[] }>}
- * @throws {Error} when the repo has no `bl.regenerate` definition, or its command crashes
+ * @throws {Error} when the repo has no `repo.regenerate` definition, or its command crashes
  */
 export async function regenerateConflicts(ctx, repoContext, conflicted) {
   const cwd = repoContext.worktree_path;
@@ -115,7 +115,7 @@ export async function regenerateConflicts(ctx, repoContext, conflicted) {
   /** @type {Failed[]} */
   const failed = [];
   const taken = new Set();
-  for (const definition of stageDefinitions(ctx.config, repoContext.repo, 'bl.regenerate')) {
+  for (const definition of stageDefinitions(ctx.config, repoContext.repo, 'repo.regenerate')) {
     const paths = conflicted.filter((f) => !taken.has(f) && pathMatches(f, definition.paths));
     if (paths.length === 0) continue;
     for (const f of paths) taken.add(f);

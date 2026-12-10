@@ -133,10 +133,11 @@ function viewExpressions(at, view) {
  *   - the color scheme and its formats (`colorSchemeFaults`);
  *   - each plugin command that fills a name raw (`pluginFaults`, F-140
  *     Decision A5);
- *   - each stage whose list names no shared definition, or whose definition
- *     holds no command under the stage's key (`stageFaults`, F-140 D4);
- *   - each route to a channel that `bl.notify` does not define, and a
- *     `language` with no template file (`checkNotifications`, F-140 D9);
+ *   - each `repo.` stage that a repo cannot resolve (F-205 D3), and each
+ *     stage whose list names no shared definition, or whose definition holds
+ *     no command under the stage's key (`stageFaults`, F-140 D4);
+ *   - each route to a channel that no `notify.<channel>` stage defines, and
+ *     a `language` with no template file (`checkNotifications`, F-140 D9);
  *   - each item definition's status in both lists, `initial` that is not
  *     open, and property that names a status the type does not have
  *     (`itemStatusFaults`, F-191 D1), and attribute schema that does not

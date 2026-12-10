@@ -33,6 +33,7 @@ files:
   - config/items/task.yaml
   - config/items/theme.yaml
   - config/partials/collaboration.mustache
+  - config/partials/command-lines.mustache
   - config/partials/commit.mustache
   - config/partials/dedicated-tools.mustache
   - config/partials/defect-story.mustache

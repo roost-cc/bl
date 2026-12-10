@@ -72,10 +72,10 @@ test('prepare cuts a worktree in each repo of the story', async () => {
   assert.deepEqual(logLines(b), ['pre api empty', 'post api files', 'pre web empty', 'post web files']);
 });
 
-test('bl.pre-checkout runs before the files exist and bl.post-checkout after; a failing stage is a crash', async () => {
+test('repo.pre-checkout runs before the files exist and repo.post-checkout after; a failing stage is a crash', async () => {
   const b = await prepareBacklog();
   writeFileSync(join(b.root, 'fail'), '');
-  await assert.rejects(runPrepare(b), { message: 'bl.post-checkout failed in web: post-checkout failed' });
+  await assert.rejects(runPrepare(b), { message: 'repo.post-checkout failed in web: post-checkout failed' });
   assert.deepEqual(logLines(b), ['pre web empty', 'post web files']);
   // The worktree whose stages did not end is gone, with the branch the prepare made; the next prepare adds both again.
   assert.equal(existsSync(b.worktree('web')), false);
@@ -117,19 +117,19 @@ test('prepare_retries_failed_cleanup_before_reusing_worktree: a failed prepare l
   // Each way a prepare can fail after it decided to add a worktree, and what is left after the crash.
   for (const { what, repos = ['web'], before = () => {}, failing, error, branchKept = false } of [
     {
-      what: 'bl.pre-checkout fails',
-      failing: (b) => withStages(b, { 'bl.pre-checkout': 'exit 1' }),
-      error: /^Error: bl\.pre-checkout failed in web/,
+      what: 'repo.pre-checkout fails',
+      failing: (b) => withStages(b, { 'repo.pre-checkout': 'exit 1' }),
+      error: /^Error: repo\.pre-checkout failed in web/,
     },
     {
       what: 'git checkout fails',
-      failing: (b) => withStages(b, { 'bl.pre-checkout': 'echo other > a' }),
+      failing: (b) => withStages(b, { 'repo.pre-checkout': 'echo other > a' }),
       error: /^Error: web: git checkout: .*would be overwritten/s,
     },
     {
-      what: 'bl.post-checkout fails',
-      failing: (b) => withStages(b, { 'bl.post-checkout': 'exit 1' }),
-      error: /^Error: bl\.post-checkout failed in web/,
+      what: 'repo.post-checkout fails',
+      failing: (b) => withStages(b, { 'repo.post-checkout': 'exit 1' }),
+      error: /^Error: repo\.post-checkout failed in web/,
     },
     {
       what: 'git worktree add fails, after it made the branch',
@@ -143,14 +143,14 @@ test('prepare_retries_failed_cleanup_before_reusing_worktree: a failed prepare l
     {
       what: 'a later repo fails',
       repos: ['api', 'web'],
-      failing: (b) => withStages(b, { 'bl.post-checkout': 'exit 1' }, 'web'),
-      error: /^Error: bl\.post-checkout failed in web/,
+      failing: (b) => withStages(b, { 'repo.post-checkout': 'exit 1' }, 'web'),
+      error: /^Error: repo\.post-checkout failed in web/,
     },
     {
-      what: 'bl.post-checkout fails on a branch that was there',
+      what: 'repo.post-checkout fails on a branch that was there',
       before: (b) => git(b.origins.web.path, 'branch', b.branch, 'origin/main'),
-      failing: (b) => withStages(b, { 'bl.post-checkout': 'exit 1' }),
-      error: /^Error: bl\.post-checkout failed in web/,
+      failing: (b) => withStages(b, { 'repo.post-checkout': 'exit 1' }),
+      error: /^Error: repo\.post-checkout failed in web/,
       branchKept: true,
     },
   ]) {
@@ -182,22 +182,27 @@ test('prepare_rollback_failure_reports_recovery_for_unrecorded_path: files that 
   const stuck = 'mkdir d && touch d/f && chmod 555 d && exit 1';
   /** Each case: the backlog, the prepare that fails and its retry, and the worktree whose files stay. */
   const cases = {
-    'bl.post-checkout of the item': async () => {
+    'repo.post-checkout of the item': async () => {
       const b = await prepareBacklog();
-      return { b, failing: withStages(b, { 'bl.post-checkout': stuck }), path: b.worktree('web'), repo: 'web' };
+      return { b, failing: withStages(b, { 'repo.post-checkout': stuck }), path: b.worktree('web'), repo: 'web' };
     },
-    'bl.pre-checkout of the item': async () => {
+    'repo.pre-checkout of the item': async () => {
       const b = await prepareBacklog();
-      return { b, failing: withStages(b, { 'bl.pre-checkout': stuck }), path: b.worktree('web'), repo: 'web' };
+      return { b, failing: withStages(b, { 'repo.pre-checkout': stuck }), path: b.worktree('web'), repo: 'web' };
     },
     'a later repo of the item': async () => {
       const b = await prepareBacklog({ repos: ['api', 'web'] });
-      return { b, failing: withStages(b, { 'bl.post-checkout': stuck }, 'web'), path: b.worktree('web'), repo: 'web' };
+      return {
+        b,
+        failing: withStages(b, { 'repo.post-checkout': stuck }, 'web'),
+        path: b.worktree('web'),
+        repo: 'web',
+      };
     },
     "the parent's repo that a child's prepare cuts first": async () => {
       const b = await prepareBacklog({ feature: ['web'] });
       const path = b.itemOf(/** @type {string} */ (b.feature)).worktree('web');
-      return { b, failing: withStages(b, { 'bl.post-checkout': stuck }), path, repo: 'web' };
+      return { b, failing: withStages(b, { 'repo.post-checkout': stuck }), path, repo: 'web' };
     },
   };
   for (const [what, make] of Object.entries(cases)) {
@@ -251,8 +256,8 @@ test('prepare_rollback_lookup_failure_continues_and_reports: a failed worktree l
   const cases = {
     "undo after web's checkout stage fails and its removal fails": async () => {
       const b = await prepareBacklog({ repos: ['api', 'web'] });
-      const failing = withStages(b, { 'bl.post-checkout': 'exit 1' }, 'web');
-      return { b, failing, bin: failingList(true), cause: /^bl\.post-checkout failed in web/ };
+      const failing = withStages(b, { 'repo.post-checkout': 'exit 1' }, 'web');
+      return { b, failing, bin: failingList(true), cause: /^repo\.post-checkout failed in web/ };
     },
     "strayPath after web's worktree add fails over files in the way": async () => {
       const b = await prepareBacklog({ repos: ['api', 'web'] });
@@ -268,8 +273,8 @@ test('prepare_rollback_lookup_failure_continues_and_reports: a failed worktree l
     },
     "the parent's web repo that a child's prepare cuts after its api": async () => {
       const b = await prepareBacklog({ repos: ['api', 'web'], feature: ['api', 'web'] });
-      const failing = withStages(b, { 'bl.post-checkout': 'exit 1' }, 'web');
-      return { b, failing, bin: failingList(true), cause: /^bl\.post-checkout failed in web/ };
+      const failing = withStages(b, { 'repo.post-checkout': 'exit 1' }, 'web');
+      return { b, failing, bin: failingList(true), cause: /^repo\.post-checkout failed in web/ };
     },
   };
   for (const [what, make] of Object.entries(cases)) {
@@ -348,7 +353,7 @@ test('prepare_unlock_failure_rolls_back_all_repos: a fault after a worktree was 
 test('prepare_concurrent_calls_keep_completed_work: a second prepare waits for the whole step, then reuses', async () => {
   const b = await prepareBacklog({ repos: ['api', 'web'] });
   // web's checkout stage is slow, so the second prepare starts while the first is in web.
-  const slow = withStages(b, { 'bl.post-checkout': `sleep 0.3; echo post {{repo}} files >> ${b.log}` }, 'web');
+  const slow = withStages(b, { 'repo.post-checkout': `sleep 0.3; echo post {{repo}} files >> ${b.log}` }, 'web');
   const [first, second] = await Promise.all([runPrepare(slow), runPrepare(slow)]);
   assert.deepEqual(first, { result: 'success', state: { bases: { api: 'main', web: 'main' } } });
   assert.deepEqual(second, first);
@@ -462,7 +467,11 @@ test('prepare_interrupted_before_state_commit_keeps_base: each branch starts at 
 
   // A prepare with another with.base that waited for a running one takes the base that the running one recorded.
   const raced = await prepareBacklog({ repos: ['api', 'web'] });
-  const slow = withStages(raced, { 'bl.post-checkout': `sleep 0.3; echo post {{repo}} files >> ${raced.log}` }, 'web');
+  const slow = withStages(
+    raced,
+    { 'repo.post-checkout': `sleep 0.3; echo post {{repo}} files >> ${raced.log}` },
+    'web',
+  );
   const [first, second] = await Promise.all([runPrepare(slow), runPrepare(slow, { base: 'x' })]);
   assert.deepEqual([first.result, second.result], ['success', 'success']);
   assert.deepEqual(basesOf(raced), { api: 'main', web: 'main' });

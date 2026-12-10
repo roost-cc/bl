@@ -94,22 +94,44 @@ function errorPath(error) {
   return property === undefined ? error.instancePath : `${error.instancePath}/${pointerToken(property)}`;
 }
 
-/** The stage names that `bl` calls (steps.md, D-80): the `bl.` keys of the `Stages` schema. */
+/** The stage names that `bl` calls (steps.md, D-80): the named keys of the `Stages` schema. */
 const STAGE_NAMES = Object.keys(BACKLOG_SCHEMA.$defs.Stages.properties);
 
 /**
- * The message of an ajv error. An unknown `bl.` name under `plugin_registry.stages`
- * also names the closest stage names that `bl` calls (steps.md, "Stage names", D-79).
+ * A stage's command key: its name after the first `.` (F-205 D1), for example
+ * `test` for `repo.test` and `format` for `backlog.format`. It lives here, not
+ * in `steps/stage.js`, so that this module needs no import of the steps.
+ * @param {string} stage
+ * @returns {string}
+ */
+export const stageKey = (stage) => stage.slice(stage.indexOf('.') + 1);
+
+/**
+ * The stage names closest to the unknown `name`: by the whole name, else by
+ * the command key, so an old or wrong prefix (`bl.tests`) finds `repo.test`.
+ * @param {string} name
+ * @returns {string[]}
+ */
+function closestStages(name) {
+  const byName = suggest(name, STAGE_NAMES);
+  if (byName.length > 0) return byName;
+  const keys = suggest(stageKey(name), STAGE_NAMES.map(stageKey));
+  return STAGE_NAMES.filter((stage) => keys.includes(stageKey(stage)));
+}
+
+/**
+ * The message of an ajv error. An unknown key under `plugin_registry.stages` is
+ * a name under a reserved prefix, since every other key is a shared definition:
+ * its message also names the closest stage names that `bl` calls (steps.md,
+ * "Stage names", D-79; F-205 D1).
  */
 function errorMessage(error) {
   const message = error.message ?? '';
   const name = error.params.additionalProperty;
   const unknownStage =
-    error.keyword === 'additionalProperties' &&
-    error.instancePath.endsWith('/plugin_registry/stages') &&
-    name?.startsWith('bl.');
+    error.keyword === 'additionalProperties' && error.instancePath.endsWith('/plugin_registry/stages');
   return unknownStage
-    ? `${message}: '${name}' is not a stage that bl calls.${didYouMean(suggest(name, STAGE_NAMES))}`
+    ? `${message}: '${name}' is not a stage that bl calls.${didYouMean(closestStages(name))}`
     : message;
 }
 
