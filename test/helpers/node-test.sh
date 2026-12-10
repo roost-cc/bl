@@ -15,16 +15,20 @@ shift
 # The real path: Node reports coverage by real path, so a symlinked checkout
 # would match no include pattern.
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
+# The patterns are globs, so a glob character in the path must not act as one.
+# A one-character class ([[], [*]) matches the character itself. A comma
+# becomes ?, because Node's glob expands "{a,b}" before it reads the classes.
+glob=$(printf '%s\n' "$root" | sed 's/[[*?({]/[&]/g; s/,/?/g')
 cd "$root"
 mkdir -p reports
 exec bash test/helpers/without-repo-env.sh node --test \
   --test-concurrency="${BL_TEST_CONCURRENCY:-8}" \
   --experimental-test-coverage \
-  --test-coverage-include="$root/**" \
+  --test-coverage-include="$glob/**" \
   --test-coverage-exclude='**/*.test.js' \
-  --test-coverage-exclude="$root/test/**" \
-  --test-coverage-exclude="$root/next/test/**" \
-  --test-coverage-exclude="$root/node_modules/**" \
+  --test-coverage-exclude="$glob/test/**" \
+  --test-coverage-exclude="$glob/next/test/**" \
+  --test-coverage-exclude="$glob/node_modules/**" \
   --test-reporter=spec --test-reporter-destination=stdout \
   --test-reporter=junit --test-reporter-destination="reports/$name.xml" \
   --test-reporter=lcov --test-reporter-destination="reports/$name.lcov" \
