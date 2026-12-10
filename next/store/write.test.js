@@ -18,7 +18,7 @@ import { parseDocument } from './document.js';
 import { taskList } from './task-list.js';
 import { attachEdge } from './graphs.js';
 import { backlogText } from './items.js';
-import { StoreCheckError, checkItem, storeWrite } from './write.js';
+import { StoreCheckError, checkItem, checkStagedView, stagedView, storeWrite } from './write.js';
 
 const STORY = [
   'dir: stories',
@@ -130,6 +130,72 @@ test('w.checkboxText sets the text of the 2nd checkbox, and w.check of the same 
   });
   assert.deepEqual(changedIn(ctx, 'HEAD'), [S1]);
   assert.equal(read(ctx, S1), doc('One').replace('- [ ] b', '- [x] ~~b~~ dropped: too small'));
+});
+
+test('a staged view reads what its operations stage, and every other file as the backlog holds it; it writes nothing (F-182)', () => {
+  const ctx = backlog();
+  const before = head(ctx);
+  const view = stagedView(ctx, (w) => {
+    w.set('S-1', 'Summary', 'Staged.');
+    w.check('S-1', 'Acceptance Criteria', 1);
+  });
+  assert.equal(
+    backlogText(view, S1),
+    '# One\n\n## Summary\n\nStaged.\n\n## Acceptance Criteria\n\n- [x] a\n- [ ] b\n\n## Notes\n\nNone.\n',
+  );
+  assert.equal(backlogText(view, S2), read(ctx, S2));
+  assert.equal(backlogText(ctx, S1), doc('One'));
+  assert.equal(read(ctx, S1), doc('One'));
+  assert.equal(head(ctx), before);
+  assert.deepEqual(status(ctx), []);
+});
+
+test('checkStagedView fails a store write when another writer changed a file that the staged view staged, for every kind of staged file, and passes it otherwise (F-182)', async () => {
+  /** @type {Array<[string, (w: any) => void, (w: any) => void]>} */
+  const cases = [
+    // [what, the view's staged writes, the other writer's write of the same file]
+    [
+      "the item's state.json",
+      (w) => w.state('S-1', { status: 'draft', run: 'idle', counters: { attempts: { value: 1 } } }),
+      (w) => w.state('S-1', { status: 'draft', run: 'idle', counters: { attempts: { value: 2 } } }),
+    ],
+    [
+      "another item's state.json",
+      (w) => w.state('S-2', { status: 'draft', run: 'idle', counters: { attempts: { value: 1 } } }),
+      (w) => w.state('S-2', { status: 'draft', run: 'idle', counters: { attempts: { value: 2 } } }),
+    ],
+    ['a document', (w) => w.set('S-1', 'Summary', 'Staged.'), (w) => w.set('S-1', 'Notes', 'Other.')],
+    [
+      'a log',
+      (w) => w.log('S-1', { at: '2026-12-09T00:00:00Z', event: 'created', by: 'view' }),
+      (w) => w.log('S-1', { at: '2026-12-09T00:00:01Z', event: 'created', by: 'other' }),
+    ],
+  ];
+  for (const [what, staged, other] of cases) {
+    const ctx = backlog();
+    const view = stagedView(ctx, staged);
+    await storeWrite(ctx, { message: 'other writer' }, other);
+    const before = head(ctx);
+    await assert.rejects(
+      storeWrite(ctx, { message: 'box' }, (w) => {
+        checkStagedView(ctx, view);
+        staged(w);
+      }),
+      { code: 'ECHANGED' },
+      what,
+    );
+    assert.equal(head(ctx), before, what);
+    // With no other writer, the same store write commits what the view gave.
+    const quiet = backlog();
+    const unchanged = stagedView(quiet, staged);
+    await storeWrite(quiet, { message: 'box' }, (w) => {
+      checkStagedView(quiet, unchanged);
+      staged(w);
+    });
+    for (const [path, { text }] of /** @type {Map<string, { text: string }>} */ (unchanged.staged)) {
+      assert.equal(read(quiet, path), text, what);
+    }
+  }
 });
 
 test('a store write whose file another writer changes as git add starts makes no commit', async () => {

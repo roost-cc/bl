@@ -154,7 +154,8 @@ export async function statusHas(ctx, record, property) {
  * The record of the item `other` as conditions read it: `current` when
  * `other` is the item of `current`, so that every lookup of the item whose
  * flow runs sees the status the invocation reached; otherwise
- * `engineRecord` of its committed record.
+ * `engineRecord` of its record in `ctx`: the committed one, or in a box's
+ * post-conditions and status gates the staged view (`stagedView`, F-182).
  * @param {EngineContext} ctx
  * @param {string} other  an item id
  * @param {ItemRecord} [current]  the record of the item whose flow runs

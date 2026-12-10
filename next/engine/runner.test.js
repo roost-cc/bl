@@ -2,7 +2,7 @@
 // gate, with fake steps, on a committed backlog repo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
@@ -12,11 +12,12 @@ import { itemLockPath } from '../lib/lock.js';
 import { ALLOWED_SIGNERS } from '../lib/ssh-signature.js';
 import { itemDir } from '../store/items.js';
 import { STEPS } from '../steps/index.js';
-import { storeWrite } from '../store/write.js';
-import { createItems, definedSteps, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { StoreCheckError, storeWrite } from '../store/write.js';
+import { WITH_RANK, createItems, definedSteps, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { git, tempRepo, withOrigin as originOf } from '../test/helpers/git.js';
+import { withEnv } from '../test/helpers/env.js';
+import { git, gitBefore, tempRepo, withOrigin as originOf } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
 import { recording } from '../test/helpers/recording.js';
 import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
@@ -397,6 +398,255 @@ test('runFlow_commits_staged_counter_with_box', async () => {
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle', counters: ATTEMPTS });
 });
 
+test("a box's post-conditions and the status gate of its arrow read the box's staged writes; the staged view leaves the status and the run state as stored (F-182)", async () => {
+  const seen = 'counters.attempts.value == 1';
+  // stageState stages `draft` and `active: prepare`; the view keeps what the runner stored.
+  const stored = 'status == "implemented" && run == "active: close"';
+  /**
+   * Resume a story at `implemented` before close (an entry would check the gate of done before the
+   * step, D-48), with close staging the counter, and give the result and the stored state.
+   * @param {string} gate  the status gate of done
+   */
+  const closing = async (gate) => {
+    const ctx = engineBacklog({
+      'defined-steps.yaml': definedSteps((steps) => (steps.close.after = [seen, stored])),
+      'story.yaml': storyFlow((flow) => (flow.statuses.done = { gate: [gate] })),
+    });
+    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
+    const { catalogue } = fakeSteps({ close: stageState });
+    const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
+    return { result, state: stateOf(ctx, id) };
+  };
+  const passed = await closing(seen);
+  assert.deepEqual(passed.result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.deepEqual(passed.state, { status: 'done', run: 'idle', counters: ATTEMPTS });
+  // A failing gate commits the staged counter, so the wake reads what the first check read.
+  const gated = await closing('counters.attempts.value == 2');
+  assert.equal(gated.result.ended, 'gated: done');
+  assert.deepEqual(gated.state, {
+    status: 'implemented',
+    run: 'gated: done',
+    held: { box: 'close', outcome: 'success' },
+    counters: ATTEMPTS,
+  });
+});
+
+test('runner_staged_gate_wake_same_value: a status gate that fails on a staged value fails again at the wake, with the same entry and no new commit, at a box and through a return node (F-182)', async () => {
+  const gate = 'counters.attempts.value == 2';
+  /** The uTop catalogue where every step stages the counter (`stageState`); in_unit fails. */
+  const staging = Object.fromEntries(
+    Object.entries(UTOP_STEPS).map(([name, step]) => [
+      name,
+      { ...step, run: async (/** @type {any} */ s) => (stageState(s), s.box === 'in_unit' ? 'failure' : 'success') },
+    ]),
+  );
+  /** The uTop catalogue where every step throws: a wake runs no step. */
+  const noStep = Object.fromEntries(
+    Object.entries(UTOP_STEPS).map(([name, step]) => [
+      name,
+      { ...step, run: async () => Promise.reject(new Error('a wake runs no step')) },
+    ]),
+  );
+  const cases = [
+    // [what, the status the gate holds, the flow change, the story's state, the run's start, the held box]
+    ['at a box', 'done', () => {}, { status: 'implemented', run: 'idle', next: 'close' }, { resume: true }, 'close'],
+    [
+      'through a return node',
+      'merged',
+      (/** @type {any} */ flow) => (flow.steps.deliver.success = { status: 'merged', next: 'stop' }),
+      { status: 'in_progress', run: 'idle' },
+      { entry: 'deliver' },
+      'deliver/_return_success',
+    ],
+  ];
+  for (const [what, to, edit, state, start, box] of cases) {
+    const ctx = backlog({
+      'story.yaml': storyFlow((flow) => {
+        edit(flow);
+        flow.statuses[to] = { gate: [gate] };
+      }),
+    });
+    const id = await story(ctx, state);
+    const first = await runFlow(ctx, { id, by: 'operator', ...start, catalogue: staging });
+    assert.equal(first.ended, `gated: ${to}`, what);
+    const gated = stateOf(ctx, id);
+    assert.deepEqual(gated.held, { box, outcome: 'success' }, what);
+    assert.deepEqual(gated.counters, ATTEMPTS, what);
+    const before = head(ctx);
+    const wake = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue: noStep });
+    assert.deepEqual(wake, { held: [{ entry: gate, text: gate }] }, what);
+    assert.equal(head(ctx), before, what);
+    assert.deepEqual(stateOf(ctx, id), gated, what);
+  }
+});
+
+test('runFlow_invalid_staged_files_reach_store_check: a staged file that breaks a rule crashes the box with the StoreCheckError of its commit, before the staged view is read (F-182 D3)', async () => {
+  /** @type {Array<[string, (w: any, id: string) => void]>} */
+  const cases = [
+    ['state.json', (w, id) => w.state(id, { counters: { attempts: { value: 'bad' } } })],
+    ['attributes.json', (w, id) => w.attributes(id, { unexpected: true })],
+    ['log.jsonl', (w, id) => w.log(id, { event: 'unknown' })],
+    ['usage.jsonl', (w, id) => w.usage(id, { event: 'usage' })],
+    ['findings.json', (w, id) => w.findings(id, () => [{ invalid: true }])],
+    ['a graph', (w) => w.graph('rank', () => ({ invalid: true }))],
+  ];
+  for (const [what, stage] of cases) {
+    const ctx = engineBacklog({ 'defined-steps.yaml': definedSteps() }, WITH_RANK);
+    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
+    const { catalogue } = fakeSteps({
+      close: (/** @type {any} */ step) => {
+        step.stage((/** @type {any} */ w) => stage(w, id));
+        return 'success';
+      },
+    });
+    const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+    assert.ok(crash instanceof FlowCrash, what);
+    assert.ok(crash.cause instanceof StoreCheckError, `${what}: ${crash.cause?.message}`);
+    assert.equal(stateOf(ctx, id).status, 'implemented', what);
+  }
+});
+
+test('staged_view_gate_rechecked_after_concurrent_graph_write: when another writer changes a staged graph after the status gate read the staged view, the box makes no commit, so it never commits a rank that its gate did not check (F-182)', async () => {
+  const ctx = engineBacklog(
+    {
+      'defined-steps.yaml': definedSteps(),
+      'story.yaml': storyFlow((flow) => (flow.statuses.done = { gate: ['rank == 2'] })),
+    },
+    WITH_RANK,
+  );
+  const [first, id, third] = await createItems(ctx, [
+    { type: 'story', state: { status: 'implemented', run: 'idle' } },
+    { type: 'story', state: { status: 'implemented', run: 'idle', next: 'close' } },
+    { type: 'story', state: { status: 'implemented', run: 'idle' } },
+  ]);
+  const rank = join(ctx.backlogDir, 'graphs/rank.json');
+  await setGraph(ctx, 'rank', [first, third]);
+  const others = readFileSync(rank, 'utf8');
+  await setGraph(ctx, 'rank', [first]);
+  let calls = 0;
+  const { catalogue } = fakeSteps({
+    close: (/** @type {any} */ step) => {
+      step.stage((/** @type {any} */ w) => {
+        w.graph('rank', (/** @type {string[]} */ chain) => [...chain, id]);
+        // The other writer acts after the staged view is made (the first call), before the commit.
+        if (++calls === 1) writeFileSync(rank, others);
+      });
+      return 'success';
+    },
+  });
+  const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+  assert.ok(crash instanceof FlowCrash, String(crash));
+  assert.equal(crash.cause?.code, 'ECHANGED');
+  assert.equal(readFileSync(rank, 'utf8'), others);
+  assert.equal(stateOf(ctx, id).status, 'implemented');
+});
+
+test('box_commits_when_another_writer_ranks_another_item: when another writer changes a staged file after the staged view read it, and no condition gives another result on a new view, the box commits from the new view (F-182)', async () => {
+  const noGate = (/** @type {any} */ flow) => delete flow.statuses.done.gate;
+  const ranked = (/** @type {string} */ id) => (/** @type {any} */ w) =>
+    w.graph('rank', (/** @type {string[]} */ chain) => (chain.includes(id) ? chain : [...chain, id]));
+  /** @type {Array<[string, (flow: any) => void, boolean, (id: string) => (w: any) => void]>} */
+  const cases = [
+    // [what, the flow change, the story already holds a place, the box's staged write]
+    ['no condition', noGate, false, ranked],
+    ["a condition that does not read the changed file (uTop's done gate)", () => {}, false, ranked],
+    [
+      'a condition that reads the changed file and gives the same result',
+      (flow) => (flow.statuses.done = { gate: ['rank > 0'] }),
+      false,
+      ranked,
+    ],
+    ['a step that changes no text in the graph', noGate, true, ranked],
+    ['a change.md', noGate, false, (id) => (w) => w.change(id, 'Staged block.')],
+  ];
+  for (const [what, edit, placed, stage] of cases) {
+    const ctx = engineBacklog({ 'defined-steps.yaml': definedSteps(), 'story.yaml': storyFlow(edit) }, WITH_RANK);
+    const [id, other] = await createItems(ctx, [
+      { type: 'story', state: { status: 'implemented', run: 'idle', next: 'close' } },
+      { type: 'story', state: { status: 'implemented', run: 'idle' } },
+    ]);
+    await storeWrite(ctx, { message: 'a first block' }, (w) => w.change(id, 'First block.'));
+    const start = placed ? [id] : [];
+    const rank = join(ctx.backlogDir, 'graphs/rank.json');
+    await setGraph(ctx, 'rank', [...start, other]);
+    const others = readFileSync(rank, 'utf8');
+    await setGraph(ctx, 'rank', start);
+    const change = join(itemPath(ctx, id), 'change.md');
+    let calls = 0;
+    const { catalogue } = fakeSteps({
+      close: (/** @type {any} */ step) => {
+        step.stage((/** @type {any} */ w) => {
+          stage(id)(w);
+          // The other writer ranks another item, and adds to change.md, after the staged view is made.
+          if (++calls === 1) {
+            writeFileSync(rank, others);
+            appendFileSync(change, '\nOther block.\n');
+          }
+        });
+        return 'success';
+      },
+    });
+    const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
+    assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' }, what);
+    assert.equal(stateOf(ctx, id).run, 'idle', what);
+    const chain = JSON.parse(readFileSync(rank, 'utf8'));
+    assert.ok(JSON.stringify(chain).includes(other), what);
+    assert.ok(readFileSync(change, 'utf8').includes('Other block.'), what);
+    if (stage === ranked) assert.ok(JSON.stringify(chain).includes(id), what);
+    else assert.ok(readFileSync(change, 'utf8').includes('Staged block.'), what);
+  }
+});
+
+test('box_commit_does_not_retry_after_its_own_write: when the store write fails with ECHANGED after it began to write the files, the box crashes and stages nothing again, so no commit holds a staged write twice (F-182)', async () => {
+  const q = JSON.stringify;
+  /** @type {Array<[string, (dir: string, flag: string) => string | null, boolean]>} */
+  const cases = [
+    // [what, the shell line that `git add` runs first (or none), the staged function changes change.md in the commit]
+    [
+      'another writer appends to change.md as git add starts (commitPaths)',
+      (dir, flag) =>
+        `if [ ! -e ${q(flag)} ] && grep -q 'Staged block' ${q(join(dir, 'change.md'))}; then touch ${q(flag)}; printf '\\nOther block.\\n' >> ${q(join(dir, 'change.md'))}; fi`,
+      false,
+    ],
+    [
+      'another writer appends to log.jsonl as git add starts (commitPaths)',
+      (dir, flag) =>
+        `if [ ! -e ${q(flag)} ] && grep -q 'Staged block' ${q(join(dir, 'change.md'))}; then touch ${q(flag)}; tail -n 1 ${q(join(dir, 'log.jsonl'))} >> ${q(join(dir, 'log.jsonl'))}; fi`,
+      false,
+    ],
+    ['a file changes after the store write read it, as it writes the files (writeLocked)', () => null, true],
+  ];
+  for (const [what, before, inCommit] of cases) {
+    const ctx = backlog({ 'story.yaml': storyFlow((flow) => delete flow.statuses.done.gate) });
+    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
+    await storeWrite(ctx, { message: 'a first block' }, (w) => w.change(id, 'First block.'));
+    const dir = itemPath(ctx, id);
+    const base = head(ctx);
+    let calls = 0;
+    const { catalogue } = fakeSteps({
+      close: (/** @type {any} */ step) => {
+        step.stage((/** @type {any} */ w) => {
+          w.change(id, 'Staged block.');
+          // The second call is the commit's: the file changes after the store write read it.
+          if (++calls === 2 && inCommit) appendFileSync(join(dir, 'change.md'), '\nOther block.\n');
+        });
+        return 'success';
+      },
+    });
+    const line = before(dir, join(mkTempDir('f182-flag-'), 'done'));
+    const run = () => runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+    const crash =
+      line === null ? await run() : await withEnv({ PATH: `${gitBefore('add', line)}:${process.env.PATH}` }, run);
+    assert.ok(crash instanceof FlowCrash, `${what}: ${crash}`);
+    assert.equal(crash.cause?.code, 'ECHANGED', what);
+    assert.equal(calls, 2, `${what}: the staged function ran for the view and one commit only`);
+    for (const { sha } of commitsSince(ctx, base)) {
+      const text = git(ctx.backlogDir, 'show', `${sha}:${itemDir(ctx, id).path}/change.md`);
+      assert.ok(text.split('Staged block.').length - 1 <= 1, `${what}: ${sha} holds the staged block once at most`);
+    }
+  }
+});
+
 test('changes, bases and counters survive every later box commit, and a staged state replaces only the fields it gives (F-143 D3)', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });
@@ -613,9 +863,9 @@ test("ctx.commit commits at once, before the box's commit, so the box's post-con
   assert.equal(wrote.subject, `${written.id}: implement wrote`);
   assert.deepEqual(wrote.trailers, ['Bl-Flow: story', 'Bl-Step: implement', 'Bl-Item: F-1']);
   assert.equal(box.subject, `${written.id}: implement success`);
-  // The same write staged into the box's commit is not seen by the post-condition.
+  // The same write staged into the box's commit is seen by the post-condition too (F-182).
   const staged = await implementWriting((step, fn) => step.stage(fn));
-  assert.equal(staged.commits[2].subject, `${staged.id}: implement failure`);
+  assert.equal(staged.commits[2].subject, `${staged.id}: implement success`);
 });
 
 // ---- repo contexts and the worktree snapshot (F-141 D6) ----
