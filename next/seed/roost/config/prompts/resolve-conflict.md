@@ -10,7 +10,7 @@ Item file: `{{path}}`
 
 `bl` left the merge in progress in each repo that has a conflict. For each such repo, the change
 document holds a block `## <box>: <repo>` with the files left to resolve. The block also lists
-the files that the repo's `bl.regenerate` stage regenerated, and each regenerate command that
+the files that the repo's `repo.regenerate` stage regenerated, and each regenerate command that
 failed, with its output. The change document keeps the blocks of earlier merges too, so the
 repo's newest block is the one of this merge. A repo has a conflict now only when
 `git -C <worktree> status` shows a merge in progress. In any other repo, the merge is already

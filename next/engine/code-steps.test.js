@@ -517,9 +517,9 @@ test('bl-next run on a loose story goes from prepare through an agent session an
     flows: { 'story.yaml': flow },
     catalogue: CATALOGUE,
     stages: [
-      "bl.pre-agent: 'true'",
-      "bl.test: { test: { unit: 'test -e b' } }",
-      `bl.change: ${JSON.stringify(fakeForge(mkTempDir('bl-forge-')))}`,
+      "repo.pre-agent: 'true'",
+      "repo.test: { test: { unit: 'test -e b' } }",
+      `repo.change: ${JSON.stringify(fakeForge(mkTempDir('bl-forge-')))}`,
     ],
     files: { 'config/prompts/work.md': 'Work {{item_id}}\n' },
   });
@@ -607,7 +607,7 @@ test('bl-next run starts a cleanup box on a story whose worktree is gone, and th
   const { ctx, id, origins, branch, root } = await prepareBacklog({
     flows: { 'story.yaml': flow },
     catalogue,
-    stages: ['bl.cleanup: none'],
+    stages: ['repo.cleanup: none'],
   });
   const result = await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });

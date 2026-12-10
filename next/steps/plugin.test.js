@@ -378,7 +378,7 @@ test("a raw name in a repo's stage is a fault at the repo entry's path, and a to
   const lines = faultLinesOf(
     [
       'repos:',
-      '  a: { plugin_registry: { stages: { bl.pre-agent: "x {{{repo}}}" } } }',
+      '  a: { plugin_registry: { stages: { repo.pre-agent: "x {{{repo}}}" } } }',
       '  b: {}',
       'plugin_registry: { predicates: { p: "test {{{args.0}}}" } }',
       '',
@@ -386,7 +386,7 @@ test("a raw name in a repo's stage is a fault at the repo entry's path, and a to
   );
   assert.deepEqual(lines, [
     `backlog.yaml: /plugin_registry/predicates/p: raw-name: ${raw('args.0')}`,
-    `backlog.yaml: /repos/a/plugin_registry/stages/bl.pre-agent: raw-name: ${raw('repo')}`,
+    `backlog.yaml: /repos/a/plugin_registry/stages/repo.pre-agent: raw-name: ${raw('repo')}`,
   ]);
 });
 

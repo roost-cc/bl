@@ -172,18 +172,18 @@ repos:
   utop:
     plugin_registry:
       stages:
-        bl.test:
+        repo.test:
           test:
             unit: go test ./...
             integration: go test -tags integration ./...
             merge: go test ./... && go test -tags integration ./...
-        bl.regenerate: [go-sum]
+        repo.regenerate: [go-sum]
 plugin_registry:
   stages:
     go-sum:
       regenerate: go mod tidy
       paths: [go.sum]
-    bl.change:
+    repo.change:
       change.open: gh pr create --repo utop-dev/{{repo}} --head {{branch}} --base {{base}} --title {{title}} --body {{body}}
       change.find: gh pr list --repo utop-dev/{{repo}} --head {{branch}} --state all --json number,url --limit 1
       change.describe: gh pr edit {{change.number}} --repo utop-dev/{{repo}} --body {{body}}
@@ -207,11 +207,11 @@ test("the uTop sample's plugin_registry, alerts.yaml and templates/en.yaml load,
   assert.equal(top.language, 'en');
   assert.deepEqual(Object.keys(top.plugin_registry.stages), [
     'go-sum',
-    'bl.change',
+    'repo.change',
     'bl.notify',
     ...Object.keys(BACKLOG_STAGES),
   ]);
-  assert.deepEqual(config.scope('utop').plugin_registry.stages['bl.regenerate'], ['go-sum']);
+  assert.deepEqual(config.scope('utop').plugin_registry.stages['repo.regenerate'], ['go-sum']);
   assert.deepEqual(config.celInputs, { predicates: { readme_mentions: 'grep -q {{args.0}} README.md' } });
   assert.deepEqual(config.file('alerts'), {
     gated: ['terminal'],

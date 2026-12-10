@@ -1,7 +1,7 @@
 /**
  * The `open_pr` step of `next/steps/open-pr.js` (F-143 D7, Decision A5), on
  * worktrees that the real `prepare` step cuts, with a bare `origin`, a
- * `pre-push` hook and `bl.change` commands that are shell scripts.
+ * `pre-push` hook and `repo.change` commands that are shell scripts.
  */
 
 import { test } from 'node:test';
@@ -48,7 +48,7 @@ const OPEN = [
 
 /**
  * A backlog whose story's worktrees are cut in each repo of `repos`, whose
- * `bl.change` runs `find.sh` and `open.sh` in `<root>`, and whose main
+ * `repo.change` runs `find.sh` and `open.sh` in `<root>`, and whose main
  * checkouts use the hooks of `<root>/hooks`: a `pre-push` hook that appends
  * `hook <remote> <url>` and its stdin to `<root>/calls`, writes 100 lines,
  * and exits 1 with an `Error:` line while `<root>/refuse` exists.
@@ -58,7 +58,7 @@ async function forgeBacklog(repos = ['web']) {
   const b = await prepareBacklog({
     repos,
     stages: [
-      "bl.change: { change.open: 'sh ../../../open.sh {{repo}} {{title}} {{body}}', change.find: 'sh ../../../find.sh {{repo}}', change.describe: 'true', change.close: 'true' }",
+      "repo.change: { change.open: 'sh ../../../open.sh {{repo}} {{title}} {{body}}', change.find: 'sh ../../../find.sh {{repo}}', change.describe: 'true', change.close: 'true' }",
     ],
   });
   writeFileSync(join(b.root, 'find.sh'), FIND);

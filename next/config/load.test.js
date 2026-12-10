@@ -571,26 +571,55 @@ test('a none kind: a CEL string that does not compile, or types to string, is a 
 
 test('each refused plugin_registry or language is one fault with its file and path (F-140 D2)', () => {
   const TOP = 'color_scheme: mocha\nlanguage: en\n';
+  const OLD = 'bl.';
   const additional = (at) => `${at}: additionalProperties: must NOT have additional properties`;
   const unknownStage = (at, name, close) =>
     `${additional(at)}: '${name}' is not a stage that bl calls.${close === '' ? '' : ` Did you mean ${close}?`}`;
   const rows = [
-    // An unknown bl. stage, at the top level and in a repo entry, names the closest stages (D-79, F-145 S-1901).
+    // An unknown name under a reserved prefix, at the top level and in a repo entry, names the closest
+    // stages (D-79, F-145 S-1901). An old bl. name finds its new name by its command key (F-205 D1).
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { bl.precheckout: none } }\n`,
-      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.precheckout', 'bl.precheckout', "'bl.pre-checkout'")],
+      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.precheckout', 'bl.precheckout', "'repo.pre-checkout'")],
     ],
     [
       `${TOP}repos: { utop: { plugin_registry: { stages: { bl.tests: none } } } }\n`,
-      [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/bl.tests', 'bl.tests', "'bl.test'")],
+      [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/bl.tests', 'bl.tests', "'repo.test'")],
+    ],
+    // The old name itself; OLD keeps it out of the rename check `rg 'bl\.test\b' next` (S-2068).
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { ${OLD}test: none } }\n`,
+      [unknownStage(`backlog.yaml: /plugin_registry/stages/${OLD}test`, `${OLD}test`, "'repo.test'")],
+    ],
+    [
+      `${TOP}repos: { utop: { plugin_registry: { stages: { repo.tests: none } } } }\n`,
+      [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/repo.tests', 'repo.tests', "'repo.test'")],
     ],
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { bl.lnit: none } }\n`,
-      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.lnit', 'bl.lnit', "'bl.lint'")],
+      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.lnit', 'bl.lnit', "'backlog.lint'")],
+    ],
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { backlog.lnit: none } }\n`,
+      [unknownStage('backlog.yaml: /plugin_registry/stages/backlog.lnit', 'backlog.lnit', "'backlog.lint'")],
     ],
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { bl.deploy: none } }\n`,
       [unknownStage('backlog.yaml: /plugin_registry/stages/bl.deploy', 'bl.deploy', '')],
+    ],
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { repo.deploy: none } }\n`,
+      [unknownStage('backlog.yaml: /plugin_registry/stages/repo.deploy', 'repo.deploy', '')],
+    ],
+    // A key under a reserved prefix is never a shared definition, even when it is an object (F-205 D1).
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { bl.x: { x: y } } }\n`,
+      [unknownStage('backlog.yaml: /plugin_registry/stages/bl.x', 'bl.x', '')],
+    ],
+    // A repo entry defines no backlog. stage (F-153 Decision A2).
+    [
+      `${TOP}repos: { utop: { plugin_registry: { stages: { backlog.lint: none } } } }\n`,
+      ['backlog.yaml: /repos/utop/plugin_registry/stages/backlog.lint: false schema: boolean schema is false'],
     ],
     // A key of plugin_registry other than the three sections.
     [
@@ -623,11 +652,11 @@ test('each refused plugin_registry or language is one fault with its file and pa
       `${TOP}repos: {}\nplugin_registry: { steps: { tag: { command: x, exit_codes: {}, shell: bash } } }\n`,
       [additional('backlog.yaml: /plugin_registry/steps/tag/shell')],
     ],
-    // bl.change is defined as a whole.
+    // repo.change is defined as a whole.
     [
-      `${TOP}repos: {}\nplugin_registry: { stages: { bl.change: { change.open: x, change.find: x, change.describe: x } } }\n`,
+      `${TOP}repos: {}\nplugin_registry: { stages: { repo.change: { change.open: x, change.find: x, change.describe: x } } }\n`,
       [
-        "backlog.yaml: /plugin_registry/stages/bl.change/change.close: required: must have required property 'change.close'",
+        "backlog.yaml: /plugin_registry/stages/repo.change/change.close: required: must have required property 'change.close'",
       ],
     ],
     // A missing language.
@@ -697,21 +726,21 @@ function rawBacklog(/** @type {string} */ text) {
   return dirs;
 }
 
-test('bl.format and bl.lint are required at the top level, and refused in a repo entry (F-153 Decision A2)', () => {
+test('backlog.format and backlog.lint are required at the top level, and refused in a repo entry (F-153 Decision A2)', () => {
   const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ${WORKTREES}\ntime_zone: ${TOP_LEVEL_KEYS.time_zone}\n`;
   const required = (at, key) => `backlog.yaml: ${at}/${key}: required: must have required property '${key}'`;
   const rows = [
     [`${TOP}repos: {}\n`, [required('', 'plugin_registry')]],
     [`${TOP}repos: {}\nplugin_registry: { steps: {} }\n`, [required('/plugin_registry', 'stages')]],
     [
-      `${TOP}repos: {}\nplugin_registry: { stages: { bl.lint: none } }\n`,
-      [required('/plugin_registry/stages', 'bl.format')],
+      `${TOP}repos: {}\nplugin_registry: { stages: { backlog.lint: none } }\n`,
+      [required('/plugin_registry/stages', 'backlog.format')],
     ],
     [
-      `${TOP}repos: {}\nplugin_registry: { stages: { bl.format: none } }\n`,
-      [required('/plugin_registry/stages', 'bl.lint')],
+      `${TOP}repos: {}\nplugin_registry: { stages: { backlog.format: none } }\n`,
+      [required('/plugin_registry/stages', 'backlog.lint')],
     ],
-    ...['bl.format', 'bl.lint'].map((stage) => [
+    ...['backlog.format', 'backlog.lint'].map((stage) => [
       withRequiredKeys(`${TOP}repos: { utop: { plugin_registry: { stages: { ${stage}: none } } } }\n`),
       [`backlog.yaml: /repos/utop/plugin_registry/stages/${stage}: false schema: boolean schema is false`],
     ]),
@@ -720,7 +749,7 @@ test('bl.format and bl.lint are required at the top level, and refused in a repo
   // Each stage is `none` or a command (steps.md, "Backlog Markdown", D-80).
   for (const stages of [
     BACKLOG_STAGES,
-    { 'bl.format': 'prettier --write {{path}}', 'bl.lint': 'markdownlint {{path}}' },
+    { 'backlog.format': 'prettier --write {{path}}', 'backlog.lint': 'markdownlint {{path}}' },
   ]) {
     const text = `${TOP}repos: {}\nplugin_registry: { stages: ${JSON.stringify(stages)} }\n`;
     assert.deepEqual(load(rawBacklog(text)).scope(null).plugin_registry.stages, stages, text);

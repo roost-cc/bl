@@ -7,7 +7,7 @@
  * terminal, outside the flow process: a suspended flow process may hold the
  * item lock meanwhile. The session is the box's `wait` step `with`: its
  * `agents`, `prompt` and `schema` (Decision A1), after the overrides
- * (`applyOverrides`). It runs `bl.pre-agent`, finds the kept session or the
+ * (`applyOverrides`). It runs `repo.pre-agent`, finds the kept session or the
  * first entry with capacity, runs in a session directory (`inSessionDir`),
  * renders the prompt for the profile, and runs the agent as the `agent` step
  * does, through the same functions (`steps/agent.js`). `inSessionDir` removes

@@ -6,7 +6,7 @@ import { itemDir } from '../../store/items.js';
 import { createItems, engineBacklog } from '../helpers/engine-backlog.js';
 import { withOrigin } from '../helpers/git.js';
 
-const ctx = engineBacklog({}, 'repos: {}\nplugin_registry: { stages: { bl.format: none, bl.lint: none } }\n');
+const ctx = engineBacklog({}, 'repos: {}\nplugin_registry: { stages: { backlog.format: none, backlog.lint: none } }\n');
 const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
 withOrigin(ctx.backlogDir);
 appendFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'index.md'), '\nAn edit.\n');

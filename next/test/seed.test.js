@@ -423,7 +423,7 @@ test('a real conflict, resolved as the prompts say or with a new message, is the
   assert.ok(includedBy('operator-session.md').has('commit'));
 
   for (const how of ['as the prompts say', 'with a new message']) {
-    const b = await prepareBacklog({ stages: ["bl.regenerate: { regenerate: 'true', paths: ['*.lock'] }"] });
+    const b = await prepareBacklog({ stages: ["repo.regenerate: { regenerate: 'true', paths: ['*.lock'] }"] });
     assert.equal(await prepare.run(b.stepOf(b.id, 'prepare'), null), 'success');
     const wt = b.worktree('web');
     commitFile(wt, 'a', 'ours\n', 'ours on the branch');

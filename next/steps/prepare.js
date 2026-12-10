@@ -20,7 +20,7 @@
  *    did not end left it locked (`UNFINISHED`): then it removes it first;
  * 4. else adds that worktree with no files, locked, on the branch when it
  *    exists and on a new branch from the base tip when not, and runs
- *    `bl.pre-checkout`, `git checkout` and `bl.post-checkout` in it.
+ *    `repo.pre-checkout`, `git checkout` and `repo.post-checkout` in it.
  *
  * Then it commits `bases`, repo name → base, in the item's `state.json` at
  * once (`commitState`), and only then unlocks the worktrees it added, so a
@@ -245,9 +245,9 @@ async function prepareRepo(ctx, context, added) {
   }
   entry.added = true;
   const contexts = [context];
-  await runStageOrCrash(ctx, 'bl.pre-checkout', 'pre-checkout', contexts);
+  await runStageOrCrash(ctx, 'repo.pre-checkout', 'pre-checkout', contexts);
   gitIn(repo, worktree_path, ['checkout']);
-  await runStageOrCrash(ctx, 'bl.post-checkout', 'post-checkout', contexts);
+  await runStageOrCrash(ctx, 'repo.post-checkout', 'post-checkout', contexts);
 }
 
 /**
@@ -355,7 +355,7 @@ function isRepoTop(repo_path) {
 /** @type {Step} */
 export const prepare = Object.freeze({
   outcomes: Object.freeze(/** @type {const} */ (['success'])),
-  stages: Object.freeze(['bl.pre-checkout', 'bl.post-checkout']),
+  stages: Object.freeze(['repo.pre-checkout', 'repo.post-checkout']),
   // A box with no with: gets null (flow-set.js).
   with: {
     type: ['object', 'null'],

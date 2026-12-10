@@ -42,15 +42,15 @@ function originRepo(root, name) {
  * a repo entry for each name of `repos`: a repo of `originRepo` at
  * `<root>/<name>`, and for each name of `plain` a directory that is no git
  * repo. The entries of the names of `deployable` set `deployable: true`, and
- * the others `false`. `bl.pre-checkout` and `bl.post-checkout` append
+ * the others `false`. `repo.pre-checkout` and `repo.post-checkout` append
  * `pre <repo> files|empty` and `post <repo> files|empty` to `log`, by whether
- * the worktree holds the file `a`; `bl.post-checkout` fails with the note
+ * the worktree holds the file `a`; `repo.post-checkout` fails with the note
  * `post-checkout failed` while the file `<root>/fail` exists. The backlog
  * has `stories` stories (one by default) whose `repos` attribute is `story`
  * (`repos` by default). They are loose, or, when `feature` is given, the
  * children of one feature whose `repos` attribute is `feature` (F-184 D4).
  * Each line of `stages` is one more stage under
- * `plugin_registry.stages`, for example `bl.test: { test: { unit: none } }`.
+ * `plugin_registry.stages`, for example `repo.test: { test: { unit: none } }`.
  * Each line of `sections` is one section of the story type, for example
  * `{ name: Deferred, initial: None. }`.
  *
@@ -91,8 +91,8 @@ export async function prepareBacklog({
     ),
     'plugin_registry:',
     '  stages:',
-    `    bl.pre-checkout: '${files('pre')}'`,
-    `    bl.post-checkout: '${files('post')}; test ! -e ${join(root, 'fail')} || { echo post-checkout failed >&2; exit 1; }'`,
+    `    repo.pre-checkout: '${files('pre')}'`,
+    `    repo.post-checkout: '${files('post')}; test ! -e ${join(root, 'fail')} || { echo post-checkout failed >&2; exit 1; }'`,
     ...stages.map((line) => `    ${line}`),
     '',
   ].join('\n');

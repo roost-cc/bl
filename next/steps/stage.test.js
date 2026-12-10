@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
-import { ConfigurationFaults } from '../config/check.js';
+import { ConfigurationFaults, stageKey } from '../config/check.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { record } from '../store/record.js';
 import { fixture, load } from '../test/helpers/config-fixture.js';
@@ -32,16 +32,16 @@ const REGISTRY = [
   '  utop:',
   '    plugin_registry:',
   '      stages:',
-  '        bl.regenerate: [go-sum]',
-  '  quiet: { plugin_registry: { stages: { bl.regenerate: none } } }',
-  '  inline: { plugin_registry: { stages: { bl.regenerate: { regenerate: make sum, paths: [sum] } } } }',
-  '  both: { plugin_registry: { stages: { bl.regenerate: [npm-lock, go-sum] } } }',
-  '  typo: { plugin_registry: { stages: { bl.regenerate: [go-summ] } } }',
+  '        repo.regenerate: [go-sum]',
+  '  quiet: { plugin_registry: { stages: { repo.regenerate: none } } }',
+  '  inline: { plugin_registry: { stages: { repo.regenerate: { regenerate: make sum, paths: [sum] } } } }',
+  '  both: { plugin_registry: { stages: { repo.regenerate: [npm-lock, go-sum] } } }',
+  '  typo: { plugin_registry: { stages: { repo.regenerate: [go-summ] } } }',
   'plugin_registry:',
   '  stages:',
   '    go-sum: { regenerate: go mod tidy, paths: [go.sum] }',
   '    npm-lock: { regenerate: npm install --package-lock-only, paths: [package-lock.json] }',
-  '    bl.post-checkout: npm ci',
+  '    repo.post-checkout: npm ci',
   '',
 ].join('\n');
 
@@ -52,30 +52,30 @@ const NPM_LOCK = { regenerate: 'npm install --package-lock-only', paths: ['packa
 
 test('stageDefinitions gives a list by its shared definitions in order, none as [], and an inline definition as one', () => {
   const c = config();
-  assert.deepEqual(stageDefinitions(c, 'utop', 'bl.regenerate'), [GO_SUM]);
-  assert.deepEqual(stageDefinitions(c, 'quiet', 'bl.regenerate'), []);
-  assert.deepEqual(stageDefinitions(c, 'inline', 'bl.regenerate'), [{ regenerate: 'make sum', paths: ['sum'] }]);
-  assert.deepEqual(stageDefinitions(c, 'both', 'bl.regenerate'), [NPM_LOCK, GO_SUM]);
-  assert.deepEqual(stageDefinitions(c, 'utop', 'bl.post-checkout'), [{ 'post-checkout': 'npm ci' }]);
+  assert.deepEqual(stageDefinitions(c, 'utop', 'repo.regenerate'), [GO_SUM]);
+  assert.deepEqual(stageDefinitions(c, 'quiet', 'repo.regenerate'), []);
+  assert.deepEqual(stageDefinitions(c, 'inline', 'repo.regenerate'), [{ regenerate: 'make sum', paths: ['sum'] }]);
+  assert.deepEqual(stageDefinitions(c, 'both', 'repo.regenerate'), [NPM_LOCK, GO_SUM]);
+  assert.deepEqual(stageDefinitions(c, 'utop', 'repo.post-checkout'), [{ 'post-checkout': 'npm ci' }]);
 });
 
 test('a stage with no definition at the top level or the repo entry throws an error that names the repo and the stage', () => {
   const c = config();
-  assert.throws(() => stageDefinitions(c, 'utop', 'bl.cleanup'), {
-    message: /^repo 'utop' has no definition for the stage 'bl\.cleanup'/,
+  assert.throws(() => stageDefinitions(c, 'utop', 'repo.cleanup'), {
+    message: /^repo 'utop' has no definition for the stage 'repo\.cleanup'/,
   });
-  assert.throws(() => stageDefinitions(c, 'gone', 'bl.regenerate'), { message: /^repo 'gone' .*'bl\.regenerate'/ });
-  assert.throws(() => stageDefinitions(c, 'typo', 'bl.regenerate'), {
-    message: "repo 'typo' stage 'bl.regenerate' names 'go-summ', which is not a shared definition",
+  assert.throws(() => stageDefinitions(c, 'gone', 'repo.regenerate'), { message: /^repo 'gone' .*'repo\.regenerate'/ });
+  assert.throws(() => stageDefinitions(c, 'typo', 'repo.regenerate'), {
+    message: "repo 'typo' stage 'repo.regenerate' names 'go-summ', which is not a shared definition",
   });
   const numeric = load(
     fixture({
       'backlog/backlog.yaml':
-        'color_scheme: mocha\nlanguage: en\nrepos: { r: {} }\nplugin_registry: { stages: { bl.cleanup: { cleanup: 42 } } }\n',
+        'color_scheme: mocha\nlanguage: en\nrepos: { r: {} }\nplugin_registry: { stages: { repo.cleanup: { cleanup: 42 } } }\n',
     }),
   );
-  assert.throws(() => stageDefinitions(numeric, 'r', 'bl.cleanup'), {
-    message: "repo 'r' stage 'bl.cleanup' has no command under 'cleanup' in 'bl.cleanup'",
+  assert.throws(() => stageDefinitions(numeric, 'r', 'repo.cleanup'), {
+    message: "repo 'r' stage 'repo.cleanup' has no command under 'cleanup' in 'repo.cleanup'",
   });
 });
 
@@ -87,8 +87,8 @@ test("stageGroup gives a group stage's map of commands, a repo's own over the to
       'backlog/backlog.yaml': [
         'color_scheme: mocha',
         'language: en',
-        `repos: { top: {}, own: { plugin_registry: { stages: { bl.change: ${group('own-find')} } } } }`,
-        `plugin_registry: { stages: { bl.change: ${group('top-find')} } }`,
+        `repos: { top: {}, own: { plugin_registry: { stages: { repo.change: ${group('own-find')} } } } }`,
+        `plugin_registry: { stages: { repo.change: ${group('top-find')} } }`,
         '',
       ].join('\n'),
     }),
@@ -99,10 +99,10 @@ test("stageGroup gives a group stage's map of commands, a repo's own over the to
     'change.describe': 'describe',
     'change.close': 'close',
   });
-  assert.deepEqual(stageGroup(c, 'top', 'bl.change'), commands('top-find'));
-  assert.deepEqual(stageGroup(c, 'own', 'bl.change'), commands('own-find'));
-  assert.throws(() => stageGroup(config(), 'utop', 'bl.change'), {
-    message: /^repo 'utop' has no definition for the stage 'bl\.change'/,
+  assert.deepEqual(stageGroup(c, 'top', 'repo.change'), commands('top-find'));
+  assert.deepEqual(stageGroup(c, 'own', 'repo.change'), commands('own-find'));
+  assert.throws(() => stageGroup(config(), 'utop', 'repo.change'), {
+    message: /^repo 'utop' has no definition for the stage 'repo\.change'/,
   });
 });
 
@@ -114,19 +114,19 @@ function stageFaultLines(tail) {
 }
 
 test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
-  const single = ['bl.pre-checkout', 'bl.post-checkout', 'bl.pre-agent', 'bl.regenerate', 'bl.cleanup'];
-  // Each bad command under the stage's key: missing, a number, an object; bl.test needs a map of commands.
+  const single = ['repo.pre-checkout', 'repo.post-checkout', 'repo.pre-agent', 'repo.regenerate', 'repo.cleanup'];
+  // Each bad command under the stage's key: missing, a number, an object; repo.test needs a map of commands.
   const bad = [
     ...single.flatMap((stage) =>
-      ['{}', '{ x: 1 }', `{ ${stage.slice(3)}: 42 }`, `{ ${stage.slice(3)}: { a: b } }`].map((d) => [stage, d]),
+      ['{}', '{ x: 1 }', `{ ${stageKey(stage)}: 42 }`, `{ ${stageKey(stage)}: { a: b } }`].map((d) => [stage, d]),
     ),
-    ['bl.test', '{}'],
-    ['bl.test', '{ test: npm test }'],
-    ['bl.test', '{ test: { unit: 42 } }'],
+    ['repo.test', '{}'],
+    ['repo.test', '{ test: npm test }'],
+    ['repo.test', '{ test: { unit: 42 } }'],
   ];
   for (const [stage, definition] of bad) {
-    const key = stage.slice(3);
-    const what = stage === 'bl.test' ? 'map of scope to command' : 'command';
+    const key = stageKey(stage);
+    const what = stage === 'repo.test' ? 'map of scope to command' : 'command';
     const message = (name) => `stage: stage '${stage}' has no ${what} under '${key}' in '${name}'`;
     // An inline and a shared definition, at the top level and in a repo entry.
     const cases = [
@@ -160,36 +160,54 @@ test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
     }
   }
   // A list that names no shared definition is a fault at its entry.
-  assert.deepEqual(stageFaultLines('repos: {}\nplugin_registry: { stages: { bl.cleanup: [gone] } }\n'), [
-    "backlog.yaml: /plugin_registry/stages/bl.cleanup/0: stage: stage 'bl.cleanup' names 'gone', which is not a shared definition",
+  assert.deepEqual(stageFaultLines('repos: {}\nplugin_registry: { stages: { repo.cleanup: [gone] } }\n'), [
+    "backlog.yaml: /plugin_registry/stages/repo.cleanup/0: stage: stage 'repo.cleanup' names 'gone', which is not a shared definition",
   ]);
-  // bl.format comes from the schema's Stage entries too (F-153 D1).
-  assert.deepEqual(stageFaultLines('repos: {}\nplugin_registry: { stages: { bl.format: [gone], bl.lint: none } }\n'), [
-    "backlog.yaml: /plugin_registry/stages/bl.format/0: stage: stage 'bl.format' names 'gone', which is not a shared definition",
-  ]);
+  // A list that names a stage under a reserved prefix is a fault, though the stage is defined (F-205 D1).
+  for (const named of ['repo.cleanup', 'backlog.lint']) {
+    assert.deepEqual(
+      stageFaultLines(
+        `repos: {}\nplugin_registry: { stages: { repo.regenerate: [${named}], repo.cleanup: none, backlog.lint: none } }\n`,
+      ),
+      [
+        `backlog.yaml: /plugin_registry/stages/repo.regenerate/0: stage: stage 'repo.regenerate' names '${named}', which is not a shared definition`,
+      ],
+      named,
+    );
+  }
+  // backlog.format comes from the schema's Stage entries too (F-153 D1).
+  assert.deepEqual(
+    stageFaultLines('repos: {}\nplugin_registry: { stages: { backlog.format: [gone], backlog.lint: none } }\n'),
+    [
+      "backlog.yaml: /plugin_registry/stages/backlog.format/0: stage: stage 'backlog.format' names 'gone', which is not a shared definition",
+    ],
+  );
   // A top-level fault is reported once, though each repo scope holds it.
-  assert.equal(stageFaultLines('repos: { a: {}, b: {} }\nplugin_registry: { stages: { bl.cleanup: {} } }\n').length, 1);
-  // The uTop sample's stages, none, an inline command and bl.test's map of commands give none.
+  assert.equal(
+    stageFaultLines('repos: { a: {}, b: {} }\nplugin_registry: { stages: { repo.cleanup: {} } }\n').length,
+    1,
+  );
+  // The uTop sample's stages, none, an inline command and repo.test's map of commands give none.
   assert.deepEqual(stageFaultLines(`${REGISTRY.replace(/^ {2}typo:.*\n/m, '')}`), []);
   assert.deepEqual(
-    stageFaultLines('repos: {}\nplugin_registry: { stages: { bl.test: { test: { unit: npm test, int: none } } } }\n'),
+    stageFaultLines('repos: {}\nplugin_registry: { stages: { repo.test: { test: { unit: npm test, int: none } } } }\n'),
     [],
   );
 });
 
 test('special_stage_kinds_come_from_the_schema', () => {
-  // Each bl. stage that the schema defines as a Stage is checked; bl.change and bl.notify are not.
+  // Each named stage that the schema defines as a Stage is checked; repo.change and bl.notify are not.
   const stages = Object.entries(BACKLOG_SCHEMA.$defs.Stages.properties);
   const single = stages.filter(([, schema]) => schema.$ref === '#/$defs/Stage').map(([stage]) => stage);
   assert.deepEqual(
     stages.map(([stage]) => stage).filter((stage) => !single.includes(stage)),
-    ['bl.change', 'bl.notify'],
+    ['repo.change', 'bl.notify'],
   );
   for (const stage of single) {
     assert.equal(stageFaultLines(`repos: {}\nplugin_registry: { stages: { ${stage}: {} } }\n`).length, 1, stage);
   }
   const special = [
-    'bl.change: { change.open: a, change.find: b, change.describe: c, change.close: d }',
+    'repo.change: { change.open: a, change.find: b, change.describe: c, change.close: d }',
     'bl.notify: { terminal: echo }',
   ];
   for (const definition of special) {
@@ -218,9 +236,9 @@ test('stageUseFaults names the stage, the step and the repo of each stage a repo
         'color_scheme: mocha',
         'language: en',
         'repos:',
-        '  quiet: { plugin_registry: { stages: { bl.pre-checkout: none, bl.regenerate: none } } }',
+        '  quiet: { plugin_registry: { stages: { repo.pre-checkout: none, repo.regenerate: none } } }',
         '  bare: {}',
-        'plugin_registry: { stages: { bl.post-checkout: npm ci } }',
+        'plugin_registry: { stages: { repo.post-checkout: npm ci } }',
         '',
       ].join('\n'),
     }),
@@ -231,15 +249,15 @@ test('stageUseFaults names the stage, the step and the repo of each stage a repo
     );
   const fault = (step, stage, repo) =>
     `/steps/${step}: stage: the step '${step}' calls the stage '${stage}', and the repo '${repo}' has no definition for it (a command, or none)`;
-  // prepare: bl.post-checkout comes from the top level; quiet defines bl.pre-checkout as none, bare not at all.
-  assert.deepEqual(faults(['prepare']), [fault('prepare', 'bl.pre-checkout', 'bare')]);
-  assert.deepEqual(faults(['join']), [fault('join', 'bl.regenerate', 'bare')]);
+  // prepare: repo.post-checkout comes from the top level; quiet defines repo.pre-checkout as none, bare not at all.
+  assert.deepEqual(faults(['prepare']), [fault('prepare', 'repo.pre-checkout', 'bare')]);
+  assert.deepEqual(faults(['join']), [fault('join', 'repo.regenerate', 'bare')]);
   assert.deepEqual(faults(['cleanup']), [
-    fault('cleanup', 'bl.cleanup', 'quiet'),
-    fault('cleanup', 'bl.cleanup', 'bare'),
+    fault('cleanup', 'repo.cleanup', 'quiet'),
+    fault('cleanup', 'repo.cleanup', 'bare'),
   ]);
   // A step with no stages, a return node and a box run twice (the same source) give no fault of their own.
-  assert.deepEqual(faults(['succeed', null, 'join', 'join']), [fault('join', 'bl.regenerate', 'bare')]);
+  assert.deepEqual(faults(['succeed', null, 'join', 'join']), [fault('join', 'repo.regenerate', 'bare')]);
 });
 
 /** The functions of `stage.js` that read a repo's stage definition (`definedStages`). */
@@ -247,7 +265,7 @@ const STAGE_READERS = /\b(stageDefinitions|stageGroup|runStageOrCrash|runStage)\
 
 /**
  * The stages that the module `file` and the modules it imports pass to a reader of
- * `STAGE_READERS`; a call with no `'bl.…'` literal gives `?`. The scan does not go into
+ * `STAGE_READERS`; a call with no `'repo.…'` or `'backlog.…'` literal gives `?`. The scan does not go into
  * `stage.js`, nor into another step's module: a step that imports one (`wait` reads the
  * `agent` step's `with` schema) does not run it.
  * @param {string} file  absolute
@@ -261,7 +279,8 @@ function calledStages(file, stepModules, seen = new Set()) {
   if (seen.size > 0 && stepModules.has(file)) return stages;
   seen.add(file);
   const text = readFileSync(file, 'utf8');
-  for (const [, , args] of text.matchAll(STAGE_READERS)) stages.add(/'(bl\.[a-z.-]+)'/.exec(args)?.[1] ?? '?');
+  for (const [, , args] of text.matchAll(STAGE_READERS))
+    stages.add(/'((?:repo|backlog)\.[a-z.-]+)'/.exec(args)?.[1] ?? '?');
   for (const [, specifier] of text.matchAll(/from '(\.{1,2}\/[^']+)'/g)) {
     for (const stage of calledStages(resolve(dirname(file), specifier), stepModules, seen)) stages.add(stage);
   }
@@ -294,12 +313,12 @@ test("the stage scan sees a reader call with a literal and one with none, in imp
   const dir = mkTempDir('stage-scan-');
   writeFileSync(
     join(dir, 'a.js'),
-    "import { b } from './b.js';\nimport { s } from './s.js';\nrunStageOrCrash(ctx, 'bl.pre-agent', 'pre-agent', r);\n",
+    "import { b } from './b.js';\nimport { s } from './s.js';\nrunStageOrCrash(ctx, 'repo.pre-agent', 'pre-agent', r);\n",
   );
   writeFileSync(join(dir, 'b.js'), 'stageDefinitions(\n  config,\n  repo,\n  stage,\n);\n');
-  writeFileSync(join(dir, 's.js'), "stageGroup(config, repo, 'bl.change');\n");
+  writeFileSync(join(dir, 's.js'), "stageGroup(config, repo, 'repo.change');\n");
   const stepModules = new Set([join(dir, 'a.js'), join(dir, 's.js')]);
-  assert.deepEqual([...calledStages(join(dir, 'a.js'), stepModules)].sort(), ['?', 'bl.pre-agent']);
+  assert.deepEqual([...calledStages(join(dir, 'a.js'), stepModules)].sort(), ['?', 'repo.pre-agent']);
 });
 
 /**
@@ -318,7 +337,7 @@ function repoContext(root, name) {
 }
 
 /**
- * A backlog whose repos `a` and `b` run `bl.post-checkout`: `a` two shared
+ * A backlog whose repos `a` and `b` run `repo.post-checkout`: `a` two shared
  * definitions, `b` its own inline command. Each appends a line to `log` with
  * its working directory and the view's names; `two` fails in a worktree that
  * holds a file `fail`.
@@ -329,13 +348,13 @@ async function stageContext() {
   const line = (tag) => `echo ${tag} "$PWD" {{repo}} {{worktree_path}} {{branch}} {{base}} {{change.number}} >> ${log}`;
   const yaml = [
     'repos:',
-    `  b: { plugin_registry: { stages: { bl.post-checkout: '${line('inline')}' } } }`,
+    `  b: { plugin_registry: { stages: { repo.post-checkout: '${line('inline')}' } } }`,
     '  a: {}',
     'plugin_registry:',
     '  stages:',
     `    one: { post-checkout: '${line('one')}' }`,
     `    two: { post-checkout: '${line('two')}; test ! -e fail || { echo "two failed in {{repo}}" >&2; exit 1; }' }`,
-    '    bl.post-checkout: [one, two]',
+    '    repo.post-checkout: [one, two]',
     '',
   ].join('\n');
   const ctx = engineBacklog({}, yaml);
@@ -373,7 +392,7 @@ test("failure_summary_keeps_stream_boundary: stdout's last line and stderr's fir
 test('runStage runs each definition in each worktree in order, with the repo context and change filled', async () => {
   const { ctx, repos, log } = await stageContext();
   const [a, b] = repos;
-  assert.deepEqual(await runStage(ctx, 'bl.post-checkout', 'post-checkout', repos), { outcome: 'success' });
+  assert.deepEqual(await runStage(ctx, 'repo.post-checkout', 'post-checkout', repos), { outcome: 'success' });
   const at = (tag, r, number) =>
     `${tag} ${r.worktree_path} ${r.repo} ${r.worktree_path} f1 main${number === undefined ? '' : ` ${number}`}`;
   assert.deepEqual(readFileSync(log, 'utf8').split('\n'), [at('one', a, 12), at('two', a, 12), at('inline', b), '']);
@@ -383,7 +402,7 @@ test('runStage stops at the first failure and gives its repo and the note', asyn
   const { ctx, repos, log } = await stageContext();
   const [a] = repos;
   writeFileSync(join(a.worktree_path, 'fail'), '');
-  assert.deepEqual(await runStage(ctx, 'bl.post-checkout', 'post-checkout', repos), {
+  assert.deepEqual(await runStage(ctx, 'repo.post-checkout', 'post-checkout', repos), {
     outcome: 'failure',
     repo: 'a',
     note: 'two failed in a',
@@ -397,7 +416,7 @@ test('runStage stops at the first failure and gives its repo and the note', asyn
 });
 
 /**
- * A backlog whose top-level `bl.format` is `format` and `bl.lint` is `lint`,
+ * A backlog whose top-level `backlog.format` is `format` and `backlog.lint` is `lint`,
  * with a log file outside it that the commands append to.
  * @param {string} format
  * @param {string} lint
@@ -409,8 +428,8 @@ function backlogStageContext(format, lint, shared = '') {
     'repos: {}',
     'plugin_registry:',
     '  stages:',
-    `    bl.format: ${format}`,
-    `    bl.lint: ${lint}`,
+    `    backlog.format: ${format}`,
+    `    backlog.lint: ${lint}`,
     shared,
   ].join('\n');
   return { ctx: engineBacklog({}, yaml.replaceAll('LOG', log)), log };
@@ -419,9 +438,9 @@ function backlogStageContext(format, lint, shared = '') {
 test('runBacklogStage runs the top-level stage once per file, in the backlog root, with {{path}} set', async () => {
   const { ctx, log } = backlogStageContext(`'echo format "$PWD" {{path}} >> LOG'`, 'none');
   const files = ['docs/a b.md', 'roadmap.md'];
-  assert.deepEqual(await runBacklogStage(ctx, 'bl.format', files), [
-    { stage: 'bl.format', path: 'docs/a b.md', status: 0, note: null },
-    { stage: 'bl.format', path: 'roadmap.md', status: 0, note: null },
+  assert.deepEqual(await runBacklogStage(ctx, 'backlog.format', files), [
+    { stage: 'backlog.format', path: 'docs/a b.md', status: 0, note: null },
+    { stage: 'backlog.format', path: 'roadmap.md', status: 0, note: null },
   ]);
   assert.equal(
     readFileSync(log, 'utf8'),
@@ -431,7 +450,7 @@ test('runBacklogStage runs the top-level stage once per file, in the backlog roo
 
 test('runBacklogStage runs nothing for none', async () => {
   const { ctx, log } = backlogStageContext('none', 'none');
-  assert.deepEqual(await runBacklogStage(ctx, 'bl.lint', ['roadmap.md']), []);
+  assert.deepEqual(await runBacklogStage(ctx, 'backlog.lint', ['roadmap.md']), []);
   assert.throws(() => readFileSync(log), { code: 'ENOENT' });
 });
 
@@ -441,24 +460,24 @@ test('runBacklogStage runs each shared definition of a list; the worst status an
     `    hard: { lint: 'echo hard {{path}} >> LOG; test {{path}} != bad.md || { echo hard fails >&2; exit 3; }' }`,
   ].join('\n');
   const { ctx, log } = backlogStageContext('none', '[soft, hard]', shared);
-  assert.deepEqual(await runBacklogStage(ctx, 'bl.lint', ['good.md', 'bad.md']), [
-    { stage: 'bl.lint', path: 'good.md', status: 1, note: 'soft warns' },
-    { stage: 'bl.lint', path: 'bad.md', status: 3, note: 'hard fails' },
+  assert.deepEqual(await runBacklogStage(ctx, 'backlog.lint', ['good.md', 'bad.md']), [
+    { stage: 'backlog.lint', path: 'good.md', status: 1, note: 'soft warns' },
+    { stage: 'backlog.lint', path: 'bad.md', status: 3, note: 'hard fails' },
   ]);
   assert.equal(readFileSync(log, 'utf8'), 'soft good.md\nhard good.md\nsoft bad.md\nhard bad.md\n');
 });
 
 test('runBacklogStage gives a non-zero exit with its note, and goes on to the next file', async () => {
   const { ctx } = backlogStageContext(`'echo {{path}} is not formatted >&2; exit 2'`, 'none');
-  assert.deepEqual(await runBacklogStage(ctx, 'bl.format', ['a.md', 'b.md']), [
-    { stage: 'bl.format', path: 'a.md', status: 2, note: 'a.md is not formatted' },
-    { stage: 'bl.format', path: 'b.md', status: 2, note: 'b.md is not formatted' },
+  assert.deepEqual(await runBacklogStage(ctx, 'backlog.format', ['a.md', 'b.md']), [
+    { stage: 'backlog.format', path: 'a.md', status: 2, note: 'a.md is not formatted' },
+    { stage: 'backlog.format', path: 'b.md', status: 2, note: 'b.md is not formatted' },
   ]);
 });
 
 test('runBacklogStage gives a command that is not found as a result with status 127 and its stderr line', async () => {
   const { ctx } = backlogStageContext('none', 'no-such-linter-xyz {{path}}');
-  const [result, ...rest] = await runBacklogStage(ctx, 'bl.lint', ['a.md', 'b.md']);
+  const [result, ...rest] = await runBacklogStage(ctx, 'backlog.lint', ['a.md', 'b.md']);
   assert.equal(rest.length, 1);
   assert.equal(result.status, 127);
   assert.match(/** @type {string} */ (result.note), /no-such-linter-xyz.*not found/);

@@ -30,10 +30,10 @@ const CATALOGUE = Object.freeze({ ...BL_CHILD_STEPS, run_children: STEPS.run_chi
 
 /** The stages of the repo `web`: unit tests that pass, and no regenerate or cleanup command. */
 const STAGES = [
-  "bl.pre-agent: 'true'",
-  "bl.test: { test: { unit: 'true' } }",
-  'bl.regenerate: none',
-  'bl.cleanup: none',
+  "repo.pre-agent: 'true'",
+  "repo.test: { test: { unit: 'true' } }",
+  'repo.regenerate: none',
+  'repo.cleanup: none',
 ];
 
 /** The story's sections that its implement box reads: the step gate's and the post-condition's. */

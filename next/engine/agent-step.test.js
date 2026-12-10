@@ -194,14 +194,14 @@ test('choices given in the box reach the prompt', async () => {
 });
 
 /**
- * Two repo contexts in the unit directory `unit` whose `bl.pre-agent` appends `pre <repo> <working
+ * Two repo contexts in the unit directory `unit` whose `repo.pre-agent` appends `pre <repo> <working
  * directory>` to `log`, and fails in a worktree that holds a file `fail`; a replay session appends
  * `session <working directory>` to the same log.
  */
 async function preAgentTask() {
   const log = join(mkTempDir('bl-agent-log-'), 'log');
   const command = `echo pre {{repo}} "$PWD" >> ${log}; test ! -e fail || { echo "no tools in {{repo}}" >&2; exit 1; }`;
-  const backlogYaml = `repos: { a: {}, b: {} }\nplugin_registry: { stages: { bl.pre-agent: '${command}' } }\n`;
+  const backlogYaml = `repos: { a: {}, b: {} }\nplugin_registry: { stages: { repo.pre-agent: '${command}' } }\n`;
   const { ctx, id } = await task(undefined, { backlogYaml });
   const unit = mkTempDir('bl-unit-');
   const repos = [tempRepo('a', unit), tempRepo('b', unit)];
@@ -211,7 +211,7 @@ async function preAgentTask() {
   return { ctx, id, unit, repos, log, scriptPath, repoContexts: () => repos };
 }
 
-test("with a test's repo contexts, bl.pre-agent runs once in each worktree before the session", async () => {
+test("with a test's repo contexts, repo.pre-agent runs once in each worktree before the session", async () => {
   const { ctx, id, unit, repos, log, scriptPath, repoContexts } = await preAgentTask();
   const result = await run(ctx, id, scriptPath, { repoContexts });
   assert.equal(result.outcome, 'success');
@@ -220,17 +220,17 @@ test("with a test's repo contexts, bl.pre-agent runs once in each worktree befor
   assert.deepEqual(readFileSync(log, 'utf8').split('\n'), [`pre a ${a}`, `pre b ${b}`, `session ${unit}`, '']);
 });
 
-test('a failing bl.pre-agent is a crash that names the repo, and no session starts', async () => {
+test('a failing repo.pre-agent is a crash that names the repo, and no session starts', async () => {
   const { ctx, id, repos, log, scriptPath, repoContexts } = await preAgentTask();
   writeFileSync(join(repos[1].worktree_path, 'fail'), '');
   const crash = await run(ctx, id, scriptPath, { repoContexts });
   assert.equal(crash.name, 'FlowCrash');
-  assert.equal(crash.message, 'first: bl.pre-agent failed in b: no tools in b');
+  assert.equal(crash.message, 'first: repo.pre-agent failed in b: no tools in b');
   assert.ok(!readFileSync(log, 'utf8').includes('session'));
 });
 
 test("worktree_clean() and worktree_unchanged() as post-conditions of an agent box read the test's repo contexts", async () => {
-  const backlogYaml = "repos: { a: {} }\nplugin_registry: { stages: { bl.pre-agent: 'true' } }\n";
+  const backlogYaml = "repos: { a: {} }\nplugin_registry: { stages: { repo.pre-agent: 'true' } }\n";
   const add = "run: [sh, -c, 'echo x > new']";
   const commit = 'run: [git, commit, -q, --allow-empty, -m, wip]';
   for (const [after, turns, outcome] of [
@@ -1153,7 +1153,7 @@ test('a session with no result and an unchanged worktree makes the step run the 
 
 test('a session with no result that commits in a repo context is a crash that names the profile and its error', async () => {
   const log = join(mkTempDir('bl-agent-log-'), 'log');
-  const backlogYaml = "repos: { a: {} }\nplugin_registry: { stages: { bl.pre-agent: 'true' } }\n";
+  const backlogYaml = "repos: { a: {} }\nplugin_registry: { stages: { repo.pre-agent: 'true' } }\n";
   const { ctx, id } = await listTask('replay, replay-b', { backlogYaml });
   const repos = [tempRepo('a')];
   const wip = 'run: [git, commit, -q, --allow-empty, -m, wip]';
@@ -1168,9 +1168,9 @@ test('a session with no result that commits in a repo context is a crash that na
 });
 
 // F-143 Decision A4: the snapshot that the D-120 rule and worktree_unchanged() compare with
-// follows bl.pre-agent.
-test('an untracked file that bl.pre-agent writes is not a change of the session', async () => {
-  const backlogYaml = "repos: { a: {} }\nplugin_registry: { stages: { bl.pre-agent: 'echo x > pre-agent.txt' } }\n";
+// follows repo.pre-agent.
+test('an untracked file that repo.pre-agent writes is not a change of the session', async () => {
+  const backlogYaml = "repos: { a: {} }\nplugin_registry: { stages: { repo.pre-agent: 'echo x > pre-agent.txt' } }\n";
   // A session with no result moves on to the next entry, which gives one.
   const log = join(mkTempDir('bl-agent-log-'), 'log');
   const tried = await listTask('replay, replay-b', { backlogYaml });

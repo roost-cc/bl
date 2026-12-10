@@ -8,7 +8,7 @@ entries:
     turns:
       - run: [bl, depend, S-2, in_progress, S-1, 'status == "implemented"']
       - result: { outcome: success, summary: S-2 after S-1. }
-  # Each story writes utop.txt, which the bl.test scopes check, and a file of its own.
+  # Each story writes utop.txt, which the repo.test scopes check, and a file of its own.
   - match: '^You are implementing story (?<id>S-\d+)'
     times: 2
     turns:

@@ -60,23 +60,23 @@ repos:
         go-sum:
           regenerate: go mod tidy
           paths: [go.sum]
-        bl.pre-checkout: none
-        bl.post-checkout: none
-        bl.pre-agent: none
-        bl.test:
+        repo.pre-checkout: none
+        repo.post-checkout: none
+        repo.pre-agent: none
+        repo.test:
           test:
             unit: go test ./...
             integration: go test -tags integration ./...
             merge: go test ./... && go test -tags integration ./... # the seed's test_merge scope
-        bl.regenerate: [go-sum]
-        bl.cleanup: none
+        repo.regenerate: [go-sum]
+        repo.cleanup: none
 
 plugin_registry:
   stages:
     # The backlog's Markdown (steps.md, "Backlog Markdown"; F-193, Decision A3): the seed formats
     # and lints nothing. A shop sets its own commands, for example `prettier --write {{path}}`.
-    bl.format: none
-    bl.lint: none
+    backlog.format: none
+    backlog.lint: none
 
     # The channels (alerts.md, "The seed's notification", D-101): a channel name → its command.
     # config/alerts.yaml routes the alerts and the notify topics to them. A command that fills a
@@ -92,7 +92,7 @@ plugin_registry:
     # The changes on the forge (steps.md, "Stage names", D-79), here GitHub's `gh`. bl runs them in
     # the item's worktree, where gh finds the repo from its remote. change.find lists only open
     # changes (F-143). A shop on another forge replaces them.
-    bl.change:
+    repo.change:
       change.open: gh pr create --head {{branch}} --base {{base}} --title {{title}} --body {{body}}
       change.find: gh pr list --head {{branch}} --state open --json number,url --limit 1
       change.describe: gh pr edit {{change.number}} --body {{body}}

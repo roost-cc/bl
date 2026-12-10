@@ -3,7 +3,7 @@
  *
  * `with: { scope }` names a scope that the shop chooses, such as `unit`;
  * `bl` knows no scope names. For each repo context in order, the step runs
- * each `bl.test` definition's command for the scope through `runPlugin`, in
+ * each `repo.test` definition's command for the scope through `runPlugin`, in
  * the repo's worktree, with the `stageView`. `none` runs nothing.
  *
  * - `success`: every repo's command passes, or is `none`.
@@ -23,7 +23,7 @@ import { stageDefinitions, stageFailureSummary, stageView } from './stage.js';
 /** @type {Step} */
 export const test = Object.freeze({
   outcomes: Object.freeze(/** @type {const} */ (['success', 'failure'])),
-  stages: Object.freeze(['bl.test']),
+  stages: Object.freeze(['repo.test']),
   with: {
     type: 'object',
     properties: { scope: { type: 'string', minLength: 1 } },
@@ -33,10 +33,10 @@ export const test = Object.freeze({
   run: async (ctx, /** @type {{ scope: string }} */ { scope }) => {
     for (const repoContext of ctx.repos) {
       const { repo, worktree_path } = repoContext;
-      for (const definition of stageDefinitions(ctx.config, repo, 'bl.test')) {
+      for (const definition of stageDefinitions(ctx.config, repo, 'repo.test')) {
         const command = /** @type {Record<string, string>} */ (definition.test)[scope];
         if (command === undefined) {
-          throw new Error(`repo '${repo}' has no bl.test command for the scope '${scope}'`);
+          throw new Error(`repo '${repo}' has no repo.test command for the scope '${scope}'`);
         }
         if (command === 'none') continue;
         const ran = await runPlugin(ctx, command, stageView(ctx, repoContext), worktree_path);

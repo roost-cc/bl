@@ -3,7 +3,7 @@
 # done. Each entry matches the start of the seed prompt that it answers, and does what that prompt
 # asks on its success path.
 entries:
-  # Each story writes utop.txt, which the bl.test scopes check, and a file of its own. The two
+  # Each story writes utop.txt, which the repo.test scopes check, and a file of its own. The two
   # stories run side by side; both add the same utop.txt, so their joins merge cleanly.
   - match: '^You are implementing story (?<id>S-\d+)'
     times: 2

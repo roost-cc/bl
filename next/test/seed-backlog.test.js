@@ -67,12 +67,12 @@ test("the seed's backlog.yaml, item definitions and files for people hold what F
   const backlog = yaml('backlog.yaml');
   assert.equal(backlog.time_zone, 'UTC');
   const { stages } = backlog.plugin_registry;
-  assert.deepEqual([stages['bl.format'], stages['bl.lint']], ['none', 'none']);
+  assert.deepEqual([stages['backlog.format'], stages['backlog.lint']], ['none', 'none']);
   assert.deepEqual(Object.keys(stages['bl.notify']).sort(), ['desktop', 'terminal']);
-  assert.match(stages['bl.change']['change.find'], / --state open /);
+  assert.match(stages['repo.change']['change.find'], / --state open /);
   // bl refuses a command that fills a value where the shell may not pass it as data
   // (`pluginCommand`), so each channel and change command must pass that check.
-  for (const stage of ['bl.notify', 'bl.change'])
+  for (const stage of ['bl.notify', 'repo.change'])
     for (const [name, template] of Object.entries(stages[stage]))
       assert.doesNotThrow(() => pluginCommand(template, { item_id: 'S-1', message: 'm' }), `${stage} ${name}`);
 
@@ -131,8 +131,8 @@ test("the seed's commands.yaml has every command of commands.md, and every view 
   const commands = yaml('config/commands.yaml');
   assert.deepEqual(Object.keys(commands).sort(), [...COMMANDS].sort());
   for (const [name, line] of Object.entries(commands)) assert.ok(line.help, `${name} has a help`);
-  assert.deepEqual(commands.format, { op: 'backlog_plugin', args: ['bl.format'], help: commands.format.help });
-  assert.deepEqual(commands.lint, { op: 'backlog_plugin', args: ['bl.lint'], help: commands.lint.help });
+  assert.deepEqual(commands.format, { op: 'backlog_plugin', args: ['backlog.format'], help: commands.format.help });
+  assert.deepEqual(commands.lint, { op: 'backlog_plugin', args: ['backlog.lint'], help: commands.lint.help });
 
   const help = await run('bl-next', ['--help']);
   assert.equal(help.status, 0, help.stderr);

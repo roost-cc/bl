@@ -4,7 +4,7 @@
  *
  * - The step picks the prompt and the schema file for the item's type
  *   (D-73), makes the session directory with the schema in it
- *   (`prepareSession`, F-154 A3), and runs `bl.pre-agent` once for the item's
+ *   (`prepareSession`, F-154 A3), and runs `repo.pre-agent` once for the item's
  *   repos. Then it runs a session with the first entry of `agents` that has
  *   capacity (`firstWithCapacity`). A session with no valid result moves on to
  *   the next entry with capacity while the worktree is unchanged, and is a
@@ -411,16 +411,16 @@ export async function plainSession(ctx, { profile, prompt, tty }) {
 }
 
 /**
- * Run `bl.pre-agent` once for the item's repos (steps.md, "The stages `bl`
+ * Run `repo.pre-agent` once for the item's repos (steps.md, "The stages `bl`
  * calls"), then take a new worktree snapshot as `ctx.snapshot` (F-143
  * Decision A4). The D-120 rule and the post-conditions compare with it, so
- * what `bl.pre-agent` wrote is not a change of the session. The `agent` step
+ * what `repo.pre-agent` wrote is not a change of the session. The `agent` step
  * and the session at a `wait` box run it.
  * @param {StepContext} ctx
  * @throws {Error} when the stage fails, naming the repo and the note
  */
 export async function preAgent(ctx) {
-  await runStageOrCrash(ctx, 'bl.pre-agent', 'pre-agent', ctx.repos);
+  await runStageOrCrash(ctx, 'repo.pre-agent', 'pre-agent', ctx.repos);
   ctx.snapshot = snapshot(ctx.repos);
 }
 
@@ -442,7 +442,7 @@ export function keptSession(ctx, agents) {
 export const agent = Object.freeze({
   // An outcome schema limits a result's outcome to these (config/load.js).
   outcomes: AGENT_OUTCOMES,
-  stages: Object.freeze(['bl.pre-agent']),
+  stages: Object.freeze(['repo.pre-agent']),
   with: {
     type: 'object',
     properties: {
@@ -657,7 +657,7 @@ async function boxSession(ctx, args, schemaFile, paths, { profile, session, view
 }
 
 /**
- * The tries of an `agent` box in the session directory `paths`: `bl.pre-agent`,
+ * The tries of an `agent` box in the session directory `paths`: `repo.pre-agent`,
  * then the kept session and each entry of `agents` with capacity, until one
  * gives a valid result (D-120, F-141 D7). Each try renders the prompt for its
  * profile.
