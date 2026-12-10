@@ -12,8 +12,8 @@ import { itemLockPath } from '../lib/lock.js';
 import { ALLOWED_SIGNERS } from '../lib/ssh-signature.js';
 import { itemDir } from '../store/items.js';
 import { STEPS } from '../steps/index.js';
-import { storeWrite } from '../store/write.js';
-import { createItems, definedSteps, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { StoreCheckError, storeWrite } from '../store/write.js';
+import { WITH_RANK, createItems, definedSteps, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git, tempRepo, withOrigin as originOf } from '../test/helpers/git.js';
@@ -428,6 +428,32 @@ test("a box's post-conditions and the status gate of its arrow read the box's st
     held: { box: 'close', outcome: 'success' },
     counters: ATTEMPTS,
   });
+});
+
+test('runFlow_invalid_staged_files_reach_store_check: a staged file that breaks a rule crashes the box with the StoreCheckError of its commit, before the staged view is read (F-182 D3)', async () => {
+  /** @type {Array<[string, (w: any, id: string) => void]>} */
+  const cases = [
+    ['state.json', (w, id) => w.state(id, { counters: { attempts: { value: 'bad' } } })],
+    ['attributes.json', (w, id) => w.attributes(id, { unexpected: true })],
+    ['log.jsonl', (w, id) => w.log(id, { event: 'unknown' })],
+    ['usage.jsonl', (w, id) => w.usage(id, { event: 'usage' })],
+    ['findings.json', (w, id) => w.findings(id, () => [{ invalid: true }])],
+    ['a graph', (w) => w.graph('rank', () => ({ invalid: true }))],
+  ];
+  for (const [what, stage] of cases) {
+    const ctx = engineBacklog({ 'defined-steps.yaml': definedSteps() }, WITH_RANK);
+    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
+    const { catalogue } = fakeSteps({
+      close: (/** @type {any} */ step) => {
+        step.stage((/** @type {any} */ w) => stage(w, id));
+        return 'success';
+      },
+    });
+    const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+    assert.ok(crash instanceof FlowCrash, what);
+    assert.ok(crash.cause instanceof StoreCheckError, `${what}: ${crash.cause?.message}`);
+    assert.equal(stateOf(ctx, id).status, 'implemented', what);
+  }
 });
 
 test('changes, bases and counters survive every later box commit, and a staged state replaces only the fields it gives (F-143 D3)', async () => {

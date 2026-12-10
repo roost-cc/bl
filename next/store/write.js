@@ -35,9 +35,9 @@
  * (F-183, "`release`", D-491): a backlog file of no item, as a graph file is,
  * so no item check runs on it and the commit gets no `Bl-Item` trailer for it.
  *
- * `stagedView(ctx, fn)` runs `fn` on the same writer and gives a store
- * context whose reads see what `fn` staged, without a lock, a check or a
- * write (F-182 D1). The flow runner reads a box's post-conditions and status
+ * `stagedView(ctx, fn)` runs `fn` on the same writer, runs the same check,
+ * and gives a store context whose reads see what `fn` staged, without a lock
+ * or a write (F-182 D1). The flow runner reads a box's post-conditions and status
  * gates through it.
  *
  * Only this module writes backlog files: `next/test/store-writes.test.js`
@@ -606,8 +606,10 @@ export async function storeWrite(ctx, commit, fn) {
  * The staged view of `fn` (F-182 D1): `ctx` whose reads (`backlogText`) give
  * each file that `fn` stages as it stages it, and every other file as the
  * backlog holds it. `fn` runs on the writer of a store write (`writer`), so
- * the view's texts are the ones a store write would commit. It takes no lock,
- * runs no check and writes nothing. `fn` runs again in the store write that
+ * the view's texts are the ones a store write would commit. It runs the
+ * store write's check (`checkStaged`), so a staged write that breaks a rule
+ * throws the `StoreCheckError` of the commit before a read of the view. It
+ * takes no lock and writes nothing. `fn` runs again in the store write that
  * commits it, so it must stage the same changes from the same files.
  *
  * @template {StoreContext} C
@@ -618,8 +620,44 @@ export async function storeWrite(ctx, commit, fn) {
 export function stagedView(ctx, fn) {
   /** @type {Map<string, Staged>} */
   const staged = new Map();
-  fn(writer(ctx, staged, new Map()));
+  /** @type {Map<string, Item>} */
+  const created = new Map();
+  fn(writer(ctx, staged, created));
+  checkStaged(ctx, staged, created);
   return { ...ctx, staged: new Map([...staged].map(([path, { text }]) => [path, text])) };
+}
+
+/**
+ * Check the staged files `staged` of a store write as step 2 of `storeWrite`
+ * says, and throw a `StoreCheckError` when a check fails. It gives the
+ * staged files that change (`changed`) and the ids that the graph checks
+ * touched (`touched`).
+ *
+ * @param {StoreContext} ctx
+ * @param {Map<string, Staged>} staged
+ * @param {Map<string, Item>} created  the items that the write creates
+ */
+function checkStaged(ctx, staged, created) {
+  const changed = [...staged].flatMap(([path, entry]) => (entry.base === entry.text ? [] : [{ path, ...entry }]));
+  if (changed.length === 0) return { changed, touched: new Set() };
+  const items = [...new Map(changed.flatMap(({ item }) => (item === null ? [] : [[item.id, item]]))).values()].sort(
+    (a, b) => byId(a.id, b.id),
+  );
+  const read = (/** @type {string} */ path) => staged.get(path)?.text ?? backlogText(ctx, path);
+  /** @type {(path: string) => string|null} */
+  const base = (path) => {
+    const entry = staged.get(path);
+    return entry === undefined ? backlogText(ctx, path) : entry.base;
+  };
+  const exists = (/** @type {string} */ id) => created.has(id) || itemDir(ctx, id) !== null;
+  const graphFiles = changed.flatMap(({ graph, base, text }) => (graph === undefined ? [] : [{ graph, base, text }]));
+  const ids = items.map((item) => item.id);
+  // The closed-parent rule reads each status as the write leaves it (D-624).
+  const statusOf = statusReader((id) => findItem(ctx, created, id), read);
+  const { findings: graphFindings, touched } = checkGraphs({ ...ctx, statusOf }, graphFiles, ids, exists);
+  const findings = [...items.flatMap((item) => checkItem(ctx, item, read, base, exists)), ...graphFindings];
+  if (findings.length > 0) throw new StoreCheckError(findings);
+  return { changed, touched };
 }
 
 /** The order of ids: by prefix, then by number; the order of the `Bl-Item` trailers. */
@@ -648,7 +686,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
   const created = new Map();
   const result = await fn(writer(ctx, staged, created));
 
-  const changed = [...staged].flatMap(([path, entry]) => (entry.base === entry.text ? [] : [{ path, ...entry }]));
+  const { changed, touched } = checkStaged(ctx, staged, created);
   if (changed.length === 0) return { result, made: null };
   const graphChanged = changed.some(({ graph }) => graph !== undefined);
   if (graphChanged) {
@@ -656,23 +694,6 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
     if (text !== base) changed.push({ path: GITATTRIBUTES, item: null, file: GITATTRIBUTES, base, text });
   }
 
-  const items = [...new Map(changed.flatMap(({ item }) => (item === null ? [] : [[item.id, item]]))).values()].sort(
-    (a, b) => byId(a.id, b.id),
-  );
-  const read = (/** @type {string} */ path) => staged.get(path)?.text ?? backlogText(ctx, path);
-  /** @type {(path: string) => string|null} */
-  const base = (path) => {
-    const entry = staged.get(path);
-    return entry === undefined ? backlogText(ctx, path) : entry.base;
-  };
-  const exists = (/** @type {string} */ id) => created.has(id) || itemDir(ctx, id) !== null;
-  const graphFiles = changed.flatMap(({ graph, base, text }) => (graph === undefined ? [] : [{ graph, base, text }]));
-  const ids = items.map((item) => item.id);
-  // The closed-parent rule reads each status as the write leaves it (D-624).
-  const statusOf = statusReader((id) => findItem(ctx, created, id), read);
-  const { findings: graphFindings, touched } = checkGraphs({ ...ctx, statusOf }, graphFiles, ids, exists);
-  const findings = [...items.flatMap((item) => checkItem(ctx, item, read, base, exists)), ...graphFindings];
-  if (findings.length > 0) throw new StoreCheckError(findings);
   const links = changed.filter(({ path }) =>
     lstatSync(join(ctx.backlogDir, path), { throwIfNoEntry: false })?.isSymbolicLink(),
   );
