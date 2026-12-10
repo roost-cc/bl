@@ -271,8 +271,9 @@ test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
 });
 
 test('special_stage_kinds_come_from_the_schema', () => {
-  // Each named stage that the schema defines as a Stage is checked; repo.change and the
-  // notify.<channel> channels (a pattern, not a name) are not.
+  // Each named stage that the schema defines as a Stage is checked;
+  // repo.change and the notify.<channel> channels (a pattern, not a
+  // name) are not.
   const stages = Object.entries(BACKLOG_SCHEMA.$defs.Stages.properties);
   const single = stages.filter(([, schema]) => schema.$ref === '#/$defs/Stage').map(([stage]) => stage);
   assert.deepEqual(
@@ -443,8 +444,9 @@ test('runStage stops at the first failure and gives its repo and the note', asyn
 });
 
 /**
- * A backlog whose top-level `backlog.format` is `format` and `backlog.lint` is `lint`,
- * with a log file outside it that the commands append to.
+ * A backlog whose top-level `backlog.format` is `format` and
+ * `backlog.lint` is `lint`, with a log file outside it that the commands
+ * append to.
  * @param {string} format
  * @param {string} lint
  * @param {string} [shared]  more lines under `stages`

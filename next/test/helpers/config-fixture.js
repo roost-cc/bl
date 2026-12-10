@@ -36,8 +36,8 @@ export const TEMPLATES_PATH = 'backlog/config/templates/en.yaml';
 
 /**
  * The smallest top-level backlog stages: `backlog.yaml` must define
- * `backlog.format` and `backlog.lint` at the top level (steps.md, "Backlog Markdown",
- * D-80; F-153 Decision A2).
+ * `backlog.format` and `backlog.lint` at the top level (steps.md, "Backlog
+ * Markdown", D-80; F-153 Decision A2).
  */
 export const BACKLOG_STAGES = Object.freeze({ 'backlog.format': 'none', 'backlog.lint': 'none' });
 

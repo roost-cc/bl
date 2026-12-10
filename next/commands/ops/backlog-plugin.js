@@ -56,8 +56,9 @@ export const backlogPlugin = {
     const items = /** @type {string[]} */ (args.ids);
     const paths = /** @type {string[]|null} */ (args.path) ?? [];
     if (items.length === 0 && paths.length === 0) throw new UsageError('give at least one item id or --path');
-    // Under the lock of backlog.format, the files are listed once it is taken, so a
-    // file that changed while the op waited for it is listed as it is now.
+    // Under the lock of backlog.format, the files are listed once it is
+    // taken, so a file that changed while the op waited for it is listed as
+    // it is now.
     const run = async () => {
       let named;
       try {

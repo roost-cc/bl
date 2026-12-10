@@ -394,8 +394,9 @@ test('tool-guide with no repos lists no commands and points to none, and always 
   }
 });
 
-// F-205 round 2: the layer order and the merge that tool-guide states for an unlisted repo are
-// the ones `repoCommands` (and so the `test` step) resolves.
+// F-205 round 2: the layer order and the merge that tool-guide states for
+// an unlisted repo are the ones `repoCommands` (and so the `test` step)
+// resolves.
 test("tool-guide's layer order for an unlisted repo is the order bl resolves its commands in", () => {
   const HEAD = 'color_scheme: mocha\nlanguage: en\n';
   const stages = (/** @type {string} */ s) => `plugin_registry: { stages: { ${s} } }`;

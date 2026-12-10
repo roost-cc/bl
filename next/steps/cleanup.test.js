@@ -46,7 +46,8 @@ const stepOf = (
 
 /**
  * A backlog whose story's worktrees are cut in each repo of `repos`, each with
- * a commit on the branch that is pushed to `origin`; `stage` is its `repo.cleanup` line.
+ * a commit on the branch that is pushed to `origin`; `stage` is its
+ * `repo.cleanup` line.
  */
 async function cutBacklog(/** @type {string[]} */ repos, stage = CLEANUP) {
   const b = await prepareBacklog({ repos, stages: [stage] });
