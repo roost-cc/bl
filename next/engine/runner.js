@@ -548,8 +548,9 @@ async function invoke(
    * read it, with the status the invocation has reached: a status gate after a
    * return node sees the status that the arrow into the return node set.
    * @param {EngineContext} [view]
+   * @param {string} [reached]  the status the invocation reached (by default the one it holds now)
    */
-  const current = (view = ctx) => engineRecord(view, { ...readRecord(view, id), status });
+  const current = (view = ctx, reached = status) => engineRecord(view, { ...readRecord(view, id), status: reached });
 
   // The checks below decide on what other clones pushed (F-153 D3). The item lock is held, and
   // the pull takes the backlog lock after it.
@@ -724,6 +725,18 @@ async function invoke(
       /** @type {EngineContext|undefined} */
       let staging;
       const view = () => (staging ??= viewOf(staged));
+      /**
+       * Each condition check that read the view, with its result, so that the box's commit can
+       * run it again on a new view (`boxCommit`).
+       * @type {Array<{ again: (v: EngineContext) => Promise<FailingEntry[]>, result: string }>}
+       */
+      const checks = [];
+      /** @param {(v: EngineContext) => Promise<FailingEntry[]>} again */
+      const checked = async (again) => {
+        const failing = await again(view());
+        checks.push({ again, result: texts(failing) });
+        return failing;
+      };
       /** @type {string} */
       let outcome;
       /** @type {string[]} */
@@ -793,7 +806,10 @@ async function invoke(
           logStart = (w) => w.log(id, resumed);
         } else if (outcome === 'success') {
           // The step's snapshot: an agent step takes a new one after bl.pre-agent (F-143 Decision A4).
-          const failed = await postConditions(view(), current(view()), node, { repos, snapshot: step.snapshot });
+          const reached = status;
+          const failed = await checked((v) =>
+            postConditions(v, current(v, reached), node, { repos, snapshot: step.snapshot }),
+          );
           if (failed.length > 0) {
             outcome = 'failure';
             notes.push(`the post-conditions of ${box} failed: ${texts(failed)}`);
@@ -804,17 +820,31 @@ async function invoke(
       const printNote = () => stepNote !== undefined && info(`${box}: ${stepNote}`);
       /**
        * The box's one commit: its `flow_start` first when it has no commit of its own (`logStart`).
-       * A file that the staged view staged and another writer changed since fails it, so the box
-       * never commits other staged texts than the ones its conditions read (F-182).
+       * When another writer changed a file that the staged view staged (`ECHANGED`), the box
+       * makes a new view and runs its condition checks again on it (F-182). If each check gives
+       * the result it gave before, the box commits from the new view; else it crashes. A staged
+       * function that throws on the new view crashes the box too. So the box never commits a
+       * value that its conditions would judge differently. The staged texts that no condition
+       * reads may differ from the ones the first view held: an agent's usage entry, for example,
+       * gets a new `at` (`boxSession`, `next/steps/agent.js`).
        * @param {string} message
        * @param {(w: Writer) => void} fn
        */
       const boxCommit = async (message, fn) => {
-        await flowCommit(message, box, (w) => {
-          if (staging !== undefined) checkStagedView(ctx, staging);
-          logStart?.(w);
-          fn(w);
-        });
+        for (;;) {
+          try {
+            await flowCommit(message, box, (w) => {
+              if (staging !== undefined) checkStagedView(ctx, staging);
+              logStart?.(w);
+              fn(w);
+            });
+            break;
+          } catch (error) {
+            if (staging === undefined || /** @type {any} */ (error)?.code !== 'ECHANGED') throw error;
+            staging = viewOf(staged);
+            for (const { again, result } of checks) if (texts(await again(staging)) !== result) throw error;
+          }
+        }
         logStart = null;
       };
 
@@ -843,7 +873,9 @@ async function invoke(
             end = { ended: STOP };
             break;
           }
-          const failing = await statusGate(view(), current(view()), arrow.status);
+          const reached = status;
+          const to = arrow.status;
+          const failing = await checked((v) => statusGate(v, current(v, reached), to));
           if (failing.length > 0) {
             notes.push(`the status gate of ${arrow.status} failed: ${texts(failing)}`);
             end = { ended: `gated: ${arrow.status}`, held: { box: from, outcome: followed }, gated: failing };

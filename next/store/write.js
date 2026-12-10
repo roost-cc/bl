@@ -611,7 +611,9 @@ export async function storeWrite(ctx, commit, fn) {
  * throws the `StoreCheckError` of the commit before a read of the view. It
  * takes no lock and writes nothing. `fn` runs again in the store write that
  * commits it, so it must stage the same changes from the same files: that
- * store write calls `checkStagedView` to refuse files that changed since.
+ * store write calls `checkStagedView` to find files that changed since, and
+ * the caller decides what a change means (the runner's box commit makes a new
+ * view and checks its conditions again).
  *
  * @template {StoreContext} C
  * @param {C} ctx
@@ -632,8 +634,10 @@ export function stagedView(ctx, fn) {
  * Throw an error with code `ECHANGED` when a file that the staged view `view`
  * staged no longer holds the text that the view read from it (its `base`).
  * Then another writer changed the file after the view was made, and the store
- * write would commit other texts than the ones the view gave (F-182). Call it
- * in the `fn` of that store write, under the backlog lock.
+ * write could commit other texts than the ones the view gave (F-182). Call it
+ * in the `fn` of that store write, under the backlog lock. The error fails
+ * the store write, which then makes no commit; the caller may make a new view
+ * and try again.
  *
  * @param {StoreContext} ctx
  * @param {StoreContext} view

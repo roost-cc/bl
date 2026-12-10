@@ -2,7 +2,7 @@
 // gate, with fake steps, on a committed backlog repo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
@@ -538,6 +538,62 @@ test('staged_view_gate_rechecked_after_concurrent_graph_write: when another writ
   assert.equal(crash.cause?.code, 'ECHANGED');
   assert.equal(readFileSync(rank, 'utf8'), others);
   assert.equal(stateOf(ctx, id).status, 'implemented');
+});
+
+test('box_commits_when_another_writer_ranks_another_item: when another writer changes a staged file after the staged view read it, and no condition gives another result on a new view, the box commits from the new view (F-182)', async () => {
+  const noGate = (/** @type {any} */ flow) => delete flow.statuses.done.gate;
+  const ranked = (/** @type {string} */ id) => (/** @type {any} */ w) =>
+    w.graph('rank', (/** @type {string[]} */ chain) => (chain.includes(id) ? chain : [...chain, id]));
+  /** @type {Array<[string, (flow: any) => void, boolean, (id: string) => (w: any) => void]>} */
+  const cases = [
+    // [what, the flow change, the story already holds a place, the box's staged write]
+    ['no condition', noGate, false, ranked],
+    ["a condition that does not read the changed file (uTop's done gate)", () => {}, false, ranked],
+    [
+      'a condition that reads the changed file and gives the same result',
+      (flow) => (flow.statuses.done = { gate: ['rank > 0'] }),
+      false,
+      ranked,
+    ],
+    ['a step that changes no text in the graph', noGate, true, ranked],
+    ['a change.md', noGate, false, (id) => (w) => w.change(id, 'Staged block.')],
+  ];
+  for (const [what, edit, placed, stage] of cases) {
+    const ctx = engineBacklog({ 'defined-steps.yaml': definedSteps(), 'story.yaml': storyFlow(edit) }, WITH_RANK);
+    const [id, other] = await createItems(ctx, [
+      { type: 'story', state: { status: 'implemented', run: 'idle', next: 'close' } },
+      { type: 'story', state: { status: 'implemented', run: 'idle' } },
+    ]);
+    await storeWrite(ctx, { message: 'a first block' }, (w) => w.change(id, 'First block.'));
+    const start = placed ? [id] : [];
+    const rank = join(ctx.backlogDir, 'graphs/rank.json');
+    await setGraph(ctx, 'rank', [...start, other]);
+    const others = readFileSync(rank, 'utf8');
+    await setGraph(ctx, 'rank', start);
+    const change = join(itemPath(ctx, id), 'change.md');
+    let calls = 0;
+    const { catalogue } = fakeSteps({
+      close: (/** @type {any} */ step) => {
+        step.stage((/** @type {any} */ w) => {
+          stage(id)(w);
+          // The other writer ranks another item, and adds to change.md, after the staged view is made.
+          if (++calls === 1) {
+            writeFileSync(rank, others);
+            appendFileSync(change, '\nOther block.\n');
+          }
+        });
+        return 'success';
+      },
+    });
+    const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
+    assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' }, what);
+    assert.equal(stateOf(ctx, id).run, 'idle', what);
+    const chain = JSON.parse(readFileSync(rank, 'utf8'));
+    assert.ok(JSON.stringify(chain).includes(other), what);
+    assert.ok(readFileSync(change, 'utf8').includes('Other block.'), what);
+    if (stage === ranked) assert.ok(JSON.stringify(chain).includes(id), what);
+    else assert.ok(readFileSync(change, 'utf8').includes('Staged block.'), what);
+  }
 });
 
 test('changes, bases and counters survive every later box commit, and a staged state replaces only the fields it gives (F-143 D3)', async () => {
