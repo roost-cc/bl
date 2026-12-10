@@ -40,7 +40,8 @@ be allowed on its own. The habits that cause most denials:
 - The commands of a repo that this guide does not list, for example the repo of a side change,
   are in the backlog's `backlog.yaml`: the repo's `repo.test`, `repo.format` and `repo.lint`
   stages under `plugin_registry.stages`, in its entry under `repos`, else at the top level. A
-  stage that is a list names shared definitions under the same `plugin_registry.stages`.
+  stage that is a list names shared definitions under `plugin_registry.stages`, in the same two
+  places.
 {{=<% %>=}}
 - Each command is as the configuration writes it. A command that is none runs nothing. Before
   `bl` runs a command, it replaces each `{{name}}` in it with a value: the repo's `repo`,
