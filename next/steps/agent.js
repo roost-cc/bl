@@ -16,7 +16,8 @@
  * - Each session gets the prompt rendered for its profile (`renderPrompt`):
  *   over the record, with `{{#bl}}`, the partials for the profile's adapter
  *   and the locale, the configuration as `config` (D-494), the step's repo
- *   contexts as `repos` (F-192 A4), the session's paths as `session` and the
+ *   contexts as `repos` (F-192 A4) with each repo's test, format and lint
+ *   commands (F-205 D6), the session's paths as `session` and the
  *   host surface as `surface` (F-154 A3, A4). Its effort
  *   level is the box's `effort`, else the item's (F-154 A2).
  * - Each new session's id goes into `state.json` through `ctx.session` as
@@ -60,7 +61,7 @@ import { now } from '../store/write.js';
 import { firstWithCapacity, profileFaults, profileOf, SESSION_STEPS } from './capacity.js';
 import { DENIALS_FILE, permissionsOf } from './permissions.js';
 import { categoriesOf, categoryFaults, lacks, RESULT_KINDS } from './results.js';
-import { runStageOrCrash } from './stage.js';
+import { repoCommands, runStageOrCrash } from './stage.js';
 import { baseRef, changed, snapshot } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
@@ -260,7 +261,8 @@ export async function inSessionDir(ctx, schemaName, sessions) {
  * The box's prompt file for the item's type (D-73), rendered with `{{#bl}}`
  * and `config` (D-494) over the record, the box's `choices`, the step's repo
  * contexts as `repos` (`RepoContext`, each with the ref of its base as
- * `base_ref` (`baseRef`), an empty list for an item with no repo context;
+ * `base_ref` (`baseRef`) and its `tests`, `format` and `lint` commands
+ * (`repoCommands`, F-205 D6), an empty list for an item with no repo context;
  * F-192 Decision A4), `view`, the session's paths as `session` and
  * the host surface as `surface`. A session
  * with no paths (`bl session`, F-157 D3) gets no `session` key. Each
@@ -282,7 +284,11 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
     {
       ...ctx.record,
       ...(choices === undefined ? {} : { choices }),
-      repos: ctx.repos.map((context) => ({ ...context, base_ref: baseRef(ctx, context) })),
+      repos: ctx.repos.map((context) => ({
+        ...context,
+        base_ref: baseRef(ctx, context),
+        ...repoCommands(ctx.config, context.repo),
+      })),
       ...view,
       ...(paths === null ? {} : { session: { result_path: paths.resultPath, schema_path: paths.schemaPath } }),
       surface: surfaceOf(scope),

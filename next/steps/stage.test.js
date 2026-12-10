@@ -15,8 +15,10 @@ import { withEnv } from '../test/helpers/env.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { stderrOf } from '../test/helpers/streams.js';
+import { utopText } from '../test/helpers/utop-pattern.js';
 import {
   REPO_STAGES,
+  repoCommands,
   runBacklogStage,
   runStage,
   stageDefinitions,
@@ -106,6 +108,51 @@ test("stageGroup gives a group stage's map of commands, a repo's own over the to
   assert.equal(stageGroup(c, 'bare', 'repo.change'), null);
   assert.throws(() => stageGroup(config(), 'gone', 'repo.change'), {
     message: /^repo 'gone' has no definition for the stage 'repo\.change'/,
+  });
+});
+
+test("repoCommands gives the seed pattern utop's test scopes in order, and its format and lint commands (F-205 D6)", () => {
+  assert.deepEqual(repoCommands(load(rawFixture(utopText('backlog.yaml'))), 'utop'), {
+    tests: [
+      { scope: 'unit', command: 'go test ./...' },
+      { scope: 'integration', command: 'go test -tags integration ./...' },
+      { scope: 'merge', command: 'go test ./... && go test -tags integration ./...' },
+    ],
+    format: ['gofmt -w .'],
+    lint: ['go vet ./...'],
+  });
+});
+
+test('repoCommands gives the scopes of a list of shared definitions in list order, [] for none, and a none command as none', () => {
+  const c = load(
+    fixture({
+      'backlog/backlog.yaml': [
+        'color_scheme: mocha',
+        'language: en',
+        'repos:',
+        '  r:',
+        '    plugin_registry:',
+        '      stages:',
+        '        repo.test: [go-tests, js-tests]',
+        '        repo.lint: [vet, eslint]',
+        'plugin_registry:',
+        '  stages:',
+        '    go-tests: { test: { unit: go test ./..., e2e: none } }',
+        '    js-tests: { test: { int: npm run test:int } }',
+        '    vet: { lint: go vet ./... }',
+        '    eslint: { lint: npm run lint }',
+        '',
+      ].join('\n'),
+    }),
+  );
+  assert.deepEqual(repoCommands(c, 'r'), {
+    tests: [
+      { scope: 'unit', command: 'go test ./...' },
+      { scope: 'e2e', command: 'none' },
+      { scope: 'int', command: 'npm run test:int' },
+    ],
+    format: [],
+    lint: ['go vet ./...', 'npm run lint'],
   });
 });
 

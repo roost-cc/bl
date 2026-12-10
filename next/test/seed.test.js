@@ -68,13 +68,26 @@ const PARTIALS = namesIn('partials').map((name) => name.slice(0, -PARTIAL.length
 const ofSeedFlowSet = (/** @type {string} */ path) => path.startsWith('flows/') || path === 'agents.yaml';
 
 /**
+ * The repos of `seedBacklog`: `app`, which check 3 renders, with one test scope and no format
+ * or lint command (F-205 D6), and `web`, the repo of `prepareBacklog`, whose stages are all none.
+ */
+const SEED_REPOS = [
+  'repos:',
+  '  app:',
+  '    plugin_registry:',
+  '      stages: { repo.test: { test: { unit: npm test } }, repo.format: none, repo.lint: none }',
+  '  web: {}',
+  '',
+].join('\n');
+
+/**
  * A backlog of the uTop flow set whose `config/` holds the seed's files, but
  * those of `omit` (paths under `config/`) and those of the seed's flow set.
  */
 const seedBacklog = (/** @type {string[]} */ omit = []) =>
   engineBacklog(
     {},
-    undefined,
+    SEED_REPOS,
     { ...UTOP_STEPS, agent },
     Object.fromEntries(
       Object.entries(SEED_FILES)
@@ -266,6 +279,17 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       for (const choice of args.choices ?? []) assert.ok(text.includes(`\`${choice}\``), `${name} lists ${choice}`);
       if (CHANGE_PROMPTS.includes(name)) assert.ok(text.includes(FAILING_TEST), `${name} shows the change document`);
       if (name === 'retro.md') assert.ok(text.includes('(bl '), `${name} for ${adapter} runs a {{#bl}} line`);
+      // F-205 D6: a prompt that changes code lists each repo's commands, none for an empty stage.
+      if (!session && includedBy(name).has('tool-guide')) {
+        assert.ok(
+          text.includes('- `app`, each command run in its worktree:\n  - Tests, by scope:\n    - `unit`: `npm test`\n'),
+          `${name} for ${adapter} lists app's test scope`,
+        );
+        assert.ok(
+          text.includes('  - Format:\n    - none\n  - Lint:\n    - none\n'),
+          `${name} for ${adapter} shows none for format and lint`,
+        );
+      }
       if (name === GATE_PROMPT) {
         const gated = await render({ gate: GATE });
         assert.ok(gated.includes(`\`${GATE.failing[0]}\``), `${name} for ${adapter} shows the failing entry`);
@@ -284,6 +308,7 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
     [],
     'check 3 lists the findings of the answering prompts',
   );
+  assert.ok(includedBy('implement.md').has('tool-guide'), 'check 3 renders the repo commands of implement.md');
   assert.deepEqual(
     CHANGE_PROMPTS.filter((name) => !PROMPTS.includes(name)),
     [],

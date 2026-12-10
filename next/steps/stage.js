@@ -46,6 +46,37 @@ export function stageDefinitions(config, repo, stage) {
 }
 
 /**
+ * @typedef {{ tests: Array<{ scope: string, command: string }>, format: string[], lint: string[] }} RepoCommands
+ *   a repo's test, format and lint commands, as the stage runner resolves them
+ */
+
+/**
+ * The commands of `repo`'s `repo.test`, `repo.format` and `repo.lint`, from
+ * `stageDefinitions` (F-205 D6), for the prompt view: `tests` gives one
+ * `{ scope, command }` per scope of each `repo.test` definition, in order;
+ * `format` and `lint` give each definition's command. A stage that is `none`
+ * gives `[]`; a scope whose command is `none` keeps `command: 'none'`.
+ * @param {import('../config/load.js').Configuration} config
+ * @param {string} repo
+ * @returns {RepoCommands}
+ * @throws {Error} as `stageDefinitions` does
+ */
+export function repoCommands(config, repo) {
+  const commands = (/** @type {string} */ stage) =>
+    stageDefinitions(config, repo, stage).map((definition) => /** @type {string} */ (definition[stageKey(stage)]));
+  return {
+    tests: stageDefinitions(config, repo, 'repo.test').flatMap((definition) =>
+      Object.entries(/** @type {Record<string, string>} */ (definition.test)).map(([scope, command]) => ({
+        scope,
+        command,
+      })),
+    ),
+    format: commands('repo.format'),
+    lint: commands('repo.lint'),
+  };
+}
+
+/**
  * The group stage `stage` for `repo`, over the repo's layers: its map of
  * command name to command, as the schema checked it (`repo.change`, D-79).
  * `stageDefinitions` is the reader of a single-command stage. A group that is

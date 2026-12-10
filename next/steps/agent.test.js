@@ -471,12 +471,23 @@ test('renderPrompt with no paths gives the view no session key', async () => {
   );
 });
 
-// F-192 Decision A4: a prompt sees the step's repo contexts, each with the ref of its base (`baseRef`).
-test('renderPrompt gives the view repos, the repo contexts of the step with base_ref, and an empty list with none', async () => {
+// F-192 Decision A4: a prompt sees the step's repo contexts, each with the ref of its base (`baseRef`),
+// and F-205 D6: each with its test, format and lint commands (`repoCommands`).
+test('renderPrompt gives the view repos, the repo contexts of the step with base_ref and commands, and an empty list with none', async () => {
   const dirs = fixture({
-    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
+    'backlog/backlog.yaml': [
+      'color_scheme: mocha',
+      'language: en',
+      'repos:',
+      '  app:',
+      '    plugin_registry:',
+      '      stages: { repo.test: { test: { unit: npm test, e2e: none } }, repo.lint: npm run lint }',
+      '',
+    ].join('\n'),
     'backlog/config/prompts/p.md':
-      '[{{#repos}}{{repo}} {{worktree_path}} {{branch}} {{base}} {{base_ref}};{{/repos}}{{^repos}}no repo{{/repos}}]',
+      '[{{#repos}}{{repo}} {{worktree_path}} {{branch}} {{base}} {{base_ref}}' +
+      ' {{#tests}}{{scope}}={{command}},{{/tests}} f:{{#format}}{{.}}{{/format}}{{^format}}none{{/format}}' +
+      ' l:{{#lint}}{{.}}{{/lint}};{{/repos}}{{^repos}}no repo{{/repos}}]',
   });
   const ctx = (/** @type {unknown[]} */ repos, /** @type {string} */ unit = 'S-1') =>
     /** @type {any} */ ({
@@ -501,8 +512,9 @@ test('renderPrompt gives the view repos, the repo contexts of the step with base
   const rendered = (/** @type {unknown[]} */ repos, /** @type {string} */ unit = 'S-1') =>
     renderPrompt(ctx(repos, unit), { prompt: 'p.md' }, {}, { paths: null, profile: { adapter: 'claude' } });
   // A loose item's base lives on origin; a child's is its parent's local branch.
-  assert.equal(await rendered([repo('main')]), '[app /w/units/s1-x/app s1-x main origin/main;]');
-  assert.equal(await rendered([repo('f1-y')], 'F-1'), '[app /w/units/s1-x/app s1-x f1-y f1-y;]');
+  const commands = ' unit=npm test,e2e=none, f:none l:npm run lint;';
+  assert.equal(await rendered([repo('main')]), `[app /w/units/s1-x/app s1-x main origin/main${commands}]`);
+  assert.equal(await rendered([repo('f1-y')], 'F-1'), `[app /w/units/s1-x/app s1-x f1-y f1-y${commands}]`);
   assert.equal(await rendered([]), '[no repo]');
 });
 
