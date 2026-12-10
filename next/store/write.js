@@ -35,6 +35,11 @@
  * (F-183, "`release`", D-491): a backlog file of no item, as a graph file is,
  * so no item check runs on it and the commit gets no `Bl-Item` trailer for it.
  *
+ * `stagedView(ctx, fn)` runs `fn` on the same writer and gives a store
+ * context whose reads see what `fn` staged, without a lock, a check or a
+ * write (F-182 D1). The flow runner reads a box's post-conditions and status
+ * gates through it.
+ *
  * Only this module writes backlog files: `next/test/store-writes.test.js`
  * fails when another module of `next/` imports `lib/atomic-write.js`, except
  * `commands/merge-driver.js`, which replaces git's temporary file `%A`. The
@@ -595,6 +600,25 @@ export async function storeWrite(ctx, commit, fn) {
   const { result, made } = await run;
   if (made !== null) await pushBacklog(ctx.backlogDir);
   return result;
+}
+
+/**
+ * The staged view of `fn` (F-182 D1): `ctx` whose reads (`backlogText`) give
+ * each file that `fn` stages as it stages it, and every other file as the
+ * backlog holds it. `fn` runs on the writer of a store write (`writer`), so
+ * the view's texts are the ones a store write would commit. It takes no lock,
+ * runs no check and writes nothing. `fn` runs again in the store write that
+ * commits it, so it must stage the same changes from the same files.
+ *
+ * @param {StoreContext} ctx
+ * @param {(w: Writer) => void} fn
+ * @returns {StoreContext}
+ */
+export function stagedView(ctx, fn) {
+  /** @type {Map<string, Staged>} */
+  const staged = new Map();
+  fn(writer(ctx, staged, new Map()));
+  return { ...ctx, staged: new Map([...staged].map(([path, { text }]) => [path, text])) };
 }
 
 /** The order of ids: by prefix, then by number; the order of the `Bl-Item` trailers. */

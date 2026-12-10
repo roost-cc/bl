@@ -21,9 +21,11 @@ import { IdError, parseId, printedId } from './ids.js';
 
 /**
  * @typedef {{ backlogDir: string, config: import('../config/load.js').Configuration,
- *   taskLists: Record<string, string[]> }} StoreContext
+ *   taskLists: Record<string, string[]>, staged?: ReadonlyMap<string, string> }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
- *   sections that its flow's `run_task_list` nodes name (F-144 Decision A1, `taskListSections`)
+ *   sections that its flow's `run_task_list` nodes name (F-144 Decision A1, `taskListSections`);
+ *   `staged`, in a staged view only (`stagedView`, F-182): backlog path → the text that a box's
+ *   commit will give it, which `backlogText` reads in place of the file
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
  */
@@ -335,8 +337,9 @@ export function nextNumber(ctx, type) {
 
 /**
  * The text of the backlog file `path` (relative to the backlog's root), or
- * `null` when it is not there. A path that leaves the backlog through a link
- * is an error.
+ * `null` when it is not there. In a staged view (`ctx.staged`), a path that
+ * the view holds gives its staged text. A path that leaves the backlog
+ * through a link is an error.
  *
  * @param {StoreContext} ctx
  * @param {string} path
@@ -344,6 +347,8 @@ export function nextNumber(ctx, type) {
  */
 export function backlogText(ctx, path) {
   checkInside(ctx, path);
+  const staged = ctx.staged?.get(path);
+  if (staged !== undefined) return staged;
   try {
     return readFileSync(join(ctx.backlogDir, path), 'utf8');
   } catch (e) {

@@ -18,7 +18,7 @@ import { parseDocument } from './document.js';
 import { taskList } from './task-list.js';
 import { attachEdge } from './graphs.js';
 import { backlogText } from './items.js';
-import { StoreCheckError, checkItem, storeWrite } from './write.js';
+import { StoreCheckError, checkItem, stagedView, storeWrite } from './write.js';
 
 const STORY = [
   'dir: stories',
@@ -130,6 +130,24 @@ test('w.checkboxText sets the text of the 2nd checkbox, and w.check of the same 
   });
   assert.deepEqual(changedIn(ctx, 'HEAD'), [S1]);
   assert.equal(read(ctx, S1), doc('One').replace('- [ ] b', '- [x] ~~b~~ dropped: too small'));
+});
+
+test('a staged view reads what its operations stage, and every other file as the backlog holds it; it writes nothing (F-182)', () => {
+  const ctx = backlog();
+  const before = head(ctx);
+  const view = stagedView(ctx, (w) => {
+    w.set('S-1', 'Summary', 'Staged.');
+    w.check('S-1', 'Acceptance Criteria', 1);
+  });
+  assert.equal(
+    backlogText(view, S1),
+    '# One\n\n## Summary\n\nStaged.\n\n## Acceptance Criteria\n\n- [x] a\n- [ ] b\n\n## Notes\n\nNone.\n',
+  );
+  assert.equal(backlogText(view, S2), read(ctx, S2));
+  assert.equal(backlogText(ctx, S1), doc('One'));
+  assert.equal(read(ctx, S1), doc('One'));
+  assert.equal(head(ctx), before);
+  assert.deepEqual(status(ctx), []);
 });
 
 test('a store write whose file another writer changes as git add starts makes no commit', async () => {
