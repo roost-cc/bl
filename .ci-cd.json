@@ -45,7 +45,7 @@
         "coverage": ["reports/cli.lcov", "reports/e2e.lcov"]
       }
     },
-    "coverage": { "changed_lines": 70, "floor": 92, "exclude": ["node_modules/**"] },
+    "coverage": { "changed_lines": 70, "floor": 93, "exclude": ["node_modules/**"] },
     "vulns": { "fail_on": "high" }
   }
 }
