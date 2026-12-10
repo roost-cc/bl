@@ -610,9 +610,10 @@ export async function storeWrite(ctx, commit, fn) {
  * runs no check and writes nothing. `fn` runs again in the store write that
  * commits it, so it must stage the same changes from the same files.
  *
- * @param {StoreContext} ctx
+ * @template {StoreContext} C
+ * @param {C} ctx
  * @param {(w: Writer) => void} fn
- * @returns {StoreContext}
+ * @returns {C}
  */
 export function stagedView(ctx, fn) {
   /** @type {Map<string, Staged>} */

@@ -540,10 +540,8 @@ async function invoke(
   const viewOf = (staged) =>
     staged.length === 0
       ? ctx
-      : /** @type {EngineContext} */ (
-          stagedView(ctx, (w) =>
-            w.state(id, { .../** @type {Record<string, unknown>} */ (readState(ctx, item)), ...stageAll(w, staged) }),
-          )
+      : stagedView(ctx, (w) =>
+          w.state(id, { .../** @type {Record<string, unknown>} */ (readState(ctx, item)), ...stageAll(w, staged) }),
         );
   /**
    * The item's record in `view` (the committed one by default), as conditions
