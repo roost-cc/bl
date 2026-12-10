@@ -194,7 +194,8 @@
       "type": "object",
       "$ref": "#/$defs/Stages",
       "description": "A repo entry's stages: no `notify.` channel, because the channels come from the top-level layers (F-140 Decision A1), and no `backlog.` stage, because those run on the backlog's own files (F-153 Decision A2).",
-      "patternProperties": { "^backlog\\.": false, "^notify\\.": false }
+      "properties": { "backlog.format": false, "backlog.lint": false },
+      "patternProperties": { "^notify\\.": false }
     },
     "Stage": {
       "type": ["string", "array", "object"],

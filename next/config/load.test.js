@@ -615,6 +615,11 @@ test('each refused plugin_registry or language is one fault with its file and pa
       `${TOP}repos: { utop: { plugin_registry: { stages: { backlog.lint: none } } } }\n`,
       ['backlog.yaml: /repos/utop/plugin_registry/stages/backlog.lint: false schema: boolean schema is false'],
     ],
+    // An unknown backlog. name in a repo entry is one fault, the unknown name's (F-205 round 1).
+    [
+      `${TOP}repos: { utop: { plugin_registry: { stages: { backlog.lnit: none } } } }\n`,
+      [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/backlog.lnit', 'backlog.lnit', "'backlog.lint'")],
+    ],
     // A key of plugin_registry other than the three sections.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: {}, hooks: {} }\n`,
