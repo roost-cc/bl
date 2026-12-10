@@ -1,16 +1,16 @@
 /**
  * backlog-plugin.js — `bl format` and `bl lint`: the top-level stage
- * `backlog.format` or `backlog.lint` on every Markdown file of the named items and
- * paths (F-153 D5; commands.md, "Command-line tools", D-453; steps.md,
+ * `backlog.format` or `backlog.lint` on every Markdown file of the named items
+ * and paths (F-153 D5; commands.md, "Command-line tools", D-453; steps.md,
  * "Backlog Markdown", D-80).
  *
  * The `commands.yaml` line gives the stage through `args`
- * (`format: { op: backlog_plugin, args: [backlog.format] }`). The op resolves the
- * ids and `--path` values with `namedPaths`, lists every Markdown file under
- * them with `markdownFiles` and runs the stage once per file with
- * `runBacklogStage`. `backlog.format` rewrites backlog files, so it runs under the
- * backlog lock; `backlog.lint` changes nothing and takes no lock. No id and no
- * `--path`, or a refused `--path`, is a usage error.
+ * (`format: { op: backlog_plugin, args: [backlog.format] }`). The op resolves
+ * the ids and `--path` values with `namedPaths`, lists every Markdown file
+ * under them with `markdownFiles` and runs the stage once per file with
+ * `runBacklogStage`. `backlog.format` rewrites backlog files, so it runs under
+ * the backlog lock; `backlog.lint` changes nothing and takes no lock. No id
+ * and no `--path`, or a refused `--path`, is a usage error.
  *
  * The record per file is `{ stage, path, status, note }`. The op's `status`
  * is the highest `status` of its records, or 0, so the command prints every

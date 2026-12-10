@@ -8,9 +8,9 @@
  * - `templateText` gives a text of the operator's language file
  *   (`config/templates/<language>.yaml`, views.md, D-472, D-473).
  * - `send` renders the text with the command view and runs each channel of
- *   the top-level `notify.<channel>` stages through the plugin runner, with the text as
- *   `{{message}}`. A channel that does not exit 0 is not delivered, and is
- *   never a crash.
+ *   the top-level `notify.<channel>` stages through the plugin runner, with
+ *   the text as `{{message}}`. A channel that does not exit 0 is not
+ *   delivered, and is never a crash.
  * - The `notify` step is a flow box's notification. `sendAlert` is the other
  *   caller: the runner's `gated` and `ended` alerts (D10).
  * - `checkNotifications` is the start check of the routes and the language,
@@ -97,10 +97,10 @@ export function templateText(config, kind, reason) {
 
 /**
  * Render `text` with `view`, with no escape, and run each channel's command
- * of the top-level `notify.<channel>` stages with `view` plus `message`, in the backlog
- * root. A channel is delivered when it exits 0. Any other exit, a crash code
- * too (127 when the command is not installed), is not delivered: one line on
- * stderr names the channel, and the invocation goes on (D-101).
+ * of the top-level `notify.<channel>` stages with `view` plus `message`, in
+ * the backlog root. A channel is delivered when it exits 0. Any other exit, a
+ * crash code too (127 when the command is not installed), is not delivered:
+ * one line on stderr names the channel, and the invocation goes on (D-101).
  * @param {StepContext} ctx
  * @param {string[]} channels  `[]` sends nothing
  * @param {string} text  a Mustache template (`templateText`)

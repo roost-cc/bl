@@ -2,11 +2,12 @@
  * stage.js — stages (F-140 D4): a stage is a name that `bl` calls, which the
  * configuration fills with a command: a `repo.<stage>` for each repo, a
  * `backlog.<stage>` for the backlog's files (steps.md, "The stages `bl`
- * calls", D-80; "Plugins", D-82; F-205 Decision A1). `stageDefinitions` resolves a stage for one repo, over the repo's
- * layers (`config.scope(repo)`), and `runStage` runs a single-command stage
- * for each repo of an item. `runBacklogStage` runs a top-level stage once
- * per backlog file (F-153 D4). The steps that call a stage (F-141, F-143) use
- * these, and never read `plugin_registry` themselves.
+ * calls", D-80; "Plugins", D-82; F-205 Decision A1). `stageDefinitions`
+ * resolves a stage for one repo, over the repo's layers
+ * (`config.scope(repo)`), and `runStage` runs a single-command stage for each
+ * repo of an item. `runBacklogStage` runs a top-level stage once per backlog
+ * file (F-153 D4). The steps that call a stage (F-141, F-143) use these, and
+ * never read `plugin_registry` themselves.
  */
 
 import { attribute, stageKey } from '../config/check.js';
