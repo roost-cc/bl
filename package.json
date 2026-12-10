@@ -11,7 +11,7 @@
     "test:unit": "bash test/helpers/node-test.sh unit 'test/unit/*.test.js'",
     "test:integration": "bash test/helpers/node-test.sh integration 'test/integration/*.test.js'",
     "test:cli": "bash test/helpers/node-test.sh cli test/cli/scripts.test.js",
-    "test:top": "mkdir -p reports && go -C top test -v -coverprofile=../reports/top.cover ./... 2>&1 | go -C top tool go-junit-report -iocopy -set-exit-code -out ../reports/top.xml && go -C top tool gcov2lcov -use-absolute-source-path -infile ../reports/top.cover -outfile ../reports/top.lcov",
+    "test:top": "mkdir -p reports && rm -f reports/top.cover && go -C top test -v -coverprofile=../reports/top.cover ./... > reports/top.out 2>&1; s=$?; go -C top tool go-junit-report -in ../reports/top.out -iocopy -set-exit-code -out ../reports/top.xml && test $s -eq 0 && go -C top tool gcov2lcov -use-absolute-source-path -infile ../reports/top.cover -outfile ../reports/top.lcov",
     "test:next": "bash test/helpers/node-test.sh next 'next/**/*.test.js'",
     "test:e2e": "bash test/helpers/node-test.sh e2e test/e2e/scripts.test.js"
   },
