@@ -61,12 +61,17 @@
  *      `flow_start` with `resume` after it, as a resume that follows a logged
  *      outcome does (F-152 D2), so the run state may leave the box (D-612).
  *      Else, after `success`, the post-conditions, with the step's
- *      `ctx.snapshot`: a failing entry makes the outcome `failure` (D-35);
+ *      `ctx.snapshot`: a failing entry makes the outcome `failure` (D-35).
+ *      The post-conditions read the staged view of the box's writes
+ *      (`stagedView`, F-182): the item as the box's commit will leave it, with
+ *      the stored status and run state;
  *   6. the arrow of the outcome, through any return nodes (D-26, D-43): a
  *      missing arrow commits an `outcome` entry and crashes; an arrow with a
  *      `status` makes the transition, unless the status is not in the arrow's
  *      derived `from` (the invocation stops) or the status gate fails (the
- *      invocation ends at `gated: <to>`, D-18, D-19, and the process suspends);
+ *      invocation ends at `gated: <to>`, D-18, D-19, and the process suspends).
+ *      The status gate reads the same staged view (F-182), so the wake, which
+ *      reads the committed record, reads what the first check read;
  *   7. one commit for the box: the step's staged writes, the status and the
  *      run state that follows, `active: <next node>` with `host`, or at the end
  *      the end run state and a `flow_end`. It holds no `session`, so a session
@@ -104,9 +109,6 @@
  * a `flow_end` at `stop` the `ended.normal` alert, and before it throws
  * `FlowCrash` the `ended.crash` alert (F-140 D10, Decision A3). An alert that
  * fails prints one line and changes neither the result nor the crash.
- *
- * Gates and post-conditions read the committed record (`gates.js`), so they do
- * not see the staged writes of the box that runs.
  */
 
 import { relative } from 'path';
@@ -126,7 +128,7 @@ import { existingItem } from '../store/items.js';
 import { LOG, lastState, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
 import { pullBacklog, reportPull } from '../store/sync.js';
-import { now, storeWrite } from '../store/write.js';
+import { now, stagedView, storeWrite } from '../store/write.js';
 import { arrowsFrom, previousOf } from './arrows.js';
 import { bindConditions, closedRefusal, engineRecord, hasTerminal } from './conditions.js';
 import { outcomeFor, wayOn } from './continuation.js';
@@ -494,20 +496,16 @@ async function invoke(
     for (const entry of written) emit({ item_id: id, ...JSON.parse(JSON.stringify(entry)) });
   };
   /**
-   * Stage the step's writes `staged`, then `state.json` with `status`, `run`
-   * and `extra` (`host` or `held`), and the fields that the runner does not
-   * own (`keptFields`, F-143 D3): `counters`, `changes`, `bases`. The runner
-   * owns the status and the run state, so a step's `w.state` of the item
-   * gives only the fields it does not own, and replaces only the ones it
-   * gives; every other one is the one the last commit left. The step's writes
-   * come first, so the runner's log entry is the last one.
+   * Stage the step's writes `staged` on `w`, and give the fields of the
+   * item's `state.json` that the runner does not own (`keptFields`, F-143
+   * D3): `counters`, `changes`, `bases`. The runner owns the status and the
+   * run state, so a step's `w.state` of the item gives only the fields it
+   * does not own, and replaces only the ones it gives; every other one is the
+   * one the last commit left.
    * @param {Writer} w
-   * @param {string} status
-   * @param {string} run
-   * @param {Record<string, unknown>} [extra]
-   * @param {Array<(w: Writer) => void>} [staged]
+   * @param {Array<(w: Writer) => void>} staged
    */
-  const setState = (w, status, run, extra = {}, staged = []) => {
+  const stageAll = (w, staged) => {
     let fields = keptFields(/** @type {import('./run-state.js').State} */ (readState(ctx, item)));
     /** @type {Writer} */
     const step = {
@@ -518,14 +516,42 @@ async function invoke(
       },
     };
     for (const fn of staged) fn(step);
-    w.state(id, { status, run, ...extra, ...fields });
+    return fields;
   };
   /**
-   * The item's committed record, as conditions read it, with the status the
-   * invocation has reached: a status gate after a return node sees the status
-   * that the arrow into the return node set.
+   * Stage the step's writes `staged`, then `state.json` with `status`, `run`
+   * and `extra` (`host` or `held`), and the fields that `stageAll` gives. The
+   * step's writes come first, so the runner's log entry is the last one.
+   * @param {Writer} w
+   * @param {string} status
+   * @param {string} run
+   * @param {Record<string, unknown>} [extra]
+   * @param {Array<(w: Writer) => void>} [staged]
    */
-  const current = () => engineRecord(ctx, { ...readRecord(ctx, id), status });
+  const setState = (w, status, run, extra = {}, staged = []) =>
+    w.state(id, { status, run, ...extra, ...stageAll(w, staged) });
+  /**
+   * The staged view of the step's writes `staged` (F-182 D1, D2): `ctx` whose
+   * reads give the files as the box's commit will leave them. Its `state.json`
+   * keeps the stored status, run state and `host`, which the runner owns.
+   * @param {Array<(w: Writer) => void>} staged
+   * @returns {EngineContext}
+   */
+  const viewOf = (staged) =>
+    staged.length === 0
+      ? ctx
+      : /** @type {EngineContext} */ (
+          stagedView(ctx, (w) =>
+            w.state(id, { .../** @type {Record<string, unknown>} */ (readState(ctx, item)), ...stageAll(w, staged) }),
+          )
+        );
+  /**
+   * The item's record in `view` (the committed one by default), as conditions
+   * read it, with the status the invocation has reached: a status gate after a
+   * return node sees the status that the arrow into the return node set.
+   * @param {EngineContext} [view]
+   */
+  const current = (view = ctx) => engineRecord(view, { ...readRecord(view, id), status });
 
   // The checks below decide on what other clones pushed (F-153 D3). The item lock is held, and
   // the pull takes the backlog lock after it.
@@ -696,6 +722,10 @@ async function invoke(
       const repos = repoContexts({ ...ctx, id });
       const before = takeSnapshot(repos);
       step = stepContext(box, record, staged, repos, before);
+      // The staged view, built once, at the first read after the step (F-182 D2).
+      /** @type {EngineContext|undefined} */
+      let staging;
+      const view = () => (staging ??= viewOf(staged));
       /** @type {string} */
       let outcome;
       /** @type {string[]} */
@@ -765,7 +795,7 @@ async function invoke(
           logStart = (w) => w.log(id, resumed);
         } else if (outcome === 'success') {
           // The step's snapshot: an agent step takes a new one after bl.pre-agent (F-143 Decision A4).
-          const failed = await postConditions(ctx, current(), node, { repos, snapshot: step.snapshot });
+          const failed = await postConditions(view(), current(view()), node, { repos, snapshot: step.snapshot });
           if (failed.length > 0) {
             outcome = 'failure';
             notes.push(`the post-conditions of ${box} failed: ${texts(failed)}`);
@@ -812,7 +842,7 @@ async function invoke(
             end = { ended: STOP };
             break;
           }
-          const failing = await statusGate(ctx, current(), arrow.status);
+          const failing = await statusGate(view(), current(view()), arrow.status);
           if (failing.length > 0) {
             notes.push(`the status gate of ${arrow.status} failed: ${texts(failing)}`);
             end = { ended: `gated: ${arrow.status}`, held: { box: from, outcome: followed }, gated: failing };

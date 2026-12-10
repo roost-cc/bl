@@ -397,6 +397,39 @@ test('runFlow_commits_staged_counter_with_box', async () => {
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle', counters: ATTEMPTS });
 });
 
+test("a box's post-conditions and the status gate of its arrow read the box's staged writes; the staged view leaves the status and the run state as stored (F-182)", async () => {
+  const seen = 'counters.attempts.value == 1';
+  // stageState stages `draft` and `active: prepare`; the view keeps what the runner stored.
+  const stored = 'status == "implemented" && run == "active: close"';
+  /**
+   * Resume a story at `implemented` before close (an entry would check the gate of done before the
+   * step, D-48), with close staging the counter, and give the result and the stored state.
+   * @param {string} gate  the status gate of done
+   */
+  const closing = async (gate) => {
+    const ctx = engineBacklog({
+      'defined-steps.yaml': definedSteps((steps) => (steps.close.after = [seen, stored])),
+      'story.yaml': storyFlow((flow) => (flow.statuses.done = { gate: [gate] })),
+    });
+    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
+    const { catalogue } = fakeSteps({ close: stageState });
+    const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
+    return { result, state: stateOf(ctx, id) };
+  };
+  const passed = await closing(seen);
+  assert.deepEqual(passed.result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.deepEqual(passed.state, { status: 'done', run: 'idle', counters: ATTEMPTS });
+  // A failing gate commits the staged counter, so the wake reads what the first check read.
+  const gated = await closing('counters.attempts.value == 2');
+  assert.equal(gated.result.ended, 'gated: done');
+  assert.deepEqual(gated.state, {
+    status: 'implemented',
+    run: 'gated: done',
+    held: { box: 'close', outcome: 'success' },
+    counters: ATTEMPTS,
+  });
+});
+
 test('changes, bases and counters survive every later box commit, and a staged state replaces only the fields it gives (F-143 D3)', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });
@@ -613,9 +646,9 @@ test("ctx.commit commits at once, before the box's commit, so the box's post-con
   assert.equal(wrote.subject, `${written.id}: implement wrote`);
   assert.deepEqual(wrote.trailers, ['Bl-Flow: story', 'Bl-Step: implement', 'Bl-Item: F-1']);
   assert.equal(box.subject, `${written.id}: implement success`);
-  // The same write staged into the box's commit is not seen by the post-condition.
+  // The same write staged into the box's commit is seen by the post-condition too (F-182).
   const staged = await implementWriting((step, fn) => step.stage(fn));
-  assert.equal(staged.commits[2].subject, `${staged.id}: implement failure`);
+  assert.equal(staged.commits[2].subject, `${staged.id}: implement success`);
 });
 
 // ---- repo contexts and the worktree snapshot (F-141 D6) ----
