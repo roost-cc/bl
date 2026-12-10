@@ -456,6 +456,41 @@ test('runFlow_invalid_staged_files_reach_store_check: a staged file that breaks 
   }
 });
 
+test('staged_view_gate_rechecked_after_concurrent_graph_write: when another writer changes a staged graph after the status gate read the staged view, the box makes no commit, so it never commits a rank that its gate did not check (F-182)', async () => {
+  const ctx = engineBacklog(
+    {
+      'defined-steps.yaml': definedSteps(),
+      'story.yaml': storyFlow((flow) => (flow.statuses.done = { gate: ['rank == 2'] })),
+    },
+    WITH_RANK,
+  );
+  const [first, id, third] = await createItems(ctx, [
+    { type: 'story', state: { status: 'implemented', run: 'idle' } },
+    { type: 'story', state: { status: 'implemented', run: 'idle', next: 'close' } },
+    { type: 'story', state: { status: 'implemented', run: 'idle' } },
+  ]);
+  const rank = join(ctx.backlogDir, 'graphs/rank.json');
+  await setGraph(ctx, 'rank', [first, third]);
+  const others = readFileSync(rank, 'utf8');
+  await setGraph(ctx, 'rank', [first]);
+  let calls = 0;
+  const { catalogue } = fakeSteps({
+    close: (/** @type {any} */ step) => {
+      step.stage((/** @type {any} */ w) => {
+        w.graph('rank', (/** @type {string[]} */ chain) => [...chain, id]);
+        // The other writer acts after the staged view is made (the first call), before the commit.
+        if (++calls === 1) writeFileSync(rank, others);
+      });
+      return 'success';
+    },
+  });
+  const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+  assert.ok(crash instanceof FlowCrash, String(crash));
+  assert.equal(crash.cause?.code, 'ECHANGED');
+  assert.equal(readFileSync(rank, 'utf8'), others);
+  assert.equal(stateOf(ctx, id).status, 'implemented');
+});
+
 test('changes, bases and counters survive every later box commit, and a staged state replaces only the fields it gives (F-143 D3)', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });

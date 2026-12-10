@@ -21,11 +21,13 @@ import { IdError, parseId, printedId } from './ids.js';
 
 /**
  * @typedef {{ backlogDir: string, config: import('../config/load.js').Configuration,
- *   taskLists: Record<string, string[]>, staged?: ReadonlyMap<string, string> }} StoreContext
+ *   taskLists: Record<string, string[]>,
+ *   staged?: ReadonlyMap<string, { base: string|null, text: string }> }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
  *   sections that its flow's `run_task_list` nodes name (F-144 Decision A1, `taskListSections`);
  *   `staged`, in a staged view only (`stagedView`, F-182): backlog path → the text that a box's
- *   commit will give it, which `backlogText` reads in place of the file
+ *   commit will give it, which `backlogText` reads in place of the file, and `base`, the file's
+ *   text when the view read it (`checkStagedView`)
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
  */
@@ -348,7 +350,7 @@ export function nextNumber(ctx, type) {
 export function backlogText(ctx, path) {
   checkInside(ctx, path);
   const staged = ctx.staged?.get(path);
-  if (staged !== undefined) return staged;
+  if (staged !== undefined) return staged.text;
   try {
     return readFileSync(join(ctx.backlogDir, path), 'utf8');
   } catch (e) {

@@ -128,7 +128,7 @@ import { existingItem } from '../store/items.js';
 import { LOG, lastState, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
 import { pullBacklog, reportPull } from '../store/sync.js';
-import { now, stagedView, storeWrite } from '../store/write.js';
+import { checkStagedView, now, stagedView, storeWrite } from '../store/write.js';
 import { arrowsFrom, previousOf } from './arrows.js';
 import { bindConditions, closedRefusal, engineRecord, hasTerminal } from './conditions.js';
 import { outcomeFor, wayOn } from './continuation.js';
@@ -804,11 +804,14 @@ async function invoke(
       const printNote = () => stepNote !== undefined && info(`${box}: ${stepNote}`);
       /**
        * The box's one commit: its `flow_start` first when it has no commit of its own (`logStart`).
+       * A file that the staged view staged and another writer changed since fails it, so the box
+       * never commits other staged texts than the ones its conditions read (F-182).
        * @param {string} message
        * @param {(w: Writer) => void} fn
        */
       const boxCommit = async (message, fn) => {
         await flowCommit(message, box, (w) => {
+          if (staging !== undefined) checkStagedView(ctx, staging);
           logStart?.(w);
           fn(w);
         });

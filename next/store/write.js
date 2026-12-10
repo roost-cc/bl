@@ -610,7 +610,8 @@ export async function storeWrite(ctx, commit, fn) {
  * store write's check (`checkStaged`), so a staged write that breaks a rule
  * throws the `StoreCheckError` of the commit before a read of the view. It
  * takes no lock and writes nothing. `fn` runs again in the store write that
- * commits it, so it must stage the same changes from the same files.
+ * commits it, so it must stage the same changes from the same files: that
+ * store write calls `checkStagedView` to refuse files that changed since.
  *
  * @template {StoreContext} C
  * @param {C} ctx
@@ -624,7 +625,27 @@ export function stagedView(ctx, fn) {
   const created = new Map();
   fn(writer(ctx, staged, created));
   checkStaged(ctx, staged, created);
-  return { ...ctx, staged: new Map([...staged].map(([path, { text }]) => [path, text])) };
+  return { ...ctx, staged: new Map([...staged].map(([path, { base, text }]) => [path, { base, text }])) };
+}
+
+/**
+ * Throw an error with code `ECHANGED` when a file that the staged view `view`
+ * staged no longer holds the text that the view read from it (its `base`).
+ * Then another writer changed the file after the view was made, and the store
+ * write would commit other texts than the ones the view gave (F-182). Call it
+ * in the `fn` of that store write, under the backlog lock.
+ *
+ * @param {StoreContext} ctx
+ * @param {StoreContext} view
+ */
+export function checkStagedView(ctx, view) {
+  const changed = [...(view.staged ?? [])].flatMap(([path, { base }]) =>
+    backlogText(ctx, path) === base ? [] : [path],
+  );
+  if (changed.length > 0) {
+    const error = new Error(`${changed.join(', ')} changed after the staged view read it`);
+    throw Object.assign(error, { code: 'ECHANGED' });
+  }
 }
 
 /**
