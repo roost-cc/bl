@@ -78,7 +78,7 @@ test('a stage of a repo that is not configured, or a definition with no command,
   });
 });
 
-test("stageGroup gives a group stage's map of commands, a repo's own over the top level's, and a missing one throws", () => {
+test("stageGroup gives a group stage's map of commands, a repo's own over the top level's, null for none, and a missing one throws", () => {
   const group = (/** @type {string} */ find) =>
     `{ change.open: open, change.find: ${find}, change.describe: describe, change.close: close }`;
   const c = load(
@@ -86,7 +86,10 @@ test("stageGroup gives a group stage's map of commands, a repo's own over the to
       'backlog/backlog.yaml': [
         'color_scheme: mocha',
         'language: en',
-        `repos: { top: {}, own: { plugin_registry: { stages: { repo.change: ${group('own-find')} } } } }`,
+        'repos:',
+        '  top: {}',
+        `  own: { plugin_registry: { stages: { repo.change: ${group('own-find')} } } }`,
+        '  bare: { plugin_registry: { stages: { repo.change: none } } }',
         `plugin_registry: { stages: { repo.change: ${group('top-find')} } }`,
         '',
       ].join('\n'),
@@ -100,6 +103,7 @@ test("stageGroup gives a group stage's map of commands, a repo's own over the to
   });
   assert.deepEqual(stageGroup(c, 'top', 'repo.change'), commands('top-find'));
   assert.deepEqual(stageGroup(c, 'own', 'repo.change'), commands('own-find'));
+  assert.equal(stageGroup(c, 'bare', 'repo.change'), null);
   assert.throws(() => stageGroup(config(), 'gone', 'repo.change'), {
     message: /^repo 'gone' has no definition for the stage 'repo\.change'/,
   });

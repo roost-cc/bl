@@ -48,15 +48,17 @@ export function stageDefinitions(config, repo, stage) {
 /**
  * The group stage `stage` for `repo`, over the repo's layers: its map of
  * command name to command, as the schema checked it (`repo.change`, D-79).
- * `stageDefinitions` is the reader of a single-command stage.
+ * `stageDefinitions` is the reader of a single-command stage. A group that is
+ * `none` gives `null`: for `repo.change`, the shop has no forge (F-205 D5).
  * @param {import('../config/load.js').Configuration} config
  * @param {string} repo
  * @param {string} stage  a group's name, for example `repo.change`
- * @returns {Record<string, string>}  for example `change.find` → its command
+ * @returns {Record<string, string>|null}  for example `change.find` → its command; `null` for `none`
  * @throws {Error} when the repo has no definition for the stage
  */
 export function stageGroup(config, repo, stage) {
-  return /** @type {Record<string, string>} */ (definedStages(config, repo, stage)[stage]);
+  const group = definedStages(config, repo, stage)[stage];
+  return group === 'none' ? null : /** @type {Record<string, string>} */ (group);
 }
 
 /**

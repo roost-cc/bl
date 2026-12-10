@@ -15,10 +15,15 @@
  *    that `change.find` lists, in the item's `state.json` at once
  *    (`commitState`), so a crash in a later repo keeps it.
  *
+ * For a repo whose `repo.change` is `none` (the shop has no forge, F-205
+ * Decision A8), the step does steps 1 and 2 only: it runs no `change.*`
+ * command and records no change for that repo.
+ *
  * Before its first push it prints the `gh` credential helper advisory on
  * stderr, when git's config has that helper.
  *
- * - `success`: each repo with commits has an open change.
+ * - `success`: each repo with commits is pushed, and each such repo with a
+ *   `repo.change` group has an open change.
  * - `failure`: a pre-push hook exited non-zero, with any status. The step
  *   stages one `failureSummary` block in `change.md`, and the branch is not
  *   pushed.
@@ -185,6 +190,8 @@ export const open_pr = Object.freeze({
         return { outcome: 'failure', note: `${repo}: the pre-push hook exited ${hook.code}` };
       }
       gitIn(repo, cwd, ['push', '--no-verify', '-u', 'origin', branch]);
+      // `repo.change: none`: the shop has no forge, so the push is all (F-205 Decision A8).
+      if (group === null) continue;
       let changes = await findChanges(ctx, context, group);
       if (changes.length === 0) {
         await changeCommand(ctx, context, group, 'change.open', { body: ctx.record.change });
