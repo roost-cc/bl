@@ -13,7 +13,8 @@ import { fileURLToPath } from 'url';
 import { mkTempDir } from '../helpers/tempdir.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const TEST_FILE = 'next/lib/ssh-signature.test.js';
+// It imports next/test/helpers/streams.js and needs no tool outside the unit stage's.
+const TEST_FILE = 'next/lib/stderr.test.js';
 
 // The test's own NODE_TEST_CONTEXT would make the inner `node --test` a child runner.
 const ENV = { ...process.env };
