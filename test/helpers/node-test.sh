@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# node-test.sh <name> <file or glob>... — the one runner of bl's node:test
+# suites (F-218 Design §2). It runs `node --test` on the files through
+# without-repo-env.sh, at the concurrency BL_TEST_CONCURRENCY (default 8), with
+# coverage on. The spec report goes to stdout, the JUnit report to
+# reports/<name>.xml and the LCOV report to reports/<name>.lcov.
+#
+# Coverage counts bl's own files only: the test files, test/, next/test/ and
+# node_modules/ are left out, and so are the scripts that tests write to temp directories.
+# The reporter flags come before the files: `node --test` ignores a reporter
+# flag after them.
+set -euo pipefail
+name=$1
+shift
+# The real path: Node reports coverage by real path, so a symlinked checkout
+# would match no include pattern.
+root=$(cd "$(dirname "$0")/../.." && pwd -P)
+# The patterns are globs, so a glob character in the path must not act as one.
+# A one-character class ([[], [*]) matches the character itself. A comma
+# becomes ?, because Node's glob expands "{a,b}" before it reads the classes.
+glob=$(printf '%s\n' "$root" | sed 's/[[*?({]/[&]/g; s/,/?/g')
+cd "$root"
+mkdir -p reports
+exec bash test/helpers/without-repo-env.sh node --test \
+  --test-concurrency="${BL_TEST_CONCURRENCY:-8}" \
+  --experimental-test-coverage \
+  --test-coverage-include="$glob/**" \
+  --test-coverage-exclude='**/*.test.js' \
+  --test-coverage-exclude="$glob/test/**" \
+  --test-coverage-exclude="$glob/next/test/**" \
+  --test-coverage-exclude="$glob/node_modules/**" \
+  --test-reporter=spec --test-reporter-destination=stdout \
+  --test-reporter=junit --test-reporter-destination="reports/$name.xml" \
+  --test-reporter=lcov --test-reporter-destination="reports/$name.lcov" \
+  "$@"

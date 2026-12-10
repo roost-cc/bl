@@ -6652,28 +6652,41 @@ test/
     sample-backlog.js  # 2-component / 4-story chain used by graph tests
     tempdir.sh     # bash equivalent for cli/ + e2e/
     run-parallel.sh    # run_parallel: runs test commands at the same time, prints
-                       # each output whole in order (npm test, cli/ + e2e/ run-all.sh)
+                       # each output whole in order (npm test)
+    node-test.sh   # node-test.sh <name> <files…>: node --test through without-repo-env.sh,
+                   # with coverage; writes reports/<name>.xml (JUnit) and reports/<name>.lcov
+    bash-scripts.js    # bashScripts(dir): one node:test test per <dir>/*.sh, run at the same time
     <name>-fixture.js  # the fixtures that the parts of a split test file share
   unit/            # node --test, pure functions, in-process
   integration/     # node --test, spawns bl against a tempdir backlog
-  cli/             # bash, asserts stdout/stderr/exit-code contracts
-  e2e/             # bash, full lifecycle incl. git worktrees
+  cli/             # bash, asserts stdout/stderr/exit-code contracts (scripts.test.js runs them)
+  e2e/             # bash, full lifecycle incl. git worktrees (scripts.test.js runs them)
+next/**/*.test.js  # node --test, the tests of next/
+top/               # go test, the tests of bl top's TUI
 ```
 
 Run:
 
 ```bash
-npm test            # unit + integration + cli, at the same time (about 30 s)
+npm test                  # every script below, at the same time
 npm run test:unit
 npm run test:integration
 npm run test:cli
-npm run test:e2e    # separate — uses git worktrees
-npm run test:all    # everything
+npm run test:top          # go test in top/, through go-junit-report and gcov2lcov
+npm run test:next
+npm run test:e2e          # uses git worktrees
 ```
+
+Each script writes a JUnit report and an LCOV coverage report under `reports/` (F-218): the
+`node --test` scripts through `test/helpers/node-test.sh`, and `test:top` through the Go module
+tools that `top/go.mod` pins. `.ci-cd.json` sorts the scripts into the tiers of the gate
+contract: `unit` runs `test:unit` and `test:top`, `integration` runs `test:integration` and
+`test:next`, and `e2e` runs `test:cli` and `test:e2e` (F-218 Decision A1). The `.rrepo`
+`test_command` runs `npm test`, so a push runs every tier.
 
 Adding a test:
 
-- **Suite temp directory.** Every `npm run test:*` script runs through
+- **Suite temp directory.** Every `npm run test:*` script except `test:top` runs through
   `test/helpers/without-repo-env.sh`. The wrapper gives the suite a `TMPDIR` of its own, and
   removes it when the suite ends (S-1392). So a temp file that a test leaves behind does not leak
   into `/tmp`.
@@ -6703,16 +6716,18 @@ Adding a test:
   `cwd`. A test of the walk unsets it and makes the backlog with
   `mkTempBacklog(fixture, { parent })`.
 - **CLI.** Write `test/cli/<topic>.sh`. Source `helpers/tempdir.sh`, call `mk_temp_backlog`, then
-  drive `"$BL"` with the assert\_\* helpers. `cli/run-all.sh` finds the script without a list, and
-  runs it at the same time as the other scripts. So the script uses only its own `mktemp` paths.
+  drive `"$BL"` with the assert\_\* helpers. `cli/scripts.test.js` finds the script without a
+  list, and runs it as one `node:test` test at the same time as the other scripts. So the script
+  uses only its own `mktemp` paths.
   `unit/bash-temp-paths.test.js` fails on a fixed path under `/tmp`, `/var/tmp`, `/dev/shm`,
   `$TMPDIR` or `${TMPDIR}`.
 - **File time.** No file in `unit/` or `integration/` takes more than 15 s alone
   (`node --test <file>`). `node --test` runs the tests of one file in order, so the longest file
   sets the time of the suite. Split a longer file `<name>.test.js` into `<name>-<group>.test.js`
   files, and put their shared fixtures in `test/helpers/<name>-fixture.js` (F-99 D2). No test
-  checks the time, because load changes it (S-1381 Notes). If `npm test` takes more than 35 s on
-  a quiet workstation, time the files alone.
+  checks the time, because load changes it (S-1381 Notes). If `npm run test:unit` and
+  `npm run test:top` together take more than 60 s, the budget of `ci gate --mode fast`, time the
+  files alone.
 - **E2E.** Write `test/e2e/<scenario>.sh`. `git init` your own tempdirs for the code repos, and a
   bare origin if the test runs the cleanup paths. Set `BL_BACKLOG_DIR` to the backlog tempdir.
 
