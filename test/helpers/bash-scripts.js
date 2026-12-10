@@ -15,9 +15,12 @@
  * a process group of its own. `node --test` sends SIGTERM to this file for
  * SIGTERM and SIGINT, and a terminal sends this file SIGINT. On SIGTERM, SIGINT
  * or SIGHUP, this file sends SIGTERM to every script's group, sends SIGKILL to
- * what is left after GRACE_MS, and ends by the signal. `node --test` dies on
- * SIGHUP without passing it on: this file then has a new parent, and it stops
- * as for SIGHUP.
+ * every group that still has a process after GRACE_MS, and ends by the signal.
+ * A group counts until its last process ends, not until its script ends, so a
+ * child that ignores SIGTERM gets the SIGKILL. `node --test` dies on SIGHUP
+ * without passing it on: this file then has a new parent, and it stops as for
+ * SIGHUP. During a stop a test does not end, and if this file ends early (a
+ * report write to the dead parent fails), it sends SIGKILL to every group first.
  */
 
 import { describe, test } from 'node:test';
@@ -31,26 +34,36 @@ import { spawnToFiles } from './spawn-files.js';
 const GRACE_MS = 3000;
 const SIGNALS = /** @type {const} */ (['SIGTERM', 'SIGINT', 'SIGHUP']);
 
-/** @type {Set<number>} the process groups of the scripts that still run */
-const running = new Set();
+/** @type {Set<number>} the process groups of the scripts, until each group is empty */
+const groups = new Set();
 let stopping = false;
 
-/** @param {number} pid @param {NodeJS.Signals} signal */
+/**
+ * Send `signal` to the group; signal 0 only checks it.
+ * @param {number | undefined} pid @param {NodeJS.Signals | 0} signal
+ * @returns {boolean} false when the group has no process
+ */
 function signalGroup(pid, signal) {
   try {
-    process.kill(-pid, signal);
+    process.kill(-Number(pid), signal);
+    return true;
   } catch {
-    // The group has ended.
+    return false;
   }
+}
+
+function killGroups() {
+  for (const pid of groups) signalGroup(pid, 'SIGKILL');
 }
 
 /** @param {NodeJS.Signals} signal */
 async function stop(signal) {
   if (stopping) return;
   stopping = true;
-  for (const pid of running) signalGroup(pid, 'SIGTERM');
-  for (let waited = 0; running.size && waited < GRACE_MS; waited += 100) await delay(100);
-  for (const pid of running) signalGroup(pid, 'SIGKILL');
+  for (const pid of groups) signalGroup(pid, 'SIGTERM');
+  const live = () => [...groups].some((pid) => signalGroup(pid, 0));
+  for (let waited = 0; live() && waited < GRACE_MS; waited += 100) await delay(100);
+  killGroups();
   process.exit(128 + constants.signals[signal]);
 }
 
@@ -59,6 +72,7 @@ function watchForStop() {
   if (watching) return;
   watching = true;
   for (const signal of SIGNALS) process.on(signal, () => stop(signal));
+  process.on('exit', () => stopping && killGroups());
   const parent = process.ppid;
   setInterval(() => process.ppid !== parent && stop('SIGHUP'), 200).unref();
 }
@@ -78,9 +92,11 @@ export function bashScripts(dir) {
     for (const name of scripts) {
       test(name, async () => {
         const run = spawnToFiles('bash', [join(dir, name)], { env, detached: true });
-        if (run.child.pid !== undefined) running.add(run.child.pid);
+        if (run.child.pid !== undefined) groups.add(run.child.pid);
         const { status, signal, error, stdout, stderr } = await run.closed;
-        running.delete(run.child.pid);
+        if (!signalGroup(run.child.pid, 0)) groups.delete(run.child.pid);
+        // stop() ends this file; a test that ended now would report to a parent that may be gone.
+        if (stopping) await new Promise(() => {});
         assert.ok(
           status === 0,
           `${name} ended with ${error?.message ?? (signal ? `signal ${signal}` : `exit ${status}`)}\n` +
