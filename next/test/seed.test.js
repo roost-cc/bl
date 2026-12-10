@@ -14,7 +14,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Mustache from 'mustache';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { addOpArgs, regexArg } from '../commands/args.js';
 import { Parser } from '../commands/dispatch.js';
 import { newItem } from '../commands/ops/new.js';
@@ -25,6 +25,8 @@ import { agent, checkAgentBoxes, renderPrompt } from '../steps/agent.js';
 import { join as joinStep } from '../steps/join.js';
 import { prepare } from '../steps/prepare.js';
 import { lacks, RESULT_KINDS } from '../steps/results.js';
+import { repoCommands } from '../steps/stage.js';
+import { fixture, load } from './helpers/config-fixture.js';
 import { engineBacklog, withItemDefinition } from './helpers/engine-backlog.js';
 import { withEnv } from './helpers/env.js';
 import { fakeAgentPath } from './helpers/fake-agent.js';
@@ -282,11 +284,14 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       // F-205 D6: a prompt that changes code lists each repo's commands, none for an empty stage.
       if (!session && includedBy(name).has('tool-guide')) {
         assert.ok(
-          text.includes('- `app`, each command run in its worktree:\n  - Tests, by scope:\n    - `unit`: `npm test`\n'),
+          text.includes(
+            '- `app`, each command run in its worktree:\n  - Tests, by scope:\n    - `unit`:\n' +
+              '      ```sh\n      npm test\n      ```\n',
+          ),
           `${name} for ${adapter} lists app's test scope`,
         );
         assert.ok(
-          text.includes('  - Format:\n    - none\n  - Lint:\n    - none\n'),
+          text.includes('  - Format:\n    none\n  - Lint:\n    none\n'),
           `${name} for ${adapter} shows none for format and lint`,
         );
       }
@@ -327,6 +332,40 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
     [],
     'check 3 lists the choices of the triage prompts',
   );
+});
+
+/** The seed's `tool-guide` partial rendered with `repos`, and the seed's partials. */
+const toolGuide = (/** @type {unknown[]} */ repos) =>
+  render(
+    SEED_FILES['partials/tool-guide.mustache'],
+    { repos },
+    { partial: (name) => SEED_FILES[`partials/${name}${PARTIAL}`] },
+  );
+
+// F-205 round 1: `tool-guide` lists each command of `repo.test`, `repo.format` and `repo.lint` as the
+// configuration writes it, inside its list entry: a `{{name}}` unfilled, which the guide explains, and
+// each line of a multi-line command (a YAML `|` block) indented under the entry.
+test('tool-guide lists a command with a {{name}} and a multi-line command whole, in its entry, for each stage', () => {
+  const COMMANDS = { named: 'npm test -- {{worktree_path}}', 'multi-line': 'npm run a\n  --flag\nnpm run b\n' };
+  /** The line that each stage's command block follows, and the block's indent. */
+  const ENTRY = {
+    'repo.test': { before: '    - `unit`:\n', indent: '      ' },
+    'repo.format': { before: '  - Format:\n', indent: '    ' },
+    'repo.lint': { before: '  - Lint:\n', indent: '    ' },
+  };
+  for (const [stage, { before, indent }] of Object.entries(ENTRY)) {
+    for (const [shape, command] of Object.entries(COMMANDS)) {
+      const stages = { [stage]: stage === 'repo.test' ? { test: { unit: command } } : command };
+      const repos = { app: { plugin_registry: { stages } } };
+      const config = load(
+        fixture({ 'backlog/backlog.yaml': stringifyYaml({ color_scheme: 'mocha', language: 'en', repos }) }),
+      );
+      const text = toolGuide([{ repo: 'app', ...repoCommands(config, 'app') }]);
+      const block = ['```sh', ...command.trimEnd().split('\n'), '```'].map((line) => `${indent}${line}\n`).join('');
+      assert.ok(text.includes(before + block), `${stage} ${shape} is whole in its entry:\n${text}`);
+    }
+  }
+  assert.ok(toolGuide([]).includes("replaces each `{{name}}` in it with a value: the repo's"), 'says what a name is');
 });
 
 /** The code spans of `text` that hold a git command, in their order. */

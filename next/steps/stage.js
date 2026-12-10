@@ -46,17 +46,27 @@ export function stageDefinitions(config, repo, stage) {
   return resolved.definitions;
 }
 
+/** @typedef {{ lines: string[] }} CommandLines  a command as its lines */
 /**
- * @typedef {{ tests: Array<{ scope: string, command: string }>, format: string[], lint: string[] }} RepoCommands
+ * @typedef {{ tests: Array<{ scope: string } & CommandLines>, format: CommandLines[], lint: CommandLines[] }} RepoCommands
  *   a repo's test, format and lint commands, as the stage runner resolves them
  */
 
 /**
+ * A command as its lines, with no empty last line, so that a prompt can
+ * indent each line of a multi-line command into its list entry.
+ * @param {string} command
+ * @returns {CommandLines}
+ */
+const asLines = (command) => ({ lines: command.trimEnd().split('\n') });
+
+/**
  * The commands of `repo`'s `repo.test`, `repo.format` and `repo.lint`, from
- * `stageDefinitions` (F-205 D6), for the prompt view: `tests` gives one
- * `{ scope, command }` per scope of each `repo.test` definition, in order;
+ * `stageDefinitions` (F-205 D6), for the prompt view, each as the
+ * configuration writes it, split into `lines`: `tests` gives one
+ * `{ scope, lines }` per scope of each `repo.test` definition, in order;
  * `format` and `lint` give each definition's command. A stage that is `none`
- * gives `[]`; a scope whose command is `none` keeps `command: 'none'`.
+ * gives `[]`; a scope whose command is `none` keeps the line `none`.
  * @param {import('../config/load.js').Configuration} config
  * @param {string} repo
  * @returns {RepoCommands}
@@ -64,12 +74,14 @@ export function stageDefinitions(config, repo, stage) {
  */
 export function repoCommands(config, repo) {
   const commands = (/** @type {string} */ stage) =>
-    stageDefinitions(config, repo, stage).map((definition) => /** @type {string} */ (definition[stageKey(stage)]));
+    stageDefinitions(config, repo, stage).map((definition) =>
+      asLines(/** @type {string} */ (definition[stageKey(stage)])),
+    );
   return {
     tests: stageDefinitions(config, repo, 'repo.test').flatMap((definition) =>
       Object.entries(/** @type {Record<string, string>} */ (definition.test)).map(([scope, command]) => ({
         scope,
-        command,
+        ...asLines(command),
       })),
     ),
     format: commands('repo.format'),

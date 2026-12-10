@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { stringify } from 'yaml';
 import { ConfigurationFaults, stageKey } from '../config/check.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { record } from '../store/record.js';
@@ -114,13 +115,31 @@ test("stageGroup gives a group stage's map of commands, a repo's own over the to
 test("repoCommands gives the seed pattern utop's test scopes in order, and its format and lint commands (F-205 D6)", () => {
   assert.deepEqual(repoCommands(load(rawFixture(utopText('backlog.yaml'))), 'utop'), {
     tests: [
-      { scope: 'unit', command: 'go test ./...' },
-      { scope: 'integration', command: 'go test -tags integration ./...' },
-      { scope: 'merge', command: 'go test ./... && go test -tags integration ./...' },
+      { scope: 'unit', lines: ['go test ./...'] },
+      { scope: 'integration', lines: ['go test -tags integration ./...'] },
+      { scope: 'merge', lines: ['go test ./... && go test -tags integration ./...'] },
     ],
-    format: ['gofmt -w .'],
-    lint: ['go vet ./...'],
+    format: [{ lines: ['gofmt -w .'] }],
+    lint: [{ lines: ['go vet ./...'] }],
   });
+});
+
+// F-205 round 1: a multi-line command (a YAML `|` block) gives one entry per line, with no empty
+// last line, and a `{{name}}` stays as the configuration writes it, in each of the three stages.
+test('repoCommands gives a multi-line command as its lines and a {{name}} unfilled, for test, format and lint', () => {
+  const COMMANDS = { named: 'npm test -- {{worktree_path}}', 'multi-line': 'npm run a\n  --flag\nnpm run b\n' };
+  for (const stage of ['repo.test', 'repo.format', 'repo.lint']) {
+    for (const [shape, command] of Object.entries(COMMANDS)) {
+      const value = stage === 'repo.test' ? { test: { unit: command } } : command;
+      const stages = { [stage]: value };
+      const yaml = stringify({ color_scheme: 'mocha', language: 'en', repos: { r: { plugin_registry: { stages } } } });
+      const c = load(fixture({ 'backlog/backlog.yaml': yaml }));
+      const lines = shape === 'named' ? [command] : ['npm run a', '  --flag', 'npm run b'];
+      const { tests, format, lint } = repoCommands(c, 'r');
+      const got = { 'repo.test': tests, 'repo.format': format, 'repo.lint': lint }[stage];
+      assert.deepEqual(got, [stage === 'repo.test' ? { scope: 'unit', lines } : { lines }], `${stage} ${shape}`);
+    }
+  }
 });
 
 test('repoCommands gives the scopes of a list of shared definitions in list order, [] for none, and a none command as none', () => {
@@ -147,12 +166,12 @@ test('repoCommands gives the scopes of a list of shared definitions in list orde
   );
   assert.deepEqual(repoCommands(c, 'r'), {
     tests: [
-      { scope: 'unit', command: 'go test ./...' },
-      { scope: 'e2e', command: 'none' },
-      { scope: 'int', command: 'npm run test:int' },
+      { scope: 'unit', lines: ['go test ./...'] },
+      { scope: 'e2e', lines: ['none'] },
+      { scope: 'int', lines: ['npm run test:int'] },
     ],
     format: [],
-    lint: ['go vet ./...', 'npm run lint'],
+    lint: [{ lines: ['go vet ./...'] }, { lines: ['npm run lint'] }],
   });
 });
 

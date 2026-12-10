@@ -486,8 +486,8 @@ test('renderPrompt gives the view repos, the repo contexts of the step with base
     ].join('\n'),
     'backlog/config/prompts/p.md':
       '[{{#repos}}{{repo}} {{worktree_path}} {{branch}} {{base}} {{base_ref}}' +
-      ' {{#tests}}{{scope}}={{command}},{{/tests}} f:{{#format}}{{.}}{{/format}}{{^format}}none{{/format}}' +
-      ' l:{{#lint}}{{.}}{{/lint}};{{/repos}}{{^repos}}no repo{{/repos}}]',
+      ' {{#tests}}{{scope}}={{#lines}}{{.}}{{/lines}},{{/tests}} f:{{#format}}{{#lines}}{{.}}{{/lines}}{{/format}}' +
+      '{{^format}}none{{/format}} l:{{#lint}}{{#lines}}{{.}}{{/lines}}{{/lint}};{{/repos}}{{^repos}}no repo{{/repos}}]',
   });
   const ctx = (/** @type {unknown[]} */ repos, /** @type {string} */ unit = 'S-1') =>
     /** @type {any} */ ({
