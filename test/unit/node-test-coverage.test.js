@@ -2,13 +2,15 @@
  * F-218 review round 1: the coverage of `test/helpers/node-test.sh` counts
  * bl's product code only (Design §2). It runs one `next/` test file, which
  * imports helpers from `next/test/`, and reads the LCOV report's file names.
+ * From a symlinked checkout the report still names the product files.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'child_process';
-import { readFileSync, rmSync } from 'fs';
+import { readFileSync, rmSync, symlinkSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
+import { mkTempDir } from '../helpers/tempdir.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const TEST_FILE = 'next/lib/ssh-signature.test.js';
@@ -45,5 +47,17 @@ test('lcov reports name no file under next/test', (t) => {
   assert.deepEqual(
     files.filter((file) => /(^|\/)next\/test\//.test(file)),
     [],
+  );
+});
+
+test('a symlinked checkout reports its product files', (t) => {
+  const dir = mkTempDir('bl-checkout-link-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const link = join(dir, 'bl');
+  symlinkSync(ROOT, link);
+  const files = coveredFiles(t, link);
+  assert.ok(
+    files.some((file) => file.startsWith('next/lib/')),
+    `no product file in ${files.join(', ')}`,
   );
 });

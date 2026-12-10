@@ -12,7 +12,9 @@
 set -euo pipefail
 name=$1
 shift
-root=$(cd "$(dirname "$0")/../.." && pwd)
+# The real path: Node reports coverage by real path, so a symlinked checkout
+# would match no include pattern.
+root=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$root"
 mkdir -p reports
 exec bash test/helpers/without-repo-env.sh node --test \
