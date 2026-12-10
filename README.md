@@ -155,6 +155,9 @@ The tests need these public tools:
 - Go 1.26 or later, with `gofmt`, for `bl top`'s module in `top/`. `go -C top mod download`
   fetches the module's report tools (`go-junit-report`, `gcov2lcov`).
 - git and bash.
+- `pgrep` and `pkill` (procps), for `test/cli/`.
+- `setsid` (util-linux), for `test/integration/` and `next/`.
+- `ssh-keygen` (OpenSSH), for the signature tests in `next/`.
 - GNU `env` (coreutils 8.31 or later): the test wrapper uses `env --default-signal`. BSD and
   macOS `env` lack it.
 
