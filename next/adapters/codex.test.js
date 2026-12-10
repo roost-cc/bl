@@ -218,7 +218,11 @@ function addInChild(home, word, limitKb) {
   const code = `import { addPrefixRules } from ${JSON.stringify(module)}; await addPrefixRules({ profile: { env: { CODEX_HOME: ${JSON.stringify(home)} } }, permissions: { allow: [${JSON.stringify(`echo ${word}:*`)}] } });`;
   const node = `${shellWord(process.execPath)} --input-type=module -e ${shellWord(code)}`;
   // `ulimit -f` counts blocks of 512 bytes.
-  const line = limitKb === undefined ? `exec ${node}` : `ulimit -f ${limitKb * 2}; exec ${node}`;
+  // A child under the size limit writes no coverage: the limit cuts its V8 coverage file, and a
+  // cut file fails the whole coverage run (F-218 Design §2). The shell unsets the variable, because
+  // spawn puts NODE_V8_COVERAGE back into an env that lacks it.
+  const line =
+    limitKb === undefined ? `exec ${node}` : `unset NODE_V8_COVERAGE; ulimit -f ${limitKb * 2}; exec ${node}`;
   // The child's stderr goes to a file, never a pipe (child-stdio-guard.test.js).
   const errPath = join(mkTempDir('bl-codex-child-'), 'stderr');
   const err = openSync(errPath, 'w');

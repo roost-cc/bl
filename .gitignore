@@ -5,3 +5,5 @@ node_modules/
 pnpm-lock.yaml
 # bl top's TUI binary, built on first use (src/top.js).
 top/bin/
+# The JUnit and coverage reports of the test scripts (.ci-cd.json).
+reports/
