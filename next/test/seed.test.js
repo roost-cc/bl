@@ -368,6 +368,25 @@ test('tool-guide lists a command with a {{name}} and a multi-line command whole,
   assert.ok(toolGuide([]).includes("replaces each `{{name}}` in it with a value: the repo's"), 'says what a name is');
 });
 
+// F-205 round 1: `tool-guide` points to listed commands only when it lists some, and says where the
+// commands of a repo that it does not list are (a side change's repo), with repos and with none.
+test('tool-guide with no repos lists no commands and points to none, and always says where the others are', () => {
+  const OTHERS =
+    '- The commands of a repo that this guide does not list, for example the repo of a side change,\n' +
+    "  are in the backlog's `backlog.yaml`";
+  const app = { repo: 'app', tests: [], format: [], lint: [] };
+  for (const [repos, listed] of /** @type {const} */ ([
+    [[], false],
+    [[app], true],
+  ])) {
+    const text = toolGuide(repos);
+    assert.ok(text.includes(OTHERS), `with ${repos.length} repos, says where an unlisted repo's commands are`);
+    assert.equal(text.includes("with each repo's commands below"), listed, `with ${repos.length} repos`);
+    assert.equal(text.includes("the flow's `test` step"), listed, `with ${repos.length} repos`);
+    assert.equal(text.includes('this session has no repo worktree'), !listed, `with ${repos.length} repos`);
+  }
+});
+
 /** The code spans of `text` that hold a git command, in their order. */
 const gitCommands = (/** @type {string} */ text) =>
   [...text.matchAll(/`(git -C [^`]+)`/g)].map(([, command]) => command);
