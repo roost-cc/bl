@@ -167,7 +167,6 @@ async function recordChange(ctx, repo, change) {
 /** @type {Step} */
 export const open_pr = Object.freeze({
   outcomes: Object.freeze(/** @type {const} */ (['success', 'failure'])),
-  stages: Object.freeze(['repo.change']),
   with: null,
   run: async (ctx) => {
     let advised = false;

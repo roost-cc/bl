@@ -146,7 +146,7 @@
     },
     "Stages": {
       "type": "object",
-      "description": "The stages that `bl` calls (steps.md, \"The stages `bl` calls\", D-80), named by their target (`repo.`, `backlog.`, `notify.`; F-205 Decision A1), and the shop's shared definitions: every key that does not start with a reserved prefix (`bl.`, `repo.`, `backlog.`, `notify.`). Every name under `notify.` is a channel; any other name under a reserved prefix that `bl` does not call is a fault, and `bl.` holds no name.",
+      "description": "The stages that `bl` calls (steps.md, \"The stages `bl` calls\", D-80), named by their target (`repo.`, `backlog.`, `notify.`; F-205 Decision A1), and the shop's shared definitions: every key that does not start with a reserved prefix (`bl.`, `repo.`, `backlog.`, `notify.`). Every name under `notify.` is a channel; any other name under a reserved prefix that `bl` does not call is a fault, and `bl.` holds no name. Every repo resolves every `repo.` stage, from the top level or its own entry: the start check `stageFaults` refuses a repo that does not (F-205 Decision A3, D3).",
       "additionalProperties": false,
       "properties": {
         "repo.pre-checkout": { "$ref": "#/$defs/Stage" },
@@ -155,11 +155,20 @@
         "repo.test": { "$ref": "#/$defs/Stage" },
         "repo.regenerate": { "$ref": "#/$defs/Stage" },
         "repo.cleanup": { "$ref": "#/$defs/Stage" },
+        "repo.format": {
+          "$ref": "#/$defs/Stage",
+          "description": "The repo's format entry point. Only the prompt view names it; no flow step runs it (F-205 Decision A2)."
+        },
+        "repo.lint": {
+          "$ref": "#/$defs/Stage",
+          "description": "The repo's lint entry point. Only the prompt view names it; no flow step runs it (F-205 Decision A2)."
+        },
         "backlog.format": { "$ref": "#/$defs/Stage" },
         "backlog.lint": { "$ref": "#/$defs/Stage" },
         "repo.change": {
-          "type": "object",
-          "description": "The `repo.change` group, defined as a whole (\"Stage names\", D-79).",
+          "type": ["string", "object"],
+          "description": "The `repo.change` group, defined as a whole (\"Stage names\", D-79), or `none` for a shop with no forge (F-205 Decision A4, D5). A union type, not `oneOf`, so a bad group gives one fault: `pattern` applies only to a string, and the other keywords only to an object.",
+          "pattern": "^none$",
           "additionalProperties": false,
           "required": ["change.open", "change.find", "change.describe", "change.close"],
           "properties": {

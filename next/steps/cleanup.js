@@ -77,7 +77,6 @@ const localTip = (/** @type {string} */ repo, /** @type {string} */ main, /** @t
 /** @type {Step} */
 export const cleanup = Object.freeze({
   outcomes: Object.freeze(/** @type {const} */ (['success'])),
-  stages: Object.freeze(['repo.cleanup']),
   with: null,
   run: async (ctx) => {
     for (const context of ctx.repos) {

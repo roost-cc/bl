@@ -47,7 +47,10 @@ history:
 
 # The repos that the backlog's work changes (F-143). A repo entry names its main checkout, relative
 # to the backlog's root, whether it is deployable (D-491), and the stages that work in it runs
-# (steps.md, "The stages `bl` calls"). For example:
+# (steps.md, "The stages `bl` calls"). Each repo resolves every repo stage, from its entry or the
+# top level, as a command, a list of shared definitions, or none; bl refuses at start a repo that
+# does not (F-205, Decision A3). Each command calls the repo's own entry point, and never copies
+# the commands that the entry point runs (Decision A6). For example:
 #
 #   repos:
 #     app:
@@ -55,11 +58,17 @@ history:
 #       deployable: true
 #       plugin_registry:
 #         stages:
+#           repo.pre-checkout: none
+#           repo.post-checkout: npm ci
+#           repo.pre-agent: none
 #           repo.test:
 #             test:
 #               unit: npm test
 #               merge: npm test
-#           repo.post-checkout: npm ci
+#           repo.regenerate: none
+#           repo.cleanup: none
+#           repo.format: npm run format
+#           repo.lint: npm run lint
 repos: {}
 
 plugin_registry:

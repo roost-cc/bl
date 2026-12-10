@@ -23,7 +23,6 @@ import { stageDefinitions, stageFailureSummary, stageView } from './stage.js';
 /** @type {Step} */
 export const test = Object.freeze({
   outcomes: Object.freeze(/** @type {const} */ (['success', 'failure'])),
-  stages: Object.freeze(['repo.test']),
   with: {
     type: 'object',
     properties: { scope: { type: 'string', minLength: 1 } },

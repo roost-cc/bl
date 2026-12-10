@@ -442,7 +442,6 @@ export function keptSession(ctx, agents) {
 export const agent = Object.freeze({
   // An outcome schema limits a result's outcome to these (config/load.js).
   outcomes: AGENT_OUTCOMES,
-  stages: Object.freeze(['repo.pre-agent']),
   with: {
     type: 'object',
     properties: {

@@ -8,6 +8,7 @@ import { isMap, isScalar, parse, parseDocument, stringify } from 'yaml';
 import { ConfigurationFaults } from '../../config/check.js';
 import { KINDS } from '../../config/kinds.js';
 import { loadConfiguration } from '../../config/load.js';
+import { REPO_STAGES } from '../../steps/stage.js';
 import { withEnv } from './env.js';
 import { mkTempDir } from './tempdir.js';
 import { utopText } from './utop-pattern.js';
@@ -53,23 +54,31 @@ export const WORKTREES = 'worktrees';
  */
 export const TOP_LEVEL_KEYS = Object.freeze({ worktrees: WORKTREES, time_zone: 'UTC' });
 
+/** The paths of a stage map in a `backlog.yaml` or a repo entry, outermost first. */
+const REGISTRY_PATHS = [['plugin_registry'], ['plugin_registry', 'stages']];
+
+/** Whether the YAML node at `path` under `node` is missing or a mapping. */
+const mappingOrMissing = (/** @type {any} */ node, /** @type {string[]} */ path) =>
+  !node.hasIn(path) || isMap(node.getIn(path, true));
+
 /**
  * `text`, a `backlog.yaml`, with the required keys that it does not set: each
  * stage of `BACKLOG_STAGES` that its `plugin_registry.stages` does not set,
- * each key of `TOP_LEVEL_KEYS`, and the `path` of each repo entry that is a
- * mapping, which is the repo's name (F-143 Decision A2), and its `deployable`,
- * which is `false` (D-491). A text that does not
- * parse, is not a mapping, or has a `plugin_registry` or a `stages` that is
+ * each key of `TOP_LEVEL_KEYS`, and in each repo entry that is a mapping, its
+ * `path`, which is the repo's name (F-143 Decision A2), its `deployable`, which
+ * is `false` (D-491), and `none` for each stage of `REPO_STAGES` that neither
+ * the top level nor the entry sets (F-205 D3). A test of a repo that does not
+ * resolve a stage writes its `backlog.yaml` with `rawFixture`. A text that does
+ * not parse, is not a mapping, or has a `plugin_registry` or a `stages` that is
  * not a mapping, comes back unchanged, so a test of that fault reaches the
- * load: `yaml` finds an unresolved alias only when it writes the text.
+ * load: `yaml` finds an unresolved alias only when it writes the text. A repo
+ * entry with such a `plugin_registry` or `stages` gets no stage.
  * @param {string} text
  */
 export function withRequiredKeys(text) {
   const doc = parseDocument(text);
   if (doc.errors.length > 0 || !isMap(doc.contents)) return text;
-  for (const path of [['plugin_registry'], ['plugin_registry', 'stages']]) {
-    if (doc.hasIn(path) && !isMap(doc.getIn(path, true))) return text;
-  }
+  if (!REGISTRY_PATHS.every((path) => mappingOrMissing(doc, path))) return text;
   for (const [stage, value] of Object.entries(BACKLOG_STAGES)) {
     const path = ['plugin_registry', 'stages', stage];
     if (!doc.hasIn(path)) doc.setIn(path, value);
@@ -77,14 +86,45 @@ export function withRequiredKeys(text) {
   for (const [key, value] of Object.entries(TOP_LEVEL_KEYS)) if (!doc.has(key)) doc.set(key, value);
   const repos = doc.get('repos', true);
   for (const { key, value } of isMap(repos) ? repos.items : []) {
-    if (isMap(value) && !value.has('path')) value.set('path', String(isScalar(key) ? key.value : key));
-    if (isMap(value) && !value.has('deployable')) value.set('deployable', false);
+    if (!isMap(value)) continue;
+    if (!value.has('path')) value.set('path', String(isScalar(key) ? key.value : key));
+    if (!value.has('deployable')) value.set('deployable', false);
+    if (!REGISTRY_PATHS.every((path) => mappingOrMissing(value, path))) continue;
+    for (const stage of REPO_STAGES) {
+      const path = ['plugin_registry', 'stages', stage];
+      if (!doc.hasIn(path) && !value.hasIn(path)) value.setIn(path, 'none');
+    }
   }
   try {
     return doc.toString();
   } catch {
     return text;
   }
+}
+
+/**
+ * The repo entry `name` as `withRequiredKeys` fills an empty one: its `path`,
+ * its `deployable` and `none` for each stage of `REPO_STAGES`.
+ * @param {string} name
+ */
+export const filledEntry = (name) => ({
+  path: name,
+  deployable: false,
+  plugin_registry: { stages: Object.fromEntries(REPO_STAGES.map((stage) => [stage, 'none'])) },
+});
+
+/**
+ * The scope of the repo `name` whose entry `withRequiredKeys` filled: the top
+ * level `top`, then `more` of the entry's own keys, then `filledEntry(name)`,
+ * with the top level's stages and the entry's in one map.
+ * @param {{ plugin_registry: { stages: Record<string, unknown> } } & Record<string, unknown>} top
+ * @param {string} name
+ * @param {Record<string, unknown>} [more]
+ */
+export function filledScope(top, name, more = {}) {
+  const entry = filledEntry(name);
+  const stages = { ...top.plugin_registry.stages, ...entry.plugin_registry.stages };
+  return { ...top, ...more, ...entry, plugin_registry: { stages } };
 }
 
 /** The path of the backlog's `backlog.yaml` under a fixture home. */
@@ -169,6 +209,17 @@ export function fixture(files) {
     writeFileSync(join(home, path), path === BACKLOG_PATH ? withRequiredKeys(text) : text);
   }
   return { home, backlogDir: join(home, 'backlog'), operatorDir: join(home, '.config', 'bl') };
+}
+
+/**
+ * `fixture`, with `backlog.yaml` written as `text` is: `withRequiredKeys` adds
+ * nothing, so a test can leave out a required key or stage.
+ * @param {string} text
+ */
+export function rawFixture(text) {
+  const dirs = fixture({});
+  writeFileSync(join(dirs.backlogDir, 'backlog.yaml'), text);
+  return dirs;
 }
 
 /**

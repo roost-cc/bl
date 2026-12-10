@@ -63,7 +63,6 @@ function conflictBlock(box, repo, regenerated, remaining) {
 /** @type {Step} */
 export const join = Object.freeze({
   outcomes: Object.freeze(/** @type {const} */ (['success', 'failure'])),
-  stages: Object.freeze(['repo.regenerate']),
   with: null,
   run: async (ctx) => {
     /** @type {Record<string, string>} */

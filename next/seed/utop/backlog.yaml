@@ -70,6 +70,8 @@ repos:
             merge: go test ./... && go test -tags integration ./... # the seed's test_merge scope
         repo.regenerate: [go-sum]
         repo.cleanup: none
+        repo.format: gofmt -w .
+        repo.lint: go vet ./...
 
 plugin_registry:
   stages:

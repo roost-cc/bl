@@ -83,9 +83,6 @@ import { wait } from './wait.js';
  * @property {Record<string, unknown>|null} with  the JSON Schema of the step's
  *   `with:` arguments, or `null` for a step that takes none; a string that it
  *   marks `cel` is compiled when the flow set loads
- * @property {readonly string[]} [stages]  the `bl.` stages that the step calls in
- *   each repo of the item: at start, every repo entry defines each, as a command or
- *   `none` (`stageUseFaults`, D-82). A step without it calls none.
  * @property {(withArgs: any) => boolean} [interactive]  true when the box's step needs
  *   the operator's terminal; with no terminal, the runner does not start it
  *   (D-29, F-141 D9). A step without it is never interactive.
