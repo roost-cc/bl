@@ -35,14 +35,26 @@ export const TOKEN_FIELDS = Object.freeze([
   ...KINDS.flatMap((kind) => [`tokens_${kind}`, `tokens_headless_${kind}`]),
 ]);
 
+/**
+ * A step name of `tokens_by_step`, `<step>[.<round>]`, as today's `bl validate`
+ * reads it (`src/validate.js` `tokensByStepProblems`; next/ may not import src/).
+ */
+const STEP_NAME = /^[a-z][a-z-]*(\.[1-9]\d*)?$/;
+
+/** Whether a frontmatter value is a mapping: not a list, not a scalar, not null. */
+const isMapping = (/** @type {unknown} */ value) =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
 /** The step of the entry for the tokens before the migration that no step covers. */
 export const BEFORE = 'before-migration';
 
 /**
  * The usage entries of one of today's items, none when it has no token
  * field. Throws, naming the item, on a token field with no `tokens_updated`
- * (the entries would have no time), on a count that is not a whole number
- * and on an entry that fails the usage-entry schema.
+ * (the entries would have no time), on a `tokens_by_step` that is not a
+ * mapping of step names (`STEP_NAME`) to mappings of token kinds, on a count
+ * that is not a whole number and on an entry that fails the usage-entry
+ * schema.
  * @param {import('./old-items.js').OldItem} item
  * @returns {Array<Record<string, any>>}
  */
@@ -53,9 +65,18 @@ export function usageOf(item) {
     if (undated.length > 0) throw new Error(`${item.path}: ${undated.join(', ')} with no tokens_updated to date them`);
     return [];
   }
-  const at = dayStart(fm.tokens_updated, 'tokens_updated');
+  const fault = (/** @type {string} */ message) => new Error(`${item.path}: ${message}`);
+  /** `read()`, with the item's path in front of its error. */
+  const named = (/** @type {() => any} */ read) => {
+    try {
+      return read();
+    } catch (e) {
+      throw fault(/** @type {Error} */ (e).message);
+    }
+  };
+  const at = named(() => dayStart(fm.tokens_updated, 'tokens_updated'));
   const count = (/** @type {string|undefined} */ text, /** @type {string} */ field) =>
-    text === undefined ? 0 : wholeNumber(text, field);
+    text === undefined ? 0 : named(() => wholeNumber(text, field));
   const entry = (
     /** @type {string} */ step,
     /** @type {string} */ agent,
@@ -67,7 +88,15 @@ export function usageOf(item) {
     ...Object.fromEntries(KINDS.map((kind) => [kind, Math.max(0, n(kind))])),
   });
 
-  const steps = Object.entries(fm.tokens_by_step ?? {}).map(([step, tokens]) => {
+  const bySteps = fm.tokens_by_step === undefined ? {} : fm.tokens_by_step;
+  if (!isMapping(bySteps)) {
+    throw fault(`tokens_by_step is ${JSON.stringify(bySteps)}, not a mapping of steps to token counts`);
+  }
+  const steps = Object.entries(bySteps).map(([step, tokens]) => {
+    if (!STEP_NAME.test(step)) throw fault(`tokens_by_step key '${step}' is not <step>[.<round>]`);
+    if (!isMapping(tokens)) {
+      throw fault(`tokens_by_step.${step} is ${JSON.stringify(tokens)}, not a mapping of token kinds to counts`);
+    }
     const unknown = Object.keys(tokens).filter((kind) => !KINDS.includes(kind));
     if (unknown.length > 0) {
       throw new Error(`${item.path}: no migration rule names the field tokens_by_step.${step}.${unknown.join(', ')}`);

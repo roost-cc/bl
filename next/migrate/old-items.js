@@ -61,12 +61,14 @@ export function oldItems(root) {
 
 /**
  * A whole number of today's frontmatter, where every scalar is a string
- * (`points: "3"`). Other text, and a number above `Number.MAX_SAFE_INTEGER`
- * (JSON would hold another value), is an error that names the field.
- * @param {string} text
+ * (`points: "3"`). Other text, a value that is not text (a list or a
+ * mapping), and a number above `Number.MAX_SAFE_INTEGER` (JSON would hold
+ * another value), is an error that names the field.
+ * @param {unknown} text
  * @param {string} field
  */
 export function wholeNumber(text, field) {
+  if (typeof text !== 'string') throw new Error(`${field} is ${JSON.stringify(text)}, not a whole number`);
   if (!/^\d+$/.test(text)) throw new Error(`${field} is '${text}', not a whole number`);
   const number = Number(text);
   if (!Number.isSafeInteger(number)) throw new Error(`${field} is ${text}, above ${Number.MAX_SAFE_INTEGER}`);
@@ -75,11 +77,13 @@ export function wholeNumber(text, field) {
 
 /**
  * The timestamp of a date of today's frontmatter (`added: "2026-11-22"`), at
- * the start of the day in UTC. Other text is an error that names the field.
- * @param {string} text
+ * the start of the day in UTC. Other text, and a value that is not text, is
+ * an error that names the field.
+ * @param {unknown} text
  * @param {string} field
  */
 export function dayStart(text, field) {
+  if (typeof text !== 'string') throw new Error(`${field} is ${JSON.stringify(text)}, not a date (YYYY-MM-DD)`);
   if (!/^\d{4}-\d\d-\d\d$/.test(text)) throw new Error(`${field} is '${text}', not a date (YYYY-MM-DD)`);
   return `${text}T00:00:00Z`;
 }
