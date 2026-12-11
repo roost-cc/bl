@@ -39,15 +39,20 @@ export const TOKEN_FIELDS = Object.freeze([
 export const BEFORE = 'before-migration';
 
 /**
- * The usage entries of one of today's items, none when it has no
- * `tokens_updated`. Throws, naming the item, on a count that is not a whole
- * number and on an entry that fails the usage-entry schema.
+ * The usage entries of one of today's items, none when it has no token
+ * field. Throws, naming the item, on a token field with no `tokens_updated`
+ * (the entries would have no time), on a count that is not a whole number
+ * and on an entry that fails the usage-entry schema.
  * @param {import('./old-items.js').OldItem} item
  * @returns {Array<Record<string, any>>}
  */
 export function usageOf(item) {
   const fm = item.frontmatter;
-  if (fm.tokens_updated === undefined) return [];
+  if (fm.tokens_updated === undefined) {
+    const undated = TOKEN_FIELDS.filter((field) => fm[field] !== undefined);
+    if (undated.length > 0) throw new Error(`${item.path}: ${undated.join(', ')} with no tokens_updated to date them`);
+    return [];
+  }
   const at = dayStart(fm.tokens_updated, 'tokens_updated');
   const count = (/** @type {string|undefined} */ text, /** @type {string} */ field) =>
     text === undefined ? 0 : wholeNumber(text, field);

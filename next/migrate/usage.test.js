@@ -68,6 +68,23 @@ test('a rest below zero counts 0, an all-zero rest is not written, no tokens_upd
   );
 });
 
+test('usageRejectsUndatedCounts: a token count with no tokens_updated stops the migration', () => {
+  for (const counts of [
+    { tokens_by_step: { implement: step('3', '0', '0', '0') } },
+    tokens('tokens_headless_', ['1', '2', '3', '4']),
+    tokens('tokens_', ['1', '2', '3', '4']),
+    { tokens_input: '7' },
+  ]) {
+    assert.throws(
+      () => usageOf(item(counts)),
+      /stories\/S5-a\/index\.md: tokens_.* with no tokens_updated to date them/,
+      JSON.stringify(counts),
+    );
+  }
+  // No token field at all is no usage.
+  assert.deepEqual(usageOf(item({ points: '3' })), []);
+});
+
 test('itemsRejectUnmappedFieldsByType: a token kind of a step that no rule reads stops the migration', () => {
   assert.throws(
     () => usageOf(item({ tokens_by_step: { implement: { input: '1', mystery: '2' } }, tokens_updated: '2026-10-25' })),
