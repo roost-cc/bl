@@ -151,6 +151,17 @@ test('testScopeFaults names each repo.test definition and each scope of a test b
       "backlog.yaml: /repos/r/plugin_registry/stages/repo.test/test/merge: test: stage 'repo.test' has no command for the scope 'merge' in 'repo.test'",
     ],
   );
+  // A top-level inline definition that two repos inherit is reported once, at the top level.
+  const inherited = [
+    'repos: { r: {}, s: {} }',
+    'plugin_registry:',
+    '  stages:',
+    '    repo.test: { test: { unit: npm test } }',
+    '',
+  ].join('\n');
+  assert.deepEqual(scopeFaultLines(inherited, ['merge']), [
+    "backlog.yaml: /plugin_registry/stages/repo.test/test/merge: test: stage 'repo.test' has no command for the scope 'merge' in 'repo.test'",
+  ]);
 });
 
 test('testScopeFaults gives none when each definition declares every scope of a test box, with none where it runs nothing', () => {
