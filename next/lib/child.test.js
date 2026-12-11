@@ -84,7 +84,11 @@ function shim(name, body) {
  * (the `--local-env-vars` probe that `git()` runs before its first call with
  * a cwd) with nothing, so only the call under test is ended.
  */
-const killingGit = (signal) => shim('git', `[ "$1" = rev-parse ] && exit 0\nkill -${signal} $$`);
+const killingGit = (signal) =>
+  shim(
+    'git',
+    `[ "$1" = rev-parse ] && printf '%s\\n' GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE && exit 0\nkill -${signal} $$`,
+  );
 
 // (a) Each entry point returns the spawnSync result shape.
 test('runChild returns the status, stdout and stderr of an argv command', () => {
@@ -191,10 +195,15 @@ test('git_keeps_inherited_command_line_config_when_cwd_is_given', (t) => {
   }
 });
 
-// F-221 review 2026-12-10: a failed lookup of git's repository variables
-// runs nothing, for each inherited variable that selects a repository, and
-// the next call looks again.
-test('git_repo_variable_lookup_failure_does_not_use_inherited_repository', () => {
+/**
+ * For each inherited variable that selects a repository: the first lookup of
+ * git's repository variables answers with the shell `answer`, so the call
+ * runs nothing and throws `why`, and the next call looks again and acts on
+ * its cwd.
+ * @param {string} answer
+ * @param {string} why
+ */
+function assertLookupRefused(answer, why) {
   const cwd = realpathSync(mkTempDir('bl-child-lookup-'));
   const other = realpathSync(mkTempDir('bl-child-lookup-other-'));
   assert.equal(git(cwd, ['init', '-q']).status, 0);
@@ -206,10 +215,10 @@ test('git_repo_variable_lookup_failure_does_not_use_inherited_repository', () =>
     ['GIT_COMMON_DIR', join(other, '.git')],
   ]) {
     const count = join(mkTempDir('bl-child-lookup-count-'), 'n');
-    // The first `--local-env-vars` lookup fails; every other call runs the real git.
+    // The first `--local-env-vars` lookup answers with `answer`; every other call runs the real git.
     const { dir } = shim(
       'git',
-      `if [ "$2" = --local-env-vars ] && [ ! -e ${count} ]; then : > ${count}; echo injected >&2; exit 128; fi\n` +
+      `if [ "$2" = --local-env-vars ] && [ ! -e ${count} ]; then : > ${count}; ${answer}; fi\n` +
         `exec ${JSON.stringify(real)} "$@"`,
     );
     const r = runScript(
@@ -223,12 +232,33 @@ test('git_repo_variable_lookup_failure_does_not_use_inherited_repository', () =>
     const [first, second] = r.stdout.split('\n');
     assert.equal(
       first,
-      'threw: git could not list its repository variables, so bl does not run git in another directory: injected',
+      `threw: git could not list its repository variables, so bl does not run git in another directory: ${why}`,
       `${name}: ${r.stderr}`,
     );
     const again = JSON.parse(second);
     assert.equal(again.status, 0, `${name}: ${again.stderr}`);
     assert.equal(again.stdout, `${join(cwd, '.git')}\n${cwd}\n`, name);
+  }
+}
+
+// F-221 review 2026-12-10: a failed lookup of git's repository variables runs nothing.
+test('git_repo_variable_lookup_failure_does_not_use_inherited_repository', () => {
+  assertLookupRefused('echo injected >&2; exit 128', 'injected');
+});
+
+// F-221 review round 2: a lookup that succeeds with a list that lacks a variable
+// that selects the repository or its index runs nothing either.
+test('git_repo_variable_lookup_rejects_incomplete_success', async (t) => {
+  const ALL = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'];
+  /** [row, the names the lookup lists, the names the error says it lacks] */
+  const ROWS = [['empty list', [], ALL], ...ALL.map((name) => [`no ${name}`, ALL.filter((n) => n !== name), [name]])];
+  for (const [row, listed, lacks] of ROWS) {
+    await t.test(row, () =>
+      assertLookupRefused(
+        `printf '%s\\n' GIT_CONFIG ${listed.join(' ')}; exit 0`,
+        `its list lacks ${lacks.join(', ')}`,
+      ),
+    );
   }
 });
 
