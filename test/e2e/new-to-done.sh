@@ -27,8 +27,11 @@ ARCHIVED="$INDEX_ABS"
 if [[ -f "$ARCHIVED" ]]; then pass; else fail "the done story should stay at $INDEX_REL"; fi
 if [[ ! -e "$TMPDIR_ROOT/stories/.completed" ]]; then pass; else fail "bl done should move nothing to .completed/"; fi
 
-# bl status reads the status from the story's transitions.
-if "$BL" status S-1 | grep -q '^status: done '; then pass; else fail "bl status S-1 should say status: done"; fi
+# bl status reads the status from the story's transitions. No pipe into
+# `grep -q`: grep stops at the first match, and with pipefail a writer killed
+# by SIGPIPE fails the check.
+STATUS=$("$BL" status S-1)
+if grep -q '^status: done ' <<<"$STATUS"; then pass; else fail "bl status S-1 should say status: done"; fi
 if grep -q '^commit: deadbeef' "$ARCHIVED"; then pass; else fail "archived story missing commit"; fi
 
 # Body edit should still be there.

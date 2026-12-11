@@ -176,7 +176,10 @@ if [[ ! -d "$(dirname "$WT_PATH")" ]]; then pass; else fail "expected the emptie
 
 # main should now contain the merge. Match the full subject so this doesn't
 # fire on stray commits whose body happens to include the substring "note".
-if git -C "$ROOT/code" log --oneline main | grep -q 'S-1: note'; then
+# No pipe into `grep -q`: grep stops at the first match, and with pipefail a
+# git log killed by SIGPIPE while it writes the next line fails the check.
+MAIN_LOG=$(git -C "$ROOT/code" log --oneline main)
+if grep -q 'S-1: note' <<<"$MAIN_LOG"; then
   pass
 else
   fail "main should contain the merged 'S-1: note' commit"
@@ -184,7 +187,8 @@ fi
 
 # Story should be marked done where it is (F-49 D3). bl status reads the
 # status from the story's transitions.
-if [[ -f "$INDEX_ABS" ]] && "$BL" status S-1 | grep -q '^status: done '; then
+STATUS=$("$BL" status S-1)
+if [[ -f "$INDEX_ABS" ]] && grep -q '^status: done ' <<<"$STATUS"; then
   pass
 else
   fail "expected S-1 at $INDEX_REL to be status: done after merge"
