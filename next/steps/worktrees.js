@@ -38,7 +38,8 @@
  *     `gitAnswer(repo, cwd, args)` gives the stdout of a yes, or null.
  *   - `localTip(repo, cwd, branch)` gives a local branch's tip, or null when
  *     there is none; `deleteLocalBranch(repo, cwd, branch, tip, step)` deletes
- *     it only while it is at that tip, then its configuration (F-221 D3).
+ *     it only while it is at that tip, then its configuration while no branch
+ *     of that name is there (F-221 D3).
  *
  * The runner takes a snapshot before each step, and the `agent` step takes it
  * again after `repo.pre-agent` (F-143 Decision A4). `worktree_unchanged()` and
@@ -52,6 +53,7 @@ import { join, resolve } from 'path';
 import { checkValue } from '../config/check.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { describeExit, git, gitOut } from '../lib/child.js';
+import { lockGitFile } from '../lib/git-lock.js';
 import { listWorktrees } from '../lib/worktree.js';
 import { readState } from '../store/item-json.js';
 import { branchOf, existingItem } from '../store/items.js';
@@ -288,6 +290,9 @@ export function localTip(repo, cwd, branch) {
  * branch moved after the lookup, so a commit that another caller added stays; the refusal is an error.
  * A branch that a worktree has checked out is an error too, and it stays. With `tip` null (no branch),
  * only the configuration goes, so a run again after a crash between the two removes what is left.
+ * The configuration goes only while no branch of that name is there, under git's config lock
+ * (`lockGitFile`): a branch that another caller made, or made again, after the lookup or the delete keeps
+ * its configuration, and a configuration write of that caller fails while bl holds the lock and says so.
  * `cleanup` and the prepare `undo` use it; `step` names the caller in the error of a checked-out branch.
  * @param {string} repo
  * @param {string} cwd
@@ -306,9 +311,14 @@ export function deleteLocalBranch(repo, cwd, branch, tip, step) {
     gitIn(repo, cwd, ['update-ref', '-d', `refs/heads/${branch}`, tip]);
   }
   // `git branch -D` deletes the branch's configuration (its upstream) too; `update-ref -d` leaves it.
-  const keys = gitIn(repo, cwd, ['config', '--local', '--name-only', '--list']).split('\n');
-  if (keys.some((key) => key.startsWith(`branch.${branch}.`))) {
-    gitIn(repo, cwd, ['config', '--local', '--remove-section', `branch.${branch}`]);
+  const config = lockGitFile(gitIn(repo, cwd, ['rev-parse', '--path-format=absolute', '--git-path', 'config']));
+  try {
+    const keys = gitIn(repo, cwd, ['config', '--local', '--name-only', '--list']).split('\n');
+    if (!keys.some((key) => key.startsWith(`branch.${branch}.`))) return;
+    if (localTip(repo, cwd, branch) !== null) return;
+    config.replace((copy) => gitIn(repo, cwd, ['config', '--file', copy, '--remove-section', `branch.${branch}`]));
+  } finally {
+    config.release();
   }
 }
 

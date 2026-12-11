@@ -4,8 +4,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { runChild } from '../lib/child.js';
 import { fixture, itemStatusLines, storeContext } from '../test/helpers/config-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 import { conflictedMerge, git, gitBefore, initRepo, REAL_GIT, tempRepo } from '../test/helpers/git.js';
@@ -16,6 +17,7 @@ import {
   changed,
   clean,
   conflictFree,
+  deleteLocalBranch,
   gitYes,
   isWorktree,
   localTip,
@@ -370,6 +372,57 @@ test('local_tip_distinguishes_dangling_ref_from_absence: only a missing ref is n
   assert.throws(() => withEnv({ PATH: '/nonexistent' }, () => localTip('a', cwd, 'absent')), {
     message: /^a: git rev-parse -q --verify refs\/heads\/absent: /,
   });
+});
+
+test('branch_recreation_keeps_new_configuration: a branch delete removes no configuration of a later branch (F-221)', () => {
+  const real = JSON.stringify(REAL_GIT);
+  /** The shell line of another writer that makes the branch `demo` again with its own upstream. */
+  const writer = (/** @type {string} */ failed) =>
+    `${real} update-ref refs/heads/demo HEAD; ${real} config branch.demo.remote new-origin 2>/dev/null || : > ${JSON.stringify(failed)}`;
+  /**
+   * [name, whether the branch is there at the lookup, when the writer acts: before the delete, or as a git
+   * command whose arguments match the shell `case` pattern starts; null for no writer]
+   */
+  const CASES = [
+    ['branch_created_after_absent_lookup_keeps_its_configuration', false, 'before'],
+    ['the branch is made again after the delete', true, ['rev-parse', '*--git-path*']],
+    ['the branch is made again while bl lists the configuration', true, ['config', '*--name-only*']],
+    ['the branch is made again as bl removes the configuration', true, ['config', '*--remove-section*']],
+    [
+      'the branch is made again as bl removes the configuration of a branch it found absent',
+      false,
+      ['config', '*--remove-section*'],
+    ],
+    ['no other writer', true, null],
+  ];
+  for (const [name, there, when] of CASES) {
+    const repo = tempRepo('a');
+    const cwd = repo.worktree_path;
+    const failed = join(mkTempDir('bl-writer-'), 'failed');
+    if (there) git(cwd, 'branch', 'demo');
+    git(cwd, 'config', 'branch.demo.remote', 'old-origin');
+    const tip = localTip('a', cwd, 'demo');
+    assert.equal(tip === null, !there, name);
+    if (when === 'before') runChild('sh', ['-c', writer(failed)], { cwd });
+    const bin = Array.isArray(when) ? gitBefore(when[0], `case "$*" in ${when[1]}) ${writer(failed)};; esac`) : null;
+    const remove = () => deleteLocalBranch('a', cwd, 'demo', tip, 'cleanup');
+    if (bin === null) remove();
+    else withEnv({ PATH: `${bin}:${process.env.PATH}` }, remove);
+    const remote = runChild('git', ['config', 'branch.demo.remote'], { cwd, encoding: 'utf8' }).stdout.trim() || null;
+    const branch = localTip('a', cwd, 'demo');
+    if (when === null) {
+      assert.deepEqual({ branch, remote }, { branch: null, remote: null }, name);
+    } else {
+      // The writer's branch stays, and its configuration either stays or failed to be written, and said so.
+      assert.notEqual(branch, null, name);
+      assert.ok(existsSync(failed) || remote === 'new-origin', `${name}: the upstream is ${remote}`);
+    }
+    assert.deepEqual(
+      readdirSync(join(cwd, '.git')).filter((f) => f.startsWith('config.')),
+      [],
+      `${name}: bl released git's config lock`,
+    );
+  }
 });
 
 test('is_worktree_rejects_replacement_with_stale_record: a record of the path is no proof of what is at it now (F-183)', () => {
