@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync
 import { join } from 'path';
 import { fixture, itemStatusLines, storeContext } from '../test/helpers/config-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
-import { conflictedMerge, git, initRepo, tempRepo } from '../test/helpers/git.js';
+import { conflictedMerge, git, gitBefore, initRepo, REAL_GIT, tempRepo } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
@@ -18,6 +18,7 @@ import {
   conflictFree,
   gitYes,
   isWorktree,
+  localTip,
   mergeInProgress,
   parentUnit,
   repoContext,
@@ -335,6 +336,40 @@ test('git_yes_failure_is_an_error: a git probe answers yes or no only for exit 0
   for (const [name, probe, message] of probes) {
     assert.throws(() => withEnv({ PATH: '/nonexistent' }, probe), { message }, name);
   }
+});
+
+test('local_tip_distinguishes_dangling_ref_from_absence: only a missing ref is no branch (F-221)', () => {
+  const repo = tempRepo('a');
+  const cwd = repo.worktree_path;
+  const head = git(cwd, 'rev-parse', 'HEAD');
+  git(cwd, 'symbolic-ref', 'refs/heads/linked', 'refs/heads/main');
+  git(cwd, 'symbolic-ref', 'refs/heads/dangling', 'refs/heads/missing');
+  writeFileSync(join(cwd, '.git', 'refs', 'heads', 'broken'), 'not an object name\n');
+  /** [the branch, its tip, or the start of the error] */
+  const CASES = [
+    ['main', head],
+    ['linked', head],
+    ['absent', null],
+    [
+      'dangling',
+      /^a: git show-ref --exists refs\/heads\/dangling: refs\/heads\/dangling is there, but git cannot resolve it$/,
+    ],
+    ['broken', /^a: git show-ref --exists refs\/heads\/broken: /],
+  ];
+  for (const [branch, end] of CASES) {
+    if (end instanceof RegExp) assert.throws(() => localTip('a', cwd, branch), { message: end }, branch);
+    else assert.equal(localTip('a', cwd, branch), end, branch);
+  }
+  // A branch that another caller makes after the first lookup gives its tip.
+  const bin = gitBefore('show-ref', `${JSON.stringify(REAL_GIT)} update-ref refs/heads/late HEAD`);
+  assert.equal(
+    withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => localTip('a', cwd, 'late')),
+    head,
+  );
+  // git that cannot start is an error too.
+  assert.throws(() => withEnv({ PATH: '/nonexistent' }, () => localTip('a', cwd, 'absent')), {
+    message: /^a: git rev-parse -q --verify refs\/heads\/absent: /,
+  });
 });
 
 test('is_worktree_rejects_replacement_with_stale_record: a record of the path is no proof of what is at it now (F-183)', () => {

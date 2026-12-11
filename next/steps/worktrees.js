@@ -260,13 +260,27 @@ export const gitYes = (/** @type {string} */ repo, /** @type {string} */ cwd, /*
 /**
  * The tip of the local branch `branch` in the repo of `cwd`, or null when it has none (F-221 D3). A lookup
  * that git fails is an error that names the repo `repo` and the command (`gitAnswer`), never "no branch".
+ * `rev-parse` also says no for a ref that is there and does not resolve, such as a symbolic ref to a
+ * missing branch: so only a ref that `git show-ref --exists` finds missing (exit 2) is no branch. A ref
+ * that it finds is resolved once more, because another caller may have made the branch in between.
  * @param {string} repo
  * @param {string} cwd
  * @param {string} branch
  * @returns {string | null}
  */
-export const localTip = (repo, cwd, branch) =>
-  gitAnswer(repo, cwd, ['rev-parse', '-q', '--verify', `refs/heads/${branch}`]);
+export function localTip(repo, cwd, branch) {
+  const ref = `refs/heads/${branch}`;
+  const lookup = () => gitAnswer(repo, cwd, ['rev-parse', '-q', '--verify', ref]);
+  const tip = lookup();
+  if (tip !== null) return tip;
+  const r = git(cwd, ['show-ref', '--exists', ref]);
+  if (!r.error && r.status === 2) return null;
+  const made = !r.error && r.status === 0 ? lookup() : null;
+  if (made !== null) return made;
+  const why =
+    !r.error && r.status === 0 ? `${ref} is there, but git cannot resolve it` : describeExit(r, 'git show-ref');
+  throw new Error(`${repo}: git show-ref --exists ${ref}: ${why}`);
+}
 
 /**
  * Delete the local branch `branch` in the repo of `cwd` only while it is at `tip`, the tip that its
