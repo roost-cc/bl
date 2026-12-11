@@ -12,9 +12,11 @@
  *   - `exits`: a pass-through op whose run gives the status it is given, and prints nothing.
  *   - the step `work`: it can end with `success` or `failure`, and takes no `with:`.
  *   - the step `run_task_list`: as `work`, with the `with:` `{ section }` (F-144 D3).
+ *   - the step `test`: the real `test` step, whose boxes the start check of the scopes reads (D-88).
  */
 
 import { main } from '../../commands/main.js';
+import { test } from '../../steps/test.js';
 
 const STORY_SCHEMA = { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' } } };
 
@@ -63,6 +65,7 @@ const SECTION = { type: 'object', required: ['section'], properties: { section: 
 const steps = Object.freeze({
   work: { outcomes: ['success', 'failure'], with: null, run: async () => 'success' },
   run_task_list: { outcomes: ['success', 'failure'], with: SECTION, run: async () => 'success' },
+  test,
 });
 
 process.exitCode = await main(process.argv.slice(2), { ops, steps });

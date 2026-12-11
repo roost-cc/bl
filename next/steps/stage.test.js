@@ -198,6 +198,7 @@ test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
     ['repo.test', '{}'],
     ['repo.test', '{ test: npm test }'],
     ['repo.test', '{ test: { unit: 42 } }'],
+    ['repo.test', '{ test: {} }'],
   ];
   for (const [stage, definition] of bad) {
     const key = stageKey(stage);
@@ -268,6 +269,32 @@ test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
     stageFaultLines('repos: {}\nplugin_registry: { stages: { repo.test: { test: { unit: npm test, int: none } } } }\n'),
     [],
   );
+});
+
+// S-2090 review round 1: an empty list ran nothing and skipped every check; `none` says that (D-88).
+test('start_rejects_empty_repo_test_list: an empty list is a fault and a crash for every single-command stage', () => {
+  const singles = Object.entries(BACKLOG_SCHEMA.$defs.Stages.properties)
+    .filter(([, schema]) => schema.$ref === '#/$defs/Stage')
+    .map(([stage]) => stage);
+  assert.ok(singles.includes('repo.test') && singles.includes('backlog.format'));
+  for (const stage of singles) {
+    const message = `stage '${stage}' has an empty list; write none to run nothing`;
+    const cases = [[`repos: {}\nplugin_registry: { stages: { ${stage}: [] } }\n`, `/plugin_registry/stages/${stage}`]];
+    if (stage.startsWith('repo.')) {
+      cases.push([
+        `repos: { r: { plugin_registry: { stages: { ${stage}: [] } } } }\n`,
+        `/repos/r/plugin_registry/stages/${stage}`,
+      ]);
+      // The run refuses it too, with the same problem.
+      const c = load(fixture({ 'backlog/backlog.yaml': `color_scheme: mocha\nlanguage: en\n${cases[1][0]}` }));
+      assert.throws(() => stageDefinitions(c, 'r', stage), { message: `repo 'r' ${message}` }, stage);
+    }
+    for (const [tail, path] of cases) {
+      assert.deepEqual(stageFaultLines(tail), [`backlog.yaml: ${path}: stage: ${message}`], `${stage} ${tail}`);
+    }
+  }
+  // none stays the way to run nothing.
+  assert.deepEqual(stageFaultLines('repos: {}\nplugin_registry: { stages: { repo.test: none } }\n'), []);
 });
 
 test('special_stage_kinds_come_from_the_schema', () => {
