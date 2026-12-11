@@ -77,9 +77,12 @@ test('reinstall_concurrent_prefix_keeps_bl_runnable: reinstalls into one prefix 
   await assertHelpRuns(join(prefix, 'bin', 'bl'));
 });
 
-test('reinstall_refuses_prefix_inside_checkout: npm run reinstall refuses the checkout and every directory in it as the npm prefix, and runs npm for a prefix outside it', async (t) => {
-  // A fake npm first on the PATH shows whether the script got past the prefix check. It passes
-  // `npm prefix` to the real npm (the PATH without its first entry), which reads the config file.
+/**
+ * A temporary directory with a fake npm in its `bin/`. Put first on the PATH, the fake npm shows
+ * whether the script got past the prefix check. It passes `npm prefix` to the real npm (the PATH
+ * without its first entry), which reads the config files and expands the prefix.
+ */
+function prefixFixture() {
   const temp = realpathSync(mkTempDir('bl-install-prefix-'));
   const fakeBin = join(temp, 'bin');
   mkdirSync(fakeBin);
@@ -88,32 +91,22 @@ test('reinstall_refuses_prefix_inside_checkout: npm run reinstall refuses the ch
     '#!/bin/sh\nif [ "$1" = prefix ]; then PATH="${PATH#*:}" exec npm "$@"; fi\necho "fake npm called" >&2\nexit 37\n',
     { mode: 0o755 },
   );
-  const userconfig = join(temp, 'npmrc');
-  writeFileSync(userconfig, `prefix=${join(ROOT, '.reinstall-absent-prefix')}\n`);
-  symlinkSync(join(ROOT, 'install'), join(temp, 'to-child'));
-  symlinkSync(ROOT, join(temp, 'to-checkout'));
-  const absent = join(ROOT, '.reinstall-absent-prefix');
+  return { temp, fakeBin };
+}
 
-  const cases = [
-    { name: 'the checkout (npm --prefix <checkout> run sets it)', prefix: ROOT, refused: true },
-    { name: 'an existing directory in the checkout', prefix: join(ROOT, 'install'), refused: true },
-    { name: 'a directory in the checkout that does not exist yet', prefix: absent, refused: true },
-    { name: 'a path below that directory', prefix: join(absent, 'lib'), refused: true },
-    { name: 'a symlink to a directory in the checkout', prefix: join(temp, 'to-child'), refused: true },
-    { name: 'a path below a symlink to the checkout', prefix: join(temp, 'to-checkout', 'new'), refused: true },
-    { name: 'a relative path that names the checkout', prefix: '.', refused: true },
-    { name: 'a directory in the checkout set by an npm config file', userconfig, refused: true },
-    { name: 'a directory outside the checkout', prefix: join(temp, 'outside'), refused: false },
-    {
-      name: 'a sibling whose name starts with the checkout name',
-      prefix: `${ROOT.replace(/\/$/, '')}-sibling`,
-      refused: false,
-    },
-  ];
+/**
+ * Run the script once per case, with the case's prefix (or npm config file, or extra
+ * environment), and assert that it refuses the prefix or gets past the check to npm.
+ * @param {import('node:test').TestContext} t
+ * @param {string} fakeBin  the fake npm's directory
+ * @param {{name: string, prefix?: string, userconfig?: string, env?: Record<string, string>, refused: boolean}[]} cases
+ * @param {string} absent  a path in the checkout that the script must not create
+ */
+async function assertPrefixCases(t, fakeBin, cases, absent) {
   for (const c of cases) {
     await t.test(c.name, async () => {
       const before = status();
-      const env = { ...process.env, npm_config_prefix: c.prefix, PATH: `${fakeBin}:${process.env.PATH}` };
+      const env = { ...process.env, npm_config_prefix: c.prefix, PATH: `${fakeBin}:${process.env.PATH}`, ...c.env };
       if (c.userconfig) {
         delete env.npm_config_prefix;
         env.npm_config_userconfig = c.userconfig;
@@ -137,6 +130,65 @@ test('reinstall_refuses_prefix_inside_checkout: npm run reinstall refuses the ch
       assert.equal(status(), before);
     });
   }
+}
+
+test('reinstall_refuses_prefix_inside_checkout: npm run reinstall refuses the checkout and every directory in it as the npm prefix, and runs npm for a prefix outside it', async (t) => {
+  const { temp, fakeBin } = prefixFixture();
+  const userconfig = join(temp, 'npmrc');
+  writeFileSync(userconfig, `prefix=${join(ROOT, '.reinstall-absent-prefix')}\n`);
+  symlinkSync(join(ROOT, 'install'), join(temp, 'to-child'));
+  symlinkSync(ROOT, join(temp, 'to-checkout'));
+  const absent = join(ROOT, '.reinstall-absent-prefix');
+
+  const cases = [
+    { name: 'the checkout (npm --prefix <checkout> run sets it)', prefix: ROOT, refused: true },
+    { name: 'an existing directory in the checkout', prefix: join(ROOT, 'install'), refused: true },
+    { name: 'a directory in the checkout that does not exist yet', prefix: absent, refused: true },
+    { name: 'a path below that directory', prefix: join(absent, 'lib'), refused: true },
+    { name: 'a symlink to a directory in the checkout', prefix: join(temp, 'to-child'), refused: true },
+    { name: 'a path below a symlink to the checkout', prefix: join(temp, 'to-checkout', 'new'), refused: true },
+    { name: 'a relative path that names the checkout', prefix: '.', refused: true },
+    { name: 'a directory in the checkout set by an npm config file', userconfig, refused: true },
+    { name: 'a directory outside the checkout', prefix: join(temp, 'outside'), refused: false },
+    {
+      name: 'a sibling whose name starts with the checkout name',
+      prefix: `${ROOT.replace(/\/$/, '')}-sibling`,
+      refused: false,
+    },
+  ];
+  await assertPrefixCases(t, fakeBin, cases, absent);
+});
+
+test('reinstall_uses_npm_resolved_prefix: the prefix check uses the prefix that npm expands from ~ and ${HOME}', async (t) => {
+  const { temp, fakeBin } = prefixFixture();
+  // npm writes its log under its cache, which is under HOME by default: keep it out of the checkout.
+  const outside = { HOME: temp, npm_config_cache: join(temp, 'cache') };
+  const checkout = { HOME: ROOT, npm_config_cache: join(temp, 'cache') };
+  const cases = [
+    { name: '~/… with HOME outside the checkout', prefix: '~/outside', env: outside, refused: false },
+    { name: '${HOME}/… with HOME outside the checkout', prefix: '${HOME}/outside', env: outside, refused: false },
+    { name: '~/… with HOME at the checkout', prefix: '~/.reinstall-absent-prefix', env: checkout, refused: true },
+    {
+      name: '${HOME}/… with HOME at the checkout',
+      prefix: '${HOME}/.reinstall-absent-prefix',
+      env: checkout,
+      refused: true,
+    },
+  ];
+  await assertPrefixCases(t, fakeBin, cases, join(ROOT, '.reinstall-absent-prefix'));
+});
+
+test('reinstall_refuses_dangling_symlink_into_checkout: npm run reinstall refuses a symlink into the checkout whose target does not exist yet', async (t) => {
+  const { temp, fakeBin } = prefixFixture();
+  const absent = join(ROOT, '.reinstall-absent-prefix');
+  symlinkSync(absent, join(temp, 'dangling'));
+  symlinkSync('../dangling', join(temp, 'bin', 'relative-dangling'));
+  const cases = [
+    { name: 'a dangling symlink into the checkout', prefix: join(temp, 'dangling'), refused: true },
+    { name: 'a path below that symlink', prefix: join(temp, 'dangling', 'lib'), refused: true },
+    { name: 'a relative dangling symlink to it', prefix: join(temp, 'bin', 'relative-dangling'), refused: true },
+  ];
+  await assertPrefixCases(t, fakeBin, cases, absent);
 });
 
 test('reinstall_success_checks_native_module: npm run reinstall exits 1 when an npm setting leaves a bl that cannot run', async (t) => {

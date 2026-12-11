@@ -29,7 +29,7 @@
  */
 
 import { execFileSync } from 'child_process';
-import { copyFileSync, existsSync, mkdtempSync, realpathSync, rmSync } from 'fs';
+import { copyFileSync, existsSync, mkdtempSync, readlinkSync, realpathSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
@@ -53,14 +53,21 @@ function pack(dir, dest) {
 
 /**
  * The real path of `path`, which may not exist yet: the real path of its nearest existing
- * ancestor, with the rest of `path` after it. So a symlink anywhere on the way resolves.
+ * ancestor, with the rest of `path` after it. So a symlink anywhere on the way resolves, also a
+ * symlink whose target does not exist yet.
  * @param {string} path  an absolute path
  * @returns {string}
  */
 function realPathOf(path) {
   if (existsSync(path)) return realpathSync(path);
-  const parent = dirname(path);
-  return parent === path ? path : join(realPathOf(parent), basename(path));
+  let target;
+  try {
+    target = readlinkSync(path);
+  } catch {
+    const parent = dirname(path);
+    return parent === path ? path : join(realPathOf(parent), basename(path));
+  }
+  return realPathOf(resolve(dirname(path), target));
 }
 
 /**
@@ -84,11 +91,10 @@ function checkInstalled(globalPrefix) {
 }
 
 // `npm --prefix <checkout> run reinstall` sets npm's prefix to the checkout, so the install would
-// write the checkout's `bin/` and `lib/`. A prefix in the checkout would write there too. An npm
-// configuration file can set the prefix without `npm_config_prefix`: `npm prefix -g` reads it.
-const prefix = process.env.npm_config_prefix;
-const globalPrefix =
-  prefix === undefined ? execFileSync('npm', ['prefix', '-g'], { encoding: 'utf8' }).trim() : resolve(prefix);
+// write the checkout's `bin/` and `lib/`. A prefix in the checkout would write there too. The
+// script asks npm for the prefix that `npm install -g` uses: npm reads its configuration files and
+// expands `~` and `${HOME}` in `npm_config_prefix`.
+const globalPrefix = execFileSync('npm', ['prefix', '-g'], { encoding: 'utf8' }).trim();
 const fromCheckout = relative(realpathSync(ROOT), realPathOf(globalPrefix));
 if (fromCheckout !== '..' && !fromCheckout.startsWith(`..${sep}`) && !isAbsolute(fromCheckout)) {
   console.error(
