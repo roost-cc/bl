@@ -12,7 +12,8 @@
  * 3. writes the checkout's `package-lock.json` into the unpacked package as
  *    `npm-shrinkwrap.json`;
  * 4. packs the unpacked package;
- * 5. runs `npm install -g` on that tarball, and checks that the installed `bl` can run.
+ * 5. runs `npm install -g` on that tarball, and checks that the installed copy is the packed one
+ *    and that its commands can run.
  *
  * Step 5 holds the lock file `lib/node_modules/.bl-reinstall.lock` in npm's prefix, so two
  * reinstalls into one prefix run their installs one after the other. A reinstall that waits
@@ -29,7 +30,19 @@
  */
 
 import { execFileSync } from 'child_process';
-import { copyFileSync, existsSync, mkdtempSync, readlinkSync, realpathSync, rmSync } from 'fs';
+import {
+  accessSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from 'fs';
 import { tmpdir } from 'os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
@@ -71,16 +84,39 @@ function realPathOf(path) {
 }
 
 /**
- * Throw unless the `bl` that `npm install -g` put under `globalPrefix` can run: its `bin/bl` is
- * there, and its native module `fs-ext` loads. An npm setting that skips the native build
- * (`ignore-scripts`) or the bin links (`bin-links`) lets the install exit 0 without one of them,
- * and the `bl` on the PATH then does not run.
+ * Throw unless the `bl` that `npm install -g` put under `globalPrefix` is the packed copy and can
+ * run: every file of the packed package is in the installed copy with the same content, every
+ * command of the package's `bin` is a link in `<prefix>/bin` to its executable installed file,
+ * and the native module `fs-ext` loads. An npm setting that skips the native build
+ * (`ignore-scripts`) or the bin links (`bin-links`), or an install that leaves an earlier copy,
+ * lets npm exit 0, and the `bl` on the PATH then does not run or runs other code.
+ *
+ * It does not run `bl` itself: every `bl` command, `--help` too, needs a backlog.
  * @param {string} globalPrefix  npm's global prefix
+ * @param {string} packed  the unpacked package that the install used
  */
-function checkInstalled(globalPrefix) {
-  const bl = join(globalPrefix, 'bin', 'bl');
-  if (!existsSync(bl)) throw new Error(`the install left no ${bl}`);
+function checkInstalled(globalPrefix, packed) {
   const installed = join(globalPrefix, 'lib', 'node_modules', 'bl');
+  for (const file of readdirSync(packed, { recursive: true, encoding: 'utf8' })) {
+    // npm keeps the shrinkwrap's versions in the installed tree, not the file itself.
+    if (file === 'npm-shrinkwrap.json' || statSync(join(packed, file)).isDirectory()) continue;
+    const copy = join(installed, file);
+    if (!existsSync(copy) || !readFileSync(copy).equals(readFileSync(join(packed, file)))) {
+      throw new Error(`the installed ${copy} is missing or differs from the packed copy`);
+    }
+  }
+  const { bin } = JSON.parse(readFileSync(join(packed, 'package.json'), 'utf8'));
+  for (const [name, target] of Object.entries(bin)) {
+    const link = join(globalPrefix, 'bin', name);
+    const file = realpathSync(join(installed, target));
+    if (!existsSync(link)) throw new Error(`the install left no ${link}`);
+    if (realpathSync(link) !== file) throw new Error(`${link} runs ${realpathSync(link)}, not ${file}`);
+    try {
+      accessSync(file, constants.X_OK);
+    } catch {
+      throw new Error(`the installed ${file} is not executable`);
+    }
+  }
   try {
     execFileSync(process.execPath, ['-e', "require('fs-ext')"], { cwd: installed, stdio: 'ignore' });
   } catch {
@@ -113,7 +149,7 @@ try {
   // npm does not lock a global install: two at once into one prefix can leave it without `bl`.
   await withFileLock(join(globalPrefix, 'lib', 'node_modules', '.bl-reinstall.lock'), 'bl reinstall', () => {
     execFileSync('npm', ['install', '-g', locked], { stdio: 'inherit' });
-    checkInstalled(globalPrefix);
+    checkInstalled(globalPrefix, join(work, 'package'));
   });
 } catch (error) {
   // execFileSync's error names the command that failed; npm printed its reason on stderr.

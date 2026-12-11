@@ -191,6 +191,78 @@ test('reinstall_refuses_dangling_symlink_into_checkout: npm run reinstall refuse
   await assertPrefixCases(t, fakeBin, cases, absent);
 });
 
+/**
+ * Run the script once per case, with a fake npm first on the PATH. The fake npm runs the real npm
+ * (the PATH without its first entry); after `npm install` it runs the case's shell command, which
+ * damages the install in `$P` (the prefix). Assert that the script exits 1 with the case's error.
+ * @param {import('node:test').TestContext} t
+ * @param {{name: string, damage: string, error: RegExp}[]} cases
+ */
+async function assertDamagedInstalls(t, cases) {
+  for (const c of cases) {
+    await t.test(c.name, async () => {
+      const temp = realpathSync(mkTempDir('bl-install-damage-'));
+      const fakeBin = join(temp, 'bin');
+      mkdirSync(fakeBin);
+      writeFileSync(
+        join(fakeBin, 'npm'),
+        `#!/bin/sh\nP="$npm_config_prefix"\nif [ "$1" = install ]; then ${c.damage}; exit $?; fi\nPATH="\${PATH#*:}" exec npm "$@"\n`,
+        { mode: 0o755 },
+      );
+      const prefix = join(temp, 'prefix');
+      const env = {
+        ...process.env,
+        npm_config_prefix: prefix,
+        npm_config_prefer_offline: 'true',
+        PATH: `${fakeBin}:${process.env.PATH}`,
+      };
+      const install = await spawnToFiles(process.execPath, [REINSTALL], { cwd: ROOT, env }).closed;
+      assert.equal(install.status, 1, install.stderr);
+      assert.match(install.stderr, c.error);
+    });
+  }
+}
+
+/** The fake npm's command that runs the real `npm install` before its damage. */
+const INSTALL = 'PATH="${PATH#*:}" npm "$@" || exit $?';
+
+test('reinstall_success_checks_installed_bin: npm run reinstall exits 1 when npm exits 0 but an installed command is not the package file or cannot run', async (t) => {
+  await assertDamagedInstalls(t, [
+    {
+      name: 'bin/bl links to /bin/false',
+      damage: `${INSTALL}; rm "$P/bin/bl"; ln -s /bin/false "$P/bin/bl"`,
+      error: /(?:^|\n)bl reinstall: .*\/bin\/bl runs \/.*false, not .*\/lib\/node_modules\/bl\/bin\/bl\n$/,
+    },
+    {
+      name: 'the bin/bl target is not executable',
+      damage: `${INSTALL}; chmod 644 "$P/lib/node_modules/bl/bin/bl"`,
+      error: /(?:^|\n)bl reinstall: the installed .*\/lib\/node_modules\/bl\/bin\/bl is not executable\n$/,
+    },
+    {
+      name: 'another command of the package has no link',
+      damage: `${INSTALL}; rm "$P/bin/bl-validate"`,
+      error: /(?:^|\n)bl reinstall: the install left no .*\/bin\/bl-validate\n$/,
+    },
+  ]);
+});
+
+test('reinstall_success_checks_installed_entry_and_fresh_copy: npm run reinstall exits 1 when npm exits 0 but the installed copy is not the packed one', async (t) => {
+  await assertDamagedInstalls(t, [
+    {
+      name: 'the installed entry next/bin/bl-next is broken',
+      damage: `${INSTALL}; echo 'process.exit(37);' > "$P/lib/node_modules/bl/next/bin/bl-next"`,
+      error:
+        /(?:^|\n)bl reinstall: the installed .*\/lib\/node_modules\/bl\/next\/bin\/bl-next is missing or differs from the packed copy\n$/,
+    },
+    {
+      name: 'npm install exits 0 and installs nothing',
+      damage: 'true',
+      error:
+        /(?:^|\n)bl reinstall: the installed .*\/lib\/node_modules\/bl\/.* is missing or differs from the packed copy\n$/,
+    },
+  ]);
+});
+
 test('reinstall_success_checks_native_module: npm run reinstall exits 1 when an npm setting leaves a bl that cannot run', async (t) => {
   const cases = [
     {
