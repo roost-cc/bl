@@ -423,6 +423,14 @@ test('branch_recreation_keeps_new_configuration: a branch delete removes no conf
       `${name}: bl released git's config lock`,
     );
   }
+  // A branch with no configuration goes while another git process holds the config lock, and that lock stays.
+  const repo = tempRepo('a');
+  const cwd = repo.worktree_path;
+  git(cwd, 'branch', 'demo');
+  writeFileSync(join(cwd, '.git', 'config.lock'), '');
+  deleteLocalBranch('a', cwd, 'demo', localTip('a', cwd, 'demo'), 'cleanup');
+  assert.equal(localTip('a', cwd, 'demo'), null);
+  assert.equal(existsSync(join(cwd, '.git', 'config.lock')), true);
 });
 
 test('is_worktree_rejects_replacement_with_stale_record: a record of the path is no proof of what is at it now (F-183)', () => {

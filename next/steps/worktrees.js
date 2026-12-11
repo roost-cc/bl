@@ -291,7 +291,7 @@ export function localTip(repo, cwd, branch) {
  * A branch that a worktree has checked out is an error too, and it stays. With `tip` null (no branch),
  * only the configuration goes, so a run again after a crash between the two removes what is left.
  * The configuration goes only while no branch of that name is there, under git's config lock
- * (`lockGitFile`): a branch that another caller made, or made again, after the lookup or the delete keeps
+ * (`lockGitFile`), which bl takes only when the branch has a section: a branch that another caller made, or made again, after the lookup or the delete keeps
  * its configuration, and a configuration write of that caller fails while bl holds the lock and says so.
  * `cleanup` and the prepare `undo` use it; `step` names the caller in the error of a checked-out branch.
  * @param {string} repo
@@ -311,11 +311,15 @@ export function deleteLocalBranch(repo, cwd, branch, tip, step) {
     gitIn(repo, cwd, ['update-ref', '-d', `refs/heads/${branch}`, tip]);
   }
   // `git branch -D` deletes the branch's configuration (its upstream) too; `update-ref -d` leaves it.
+  const hasSection = () =>
+    gitIn(repo, cwd, ['config', '--local', '--name-only', '--list'])
+      .split('\n')
+      .some((key) => key.startsWith(`branch.${branch}.`));
+  // With no section, bl takes no lock, so a configuration write of another caller does not make this fail.
+  if (!hasSection()) return;
   const config = lockGitFile(gitIn(repo, cwd, ['rev-parse', '--path-format=absolute', '--git-path', 'config']));
   try {
-    const keys = gitIn(repo, cwd, ['config', '--local', '--name-only', '--list']).split('\n');
-    if (!keys.some((key) => key.startsWith(`branch.${branch}.`))) return;
-    if (localTip(repo, cwd, branch) !== null) return;
+    if (!hasSection() || localTip(repo, cwd, branch) !== null) return;
     config.replace((copy) => gitIn(repo, cwd, ['config', '--file', copy, '--remove-section', `branch.${branch}`]));
   } finally {
     config.release();
