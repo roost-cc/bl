@@ -15,8 +15,10 @@
  * clean -fd` put the backlog back as it was, since nothing else was in it
  * (`discardChanges`, under the main sync lock taken with one try: F-126 D7).
  * Once HEAD has moved the commit has landed. Only then do the writes outside
- * the backlog run (`ops.afterCommit`), so the restore has nothing outside the
- * backlog to put back. After it releases the backlog
+ * the backlog run (each step's `afterCommit`, `finishSteps`), so the restore
+ * has nothing outside the backlog to put back. A failed `afterCommit` does not
+ * undo the commit or stop its push: the result names it, and `bl-migrate
+ * --finish` runs every `afterCommit` again. After it releases the backlog
  * lock, it pushes the commit (`store/sync.js` `pushBacklog`).
  *
  * A dry run makes the same checks, then runs the steps on a local clone of
@@ -50,11 +52,6 @@ import { startedItems } from './started.js';
  * @property {(from: string, to: string) => void} move
  * @property {(path: string) => void} remove  a file or a whole tree
  * @property {(path: string) => void} record  a file that a child process wrote
- * @property {(action: () => void | Promise<void>) => void} afterCommit  a
- *   write outside the backlog: it runs only once the migration's commit has
- *   landed (or the steps changed nothing), in the order the steps gave it, and
- *   never in a dry run. So a failed or interrupted migration leaves nothing
- *   outside the backlog to put back.
  */
 
 /**
@@ -72,8 +69,13 @@ import { startedItems } from './started.js';
 
 /**
  * One migration step: `run` is synchronous, so a signal reaches the process
- * only between steps, and the restore runs then.
- * @typedef {{ name: string, run: (ctx: StepContext) => void }} MigrationStep
+ * only between steps, and the restore runs then. `afterCommit` makes the step's
+ * writes outside the backlog: it runs only once the migration's commit has
+ * landed (or the steps changed nothing), in the order of the steps, and never
+ * in a dry run. So a failed or interrupted migration leaves nothing outside
+ * the backlog to put back. `bl-migrate --finish` runs it again, so a second
+ * run must give the result of one.
+ * @typedef {{ name: string, run: (ctx: StepContext) => void, afterCommit?: (backlog: string) => Promise<void> }} MigrationStep
  */
 
 /**
@@ -82,6 +84,8 @@ import { startedItems } from './started.js';
  *   changed nothing or was a dry run
  * @property {string[]} changes  in a dry run, each change as `git status
  *   --short` gives it; else empty
+ * @property {string[]} unfinished  each `afterCommit` that failed, as
+ *   `step <name>: <error>` (`finishSteps`)
  * @property {import('../store/sync.js').BacklogPush} [push]  the push of the commit
  */
 
@@ -103,8 +107,8 @@ const LANDED = Symbol('landed');
 export async function applyMigration(root, { steps, message, dryRun = false }) {
   const result = await withLock(root, async () => {
     const items = assertMigrationCanStart(root);
-    if (dryRun) return { commit: null, changes: dryRunChanges(root, steps, items) };
-    return { commit: await applyAndCommit(root, steps, items, message), changes: [] };
+    if (dryRun) return { commit: null, changes: dryRunChanges(root, steps, items), unfinished: [] };
+    return { ...(await applyAndCommit(root, steps, items, message)), changes: [] };
   });
   if (result.commit === null) return result;
   return { ...result, push: await pushBacklog(root) };
@@ -158,13 +162,14 @@ function gitRefusal(root) {
 }
 
 /**
- * Run `steps` on the backlog and commit every path they named. Gives the
- * commit, or null when they named no path or changed nothing.
+ * Run `steps` on the backlog, commit every path they named, then run their
+ * `afterCommit` (`finishSteps`). Gives the commit, or null when they named no
+ * path or changed nothing, and each `afterCommit` that failed.
  * @param {string} root
  * @param {readonly MigrationStep[]} steps
  * @param {import('./old-items.js').OldItem[]} items
  * @param {string} message
- * @returns {Promise<string|null>}
+ * @returns {Promise<{ commit: string|null, unfinished: string[] }>}
  */
 async function applyAndCommit(root, steps, items, message) {
   const git = gitIn(root);
@@ -181,7 +186,9 @@ async function applyAndCommit(root, steps, items, message) {
     if ('holder' in held) {
       return `; could not restore the backlog (PID ${held.holder} holds the main sync lock): ${manual}`;
     }
-    if (held.value === LANDED) return '; the commit landed';
+    if (held.value === LANDED) {
+      return `; the commit landed: push it (git -C "${root}" push origin main), then run bl-migrate --finish --backlog "${root}"`;
+    }
     const failed = held.value;
     if (failed) return `; could not restore the backlog (${firstLine(failed)}): ${manual}`;
     return '; backlog restored; fix the cause and rerun';
@@ -194,14 +201,13 @@ async function applyAndCommit(root, steps, items, message) {
   process.prependListener('SIGINT', onSignal);
   process.prependListener('SIGTERM', onSignal);
   try {
-    const { ops, paths, after } = recordingOps(root);
+    const { ops, paths } = recordingOps(root);
     runSteps({ root, backlog: root, dryRun: false, items, ops }, steps);
     // Moved directories are named whole, so their files (renames) are staged.
     const named = [...paths].filter((p) => !p.startsWith('..'));
     const kept = named.filter((p) => !filesInside(p, named));
     const commit = kept.length === 0 ? null : await commitPaths(root, kept, message, []);
-    for (const action of after) await action();
-    return commit;
+    return { commit, unfinished: await finishSteps(root, steps) };
   } catch (e) {
     // An update-ref whose outcome bl cannot know: `main` may hold the commit, so the files stay.
     if (/** @type {NodeJS.ErrnoException} */ (e).code === 'EUNCERTAIN') throw e;
@@ -235,6 +241,25 @@ function dryRunChanges(root, steps, items) {
 }
 
 /**
+ * Run the `afterCommit` of each step that has one on the backlog at `root`,
+ * in order. A failed `afterCommit` does not stop the others.
+ * @param {string} root
+ * @param {readonly MigrationStep[]} steps
+ * @returns {Promise<string[]>} each failure, as `step <name>: <error>`
+ */
+export async function finishSteps(root, steps) {
+  const unfinished = [];
+  for (const step of steps) {
+    try {
+      if (step.afterCommit) await step.afterCommit(root);
+    } catch (e) {
+      unfinished.push(`step ${step.name}: ${/** @type {Error} */ (e).message}`);
+    }
+  }
+  return unfinished;
+}
+
+/**
  * Run each step with `ctx`, in order; a failed step's error names it.
  * @param {StepContext} ctx
  * @param {readonly MigrationStep[]} steps
@@ -250,15 +275,13 @@ function runSteps(ctx, steps) {
 }
 
 /**
- * The file operations on the backlog at `root`, the set of backlog-relative
- * paths they touched, and the actions to run after the commit.
+ * The file operations on the backlog at `root`, and the set of
+ * backlog-relative paths they touched.
  * @param {string} root
- * @returns {{ ops: MigrationOps, paths: Set<string>, after: Array<() => void | Promise<void>> }}
+ * @returns {{ ops: MigrationOps, paths: Set<string> }}
  */
 function recordingOps(root) {
   const paths = new Set();
-  /** @type {Array<() => void | Promise<void>>} */
-  const after = [];
   const rel = (/** @type {string} */ p) => relative(root, p);
   const ensureDir = (/** @type {string} */ dir) => mkdirSync(dir, { recursive: true });
   /** @type {MigrationOps} */
@@ -281,11 +304,8 @@ function recordingOps(root) {
     record(path) {
       paths.add(rel(path));
     },
-    afterCommit(action) {
-      after.push(action);
-    },
   };
-  return { ops, paths, after };
+  return { ops, paths };
 }
 
 /**

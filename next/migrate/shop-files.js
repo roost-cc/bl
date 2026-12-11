@@ -17,11 +17,12 @@
  *    the operator's `permissions.yaml` (F-154, F-157, Decision A1). They keep
  *    their text: today's `bl` and the new adapters read a pattern the same way
  *    (`src/agents/claude.js`, `next/adapters/patterns.js` `toolRule`). That
- *    file is outside the backlog and its commit, so the step writes it only
- *    once the commit has landed (`ops.afterCommit`), and not in a dry run: a
- *    failed or interrupted migration leaves no file. The step refuses when the
- *    file exists. When `bl allow` makes it during the migration, the step adds
- *    its patterns to that file (`addOperatorEntries`).
+ *    file is outside the backlog and its commit, so the step's `afterCommit`
+ *    writes it only once the commit has landed, and not in a dry run: a failed
+ *    or interrupted migration leaves no file. The step refuses when the file
+ *    exists. When the file exists at `afterCommit` (`bl allow` made it during
+ *    the migration, or `bl-migrate --finish` runs it again), `afterCommit`
+ *    adds the patterns to it (`addOperatorEntries`).
  */
 
 import { existsSync, readFileSync } from 'fs';
@@ -99,6 +100,20 @@ export function permissionsText(extra) {
 }
 
 /**
+ * The patterns of `allowed-tools.local.json` in the backlog at `backlog`, and
+ * the text of the operator's `permissions.yaml` for them (`permissionsText`);
+ * null when the backlog has no such file.
+ * @param {string} backlog
+ * @returns {{ patterns: string[], text: string } | null}
+ */
+function localPermissions(backlog) {
+  const local = join(backlog, LOCAL_TOOLS);
+  if (!existsSync(local)) return null;
+  const patterns = JSON.parse(readFileSync(local, 'utf8'))?.extra;
+  return { patterns, text: permissionsText(patterns) };
+}
+
+/**
  * Run `bl-init roost` on `root`, and give the backlog-relative path of each
  * file it copied. Throws with its message when it fails.
  * @param {string} root
@@ -117,12 +132,9 @@ function seedFiles(root) {
 export const SHOP_FILES = Object.freeze({
   name: 'shop-files',
   run({ root, backlog, dryRun, ops }) {
-    const local = join(backlog, LOCAL_TOOLS);
-    const present = existsSync(local);
-    const patterns = present ? JSON.parse(readFileSync(local, 'utf8'))?.extra : undefined;
-    const permissions = present ? permissionsText(patterns) : null;
+    const permissions = localPermissions(backlog);
     const { path: target, check } = operatorFile(operatorDir(), PERMISSIONS);
-    if (permissions !== null) check(parse(permissions));
+    if (permissions !== null) check(parse(permissions.text));
     if (permissions !== null && existsSync(target)) {
       throw new Error(`${target} exists: move it away, so the patterns of ${LOCAL_TOOLS} can go into it, then rerun`);
     }
@@ -141,20 +153,19 @@ export const SHOP_FILES = Object.freeze({
       if (existsSync(join(root, path))) ops.remove(join(root, path));
     }
 
+    if (permissions !== null && dryRun) console.log(`${LOCAL_TOOLS}: would write its patterns to ${target}`);
+  },
+  async afterCommit(backlog) {
+    const permissions = localPermissions(backlog);
     if (permissions === null) return;
-    if (dryRun) {
-      console.log(`${LOCAL_TOOLS}: would write its patterns to ${target}`);
-      return;
+    const { path: target } = operatorFile(operatorDir(), PERMISSIONS);
+    try {
+      createOperatorFile(operatorDir(), PERMISSIONS, permissions.text);
+    } catch (e) {
+      // The file exists (`bl allow` made it after the check of `run`, or a rerun): add the patterns, under its lock.
+      if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') throw e;
+      await addOperatorEntries(operatorDir(), PERMISSIONS, 'allow', permissions.patterns);
     }
-    ops.afterCommit(async () => {
-      try {
-        createOperatorFile(operatorDir(), PERMISSIONS, permissions);
-      } catch (e) {
-        // `bl allow` made the file after the check above: add the patterns to it, under its lock.
-        if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') throw e;
-        await addOperatorEntries(operatorDir(), PERMISSIONS, 'allow', /** @type {string[]} */ (patterns));
-      }
-      console.log(`${LOCAL_TOOLS}: wrote its patterns to ${target}`);
-    });
+    console.log(`${LOCAL_TOOLS}: wrote its patterns to ${target}`);
   },
 });

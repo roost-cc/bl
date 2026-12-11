@@ -89,6 +89,40 @@ test('bl-migrate exits 1 with the refusal, and 2 with the usage on a bad argumen
   assert.deepEqual(help, { code: 0, stdout: `${USAGE}\n`, stderr: '' });
 });
 
+test('postCommitPermissionFailureCanRecover: bl-migrate exits 1 and names --finish; --finish runs each afterCommit again', async (t) => {
+  const root = backlog();
+  let fails = true;
+  const steps = [
+    ...WRITE_A,
+    {
+      name: 'outside',
+      run: () => {},
+      afterCommit: async () => {
+        if (fails) throw new Error('operator file write failed');
+        console.log('outside: written');
+      },
+    },
+  ];
+  const first = await run(t, ['--backlog', root], { steps });
+  assert.equal(first.code, 1);
+  assert.equal(first.stdout, `committed ${git(root, 'rev-parse', '--short=7', 'HEAD')}: ${MESSAGE}\n`);
+  assert.equal(
+    first.stderr,
+    `not finished: step outside: operator file write failed\nfix the cause, then run bl-migrate --finish --backlog "${root}"\n`,
+  );
+  fails = false;
+  const head = git(root, 'rev-parse', 'HEAD');
+  assert.deepEqual(await run(t, ['--finish', '--backlog', root], { steps }), {
+    code: 0,
+    stdout: 'outside: written\n',
+    stderr: '',
+  });
+  assert.equal(git(root, 'rev-parse', 'HEAD'), head, '--finish makes no commit');
+  const both = await run(t, ['--dry-run', '--finish', '--backlog', root], { steps });
+  assert.equal(both.code, 2);
+  assert.match(both.stderr, /^--dry-run and --finish do not go together\n/);
+});
+
 test('bl-migrate on a copy of the fork refuses, naming each started item', { skip: FORK_SKIP }, () => {
   const { root } = forkCopy();
   const started = startedItems(oldItems(root));

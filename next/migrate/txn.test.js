@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
+import { parse } from 'yaml';
 import { dirLockPath } from '../lib/lock.js';
 import { git, initRepo, withOrigin } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { SHOP_FILES } from './shop-files.js';
-import { applyMigration } from './txn.js';
+import { applyMigration, finishSteps } from './txn.js';
 
 const STORY = (id, status) => `---\nstory_id: ${id}\ntitle: t\nstatus: ${status}\n---\n\n# ${id} · t\n`;
 
@@ -71,7 +72,11 @@ test('applyMigration runs the steps in order and commits all they changed in one
 
 test('applyMigration with no step makes no commit', async () => {
   const { root, head } = backlog();
-  assert.deepEqual(await applyMigration(root, { steps: [], message: 'migrate' }), { commit: null, changes: [] });
+  assert.deepEqual(await applyMigration(root, { steps: [], message: 'migrate' }), {
+    commit: null,
+    changes: [],
+    unfinished: [],
+  });
   unchanged(root, head);
 });
 
@@ -137,6 +142,72 @@ test('failedMigrationRestoresOperatorPermissions: permissions.yaml is written on
     assert.equal(git(root, 'rev-parse', 'HEAD'), commit);
     assert.equal(push?.pushed, !pushFails);
     assert.match(readFileSync(permissions, 'utf8'), /WebFetch: true/);
+  }
+});
+
+test('postCommitPermissionFailureCanRecover: a failed write after the commit keeps the push, and --finish completes it', async (t) => {
+  const xdgBefore = process.env.XDG_CONFIG_HOME;
+  t.after(() => {
+    if (xdgBefore === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = xdgBefore;
+  });
+  t.mock.method(console, 'log', () => {});
+  const errors = t.mock.method(console, 'error', () => {});
+  /** A step before SHOP_FILES whose `afterCommit` runs `before` on the operator directory. */
+  const first = (/** @type {(dir: string) => void} */ before) => ({
+    name: 'first',
+    run: () => {},
+    afterCommit: async () => before(join(process.env.XDG_CONFIG_HOME ?? '', 'bl')),
+  });
+  // Each failure point after the commit landed: the step before, what the migration
+  // reports, and the fix of the cause before `bl-migrate --finish`.
+  const CASES = [
+    [
+      'createOperatorFile fails',
+      first((dir) => writeFileSync(dir, 'not a directory\n')),
+      /^step shop-files: /,
+      (/** @type {string} */ dir) => rmSync(dir),
+    ],
+    [
+      'bl allow made the file, and addOperatorEntries fails',
+      first((dir) => {
+        mkdirSync(dir);
+        writeFileSync(join(dir, 'permissions.yaml'), 'allow: []\n');
+      }),
+      /^step shop-files: .*must be a mapping/,
+      (/** @type {string} */ dir) => writeFileSync(join(dir, 'permissions.yaml'), 'allow:\n  Bash(ls:*): true\n'),
+    ],
+    ['an interrupt', first(() => process.emit('SIGINT', 'SIGINT')), null, () => {}],
+  ];
+  for (const [name, step, failure, fix] of CASES) {
+    errors.mock.resetCalls();
+    process.env.XDG_CONFIG_HOME = mkTempDir('bl-migrate-xdg-');
+    const dir = join(process.env.XDG_CONFIG_HOME, 'bl');
+    const permissions = join(dir, 'permissions.yaml');
+    const { root, origin } = backlog({ '.gitignore': '.bl/\nallowed-tools.local.json\n' });
+    writeFileSync(join(root, 'allowed-tools.local.json'), '{"extra":["WebFetch"]}\n');
+    const steps = [step, SHOP_FILES];
+    const { commit, push, unfinished } = await applyMigration(root, { steps, message: 'migrate' });
+    // The commit landed and was pushed, so the backlog needs no rerun.
+    assert.equal(git(root, 'rev-parse', 'HEAD'), commit, name);
+    assert.equal(git(origin, 'rev-parse', 'main'), commit, name);
+    assert.deepEqual(push, { pushed: true }, name);
+    if (failure === null) {
+      assert.deepEqual(unfinished, [], name);
+      const said = errors.mock.calls.map((c) => c.arguments.join(' ')).join('\n');
+      assert.match(said, /the commit landed: push it .*, then run bl-migrate --finish --backlog/, name);
+    } else {
+      assert.equal(unfinished.length, 1, name);
+      assert.match(unfinished[0], failure, name);
+      assert.doesNotMatch(existsSync(permissions) ? readFileSync(permissions, 'utf8') : '', /WebFetch/, name);
+    }
+    fix(dir);
+    // `bl-migrate --finish` completes the write, and a second one changes nothing.
+    for (const time of ['first', 'second']) {
+      assert.deepEqual(await finishSteps(root, [SHOP_FILES]), [], `${name}, ${time} --finish`);
+      assert.equal(parse(readFileSync(permissions, 'utf8')).allow.WebFetch, true, `${name}, ${time} --finish`);
+    }
+    assert.equal(git(root, 'status', '--porcelain', '--untracked-files=all'), '', name);
   }
 });
 

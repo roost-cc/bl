@@ -43,11 +43,11 @@ function backlog(files = {}) {
 
 /**
  * Run the step on `root` with `ctx`, and give the paths it named, what it
- * printed, and `committed`, which runs its after-commit actions and gives what
- * they printed.
+ * printed, and `committed`, which runs its `afterCommit` and gives what it
+ * printed.
  */
 function runStep(t, root, ctx = {}) {
-  const { ops, paths, after } = fileOps(root);
+  const { ops, paths } = fileOps(root);
   const printing = async (/** @type {() => void | Promise<void>} */ run) => {
     const log = t.mock.method(console, 'log', () => {});
     try {
@@ -66,10 +66,7 @@ function runStep(t, root, ctx = {}) {
   return {
     paths,
     printed: log.mock.calls.map((c) => c.arguments.join(' ')),
-    committed: () =>
-      printing(async () => {
-        for (const action of after) await action();
-      }),
+    committed: () => printing(async () => SHOP_FILES.afterCommit?.(root)),
   };
 }
 
