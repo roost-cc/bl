@@ -72,6 +72,7 @@ export { pluginFaults } from '../steps/plugin.js';
 export { checkRankGraph } from '../steps/rank.js';
 export { shopSteps } from '../steps/shop.js';
 export { runBacklogStage, stageFaults } from '../steps/stage.js';
+export { testScopeFaults } from '../steps/test.js';
 
 /** @typedef {import('../config/files.js').Fault} Fault */
 /** @typedef {import('../config/load.js').Configuration} Configuration */

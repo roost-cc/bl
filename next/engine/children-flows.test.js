@@ -31,7 +31,7 @@ const CATALOGUE = Object.freeze({ ...BL_CHILD_STEPS, run_children: STEPS.run_chi
 /** The stages of the repo `web`: unit tests that pass, and no regenerate or cleanup command. */
 const STAGES = [
   "repo.pre-agent: 'true'",
-  "repo.test: { test: { unit: 'true' } }",
+  "repo.test: { test: { unit: 'true', merge: none } }",
   'repo.regenerate: none',
   'repo.cleanup: none',
 ];

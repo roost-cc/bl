@@ -30,6 +30,7 @@ import {
   shopSteps,
   STEPS,
   taskListSections,
+  testScopeFaults,
 } from '../engine/flow-set.js';
 import { runChildrenFaults } from '../engine/run-children.js';
 import { graphFaults } from '../store/graphs.js';
@@ -78,11 +79,13 @@ export function start({ ops = OPS, steps = STEPS } = {}) {
   // only the flow set says which boxes there are, and which entry options (F-152 D6).
   // A run_children box needs an entry and a status of its child type (F-184). A gated.<class> alert key
   // needs a gate entry of that class, and each language file the texts of the notify boxes (D-97, D-472).
+  // A test box needs its scope in each repo.test definition (D-88).
   const boxFaults = [
     ...alertFaults(config, flowSet),
     ...checkRankGraph({ backlogDir, config, taskLists }, flowSet),
     ...runChildrenFaults({ backlogDir, config, taskLists }, flowSet),
     ...checkAgentBoxes(config, flowSet),
+    ...testScopeFaults(config, flowSet),
     ...entryArgFaults(config, flowSet),
   ];
   if (boxFaults.length > 0) throw new ConfigurationFaults(boxFaults, backlogDir);
