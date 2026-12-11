@@ -28,6 +28,13 @@ const KINDS = Object.freeze(
     .map(([kind]) => kind),
 );
 
+/** Today's frontmatter fields that `usageOf` reads: every other `tokens_*` field has no rule. */
+export const TOKEN_FIELDS = Object.freeze([
+  'tokens_updated',
+  'tokens_by_step',
+  ...KINDS.flatMap((kind) => [`tokens_${kind}`, `tokens_headless_${kind}`]),
+]);
+
 /** The step of the entry for the tokens before the migration that no step covers. */
 export const BEFORE = 'before-migration';
 
@@ -55,9 +62,13 @@ export function usageOf(item) {
     ...Object.fromEntries(KINDS.map((kind) => [kind, Math.max(0, n(kind))])),
   });
 
-  const steps = Object.entries(fm.tokens_by_step ?? {}).map(([step, tokens]) =>
-    entry(step, 'headless', (kind) => count(tokens[kind], `tokens_by_step.${step}.${kind}`)),
-  );
+  const steps = Object.entries(fm.tokens_by_step ?? {}).map(([step, tokens]) => {
+    const unknown = Object.keys(tokens).filter((kind) => !KINDS.includes(kind));
+    if (unknown.length > 0) {
+      throw new Error(`${item.path}: no migration rule names the field tokens_by_step.${step}.${unknown.join(', ')}`);
+    }
+    return entry(step, 'headless', (kind) => count(tokens[kind], `tokens_by_step.${step}.${kind}`));
+  });
   const stepped = (/** @type {string} */ kind) => steps.reduce((sum, e) => sum + e[kind], 0);
   const headless = (/** @type {string} */ kind) => count(fm[`tokens_headless_${kind}`], `tokens_headless_${kind}`);
   const total = (/** @type {string} */ kind) => count(fm[`tokens_${kind}`], `tokens_${kind}`);

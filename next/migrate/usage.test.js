@@ -67,3 +67,10 @@ test('a rest below zero counts 0, an all-zero rest is not written, no tokens_upd
     /tokens_input is 'many', not a whole number/,
   );
 });
+
+test('itemsRejectUnmappedFieldsByType: a token kind of a step that no rule reads stops the migration', () => {
+  assert.throws(
+    () => usageOf(item({ tokens_by_step: { implement: { input: '1', mystery: '2' } }, tokens_updated: '2026-10-25' })),
+    /stories\/S5-a\/index\.md: no migration rule names the field tokens_by_step\.implement\.mystery/,
+  );
+});

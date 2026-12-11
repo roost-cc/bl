@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { oldItemFile as file, runSteps, seededBacklog as backlog } from '../test/helpers/migration-ops.js';
-import { documentText, ITEMS } from './items.js';
+import { documentText, ITEMS, unmappedFields } from './items.js';
 
 /** Run the step on `root`, and give what it printed. */
 const runStep = (t, root) => runSteps(t, root, [ITEMS]);
@@ -154,6 +154,68 @@ test('a field that no migration rule names stops the step, naming it', (t) => {
     'epics/E50-sign-up/index.md': file(['epic_id: E50', 'title: Sign up', 'owner_team: core'], '\n## Outcome\n'),
   });
   assert.throws(() => runStep(t, root), /epics\/E50-sign-up\/index\.md: no migration rule names the field owner_team/);
+});
+
+test('itemsRejectUnmappedFieldsByType: a field of another type, or a tokens_* field no rule reads, has no rule', (t) => {
+  const TYPES = ['story', 'feature', 'batch', 'epic', 'component', 'theme', 'task'];
+  // Each field and the types that have a rule for it.
+  const CASES = [
+    ['tokens_mystery', []],
+    ['tokens_input', ['story', 'feature', 'batch']],
+    ['tokens_headless_cache_read', ['story', 'feature', 'batch']],
+    ['tokens_by_step', ['story', 'feature', 'batch']],
+    ['tokens_updated', ['story', 'feature', 'batch']],
+    ['home', ['component']],
+    ['repo', ['component']],
+    ['paths', ['component']],
+    ['owner', ['task']],
+    ['unit', ['task']],
+    ['done', ['task']],
+    ['note', ['task']],
+    ['brief', ['theme']],
+    ['repos', ['theme']],
+    ['points', ['story']],
+    ['effort', ['story']],
+    ['type', ['story']],
+    ['component', ['story']],
+    ['feature', ['story']],
+    ['batch', ['story']],
+    ['parent', ['story']],
+    ['found_by', ['story']],
+    ['superseded_by', ['story']],
+    ['approved', ['feature']],
+    ['epic', ['feature']],
+    ['theme', ['feature', 'epic']],
+    ['status', ['story', 'feature']],
+    ['completed', ['story', 'feature', 'batch']],
+    ['commit', ['story', 'feature', 'batch']],
+    ['review_rounds_max', ['story', 'feature', 'batch']],
+    ['transitions', ['story', 'feature', 'batch', 'task']],
+    ['added', ['story', 'feature', 'batch', 'task']],
+    ['title', TYPES],
+    ['plugins', ['story', 'feature', 'batch', 'component']],
+    ['plugins-test', ['story', 'feature', 'batch', 'component']],
+    ['update_pr', ['story']],
+  ];
+  for (const [field, types] of CASES) {
+    for (const type of TYPES) {
+      const item = {
+        type,
+        id: 'X',
+        path: 'x',
+        frontmatter: { [`${type}_id`]: 'X', [field]: '1' },
+        body: '',
+        status: null,
+      };
+      assert.deepEqual(unmappedFields(item), types.includes(type) ? [] : [field], `${field} of a ${type}`);
+    }
+  }
+  // The step stops on such a field, before it changes anything.
+  const root = backlog(t, {
+    'stories/S1-x/index.md': file(['story_id: S-1', 'title: X', 'points: 1', 'brief: [docs/a.md]'], '\n# X\n'),
+  });
+  assert.throws(() => runStep(t, root), /stories\/S1-x\/index\.md: no migration rule names the field brief of a story/);
+  assert.ok(existsSync(join(root, 'stories/S1-x/index.md')));
 });
 
 test('documentText keeps an H1 and adds one from the title when there is none', () => {

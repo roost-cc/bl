@@ -22,8 +22,9 @@
  * (today, an open operator task of a done feature) gets no edge: its
  * `created` entry names the parent, and the step prints a line for it.
  *
- * A frontmatter field that no rule here or in a later step names stops the
- * step, so the migration never drops a field nobody looked at.
+ * A frontmatter field that no rule here or in a later step names for the
+ * item's type stops the step (`unmappedFields`), so the migration never drops
+ * a field nobody looked at.
  */
 
 import { dirname, join } from 'path';
@@ -39,50 +40,75 @@ import { attributesOf } from './attributes.js';
 import { newIds } from './ids.js';
 import { jsonlText, logOf } from './log.js';
 import { stateOf } from './state.js';
-import { usageOf } from './usage.js';
+import { TOKEN_FIELDS, usageOf } from './usage.js';
 
 /** Today's frontmatter fields that name a parent: the containment graph's (D-604). */
 const SLOTS = Object.freeze(['component', 'feature', 'batch', 'unit', 'epic', 'theme']);
 
+/** Today's fields of a story, a feature and a batch that the log, the state and the usage log read. */
+const WORK = Object.freeze([
+  'title',
+  'transitions',
+  'added',
+  'completed',
+  'commit',
+  'review_rounds_max',
+  ...TOKEN_FIELDS,
+]);
+
 /**
- * Today's other frontmatter fields that the migration reads, and the fields
- * it drops (migration.md, "Where today's frontmatter goes"): `type` of a
- * story is its category; `repo`, `home`, `paths`, `repos` and `brief` are
- * the sections step's (Decision A4).
+ * Today's frontmatter fields of each type, besides `<type>_id`, that a rule
+ * of the migration reads (migration.md, "Where today's frontmatter goes"),
+ * as today's `bl validate` allows them per type (`src/validate.js`
+ * `VALID_<TYPE>_KEYS`): `type` of a story is its category; `repo`, `home`,
+ * `paths`, `repos` and `brief` are the sections step's (Decision A4). A field
+ * of another type has no rule for this one.
  */
-const READ = Object.freeze(
-  new Set([
-    ...SLOTS,
-    'title',
+const FIELDS = Object.freeze({
+  story: new Set([
+    ...WORK,
+    'component',
+    'feature',
+    'batch',
     'type',
+    'points',
+    'effort',
     'status',
-    'transitions',
-    'added',
-    'completed',
-    'approved',
-    'done',
-    'note',
-    'commit',
     'superseded_by',
     'found_by',
     'parent',
-    'review_rounds_max',
-    'points',
-    'effort',
-    'owner',
-    'repo',
-    'home',
-    'paths',
-    'repos',
-    'brief',
   ]),
-);
+  feature: new Set([...WORK, 'theme', 'epic', 'status', 'approved']),
+  batch: new Set(WORK),
+  epic: new Set(['title', 'theme']),
+  component: new Set(['title', 'repo', 'home', 'paths']),
+  theme: new Set(['title', 'repos', 'brief']),
+  task: new Set(['title', 'unit', 'owner', 'transitions', 'added', 'done', 'note']),
+});
+
+/** `plugins` and `plugins-<stage>`, which go (migration.md). */
+const PLUGINS = /^plugins(-.+)?$/;
+
+/** The field families each type drops: `plugins`, and a story's `update_*`, removed with `bl updates`. */
+const DROPPED = Object.freeze({
+  story: /^(plugins(-.+)?|update_.+)$/,
+  feature: PLUGINS,
+  batch: PLUGINS,
+  component: PLUGINS,
+});
 
 /**
- * Today's field families that no rule here reads: `plugins`, `plugins-<stage>` and `update_*` go
- * (migration.md); `tokens_*` is `usage.js`'s.
+ * The fields of `item`'s frontmatter that no rule names for its type.
+ * @param {import('./old-items.js').OldItem} item
+ * @returns {string[]}
  */
-const DROPPED = /^(plugins(-.+)?|update_.+|tokens_.+)$/;
+export function unmappedFields(item) {
+  const fields = FIELDS[/** @type {keyof typeof FIELDS} */ (item.type)];
+  const dropped = DROPPED[/** @type {keyof typeof DROPPED} */ (item.type)];
+  return Object.keys(item.frontmatter).filter(
+    (key) => key !== `${item.type}_id` && !fields.has(key) && !dropped?.test(key),
+  );
+}
 
 /**
  * The text of an item's `index.md`: its body without leading blank lines,
@@ -139,10 +165,10 @@ export const ITEMS = Object.freeze({
   name: 'items',
   run({ root, items, ops }) {
     for (const item of items) {
-      const unknown = Object.keys(item.frontmatter).filter(
-        (key) => key !== `${item.type}_id` && !READ.has(key) && !DROPPED.test(key),
-      );
-      if (unknown.length > 0) throw new Error(`${item.path}: no migration rule names the field ${unknown.join(', ')}`);
+      const unknown = unmappedFields(item);
+      if (unknown.length > 0) {
+        throw new Error(`${item.path}: no migration rule names the field ${unknown.join(', ')} of a ${item.type}`);
+      }
     }
     const ctx = storeContext(root);
     const ids = newIds(items, idPrefixes(ctx));
