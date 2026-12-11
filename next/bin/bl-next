@@ -3,8 +3,8 @@
  * bl-next — the entry point of the rewrite (F-135 D2).
  *
  * It calls `main` of `commands/main.js` (F-136 D8), so `bin/` imports only
- * `commands/` (F-135 D3). It exists now because `lib/child.js`'s `BL_PATH`
- * names it, and because the cutover (F-146) points `bin/bl` at it.
+ * `commands/` (F-135 D3). `bin/bl` runs it (F-223), and `lib/child.js`'s
+ * `BL_PATH` names it.
  */
 
 import { main } from '../commands/main.js';

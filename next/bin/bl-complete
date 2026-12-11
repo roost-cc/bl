@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * bl-complete — the candidates of the shell's completion of `bl-next` (F-171 D4, Decision A1).
+ * bl-complete — the candidates of the shell's completion of `bl` (F-171 D4, Decision A1; F-223).
  *
  * It calls `complete` of `commands/complete.js`, so `bin/` imports only `commands/`
  * (F-135 D3). The shell scripts of `next/completions/` run it as

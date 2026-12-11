@@ -4,16 +4,26 @@
   "description": "A file-based backlog CLI: theme, epic, feature and story workflow over a single shared backlog repo, with headless agent runs",
   "type": "module",
   "bin": {
-    "bl": "./bin/bl"
+    "bl": "./bin/bl",
+    "bl-child": "./next/bin/bl-child",
+    "bl-complete": "./next/bin/bl-complete",
+    "bl-init": "./next/bin/bl-init",
+    "bl-merge-driver": "./next/bin/bl-merge-driver",
+    "bl-validate": "./next/bin/bl-validate"
   },
+  "files": [
+    "bin/",
+    "next/",
+    "!next/**/*.test.js",
+    "!next/test/",
+    "!next/migrate/",
+    "!next/bin/bl-migrate"
+  ],
   "scripts": {
-    "test": "bash test/helpers/run-parallel.sh test 'npm run' test:unit test:integration test:cli test:top test:next test:e2e",
-    "test:unit": "bash test/helpers/node-test.sh unit 'test/unit/*.test.js'",
-    "test:integration": "bash test/helpers/node-test.sh integration 'test/integration/*.test.js'",
-    "test:cli": "bash test/helpers/node-test.sh cli test/cli/scripts.test.js",
+    "test": "bash test/helpers/run-parallel.sh test 'npm run' test:top test:next",
+    "reinstall": "node install/reinstall.js",
     "test:top": "mkdir -p reports && rm -f reports/top.cover && go -C top test -v -coverprofile=../reports/top.cover ./... > reports/top.out 2>&1; s=$?; go -C top tool go-junit-report -in ../reports/top.out -iocopy -set-exit-code -out ../reports/top.xml && test $s -eq 0 && go -C top tool gcov2lcov -use-absolute-source-path -infile ../reports/top.cover -outfile ../reports/top.lcov",
-    "test:next": "bash test/helpers/node-test.sh next 'next/**/*.test.js'",
-    "test:e2e": "bash test/helpers/node-test.sh e2e test/e2e/scripts.test.js"
+    "test:next": "bash test/helpers/node-test.sh next 'next/**/*.test.js'"
   },
   "private": true,
   "license": "ISC",

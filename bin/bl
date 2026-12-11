@@ -11,4 +11,4 @@ if [ ! -f "$BL_ROOT/node_modules/fs-ext/build/Release/fs_ext.node" ]; then
   echo "bl: $BL_ROOT/node_modules is missing or out of date; install bl's dependencies: npm ci --prefix $BL_ROOT" >&2
   exit 1
 fi
-exec node "$BL_ROOT/src/bl.js" "$@"
+exec node "$BL_ROOT/next/bin/bl-next" "$@"

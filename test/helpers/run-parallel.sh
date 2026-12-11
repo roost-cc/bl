@@ -26,7 +26,7 @@
 # runner sends SIGKILL to it.
 #
 # Source this file for the function, or execute it to run `run_parallel "$@"`:
-#   bash test/helpers/run-parallel.sh test 'npm run' test:unit test:cli
+#   bash test/helpers/run-parallel.sh test 'npm run' test:top test:next
 set -uo pipefail
 
 run_parallel() {

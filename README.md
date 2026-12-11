@@ -8,16 +8,33 @@ refine, implement, review and merge the work, each in its own git worktree.
 
 ## Install
 
-`bl` needs Node.js 26 or later and git. It is not published to npm: install it from a clone.
+`bl` needs Node.js 26 or later and git. npm builds the native module of `fs-ext`, so it also needs
+a C++ compiler, make and Python 3. `bl` is not published to npm: install it from a clone.
 
 ```sh
 git clone https://github.com/roost-cc/bl.git ~/src/bl
-npm --prefix ~/src/bl ci
-export PATH="$HOME/src/bl/bin:$PATH"
+cd ~/src/bl
+npm ci
+npm run reinstall
 bl --help
 ```
 
-Shell completions are in `completions/` (`_bl` for zsh, `backlog.bash` for bash).
+`npm run reinstall` installs a copy of the checkout as it is into npm's global prefix
+(`npm prefix -g`). Run it again in the checkout after each pull to update the `bl` on your PATH.
+Run it in the checkout directory, not with `npm --prefix`: that option makes the checkout npm's
+prefix, and the script refuses it.
+
+The script (`install/reinstall.js`) packs the checkout, adds the checkout's `package-lock.json` to
+the package as `npm-shrinkwrap.json`, and runs `npm install -g` on the result. So the installed
+`bl` has the dependency versions that the tests ran against: `npm install -g` ignores
+`package-lock.json`. The script does not change the checkout.
+
+`bl` is not installed with `npm link`. A link runs the checkout itself, so an edit, a branch
+switch or a merge in the checkout changes the running `bl`.
+
+Shell completions for `bl` are in `next/completions/`: `bl.bash` for bash and `bl.zsh` for zsh.
+The head of each file says how to install it. In the installed copy they are under
+`$(npm root -g)/bl/next/completions/`.
 
 ## The layout
 
@@ -155,8 +172,7 @@ The tests need these public tools:
 - Go 1.26 or later, with `gofmt`, for `bl top`'s module in `top/`. `go -C top mod download`
   fetches the module's report tools (`go-junit-report`, `gcov2lcov`).
 - git and bash.
-- `pgrep` and `pkill` (procps), for `test/cli/`.
-- `setsid` (util-linux), for `test/integration/` and `next/`.
+- `setsid` (util-linux), for `next/`.
 - `ssh-keygen` (OpenSSH), for the signature tests in `next/`.
 - GNU `env` (coreutils 8.31 or later): the test wrapper uses `env --default-signal`. BSD and
   macOS `env` lack it.
@@ -167,12 +183,14 @@ go -C top mod download
 npm test
 ```
 
-`npm test` runs every test script at the same time. Each script writes a JUnit report and an LCOV
-coverage report under `reports/`.
+`npm test` runs the test scripts `test:top` and `test:next` at the same time. Each script writes a
+JUnit report and an LCOV coverage report under `reports/`. `test:next` includes the test of
+`npm run reinstall`, which installs into a temporary prefix and needs npm's cache or the network.
 
 `.ci-cd.json` declares the same scripts as the stages of a gate: `lint` (gofmt), `typecheck`
-(`go vet`), `unit`, `integration` and `e2e`. Every command in it is a plain shell command, so you
-can run each stage by hand. Roost's `ci` can run the file, but bl does not need it.
+(`go vet`), `unit` (`test:top`) and `integration` (`test:next`). Every command in it is a plain
+shell command, so you can run each stage by hand. Roost's `ci` can run the file, but bl does not
+need it.
 
 ## License
 

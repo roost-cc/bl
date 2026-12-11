@@ -25,9 +25,10 @@
  * A frontmatter field that no rule here or in a later step names for the
  * item's type stops the step (`unmappedFields`), so the migration never drops
  * a field nobody looked at. A field of `REFUSED` stops it too, and names what
- * to do first. `test/unit/migration-fields.test.js` checks that each field
- * today's `bl validate` allows has a rule (`FIELDS`, `DROPPED` or `REFUSED`),
- * and that `FIELDS` names no other field: next/ may not import src/.
+ * to do first. Until F-223 deleted today's test suites (Decision A6),
+ * `test/unit/migration-fields.test.js` checked that each field today's
+ * `bl validate` allows has a rule (`FIELDS`, `DROPPED` or `REFUSED`), and that
+ * `FIELDS` names no other field: next/ may not import src/.
  */
 
 import { dirname, join } from 'path';
