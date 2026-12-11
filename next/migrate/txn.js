@@ -27,7 +27,7 @@
  * format until its last step. The backlog lock covers them.
  */
 
-import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join, relative } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
@@ -47,8 +47,6 @@ import { startedItems } from './started.js';
  * @property {(path: string, text: string | Buffer) => void} write
  * @property {(from: string, to: string) => void} move
  * @property {(path: string) => void} remove  a file or a whole tree
- * @property {(dir: string) => void} ensureDir
- * @property {(dir: string) => void} rmdir  an empty directory
  * @property {(path: string) => void} record  a file that a child process wrote
  */
 
@@ -254,7 +252,6 @@ function recordingOps(root) {
   const ensureDir = (/** @type {string} */ dir) => mkdirSync(dir, { recursive: true });
   /** @type {MigrationOps} */
   const ops = {
-    ensureDir,
     write(path, text) {
       ensureDir(dirname(path));
       atomicWriteFile(root, path, text);
@@ -269,13 +266,6 @@ function recordingOps(root) {
     remove(path) {
       rmSync(path, { recursive: true, force: true });
       paths.add(rel(path));
-    },
-    rmdir(dir) {
-      if (readdirSync(dir).length > 0) {
-        throw Object.assign(new Error(`ENOTEMPTY: directory not empty, ${dir}`), { code: 'ENOTEMPTY' });
-      }
-      rmSync(dir, { recursive: true });
-      paths.add(rel(dir));
     },
     record(path) {
       paths.add(rel(path));

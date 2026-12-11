@@ -92,8 +92,6 @@ export function fileOps(root) {
         rmSync(path, { recursive: true, force: true });
         named(path);
       },
-      ensureDir: (dir) => mkdirSync(dir, { recursive: true }),
-      rmdir: (dir) => rmSync(dir, { recursive: true }),
       record: named,
     }),
   };
