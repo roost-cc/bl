@@ -163,7 +163,8 @@ function movedDown(text, range, nodes, level) {
  */
 function movedHeading(text, node, depth) {
   const start = node.position.start.offset;
-  if (text.startsWith('#'.repeat(node.depth), start)) {
+  // An ATX heading's `#`s end at a space, a tab or the line end; a setext heading's text may start with `#1`.
+  if (new RegExp(`^#{${node.depth}}(?![^ \\t\\r\\n])`).test(text.slice(start))) {
     return `${'#'.repeat(depth)}${text.slice(start + node.depth, node.position.end.offset)}`;
   }
   const inline = text.slice(node.children[0].position.start.offset, node.children.at(-1).position.end.offset);

@@ -301,6 +301,11 @@ test('sectionsMoveSetextHeadings: a setext heading moves as an ATX heading with 
       `# S-1 · X\n\n${empty}\n\n## Notes\n\n### Two lines\n\nText.\n`,
     ],
     [
+      'a heading whose text starts with #',
+      '# S-1 · X\n\n## Problem\n\n#1 cause\n=========\n\nText.\n',
+      `# S-1 · X\n\n${empty}\n\n## Notes\n\n### Problem\n\n#### #1 cause\n\nText.\n`,
+    ],
+    [
       'a defined section stays as it is',
       '# S-1 · X\n\nSummary\n-------\n\nS.\n\nProblem\n-------\n\nP.\n',
       `# S-1 · X\n\nSummary\n-------\n\nS.\n\n${MISSING('Acceptance Criteria')}\n\n## Notes\n\n### Problem\n\nP.\n`,
