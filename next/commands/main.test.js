@@ -438,7 +438,7 @@ test('bl-next run <id> on a story whose status the entry does not start from exi
 // the command history (F-175 D3, D4)
 // ---------------------------------------------------------------------------
 
-test('bl-next run <id> records its git add and git commit in the command history, and no git read', async () => {
+test('bl-next run <id> records its git add and git update-ref in the command history, and no git read', async () => {
   const ctx = utopBacklog();
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'refined', run: 'idle' } }]);
   const { status, stderr } = await blNextIn(dirname(ctx.backlogDir), {
@@ -450,13 +450,13 @@ test('bl-next run <id> records its git add and git commit in the command history
   assert.equal(status, 0);
   const lines = readHistory(ctx.backlogDir);
   const gitForms = new Set(lines.filter((l) => l.argv[0] === 'git').map((l) => l.argv[1]));
-  assert.ok(gitForms.has('add') && gitForms.has('commit'), JSON.stringify([...gitForms]));
+  assert.ok(gitForms.has('add') && gitForms.has('update-ref'), JSON.stringify([...gitForms]));
   for (const read of ['rev-parse', 'ls-files', 'status', 'log', 'cat-file']) assert.ok(!gitForms.has(read), read);
   for (const line of lines) {
     assert.deepEqual(line.bl, ['bl', 'run', id]);
     assert.deepEqual(Object.keys(line).slice(0, 7), ['id', 'bl', 'cwd', 'argv', 'exit', 'signal', 'ms']);
   }
-  const commit = lines.find((l) => l.argv[0] === 'git' && l.argv[1] === 'commit');
+  const commit = lines.find((l) => l.argv[0] === 'git' && l.argv[1] === 'update-ref');
   assert.equal(commit?.exit, 0);
   assert.equal(commit?.cwd, ctx.backlogDir);
 });
@@ -543,7 +543,7 @@ test('bl-next history <id> --commands with the uTop history view prints a line p
   const item = itemDir(ctx, id);
   const [created] = itemLogs(ctx, [item]).get(id) ?? [];
   const lines = readHistory(ctx.backlogDir).filter(({ items }) => items?.includes(id));
-  assert.ok(lines.some(({ argv }) => argv[0] === 'git' && argv[1] === 'commit'));
+  assert.ok(lines.some(({ argv }) => argv[0] === 'git' && argv[1] === 'update-ref'));
   const { status, stdout, stderr } = await blNextIn(dirname(ctx.backlogDir), {
     bin: WITH_UTOP_STEPS,
     argv: ['history', id, '--commands'],

@@ -92,10 +92,10 @@ test("bl-next history <id> --commands adds the item's lines of the command histo
     commands: itemCommands(ctx, [existingItem(ctx, 'S-2')]).get('S-2'),
   });
   assert.deepEqual(
-    record.commands.map(({ argv }) => argv.slice(0, 2)).filter(([, sub]) => sub === 'add' || sub === 'commit'),
+    record.commands.map(({ argv }) => argv.slice(0, 2)).filter(([, sub]) => sub === 'add' || sub === 'update-ref'),
     [
       ['git', 'add'],
-      ['git', 'commit'],
+      ['git', 'update-ref'],
     ],
   );
   for (const line of record.commands) assert.deepEqual(line.items, ['S-2']);

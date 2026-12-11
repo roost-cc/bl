@@ -489,9 +489,8 @@ export function checkItem(ctx, item, read, base, exists) {
  * remove each directory that the write made, the deepest first. Each step
  * changes only what the store write still owns: a file that no longer holds
  * the text the write gave it, and a directory that holds anything (another
- * writer, or a commit hook, changed them after the write began), stay as they
- * are. Returns the paths it could not put back or remove, each with the
- * reason.
+ * writer changed them after the write began), stay as they are. Returns the
+ * paths it could not put back or remove, each with the reason.
  *
  * @param {StoreContext} ctx
  * @param {Array<{ path: string, before: string|null, text: string }>} written
@@ -502,7 +501,7 @@ export function checkItem(ctx, item, read, base, exists) {
 function putBack(ctx, written, made) {
   const failed = [];
   const changed =
-    'another writer or a commit hook changed it after the store write wrote it, so it stays as it is now, ' +
+    'another writer changed it after the store write wrote it, so it stays as it is now, ' +
     "which can hold the store write's text with that change";
   for (const { path, before, text } of [...written].reverse()) {
     const abs = join(ctx.backlogDir, path);
@@ -545,8 +544,9 @@ function putBack(ctx, written, made) {
  *    id), then `trailers`,
  *    then one `Bl-Item: <id>` trailer for each item whose files changed and
  *    each graph key that changed (F-148 D4), once each, in id order. The
- *    command history lines of its `git add` and `git commit` name those ids
- *    in `items` (`recordingFor`, F-175 Decision A1);
+ *    command history lines of its git children (`git add`, `git update-ref`
+ *    and the others) name those ids in `items` (`recordingFor`, F-175
+ *    Decision A1);
  * 6. after the backlog lock is released and the write's entry in the
  *    in-process queue is done, push the commit (`pushBacklog`, F-153
  *    Decisions A1 and A5), so the push waits on the network with no lock
@@ -749,7 +749,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
     const committed = [...touched].sort(byId);
     const itemTrailers = committed.map((id) => `${TRAILER.item}: ${id}`);
     if (graphChanged) configureMergeDrivers(ctx.backlogDir);
-    // The history lines of the add and the commit name the items they commit (F-175 Decision A1).
+    // The history lines of the commit's git children name the items they commit (F-175 Decision A1).
     commitMade = await recordingFor(committed, async () =>
       commitPaths(
         ctx.backlogDir,

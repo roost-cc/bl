@@ -378,7 +378,7 @@ test('sync_commit_untracked_ignored_file', async () => {
     await assert.rejects(
       run(ctx, 'sync', '--commit', '-m', name, '--item', id, ...paths.flatMap((p) => ['--path', p])),
       {
-        message: `backlog commit failed: git ignores ${path} and its deletion is staged, but git commit would commit the file on disk again`,
+        message: `backlog commit failed: git ignores ${path} and its deletion is staged, but the commit would take the file on disk again`,
       },
       name,
     );
@@ -488,7 +488,7 @@ test('sync_commit_renamed_item_leaves_one_directory', async () => {
     withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
       run(ctx, 'sync', '--commit', '-m', 'rename', '--item', ids[0]),
     ),
-    { message: new RegExp(`${from}/index.md changed after bl checked it, so bl undid the commit`), code: 'ECHANGED' },
+    { message: new RegExp(`${from}/index.md changed after bl checked it$`), code: 'ECHANGED' },
   );
   assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
 });
@@ -539,7 +539,7 @@ test('sync_commit_refuses_item_changed_after_check', async () => {
     const bin = gitBefore('add', `printf 'broken\\n' > ${JSON.stringify(join(ctx.backlogDir, dir, file))}`);
     await assert.rejects(
       withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => run(ctx, 'sync', '--commit', '-m', 'race', '--item', id)),
-      { message: new RegExp(`${dir}/${file} changed after bl checked it, so bl undid the commit`) },
+      { message: new RegExp(`${dir}/${file} changed after bl checked it$`), code: 'ECHANGED' },
       file,
     );
     assert.equal(head(ctx.backlogDir), before, `${file}: nothing is committed`);

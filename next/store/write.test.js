@@ -18,6 +18,7 @@ import { parseDocument } from './document.js';
 import { taskList } from './task-list.js';
 import { attachEdge } from './graphs.js';
 import { backlogText } from './items.js';
+import { pushIfAhead } from './sync.js';
 import { StoreCheckError, checkItem, checkStagedView, stagedView, storeWrite } from './write.js';
 
 const STORY = [
@@ -95,11 +96,9 @@ const status = (ctx) =>
     .filter((line) => line && !line.startsWith('##'))
     .sort();
 
-/** Make every `git commit` in the backlog fail, through a pre-commit hook. */
+/** Make every commit in the backlog fail: another git process holds the lock of `main`. */
 function failCommits(ctx) {
-  const hook = join(ctx.backlogDir, '.git', 'hooks', 'pre-commit');
-  writeFileSync(hook, '#!/bin/sh\necho no commit today >&2\nexit 1\n');
-  chmodSync(hook, 0o755);
+  writeFileSync(join(ctx.backlogDir, '.git', 'refs', 'heads', 'main.lock'), '');
 }
 
 test("a section write commits only the item's index.md, with the caller's message, then its trailers, then Bl-Item", async () => {
@@ -206,7 +205,7 @@ test('a store write whose file another writer changes as git add starts makes no
     withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
       storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
     ),
-    { message: new RegExp(`${S1} changed after bl checked it, so bl undid the commit`) },
+    { message: new RegExp(`${S1} changed after bl checked it;`), code: 'ECHANGED' },
   );
   assert.equal(head(ctx), before);
   assert.equal(read(ctx, S1), 'broken\n', "the other writer's text stays");
@@ -215,7 +214,7 @@ test('a store write whose file another writer changes as git add starts makes no
 test('store_write_reverted_before_add_fails_echanged', async () => {
   /** [name, the text another writer puts in the file as git add starts] */
   const CASES = [
-    ['another text: a commit is made, then undone', () => 'broken\n'],
+    ['another text: the new tree does not hold the checked text', () => 'broken\n'],
     ['the text of HEAD: nothing is left to commit', (ctx) => read(ctx, S1)],
   ];
   for (const [name, other] of CASES) {
@@ -250,7 +249,7 @@ test('the Bl-Item trailers name each changed item once, in id order', async () =
   assert.match(read(ctx, S2), /## Notes\n\nb\nc\n$/);
 });
 
-test('inside the recorder, the git add and git commit lines name the items the write commits', async () => {
+test('inside the recorder, the git lines of the commit name the items the write commits', async () => {
   const ctx = backlog();
   const { lines } = await recording(() =>
     storeWrite(ctx, { message: 'm' }, (w) => {
@@ -260,8 +259,10 @@ test('inside the recorder, the git add and git commit lines name the items the w
   );
   const forms = lines.map(({ argv, items }) => ({ command: argv.slice(1, 2), items }));
   assert.deepEqual(forms, [
+    { command: ['read-tree'], items: ['S-1', 'S-2'] },
     { command: ['add'], items: ['S-1', 'S-2'] },
-    { command: ['commit'], items: ['S-1', 'S-2'] },
+    { command: ['update-ref'], items: ['S-1', 'S-2'] },
+    { command: ['reset'], items: ['S-1', 'S-2'] },
   ]);
 });
 
@@ -388,7 +389,7 @@ test('when the commit fails, every written file is back as it was and the error 
       w.set('S-1', 'Summary', 'Changed.');
       w.set('S-2', 'Notes', 'Changed.');
     }),
-    { message: /backlog commit failed: no commit today/ },
+    { message: /^backlog commit failed: .*main\.lock/s },
   );
   assert.equal(read(ctx, S1), doc('One'));
   assert.equal(read(ctx, S2), edited);
@@ -1194,18 +1195,12 @@ test('storeWrite_serializes_same_process_callers_and_rejects_changed_source', as
 });
 
 test('putBack_preserves_later_edits_and_unowned_files', async (t) => {
-  /** Make the backlog's commits run `script` in a pre-commit hook, and then fail. */
-  const hook = (ctx, script) => {
-    const path = join(ctx.backlogDir, '.git', 'hooks', 'pre-commit');
-    writeFileSync(path, `#!/bin/sh\n${script}\nexit 1\n`);
-    chmodSync(path, 0o755);
-  };
   const exists = (ctx, path) => existsSync(join(ctx.backlogDir, path));
   const createBoth = (w) => {
     w.create('story', 'Three', { state: DRAFT, attributes: { category: 'bug' }, by: 'operator' });
     w.create('task', 'Task', { state: DRAFT, by: 'operator' });
   };
-  /** [name, the hook's script, the write, then what each path must hold] */
+  /** [name, what another writer runs as the update-ref starts, which then fails, the write, then what each path must hold] */
   const CASES = [
     [
       'an existing file edited after its write keeps the edit; the others go back',
@@ -1249,9 +1244,12 @@ test('putBack_preserves_later_edits_and_unowned_files', async (t) => {
   for (const [name, script, write, expected] of CASES) {
     await t.test(name, async () => {
       const ctx = backlog();
-      hook(ctx, script);
+      const bin = gitBefore('update-ref', `${script}; exit 1`);
       const before = head(ctx);
-      await assert.rejects(storeWrite(ctx, { message: 'm' }, write), { message: /backlog commit failed/ });
+      await assert.rejects(
+        withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => storeWrite(ctx, { message: 'm' }, write)),
+        { message: /backlog commit failed/ },
+      );
       for (const [path, text] of Object.entries(expected)) {
         if (text === null) assert.equal(exists(ctx, path), false, `${path} is gone`);
         else assert.equal(read(ctx, path), text, path);
@@ -1261,23 +1259,46 @@ test('putBack_preserves_later_edits_and_unowned_files', async (t) => {
   }
 });
 
-test('a store write whose commit hook changes a written file fails, and the hook change stays uncommitted', async () => {
+test('a store write runs no commit hook', async () => {
   const ctx = backlog();
-  const hook = join(ctx.backlogDir, '.git', 'hooks', 'pre-commit');
-  writeFileSync(hook, `#!/bin/sh\nprintf 'bad content\\n' > ${S1}\n`);
-  chmodSync(hook, 0o755);
+  for (const hook of ['pre-commit', 'post-commit']) {
+    writeFileSync(join(ctx.backlogDir, '.git', 'hooks', hook), `#!/bin/sh\nprintf 'bad content\\n' > ${S1}\n`, {
+      mode: 0o755,
+    });
+  }
   const before = head(ctx);
-  await assert.rejects(
-    storeWrite(ctx, { message: 'm' }, (w) => {
-      w.set('S-1', 'Summary', 'Changed.');
-      w.state('S-1', { status: 'draft', run: 'idle', counters: {} });
-    }),
-    { message: /a commit hook changed stories\/S1-one\/index\.md after bl wrote it, so bl undid the commit/ },
+  await storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Changed.'));
+  assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), before);
+  assert.match(read(ctx, S1), /Changed\./);
+  assert.equal(git(ctx.backlogDir, 'show', `HEAD:${S1}`), read(ctx, S1).trimEnd());
+  assert.deepEqual(status(ctx), []);
+});
+
+test('failed_commit_rollback_cannot_be_pushed', async () => {
+  // Under the old commit, the hook changed a written file after the commit, and its lock of `main`
+  // stopped the undo: the rejected commit stayed on `main`, and the push published it.
+  const ctx = backlog();
+  const { origin } = withOrigin(ctx.backlogDir);
+  const ran = join(mkdtempSync(join(tmpdir(), 'bl-hook-')), 'ran');
+  writeFileSync(
+    join(ctx.backlogDir, '.git', 'hooks', 'post-commit'),
+    `#!/bin/sh\ntouch ${JSON.stringify(ran)}\nprintf 'hook\\n' >> ${S1}\n: > .git/refs/heads/main.lock\n`,
+    { mode: 0o755 },
   );
-  assert.equal(head(ctx), before);
-  assert.equal(read(ctx, S1), 'bad content\n');
-  assert.equal(read(ctx, 'stories/S1-one/state.json'), '{ "status": "draft", "run": "idle" }\n');
-  assert.deepEqual(status(ctx), [` M ${S1}`]);
+  const base = head(ctx);
+  const failed = await storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Checked.')).then(
+    () => null,
+    (/** @type {Error} */ e) => e.message,
+  );
+  const written = read(ctx, S1);
+  await pushIfAhead(ctx.backlogDir);
+  assert.equal(existsSync(ran), false, 'the hook did not run');
+  assert.equal(failed, null);
+  assert.equal(git(origin, 'rev-parse', 'main'), head(ctx));
+  const published = git(origin, 'rev-list', `${base}..main`).split('\n');
+  assert.equal(published.length, 1);
+  for (const commit of published) assert.equal(git(origin, 'show', `${commit}:${S1}`), written.trimEnd(), commit);
+  assert.match(written, /Checked\./);
 });
 
 /** One store write operation on S-1, with the item file it writes. */
