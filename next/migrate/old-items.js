@@ -61,13 +61,16 @@ export function oldItems(root) {
 
 /**
  * A whole number of today's frontmatter, where every scalar is a string
- * (`points: "3"`). Other text is an error that names the field.
+ * (`points: "3"`). Other text, and a number above `Number.MAX_SAFE_INTEGER`
+ * (JSON would hold another value), is an error that names the field.
  * @param {string} text
  * @param {string} field
  */
 export function wholeNumber(text, field) {
   if (!/^\d+$/.test(text)) throw new Error(`${field} is '${text}', not a whole number`);
-  return Number(text);
+  const number = Number(text);
+  if (!Number.isSafeInteger(number)) throw new Error(`${field} is ${text}, above ${Number.MAX_SAFE_INTEGER}`);
+  return number;
 }
 
 /**

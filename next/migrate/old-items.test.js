@@ -1,11 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
+import { parse } from 'yaml';
 import { git } from '../test/helpers/git.js';
 import { FORK_SKIP, forkDir } from '../test/helpers/backlog-fork.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { OLD_TYPES, oldItems } from './old-items.js';
+import { attributesOf } from './attributes.js';
+import { OLD_TYPES, oldItems, wholeNumber } from './old-items.js';
+import { stateOf } from './state.js';
+import { usageOf } from './usage.js';
 
 /** A directory with `files` (path → text) written in it. */
 function tree(files) {
@@ -118,5 +122,37 @@ test('oldItems reads every item file of the fork', { skip: FORK_SKIP }, () => {
       files.sort(),
       type,
     );
+  }
+});
+
+test('wholeNumberRejectsUnsafeInteger: every whole number the migration reads keeps its value or stops it', () => {
+  const max = String(Number.MAX_SAFE_INTEGER);
+  const above = '9007199254740993';
+  assert.equal(wholeNumber(max, 'n'), Number.MAX_SAFE_INTEGER);
+  assert.throws(() => wholeNumber(above, 'n'), /^Error: n is 9007199254740993, above 9007199254740991$/);
+  const story = (frontmatter) => ({
+    type: 'story',
+    id: 'S-1',
+    path: 'stories/S1-a/index.md',
+    frontmatter,
+    body: '',
+    status: null,
+  });
+  const statuses = { initial: 'draft', open: ['draft'], all: ['draft'] };
+  const definition = parse(readFileSync(new URL('../seed/roost/config/items/story.yaml', import.meta.url), 'utf8'));
+  const dated = { tokens_updated: '2026-10-25' };
+  // Each reader of a frontmatter number, with the field it names.
+  for (const [field, read] of [
+    ['tokens_input', (n) => usageOf(story({ ...dated, tokens_input: n }))],
+    ['tokens_headless_output', (n) => usageOf(story({ ...dated, tokens_headless_output: n }))],
+    [
+      'tokens_by_step.implement.cache_read',
+      (n) => usageOf(story({ ...dated, tokens_by_step: { implement: { cache_read: n } } })),
+    ],
+    ['points', (n) => attributesOf(story({ points: n }), null, definition)],
+    ['review_rounds_max', (n) => stateOf(story({ review_rounds_max: n }), statuses)],
+  ]) {
+    assert.doesNotThrow(() => read(max), field);
+    assert.throws(() => read(above), new RegExp(`${field.replace(/\./g, '\\.')} is ${above}, above`), field);
   }
 });
