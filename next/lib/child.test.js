@@ -191,6 +191,47 @@ test('git_keeps_inherited_command_line_config_when_cwd_is_given', (t) => {
   }
 });
 
+// F-221 review 2026-12-10: a failed lookup of git's repository variables
+// runs nothing, for each inherited variable that selects a repository, and
+// the next call looks again.
+test('git_repo_variable_lookup_failure_does_not_use_inherited_repository', () => {
+  const cwd = realpathSync(mkTempDir('bl-child-lookup-'));
+  const other = realpathSync(mkTempDir('bl-child-lookup-other-'));
+  assert.equal(git(cwd, ['init', '-q']).status, 0);
+  assert.equal(git(other, ['init', '-q']).status, 0);
+  const real = runChild('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  for (const [name, value] of [
+    ['GIT_DIR', join(other, '.git')],
+    ['GIT_WORK_TREE', other],
+    ['GIT_COMMON_DIR', join(other, '.git')],
+  ]) {
+    const count = join(mkTempDir('bl-child-lookup-count-'), 'n');
+    // The first `--local-env-vars` lookup fails; every other call runs the real git.
+    const { dir } = shim(
+      'git',
+      `if [ "$2" = --local-env-vars ] && [ ! -e ${count} ]; then : > ${count}; echo injected >&2; exit 128; fi\n` +
+        `exec ${JSON.stringify(real)} "$@"`,
+    );
+    const r = runScript(
+      [
+        `const at = () => git(${JSON.stringify(cwd)}, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel']);`,
+        `try { at(); console.log('ran'); } catch (e) { console.log('threw: ' + e.message); }`,
+        `console.log(JSON.stringify(at()));`,
+      ].join('\n'),
+      { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, [name]: value } },
+    );
+    const [first, second] = r.stdout.split('\n');
+    assert.equal(
+      first,
+      'threw: git could not list its repository variables, so bl does not run git in another directory: injected',
+      `${name}: ${r.stderr}`,
+    );
+    const again = JSON.parse(second);
+    assert.equal(again.status, 0, `${name}: ${again.stderr}`);
+    assert.equal(again.stdout, `${join(cwd, '.git')}\n${cwd}\n`, name);
+  }
+});
+
 // F-124 D2: gitOut, for a git command that must succeed.
 test('gitOut returns the trimmed stdout of a git command that succeeded', () => {
   const dir = mkTempDir('bl-child-gitout-');

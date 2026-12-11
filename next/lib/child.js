@@ -229,7 +229,8 @@ export function runBl(entry, args = [], opts = {}) {
  * captured, unless `opts` says otherwise. It is recorded only when its form
  * changes state (`recordsGit`) and `opts.record` is not `false`. When `cwd`
  * is given, the git repository variables that `bl` inherited do not reach
- * the child (`withoutRepoVars`, F-221 D2), so git acts on `cwd`'s repository.
+ * the child (`withoutRepoVars`, F-221 D2), so git acts on `cwd`'s repository;
+ * it throws, and runs nothing, when git cannot list those variables.
  * @param {string | undefined} cwd  undefined runs it in `process.cwd()` with
  *   the inherited repository variables
  * @param {readonly string[]} args
@@ -263,15 +264,23 @@ let repoVars;
  * as a temporary index in `GIT_INDEX_FILE` (F-221 D2). The configuration of
  * `git -c` (`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`) stays too: it selects
  * no repository, and git keeps it for a child in another repository
- * (`prepare_other_repo_env`).
+ * (`prepare_other_repo_env`). A lookup that fails is an error, and the next
+ * call looks again: without the list, an inherited `GIT_DIR` would select its
+ * repository.
  * @param {NodeJS.ProcessEnv} env
  * @returns {NodeJS.ProcessEnv}
  */
 function withoutRepoVars(env) {
   if (repoVars === undefined) {
     const r = git(undefined, ['rev-parse', '--local-env-vars']);
-    repoVars = r.error || r.status !== 0 ? [] : String(r.stdout).split('\n').filter(Boolean);
-    repoVars = repoVars.filter((name) => name !== 'GIT_CONFIG_PARAMETERS' && name !== 'GIT_CONFIG_COUNT');
+    if (r.error || r.status !== 0) {
+      throw new Error(
+        `git could not list its repository variables, so bl does not run git in another directory: ${describeExit(r, 'git rev-parse')}`,
+      );
+    }
+    repoVars = String(r.stdout)
+      .split('\n')
+      .filter((name) => name !== '' && name !== 'GIT_CONFIG_PARAMETERS' && name !== 'GIT_CONFIG_COUNT');
   }
   const out = { ...env };
   for (const name of repoVars) if (out[name] === process.env[name]) delete out[name];
