@@ -46,7 +46,7 @@ import { branchOf, existingItem } from '../store/items.js';
 import { itemRepos, record } from '../store/record.js';
 import { runStageOrCrash } from './stage.js';
 import { commitState } from './state-fields.js';
-import { baseTip, gitIn, parentUnit, repoContext, repoPaths } from './worktrees.js';
+import { baseTip, deleteLocalBranch, gitIn, localTip, parentUnit, repoContext, repoPaths } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 /** @typedef {import('./index.js').StepContext} StepContext */
@@ -88,10 +88,6 @@ export const UNFINISHED = Object.freeze({
  * @typedef {{ context: RepoContext, added: boolean, made: boolean }} Added
  *   a worktree that this prepare adds: whether `git worktree add` succeeded, and whether it made the branch
  */
-
-/** Whether the branch `branch` is in the repo of `repo_path`. */
-const branchExists = (/** @type {string} */ repo_path, /** @type {string} */ branch) =>
-  git(repo_path, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`]).status === 0;
 
 /**
  * The lines of `git worktree list --porcelain` for the worktree at `path` in
@@ -163,8 +159,11 @@ function strayPath({ repo_path, worktree_path: path }) {
  * git can drop a worktree's record and still fail to delete its files. A
  * failed removal says what happens to the worktree: git still lists it, and
  * the next prepare removes it first, or it names the path that is left
- * (`strayPath`). A failed lookup is a fault too, and the undo goes on, so a
- * rollback undoes every repo and names what stays.
+ * (`strayPath`). The branch goes only while it is at the tip that its lookup
+ * gave (`localTip`, `deleteLocalBranch`): a branch that moved after the
+ * lookup stays, and the refused delete is a fault. A failed lookup, of the
+ * worktree or the branch, is a fault too, with the command that checks it, and
+ * the undo goes on, so a rollback undoes every repo and names what stays.
  * @param {RepoContext} context
  * @param {{ added: boolean, made: boolean }} what
  * @returns {string[]}  why each part could not be undone
@@ -184,9 +183,24 @@ function undo(context, { added, made }) {
       faults.push(left === null ? fault : `${fault}; ${left}`);
     }
   }
-  if (made && branchExists(repo_path, branch)) {
-    const r = git(repo_path, ['branch', '-D', branch]);
-    if (r.error || r.status !== 0) faults.push(`${repo}: git branch -D ${branch}: ${describeExit(r, 'git branch')}`);
+  if (made) {
+    /** @type {string|null} */
+    let tip;
+    try {
+      tip = localTip(repo, repo_path, branch);
+    } catch (error) {
+      const check = `git -C ${shellWord(repo_path)} branch --list ${shellWord(branch)}`;
+      faults.push(
+        `git could not look up the branch ${branch} in ${repo_path}, so it may still be there ` +
+          `(${/** @type {Error} */ (error).message}): check \`${check}\`, then run bl resume`,
+      );
+      return faults;
+    }
+    try {
+      deleteLocalBranch(repo, repo_path, branch, tip, 'prepare');
+    } catch (error) {
+      faults.push(/** @type {Error} */ (error).message);
+    }
   }
   return faults;
 }
@@ -225,7 +239,8 @@ async function prepareRepo(ctx, context, added) {
         `run \`git -C ${shellWord(repo_path)} switch --detach\` and prepare adds its worktree at ${worktree_path}`,
     );
   }
-  const entry = { context, added: false, made: !branchExists(repo_path, branch) };
+  // A lookup that git fails is a crash here, before prepare adds anything.
+  const entry = { context, added: false, made: localTip(repo, repo_path, branch) === null };
   // In `added` first: a failed `git worktree add -b` can leave the branch it made.
   added.push(entry);
   const lock = ['--lock', '--reason', entry.made ? UNFINISHED.made : UNFINISHED.kept];

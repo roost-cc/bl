@@ -36,6 +36,9 @@
  *     and names the repo when it fails; `gitYes(repo, cwd, args)` runs one that
  *     answers yes (0) or no (1), and any other end is an error;
  *     `gitAnswer(repo, cwd, args)` gives the stdout of a yes, or null.
+ *   - `localTip(repo, cwd, branch)` gives a local branch's tip, or null when
+ *     there is none; `deleteLocalBranch(repo, cwd, branch, tip, step)` deletes
+ *     it only while it is at that tip, then its configuration (F-221 D3).
  *
  * The runner takes a snapshot before each step, and the `agent` step takes it
  * again after `repo.pre-agent` (F-143 Decision A4). `worktree_unchanged()` and
@@ -253,6 +256,47 @@ export function gitAnswer(repo, cwd, args) {
 /** Whether the git command `args` answers yes (`gitAnswer`). */
 export const gitYes = (/** @type {string} */ repo, /** @type {string} */ cwd, /** @type {string[]} */ args) =>
   gitAnswer(repo, cwd, args) !== null;
+
+/**
+ * The tip of the local branch `branch` in the repo of `cwd`, or null when it has none (F-221 D3). A lookup
+ * that git fails is an error that names the repo `repo` and the command (`gitAnswer`), never "no branch".
+ * @param {string} repo
+ * @param {string} cwd
+ * @param {string} branch
+ * @returns {string | null}
+ */
+export const localTip = (repo, cwd, branch) =>
+  gitAnswer(repo, cwd, ['rev-parse', '-q', '--verify', `refs/heads/${branch}`]);
+
+/**
+ * Delete the local branch `branch` in the repo of `cwd` only while it is at `tip`, the tip that its
+ * lookup (`localTip`) gave, and then its configuration (F-221 D3). git refuses the delete when the
+ * branch moved after the lookup, so a commit that another caller added stays; the refusal is an error.
+ * A branch that a worktree has checked out is an error too, and it stays. With `tip` null (no branch),
+ * only the configuration goes, so a run again after a crash between the two removes what is left.
+ * `cleanup` and the prepare `undo` use it; `step` names the caller in the error of a checked-out branch.
+ * @param {string} repo
+ * @param {string} cwd
+ * @param {string} branch
+ * @param {string | null} tip
+ * @param {string} step
+ */
+export function deleteLocalBranch(repo, cwd, branch, tip, step) {
+  if (tip !== null) {
+    // `git branch -D` refuses a branch that a worktree has checked out; `update-ref -d` does not check it.
+    // Decision A9: this guard sees only a checkout. cleanup does not detect a branch that a worktree rebases or
+    // bisects (git lists that worktree as detached), and it can delete such a branch.
+    if (gitIn(repo, cwd, ['worktree', 'list', '--porcelain']).split('\n').includes(`branch refs/heads/${branch}`)) {
+      throw new Error(`${repo}: the branch ${branch} is checked out in a worktree of ${cwd}, so ${step} keeps it`);
+    }
+    gitIn(repo, cwd, ['update-ref', '-d', `refs/heads/${branch}`, tip]);
+  }
+  // `git branch -D` deletes the branch's configuration (its upstream) too; `update-ref -d` leaves it.
+  const keys = gitIn(repo, cwd, ['config', '--local', '--name-only', '--list']).split('\n');
+  if (keys.some((key) => key.startsWith(`branch.${branch}.`))) {
+    gitIn(repo, cwd, ['config', '--local', '--remove-section', `branch.${branch}`]);
+  }
+}
 
 /**
  * Whether the worktree record of the main checkout `repo_path` lists the directory `worktree_path`, and

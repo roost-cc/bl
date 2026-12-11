@@ -53,7 +53,7 @@ import { describeExit, git } from '../lib/child.js';
 import { shellWord } from '../lib/shell-word.js';
 import { runStageOrCrash } from './stage.js';
 import { commitState } from './state-fields.js';
-import { gitAnswer, gitIn, isWorktree, removeIfEmpty } from './worktrees.js';
+import { deleteLocalBranch, gitIn, isWorktree, localTip, removeIfEmpty } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 
@@ -69,10 +69,6 @@ function remoteTip(repo, main, branch) {
   const lines = gitIn(repo, main, ['ls-remote', '--heads', 'origin', ref]).split('\n');
   return lines.find((line) => line.endsWith(`\t${ref}`))?.split('\t')[0] ?? null;
 }
-
-/** The tip of the local branch `branch` in the main checkout `main` of `repo`, or null when it has none. */
-const localTip = (/** @type {string} */ repo, /** @type {string} */ main, /** @type {string} */ branch) =>
-  gitAnswer(repo, main, ['rev-parse', '-q', '--verify', `refs/heads/${branch}`]);
 
 /** @type {Step} */
 export const cleanup = Object.freeze({
@@ -127,23 +123,7 @@ export const cleanup = Object.freeze({
       if (remote !== null) {
         gitIn(repo, main, ['push', `--force-with-lease=refs/heads/${branch}:${remote}`, 'origin', '--delete', branch]);
       }
-      const local = localTip(repo, main, branch);
-      if (local !== null) {
-        // `git branch -D` refuses a branch that a worktree has checked out; `update-ref -d` does not check it.
-        // Decision A9: this guard sees only a checkout. cleanup does not detect a branch that a worktree rebases or
-        // bisects (git lists that worktree as detached), and it can delete such a branch.
-        if (
-          gitIn(repo, main, ['worktree', 'list', '--porcelain']).split('\n').includes(`branch refs/heads/${branch}`)
-        ) {
-          throw new Error(`${repo}: the branch ${branch} is checked out in a worktree of ${main}, so cleanup keeps it`);
-        }
-        gitIn(repo, main, ['update-ref', '-d', `refs/heads/${branch}`, local]);
-      }
-      // `git branch -D` deletes the branch's configuration (its upstream) too; `update-ref -d` leaves it.
-      const keys = gitIn(repo, main, ['config', '--local', '--name-only', '--list']).split('\n');
-      if (keys.some((key) => key.startsWith(`branch.${branch}.`))) {
-        gitIn(repo, main, ['config', '--local', '--remove-section', `branch.${branch}`]);
-      }
+      deleteLocalBranch(repo, main, branch, localTip(repo, main, branch), 'cleanup');
     }
     // A branch that another caller made again after its lookup keeps bases, so a run again still has its repos.
     for (const { repo, repo_path: main, branch } of ctx.repos) {

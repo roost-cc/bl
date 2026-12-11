@@ -13,8 +13,9 @@ import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { withEnv } from '../test/helpers/env.js';
-import { commitFile, git, gitBefore } from '../test/helpers/git.js';
+import { commitFile, git, gitBefore, REAL_GIT } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
 import { STEPS } from './index.js';
 import { prepare, UNFINISHED } from './prepare.js';
 
@@ -291,6 +292,87 @@ test('prepare_rollback_lookup_failure_continues_and_reports: a failed worktree l
       assert.equal(hasBranch(b, 'api'), false, 'api branch');
     });
   }
+});
+
+/**
+ * A git whose `rev-parse` of the branch `branch` in web's main checkout exits 128: always, or, with
+ * `mark`, only once the file `mark` exists.
+ * @param {string} branch
+ * @param {string|null} [mark]
+ */
+const failingBranchLookup = (branch, mark = null) =>
+  gitBefore(
+    'rev-parse',
+    [
+      `[ "\${PWD##*/}" = web ] && case "$*" in *${JSON.stringify(`refs/heads/${branch}`)})`,
+      `${mark === null ? '' : `[ ! -e ${JSON.stringify(mark)} ] ||`} { echo injected lookup failure >&2; exit 128; };;`,
+      'esac',
+    ].join('\n'),
+  );
+
+test('prepare_branch_lookup_failure_is_a_crash: a branch lookup that git fails is never "no branch"', async () => {
+  const b = await prepareBacklog();
+  const bin = failingBranchLookup(b.branch);
+  await assert.rejects(
+    withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => runPrepare(b)),
+    (/** @type {Error} */ e) =>
+      e.message.startsWith(`web: git rev-parse -q --verify refs/heads/${b.branch}: `) &&
+      e.message.includes('injected lookup failure'),
+  );
+  // prepare crashed before it added anything.
+  assert.equal(listed(b, 'web'), false);
+  assert.equal(hasBranch(b, 'web'), false);
+  assert.deepEqual(logLines(b), []);
+});
+
+test("prepare_undo_branch_lookup_failure_is_named: a failed branch lookup in web's undo is a fault, and api is still undone", async () => {
+  const b = await prepareBacklog({ repos: ['api', 'web'] });
+  // web's checkout stage fails and leaves the mark: from then on, web's branch lookup fails.
+  const mark = join(mkTempDir('bl-mark-'), 'mark');
+  const failing = withStages(b, { 'repo.post-checkout': `touch ${mark}; exit 1` }, 'web');
+  const bin = failingBranchLookup(b.branch, mark);
+  const message = await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => runPrepare(failing)).then(
+    () => assert.fail('the prepare succeeded'),
+    (/** @type {Error} */ e) => e.message,
+  );
+  const web = b.origins.web.path;
+  assert.match(message, /^repo\.post-checkout failed in web/, message);
+  assert.ok(
+    message.includes(`; and prepare could not undo: git could not look up the branch ${b.branch} in ${web}`),
+    message,
+  );
+  assert.ok(message.includes(`check \`git -C ${web} branch --list ${b.branch}\`, then run bl resume`), message);
+  // web's worktree went, and its branch stayed, unseen; the rollback went on to api.
+  assert.equal(listed(b, 'web'), false, 'web worktree');
+  assert.equal(hasBranch(b, 'web'), true, 'web branch');
+  assert.equal(listed(b, 'api'), false, 'api worktree');
+  assert.equal(hasBranch(b, 'api'), false, 'api branch');
+});
+
+test('prepare_undo_keeps_a_branch_that_moved: a commit added after the undo looked the branch up stays', async () => {
+  const b = await prepareBacklog();
+  const failing = withStages(b, { 'repo.post-checkout': 'exit 1' });
+  const ref = JSON.stringify(`refs/heads/${b.branch}`);
+  const real = JSON.stringify(REAL_GIT);
+  // Another writer adds a commit to the branch as the undo's delete starts.
+  const bin = gitBefore(
+    'update-ref',
+    [
+      `[ "\${PWD##*/}" = web ] && [ "$2" = -d ] && {`,
+      `new=$(${real} commit-tree -p ${ref} -m moved ${ref}^{tree}) && ${real} update-ref ${ref} "$new"; }`,
+    ].join('\n'),
+  );
+  const message = await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => runPrepare(failing)).then(
+    () => assert.fail('the prepare succeeded'),
+    (/** @type {Error} */ e) => e.message,
+  );
+  assert.match(message, /^repo\.post-checkout failed in web/, message);
+  assert.ok(message.includes(`; and prepare could not undo: web: git update-ref -d refs/heads/${b.branch} `), message);
+  // The branch stays, with the commit that the other writer added.
+  const main = b.origins.web.path;
+  assert.equal(git(main, 'log', '-1', '--format=%s', `refs/heads/${b.branch}`), 'moved');
+  assert.equal(git(main, 'rev-parse', `refs/heads/${b.branch}~1`), git(main, 'rev-parse', 'origin/main'));
+  assert.equal(listed(b, 'web'), false, 'web worktree');
 });
 
 test('a worktree that a killed prepare left locked is removed, with the branch it made, and cut again', async () => {
