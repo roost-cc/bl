@@ -67,10 +67,13 @@ export const GRAPHS = Object.freeze({
 
     const priority = read(PRIORITY);
     if (priority !== null) {
-      const { chain, closed } = rankChain(priority, node);
+      const { chain, closed, repeated } = rankChain(priority, node);
       const rank = /** @type {import('../store/graphs.js').Graph} */ (graphOfEngine(ctx, 'rank'));
       ops.write(join(root, rank.path), graphText(rank, chain));
       console.log(`${PRIORITY}: ${closed} closed items left out of the rank chain`);
+      if (repeated > 0) {
+        console.log(`${PRIORITY}: ${repeated} repeated entries left out, each item keeps its first place`);
+      }
       ops.remove(join(root, PRIORITY));
     }
 

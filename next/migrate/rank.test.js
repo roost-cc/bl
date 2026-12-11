@@ -12,8 +12,20 @@ const NODES = {
 const node = (id) => NODES[id];
 
 test('the rank chain keeps the order, by the new ids, without the closed items', () => {
-  assert.deepEqual(rankChain('- F-9\n- S01\n- F-3\n- T-4\n', node), { chain: ['F-9', 'S-1', 'T-4'], closed: 1 });
-  assert.deepEqual(rankChain('', node), { chain: [], closed: 0 });
+  assert.deepEqual(rankChain('- F-9\n- S01\n- F-3\n- T-4\n', node), {
+    chain: ['F-9', 'S-1', 'T-4'],
+    closed: 1,
+    repeated: 0,
+  });
+  assert.deepEqual(rankChain('', node), { chain: [], closed: 0, repeated: 0 });
+});
+
+test('an item ranked twice keeps its first place, as today, and the repeat is counted', () => {
+  assert.deepEqual(rankChain('- S01\n- F-9\n- S01\n- F-3\n- F-3\n', node), {
+    chain: ['S-1', 'F-9'],
+    closed: 2,
+    repeated: 1,
+  });
 });
 
 test('a priority.yaml that is not a list of ids is an error', () => {
