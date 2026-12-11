@@ -38,6 +38,14 @@ test('npm run reinstall installs a copy of the checkout with the lockfile versio
   const micromark = join(prefix, 'lib', 'node_modules', 'bl', 'node_modules', 'micromark', 'package.json');
   assert.equal(JSON.parse(readFileSync(micromark, 'utf8')).version, lock.packages['node_modules/micromark'].version);
 
+  await assertHelpRuns(bl);
+});
+
+/**
+ * Assert that the installed `bl` prints its help on a fixture backlog.
+ * @param {string} bl  the installed `bin/bl`
+ */
+async function assertHelpRuns(bl) {
   const { home, backlogDir } = fixture({
     [BACKLOG_PATH]: 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
     'backlog/config/commands.yaml': 'list:\n  entry: list\n  help: list the items\n',
@@ -51,6 +59,22 @@ test('npm run reinstall installs a copy of the checkout with the lockfile versio
   assert.equal(help.status, 0);
   assert.match(help.stdout, /^usage: bl-next \[-h\] command \.\.\./);
   assert.match(help.stdout, /\n {4}list +list the items\n/);
+}
+
+test('reinstall_concurrent_prefix_keeps_bl_runnable: reinstalls into one prefix at the same time each exit 0 and leave a bl that runs', async () => {
+  const temp = realpathSync(mkTempDir('bl-install-race-'));
+  const prefix = join(temp, 'prefix');
+  const reinstall = () =>
+    spawnToFiles(process.execPath, [REINSTALL], {
+      cwd: ROOT,
+      env: { ...process.env, npm_config_prefix: prefix, npm_config_prefer_offline: 'true' },
+    }).closed;
+  const seed = await reinstall();
+  assert.equal(seed.status, 0, seed.stderr);
+
+  const runs = await Promise.all([reinstall(), reinstall()]);
+  for (const run of runs) assert.equal(run.status, 0, run.stderr);
+  await assertHelpRuns(join(prefix, 'bin', 'bl'));
 });
 
 test('reinstall_refuses_prefix_inside_checkout: npm run reinstall refuses the checkout and every directory in it as the npm prefix, and runs npm for a prefix outside it', async (t) => {

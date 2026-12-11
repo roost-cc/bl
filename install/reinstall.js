@@ -12,7 +12,12 @@
  * 3. writes the checkout's `package-lock.json` into the unpacked package as
  *    `npm-shrinkwrap.json`;
  * 4. packs the unpacked package;
- * 5. runs `npm install -g` on that tarball.
+ * 5. runs `npm install -g` on that tarball, and checks that the installed `bl` can run.
+ *
+ * Step 5 holds the lock file `lib/node_modules/.bl-reinstall.lock` in npm's prefix, so two
+ * reinstalls into one prefix run their installs one after the other. A reinstall that waits
+ * longer than `LOCK_WAIT_MS` (`next/lib/lock-wait.js`) for the other one exits 1. A plain
+ * `npm install -g` into the same prefix does not take the lock.
  *
  * It never writes in the checkout, and it removes the temporary directory at the end. It never
  * uses `npm link`, which would run the checkout itself: an edit there would change the running
@@ -28,6 +33,7 @@ import { copyFileSync, existsSync, mkdtempSync, realpathSync, rmSync } from 'fs'
 import { tmpdir } from 'os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
+import { withFileLock } from '../next/lib/lock-wait.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -95,10 +101,13 @@ try {
   copyFileSync(join(ROOT, 'package-lock.json'), join(work, 'package', 'npm-shrinkwrap.json'));
   // The second tarball has the first's name, and replaces it: the first is unpacked already.
   const locked = pack(join(work, 'package'), work);
-  execFileSync('npm', ['install', '-g', locked], { stdio: 'inherit' });
-  checkInstalled(
-    prefix === undefined ? execFileSync('npm', ['prefix', '-g'], { encoding: 'utf8' }).trim() : resolve(prefix),
-  );
+  const globalPrefix =
+    prefix === undefined ? execFileSync('npm', ['prefix', '-g'], { encoding: 'utf8' }).trim() : resolve(prefix);
+  // npm does not lock a global install: two at once into one prefix can leave it without `bl`.
+  await withFileLock(join(globalPrefix, 'lib', 'node_modules', '.bl-reinstall.lock'), 'bl reinstall', () => {
+    execFileSync('npm', ['install', '-g', locked], { stdio: 'inherit' });
+    checkInstalled(globalPrefix);
+  });
 } catch (error) {
   // execFileSync's error names the command that failed; npm printed its reason on stderr.
   console.error(`bl reinstall: ${/** @type {Error} */ (error).message.split('\n')[0]}`);
