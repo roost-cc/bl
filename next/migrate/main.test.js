@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { spawnSyncFiles } from '../lib/child-stdio.js';
+import { checkGraphText, gitattributes, graphs } from '../store/graphs.js';
 import { idPrefixes } from '../store/items.js';
 import { FORK_SKIP, finishStarted, forkCopy, missingWords } from '../test/helpers/backlog-fork.js';
 import { withEnv } from '../test/helpers/env.js';
@@ -112,6 +113,10 @@ test(
     // The backlog.yaml step (S-2092) names each dropped key of backlog.json with its source.
     const lines = r.stdout.split('\n');
     assert.ok(lines.includes('A  backlog.yaml'), r.stdout);
+    // The graphs step (S-2096) names the old files it deletes and the graph files it writes.
+    for (const line of ['D  blockers.json', 'D  priority.yaml', 'A  graphs/dependency.json', 'A  graphs/rank.json']) {
+      assert.ok(lines.includes(line), `${line}\n${r.stdout}`);
+    }
     assert.ok(
       lines.some((line) => /^backlog\.json forge: dropped, .*\(D-83, D-84\)$/.test(line)),
       r.stdout,
@@ -134,10 +139,14 @@ test(
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
       });
+    const head = git(root, 'rev-parse', 'HEAD');
     const r = run('bl-migrate', ['--backlog', root]);
     assert.equal(r.status, 0, r.stderr);
+    // One commit holds the whole migration.
+    assert.equal(git(root, 'rev-parse', 'HEAD~1'), head);
     // The shop-files step (S-2093): the seed is in, and of the top-level files outside config/,
-    // only backlog.yaml, the dictionary's rename, roadmap.md and the deleted files changed.
+    // only backlog.yaml, the dictionary's rename, roadmap.md, .gitattributes (the graphs step,
+    // S-2096) and the deleted files changed.
     assert.ok(existsSync(join(root, 'config/items/story.yaml')));
     const changed = git(root, 'diff', '--name-status', '-M', 'HEAD~1', 'HEAD')
       .split('\n')
@@ -146,10 +155,21 @@ test(
       'A\tbacklog.yaml',
       'D\tallowed-tools.json',
       'D\tbacklog.json',
+      'D\tblockers.json',
       'D\tflow.json',
+      'D\tpriority.yaml',
+      'M\t.gitattributes',
       'M\troadmap.md',
       'R100\tcoding-dictionary.yaml\tdictionary.yaml',
     ]);
+    // The graphs step (S-2096): each graph file passes its schema, and .gitattributes names the
+    // merge driver of each graph and not today's bl-blockers.
+    const ctx = withEnv(env, () => storeContext(root));
+    for (const g of graphs(ctx)) {
+      assert.deepEqual(checkGraphText(g, readFileSync(join(root, g.path), 'utf8')), [], g.path);
+    }
+    assert.equal(readFileSync(join(root, '.gitattributes'), 'utf8'), gitattributes(ctx).text);
+    assert.doesNotMatch(readFileSync(join(root, '.gitattributes'), 'utf8'), /bl-blockers/);
     assert.ok(git(root, 'diff', '--name-status', 'HEAD~1', 'HEAD').includes('D\tdocs/roost-dictionary.yaml'));
     assert.doesNotMatch(readFileSync(join(root, 'roadmap.md'), 'utf8'), /^---\n/);
     // The items step (S-2094): every file of an item directory that the step does not write is
@@ -167,7 +187,7 @@ test(
     assert.deepEqual(otherBlobs('HEAD'), before);
     // The sections step (S-2095): every word of each item's old body is in its new index.md, and the
     // check finds a word removed from one item.
-    const ids = newIds(items, idPrefixes(withEnv(env, () => storeContext(root))));
+    const ids = newIds(items, idPrefixes(ctx));
     const read = (/** @type {string} */ path) => readFileSync(join(root, path), 'utf8');
     const missing = items.flatMap((item) => {
       const words = missingWords(item.body, read(join(ids.item(item).path, 'index.md')));
