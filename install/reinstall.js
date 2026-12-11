@@ -21,9 +21,9 @@
  *
  * It never writes in the checkout, and it removes the temporary directory at the end. It never
  * uses `npm link`, which would run the checkout itself: an edit there would change the running
- * `bl`. npm's own configuration chooses the prefix (`npm_config_prefix`, for example); the script
- * refuses a prefix that is the checkout or a directory in it, through any symlink, and one that
- * does not exist yet.
+ * `bl`. npm's own configuration chooses the prefix (`npm_config_prefix` or an `.npmrc` file, for
+ * example); the script refuses a prefix that is the checkout or a directory in it, through any
+ * symlink, also when that directory does not exist yet.
  *
  * The script is not in the package's `files`: the installed copy does not need it.
  */
@@ -84,12 +84,15 @@ function checkInstalled(globalPrefix) {
 }
 
 // `npm --prefix <checkout> run reinstall` sets npm's prefix to the checkout, so the install would
-// write the checkout's `bin/` and `lib/`. A prefix in the checkout would write there too.
+// write the checkout's `bin/` and `lib/`. A prefix in the checkout would write there too. An npm
+// configuration file can set the prefix without `npm_config_prefix`: `npm prefix -g` reads it.
 const prefix = process.env.npm_config_prefix;
-const fromCheckout = prefix === undefined ? '..' : relative(realpathSync(ROOT), realPathOf(resolve(prefix)));
+const globalPrefix =
+  prefix === undefined ? execFileSync('npm', ['prefix', '-g'], { encoding: 'utf8' }).trim() : resolve(prefix);
+const fromCheckout = relative(realpathSync(ROOT), realPathOf(globalPrefix));
 if (fromCheckout !== '..' && !fromCheckout.startsWith(`..${sep}`) && !isAbsolute(fromCheckout)) {
   console.error(
-    `bl reinstall: npm's prefix is the checkout ${ROOT} or a directory in it (${prefix}); run \`npm run reinstall\` in it without --prefix`,
+    `bl reinstall: npm's prefix is the checkout ${ROOT} or a directory in it (${globalPrefix}); run \`npm run reinstall\` in it without --prefix`,
   );
   process.exit(1);
 }
@@ -101,8 +104,6 @@ try {
   copyFileSync(join(ROOT, 'package-lock.json'), join(work, 'package', 'npm-shrinkwrap.json'));
   // The second tarball has the first's name, and replaces it: the first is unpacked already.
   const locked = pack(join(work, 'package'), work);
-  const globalPrefix =
-    prefix === undefined ? execFileSync('npm', ['prefix', '-g'], { encoding: 'utf8' }).trim() : resolve(prefix);
   // npm does not lock a global install: two at once into one prefix can leave it without `bl`.
   await withFileLock(join(globalPrefix, 'lib', 'node_modules', '.bl-reinstall.lock'), 'bl reinstall', () => {
     execFileSync('npm', ['install', '-g', locked], { stdio: 'inherit' });

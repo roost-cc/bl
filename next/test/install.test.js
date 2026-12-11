@@ -78,11 +78,18 @@ test('reinstall_concurrent_prefix_keeps_bl_runnable: reinstalls into one prefix 
 });
 
 test('reinstall_refuses_prefix_inside_checkout: npm run reinstall refuses the checkout and every directory in it as the npm prefix, and runs npm for a prefix outside it', async (t) => {
-  // A fake npm on the PATH shows whether the script got past the prefix check.
+  // A fake npm first on the PATH shows whether the script got past the prefix check. It passes
+  // `npm prefix` to the real npm (the PATH without its first entry), which reads the config file.
   const temp = realpathSync(mkTempDir('bl-install-prefix-'));
   const fakeBin = join(temp, 'bin');
   mkdirSync(fakeBin);
-  writeFileSync(join(fakeBin, 'npm'), '#!/bin/sh\necho "fake npm called" >&2\nexit 37\n', { mode: 0o755 });
+  writeFileSync(
+    join(fakeBin, 'npm'),
+    '#!/bin/sh\nif [ "$1" = prefix ]; then PATH="${PATH#*:}" exec npm "$@"; fi\necho "fake npm called" >&2\nexit 37\n',
+    { mode: 0o755 },
+  );
+  const userconfig = join(temp, 'npmrc');
+  writeFileSync(userconfig, `prefix=${join(ROOT, '.reinstall-absent-prefix')}\n`);
   symlinkSync(join(ROOT, 'install'), join(temp, 'to-child'));
   symlinkSync(ROOT, join(temp, 'to-checkout'));
   const absent = join(ROOT, '.reinstall-absent-prefix');
@@ -95,6 +102,7 @@ test('reinstall_refuses_prefix_inside_checkout: npm run reinstall refuses the ch
     { name: 'a symlink to a directory in the checkout', prefix: join(temp, 'to-child'), refused: true },
     { name: 'a path below a symlink to the checkout', prefix: join(temp, 'to-checkout', 'new'), refused: true },
     { name: 'a relative path that names the checkout', prefix: '.', refused: true },
+    { name: 'a directory in the checkout set by an npm config file', userconfig, refused: true },
     { name: 'a directory outside the checkout', prefix: join(temp, 'outside'), refused: false },
     {
       name: 'a sibling whose name starts with the checkout name',
@@ -106,6 +114,10 @@ test('reinstall_refuses_prefix_inside_checkout: npm run reinstall refuses the ch
     await t.test(c.name, async () => {
       const before = status();
       const env = { ...process.env, npm_config_prefix: c.prefix, PATH: `${fakeBin}:${process.env.PATH}` };
+      if (c.userconfig) {
+        delete env.npm_config_prefix;
+        env.npm_config_userconfig = c.userconfig;
+      }
       const {
         status: exit,
         stdout,
