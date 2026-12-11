@@ -284,8 +284,8 @@ export const localTip = (repo, cwd, branch) =>
 export function deleteLocalBranch(repo, cwd, branch, tip, step) {
   if (tip !== null) {
     // `git branch -D` refuses a branch that a worktree has checked out; `update-ref -d` does not check it.
-    // Decision A9: this guard sees only a checkout. cleanup does not detect a branch that a worktree rebases or
-    // bisects (git lists that worktree as detached), and it can delete such a branch.
+    // Decision A9: this guard sees only a checkout. It does not detect a branch that a worktree rebases or
+    // bisects (git lists that worktree as detached), and the delete can remove such a branch.
     if (gitIn(repo, cwd, ['worktree', 'list', '--porcelain']).split('\n').includes(`branch refs/heads/${branch}`)) {
       throw new Error(`${repo}: the branch ${branch} is checked out in a worktree of ${cwd}, so ${step} keeps it`);
     }

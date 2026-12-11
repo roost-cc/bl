@@ -263,9 +263,8 @@ const objectOf = (/** @type {string} */ root, /** @type {string} */ rev) =>
 const headOf = (/** @type {string} */ root) => objectOf(root, 'HEAD');
 
 /**
- * The paths of `git ls-files -s -z` or `git ls-files -u -z` output: each
- * record is `<info>\t<path>`, so the path is all that follows the first tab,
- * and a path may hold tabs too.
+ * The paths of `git ls-files -u -z` output: each record is `<info>\t<path>`,
+ * so the path is all that follows the first tab, and a path may hold tabs too.
  * @param {string} out
  * @returns {string[]}
  */
