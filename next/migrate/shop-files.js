@@ -17,11 +17,11 @@
  *    the operator's `permissions.yaml` (F-154, F-157, Decision A1). They keep
  *    their text: today's `bl` and the new adapters read a pattern the same way
  *    (`src/agents/claude.js`, `next/adapters/patterns.js` `toolRule`). That
- *    file is outside the backlog and its commit, so the step writes it at its
- *    own end, and not in a dry run. When a later step or the commit fails,
- *    the restore puts the backlog back and the file stays. So the step
- *    refuses when the file exists, unless the file holds what the step would
- *    write (a rerun after a failed migration).
+ *    file is outside the backlog and its commit, so the step writes it only
+ *    once the commit has landed (`ops.afterCommit`), and not in a dry run: a
+ *    failed or interrupted migration leaves no file. The step refuses when the
+ *    file exists. When `bl allow` makes it during the migration, the step adds
+ *    its patterns to that file (`addOperatorEntries`).
  */
 
 import { existsSync, readFileSync } from 'fs';
@@ -29,7 +29,7 @@ import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { parse, stringify } from 'yaml';
 import { operatorDir } from '../config/files.js';
-import { createOperatorFile, operatorFile } from '../config/operator-file.js';
+import { addOperatorEntries, createOperatorFile, operatorFile } from '../config/operator-file.js';
 import { describeExit, runBl } from '../lib/child.js';
 import { parseDocument } from '../store/document.js';
 
@@ -79,27 +79,17 @@ export function roadmapText(text) {
 }
 
 /**
- * The patterns of `allowed-tools.local.json`'s text: its `extra`, an array of
- * strings. Any other shape is an error that names the file, so the step
- * changes no permission it cannot read.
- * @param {string} text
- * @returns {string[]}
- */
-export function localPatterns(text) {
-  const extra = JSON.parse(text)?.extra;
-  if (!Array.isArray(extra) || extra.some((pattern) => typeof pattern !== 'string')) {
-    throw new Error(`${LOCAL_TOOLS}: extra is ${JSON.stringify(extra)}, not an array of patterns (strings)`);
-  }
-  return extra;
-}
-
-/**
  * The text of the operator's `permissions.yaml` for the patterns `extra`, in
- * the shape of the seed's `config/permissions.yaml`.
- * @param {string[]} extra  `allowed-tools.local.json` `extra` (`localPatterns`)
+ * the shape of the seed's `config/permissions.yaml`. An `extra` that is not
+ * an array of strings is an error that names the file, so the step changes no
+ * permission it cannot read.
+ * @param {unknown} extra  `allowed-tools.local.json` `extra`
  * @returns {string}
  */
 export function permissionsText(extra) {
+  if (!Array.isArray(extra) || extra.some((pattern) => typeof pattern !== 'string')) {
+    throw new Error(`${LOCAL_TOOLS}: extra is ${JSON.stringify(extra)}, not an array of patterns (strings)`);
+  }
   const allow = Object.fromEntries(extra.map((p) => [p, true]));
   return (
     `# The operator's agent permissions, patched over the shop's config/permissions.yaml (F-154\n` +
@@ -128,11 +118,12 @@ export const SHOP_FILES = Object.freeze({
   name: 'shop-files',
   run({ root, backlog, dryRun, ops }) {
     const local = join(backlog, LOCAL_TOOLS);
-    const permissions = existsSync(local) ? permissionsText(localPatterns(readFileSync(local, 'utf8'))) : null;
+    const present = existsSync(local);
+    const patterns = present ? JSON.parse(readFileSync(local, 'utf8'))?.extra : undefined;
+    const permissions = present ? permissionsText(patterns) : null;
     const { path: target, check } = operatorFile(operatorDir(), PERMISSIONS);
     if (permissions !== null) check(parse(permissions));
-    const kept = permissions !== null && existsSync(target) && readFileSync(target, 'utf8') === permissions;
-    if (permissions !== null && existsSync(target) && !kept) {
+    if (permissions !== null && existsSync(target)) {
       throw new Error(`${target} exists: move it away, so the patterns of ${LOCAL_TOOLS} can go into it, then rerun`);
     }
 
@@ -150,12 +141,20 @@ export const SHOP_FILES = Object.freeze({
       if (existsSync(join(root, path))) ops.remove(join(root, path));
     }
 
-    if (permissions === null || kept) return;
+    if (permissions === null) return;
     if (dryRun) {
       console.log(`${LOCAL_TOOLS}: would write its patterns to ${target}`);
       return;
     }
-    createOperatorFile(operatorDir(), PERMISSIONS, permissions);
-    console.log(`${LOCAL_TOOLS}: wrote its patterns to ${target}`);
+    ops.afterCommit(async () => {
+      try {
+        createOperatorFile(operatorDir(), PERMISSIONS, permissions);
+      } catch (e) {
+        // `bl allow` made the file after the check above: add the patterns to it, under its lock.
+        if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') throw e;
+        await addOperatorEntries(operatorDir(), PERMISSIONS, 'allow', /** @type {string[]} */ (patterns));
+      }
+      console.log(`${LOCAL_TOOLS}: wrote its patterns to ${target}`);
+    });
   },
 });

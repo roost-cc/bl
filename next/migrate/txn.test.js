@@ -6,6 +6,7 @@ import { dirLockPath } from '../lib/lock.js';
 import { git, initRepo, withOrigin } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { SHOP_FILES } from './shop-files.js';
 import { applyMigration } from './txn.js';
 
 const STORY = (id, status) => `---\nstory_id: ${id}\ntitle: t\nstatus: ${status}\n---\n\n# ${id} · t\n`;
@@ -84,6 +85,59 @@ test('applyMigration puts the backlog back when a step fails, and names the step
   unchanged(root, head);
   assert.ok(!existsSync(join(root, 'new')));
   assert.ok(existsSync(join(root, 'stories', 'S1-a', 'index.md')));
+});
+
+test('failedMigrationRestoresOperatorPermissions: permissions.yaml is written only once the commit landed', async (t) => {
+  const xdgBefore = process.env.XDG_CONFIG_HOME;
+  t.after(() => {
+    if (xdgBefore === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = xdgBefore;
+  });
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+  const fail = (/** @type {(ctx: any) => void} */ run) => ({ name: 'later', run });
+  // Each failure point after SHOP_FILES.run, and what applyMigration says.
+  const CASES = [
+    ['a later step fails', fail(() => assert.fail('broken')), /step later: broken; backlog restored/],
+    ['the commit fails', fail(({ root, ops }) => ops.write(join(root, '.bl', 'x'), 'x\n')), /git ignores \.bl\/x/],
+    [
+      'the restore fails',
+      fail(({ root }) => {
+        writeFileSync(join(root, '.git', 'index.lock'), '');
+        assert.fail('broken');
+      }),
+      /step later: broken; could not restore the backlog/,
+    ],
+    [
+      'an interrupt',
+      fail(() => {
+        process.emit('SIGINT', 'SIGINT');
+        assert.fail('interrupted');
+      }),
+      /step later: interrupted$/,
+    ],
+  ];
+  for (const [name, step, error] of CASES) {
+    process.env.XDG_CONFIG_HOME = mkTempDir('bl-migrate-xdg-');
+    const permissions = join(process.env.XDG_CONFIG_HOME, 'bl', 'permissions.yaml');
+    const { root, head } = backlog({ '.gitignore': '.bl/\nallowed-tools.local.json\n' });
+    writeFileSync(join(root, 'allowed-tools.local.json'), '{"extra":["WebFetch"]}\n');
+    await assert.rejects(applyMigration(root, { steps: [SHOP_FILES, step], message: 'migrate' }), error, name);
+    assert.equal(existsSync(permissions), false, name);
+    if (name !== 'the restore fails') unchanged(root, head);
+  }
+  // The commit landed: the file is written, also when the push then fails.
+  for (const pushFails of [false, true]) {
+    process.env.XDG_CONFIG_HOME = mkTempDir('bl-migrate-xdg-');
+    const permissions = join(process.env.XDG_CONFIG_HOME, 'bl', 'permissions.yaml');
+    const { root } = backlog({ '.gitignore': '.bl/\nallowed-tools.local.json\n' });
+    writeFileSync(join(root, 'allowed-tools.local.json'), '{"extra":["WebFetch"]}\n');
+    if (pushFails) git(root, 'remote', 'set-url', '--push', 'origin', join(root, 'no-such-origin'));
+    const { commit, push } = await applyMigration(root, { steps: [SHOP_FILES], message: 'migrate' });
+    assert.equal(git(root, 'rev-parse', 'HEAD'), commit);
+    assert.equal(push?.pushed, !pushFails);
+    assert.match(readFileSync(permissions, 'utf8'), /WebFetch: true/);
+  }
 });
 
 test('a dry run gives the changes of the steps and changes nothing', async () => {

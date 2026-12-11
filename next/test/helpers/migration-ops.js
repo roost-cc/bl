@@ -68,14 +68,18 @@ export function runSteps(t, root, steps) {
 }
 
 /**
- * Plain file operations on `root`, and the backlog-relative paths they named.
+ * Plain file operations on `root`, the backlog-relative paths they named, and
+ * the actions a step gave `afterCommit`, which the test runs.
  * @param {string} root
  */
 export function fileOps(root) {
   const paths = new Set();
+  /** @type {Array<() => void | Promise<void>>} */
+  const after = [];
   const named = (/** @type {string} */ p) => paths.add(relative(root, p));
   return {
     paths,
+    after,
     ops: /** @type {import('../../migrate/txn.js').MigrationOps} */ ({
       write(path, text) {
         mkdirSync(dirname(path), { recursive: true });
@@ -93,6 +97,7 @@ export function fileOps(root) {
         named(path);
       },
       record: named,
+      afterCommit: (action) => after.push(action),
     }),
   };
 }

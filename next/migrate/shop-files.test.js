@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { parse } from 'yaml';
+import { addOperatorEntries } from '../config/operator-file.js';
 import { fileOps } from '../test/helpers/migration-ops.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { DELETED, SHOP_FILES, localPatterns, permissionsText, roadmapText } from './shop-files.js';
+import { DELETED, SHOP_FILES, permissionsText, roadmapText } from './shop-files.js';
 
 /** Point the operator directory at a new temporary directory for the test; gives it. */
 function operatorHome(t) {
@@ -40,16 +41,36 @@ function backlog(files = {}) {
   return root;
 }
 
-/** Run the step on `root` with `ctx`, and give the paths it named and what it printed. */
+/**
+ * Run the step on `root` with `ctx`, and give the paths it named, what it
+ * printed, and `committed`, which runs its after-commit actions and gives what
+ * they printed.
+ */
 function runStep(t, root, ctx = {}) {
-  const { ops, paths } = fileOps(root);
+  const { ops, paths, after } = fileOps(root);
+  const printing = async (/** @type {() => void | Promise<void>} */ run) => {
+    const log = t.mock.method(console, 'log', () => {});
+    try {
+      await run();
+    } finally {
+      log.mock.restore();
+    }
+    return log.mock.calls.map((c) => c.arguments.join(' '));
+  };
   const log = t.mock.method(console, 'log', () => {});
   try {
     SHOP_FILES.run({ root, backlog: root, dryRun: false, items: [], ops, ...ctx });
   } finally {
     log.mock.restore();
   }
-  return { paths, printed: log.mock.calls.map((c) => c.arguments.join(' ')) };
+  return {
+    paths,
+    printed: log.mock.calls.map((c) => c.arguments.join(' ')),
+    committed: () =>
+      printing(async () => {
+        for (const action of after) await action();
+      }),
+  };
 }
 
 test('the step renames the dictionary, adds the seed and deletes the old files; others keep their text', (t) => {
@@ -102,20 +123,36 @@ test('the step writes the road map only when it has frontmatter', (t) => {
 
 const LOCAL = JSON.stringify({ extra: ['adb:*', 'WebFetch', 'AskUserQuestion(*)', 'export X=:*'] });
 
-test("the local patterns go into the operator's permissions.yaml, which a second run with others refuses", (t) => {
+test("the local patterns go into the operator's permissions.yaml after the commit, and a second run refuses", async (t) => {
   const operator = operatorHome(t);
   const root = backlog({ 'allowed-tools.local.json': LOCAL });
-  const { printed } = runStep(t, root);
   const file = join(operator, 'permissions.yaml');
+  const { printed, committed } = runStep(t, root);
+  assert.deepEqual(printed, []);
+  assert.equal(existsSync(file), false, 'the step itself writes nothing outside the backlog');
+  assert.deepEqual(await committed(), [`allowed-tools.local.json: wrote its patterns to ${file}`]);
   assert.deepEqual(parse(readFileSync(file, 'utf8')), {
     allow: { 'adb:*': true, WebFetch: true, 'AskUserQuestion(*)': true, 'export X=:*': true },
   });
-  assert.deepEqual(printed, [`allowed-tools.local.json: wrote its patterns to ${file}`]);
-  // A rerun after a failed migration finds the same file and goes on.
-  assert.deepEqual(runStep(t, backlog({ 'allowed-tools.local.json': LOCAL })).printed, []);
-  const other = backlog({ 'allowed-tools.local.json': JSON.stringify({ extra: ['tmux:*'] }) });
-  assert.throws(() => runStep(t, other), new RegExp(`^Error: ${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} exists`));
-  assert.equal(existsSync(join(other, 'dictionary.yaml')), false, 'the refusal comes before any change');
+  for (const local of [LOCAL, JSON.stringify({ extra: ['tmux:*'] })]) {
+    const other = backlog({ 'allowed-tools.local.json': local });
+    assert.throws(() => runStep(t, other), new RegExp(`^Error: ${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} exists`));
+    assert.equal(existsSync(join(other, 'dictionary.yaml')), false, 'the refusal comes before any change');
+  }
+});
+
+test('failedMigrationRestoresOperatorPermissions: a bl allow during the migration keeps its pattern and gets ours', async (t) => {
+  const operator = operatorHome(t);
+  const { committed } = runStep(t, backlog({ 'allowed-tools.local.json': LOCAL }));
+  await addOperatorEntries(operator, 'permissions', 'allow', ['Bash(ls:*)']);
+  await committed();
+  assert.deepEqual(Object.keys(parse(readFileSync(join(operator, 'permissions.yaml'), 'utf8')).allow).sort(), [
+    'AskUserQuestion(*)',
+    'Bash(ls:*)',
+    'WebFetch',
+    'adb:*',
+    'export X=:*',
+  ]);
 });
 
 test('a dry run writes no permissions.yaml, and reads the local file from the backlog, not the clone', (t) => {
@@ -159,8 +196,9 @@ test('malformed_local_tool_patterns_are_refused: an extra that is not an array o
     assert.equal(existsSync(join(operator, 'permissions.yaml')), false, text);
   }
   // A valid array of strings, the empty one included, is read; an absent local file is no patterns.
-  assert.deepEqual(localPatterns('{"extra":["WebFetch","adb:*"]}'), ['WebFetch', 'adb:*']);
-  assert.deepEqual(localPatterns('{"extra":[]}'), []);
+  assert.deepEqual(parse(permissionsText(['WebFetch', 'adb:*'])), { allow: { WebFetch: true, 'adb:*': true } });
+  assert.deepEqual(parse(permissionsText([])), { allow: {} });
+  assert.throws(() => permissionsText({ 0: 'WebFetch' }), /extra is \{"0":"WebFetch"\}, not an array/);
   runStep(t, backlog());
   assert.equal(existsSync(join(operator, 'permissions.yaml')), false);
 });

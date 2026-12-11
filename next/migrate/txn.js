@@ -14,7 +14,9 @@
  * a SIGINT or SIGTERM, before HEAD moves, `git reset --hard HEAD` and `git
  * clean -fd` put the backlog back as it was, since nothing else was in it
  * (`discardChanges`, under the main sync lock taken with one try: F-126 D7).
- * Once HEAD has moved the commit has landed. After it releases the backlog
+ * Once HEAD has moved the commit has landed. Only then do the writes outside
+ * the backlog run (`ops.afterCommit`), so the restore has nothing outside the
+ * backlog to put back. After it releases the backlog
  * lock, it pushes the commit (`store/sync.js` `pushBacklog`).
  *
  * A dry run makes the same checks, then runs the steps on a local clone of
@@ -48,6 +50,11 @@ import { startedItems } from './started.js';
  * @property {(from: string, to: string) => void} move
  * @property {(path: string) => void} remove  a file or a whole tree
  * @property {(path: string) => void} record  a file that a child process wrote
+ * @property {(action: () => void | Promise<void>) => void} afterCommit  a
+ *   write outside the backlog: it runs only once the migration's commit has
+ *   landed (or the steps changed nothing), in the order the steps gave it, and
+ *   never in a dry run. So a failed or interrupted migration leaves nothing
+ *   outside the backlog to put back.
  */
 
 /**
@@ -187,12 +194,14 @@ async function applyAndCommit(root, steps, items, message) {
   process.prependListener('SIGINT', onSignal);
   process.prependListener('SIGTERM', onSignal);
   try {
-    const { ops, paths } = recordingOps(root);
+    const { ops, paths, after } = recordingOps(root);
     runSteps({ root, backlog: root, dryRun: false, items, ops }, steps);
     // Moved directories are named whole, so their files (renames) are staged.
     const named = [...paths].filter((p) => !p.startsWith('..'));
     const kept = named.filter((p) => !filesInside(p, named));
-    return kept.length === 0 ? null : await commitPaths(root, kept, message, []);
+    const commit = kept.length === 0 ? null : await commitPaths(root, kept, message, []);
+    for (const action of after) await action();
+    return commit;
   } catch (e) {
     // An update-ref whose outcome bl cannot know: `main` may hold the commit, so the files stay.
     if (/** @type {NodeJS.ErrnoException} */ (e).code === 'EUNCERTAIN') throw e;
@@ -241,13 +250,15 @@ function runSteps(ctx, steps) {
 }
 
 /**
- * The file operations on the backlog at `root`, and the set of
- * backlog-relative paths they touched.
+ * The file operations on the backlog at `root`, the set of backlog-relative
+ * paths they touched, and the actions to run after the commit.
  * @param {string} root
- * @returns {{ ops: MigrationOps, paths: Set<string> }}
+ * @returns {{ ops: MigrationOps, paths: Set<string>, after: Array<() => void | Promise<void>> }}
  */
 function recordingOps(root) {
   const paths = new Set();
+  /** @type {Array<() => void | Promise<void>>} */
+  const after = [];
   const rel = (/** @type {string} */ p) => relative(root, p);
   const ensureDir = (/** @type {string} */ dir) => mkdirSync(dir, { recursive: true });
   /** @type {MigrationOps} */
@@ -270,8 +281,11 @@ function recordingOps(root) {
     record(path) {
       paths.add(rel(path));
     },
+    afterCommit(action) {
+      after.push(action);
+    },
   };
-  return { ops, paths };
+  return { ops, paths, after };
 }
 
 /**
