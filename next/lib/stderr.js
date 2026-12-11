@@ -21,3 +21,18 @@ export const info = (...a) => process.stderr.write(a.map((x) => String(x ?? ''))
  * @param {...unknown} a  each is written as `String(x ?? '')`
  */
 export const warn = (...a) => process.stderr.write('warning: ' + a.map((x) => String(x ?? '')).join(' ') + '\n');
+
+/**
+ * `warn`, for a warning about an action that already happened, such as a
+ * commit that moved `main` (F-221): a line that cannot be written is lost,
+ * and the caller's result stands.
+ *
+ * @param {...unknown} a  as `warn` takes them
+ */
+export const tryWarn = (...a) => {
+  try {
+    warn(...a);
+  } catch {
+    // stderr is closed or broken: the action still happened.
+  }
+};

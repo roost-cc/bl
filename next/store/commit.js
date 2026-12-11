@@ -25,7 +25,7 @@ import { join, relative } from 'path';
 import { describeExit, git, gitOut } from '../lib/child.js';
 import { withMainSyncLock } from '../lib/main-sync.js';
 import { shellWord } from '../lib/shell-word.js';
-import { warn } from '../lib/stderr.js';
+import { tryWarn } from '../lib/stderr.js';
 import { gitList, literal } from './paths.js';
 
 /**
@@ -44,9 +44,11 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
  * commit fails, when the new tree, or `HEAD` when nothing changed, holds
  * another text for a file of `checked` (the error has the code `ECHANGED`),
  * or when `main` moved while bl committed. Gives the new commit, or null when
- * the paths hold what `HEAD` holds and nothing was committed. When `main`
- * holds the commit but the index entries of `paths` cannot be set to it, it
- * warns with the command that sets them and gives the commit.
+ * the paths hold what `HEAD` holds and nothing was committed. Once
+ * `update-ref` may have moved `main`, it never throws: when the index entries
+ * of `paths` cannot be set to the commit, when its temporary index cannot be
+ * removed, or when `HEAD` cannot be read after an `update-ref` whose result
+ * is unknown, it warns and gives the commit.
  *
  * @param {string} root  the backlog's root
  * @param {readonly string[]} paths  backlog-relative, at least one
@@ -104,7 +106,12 @@ function commitLocked(root, paths, message, trailers, checked) {
     resetEntries(root, paths, made);
     return made;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    // A temporary index that stays is only a warning: `main` may already hold the commit.
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch (error) {
+      tryWarn(`bl could not remove its temporary index ${dir}: ${/** @type {Error} */ (error).message}`);
+    }
   }
 }
 
@@ -157,7 +164,18 @@ function commitTree(root, parent, paths, message, trailers, checked, index) {
   const moved = gitResult(root, ['update-ref', '-m', `commit: ${subject}`, 'HEAD', made, parent]);
   if (moved.error || moved.status !== 0) {
     // An update-ref whose output could not be read back moved `main` all the same.
-    const head = headOf(root);
+    let head;
+    try {
+      head = headOf(root);
+    } catch (error) {
+      // The update-ref may have moved `main`: a failure here must not say that nothing was committed.
+      tryWarn(
+        `git update-ref may have moved main to ${made}, and bl could not read HEAD to know: ` +
+          `${/** @type {Error} */ (error).message}; bl reports ${made} as committed, so check it with: ` +
+          `git -C ${shellWord(root)} log -1`,
+      );
+      return made;
+    }
     if (head === made) return made;
     throw new Error(head === parent ? describeExit(moved, 'git update-ref') : 'main moved while bl committed');
   }
@@ -180,7 +198,7 @@ function resetEntries(root, paths, made) {
   const reset = gitResult(root, ['reset', '-q', '--', ...literal(paths)]);
   if (!reset.error && reset.status === 0) return;
   const command = ['git', '-C', root, 'reset', '-q', '--', ...paths].map(shellWord).join(' ');
-  warn(
+  tryWarn(
     `${made === null ? 'bl had nothing to commit' : `bl committed ${made}`}, but git could not set the index ` +
       `entries of its paths: ${describeExit(reset, 'git reset')}; set them with: ${command}`,
   );

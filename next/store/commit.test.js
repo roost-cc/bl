@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs, { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { syncBuiltinESMExports } from 'module';
+import { tmpdir } from 'os';
 import { join } from 'path';
 import { withRecorder } from '../lib/command-history.js';
 import { withEnv } from '../test/helpers/env.js';
@@ -329,6 +330,106 @@ test('a reset that fails after update-ref keeps the commit and warns with the co
     `warning: bl committed ${value}, but git could not set the index entries of its paths: injected; ` +
       `set them with: git -C ${root} reset -q -- a.md\n`,
   ]);
+});
+
+test('commit_outcome_after_main_may_have_moved_is_never_a_failure', async (t) => {
+  /** Make the removal of the temporary index throw. */
+  const failCleanup = () => {
+    const rmSync = fs.rmSync;
+    t.mock.method(fs, 'rmSync', (/** @type {any} */ path, ...rest) => {
+      if (String(path).startsWith(join(tmpdir(), 'bl-index-'))) {
+        throw Object.assign(new Error('EACCES: injected cleanup failure'), { code: 'EACCES' });
+      }
+      return rmSync(path, ...rest);
+    });
+    syncBuiltinESMExports();
+  };
+  /** A git whose update-ref moves `main` and exits 128, and whose `rev-parse … HEAD` then fails. */
+  const unknownUpdate = () => {
+    const bin = mkTempDir('bl-git-unknown-');
+    const mark = JSON.stringify(join(bin, 'moved'));
+    const real = JSON.stringify(REAL_GIT);
+    writeFileSync(
+      join(bin, 'git'),
+      [
+        '#!/bin/sh',
+        `if [ "$1" = update-ref ]; then ${real} "$@" && : > ${mark}; exit 128; fi`,
+        `if [ "$1" = rev-parse ] && [ -e ${mark} ] && [ "$4" = HEAD ]; then echo injected >&2; exit 128; fi`,
+        `exec ${real} "$@"`,
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    return bin;
+  };
+  t.afterEach(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+
+  /**
+   * [name, the text written to a.md, how it fails (it may give a fake git's directory), the end: the commit
+   * is made, nothing to commit, or the error of the failure before `main` moved; the warning it gives]
+   */
+  const CASES = [
+    ['commit_cleanup_failure_keeps_completed_result', 'a2\n', failCleanup, 'made', /could not remove its temporary/],
+    ['commit_cleanup_failure_with_nothing_to_commit', 'a\n', failCleanup, null, /could not remove its temporary/],
+    [
+      'commit_cleanup_failure_keeps_the_error_before_main_moved',
+      'a2\n',
+      (root) => (failCleanup(), lockMain(root)),
+      /^backlog commit failed: .*main\.lock/s,
+      /could not remove its temporary/,
+    ],
+    [
+      'commit_unknown_update_result_and_failed_head_lookup',
+      'a2\n',
+      unknownUpdate,
+      'made',
+      /git update-ref may have moved main to [0-9a-f]{40}, and bl could not read HEAD to know: .*injected/s,
+    ],
+    [
+      'commit_reset_failure_whose_warning_cannot_be_written',
+      'a2\n',
+      () => {
+        t.mock.method(process.stderr, 'write', () => {
+          throw new Error('EPIPE: broken pipe');
+        });
+        return gitBefore('reset', 'echo injected >&2; exit 1');
+      },
+      'made',
+      null,
+    ],
+  ];
+  for (const [name, text, breakIt, end, warning] of CASES) {
+    await t.test(name, async () => {
+      const root = backlog();
+      writeFileSync(join(root, 'a.md'), text);
+      const head = git(root, 'rev-parse', 'HEAD');
+      const stderr = [];
+      t.mock.method(process.stderr, 'write', (/** @type {string} */ line) => (stderr.push(String(line)), true));
+      const bin = breakIt(root);
+      const commit = withPath(typeof bin === 'string' ? bin : null, () =>
+        commitPaths(root, ['a.md'], 'm', [], new Map([['a.md', text]])),
+      );
+      if (end instanceof RegExp) {
+        await assert.rejects(commit, { message: end });
+        assert.equal(git(root, 'rev-parse', 'HEAD'), head);
+      } else {
+        const made = await commit;
+        assert.equal(git(root, 'show', 'HEAD:a.md'), text.trimEnd());
+        assert.equal(made, end === 'made' ? git(root, 'rev-parse', 'HEAD') : null);
+        if (end === 'made') assert.notEqual(made, head);
+        // The index entry holds what HEAD holds, unless the reset failed.
+        if (!name.startsWith('commit_reset_failure')) assert.equal(git(root, 'show', ':a.md'), text.trimEnd());
+      }
+      if (warning !== null)
+        assert.ok(
+          stderr.some((line) => warning.test(line)),
+          stderr.join(''),
+        );
+      assert.equal(readFileSync(join(root, 'a.md'), 'utf8'), text);
+    });
+  }
 });
 
 test('commitPaths keeps a file name that starts with a space, also when the commit fails', async () => {
