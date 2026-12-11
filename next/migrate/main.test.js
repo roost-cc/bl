@@ -126,5 +126,46 @@ test(
     assert.equal(r.status, 0, r.stderr);
     assert.equal(git(root, 'rev-parse', 'HEAD'), head);
     assert.equal(git(root, 'status', '--short'), '');
+    // The backlog.yaml step (S-2092) names each dropped key of backlog.json with its source.
+    const lines = r.stdout.split('\n');
+    assert.ok(lines.includes('A  backlog.yaml'), r.stdout);
+    assert.ok(
+      lines.some((line) => /^backlog\.json forge: dropped, .*\(D-83, D-84\)$/.test(line)),
+      r.stdout,
+    );
+  },
+);
+
+test(
+  'after a real bl-migrate on a copy of the fork and bl-init roost, bl-validate reports no configuration fault',
+  { skip: FORK_SKIP },
+  () => {
+    const { root } = forkCopy();
+    finishStarted(root);
+    const r = blMigrate('--backlog', root);
+    assert.equal(r.status, 0, r.stderr);
+    const env = { ...process.env, HOME: mkTempDir('bl-migrate-home-') };
+    const run = (/** @type {string} */ bin, /** @type {string[]} */ args) =>
+      spawnSyncFiles(process.execPath, [fileURLToPath(new URL(`../bin/${bin}`, import.meta.url)), ...args], {
+        cwd: root,
+        env,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    const init = run('bl-init', ['roost', root]);
+    assert.equal(init.status, 0, init.stderr);
+    // With a configuration fault, bl-validate gives only those, each naming its file; else the
+    // item's own findings, each naming the item (the later steps of F-146 move the items).
+    const id = oldItems(root).find((item) => item.type === 'story').id;
+    const validate = run('bl-validate', [id]);
+    assert.equal(validate.stderr, '');
+    const records = validate.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(
+      records.filter((record) => !/^S-\d+$/.test(record.where)),
+      [],
+    );
   },
 );

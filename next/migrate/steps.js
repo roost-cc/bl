@@ -4,5 +4,7 @@
  * result the later steps read (`txn.js` `MigrationStep`).
  */
 
+import { BACKLOG_YAML } from './backlog-yaml.js';
+
 /** @type {readonly import('./txn.js').MigrationStep[]} */
-export const STEPS = Object.freeze([]);
+export const STEPS = Object.freeze([BACKLOG_YAML]);
