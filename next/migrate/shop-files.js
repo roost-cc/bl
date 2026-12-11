@@ -17,9 +17,11 @@
  *    the operator's `permissions.yaml` (F-154, F-157, Decision A1). They keep
  *    their text: today's `bl` and the new adapters read a pattern the same way
  *    (`src/agents/claude.js`, `next/adapters/patterns.js` `toolRule`). That
- *    file is outside the backlog and its commit, so the step writes it last,
- *    and not in a dry run. It refuses when the file exists, unless the file
- *    holds what the step would write (a rerun after a failed migration).
+ *    file is outside the backlog and its commit, so the step writes it at its
+ *    own end, and not in a dry run. When a later step or the commit fails,
+ *    the restore puts the backlog back and the file stays. So the step
+ *    refuses when the file exists, unless the file holds what the step would
+ *    write (a rerun after a failed migration).
  */
 
 import { existsSync, readFileSync } from 'fs';

@@ -78,7 +78,10 @@ const READ = Object.freeze(
   ]),
 );
 
-/** Today's field families with no new home: `plugins`, `plugins-<stage>` and `update_*` go (migration.md). */
+/**
+ * Today's field families that no rule here reads: `plugins`, `plugins-<stage>` and `update_*` go
+ * (migration.md); `tokens_*` is `usage.js`'s.
+ */
 const DROPPED = /^(plugins(-.+)?|update_.+|tokens_.+)$/;
 
 /**
