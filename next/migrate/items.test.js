@@ -1,48 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { dirname, join } from 'path';
-import { fileURLToPath } from 'url';
-import { fileOps } from '../test/helpers/migration-ops.js';
-import { mkTempDir } from '../test/helpers/tempdir.js';
+import { existsSync, readFileSync } from 'fs';
+import { join } from 'path';
+import { oldItemFile as file, runSteps, seededBacklog as backlog } from '../test/helpers/migration-ops.js';
 import { documentText, ITEMS } from './items.js';
-import { oldItems } from './old-items.js';
-
-const SEED = fileURLToPath(new URL('../seed/roost/', import.meta.url));
-
-/** Today's item file: `frontmatter` lines, then `body`. */
-const file = (frontmatter, body) => `---\n${frontmatter.join('\n')}\n---\n${body}`;
-
-/** A backlog with the seed's configuration (as the earlier steps leave it) and today's items. */
-function backlog(t, items) {
-  const root = mkTempDir('bl-migrate-items-');
-  const xdg = mkTempDir('bl-migrate-items-xdg-');
-  const before = process.env.XDG_CONFIG_HOME;
-  process.env.XDG_CONFIG_HOME = xdg;
-  t.after(() => {
-    if (before === undefined) delete process.env.XDG_CONFIG_HOME;
-    else process.env.XDG_CONFIG_HOME = before;
-  });
-  cpSync(join(SEED, 'backlog.yaml'), join(root, 'backlog.yaml'));
-  cpSync(join(SEED, 'config'), join(root, 'config'), { recursive: true });
-  for (const [path, text] of Object.entries(items)) {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
-  }
-  return root;
-}
 
 /** Run the step on `root`, and give what it printed. */
-function runStep(t, root) {
-  const { ops } = fileOps(root);
-  const log = t.mock.method(console, 'log', () => {});
-  try {
-    ITEMS.run({ root, backlog: root, dryRun: false, items: oldItems(root), ops });
-  } finally {
-    log.mock.restore();
-  }
-  return log.mock.calls.map((c) => c.arguments.join(' '));
-}
+const runStep = (t, root) => runSteps(t, root, [ITEMS]);
 
 const read = (root, path) => readFileSync(join(root, path), 'utf8');
 const json = (root, path) => JSON.parse(read(root, path));

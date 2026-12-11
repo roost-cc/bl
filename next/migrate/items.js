@@ -31,7 +31,7 @@ import { operatorDir } from '../config/files.js';
 import { KINDS } from '../config/kinds.js';
 import { loadConfiguration } from '../config/load.js';
 import { DOCUMENT, parseDocument } from '../store/document.js';
-import { attachEdge, graphOfEngine, graphText } from '../store/graphs.js';
+import { attachEdge, graph, graphOfEngine, graphText } from '../store/graphs.js';
 import { ATTRIBUTES, jsonText, STATE } from '../store/item-json.js';
 import { idPrefixes, itemDefinition, statusesOf } from '../store/items.js';
 import { LOG, USAGE } from '../store/jsonl.js';
@@ -103,6 +103,34 @@ export function storeContext(root) {
   return { backlogDir: root, config, taskLists: {} };
 }
 
+/**
+ * The graph changes of a step, kept in memory: `w` takes what the store's
+ * graph helpers stage in a store write (`attachEdge`, `addDependency`), each
+ * graph starting from its engine's `empty`, and `write(engine)` writes the
+ * file of the graph of `engine` as the store writes it (`graphText`). The
+ * graphs step uses it too.
+ * @param {import('../store/items.js').StoreContext} ctx
+ * @param {string} root
+ * @param {import('./txn.js').MigrationOps} ops
+ */
+export function graphStage(ctx, root, ops) {
+  /** @type {Map<string, any>} each graph name → its value so far */
+  const values = new Map();
+  const w = /** @type {import('../store/write.js').Writer} */ (
+    /** @type {unknown} */ ({
+      graph: (/** @type {string} */ name, /** @type {(value: any) => any} */ edit) =>
+        values.set(name, edit(values.get(name) ?? structuredClone(graph(ctx, name).module.empty))),
+    })
+  );
+  return {
+    w,
+    write(/** @type {string} */ engine) {
+      const g = /** @type {import('../store/graphs.js').Graph} */ (graphOfEngine(ctx, engine));
+      ops.write(join(root, g.path), graphText(g, values.get(g.name) ?? g.module.empty));
+    },
+  };
+}
+
 /** @type {import('./txn.js').MigrationStep} */
 export const ITEMS = Object.freeze({
   name: 'items',
@@ -119,12 +147,7 @@ export const ITEMS = Object.freeze({
     const repos = new Map(
       items.filter((item) => item.type === 'component').map((item) => [ids.item(item).id, item.frontmatter.repo]),
     );
-    /** @type {Record<string, any>} */
-    let containment = {};
-    // `attachEdge` stages its change in a store write; this one keeps it here.
-    const w = /** @type {import('../store/write.js').Writer} */ (
-      /** @type {unknown} */ ({ graph: (_name, edit) => (containment = edit(containment)) })
-    );
+    const { w, write } = graphStage(ctx, root, ops);
 
     // First each item's new place, state and parents: an edge needs the state of both ends.
     const migrated = items.map((item) => {
@@ -172,7 +195,6 @@ export const ITEMS = Object.freeze({
       for (const line of log.dropped) console.log(line);
       if (usage.length > 0) ops.write(join(dir, USAGE), jsonlText(usage));
     }
-    const graph = /** @type {import('../store/graphs.js').Graph} */ (graphOfEngine(ctx, 'containment'));
-    ops.write(join(root, graph.path), graphText(graph, containment));
+    write('containment');
   },
 });
