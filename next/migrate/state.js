@@ -46,7 +46,7 @@ export function stateOf(item, statuses) {
     status,
     run: 'idle',
     ...(rounds !== undefined && statuses.open.includes(status)
-      ? { counters: { [PEER_ROUNDS]: { threshold: wholeNumber(rounds, 'review_rounds_max') } } }
+      ? { counters: { [PEER_ROUNDS]: { threshold: wholeNumber(rounds, `${item.path}: review_rounds_max`) } } }
       : {}),
   };
   const faults = checkState(state);

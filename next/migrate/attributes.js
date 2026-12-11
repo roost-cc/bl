@@ -41,7 +41,7 @@ export function attributesOf(item, repo, definition) {
     const type = fm.type ?? 'feature';
     if (!Object.hasOwn(CATEGORY, type)) throw new Error(`${item.path}: type '${type}' has no category (D-611)`);
     value = {
-      points: fm.points === undefined ? 0 : wholeNumber(fm.points, 'points'),
+      points: fm.points === undefined ? 0 : wholeNumber(fm.points, `${item.path}: points`),
       ...(fm.effort ? { effort: fm.effort } : {}),
       category: CATEGORY[type],
       ...(repo === null ? {} : { repos: [repo] }),

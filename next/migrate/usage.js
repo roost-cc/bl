@@ -66,17 +66,9 @@ export function usageOf(item) {
     return [];
   }
   const fault = (/** @type {string} */ message) => new Error(`${item.path}: ${message}`);
-  /** `read()`, with the item's path in front of its error. */
-  const named = (/** @type {() => any} */ read) => {
-    try {
-      return read();
-    } catch (e) {
-      throw fault(/** @type {Error} */ (e).message);
-    }
-  };
-  const at = named(() => dayStart(fm.tokens_updated, 'tokens_updated'));
+  const at = dayStart(fm.tokens_updated, `${item.path}: tokens_updated`);
   const count = (/** @type {string|undefined} */ text, /** @type {string} */ field) =>
-    text === undefined ? 0 : named(() => wholeNumber(text, field));
+    text === undefined ? 0 : wholeNumber(text, `${item.path}: ${field}`);
   const entry = (
     /** @type {string} */ step,
     /** @type {string} */ agent,

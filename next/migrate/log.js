@@ -132,10 +132,11 @@ export function logOf(item, { initial, status, find, repo, detached = {} }) {
     // A trailing dropped status: the entry that names it ends at the status the item takes (Decision A3).
     if (dropped.length > 0) entries.push(flowEnd(later.at(-1).at, status, `dropped ${dropped.join(', ')}`));
   } else if (fm.added !== undefined) {
-    entries.push({ at: dayStart(fm.added, 'added'), event: 'created', by: 'new' });
+    entries.push({ at: dayStart(fm.added, `${item.path}: added`), event: 'created', by: 'new' });
     if (fm.status !== undefined && fm.status !== initial) {
       const at = fm.completed ?? fm.added;
-      entries.push(flowEnd(dayStart(at, fm.completed === undefined ? 'added' : 'completed'), fm.status, ''));
+      const field = fm.completed === undefined ? 'added' : 'completed';
+      entries.push(flowEnd(dayStart(at, `${item.path}: ${field}`), fm.status, ''));
     }
   }
 

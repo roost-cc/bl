@@ -241,6 +241,20 @@ test('itemsRejectUnmappedFieldsByType: a field of another type, or a tokens_* fi
   assert.deepEqual(unmappedFields(story), ['depends_on']);
 });
 
+test('usageRejectsMalformedStepMaps: a number or a date that is not text stops the step and names the item', (t) => {
+  // Each reader of a whole number or a date outside usage.json: state, attributes and log.
+  for (const [line, error] of [
+    ['review_rounds_max: [2]', /stories\/S1-x\/index\.md: review_rounds_max is \[.*\], not a whole number/],
+    ['points: { n: 1 }', /stories\/S1-x\/index\.md: points is \{.*\}, not a whole number/],
+    ['added: [2026-12-01]', /stories\/S1-x\/index\.md: added is \[.*\], not a date/],
+  ]) {
+    const field = line.split(':')[0];
+    const lines = ['story_id: S-1', 'title: X', 'points: 1', 'added: 2026-12-01'].filter((l) => !l.startsWith(field));
+    const root = backlog(t, { 'stories/S1-x/index.md': file([...lines, line], '\n# X\n') });
+    assert.throws(() => runStep(t, root), error, line);
+  }
+});
+
 test('documentText keeps an H1 and adds one from the title when there is none', () => {
   const doc = (body) =>
     documentText({ type: 'story', id: 'S-1', path: 'x', frontmatter: { title: 'T: x' }, body, status: null });
