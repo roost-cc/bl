@@ -14,7 +14,7 @@
  * killed git does. git then refuses to write `<file>` and names the lock.
  */
 
-import { copyFileSync, existsSync, renameSync, rmSync, writeFileSync } from 'fs';
+import { constants, copyFileSync, existsSync, renameSync, rmSync, writeFileSync } from 'fs';
 import { tryWarn } from './stderr.js';
 
 /**
@@ -22,7 +22,9 @@ import { tryWarn } from './stderr.js';
  * @property {(edit: (copy: string) => void) => void} replace  copy the file to
  *   `<file>.bl-new`, run `edit(copy)` (a git command on the copy, such as
  *   `GIT_INDEX_FILE=<copy> git reset` or `git config --file <copy>`), and
- *   rename the copy over the file. No copy is made of a file that is not
+ *   rename the copy over the file. It first removes a `<file>.bl-new` that
+ *   is there, so a link that a killed `bl` left is never written through,
+ *   and makes the copy as a new file. No copy is made of a file that is not
  *   there, so git starts the copy empty. Throws when a part fails, and the
  *   file then stays as it was.
  * @property {() => void} release  remove the lock and a copy that is left.
@@ -46,8 +48,9 @@ export function lockGitFile(file) {
   }
   return {
     replace(edit) {
-      if (existsSync(file)) copyFileSync(file, copy);
-      else rmSync(copy, { force: true });
+      // A copy that a killed bl left may be a link to another file: remove it, and make the copy new.
+      rmSync(copy, { force: true });
+      if (existsSync(file)) copyFileSync(file, copy, constants.COPYFILE_EXCL);
       edit(copy);
       renameSync(copy, file);
     },
