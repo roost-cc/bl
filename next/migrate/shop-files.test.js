@@ -1,38 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
-import { dirname, join, relative } from 'path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
 import { parse } from 'yaml';
+import { fileOps } from '../test/helpers/migration-ops.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { DELETED, SHOP_FILES, permissionsText, roadmapText } from './shop-files.js';
-
-/** Plain file operations on `root`, and the backlog-relative paths they named. */
-function fileOps(root) {
-  const paths = new Set();
-  const named = (/** @type {string} */ p) => paths.add(relative(root, p));
-  return {
-    paths,
-    ops: /** @type {import('./txn.js').MigrationOps} */ ({
-      write(path, text) {
-        mkdirSync(dirname(path), { recursive: true });
-        writeFileSync(path, text);
-        named(path);
-      },
-      move(from, to) {
-        renameSync(from, to);
-        named(from);
-        named(to);
-      },
-      remove(path) {
-        rmSync(path, { recursive: true, force: true });
-        named(path);
-      },
-      ensureDir: (dir) => mkdirSync(dir, { recursive: true }),
-      rmdir: (dir) => rmSync(dir, { recursive: true }),
-      record: named,
-    }),
-  };
-}
 
 /** Point the operator directory at a new temporary directory for the test; gives it. */
 function operatorHome(t) {
