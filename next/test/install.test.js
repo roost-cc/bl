@@ -102,3 +102,28 @@ test('reinstall_refuses_prefix_inside_checkout: npm run reinstall refuses the ch
     });
   }
 });
+
+test('reinstall_success_checks_native_module: npm run reinstall exits 1 when an npm setting leaves a bl that cannot run', async (t) => {
+  const cases = [
+    {
+      name: 'ignore-scripts skips the fs-ext build',
+      env: { npm_config_ignore_scripts: 'true' },
+      error:
+        /(?:^|\n)bl reinstall: the native module fs-ext of .* does not load; an npm setting such as ignore-scripts may have skipped its build\n$/,
+    },
+    {
+      name: 'bin-links=false writes no bin/bl',
+      env: { npm_config_bin_links: 'false' },
+      error: /(?:^|\n)bl reinstall: the install left no .*\/bin\/bl\n$/,
+    },
+  ];
+  for (const c of cases) {
+    await t.test(c.name, async () => {
+      const prefix = realpathSync(mkTempDir('bl-install-check-'));
+      const env = { ...process.env, npm_config_prefix: prefix, npm_config_prefer_offline: 'true', ...c.env };
+      const install = await spawnToFiles(process.execPath, [REINSTALL], { cwd: ROOT, env }).closed;
+      assert.equal(install.status, 1, install.stderr);
+      assert.match(install.stderr, c.error);
+    });
+  }
+});

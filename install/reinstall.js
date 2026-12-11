@@ -57,6 +57,26 @@ function realPathOf(path) {
   return parent === path ? path : join(realPathOf(parent), basename(path));
 }
 
+/**
+ * Throw unless the `bl` that `npm install -g` put under `globalPrefix` can run: its `bin/bl` is
+ * there, and its native module `fs-ext` loads. An npm setting that skips the native build
+ * (`ignore-scripts`) or the bin links (`bin-links`) lets the install exit 0 without one of them,
+ * and the `bl` on the PATH then does not run.
+ * @param {string} globalPrefix  npm's global prefix
+ */
+function checkInstalled(globalPrefix) {
+  const bl = join(globalPrefix, 'bin', 'bl');
+  if (!existsSync(bl)) throw new Error(`the install left no ${bl}`);
+  const installed = join(globalPrefix, 'lib', 'node_modules', 'bl');
+  try {
+    execFileSync(process.execPath, ['-e', "require('fs-ext')"], { cwd: installed, stdio: 'ignore' });
+  } catch {
+    throw new Error(
+      `the native module fs-ext of ${installed} does not load; an npm setting such as ignore-scripts may have skipped its build`,
+    );
+  }
+}
+
 // `npm --prefix <checkout> run reinstall` sets npm's prefix to the checkout, so the install would
 // write the checkout's `bin/` and `lib/`. A prefix in the checkout would write there too.
 const prefix = process.env.npm_config_prefix;
@@ -76,6 +96,9 @@ try {
   // The second tarball has the first's name, and replaces it: the first is unpacked already.
   const locked = pack(join(work, 'package'), work);
   execFileSync('npm', ['install', '-g', locked], { stdio: 'inherit' });
+  checkInstalled(
+    prefix === undefined ? execFileSync('npm', ['prefix', '-g'], { encoding: 'utf8' }).trim() : resolve(prefix),
+  );
 } catch (error) {
   // execFileSync's error names the command that failed; npm printed its reason on stderr.
   console.error(`bl reinstall: ${/** @type {Error} */ (error).message.split('\n')[0]}`);
