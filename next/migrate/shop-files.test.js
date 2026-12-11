@@ -5,7 +5,7 @@ import { dirname, join } from 'path';
 import { parse } from 'yaml';
 import { fileOps } from '../test/helpers/migration-ops.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { DELETED, SHOP_FILES, permissionsText, roadmapText } from './shop-files.js';
+import { DELETED, SHOP_FILES, localPatterns, permissionsText, roadmapText } from './shop-files.js';
 
 /** Point the operator directory at a new temporary directory for the test; gives it. */
 function operatorHome(t) {
@@ -134,5 +134,33 @@ test('a pattern that the permissions schema refuses stops the step before any ch
   const root = backlog({ 'allowed-tools.local.json': JSON.stringify({ extra: [''] }) });
   assert.throws(() => runStep(t, root), /permissions\.yaml/);
   assert.equal(existsSync(join(root, 'dictionary.yaml')), false);
-  assert.match(permissionsText(undefined), /^allow: \{\}\n$/m);
+  assert.match(permissionsText([]), /^allow: \{\}\n$/m);
+});
+
+test('malformed_local_tool_patterns_are_refused: an extra that is not an array of strings stops the step before any change', (t) => {
+  const operator = operatorHome(t);
+  for (const text of [
+    '{}',
+    '{"extra":null}',
+    '{"extra":{"0":"WebFetch"}}',
+    '{"extra":"WebFetch"}',
+    '{"extra":["WebFetch",3]}',
+    '{"extra":[null]}',
+    '[]',
+    'null',
+  ]) {
+    const root = backlog({ 'allowed-tools.local.json': text });
+    assert.throws(
+      () => runStep(t, root),
+      /^Error: allowed-tools\.local\.json: extra is .*, not an array of patterns/,
+      text,
+    );
+    assert.equal(existsSync(join(root, 'dictionary.yaml')), false, text);
+    assert.equal(existsSync(join(operator, 'permissions.yaml')), false, text);
+  }
+  // A valid array of strings, the empty one included, is read; an absent local file is no patterns.
+  assert.deepEqual(localPatterns('{"extra":["WebFetch","adb:*"]}'), ['WebFetch', 'adb:*']);
+  assert.deepEqual(localPatterns('{"extra":[]}'), []);
+  runStep(t, backlog());
+  assert.equal(existsSync(join(operator, 'permissions.yaml')), false);
 });

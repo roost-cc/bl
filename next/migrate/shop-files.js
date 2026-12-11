@@ -79,13 +79,28 @@ export function roadmapText(text) {
 }
 
 /**
+ * The patterns of `allowed-tools.local.json`'s text: its `extra`, an array of
+ * strings. Any other shape is an error that names the file, so the step
+ * changes no permission it cannot read.
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function localPatterns(text) {
+  const extra = JSON.parse(text)?.extra;
+  if (!Array.isArray(extra) || extra.some((pattern) => typeof pattern !== 'string')) {
+    throw new Error(`${LOCAL_TOOLS}: extra is ${JSON.stringify(extra)}, not an array of patterns (strings)`);
+  }
+  return extra;
+}
+
+/**
  * The text of the operator's `permissions.yaml` for the patterns `extra`, in
  * the shape of the seed's `config/permissions.yaml`.
- * @param {unknown} extra  `allowed-tools.local.json` `extra`
+ * @param {string[]} extra  `allowed-tools.local.json` `extra` (`localPatterns`)
  * @returns {string}
  */
 export function permissionsText(extra) {
-  const allow = Object.fromEntries((Array.isArray(extra) ? extra : []).map((p) => [p, true]));
+  const allow = Object.fromEntries(extra.map((p) => [p, true]));
   return (
     `# The operator's agent permissions, patched over the shop's config/permissions.yaml (F-154\n` +
     `# Decision A1, F-157 Decision A1). bl-migrate wrote them from ${LOCAL_TOOLS}.\n` +
@@ -113,7 +128,7 @@ export const SHOP_FILES = Object.freeze({
   name: 'shop-files',
   run({ root, backlog, dryRun, ops }) {
     const local = join(backlog, LOCAL_TOOLS);
-    const permissions = existsSync(local) ? permissionsText(JSON.parse(readFileSync(local, 'utf8')).extra) : null;
+    const permissions = existsSync(local) ? permissionsText(localPatterns(readFileSync(local, 'utf8'))) : null;
     const { path: target, check } = operatorFile(operatorDir(), PERMISSIONS);
     if (permissions !== null) check(parse(permissions));
     const kept = permissions !== null && existsSync(target) && readFileSync(target, 'utf8') === permissions;
