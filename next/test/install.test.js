@@ -3,12 +3,12 @@
  * the checkout into a temporary npm prefix. The installed `bl --help` works on a fixture backlog,
  * the installed `bin/bl` is a file under the prefix, a transitive dependency has the version in
  * `package-lock.json` (the shrinkwrap), and the checkout is unchanged. The script refuses an npm
- * prefix that is the checkout.
+ * prefix that is the checkout or a directory in it.
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, realpathSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'fs';
 import { join, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { BACKLOG_PATH, fixture, TEMPLATES, TEMPLATES_PATH } from './helpers/config-fixture.js';
@@ -53,15 +53,52 @@ test('npm run reinstall installs a copy of the checkout with the lockfile versio
   assert.match(help.stdout, /\n {4}list +list the items\n/);
 });
 
-test('npm run reinstall refuses an npm prefix that is the checkout, which npm --prefix <checkout> run sets', async () => {
-  const before = status();
-  const env = { ...process.env, npm_config_prefix: ROOT };
-  const { status: exit, stdout, stderr } = await spawnToFiles(process.execPath, [REINSTALL], { cwd: ROOT, env }).closed;
-  assert.equal(exit, 1);
-  assert.equal(stdout, '');
-  assert.match(
-    stderr,
-    /^bl reinstall: npm's prefix is the checkout .*; run `npm run reinstall` in it without --prefix\n$/,
-  );
-  assert.equal(status(), before);
+test('reinstall_refuses_prefix_inside_checkout: npm run reinstall refuses the checkout and every directory in it as the npm prefix, and runs npm for a prefix outside it', async (t) => {
+  // A fake npm on the PATH shows whether the script got past the prefix check.
+  const temp = realpathSync(mkTempDir('bl-install-prefix-'));
+  const fakeBin = join(temp, 'bin');
+  mkdirSync(fakeBin);
+  writeFileSync(join(fakeBin, 'npm'), '#!/bin/sh\necho "fake npm called" >&2\nexit 37\n', { mode: 0o755 });
+  symlinkSync(join(ROOT, 'install'), join(temp, 'to-child'));
+  symlinkSync(ROOT, join(temp, 'to-checkout'));
+  const absent = join(ROOT, '.reinstall-absent-prefix');
+
+  const cases = [
+    { name: 'the checkout (npm --prefix <checkout> run sets it)', prefix: ROOT, refused: true },
+    { name: 'an existing directory in the checkout', prefix: join(ROOT, 'install'), refused: true },
+    { name: 'a directory in the checkout that does not exist yet', prefix: absent, refused: true },
+    { name: 'a path below that directory', prefix: join(absent, 'lib'), refused: true },
+    { name: 'a symlink to a directory in the checkout', prefix: join(temp, 'to-child'), refused: true },
+    { name: 'a path below a symlink to the checkout', prefix: join(temp, 'to-checkout', 'new'), refused: true },
+    { name: 'a relative path that names the checkout', prefix: '.', refused: true },
+    { name: 'a directory outside the checkout', prefix: join(temp, 'outside'), refused: false },
+    {
+      name: 'a sibling whose name starts with the checkout name',
+      prefix: `${ROOT.replace(/\/$/, '')}-sibling`,
+      refused: false,
+    },
+  ];
+  for (const c of cases) {
+    await t.test(c.name, async () => {
+      const before = status();
+      const env = { ...process.env, npm_config_prefix: c.prefix, PATH: `${fakeBin}:${process.env.PATH}` };
+      const {
+        status: exit,
+        stdout,
+        stderr,
+      } = await spawnToFiles(process.execPath, [REINSTALL], { cwd: ROOT, env }).closed;
+      assert.equal(exit, 1, stderr);
+      assert.equal(stdout, '');
+      if (c.refused) {
+        assert.match(
+          stderr,
+          /^bl reinstall: npm's prefix is the checkout .* or a directory in it \(.*\); run `npm run reinstall` in it without --prefix\n$/,
+        );
+      } else {
+        assert.match(stderr, /fake npm called/);
+      }
+      assert.equal(existsSync(absent), false);
+      assert.equal(status(), before);
+    });
+  }
 });

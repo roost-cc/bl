@@ -17,7 +17,8 @@
  * It never writes in the checkout, and it removes the temporary directory at the end. It never
  * uses `npm link`, which would run the checkout itself: an edit there would change the running
  * `bl`. npm's own configuration chooses the prefix (`npm_config_prefix`, for example); the script
- * refuses a prefix that is the checkout.
+ * refuses a prefix that is the checkout or a directory in it, through any symlink, and one that
+ * does not exist yet.
  *
  * The script is not in the package's `files`: the installed copy does not need it.
  */
@@ -25,7 +26,7 @@
 import { execFileSync } from 'child_process';
 import { copyFileSync, existsSync, mkdtempSync, realpathSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -44,11 +45,26 @@ function pack(dir, dest) {
   return join(dest, filename);
 }
 
+/**
+ * The real path of `path`, which may not exist yet: the real path of its nearest existing
+ * ancestor, with the rest of `path` after it. So a symlink anywhere on the way resolves.
+ * @param {string} path  an absolute path
+ * @returns {string}
+ */
+function realPathOf(path) {
+  if (existsSync(path)) return realpathSync(path);
+  const parent = dirname(path);
+  return parent === path ? path : join(realPathOf(parent), basename(path));
+}
+
 // `npm --prefix <checkout> run reinstall` sets npm's prefix to the checkout, so the install would
-// write the checkout's `bin/` and `lib/`.
+// write the checkout's `bin/` and `lib/`. A prefix in the checkout would write there too.
 const prefix = process.env.npm_config_prefix;
-if (prefix !== undefined && existsSync(prefix) && realpathSync(prefix) === realpathSync(ROOT)) {
-  console.error(`bl reinstall: npm's prefix is the checkout ${ROOT}; run \`npm run reinstall\` in it without --prefix`);
+const fromCheckout = prefix === undefined ? '..' : relative(realpathSync(ROOT), realPathOf(resolve(prefix)));
+if (fromCheckout !== '..' && !fromCheckout.startsWith(`..${sep}`) && !isAbsolute(fromCheckout)) {
+  console.error(
+    `bl reinstall: npm's prefix is the checkout ${ROOT} or a directory in it (${prefix}); run \`npm run reinstall\` in it without --prefix`,
+  );
   process.exit(1);
 }
 
