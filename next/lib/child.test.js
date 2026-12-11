@@ -15,7 +15,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { spawnSyncFiles } from './child-stdio.js';
@@ -79,6 +79,17 @@ function shim(name, body) {
   return { dir, path };
 }
 
+/**
+ * A `git` shim that ends itself with `signal`. It answers `git rev-parse`
+ * (the `--local-env-vars` probe that `git()` runs before its first call with
+ * a cwd) with nothing, so only the call under test is ended.
+ */
+const killingGit = (signal) =>
+  shim(
+    'git',
+    `[ "$1" = rev-parse ] && printf '%s\\n' GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE && exit 0\nkill -${signal} $$`,
+  );
+
 // (a) Each entry point returns the spawnSync result shape.
 test('runChild returns the status, stdout and stderr of an argv command', () => {
   const r = runChild('sh', ['-c', 'echo out; echo err >&2; exit 3'], { encoding: 'utf8' });
@@ -113,6 +124,142 @@ test('git does not search above a BL_CEILING_DIRECTORIES or GIT_CEILING_DIRECTOR
   assert.equal(found({ BL_CEILING_DIRECTORIES: mid }), 128);
   assert.equal(found({ GIT_CEILING_DIRECTORIES: mid, BL_CEILING_DIRECTORIES: other }), 128);
   assert.equal(found({ GIT_CEILING_DIRECTORIES: other, BL_CEILING_DIRECTORIES: mid }), 128);
+});
+
+// F-221 D2: an inherited repository variable (as git exports GIT_DIR to a
+// hook) does not select another repository over the cwd that a call names.
+// A variable that the caller sets to another value still reaches git.
+test('git_ignores_inherited_repo_vars_when_cwd_is_given', (t) => {
+  const cwd = realpathSync(mkTempDir('bl-child-repovars-'));
+  const other = realpathSync(mkTempDir('bl-child-repovars-other-'));
+  assert.equal(git(cwd, ['init', '-q']).status, 0);
+  assert.equal(git(other, ['init', '-q']).status, 0);
+  writeFileSync(join(cwd, 'a.md'), 'a\n');
+  const inherited = {
+    GIT_DIR: join(other, '.git'),
+    GIT_WORK_TREE: other,
+    GIT_COMMON_DIR: join(other, '.git'),
+    GIT_INDEX_FILE: join(other, '.git', 'index'),
+  };
+  const saved = Object.fromEntries(Object.keys(inherited).map((name) => [name, process.env[name]]));
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  Object.assign(process.env, inherited);
+
+  const top = git(cwd, ['rev-parse', '--show-toplevel']);
+  assert.equal(top.status, 0, top.stderr);
+  assert.equal(top.stdout, `${cwd}\n`);
+
+  const env = { ...process.env, GIT_INDEX_FILE: join(mkTempDir('bl-child-repovars-index-'), 'index') };
+  const added = git(cwd, ['add', 'a.md'], { env });
+  assert.equal(added.status, 0, added.stderr);
+  assert.equal(git(cwd, ['ls-files'], { env }).stdout, 'a.md\n');
+  assert.equal(git(cwd, ['ls-files']).stdout, '');
+
+  const inheritedDir = git(undefined, ['rev-parse', '--git-dir']);
+  assert.equal(inheritedDir.status, 0, inheritedDir.stderr);
+  assert.equal(inheritedDir.stdout, `${join(other, '.git')}\n`);
+});
+
+// The configuration of `git -c`, which git exports to a hook, selects no
+// repository: it still reaches a git call that names a cwd, as git keeps it
+// for a child in another repository.
+test('git_keeps_inherited_command_line_config_when_cwd_is_given', (t) => {
+  const cwd = realpathSync(mkTempDir('bl-child-config-'));
+  const other = realpathSync(mkTempDir('bl-child-config-other-'));
+  assert.equal(git(cwd, ['init', '-q']).status, 0);
+  const inherited = {
+    GIT_DIR: join(other, '.git'),
+    GIT_CONFIG_PARAMETERS: "'bl.parameters'='kept'",
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'bl.count',
+    GIT_CONFIG_VALUE_0: 'kept',
+  };
+  const saved = Object.fromEntries(Object.keys(inherited).map((name) => [name, process.env[name]]));
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  Object.assign(process.env, inherited);
+
+  for (const key of ['bl.parameters', 'bl.count']) {
+    const r = git(cwd, ['config', key]);
+    assert.equal(r.status, 0, `${key}: ${r.stderr}`);
+    assert.equal(r.stdout, 'kept\n', key);
+  }
+});
+
+/**
+ * For each inherited variable that selects a repository: the first lookup of
+ * git's repository variables answers with the shell `answer`, so the call
+ * runs nothing and throws `why`, and the next call looks again and acts on
+ * its cwd.
+ * @param {string} answer
+ * @param {string} why
+ */
+function assertLookupRefused(answer, why) {
+  const cwd = realpathSync(mkTempDir('bl-child-lookup-'));
+  const other = realpathSync(mkTempDir('bl-child-lookup-other-'));
+  assert.equal(git(cwd, ['init', '-q']).status, 0);
+  assert.equal(git(other, ['init', '-q']).status, 0);
+  const real = runChild('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  for (const [name, value] of [
+    ['GIT_DIR', join(other, '.git')],
+    ['GIT_WORK_TREE', other],
+    ['GIT_COMMON_DIR', join(other, '.git')],
+  ]) {
+    const count = join(mkTempDir('bl-child-lookup-count-'), 'n');
+    // The first `--local-env-vars` lookup answers with `answer`; every other call runs the real git.
+    const { dir } = shim(
+      'git',
+      `if [ "$2" = --local-env-vars ] && [ ! -e ${count} ]; then : > ${count}; ${answer}; fi\n` +
+        `exec ${JSON.stringify(real)} "$@"`,
+    );
+    const r = runScript(
+      [
+        `const at = () => git(${JSON.stringify(cwd)}, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel']);`,
+        `try { at(); console.log('ran'); } catch (e) { console.log('threw: ' + e.message); }`,
+        `console.log(JSON.stringify(at()));`,
+      ].join('\n'),
+      { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, [name]: value } },
+    );
+    const [first, second] = r.stdout.split('\n');
+    assert.equal(
+      first,
+      `threw: git could not list its repository variables, so bl does not run git in another directory: ${why}`,
+      `${name}: ${r.stderr}`,
+    );
+    const again = JSON.parse(second);
+    assert.equal(again.status, 0, `${name}: ${again.stderr}`);
+    assert.equal(again.stdout, `${join(cwd, '.git')}\n${cwd}\n`, name);
+  }
+}
+
+// F-221 review 2026-12-10: a failed lookup of git's repository variables runs nothing.
+test('git_repo_variable_lookup_failure_does_not_use_inherited_repository', () => {
+  assertLookupRefused('echo injected >&2; exit 128', 'injected');
+});
+
+// F-221 review round 2: a lookup that succeeds with a list that lacks a variable
+// that selects the repository or its index runs nothing either.
+test('git_repo_variable_lookup_rejects_incomplete_success', async (t) => {
+  const ALL = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'];
+  /** [row, the names the lookup lists, the names the error says it lacks] */
+  const ROWS = [['empty list', [], ALL], ...ALL.map((name) => [`no ${name}`, ALL.filter((n) => n !== name), [name]])];
+  for (const [row, listed, lacks] of ROWS) {
+    await t.test(row, () =>
+      assertLookupRefused(
+        `printf '%s\\n' GIT_CONFIG ${listed.join(' ')}; exit 0`,
+        `its list lacks ${lacks.join(', ')}`,
+      ),
+    );
+  }
 });
 
 // F-124 D2: gitOut, for a git command that must succeed.
@@ -153,7 +300,7 @@ test("gitOut with a stdio that does not capture stdout returns ''", () => {
 });
 
 test('gitOut raises the SIGINT that ends git: bl exits 130', () => {
-  const { dir } = shim('git', 'kill -INT $$');
+  const { dir } = killingGit('INT');
   const r = runScript(`gitOut(process.cwd(), ['status', '--short']);`, {
     env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
   });
@@ -230,7 +377,7 @@ test('a signal that is not an interrupt returns to the caller', () => {
 
 // (c) git with a self-killing shim first on PATH.
 test('git raises the SIGTERM that ends it: bl exits 143', () => {
-  const { dir } = shim('git', 'kill -TERM $$');
+  const { dir } = killingGit('TERM');
   const r = runScript(`git(process.cwd(), ['status', '--short']);`, {
     env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
   });
@@ -264,7 +411,7 @@ test('the D2 line is one line when the child name holds a control character', ()
   const blDir = mkTempDir('bl-child-bl-');
   const entry = join(blDir, 'bl.js');
   writeFileSync(entry, 'process.exit(130);\n');
-  const { dir } = shim('git', 'kill -INT $$');
+  const { dir } = killingGit('INT');
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
   const rows = [
     ['runCommandLine', `runCommandLine('exit 130\\nprintf after');`, 'exit 130\\nprintf after'],
@@ -373,7 +520,7 @@ test('a D2 line that cannot be written still raises or keeps the interrupt, and 
   const blDir = mkTempDir('bl-child-bl-');
   const entry = join(blDir, 'bl.js');
   writeFileSync(entry, 'process.exit(143);\n');
-  const { dir } = shim('git', 'kill -TERM $$');
+  const { dir } = killingGit('TERM');
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
   const rows = [
     ['runChild', `runChild('sh', ['-c', 'kill -TERM $$']);`],

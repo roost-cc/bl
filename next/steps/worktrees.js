@@ -36,6 +36,10 @@
  *     and names the repo when it fails; `gitYes(repo, cwd, args)` runs one that
  *     answers yes (0) or no (1), and any other end is an error;
  *     `gitAnswer(repo, cwd, args)` gives the stdout of a yes, or null.
+ *   - `localTip(repo, cwd, branch)` gives a local branch's tip, or null when
+ *     there is none; `deleteLocalBranch(repo, cwd, branch, tip, step)` deletes
+ *     it only while it is at that tip, then its configuration while no branch
+ *     of that name is there (F-221 D3).
  *
  * The runner takes a snapshot before each step, and the `agent` step takes it
  * again after `repo.pre-agent` (F-143 Decision A4). `worktree_unchanged()` and
@@ -44,11 +48,12 @@
  */
 
 import { createHash } from 'crypto';
-import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, rmdirSync } from 'fs';
-import { join, resolve } from 'path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync } from 'fs';
+import { dirname, join, resolve } from 'path';
 import { checkValue } from '../config/check.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { describeExit, git, gitOut } from '../lib/child.js';
+import { lockGitFile } from '../lib/git-lock.js';
 import { listWorktrees } from '../lib/worktree.js';
 import { readState } from '../store/item-json.js';
 import { branchOf, existingItem } from '../store/items.js';
@@ -253,6 +258,85 @@ export function gitAnswer(repo, cwd, args) {
 /** Whether the git command `args` answers yes (`gitAnswer`). */
 export const gitYes = (/** @type {string} */ repo, /** @type {string} */ cwd, /** @type {string[]} */ args) =>
   gitAnswer(repo, cwd, args) !== null;
+
+/**
+ * The tip of the local branch `branch` in the repo of `cwd`, or null when it has none (F-221 D3). A lookup
+ * that git fails is an error that names the repo `repo` and the command (`gitAnswer`), never "no branch".
+ * `rev-parse` also says no for a ref that is there and does not resolve, such as a symbolic ref to a
+ * missing branch: so only a ref that `git show-ref --exists` finds missing (exit 2) is no branch. A ref
+ * that it finds is resolved once more, because another caller may have made the branch in between.
+ * @param {string} repo
+ * @param {string} cwd
+ * @param {string} branch
+ * @returns {string | null}
+ */
+export function localTip(repo, cwd, branch) {
+  const ref = `refs/heads/${branch}`;
+  const lookup = () => gitAnswer(repo, cwd, ['rev-parse', '-q', '--verify', ref]);
+  const tip = lookup();
+  if (tip !== null) return tip;
+  const r = git(cwd, ['show-ref', '--exists', ref]);
+  if (!r.error && r.status === 2) return null;
+  const made = !r.error && r.status === 0 ? lookup() : null;
+  if (made !== null) return made;
+  const why =
+    !r.error && r.status === 0 ? `${ref} is there, but git cannot resolve it` : describeExit(r, 'git show-ref');
+  throw new Error(`${repo}: git show-ref --exists ${ref}: ${why}`);
+}
+
+/**
+ * Delete the local branch `branch` in the repo of `cwd` only while it is at `tip`, the tip that its
+ * lookup (`localTip`) gave, and then its configuration (F-221 D3). git refuses the delete when the
+ * branch moved after the lookup, so a commit that another caller added stays; the refusal is an error.
+ * A branch that a worktree has checked out is an error too, and it stays. With `tip` null (no branch),
+ * only the configuration goes, so a run again after a crash between the two removes what is left.
+ * The configuration goes only while no branch of that name is there, under git's config lock and the
+ * lock of the branch's ref (`lockGitFile`), which bl takes only when the branch has a section: a branch
+ * that another caller made, or made again, after the lookup or the delete keeps its configuration, and a
+ * ref or configuration write of that caller fails while bl holds the locks and says so.
+ * `cleanup` and the prepare `undo` use it; `step` names the caller in the error of a checked-out branch.
+ * @param {string} repo
+ * @param {string} cwd
+ * @param {string} branch
+ * @param {string | null} tip
+ * @param {string} step
+ */
+export function deleteLocalBranch(repo, cwd, branch, tip, step) {
+  if (tip !== null) {
+    // `git branch -D` refuses a branch that a worktree has checked out; `update-ref -d` does not check it.
+    // Decision A9: this guard sees only a checkout. It does not detect a branch that a worktree rebases or
+    // bisects (git lists that worktree as detached), and the delete can remove such a branch.
+    if (gitIn(repo, cwd, ['worktree', 'list', '--porcelain']).split('\n').includes(`branch refs/heads/${branch}`)) {
+      throw new Error(`${repo}: the branch ${branch} is checked out in a worktree of ${cwd}, so ${step} keeps it`);
+    }
+    gitIn(repo, cwd, ['update-ref', '-d', `refs/heads/${branch}`, tip]);
+  }
+  // `git branch -D` deletes the branch's configuration (its upstream) too; `update-ref -d` leaves it.
+  const hasSection = () =>
+    gitIn(repo, cwd, ['config', '--local', '--name-only', '--list'])
+      .split('\n')
+      .some((key) => key.startsWith(`branch.${branch}.`));
+  // With no section, bl takes no lock, so a configuration write of another caller does not make this fail.
+  if (!hasSection()) return;
+  const gitPath = (/** @type {string} */ name) =>
+    gitIn(repo, cwd, ['rev-parse', '--path-format=absolute', '--git-path', name]);
+  const config = lockGitFile(gitPath('config'));
+  try {
+    // The ref's lock too: no other caller makes the branch between the lookup and the removal.
+    const ref = gitPath(`refs/heads/${branch}`);
+    // git makes the directory of a ref with a `/` in its name when it locks it, and so does bl.
+    mkdirSync(dirname(ref), { recursive: true });
+    const refLock = lockGitFile(ref);
+    try {
+      if (!hasSection() || localTip(repo, cwd, branch) !== null) return;
+      config.replace((copy) => gitIn(repo, cwd, ['config', '--file', copy, '--remove-section', `branch.${branch}`]));
+    } finally {
+      refLock.release();
+    }
+  } finally {
+    config.release();
+  }
+}
 
 /**
  * Whether the worktree record of the main checkout `repo_path` lists the directory `worktree_path`, and

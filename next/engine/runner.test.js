@@ -259,14 +259,16 @@ test('each recorded child of a flow invocation names its item, a store write add
   const forms = lines.map(({ argv, items }) => ({ command: argv.slice(0, 2).join(' '), items }));
   // The step's child, then the step's store write of the other item; the flow's own commits name only its item.
   const step = forms.findIndex(({ command }) => command === 'true');
-  assert.deepEqual(forms.slice(step, step + 3), [
+  assert.deepEqual(forms.slice(step, step + 5), [
     { command: 'true', items: [id] },
+    { command: 'git read-tree', items: [id, other] },
     { command: 'git add', items: [id, other] },
-    { command: 'git commit', items: [id, other] },
+    { command: 'git update-ref', items: [id, other] },
+    { command: 'git reset', items: [id, other] },
   ]);
   assert.ok(forms.slice(0, step).every(({ items }) => items.length === 1 && items[0] === id));
-  assert.ok(forms.slice(step + 3, -1).every(({ items }) => items.length === 1 && items[0] === id));
-  assert.ok(forms.slice(0, -1).some(({ command }) => command === 'git commit'));
+  assert.ok(forms.slice(step + 5, -1).every(({ items }) => items.length === 1 && items[0] === id));
+  assert.ok(forms.slice(0, -1).some(({ command }) => command === 'git update-ref'));
   assert.deepEqual(forms.at(-1), { command: 'true', items: undefined });
 });
 

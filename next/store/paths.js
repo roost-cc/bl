@@ -161,14 +161,15 @@ export function pathsListed(root, paths, args) {
 }
 
 /**
- * The output of `git …args`, a listing of files, in the backlog at `root`,
- * untrimmed: a file name may start or end with a space.
+ * The output of `git …args`, a listing of files or a text, in the backlog at
+ * `root`, untrimmed: a file name may start or end with a space.
  * @param {string} root
  * @param {readonly string[]} args
- * @throws {Error} when git cannot list the files
+ * @param {import('../lib/child.js').ChildOptions} [opts]
+ * @throws {Error} when git fails
  */
-export function gitList(root, args) {
-  const r = git(root, args);
+export function gitList(root, args, opts) {
+  const r = git(root, args, opts);
   if (r.error || r.status !== 0) {
     throw new Error(`git ${args[0]} in ${root} failed: ${String(r.stderr || r.error?.message).trim()}`);
   }
