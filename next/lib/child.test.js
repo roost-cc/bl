@@ -161,6 +161,36 @@ test('git_ignores_inherited_repo_vars_when_cwd_is_given', (t) => {
   assert.equal(inheritedDir.stdout, `${join(other, '.git')}\n`);
 });
 
+// The configuration of `git -c`, which git exports to a hook, selects no
+// repository: it still reaches a git call that names a cwd, as git keeps it
+// for a child in another repository.
+test('git_keeps_inherited_command_line_config_when_cwd_is_given', (t) => {
+  const cwd = realpathSync(mkTempDir('bl-child-config-'));
+  const other = realpathSync(mkTempDir('bl-child-config-other-'));
+  assert.equal(git(cwd, ['init', '-q']).status, 0);
+  const inherited = {
+    GIT_DIR: join(other, '.git'),
+    GIT_CONFIG_PARAMETERS: "'bl.parameters'='kept'",
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'bl.count',
+    GIT_CONFIG_VALUE_0: 'kept',
+  };
+  const saved = Object.fromEntries(Object.keys(inherited).map((name) => [name, process.env[name]]));
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  Object.assign(process.env, inherited);
+
+  for (const key of ['bl.parameters', 'bl.count']) {
+    const r = git(cwd, ['config', key]);
+    assert.equal(r.status, 0, `${key}: ${r.stderr}`);
+    assert.equal(r.stdout, 'kept\n', key);
+  }
+});
+
 // F-124 D2: gitOut, for a git command that must succeed.
 test('gitOut returns the trimmed stdout of a git command that succeeded', () => {
   const dir = mkTempDir('bl-child-gitout-');

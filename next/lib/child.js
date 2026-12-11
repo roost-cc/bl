@@ -260,7 +260,10 @@ let repoVars;
  * An inherited one, such as the `GIT_DIR` that git exports to a hook, selects
  * its repository over the directory that a git command runs in. A variable
  * that the caller set to another value stays: it is the caller's choice, such
- * as a temporary index in `GIT_INDEX_FILE` (F-221 D2).
+ * as a temporary index in `GIT_INDEX_FILE` (F-221 D2). The configuration of
+ * `git -c` (`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`) stays too: it selects
+ * no repository, and git keeps it for a child in another repository
+ * (`prepare_other_repo_env`).
  * @param {NodeJS.ProcessEnv} env
  * @returns {NodeJS.ProcessEnv}
  */
@@ -268,6 +271,7 @@ function withoutRepoVars(env) {
   if (repoVars === undefined) {
     const r = git(undefined, ['rev-parse', '--local-env-vars']);
     repoVars = r.error || r.status !== 0 ? [] : String(r.stdout).split('\n').filter(Boolean);
+    repoVars = repoVars.filter((name) => name !== 'GIT_CONFIG_PARAMETERS' && name !== 'GIT_CONFIG_COUNT');
   }
   const out = { ...env };
   for (const name of repoVars) if (out[name] === process.env[name]) delete out[name];
