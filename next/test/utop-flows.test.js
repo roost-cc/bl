@@ -147,6 +147,26 @@ const CHILD_DELIVERED = [
   'deliver_child/cleanup success',
 ];
 
+/** A round of join_child that fast_forward ends in failure: the parent's branch moved, so join runs again. */
+const RETRY = [
+  'deliver_child/join_child/join success',
+  'deliver_child/join_child/test_unit success',
+  'deliver_child/join_child/fast_forward failure',
+];
+
+/**
+ * A child's boxes without its join_child retry rounds. Two children that run in parallel can reach
+ * fast_forward at the same time; the second one then joins again (join_child.yaml).
+ * @param {string[]} list
+ */
+function withoutRetries(list) {
+  const kept = [...list];
+  for (let i = 0; i + RETRY.length <= kept.length; i++) {
+    while (RETRY.every((box, j) => kept[i + j] === box)) kept.splice(i, RETRY.length);
+  }
+  return kept;
+}
+
 /** The first boxes of a `merge_unit` with no conflict and passing tests. */
 const MERGE_JOIN = ['merge_unit/join success', 'merge_unit/test_merge success', 'merge_unit/merge success'];
 
@@ -276,7 +296,7 @@ async function runAndMerge(s, unit, start, released) {
   assert.deepEqual(boxes(s, unit), [...start, 'deliver_stories success', ...REVIEWED]);
   for (const id of STORIES) {
     assert.equal(await s.state(id), `${id}: implemented, idle\n`);
-    assert.deepEqual(boxes(s, id), CHILD_DELIVERED, id);
+    assert.deepEqual(withoutRetries(boxes(s, id)), CHILD_DELIVERED, id);
   }
   // cleanup removed each story's branch: the unit's is the one left beside main, and open_pr pushed it.
   const branch = s.pushed();
@@ -286,7 +306,7 @@ async function runAndMerge(s, unit, start, released) {
   assert.deepEqual(boxes(s, unit).slice(start.length + 1 + REVIEWED.length), unitMerged(released));
   for (const id of STORIES) {
     assert.equal(await s.state(id), `${id}: done, idle\n`);
-    assert.deepEqual(boxes(s, id), [...CHILD_DELIVERED, 'close success'], id);
+    assert.deepEqual(withoutRetries(boxes(s, id)), [...CHILD_DELIVERED, 'close success'], id);
     assert.deepEqual(
       await s.starts(id),
       [
