@@ -57,9 +57,8 @@ try {
   const tarball = pack(ROOT, work);
   execFileSync('tar', ['-xzf', tarball, '-C', work], { stdio: 'inherit' });
   copyFileSync(join(ROOT, 'package-lock.json'), join(work, 'package', 'npm-shrinkwrap.json'));
-  // The second tarball goes into the unpacked package, beside the first's name; `files` keeps it
-  // out of the pack.
-  const locked = pack(join(work, 'package'), join(work, 'package'));
+  // The second tarball has the first's name, and replaces it: the first is unpacked already.
+  const locked = pack(join(work, 'package'), work);
   execFileSync('npm', ['install', '-g', locked], { stdio: 'inherit' });
 } catch (error) {
   // execFileSync's error names the command that failed; npm printed its reason on stderr.
