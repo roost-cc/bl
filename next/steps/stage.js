@@ -165,8 +165,8 @@ const SHARED = new RegExp(
 
 /**
  * The definitions of the defined `stage` in `stages`, or the first problem
- * and the path under `stages` where it is: a list that names no shared
- * definition, or a definition with no command under the stage's key.
+ * and the path under `stages` where it is: an empty list, a list that names no
+ * shared definition, or a definition with no command under the stage's key.
  * @param {Record<string, unknown>} stages
  * @param {string} stage
  * @returns {{ named: Array<{ name: string, definition: Definition }> } | { problem: string, at: string[] }}
@@ -179,7 +179,10 @@ function resolveStage(stages, stage) {
   let named;
   if (typeof value === 'string') named = [{ definition: { [key]: value }, at: [stage] }];
   else if (!Array.isArray(value)) named = [{ definition: value, at: [stage] }];
-  else {
+  else if (value.length === 0) {
+    // A stage that runs nothing says so with `none` (D-88): an empty list would skip every check.
+    return { problem: `stage '${stage}' has an empty list; write none to run nothing`, at: [stage] };
+  } else {
     named = [];
     for (const [i, name] of value.entries()) {
       if (!Object.hasOwn(stages, name) || !SHARED.test(name)) {
@@ -223,8 +226,8 @@ export const REPO_STAGES = Object.freeze(
  * The start faults of the stages of the top-level scope and of each repo
  * scope: one `stage` fault for each `repo.` stage that a repo cannot resolve
  * from the top level or its own entry (F-205 D3), at the repo entry's file and
- * path, and one for each defined `SINGLE` stage whose list names no shared
- * definition, or whose definition holds no command under the stage's key.
+ * path, and one for each defined `SINGLE` stage whose list is empty or names no
+ * shared definition, or whose definition holds no command under the stage's key.
  * Each is at the file and path that write it, once, though every repo scope
  * holds the top-level stages too.
  * @param {import('../config/load.js').Configuration} config
