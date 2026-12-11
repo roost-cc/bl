@@ -1,0 +1,8 @@
+/**
+ * steps.js — the migration steps, in the order `bl-migrate` runs them (F-146
+ * D1). Each story of F-146 adds its step: one module of `next/migrate/` whose
+ * result the later steps read (`txn.js` `MigrationStep`).
+ */
+
+/** @type {readonly import('./txn.js').MigrationStep[]} */
+export const STEPS = Object.freeze([]);

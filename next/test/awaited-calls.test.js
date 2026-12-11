@@ -51,6 +51,8 @@ const EXCEPTIONS = new Map([
   ['commands/start.js start', "a different function named start: start.js's sync start, which startProcess calls"],
   ['commands/complete.js start', "a different function named start: start.js's sync start of bl-complete"],
   ['commands/validate.js start', "a different function named start: start.js's sync start of bl-validate"],
+  // A migration step's run is sync, so a signal restores between steps (F-146 D1).
+  ['migrate/txn.js run', "a different function named run: a migration step's sync run (txn.js MigrationStep)"],
 ]);
 
 const isFunction = (n) => /Function/.test(n.type);
