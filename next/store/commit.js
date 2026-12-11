@@ -4,7 +4,8 @@
  * `commitPaths` builds the commit of `<paths>` in a temporary index, checks
  * its tree against the texts the caller wrote, and only then moves `main`, in
  * one compare-and-swap (`git update-ref HEAD <new> <parent>`), under the main
- * sync lock (`lib/main-sync.js` `withMainSyncLock`, F-126 D1). The commit
+ * sync lock (`lib/main-sync.js` `withMainSyncLock`, F-126 D1) and git's own
+ * index lock (`lib/git-lock.js`), as `git commit` holds it. The commit
  * holds, for each file under `<paths>`, what is on disk, and for every other
  * path what `HEAD` holds, as `git commit -- <paths>` does: what the operator
  * staged for another path stays staged and out of the commit. A commit that
@@ -23,6 +24,7 @@ import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, relative } from 'path';
 import { describeExit, git, gitOut } from '../lib/child.js';
+import { lockGitFile } from '../lib/git-lock.js';
 import { withMainSyncLock } from '../lib/main-sync.js';
 import { shellWord } from '../lib/shell-word.js';
 import { tryWarn } from '../lib/stderr.js';
@@ -70,7 +72,36 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
 }
 
 /**
- * The commit, under the main sync lock: Design D1, steps 1 to 7. The
+ * The commit, under the main sync lock and git's index lock (`lockGitFile`).
+ * bl holds the index lock from its first read of the real index to the reset
+ * of the entries of `paths` (step 7). So no other git command changes the
+ * index in between: a `git add` of another writer fails and says so, as it
+ * does while `git commit` runs, and the reset never overwrites what it staged
+ * (F-221 review 2026-12-10). A held lock is an error, and nothing changes.
+ *
+ * @param {string} root
+ * @param {readonly string[]} paths
+ * @param {string} message
+ * @param {readonly string[]} trailers
+ * @param {ReadonlyMap<string, string|null>} checked
+ * @returns {string|null}
+ */
+function commitLocked(root, paths, message, trailers, checked) {
+  let realIndex;
+  try {
+    realIndex = lockGitFile(gitOut(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index']));
+  } catch (e) {
+    throw new Error(`backlog commit failed: ${/** @type {Error} */ (e).message}`);
+  }
+  try {
+    return commitIndexLocked(root, paths, message, trailers, checked, realIndex);
+  } finally {
+    realIndex.release();
+  }
+}
+
+/**
+ * The commit, under both locks: Design D1, steps 1 to 7. The
  * temporary index is a file in a new directory, which the `finally` removes.
  * Every failure before `update-ref` leaves `main` and the real index as they
  * were. A `git read-tree` that did not start (the command history could not
@@ -82,9 +113,10 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
  * @param {string} message
  * @param {readonly string[]} trailers
  * @param {ReadonlyMap<string, string|null>} checked
+ * @param {import('../lib/git-lock.js').GitFileLock} realIndex  git's lock of the real index
  * @returns {string|null}
  */
-function commitLocked(root, paths, message, trailers, checked) {
+function commitIndexLocked(root, paths, message, trailers, checked, realIndex) {
   const parent = headOf(root);
   const refused = refusals(root, paths, parent);
   if (refused.length > 0) throw new Error(`backlog commit failed: ${refused.join('; ')}`);
@@ -103,7 +135,7 @@ function commitLocked(root, paths, message, trailers, checked) {
         ? Object.assign(error, { code: 'ECHANGED' })
         : error;
     }
-    resetEntries(root, paths, made);
+    resetEntries(root, paths, made, realIndex);
     return made;
   } finally {
     // A temporary index that stays is only a warning: `main` may already hold the commit.
@@ -189,19 +221,25 @@ function commitTree(root, parent, paths, message, trailers, checked, index) {
  * outside `paths` stays staged. When git cannot set them, `main` already
  * holds the checked tree: it warns with the command that sets them, and does
  * not throw, because the caller would then put the files back over a commit
- * that holds them.
+ * that holds them. bl holds git's index lock (`realIndex`), so the reset runs
+ * on a copy of the index, which then replaces it.
  * @param {string} root
  * @param {readonly string[]} paths
  * @param {string|null} made
+ * @param {import('../lib/git-lock.js').GitFileLock} realIndex
  */
-function resetEntries(root, paths, made) {
-  const reset = gitResult(root, ['reset', '-q', '--', ...literal(paths)]);
-  if (!reset.error && reset.status === 0) return;
-  const command = ['git', '-C', root, 'reset', '-q', '--', ...paths].map(shellWord).join(' ');
-  tryWarn(
-    `${made === null ? 'bl had nothing to commit' : `bl committed ${made}`}, but git could not set the index ` +
-      `entries of its paths: ${describeExit(reset, 'git reset')}; set them with: ${command}`,
-  );
+function resetEntries(root, paths, made, realIndex) {
+  try {
+    realIndex.replace((copy) =>
+      gitOut(root, ['reset', '-q', '--', ...literal(paths)], { env: { ...process.env, GIT_INDEX_FILE: copy } }),
+    );
+  } catch (error) {
+    const command = ['git', '-C', root, 'reset', '-q', '--', ...paths].map(shellWord).join(' ');
+    tryWarn(
+      `${made === null ? 'bl had nothing to commit' : `bl committed ${made}`}, but git could not set the index ` +
+        `entries of its paths: ${/** @type {Error} */ (error).message}; set them with: ${command}`,
+    );
+  }
 }
 
 /**

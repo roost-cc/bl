@@ -432,6 +432,54 @@ test('commit_outcome_after_main_may_have_moved_is_never_a_failure', async (t) =>
   }
 });
 
+test('commit_reset_preserves_concurrent_staged_edit', async () => {
+  const real = JSON.stringify(REAL_GIT);
+  for (const moment of ['read-tree', 'update-ref', 'reset']) {
+    for (const file of ['a.md', 'b.md']) {
+      for (const text of ['a2\n', 'a\n']) {
+        // With nothing to commit, no update-ref runs.
+        if (moment === 'update-ref' && text === 'a\n') continue;
+        const name = `another writer stages ${file} as ${moment} starts, ${text === 'a\n' ? 'nothing to commit' : 'a commit'}`;
+        const root = backlog();
+        writeFileSync(join(root, 'a.md'), text);
+        const failed = join(mkTempDir('bl-writer-'), 'failed');
+        // The writer stages its own text of the file on the real index, and leaves the disk as it is.
+        const bin = gitBefore(
+          moment,
+          `env -u GIT_INDEX_FILE ${real} update-index --cacheinfo "100644,$(echo writer | env -u GIT_INDEX_FILE ${real} hash-object -w --stdin),${file}" 2>/dev/null || : > ${JSON.stringify(failed)}`,
+        );
+        const head = git(root, 'rev-parse', 'HEAD');
+        const made = await withPath(bin, () => commitPaths(root, ['a.md'], 'm', [], new Map([['a.md', text]])));
+        assert.equal(made, text === 'a\n' ? null : git(root, 'rev-parse', 'HEAD'), name);
+        // bl held the index lock: the writer's edit failed and said so, and was never staged and then erased.
+        assert.equal(fs.existsSync(failed), true, `${name}: the writer's edit failed`);
+        assert.equal(git(root, 'show', ':a.md'), text.trimEnd(), name);
+        assert.equal(git(root, 'show', ':b.md'), 'b', name);
+        assert.equal(git(root, 'rev-parse', made === null ? 'HEAD' : 'HEAD~1'), head, name);
+        // The lock is gone: the writer can stage now.
+        assert.deepEqual(
+          fs.readdirSync(join(root, '.git')).filter((f) => f.startsWith('index.')),
+          [],
+          name,
+        );
+        writeFileSync(join(root, file), 'writer\n');
+        git(root, 'add', file);
+        assert.equal(git(root, 'show', `:${file}`), 'writer', name);
+      }
+    }
+  }
+  // An index lock that another git process holds: nothing changes, and its lock stays.
+  const root = backlog();
+  writeFileSync(join(root, 'a.md'), 'a2\n');
+  const head = git(root, 'rev-parse', 'HEAD');
+  writeFileSync(join(root, '.git', 'index.lock'), '');
+  await assert.rejects(commitPaths(root, ['a.md'], 'm', []), {
+    message: `backlog commit failed: another git process holds ${join(fs.realpathSync(root), '.git', 'index.lock')}; if no git process runs, remove that file`,
+  });
+  assert.equal(git(root, 'rev-parse', 'HEAD'), head);
+  assert.equal(fs.existsSync(join(root, '.git', 'index.lock')), true);
+});
+
 test('commitPaths keeps a file name that starts with a space, also when the commit fails', async () => {
   for (const locked of [false, true]) {
     const root = backlog();
