@@ -198,6 +198,7 @@ test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
     ['repo.test', '{}'],
     ['repo.test', '{ test: npm test }'],
     ['repo.test', '{ test: { unit: 42 } }'],
+    ['repo.test', '{ test: {} }'],
   ];
   for (const [stage, definition] of bad) {
     const key = stageKey(stage);

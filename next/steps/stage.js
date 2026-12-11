@@ -41,10 +41,22 @@ import { commandView } from './view.js';
  *   exist, or a definition holds no command under the stage's key (`stageFaults` reports these at start)
  */
 export function stageDefinitions(config, repo, stage) {
-  const stages = definedStages(config, repo, stage);
-  const resolved = resolveStage(stages, stage);
+  return namedStageDefinitions(config, repo, stage).map(({ definition }) => definition);
+}
+
+/**
+ * The definitions of `stage` for `repo`, as `stageDefinitions` gives them, each with its name: the
+ * shared definition's name, or the stage's name for an inline definition.
+ * @param {import('../config/load.js').Configuration} config
+ * @param {string} repo
+ * @param {string} stage
+ * @returns {Array<{ name: string, definition: Definition }>}
+ * @throws {Error} as `stageDefinitions` does
+ */
+export function namedStageDefinitions(config, repo, stage) {
+  const resolved = resolveStage(definedStages(config, repo, stage), stage);
   if ('problem' in resolved) throw new Error(`repo '${repo}' ${resolved.problem}`);
-  return resolved.definitions;
+  return resolved.named;
 }
 
 /** @typedef {{ lines: string[] }} CommandLines  a command as its lines */
@@ -135,7 +147,9 @@ const noDefinition = (/** @type {string|null} */ repo, /** @type {string} */ sta
 /** Whether `value` is the command of `stage`: a map of scope to command for `repo.test`, else a command. */
 const isCommand = (stage, value) =>
   stage === 'repo.test'
-    ? isMapping(value) && Object.values(value).every((command) => typeof command === 'string')
+    ? isMapping(value) &&
+      Object.keys(value).length > 0 &&
+      Object.values(value).every((command) => typeof command === 'string')
     : typeof value === 'string';
 
 /**
@@ -155,11 +169,11 @@ const SHARED = new RegExp(
  * definition, or a definition with no command under the stage's key.
  * @param {Record<string, unknown>} stages
  * @param {string} stage
- * @returns {{ definitions: Definition[] } | { problem: string, at: string[] }}
+ * @returns {{ named: Array<{ name: string, definition: Definition }> } | { problem: string, at: string[] }}
  */
 function resolveStage(stages, stage) {
   const value = stages[stage];
-  if (value === 'none') return { definitions: [] };
+  if (value === 'none') return { named: [] };
   const key = stageKey(stage);
   /** @type {Array<{ definition: unknown, at: string[] }>} */
   let named;
@@ -183,7 +197,9 @@ function resolveStage(stages, stage) {
       return { problem: `stage '${stage}' has no ${what} under '${key}' in '${at[0]}'`, at: [...at, key] };
     }
   }
-  return { definitions: named.map(({ definition }) => /** @type {Definition} */ (definition)) };
+  return {
+    named: named.map(({ definition, at }) => ({ name: at[0], definition: /** @type {Definition} */ (definition) })),
+  };
 }
 
 /**

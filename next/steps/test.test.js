@@ -7,11 +7,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { ConfigurationFaults } from '../config/check.js';
 import { record } from '../store/record.js';
+import { fixture, load } from '../test/helpers/config-fixture.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { STEPS } from './index.js';
 import { prepare } from './prepare.js';
-import { test as testStep } from './test.js';
+import { test as testStep, testScopeFaults } from './test.js';
 import { repoContext } from './worktrees.js';
 
 /**
@@ -95,11 +97,72 @@ test('a failing command gives failure, a note with the repo, and one change.md b
 
 test('a scope with no command is a crash that names the repo and the scope; a missing tool is a crash', async () => {
   const b = await testBacklog();
-  await assert.rejects(runTest(b, 'e2e'), { message: "repo 'web' has no repo.test command for the scope 'e2e'" });
+  await assert.rejects(runTest(b, 'e2e'), {
+    message: "repo 'web' stage 'repo.test' has no command for the scope 'e2e' in 'repo.test'",
+  });
   await assert.rejects(runTest(b, 'gone'), /^Error: plugin `no-such-tool-for-bl-test` exited 127 \(exit 127\)/);
 });
 
 test('test on an item with no repo contexts gives success and runs nothing', async () => {
   const b = await prepareBacklog({ story: [] });
   assert.deepEqual(await runTest(b, 'unit', []), { result: 'success', blocks: [] });
+});
+
+/** A flow set whose story flow has a `test` box for each of `scopes`, and a box of another step. */
+const flowSetOf = (/** @type {string[]} */ scopes) => ({
+  flows: {
+    story: {
+      nodes: Object.fromEntries([
+        ...scopes.map((scope) => [`test_${scope}`, { step: 'test', with: { scope } }]),
+        ['other', { step: 'assert', with: ['true'] }],
+      ]),
+    },
+  },
+});
+
+/** The fault lines of `testScopeFaults` on a backlog with this `backlog.yaml` tail and these scopes. */
+function scopeFaultLines(/** @type {string} */ tail, /** @type {string[]} */ scopes) {
+  const dirs = fixture({ 'backlog/backlog.yaml': `color_scheme: mocha\nlanguage: en\n${tail}` });
+  const faults = testScopeFaults(load(dirs), /** @type {any} */ (flowSetOf(scopes)));
+  return faults.length === 0 ? [] : new ConfigurationFaults(faults, dirs.backlogDir).message.split('\n');
+}
+
+test('testScopeFaults names each repo.test definition and each scope of a test box that it does not declare', () => {
+  const list = [
+    'repos: { r: { plugin_registry: { stages: { repo.test: [go-tests, js-tests] } } }, s: { plugin_registry: { stages: { repo.test: [go-tests] } } } }',
+    'plugin_registry:',
+    '  stages:',
+    '    go-tests: { test: { unit: go test ./... } }',
+    '    js-tests: { test: { int: npm run test:int } }',
+    '',
+  ].join('\n');
+  // A shared definition is reported once, though two repos run it.
+  assert.deepEqual(scopeFaultLines(list, ['unit', 'int']), [
+    "backlog.yaml: /plugin_registry/stages/go-tests/test/int: test: stage 'repo.test' has no command for the scope 'int' in 'go-tests'",
+    "backlog.yaml: /plugin_registry/stages/js-tests/test/unit: test: stage 'repo.test' has no command for the scope 'unit' in 'js-tests'",
+  ]);
+  // An inline definition in a repo entry is reported at the entry.
+  assert.deepEqual(
+    scopeFaultLines('repos: { r: { plugin_registry: { stages: { repo.test: { test: { unit: npm test } } } } } }\n', [
+      'unit',
+      'merge',
+    ]),
+    [
+      "backlog.yaml: /repos/r/plugin_registry/stages/repo.test/test/merge: test: stage 'repo.test' has no command for the scope 'merge' in 'repo.test'",
+    ],
+  );
+});
+
+test('testScopeFaults gives none when each definition declares every scope of a test box, with none where it runs nothing', () => {
+  const tail = [
+    'repos: { r: { plugin_registry: { stages: { repo.test: [go-tests, js-tests] } } }, q: { plugin_registry: { stages: { repo.test: none } } } }',
+    'plugin_registry:',
+    '  stages:',
+    '    go-tests: { test: { unit: go test ./..., int: none } }',
+    '    js-tests: { test: { unit: none, int: npm run test:int, e2e: npm run e2e } }',
+    '',
+  ].join('\n');
+  assert.deepEqual(scopeFaultLines(tail, ['unit', 'int']), []);
+  // A scope that no test box uses is not needed.
+  assert.deepEqual(scopeFaultLines(tail, []), []);
 });

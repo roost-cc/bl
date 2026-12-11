@@ -337,6 +337,56 @@ test('bl-next exits 1 on two entry options with one dest, at the second, and run
   assert.equal(stdout, '');
 });
 
+test('bl-next exits 1 when a repo.test definition misses a scope that a test box uses, and runs no command', async () => {
+  const backlog = (/** @type {string} */ jsTests) =>
+    [
+      'color_scheme: mocha',
+      'language: en',
+      'repos:',
+      '  r:',
+      '    path: ../r',
+      '    deployable: false',
+      '    plugin_registry:',
+      '      stages:',
+      ...['pre-checkout', 'post-checkout', 'pre-agent', 'regenerate', 'cleanup', 'format', 'lint', 'change'].map(
+        (stage) => `        repo.${stage}: none`,
+      ),
+      '        repo.test: [go-tests, js-tests]',
+      'plugin_registry:',
+      '  stages:',
+      '    go-tests: { test: { unit: go test ./..., int: none } }',
+      `    js-tests: { test: ${jsTests} }`,
+      '',
+    ].join('\n');
+  const files = {
+    'backlog/backlog.yaml': backlog('{ int: npm run test:int }'),
+    'backlog/config/commands.yaml': FIXTURE_COMMANDS,
+    ...STORY_ITEM,
+    'backlog/config/flows/story.yaml': [
+      'flows:',
+      '  story:',
+      '    steps:',
+      '      test_unit: { use: test, with: { scope: unit }, success: test_int, failure: stop }',
+      '      test_int: { use: test, with: { scope: int }, success: stop, failure: stop }',
+      '',
+    ].join('\n'),
+  };
+  const { status, stdout, stderr } = await runBlNext(files, { bin: WITH_FIXTURE_OPS, argv: ['story', 'S-1'] });
+  assert.equal(
+    stderr,
+    `backlog.yaml: /plugin_registry/stages/js-tests/test/unit: test: stage 'repo.test' has no command for the scope 'unit' in 'js-tests'\n${DOES_NOT_LOAD}`,
+  );
+  assert.equal(status, 1);
+  assert.equal(stdout, '');
+  // With unit: none in js-tests, the same command runs.
+  const fixed = await runBlNext(
+    { ...files, 'backlog/backlog.yaml': backlog('{ unit: none, int: npm run test:int }') },
+    { bin: WITH_FIXTURE_OPS, argv: ['story', 'S-1'] },
+  );
+  assert.equal(fixed.stderr, '');
+  assert.equal(fixed.status, 0);
+});
+
 test('bl-next exits 1 on a flow set with a missing arrow, with the fault on stderr, and runs no command', async () => {
   const files = {
     'backlog/backlog.yaml': BACKLOG,
@@ -857,7 +907,7 @@ test("the op context's catalogue holds the code steps and each shop step as step
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line).id),
-    ['work', 'run_task_list', 'steps.tag_release', 'steps.plain'],
+    ['work', 'run_task_list', 'test', 'steps.tag_release', 'steps.plain'],
   );
 });
 
