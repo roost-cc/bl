@@ -54,14 +54,15 @@ export function forkCopy() {
 /**
  * The words of `before` that `after` does not hold, as many times as each is
  * short: the multiset difference of their whitespace-separated words, with
- * heading marks (`#`, `##`, …) left out. The migration keeps every word of an
- * item's body (D-765), so for each item this is empty.
+ * heading marks (`#`, `##`, … and a setext heading's `===` or `---`
+ * underline) left out. The migration keeps every word of an item's body
+ * (D-765), so for each item this is empty.
  * @param {string} before  today's item body
  * @param {string} after  its new `index.md`
  * @returns {string[]}
  */
 export function missingWords(before, after) {
-  const words = (/** @type {string} */ text) => text.split(/\s+/).filter((w) => w !== '' && !/^#+$/.test(w));
+  const words = (/** @type {string} */ text) => text.split(/\s+/).filter((w) => w !== '' && !/^(#+|=+|-+)$/.test(w));
   /** @type {Map<string, number>} */
   const have = new Map();
   for (const word of words(after)) have.set(word, (have.get(word) ?? 0) + 1);

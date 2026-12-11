@@ -15,6 +15,8 @@
  *    the end of the destination section: `## Notes` when the type defines
  *    it, else the type's first required section (a component's Boundary, an
  *    epic's Outcome, a theme's Overview). Its own headings go one level down.
+ *    A setext heading (`Title` over `---`) that moves becomes an ATX heading
+ *    (`### Title`) with the same text.
  * 4. The text between the level-1 heading and the first section is a task's
  *    `## Why`, before the text of a Why that exists; in any other type it is a
  *    `### Introduction` subsection, placed as in 3.
@@ -45,8 +47,8 @@ const NOTES = 'Notes';
 
 /**
  * The item document `text` brought in line with `definition`. Throws when the
- * document has no level-1 heading, when a heading to move is a setext
- * heading, or when the result still fails `checkDocument`.
+ * document has no level-1 heading, or when the result still fails
+ * `checkDocument`.
  * @param {string} text  the item's `index.md`, with its level-1 heading first
  * @param {{ sections?: Array<{ name: string, required?: boolean, initial?: string }> }} definition
  * @param {SectionItem} item
@@ -77,8 +79,8 @@ export function migrateSections(text, definition, item) {
       kept.set(section.name, section);
       continue;
     }
-    if (text[section.heading.start] !== '#') throw new Error(`the setext heading "${section.name}": no rule moves it`);
-    const heading = `#${text.slice(section.heading.start, section.heading.end)}`;
+    const node = parsed.nodes.find((n) => n.position.start.offset === section.heading.start);
+    const heading = movedHeading(text, node, 3);
     const content = movedDown(text, section.content, section.nodes, 3);
     moved.push(content === '' ? heading : `${heading}\n\n${content}`);
   }
@@ -145,13 +147,30 @@ function movedDown(text, range, nodes, level) {
   for (const node of nodes) {
     const { offset } = node.position.start;
     if (node.type !== 'heading' || offset < range.start || node.position.end.offset > range.end) continue;
-    if (!text.startsWith('#'.repeat(node.depth), offset)) {
-      throw new Error(`the setext heading "${text.slice(offset, node.position.end.offset)}": no rule moves it`);
-    }
-    out += `${text.slice(at, offset)}${'#'.repeat(Math.min(6, Math.max(node.depth + 1, level + 1)))}`;
-    at = offset + node.depth;
+    out += `${text.slice(at, offset)}${movedHeading(text, node, Math.min(6, Math.max(node.depth + 1, level + 1)))}`;
+    at = node.position.end.offset;
   }
   return contentText(out + text.slice(at, range.end));
+}
+
+/**
+ * The heading `node` at `depth`: an ATX heading (`## Title`) keeps its text
+ * after the `#`s; a setext heading (`Title` over `---`) becomes an ATX heading
+ * with its text, the lines of a heading of several lines joined by a space.
+ * @param {string} text
+ * @param {any} node  an mdast heading
+ * @param {number} depth
+ */
+function movedHeading(text, node, depth) {
+  const start = node.position.start.offset;
+  if (text.startsWith('#'.repeat(node.depth), start)) {
+    return `${'#'.repeat(depth)}${text.slice(start + node.depth, node.position.end.offset)}`;
+  }
+  const inline = text.slice(node.children[0].position.start.offset, node.children.at(-1).position.end.offset);
+  return `${'#'.repeat(depth)} ${inline
+    .split('\n')
+    .map((line) => line.trim())
+    .join(' ')}`;
 }
 
 /** A list of today's frontmatter (`["a", "b"]`, or one string) as its entries. */

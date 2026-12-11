@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'fs';
 import { parse } from 'yaml';
+import { missingWords } from '../test/helpers/backlog-fork.js';
 import { migrateSections, NOT_RECORDED } from './sections.js';
 
 /** The seed's item definition of `type`. */
@@ -269,9 +270,47 @@ test("an epic's unknown section goes to the end of its Outcome", () => {
   );
 });
 
-test('a setext heading to move stops the migration, naming it', () => {
-  assert.throws(
-    () => migrate('story', '# S-1 · X\n\nProblem\n-------\n\nIt fails.\n'),
-    /the setext heading "Problem": no rule moves it/,
-  );
+test('sectionsMoveSetextHeadings: a setext heading moves as an ATX heading with its words', () => {
+  const MISSING = (name) => `## ${name}\n\n${NOT_RECORDED}`;
+  const empty = `${MISSING('Summary')}\n\n${MISSING('Acceptance Criteria')}`;
+  // Each place a setext heading can be, and the document the migration makes.
+  const CASES = [
+    [
+      'an unknown section',
+      '# S-1 · X\n\nProblem\n-------\n\nIt fails.\n',
+      `# S-1 · X\n\n${empty}\n\n## Notes\n\n### Problem\n\nIt fails.\n`,
+    ],
+    [
+      'a repeat of a defined section',
+      '# S-1 · X\n\n## Notes\n\nFirst.\n\nNotes\n-----\n\nSecond.\n',
+      `# S-1 · X\n\n${empty}\n\n## Notes\n\nFirst.\n\n### Notes\n\nSecond.\n`,
+    ],
+    [
+      'a heading inside a moved section',
+      '# S-1 · X\n\n## Problem\n\nDetail\n======\n\nText.\n',
+      `# S-1 · X\n\n${empty}\n\n## Notes\n\n### Problem\n\n#### Detail\n\nText.\n`,
+    ],
+    [
+      'a heading in the introduction',
+      '# S-1 · X\n\nIntro\n=====\n\nText.\n\n## Summary\n\nS.\n',
+      `# S-1 · X\n\n## Summary\n\nS.\n\n${MISSING('Acceptance Criteria')}\n\n## Notes\n\n### Introduction\n\n#### Intro\n\nText.\n`,
+    ],
+    [
+      'a heading of two lines',
+      '# S-1 · X\n\nTwo\nlines\n-------\n\nText.\n',
+      `# S-1 · X\n\n${empty}\n\n## Notes\n\n### Two lines\n\nText.\n`,
+    ],
+    [
+      'a defined section stays as it is',
+      '# S-1 · X\n\nSummary\n-------\n\nS.\n\nProblem\n-------\n\nP.\n',
+      `# S-1 · X\n\nSummary\n-------\n\nS.\n\n${MISSING('Acceptance Criteria')}\n\n## Notes\n\n### Problem\n\nP.\n`,
+    ],
+  ];
+  for (const [name, text, want] of CASES) {
+    const out = migrate('story', text);
+    assert.equal(out, want, name);
+    assert.deepEqual(missingWords(text, out), [], name);
+  }
+  const inLine = STORY_IN_LINE.replace('## Summary', 'Summary\n-------');
+  assert.equal(migrate('story', inLine), inLine, 'a document in line, in setext form, comes back byte for byte');
 });
