@@ -447,8 +447,11 @@ test('cleanup_preserves_paths_and_branches_changed_during_cleanup: what another 
     /** @type {string} */ tip,
     /** @type {string} */ branch,
   ) => {
-    // git's own exit (1 for a lookup that finds nothing) after the move, which must succeed.
-    const act = `{ ${real} "$@"; s=$?; ${real} -C ${JSON.stringify(dir)} update-ref refs/heads/${branch} ${tip} || exit $?; exit $s; }`;
+    // git's own exit (1 for a lookup that finds nothing) after the move. The move must succeed, unless cleanup
+    // holds the ref's lock (`deleteLocalBranch`): then the other caller's write fails, as it should.
+    const lock = JSON.stringify(join(dir, '.git', 'refs', 'heads', `${branch}.lock`));
+    const move = `${real} -C ${JSON.stringify(dir)} update-ref refs/heads/${branch} ${tip} || [ -e ${lock} ] || exit 1`;
+    const act = `{ ${real} "$@"; s=$?; ${move}; exit $s; }`;
     return gitBefore(command, ref === null ? act : `[ "$4" != ${ref} ] || ${act}`);
   };
   /**
