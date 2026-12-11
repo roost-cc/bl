@@ -49,12 +49,17 @@ import { startedItems } from './started.js';
  * @property {(path: string) => void} remove  a file or a whole tree
  * @property {(dir: string) => void} ensureDir
  * @property {(dir: string) => void} rmdir  an empty directory
+ * @property {(path: string) => void} record  a file that a child process wrote
  */
 
 /**
  * What a step gets.
  * @typedef {object} StepContext
  * @property {string} root  the backlog the step changes (in a dry run, the clone)
+ * @property {string} backlog  the backlog `bl-migrate` was started on: `root`,
+ *   except in a dry run. Its ignored files (`allowed-tools.local.json`) are
+ *   not in the clone.
+ * @property {boolean} dryRun  a step changes nothing outside `root` when true
  * @property {import('./old-items.js').OldItem[]} items  today's items, as they
  *   were before the first step
  * @property {MigrationOps} ops
@@ -185,7 +190,7 @@ async function applyAndCommit(root, steps, items, message) {
   process.prependListener('SIGTERM', onSignal);
   try {
     const { ops, paths } = recordingOps(root);
-    runSteps(root, steps, items, ops);
+    runSteps({ root, backlog: root, dryRun: false, items, ops }, steps);
     // Moved directories are named whole, so their files (renames) are staged.
     const named = [...paths].filter((p) => !p.startsWith('..'));
     const kept = named.filter((p) => !filesInside(p, named));
@@ -213,7 +218,7 @@ function dryRunChanges(root, steps, items) {
   try {
     const clone = join(tmp, 'backlog');
     gitOut(undefined, ['clone', '-q', root, clone], GIT_OPTIONS);
-    runSteps(clone, steps, items, recordingOps(clone).ops);
+    runSteps({ root: clone, backlog: root, dryRun: true, items, ops: recordingOps(clone).ops }, steps);
     // Staged, the changes read as the commit would hold them: a moved file is one rename.
     gitOut(clone, ['add', '-A']);
     return gitOut(clone, ['status', '--short']).split('\n').filter(Boolean);
@@ -222,11 +227,15 @@ function dryRunChanges(root, steps, items) {
   }
 }
 
-/** Run each step on `root`, in order; a failed step's error names it. */
-function runSteps(root, steps, items, ops) {
+/**
+ * Run each step with `ctx`, in order; a failed step's error names it.
+ * @param {StepContext} ctx
+ * @param {readonly MigrationStep[]} steps
+ */
+function runSteps(ctx, steps) {
   for (const step of steps) {
     try {
-      step.run({ root, items, ops });
+      step.run(ctx);
     } catch (e) {
       throw new Error(`step ${step.name}: ${/** @type {Error} */ (e).message}`, { cause: e });
     }
@@ -267,6 +276,9 @@ function recordingOps(root) {
       }
       rmSync(dir, { recursive: true });
       paths.add(rel(dir));
+    },
+    record(path) {
+      paths.add(rel(path));
     },
   };
   return { ops, paths };

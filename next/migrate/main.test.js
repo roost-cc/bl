@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { parseDocument } from 'yaml';
@@ -137,14 +137,12 @@ test(
 );
 
 test(
-  'after a real bl-migrate on a copy of the fork and bl-init roost, bl-validate reports no configuration fault',
+  'after a real bl-migrate on a copy of the fork, bl-validate reports no configuration fault',
   { skip: FORK_SKIP },
   () => {
     const { root } = forkCopy();
     finishStarted(root);
-    const r = blMigrate('--backlog', root);
-    assert.equal(r.status, 0, r.stderr);
-    const env = { ...process.env, HOME: mkTempDir('bl-migrate-home-') };
+    const env = { ...process.env, HOME: mkTempDir('bl-migrate-home-'), XDG_CONFIG_HOME: '' };
     const run = (/** @type {string} */ bin, /** @type {string[]} */ args) =>
       spawnSyncFiles(process.execPath, [fileURLToPath(new URL(`../bin/${bin}`, import.meta.url)), ...args], {
         cwd: root,
@@ -152,8 +150,24 @@ test(
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
       });
-    const init = run('bl-init', ['roost', root]);
-    assert.equal(init.status, 0, init.stderr);
+    const r = run('bl-migrate', ['--backlog', root]);
+    assert.equal(r.status, 0, r.stderr);
+    // The shop-files step (S-2093): the seed is in, and of the top-level files outside config/,
+    // only backlog.yaml, the dictionary's rename, roadmap.md and the deleted files changed.
+    assert.ok(existsSync(join(root, 'config/items/story.yaml')));
+    const changed = git(root, 'diff', '--name-status', '-M', 'HEAD~1', 'HEAD')
+      .split('\n')
+      .filter((line) => !/\t(config|graphs)\//.test(line) && !line.split('\t').at(-1).includes('/'));
+    assert.deepEqual(changed.sort(), [
+      'A\tbacklog.yaml',
+      'D\tallowed-tools.json',
+      'D\tbacklog.json',
+      'D\tflow.json',
+      'M\troadmap.md',
+      'R100\tcoding-dictionary.yaml\tdictionary.yaml',
+    ]);
+    assert.ok(git(root, 'diff', '--name-status', 'HEAD~1', 'HEAD').includes('D\tdocs/roost-dictionary.yaml'));
+    assert.doesNotMatch(readFileSync(join(root, 'roadmap.md'), 'utf8'), /^---\n/);
     // With a configuration fault, bl-validate gives only those, each naming its file; else the
     // item's own findings, each naming the item (the later steps of F-146 move the items).
     const id = oldItems(root).find((item) => item.type === 'story').id;
