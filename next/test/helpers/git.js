@@ -34,8 +34,10 @@ export function git(cwd, ...args) {
     encoding: 'utf8',
     env: { ...process.env, ...GIT_ENV },
     stdio: ['ignore', 'pipe', 'pipe'],
+    // The migration's commit on the fork changes over 10,000 paths: its diff is above the 1 MiB default.
+    maxBuffer: 256 * 1024 * 1024,
   });
-  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.error?.message ?? ''}${r.stderr}`);
   return r.stdout.trim();
 }
 

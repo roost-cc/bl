@@ -10,7 +10,7 @@
  * never read `plugin_registry` themselves.
  */
 
-import { attribute, stageKey } from '../config/check.js';
+import { attribute, REPO_STAGES, stageKey } from '../config/check.js';
 import { isMapping, pointerToken } from '../config/files.js';
 import { repoNames } from '../config/load.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
@@ -215,11 +215,6 @@ const SINGLE = new Set(
   Object.entries(BACKLOG_SCHEMA.$defs.Stages.properties)
     .filter(([, schema]) => schema.$ref === '#/$defs/Stage')
     .map(([stage]) => stage),
-);
-
-/** The repo stages: each named stage of the schema under `repo.`, which every repo resolves (F-205 D3). */
-export const REPO_STAGES = Object.freeze(
-  Object.keys(BACKLOG_SCHEMA.$defs.Stages.properties).filter((stage) => stage.startsWith('repo.')),
 );
 
 /**

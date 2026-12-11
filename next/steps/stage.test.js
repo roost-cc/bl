@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { stringify } from 'yaml';
-import { ConfigurationFaults, stageKey } from '../config/check.js';
+import { ConfigurationFaults, REPO_STAGES, stageKey } from '../config/check.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { record } from '../store/record.js';
 import { fixture, load, rawFixture } from '../test/helpers/config-fixture.js';
@@ -18,7 +18,6 @@ import { mkTempDir } from '../test/helpers/tempdir.js';
 import { stderrOf } from '../test/helpers/streams.js';
 import { utopText } from '../test/helpers/utop-pattern.js';
 import {
-  REPO_STAGES,
   repoCommands,
   runBacklogStage,
   runStage,

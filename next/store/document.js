@@ -36,7 +36,10 @@ export const DOCUMENT = 'index.md';
  *   with a checkbox also has `checkRange`, the `Range` of its `[ ]` or `[x]`; every list item has
  *   `marker` (`sourceForms`), and a fenced code node has `fenced: true`
  *
- * @typedef {{ title: string|null, sections: Section[] }} ParsedDocument
+ * @typedef {object} ParsedDocument
+ * @property {string|null} title
+ * @property {Section[]} sections
+ * @property {any[]} nodes  the document's top-level mdast nodes, in file order
  */
 
 /**
@@ -136,7 +139,7 @@ export function parseDocument(text) {
     };
   });
 
-  return { title: titleNode ? toString(titleNode) : null, sections };
+  return { title: titleNode ? toString(titleNode) : null, sections, nodes: top };
 }
 
 /**

@@ -41,7 +41,12 @@ test('parseDocument gives the title and each section with its ranges and text', 
 });
 
 test('parseDocument reads a document with no title and no sections', () => {
-  assert.deepEqual(parseDocument('Just text.\n'), { title: null, sections: [] });
+  const parsed = parseDocument('Just text.\n');
+  assert.deepEqual({ title: parsed.title, sections: parsed.sections }, { title: null, sections: [] });
+  assert.deepEqual(
+    parsed.nodes.map((n) => n.type),
+    ['paragraph'],
+  );
 });
 
 test("parseDocument numbers a section's checkboxes in file order, nested ones included", () => {

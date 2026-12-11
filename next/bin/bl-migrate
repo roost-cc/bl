@@ -1,0 +1,12 @@
+#!/usr/bin/env node
+/**
+ * bl-migrate — convert a backlog of today's `bl` to the new store, in one
+ * commit (F-146 D1). F-223 deletes it, with `next/migrate/`, after the real run.
+ *
+ * It calls `migrate` of `migrate/main.js`: `bin/` imports `commands/` and,
+ * for this one entry point, `migrate/` (F-146 D1).
+ */
+
+import { main } from '../migrate/main.js';
+
+process.exitCode = await main();

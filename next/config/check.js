@@ -98,6 +98,13 @@ function errorPath(error) {
 const STAGE_NAMES = Object.keys(BACKLOG_SCHEMA.$defs.Stages.properties);
 
 /**
+ * The repo stages: each named stage of the schema under `repo.`, which every
+ * repo resolves (F-205 D3). It lives here, not in `steps/stage.js`, so that
+ * the migration (`migrate/`), which may not import the steps, reads it too.
+ */
+export const REPO_STAGES = Object.freeze(STAGE_NAMES.filter((stage) => stage.startsWith('repo.')));
+
+/**
  * A stage's command key: its name after the first `.` (F-205 D1), for example
  * `test` for `repo.test` and `format` for `backlog.format`. It lives here, not
  * in `steps/stage.js`, so that this module needs no import of the steps.

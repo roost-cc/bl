@@ -1,6 +1,6 @@
 /**
- * `addOperatorEntries` of `next/config/operator-file.js` (F-157 D4) on a
- * temporary operator directory.
+ * `addOperatorEntries` (F-157 D4) and `createOperatorFile` (F-146 D4) of
+ * `next/config/operator-file.js` on a temporary operator directory.
  */
 
 import { test } from 'node:test';
@@ -22,7 +22,7 @@ import { join } from 'path';
 import { parse } from 'yaml';
 import { _hooks } from '../lib/atomic-write.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { addOperatorEntries } from './operator-file.js';
+import { addOperatorEntries, createOperatorFile } from './operator-file.js';
 
 const KEPT = [
   '# My agent permissions.',
@@ -201,4 +201,16 @@ test('addOperatorEntries writes nothing when the result fails the schema, or the
   await assert.rejects(addOperatorEntries(dir, 'flows', 'allow', ['x']), {
     message: 'no configuration kind with an operator file: flows',
   });
+});
+
+test('createOperatorFile makes the file and its directory, and never replaces a file or writes a fault', () => {
+  const dir = join(mkTempDir('bl-operator-'), 'bl');
+  const path = createOperatorFile(dir, 'permissions', KEPT);
+  assert.equal(path, join(dir, 'permissions.yaml'));
+  assert.equal(readFileSync(path, 'utf8'), KEPT);
+  assert.throws(() => createOperatorFile(dir, 'permissions', 'allow: {}\n'), { code: 'EEXIST' });
+  assert.equal(readFileSync(path, 'utf8'), KEPT);
+  const other = mkTempDir('bl-operator-');
+  assert.throws(() => createOperatorFile(other, 'permissions', 'allow:\n  x: 1\n'), /permissions\.yaml/);
+  assert.equal(existsSync(join(other, 'permissions.yaml')), false);
 });

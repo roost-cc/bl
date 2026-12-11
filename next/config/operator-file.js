@@ -9,12 +9,14 @@
  * never change the file at the same time and both additions stay. The write
  * replaces the file in one step (`atomicWriteFile`), so a failed write keeps
  * the file as it was, and a file that another program (an editor) changed
- * after the read is read again, so its change stays.
+ * after the read is read again, so its change stays. `bl-migrate` makes the
+ * operator's `permissions.yaml` from today's `allowed-tools.local.json` with
+ * `createOperatorFile` (F-146 D4).
  */
 
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync } from 'fs';
 import { basename, join } from 'path';
-import { Document, isMap, parseDocument } from 'yaml';
+import { Document, isMap, parse, parseDocument } from 'yaml';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { LOCK_DIR } from '../lib/lock.js';
 import { withFileLock } from '../lib/lock-wait.js';
@@ -48,13 +50,9 @@ const WRITE_ATTEMPTS = 5;
  *   failed write; the file keeps what it was
  */
 export async function addOperatorEntries(operatorDir, kind, key, names) {
-  const found = KINDS.find((k) => k.name === kind && k.operator !== undefined && !k.operator.endsWith('/'));
-  if (found === undefined) throw new Error(`no configuration kind with an operator file: ${kind}`);
-  const path = join(operatorDir, /** @type {string} */ (found.operator));
-  const faultsOf = (/** @type {import('./files.js').Fault[]} */ faults) =>
-    new Error(faults.map((fault) => lineOf({ ...fault, file: path })).join('\n'));
+  const { file, path, faultsOf, check } = operatorFile(operatorDir, kind);
   const lock = join(operatorDir, LOCK_DIR, `${basename(path)}.lock`);
-  return await withFileLock(lock, `the operator's ${found.operator}`, () => {
+  return await withFileLock(lock, `the operator's ${file}`, () => {
     for (let attempt = 1; ; attempt += 1) {
       const before = existsSync(path) ? readFileSync(path, 'utf8') : null;
       if (before !== null) {
@@ -67,8 +65,7 @@ export async function addOperatorEntries(operatorDir, kind, key, names) {
         throw faultsOf([{ file: path, path: `/${key}`, rule: 'type', message: 'must be a mapping to add entries to' }]);
       }
       for (const name of names) doc.setIn([key, name], true);
-      const faults = checkValue(found.schema, applyLayers([{ file: path, pointer: '', patch: doc.toJS() }]));
-      if (faults.length > 0) throw faultsOf(faults);
+      check(doc.toJS());
       try {
         // A missing file is made only if nobody made it meanwhile (`exclusive`); an existing one is
         // replaced only if it still holds `before` (`unchanged`).
@@ -81,4 +78,44 @@ export async function addOperatorEntries(operatorDir, kind, key, names) {
       }
     }
   });
+}
+
+/**
+ * Make the operator file of the kind `kind` with `text`, which must hold to
+ * the kind's schema as a layer of its own. The file must not exist: a file
+ * that exists, also one made meanwhile, stays as it is, and the call fails
+ * with EEXIST (`atomicWriteFile`'s `exclusive`). It makes `operatorDir` when
+ * it is missing.
+ * @param {string} operatorDir
+ * @param {string} kind  the name of a kind with an operator file, for example `permissions`
+ * @param {string} text  YAML
+ * @returns {string} the path of the file
+ * @throws {Error} one line per fault of `text`, or the error of a failed write
+ */
+export function createOperatorFile(operatorDir, kind, text) {
+  const { path, check } = operatorFile(operatorDir, kind);
+  check(parse(text));
+  mkdirSync(operatorDir, { recursive: true });
+  atomicWriteFile(operatorDir, path, text, { exclusive: true });
+  return path;
+}
+
+/**
+ * The operator file of the kind `kind` in `operatorDir`: its name, its path, the error
+ * of a list of faults, and `check`, which throws that error when a value does
+ * not hold to the kind's schema as a layer of its own.
+ * @param {string} operatorDir
+ * @param {string} kind
+ */
+export function operatorFile(operatorDir, kind) {
+  const found = KINDS.find((k) => k.name === kind && k.operator !== undefined && !k.operator.endsWith('/'));
+  if (found === undefined) throw new Error(`no configuration kind with an operator file: ${kind}`);
+  const path = join(operatorDir, /** @type {string} */ (found.operator));
+  const faultsOf = (/** @type {import('./files.js').Fault[]} */ faults) =>
+    new Error(faults.map((fault) => lineOf({ ...fault, file: path })).join('\n'));
+  const check = (/** @type {unknown} */ value) => {
+    const faults = checkValue(found.schema, applyLayers([{ file: path, pointer: '', patch: value }]));
+    if (faults.length > 0) throw faultsOf(faults);
+  };
+  return { file: /** @type {string} */ (found.operator), path, faultsOf, check };
 }
