@@ -15,7 +15,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { spawnSyncFiles } from './child-stdio.js';
@@ -79,6 +79,13 @@ function shim(name, body) {
   return { dir, path };
 }
 
+/**
+ * A `git` shim that ends itself with `signal`. It answers `git rev-parse`
+ * (the `--local-env-vars` probe that `git()` runs before its first call with
+ * a cwd) with nothing, so only the call under test is ended.
+ */
+const killingGit = (signal) => shim('git', `[ "$1" = rev-parse ] && exit 0\nkill -${signal} $$`);
+
 // (a) Each entry point returns the spawnSync result shape.
 test('runChild returns the status, stdout and stderr of an argv command', () => {
   const r = runChild('sh', ['-c', 'echo out; echo err >&2; exit 3'], { encoding: 'utf8' });
@@ -113,6 +120,45 @@ test('git does not search above a BL_CEILING_DIRECTORIES or GIT_CEILING_DIRECTOR
   assert.equal(found({ BL_CEILING_DIRECTORIES: mid }), 128);
   assert.equal(found({ GIT_CEILING_DIRECTORIES: mid, BL_CEILING_DIRECTORIES: other }), 128);
   assert.equal(found({ GIT_CEILING_DIRECTORIES: other, BL_CEILING_DIRECTORIES: mid }), 128);
+});
+
+// F-221 D2: an inherited repository variable (as git exports GIT_DIR to a
+// hook) does not select another repository over the cwd that a call names.
+// A variable that the caller sets to another value still reaches git.
+test('git_ignores_inherited_repo_vars_when_cwd_is_given', (t) => {
+  const cwd = realpathSync(mkTempDir('bl-child-repovars-'));
+  const other = realpathSync(mkTempDir('bl-child-repovars-other-'));
+  assert.equal(git(cwd, ['init', '-q']).status, 0);
+  assert.equal(git(other, ['init', '-q']).status, 0);
+  writeFileSync(join(cwd, 'a.md'), 'a\n');
+  const inherited = {
+    GIT_DIR: join(other, '.git'),
+    GIT_WORK_TREE: other,
+    GIT_COMMON_DIR: join(other, '.git'),
+    GIT_INDEX_FILE: join(other, '.git', 'index'),
+  };
+  const saved = Object.fromEntries(Object.keys(inherited).map((name) => [name, process.env[name]]));
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  Object.assign(process.env, inherited);
+
+  const top = git(cwd, ['rev-parse', '--show-toplevel']);
+  assert.equal(top.status, 0, top.stderr);
+  assert.equal(top.stdout, `${cwd}\n`);
+
+  const env = { ...process.env, GIT_INDEX_FILE: join(mkTempDir('bl-child-repovars-index-'), 'index') };
+  const added = git(cwd, ['add', 'a.md'], { env });
+  assert.equal(added.status, 0, added.stderr);
+  assert.equal(git(cwd, ['ls-files'], { env }).stdout, 'a.md\n');
+  assert.equal(git(cwd, ['ls-files']).stdout, '');
+
+  const inheritedDir = git(undefined, ['rev-parse', '--git-dir']);
+  assert.equal(inheritedDir.status, 0, inheritedDir.stderr);
+  assert.equal(inheritedDir.stdout, `${join(other, '.git')}\n`);
 });
 
 // F-124 D2: gitOut, for a git command that must succeed.
@@ -153,7 +199,7 @@ test("gitOut with a stdio that does not capture stdout returns ''", () => {
 });
 
 test('gitOut raises the SIGINT that ends git: bl exits 130', () => {
-  const { dir } = shim('git', 'kill -INT $$');
+  const { dir } = killingGit('INT');
   const r = runScript(`gitOut(process.cwd(), ['status', '--short']);`, {
     env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
   });
@@ -230,7 +276,7 @@ test('a signal that is not an interrupt returns to the caller', () => {
 
 // (c) git with a self-killing shim first on PATH.
 test('git raises the SIGTERM that ends it: bl exits 143', () => {
-  const { dir } = shim('git', 'kill -TERM $$');
+  const { dir } = killingGit('TERM');
   const r = runScript(`git(process.cwd(), ['status', '--short']);`, {
     env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
   });
@@ -264,7 +310,7 @@ test('the D2 line is one line when the child name holds a control character', ()
   const blDir = mkTempDir('bl-child-bl-');
   const entry = join(blDir, 'bl.js');
   writeFileSync(entry, 'process.exit(130);\n');
-  const { dir } = shim('git', 'kill -INT $$');
+  const { dir } = killingGit('INT');
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
   const rows = [
     ['runCommandLine', `runCommandLine('exit 130\\nprintf after');`, 'exit 130\\nprintf after'],
@@ -373,7 +419,7 @@ test('a D2 line that cannot be written still raises or keeps the interrupt, and 
   const blDir = mkTempDir('bl-child-bl-');
   const entry = join(blDir, 'bl.js');
   writeFileSync(entry, 'process.exit(143);\n');
-  const { dir } = shim('git', 'kill -TERM $$');
+  const { dir } = killingGit('TERM');
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
   const rows = [
     ['runChild', `runChild('sh', ['-c', 'kill -TERM $$']);`],

@@ -15,7 +15,8 @@
  *   says otherwise. It sets `cwd`, not `git -C`, so the argv stays what the
  *   tests' git shims match. It adds the `BL_CEILING_DIRECTORIES` entries to
  *   the child's `GIT_CEILING_DIRECTORIES` (S-1560), so git's search for a
- *   repository stops where bl's walk for a backlog stops.
+ *   repository stops where bl's walk for a backlog stops. When `cwd` is given,
+ *   it drops the git repository variables that `bl` inherited (F-221 D2).
  *
  * The fifth entry point, `runLongChild(command, args, opts)`, starts a long
  * child (a headless agent session, a test-gate command: F-128 D3). It runs
@@ -226,23 +227,51 @@ export function runBl(entry, args = [], opts = {}) {
 /**
  * Run `git …args` in `cwd`: utf8 output, stdin ignored, stdout and stderr
  * captured, unless `opts` says otherwise. It is recorded only when its form
- * changes state (`recordsGit`) and `opts.record` is not `false`.
- * @param {string | undefined} cwd  undefined runs it in `process.cwd()`
+ * changes state (`recordsGit`) and `opts.record` is not `false`. When `cwd`
+ * is given, the git repository variables that `bl` inherited do not reach
+ * the child (`withoutRepoVars`, F-221 D2), so git acts on `cwd`'s repository.
+ * @param {string | undefined} cwd  undefined runs it in `process.cwd()` with
+ *   the inherited repository variables
  * @param {readonly string[]} args
  * @param {ChildOptions} [opts]
  * @returns {import('child_process').SpawnSyncReturns<string>}
  */
 export function git(cwd, args, opts = {}) {
+  const env = opts.env ?? process.env;
   return /** @type {import('child_process').SpawnSyncReturns<string>} */ (
     runChild('git', args, {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       ...opts,
-      env: withGitCeiling(opts.env ?? process.env),
+      env: withGitCeiling(cwd === undefined ? env : withoutRepoVars(env)),
       cwd,
       record: opts.record !== false && recordsGit(args),
     })
   );
+}
+
+/** @type {string[]|undefined} git's repository variables, read once by `withoutRepoVars`. */
+let repoVars;
+
+/**
+ * `env` without each of git's repository variables (`git rev-parse
+ * --local-env-vars`: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`,
+ * `GIT_INDEX_FILE`, …) whose value is the one `bl` inherited (`process.env`).
+ * An inherited one, such as the `GIT_DIR` that git exports to a hook, selects
+ * its repository over the directory that a git command runs in. A variable
+ * that the caller set to another value stays: it is the caller's choice, such
+ * as a temporary index in `GIT_INDEX_FILE` (F-221 D2).
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {NodeJS.ProcessEnv}
+ */
+function withoutRepoVars(env) {
+  if (repoVars === undefined) {
+    const r = git(undefined, ['rev-parse', '--local-env-vars']);
+    repoVars = r.error || r.status !== 0 ? [] : String(r.stdout).split('\n').filter(Boolean);
+  }
+  const out = { ...env };
+  for (const name of repoVars) if (out[name] === process.env[name]) delete out[name];
+  return out;
 }
 
 /**
