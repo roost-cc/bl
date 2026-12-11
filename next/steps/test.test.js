@@ -103,6 +103,30 @@ test('a scope with no command is a crash that names the repo and the scope; a mi
   await assert.rejects(runTest(b, 'gone'), /^Error: plugin `no-such-tool-for-bl-test` exited 127 \(exit 127\)/);
 });
 
+// S-2090 review round 1: the run path over a shared list (namedStageDefinitions) and over repo.test: none.
+test('test_run_resolves_shared_definitions_and_none', async () => {
+  const log = (/** @type {string} */ name) => `'echo ${name} {{repo}} >> ../../../tests'`;
+  const b = await prepareBacklog({
+    repos: ['web', 'api'],
+    stages: [
+      'repo.test: [first, second, third]',
+      `first: { test: { unit: ${log('first')}, int: none } }`,
+      'second: { test: { unit: none } }',
+      `third: { test: { unit: ${log('third')}, int: ${log('third')} } }`,
+    ],
+    repoStages: { api: ['repo.test: none'] },
+  });
+  await prepare.run(b.stepOf(b.id, 'prepare'), null);
+  // The definitions run in list order; second's none runs nothing; api's repo.test: none runs nothing.
+  assert.deepEqual(await runTest(b, 'unit'), { result: 'success', blocks: [] });
+  assert.deepEqual(testLog(b), ['first web', 'third web']);
+  // A later definition that misses the scope is a crash that names it, before third runs.
+  await assert.rejects(runTest(b, 'int'), {
+    message: "repo 'web' stage 'repo.test' has no command for the scope 'int' in 'second'",
+  });
+  assert.deepEqual(testLog(b), ['first web', 'third web']);
+});
+
 test('test on an item with no repo contexts gives success and runs nothing', async () => {
   const b = await prepareBacklog({ story: [] });
   assert.deepEqual(await runTest(b, 'unit', []), { result: 'success', blocks: [] });
