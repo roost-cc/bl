@@ -190,7 +190,7 @@ test('itemsRejectUnmappedFieldsByType: a field of another type, or a tokens_* fi
     ['approved', ['feature']],
     ['epic', ['feature']],
     ['theme', ['feature', 'epic']],
-    ['status', ['story', 'feature']],
+    ['status', ['story', 'feature', 'task']],
     ['completed', ['story', 'feature', 'batch']],
     ['commit', ['story', 'feature', 'batch']],
     ['review_rounds_max', ['story', 'feature', 'batch']],
@@ -200,6 +200,7 @@ test('itemsRejectUnmappedFieldsByType: a field of another type, or a tokens_* fi
     ['plugins', ['story', 'feature', 'batch', 'component']],
     ['plugins-test', ['story', 'feature', 'batch', 'component']],
     ['update_pr', ['story']],
+    ['review', ['story']],
   ];
   for (const [field, types] of CASES) {
     for (const type of TYPES) {
@@ -220,6 +221,24 @@ test('itemsRejectUnmappedFieldsByType: a field of another type, or a tokens_* fi
   });
   assert.throws(() => runStep(t, root), /stories\/S1-x\/index\.md: no migration rule names the field brief of a story/);
   assert.ok(existsSync(join(root, 'stories/S1-x/index.md')));
+  // A refused field stops the step and names what to do first; it has no rule that reads it.
+  const refusing = backlog(t, {
+    'stories/S1-x/index.md': file(['story_id: S-1', 'title: X', 'points: 1', 'depends_on: [S-2]'], '\n# X\n'),
+  });
+  assert.throws(
+    () => runStep(t, refusing),
+    /stories\/S1-x\/index\.md: the migration refuses depends_on: move it into blockers\.json with today's scripts\/migrate-depends-on\.js, then rerun/,
+  );
+  assert.ok(existsSync(join(refusing, 'stories/S1-x/index.md')));
+  const story = {
+    type: 'story',
+    id: 'S-1',
+    path: 'x',
+    frontmatter: { story_id: 'S-1', depends_on: [] },
+    body: '',
+    status: null,
+  };
+  assert.deepEqual(unmappedFields(story), ['depends_on']);
 });
 
 test('documentText keeps an H1 and adds one from the title when there is none', () => {

@@ -24,7 +24,10 @@
  *
  * A frontmatter field that no rule here or in a later step names for the
  * item's type stops the step (`unmappedFields`), so the migration never drops
- * a field nobody looked at.
+ * a field nobody looked at. A field of `REFUSED` stops it too, and names what
+ * to do first. `test/unit/migration-fields.test.js` checks that each field
+ * today's `bl validate` allows has a rule (`FIELDS`, `DROPPED` or `REFUSED`),
+ * and that `FIELDS` names no other field: next/ may not import src/.
  */
 
 import { dirname, join } from 'path';
@@ -64,7 +67,7 @@ const WORK = Object.freeze([
  * `paths`, `repos` and `brief` are the sections step's (Decision A4). A field
  * of another type has no rule for this one.
  */
-const FIELDS = Object.freeze({
+export const FIELDS = Object.freeze({
   story: new Set([
     ...WORK,
     'component',
@@ -83,18 +86,36 @@ const FIELDS = Object.freeze({
   epic: new Set(['title', 'theme']),
   component: new Set(['title', 'repo', 'home', 'paths']),
   theme: new Set(['title', 'repos', 'brief']),
-  task: new Set(['title', 'unit', 'owner', 'transitions', 'added', 'done', 'note']),
+  task: new Set(['title', 'unit', 'owner', 'status', 'transitions', 'added', 'done', 'note']),
 });
 
 /** `plugins` and `plugins-<stage>`, which go (migration.md). */
 const PLUGINS = /^plugins(-.+)?$/;
 
-/** The field families each type drops: `plugins`, and a story's `update_*`, removed with `bl updates`. */
-const DROPPED = Object.freeze({
-  story: /^(plugins(-.+)?|update_.+)$/,
+/**
+ * The field families each type drops: `plugins`; a story's `update_*`,
+ * removed with `bl updates`; and a story's `review`, the opt-in of a story
+ * that a `plugins-implement` script implements to `bl review` (F-71 D3), which
+ * goes with the plugins.
+ */
+export const DROPPED = Object.freeze({
+  story: /^(plugins(-.+)?|update_.+|review)$/,
   feature: PLUGINS,
   batch: PLUGINS,
   component: PLUGINS,
+});
+
+/**
+ * Today's fields that the migration refuses, each with what to do before a
+ * rerun. A story's `depends_on` is the old form of its holds and orders:
+ * today's `scripts/migrate-depends-on.js` moves it into `blockers.json`, which
+ * the graphs step converts (F-111 D5).
+ * @type {Readonly<Record<string, Readonly<Record<string, string>>>>}
+ */
+export const REFUSED = Object.freeze({
+  story: Object.freeze({
+    depends_on: "move it into blockers.json with today's scripts/migrate-depends-on.js, then rerun",
+  }),
 });
 
 /**
@@ -165,6 +186,9 @@ export const ITEMS = Object.freeze({
   name: 'items',
   run({ root, items, ops }) {
     for (const item of items) {
+      for (const [field, todo] of Object.entries(REFUSED[item.type] ?? {})) {
+        if (field in item.frontmatter) throw new Error(`${item.path}: the migration refuses ${field}: ${todo}`);
+      }
       const unknown = unmappedFields(item);
       if (unknown.length > 0) {
         throw new Error(`${item.path}: no migration rule names the field ${unknown.join(', ')} of a ${item.type}`);
