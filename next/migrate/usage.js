@@ -18,10 +18,15 @@
  */
 
 import { checkUsageEntry } from '../store/jsonl.js';
+import USAGE_ENTRY_SCHEMA from '../store/schemas/usage-entry.schema.json' with { type: 'json' };
 import { dayStart, wholeNumber } from './old-items.js';
 
-/** The token counts of a usage entry (`usage-entry.schema.json`). */
-const KINDS = Object.freeze(['input', 'output', 'cache_creation', 'cache_read']);
+/** The token counts of a usage entry: each property of the schema that is a `Tokens` count. */
+const KINDS = Object.freeze(
+  Object.entries(USAGE_ENTRY_SCHEMA.properties)
+    .filter(([, property]) => /** @type {{ $ref?: string }} */ (property).$ref === '#/$defs/Tokens')
+    .map(([kind]) => kind),
+);
 
 /** The step of the entry for the tokens before the migration that no step covers. */
 export const BEFORE = 'before-migration';
