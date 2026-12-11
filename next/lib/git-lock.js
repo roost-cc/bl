@@ -8,7 +8,10 @@
  * says so. `lockGitFile(file)` makes the lock the same way, so a check and the
  * change that follows it act on one state of the file. The index reset after
  * a store commit (`store/commit.js`) and the removal of a deleted branch's
- * configuration (`steps/worktrees.js`) use it.
+ * configuration (`steps/worktrees.js`) use it. That removal also holds the
+ * lock of the branch's ref (`refs/heads/<branch>.lock`, as git's files
+ * backend takes it), so no other caller makes the branch while bl checks
+ * that it is not there and removes its configuration.
  *
  * A `bl` that is killed while it holds the lock leaves `<file>.lock`, as a
  * killed git does. git then refuses to write `<file>` and names the lock.
@@ -27,7 +30,8 @@ import { tryWarn } from './stderr.js';
  *   and makes the copy as a new file. No copy is made of a file that is not
  *   there, so git starts the copy empty. Throws when a part fails, and the
  *   file then stays as it was.
- * @property {() => void} release  remove the lock and a copy that is left.
+ * @property {() => void} release  remove the lock and, after a `replace`, a
+ *   copy that is left.
  *   It never throws: a lock that it cannot remove is a warning that names it.
  */
 
@@ -46,8 +50,12 @@ export function lockGitFile(file) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
     throw new Error(`another git process holds ${lock}; if no git process runs, remove that file`);
   }
+  // A lock taken only to keep other writers out (a branch ref's) makes no copy, so `release` removes none:
+  // `<ref>.bl-new` can be another branch.
+  let replaced = false;
   return {
     replace(edit) {
+      replaced = true;
       // A copy that a killed bl left may be a link to another file: remove it, and make the copy new.
       rmSync(copy, { force: true });
       if (existsSync(file)) copyFileSync(file, copy, constants.COPYFILE_EXCL);
@@ -55,7 +63,7 @@ export function lockGitFile(file) {
       renameSync(copy, file);
     },
     release() {
-      for (const path of [copy, lock]) {
+      for (const path of replaced ? [copy, lock] : [lock]) {
         try {
           rmSync(path, { force: true });
         } catch (error) {

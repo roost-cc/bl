@@ -376,52 +376,67 @@ test('local_tip_distinguishes_dangling_ref_from_absence: only a missing ref is n
 
 test('branch_recreation_keeps_new_configuration: a branch delete removes no configuration of a later branch (F-221)', () => {
   const real = JSON.stringify(REAL_GIT);
-  /** The shell line of another writer that makes the branch `demo` again with its own upstream. */
-  const writer = (/** @type {string} */ failed) =>
-    `${real} update-ref refs/heads/demo HEAD; ${real} config branch.demo.remote new-origin 2>/dev/null || : > ${JSON.stringify(failed)}`;
   /**
-   * [name, whether the branch is there at the lookup, when the writer acts: before the delete, or as a git
+   * The shell line of another writer that makes the branch `name` again, then gives it its own upstream; each
+   * write that fails makes its marker file.
+   */
+  const writer = (/** @type {string} */ name, /** @type {{ ref: string, config: string }} */ failed) =>
+    `${real} update-ref refs/heads/${name} HEAD 2>/dev/null || : > ${JSON.stringify(failed.ref)}; ` +
+    `${real} config branch.${name}.remote new-origin 2>/dev/null || : > ${JSON.stringify(failed.config)}`;
+  /**
+   * [name, the branch, whether it is there at the lookup, when the writer acts: before the delete, or as a git
    * command whose arguments match the shell `case` pattern starts; null for no writer]
    */
   const CASES = [
-    ['branch_created_after_absent_lookup_keeps_its_configuration', false, 'before'],
-    ['the branch is made again after the delete', true, ['rev-parse', '*--git-path*']],
-    ['the branch is made again while bl lists the configuration', true, ['config', '*--name-only*']],
-    ['the branch is made again as bl removes the configuration', true, ['config', '*--remove-section*']],
+    ['branch_created_after_absent_lookup_keeps_its_configuration', 'demo', false, 'before'],
+    ['the branch is made again after the delete', 'demo', true, ['rev-parse', '*--git-path*']],
+    ['the branch is made again while bl lists the configuration', 'demo', true, ['config', '*--name-only*']],
+    ['branch_recreated_after_final_lookup_keeps_configuration', 'demo', true, ['config', '*--remove-section*']],
     [
       'the branch is made again as bl removes the configuration of a branch it found absent',
+      'demo',
       false,
       ['config', '*--remove-section*'],
     ],
-    ['no other writer', true, null],
+    ['the branch is made again as bl looks it up under the locks', 'demo', true, ['rev-parse', '*--verify*']],
+    ['no other writer', 'demo', true, null],
+    ['no other writer, a branch whose ref directory git removed with it', 'feat/demo', true, null],
   ];
-  for (const [name, there, when] of CASES) {
+  for (const [name, demo, there, when] of CASES) {
     const repo = tempRepo('a');
     const cwd = repo.worktree_path;
-    const failed = join(mkTempDir('bl-writer-'), 'failed');
-    if (there) git(cwd, 'branch', 'demo');
-    git(cwd, 'config', 'branch.demo.remote', 'old-origin');
-    const tip = localTip('a', cwd, 'demo');
+    const dir = mkTempDir('bl-writer-');
+    const failed = { ref: join(dir, 'ref'), config: join(dir, 'config') };
+    if (there) git(cwd, 'branch', demo);
+    git(cwd, 'config', `branch.${demo}.remote`, 'old-origin');
+    const tip = localTip('a', cwd, demo);
     assert.equal(tip === null, !there, name);
-    if (when === 'before') runChild('sh', ['-c', writer(failed)], { cwd });
-    const bin = Array.isArray(when) ? gitBefore(when[0], `case "$*" in ${when[1]}) ${writer(failed)};; esac`) : null;
-    const remove = () => deleteLocalBranch('a', cwd, 'demo', tip, 'cleanup');
+    if (when === 'before') runChild('sh', ['-c', writer(demo, failed)], { cwd });
+    const bin = Array.isArray(when)
+      ? gitBefore(when[0], `case "$*" in ${when[1]}) ${writer(demo, failed)};; esac`)
+      : null;
+    const remove = () => deleteLocalBranch('a', cwd, demo, tip, 'cleanup');
     if (bin === null) remove();
     else withEnv({ PATH: `${bin}:${process.env.PATH}` }, remove);
-    const remote = runChild('git', ['config', 'branch.demo.remote'], { cwd, encoding: 'utf8' }).stdout.trim() || null;
-    const branch = localTip('a', cwd, 'demo');
+    const remote =
+      runChild('git', ['config', `branch.${demo}.remote`], { cwd, encoding: 'utf8' }).stdout.trim() || null;
+    const branch = localTip('a', cwd, demo);
     if (when === null) {
       assert.deepEqual({ branch, remote }, { branch: null, remote: null }, name);
+    } else if (branch === null) {
+      // bl held the ref's lock: the writer could not make the branch, and said so.
+      assert.ok(existsSync(failed.ref), `${name}: the writer's branch is gone, and its write did not fail`);
+      assert.equal(remote, null, name);
     } else {
-      // The writer's branch stays, and its configuration either stays or failed to be written, and said so.
-      assert.notEqual(branch, null, name);
-      assert.ok(existsSync(failed) || remote === 'new-origin', `${name}: the upstream is ${remote}`);
+      // A branch that is there keeps a configuration: bl never removes it while a branch of that name is there.
+      assert.notEqual(remote, null, `${name}: the branch is there, and bl removed its configuration`);
     }
     assert.deepEqual(
       readdirSync(join(cwd, '.git')).filter((f) => f.startsWith('config.')),
       [],
       `${name}: bl released git's config lock`,
     );
+    assert.equal(existsSync(join(cwd, '.git', 'refs', 'heads', `${demo}.lock`)), false, `${name}: the ref's lock`);
   }
   // A branch with no configuration goes while another git process holds the config lock, and that lock stays.
   const repo = tempRepo('a');

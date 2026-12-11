@@ -48,8 +48,8 @@
  */
 
 import { createHash } from 'crypto';
-import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, rmdirSync } from 'fs';
-import { join, resolve } from 'path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync } from 'fs';
+import { dirname, join, resolve } from 'path';
 import { checkValue } from '../config/check.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { describeExit, git, gitOut } from '../lib/child.js';
@@ -290,9 +290,10 @@ export function localTip(repo, cwd, branch) {
  * branch moved after the lookup, so a commit that another caller added stays; the refusal is an error.
  * A branch that a worktree has checked out is an error too, and it stays. With `tip` null (no branch),
  * only the configuration goes, so a run again after a crash between the two removes what is left.
- * The configuration goes only while no branch of that name is there, under git's config lock
- * (`lockGitFile`), which bl takes only when the branch has a section: a branch that another caller made, or made again, after the lookup or the delete keeps
- * its configuration, and a configuration write of that caller fails while bl holds the lock and says so.
+ * The configuration goes only while no branch of that name is there, under git's config lock and the
+ * lock of the branch's ref (`lockGitFile`), which bl takes only when the branch has a section: a branch
+ * that another caller made, or made again, after the lookup or the delete keeps its configuration, and a
+ * ref or configuration write of that caller fails while bl holds the locks and says so.
  * `cleanup` and the prepare `undo` use it; `step` names the caller in the error of a checked-out branch.
  * @param {string} repo
  * @param {string} cwd
@@ -317,10 +318,21 @@ export function deleteLocalBranch(repo, cwd, branch, tip, step) {
       .some((key) => key.startsWith(`branch.${branch}.`));
   // With no section, bl takes no lock, so a configuration write of another caller does not make this fail.
   if (!hasSection()) return;
-  const config = lockGitFile(gitIn(repo, cwd, ['rev-parse', '--path-format=absolute', '--git-path', 'config']));
+  const gitPath = (/** @type {string} */ name) =>
+    gitIn(repo, cwd, ['rev-parse', '--path-format=absolute', '--git-path', name]);
+  const config = lockGitFile(gitPath('config'));
   try {
-    if (!hasSection() || localTip(repo, cwd, branch) !== null) return;
-    config.replace((copy) => gitIn(repo, cwd, ['config', '--file', copy, '--remove-section', `branch.${branch}`]));
+    // The ref's lock too: no other caller makes the branch between the lookup and the removal.
+    const ref = gitPath(`refs/heads/${branch}`);
+    // git makes the directory of a ref with a `/` in its name when it locks it, and so does bl.
+    mkdirSync(dirname(ref), { recursive: true });
+    const refLock = lockGitFile(ref);
+    try {
+      if (!hasSection() || localTip(repo, cwd, branch) !== null) return;
+      config.replace((copy) => gitIn(repo, cwd, ['config', '--file', copy, '--remove-section', `branch.${branch}`]));
+    } finally {
+      refLock.release();
+    }
   } finally {
     config.release();
   }
