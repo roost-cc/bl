@@ -35,6 +35,7 @@
         "coverage": ["reports/next.lcov"]
       }
     },
+    "e2e": { "skip": "bl has no end-to-end suite: today's test/cli/ and test/e2e/ ran bin/bl (F-223 Decision A6)" },
     "coverage": { "changed_lines": 70, "floor": 93, "exclude": ["node_modules/**"] },
     "vulns": { "fail_on": "high" }
   }
