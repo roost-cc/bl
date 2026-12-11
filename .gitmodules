@@ -1,0 +1,3 @@
+[submodule "test/fixtures/backlog-fork"]
+	path = test/fixtures/backlog-fork
+	url = git@github.com:roost-cc/backlog-fork.git
