@@ -47,10 +47,12 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
  * another text for a file of `checked` (the error has the code `ECHANGED`),
  * or when `main` moved while bl committed. Gives the new commit, or null when
  * the paths hold what `HEAD` holds and nothing was committed. Once
- * `update-ref` may have moved `main`, it never throws: when the index entries
- * of `paths` cannot be set to the commit, when its temporary index cannot be
- * removed, or when `HEAD` cannot be read after an `update-ref` whose result
- * is unknown, it warns and gives the commit.
+ * `update-ref` moved `main`, it never throws: when the index entries of
+ * `paths` cannot be set to the commit, or when its temporary index cannot be
+ * removed, it warns and gives the commit. When `update-ref` failed in a way
+ * that may have moved `main` and `HEAD` cannot be read to know, it gives
+ * neither a commit nor a failure: it throws with the code `EUNCERTAIN`, sets
+ * no index entry, and the caller leaves the files as they are.
  *
  * @param {string} root  the backlog's root
  * @param {readonly string[]} paths  backlog-relative, at least one
@@ -106,7 +108,8 @@ function commitLocked(root, paths, message, trailers, checked) {
  * Every failure before `update-ref` leaves `main` and the real index as they
  * were. A `git read-tree` that did not start (the command history could not
  * record it, or git could not launch) built nothing: its error goes up as it
- * is. Every other failure is a `backlog commit failed: …` error.
+ * is, and so does an `EUNCERTAIN` outcome. Every other failure is a
+ * `backlog commit failed: …` error.
  *
  * @param {string} root
  * @param {readonly string[]} paths
@@ -130,6 +133,8 @@ function commitIndexLocked(root, paths, message, trailers, checked, realIndex) {
       if (read.status !== 0) throw new Error(describeExit(read, 'git read-tree'));
       made = commitTree(root, parent, paths, message, trailers, checked, index);
     } catch (e) {
+      // An outcome that bl cannot know is no failure: it goes up as it is.
+      if (/** @type {NodeJS.ErrnoException} */ (e).code === 'EUNCERTAIN') throw e;
       const error = new Error(`backlog commit failed: ${/** @type {Error} */ (e).message}`);
       throw /** @type {NodeJS.ErrnoException} */ (e).code === 'ECHANGED'
         ? Object.assign(error, { code: 'ECHANGED' })
@@ -152,7 +157,8 @@ function commitIndexLocked(root, paths, message, trailers, checked, realIndex) {
  * `parent`: build the tree of `paths` in it, check the tree, make the commit
  * and move `main` to it. Gives the new commit, or null when the tree is the
  * tree of `parent`. Throws why it made no commit, with the code `ECHANGED`
- * for a text of `checked` that changed.
+ * for a text of `checked` that changed, or with the code `EUNCERTAIN` when it
+ * cannot know whether `update-ref` moved `main`.
  *
  * @param {string} root
  * @param {string} parent  the commit `HEAD` named before, or `''` before the first commit
@@ -200,13 +206,15 @@ function commitTree(root, parent, paths, message, trailers, checked, index) {
     try {
       head = headOf(root);
     } catch (error) {
-      // The update-ref may have moved `main`: a failure here must not say that nothing was committed.
-      tryWarn(
-        `git update-ref may have moved main to ${made}, and bl could not read HEAD to know: ` +
-          `${/** @type {Error} */ (error).message}; bl reports ${made} as committed, so check it with: ` +
-          `git -C ${shellWord(root)} log -1`,
+      // The update-ref may or may not have moved `main`: neither a commit nor a failure that puts the files back.
+      throw Object.assign(
+        new Error(
+          `git update-ref may have moved main to ${made}, and bl could not read HEAD to know: ` +
+            `${/** @type {Error} */ (error).message}; bl leaves the files as they are. Check main with ` +
+            `git -C ${shellWord(root)} log -1; if it holds ${made}, set the index entries with: ${resetCommand(root, paths)}`,
+        ),
+        { code: 'EUNCERTAIN' },
       );
-      return made;
     }
     if (head === made) return made;
     throw new Error(head === parent ? describeExit(moved, 'git update-ref') : 'main moved while bl committed');
@@ -234,13 +242,16 @@ function resetEntries(root, paths, made, realIndex) {
       gitOut(root, ['reset', '-q', '--', ...literal(paths)], { env: { ...process.env, GIT_INDEX_FILE: copy } }),
     );
   } catch (error) {
-    const command = ['git', '-C', root, 'reset', '-q', '--', ...paths].map(shellWord).join(' ');
     tryWarn(
       `${made === null ? 'bl had nothing to commit' : `bl committed ${made}`}, but git could not set the index ` +
-        `entries of its paths: ${/** @type {Error} */ (error).message}; set them with: ${command}`,
+        `entries of its paths: ${/** @type {Error} */ (error).message}; set them with: ${resetCommand(root, paths)}`,
     );
   }
 }
+
+/** The command that sets the index entries of `paths` in `root` to `HEAD`, for the operator to run. */
+const resetCommand = (/** @type {string} */ root, /** @type {readonly string[]} */ paths) =>
+  ['git', '-C', root, 'reset', '-q', '--', ...paths].map(shellWord).join(' ');
 
 /**
  * The exit status of `git …args`, a query that answers with exit 0 or 1

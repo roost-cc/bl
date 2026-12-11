@@ -123,6 +123,29 @@ export function gitBefore(command, before) {
 }
 
 /**
+ * A new directory with a `git` whose `update-ref` exits 128, after it moved the ref when `moves` is true,
+ * and whose `rev-parse … HEAD` then fails: a commit whose outcome bl cannot know (F-221).
+ * @param {boolean} moves
+ * @returns {string}  the directory
+ */
+export function gitUnknownUpdate(moves) {
+  const bin = mkTempDir('bl-git-unknown-');
+  const mark = JSON.stringify(join(bin, 'ran'));
+  const real = JSON.stringify(REAL_GIT);
+  writeFileSync(
+    join(bin, 'git'),
+    [
+      '#!/bin/sh',
+      `if [ "$1" = update-ref ]; then ${moves ? `${real} "$@" && ` : ''}: > ${mark}; exit 128; fi`,
+      `if [ "$1" = rev-parse ] && [ -e ${mark} ] && [ "$4" = HEAD ]; then echo injected >&2; exit 128; fi`,
+      `exec ${real} "$@"`,
+    ].join('\n'),
+    { mode: 0o755 },
+  );
+  return bin;
+}
+
+/**
  * Give the repo `dir` the commit identity and its own hooks (`initRepo`).
  * @param {string} dir
  */

@@ -6,7 +6,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { withRecorder } from '../lib/command-history.js';
 import { withEnv } from '../test/helpers/env.js';
-import { git, gitBefore, initRepo, REAL_GIT } from '../test/helpers/git.js';
+import { git, gitBefore, gitUnknownUpdate, initRepo, REAL_GIT } from '../test/helpers/git.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { commitPaths } from './commit.js';
@@ -344,23 +344,6 @@ test('commit_outcome_after_main_may_have_moved_is_never_a_failure', async (t) =>
     });
     syncBuiltinESMExports();
   };
-  /** A git whose update-ref moves `main` and exits 128, and whose `rev-parse … HEAD` then fails. */
-  const unknownUpdate = () => {
-    const bin = mkTempDir('bl-git-unknown-');
-    const mark = JSON.stringify(join(bin, 'moved'));
-    const real = JSON.stringify(REAL_GIT);
-    writeFileSync(
-      join(bin, 'git'),
-      [
-        '#!/bin/sh',
-        `if [ "$1" = update-ref ]; then ${real} "$@" && : > ${mark}; exit 128; fi`,
-        `if [ "$1" = rev-parse ] && [ -e ${mark} ] && [ "$4" = HEAD ]; then echo injected >&2; exit 128; fi`,
-        `exec ${real} "$@"`,
-      ].join('\n'),
-      { mode: 0o755 },
-    );
-    return bin;
-  };
   t.afterEach(() => {
     t.mock.restoreAll();
     syncBuiltinESMExports();
@@ -379,13 +362,6 @@ test('commit_outcome_after_main_may_have_moved_is_never_a_failure', async (t) =>
       (root) => (failCleanup(), lockMain(root)),
       /^backlog commit failed: .*main\.lock/s,
       /could not remove its temporary/,
-    ],
-    [
-      'commit_unknown_update_result_and_failed_head_lookup',
-      'a2\n',
-      unknownUpdate,
-      'made',
-      /git update-ref may have moved main to [0-9a-f]{40}, and bl could not read HEAD to know: .*injected/s,
     ],
     [
       'commit_reset_failure_whose_warning_cannot_be_written',
@@ -428,6 +404,38 @@ test('commit_outcome_after_main_may_have_moved_is_never_a_failure', async (t) =>
           stderr.join(''),
         );
       assert.equal(readFileSync(join(root, 'a.md'), 'utf8'), text);
+    });
+  }
+});
+
+// F-221 review round 2: when update-ref fails and HEAD cannot be read, bl cannot know whether `main` moved.
+// It reports neither a commit nor a failure (`EUNCERTAIN`), sets no index entry, and changes no file.
+test('commit_unknown_update_result_is_never_a_completed_commit', async (t) => {
+  /** [name, whether the update-ref moved `main` before it failed] */
+  const CASES = [
+    ['commit_unknown_update_result_and_failed_head_lookup', true],
+    ['commit_unknown_update_result_without_move_is_not_success', false],
+  ];
+  for (const [name, moves] of CASES) {
+    await t.test(name, async () => {
+      const root = backlog();
+      writeFileSync(join(root, 'a.md'), 'a2\n');
+      const head = git(root, 'rev-parse', 'HEAD');
+      const commit = withPath(gitUnknownUpdate(moves), () =>
+        commitPaths(root, ['a.md'], 'm', [], new Map([['a.md', 'a2\n']])),
+      );
+      await assert.rejects(commit, {
+        code: 'EUNCERTAIN',
+        message: new RegExp(
+          '^git update-ref may have moved main to [0-9a-f]{40}, and bl could not read HEAD to know: injected; ' +
+            `bl leaves the files as they are\\. Check main with git -C ${root} log -1; .*` +
+            `set the index entries with: git -C ${root} reset -q -- a\\.md$`,
+        ),
+      });
+      assert.equal(git(root, 'rev-parse', moves ? 'HEAD~1' : 'HEAD'), head);
+      assert.equal(git(root, 'show', ':a.md'), 'a', 'no index entry was set');
+      assert.equal(readFileSync(join(root, 'a.md'), 'utf8'), 'a2\n');
+      assert.equal(fs.existsSync(join(root, '.git', 'index.lock')), false, 'bl released the index lock');
     });
   }
 });

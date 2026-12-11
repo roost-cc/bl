@@ -557,7 +557,9 @@ function putBack(ctx, written, made) {
  * If a write or the commit fails, each written file is put back as it was,
  * each directory that the write made is removed, and the error is thrown;
  * a file or a directory that another writer changed after the write began
- * stays as that writer left it (`putBack`).
+ * stays as that writer left it (`putBack`). A commit whose outcome bl cannot
+ * know (`commitPaths` throws with the code `EUNCERTAIN`: `main` may hold it)
+ * fails the write too, and the written files stay as they are.
  * A file that no longer holds what the write first read from it (another
  * writer changed it), or that another writer changed after the store write
  * wrote it and before the commit, fails the write with code `ECHANGED`, and
@@ -760,6 +762,8 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
       ),
     );
   } catch (e) {
+    // `main` may hold the commit of the written files: they stay, so no commit is put back from under it.
+    if (/** @type {NodeJS.ErrnoException} */ (e).code === 'EUNCERTAIN') throw e;
     const failed = putBack(ctx, written, made);
     if (failed.length === 0) throw e;
     const why = `${/** @type {Error} */ (e).message}; these paths were not put back: ${failed.join(', ')}`;

@@ -9,7 +9,7 @@ import { _hooks } from '../lib/atomic-write.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
-import { git, gitBefore, initRepo, withOrigin } from '../test/helpers/git.js';
+import { git, gitBefore, gitUnknownUpdate, initRepo, withOrigin } from '../test/helpers/git.js';
 import { recording } from '../test/helpers/recording.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { LOCK_FILE } from '../lib/lock.js';
@@ -1255,6 +1255,24 @@ test('putBack_preserves_later_edits_and_unowned_files', async (t) => {
         else assert.equal(read(ctx, path), text, path);
       }
       assert.equal(head(ctx), before);
+    });
+  }
+});
+
+// F-221 review round 2: a commit whose outcome bl cannot know fails the write, and puts no file back.
+test('store_write_with_unknown_commit_outcome_keeps_its_files', async (t) => {
+  for (const moves of [true, false]) {
+    await t.test(moves ? 'update-ref moved main' : 'update-ref did not move main', async () => {
+      const ctx = backlog();
+      const before = head(ctx);
+      await assert.rejects(
+        withEnv({ PATH: `${gitUnknownUpdate(moves)}:${process.env.PATH}` }, () =>
+          storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Changed.')),
+        ),
+        { code: 'EUNCERTAIN', message: /^git update-ref may have moved main to [0-9a-f]{40}/ },
+      );
+      assert.match(read(ctx, S1), /Changed\./);
+      assert.equal(git(ctx.backlogDir, 'rev-parse', moves ? 'HEAD~1' : 'HEAD'), before);
     });
   }
 });
