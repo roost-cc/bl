@@ -52,6 +52,27 @@ export function forkCopy() {
 }
 
 /**
+ * The words of `before` that `after` does not hold, as many times as each is
+ * short: the multiset difference of their whitespace-separated words, with
+ * heading marks (`#`, `##`, …) left out. The migration keeps every word of an
+ * item's body (D-765), so for each item this is empty.
+ * @param {string} before  today's item body
+ * @param {string} after  its new `index.md`
+ * @returns {string[]}
+ */
+export function missingWords(before, after) {
+  const words = (/** @type {string} */ text) => text.split(/\s+/).filter((w) => w !== '' && !/^#+$/.test(w));
+  /** @type {Map<string, number>} */
+  const have = new Map();
+  for (const word of words(after)) have.set(word, (have.get(word) ?? 0) + 1);
+  return words(before).filter((word) => {
+    const n = have.get(word) ?? 0;
+    have.set(word, n - 1);
+    return n <= 0;
+  });
+}
+
+/**
  * Finish each started item of the backlog at `root` (a transition to `done`,
  * or `status: done`), commit and push: what the operator does before the real
  * run (Decision A3). The fork's pinned commit has started items, so a test of

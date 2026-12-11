@@ -93,12 +93,12 @@ export function documentText(item) {
 
 /**
  * The store context of the backlog at `root` as the earlier steps left it:
- * the seed's configuration, with no flow set (the step writes no document
- * through a store write).
+ * the seed's configuration, with no flow set (the steps write no document
+ * through a store write). The sections step reads it too.
  * @param {string} root
  * @returns {import('../store/items.js').StoreContext}
  */
-function storeContext(root) {
+export function storeContext(root) {
   const config = loadConfiguration({ backlogDir: root, operatorDir: operatorDir(), kinds: KINDS });
   return { backlogDir: root, config, taskLists: {} };
 }

@@ -4,9 +4,13 @@ import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { spawnSyncFiles } from '../lib/child-stdio.js';
-import { FORK_SKIP, finishStarted, forkCopy } from '../test/helpers/backlog-fork.js';
+import { idPrefixes } from '../store/items.js';
+import { FORK_SKIP, finishStarted, forkCopy, missingWords } from '../test/helpers/backlog-fork.js';
+import { withEnv } from '../test/helpers/env.js';
 import { git, initRepo, withOrigin } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { newIds } from './ids.js';
+import { storeContext } from './items.js';
 import { MESSAGE, USAGE, migrate } from './main.js';
 import { oldItems } from './old-items.js';
 import { startedItems } from './started.js';
@@ -116,11 +120,12 @@ test(
 );
 
 test(
-  'after a real bl-migrate on a copy of the fork, bl-validate reports only the document rules',
+  'after a real bl-migrate on a copy of the fork, every word of each item is kept and bl-validate reports nothing',
   { skip: FORK_SKIP },
   () => {
     const { root } = forkCopy();
     finishStarted(root);
+    const items = oldItems(root);
     const env = { ...process.env, HOME: mkTempDir('bl-migrate-home-'), XDG_CONFIG_HOME: '' };
     const run = (/** @type {string} */ bin, /** @type {string[]} */ args) =>
       spawnSyncFiles(process.execPath, [fileURLToPath(new URL(`../bin/${bin}`, import.meta.url)), ...args], {
@@ -160,20 +165,29 @@ test(
     const before = otherBlobs('HEAD~1');
     assert.ok(before.length > 0);
     assert.deepEqual(otherBlobs('HEAD'), before);
-    // bl-validate on the whole backlog finds only the document rules: the sections are the next
-    // step's (S-2095).
+    // The sections step (S-2095): every word of each item's old body is in its new index.md, and the
+    // check finds a word removed from one item.
+    const ids = newIds(items, idPrefixes(withEnv(env, () => storeContext(root))));
+    const read = (/** @type {string} */ path) => readFileSync(join(root, path), 'utf8');
+    const missing = items.flatMap((item) => {
+      const words = missingWords(item.body, read(join(ids.item(item).path, 'index.md')));
+      return words.length === 0 ? [] : [`${item.id}: ${words.slice(0, 5).join(' ')}`];
+    });
+    assert.deepEqual(missing, []);
+    const [one] = items;
+    const doc = read(join(ids.item(one).path, 'index.md'));
+    const count = (/** @type {string} */ text, /** @type {string} */ word) =>
+      text.split(/\s+/).filter((w) => w === word).length;
+    // A word that the new index.md holds as often as the old body: removing one is a missing word.
+    const word = /** @type {string} */ (
+      one.body.split(/\s+/).find((w) => /\w/.test(w) && count(doc, w) === count(one.body, w))
+    );
+    const parts = doc.split(/(\s+)/);
+    parts.splice(parts.indexOf(word), 1);
+    assert.deepEqual(missingWords(one.body, parts.join('')), [word]);
+    // bl-validate on the whole backlog reports no fault.
     const validate = run('bl-validate', []);
     assert.equal(validate.stderr, '');
-    const rules = new Set(
-      validate.stdout
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => JSON.parse(line).rule),
-    );
-    const documentRules = ['unknown-section', 'missing-section', 'section-order', 'duplicate-section'];
-    assert.deepEqual(
-      [...rules].filter((rule) => !documentRules.includes(rule)),
-      [],
-    );
+    assert.equal(validate.stdout, '');
   },
 );
