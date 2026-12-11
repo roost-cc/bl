@@ -3,9 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
-import { parseDocument } from 'yaml';
 import { spawnSyncFiles } from '../lib/child-stdio.js';
-import { FORK_SKIP, forkCopy } from '../test/helpers/backlog-fork.js';
+import { FORK_SKIP, finishStarted, forkCopy } from '../test/helpers/backlog-fork.js';
 import { git, initRepo, withOrigin } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { MESSAGE, USAGE, migrate } from './main.js';
@@ -85,26 +84,6 @@ test('bl-migrate exits 1 with the refusal, and 2 with the usage on a bad argumen
   assert.deepEqual(help, { code: 0, stdout: `${USAGE}\n`, stderr: '' });
 });
 
-/**
- * Finish each started item of the backlog at `root` (a transition to `done`,
- * or `status: done`), commit and push: what the operator does before the real
- * run (Decision A3).
- */
-function finishStarted(root) {
-  const started = oldItems(root).filter((item) => startedItems([item]).length > 0);
-  for (const { path } of started) {
-    const text = readFileSync(join(root, path), 'utf8');
-    const end = text.indexOf('\n---\n', 4);
-    const doc = parseDocument(text.slice(4, end));
-    if (doc.has('transitions')) doc.addIn(['transitions'], { at: '2026-12-11T00:00:00Z', to: 'done', by: 'test' });
-    else doc.set('status', 'done');
-    writeFileSync(join(root, path), `---\n${doc.toString()}${text.slice(end + 1)}`);
-  }
-  if (started.length === 0) return;
-  git(root, 'commit', '-q', '-a', '-m', 'finish the started items');
-  git(root, 'push', '-q', 'origin', 'main');
-}
-
 test('bl-migrate on a copy of the fork refuses, naming each started item', { skip: FORK_SKIP }, () => {
   const { root } = forkCopy();
   const started = startedItems(oldItems(root));
@@ -137,7 +116,7 @@ test(
 );
 
 test(
-  'after a real bl-migrate on a copy of the fork, bl-validate reports no configuration fault',
+  'after a real bl-migrate on a copy of the fork, bl-validate reports only the document rules',
   { skip: FORK_SKIP },
   () => {
     const { root } = forkCopy();
@@ -168,17 +147,32 @@ test(
     ]);
     assert.ok(git(root, 'diff', '--name-status', 'HEAD~1', 'HEAD').includes('D\tdocs/roost-dictionary.yaml'));
     assert.doesNotMatch(readFileSync(join(root, 'roadmap.md'), 'utf8'), /^---\n/);
-    // With a configuration fault, bl-validate gives only those, each naming its file; else the
-    // item's own findings, each naming the item (the later steps of F-146 move the items).
-    const id = oldItems(root).find((item) => item.type === 'story').id;
-    const validate = run('bl-validate', [id]);
+    // The items step (S-2094): every file of an item directory that the step does not write is
+    // still there with the same content, wherever its directory moved.
+    const written = ['index.md', 'state.json', 'attributes.json', 'log.jsonl', 'usage.jsonl'];
+    const otherBlobs = (/** @type {string} */ rev) =>
+      git(root, 'ls-tree', '-r', rev, '--', 'stories', 'features', 'batches', 'epics', 'components', 'themes', 'tasks')
+        .split('\n')
+        .map((line) => line.split('\t'))
+        .filter(([, path]) => !written.includes(path.split('/').at(-1)) && !/^tasks\/[^/]+\.md$/.test(path))
+        .map(([meta]) => meta.split(' ')[2])
+        .sort();
+    const before = otherBlobs('HEAD~1');
+    assert.ok(before.length > 0);
+    assert.deepEqual(otherBlobs('HEAD'), before);
+    // bl-validate on the whole backlog finds only the document rules: the sections are the next
+    // step's (S-2095).
+    const validate = run('bl-validate', []);
     assert.equal(validate.stderr, '');
-    const records = validate.stdout
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
+    const rules = new Set(
+      validate.stdout
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line).rule),
+    );
+    const documentRules = ['unknown-section', 'missing-section', 'section-order', 'duplicate-section'];
     assert.deepEqual(
-      records.filter((record) => !/^S-\d+$/.test(record.where)),
+      [...rules].filter((rule) => !documentRules.includes(rule)),
       [],
     );
   },

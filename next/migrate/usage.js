@@ -1,0 +1,70 @@
+/**
+ * usage.js — the `usage.jsonl` of each migrated item (F-146 S-2094;
+ * migration.md, "Where today's frontmatter goes"; history.md, "Usage log").
+ *
+ * Today's frontmatter holds token totals: `tokens_<kind>` for every session,
+ * `tokens_headless_<kind>` for the headless ones, and `tokens_by_step`, the
+ * tokens of each step of `bl run`, whose sessions are headless. The usage
+ * log holds:
+ *
+ * - one entry for each step of `tokens_by_step`, `agent: headless`;
+ * - one `before-migration` entry for each agent whose totals the steps do not
+ *   cover: `headless` for the headless totals less the steps, and
+ *   `interactive` for the totals less the larger of the two.
+ *
+ * Each entry is at `tokens_updated`. A remainder below zero (today's totals
+ * are smaller than the steps on a few items) counts 0, and an entry whose
+ * counts are all 0 is not written.
+ */
+
+import { checkUsageEntry } from '../store/jsonl.js';
+import { dayStart, wholeNumber } from './old-items.js';
+
+/** The token counts of a usage entry (`usage-entry.schema.json`). */
+const KINDS = Object.freeze(['input', 'output', 'cache_creation', 'cache_read']);
+
+/** The step of the entry for the tokens before the migration that no step covers. */
+export const BEFORE = 'before-migration';
+
+/**
+ * The usage entries of one of today's items, none when it has no
+ * `tokens_updated`. Throws, naming the item, on a count that is not a whole
+ * number and on an entry that fails the usage-entry schema.
+ * @param {import('./old-items.js').OldItem} item
+ * @returns {Array<Record<string, any>>}
+ */
+export function usageOf(item) {
+  const fm = item.frontmatter;
+  if (fm.tokens_updated === undefined) return [];
+  const at = dayStart(fm.tokens_updated, 'tokens_updated');
+  const count = (/** @type {string|undefined} */ text, /** @type {string} */ field) =>
+    text === undefined ? 0 : wholeNumber(text, field);
+  const entry = (
+    /** @type {string} */ step,
+    /** @type {string} */ agent,
+    /** @type {(kind: string) => number} */ n,
+  ) => ({
+    at,
+    step,
+    agent,
+    ...Object.fromEntries(KINDS.map((kind) => [kind, Math.max(0, n(kind))])),
+  });
+
+  const steps = Object.entries(fm.tokens_by_step ?? {}).map(([step, tokens]) =>
+    entry(step, 'headless', (kind) => count(tokens[kind], `tokens_by_step.${step}.${kind}`)),
+  );
+  const stepped = (/** @type {string} */ kind) => steps.reduce((sum, e) => sum + e[kind], 0);
+  const headless = (/** @type {string} */ kind) => count(fm[`tokens_headless_${kind}`], `tokens_headless_${kind}`);
+  const total = (/** @type {string} */ kind) => count(fm[`tokens_${kind}`], `tokens_${kind}`);
+  const rest = [
+    entry(BEFORE, 'headless', (kind) => headless(kind) - stepped(kind)),
+    entry(BEFORE, 'interactive', (kind) => total(kind) - Math.max(headless(kind), stepped(kind))),
+  ].filter((e) => KINDS.some((kind) => e[kind] > 0));
+
+  const entries = [...steps, ...rest];
+  for (const e of entries) {
+    const [fault] = checkUsageEntry(e);
+    if (fault !== undefined) throw new Error(`${item.path}: usage entry ${e.step}: ${fault.path} ${fault.message}`);
+  }
+  return entries;
+}

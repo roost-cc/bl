@@ -5,7 +5,8 @@
  */
 
 import { BACKLOG_YAML } from './backlog-yaml.js';
+import { ITEMS } from './items.js';
 import { SHOP_FILES } from './shop-files.js';
 
 /** @type {readonly import('./txn.js').MigrationStep[]} */
-export const STEPS = Object.freeze([BACKLOG_YAML, SHOP_FILES]);
+export const STEPS = Object.freeze([BACKLOG_YAML, SHOP_FILES, ITEMS]);

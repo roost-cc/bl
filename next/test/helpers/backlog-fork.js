@@ -8,9 +8,12 @@
  * this helper with the submodule and `next/migrate/`.
  */
 
-import { existsSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
+import { parseDocument } from 'yaml';
+import { oldItems } from '../../migrate/old-items.js';
+import { startedItems } from '../../migrate/started.js';
 import { cloneRepo, git } from './git.js';
 import { mkTempDir } from './tempdir.js';
 
@@ -46,4 +49,26 @@ export function forkCopy() {
   const root = join(tmp, 'backlog');
   cloneRepo(origin, root);
   return { root, origin };
+}
+
+/**
+ * Finish each started item of the backlog at `root` (a transition to `done`,
+ * or `status: done`), commit and push: what the operator does before the real
+ * run (Decision A3). The fork's pinned commit has started items, so a test of
+ * a real or dry run on a copy of it calls this first.
+ * @param {string} root  a clone from `forkCopy`
+ */
+export function finishStarted(root) {
+  const started = oldItems(root).filter((item) => startedItems([item]).length > 0);
+  for (const { path } of started) {
+    const text = readFileSync(join(root, path), 'utf8');
+    const end = text.indexOf('\n---\n', 4);
+    const doc = parseDocument(text.slice(4, end));
+    if (doc.has('transitions')) doc.addIn(['transitions'], { at: '2026-12-11T00:00:00Z', to: 'done', by: 'test' });
+    else doc.set('status', 'done');
+    writeFileSync(join(root, path), `---\n${doc.toString()}${text.slice(end + 1)}`);
+  }
+  if (started.length === 0) return;
+  git(root, 'commit', '-q', '-a', '-m', 'finish the started items');
+  git(root, 'push', '-q', 'origin', 'main');
 }

@@ -60,6 +60,28 @@ export function oldItems(root) {
 }
 
 /**
+ * A whole number of today's frontmatter, where every scalar is a string
+ * (`points: "3"`). Other text is an error that names the field.
+ * @param {string} text
+ * @param {string} field
+ */
+export function wholeNumber(text, field) {
+  if (!/^\d+$/.test(text)) throw new Error(`${field} is '${text}', not a whole number`);
+  return Number(text);
+}
+
+/**
+ * The timestamp of a date of today's frontmatter (`added: "2026-11-22"`), at
+ * the start of the day in UTC. Other text is an error that names the field.
+ * @param {string} text
+ * @param {string} field
+ */
+export function dayStart(text, field) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(text)) throw new Error(`${field} is '${text}', not a date (YYYY-MM-DD)`);
+  return `${text}T00:00:00Z`;
+}
+
+/**
  * The sorted entry names of the directory `dir`, none when it is missing.
  * `live.js` lists `.bl/` with it too.
  * @param {string} dir
