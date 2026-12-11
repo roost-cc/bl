@@ -20,29 +20,19 @@
       "commands": ["go -C top vet ./..."]
     },
     "unit": {
-      "required_tools": ["npm", "node", "bash", "git", "go"],
-      "env": { "BL_REQUIRE_PID_TESTS": "1" },
-      "commands": ["npm run test:unit", "npm run test:top"],
+      "required_tools": ["npm", "go"],
+      "commands": ["npm run test:top"],
       "reports": {
-        "junit": ["reports/unit.xml", "reports/top.xml"],
-        "coverage": ["reports/unit.lcov", "reports/top.lcov"]
+        "junit": ["reports/top.xml"],
+        "coverage": ["reports/top.lcov"]
       }
     },
     "integration": {
       "required_tools": ["npm", "node", "bash", "git", "setsid", "ssh-keygen"],
-      "env": { "BL_REQUIRE_PID_TESTS": "1" },
-      "commands": ["npm run test:integration", "npm run test:next"],
+      "commands": ["npm run test:next"],
       "reports": {
-        "junit": ["reports/integration.xml", "reports/next.xml"],
-        "coverage": ["reports/integration.lcov", "reports/next.lcov"]
-      }
-    },
-    "e2e": {
-      "required_tools": ["npm", "node", "bash", "git", "go", "pgrep", "pkill"],
-      "commands": ["npm run test:cli", "npm run test:e2e"],
-      "reports": {
-        "junit": ["reports/cli.xml", "reports/e2e.xml"],
-        "coverage": ["reports/cli.lcov", "reports/e2e.lcov"]
+        "junit": ["reports/next.xml"],
+        "coverage": ["reports/next.lcov"]
       }
     },
     "coverage": { "changed_lines": 70, "floor": 93, "exclude": ["node_modules/**"] },

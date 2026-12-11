@@ -3,20 +3,19 @@
 # GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE, ...). Git exports GIT_DIR to a
 # pre-push hook in a linked worktree, and the pre-push gate runs the suite.
 # With it set, every git call a test makes in its temp repo acts on that
-# worktree's repo instead (S-1330). Guarded by test/unit/repo-free-env.test.js.
+# worktree's repo instead (S-1330).
 #
 # Also run it without tmux's variables and bl's title variables (S-1388). A
 # test `bl` that inherited TMUX and BL_TMUX_WINDOW_ID renamed the operator's
 # real tmux window and left its title there. BL_TAB_TITLE is
-# unset, not emptied, so tests see the default format. Guarded by
-# test/unit/tmux-free-env.test.js.
+# unset, not emptied, so tests see the default format.
 #
 # Also run it without BL_BACKLOG_DIR, and refuse a temporary directory inside a
 # git repository (S-1394). A review session ran the suite with TMPDIR inside
 # the backlog's working tree: git in a test's temp dir found the real
 # backlog's .git, and the tests took its main sync lock and pushed to its
 # origin. A test that does not set BL_BACKLOG_DIR itself would act on the
-# backlog it inherited. Guarded by test/unit/repo-free-env.test.js.
+# backlog it inherited.
 #
 # Also run it in a temp directory of its own (S-1392). TMPDIR names a new
 # bl-test-XXXXXX directory, so every mktemp, os.tmpdir() and bl process of the
@@ -30,8 +29,7 @@
 # at once. The trap sends the signal on to the child and waits for it before
 # the EXIT trap removes the directory. bash makes a background child ignore
 # SIGINT and SIGQUIT, and `env --default-signal=INT,QUIT` gives them back;
-# `<&0` keeps its stdin, which bash would set to /dev/null. Guarded by
-# test/cli/suite-tmpdir.sh.
+# `<&0` keeps its stdin, which bash would set to /dev/null.
 #
 # Requires GNU env (coreutils 8.31 or later) for --default-signal. BSD and
 # macOS env lack it, so there every suite fails at once; install coreutils

@@ -1,0 +1,70 @@
+#!/usr/bin/env node
+/**
+ * reinstall.js — install `bl` from this checkout as a copy (F-223 Decision A5): `npm run
+ * reinstall`.
+ *
+ * `npm install -g` ignores `package-lock.json`, and `npm pack` never puts it in a tarball. An
+ * `npm-shrinkwrap.json` (the same format) in the tarball locks the installed copy to the
+ * dependency versions that the checkout's tests ran against. So the script:
+ *
+ * 1. packs the checkout into a temporary directory;
+ * 2. unpacks the tarball there;
+ * 3. writes the checkout's `package-lock.json` into the unpacked package as
+ *    `npm-shrinkwrap.json`;
+ * 4. packs the unpacked package;
+ * 5. runs `npm install -g` on that tarball.
+ *
+ * It never writes in the checkout, and it removes the temporary directory at the end. It never
+ * uses `npm link`, which would run the checkout itself: an edit there would change the running
+ * `bl`. npm's own configuration chooses the prefix (`npm_config_prefix`, for example); the script
+ * refuses a prefix that is the checkout.
+ *
+ * The script is not in the package's `files`: the installed copy does not need it.
+ */
+
+import { execFileSync } from 'child_process';
+import { copyFileSync, existsSync, mkdtempSync, realpathSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { fileURLToPath } from 'url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+/**
+ * Run `npm pack` on `dir` into `dest`, and return the tarball's path.
+ * @param {string} dir
+ * @param {string} dest
+ */
+function pack(dir, dest) {
+  const out = execFileSync('npm', ['pack', dir, '--pack-destination', dest, '--json'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const [{ filename }] = JSON.parse(out);
+  return join(dest, filename);
+}
+
+// `npm --prefix <checkout> run reinstall` sets npm's prefix to the checkout, so the install would
+// write the checkout's `bin/` and `lib/`.
+const prefix = process.env.npm_config_prefix;
+if (prefix !== undefined && existsSync(prefix) && realpathSync(prefix) === realpathSync(ROOT)) {
+  console.error(`bl reinstall: npm's prefix is the checkout ${ROOT}; run \`npm run reinstall\` in it without --prefix`);
+  process.exit(1);
+}
+
+const work = mkdtempSync(join(tmpdir(), 'bl-reinstall-'));
+try {
+  const tarball = pack(ROOT, work);
+  execFileSync('tar', ['-xzf', tarball, '-C', work], { stdio: 'inherit' });
+  copyFileSync(join(ROOT, 'package-lock.json'), join(work, 'package', 'npm-shrinkwrap.json'));
+  // The second tarball goes into the unpacked package, beside the first's name; `files` keeps it
+  // out of the pack.
+  const locked = pack(join(work, 'package'), join(work, 'package'));
+  execFileSync('npm', ['install', '-g', locked], { stdio: 'inherit' });
+} catch (error) {
+  // execFileSync's error names the command that failed; npm printed its reason on stderr.
+  console.error(`bl reinstall: ${/** @type {Error} */ (error).message.split('\n')[0]}`);
+  process.exitCode = 1;
+} finally {
+  rmSync(work, { recursive: true, force: true });
+}
