@@ -215,13 +215,12 @@ export const ITEMS = Object.freeze({
         }
       }
       const repo = item.type === 'story' && parents.component ? (repos.get(parents.component) ?? null) : null;
-      const log = logOf(item, { initial: statuses.initial, find: ids.find, repo, detached });
+      const log = logOf(item, { initial: statuses.initial, status: state.status, find: ids.find, repo, detached });
       const usage = usageOf(item);
       ops.write(join(dir, DOCUMENT), documentText(item));
       ops.write(join(dir, STATE), jsonText(state));
       ops.write(join(dir, ATTRIBUTES), jsonText(attributesOf(item, repo, itemDefinition(ctx, item.type))));
       ops.write(join(dir, LOG), jsonlText(log.entries));
-      for (const line of log.dropped) console.log(line);
       if (usage.length > 0) ops.write(join(dir, USAGE), jsonlText(usage));
     }
     write('containment');

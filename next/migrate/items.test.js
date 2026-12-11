@@ -144,9 +144,13 @@ test('the step moves each item to its new directory and writes its files and the
   });
   assert.deepEqual(JSON.parse(read(root, 'tasks/T3-open-after-merge/log.jsonl')).items, { unit: 'F-9' });
   assert.deepEqual(printed, [
-    'F-10 status in_refinement (2026-12-03T00:00:00Z): dropped, no later log entry notes it (Decision A8)',
     'T-3 unit F-9: no containment edge, an open item under a closed parent (D-624); its created log entry names it',
   ]);
+  // A trailing in_refinement: an entry to the status the item takes names it.
+  assert.equal(
+    read(root, 'features/F10-open/log.jsonl').split('\n').at(-2),
+    '{"at":"2026-12-03T00:00:00Z","event":"flow_end","ended":"stop","status":"refined","commits":[],"note":"dropped in_refinement (2026-12-03T00:00:00Z)"}',
+  );
 });
 
 test('a field that no migration rule names stops the step, naming it', (t) => {

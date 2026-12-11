@@ -16,10 +16,10 @@ const item = (frontmatter, type = 'story') => ({
 });
 
 const t = (at, to, by, extra = {}) => ({ at: `2026-12-${at}T10:00:00Z`, to, by, ...extra });
-const opts = { initial: 'draft', find, repo: 'bl' };
+const opts = { initial: 'draft', status: 'draft', find, repo: 'bl' };
 
 test('the first transition is created; each later one a flow_end whose note keeps by, via, outcome and note', () => {
-  const { entries, dropped } = logOf(
+  const { entries } = logOf(
     item({
       transitions: [
         t('01', 'draft', 'new', { note: 'migrated' }),
@@ -48,11 +48,10 @@ test('the first transition is created; each later one a flow_end whose note keep
       note: 'by: review',
     },
   ]);
-  assert.deepEqual(dropped, []);
 });
 
-test('in_refinement and escalated get no entry; the next entry names them, a trailing one is a dropped line', () => {
-  const { entries, dropped } = logOf(
+test('in_refinement and escalated get no entry; the next entry names them, a trailing one an entry to the status', () => {
+  const { entries } = logOf(
     item({
       transitions: [
         t('01', 'draft', 'new'),
@@ -62,18 +61,20 @@ test('in_refinement and escalated get no entry; the next entry names them, a tra
         t('05', 'in_refinement', 'refine'),
       ],
     }),
-    opts,
+    { ...opts, status: 'refined' },
   );
   assert.deepEqual(
-    entries.map((e) => [e.status, e.note]),
+    entries.map((e) => [e.at, e.status, e.note]),
     [
-      [undefined, undefined],
-      ['refined', 'dropped in_refinement (2026-12-02T10:00:00Z), escalated (2026-12-03T10:00:00Z); by: refine'],
+      ['2026-12-01T10:00:00Z', undefined, undefined],
+      [
+        '2026-12-04T10:00:00Z',
+        'refined',
+        'dropped in_refinement (2026-12-02T10:00:00Z), escalated (2026-12-03T10:00:00Z); by: refine',
+      ],
+      ['2026-12-05T10:00:00Z', 'refined', 'dropped in_refinement (2026-12-05T10:00:00Z)'],
     ],
   );
-  assert.deepEqual(dropped, [
-    'S-5 status in_refinement (2026-12-05T10:00:00Z): dropped, no later log entry notes it (Decision A8)',
-  ]);
 });
 
 test('an item with only status: has created at added and a flow_end at completed, else at added', () => {
@@ -169,9 +170,48 @@ test('approved and completed go in the last note when no entry has their status;
     opts,
   );
   assert.equal(task.entries[1].note, 'by: x; note: S3 login updated');
-  // A draft with an approved date: no flow_end to note it on.
-  const draft = logOf(item({ transitions: [t('01', 'draft', 'new')], approved: '2026-12-01' }), opts);
-  assert.deepEqual(draft.dropped, ['S-5 approved: 2026-12-01: dropped, the log has no flow_end to note it on']);
+});
+
+test('logRetainsTrailingAndUnplacedMetadata: every transition and record reaches an entry, or the migration stops', () => {
+  const created = { at: '2026-12-01T10:00:00Z', event: 'created', by: 'new' };
+  const end = (at, note) => ({ at, event: 'flow_end', ended: 'stop', status: 'draft', commits: [], note });
+  const draft = [t('01', 'draft', 'new')];
+  const second = '2026-12-02T10:00:00Z';
+  // Each source with no flow_end to go on, and the entries it gives after created.
+  const CASES = [
+    [
+      { transitions: [...draft, t('02', 'in_refinement', 'refine')] },
+      [end(second, `dropped in_refinement (${second})`)],
+    ],
+    [{ transitions: [...draft, t('02', 'escalated', 'run')] }, [end(second, `dropped escalated (${second})`)]],
+    [{ transitions: draft, approved: '2026-12-01' }, [end(created.at, 'approved: 2026-12-01')]],
+    [{ transitions: draft, completed: '2026-12-02' }, [end(created.at, 'completed: 2026-12-02')]],
+    [{ transitions: draft, done: '2026-12-02' }, [end(created.at, 'done: 2026-12-02')]],
+    [{ transitions: draft, commit: 'abc1234' }, [end(created.at, 'commit: abc1234')]],
+    [{ transitions: draft, superseded_by: 'S-66' }, [end(created.at, 'superseded_by: S-66')]],
+    [{ transitions: draft, note: 'by hand' }, [end(created.at, 'note: by hand')]],
+    [
+      { transitions: [...draft, t('02', 'in_refinement', 'refine')], approved: '2026-12-01', note: 'n' },
+      [end(second, `dropped in_refinement (${second}); approved: 2026-12-01; note: n`)],
+    ],
+  ];
+  for (const [frontmatter, ends] of CASES) {
+    assert.deepEqual(logOf(item(frontmatter), opts).entries, [created, ...ends], JSON.stringify(frontmatter));
+  }
+  // A status-only item at its initial status: created at added, then the entry for the record.
+  assert.deepEqual(logOf(item({ status: 'draft', added: '2026-04-21', completed: '2026-04-22' }), opts).entries, [
+    { at: '2026-04-21T00:00:00Z', event: 'created', by: 'new' },
+    end('2026-04-21T00:00:00Z', 'completed: 2026-04-22'),
+  ]);
+  // No entry at all: neither a record nor a reference has a destination, and the migration stops.
+  assert.throws(
+    () => logOf(item({ commit: 'abc1234' }, 'epic'), opts),
+    /stories\/S5-a\/index\.md: commit: abc1234: the log has no entry to note it on/,
+  );
+  assert.throws(
+    () => logOf(item({ found_by: 'F-60' }), opts),
+    /found_by 'F-60' names no item, or the log has no created entry/,
+  );
 });
 
 test('an entry that fails the log-entry schema is an error that names the item', () => {

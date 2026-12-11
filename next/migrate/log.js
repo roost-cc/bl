@@ -11,7 +11,9 @@
  *    stop`, `status: <to>` (`fixing` is `changes_requested`) and `commits:
  *    []`. Its `note` keeps the transition's `by`, `via`, `outcome` and `note`.
  * 3. A transition to `in_refinement` or `escalated` is no entry: the note of
- *    the next entry names each dropped status and its time.
+ *    the next entry names each dropped status and its time. When no later
+ *    transition follows, a `flow_end` at the last dropped transition's `at`,
+ *    to the status the item takes (`state.js`), names them.
  *
  * An item with only `status:` (today's oldest stories) has a `created` entry
  * at `added`, and, when the status is not its type's `initial`, one
@@ -35,7 +37,9 @@
  * `flow_end`. A `superseded_by` that names no one item (`S-9, S-11`), a
  * commit that is not a SHA, and one SHA of an item with no single repo go in
  * the note of the entry to `superseded` or `done`, else of the last
- * `flow_end`.
+ * `flow_end`. A log with no `flow_end` gets one for them, to the status the
+ * item takes, at the time of its last entry. A log with no entry at all
+ * stops the migration, so no record is lost.
  */
 
 import { appendLine, checkLogEntry } from '../store/jsonl.js';
@@ -91,28 +95,23 @@ function commitsOf(commit, repo) {
 }
 
 /**
- * The log of one of today's items, and a line for each record that has no
- * entry to go on: a record that only a note could hold, in a log with no
- * `flow_end`, and a dropped status that no later entry follows. Throws,
- * naming the item, when an entry fails the log-entry schema, or a reference
- * that `created` takes names no item.
+ * The log of one of today's items. Throws, naming the item, when an entry
+ * fails the log-entry schema, when a reference that `created` takes names no
+ * item, and when a record has no entry to go on (an item with no `created`).
  * @param {import('./old-items.js').OldItem} item
- * @param {{ initial: string, find: (text: string) => string|null, repo: string|null,
+ * @param {{ initial: string, status: string, find: (text: string) => string|null, repo: string|null,
  *   detached?: Record<string, string> }} opts
- *   `initial` the initial status of its new type, `find` the new id of a
- *   reference, or null (`ids.js`), `repo` the item's single repo, or null,
- *   `detached` each slot → the new id of a parent that gets no containment
- *   edge, for the `items` of `created`
- * @returns {{ entries: Entry[], dropped: string[] }}
+ *   `initial` the initial status of its new type, `status` its status in
+ *   `state.json` (`state.js`), `find` the new id of a reference, or null
+ *   (`ids.js`), `repo` the item's single repo, or null, `detached` each slot
+ *   → the new id of a parent that gets no containment edge, for the `items`
+ *   of `created`
+ * @returns {{ entries: Entry[] }}
  */
-export function logOf(item, { initial, find, repo, detached = {} }) {
+export function logOf(item, { initial, status, find, repo, detached = {} }) {
   const fm = item.frontmatter;
   /** @type {Entry[]} */
   const entries = [];
-  /** @type {string[]} */
-  const lost = [];
-  const drop = (/** @type {string} */ text, /** @type {string} */ why) =>
-    lost.push(`${item.id} ${text}: dropped, ${why}`);
   if (Array.isArray(fm.transitions)) {
     const [first, ...later] = fm.transitions;
     entries.push({ at: first.at, event: 'created', by: first.by });
@@ -130,7 +129,8 @@ export function logOf(item, { initial, find, repo, detached = {} }) {
       entries.push(flowEnd(t.at, newStatus(t.to), note.join('; ')));
       dropped = [];
     }
-    if (dropped.length > 0) drop(`status ${dropped.join(', ')}`, 'no later log entry notes it (Decision A8)');
+    // A trailing dropped status: the entry that names it ends at the status the item takes (Decision A3).
+    if (dropped.length > 0) entries.push(flowEnd(later.at(-1).at, status, `dropped ${dropped.join(', ')}`));
   } else if (fm.added !== undefined) {
     entries.push({ at: dayStart(fm.added, 'added'), event: 'created', by: 'new' });
     if (fm.status !== undefined && fm.status !== initial) {
@@ -140,15 +140,22 @@ export function logOf(item, { initial, find, repo, detached = {} }) {
   }
 
   const ends = entries.filter((e) => e.event === 'flow_end');
-  const endTo = (/** @type {string} */ status) => ends.findLast((e) => e.status === status);
-  /** Add `text` to the note of the entry to `status`, else of the last `flow_end`. */
-  const note = (/** @type {string|null} */ status, /** @type {string} */ text) => {
-    const entry = (status === null ? undefined : endTo(status)) ?? ends.at(-1);
-    if (entry === undefined) {
-      drop(text, 'the log has no flow_end to note it on');
+  const endTo = (/** @type {string} */ to) => ends.findLast((e) => e.status === to);
+  /**
+   * Add `text` to the note of the entry to `to`, else of the last `flow_end`.
+   * A log with no `flow_end` gets one to the item's status, at its last entry.
+   */
+  const note = (/** @type {string|null} */ to, /** @type {string} */ text) => {
+    const entry = (to === null ? undefined : endTo(to)) ?? ends.at(-1);
+    if (entry !== undefined) {
+      entry.note = entry.note === undefined ? text : `${entry.note}; ${text}`;
       return;
     }
-    entry.note = entry.note === undefined ? text : `${entry.note}; ${text}`;
+    const last = entries.at(-1);
+    if (last === undefined) throw new Error(`${item.path}: ${text}: the log has no entry to note it on`);
+    const end = flowEnd(last.at, status, text);
+    entries.push(end);
+    ends.push(end);
   };
 
   const roles = [
@@ -182,8 +189,8 @@ export function logOf(item, { initial, find, repo, detached = {} }) {
       note('done', `commit: ${text}`);
     }
   }
-  for (const [field, status] of Object.entries(DATED)) {
-    if (fm[field] !== undefined && !entries.some((e) => e.status === status)) note(null, `${field}: ${fm[field]}`);
+  for (const [field, to] of Object.entries(DATED)) {
+    if (fm[field] !== undefined && !entries.some((e) => e.status === to)) note(null, `${field}: ${fm[field]}`);
   }
   if (fm.note !== undefined) note('done', `note: ${fm.note}`);
 
@@ -191,7 +198,7 @@ export function logOf(item, { initial, find, repo, detached = {} }) {
     const [fault] = checkLogEntry(entry);
     if (fault !== undefined) throw new Error(`${item.path}: log entry at ${entry.at}: ${fault.path} ${fault.message}`);
   }
-  return { entries, dropped: lost };
+  return { entries };
 }
 
 /**
