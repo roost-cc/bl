@@ -22,14 +22,25 @@ import { IdError, parseId, printedId } from './ids.js';
 /**
  * @typedef {{ backlogDir: string, config: import('../config/load.js').Configuration,
  *   taskLists: Record<string, string[]>,
- *   staged?: ReadonlyMap<string, { base: string|null, text: string }> }} StoreContext
+ *   staged?: ReadonlyMap<string, { base: string|null, text: string }>,
+ *   listings?: ReadonlyMap<string, () => DirListing>,
+ *   graphTexts?: ReadonlyMap<string, () => string|null> }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
  *   sections that its flow's `run_task_list` nodes name (F-144 Decision A1, `taskListSections`);
  *   `staged`, in a staged view only (`stagedView`, F-182): backlog path → the text that a box's
  *   commit will give it, which `backlogText` reads in place of the file, and `base`, the file's
- *   text when the view read it (`checkStagedView`)
+ *   text when the view read it (`checkStagedView`);
+ *   `listings`, in a listing view only (`listingView` in `graphs.js`, S-2108): type → a function
+ *   that gives the read of the type's `dir`, as the view made it (`dirListing`), or throws the
+ *   error of that read (`dirListings`); and `graphTexts`, in a
+ *   listing view only: the path of each graph file → a function that gives its text when the view
+ *   was made, null for no file, or throws the error of that read; every graph read of the view
+ *   calls it (`graphFileText`)
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
+ * @typedef {{ items: Item[], twice: Array<{ item: Item, message: string }> }} DirListing
+ *   one read of a type's `dir` (`dirListing`): every item directory, in number order, and each
+ *   one whose id an earlier one has, with the message that names both (`duplicateDirs`)
  */
 
 /**
@@ -186,28 +197,79 @@ export function typeDir(ctx, type) {
 
 /**
  * The items of one type, in number order. A `dir` that does not exist yet
- * holds none. Two directories for one id are an error (`duplicateDirs`).
+ * holds none. Two directories for one id are an error (`duplicateDirs`). A
+ * listing view (`listingView` in `graphs.js`) reads the `dir` when it is made
+ * (`dirListings`), and answers every lookup from that read.
  *
  * @param {StoreContext} ctx
  * @param {string} type
  * @returns {Item[]}
  */
 function itemsOf(ctx, type) {
-  const items = itemDirsOf(ctx, type);
-  const [twice] = duplicateDirs(items);
-  if (twice !== undefined) throw new Error(twice.message);
+  const { items, twice } = dirListing(ctx, type);
+  if (twice.length > 0) throw new Error(twice[0].message);
   return items;
 }
 
 /**
+ * The one read of a type's `dir`, for every reader of it: every directory
+ * whose name reads as an id of the type, in number order (`readItemDirs`),
+ * and `twice`, each one whose id an earlier one has (`duplicateDirs`). So
+ * the directories of one read are searched for two of one id once: a lookup
+ * throws the first (`itemsOf`), and `bl-validate` reports each one
+ * (`listing` in `validate.js`, F-145). A `dir` that does not exist yet
+ * holds none. A listing view keeps the read of each type (`dirListings`), so
+ * a lookup and a validation pass on one view share it.
+ *
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @returns {DirListing}
+ */
+export function dirListing(ctx, type) {
+  const kept = ctx.listings?.get(type);
+  if (kept !== undefined) return kept();
+  const items = readItemDirs(ctx, type);
+  return { items, twice: duplicateDirs(items) };
+}
+
+/**
+ * One read, kept: `read` runs now, and the function that this gives returns
+ * its value at each call, or throws its error. So a read that fails is an
+ * error of the caller that needs it, not of the code that made the read.
+ *
+ * @template T
+ * @param {() => T} read
+ * @returns {() => T}
+ */
+export function keptRead(read) {
+  try {
+    const value = read();
+    return () => value;
+  } catch (error) {
+    return () => {
+      throw error;
+    };
+  }
+}
+
+/**
+ * The read of each item type's `dir` for a listing view (`listingView` in
+ * `graphs.js`): type → its kept read (`keptRead` of `dirListing`).
+ *
+ * @param {StoreContext} ctx
+ * @returns {Map<string, () => DirListing>}
+ */
+export const dirListings = (ctx) =>
+  new Map(itemTypes(ctx).map((type) => [type, keptRead(() => dirListing(ctx, type))]));
+
+/**
  * Each directory in `items` whose id an earlier one has, with the message
- * that names both. `bl-validate` reports each one (F-145); a read throws the
- * first (`itemsOf`).
+ * that names both: the `twice` of a read of a type's `dir` (`dirListing`).
  *
  * @param {Item[]} items
  * @returns {Array<{ item: Item, message: string }>}
  */
-export function duplicateDirs(items) {
+function duplicateDirs(items) {
   /** @type {Map<string, Item>} */
   const first = new Map();
   return items.flatMap((item) => {
@@ -221,15 +283,14 @@ export function duplicateDirs(items) {
 }
 
 /**
- * Every directory of a type's `dir` whose name reads as an id of the type, in
- * number order, two directories for one id included. A `dir` that does not
- * exist yet holds none.
+ * The item directories of a type, two for one id included, as one `readdir`
+ * of the type's `dir` gives them.
  *
  * @param {StoreContext} ctx
  * @param {string} type
  * @returns {Item[]}
  */
-export function itemDirsOf(ctx, type) {
+function readItemDirs(ctx, type) {
   const prefixes = idPrefixes(ctx);
   const dir = typeDir(ctx, type);
   let entries;
@@ -279,6 +340,18 @@ function idOfName(
 }
 
 /**
+ * The id that `text` gives, in any form `parseId` reads: the form check of an
+ * id. It reads `id_prefixes` of the configuration and no directory, so a
+ * caller can run it before it makes a listing view (S-2108). A text that is
+ * no id is an `IdError` that names it.
+ *
+ * @param {StoreContext} ctx
+ * @param {string} text
+ * @returns {import('./ids.js').ItemId}
+ */
+export const idOf = (ctx, text) => parseId(text, idPrefixes(ctx));
+
+/**
  * The directory of the item with id `text` (any form `parseId` reads), or
  * `null` when its type's `dir` holds none.
  *
@@ -287,7 +360,7 @@ function idOfName(
  * @returns {Item|null}
  */
 export function itemDir(ctx, text) {
-  const { id, type } = parseId(text, idPrefixes(ctx));
+  const { id, type } = idOf(ctx, text);
   return itemsOf(ctx, type).find((item) => item.id === id) ?? null;
 }
 

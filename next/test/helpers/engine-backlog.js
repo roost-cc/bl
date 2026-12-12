@@ -6,6 +6,7 @@ import { git, initRepo } from './git.js';
 import { fixture, itemStatusLines, load } from './config-fixture.js';
 import { UTOP, UTOP_STEPS, withUtopSections } from './flow-fixture.js';
 import { buildFlowSet, taskListSections } from '../../engine/flow-set.js';
+import { addDependency, attachEdge } from '../../store/graphs.js';
 import { storeWrite } from '../../store/write.js';
 
 /**
@@ -73,7 +74,9 @@ export const WITH_RANK = '  - { name: rank, engine: rank, nodes: [feature, story
  * @param {Record<string, string>} [files]  more files, path under the backlog → text
  *   (for example `config/alerts.yaml`); a `backlog.yaml` replaces `BACKLOG_YAML`
  * @returns {{ backlogDir: string, config: any, flowSet: import('../../engine/flow-set.js').FlowSet,
- *   taskLists: Record<string, string[]> }}
+ *   taskLists: Record<string, string[]>, dirs: { home: string, backlogDir: string, operatorDir: string } }}
+ *   `dirs`: the directories of the fixture (`fixture`), for a test's child process that loads the
+ *   same configuration
  */
 export function engineBacklog(flows = {}, backlogYaml = 'repos: {}\n', catalogue = UTOP_STEPS, files = {}) {
   const all = {
@@ -94,7 +97,7 @@ export function engineBacklog(flows = {}, backlogYaml = 'repos: {}\n', catalogue
   const config = load(dirs);
   const steps = typeof catalogue === 'function' ? catalogue(config) : catalogue;
   const flowSet = buildFlowSet(config, steps, dirs.backlogDir);
-  return { backlogDir: dirs.backlogDir, config, flowSet, taskLists: taskListSections(flowSet) };
+  return { backlogDir: dirs.backlogDir, config, flowSet, taskLists: taskListSections(flowSet), dirs };
 }
 
 /**
@@ -124,6 +127,20 @@ export const createItems = (ctx, specs) =>
   storeWrite(ctx, { message: 'chore: items' }, (w) =>
     specs.map(({ type, state }, i) => w.create(type, `${type} ${i + 1}`, { state, by: 'operator' })),
   );
+
+/**
+ * Stage, in the store write `w`, the write of the tests of a listing view that is made in the
+ * middle of a store write (S-2108), on a backlog that holds F-1 and S-1: a new story in the unit
+ * F-1, and a dependency entry of S-1 to it. So the write makes one item directory and changes two
+ * graph files.
+ * @param {{ backlogDir: string, config: any }} ctx
+ * @param {import('../../store/write.js').Writer} w
+ */
+export function lateStory(ctx, w) {
+  const made = w.create('story', 'late', { state: { status: 'draft', run: 'idle' }, by: 'operator' });
+  attachEdge(/** @type {any} */ (ctx), w, made, 'F-1');
+  addDependency(/** @type {any} */ (ctx), w, 'S-1', 'done', made, 'status == "done"');
+}
 
 /**
  * Replace the value of the graph `name` in one store write.

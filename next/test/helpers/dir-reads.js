@@ -1,0 +1,133 @@
+// Counts the reads of the item types' directories and of the graph files in a test (S-2108): a read
+// over many items on a listing view (`listingView`) reads each one once. And runs an action after the first read of a
+// file, as another session that changes the backlog while the read over many items runs. Both
+// replace a method of `fs` through `replaceBuiltin`, which a test also uses for a method of another
+// built-in module (`setTimeout` of `timers/promises` in `next/store/graphs.test.js`).
+import fs from 'fs';
+import { syncBuiltinESMExports } from 'module';
+import { relative } from 'path';
+import { graphs } from '../../store/graphs.js';
+import { itemTypes, typeDir } from '../../store/items.js';
+
+/**
+ * Each test that replaced a built-in's method → the steps that put the methods back, in the order
+ * of the replacements.
+ * @type {WeakMap<object, Array<() => void>>}
+ */
+const PUT_BACK = new WeakMap();
+
+/**
+ * Replace the method `name` of the built-in module `module` by `replacement`, also for the code
+ * that imported the method by name, until the test `t` ends. The one place that replaces a
+ * built-in's method: for the helpers below, and for a test that replaces a method of another
+ * built-in module (`setTimeout` of `timers/promises` in `next/store/graphs.test.js`).
+ *
+ * A test may replace one method more than once: the second replacement wraps the first. When the
+ * test ends, the methods go back in the reverse order of their replacement, so each step puts
+ * back what its replacement found, and the last step puts back the real method.
+ * @param {import('node:test').TestContext} t
+ * @param {Record<string, any>} module  the module's default export, for example `fs`
+ * @param {string} name
+ * @param {(original: (...args: any[]) => any, ...args: any[]) => any} replacement  gets the method
+ *   that it replaces, then the arguments of the call
+ */
+export function replaceBuiltin(t, module, name, replacement) {
+  let steps = PUT_BACK.get(t);
+  if (steps === undefined) {
+    const made = (steps = []);
+    PUT_BACK.set(t, made);
+    t.after(() => {
+      for (const step of made.splice(0).reverse()) step();
+      syncBuiltinESMExports();
+    });
+  }
+  const original = module[name];
+  module[name] = (/** @type {any[]} */ ...args) => replacement(original, ...args);
+  steps.push(() => {
+    module[name] = original;
+  });
+  syncBuiltinESMExports();
+}
+
+/**
+ * Record each call of the `fs` method `name` on one of `paths`, until the test `t` ends.
+ * @param {import('node:test').TestContext} t
+ * @param {import('../../store/items.js').StoreContext} ctx
+ * @param {'readdirSync' | 'readFileSync'} name
+ * @param {string[]} paths  paths under the backlog of `ctx`
+ * @returns {() => string[]}  the paths read since the last call, one entry for each read, sorted
+ */
+function pathReads(t, ctx, name, paths) {
+  const watched = new Set(paths);
+  /** @type {string[]} */
+  const reads = [];
+  replaceBuiltin(t, fs, name, (original, path, ...rest) => {
+    reads.push(relative(ctx.backlogDir, String(path)));
+    return original(path, ...rest);
+  });
+  return () =>
+    reads
+      .splice(0)
+      .filter((path) => watched.has(path))
+      .sort();
+}
+
+/**
+ * The `dir` of each item type of the backlog of `ctx`, sorted: what `typeDirReads` gives when
+ * each one was read once.
+ * @param {import('../../store/items.js').StoreContext} ctx
+ * @returns {string[]}
+ */
+export const typeDirs = (ctx) =>
+  itemTypes(ctx)
+    .map((type) => typeDir(ctx, type))
+    .sort();
+
+/**
+ * Record each `readdirSync` call on the `dir` of an item type of the backlog of `ctx`, until the
+ * test `t` ends.
+ * @param {import('node:test').TestContext} t
+ * @param {import('../../store/items.js').StoreContext} ctx
+ * @returns {() => string[]}  the directories read since the last call, one entry for each read, sorted
+ */
+export const typeDirReads = (t, ctx) => pathReads(t, ctx, 'readdirSync', typeDirs(ctx));
+
+/**
+ * The path of each graph file of the backlog of `ctx`, sorted: what `graphFileReads` gives when
+ * each file was read once.
+ * @param {import('../../store/items.js').StoreContext} ctx
+ * @returns {string[]}
+ */
+export const graphPaths = (ctx) =>
+  graphs(ctx)
+    .map((g) => g.path)
+    .sort();
+
+/**
+ * Record each `readFileSync` call on a graph file of the backlog of `ctx`, until the test `t`
+ * ends. A file that is not there counts too: the read finds that out.
+ * @param {import('node:test').TestContext} t
+ * @param {import('../../store/items.js').StoreContext} ctx
+ * @returns {() => string[]}  the graph files read since the last call, one entry for each read, sorted
+ */
+export const graphFileReads = (t, ctx) => pathReads(t, ctx, 'readFileSync', graphPaths(ctx));
+
+/**
+ * Run `action` once, after the first `readFileSync` call on `file` returned its value and before
+ * the caller gets it, until the test `t` ends. The read over many items is synchronous, so a test
+ * has no other place between two of its reads.
+ * @param {import('node:test').TestContext} t
+ * @param {string} file  an absolute path
+ * @param {() => void} action
+ */
+export function afterFirstRead(t, file, action) {
+  let ran = false;
+  replaceBuiltin(t, fs, 'readFileSync', (original, path, ...rest) => {
+    const value = original(path, ...rest);
+    if (!ran && String(path) === file) {
+      ran = true;
+      action();
+    }
+    return value;
+  });
+}

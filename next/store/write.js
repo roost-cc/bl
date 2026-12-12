@@ -47,7 +47,6 @@
  * items.md; today's covering-lock table is not carried.
  */
 
-import { AsyncLocalStorage } from 'async_hooks';
 import { lstatSync, mkdirSync, rmdirSync, unlinkSync } from 'fs';
 import { dirname, join } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
@@ -67,7 +66,7 @@ import {
   parseGraph,
 } from './graphs.js';
 import { FINDINGS, checkFindings } from './findings.js';
-import { dirName, formatId, parseId } from './ids.js';
+import { dirName, formatId } from './ids.js';
 import {
   ATTRIBUTES,
   STATE,
@@ -80,7 +79,7 @@ import {
   statusReader,
   throwFaults,
 } from './item-json.js';
-import { backlogText, idPrefixes, itemDefinition, itemDir, nextNumber, statusesOf, typeDir } from './items.js';
+import { backlogText, idOf, idPrefixes, itemDefinition, itemDir, nextNumber, statusesOf, typeDir } from './items.js';
 import {
   LOG,
   USAGE,
@@ -97,6 +96,7 @@ import { CHANGE } from './record.js';
 import * as sections from './sections.js';
 import { pushBacklog } from './sync.js';
 import { taskList } from './task-list.js';
+import { queues, running } from './write-queue.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -198,7 +198,7 @@ const RELEASES = 'releases';
  * @returns {Item|null}
  */
 function findItem(ctx, created, text) {
-  return created.get(parseId(text, idPrefixes(ctx)).id) ?? itemDir(ctx, text);
+  return created.get(idOf(ctx, text).id) ?? itemDir(ctx, text);
 }
 
 /**
@@ -575,9 +575,14 @@ function putBack(ctx, written, made) {
  *
  * The backlog lock serialises store writes of different processes. Store
  * writes of one process to one backlog run one at a time, in call order,
- * because the lock lets a process that holds it take it again. A store write
- * that starts inside the `fn` of another one to the same backlog is an
- * error: it would wait for the outer write forever.
+ * because the lock lets a process that holds it take it again
+ * (`write-queue.js`). A store write that starts inside the `fn` of another
+ * one to the same backlog is an error: it would wait for the outer write
+ * forever.
+ *
+ * A store write on a listing view (`listingView`, S-2108) is an error before
+ * `fn` runs: the view does not see the directory that a write makes, so a
+ * second `w.create` on it would take the number of the first.
  *
  * @template T
  * @param {StoreContext} ctx
@@ -587,6 +592,7 @@ function putBack(ctx, written, made) {
  * @returns {Promise<T>}  what `fn` returned
  */
 export async function storeWrite(ctx, commit, fn) {
+  if (ctx.listings !== undefined) throw new Error('a store write cannot run on a listing view');
   const root = canonical(ctx.backlogDir);
   const outer = running.getStore() ?? [];
   if (outer.includes(root)) throw new Error(`a store write to ${root} cannot start inside another store write to it`);
@@ -689,12 +695,6 @@ function checkStaged(ctx, staged, created) {
 
 /** The order of ids: by prefix, then by number; the order of the `Bl-Item` trailers. */
 export const byId = (/** @type {string} */ a, /** @type {string} */ b) => a.localeCompare(b, 'en', { numeric: true });
-
-/** The canonical backlog roots whose store write the current async call runs inside. */
-const running = new AsyncLocalStorage();
-
-/** Each backlog root → the end of the last store write of this process queued for it. */
-const queues = new Map();
 
 /**
  * The store write after the lock is taken (`storeWrite`): what `fn`

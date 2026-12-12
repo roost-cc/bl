@@ -2,7 +2,8 @@
  * graphs.js — the graphs of a backlog (F-148 D1, D2, D5, D6, D7): their
  * configuration, their files, the read, the text and the schema check of each
  * file, the check runner of a store write (`checkGraphs`), the three-way
- * merge of a file (`mergeGraph`), the work unit of an item (`workUnit`), and
+ * merge of a file (`mergeGraph`), the listing view of a read over many items
+ * (`listingView`, S-2108), the work unit of an item (`workUnit`), and
  * the reads that conditions make: an item's children (`childrenOf`) and its
  * dependency entries under one status (`dependencyEntries`), the items
  * below an item at any depth (`descendantsOf`), and the items that an item
@@ -33,11 +34,15 @@ import { quote } from 'shell-quote';
 import { fileURLToPath } from 'url';
 import { checkValue, tokensOf } from '../config/check.js';
 import { git } from '../lib/child.js';
+import { withLock } from '../lib/lock.js';
+import { FILE_LOCK_POLL_MS } from '../lib/lock-wait.js';
+import { headOf } from './commit.js';
 import * as containment from './engines/containment.js';
 import * as dependency from './engines/dependency.js';
 import * as rank from './engines/rank.js';
 import { jsonFile, jsonText, parseJson, throwFaults } from './item-json.js';
-import { backlogText, itemTypes, printedType } from './items.js';
+import { backlogText, dirListings, itemTypes, keptRead, printedType } from './items.js';
+import { pendingWrite } from './write-queue.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -243,13 +248,163 @@ export function parseGraph(graph, text) {
 }
 
 /**
- * The value of the graph `name` as its file holds it (`parseGraph`).
+ * The value of the graph `name` as its file holds it (`fileValue`).
  * @param {StoreContext} ctx
  * @param {string} name
  */
-export function readGraph(ctx, name) {
-  const g = graph(ctx, name);
-  return parseGraph(g, backlogText(ctx, g.path));
+export const readGraph = (ctx, name) => fileValue(ctx, graph(ctx, name));
+
+/**
+ * The value of the graph `g` as its file holds it: `parseGraph` of the file's
+ * text (`graphFileText`). The one read of a graph's value from its file.
+ * @param {StoreContext} ctx
+ * @param {Graph} g
+ */
+const fileValue = (ctx, g) => parseGraph(g, graphFileText(ctx, g));
+
+/**
+ * The text of a graph's file, or `null` for no file. A listing view
+ * (`listingView`) gives the text that it read when it was made, or throws
+ * the error of that read.
+ * @param {StoreContext} ctx
+ * @param {Graph} g
+ * @returns {string|null}
+ */
+export const graphFileText = (ctx, g) =>
+  ctx.graphTexts === undefined
+    ? backlogText(ctx, g.path)
+    : /** @type {() => string|null} */ (ctx.graphTexts.get(g.path))();
+
+/**
+ * The read of each graph file for a listing view (`listingView`): the path of
+ * each file → its kept read (`keptRead`), which gives its text or throws the
+ * error of the read. So a file that cannot be read fails only the read that needs its
+ * graph, and only after the caller's checks of its arguments. With faults in
+ * the graph configuration there is no file to read: the caller's first graph
+ * read throws them (`graphs`).
+ * @param {StoreContext} ctx
+ * @returns {Map<string, () => string|null>}
+ */
+function keptGraphTexts(ctx) {
+  let all;
+  try {
+    all = graphs(ctx);
+  } catch {
+    return new Map();
+  }
+  return new Map(all.map((g) => [g.path, keptRead(() => backlogText(ctx, g.path))]));
+}
+
+/**
+ * A listing view of `ctx` (S-2108): a store context for one read over many
+ * items (a selection, `bl next`).
+ *
+ * - It reads each type's `dir` once, when it is made, and answers every
+ *   lookup from that read (`dirListings`, `itemsOf` in `items.js`). So the
+ *   number of reads of a `dir` does not grow with the number of lookups. A
+ *   lookup still searches the kept items for its id (`itemDir`).
+ * - It reads each graph file once, when it is made, and answers every graph
+ *   read from that text (`graphFileText`).
+ * - It makes these reads under the backlog lock (`withLock`), which a store
+ *   write holds from its first file to its commit, or to the last file that
+ *   it puts back. So the graph files and the directories of one view are of
+ *   one state of the backlog: the state before a store write of another
+ *   session, or the state after it. The view frees the lock before any file
+ *   of an item is read. A caller that holds the lock already keeps it.
+ * - The lock lets a process that holds it take it again, so it does not keep
+ *   the view out of a store write of its own process. The view therefore
+ *   waits for the end of each store write of its process that is queued or
+ *   runs for the backlog (`pendingWrite`), and makes its reads when there is
+ *   none: after the commit, or after the write put its files back. A view
+ *   that is made inside the `fn` of a store write does not wait: that write
+ *   has written no file yet.
+ * - It waits for the lock with the poll of a short hold (`FILE_LOCK_POLL_MS`):
+ *   a view holds the lock for a few milliseconds, so a read command that
+ *   meets the view of another read command waits about that long. While
+ *   another command holds the lock for long, the command waits, and exits 1
+ *   after 60 s (`acquireLock`).
+ * - A command that holds the backlog lock keeps it while it waits for a
+ *   child process, and a view that the child makes waits for that lock. So a
+ *   `backlog.format` command, a git hook and a git filter of the backlog run
+ *   no `bl` command that reads or writes the backlog (operator decision,
+ *   finding R2-9). A write command had this limit before the view took the
+ *   lock.
+ * - The lock needs the directory `.bl` of the backlog. In a backlog that the
+ *   user cannot write and that has no `.bl`, the making of the view fails with
+ *   `EACCES: permission denied, mkdir '<backlog>/.bl'`.
+ * - A read that fails is an error of the first lookup or graph read that
+ *   needs it, not of the making of the view (`keptRead`).
+ * - A selection takes its view through `onListingView`, which sees a store
+ *   write that commits after the view freed the lock.
+ *
+ * A listing view of a listing view is that view. Code that lives longer than
+ * one such read keeps none, and no store write runs on one (`storeWrite`
+ * refuses it): the view does not see the directory that the write makes.
+ *
+ * @template {StoreContext} C
+ * @param {C} ctx
+ * @returns {Promise<C>}
+ */
+export async function listingView(ctx) {
+  if (ctx.listings !== undefined) return ctx;
+  for (;;) {
+    await pendingWrite(ctx.backlogDir);
+    // A store write of this process can start while the view waits for the lock: then no read, and one more wait.
+    const view = await withLock(
+      ctx.backlogDir,
+      () =>
+        pendingWrite(ctx.backlogDir) === undefined
+          ? { ...ctx, listings: dirListings(ctx), graphTexts: keptGraphTexts(ctx) }
+          : null,
+      { pollMs: FILE_LOCK_POLL_MS },
+    );
+    if (view !== null) return view;
+  }
+}
+
+/**
+ * The commit that `HEAD` of the backlog names, `''` before the first commit,
+ * or `null` when git gives no answer (a backlog that is no git repo has no
+ * store write to see).
+ * @param {StoreContext} ctx
+ * @returns {string|null}
+ */
+function headCommit(ctx) {
+  try {
+    return headOf(ctx.backlogDir);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The result of `selection` on a listing view of `store` (S-2108, finding
+ * R2-11): the one way that a selection takes its view.
+ *
+ * The view frees the backlog lock before a file of an item is read. So a
+ * store write of another session can commit while the selection runs, and a
+ * gate (`item_valid()`, `graph_valid()`) then joins the graph of the view
+ * with a status from after that write. Each store write moves `HEAD` of
+ * the backlog. So `HEAD` is read before the view is made, and again after
+ * the selection ran, its gates included. When the two differ, the selection
+ * runs again on a new view, once. It costs two git calls for each selection.
+ * The first read is not under the lock: a store write that commits between
+ * that read and the making of the view costs one run that was not needed,
+ * and no store write is missed.
+ *
+ * On a listing view, `selection` runs on that view with no check: the
+ * selection that made the view makes the check.
+ * @template {StoreContext} C
+ * @template R
+ * @param {C} store
+ * @param {(view: C) => R | Promise<R>} selection
+ * @returns {Promise<R>}
+ */
+export async function onListingView(store, selection) {
+  if (store.listings !== undefined) return await selection(store);
+  const head = headCommit(store);
+  const result = await selection(await listingView(store));
+  return head === headCommit(store) ? result : await selection(await listingView(store));
 }
 
 /**
@@ -496,7 +651,7 @@ export function checkGraphs(ctx, files, items, exists) {
 
 /**
  * The graph values of a read or a write (`GraphValues`): each graph's value
- * is `staged(graph)` when that gives one, else its file's (`parseGraph`). It
+ * is `staged(graph)` when that gives one, else its file's (`fileValue`). It
  * reads each file at most once, at the first call for its engine.
  * @param {StoreContext} ctx
  * @param {(graph: Graph) => unknown} [staged]  a value that a write holds for the graph, or undefined
@@ -509,7 +664,7 @@ export function graphValues(ctx, staged = () => undefined) {
   return (engine) => {
     const g = all.find((other) => other.engine === engine);
     if (g === undefined) return structuredClone(ENGINES[/** @type {keyof typeof ENGINES} */ (engine)].empty);
-    if (!read.has(engine)) read.set(engine, staged(g) ?? parseGraph(g, backlogText(ctx, g.path)));
+    if (!read.has(engine)) read.set(engine, staged(g) ?? fileValue(ctx, g));
     return read.get(engine);
   };
 }

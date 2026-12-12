@@ -6,17 +6,29 @@
  * `selectRecords` runs these steps:
  *
  * 1. Checks: the `--grep` regex, the `--where` expression, each `--type`, each
- *    `--under` id and each `ids` entry, before any record is read.
- * 2. Candidates: with `ids`, those items, each through `existingItem`, so an
- *    unknown id is an error that names it; otherwise every item (`listItems`).
- * 3. Records: one `recordReader` for the whole run, each record through
- *    `engineRecord`, so `closed` and the read run state are the engine's
- *    (F-139 Decision A5).
- * 4. Filters: every filter given must match. `types` keeps those types,
- *    `under` the items below one of those items at any depth
- *    (`descendantsOf`), `grep` the records whose `body` matches. Without
- *    `all`, a closed record is left out; with `ids` it stays, because the
- *    caller named it.
+ *    `--under` id and each `ids` entry, before any record is read. The first
+ *    three and the form of each id read no directory and no graph file
+ *    (`checkedFilters`): they run before the listing view is made, so they do
+ *    not wait for the backlog lock. The lookup of an id reads a type's
+ *    directory, so it runs on the view.
+ * 2. Candidates, as items on a listing view (`onListingView`, S-2108), so the
+ *    run reads each type's directory once, and runs again, once, when a
+ *    store write moved the backlog's `HEAD` before step 5 ended: with `ids`,
+ *    those items, each
+ *    through `existingItem`, so an unknown id is an error that names it;
+ *    otherwise every item (`listItems`).
+ * 3. Filters, on the item, before any record is built (S-2108): every filter
+ *    given must match. `types` keeps those types, `under` the items below one
+ *    of those items at any depth (`descendantsOf`), `grep` the items whose
+ *    `index.md` matches (`itemBody`, the record's `body`). Without `all`, a
+ *    closed item is left out (`itemClosed`, the record's `closed`); with
+ *    `ids` it stays, because the caller named it.
+ * 4. Records, only of the items that passed: one `recordReader` for the whole
+ *    run, each record through `engineRecord`, so `closed` and the read run
+ *    state are the engine's (F-139 Decision A5). The build reads the item's
+ *    files again, and another session can change them after step 3. So the
+ *    closed filter and `grep` run again on the record, and each record that
+ *    the run gives passes them with the `status` and the `body` that it holds.
  * 5. Gates: with `gates: true`, each kept record gets `gates`, the failing
  *    entries that hold a `gated` or `gated before` item (`heldBy`, F-150 D3),
  *    and `[]` for every other item. With `gates: false`, no gate is evaluated
@@ -28,15 +40,15 @@
  *    the item (D-496).
  */
 
-import { engineRecord } from '../engine/conditions.js';
+import { engineRecord, itemClosed } from '../engine/conditions.js';
 import { heldBy } from '../engine/continuation.js';
 import { compileCel } from '../config/check.js';
 import { withLock } from '../lib/lock.js';
 import { itemHistory, statusTimeline } from '../store/history.js';
 import { readState } from '../store/item-json.js';
-import { descendantsOf, graphValues } from '../store/graphs.js';
-import { existingItem, itemDir, itemType, listItems } from '../store/items.js';
-import { recordReader } from '../store/record.js';
+import { descendantsOf, graphValues, listingView, onListingView } from '../store/graphs.js';
+import { existingItem, idOf, itemDir, itemType, listItems } from '../store/items.js';
+import { itemBody, recordReader } from '../store/record.js';
 import { regexArg } from './args.js';
 import { evaluateStrict, kindOf, recordVars, viewEnvironment } from './view-cel.js';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
@@ -115,7 +127,7 @@ export async function withGates(ctx, records) {
 }
 
 /**
- * A reader of engine records (step 3): one `recordReader` for the whole run.
+ * A reader of engine records (step 4): one `recordReader` for the whole run.
  * @param {import('../engine/conditions.js').EngineContext} ctx
  * @returns {(id: string) => Record<string, any>}
  */
@@ -136,37 +148,70 @@ export function engineRecords(ctx) {
  */
 
 /**
- * The records of the selected items, in the order of `ids` or of `listItems`
- * (steps 1 to 6 above).
- * @param {import('../engine/conditions.js').EngineContext} ctx
- * @param {Selection} selection
- * @returns {Promise<Record<string, any>[]>}
+ * The checks of step 1 that read no directory and no graph file: the `--grep`
+ * regex, the `--where` expression, each `--type`, and the form of each id
+ * (`idOf`), in that order. A caller runs them before it makes its listing
+ * view, so a wrong argument gives its error with no wait for the backlog lock
+ * (S-2108). The lookup of an id is not here: it reads a type's directory.
+ * @param {import('../store/items.js').StoreContext} ctx
+ * @param {Pick<Selection, 'grep' | 'where' | 'types'> & { idTexts?: Array<string | null | undefined> }} selection
+ *   `idTexts`: each text that the caller looks up as an id later; a `null` or `undefined` entry is skipped
+ * @returns {{ regex: RegExp | null, kept: Set<string> | null }}  the `--grep` regex and the `--type` types
  */
-export async function selectRecords(
-  ctx,
-  { ids = null, types = null, under = null, all = false, grep = null, where: condition = null, gates },
-) {
+export function checkedFilters(ctx, { grep = null, where: condition = null, types = null, idTexts = [] }) {
   const regex = grep == null ? null : regexArg('--grep', grep, 'm');
   compiled('--where', condition == null ? [] : [condition]);
   const kept = types == null ? null : new Set(types.map((t) => itemType(ctx, t)));
-  const graphs = graphValues(ctx);
-  const below = under == null ? null : new Set(under.flatMap((u) => descendantsOf(graphs, existingItem(ctx, u).id)));
-  const named = ids != null;
-  const candidates = named
-    ? [...new Map(ids.map((i) => [existingItem(ctx, i).id, null])).keys()]
-    : listItems(ctx).map((item) => item.id);
-  const build = engineRecords(ctx);
-  const records = candidates
-    .map(build)
-    .filter(
-      (record) =>
-        (kept === null || kept.has(record.type)) &&
-        (below === null || below.has(record.item_id)) &&
-        (named || all || !record.closed) &&
-        (regex === null || regex.test(record.body)),
-    );
-  if (gates) await withGates(ctx, records);
-  return condition == null ? records : records.filter((record) => where(condition, record));
+  for (const text of idTexts) if (text != null) idOf(ctx, text);
+  return { regex, kept };
+}
+
+/**
+ * The records of the selected items, in the order of `ids` or of `listItems`
+ * (steps 1 to 6 above).
+ * @param {import('../engine/conditions.js').EngineContext} store
+ * @param {Selection} selection
+ * @param {ReturnType<typeof checkedFilters>} [checked]  what `checkedFilters` gave for this
+ *   selection, from a caller that ran it already (`list`); without it, the checks run here
+ * @returns {Promise<Record<string, any>[]>}
+ */
+export async function selectRecords(
+  store,
+  { ids = null, types = null, under = null, all = false, grep = null, where: condition = null, gates },
+  checked = checkedFilters(store, { grep, where: condition, types, idTexts: [...(under ?? []), ...(ids ?? [])] }),
+) {
+  const { regex, kept } = checked;
+  return await onListingView(store, async (ctx) => {
+    const graphs = graphValues(ctx);
+    const below = under == null ? null : new Set(under.flatMap((u) => descendantsOf(graphs, existingItem(ctx, u).id)));
+    const named = ids != null;
+    const candidates = named
+      ? [...new Map(ids.map((i) => existingItem(ctx, i)).map((item) => [item.id, item])).values()]
+      : listItems(ctx);
+    const build = engineRecords(ctx);
+    // The closed filter and `grep`: on the item's files (step 3), then on its record (step 4).
+    const passes = (/** @type {() => boolean} */ closed, /** @type {() => string} */ body) =>
+      (named || all || !closed()) && (regex === null || regex.test(body()));
+    const records = candidates
+      .filter(
+        (item) =>
+          (kept === null || kept.has(item.type)) &&
+          (below === null || below.has(item.id)) &&
+          passes(
+            () => itemClosed(ctx, item),
+            () => itemBody(ctx, item),
+          ),
+      )
+      .map((item) => build(item.id))
+      .filter((record) =>
+        passes(
+          () => record.closed,
+          () => record.body,
+        ),
+      );
+    if (gates) await withGates(ctx, records);
+    return condition == null ? records : records.filter((record) => where(condition, record));
+  });
 }
 
 /**
@@ -206,13 +251,15 @@ export const SELECTION_ARGS = Object.freeze({
  * between the record reads and the history reads, it runs `selectRecords` with no gates and one
  * `itemHistory` for all the selected items. `timeline` is `statusTimeline`, so a status that a
  * flow sets between its `flow_start` and its `flow_end` counts from its commit (F-151 Decision A1).
- * @param {import('../engine/conditions.js').EngineContext} ctx
+ * @param {import('../engine/conditions.js').EngineContext} store
  * @param {{ types?: string[] | null, under?: string[] | null, where?: string | null }} selection
  * @returns {Promise<Array<{ record: Record<string, any>, log: import('../store/history.js').Entry[],
  *   timeline: import('../store/history.js').TimelineEntry[] }>>}  in selection order
  */
-export async function selectTimelines(ctx, { types = null, under = null, where: condition = null }) {
-  return await withLock(ctx.backlogDir, async () => {
+export async function selectTimelines(store, { types = null, under = null, where: condition = null }) {
+  return await withLock(store.backlogDir, async () => {
+    // Under the lock, so the view's one read of each directory is the read of this selection.
+    const ctx = await listingView(store);
     const records = await selectRecords(ctx, { types, under, where: condition, all: true, gates: false });
     const history = itemHistory(
       ctx,

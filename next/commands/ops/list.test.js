@@ -7,12 +7,18 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'fs';
+import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
+import { LOCK_FILE } from '../../lib/lock.js';
+import { addDependency, attachEdge, graph, listingView } from '../../store/graphs.js';
+import { ATTRIBUTES } from '../../store/item-json.js';
 import { itemDir } from '../../store/items.js';
+import { storeWrite } from '../../store/write.js';
+import { typeDirReads, typeDirs } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
+import { holdLock } from '../../test/helpers/hold-lock.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
@@ -94,6 +100,30 @@ test('bl-next list --type, --under and --grep each select, and given together ev
   assert.deepEqual(await ids(ctx, ['--id', 'S-1', 'S-2', 'T-1', '--type', 'story']), ['S-1', 'S-2']);
 });
 
+test('one run of the list op checks --grep and --type once: the selection takes the checked values (S-2108)', async () => {
+  const ctx = await backlog();
+  // Each check reads its argument once: the regex is made from the text of `grep`, the types from `types.map`.
+  const reads = { grep: 0, type: 0 };
+  const grep = {
+    toString: () => {
+      reads.grep += 1;
+      return '^# \\w+ 1$';
+    },
+  };
+  const types = Object.assign(['story', 'task'], {
+    map: (/** @type {any} */ fn) => {
+      reads.type += 1;
+      return ['story', 'task'].map(fn);
+    },
+  });
+  const selected = await OPS.list.run({ grep, type: types, where: 'true', under: ['F-1'], id: ['S-1', 'T-1'] }, ctx);
+  assert.deepEqual(
+    selected.map((/** @type {any} */ record) => record.item_id),
+    ['S-1', 'T-1'],
+  );
+  assert.deepEqual(reads, { grep: 1, type: 1 });
+});
+
 test('bl-next list --type with an unknown type lists the item types; --under an unknown id names it', async () => {
   const ctx = await backlog();
   await assert.rejects(ids(ctx, ['--type', 'story', 'epic']), {
@@ -167,6 +197,34 @@ test('bl-next list gives every other record gates: [], and with --no-gate-check 
   );
   assert.ok(unchecked.every((record) => !('gates' in record)));
   for (const record of unchecked) assert.deepEqual(checkValue(OPS.list.schema, record), [], record.item_id);
+});
+
+test('bl-next list gives no error for an item that another session creates after the selection read the directories (S-2108)', async () => {
+  const ctx = await gatedBacklog();
+  /**
+   * A listing view, as a selection has made it when the store write of another session lands:
+   * that write creates an item of `type` and stages `edge` to it.
+   */
+  const viewBefore = async (/** @type {string} */ type, /** @type {(w: any, made: string) => void} */ edge) => {
+    const view = await listingView(ctx);
+    await storeWrite(ctx, { message: 'new: late' }, (w) =>
+      edge(w, w.create(type, 'late', { state: OPEN, by: 'operator' })),
+    );
+    return view;
+  };
+  const before = ['S-1', 'S-2', 'S-3', 'T-1'];
+  // A new child of the gated S-1, whose status gate calls children().
+  const child = await viewBefore('task', (w, made) => attachEdge(ctx, w, made, 'S-1'));
+  assert.deepEqual(await ids(child, []), before);
+  // A new item that a dependency entry of the gated S-1 names.
+  const named = await viewBefore('story', (w, made) => addDependency(ctx, w, 'S-1', 'done', made, 'status == "done"'));
+  assert.deepEqual(await ids(named, []), [...before, 'T-2']);
+  // A new item in the tree of S-3, which --tree builds after the selection.
+  const inTree = await viewBefore('story', (w, made) => addDependency(ctx, w, 'S-3', 'done', made, 'status == "done"'));
+  assert.deepEqual(await ids(inTree, ['--tree', 'S-3']), ['S-3']);
+  // The next selection gives each new item.
+  assert.deepEqual(await ids(ctx, []), ['S-1', 'S-2', 'S-3', 'S-4', 'S-5', 'T-1', 'T-2']);
+  assert.deepEqual(await ids(ctx, ['--tree', 'S-3']), ['S-3', 'S-5']);
 });
 
 // ---------------------------------------------------------------------------
@@ -377,6 +435,24 @@ test('bl-next list --tree <id> gives the tree that holds the item, also when it 
   await assert.rejects(tree(ctx, ['--tree', 'S-99']), { message: 'there is no item S-99 in the backlog' });
 });
 
+test("bl-next list --tree <id> reads each type's dir once, also for the items of the tree that the selection left out (S-2108)", async (t) => {
+  const ctx = await treeBacklog();
+  const dirReads = typeDirReads(t, ctx);
+  // --type feature selects F-1 alone, so the op builds the three records of the tree after the selection.
+  assert.deepEqual(await tree(ctx, ['--tree', 'S-3', '--type', 'feature']), ['S-1@0', 'S-3@1', 'S-5@2']);
+  assert.deepEqual(dirReads(), typeDirs(ctx));
+});
+
+test('bl-next list gives the read error of the dependency graph only with --tree, and after the checks of --sort and of the --tree id (S-2108)', async () => {
+  const ctx = await backlog();
+  // A directory in the place of the dependency graph's file: no read of it succeeds.
+  mkdirSync(join(ctx.backlogDir, graph(ctx, 'dependency').path), { recursive: true });
+  assert.deepEqual(await ids(ctx, ['--no-gate-check']), ['F-1', ...STORIES, 'T-1']);
+  await assert.rejects(ids(ctx, ['--tree', 'S-1', '--no-gate-check']), { code: 'EISDIR' });
+  await assert.rejects(ids(ctx, ['--tree', 'S-99']), { message: 'there is no item S-99 in the backlog' });
+  await assert.rejects(ids(ctx, ['--sort', '(']), { message: /^--sort: / });
+});
+
 test('list_tree_rejects_cycle_without_root: a cycle in a graph file changed by hand is an error of --tree and --under', async () => {
   const ctx = await treeBacklog();
   // The store write refuses a cycle, so the test writes each file as a hand edit does.
@@ -439,6 +515,34 @@ test('bl-next view, state, which and change S-1 print the item through each view
   assert.equal(await printed(['state', done]), `${done}: done, idle\n`);
   assert.equal(await printed(['which', done]), `${join(ctx.backlogDir, dir, 'index.md')}\n`);
   assert.equal(await printed(['change', done]), '# The change\n');
+});
+
+test("bl-next view of an item with no children builds no other item's record, through a page that lists its children (S-2108)", async () => {
+  const views = `list:
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false }
+view: { template: "{{title}}\\n{{#bl}}list --under {{item_id}}{{/bl}}" }
+`;
+  const ctx = utopBacklog({ commands: COMMANDS, files: { 'config/views.yaml': views } });
+  const [alone, parent, child, other] = await createItems(ctx, [
+    { type: 'story', state: OPEN },
+    { type: 'story', state: OPEN },
+    { type: 'task', state: OPEN },
+    { type: 'story', state: OPEN },
+  ]);
+  await setGraph(ctx, 'containment', { [child]: { parent } });
+  // An attributes.json that does not parse makes every build of the other item's record fail.
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, other).path, ATTRIBUTES), '{');
+  const view = async (/** @type {string} */ id) => {
+    const { status, stdout, stderr } = await blNext(ctx, ['view', id], { NO_COLOR: '1', FORCE_COLOR: undefined });
+    return { status, stdout, stderr };
+  };
+  assert.deepEqual(await view(alone), { status: 0, stdout: 'story 1\n| ID |\n| :-- |\n', stderr: '' });
+  assert.deepEqual(await view(parent), { status: 0, stdout: `story 2\n| ID |\n| :-- |\n| ${child} |\n`, stderr: '' });
+  // A list that keeps the other item still fails on it.
+  const all = await view(other);
+  assert.equal(all.status, 1);
+  assert.match(all.stderr, /attributes\.json: json/);
 });
 
 test('bl-next tree prints each child indented two spaces per level through a view whose id column indents by depth', async () => {
@@ -554,6 +658,43 @@ test('bl-next list --where or --sort that does not compile exits 1 with one line
     assert.equal(status, 1, expr);
     assert.equal(stdout, '', expr);
   }
+});
+
+test('bl-next list gives the error of a wrong --grep, --where, --sort or --type, and of an --id, --under or --tree text that is no item id, with no wait for the backlog lock, while another process holds it (S-2108)', async () => {
+  const ctx = utopBacklog({ commands: COMMANDS });
+  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
+  try {
+    for (const [option, value, error] of [
+      ['--grep', '[', /^bl-next: --grep: [^\n]+\n$/],
+      ['--where', 'id ==', /^bl-next: --where: [^\n]+\n$/],
+      ['--sort', '(', /^bl-next: --sort: [^\n]+\n$/],
+      ['--type', 'epic', /^bl-next: 'epic' is not an item type; [^\n]+\n$/],
+      // The form of an id: no known prefix, no number, a number that is too large.
+      ['--id', 'nonsense', /^bl-next: not an item id: "nonsense" starts with no known prefix\n$/],
+      ['--under', 'S-', /^bl-next: not an item id: "S-" has no number after its prefix S\n$/],
+      ['--tree', 'S-9007199254740993', /^bl-next: not an item id: "S-9007199254740993" has a number above \d+\n$/],
+    ]) {
+      // One line on stderr: the error of the argument, and no line of a wait for the lock.
+      const { status, stdout, stderr } = await blNext(ctx, ['list', option, value]);
+      assert.match(stderr, error, option);
+      assert.equal(status, 1, option);
+      assert.equal(stdout, '', option);
+    }
+    // In the op itself, with an id of no item too: the lookup of an id reads a directory, so it comes after these checks.
+    for (const [argv, message] of [
+      [['--grep', '[', '--tree', 'S-99'], /^--grep: /],
+      [['--where', 'id ==', '--id', 'S-99'], /^--where: /],
+      [['--sort', '(', '--under', 'S-99'], /^--sort: /],
+      [['--type', 'epic', '--tree', 'S-99'], /^'epic' is not an item type; /],
+    ]) {
+      await assert.rejects(ids(ctx, argv), { message }, argv.join(' '));
+    }
+  } finally {
+    lock.release();
+  }
+  // With the lock free, the lookup of an id still gives its error.
+  await assert.rejects(ids(ctx, ['--tree', 'S-99']), { message: 'there is no item S-99 in the backlog' });
 });
 
 test('bl-next list exits 1 with one line that names a gate entry whose evaluation throws', async () => {

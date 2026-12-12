@@ -327,7 +327,7 @@ const objectOf = (/** @type {string} */ root, /** @type {string} */ rev) =>
   gitAnswer(root, ['rev-parse', '-q', '--verify', rev]).stdout.trim();
 
 /** The commit `HEAD` names in `root`, or `''` before the first commit. */
-const headOf = (/** @type {string} */ root) => objectOf(root, 'HEAD');
+export const headOf = (/** @type {string} */ root) => objectOf(root, 'HEAD');
 
 /**
  * The paths of `git ls-files -u -z` output: each record is `<info>\t<path>`,
