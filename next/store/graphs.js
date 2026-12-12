@@ -41,6 +41,7 @@ import * as dependency from './engines/dependency.js';
 import * as rank from './engines/rank.js';
 import { jsonFile, jsonText, parseJson, throwFaults } from './item-json.js';
 import { backlogText, dirListings, itemTypes, keptRead, printedType } from './items.js';
+import { pendingWrite } from './write-queue.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -309,6 +310,13 @@ function keptGraphTexts(ctx) {
  *   one state of the backlog: the state before a store write of another
  *   session, or the state after it. The view frees the lock before any file
  *   of an item is read. A caller that holds the lock already keeps it.
+ * - The lock lets a process that holds it take it again, so it does not keep
+ *   the view out of a store write of its own process. The view therefore
+ *   waits for the end of each store write of its process that is queued or
+ *   runs for the backlog (`pendingWrite`), and makes its reads when there is
+ *   none: after the commit, or after the write put its files back. A view
+ *   that is made inside the `fn` of a store write does not wait: that write
+ *   has written no file yet.
  * - It waits for the lock with the poll of a short hold (`FILE_LOCK_POLL_MS`):
  *   a view holds the lock for a few milliseconds, so a read command that
  *   meets the view of another read command waits about that long. While
@@ -330,11 +338,19 @@ function keptGraphTexts(ctx) {
  */
 export async function listingView(ctx) {
   if (ctx.listings !== undefined) return ctx;
-  return await withLock(
-    ctx.backlogDir,
-    () => ({ ...ctx, listings: dirListings(ctx), graphTexts: keptGraphTexts(ctx) }),
-    { pollMs: FILE_LOCK_POLL_MS },
-  );
+  for (;;) {
+    await pendingWrite(ctx.backlogDir);
+    // A store write of this process can start while the view waits for the lock: then no read, and one more wait.
+    const view = await withLock(
+      ctx.backlogDir,
+      () =>
+        pendingWrite(ctx.backlogDir) === undefined
+          ? { ...ctx, listings: dirListings(ctx), graphTexts: keptGraphTexts(ctx) }
+          : null,
+      { pollMs: FILE_LOCK_POLL_MS },
+    );
+    if (view !== null) return view;
+  }
 }
 
 /**

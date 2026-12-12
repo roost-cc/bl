@@ -8,9 +8,10 @@ import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 
 import { holderOf } from '../lib/kernel-lock.js';
 import { LOCK_FILE } from '../lib/lock.js';
 import { FILE_LOCK_POLL_MS } from '../lib/lock-wait.js';
+import { mainSyncLockPath } from '../lib/main-sync.js';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
 import { replaceBuiltin } from '../test/helpers/dir-reads.js';
-import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { createItems, engineBacklog, lateStory } from '../test/helpers/engine-backlog.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { spawnToFiles, untilStderrHas } from '../test/helpers/spawn-files.js';
@@ -51,6 +52,15 @@ const OPEN = { status: 'draft', run: 'idle' };
 
 /** The child of the test of a listing view that is made in the middle of a store write. */
 const PAUSED_WRITE = fileURLToPath(new URL('../test/helpers/paused-write-child.js', import.meta.url));
+
+/**
+ * What a read over many items joins, on the store context `on`: the item directories and the
+ * value of each graph.
+ */
+const joined = (/** @type {any} */ on) => ({
+  items: listItems(on).map((item) => item.id),
+  graphs: graphs(on).map((g) => readGraph(on, g.name)),
+});
 
 /** The child of the test of two read processes that meet at the backlog lock. */
 const LISTING_VIEW = fileURLToPath(new URL('../test/helpers/listing-view-child.js', import.meta.url));
@@ -305,11 +315,7 @@ for (const outcome of ['commit', 'fail']) {
       { type: 'feature', state: OPEN },
       { type: 'story', state: OPEN },
     ]);
-    /** What a read over many items joins: the item directories and the value of each graph. */
-    const state = (/** @type {any} */ on) => ({
-      items: listItems(on).map((item) => item.id),
-      graphs: graphs(on).map((g) => readGraph(on, g.name)),
-    });
+    const state = joined;
     const before = state(ctx);
     const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
     const paused = join(ctx.backlogDir, '.bl', 'write-paused');
@@ -348,6 +354,111 @@ for (const outcome of ['commit', 'fail']) {
     assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
   });
 }
+
+/**
+ * A backlog with F-1 and S-1, and a store write of this process (`lateStory`) that cannot make its
+ * commit yet: the test holds the main sync lock as another process would, so the write waits for
+ * it after it wrote its files. With `fail`, git's index lock is there too, so the commit fails
+ * when the write gets the main sync lock, and the write puts its files back. `start()` starts
+ * the write and gives its end: `committed`, or the message of its error. `free()` frees the main
+ * sync lock.
+ */
+async function stalledWrite(/** @type {import('node:test').TestContext} */ t, /** @type {string} */ outcome) {
+  const ctx = engineBacklog();
+  await createItems(ctx, [
+    { type: 'feature', state: OPEN },
+    { type: 'story', state: OPEN },
+  ]);
+  const sync = holdLock(mainSyncLockPath(ctx.backlogDir));
+  t.after(sync.release);
+  const indexLock = join(ctx.backlogDir, '.git', 'index.lock');
+  if (outcome === 'fail') writeFileSync(indexLock, '');
+  t.after(() => rmSync(indexLock, { force: true }));
+  const start = () =>
+    storeWrite(ctx, { message: 'new: late' }, (w) => lateStory(ctx, w)).then(
+      () => 'committed',
+      (error) => String(error.message),
+    );
+  /** Resolves when the write wrote its files: it then waits for the main sync lock. */
+  const written = () => waitUntil(() => itemDir(ctx, 'S-2') !== null, 'the store write to write its files');
+  return { ctx, start, written, free: sync.release, indexLock };
+}
+
+/**
+ * Assert that the view `making` is not made while the store write of `stalled` waits for its
+ * commit, and that after the write's end the view holds the state that the write left: with the
+ * new story after a commit, the state `before` after a write that put its files back.
+ */
+async function assertViewAfterWrite(
+  /** @type {Awaited<ReturnType<typeof stalledWrite>>} */ stalled,
+  /** @type {string} */ outcome,
+  /** @type {Promise<any>} */ making,
+  /** @type {Promise<string>} */ write,
+  /** @type {ReturnType<typeof joined>} */ before,
+) {
+  const { ctx } = stalled;
+  let made = false;
+  making.then(() => (made = true));
+  await timers.setImmediate();
+  assert.equal(made, false, 'the view waits for the store write of its process');
+  stalled.free();
+  const end = await write;
+  const view = await making;
+  rmSync(stalled.indexLock, { force: true });
+  assert.deepEqual(joined(view), joined(ctx));
+  if (outcome === 'commit') {
+    assert.equal(end, 'committed');
+    assert.deepEqual(joined(view).items, ['F-1', 'S-1', 'S-2']);
+  } else {
+    assert.match(end, /index\.lock/);
+    assert.deepEqual(joined(view), before);
+  }
+  assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
+  assert.equal(holderOf(join(ctx.backlogDir, LOCK_FILE)), null);
+}
+
+for (const outcome of ['commit', 'fail']) {
+  test(`a listing view that is made while a store write of its own process waits for its commit waits for the end of that write: its graph files and directories are of one state, ${outcome === 'commit' ? 'after the commit' : 'before a write that fails and puts its files back'} (S-2108)`, async (t) => {
+    const stalled = await stalledWrite(t, outcome);
+    const before = joined(stalled.ctx);
+    const write = stalled.start();
+    await stalled.written();
+    // The backlog lock lets this process take it again, in the middle of its own store write.
+    await assertViewAfterWrite(stalled, outcome, listingView(stalled.ctx), write, before);
+  });
+}
+
+test('a listing view that waits for the backlog lock while a store write of its own process starts waits for the end of that write (S-2108)', async (t) => {
+  const stalled = await stalledWrite(t, 'commit');
+  const { ctx } = stalled;
+  const before = joined(ctx);
+  const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
+  t.after(lock.release);
+  t.mock.method(console, 'error', () => {});
+  // The view's sleep in its wait for the backlog lock ends only after the store write wrote its files.
+  const written = Promise.withResolvers();
+  replaceBuiltin(t, timers, 'setTimeout', (sleep, ms, ...rest) =>
+    ms === FILE_LOCK_POLL_MS ? written.promise.then(() => sleep(ms, ...rest)) : sleep(ms, ...rest),
+  );
+  const making = listingView(ctx);
+  await timers.setImmediate();
+  // The write starts while the view waits for the lock, and takes the lock before the view does.
+  const write = stalled.start();
+  lock.release();
+  await stalled.written();
+  written.resolve(undefined);
+  await assertViewAfterWrite(stalled, 'commit', making, write, before);
+});
+
+test('a listing view that is made inside the fn of a store write does not wait for that write (S-2108)', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  const items = await storeWrite(ctx, { message: 'nothing' }, async () => listItems(await listingView(ctx)));
+  assert.deepEqual(
+    items.map((item) => item.id),
+    ['S-1'],
+  );
+});
 
 test('the paused store write of the tests above loads the configuration of the directories that its test gives it (S-2108)', async () => {
   const ctx = engineBacklog();
