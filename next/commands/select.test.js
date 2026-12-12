@@ -206,6 +206,41 @@ test('selectRecords builds no record of an item that --type, --under, the closed
   await assert.rejects(ids({ ids: ['S-2'] }), { message: /^stories\/[^/]+\/attributes\.json: json/ });
 });
 
+test('selectRecords with gates: false builds no record of an item that the filters leave out, also for a gated item; a gate builds the record of each item that it reads (S-2108)', async () => {
+  // S-1 waits at done: its status gate reads its task T-1 (`children()`) and its dependency entry to S-4.
+  // S-2 waits before a box whose step gate reads S-3 (`item()`). T-1, S-3 and S-4 are closed.
+  const ctx = engineBacklog({ 'gates.yaml': `step_gates:\n  test_unit: ['item("S-3").closed']\n` });
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'implemented', run: 'gated: done', held: { box: 'close', outcome: 'success' } } },
+    { type: 'story', state: { status: 'in_review', run: 'gated before: deliver/self_check/test_unit' } },
+    { type: 'story', state: DONE },
+    { type: 'story', state: DONE },
+    { type: 'task', state: DONE },
+  ]);
+  await setGraph(ctx, 'containment', { 'T-1': { parent: 'S-1' } });
+  await setGraph(ctx, 'dependency', { 'S-1': { done: [{ 'S-4': 'status == "done"' }] } });
+  const ids = async (/** @type {any} */ selection) =>
+    (await selectRecords(ctx, selection)).map((record) => record.item_id);
+  assert.deepEqual(await ids({ gates: true }), ['S-1', 'S-2']);
+  for (const [gated, read] of [
+    ['S-1', 'T-1'],
+    ['S-1', 'S-4'],
+    ['S-2', 'S-3'],
+  ]) {
+    // An attributes.json that does not parse makes every build of the record fail.
+    const attributes = join(ctx.backlogDir, itemDir(ctx, read).path, ATTRIBUTES);
+    writeFileSync(attributes, '{');
+    // The selection builds the records of the items that it keeps, and no other.
+    assert.deepEqual(await ids({ gates: false }), ['S-1', 'S-2'], read);
+    assert.deepEqual(await ids({ ids: [gated], gates: false }), [gated], read);
+    // The exception (operator decision, finding R1-7): the gate of a kept item builds the record of an item that it reads.
+    await assert.rejects(ids({ ids: [gated], gates: true }), {
+      message: new RegExp(`${itemDir(ctx, read).path}/${ATTRIBUTES}: json`),
+    });
+    writeFileSync(attributes, '{}\n');
+  }
+});
+
 test('selectRecords gives no record that fails the closed filter or --grep, when another session changes the item between the filter and the build (S-2108)', async (t) => {
   const ctx = await backlog();
   const ids = async (/** @type {any} */ selection) =>
