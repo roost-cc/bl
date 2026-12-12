@@ -11,14 +11,17 @@ import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
 import { LOCK_FILE } from '../lib/lock.js';
 import { DOCUMENT } from '../store/document.js';
-import { graph } from '../store/graphs.js';
+import { graph, graphText } from '../store/graphs.js';
 import { ATTRIBUTES, STATE } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { afterFirstRead, graphFileReads, graphPaths, typeDirReads, typeDirs } from '../test/helpers/dir-reads.js';
-import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { createItems, engineBacklog, setGraph, WITH_RANK } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
+import { git } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
+import { list } from './ops/list.js';
+import { next } from './ops/next.js';
 import { selectRecords, selectTimelines } from './select.js';
 
 const OPEN = { status: 'draft', run: 'idle' };
@@ -284,4 +287,49 @@ test('selectRecords gives no record that fails the closed filter or --grep, when
   assert.deepEqual(await ids({ grep: '^# story 1$' }), [], '--grep');
   writeFileSync(file(DOCUMENT), body);
   assert.deepEqual(await ids({ grep: '^# story 1$' }), ['S-1']);
+});
+
+test('selectRecords, list and next give the gates of one state of the backlog when a store write of another session commits while they run: the selection runs again (S-2108)', async (t) => {
+  const GATED = { status: 'in_review', run: 'gated before: deliver/self_check/test_unit' };
+  const selected = (/** @type {string} */ id) => (/** @type {any} */ ctx) =>
+    selectRecords(ctx, { ids: [id], gates: true });
+  const listed = (/** @type {string} */ id) => (/** @type {any} */ ctx) => list.run({ id: [id] }, ctx);
+  const nextUnit = (/** @type {any} */ ctx) => next.run({}, ctx);
+  // Each case: the validation gate, where it is (the step gate of S-1 or of S-2, or a dependency
+  // entry of S-1), and the selection.
+  for (const [condition, at, run] of /** @type {Array<[string, string, (ctx: any) => Promise<any>]>} */ ([
+    ['graph_valid()', 'S-1', selected('S-1')],
+    ['graph_valid()', 'S-1', listed('S-1')],
+    ['item_valid()', 'S-2', listed('S-2')],
+    ['graph_valid()', 'S-1', nextUnit],
+    ['graph_valid()', 'dependency', nextUnit],
+    ['item_valid()', 'dependency', nextUnit],
+  ])) {
+    const ctx = engineBacklog({ 'gates.yaml': `step_gates:\n  test_unit: ['${condition}']\n` }, WITH_RANK);
+    await createItems(ctx, [
+      { type: 'feature', state: OPEN },
+      { type: 'story', state: at === 'S-1' ? GATED : OPEN },
+      { type: 'story', state: at === 'S-2' ? GATED : OPEN },
+    ]);
+    await setGraph(ctx, 'containment', { 'S-2': { unit: 'F-1' } });
+    await setGraph(ctx, 'rank', ['S-1', 'F-1']);
+    if (at === 'dependency') await setGraph(ctx, 'dependency', { 'S-1': { done: [{ 'S-2': condition }] } });
+    const show = async () =>
+      (await run(ctx)).map((/** @type {any} */ { item_id, gates, skipped }) => ({ item_id, gates, skipped }));
+    const before = await show();
+    // After the selection made its view and read a first file of an item, another session detaches
+    // the open S-2 from F-1 and closes F-1, in one commit. The graph of the view with the new status
+    // of F-1 is an open item under a closed one, which the backlog holds before no commit and after none.
+    const containment = graph(ctx, 'containment');
+    const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+    afterFirstRead(t, join(ctx.backlogDir, itemDir(ctx, at === 'S-2' ? 'S-2' : 'S-1').path, DOCUMENT), () => {
+      writeFileSync(join(ctx.backlogDir, containment.path), graphText(containment, {}));
+      writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'F-1').path, STATE), `${JSON.stringify(DONE)}\n`);
+      git(ctx.backlogDir, 'commit', '-q', '-a', '-m', 'detach S-2 and close F-1');
+    });
+    const during = await show();
+    assert.notEqual(git(ctx.backlogDir, 'rev-parse', 'HEAD'), head, `${condition} at ${at}: the commit was made`);
+    assert.deepEqual(during, before, `${condition} at ${at}: no gate fails and no unit is skipped`);
+    assert.deepEqual(during, await show(), `${condition} at ${at}: as a selection after the commit`);
+  }
 });

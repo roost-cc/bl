@@ -12,7 +12,7 @@ import { mainSyncLockPath } from '../lib/main-sync.js';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
 import { replaceBuiltin } from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, lateStory } from '../test/helpers/engine-backlog.js';
-import { git, initRepo } from '../test/helpers/git.js';
+import { commitFile, git, initRepo } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { spawnToFiles, untilStderrHas } from '../test/helpers/spawn-files.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
@@ -37,6 +37,7 @@ import {
   graphs,
   listingView,
   mergeGraph,
+  onListingView,
   readGraph,
   removeDependencies,
   waitsFor,
@@ -244,6 +245,35 @@ test("a listing view gives the read error of a type's dir at the first lookup of
   rmSync(join(ctx.backlogDir, typeDir(ctx, 'feature')));
   assert.throws(() => itemDir(view, 'F-1'), { message: /^the dir of type feature, \S+, is not a directory$/ });
   assert.equal(itemDir(await listingView(ctx), 'F-1'), null);
+});
+
+test('onListingView runs a selection again, once, on a new listing view, when the HEAD of the backlog moved while the selection ran (S-2108)', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  /** @type {any[]} */
+  const views = [];
+  let commits = 0;
+  // A selection that gives the number of its run. In each of its first `moves` runs, a commit moves HEAD.
+  const runs = async (/** @type {any} */ store, /** @type {number} */ moves) => {
+    views.length = 0;
+    return await onListingView(store, (view) => {
+      views.push(view);
+      if (views.length <= moves) commitFile(ctx.backlogDir, 'note.txt', `${++commits}\n`, 'docs: a note, by hand');
+      return views.length;
+    });
+  };
+  assert.equal(await runs(ctx, 0), 1, 'HEAD did not move: one run');
+  assert.ok(views[0].listings !== undefined && views[0] !== ctx, 'on a listing view of the context');
+  assert.equal(await runs(ctx, 1), 2, 'HEAD moved: the result of a second run');
+  assert.ok(views[1].listings !== undefined && views[1] !== views[0], 'on a new listing view');
+  assert.equal(await runs(ctx, 2), 2, 'HEAD moved in the second run too: no third run');
+  // On a listing view, the selection runs on that view, and the selection that made the view makes the check.
+  const view = await listingView(ctx);
+  assert.equal(await runs(view, 1), 1);
+  assert.deepEqual(views, [view]);
+  // A backlog that is no git repo has no HEAD and no store write: one run.
+  const plain = context();
+  assert.equal(await onListingView(plain, (on) => listItems(on).length), 0);
 });
 
 test('listing views that start at the same time while the backlog lock is held wait with the poll of a short hold, and each gets the lock at its first try after the holder freed it (S-2108)', async (t) => {

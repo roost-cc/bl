@@ -36,6 +36,7 @@ import { checkValue, tokensOf } from '../config/check.js';
 import { git } from '../lib/child.js';
 import { withLock } from '../lib/lock.js';
 import { FILE_LOCK_POLL_MS } from '../lib/lock-wait.js';
+import { headOf } from './commit.js';
 import * as containment from './engines/containment.js';
 import * as dependency from './engines/dependency.js';
 import * as rank from './engines/rank.js';
@@ -327,6 +328,8 @@ function keptGraphTexts(ctx) {
  *   `EACCES: permission denied, mkdir '<backlog>/.bl'`.
  * - A read that fails is an error of the first lookup or graph read that
  *   needs it, not of the making of the view (`keptRead`).
+ * - A selection takes its view through `onListingView`, which sees a store
+ *   write that commits after the view freed the lock.
  *
  * A listing view of a listing view is that view. Code that lives longer than
  * one such read keeps none, and no store write runs on one (`storeWrite`
@@ -351,6 +354,51 @@ export async function listingView(ctx) {
     );
     if (view !== null) return view;
   }
+}
+
+/**
+ * The commit that `HEAD` of the backlog names, `''` before the first commit,
+ * or `null` when git gives no answer (a backlog that is no git repo has no
+ * store write to see).
+ * @param {StoreContext} ctx
+ * @returns {string|null}
+ */
+function headCommit(ctx) {
+  try {
+    return headOf(ctx.backlogDir);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The result of `selection` on a listing view of `store` (S-2108, finding
+ * R2-11): the one way that a selection takes its view.
+ *
+ * The view frees the backlog lock before a file of an item is read. So a
+ * store write of another session can commit while the selection runs, and a
+ * gate (`item_valid()`, `graph_valid()`) then joins the graph of the view
+ * with a status from after that write. Each store write moves `HEAD` of
+ * the backlog. So `HEAD` is read before the view is made, and again after
+ * the selection ran, its gates included. When the two differ, the selection
+ * runs again on a new view, once. It costs two git calls for each selection.
+ * The first read is not under the lock: a store write that commits between
+ * that read and the making of the view costs one run that was not needed,
+ * and no store write is missed.
+ *
+ * On a listing view, `selection` runs on that view with no check: the
+ * selection that made the view makes the check.
+ * @template {StoreContext} C
+ * @template R
+ * @param {C} store
+ * @param {(view: C) => R | Promise<R>} selection
+ * @returns {Promise<R>}
+ */
+export async function onListingView(store, selection) {
+  if (store.listings !== undefined) return await selection(store);
+  const head = headCommit(store);
+  const result = await selection(await listingView(store));
+  return head === headCommit(store) ? result : await selection(await listingView(store));
 }
 
 /**

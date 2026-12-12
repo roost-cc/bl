@@ -26,10 +26,12 @@
  * each id (`--id`, `--under`, `--tree <id>`), come first, before the listing
  * view: they do not wait for the backlog lock (S-2108). They run once: the
  * selection takes what they gave (`checkedFilters`). The lookup of an id
- * reads a type's directory, so it runs on the view.
+ * reads a type's directory, so it runs on the view. When a store write moved
+ * the backlog's `HEAD` while steps 1 to 7 ran, they run again, once, on a new
+ * view (`onListingView`).
  */
 
-import { acyclic, depthFirst, graphValues, listingView, waitsFor } from '../../store/graphs.js';
+import { acyclic, depthFirst, graphValues, onListingView, waitsFor } from '../../store/graphs.js';
 import { existingItem } from '../../store/items.js';
 import {
   checkedFilters,
@@ -188,32 +190,33 @@ export const list = {
     compiled('--sort', sortKeys);
     const idTexts = [typeof tree === 'string' ? tree : null, ...(under ?? []), ...(ids ?? [])];
     const checked = checkedFilters(store, { grep, where: whereExpr, types, idTexts });
-    // One view for the selection and the tree's records.
-    const ctx = await listingView(store);
-    const treeId = typeof tree === 'string' ? existingItem(ctx, tree).id : null;
-    const selection = /** @type {any} */ ({ ids, types, under, all, grep, where: whereExpr });
-    const selected = sorted(await selectRecords(ctx, { ...selection, gates: !noGateCheck }, checked), sortKeys);
-    if (tree == null) return selected;
-    const edges = dependencyEdges(graphValues(ctx));
-    const build = engineRecords(ctx);
-    /** @type {Set<string>[]} */
-    const trees = [];
-    for (const id of treeId === null ? selected.map((record) => record.item_id) : [treeId]) {
-      const hasEdge = edges.waits.has(id) || edges.waitedBy.has(id);
-      if ((treeId === null && !hasEdge) || trees.some((t) => t.has(id))) continue;
-      trees.push(treeOf(edges, id));
-    }
-    const recordOf = new Map(selected.map((record) => [record.item_id, record]));
-    const missing = trees.flatMap((t) => [...t]).filter((id) => !recordOf.has(id));
-    const built = missing.map(build);
-    if (!noGateCheck) await withGates(ctx, built);
-    for (const record of built) recordOf.set(record.item_id, record);
-    const order = new Map(
-      sorted(
-        trees.flatMap((t) => [...t].map((id) => /** @type {Record<string, any>} */ (recordOf.get(id)))),
-        sortKeys,
-      ).map((record, i) => [record.item_id, i]),
-    );
-    return treeRecords(trees, edges, recordOf, order);
+    // One view for the selection and the tree's records, and one check of the backlog's `HEAD` after their gates.
+    return await onListingView(store, async (ctx) => {
+      const treeId = typeof tree === 'string' ? existingItem(ctx, tree).id : null;
+      const selection = /** @type {any} */ ({ ids, types, under, all, grep, where: whereExpr });
+      const selected = sorted(await selectRecords(ctx, { ...selection, gates: !noGateCheck }, checked), sortKeys);
+      if (tree == null) return selected;
+      const edges = dependencyEdges(graphValues(ctx));
+      const build = engineRecords(ctx);
+      /** @type {Set<string>[]} */
+      const trees = [];
+      for (const id of treeId === null ? selected.map((record) => record.item_id) : [treeId]) {
+        const hasEdge = edges.waits.has(id) || edges.waitedBy.has(id);
+        if ((treeId === null && !hasEdge) || trees.some((t) => t.has(id))) continue;
+        trees.push(treeOf(edges, id));
+      }
+      const recordOf = new Map(selected.map((record) => [record.item_id, record]));
+      const missing = trees.flatMap((t) => [...t]).filter((id) => !recordOf.has(id));
+      const built = missing.map(build);
+      if (!noGateCheck) await withGates(ctx, built);
+      for (const record of built) recordOf.set(record.item_id, record);
+      const order = new Map(
+        sorted(
+          trees.flatMap((t) => [...t].map((id) => /** @type {Record<string, any>} */ (recordOf.get(id)))),
+          sortKeys,
+        ).map((record, i) => [record.item_id, i]),
+      );
+      return treeRecords(trees, edges, recordOf, order);
+    });
   },
 };

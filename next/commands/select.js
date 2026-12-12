@@ -11,8 +11,10 @@
  *    (`checkedFilters`): they run before the listing view is made, so they do
  *    not wait for the backlog lock. The lookup of an id reads a type's
  *    directory, so it runs on the view.
- * 2. Candidates, as items on a listing view (`listingView`, S-2108), so the
- *    run reads each type's directory once: with `ids`, those items, each
+ * 2. Candidates, as items on a listing view (`onListingView`, S-2108), so the
+ *    run reads each type's directory once, and runs again, once, when a
+ *    store write moved the backlog's `HEAD` before step 5 ended: with `ids`,
+ *    those items, each
  *    through `existingItem`, so an unknown id is an error that names it;
  *    otherwise every item (`listItems`).
  * 3. Filters, on the item, before any record is built (S-2108): every filter
@@ -44,7 +46,7 @@ import { compileCel } from '../config/check.js';
 import { withLock } from '../lib/lock.js';
 import { itemHistory, statusTimeline } from '../store/history.js';
 import { readState } from '../store/item-json.js';
-import { descendantsOf, graphValues, listingView } from '../store/graphs.js';
+import { descendantsOf, graphValues, listingView, onListingView } from '../store/graphs.js';
 import { existingItem, idOf, itemDir, itemType, listItems } from '../store/items.js';
 import { itemBody, recordReader } from '../store/record.js';
 import { regexArg } from './args.js';
@@ -179,36 +181,37 @@ export async function selectRecords(
   checked = checkedFilters(store, { grep, where: condition, types, idTexts: [...(under ?? []), ...(ids ?? [])] }),
 ) {
   const { regex, kept } = checked;
-  const ctx = await listingView(store);
-  const graphs = graphValues(ctx);
-  const below = under == null ? null : new Set(under.flatMap((u) => descendantsOf(graphs, existingItem(ctx, u).id)));
-  const named = ids != null;
-  const candidates = named
-    ? [...new Map(ids.map((i) => existingItem(ctx, i)).map((item) => [item.id, item])).values()]
-    : listItems(ctx);
-  const build = engineRecords(ctx);
-  // The closed filter and `grep`: on the item's files (step 3), then on its record (step 4).
-  const passes = (/** @type {() => boolean} */ closed, /** @type {() => string} */ body) =>
-    (named || all || !closed()) && (regex === null || regex.test(body()));
-  const records = candidates
-    .filter(
-      (item) =>
-        (kept === null || kept.has(item.type)) &&
-        (below === null || below.has(item.id)) &&
+  return await onListingView(store, async (ctx) => {
+    const graphs = graphValues(ctx);
+    const below = under == null ? null : new Set(under.flatMap((u) => descendantsOf(graphs, existingItem(ctx, u).id)));
+    const named = ids != null;
+    const candidates = named
+      ? [...new Map(ids.map((i) => existingItem(ctx, i)).map((item) => [item.id, item])).values()]
+      : listItems(ctx);
+    const build = engineRecords(ctx);
+    // The closed filter and `grep`: on the item's files (step 3), then on its record (step 4).
+    const passes = (/** @type {() => boolean} */ closed, /** @type {() => string} */ body) =>
+      (named || all || !closed()) && (regex === null || regex.test(body()));
+    const records = candidates
+      .filter(
+        (item) =>
+          (kept === null || kept.has(item.type)) &&
+          (below === null || below.has(item.id)) &&
+          passes(
+            () => itemClosed(ctx, item),
+            () => itemBody(ctx, item),
+          ),
+      )
+      .map((item) => build(item.id))
+      .filter((record) =>
         passes(
-          () => itemClosed(ctx, item),
-          () => itemBody(ctx, item),
+          () => record.closed,
+          () => record.body,
         ),
-    )
-    .map((item) => build(item.id))
-    .filter((record) =>
-      passes(
-        () => record.closed,
-        () => record.body,
-      ),
-    );
-  if (gates) await withGates(ctx, records);
-  return condition == null ? records : records.filter((record) => where(condition, record));
+      );
+    if (gates) await withGates(ctx, records);
+    return condition == null ? records : records.filter((record) => where(condition, record));
+  });
 }
 
 /**

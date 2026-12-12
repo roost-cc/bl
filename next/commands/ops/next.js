@@ -37,7 +37,7 @@ import { engineRecord, itemClosed } from '../../engine/conditions.js';
 import { failingDependencies } from '../../engine/gates.js';
 import { parseRun } from '../../engine/run-state.js';
 import { itemHolder } from '../../lib/lock.js';
-import { dependencyEntries, descendantsOf, graphValues, listingView, workUnit } from '../../store/graphs.js';
+import { dependencyEntries, descendantsOf, graphValues, onListingView, workUnit } from '../../store/graphs.js';
 import { existingItem, idOf, listItems } from '../../store/items.js';
 import { recordReader } from '../../store/record.js';
 import { recordSchemaWith } from '../select.js';
@@ -76,70 +76,71 @@ export const next = {
   run: async ({ after }, store) => {
     // The form of the `--after` id reads no directory: it comes before the view, which waits for the backlog lock.
     if (after != null) idOf(store, /** @type {string} */ (after));
-    const ctx = await listingView(store);
-    const graphs = graphValues(ctx);
-    const last = after == null ? null : existingItem(ctx, /** @type {string} */ (after)).id;
-    const read = recordReader(ctx);
-    /** @type {Map<string, Record<string, any>>} */
-    const open = new Map();
-    for (const item of listItems(ctx)) {
-      // The record's `unit` and `closed`, read before the record is built.
-      if (workUnit(ctx, graphs, item.id) !== item.id || itemClosed(ctx, item)) continue;
-      const record = engineRecord(ctx, read(item.id));
-      if (!record.closed) open.set(item.id, record);
-    }
-    const chain = /** @type {string[]} */ (graphs('rank')).filter((id) => open.has(id));
-    const ranked = new Set(chain);
-    const order = [
-      ...chain,
-      ...[...open.values()]
-        .filter((record) => !ranked.has(record.item_id))
-        .sort(byId)
-        .map((record) => record.item_id),
-    ];
-    let candidates = order;
-    if (last !== null) {
-      const { waitedBy } = dependencyEdges(graphs);
-      const own = workUnit(ctx, graphs, last);
-      const waiting = new Set(
-        [last, ...descendantsOf(graphs, last)]
-          .flatMap((id) => waitedBy.get(id) ?? [])
-          .map((id) => workUnit(ctx, graphs, id)),
-      );
-      candidates = order.filter((id) => id !== own && waiting.has(id));
-    }
-
-    /** The reason to skip the open unit `id`, or null. */
-    const reason = async (/** @type {string} */ id) => {
-      const record = /** @type {Record<string, any>} */ (open.get(id));
-      if (held(ctx.backlogDir, record)) return `held: ${record.run}`;
-      const blockers = new Set();
-      for (const item of [id, ...descendantsOf(graphs, id)]) {
-        const entries = dependencyEntries(graphs, item).filter((e) => workUnit(ctx, graphs, e.item) !== id);
-        if (entries.length === 0) continue;
-        const gated = item === id ? record : engineRecord(ctx, read(item));
-        for (const { entry } of await failingDependencies(ctx, gated, entries)) {
-          const unit = workUnit(ctx, graphs, /** @type {{ item: string }} */ (entry).item);
-          if (unit !== null && open.has(unit)) blockers.add(unit);
-        }
+    return await onListingView(store, async (ctx) => {
+      const graphs = graphValues(ctx);
+      const last = after == null ? null : existingItem(ctx, /** @type {string} */ (after)).id;
+      const read = recordReader(ctx);
+      /** @type {Map<string, Record<string, any>>} */
+      const open = new Map();
+      for (const item of listItems(ctx)) {
+        // The record's `unit` and `closed`, read before the record is built.
+        if (workUnit(ctx, graphs, item.id) !== item.id || itemClosed(ctx, item)) continue;
+        const record = engineRecord(ctx, read(item.id));
+        if (!record.closed) open.set(item.id, record);
       }
-      return blockers.size === 0 ? null : `waits for: ${[...blockers].join(', ')}`;
-    };
+      const chain = /** @type {string[]} */ (graphs('rank')).filter((id) => open.has(id));
+      const ranked = new Set(chain);
+      const order = [
+        ...chain,
+        ...[...open.values()]
+          .filter((record) => !ranked.has(record.item_id))
+          .sort(byId)
+          .map((record) => record.item_id),
+      ];
+      let candidates = order;
+      if (last !== null) {
+        const { waitedBy } = dependencyEdges(graphs);
+        const own = workUnit(ctx, graphs, last);
+        const waiting = new Set(
+          [last, ...descendantsOf(graphs, last)]
+            .flatMap((id) => waitedBy.get(id) ?? [])
+            .map((id) => workUnit(ctx, graphs, id)),
+        );
+        candidates = order.filter((id) => id !== own && waiting.has(id));
+      }
 
-    /** @type {Map<string, string|null>} */
-    const chosen = new Map();
-    for (const id of candidates) {
-      const why = await reason(id);
-      chosen.set(id, why);
-      if (why === null) break;
-    }
-    if (chosen.size === 0) return [];
-    const records = /** @type {Record<string, any>[]} */ (await list.run({ id: [...chosen.keys()] }, ctx));
-    const byItem = new Map(records.map((record) => [record.item_id, record]));
-    return [...chosen].map(([id, why]) => ({
-      ...byItem.get(id),
-      skipped: why,
-      ...(why === null && last !== null ? { after: last } : {}),
-    }));
+      /** The reason to skip the open unit `id`, or null. */
+      const reason = async (/** @type {string} */ id) => {
+        const record = /** @type {Record<string, any>} */ (open.get(id));
+        if (held(ctx.backlogDir, record)) return `held: ${record.run}`;
+        const blockers = new Set();
+        for (const item of [id, ...descendantsOf(graphs, id)]) {
+          const entries = dependencyEntries(graphs, item).filter((e) => workUnit(ctx, graphs, e.item) !== id);
+          if (entries.length === 0) continue;
+          const gated = item === id ? record : engineRecord(ctx, read(item));
+          for (const { entry } of await failingDependencies(ctx, gated, entries)) {
+            const unit = workUnit(ctx, graphs, /** @type {{ item: string }} */ (entry).item);
+            if (unit !== null && open.has(unit)) blockers.add(unit);
+          }
+        }
+        return blockers.size === 0 ? null : `waits for: ${[...blockers].join(', ')}`;
+      };
+
+      /** @type {Map<string, string|null>} */
+      const chosen = new Map();
+      for (const id of candidates) {
+        const why = await reason(id);
+        chosen.set(id, why);
+        if (why === null) break;
+      }
+      if (chosen.size === 0) return [];
+      const records = /** @type {Record<string, any>[]} */ (await list.run({ id: [...chosen.keys()] }, ctx));
+      const byItem = new Map(records.map((record) => [record.item_id, record]));
+      return [...chosen].map(([id, why]) => ({
+        ...byItem.get(id),
+        skipped: why,
+        ...(why === null && last !== null ? { after: last } : {}),
+      }));
+    });
   },
 };
