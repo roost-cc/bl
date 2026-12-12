@@ -24,7 +24,8 @@
  * each `--under` id and the `--tree` id are checked before any record is read.
  * The checks of `--grep`, `--where`, `--sort` and `--type`, and the form of
  * each id (`--id`, `--under`, `--tree <id>`), come first, before the listing
- * view: they do not wait for the backlog lock (S-2108). The lookup of an id
+ * view: they do not wait for the backlog lock (S-2108). They run once: the
+ * selection takes what they gave (`checkedFilters`). The lookup of an id
  * reads a type's directory, so it runs on the view.
  */
 
@@ -186,12 +187,12 @@ export const list = {
     const sortKeys = /** @type {string[]} */ (sort ?? []);
     compiled('--sort', sortKeys);
     const idTexts = [typeof tree === 'string' ? tree : null, ...(under ?? []), ...(ids ?? [])];
-    checkedFilters(store, { grep, where: whereExpr, types, idTexts });
+    const checked = checkedFilters(store, { grep, where: whereExpr, types, idTexts });
     // One view for the selection and the tree's records.
     const ctx = await listingView(store);
     const treeId = typeof tree === 'string' ? existingItem(ctx, tree).id : null;
     const selection = /** @type {any} */ ({ ids, types, under, all, grep, where: whereExpr });
-    const selected = sorted(await selectRecords(ctx, { ...selection, gates: !noGateCheck }), sortKeys);
+    const selected = sorted(await selectRecords(ctx, { ...selection, gates: !noGateCheck }, checked), sortKeys);
     if (tree == null) return selected;
     const edges = dependencyEdges(graphValues(ctx));
     const build = engineRecords(ctx);

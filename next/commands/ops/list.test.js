@@ -100,6 +100,30 @@ test('bl-next list --type, --under and --grep each select, and given together ev
   assert.deepEqual(await ids(ctx, ['--id', 'S-1', 'S-2', 'T-1', '--type', 'story']), ['S-1', 'S-2']);
 });
 
+test('one run of the list op checks --grep and --type once: the selection takes the checked values (S-2108)', async () => {
+  const ctx = await backlog();
+  // Each check reads its argument once: the regex is made from the text of `grep`, the types from `types.map`.
+  const reads = { grep: 0, type: 0 };
+  const grep = {
+    toString: () => {
+      reads.grep += 1;
+      return '^# \\w+ 1$';
+    },
+  };
+  const types = Object.assign(['story', 'task'], {
+    map: (/** @type {any} */ fn) => {
+      reads.type += 1;
+      return ['story', 'task'].map(fn);
+    },
+  });
+  const selected = await OPS.list.run({ grep, type: types, where: 'true', under: ['F-1'], id: ['S-1', 'T-1'] }, ctx);
+  assert.deepEqual(
+    selected.map((/** @type {any} */ record) => record.item_id),
+    ['S-1', 'T-1'],
+  );
+  assert.deepEqual(reads, { grep: 1, type: 1 });
+});
+
 test('bl-next list --type with an unknown type lists the item types; --under an unknown id names it', async () => {
   const ctx = await backlog();
   await assert.rejects(ids(ctx, ['--type', 'story', 'epic']), {

@@ -169,14 +169,16 @@ export function checkedFilters(ctx, { grep = null, where: condition = null, type
  * (steps 1 to 6 above).
  * @param {import('../engine/conditions.js').EngineContext} store
  * @param {Selection} selection
+ * @param {ReturnType<typeof checkedFilters>} [checked]  what `checkedFilters` gave for this
+ *   selection, from a caller that ran it already (`list`); without it, the checks run here
  * @returns {Promise<Record<string, any>[]>}
  */
 export async function selectRecords(
   store,
   { ids = null, types = null, under = null, all = false, grep = null, where: condition = null, gates },
+  checked = checkedFilters(store, { grep, where: condition, types, idTexts: [...(under ?? []), ...(ids ?? [])] }),
 ) {
-  const idTexts = [...(under ?? []), ...(ids ?? [])];
-  const { regex, kept } = checkedFilters(store, { grep, where: condition, types, idTexts });
+  const { regex, kept } = checked;
   const ctx = await listingView(store);
   const graphs = graphValues(ctx);
   const below = under == null ? null : new Set(under.flatMap((u) => descendantsOf(graphs, existingItem(ctx, u).id)));
