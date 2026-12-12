@@ -270,7 +270,17 @@ for (const outcome of ['commit', 'fail']) {
     const paused = join(ctx.backlogDir, '.bl', 'write-paused');
     const resume = join(ctx.backlogDir, '.bl', 'write-resume');
     const write = spawnToFiles(process.execPath, [PAUSED_WRITE, ctx.backlogDir, outcome, paused, resume]);
-    await waitUntil(() => existsSync(paused) || undefined, 'the store write to pause');
+    // However the test ends, the child ends: it waits for the resume file with no limit.
+    let ended = false;
+    write.closed.then(() => (ended = true));
+    t.after(async () => {
+      write.child.kill('SIGKILL');
+      await write.closed;
+    });
+    await waitUntil(() => {
+      if (existsSync(paused)) return true;
+      if (ended) throw new Error(`the store write ended before its pause: ${write.read().stderr}`);
+    }, 'the store write to pause');
     // The write holds the lock, with S-2's directory and one of its two graph files written.
     const waits = t.mock.method(console, 'error', () => {});
     const making = listingView(ctx);
