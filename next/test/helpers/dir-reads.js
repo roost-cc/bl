@@ -1,5 +1,6 @@
 // Counts the reads of the item types' directories in a test (S-2108): a read over many items on a
-// listing view (`listingView`) reads each one once.
+// listing view (`listingView`) reads each one once. And runs an action after the first read of a
+// file, as another session that changes the backlog while the read over many items runs.
 import fs from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import { relative } from 'path';
@@ -31,4 +32,30 @@ export function typeDirReads(t, ctx) {
       .splice(0)
       .filter((path) => dirs.has(path))
       .sort();
+}
+
+/**
+ * Run `action` once, after the first `readFileSync` call on `file` returned its value and before
+ * the caller gets it, until the test `t` ends. The read over many items is synchronous, so a test
+ * has no other place between two of its reads.
+ * @param {import('node:test').TestContext} t
+ * @param {string} file  an absolute path
+ * @param {() => void} action
+ */
+export function afterFirstRead(t, file, action) {
+  const readFileSync = fs.readFileSync;
+  let ran = false;
+  t.mock.method(fs, 'readFileSync', (/** @type {any} */ path, /** @type {any[]} */ ...rest) => {
+    const value = readFileSync(path, ...rest);
+    if (!ran && String(path) === file) {
+      ran = true;
+      action();
+    }
+    return value;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
 }

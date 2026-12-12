@@ -19,7 +19,10 @@
  *    `ids` it stays, because the caller named it.
  * 4. Records, only of the items that passed: one `recordReader` for the whole
  *    run, each record through `engineRecord`, so `closed` and the read run
- *    state are the engine's (F-139 Decision A5).
+ *    state are the engine's (F-139 Decision A5). The build reads the item's
+ *    files again, and another session can change them after step 3. So the
+ *    closed filter and `grep` run again on the record, and each record that
+ *    the run gives passes them with the `status` and the `body` that it holds.
  * 5. Gates: with `gates: true`, each kept record gets `gates`, the failing
  *    entries that hold a `gated` or `gated before` item (`heldBy`, F-150 D3),
  *    and `[]` for every other item. With `gates: false`, no gate is evaluated
@@ -160,15 +163,26 @@ export async function selectRecords(
     ? [...new Map(ids.map((i) => existingItem(ctx, i)).map((item) => [item.id, item])).values()]
     : listItems(ctx);
   const build = engineRecords(ctx);
+  // The closed filter and `grep`: on the item's files (step 3), then on its record (step 4).
+  const passes = (/** @type {() => boolean} */ closed, /** @type {() => string} */ body) =>
+    (named || all || !closed()) && (regex === null || regex.test(body()));
   const records = candidates
     .filter(
       (item) =>
         (kept === null || kept.has(item.type)) &&
         (below === null || below.has(item.id)) &&
-        (named || all || !itemClosed(ctx, item)) &&
-        (regex === null || regex.test(itemBody(ctx, item))),
+        passes(
+          () => itemClosed(ctx, item),
+          () => itemBody(ctx, item),
+        ),
     )
-    .map((item) => build(item.id));
+    .map((item) => build(item.id))
+    .filter((record) =>
+      passes(
+        () => record.closed,
+        () => record.body,
+      ),
+    );
   if (gates) await withGates(ctx, records);
   return condition == null ? records : records.filter((record) => where(condition, record));
 }

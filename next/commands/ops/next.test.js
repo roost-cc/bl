@@ -12,9 +12,10 @@ import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { itemLockPath } from '../../lib/lock.js';
 import { addDependency, listingView } from '../../store/graphs.js';
+import { STATE } from '../../store/item-json.js';
 import { itemDir, listItems } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
-import { typeDirReads } from '../../test/helpers/dir-reads.js';
+import { afterFirstRead, typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -215,6 +216,15 @@ test('bl-next next, to find the open units, builds no record of a closed item or
   // An open unit's record is still built.
   writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'S-1').path, 'attributes.json'), '{');
   await assert.rejects(picks(ctx), { message: /^stories\/[^/]+\/attributes\.json: json/ });
+});
+
+test('bl-next next gives no unit that another session closes between the check of the open units and the build of its record (S-2108)', async (t) => {
+  const ctx = await backlog(stories(2));
+  await setGraph(ctx, 'rank', ['S-1', 'S-2']);
+  // The check reads S-1's state.json as open. Then the file is as the store write of a close leaves it.
+  const state = join(ctx.backlogDir, itemDir(ctx, 'S-1').path, STATE);
+  afterFirstRead(t, state, () => writeFileSync(state, `${JSON.stringify(DONE)}\n`));
+  assert.deepEqual(await picks(ctx), [['S-2', null]]);
 });
 
 test('bl-next next gives no error for an item that another session creates after it read the directories (S-2108)', async () => {

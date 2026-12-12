@@ -6,9 +6,11 @@
  * 1. Open units, on a listing view (`listingView`, S-2108): the items that
  *    are their own work unit (`workUnit`) and are not closed (`itemClosed`).
  *    Both are read before a record is built, and this step builds a record
- *    (`engineRecord`) only for an open unit. Step 4 also builds the record
- *    of each item below a candidate that has a dependency entry to an item
- *    outside the candidate, closed or not.
+ *    (`engineRecord`) only for an open unit. It keeps the unit only when the
+ *    record is not `closed` either: the build reads `state.json` again, and
+ *    another session can close the item in between. Step 4 also builds the
+ *    record of each item below a candidate that has a dependency entry to an
+ *    item outside the candidate, closed or not.
  * 2. Unit order: the units of the rank chain in chain order, then the open
  *    units that the chain does not hold, by `id_prefix`, then `id_number`.
  * 3. Candidates: the open units in unit order; with `--after <id>`, only the
@@ -81,7 +83,8 @@ export const next = {
     for (const item of listItems(ctx)) {
       // The record's `unit` and `closed`, read before the record is built.
       if (workUnit(ctx, graphs, item.id) !== item.id || itemClosed(ctx, item)) continue;
-      open.set(item.id, engineRecord(ctx, read(item.id)));
+      const record = engineRecord(ctx, read(item.id));
+      if (!record.closed) open.set(item.id, record);
     }
     const chain = /** @type {string[]} */ (graphs('rank')).filter((id) => open.has(id));
     const ranked = new Set(chain);

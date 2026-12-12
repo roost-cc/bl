@@ -6,12 +6,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'child_process';
-import { writeFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
+import { DOCUMENT } from '../store/document.js';
+import { STATE } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
-import { typeDirReads } from '../test/helpers/dir-reads.js';
+import { afterFirstRead, typeDirReads } from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { selectRecords, selectTimelines } from './select.js';
@@ -153,4 +155,23 @@ test('selectRecords builds no record of an item that --type, --under, the closed
   // An item that the filters keep still fails: with --all, and by name.
   await assert.rejects(ids({ all: true }), { message: /^stories\/[^/]+\/attributes\.json: json/ });
   await assert.rejects(ids({ ids: ['S-2'] }), { message: /^stories\/[^/]+\/attributes\.json: json/ });
+});
+
+test('selectRecords gives no record that fails the closed filter or --grep, when another session changes the item between the filter and the build (S-2108)', async (t) => {
+  const ctx = await backlog();
+  const ids = async (/** @type {any} */ selection) =>
+    (await selectRecords(ctx, { gates: false, ...selection })).map((record) => record.item_id);
+  const file = (/** @type {string} */ name) => join(ctx.backlogDir, itemDir(ctx, 'S-1').path, name);
+  // The filter reads S-1's state.json as open. Then the file is as the store write of a close leaves it.
+  const open = readFileSync(file(STATE), 'utf8');
+  afterFirstRead(t, file(STATE), () => writeFileSync(file(STATE), `${JSON.stringify(DONE)}\n`));
+  assert.deepEqual(await ids({}), ['T-1'], 'closed');
+  writeFileSync(file(STATE), open);
+  assert.deepEqual(await ids({}), ['S-1', 'T-1']);
+  // --grep reads S-1's index.md with the match. Then the file is as the store write of an edit leaves it.
+  const body = readFileSync(file(DOCUMENT), 'utf8');
+  afterFirstRead(t, file(DOCUMENT), () => writeFileSync(file(DOCUMENT), body.replace('# story 1', '# another title')));
+  assert.deepEqual(await ids({ grep: '^# story 1$' }), [], '--grep');
+  writeFileSync(file(DOCUMENT), body);
+  assert.deepEqual(await ids({ grep: '^# story 1$' }), ['S-1']);
 });
