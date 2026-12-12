@@ -21,12 +21,12 @@
 
 import { MARKER as BACKLOG_YAML } from '../config/files.js';
 import { checkGraphs, graphFaults, graphFileText, graphs, parseGraph, checkGraphText } from './graphs.js';
-import { IdError, parseId } from './ids.js';
+import { IdError } from './ids.js';
 import { statusReader } from './item-json.js';
 import {
   backlogText,
   duplicateDirs,
-  idPrefixes,
+  idOf,
   itemDefinition,
   itemDirsOf,
   itemTypes,
@@ -127,7 +127,7 @@ const itemChecks = (ctx, items, list) =>
 function named(ctx, list, text) {
   let parsed;
   try {
-    parsed = parseId(text, idPrefixes(ctx));
+    parsed = idOf(ctx, text);
   } catch (error) {
     if (!(error instanceof IdError)) throw error;
     return { finding: { item: text, file: BACKLOG_YAML, rule: 'no-item', message: error.message } };

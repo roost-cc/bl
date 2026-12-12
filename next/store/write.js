@@ -67,7 +67,7 @@ import {
   parseGraph,
 } from './graphs.js';
 import { FINDINGS, checkFindings } from './findings.js';
-import { dirName, formatId, parseId } from './ids.js';
+import { dirName, formatId } from './ids.js';
 import {
   ATTRIBUTES,
   STATE,
@@ -80,7 +80,7 @@ import {
   statusReader,
   throwFaults,
 } from './item-json.js';
-import { backlogText, idPrefixes, itemDefinition, itemDir, nextNumber, statusesOf, typeDir } from './items.js';
+import { backlogText, idOf, idPrefixes, itemDefinition, itemDir, nextNumber, statusesOf, typeDir } from './items.js';
 import {
   LOG,
   USAGE,
@@ -198,7 +198,7 @@ const RELEASES = 'releases';
  * @returns {Item|null}
  */
 function findItem(ctx, created, text) {
-  return created.get(parseId(text, idPrefixes(ctx)).id) ?? itemDir(ctx, text);
+  return created.get(idOf(ctx, text).id) ?? itemDir(ctx, text);
 }
 
 /**
