@@ -23,14 +23,16 @@ import { IdError, parseId, printedId } from './ids.js';
  * @typedef {{ backlogDir: string, config: import('../config/load.js').Configuration,
  *   taskLists: Record<string, string[]>,
  *   staged?: ReadonlyMap<string, { base: string|null, text: string }>,
- *   listings?: Map<string, Item[]> }} StoreContext
+ *   listings?: Map<string, Item[]>, graphTexts?: ReadonlyMap<string, string|null> }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
  *   sections that its flow's `run_task_list` nodes name (F-144 Decision A1, `taskListSections`);
  *   `staged`, in a staged view only (`stagedView`, F-182): backlog path → the text that a box's
  *   commit will give it, which `backlogText` reads in place of the file, and `base`, the file's
  *   text when the view read it (`checkStagedView`);
- *   `listings`, in a listing view only (`listingView`, S-2108): type → the items of the type's `dir`,
- *   as the view's first lookup of that type read them
+ *   `listings`, in a listing view only (`listingView` in `graphs.js`, S-2108): type → the items of
+ *   the type's `dir`, as the view's first lookup of that type read them; and `graphTexts`, in a
+ *   listing view only: the path of each graph file → its text when the view was made, null for no
+ *   file, which every graph read of the view gets (`graphFileText`)
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
  */
@@ -189,7 +191,9 @@ export function typeDir(ctx, type) {
 
 /**
  * The items of one type, in number order. A `dir` that does not exist yet
- * holds none. Two directories for one id are an error (`duplicateDirs`).
+ * holds none. Two directories for one id are an error (`duplicateDirs`). A
+ * listing view (`listingView` in `graphs.js`) reads the `dir` at its first
+ * lookup of the type, and answers every later lookup from that read.
  *
  * @param {StoreContext} ctx
  * @param {string} type
@@ -204,21 +208,6 @@ function itemsOf(ctx, type) {
   ctx.listings?.set(type, items);
   return items;
 }
-
-/**
- * A listing view of `ctx` (S-2108): a store context that reads each type's
- * `dir` at most once, at the first lookup of that type, and answers every
- * later lookup from that read. A read over many items takes one (a selection,
- * `bl next`), so its cost does not grow with the square of the backlog. A
- * listing view of a listing view is that view. Code that lives longer than one
- * such read keeps none, and no store write runs on one (`storeWrite` refuses
- * it): the view does not see the directory that the write makes.
- *
- * @template {StoreContext} C
- * @param {C} ctx
- * @returns {C}
- */
-export const listingView = (ctx) => (ctx.listings === undefined ? { ...ctx, listings: new Map() } : ctx);
 
 /**
  * Each directory in `items` whose id an earlier one has, with the message

@@ -24,8 +24,8 @@
  * each `--under` id and the `--tree` id are checked before any record is read.
  */
 
-import { acyclic, depthFirst, graphValues, waitsFor } from '../../store/graphs.js';
-import { existingItem, listingView } from '../../store/items.js';
+import { acyclic, depthFirst, graphValues, listingView, waitsFor } from '../../store/graphs.js';
+import { existingItem } from '../../store/items.js';
 import { compiled, engineRecords, selectRecords, SELECTION_ARGS, valueOf, withGates } from '../select.js';
 import { checkOrderable, compareValues } from '../view-cel.js';
 import RECORD_SCHEMA from '../../config/schemas/record.schema.json' with { type: 'json' };

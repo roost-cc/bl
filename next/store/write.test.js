@@ -16,8 +16,8 @@ import { LOCK_FILE } from '../lib/lock.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
 import { parseDocument } from './document.js';
 import { taskList } from './task-list.js';
-import { attachEdge } from './graphs.js';
-import { backlogText, listingView, nextNumber } from './items.js';
+import { attachEdge, listingView } from './graphs.js';
+import { backlogText, nextNumber } from './items.js';
 import { pushIfAhead } from './sync.js';
 import { StoreCheckError, checkItem, checkStagedView, stagedView, storeWrite } from './write.js';
 

@@ -4,16 +4,8 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
-import {
-  backlogText,
-  branchOf,
-  itemDir,
-  listItems,
-  listingView,
-  nextNumber,
-  prefixFaults,
-  statusesOf,
-} from './items.js';
+import { listingView } from './graphs.js';
+import { backlogText, branchOf, itemDir, listItems, nextNumber, prefixFaults, statusesOf } from './items.js';
 
 const BACKLOG =
   'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n  F: feature\n  T: task\n  TH: theme\n';

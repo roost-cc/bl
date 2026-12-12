@@ -10,7 +10,9 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
-import { itemDir } from '../../store/items.js';
+import { addDependency, attachEdge, listingView } from '../../store/graphs.js';
+import { itemDir, listItems } from '../../store/items.js';
+import { storeWrite } from '../../store/write.js';
 import { typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
@@ -168,6 +170,35 @@ test('bl-next list gives every other record gates: [], and with --no-gate-check 
   );
   assert.ok(unchecked.every((record) => !('gates' in record)));
   for (const record of unchecked) assert.deepEqual(checkValue(OPS.list.schema, record), [], record.item_id);
+});
+
+test('bl-next list gives no error for an item that another session creates after the selection read the directories (S-2108)', async () => {
+  const ctx = await gatedBacklog();
+  /**
+   * A listing view that has read the directories, as a selection has when the store write of
+   * another session lands: that write creates an item of `type` and stages `edge` to it.
+   */
+  const viewBefore = async (/** @type {string} */ type, /** @type {(w: any, made: string) => void} */ edge) => {
+    const view = listingView(ctx);
+    listItems(view);
+    await storeWrite(ctx, { message: 'new: late' }, (w) =>
+      edge(w, w.create(type, 'late', { state: OPEN, by: 'operator' })),
+    );
+    return view;
+  };
+  const before = ['S-1', 'S-2', 'S-3', 'T-1'];
+  // A new child of the gated S-1, whose status gate calls children().
+  const child = await viewBefore('task', (w, made) => attachEdge(ctx, w, made, 'S-1'));
+  assert.deepEqual(await ids(child, []), before);
+  // A new item that a dependency entry of the gated S-1 names.
+  const named = await viewBefore('story', (w, made) => addDependency(ctx, w, 'S-1', 'done', made, 'status == "done"'));
+  assert.deepEqual(await ids(named, []), [...before, 'T-2']);
+  // A new item in the tree of S-3, which --tree builds after the selection.
+  const inTree = await viewBefore('story', (w, made) => addDependency(ctx, w, 'S-3', 'done', made, 'status == "done"'));
+  assert.deepEqual(await ids(inTree, ['--tree', 'S-3']), ['S-3']);
+  // The next selection gives each new item.
+  assert.deepEqual(await ids(ctx, []), ['S-1', 'S-2', 'S-3', 'S-4', 'S-5', 'T-1', 'T-2']);
+  assert.deepEqual(await ids(ctx, ['--tree', 'S-3']), ['S-3', 'S-5']);
 });
 
 // ---------------------------------------------------------------------------

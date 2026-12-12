@@ -11,7 +11,9 @@ import { hostname } from 'os';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { itemLockPath } from '../../lib/lock.js';
-import { itemDir } from '../../store/items.js';
+import { addDependency, listingView } from '../../store/graphs.js';
+import { itemDir, listItems } from '../../store/items.js';
+import { storeWrite } from '../../store/write.js';
 import { typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
@@ -213,6 +215,23 @@ test('bl-next next, to find the open units, builds no record of a closed item or
   // An open unit's record is still built.
   writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'S-1').path, 'attributes.json'), '{');
   await assert.rejects(picks(ctx), { message: /^stories\/[^/]+\/attributes\.json: json/ });
+});
+
+test('bl-next next gives no error for an item that another session creates after it read the directories (S-2108)', async () => {
+  const ctx = await backlog(stories(2));
+  await setGraph(ctx, 'rank', ['S-1', 'S-2']);
+  // A listing view that has read the directories, as `bl next` has when the store write of another session lands.
+  const view = listingView(ctx);
+  listItems(view);
+  // That write creates S-3 and a dependency entry of the candidate S-1 that names it.
+  await storeWrite(ctx, { message: 'new: late' }, (w) =>
+    addDependency(ctx, w, 'S-1', 'done', w.create('story', 'late', { state: OPEN, by: 'operator' }), NOT_DONE),
+  );
+  assert.deepEqual(await picks(view), [['S-1', null]]);
+  assert.deepEqual(await picks(ctx), [
+    ['S-1', 'waits for: S-3'],
+    ['S-2', null],
+  ]);
 });
 
 // ---------------------------------------------------------------------------

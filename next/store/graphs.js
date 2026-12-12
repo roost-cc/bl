@@ -2,7 +2,8 @@
  * graphs.js — the graphs of a backlog (F-148 D1, D2, D5, D6, D7): their
  * configuration, their files, the read, the text and the schema check of each
  * file, the check runner of a store write (`checkGraphs`), the three-way
- * merge of a file (`mergeGraph`), the work unit of an item (`workUnit`), and
+ * merge of a file (`mergeGraph`), the listing view of a read over many items
+ * (`listingView`, S-2108), the work unit of an item (`workUnit`), and
  * the reads that conditions make: an item's children (`childrenOf`) and its
  * dependency entries under one status (`dependencyEntries`), the items
  * below an item at any depth (`descendantsOf`), and the items that an item
@@ -249,8 +250,44 @@ export function parseGraph(graph, text) {
  */
 export function readGraph(ctx, name) {
   const g = graph(ctx, name);
-  return parseGraph(g, backlogText(ctx, g.path));
+  return parseGraph(g, graphFileText(ctx, g));
 }
+
+/**
+ * The text of a graph's file, or `null` for no file. A listing view
+ * (`listingView`) gives the text that it read when it was made.
+ * @param {StoreContext} ctx
+ * @param {Graph} g
+ * @returns {string|null}
+ */
+const graphFileText = (ctx, g) =>
+  ctx.graphTexts === undefined ? backlogText(ctx, g.path) : (ctx.graphTexts.get(g.path) ?? null);
+
+/**
+ * A listing view of `ctx` (S-2108): a store context for one read over many
+ * items (a selection, `bl next`).
+ *
+ * - It reads each type's `dir` at most once, at the first lookup of that type,
+ *   and answers every later lookup from that read (`itemsOf` in `items.js`).
+ *   So the cost of the read does not grow with the square of the backlog.
+ * - It reads each graph file once, when it is made, and answers every graph
+ *   read from that text (`graphFileText`). So the view reads no graph file
+ *   later than a `dir`: an item that another session creates while the read
+ *   runs is in no graph of the view, and the view never looks up an id that
+ *   its read of the `dir` lacks.
+ *
+ * A listing view of a listing view is that view. Code that lives longer than
+ * one such read keeps none, and no store write runs on one (`storeWrite`
+ * refuses it): the view does not see the directory that the write makes.
+ *
+ * @template {StoreContext} C
+ * @param {C} ctx
+ * @returns {C}
+ */
+export const listingView = (ctx) =>
+  ctx.listings === undefined
+    ? { ...ctx, listings: new Map(), graphTexts: new Map(graphs(ctx).map((g) => [g.path, backlogText(ctx, g.path)])) }
+    : ctx;
 
 /**
  * The text the store writes for a graph value: `jsonText` of its canonical
@@ -509,7 +546,7 @@ export function graphValues(ctx, staged = () => undefined) {
   return (engine) => {
     const g = all.find((other) => other.engine === engine);
     if (g === undefined) return structuredClone(ENGINES[/** @type {keyof typeof ENGINES} */ (engine)].empty);
-    if (!read.has(engine)) read.set(engine, staged(g) ?? parseGraph(g, backlogText(ctx, g.path)));
+    if (!read.has(engine)) read.set(engine, staged(g) ?? parseGraph(g, graphFileText(ctx, g)));
     return read.get(engine);
   };
 }
