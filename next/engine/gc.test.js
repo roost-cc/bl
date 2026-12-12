@@ -31,6 +31,13 @@ import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { sizeOf, sweep } from './gc.js';
 
+/** Close the item `id`: its status becomes `superseded`. */
+const supersede = (/** @type {{ ctx: any }} */ b, /** @type {string} */ id) =>
+  storeWrite(b.ctx, { message: 'chore: supersede' }, (w) => {
+    w.state(id, { status: 'superseded', run: 'idle' });
+    return [];
+  });
+
 /**
  * The backlog: the closed story `closed` and the open story `open`, each with a clean worktree and
  * the entries `agent-<id>-abc123/` (a directory with one file) and `agent-<id>.events.jsonl`.
@@ -60,10 +67,7 @@ async function sweepBacklog() {
     writeFileSync(join(item.session, 'prompt.md'), 'a prompt\n');
     writeFileSync(item.events, '{}\n');
   }
-  await storeWrite(b.ctx, { message: 'chore: supersede' }, (w) => {
-    w.state(closed, { status: 'superseded', run: 'idle' });
-    return [];
-  });
+  await supersede(b, closed);
   return { ...b, main, closed: { id: closed, ...of(closed) }, open: { id: open, ...of(open) } };
 }
 
@@ -272,10 +276,7 @@ for (const [what, breakRead] of /** @type {const} */ ([
   test(`an item ${what} stops the sweep before it removes anything`, async () => {
     const b = await sweepBacklog();
     const { closed, open } = b;
-    await storeWrite(b.ctx, { message: 'chore: supersede' }, (w) => {
-      w.state(open.id, { status: 'superseded', run: 'idle' });
-      return [];
-    });
+    await supersede(b, open.id);
     breakRead(b, open.id);
     try {
       assert.throws(() => sweep(b.ctx, { dryRun: false }));
@@ -308,10 +309,7 @@ test('the sweep builds no record: it sweeps a closed item whose attributes.json 
 
 test("the sweep reads each type's directory once, however many closed items it sweeps (S-2109)", async (t) => {
   const b = await sweepBacklog();
-  await storeWrite(b.ctx, { message: 'chore: supersede' }, (w) => {
-    w.state(b.open.id, { status: 'superseded', run: 'idle' });
-    return [];
-  });
+  await supersede(b, b.open.id);
   const dirReads = typeDirReads(t, b.ctx);
   const records = sweep(b.ctx, { dryRun: false });
   assert.deepEqual(dirReads(), typeDirs(b.ctx));
@@ -385,10 +383,7 @@ for (const [what, take, expected] of /** @type {const} */ ([
   test(`an item ${what} during the sweep keeps its paths, and the earlier removals keep their records`, async () => {
     const b = await sweepBacklog();
     const { closed, open } = b;
-    await storeWrite(b.ctx, { message: 'chore: supersede' }, (w) => {
-      w.state(open.id, { status: 'superseded', run: 'idle' });
-      return [];
-    });
+    await supersede(b, open.id);
     const rm = fs.rmSync;
     /** @type {{ release: () => void } | null} */
     let taken = null;
