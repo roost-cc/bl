@@ -11,6 +11,7 @@ import { writeFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { itemDir } from '../../store/items.js';
+import { typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -375,6 +376,14 @@ test('bl-next list --tree <id> gives the tree that holds the item, also when it 
   assert.deepEqual(await tree(ctx, ['--tree', 'F-1']), ['F-1@0']);
   assert.deepEqual(await tree(ctx, ['--tree', 'T-1']), ['T-1@0']);
   await assert.rejects(tree(ctx, ['--tree', 'S-99']), { message: 'there is no item S-99 in the backlog' });
+});
+
+test("bl-next list --tree <id> reads each type's dir once, also for the items of the tree that the selection left out (S-2108)", async (t) => {
+  const ctx = await treeBacklog();
+  const dirReads = typeDirReads(t, ctx);
+  // --type feature selects F-1 alone, so the op builds the three records of the tree after the selection.
+  assert.deepEqual(await tree(ctx, ['--tree', 'S-3', '--type', 'feature']), ['S-1@0', 'S-3@1', 'S-5@2']);
+  assert.deepEqual(dirReads(), ['features', 'stories', 'tasks']);
 });
 
 test('list_tree_rejects_cycle_without_root: a cycle in a graph file changed by hand is an error of --tree and --under', async () => {

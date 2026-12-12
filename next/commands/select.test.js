@@ -4,11 +4,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'child_process';
-import fs, { writeFileSync } from 'fs';
+import { writeFileSync } from 'fs';
 import { syncBuiltinESMExports } from 'module';
-import { join, relative } from 'path';
+import { join } from 'path';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
+import { typeDirReads } from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { selectRecords, selectTimelines } from './select.js';
@@ -122,25 +123,13 @@ test("selectRecords and selectTimelines read each type's dir once, however many 
     ctx,
     Array.from({ length: 6 }, () => ({ type: 'story', state: OPEN })),
   );
-  /** @type {string[]} */
-  const reads = [];
-  const readdirSync = fs.readdirSync;
-  t.mock.method(fs, 'readdirSync', (/** @type {any} */ path, /** @type {any[]} */ ...rest) => {
-    reads.push(relative(ctx.backlogDir, String(path)));
-    return readdirSync(path, ...rest);
-  });
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-  });
+  const dirReads = typeDirReads(t, ctx);
   const dirs = ['features', 'stories', 'tasks'];
-  const dirReads = () => reads.splice(0).filter((path) => dirs.includes(path));
   const selected = await selectRecords(ctx, { all: true, gates: true });
   assert.equal(selected.length, 9);
-  assert.deepEqual(dirReads().sort(), dirs, 'selectRecords');
+  assert.deepEqual(dirReads(), dirs, 'selectRecords');
   await selectTimelines(ctx, {});
-  assert.deepEqual(dirReads().sort(), dirs, 'selectTimelines');
+  assert.deepEqual(dirReads(), dirs, 'selectTimelines');
 });
 
 test('selectRecords builds no record of an item that --type, --under, the closed filter or --grep leaves out (S-2108)', async () => {

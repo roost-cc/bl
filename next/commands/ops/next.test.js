@@ -12,6 +12,7 @@ import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { itemLockPath } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
+import { typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -181,6 +182,26 @@ test('bl-next next with no answer gives only the skipped units, and with no cand
     ['S-3', 'waits for: S-1'],
   ]);
   assert.deepEqual(await records(ctx, ['--after', 'S-3']), []);
+});
+
+test("bl-next next reads each type's dir once, with and without --after (S-2108)", async (t) => {
+  const ctx = await backlog([...withFeatures(stories(6)), { type: 'task', state: OPEN }]);
+  await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' }, 'T-1': { parent: 'S-2' } });
+  await setGraph(ctx, 'dependency', {
+    'S-3': { done: [{ 'S-1': NOT_DONE }] },
+    'T-1': { done: [{ 'F-1': NOT_DONE }] },
+  });
+  await setGraph(ctx, 'rank', ['S-3', 'S-2', 'F-1']);
+  const dirReads = typeDirReads(t, ctx);
+  const dirs = ['features', 'stories', 'tasks'];
+  assert.deepEqual(await picks(ctx), [
+    ['S-3', 'waits for: F-1'],
+    ['S-2', 'waits for: F-1'],
+    ['F-1', null],
+  ]);
+  assert.deepEqual(dirReads(), dirs);
+  assert.deepEqual(await picks(ctx, ['--after', 'F-1']), [['S-3', 'waits for: F-1']]);
+  assert.deepEqual(dirReads(), dirs, '--after');
 });
 
 // ---------------------------------------------------------------------------
