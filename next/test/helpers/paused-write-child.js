@@ -5,11 +5,11 @@
 //
 // `<dirs>` is the `dirs` of the test's `engineBacklog` as JSON: the child loads the configuration
 // of the fixture's own directories, and builds none of their paths itself. The backlog holds F-1
-// and S-1. The write is `lateStory` of `engine-backlog.js`: one new item directory and two
-// graph files. After it wrote the first
-// of the two graph files, it makes the paused file and waits for the resume file. Then, with
-// `commit`, it goes on to its commit. With `fail`, its next write of a file fails with EIO, and
-// the store write puts its files back. It exits with status 0 after each of the two.
+// and S-1. The write is `lateStory` of `engine-backlog.js`: one new item directory and two graph
+// files. After it wrote the first of the two graph files, it makes the paused file and waits for
+// the resume file. Then, with `commit`, it goes on to its commit. With `fail`, its next write of a
+// file fails with EIO, and the store write puts its files back. It exits with status 0 after each
+// of the two.
 import fs from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
