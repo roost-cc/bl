@@ -7,8 +7,10 @@
  *
  * 1. Checks: the `--grep` regex, the `--where` expression, each `--type`, each
  *    `--under` id and each `ids` entry, before any record is read. The first
- *    three read no directory and no graph file (`checkedFilters`): they run
- *    before the listing view is made, so they do not wait for the backlog lock.
+ *    three and the form of each id read no directory and no graph file
+ *    (`checkedFilters`): they run before the listing view is made, so they do
+ *    not wait for the backlog lock. The lookup of an id reads a type's
+ *    directory, so it runs on the view.
  * 2. Candidates, as items on a listing view (`listingView`, S-2108), so the
  *    run reads each type's directory once: with `ids`, those items, each
  *    through `existingItem`, so an unknown id is an error that names it;
@@ -43,7 +45,7 @@ import { withLock } from '../lib/lock.js';
 import { itemHistory, statusTimeline } from '../store/history.js';
 import { readState } from '../store/item-json.js';
 import { descendantsOf, graphValues, listingView } from '../store/graphs.js';
-import { existingItem, itemDir, itemType, listItems } from '../store/items.js';
+import { existingItem, idOf, itemDir, itemType, listItems } from '../store/items.js';
 import { itemBody, recordReader } from '../store/record.js';
 import { regexArg } from './args.js';
 import { evaluateStrict, kindOf, recordVars, viewEnvironment } from './view-cel.js';
@@ -145,17 +147,21 @@ export function engineRecords(ctx) {
 
 /**
  * The checks of step 1 that read no directory and no graph file: the `--grep`
- * regex, the `--where` expression and each `--type`. A caller runs them before
- * it makes its listing view, so a wrong argument gives its error with no wait
- * for the backlog lock (S-2108).
+ * regex, the `--where` expression, each `--type`, and the form of each id
+ * (`idOf`), in that order. A caller runs them before it makes its listing
+ * view, so a wrong argument gives its error with no wait for the backlog lock
+ * (S-2108). The lookup of an id is not here: it reads a type's directory.
  * @param {import('../store/items.js').StoreContext} ctx
- * @param {Pick<Selection, 'grep' | 'where' | 'types'>} selection
+ * @param {Pick<Selection, 'grep' | 'where' | 'types'> & { idTexts?: Array<string | null | undefined> }} selection
+ *   `idTexts`: each text that the caller looks up as an id later; a `null` or `undefined` entry is skipped
  * @returns {{ regex: RegExp | null, kept: Set<string> | null }}  the `--grep` regex and the `--type` types
  */
-export function checkedFilters(ctx, { grep = null, where: condition = null, types = null }) {
+export function checkedFilters(ctx, { grep = null, where: condition = null, types = null, idTexts = [] }) {
   const regex = grep == null ? null : regexArg('--grep', grep, 'm');
   compiled('--where', condition == null ? [] : [condition]);
-  return { regex, kept: types == null ? null : new Set(types.map((t) => itemType(ctx, t))) };
+  const kept = types == null ? null : new Set(types.map((t) => itemType(ctx, t)));
+  for (const text of idTexts) if (text != null) idOf(ctx, text);
+  return { regex, kept };
 }
 
 /**
@@ -169,7 +175,8 @@ export async function selectRecords(
   store,
   { ids = null, types = null, under = null, all = false, grep = null, where: condition = null, gates },
 ) {
-  const { regex, kept } = checkedFilters(store, { grep, where: condition, types });
+  const idTexts = [...(under ?? []), ...(ids ?? [])];
+  const { regex, kept } = checkedFilters(store, { grep, where: condition, types, idTexts });
   const ctx = await listingView(store);
   const graphs = graphValues(ctx);
   const below = under == null ? null : new Set(under.flatMap((u) => descendantsOf(graphs, existingItem(ctx, u).id)));

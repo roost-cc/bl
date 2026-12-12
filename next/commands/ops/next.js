@@ -38,7 +38,7 @@ import { failingDependencies } from '../../engine/gates.js';
 import { parseRun } from '../../engine/run-state.js';
 import { itemHolder } from '../../lib/lock.js';
 import { dependencyEntries, descendantsOf, graphValues, listingView, workUnit } from '../../store/graphs.js';
-import { existingItem, listItems } from '../../store/items.js';
+import { existingItem, idOf, listItems } from '../../store/items.js';
 import { recordReader } from '../../store/record.js';
 import { recordSchemaWith } from '../select.js';
 import { byId, dependencyEdges, list } from './list.js';
@@ -74,6 +74,8 @@ export const next = {
   },
   schema: SCHEMA,
   run: async ({ after }, store) => {
+    // The form of the `--after` id reads no directory: it comes before the view, which waits for the backlog lock.
+    if (after != null) idOf(store, /** @type {string} */ (after));
     const ctx = await listingView(store);
     const graphs = graphValues(ctx);
     const last = after == null ? null : existingItem(ctx, /** @type {string} */ (after)).id;

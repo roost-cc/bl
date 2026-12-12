@@ -646,6 +646,10 @@ test('bl-next list gives the error of a wrong --grep, --where, --sort or --type 
       ['--where', 'id ==', /^bl-next: --where: [^\n]+\n$/],
       ['--sort', '(', /^bl-next: --sort: [^\n]+\n$/],
       ['--type', 'epic', /^bl-next: 'epic' is not an item type; [^\n]+\n$/],
+      // The form of an id: no known prefix, no number, a number that is too large.
+      ['--id', 'nonsense', /^bl-next: not an item id: "nonsense" starts with no known prefix\n$/],
+      ['--under', 'S-', /^bl-next: not an item id: "S-" has no number after its prefix S\n$/],
+      ['--tree', 'S-9007199254740993', /^bl-next: not an item id: "S-9007199254740993" has a number above \d+\n$/],
     ]) {
       // One line on stderr: the error of the argument, and no line of a wait for the lock.
       const { status, stdout, stderr } = await blNext(ctx, ['list', option, value]);
@@ -653,7 +657,7 @@ test('bl-next list gives the error of a wrong --grep, --where, --sort or --type 
       assert.equal(status, 1, option);
       assert.equal(stdout, '', option);
     }
-    // In the op itself, with a wrong id too: the id's check reads a directory, so it comes after these checks.
+    // In the op itself, with an id of no item too: the lookup of an id reads a directory, so it comes after these checks.
     for (const [argv, message] of [
       [['--grep', '[', '--tree', 'S-99'], /^--grep: /],
       [['--where', 'id ==', '--id', 'S-99'], /^--where: /],
@@ -665,7 +669,7 @@ test('bl-next list gives the error of a wrong --grep, --where, --sort or --type 
   } finally {
     lock.release();
   }
-  // With the lock free, the check of an id still gives its error.
+  // With the lock free, the lookup of an id still gives its error.
   await assert.rejects(ids(ctx, ['--tree', 'S-99']), { message: 'there is no item S-99 in the backlog' });
 });
 

@@ -10,7 +10,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
-import { itemLockPath } from '../../lib/lock.js';
+import { itemLockPath, LOCK_FILE } from '../../lib/lock.js';
 import { addDependency, graph, listingView } from '../../store/graphs.js';
 import { ATTRIBUTES, STATE } from '../../store/item-json.js';
 import { itemDir } from '../../store/items.js';
@@ -233,6 +233,18 @@ test('bl-next next gives the read error of a graph file that it needs, after the
   mkdirSync(join(ctx.backlogDir, graph(ctx, 'rank').path), { recursive: true });
   await assert.rejects(picks(ctx), { code: 'EISDIR' });
   await assert.rejects(picks(ctx, ['--after', 'S-99']), { message: 'there is no item S-99 in the backlog' });
+});
+
+test('bl-next next gives the error of an --after text that is no item id with no wait for the backlog lock, while another process holds it (S-2108)', async () => {
+  const ctx = await backlog(stories(2));
+  const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
+  try {
+    await assert.rejects(picks(ctx, ['--after', 'nonsense']), {
+      message: 'not an item id: "nonsense" starts with no known prefix',
+    });
+  } finally {
+    lock.release();
+  }
 });
 
 test('bl-next next gives no error for an item that another session creates after it read the directories (S-2108)', async () => {

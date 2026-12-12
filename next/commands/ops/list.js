@@ -22,8 +22,10 @@
  *
  * The `--grep` regex, the `--where` and `--sort` expressions, each `--type`,
  * each `--under` id and the `--tree` id are checked before any record is read.
- * The checks of `--grep`, `--where`, `--sort` and `--type` come first, before
- * the listing view: they do not wait for the backlog lock (S-2108).
+ * The checks of `--grep`, `--where`, `--sort` and `--type`, and the form of
+ * each id (`--id`, `--under`, `--tree <id>`), come first, before the listing
+ * view: they do not wait for the backlog lock (S-2108). The lookup of an id
+ * reads a type's directory, so it runs on the view.
  */
 
 import { acyclic, depthFirst, graphValues, listingView, waitsFor } from '../../store/graphs.js';
@@ -183,7 +185,8 @@ export const list = {
     // The checks that read no directory and no graph file come before the view, which waits for the backlog lock.
     const sortKeys = /** @type {string[]} */ (sort ?? []);
     compiled('--sort', sortKeys);
-    checkedFilters(store, { grep, where: whereExpr, types });
+    const idTexts = [typeof tree === 'string' ? tree : null, ...(under ?? []), ...(ids ?? [])];
+    checkedFilters(store, { grep, where: whereExpr, types, idTexts });
     // One view for the selection and the tree's records.
     const ctx = await listingView(store);
     const treeId = typeof tree === 'string' ? existingItem(ctx, tree).id : null;

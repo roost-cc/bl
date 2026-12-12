@@ -347,6 +347,18 @@ function idOfName(
 }
 
 /**
+ * The id that `text` gives, in any form `parseId` reads: the form check of an
+ * id. It reads `id_prefixes` of the configuration and no directory, so a
+ * caller can run it before it makes a listing view (S-2108). A text that is
+ * no id is an `IdError` that names it.
+ *
+ * @param {StoreContext} ctx
+ * @param {string} text
+ * @returns {import('./ids.js').ItemId}
+ */
+export const idOf = (ctx, text) => parseId(text, idPrefixes(ctx));
+
+/**
  * The directory of the item with id `text` (any form `parseId` reads), or
  * `null` when its type's `dir` holds none.
  *
@@ -355,7 +367,7 @@ function idOfName(
  * @returns {Item|null}
  */
 export function itemDir(ctx, text) {
-  const { id, type } = parseId(text, idPrefixes(ctx));
+  const { id, type } = idOf(ctx, text);
   return itemsOf(ctx, type).find((item) => item.id === id) ?? null;
 }
 

@@ -128,13 +128,20 @@ test('selectRecords gives the error of a wrong --grep, --where or --type with no
   const ctx = await backlog();
   const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
   try {
-    // Each with a wrong id too: the id's check reads a directory, so it comes after these checks.
+    // Each with an id of no item too: the lookup of an id reads a directory, so it comes after these checks.
     await assert.rejects(selectRecords(ctx, { grep: '[', ids: ['S-99'], gates: false }), { message: /^--grep: / });
     await assert.rejects(selectRecords(ctx, { where: 'id ==', under: ['S-99'], gates: false }), {
       message: /^--where: /,
     });
     await assert.rejects(selectRecords(ctx, { types: ['epic'], ids: ['S-99'], gates: false }), {
       message: "'epic' is not an item type; the item types are feature, story, task",
+    });
+    // The form of an id reads no directory either (finding R5-1).
+    await assert.rejects(selectRecords(ctx, { ids: ['nonsense'], gates: false }), {
+      message: 'not an item id: "nonsense" starts with no known prefix',
+    });
+    await assert.rejects(selectRecords(ctx, { under: ['S-'], gates: false }), {
+      message: 'not an item id: "S-" has no number after its prefix S',
     });
   } finally {
     lock.release();
