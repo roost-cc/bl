@@ -208,7 +208,7 @@ test("bl-next next reads each type's dir once, with and without --after (S-2108)
 // bl-next as a process: a next line and a fixture template view
 // ---------------------------------------------------------------------------
 
-test('bl-next next builds no record of a closed item or of an item that is no work unit (S-2108)', async () => {
+test('bl-next next, to find the open units, builds no record of a closed item or of an item that is no work unit (S-2108)', async () => {
   const ctx = await backlog([...stories(2), { type: 'story', state: DONE }, { type: 'task', state: OPEN }]);
   await setGraph(ctx, 'rank', ['S-2', 'S-1']);
   // An attributes.json that does not parse makes every build of the record fail: of the closed S-3 and of the task T-1.

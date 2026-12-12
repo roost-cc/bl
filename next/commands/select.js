@@ -118,7 +118,7 @@ export async function withGates(ctx, records) {
 }
 
 /**
- * A reader of engine records (step 3): one `recordReader` for the whole run.
+ * A reader of engine records (step 4): one `recordReader` for the whole run.
  * @param {import('../engine/conditions.js').EngineContext} ctx
  * @returns {(id: string) => Record<string, any>}
  */
@@ -141,7 +141,7 @@ export function engineRecords(ctx) {
 /**
  * The records of the selected items, in the order of `ids` or of `listItems`
  * (steps 1 to 6 above).
- * @param {import('../engine/conditions.js').EngineContext} ctx
+ * @param {import('../engine/conditions.js').EngineContext} store
  * @param {Selection} selection
  * @returns {Promise<Record<string, any>[]>}
  */
@@ -210,7 +210,7 @@ export const SELECTION_ARGS = Object.freeze({
  * between the record reads and the history reads, it runs `selectRecords` with no gates and one
  * `itemHistory` for all the selected items. `timeline` is `statusTimeline`, so a status that a
  * flow sets between its `flow_start` and its `flow_end` counts from its commit (F-151 Decision A1).
- * @param {import('../engine/conditions.js').EngineContext} ctx
+ * @param {import('../engine/conditions.js').EngineContext} store
  * @param {{ types?: string[] | null, under?: string[] | null, where?: string | null }} selection
  * @returns {Promise<Array<{ record: Record<string, any>, log: import('../store/history.js').Entry[],
  *   timeline: import('../store/history.js').TimelineEntry[] }>>}  in selection order

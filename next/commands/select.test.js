@@ -1,6 +1,8 @@
 // The shared selection (F-151 D4): `list`'s own tests cover the filters through
 // `bl-next list`; these cover the `gates` switch that `burnup` uses, the
-// checks that come before any record is read, and `selectTimelines` (F-174 D4).
+// checks that come before any record is read, `selectTimelines` (F-174 D4),
+// the one read of each type's directory, and the filters that run before a
+// record is built (S-2108).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'child_process';
