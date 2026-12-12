@@ -9,6 +9,7 @@ import childProcess from 'child_process';
 import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
+import { LOCK_FILE } from '../lib/lock.js';
 import { DOCUMENT } from '../store/document.js';
 import { graph } from '../store/graphs.js';
 import { ATTRIBUTES, STATE } from '../store/item-json.js';
@@ -17,6 +18,7 @@ import { storeWrite } from '../store/write.js';
 import { afterFirstRead, graphFileReads, graphPaths, typeDirReads, typeDirs } from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
+import { holdLock } from '../test/helpers/hold-lock.js';
 import { selectRecords, selectTimelines } from './select.js';
 
 const OPEN = { status: 'draft', run: 'idle' };
@@ -120,6 +122,23 @@ test('selectRecords checks --type, --under and --where before it reads any recor
     message: 'there is no item F-9 in the backlog',
   });
   await assert.rejects(selectRecords(ctx, { where: 'id ==', gates: false }), { message: /^--where: / });
+});
+
+test('selectRecords gives the error of a wrong --grep, --where or --type with no wait for the backlog lock, while another process holds it (S-2108)', async () => {
+  const ctx = await backlog();
+  const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
+  try {
+    // Each with a wrong id too: the id's check reads a directory, so it comes after these checks.
+    await assert.rejects(selectRecords(ctx, { grep: '[', ids: ['S-99'], gates: false }), { message: /^--grep: / });
+    await assert.rejects(selectRecords(ctx, { where: 'id ==', under: ['S-99'], gates: false }), {
+      message: /^--where: /,
+    });
+    await assert.rejects(selectRecords(ctx, { types: ['epic'], ids: ['S-99'], gates: false }), {
+      message: "'epic' is not an item type; the item types are feature, story, task",
+    });
+  } finally {
+    lock.release();
+  }
 });
 
 test('selectRecords and selectTimelines give the read error of a graph file only when they read that graph, and after the checks of the arguments (S-2108)', async () => {

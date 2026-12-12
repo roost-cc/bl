@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
+import { LOCK_FILE } from '../../lib/lock.js';
 import { addDependency, attachEdge, graph, listingView } from '../../store/graphs.js';
 import { ATTRIBUTES } from '../../store/item-json.js';
 import { itemDir } from '../../store/items.js';
@@ -17,6 +18,7 @@ import { storeWrite } from '../../store/write.js';
 import { typeDirReads, typeDirs } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
+import { holdLock } from '../../test/helpers/hold-lock.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
@@ -632,6 +634,39 @@ test('bl-next list --where or --sort that does not compile exits 1 with one line
     assert.equal(status, 1, expr);
     assert.equal(stdout, '', expr);
   }
+});
+
+test('bl-next list gives the error of a wrong --grep, --where, --sort or --type with no wait for the backlog lock, while another process holds it (S-2108)', async () => {
+  const ctx = utopBacklog({ commands: COMMANDS });
+  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
+  try {
+    for (const [option, value, error] of [
+      ['--grep', '[', /^bl-next: --grep: [^\n]+\n$/],
+      ['--where', 'id ==', /^bl-next: --where: [^\n]+\n$/],
+      ['--sort', '(', /^bl-next: --sort: [^\n]+\n$/],
+      ['--type', 'epic', /^bl-next: 'epic' is not an item type; [^\n]+\n$/],
+    ]) {
+      // One line on stderr: the error of the argument, and no line of a wait for the lock.
+      const { status, stdout, stderr } = await blNext(ctx, ['list', option, value]);
+      assert.match(stderr, error, option);
+      assert.equal(status, 1, option);
+      assert.equal(stdout, '', option);
+    }
+    // In the op itself, with a wrong id too: the id's check reads a directory, so it comes after these checks.
+    for (const [argv, message] of [
+      [['--grep', '[', '--tree', 'S-99'], /^--grep: /],
+      [['--where', 'id ==', '--id', 'S-99'], /^--where: /],
+      [['--sort', '(', '--under', 'S-99'], /^--sort: /],
+      [['--type', 'epic', '--tree', 'S-99'], /^'epic' is not an item type; /],
+    ]) {
+      await assert.rejects(ids(ctx, argv), { message }, argv.join(' '));
+    }
+  } finally {
+    lock.release();
+  }
+  // With the lock free, the check of an id still gives its error.
+  await assert.rejects(ids(ctx, ['--tree', 'S-99']), { message: 'there is no item S-99 in the backlog' });
 });
 
 test('bl-next list exits 1 with one line that names a gate entry whose evaluation throws', async () => {

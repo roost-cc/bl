@@ -22,11 +22,21 @@
  *
  * The `--grep` regex, the `--where` and `--sort` expressions, each `--type`,
  * each `--under` id and the `--tree` id are checked before any record is read.
+ * The checks of `--grep`, `--where`, `--sort` and `--type` come first, before
+ * the listing view: they do not wait for the backlog lock (S-2108).
  */
 
 import { acyclic, depthFirst, graphValues, listingView, waitsFor } from '../../store/graphs.js';
 import { existingItem } from '../../store/items.js';
-import { compiled, engineRecords, selectRecords, SELECTION_ARGS, valueOf, withGates } from '../select.js';
+import {
+  checkedFilters,
+  compiled,
+  engineRecords,
+  selectRecords,
+  SELECTION_ARGS,
+  valueOf,
+  withGates,
+} from '../select.js';
 import { checkOrderable, compareValues } from '../view-cel.js';
 import RECORD_SCHEMA from '../../config/schemas/record.schema.json' with { type: 'json' };
 
@@ -170,10 +180,12 @@ export const list = {
     { id: ids, type: types, under, all, grep, no_gate_check: noGateCheck, where: whereExpr, sort, tree },
     store,
   ) => {
-    // One view for the selection and the tree's records.
-    const ctx = await listingView(store);
+    // The checks that read no directory and no graph file come before the view, which waits for the backlog lock.
     const sortKeys = /** @type {string[]} */ (sort ?? []);
     compiled('--sort', sortKeys);
+    checkedFilters(store, { grep, where: whereExpr, types });
+    // One view for the selection and the tree's records.
+    const ctx = await listingView(store);
     const treeId = typeof tree === 'string' ? existingItem(ctx, tree).id : null;
     const selection = /** @type {any} */ ({ ids, types, under, all, grep, where: whereExpr });
     const selected = sorted(await selectRecords(ctx, { ...selection, gates: !noGateCheck }), sortKeys);
