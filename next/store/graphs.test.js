@@ -1,14 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from 'fs';
+import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
+import timers from 'timers/promises';
 import { fileURLToPath } from 'url';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { holderOf } from '../lib/kernel-lock.js';
 import { LOCK_FILE } from '../lib/lock.js';
+import { FILE_LOCK_POLL_MS } from '../lib/lock-wait.js';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git, initRepo } from '../test/helpers/git.js';
+import { holdLock } from '../test/helpers/hold-lock.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
 import * as containment from './engines/containment.js';
@@ -227,6 +231,32 @@ test("a listing view gives the read error of a type's dir at the first lookup of
   rmSync(join(ctx.backlogDir, typeDir(ctx, 'feature')));
   assert.throws(() => itemDir(view, 'F-1'), { message: /^the dir of type feature, \S+, is not a directory$/ });
   assert.equal(itemDir(await listingView(ctx), 'F-1'), null);
+});
+
+test('listing views that start at the same time while the backlog lock is held wait with the poll of a short hold, and each gets the lock at its first try after the holder freed it (S-2108)', async (t) => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
+  t.after(lock.release);
+  const waits = t.mock.method(console, 'error', () => {});
+  // The sleeps of the lock wait: the holder frees the lock when each of the three views sleeps.
+  /** @type {number[]} */
+  const sleeps = [];
+  const sleep = timers.setTimeout;
+  t.mock.method(timers, 'setTimeout', (/** @type {number} */ ms, /** @type {any[]} */ ...rest) => {
+    if (sleeps.push(ms) === 3) lock.release();
+    return sleep(ms, ...rest);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const views = await Promise.all([listingView(ctx), listingView(ctx), listingView(ctx)]);
+  assert.deepEqual(sleeps, [FILE_LOCK_POLL_MS, FILE_LOCK_POLL_MS, FILE_LOCK_POLL_MS], 'one short sleep for each view');
+  assert.equal(waits.mock.callCount(), 3, 'each view waited for the lock once');
+  for (const view of views) assert.deepEqual(listItems(view), listItems(ctx));
+  assert.equal(holderOf(join(ctx.backlogDir, LOCK_FILE)), null);
 });
 
 for (const outcome of ['commit', 'fail']) {

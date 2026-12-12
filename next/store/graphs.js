@@ -35,6 +35,7 @@ import { fileURLToPath } from 'url';
 import { checkValue, tokensOf } from '../config/check.js';
 import { git } from '../lib/child.js';
 import { withLock } from '../lib/lock.js';
+import { FILE_LOCK_POLL_MS } from '../lib/lock-wait.js';
 import * as containment from './engines/containment.js';
 import * as dependency from './engines/dependency.js';
 import * as rank from './engines/rank.js';
@@ -308,6 +309,14 @@ function graphFileReads(ctx) {
  *   one state of the backlog: the state before a store write of another
  *   session, or the state after it. The view frees the lock before any file
  *   of an item is read. A caller that holds the lock already keeps it.
+ * - It waits for the lock with the poll of a short hold (`FILE_LOCK_POLL_MS`):
+ *   a view holds the lock for a few milliseconds, so a read command that
+ *   meets the view of another read command waits about that long. While
+ *   another command holds the lock for long, the command waits, and exits 1
+ *   after 60 s (`acquireLock`).
+ * - The lock needs the directory `.bl` of the backlog. In a backlog that the
+ *   user cannot write and that has no `.bl`, the making of the view fails with
+ *   `EACCES: permission denied, mkdir '<backlog>/.bl'`.
  * - A read that fails is an error of the first lookup or graph read that
  *   needs it, not of the making of the view (`keptRead`).
  *
@@ -321,11 +330,11 @@ function graphFileReads(ctx) {
  */
 export async function listingView(ctx) {
   if (ctx.listings !== undefined) return ctx;
-  return await withLock(ctx.backlogDir, () => ({
-    ...ctx,
-    listings: dirListings(ctx),
-    graphTexts: graphFileReads(ctx),
-  }));
+  return await withLock(
+    ctx.backlogDir,
+    () => ({ ...ctx, listings: dirListings(ctx), graphTexts: graphFileReads(ctx) }),
+    { pollMs: FILE_LOCK_POLL_MS },
+  );
 }
 
 /**

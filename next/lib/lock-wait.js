@@ -80,8 +80,11 @@ export async function awaitLock(name, take, { deadlineMs, pollMs, announce, slee
   }
 }
 
-/** How often a wait for a file's lock tries again, in ms: a holder keeps it for one read and one write. */
-const FILE_LOCK_POLL_MS = 20;
+/**
+ * How often a wait for a lock of a short hold tries again, in ms: a holder of a file's lock keeps it
+ * for one read and one write, and a listing view keeps the backlog lock for its reads (S-2108).
+ */
+export const FILE_LOCK_POLL_MS = 20;
 
 /**
  * Run `fn` under the lock file `lock` (`tryLock`; its directory is made when
