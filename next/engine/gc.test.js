@@ -390,7 +390,7 @@ test("the sweep reads each type's directory once, however many closed items it s
 
 // During the removals of the first closed item, a process takes the second one (by its item lock or
 // its session lock), a flow reopens it, its item lock or its `state.json` becomes one that cannot
-// be read, or its directory is no longer there. The sweep reads the second
+// be read, or its directory is no longer there or no longer a directory. The sweep reads the second
 // item's holder and `state.json` again before its removals: it keeps the item with one record, gives
 // it no record because it is open, or gives one failed record.
 const HELD = [['kept', new RegExp(`^held by process ${process.pid}$`)]];
@@ -400,6 +400,18 @@ const heldLock =
     const lock = holdLock(lockPath(b.ctx.backlogDir, id));
     t.after(() => lock.release());
   };
+/**
+ * Move the item's directory out of its type's directory, and put a link to it at its path. With
+ * `reopen`, the moved item is open.
+ */
+const linked = (/** @type {boolean} */ reopen) => /** @type {Change} */ (_t, b, id) => {
+  const dir = dirOf(b, id);
+  const moved = join(b.ctx.backlogDir, 'moved');
+  if (reopen) writeState(b, id, OPEN_STATE);
+  renameSync(dir, moved);
+  symlinkSync(moved, dir);
+};
+const NO_DIRECTORY = [['failed', /is no longer a directory$/]];
 for (const [what, take, expected] of /** @type {Array<[string, Change, Array<[string, RegExp]>]>} */ ([
   ['whose item lock a process takes', heldLock(itemLockPath), HELD],
   ['whose session lock a process takes', heldLock(sessionLockPath), HELD],
@@ -411,6 +423,8 @@ for (const [what, take, expected] of /** @type {Array<[string, Change, Array<[st
     (_t, b, id) => renameSync(dirOf(b, id), `${dirOf(b, id)}-renamed`),
     [['failed', /state\.json is not there/]],
   ],
+  ['whose directory becomes a link to the moved item', linked(false), NO_DIRECTORY],
+  ['whose directory becomes a link to the moved item, now open,', linked(true), NO_DIRECTORY],
 ])) {
   test(`an item ${what} during the sweep keeps its paths, and the earlier removals keep their records`, async (t) => {
     const b = await sweepBacklog();

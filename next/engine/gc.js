@@ -15,7 +15,8 @@
  *    before the item's own removals, because a process may take the item
  *    during the sweep. Then it reads the item's `state.json` again: an item that
  *    a flow reopened during the sweep is open, and gets no record. If one of
- *    these second reads throws, the item gets one `failed` record, and the
+ *    these second reads throws, or the item's path is no longer a directory
+ *    (a link, for example), the item gets one `failed` record, and the
  *    sweep goes on with the next item. An entry in `.bl/tmp/` made after the
  *    first reads stays until the next sweep.
  * 2. It removes each of the item's entries in `.bl/tmp/` (`itemStagingEntries`,
@@ -119,6 +120,10 @@ export function sweep(ctx, { dryRun }) {
       // A process may take or reopen the item after the reads above: read its holder, then its
       // `state.json`, again just before its removals.
       holder = earlyHolder ?? liveHolder(ctx.backlogDir, id);
+      // The read of the type's directory took directories only: a link or a file that now has
+      // the item's path is not the item, whatever `state.json` it leads to.
+      const now = holder === null ? lstatSync(join(ctx.backlogDir, item.path), { throwIfNoEntry: false }) : undefined;
+      if (now !== undefined && !now.isDirectory()) throw new Error(`${item.path} is no longer a directory`);
       reopened = holder === null && !itemClosed(ctx, item);
     } catch (error) {
       records.push({
