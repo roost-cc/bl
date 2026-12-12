@@ -58,13 +58,18 @@ export const itemState = (ctx, item) =>
   /** @type {Record<string, any>} */ (present(readState(ctx, item), `${item.path}/${STATE}`));
 
 /**
+ * The path of the item's `index.md`: the record's `path`, and the file of its `body`.
+ * @param {Item} item
+ */
+const documentPath = (item) => `${item.path}/${DOCUMENT}`;
+
+/**
  * The text of the item's `index.md`, which every item directory holds: the record's `body`.
  * @param {StoreContext} ctx
  * @param {Item} item
  * @returns {string}
  */
-export const itemBody = (ctx, item) =>
-  present(backlogText(ctx, `${item.path}/${DOCUMENT}`), `${item.path}/${DOCUMENT}`);
+export const itemBody = (ctx, item) => present(backlogText(ctx, documentPath(item)), documentPath(item));
 
 /** The token kinds of a usage entry: its properties of type `Tokens` (`schemas/usage-entry.schema.json`). */
 const TOKEN_KINDS = Object.entries(USAGE_ENTRY_SCHEMA.properties)
@@ -110,7 +115,6 @@ export function recordReader(ctx) {
   };
   return (id) => {
     const item = existingItem(ctx, id);
-    const documentPath = `${item.path}/${DOCUMENT}`;
     const body = itemBody(ctx, item);
     const { title, sections } = parseDocument(body);
     const state = itemState(ctx, item);
@@ -141,7 +145,7 @@ export function recordReader(ctx) {
         sections.map((section) => [section.name, section.checkboxes.map(({ checked, text }) => ({ checked, text }))]),
       ),
       signatures: signatureFacts(readJsonl(ctx, item, LOG), body),
-      path: join(ctx.backlogDir, documentPath),
+      path: join(ctx.backlogDir, documentPath(item)),
       dir: join(ctx.backlogDir, item.path),
       parents: Object.hasOwn(containment, item.id) ? containment[item.id] : {},
       ...changeOf(item),

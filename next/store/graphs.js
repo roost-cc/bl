@@ -244,14 +244,19 @@ export function parseGraph(graph, text) {
 }
 
 /**
- * The value of the graph `name` as its file holds it (`parseGraph`).
+ * The value of the graph `name` as its file holds it (`fileValue`).
  * @param {StoreContext} ctx
  * @param {string} name
  */
-export function readGraph(ctx, name) {
-  const g = graph(ctx, name);
-  return parseGraph(g, graphFileText(ctx, g));
-}
+export const readGraph = (ctx, name) => fileValue(ctx, graph(ctx, name));
+
+/**
+ * The value of the graph `g` as its file holds it: `parseGraph` of the file's
+ * text (`graphFileText`). The one read of a graph's value from its file.
+ * @param {StoreContext} ctx
+ * @param {Graph} g
+ */
+const fileValue = (ctx, g) => parseGraph(g, graphFileText(ctx, g));
 
 /**
  * The text of a graph's file, or `null` for no file. A listing view
@@ -570,7 +575,7 @@ export function checkGraphs(ctx, files, items, exists) {
 
 /**
  * The graph values of a read or a write (`GraphValues`): each graph's value
- * is `staged(graph)` when that gives one, else its file's (`parseGraph`). It
+ * is `staged(graph)` when that gives one, else its file's (`fileValue`). It
  * reads each file at most once, at the first call for its engine.
  * @param {StoreContext} ctx
  * @param {(graph: Graph) => unknown} [staged]  a value that a write holds for the graph, or undefined
@@ -583,7 +588,7 @@ export function graphValues(ctx, staged = () => undefined) {
   return (engine) => {
     const g = all.find((other) => other.engine === engine);
     if (g === undefined) return structuredClone(ENGINES[/** @type {keyof typeof ENGINES} */ (engine)].empty);
-    if (!read.has(engine)) read.set(engine, staged(g) ?? parseGraph(g, graphFileText(ctx, g)));
+    if (!read.has(engine)) read.set(engine, staged(g) ?? fileValue(ctx, g));
     return read.get(engine);
   };
 }
