@@ -323,6 +323,12 @@ function keptGraphTexts(ctx) {
  *   meets the view of another read command waits about that long. While
  *   another command holds the lock for long, the command waits, and exits 1
  *   after 60 s (`acquireLock`).
+ * - A command that holds the backlog lock keeps it while it waits for a
+ *   child process, and a view that the child makes waits for that lock. So a
+ *   `backlog.format` command, a git hook and a git filter of the backlog run
+ *   no `bl` command that reads or writes the backlog (operator decision,
+ *   finding R2-9). A write command had this limit before the view took the
+ *   lock.
  * - The lock needs the directory `.bl` of the backlog. In a backlog that the
  *   user cannot write and that has no `.bl`, the making of the view fails with
  *   `EACCES: permission denied, mkdir '<backlog>/.bl'`.

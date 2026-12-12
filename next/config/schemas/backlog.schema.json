@@ -163,7 +163,10 @@
           "$ref": "#/$defs/Stage",
           "description": "The repo's lint entry point. Only the prompt view names it; no flow step runs it (F-205 Decision A2)."
         },
-        "backlog.format": { "$ref": "#/$defs/Stage" },
+        "backlog.format": {
+          "$ref": "#/$defs/Stage",
+          "description": "The command that formats one backlog Markdown file. `bl` holds the backlog lock while it runs, so the command runs no `bl` command that reads or writes the backlog: that command would wait for the lock of its own parent (S-2108)."
+        },
         "backlog.lint": { "$ref": "#/$defs/Stage" },
         "repo.change": {
           "type": ["string", "object"],
