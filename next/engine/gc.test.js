@@ -21,7 +21,7 @@ import { syncBuiltinESMExports } from 'module';
 import { dirname, join } from 'path';
 import { itemLockPath, sessionLockPath } from '../lib/lock.js';
 import { STAGING_DIR, itemStagingName } from '../lib/staging.js';
-import { STATE } from '../store/item-json.js';
+import { ATTRIBUTES, STATE } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { typeDirReads, typeDirs } from '../test/helpers/dir-reads.js';
@@ -256,8 +256,7 @@ for (const [lockName, lockPath] of /** @type {const} */ ([
 for (const [what, breakRead] of /** @type {const} */ ([
   [
     'whose state.json does not parse',
-    (/** @type {any} */ b, /** @type {string} */ id) =>
-      writeFileSync(join(b.ctx.backlogDir, itemDir(b.ctx, id).path, 'state.json'), '<<<<<<< conflict\n'),
+    (/** @type {any} */ b, /** @type {string} */ id) => writeFileSync(join(dirOf(b, id), STATE), '<<<<<<< conflict\n'),
   ],
   [
     'whose item lock cannot be read',
@@ -293,7 +292,7 @@ test('the sweep builds no record: it sweeps a closed item whose attributes.json 
   const { closed, open } = b;
   // An attributes.json that does not parse makes every build of the item's record fail.
   for (const { id } of [closed, open]) {
-    writeFileSync(join(b.ctx.backlogDir, itemDir(b.ctx, id).path, 'attributes.json'), '{');
+    writeFileSync(join(dirOf(b, id), ATTRIBUTES), '{');
   }
   assert.deepEqual(
     sweep(b.ctx, { dryRun: false }).map(({ item_id, path, action }) => [item_id, path, action]),
@@ -338,7 +337,7 @@ for (const [what, take, expected] of /** @type {const} */ ([
   [
     'that a flow reopens',
     (/** @type {any} */ b, /** @type {string} */ id) => {
-      const path = join(b.ctx.backlogDir, itemDir(b.ctx, id).path, 'state.json');
+      const path = join(dirOf(b, id), STATE);
       writeFileSync(path, `${JSON.stringify({ status: 'draft', run: 'idle' })}\n`);
       return { release: () => {} };
     },
