@@ -199,6 +199,10 @@ test('a listing view gives the read error of a graph file at the read of that gr
   rmdirSync(join(ctx.backlogDir, graph(ctx, 'containment').path));
   assert.throws(() => readGraph(view, 'containment'), { code: 'EISDIR' });
   assert.deepEqual(readGraph(listingView(ctx), 'containment'), {});
+  // With faults in the graph configuration, the view is made, and its first graph read throws them.
+  const faulty = listingView(context(`${GRAPHS}\n  - { name: order, engine: rank, nodes: [story] }`));
+  assert.throws(() => graphValues(faulty), { message: /^the graphs of backlog\.yaml have faults:/ });
+  assert.throws(() => readGraph(faulty, 'rank'), { message: /^the graphs of backlog\.yaml have faults:/ });
 });
 
 test('graphText gives the canonical form as jsonText, and a value that fails the schema as it is', () => {
