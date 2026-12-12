@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'fs';
+import { mkdirSync, rmdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
@@ -184,6 +184,21 @@ test('a listing view reads each graph file when it is made: a later graph read d
   assert.deepEqual(readGraph(ctx, 'rank'), ['F-1', 'S-2']);
   assert.deepEqual(graphValues(ctx)('containment'), { 'S-2': { unit: 'F-1' } });
   assert.deepEqual(graphValues(listingView(ctx))('rank'), ['F-1', 'S-2']);
+});
+
+test('a listing view gives the read error of a graph file at the read of that graph, not when it is made (S-2108)', () => {
+  const ctx = context(GRAPHS, { 'graphs/rank.json': '["F-1"]' });
+  // A directory in the place of the containment graph's file: no read of it succeeds.
+  mkdirSync(join(ctx.backlogDir, graph(ctx, 'containment').path));
+  const view = listingView(ctx);
+  assert.deepEqual(readGraph(view, 'rank'), ['F-1']);
+  assert.deepEqual(graphValues(view)('rank'), ['F-1']);
+  assert.throws(() => readGraph(view, 'containment'), { code: 'EISDIR' });
+  assert.throws(() => graphValues(view)('containment'), { code: 'EISDIR' });
+  // The view keeps the error of its one read.
+  rmdirSync(join(ctx.backlogDir, graph(ctx, 'containment').path));
+  assert.throws(() => readGraph(view, 'containment'), { code: 'EISDIR' });
+  assert.deepEqual(readGraph(listingView(ctx), 'containment'), {});
 });
 
 test('graphText gives the canonical form as jsonText, and a value that fails the schema as it is', () => {

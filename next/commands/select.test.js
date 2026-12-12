@@ -6,10 +6,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'child_process';
-import { readFileSync, writeFileSync } from 'fs';
+import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
 import { DOCUMENT } from '../store/document.js';
+import { graph } from '../store/graphs.js';
 import { STATE } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
@@ -119,6 +120,33 @@ test('selectRecords checks --type, --under and --where before it reads any recor
     message: 'there is no item F-9 in the backlog',
   });
   await assert.rejects(selectRecords(ctx, { where: 'id ==', gates: false }), { message: /^--where: / });
+});
+
+test('selectRecords and selectTimelines give the read error of a graph file only when they read that graph, and after the checks of the arguments (S-2108)', async () => {
+  const ctx = await backlog();
+  const ids = async (/** @type {any} */ selection) =>
+    (await selectRecords(ctx, { gates: false, ...selection })).map((record) => record.item_id);
+  // A directory in the place of a graph's file: no read of it succeeds.
+  const dependency = join(ctx.backlogDir, graph(ctx, 'dependency').path);
+  const containment = join(ctx.backlogDir, graph(ctx, 'containment').path);
+  // No record with no gates reads the dependency graph.
+  mkdirSync(dependency, { recursive: true });
+  assert.deepEqual(await ids({}), ['S-1', 'T-1']);
+  assert.deepEqual(await ids({ ids: ['S-2'] }), ['S-2']);
+  assert.equal((await selectTimelines(ctx, {})).length, 3);
+  rmdirSync(dependency);
+  // Every record reads the containment graph, for its unit. A selection of no item reads no graph.
+  mkdirSync(containment, { recursive: true });
+  await assert.rejects(ids({}), { code: 'EISDIR' });
+  await assert.rejects(selectTimelines(ctx, {}), { code: 'EISDIR' });
+  assert.deepEqual(await ids({ ids: [] }), []);
+  // An argument that is wrong gets its own error.
+  await assert.rejects(ids({ grep: '[' }), { message: /^--grep: / });
+  await assert.rejects(ids({ where: 'id ==' }), { message: /^--where: / });
+  await assert.rejects(ids({ types: ['epic'] }), { message: /epic/ });
+  await assert.rejects(ids({ under: ['S-99'] }), { message: 'there is no item S-99 in the backlog' });
+  await assert.rejects(ids({ ids: ['S-99'] }), { message: 'there is no item S-99 in the backlog' });
+  await assert.rejects(selectTimelines(ctx, { types: ['epic'] }), { message: /epic/ });
 });
 
 test("selectRecords and selectTimelines read each type's dir once, however many items they select (S-2108)", async (t) => {

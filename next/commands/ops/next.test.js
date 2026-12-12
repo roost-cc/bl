@@ -6,12 +6,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'fs';
+import { mkdirSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { itemLockPath } from '../../lib/lock.js';
-import { addDependency, listingView } from '../../store/graphs.js';
+import { addDependency, graph, listingView } from '../../store/graphs.js';
 import { STATE } from '../../store/item-json.js';
 import { itemDir, listItems } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
@@ -225,6 +225,14 @@ test('bl-next next gives no unit that another session closes between the check o
   const state = join(ctx.backlogDir, itemDir(ctx, 'S-1').path, STATE);
   afterFirstRead(t, state, () => writeFileSync(state, `${JSON.stringify(DONE)}\n`));
   assert.deepEqual(await picks(ctx), [['S-2', null]]);
+});
+
+test('bl-next next gives the read error of a graph file that it needs, after the check of the --after id (S-2108)', async () => {
+  const ctx = await backlog(stories(2));
+  // A directory in the place of the rank graph's file: no read of it succeeds.
+  mkdirSync(join(ctx.backlogDir, graph(ctx, 'rank').path), { recursive: true });
+  await assert.rejects(picks(ctx), { code: 'EISDIR' });
+  await assert.rejects(picks(ctx, ['--after', 'S-99']), { message: 'there is no item S-99 in the backlog' });
 });
 
 test('bl-next next gives no error for an item that another session creates after it read the directories (S-2108)', async () => {

@@ -255,13 +255,50 @@ export function readGraph(ctx, name) {
 
 /**
  * The text of a graph's file, or `null` for no file. A listing view
- * (`listingView`) gives the text that it read when it was made.
+ * (`listingView`) gives the text that it read when it was made, or throws
+ * the error of that read.
  * @param {StoreContext} ctx
  * @param {Graph} g
  * @returns {string|null}
  */
 const graphFileText = (ctx, g) =>
-  ctx.graphTexts === undefined ? backlogText(ctx, g.path) : (ctx.graphTexts.get(g.path) ?? null);
+  ctx.graphTexts === undefined
+    ? backlogText(ctx, g.path)
+    : /** @type {() => string|null} */ (ctx.graphTexts.get(g.path))();
+
+/**
+ * The read of each graph file for a listing view (`listingView`): the path of
+ * each file → a function that gives its text, or throws the error of the
+ * read. So a file that cannot be read fails only the read that needs its
+ * graph, and only after the caller's checks of its arguments. With faults in
+ * the graph configuration there is no file to read: the caller's first graph
+ * read throws them (`graphs`).
+ * @param {StoreContext} ctx
+ * @returns {Map<string, () => string|null>}
+ */
+function graphFileReads(ctx) {
+  let all;
+  try {
+    all = graphs(ctx);
+  } catch {
+    return new Map();
+  }
+  return new Map(
+    all.map((g) => {
+      try {
+        const text = backlogText(ctx, g.path);
+        return [g.path, () => text];
+      } catch (error) {
+        return [
+          g.path,
+          () => {
+            throw error;
+          },
+        ];
+      }
+    }),
+  );
+}
 
 /**
  * A listing view of `ctx` (S-2108): a store context for one read over many
@@ -271,7 +308,9 @@ const graphFileText = (ctx, g) =>
  *   and answers every later lookup from that read (`itemsOf` in `items.js`).
  *   So the cost of the read does not grow with the square of the backlog.
  * - It reads each graph file once, when it is made, and answers every graph
- *   read from that text (`graphFileText`). So the view reads no graph file
+ *   read from that text (`graphFileText`). A file that it cannot read is an
+ *   error of the first read of that graph, not of the making of the view
+ *   (`graphFileReads`). So the view reads no graph file
  *   later than a `dir`: an item that another session creates while the read
  *   runs is in no graph of the view, and the view never looks up an id that
  *   its read of the `dir` lacks.
@@ -285,9 +324,7 @@ const graphFileText = (ctx, g) =>
  * @returns {C}
  */
 export const listingView = (ctx) =>
-  ctx.listings === undefined
-    ? { ...ctx, listings: new Map(), graphTexts: new Map(graphs(ctx).map((g) => [g.path, backlogText(ctx, g.path)])) }
-    : ctx;
+  ctx.listings === undefined ? { ...ctx, listings: new Map(), graphTexts: graphFileReads(ctx) } : ctx;
 
 /**
  * The text the store writes for a graph value: `jsonText` of its canonical

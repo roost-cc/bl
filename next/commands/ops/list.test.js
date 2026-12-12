@@ -7,10 +7,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'fs';
+import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
-import { addDependency, attachEdge, listingView } from '../../store/graphs.js';
+import { addDependency, attachEdge, graph, listingView } from '../../store/graphs.js';
 import { itemDir, listItems } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { typeDirReads } from '../../test/helpers/dir-reads.js';
@@ -415,6 +415,16 @@ test("bl-next list --tree <id> reads each type's dir once, also for the items of
   // --type feature selects F-1 alone, so the op builds the three records of the tree after the selection.
   assert.deepEqual(await tree(ctx, ['--tree', 'S-3', '--type', 'feature']), ['S-1@0', 'S-3@1', 'S-5@2']);
   assert.deepEqual(dirReads(), ['features', 'stories', 'tasks']);
+});
+
+test('bl-next list gives the read error of the dependency graph only with --tree, and after the checks of --sort and of the --tree id (S-2108)', async () => {
+  const ctx = await backlog();
+  // A directory in the place of the dependency graph's file: no read of it succeeds.
+  mkdirSync(join(ctx.backlogDir, graph(ctx, 'dependency').path), { recursive: true });
+  assert.deepEqual(await ids(ctx, ['--no-gate-check']), ['F-1', ...STORIES, 'T-1']);
+  await assert.rejects(ids(ctx, ['--tree', 'S-1', '--no-gate-check']), { code: 'EISDIR' });
+  await assert.rejects(ids(ctx, ['--tree', 'S-99']), { message: 'there is no item S-99 in the backlog' });
+  await assert.rejects(ids(ctx, ['--sort', '(']), { message: /^--sort: / });
 });
 
 test('list_tree_rejects_cycle_without_root: a cycle in a graph file changed by hand is an error of --tree and --under', async () => {

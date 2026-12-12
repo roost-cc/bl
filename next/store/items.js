@@ -23,7 +23,7 @@ import { IdError, parseId, printedId } from './ids.js';
  * @typedef {{ backlogDir: string, config: import('../config/load.js').Configuration,
  *   taskLists: Record<string, string[]>,
  *   staged?: ReadonlyMap<string, { base: string|null, text: string }>,
- *   listings?: Map<string, Item[]>, graphTexts?: ReadonlyMap<string, string|null> }} StoreContext
+ *   listings?: Map<string, Item[]>, graphTexts?: ReadonlyMap<string, () => string|null> }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
  *   sections that its flow's `run_task_list` nodes name (F-144 Decision A1, `taskListSections`);
  *   `staged`, in a staged view only (`stagedView`, F-182): backlog path → the text that a box's
@@ -31,8 +31,9 @@ import { IdError, parseId, printedId } from './ids.js';
  *   text when the view read it (`checkStagedView`);
  *   `listings`, in a listing view only (`listingView` in `graphs.js`, S-2108): type → the items of
  *   the type's `dir`, as the view's first lookup of that type read them; and `graphTexts`, in a
- *   listing view only: the path of each graph file → its text when the view was made, null for no
- *   file, which every graph read of the view gets (`graphFileText`)
+ *   listing view only: the path of each graph file → a function that gives its text when the view
+ *   was made, null for no file, or throws the error of that read; every graph read of the view
+ *   calls it (`graphFileText`)
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
  */
