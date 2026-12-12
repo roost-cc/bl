@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from 'fs';
-import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
 import timers from 'timers/promises';
 import { fileURLToPath } from 'url';
@@ -10,6 +9,7 @@ import { holderOf } from '../lib/kernel-lock.js';
 import { LOCK_FILE } from '../lib/lock.js';
 import { FILE_LOCK_POLL_MS } from '../lib/lock-wait.js';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
+import { replaceBuiltin } from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
@@ -242,15 +242,9 @@ test('listing views that start at the same time while the backlog lock is held w
   // The sleeps of the lock wait: the holder frees the lock when each of the three views sleeps.
   /** @type {number[]} */
   const sleeps = [];
-  const sleep = timers.setTimeout;
-  t.mock.method(timers, 'setTimeout', (/** @type {number} */ ms, /** @type {any[]} */ ...rest) => {
+  replaceBuiltin(t, timers, 'setTimeout', (sleep, ms, ...rest) => {
     if (sleeps.push(ms) === 3) lock.release();
     return sleep(ms, ...rest);
-  });
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
   });
   const views = await Promise.all([listingView(ctx), listingView(ctx), listingView(ctx)]);
   assert.deepEqual(sleeps, [FILE_LOCK_POLL_MS, FILE_LOCK_POLL_MS, FILE_LOCK_POLL_MS], 'one short sleep for each view');

@@ -8,6 +8,49 @@ import { graphs } from '../../store/graphs.js';
 import { itemTypes, typeDir } from '../../store/items.js';
 
 /**
+ * Replace the method `name` of the built-in module `module` by `replacement`, also for the code
+ * that imported the method by name, until the test `t` ends. The one place that replaces a
+ * built-in's method for the helpers below.
+ * @param {import('node:test').TestContext} t
+ * @param {Record<string, any>} module  the module's default export, for example `fs`
+ * @param {string} name
+ * @param {(original: (...args: any[]) => any, ...args: any[]) => any} replacement  gets the method
+ *   that it replaces, then the arguments of the call
+ */
+export function replaceBuiltin(t, module, name, replacement) {
+  const original = module[name];
+  t.mock.method(module, name, (/** @type {any[]} */ ...args) => replacement(original, ...args));
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+}
+
+/**
+ * Record each call of the `fs` method `name` on one of `paths`, until the test `t` ends.
+ * @param {import('node:test').TestContext} t
+ * @param {import('../../store/items.js').StoreContext} ctx
+ * @param {'readdirSync' | 'readFileSync'} name
+ * @param {string[]} paths  paths under the backlog of `ctx`
+ * @returns {() => string[]}  the paths read since the last call, one entry for each read, sorted
+ */
+function pathReads(t, ctx, name, paths) {
+  const watched = new Set(paths);
+  /** @type {string[]} */
+  const reads = [];
+  replaceBuiltin(t, fs, name, (original, path, ...rest) => {
+    reads.push(relative(ctx.backlogDir, String(path)));
+    return original(path, ...rest);
+  });
+  return () =>
+    reads
+      .splice(0)
+      .filter((path) => watched.has(path))
+      .sort();
+}
+
+/**
  * The `dir` of each item type of the backlog of `ctx`, sorted: what `typeDirReads` gives when
  * each one was read once.
  * @param {import('../../store/items.js').StoreContext} ctx
@@ -25,26 +68,7 @@ export const typeDirs = (ctx) =>
  * @param {import('../../store/items.js').StoreContext} ctx
  * @returns {() => string[]}  the directories read since the last call, one entry for each read, sorted
  */
-export function typeDirReads(t, ctx) {
-  const dirs = new Set(typeDirs(ctx));
-  /** @type {string[]} */
-  const reads = [];
-  const readdirSync = fs.readdirSync;
-  t.mock.method(fs, 'readdirSync', (/** @type {any} */ path, /** @type {any[]} */ ...rest) => {
-    reads.push(relative(ctx.backlogDir, String(path)));
-    return readdirSync(path, ...rest);
-  });
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-  });
-  return () =>
-    reads
-      .splice(0)
-      .filter((path) => dirs.has(path))
-      .sort();
-}
+export const typeDirReads = (t, ctx) => pathReads(t, ctx, 'readdirSync', typeDirs(ctx));
 
 /**
  * The path of each graph file of the backlog of `ctx`, sorted: what `graphFileReads` gives when
@@ -64,26 +88,7 @@ export const graphPaths = (ctx) =>
  * @param {import('../../store/items.js').StoreContext} ctx
  * @returns {() => string[]}  the graph files read since the last call, one entry for each read, sorted
  */
-export function graphFileReads(t, ctx) {
-  const paths = new Set(graphPaths(ctx));
-  /** @type {string[]} */
-  const reads = [];
-  const readFileSync = fs.readFileSync;
-  t.mock.method(fs, 'readFileSync', (/** @type {any} */ path, /** @type {any[]} */ ...rest) => {
-    reads.push(relative(ctx.backlogDir, String(path)));
-    return readFileSync(path, ...rest);
-  });
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-  });
-  return () =>
-    reads
-      .splice(0)
-      .filter((path) => paths.has(path))
-      .sort();
-}
+export const graphFileReads = (t, ctx) => pathReads(t, ctx, 'readFileSync', graphPaths(ctx));
 
 /**
  * Run `action` once, after the first `readFileSync` call on `file` returned its value and before
@@ -94,19 +99,13 @@ export function graphFileReads(t, ctx) {
  * @param {() => void} action
  */
 export function afterFirstRead(t, file, action) {
-  const readFileSync = fs.readFileSync;
   let ran = false;
-  t.mock.method(fs, 'readFileSync', (/** @type {any} */ path, /** @type {any[]} */ ...rest) => {
-    const value = readFileSync(path, ...rest);
+  replaceBuiltin(t, fs, 'readFileSync', (original, path, ...rest) => {
+    const value = original(path, ...rest);
     if (!ran && String(path) === file) {
       ran = true;
       action();
     }
     return value;
-  });
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
   });
 }
