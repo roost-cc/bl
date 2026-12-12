@@ -269,7 +269,7 @@ for (const outcome of ['commit', 'fail']) {
     const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
     const paused = join(ctx.backlogDir, '.bl', 'write-paused');
     const resume = join(ctx.backlogDir, '.bl', 'write-resume');
-    const write = spawnToFiles(process.execPath, [PAUSED_WRITE, ctx.backlogDir, outcome, paused, resume]);
+    const write = spawnToFiles(process.execPath, [PAUSED_WRITE, JSON.stringify(ctx.dirs), outcome, paused, resume]);
     // However the test ends, the child ends: it waits for the resume file with no limit.
     let ended = false;
     write.closed.then(() => (ended = true));
@@ -303,6 +303,20 @@ for (const outcome of ['commit', 'fail']) {
     assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
   });
 }
+
+test('the paused store write of the tests above loads the configuration of the directories that its test gives it (S-2108)', async () => {
+  const ctx = engineBacklog();
+  // An operator directory at another place than the fixture's own, with a config.yaml that is
+  // no YAML: only a child that loads the directory it was given fails on that file.
+  const { operatorDir } = fixture({});
+  mkdirSync(operatorDir, { recursive: true });
+  writeFileSync(join(operatorDir, 'config.yaml'), '{');
+  const dirs = JSON.stringify({ ...ctx.dirs, operatorDir });
+  const files = [join(ctx.backlogDir, '.bl', 'write-paused'), join(ctx.backlogDir, '.bl', 'write-resume')];
+  const { status, stderr } = await spawnToFiles(process.execPath, [PAUSED_WRITE, dirs, 'commit', ...files]).closed;
+  assert.equal(status, 1);
+  assert.ok(stderr.includes(join(operatorDir, 'config.yaml')), stderr);
+});
 
 test('graphText gives the canonical form as jsonText, and a value that fails the schema as it is', () => {
   const g = graph(context(), 'containment');

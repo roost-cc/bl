@@ -73,7 +73,9 @@ export const WITH_RANK = '  - { name: rank, engine: rank, nodes: [feature, story
  * @param {Record<string, string>} [files]  more files, path under the backlog → text
  *   (for example `config/alerts.yaml`); a `backlog.yaml` replaces `BACKLOG_YAML`
  * @returns {{ backlogDir: string, config: any, flowSet: import('../../engine/flow-set.js').FlowSet,
- *   taskLists: Record<string, string[]> }}
+ *   taskLists: Record<string, string[]>, dirs: { home: string, backlogDir: string, operatorDir: string } }}
+ *   `dirs`: the directories of the fixture (`fixture`), for a test's child process that loads the
+ *   same configuration
  */
 export function engineBacklog(flows = {}, backlogYaml = 'repos: {}\n', catalogue = UTOP_STEPS, files = {}) {
   const all = {
@@ -94,7 +96,7 @@ export function engineBacklog(flows = {}, backlogYaml = 'repos: {}\n', catalogue
   const config = load(dirs);
   const steps = typeof catalogue === 'function' ? catalogue(config) : catalogue;
   const flowSet = buildFlowSet(config, steps, dirs.backlogDir);
-  return { backlogDir: dirs.backlogDir, config, flowSet, taskLists: taskListSections(flowSet) };
+  return { backlogDir: dirs.backlogDir, config, flowSet, taskLists: taskListSections(flowSet), dirs };
 }
 
 /**

@@ -1,23 +1,25 @@
 // A child process that makes one store write on a backlog of `engineBacklog` and stops in the
 // middle of it, for a test of a read that another session starts meanwhile (S-2108).
 //
-//   node paused-write-child.js <backlog dir> <commit|fail> <paused file> <resume file>
+//   node paused-write-child.js <dirs> <commit|fail> <paused file> <resume file>
 //
-// The backlog holds F-1 and S-1. The write creates a story, puts it in the unit F-1 and gives S-1
+// `<dirs>` is the `dirs` of the test's `engineBacklog` as JSON: the child loads the configuration
+// of the fixture's own directories, and builds none of their paths itself. The backlog holds F-1
+// and S-1. The write creates a story, puts it in the unit F-1 and gives S-1
 // a dependency entry to it: one new item directory and two graph files. After it wrote the first
 // of the two graph files, it makes the paused file and waits for the resume file. Then, with
 // `commit`, it goes on to its commit. With `fail`, its next write of a file fails with EIO, and
 // the store write puts its files back. It exits with status 0 after each of the two.
 import fs from 'fs';
 import { syncBuiltinESMExports } from 'module';
-import { dirname, join } from 'path';
+import { join } from 'path';
 import { addDependency, attachEdge, graphs } from '../../store/graphs.js';
 import { storeWrite } from '../../store/write.js';
 import { storeContext } from './config-fixture.js';
 
-const [backlogDir, outcome, pausedFile, resumeFile] = process.argv.slice(2);
-const home = dirname(backlogDir);
-const ctx = storeContext({ home, backlogDir, operatorDir: join(home, '.config', 'bl') });
+const [dirs, outcome, pausedFile, resumeFile] = process.argv.slice(2);
+const ctx = storeContext(JSON.parse(dirs));
+const { backlogDir } = ctx;
 const graphFiles = new Set(graphs(ctx).map((g) => join(backlogDir, g.path)));
 
 const renameSync = fs.renameSync;
