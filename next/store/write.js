@@ -579,6 +579,10 @@ function putBack(ctx, written, made) {
  * that starts inside the `fn` of another one to the same backlog is an
  * error: it would wait for the outer write forever.
  *
+ * A store write on a listing view (`listingView`, S-2108) is an error before
+ * `fn` runs: the view does not see the directory that a write makes, so a
+ * second `w.create` on it would take the number of the first.
+ *
  * @template T
  * @param {StoreContext} ctx
  * @param {{ message: string | ((result: T) => string), trailers?: string[] }} commit  each trailer
@@ -587,6 +591,7 @@ function putBack(ctx, written, made) {
  * @returns {Promise<T>}  what `fn` returned
  */
 export async function storeWrite(ctx, commit, fn) {
+  if (ctx.listings !== undefined) throw new Error('a store write cannot run on a listing view');
   const root = canonical(ctx.backlogDir);
   const outer = running.getStore() ?? [];
   if (outer.includes(root)) throw new Error(`a store write to ${root} cannot start inside another store write to it`);

@@ -17,7 +17,7 @@ import { mainSyncLockPath } from '../lib/main-sync.js';
 import { parseDocument } from './document.js';
 import { taskList } from './task-list.js';
 import { attachEdge } from './graphs.js';
-import { backlogText } from './items.js';
+import { backlogText, listingView, nextNumber } from './items.js';
 import { pushIfAhead } from './sync.js';
 import { StoreCheckError, checkItem, checkStagedView, stagedView, storeWrite } from './write.js';
 
@@ -735,6 +735,34 @@ test('w.create makes the item directory with its four files in one commit, and g
   const log = read(ctx, `${dir}/log.jsonl`);
   assert.match(log, /^\{"at":"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ","event":"created","by":"operator"\}\n$/);
   assert.deepEqual(status(ctx), [' M notes.md']);
+});
+
+test('a store write on a listing view is an error before fn runs, whether the view has read a directory or not (S-2108)', async () => {
+  const ctx = backlog();
+  const create = (/** @type {any} */ on, /** @type {string} */ title) =>
+    storeWrite(on, { message: 'm' }, (w) =>
+      w.create('story', title, { state: DRAFT, attributes: { category: 'bug' }, by: 'operator' }),
+    );
+  const before = head(ctx);
+  const refused = { message: 'a store write cannot run on a listing view' };
+  const view = listingView(ctx);
+  await assert.rejects(create(view, 'First'), refused);
+  // The view has read `stories`: its next number stays 3 after a write that makes S-3.
+  assert.equal(nextNumber(view, 'story'), 3);
+  assert.equal(await create(ctx, 'First'), 'S-3');
+  assert.equal(nextNumber(view, 'story'), 3);
+  await assert.rejects(create(view, 'Second'), refused);
+  // A write that creates nothing is refused too, and fn does not run.
+  let ran = false;
+  await assert.rejects(
+    storeWrite(view, { message: 'm' }, () => void (ran = true)),
+    refused,
+  );
+  assert.equal(ran, false);
+  assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${before}..HEAD`), '1');
+  assert.deepEqual(status(ctx), []);
+  // The context that the view was made from still writes.
+  assert.equal(await create(ctx, 'Second'), 'S-4');
 });
 
 test('the other operations of a write see the items it created; two creates take the next two numbers', async () => {

@@ -211,8 +211,8 @@ function itemsOf(ctx, type) {
  * later lookup from that read. A read over many items takes one (a selection,
  * `bl next`), so its cost does not grow with the square of the backlog. A
  * listing view of a listing view is that view. Code that lives longer than one
- * such read keeps none, and no store write runs on one: the view does not see
- * the directory that the write makes.
+ * such read keeps none, and no store write runs on one (`storeWrite` refuses
+ * it): the view does not see the directory that the write makes.
  *
  * @template {StoreContext} C
  * @param {C} ctx
