@@ -8,9 +8,20 @@ import { graphs } from '../../store/graphs.js';
 import { itemTypes, typeDir } from '../../store/items.js';
 
 /**
+ * Each test that replaced a built-in's method → the steps that put the methods back, in the order
+ * of the replacements.
+ * @type {WeakMap<object, Array<() => void>>}
+ */
+const PUT_BACK = new WeakMap();
+
+/**
  * Replace the method `name` of the built-in module `module` by `replacement`, also for the code
  * that imported the method by name, until the test `t` ends. The one place that replaces a
  * built-in's method for the helpers below.
+ *
+ * A test may replace one method more than once: the second replacement wraps the first. When the
+ * test ends, the methods go back in the reverse order of their replacement, so each step puts
+ * back what its replacement found, and the last step puts back the real method.
  * @param {import('node:test').TestContext} t
  * @param {Record<string, any>} module  the module's default export, for example `fs`
  * @param {string} name
@@ -18,13 +29,21 @@ import { itemTypes, typeDir } from '../../store/items.js';
  *   that it replaces, then the arguments of the call
  */
 export function replaceBuiltin(t, module, name, replacement) {
+  let steps = PUT_BACK.get(t);
+  if (steps === undefined) {
+    const made = (steps = []);
+    PUT_BACK.set(t, made);
+    t.after(() => {
+      for (const step of made.splice(0).reverse()) step();
+      syncBuiltinESMExports();
+    });
+  }
   const original = module[name];
-  t.mock.method(module, name, (/** @type {any[]} */ ...args) => replacement(original, ...args));
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
+  module[name] = (/** @type {any[]} */ ...args) => replacement(original, ...args);
+  steps.push(() => {
+    module[name] = original;
   });
+  syncBuiltinESMExports();
 }
 
 /**
