@@ -6,11 +6,22 @@
 
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import fs, {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import { dirname, join } from 'path';
 import { itemLockPath, sessionLockPath } from '../lib/lock.js';
 import { STAGING_DIR, itemStagingName } from '../lib/staging.js';
+import { STATE } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { typeDirReads, typeDirs } from '../test/helpers/dir-reads.js';
@@ -59,6 +70,9 @@ async function sweepBacklog() {
 /** Whether each of the item's paths is still there: its entries, its worktree and its directory. */
 const left = (/** @type {{ session: string, events: string, worktree: string, dir: string }} */ item) =>
   [item.session, item.events, item.worktree, item.dir].map((path) => existsSync(path));
+
+/** The directory of the item `id`, as an absolute path. */
+const dirOf = (/** @type {any} */ b, /** @type {string} */ id) => join(b.ctx.backlogDir, itemDir(b.ctx, id).path);
 
 /** The commit and the status of the backlog repo. */
 const backlogState = (/** @type {{ backlogDir: string }} */ ctx) => [
@@ -308,9 +322,9 @@ test("the sweep reads each type's directory once, however many closed items it s
 });
 
 // During the removals of the first closed item, a process takes the second one (by its item lock or
-// its session lock), a flow reopens it, or its item lock becomes one that cannot be read. The sweep
-// reads the second item's holder and `state.json` again before its removals: it keeps the item
-// with one record, gives it no record because it is open, or gives one failed record.
+// its session lock), a flow reopens it, or its item lock or its `state.json` becomes one that cannot
+// be read. The sweep reads the second item's holder and `state.json` again before its removals: it
+// keeps the item with one record, gives it no record because it is open, or gives one failed record.
 const HELD = [['kept', new RegExp(`^held by process ${process.pid}$`)]];
 for (const [what, take, expected] of /** @type {const} */ ([
   [
@@ -342,6 +356,30 @@ for (const [what, take, expected] of /** @type {const} */ ([
       return { release: () => chmodSync(path, 0o600) };
     },
     [['failed', /EACCES/]],
+  ],
+  [
+    'whose state.json is removed',
+    (/** @type {any} */ b, /** @type {string} */ id) => {
+      unlinkSync(join(dirOf(b, id), STATE));
+      return { release: () => {} };
+    },
+    [['failed', /state\.json is not there/]],
+  ],
+  [
+    'whose directory is renamed',
+    (/** @type {any} */ b, /** @type {string} */ id) => {
+      renameSync(dirOf(b, id), `${dirOf(b, id)}-renamed`);
+      return { release: () => {} };
+    },
+    [['failed', /state\.json is not there/]],
+  ],
+  [
+    'whose state.json no longer parses',
+    (/** @type {any} */ b, /** @type {string} */ id) => {
+      writeFileSync(join(dirOf(b, id), STATE), '<<<<<<< conflict\n');
+      return { release: () => {} };
+    },
+    [['failed', /state\.json: json: /]],
   ],
 ])) {
   test(`an item ${what} during the sweep keeps its paths, and the earlier removals keep their records`, async () => {
