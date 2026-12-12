@@ -13,7 +13,7 @@ import { replaceBuiltin } from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
-import { spawnToFiles } from '../test/helpers/spawn-files.js';
+import { spawnToFiles, untilStderrHas } from '../test/helpers/spawn-files.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
 import * as containment from './engines/containment.js';
 import * as rank from './engines/rank.js';
@@ -51,6 +51,9 @@ const OPEN = { status: 'draft', run: 'idle' };
 
 /** The child of the test of a listing view that is made in the middle of a store write. */
 const PAUSED_WRITE = fileURLToPath(new URL('../test/helpers/paused-write-child.js', import.meta.url));
+
+/** The child of the test of two read processes that meet at the backlog lock. */
+const LISTING_VIEW = fileURLToPath(new URL('../test/helpers/listing-view-child.js', import.meta.url));
 
 const GRAPHS = [
   'work_types: [feature, story]',
@@ -250,6 +253,48 @@ test('listing views that start at the same time while the backlog lock is held w
   assert.deepEqual(sleeps, [FILE_LOCK_POLL_MS, FILE_LOCK_POLL_MS, FILE_LOCK_POLL_MS], 'one short sleep for each view');
   assert.equal(waits.mock.callCount(), 3, 'each view waited for the lock once');
   for (const view of views) assert.deepEqual(listItems(view), listItems(ctx));
+  assert.equal(holderOf(join(ctx.backlogDir, LOCK_FILE)), null);
+});
+
+test('a read process that meets the listing view of another read process waits with the poll of a short hold, and makes its view when the other one freed the lock (S-2108)', async (t) => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [{ type: 'story', state: OPEN }]);
+  const dirs = JSON.stringify(ctx.dirs);
+  const paused = join(ctx.backlogDir, '.bl', 'view-paused');
+  const resume = join(ctx.backlogDir, '.bl', 'view-resume');
+  /** @type {Array<ReturnType<typeof spawnToFiles>>} */
+  const runs = [];
+  // However the test ends, each child ends: the first one waits for the resume file with no limit.
+  t.after(async () => {
+    for (const run of runs) run.child.kill('SIGKILL');
+    await Promise.all(runs.map((run) => run.closed));
+  });
+  const start = (/** @type {string[]} */ ...files) => {
+    const run = spawnToFiles(process.execPath, [LISTING_VIEW, dirs, ...files]);
+    runs.push(run);
+    return run;
+  };
+  // The first process stops in its view's read of a directory, with the backlog lock held.
+  const holder = start(paused, resume);
+  let ended = false;
+  holder.closed.then(() => (ended = true));
+  await waitUntil(() => {
+    if (existsSync(paused)) return true;
+    if (ended) throw new Error(`the first view ended before its pause: ${holder.read().stderr}`);
+  }, 'the first view to pause');
+  // The second process waits for the lock of the first one's view.
+  const waiter = start();
+  await untilStderrHas(waiter, `held by pid ${holder.child.pid}`);
+  writeFileSync(resume, '');
+  const [first, second] = await Promise.all([holder.closed, waiter.closed]);
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(second.status, 0, second.stderr);
+  assert.match(second.stderr, new RegExp(`held by pid ${holder.child.pid}`));
+  assert.deepEqual(JSON.parse(first.stdout), { sleeps: [], items: ['S-1'] });
+  const made = JSON.parse(second.stdout);
+  assert.deepEqual(made.items, ['S-1']);
+  assert.ok(made.sleeps.length > 0, 'the second process slept in its wait for the lock');
+  assert.deepEqual([...new Set(made.sleeps)], [FILE_LOCK_POLL_MS], 'each sleep is the poll of a short hold');
   assert.equal(holderOf(join(ctx.backlogDir, LOCK_FILE)), null);
 });
 
