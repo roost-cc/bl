@@ -14,7 +14,7 @@ import { graph } from '../store/graphs.js';
 import { STATE } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
-import { afterFirstRead, typeDirReads } from '../test/helpers/dir-reads.js';
+import { afterFirstRead, graphFileReads, graphPaths, typeDirReads } from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { selectRecords, selectTimelines } from './select.js';
@@ -163,6 +163,27 @@ test("selectRecords and selectTimelines read each type's dir once, however many 
   await selectTimelines(ctx, {});
   assert.deepEqual(dirReads(), dirs, 'selectTimelines');
 });
+
+for (const condition of ['item_valid()', 'graph_valid()', 'item_valid() && graph_valid()']) {
+  test(`selectRecords reads each type's dir and each graph file once, also when a gate evaluates ${condition} (S-2108)`, async (t) => {
+    // S-1 waits before a box whose step gate is the condition, so the selection evaluates it.
+    const ctx = engineBacklog({ 'gates.yaml': `step_gates:\n  test_unit: ['${condition}']\n` });
+    await createItems(ctx, [
+      { type: 'story', state: { status: 'in_review', run: 'gated before: deliver/self_check/test_unit' } },
+      { type: 'task', state: OPEN },
+    ]);
+    await setGraph(ctx, 'containment', { 'T-1': { parent: 'S-1' } });
+    const dirReads = typeDirReads(t, ctx);
+    const graphReads = graphFileReads(t, ctx);
+    // With every item, and with S-1 alone: then the gate is the first reader of two of the dirs.
+    for (const selection of [{}, { ids: ['S-1'] }]) {
+      const selected = await selectRecords(ctx, { ...selection, gates: true });
+      assert.deepEqual(selected[0].gates, []);
+      assert.deepEqual(dirReads(), ['features', 'stories', 'tasks']);
+      assert.deepEqual(graphReads(), graphPaths(ctx));
+    }
+  });
+}
 
 test('selectRecords builds no record of an item that --type, --under, the closed filter or --grep leaves out (S-2108)', async () => {
   const ctx = await backlog();

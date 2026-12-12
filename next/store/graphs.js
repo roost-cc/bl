@@ -261,7 +261,7 @@ export function readGraph(ctx, name) {
  * @param {Graph} g
  * @returns {string|null}
  */
-const graphFileText = (ctx, g) =>
+export const graphFileText = (ctx, g) =>
   ctx.graphTexts === undefined
     ? backlogText(ctx, g.path)
     : /** @type {() => string|null} */ (ctx.graphTexts.get(g.path))();

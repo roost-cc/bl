@@ -20,7 +20,7 @@
  */
 
 import { MARKER as BACKLOG_YAML } from '../config/files.js';
-import { checkGraphs, graphFaults, graphs, parseGraph, checkGraphText } from './graphs.js';
+import { checkGraphs, graphFaults, graphFileText, graphs, parseGraph, checkGraphText } from './graphs.js';
 import { IdError, parseId } from './ids.js';
 import { statusReader } from './item-json.js';
 import {
@@ -166,7 +166,7 @@ function graphPass(ctx, list) {
   const files = graphs(ctx).flatMap((graph) => {
     let text;
     try {
-      text = backlogText(ctx, graph.path);
+      text = graphFileText(ctx, graph);
     } catch (error) {
       findings.push(unreadable(null, graph.path, error));
       return [{ graph, base: null, text: null }];

@@ -23,14 +23,17 @@ import { IdError, parseId, printedId } from './ids.js';
  * @typedef {{ backlogDir: string, config: import('../config/load.js').Configuration,
  *   taskLists: Record<string, string[]>,
  *   staged?: ReadonlyMap<string, { base: string|null, text: string }>,
- *   listings?: Map<string, Item[]>, graphTexts?: ReadonlyMap<string, () => string|null> }} StoreContext
+ *   listings?: Map<string, { items: Item[], twice: string|undefined }>,
+ *   graphTexts?: ReadonlyMap<string, () => string|null> }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
  *   sections that its flow's `run_task_list` nodes name (F-144 Decision A1, `taskListSections`);
  *   `staged`, in a staged view only (`stagedView`, F-182): backlog path → the text that a box's
  *   commit will give it, which `backlogText` reads in place of the file, and `base`, the file's
  *   text when the view read it (`checkStagedView`);
- *   `listings`, in a listing view only (`listingView` in `graphs.js`, S-2108): type → the items of
- *   the type's `dir`, as the view's first lookup of that type read them; and `graphTexts`, in a
+ *   `listings`, in a listing view only (`listingView` in `graphs.js`, S-2108): type → the item
+ *   directories of the type's `dir`, as the view's first read of that `dir` gave them
+ *   (`itemDirsOf`), and `twice`, the message for the first id that two of them have, if any
+ *   (`duplicateDirs`); and `graphTexts`, in a
  *   listing view only: the path of each graph file → a function that gives its text when the view
  *   was made, null for no file, or throws the error of that read; every graph read of the view
  *   calls it (`graphFileText`)
@@ -194,20 +197,37 @@ export function typeDir(ctx, type) {
  * The items of one type, in number order. A `dir` that does not exist yet
  * holds none. Two directories for one id are an error (`duplicateDirs`). A
  * listing view (`listingView` in `graphs.js`) reads the `dir` at its first
- * lookup of the type, and answers every later lookup from that read.
+ * read of the type (`dirListing`), and answers every later lookup from that
+ * read.
  *
  * @param {StoreContext} ctx
  * @param {string} type
  * @returns {Item[]}
  */
 function itemsOf(ctx, type) {
-  const read = ctx.listings?.get(type);
-  if (read !== undefined) return read;
-  const items = itemDirsOf(ctx, type);
-  const [twice] = duplicateDirs(items);
-  if (twice !== undefined) throw new Error(twice.message);
-  ctx.listings?.set(type, items);
+  const { items, twice } = dirListing(ctx, type);
+  if (twice !== undefined) throw new Error(twice);
   return items;
+}
+
+/**
+ * The one read of a type's `dir`, for every reader of it: its item
+ * directories (`readItemDirs`) and `twice`, the message for the first id
+ * that two of them have (`duplicateDirs`). A listing view keeps the read of
+ * each type, so a lookup (`itemsOf`) and a validation pass (`itemDirsOf`)
+ * on one view share it.
+ *
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @returns {{ items: Item[], twice: string|undefined }}
+ */
+function dirListing(ctx, type) {
+  const kept = ctx.listings?.get(type);
+  if (kept !== undefined) return kept;
+  const items = readItemDirs(ctx, type);
+  const read = { items, twice: duplicateDirs(items)[0]?.message };
+  ctx.listings?.set(type, read);
+  return read;
 }
 
 /**
@@ -234,13 +254,23 @@ export function duplicateDirs(items) {
 /**
  * Every directory of a type's `dir` whose name reads as an id of the type, in
  * number order, two directories for one id included. A `dir` that does not
- * exist yet holds none.
+ * exist yet holds none. A listing view answers from its one read of the
+ * `dir` (`dirListing`).
  *
  * @param {StoreContext} ctx
  * @param {string} type
  * @returns {Item[]}
  */
-export function itemDirsOf(ctx, type) {
+export const itemDirsOf = (ctx, type) => dirListing(ctx, type).items;
+
+/**
+ * `itemDirsOf`, as one `readdir` of the type's `dir` gives it.
+ *
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @returns {Item[]}
+ */
+function readItemDirs(ctx, type) {
   const prefixes = idPrefixes(ctx);
   const dir = typeDir(ctx, type);
   let entries;
