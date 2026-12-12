@@ -47,6 +47,25 @@ function present(value, path) {
   return value;
 }
 
+/**
+ * The item's `state.json`, which every item directory holds: the source of the record's `status`,
+ * `run` and `counters`.
+ * @param {StoreContext} ctx
+ * @param {Item} item
+ * @returns {Record<string, any>}
+ */
+export const itemState = (ctx, item) =>
+  /** @type {Record<string, any>} */ (present(readState(ctx, item), `${item.path}/${STATE}`));
+
+/**
+ * The text of the item's `index.md`, which every item directory holds: the record's `body`.
+ * @param {StoreContext} ctx
+ * @param {Item} item
+ * @returns {string}
+ */
+export const itemBody = (ctx, item) =>
+  present(backlogText(ctx, `${item.path}/${DOCUMENT}`), `${item.path}/${DOCUMENT}`);
+
 /** The token kinds of a usage entry: its properties of type `Tokens` (`schemas/usage-entry.schema.json`). */
 const TOKEN_KINDS = Object.entries(USAGE_ENTRY_SCHEMA.properties)
   .filter(([, node]) => node.$ref === '#/$defs/Tokens')
@@ -92,9 +111,9 @@ export function recordReader(ctx) {
   return (id) => {
     const item = existingItem(ctx, id);
     const documentPath = `${item.path}/${DOCUMENT}`;
-    const body = present(backlogText(ctx, documentPath), documentPath);
+    const body = itemBody(ctx, item);
     const { title, sections } = parseDocument(body);
-    const state = /** @type {Record<string, any>} */ (present(readState(ctx, item), `${item.path}/${STATE}`));
+    const state = itemState(ctx, item);
     const attributes = /** @type {Record<string, unknown>} */ (
       present(readAttributes(ctx, item), `${item.path}/${ATTRIBUTES}`)
     );

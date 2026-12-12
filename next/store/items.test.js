@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
+import { listingView } from './graphs.js';
 import { backlogText, branchOf, itemDir, listItems, nextNumber, prefixFaults, statusesOf } from './items.js';
 
 const BACKLOG =
@@ -151,6 +152,25 @@ test('nextNumber is one more than the highest number in the dir', () => {
   assert.equal(nextNumber(ctx, 'story'), 11);
   assert.equal(nextNumber(ctx, 'feature'), 2);
   assert.equal(nextNumber(ctx, 'theme'), 2);
+});
+
+test("a listing view reads each type's dir once: a later lookup does not see a directory made after it (S-2108)", () => {
+  const ctx = backlog(TWO_TYPES);
+  const view = listingView(ctx);
+  assert.equal(listingView(view), view, 'a listing view of a listing view is that view');
+  assert.equal(itemDir(view, 'S-10')?.path, 'stories/S10-tenth');
+  mkdirSync(join(ctx.backlogDir, 'stories/S11-eleventh'));
+  mkdirSync(join(ctx.backlogDir, 'features/F2-second'));
+  // The view read `stories` before S-11 was made, and `features` not yet.
+  assert.equal(itemDir(view, 'S-11'), null);
+  assert.equal(nextNumber(view, 'story'), 11);
+  assert.deepEqual(
+    listItems(view).map((item) => item.id),
+    ['S-2', 'S-10', 'F-1', 'F-2', 'T-1', 'TH-1'],
+  );
+  // The context it was made from still reads the directory at each lookup, and a new view does too.
+  assert.equal(itemDir(ctx, 'S-11')?.path, 'stories/S11-eleventh');
+  assert.equal(itemDir(listingView(ctx), 'S-11')?.path, 'stories/S11-eleventh');
 });
 
 test('an empty or missing dir holds no item, and its next number is 1', () => {

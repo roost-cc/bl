@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'fs';
+import { join } from 'path';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
 import { git, initRepo } from '../test/helpers/git.js';
@@ -22,6 +24,7 @@ import {
   graphText,
   graphValues,
   graphs,
+  listingView,
   mergeGraph,
   readGraph,
   removeDependencies,
@@ -166,6 +169,21 @@ test('a graph file that is not JSON or fails the schema is an error that names t
 test('a graph file reads as its file holds it', () => {
   const ctx = context(GRAPHS, { 'graphs/rank.json': '["F-1", "S-2"]' });
   assert.deepEqual(readGraph(ctx, 'rank'), ['F-1', 'S-2']);
+});
+
+test('a listing view reads each graph file when it is made: a later graph read does not see a later change of a file (S-2108)', () => {
+  const ctx = context(GRAPHS, { 'graphs/rank.json': '["F-1"]' });
+  const view = listingView(ctx);
+  // After the view was made, one file changes and one appears.
+  writeFileSync(join(ctx.backlogDir, 'graphs/rank.json'), '["F-1", "S-2"]');
+  writeFileSync(join(ctx.backlogDir, 'graphs/containment.json'), '{ "S-2": { "unit": "F-1" } }');
+  assert.deepEqual(readGraph(view, 'rank'), ['F-1']);
+  assert.deepEqual(graphValues(view)('rank'), ['F-1']);
+  assert.deepEqual(graphValues(view)('containment'), {});
+  // The context it was made from still reads each file at each read, and a new view does too.
+  assert.deepEqual(readGraph(ctx, 'rank'), ['F-1', 'S-2']);
+  assert.deepEqual(graphValues(ctx)('containment'), { 'S-2': { unit: 'F-1' } });
+  assert.deepEqual(graphValues(listingView(ctx))('rank'), ['F-1', 'S-2']);
 });
 
 test('graphText gives the canonical form as jsonText, and a value that fails the schema as it is', () => {

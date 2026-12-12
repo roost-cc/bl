@@ -10,7 +10,10 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
-import { itemDir } from '../../store/items.js';
+import { addDependency, attachEdge, listingView } from '../../store/graphs.js';
+import { itemDir, listItems } from '../../store/items.js';
+import { storeWrite } from '../../store/write.js';
+import { typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -167,6 +170,35 @@ test('bl-next list gives every other record gates: [], and with --no-gate-check 
   );
   assert.ok(unchecked.every((record) => !('gates' in record)));
   for (const record of unchecked) assert.deepEqual(checkValue(OPS.list.schema, record), [], record.item_id);
+});
+
+test('bl-next list gives no error for an item that another session creates after the selection read the directories (S-2108)', async () => {
+  const ctx = await gatedBacklog();
+  /**
+   * A listing view that has read the directories, as a selection has when the store write of
+   * another session lands: that write creates an item of `type` and stages `edge` to it.
+   */
+  const viewBefore = async (/** @type {string} */ type, /** @type {(w: any, made: string) => void} */ edge) => {
+    const view = listingView(ctx);
+    listItems(view);
+    await storeWrite(ctx, { message: 'new: late' }, (w) =>
+      edge(w, w.create(type, 'late', { state: OPEN, by: 'operator' })),
+    );
+    return view;
+  };
+  const before = ['S-1', 'S-2', 'S-3', 'T-1'];
+  // A new child of the gated S-1, whose status gate calls children().
+  const child = await viewBefore('task', (w, made) => attachEdge(ctx, w, made, 'S-1'));
+  assert.deepEqual(await ids(child, []), before);
+  // A new item that a dependency entry of the gated S-1 names.
+  const named = await viewBefore('story', (w, made) => addDependency(ctx, w, 'S-1', 'done', made, 'status == "done"'));
+  assert.deepEqual(await ids(named, []), [...before, 'T-2']);
+  // A new item in the tree of S-3, which --tree builds after the selection.
+  const inTree = await viewBefore('story', (w, made) => addDependency(ctx, w, 'S-3', 'done', made, 'status == "done"'));
+  assert.deepEqual(await ids(inTree, ['--tree', 'S-3']), ['S-3']);
+  // The next selection gives each new item.
+  assert.deepEqual(await ids(ctx, []), ['S-1', 'S-2', 'S-3', 'S-4', 'S-5', 'T-1', 'T-2']);
+  assert.deepEqual(await ids(ctx, ['--tree', 'S-3']), ['S-3', 'S-5']);
 });
 
 // ---------------------------------------------------------------------------
@@ -377,6 +409,14 @@ test('bl-next list --tree <id> gives the tree that holds the item, also when it 
   await assert.rejects(tree(ctx, ['--tree', 'S-99']), { message: 'there is no item S-99 in the backlog' });
 });
 
+test("bl-next list --tree <id> reads each type's dir once, also for the items of the tree that the selection left out (S-2108)", async (t) => {
+  const ctx = await treeBacklog();
+  const dirReads = typeDirReads(t, ctx);
+  // --type feature selects F-1 alone, so the op builds the three records of the tree after the selection.
+  assert.deepEqual(await tree(ctx, ['--tree', 'S-3', '--type', 'feature']), ['S-1@0', 'S-3@1', 'S-5@2']);
+  assert.deepEqual(dirReads(), ['features', 'stories', 'tasks']);
+});
+
 test('list_tree_rejects_cycle_without_root: a cycle in a graph file changed by hand is an error of --tree and --under', async () => {
   const ctx = await treeBacklog();
   // The store write refuses a cycle, so the test writes each file as a hand edit does.
@@ -439,6 +479,34 @@ test('bl-next view, state, which and change S-1 print the item through each view
   assert.equal(await printed(['state', done]), `${done}: done, idle\n`);
   assert.equal(await printed(['which', done]), `${join(ctx.backlogDir, dir, 'index.md')}\n`);
   assert.equal(await printed(['change', done]), '# The change\n');
+});
+
+test("bl-next view of an item with no children builds no other item's record, through a page that lists its children (S-2108)", async () => {
+  const views = `list:
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false }
+view: { template: "{{title}}\\n{{#bl}}list --under {{item_id}}{{/bl}}" }
+`;
+  const ctx = utopBacklog({ commands: COMMANDS, files: { 'config/views.yaml': views } });
+  const [alone, parent, child, other] = await createItems(ctx, [
+    { type: 'story', state: OPEN },
+    { type: 'story', state: OPEN },
+    { type: 'task', state: OPEN },
+    { type: 'story', state: OPEN },
+  ]);
+  await setGraph(ctx, 'containment', { [child]: { parent } });
+  // An attributes.json that does not parse makes every build of the other item's record fail.
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, other).path, 'attributes.json'), '{');
+  const view = async (/** @type {string} */ id) => {
+    const { status, stdout, stderr } = await blNext(ctx, ['view', id], { NO_COLOR: '1', FORCE_COLOR: undefined });
+    return { status, stdout, stderr };
+  };
+  assert.deepEqual(await view(alone), { status: 0, stdout: 'story 1\n| ID |\n| :-- |\n', stderr: '' });
+  assert.deepEqual(await view(parent), { status: 0, stdout: `story 2\n| ID |\n| :-- |\n| ${child} |\n`, stderr: '' });
+  // A list that keeps the other item still fails on it.
+  const all = await view(other);
+  assert.equal(all.status, 1);
+  assert.match(all.stderr, /attributes\.json: json/);
 });
 
 test('bl-next tree prints each child indented two spaces per level through a view whose id column indents by depth', async () => {

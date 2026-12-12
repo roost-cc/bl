@@ -58,7 +58,7 @@ import { childrenOf, graphValues } from '../store/graphs.js';
 import { readState } from '../store/item-json.js';
 import { backlogText, existingItem, itemDefinition, itemDir, printedType, statusesOf } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
-import { recordReader } from '../store/record.js';
+import { itemState, recordReader } from '../store/record.js';
 import { currentText, newestSignatures } from '../store/signatures.js';
 import { graphFindings, itemFindings } from '../store/validate.js';
 import { readRunState } from './run-state.js';
@@ -81,6 +81,15 @@ import { readRunState } from './run-state.js';
  * @returns {boolean}
  */
 const isClosed = (ctx, { type, status }) => statusesOf(ctx, type).closed.includes(status);
+
+/**
+ * Whether the item is closed, from its `state.json` alone (S-2108): the `closed` of its engine
+ * record (`engineRecord`), for a caller that filters items before it builds their records.
+ * @param {import('../store/items.js').StoreContext} ctx
+ * @param {import('../store/items.js').Item} item
+ * @returns {boolean}
+ */
+export const itemClosed = (ctx, item) => isClosed(ctx, { type: item.type, status: itemState(ctx, item).status });
 
 /**
  * Why no flow runs on the item `id` (D-768; F-191 D4): the one message of `bl resume`, `bl outcome`
