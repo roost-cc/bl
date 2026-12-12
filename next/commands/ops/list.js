@@ -4,9 +4,9 @@
  * `state: { op: list, args: [--id] }` make other read commands of it.
  *
  * 1. to 5. The shared selection (`selectRecords` in `../select.js`, F-151 D4):
- *    the candidates (`--id` or every item), their records, the filters
- *    `--type`, `--under`, `--grep` and `--all`, the gates (none with
- *    `--no-gate-check`) and `--where`, which reads `gates`.
+ *    the candidates (`--id` or every item), the filters `--type`, `--under`,
+ *    `--grep` and `--all`, the records of the items that passed, the gates
+ *    (none with `--no-gate-check`) and `--where`, which reads `gates`.
  * 6. Order: by each `--sort` key in turn, `null` last (`compareValues`), then
  *    by `id_prefix`, then `id_number` (D-434). A `--where` or `--sort`
  *    evaluation that throws is an error, never false (D-496).
@@ -25,7 +25,7 @@
  */
 
 import { acyclic, depthFirst, graphValues, waitsFor } from '../../store/graphs.js';
-import { existingItem } from '../../store/items.js';
+import { existingItem, listingView } from '../../store/items.js';
 import { compiled, engineRecords, selectRecords, SELECTION_ARGS, valueOf, withGates } from '../select.js';
 import { checkOrderable, compareValues } from '../view-cel.js';
 import RECORD_SCHEMA from '../../config/schemas/record.schema.json' with { type: 'json' };
@@ -168,8 +168,10 @@ export const list = {
   schema: RECORD_SCHEMA,
   run: async (
     { id: ids, type: types, under, all, grep, no_gate_check: noGateCheck, where: whereExpr, sort, tree },
-    ctx,
+    store,
   ) => {
+    // One view for the selection and the tree's records.
+    const ctx = listingView(store);
     const sortKeys = /** @type {string[]} */ (sort ?? []);
     compiled('--sort', sortKeys);
     const treeId = typeof tree === 'string' ? existingItem(ctx, tree).id : null;

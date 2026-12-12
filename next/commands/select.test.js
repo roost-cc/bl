@@ -4,9 +4,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'child_process';
-import { writeFileSync } from 'fs';
+import fs, { writeFileSync } from 'fs';
 import { syncBuiltinESMExports } from 'module';
-import { join } from 'path';
+import { join, relative } from 'path';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
@@ -114,4 +114,52 @@ test('selectRecords checks --type, --under and --where before it reads any recor
     message: 'there is no item F-9 in the backlog',
   });
   await assert.rejects(selectRecords(ctx, { where: 'id ==', gates: false }), { message: /^--where: / });
+});
+
+test("selectRecords and selectTimelines read each type's dir once, however many items they select (S-2108)", async (t) => {
+  const ctx = await backlog();
+  await createItems(
+    ctx,
+    Array.from({ length: 6 }, () => ({ type: 'story', state: OPEN })),
+  );
+  /** @type {string[]} */
+  const reads = [];
+  const readdirSync = fs.readdirSync;
+  t.mock.method(fs, 'readdirSync', (/** @type {any} */ path, /** @type {any[]} */ ...rest) => {
+    reads.push(relative(ctx.backlogDir, String(path)));
+    return readdirSync(path, ...rest);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const dirs = ['features', 'stories', 'tasks'];
+  const dirReads = () => reads.splice(0).filter((path) => dirs.includes(path));
+  const selected = await selectRecords(ctx, { all: true, gates: true });
+  assert.equal(selected.length, 9);
+  assert.deepEqual(dirReads().sort(), dirs, 'selectRecords');
+  await selectTimelines(ctx, {});
+  assert.deepEqual(dirReads().sort(), dirs, 'selectTimelines');
+});
+
+test('selectRecords builds no record of an item that --type, --under, the closed filter or --grep leaves out (S-2108)', async () => {
+  const ctx = await backlog();
+  await createItems(ctx, [{ type: 'feature', state: OPEN }]);
+  await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
+  const ids = async (/** @type {any} */ selection) =>
+    (await selectRecords(ctx, { gates: false, ...selection })).map((record) => record.item_id);
+  // An attributes.json that does not parse makes every build of the record fail: of T-1, then of S-2.
+  const broken = (/** @type {string} */ id) => join(ctx.backlogDir, itemDir(ctx, id).path, 'attributes.json');
+  writeFileSync(broken('T-1'), '{');
+  assert.deepEqual(await ids({ types: ['story', 'feature'] }), ['F-1', 'S-1'], '--type');
+  assert.deepEqual(await ids({ under: ['F-1'] }), ['S-1'], '--under');
+  assert.deepEqual(await ids({ grep: '^# (story|feature) ' }), ['F-1', 'S-1'], '--grep');
+  await assert.rejects(ids({}), { message: /^tasks\/[^/]+\/attributes\.json: json/ });
+  writeFileSync(broken('T-1'), '{}\n');
+  writeFileSync(broken('S-2'), '{');
+  assert.deepEqual(await ids({}), ['F-1', 'S-1', 'T-1'], 'closed');
+  // An item that the filters keep still fails: with --all, and by name.
+  await assert.rejects(ids({ all: true }), { message: /^stories\/[^/]+\/attributes\.json: json/ });
+  await assert.rejects(ids({ ids: ['S-2'] }), { message: /^stories\/[^/]+\/attributes\.json: json/ });
 });

@@ -6,9 +6,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'fs';
 import { hostname } from 'os';
+import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { itemLockPath } from '../../lib/lock.js';
+import { itemDir } from '../../store/items.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -183,6 +186,17 @@ test('bl-next next with no answer gives only the skipped units, and with no cand
 // ---------------------------------------------------------------------------
 // bl-next as a process: a next line and a fixture template view
 // ---------------------------------------------------------------------------
+
+test('bl-next next builds no record of a closed item or of an item that is no work unit (S-2108)', async () => {
+  const ctx = await backlog([...stories(2), { type: 'story', state: DONE }, { type: 'task', state: OPEN }]);
+  await setGraph(ctx, 'rank', ['S-2', 'S-1']);
+  // An attributes.json that does not parse makes every build of the record fail: of the closed S-3 and of the task T-1.
+  for (const id of ['S-3', 'T-1']) writeFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'attributes.json'), '{');
+  assert.deepEqual(await picks(ctx), [['S-2', null]]);
+  // An open unit's record is still built.
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'S-1').path, 'attributes.json'), '{');
+  await assert.rejects(picks(ctx), { message: /^stories\/[^/]+\/attributes\.json: json/ });
+});
 
 const VIEWS = `next:
   records_template: "{{#records}}{{#skipped}}{{rank}}. {{item_id}}  {{title}}  skipped: {{skipped}}\\n{{/skipped}}{{^skipped}}Next: {{item_id}}  {{title}}\\n{{/skipped}}{{/records}}"

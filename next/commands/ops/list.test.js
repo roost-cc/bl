@@ -441,6 +441,34 @@ test('bl-next view, state, which and change S-1 print the item through each view
   assert.equal(await printed(['change', done]), '# The change\n');
 });
 
+test("bl-next view of an item with no children builds no other item's record, through a page that lists its children (S-2108)", async () => {
+  const views = `list:
+  columns:
+    - { field: item_id, header: ID, justify: left, truncate: false }
+view: { template: "{{title}}\\n{{#bl}}list --under {{item_id}}{{/bl}}" }
+`;
+  const ctx = utopBacklog({ commands: COMMANDS, files: { 'config/views.yaml': views } });
+  const [alone, parent, child, other] = await createItems(ctx, [
+    { type: 'story', state: OPEN },
+    { type: 'story', state: OPEN },
+    { type: 'task', state: OPEN },
+    { type: 'story', state: OPEN },
+  ]);
+  await setGraph(ctx, 'containment', { [child]: { parent } });
+  // An attributes.json that does not parse makes every build of the other item's record fail.
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, other).path, 'attributes.json'), '{');
+  const view = async (/** @type {string} */ id) => {
+    const { status, stdout, stderr } = await blNext(ctx, ['view', id], { NO_COLOR: '1', FORCE_COLOR: undefined });
+    return { status, stdout, stderr };
+  };
+  assert.deepEqual(await view(alone), { status: 0, stdout: 'story 1\n| ID |\n| :-- |\n', stderr: '' });
+  assert.deepEqual(await view(parent), { status: 0, stdout: `story 2\n| ID |\n| :-- |\n| ${child} |\n`, stderr: '' });
+  // A list that keeps the other item still fails on it.
+  const all = await view(other);
+  assert.equal(all.status, 1);
+  assert.match(all.stderr, /attributes\.json: json/);
+});
+
 test('bl-next tree prints each child indented two spaces per level through a view whose id column indents by depth', async () => {
   const commands = `${COMMANDS}tree: { op: list, args: [--tree], help: the dependency trees }\n`;
   const views =

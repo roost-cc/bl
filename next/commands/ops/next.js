@@ -3,8 +3,10 @@
  * the operator can work on now, and each unit skipped on the way with its
  * reason (F-171 D1, Decision A4; commands.md D-447, D-448, D-449, D-500).
  *
- * 1. Open units: the records (`engineRecord`) whose `unit` is their own
- *    `item_id` and that are not `closed`.
+ * 1. Open units, on a listing view (`listingView`, S-2108): the items that
+ *    are their own work unit (`workUnit`) and are not closed (`itemClosed`).
+ *    Both are read before a record is built, and only an open unit gets its
+ *    record (`engineRecord`).
  * 2. Unit order: the units of the rank chain in chain order, then the open
  *    units that the chain does not hold, by `id_prefix`, then `id_number`.
  * 3. Candidates: the open units in unit order; with `--after <id>`, only the
@@ -27,12 +29,12 @@
  * its blockers: the operator ranks them above it (D-449).
  */
 
-import { engineRecord } from '../../engine/conditions.js';
+import { engineRecord, itemClosed } from '../../engine/conditions.js';
 import { failingDependencies } from '../../engine/gates.js';
 import { parseRun } from '../../engine/run-state.js';
 import { itemHolder } from '../../lib/lock.js';
 import { dependencyEntries, descendantsOf, graphValues, workUnit } from '../../store/graphs.js';
-import { existingItem, listItems } from '../../store/items.js';
+import { existingItem, listItems, listingView } from '../../store/items.js';
 import { recordReader } from '../../store/record.js';
 import { recordSchemaWith } from '../select.js';
 import { byId, dependencyEdges, list } from './list.js';
@@ -67,15 +69,17 @@ export const next = {
     '--after': { help: 'only the units that waited for this item or an item below it', complete: 'item' },
   },
   schema: SCHEMA,
-  run: async ({ after }, ctx) => {
+  run: async ({ after }, store) => {
+    const ctx = listingView(store);
     const graphs = graphValues(ctx);
     const last = after == null ? null : existingItem(ctx, /** @type {string} */ (after)).id;
     const read = recordReader(ctx);
     /** @type {Map<string, Record<string, any>>} */
     const open = new Map();
-    for (const { id } of listItems(ctx)) {
-      const record = engineRecord(ctx, read(id));
-      if (record.unit === record.item_id && !record.closed) open.set(id, record);
+    for (const item of listItems(ctx)) {
+      // The record's `unit` and `closed`, read before the record is built.
+      if (workUnit(ctx, graphs, item.id) !== item.id || itemClosed(ctx, item)) continue;
+      open.set(item.id, engineRecord(ctx, read(item.id)));
     }
     const chain = /** @type {string[]} */ (graphs('rank')).filter((id) => open.has(id));
     const ranked = new Set(chain);
