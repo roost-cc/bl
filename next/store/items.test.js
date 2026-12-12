@@ -159,6 +159,9 @@ test("a listing view reads each type's dir once, when it is made: a lookup does 
   const view = await listingView(ctx);
   assert.equal(await listingView(view), view, 'a listing view of a listing view is that view');
   assert.equal(itemDir(view, 'S-10')?.path, 'stories/S10-tenth');
+  // A first lookup on the context that the view was made from: it keeps no read of the directory.
+  assert.equal(itemDir(ctx, 'S-11'), null);
+  assert.equal(nextNumber(ctx, 'story'), 11);
   mkdirSync(join(ctx.backlogDir, 'stories/S11-eleventh'));
   mkdirSync(join(ctx.backlogDir, 'features/F2-second'));
   // The view read `stories` and `features` before S-11 and F-2 were made.
@@ -170,6 +173,7 @@ test("a listing view reads each type's dir once, when it is made: a lookup does 
   );
   // The context it was made from still reads the directory at each lookup, and a new view does too.
   assert.equal(itemDir(ctx, 'S-11')?.path, 'stories/S11-eleventh');
+  assert.equal(nextNumber(ctx, 'story'), 12);
   assert.equal(itemDir(await listingView(ctx), 'S-11')?.path, 'stories/S11-eleventh');
 });
 
