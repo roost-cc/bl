@@ -283,7 +283,7 @@ export const graphFileText = (ctx, g) =>
  * @param {StoreContext} ctx
  * @returns {Map<string, () => string|null>}
  */
-function graphFileReads(ctx) {
+function keptGraphTexts(ctx) {
   let all;
   try {
     all = graphs(ctx);
@@ -332,7 +332,7 @@ export async function listingView(ctx) {
   if (ctx.listings !== undefined) return ctx;
   return await withLock(
     ctx.backlogDir,
-    () => ({ ...ctx, listings: dirListings(ctx), graphTexts: graphFileReads(ctx) }),
+    () => ({ ...ctx, listings: dirListings(ctx), graphTexts: keptGraphTexts(ctx) }),
     { pollMs: FILE_LOCK_POLL_MS },
   );
 }

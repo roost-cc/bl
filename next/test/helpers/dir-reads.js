@@ -1,6 +1,8 @@
 // Counts the reads of the item types' directories and of the graph files in a test (S-2108): a read
 // over many items on a listing view (`listingView`) reads each one once. And runs an action after the first read of a
-// file, as another session that changes the backlog while the read over many items runs.
+// file, as another session that changes the backlog while the read over many items runs. Both
+// replace a method of `fs` through `replaceBuiltin`, which a test also uses for a method of another
+// built-in module (`setTimeout` of `timers/promises` in `next/store/graphs.test.js`).
 import fs from 'fs';
 import { syncBuiltinESMExports } from 'module';
 import { relative } from 'path';
@@ -17,7 +19,8 @@ const PUT_BACK = new WeakMap();
 /**
  * Replace the method `name` of the built-in module `module` by `replacement`, also for the code
  * that imported the method by name, until the test `t` ends. The one place that replaces a
- * built-in's method for the helpers below.
+ * built-in's method: for the helpers below, and for a test that replaces a method of another
+ * built-in module (`setTimeout` of `timers/promises` in `next/store/graphs.test.js`).
  *
  * A test may replace one method more than once: the second replacement wraps the first. When the
  * test ends, the methods go back in the reverse order of their replacement, so each step puts
