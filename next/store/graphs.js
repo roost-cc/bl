@@ -311,7 +311,8 @@ function graphFileReads(ctx) {
  *
  * - It reads each type's `dir` at most once, at the first lookup of that type,
  *   and answers every later lookup from that read (`itemsOf` in `items.js`).
- *   So the cost of the read does not grow with the square of the backlog.
+ *   So the number of reads of a `dir` does not grow with the number of
+ *   lookups. A lookup still searches the kept items for its id (`itemDir`).
  * - It reads each graph file once, when it is made, and answers every graph
  *   read from that text (`graphFileText`). A file that it cannot read is an
  *   error of the first read of that graph, not of the making of the view
