@@ -4,16 +4,17 @@
  * clean worktrees that `cleanup` did not reach, such as those of a superseded
  * item.
  *
- * `sweep(ctx, { dryRun })` goes through every item whose record is `closed`
- * (`engineRecord`, D-767):
+ * `sweep(ctx, { dryRun })` goes through every closed item (`itemClosed`, D-767).
+ * It reads "closed" from the item's `state.json` and builds no record (S-2109):
+ * no other file of the item is read, so none of them can stop the sweep.
  *
  * 1. An item that a live process holds (`liveHolder`: its item lock, or its
  *    session lock that a live `bl resume` holds) gets one `kept` record,
  *    and nothing of it is touched: a merge flow's `cleanup` may still run on it.
  *    The sweep reads the holder before the first removal, and again just
  *    before the item's own removals, because a process may take the item
- *    during the sweep. Then it reads the item's record again: an item that a
- *    flow reopened during the sweep is open, and gets no record. If one of
+ *    during the sweep. Then it reads the item's `state.json` again: an item that
+ *    a flow reopened during the sweep is open, and gets no record. If one of
  *    these second reads throws, the item gets one `failed` record, and the
  *    sweep goes on with the next item. An entry in `.bl/tmp/` made after the
  *    first reads stays until the next sweep.
@@ -37,8 +38,9 @@
  *
  * A removal or a git check that throws is a `failed` record for that path, and
  * the sweep goes on with the next path. The reads that decide the sweep (each
- * item's record, its holder, its entries and its repo contexts) all run before
- * the first removal, so a read that throws stops the sweep with nothing removed.
+ * type's directory, each item's `state.json`, and each closed item's holder,
+ * entries and repo contexts) all run before the first removal, so a read that
+ * throws stops the sweep with nothing removed.
  */
 
 import { lstatSync, readdirSync, rmSync } from 'fs';
@@ -48,8 +50,7 @@ import { STAGING_DIR, itemStagingEntries } from '../lib/staging.js';
 import { worktreeChanges } from '../lib/worktree.js';
 import { gitIn, isWorktree, removeIfEmpty, repoContext } from '../steps/worktrees.js';
 import { branchOf, listItems } from '../store/items.js';
-import { recordReader } from '../store/record.js';
-import { engineRecord } from './conditions.js';
+import { itemClosed } from './conditions.js';
 
 /**
  * @typedef {object} GcRecord  one path of `bl gc`
@@ -96,29 +97,29 @@ export function sweep(ctx, { dryRun }) {
   /** The repos where the sweep removed a worktree: name → main checkout. */
   const pruned = new Map();
   const repos = Object.keys(ctx.config.scope(null).repos).sort();
-  const read = recordReader(ctx);
   // Every read that may throw runs here, before the first removal: an error stops the sweep with
   // nothing removed, so no removal goes without its record (D6 step 1).
   const closed = listItems(ctx)
-    .filter((item) => engineRecord(ctx, read(item.id)).closed)
+    .filter((item) => itemClosed(ctx, item))
     .map((item) => {
       const holder = liveHolder(ctx.backlogDir, item.id);
       const free = holder === null;
       return {
-        id: item.id,
+        item,
         holder,
         entries: free ? itemStagingEntries(ctx.backlogDir, item.id) : [],
         contexts: free ? repos.map((repo) => repoContext(ctx, repo, branchOf(item), '')) : [],
       };
     });
-  for (const { id, holder: earlyHolder, entries, contexts } of closed) {
+  for (const { item, holder: earlyHolder, entries, contexts } of closed) {
+    const { id } = item;
     let holder;
     let reopened;
     try {
       // A process may take or reopen the item after the reads above: read its holder, then its
-      // record, again just before its removals.
+      // `state.json`, again just before its removals.
       holder = earlyHolder ?? liveHolder(ctx.backlogDir, id);
-      reopened = holder === null && !engineRecord(ctx, read(id)).closed;
+      reopened = holder === null && !itemClosed(ctx, item);
     } catch (error) {
       records.push({
         item_id: id,

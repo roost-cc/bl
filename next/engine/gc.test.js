@@ -13,6 +13,7 @@ import { itemLockPath, sessionLockPath } from '../lib/lock.js';
 import { STAGING_DIR, itemStagingName } from '../lib/staging.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
+import { typeDirReads, typeDirs } from '../test/helpers/dir-reads.js';
 import { git } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
@@ -236,7 +237,7 @@ for (const [lockName, lockPath] of /** @type {const} */ ([
 // it removes the first item's paths.
 for (const [what, breakRead] of /** @type {const} */ ([
   [
-    'whose record cannot be read',
+    'whose state.json does not parse',
     (/** @type {any} */ b, /** @type {string} */ id) =>
       writeFileSync(join(b.ctx.backlogDir, itemDir(b.ctx, id).path, 'state.json'), '<<<<<<< conflict\n'),
   ],
@@ -272,10 +273,44 @@ for (const [what, breakRead] of /** @type {const} */ ([
   });
 }
 
+test('the sweep builds no record: it sweeps a closed item whose attributes.json does not parse, and leaves an open one (S-2109)', async () => {
+  const b = await sweepBacklog();
+  const { closed, open } = b;
+  // An attributes.json that does not parse makes every build of the item's record fail.
+  for (const { id } of [closed, open]) {
+    writeFileSync(join(b.ctx.backlogDir, itemDir(b.ctx, id).path, 'attributes.json'), '{');
+  }
+  assert.deepEqual(
+    sweep(b.ctx, { dryRun: false }).map(({ item_id, path, action }) => [item_id, path, action]),
+    [
+      [closed.id, closed.session, 'removed'],
+      [closed.id, closed.events, 'removed'],
+      [closed.id, closed.worktree, 'removed'],
+    ],
+  );
+  assert.deepEqual(left(closed), [false, false, false, false]);
+  assert.deepEqual(left(open), [true, true, true, true]);
+});
+
+test("the sweep reads each type's directory once, however many closed items it sweeps (S-2109)", async (t) => {
+  const b = await sweepBacklog();
+  await storeWrite(b.ctx, { message: 'chore: supersede' }, (w) => {
+    w.state(b.open.id, { status: 'superseded', run: 'idle' });
+    return [];
+  });
+  const dirReads = typeDirReads(t, b.ctx);
+  const records = sweep(b.ctx, { dryRun: false });
+  assert.deepEqual(dirReads(), typeDirs(b.ctx));
+  assert.deepEqual(
+    records.map(({ item_id, action }) => [item_id, action]),
+    [b.closed.id, b.open.id].flatMap((id) => Array.from({ length: 3 }, () => [id, 'removed'])),
+  );
+});
+
 // During the removals of the first closed item, a process takes the second one (by its item lock or
 // its session lock), a flow reopens it, or its item lock becomes one that cannot be read. The sweep
-// reads the second item's holder and record again before its removals: it keeps the item with one
-// record, gives it no record because it is open, or gives one failed record.
+// reads the second item's holder and `state.json` again before its removals: it keeps the item
+// with one record, gives it no record because it is open, or gives one failed record.
 const HELD = [['kept', new RegExp(`^held by process ${process.pid}$`)]];
 for (const [what, take, expected] of /** @type {const} */ ([
   [
