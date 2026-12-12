@@ -175,8 +175,8 @@ test('a listing view reads each graph file when it is made: a later graph read d
   const ctx = context(GRAPHS, { 'graphs/rank.json': '["F-1"]' });
   const view = listingView(ctx);
   // After the view was made, one file changes and one appears.
-  writeFileSync(join(ctx.backlogDir, 'graphs/rank.json'), '["F-1", "S-2"]');
-  writeFileSync(join(ctx.backlogDir, 'graphs/containment.json'), '{ "S-2": { "unit": "F-1" } }');
+  writeFileSync(join(ctx.backlogDir, graph(ctx, 'rank').path), '["F-1", "S-2"]');
+  writeFileSync(join(ctx.backlogDir, graph(ctx, 'containment').path), '{ "S-2": { "unit": "F-1" } }');
   assert.deepEqual(readGraph(view, 'rank'), ['F-1']);
   assert.deepEqual(graphValues(view)('rank'), ['F-1']);
   assert.deepEqual(graphValues(view)('containment'), {});

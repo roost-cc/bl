@@ -11,9 +11,10 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { addDependency, attachEdge, graph, listingView } from '../../store/graphs.js';
+import { ATTRIBUTES } from '../../store/item-json.js';
 import { itemDir, listItems } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
-import { typeDirReads } from '../../test/helpers/dir-reads.js';
+import { typeDirReads, typeDirs } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -414,7 +415,7 @@ test("bl-next list --tree <id> reads each type's dir once, also for the items of
   const dirReads = typeDirReads(t, ctx);
   // --type feature selects F-1 alone, so the op builds the three records of the tree after the selection.
   assert.deepEqual(await tree(ctx, ['--tree', 'S-3', '--type', 'feature']), ['S-1@0', 'S-3@1', 'S-5@2']);
-  assert.deepEqual(dirReads(), ['features', 'stories', 'tasks']);
+  assert.deepEqual(dirReads(), typeDirs(ctx));
 });
 
 test('bl-next list gives the read error of the dependency graph only with --tree, and after the checks of --sort and of the --tree id (S-2108)', async () => {
@@ -506,7 +507,7 @@ view: { template: "{{title}}\\n{{#bl}}list --under {{item_id}}{{/bl}}" }
   ]);
   await setGraph(ctx, 'containment', { [child]: { parent } });
   // An attributes.json that does not parse makes every build of the other item's record fail.
-  writeFileSync(join(ctx.backlogDir, itemDir(ctx, other).path, 'attributes.json'), '{');
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, other).path, ATTRIBUTES), '{');
   const view = async (/** @type {string} */ id) => {
     const { status, stdout, stderr } = await blNext(ctx, ['view', id], { NO_COLOR: '1', FORCE_COLOR: undefined });
     return { status, stdout, stderr };

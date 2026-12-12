@@ -12,10 +12,10 @@ import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { itemLockPath } from '../../lib/lock.js';
 import { addDependency, graph, listingView } from '../../store/graphs.js';
-import { STATE } from '../../store/item-json.js';
+import { ATTRIBUTES, STATE } from '../../store/item-json.js';
 import { itemDir, listItems } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
-import { afterFirstRead, typeDirReads } from '../../test/helpers/dir-reads.js';
+import { afterFirstRead, typeDirReads, typeDirs } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -196,7 +196,7 @@ test("bl-next next reads each type's dir once, with and without --after (S-2108)
   });
   await setGraph(ctx, 'rank', ['S-3', 'S-2', 'F-1']);
   const dirReads = typeDirReads(t, ctx);
-  const dirs = ['features', 'stories', 'tasks'];
+  const dirs = typeDirs(ctx);
   assert.deepEqual(await picks(ctx), [
     ['S-3', 'waits for: F-1'],
     ['S-2', 'waits for: F-1'],
@@ -211,10 +211,10 @@ test('bl-next next, to find the open units, builds no record of a closed item or
   const ctx = await backlog([...stories(2), { type: 'story', state: DONE }, { type: 'task', state: OPEN }]);
   await setGraph(ctx, 'rank', ['S-2', 'S-1']);
   // An attributes.json that does not parse makes every build of the record fail: of the closed S-3 and of the task T-1.
-  for (const id of ['S-3', 'T-1']) writeFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'attributes.json'), '{');
+  for (const id of ['S-3', 'T-1']) writeFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, ATTRIBUTES), '{');
   assert.deepEqual(await picks(ctx), [['S-2', null]]);
   // An open unit's record is still built.
-  writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'S-1').path, 'attributes.json'), '{');
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'S-1').path, ATTRIBUTES), '{');
   await assert.rejects(picks(ctx), { message: /^stories\/[^/]+\/attributes\.json: json/ });
 });
 

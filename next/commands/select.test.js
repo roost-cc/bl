@@ -11,10 +11,10 @@ import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
 import { DOCUMENT } from '../store/document.js';
 import { graph } from '../store/graphs.js';
-import { STATE } from '../store/item-json.js';
+import { ATTRIBUTES, STATE } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
-import { afterFirstRead, graphFileReads, graphPaths, typeDirReads } from '../test/helpers/dir-reads.js';
+import { afterFirstRead, graphFileReads, graphPaths, typeDirReads, typeDirs } from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { selectRecords, selectTimelines } from './select.js';
@@ -156,7 +156,7 @@ test("selectRecords and selectTimelines read each type's dir once, however many 
     Array.from({ length: 6 }, () => ({ type: 'story', state: OPEN })),
   );
   const dirReads = typeDirReads(t, ctx);
-  const dirs = ['features', 'stories', 'tasks'];
+  const dirs = typeDirs(ctx);
   const selected = await selectRecords(ctx, { all: true, gates: true });
   assert.equal(selected.length, 9);
   assert.deepEqual(dirReads(), dirs, 'selectRecords');
@@ -179,7 +179,7 @@ for (const condition of ['item_valid()', 'graph_valid()', 'item_valid() && graph
     for (const selection of [{}, { ids: ['S-1'] }]) {
       const selected = await selectRecords(ctx, { ...selection, gates: true });
       assert.deepEqual(selected[0].gates, []);
-      assert.deepEqual(dirReads(), ['features', 'stories', 'tasks']);
+      assert.deepEqual(dirReads(), typeDirs(ctx));
       assert.deepEqual(graphReads(), graphPaths(ctx));
     }
   });
@@ -192,7 +192,7 @@ test('selectRecords builds no record of an item that --type, --under, the closed
   const ids = async (/** @type {any} */ selection) =>
     (await selectRecords(ctx, { gates: false, ...selection })).map((record) => record.item_id);
   // An attributes.json that does not parse makes every build of the record fail: of T-1, then of S-2.
-  const broken = (/** @type {string} */ id) => join(ctx.backlogDir, itemDir(ctx, id).path, 'attributes.json');
+  const broken = (/** @type {string} */ id) => join(ctx.backlogDir, itemDir(ctx, id).path, ATTRIBUTES);
   writeFileSync(broken('T-1'), '{');
   assert.deepEqual(await ids({ types: ['story', 'feature'] }), ['F-1', 'S-1'], '--type');
   assert.deepEqual(await ids({ under: ['F-1'] }), ['S-1'], '--under');

@@ -8,6 +8,17 @@ import { graphs } from '../../store/graphs.js';
 import { itemTypes, typeDir } from '../../store/items.js';
 
 /**
+ * The `dir` of each item type of the backlog of `ctx`, sorted: what `typeDirReads` gives when
+ * each one was read once.
+ * @param {import('../../store/items.js').StoreContext} ctx
+ * @returns {string[]}
+ */
+export const typeDirs = (ctx) =>
+  itemTypes(ctx)
+    .map((type) => typeDir(ctx, type))
+    .sort();
+
+/**
  * Record each `readdirSync` call on the `dir` of an item type of the backlog of `ctx`, until the
  * test `t` ends.
  * @param {import('node:test').TestContext} t
@@ -15,7 +26,7 @@ import { itemTypes, typeDir } from '../../store/items.js';
  * @returns {() => string[]}  the directories read since the last call, one entry for each read, sorted
  */
 export function typeDirReads(t, ctx) {
-  const dirs = new Set(itemTypes(ctx).map((type) => typeDir(ctx, type)));
+  const dirs = new Set(typeDirs(ctx));
   /** @type {string[]} */
   const reads = [];
   const readdirSync = fs.readdirSync;
