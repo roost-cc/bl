@@ -154,23 +154,23 @@ test('nextNumber is one more than the highest number in the dir', () => {
   assert.equal(nextNumber(ctx, 'theme'), 2);
 });
 
-test("a listing view reads each type's dir once: a later lookup does not see a directory made after it (S-2108)", () => {
+test("a listing view reads each type's dir once, when it is made: a lookup does not see a directory made after it (S-2108)", async () => {
   const ctx = backlog(TWO_TYPES);
-  const view = listingView(ctx);
-  assert.equal(listingView(view), view, 'a listing view of a listing view is that view');
+  const view = await listingView(ctx);
+  assert.equal(await listingView(view), view, 'a listing view of a listing view is that view');
   assert.equal(itemDir(view, 'S-10')?.path, 'stories/S10-tenth');
   mkdirSync(join(ctx.backlogDir, 'stories/S11-eleventh'));
   mkdirSync(join(ctx.backlogDir, 'features/F2-second'));
-  // The view read `stories` before S-11 was made, and `features` not yet.
+  // The view read `stories` and `features` before S-11 and F-2 were made.
   assert.equal(itemDir(view, 'S-11'), null);
   assert.equal(nextNumber(view, 'story'), 11);
   assert.deepEqual(
     listItems(view).map((item) => item.id),
-    ['S-2', 'S-10', 'F-1', 'F-2', 'T-1', 'TH-1'],
+    ['S-2', 'S-10', 'F-1', 'T-1', 'TH-1'],
   );
   // The context it was made from still reads the directory at each lookup, and a new view does too.
   assert.equal(itemDir(ctx, 'S-11')?.path, 'stories/S11-eleventh');
-  assert.equal(itemDir(listingView(ctx), 'S-11')?.path, 'stories/S11-eleventh');
+  assert.equal(itemDir(await listingView(ctx), 'S-11')?.path, 'stories/S11-eleventh');
 });
 
 test('an empty or missing dir holds no item, and its next number is 1', () => {

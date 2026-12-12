@@ -23,17 +23,17 @@ import { IdError, parseId, printedId } from './ids.js';
  * @typedef {{ backlogDir: string, config: import('../config/load.js').Configuration,
  *   taskLists: Record<string, string[]>,
  *   staged?: ReadonlyMap<string, { base: string|null, text: string }>,
- *   listings?: Map<string, { items: Item[], twice: string|undefined }>,
+ *   listings?: ReadonlyMap<string, () => { items: Item[], twice: string|undefined }>,
  *   graphTexts?: ReadonlyMap<string, () => string|null> }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
  *   sections that its flow's `run_task_list` nodes name (F-144 Decision A1, `taskListSections`);
  *   `staged`, in a staged view only (`stagedView`, F-182): backlog path → the text that a box's
  *   commit will give it, which `backlogText` reads in place of the file, and `base`, the file's
  *   text when the view read it (`checkStagedView`);
- *   `listings`, in a listing view only (`listingView` in `graphs.js`, S-2108): type → the item
- *   directories of the type's `dir`, as the view's first read of that `dir` gave them
+ *   `listings`, in a listing view only (`listingView` in `graphs.js`, S-2108): type → a function
+ *   that gives the item directories of the type's `dir`, as the view read them when it was made
  *   (`itemDirsOf`), and `twice`, the message for the first id that two of them have, if any
- *   (`duplicateDirs`); and `graphTexts`, in a
+ *   (`duplicateDirs`), or throws the error of that read (`dirListings`); and `graphTexts`, in a
  *   listing view only: the path of each graph file → a function that gives its text when the view
  *   was made, null for no file, or throws the error of that read; every graph read of the view
  *   calls it (`graphFileText`)
@@ -196,9 +196,8 @@ export function typeDir(ctx, type) {
 /**
  * The items of one type, in number order. A `dir` that does not exist yet
  * holds none. Two directories for one id are an error (`duplicateDirs`). A
- * listing view (`listingView` in `graphs.js`) reads the `dir` at its first
- * read of the type (`dirListing`), and answers every later lookup from that
- * read.
+ * listing view (`listingView` in `graphs.js`) reads the `dir` when it is made
+ * (`dirListings`), and answers every lookup from that read.
  *
  * @param {StoreContext} ctx
  * @param {string} type
@@ -214,8 +213,8 @@ function itemsOf(ctx, type) {
  * The one read of a type's `dir`, for every reader of it: its item
  * directories (`readItemDirs`) and `twice`, the message for the first id
  * that two of them have (`duplicateDirs`). A listing view keeps the read of
- * each type, so a lookup (`itemsOf`) and a validation pass (`itemDirsOf`)
- * on one view share it.
+ * each type (`dirListings`), so a lookup (`itemsOf`) and a validation pass
+ * (`itemDirsOf`) on one view share it.
  *
  * @param {StoreContext} ctx
  * @param {string} type
@@ -223,12 +222,40 @@ function itemsOf(ctx, type) {
  */
 function dirListing(ctx, type) {
   const kept = ctx.listings?.get(type);
-  if (kept !== undefined) return kept;
+  if (kept !== undefined) return kept();
   const items = readItemDirs(ctx, type);
-  const read = { items, twice: duplicateDirs(items)[0]?.message };
-  ctx.listings?.set(type, read);
-  return read;
+  return { items, twice: duplicateDirs(items)[0]?.message };
 }
+
+/**
+ * One read, kept: `read` runs now, and the function that this gives returns
+ * its value at each call, or throws its error. So a read that fails is an
+ * error of the caller that needs it, not of the code that made the read.
+ *
+ * @template T
+ * @param {() => T} read
+ * @returns {() => T}
+ */
+export function keptRead(read) {
+  try {
+    const value = read();
+    return () => value;
+  } catch (error) {
+    return () => {
+      throw error;
+    };
+  }
+}
+
+/**
+ * The read of each item type's `dir` for a listing view (`listingView` in
+ * `graphs.js`): type → its kept read (`keptRead` of `dirListing`).
+ *
+ * @param {StoreContext} ctx
+ * @returns {Map<string, () => { items: Item[], twice: string|undefined }>}
+ */
+export const dirListings = (ctx) =>
+  new Map(itemTypes(ctx).map((type) => [type, keptRead(() => dirListing(ctx, type))]));
 
 /**
  * Each directory in `items` whose id an earlier one has, with the message

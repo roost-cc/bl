@@ -74,7 +74,7 @@ export const next = {
   },
   schema: SCHEMA,
   run: async ({ after }, store) => {
-    const ctx = listingView(store);
+    const ctx = await listingView(store);
     const graphs = graphValues(ctx);
     const last = after == null ? null : existingItem(ctx, /** @type {string} */ (after)).id;
     const read = recordReader(ctx);

@@ -13,7 +13,7 @@ import { checkValue } from '../../config/check.js';
 import { itemLockPath } from '../../lib/lock.js';
 import { addDependency, graph, listingView } from '../../store/graphs.js';
 import { ATTRIBUTES, STATE } from '../../store/item-json.js';
-import { itemDir, listItems } from '../../store/items.js';
+import { itemDir } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { afterFirstRead, typeDirReads, typeDirs } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
@@ -238,9 +238,8 @@ test('bl-next next gives the read error of a graph file that it needs, after the
 test('bl-next next gives no error for an item that another session creates after it read the directories (S-2108)', async () => {
   const ctx = await backlog(stories(2));
   await setGraph(ctx, 'rank', ['S-1', 'S-2']);
-  // A listing view that has read the directories, as `bl next` has when the store write of another session lands.
-  const view = listingView(ctx);
-  listItems(view);
+  // A listing view, as `bl next` has made it when the store write of another session lands.
+  const view = await listingView(ctx);
   // That write creates S-3 and a dependency entry of the candidate S-1 that names it.
   await storeWrite(ctx, { message: 'new: late' }, (w) =>
     addDependency(ctx, w, 'S-1', 'done', w.create('story', 'late', { state: OPEN, by: 'operator' }), NOT_DONE),

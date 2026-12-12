@@ -152,7 +152,7 @@ export async function selectRecords(
   store,
   { ids = null, types = null, under = null, all = false, grep = null, where: condition = null, gates },
 ) {
-  const ctx = listingView(store);
+  const ctx = await listingView(store);
   const regex = grep == null ? null : regexArg('--grep', grep, 'm');
   compiled('--where', condition == null ? [] : [condition]);
   const kept = types == null ? null : new Set(types.map((t) => itemType(ctx, t)));
@@ -232,7 +232,7 @@ export const SELECTION_ARGS = Object.freeze({
 export async function selectTimelines(store, { types = null, under = null, where: condition = null }) {
   return await withLock(store.backlogDir, async () => {
     // Under the lock, so the view's one read of each directory is the read of this selection.
-    const ctx = listingView(store);
+    const ctx = await listingView(store);
     const records = await selectRecords(ctx, { types, under, where: condition, all: true, gates: false });
     const history = itemHistory(
       ctx,

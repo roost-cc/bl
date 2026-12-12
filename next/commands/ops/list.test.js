@@ -12,7 +12,7 @@ import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { addDependency, attachEdge, graph, listingView } from '../../store/graphs.js';
 import { ATTRIBUTES } from '../../store/item-json.js';
-import { itemDir, listItems } from '../../store/items.js';
+import { itemDir } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { typeDirReads, typeDirs } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
@@ -176,12 +176,11 @@ test('bl-next list gives every other record gates: [], and with --no-gate-check 
 test('bl-next list gives no error for an item that another session creates after the selection read the directories (S-2108)', async () => {
   const ctx = await gatedBacklog();
   /**
-   * A listing view that has read the directories, as a selection has when the store write of
-   * another session lands: that write creates an item of `type` and stages `edge` to it.
+   * A listing view, as a selection has made it when the store write of another session lands:
+   * that write creates an item of `type` and stages `edge` to it.
    */
   const viewBefore = async (/** @type {string} */ type, /** @type {(w: any, made: string) => void} */ edge) => {
-    const view = listingView(ctx);
-    listItems(view);
+    const view = await listingView(ctx);
     await storeWrite(ctx, { message: 'new: late' }, (w) =>
       edge(w, w.create(type, 'late', { state: OPEN, by: 'operator' })),
     );

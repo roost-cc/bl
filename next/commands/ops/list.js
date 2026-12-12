@@ -171,7 +171,7 @@ export const list = {
     store,
   ) => {
     // One view for the selection and the tree's records.
-    const ctx = listingView(store);
+    const ctx = await listingView(store);
     const sortKeys = /** @type {string[]} */ (sort ?? []);
     compiled('--sort', sortKeys);
     const treeId = typeof tree === 'string' ? existingItem(ctx, tree).id : null;

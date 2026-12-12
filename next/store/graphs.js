@@ -34,11 +34,12 @@ import { quote } from 'shell-quote';
 import { fileURLToPath } from 'url';
 import { checkValue, tokensOf } from '../config/check.js';
 import { git } from '../lib/child.js';
+import { withLock } from '../lib/lock.js';
 import * as containment from './engines/containment.js';
 import * as dependency from './engines/dependency.js';
 import * as rank from './engines/rank.js';
 import { jsonFile, jsonText, parseJson, throwFaults } from './item-json.js';
-import { backlogText, itemTypes, printedType } from './items.js';
+import { backlogText, dirListings, itemTypes, keptRead, printedType } from './items.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -273,8 +274,8 @@ export const graphFileText = (ctx, g) =>
 
 /**
  * The read of each graph file for a listing view (`listingView`): the path of
- * each file → a function that gives its text, or throws the error of the
- * read. So a file that cannot be read fails only the read that needs its
+ * each file → its kept read (`keptRead`), which gives its text or throws the
+ * error of the read. So a file that cannot be read fails only the read that needs its
  * graph, and only after the caller's checks of its arguments. With faults in
  * the graph configuration there is no file to read: the caller's first graph
  * read throws them (`graphs`).
@@ -288,38 +289,27 @@ function graphFileReads(ctx) {
   } catch {
     return new Map();
   }
-  return new Map(
-    all.map((g) => {
-      try {
-        const text = backlogText(ctx, g.path);
-        return [g.path, () => text];
-      } catch (error) {
-        return [
-          g.path,
-          () => {
-            throw error;
-          },
-        ];
-      }
-    }),
-  );
+  return new Map(all.map((g) => [g.path, keptRead(() => backlogText(ctx, g.path))]));
 }
 
 /**
  * A listing view of `ctx` (S-2108): a store context for one read over many
  * items (a selection, `bl next`).
  *
- * - It reads each type's `dir` at most once, at the first lookup of that type,
- *   and answers every later lookup from that read (`itemsOf` in `items.js`).
- *   So the number of reads of a `dir` does not grow with the number of
- *   lookups. A lookup still searches the kept items for its id (`itemDir`).
+ * - It reads each type's `dir` once, when it is made, and answers every
+ *   lookup from that read (`dirListings`, `itemsOf` in `items.js`). So the
+ *   number of reads of a `dir` does not grow with the number of lookups. A
+ *   lookup still searches the kept items for its id (`itemDir`).
  * - It reads each graph file once, when it is made, and answers every graph
- *   read from that text (`graphFileText`). A file that it cannot read is an
- *   error of the first read of that graph, not of the making of the view
- *   (`graphFileReads`). So the view reads no graph file
- *   later than a `dir`: an item that another session creates while the read
- *   runs is in no graph of the view, and the view never looks up an id that
- *   its read of the `dir` lacks.
+ *   read from that text (`graphFileText`).
+ * - It makes these reads under the backlog lock (`withLock`), which a store
+ *   write holds from its first file to its commit, or to the last file that
+ *   it puts back. So the graph files and the directories of one view are of
+ *   one state of the backlog: the state before a store write of another
+ *   session, or the state after it. The view frees the lock before any file
+ *   of an item is read. A caller that holds the lock already keeps it.
+ * - A read that fails is an error of the first lookup or graph read that
+ *   needs it, not of the making of the view (`keptRead`).
  *
  * A listing view of a listing view is that view. Code that lives longer than
  * one such read keeps none, and no store write runs on one (`storeWrite`
@@ -327,10 +317,16 @@ function graphFileReads(ctx) {
  *
  * @template {StoreContext} C
  * @param {C} ctx
- * @returns {C}
+ * @returns {Promise<C>}
  */
-export const listingView = (ctx) =>
-  ctx.listings === undefined ? { ...ctx, listings: new Map(), graphTexts: graphFileReads(ctx) } : ctx;
+export async function listingView(ctx) {
+  if (ctx.listings !== undefined) return ctx;
+  return await withLock(ctx.backlogDir, () => ({
+    ...ctx,
+    listings: dirListings(ctx),
+    graphTexts: graphFileReads(ctx),
+  }));
+}
 
 /**
  * The text the store writes for a graph value: `jsonText` of its canonical

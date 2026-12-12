@@ -745,7 +745,7 @@ test('a store write on a listing view is an error before fn runs, whether the vi
     );
   const before = head(ctx);
   const refused = { message: 'a store write cannot run on a listing view' };
-  const view = listingView(ctx);
+  const view = await listingView(ctx);
   await assert.rejects(create(view, 'First'), refused);
   // The view has read `stories`: its next number stays 3 after a write that makes S-3.
   assert.equal(nextNumber(view, 'story'), 3);

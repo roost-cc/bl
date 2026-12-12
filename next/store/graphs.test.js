@@ -1,10 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmdirSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { fileURLToPath } from 'url';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
+import { holderOf } from '../lib/kernel-lock.js';
+import { LOCK_FILE } from '../lib/lock.js';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
+import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { git, initRepo } from '../test/helpers/git.js';
+import { spawnToFiles } from '../test/helpers/spawn-files.js';
+import { waitUntil } from '../test/helpers/wait-until.js';
 import * as containment from './engines/containment.js';
 import * as rank from './engines/rank.js';
 import {
@@ -33,9 +39,14 @@ import {
 } from './graphs.js';
 import { printedId } from './ids.js';
 import { statusReader } from './item-json.js';
-import { backlogText, itemDir, statusesOf } from './items.js';
+import { backlogText, itemDir, listItems, statusesOf, typeDir } from './items.js';
 import { record } from './record.js';
 import { storeWrite } from './write.js';
+
+const OPEN = { status: 'draft', run: 'idle' };
+
+/** The child of the test of a listing view that is made in the middle of a store write. */
+const PAUSED_WRITE = fileURLToPath(new URL('../test/helpers/paused-write-child.js', import.meta.url));
 
 const GRAPHS = [
   'work_types: [feature, story]',
@@ -171,9 +182,9 @@ test('a graph file reads as its file holds it', () => {
   assert.deepEqual(readGraph(ctx, 'rank'), ['F-1', 'S-2']);
 });
 
-test('a listing view reads each graph file when it is made: a later graph read does not see a later change of a file (S-2108)', () => {
+test('a listing view reads each graph file when it is made: a later graph read does not see a later change of a file (S-2108)', async () => {
   const ctx = context(GRAPHS, { 'graphs/rank.json': '["F-1"]' });
-  const view = listingView(ctx);
+  const view = await listingView(ctx);
   // After the view was made, one file changes and one appears.
   writeFileSync(join(ctx.backlogDir, graph(ctx, 'rank').path), '["F-1", "S-2"]');
   writeFileSync(join(ctx.backlogDir, graph(ctx, 'containment').path), '{ "S-2": { "unit": "F-1" } }');
@@ -183,14 +194,14 @@ test('a listing view reads each graph file when it is made: a later graph read d
   // The context it was made from still reads each file at each read, and a new view does too.
   assert.deepEqual(readGraph(ctx, 'rank'), ['F-1', 'S-2']);
   assert.deepEqual(graphValues(ctx)('containment'), { 'S-2': { unit: 'F-1' } });
-  assert.deepEqual(graphValues(listingView(ctx))('rank'), ['F-1', 'S-2']);
+  assert.deepEqual(graphValues(await listingView(ctx))('rank'), ['F-1', 'S-2']);
 });
 
-test('a listing view gives the read error of a graph file at the read of that graph, not when it is made (S-2108)', () => {
+test('a listing view gives the read error of a graph file at the read of that graph, not when it is made (S-2108)', async () => {
   const ctx = context(GRAPHS, { 'graphs/rank.json': '["F-1"]' });
   // A directory in the place of the containment graph's file: no read of it succeeds.
   mkdirSync(join(ctx.backlogDir, graph(ctx, 'containment').path));
-  const view = listingView(ctx);
+  const view = await listingView(ctx);
   assert.deepEqual(readGraph(view, 'rank'), ['F-1']);
   assert.deepEqual(graphValues(view)('rank'), ['F-1']);
   assert.throws(() => readGraph(view, 'containment'), { code: 'EISDIR' });
@@ -198,12 +209,66 @@ test('a listing view gives the read error of a graph file at the read of that gr
   // The view keeps the error of its one read.
   rmdirSync(join(ctx.backlogDir, graph(ctx, 'containment').path));
   assert.throws(() => readGraph(view, 'containment'), { code: 'EISDIR' });
-  assert.deepEqual(readGraph(listingView(ctx), 'containment'), {});
+  assert.deepEqual(readGraph(await listingView(ctx), 'containment'), {});
   // With faults in the graph configuration, the view is made, and its first graph read throws them.
-  const faulty = listingView(context(`${GRAPHS}\n  - { name: order, engine: rank, nodes: [story] }`));
+  const faulty = await listingView(context(`${GRAPHS}\n  - { name: order, engine: rank, nodes: [story] }`));
   assert.throws(() => graphValues(faulty), { message: /^the graphs of backlog\.yaml have faults:/ });
   assert.throws(() => readGraph(faulty, 'rank'), { message: /^the graphs of backlog\.yaml have faults:/ });
 });
+
+test("a listing view gives the read error of a type's dir at the first lookup of that type, not when it is made (S-2108)", async () => {
+  const ctx = context();
+  // A file in the place of the features' dir: no read of it succeeds.
+  writeFileSync(join(ctx.backlogDir, typeDir(ctx, 'feature')), '');
+  const view = await listingView(ctx);
+  assert.equal(itemDir(view, 'S-1'), null);
+  assert.throws(() => itemDir(view, 'F-1'), { message: /^the dir of type feature, \S+, is not a directory$/ });
+  // The view keeps the error of its one read.
+  rmSync(join(ctx.backlogDir, typeDir(ctx, 'feature')));
+  assert.throws(() => itemDir(view, 'F-1'), { message: /^the dir of type feature, \S+, is not a directory$/ });
+  assert.equal(itemDir(await listingView(ctx), 'F-1'), null);
+});
+
+for (const outcome of ['commit', 'fail']) {
+  test(`a listing view that is made in the middle of a store write of another session waits for the backlog lock: its graph files and directories are of one state, ${outcome === 'commit' ? 'after the commit' : 'before a write that fails and puts its files back'} (S-2108)`, async (t) => {
+    const ctx = engineBacklog();
+    await createItems(ctx, [
+      { type: 'feature', state: OPEN },
+      { type: 'story', state: OPEN },
+    ]);
+    /** What a read over many items joins: the item directories and the value of each graph. */
+    const state = (/** @type {any} */ on) => ({
+      items: listItems(on).map((item) => item.id),
+      graphs: graphs(on).map((g) => readGraph(on, g.name)),
+    });
+    const before = state(ctx);
+    const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+    const paused = join(ctx.backlogDir, '.bl', 'write-paused');
+    const resume = join(ctx.backlogDir, '.bl', 'write-resume');
+    const write = spawnToFiles(process.execPath, [PAUSED_WRITE, ctx.backlogDir, outcome, paused, resume]);
+    await waitUntil(() => existsSync(paused) || undefined, 'the store write to pause');
+    // The write holds the lock, with S-2's directory and one of its two graph files written.
+    const waits = t.mock.method(console, 'error', () => {});
+    const making = listingView(ctx);
+    writeFileSync(resume, '');
+    const view = await making;
+    const { status, stderr } = await write.closed;
+    assert.equal(status, 0, stderr);
+    assert.equal(waits.mock.callCount(), 1, 'the view waited for the lock once');
+    assert.match(waits.mock.calls[0].arguments[0], new RegExp(`${write.child.pid}`));
+    // The view freed the lock before a caller reads any file of an item.
+    assert.equal(holderOf(join(ctx.backlogDir, LOCK_FILE)), null);
+    assert.deepEqual(state(view), state(ctx));
+    if (outcome === 'commit') {
+      assert.deepEqual(state(view).items, ['F-1', 'S-1', 'S-2']);
+      assert.notEqual(git(ctx.backlogDir, 'rev-parse', 'HEAD'), head);
+    } else {
+      assert.deepEqual(state(view), before);
+      assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), head);
+    }
+    assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
+  });
+}
 
 test('graphText gives the canonical form as jsonText, and a value that fails the schema as it is', () => {
   const g = graph(context(), 'containment');
