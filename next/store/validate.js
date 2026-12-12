@@ -23,16 +23,7 @@ import { MARKER as BACKLOG_YAML } from '../config/files.js';
 import { checkGraphs, graphFaults, graphFileText, graphs, parseGraph, checkGraphText } from './graphs.js';
 import { IdError } from './ids.js';
 import { statusReader } from './item-json.js';
-import {
-  backlogText,
-  duplicateDirs,
-  idOf,
-  itemDefinition,
-  itemDirsOf,
-  itemTypes,
-  printedType,
-  typeDir,
-} from './items.js';
+import { backlogText, dirListing, idOf, itemDefinition, itemTypes, printedType, typeDir } from './items.js';
 import { checkItem } from './write.js';
 
 /**
@@ -59,25 +50,30 @@ const unreadable = (item, file, error) => ({
 });
 
 /**
- * Every item directory of the backlog (`itemDirsOf`), each type in
- * `id_prefixes` order, with a `duplicate` finding for each second directory
- * of one id (`duplicateDirs`) and a `read` finding for each type's `dir`
- * that cannot be listed.
+ * Every item directory of the backlog, each type in `id_prefixes` order,
+ * with a `duplicate` finding for each second directory of one id and a
+ * `read` finding for each type's `dir` that cannot be listed. The
+ * directories and the second ones of an id both come from the one read of
+ * each type's `dir` (`dirListing`).
  * @param {StoreContext} ctx
  * @returns {Listing}
  */
 export function listing(ctx) {
   /** @type {Finding[]} */
   const findings = [];
+  /** @type {import('./items.js').DirListing['twice']} */
+  const twice = [];
   const items = itemTypes(ctx).flatMap((type) => {
     try {
-      return itemDirsOf(ctx, type);
+      const read = dirListing(ctx, type);
+      twice.push(...read.twice);
+      return read.items;
     } catch (error) {
       findings.push(unreadable(null, itemDefinition(ctx, type).dir, error));
       return [];
     }
   });
-  for (const { item, message } of duplicateDirs(items)) {
+  for (const { item, message } of twice) {
     findings.push({ item: item.id, file: item.path, rule: 'duplicate', message });
   }
   /** @type {Map<string, Item>} */

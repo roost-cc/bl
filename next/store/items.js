@@ -23,7 +23,7 @@ import { IdError, parseId, printedId } from './ids.js';
  * @typedef {{ backlogDir: string, config: import('../config/load.js').Configuration,
  *   taskLists: Record<string, string[]>,
  *   staged?: ReadonlyMap<string, { base: string|null, text: string }>,
- *   listings?: ReadonlyMap<string, () => { items: Item[], twice: string|undefined }>,
+ *   listings?: ReadonlyMap<string, () => DirListing>,
  *   graphTexts?: ReadonlyMap<string, () => string|null> }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
  *   sections that its flow's `run_task_list` nodes name (F-144 Decision A1, `taskListSections`);
@@ -31,14 +31,16 @@ import { IdError, parseId, printedId } from './ids.js';
  *   commit will give it, which `backlogText` reads in place of the file, and `base`, the file's
  *   text when the view read it (`checkStagedView`);
  *   `listings`, in a listing view only (`listingView` in `graphs.js`, S-2108): type → a function
- *   that gives the item directories of the type's `dir`, as the view read them when it was made
- *   (`itemDirsOf`), and `twice`, the message for the first id that two of them have, if any
- *   (`duplicateDirs`), or throws the error of that read (`dirListings`); and `graphTexts`, in a
+ *   that gives the read of the type's `dir`, as the view made it (`dirListing`), or throws the
+ *   error of that read (`dirListings`); and `graphTexts`, in a
  *   listing view only: the path of each graph file → a function that gives its text when the view
  *   was made, null for no file, or throws the error of that read; every graph read of the view
  *   calls it (`graphFileText`)
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
+ * @typedef {{ items: Item[], twice: Array<{ item: Item, message: string }> }} DirListing
+ *   one read of a type's `dir` (`dirListing`): every item directory, in number order, and each
+ *   one whose id an earlier one has, with the message that names both (`duplicateDirs`)
  */
 
 /**
@@ -205,26 +207,29 @@ export function typeDir(ctx, type) {
  */
 function itemsOf(ctx, type) {
   const { items, twice } = dirListing(ctx, type);
-  if (twice !== undefined) throw new Error(twice);
+  if (twice.length > 0) throw new Error(twice[0].message);
   return items;
 }
 
 /**
- * The one read of a type's `dir`, for every reader of it: its item
- * directories (`readItemDirs`) and `twice`, the message for the first id
- * that two of them have (`duplicateDirs`). A listing view keeps the read of
- * each type (`dirListings`), so a lookup (`itemsOf`) and a validation pass
- * (`itemDirsOf`) on one view share it.
+ * The one read of a type's `dir`, for every reader of it: every directory
+ * whose name reads as an id of the type, in number order (`readItemDirs`),
+ * and `twice`, each one whose id an earlier one has (`duplicateDirs`). So
+ * the directories of one read are searched for two of one id once: a lookup
+ * throws the first (`itemsOf`), and `bl-validate` reports each one
+ * (`listing` in `validate.js`, F-145). A `dir` that does not exist yet
+ * holds none. A listing view keeps the read of each type (`dirListings`), so
+ * a lookup and a validation pass on one view share it.
  *
  * @param {StoreContext} ctx
  * @param {string} type
- * @returns {{ items: Item[], twice: string|undefined }}
+ * @returns {DirListing}
  */
-function dirListing(ctx, type) {
+export function dirListing(ctx, type) {
   const kept = ctx.listings?.get(type);
   if (kept !== undefined) return kept();
   const items = readItemDirs(ctx, type);
-  return { items, twice: duplicateDirs(items)[0]?.message };
+  return { items, twice: duplicateDirs(items) };
 }
 
 /**
@@ -252,20 +257,19 @@ export function keptRead(read) {
  * `graphs.js`): type → its kept read (`keptRead` of `dirListing`).
  *
  * @param {StoreContext} ctx
- * @returns {Map<string, () => { items: Item[], twice: string|undefined }>}
+ * @returns {Map<string, () => DirListing>}
  */
 export const dirListings = (ctx) =>
   new Map(itemTypes(ctx).map((type) => [type, keptRead(() => dirListing(ctx, type))]));
 
 /**
  * Each directory in `items` whose id an earlier one has, with the message
- * that names both. `bl-validate` reports each one (F-145); a read throws the
- * first (`itemsOf`).
+ * that names both: the `twice` of a read of a type's `dir` (`dirListing`).
  *
  * @param {Item[]} items
  * @returns {Array<{ item: Item, message: string }>}
  */
-export function duplicateDirs(items) {
+function duplicateDirs(items) {
   /** @type {Map<string, Item>} */
   const first = new Map();
   return items.flatMap((item) => {
@@ -279,19 +283,8 @@ export function duplicateDirs(items) {
 }
 
 /**
- * Every directory of a type's `dir` whose name reads as an id of the type, in
- * number order, two directories for one id included. A `dir` that does not
- * exist yet holds none. A listing view answers from its one read of the
- * `dir` (`dirListing`).
- *
- * @param {StoreContext} ctx
- * @param {string} type
- * @returns {Item[]}
- */
-export const itemDirsOf = (ctx, type) => dirListing(ctx, type).items;
-
-/**
- * `itemDirsOf`, as one `readdir` of the type's `dir` gives it.
+ * The item directories of a type, two for one id included, as one `readdir`
+ * of the type's `dir` gives them.
  *
  * @param {StoreContext} ctx
  * @param {string} type

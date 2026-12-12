@@ -9,8 +9,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { createItems, engineBacklog, setGraph, WITH_RANK, withItemDefinition } from '../test/helpers/engine-backlog.js';
+import { listingView } from './graphs.js';
 import { itemDir } from './items.js';
-import { backlogFindings, graphFindings, itemFindings } from './validate.js';
+import { backlogFindings, graphFindings, itemFindings, listing } from './validate.js';
 import { storeWrite } from './write.js';
 
 /**
@@ -58,6 +59,22 @@ test('a backlog that passes every check has no finding in any pass', async () =>
   assert.deepEqual(backlogFindings(ctx), []);
   assert.deepEqual(graphFindings(ctx), []);
   assert.deepEqual(itemFindings(ctx, ['F-1', 'F-2', 'S-1', 'S-2', 'S-3']), []);
+});
+
+test("a pass takes the second directories of an id from the one read of each type's dir, and searches for none itself (S-2108)", async () => {
+  const ctx = await backlog();
+  const view = await listingView(ctx);
+  assert.deepEqual(listing(view).findings, []);
+  // The view's read of the stories' dir, with an answer that only this read holds: a pass that
+  // searched the directories again would not give it.
+  const read = /** @type {any} */ (view).listings.get('story')();
+  const twice = [{ item: read.items[0], message: 'from the one read' }];
+  const marked = { ...view, listings: new Map([...view.listings, ['story', () => ({ ...read, twice })]]) };
+  assert.deepEqual(listing(marked).findings, [
+    { item: 'S-1', file: read.items[0].path, rule: 'duplicate', message: 'from the one read' },
+  ]);
+  // A lookup throws the first one of the same read.
+  assert.throws(() => itemDir(marked, 'S-1'), { message: 'from the one read' });
 });
 
 test('backlogFindings gives one finding for a broken item file, a log line that names a deleted item, an untouched graph entry and an open child of a closed parent', async () => {
