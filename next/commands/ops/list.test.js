@@ -636,7 +636,7 @@ test('bl-next list --where or --sort that does not compile exits 1 with one line
   }
 });
 
-test('bl-next list gives the error of a wrong --grep, --where, --sort or --type with no wait for the backlog lock, while another process holds it (S-2108)', async () => {
+test('bl-next list gives the error of a wrong --grep, --where, --sort or --type, and of an --id, --under or --tree text that is no item id, with no wait for the backlog lock, while another process holds it (S-2108)', async () => {
   const ctx = utopBacklog({ commands: COMMANDS });
   await createItems(ctx, [{ type: 'story', state: OPEN }]);
   const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));

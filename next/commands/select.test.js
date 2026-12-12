@@ -124,7 +124,7 @@ test('selectRecords checks --type, --under and --where before it reads any recor
   await assert.rejects(selectRecords(ctx, { where: 'id ==', gates: false }), { message: /^--where: / });
 });
 
-test('selectRecords gives the error of a wrong --grep, --where or --type with no wait for the backlog lock, while another process holds it (S-2108)', async () => {
+test('selectRecords gives the error of a wrong --grep, --where or --type, and of an id text that is no item id, with no wait for the backlog lock, while another process holds it (S-2108)', async () => {
   const ctx = await backlog();
   const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
   try {
