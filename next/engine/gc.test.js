@@ -24,7 +24,7 @@ import { STAGING_DIR, itemStagingName } from '../lib/staging.js';
 import { ATTRIBUTES, STATE } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
-import { typeDirReads, typeDirs } from '../test/helpers/dir-reads.js';
+import { replaceBuiltin, typeDirReads, typeDirs } from '../test/helpers/dir-reads.js';
 import { git } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
@@ -77,6 +77,46 @@ const left = (/** @type {{ session: string, events: string, worktree: string, di
 
 /** The directory of the item `id`, as an absolute path. */
 const dirOf = (/** @type {any} */ b, /** @type {string} */ id) => join(b.ctx.backlogDir, itemDir(b.ctx, id).path);
+
+/** Write `text` as the `state.json` of the item `id`. */
+const writeState = (/** @type {any} */ b, /** @type {string} */ id, /** @type {string} */ text) =>
+  writeFileSync(join(dirOf(b, id), STATE), text);
+
+/** The text of the `state.json` of an open item. */
+const OPEN_STATE = `${JSON.stringify({ status: 'draft', run: 'idle' })}\n`;
+
+/**
+ * The `removed` records of the item's paths, in the order in which the sweep removes them, as
+ * `[item_id, path, action]`.
+ */
+const removed = (/** @type {{ id: string, session: string, events: string, worktree: string }} */ item) =>
+  [item.session, item.events, item.worktree].map((path) => [item.id, path, 'removed']);
+
+/**
+ * A change that makes a read of the sweep fail for the item `id`, or changes what the read gives.
+ * It gives the test `t` the step that undoes the change, when the end of the test needs one.
+ * @typedef {(t: import('node:test').TestContext, b: any, id: string) => void} Change
+ */
+
+/** Make the item's lock at `lockPath` one that cannot be read. */
+const unreadableLock =
+  (/** @type {(backlogDir: string, id: string) => string} */ lockPath) => /** @type {Change} */ (t, b, id) => {
+    const path = lockPath(b.ctx.backlogDir, id);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '');
+    chmodSync(path, 0o000);
+    t.after(() => chmodSync(path, 0o600));
+  };
+
+/**
+ * Each `state.json` that the sweep cannot read: what it is, the change that makes it, and the error.
+ * @type {Array<[string, Change, RegExp]>}
+ */
+const STATE_FAULTS = [
+  ['does not parse', (_t, b, id) => writeState(b, id, '<<<<<<< conflict\n'), /state\.json: json: /],
+  ['is not there', (_t, b, id) => unlinkSync(join(dirOf(b, id), STATE)), /state\.json is not there/],
+  ['has the wrong shape', (_t, b, id) => writeState(b, id, '[]\n'), /state\.json: /],
+];
 
 /** The commit and the status of the backlog repo. */
 const backlogState = (/** @type {{ backlogDir: string }} */ ctx) => [
@@ -253,35 +293,69 @@ for (const [lockName, lockPath] of /** @type {const} */ ([
 
 // Each read that decides the sweep, failing for the second closed item: the sweep throws before
 // it removes the first item's paths.
-for (const [what, breakRead] of /** @type {const} */ ([
+for (const [what, breakRead, reason] of /** @type {Array<[string, Change, RegExp]>} */ ([
+  ...STATE_FAULTS.map(([what, change, reason]) => [`whose state.json ${what}`, change, reason]),
+  ['whose item lock cannot be read', unreadableLock(itemLockPath), /EACCES/],
+  ['whose session lock cannot be read', unreadableLock(sessionLockPath), /EACCES/],
   [
-    'whose state.json does not parse',
-    (/** @type {any} */ b, /** @type {string} */ id) => writeFileSync(join(dirOf(b, id), STATE), '<<<<<<< conflict\n'),
-  ],
-  [
-    'whose item lock cannot be read',
-    (/** @type {any} */ b, /** @type {string} */ id) => {
-      const path = itemLockPath(b.ctx.backlogDir, id);
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, '');
-      chmodSync(path, 0o000);
+    'whose type directory cannot be read',
+    (t, b, id) => {
+      const dir = dirname(dirOf(b, id));
+      chmodSync(dir, 0o300);
+      t.after(() => chmodSync(dir, 0o700));
     },
+    /EACCES/,
   ],
   [
     'whose staging entries cannot be listed',
-    (/** @type {any} */ b) => chmodSync(join(b.ctx.backlogDir, STAGING_DIR), 0o300),
+    (t, b) => {
+      const staging = join(b.ctx.backlogDir, STAGING_DIR);
+      chmodSync(staging, 0o300);
+      t.after(() => chmodSync(staging, 0o700));
+    },
+    /EACCES/,
+  ],
+  [
+    // The read for the first closed item succeeds: the sweep must not remove that item's paths yet.
+    'whose staging entries cannot be listed, after the read for the first item,',
+    (t, b) => {
+      const staging = join(b.ctx.backlogDir, STAGING_DIR);
+      let reads = 0;
+      replaceBuiltin(t, fs, 'readdirSync', (readdir, path, ...rest) => {
+        if (String(path) === staging && ++reads === 2) throw new Error('the second read of .bl/tmp/');
+        return readdir(path, ...rest);
+      });
+    },
+    /: the second read of \.bl\/tmp\/$/,
+  ],
+  [
+    // The backlog has one repo, so the second read of `worktrees` is for the second item's context.
+    'whose repo context cannot be made',
+    (_t, b) => {
+      const { config } = b.ctx;
+      let reads = 0;
+      const scope = (/** @type {any[]} */ ...args) => {
+        const values = config.scope(...args);
+        return Object.create(values, {
+          worktrees: {
+            get() {
+              if (++reads === 2) throw new Error('the second read of worktrees');
+              return values.worktrees;
+            },
+          },
+        });
+      };
+      b.ctx = { ...b.ctx, config: { ...config, scope } };
+    },
+    /: the second read of worktrees$/,
   ],
 ])) {
-  test(`an item ${what} stops the sweep before it removes anything`, async () => {
+  test(`an item ${what} stops the sweep before it removes anything`, async (t) => {
     const b = await sweepBacklog();
     const { closed, open } = b;
     await supersede(b, open.id);
-    breakRead(b, open.id);
-    try {
-      assert.throws(() => sweep(b.ctx, { dryRun: false }));
-    } finally {
-      chmodSync(join(b.ctx.backlogDir, STAGING_DIR), 0o700);
-    }
+    breakRead(t, b, open.id);
+    assert.throws(() => sweep(b.ctx, { dryRun: false }), reason);
     assert.deepEqual(left(closed), [true, true, true, true]);
     assert.deepEqual(left(open), [true, true, true, true]);
   });
@@ -296,11 +370,7 @@ test('the sweep builds no record: it sweeps a closed item whose attributes.json 
   }
   assert.deepEqual(
     sweep(b.ctx, { dryRun: false }).map(({ item_id, path, action }) => [item_id, path, action]),
-    [
-      [closed.id, closed.session, 'removed'],
-      [closed.id, closed.events, 'removed'],
-      [closed.id, closed.worktree, 'removed'],
-    ],
+    removed(closed),
   );
   assert.deepEqual(left(closed), [false, false, false, false]);
   assert.deepEqual(left(open), [true, true, true, true]);
@@ -313,81 +383,46 @@ test("the sweep reads each type's directory once, however many closed items it s
   const records = sweep(b.ctx, { dryRun: false });
   assert.deepEqual(dirReads(), typeDirs(b.ctx));
   assert.deepEqual(
-    records.map(({ item_id, action }) => [item_id, action]),
-    [b.closed.id, b.open.id].flatMap((id) => Array.from({ length: 3 }, () => [id, 'removed'])),
+    records.map(({ item_id, path, action }) => [item_id, path, action]),
+    [...removed(b.closed), ...removed(b.open)],
   );
 });
 
 // During the removals of the first closed item, a process takes the second one (by its item lock or
-// its session lock), a flow reopens it, or its item lock or its `state.json` becomes one that cannot
-// be read. The sweep reads the second item's holder and `state.json` again before its removals: it
-// keeps the item with one record, gives it no record because it is open, or gives one failed record.
+// its session lock), a flow reopens it, its item lock or its `state.json` becomes one that cannot
+// be read, or its directory is no longer there. The sweep reads the second
+// item's holder and `state.json` again before its removals: it keeps the item with one record, gives
+// it no record because it is open, or gives one failed record.
 const HELD = [['kept', new RegExp(`^held by process ${process.pid}$`)]];
-for (const [what, take, expected] of /** @type {const} */ ([
-  [
-    'whose item lock a process takes',
-    (/** @type {any} */ b, /** @type {string} */ id) => holdLock(itemLockPath(b.ctx.backlogDir, id)),
-    HELD,
-  ],
-  [
-    'whose session lock a process takes',
-    (/** @type {any} */ b, /** @type {string} */ id) => holdLock(sessionLockPath(b.ctx.backlogDir, id)),
-    HELD,
-  ],
-  [
-    'that a flow reopens',
-    (/** @type {any} */ b, /** @type {string} */ id) => {
-      const path = join(dirOf(b, id), STATE);
-      writeFileSync(path, `${JSON.stringify({ status: 'draft', run: 'idle' })}\n`);
-      return { release: () => {} };
-    },
-    [],
-  ],
-  [
-    'whose item lock becomes unreadable',
-    (/** @type {any} */ b, /** @type {string} */ id) => {
-      const path = itemLockPath(b.ctx.backlogDir, id);
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, '');
-      chmodSync(path, 0o000);
-      return { release: () => chmodSync(path, 0o600) };
-    },
-    [['failed', /EACCES/]],
-  ],
-  [
-    'whose state.json is removed',
-    (/** @type {any} */ b, /** @type {string} */ id) => {
-      unlinkSync(join(dirOf(b, id), STATE));
-      return { release: () => {} };
-    },
-    [['failed', /state\.json is not there/]],
-  ],
+/** Hold the item's lock at `lockPath` from this process. */
+const heldLock =
+  (/** @type {(backlogDir: string, id: string) => string} */ lockPath) => /** @type {Change} */ (t, b, id) => {
+    const lock = holdLock(lockPath(b.ctx.backlogDir, id));
+    t.after(() => lock.release());
+  };
+for (const [what, take, expected] of /** @type {Array<[string, Change, Array<[string, RegExp]>]>} */ ([
+  ['whose item lock a process takes', heldLock(itemLockPath), HELD],
+  ['whose session lock a process takes', heldLock(sessionLockPath), HELD],
+  ['that a flow reopens', (_t, b, id) => writeState(b, id, OPEN_STATE), []],
+  ['whose item lock becomes unreadable', unreadableLock(itemLockPath), [['failed', /EACCES/]]],
+  ...STATE_FAULTS.map(([what, change, reason]) => [`whose state.json ${what}`, change, [['failed', reason]]]),
   [
     'whose directory is renamed',
-    (/** @type {any} */ b, /** @type {string} */ id) => {
-      renameSync(dirOf(b, id), `${dirOf(b, id)}-renamed`);
-      return { release: () => {} };
-    },
+    (_t, b, id) => renameSync(dirOf(b, id), `${dirOf(b, id)}-renamed`),
     [['failed', /state\.json is not there/]],
   ],
-  [
-    'whose state.json no longer parses',
-    (/** @type {any} */ b, /** @type {string} */ id) => {
-      writeFileSync(join(dirOf(b, id), STATE), '<<<<<<< conflict\n');
-      return { release: () => {} };
-    },
-    [['failed', /state\.json: json: /]],
-  ],
 ])) {
-  test(`an item ${what} during the sweep keeps its paths, and the earlier removals keep their records`, async () => {
+  test(`an item ${what} during the sweep keeps its paths, and the earlier removals keep their records`, async (t) => {
     const b = await sweepBacklog();
     const { closed, open } = b;
     await supersede(b, open.id);
     const rm = fs.rmSync;
-    /** @type {{ release: () => void } | null} */
-    let taken = null;
+    let taken = false;
     mock.method(fs, 'rmSync', (/** @type {string} */ path, /** @type {any} */ options) => {
-      taken ??= take(b, open.id);
+      if (!taken) {
+        taken = true;
+        take(t, b, open.id);
+      }
       return rm(path, options);
     });
     syncBuiltinESMExports();
@@ -397,16 +432,11 @@ for (const [what, take, expected] of /** @type {const} */ ([
     } finally {
       mock.restoreAll();
       syncBuiltinESMExports();
-      taken?.release();
     }
     assert.ok(taken, 'the first item had a removal');
     assert.deepEqual(
       records.slice(0, 3).map(({ item_id, path, action }) => [item_id, path, action]),
-      [
-        [closed.id, closed.session, 'removed'],
-        [closed.id, closed.events, 'removed'],
-        [closed.id, closed.worktree, 'removed'],
-      ],
+      removed(closed),
     );
     const rest = records.slice(3);
     assert.deepEqual(
