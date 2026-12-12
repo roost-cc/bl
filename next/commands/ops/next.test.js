@@ -204,10 +204,6 @@ test("bl-next next reads each type's dir once, with and without --after (S-2108)
   assert.deepEqual(dirReads(), dirs, '--after');
 });
 
-// ---------------------------------------------------------------------------
-// bl-next as a process: a next line and a fixture template view
-// ---------------------------------------------------------------------------
-
 test('bl-next next, to find the open units, builds no record of a closed item or of an item that is no work unit (S-2108)', async () => {
   const ctx = await backlog([...stories(2), { type: 'story', state: DONE }, { type: 'task', state: OPEN }]);
   await setGraph(ctx, 'rank', ['S-2', 'S-1']);
@@ -218,6 +214,10 @@ test('bl-next next, to find the open units, builds no record of a closed item or
   writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'S-1').path, 'attributes.json'), '{');
   await assert.rejects(picks(ctx), { message: /^stories\/[^/]+\/attributes\.json: json/ });
 });
+
+// ---------------------------------------------------------------------------
+// bl-next as a process: a next line and a fixture template view
+// ---------------------------------------------------------------------------
 
 const VIEWS = `next:
   records_template: "{{#records}}{{#skipped}}{{rank}}. {{item_id}}  {{title}}  skipped: {{skipped}}\\n{{/skipped}}{{^skipped}}Next: {{item_id}}  {{title}}\\n{{/skipped}}{{/records}}"
