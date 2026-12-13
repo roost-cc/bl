@@ -527,6 +527,41 @@ for (const [what, take, expected] of /** @type {Array<[string, Change, Array<[st
   });
 }
 
+test('a second directory for the id of a closed item, made during the sweep, goes unseen: the item keeps its removals (S-2109, Decision 3)', async (t) => {
+  const b = await sweepBacklog();
+  const { closed, open } = b;
+  await supersede(b, open.id);
+  const records = sweepChanged(
+    t,
+    b,
+    (_t, _b, id) => {
+      const dir = dirOf(b, id);
+      cpSync(dir, `${dir}-second`, { recursive: true });
+      writeFileSync(join(`${dir}-second`, STATE), b.openState);
+    },
+    open.id,
+  );
+  assert.deepEqual(
+    records.map(({ item_id, path, action }) => [item_id, path, action]),
+    [...removed(closed), ...removed(open)],
+  );
+});
+
+test('an item lock that cannot be read, of an open item with an active run, does not stop the sweep (S-2109, Decision 2)', async (t) => {
+  const b = await sweepBacklog();
+  const { closed, open } = b;
+  await storeWrite(b.ctx, { message: 'chore: an active run' }, (w) => {
+    w.state(open.id, { ...JSON.parse(b.openState), run: 'active: review' });
+    return [];
+  });
+  unreadableLock(itemLockPath)(t, b, open.id);
+  assert.deepEqual(
+    sweep(b.ctx, { dryRun: false }).map(({ item_id, path, action }) => [item_id, path, action]),
+    removed(closed),
+  );
+  assert.deepEqual(left(open), [true, true, true, true]);
+});
+
 test('a removal that fails gives a failed record, and the sweep goes on', async () => {
   const b = await sweepBacklog();
   const { closed } = b;
