@@ -7,6 +7,9 @@
  * `sweep(ctx, { dryRun })` goes through every closed item (`itemClosed`, D-767).
  * It reads "closed" from the item's `state.json` and builds no record (S-2109):
  * no other file of the item is read, so none of them can stop the sweep.
+ * The sweep reads the item lock and the session lock of closed items only: an
+ * item lock of an open item that cannot be opened does not stop the sweep
+ * (S-2109, Decision 2).
  *
  * 1. An item that a live process holds (`liveHolder`: its item lock, or its
  *    session lock that a live `bl resume` holds) gets one `kept` record,
