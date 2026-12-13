@@ -18,8 +18,7 @@
  *    before the item's own removals, because a process may take the item
  *    during the sweep. Then it reads the item's `state.json` again: an item that
  *    a flow reopened during the sweep is open, and gets no record. If one of
- *    these second reads throws, or the item's path is no longer a directory
- *    (a link, for example), the item gets one `failed` record, and the
+ *    these second reads throws, the item gets one `failed` record, and the
  *    sweep goes on with the next item. An entry in `.bl/tmp/` made after the
  *    first reads stays until the next sweep.
  * 2. It removes each of the item's entries in `.bl/tmp/` (`itemStagingEntries`,
@@ -45,6 +44,12 @@
  * type's directory, each item's `state.json`, and each closed item's holder,
  * entries and repo contexts) all run before the first removal, so a read that
  * throws stops the sweep with nothing removed.
+ *
+ * The sweep reads each type's directory once (`listItems`). Before each read
+ * of an item's `state.json`, the first and the second, it checks that the
+ * item's path is still an item directory (`checkListed`): its type's directory
+ * is inside the backlog and can be read, and the path is a directory, not a
+ * link, a file or nothing. A check that fails is an error of that read.
  */
 
 import { lstatSync, readdirSync, rmSync } from 'fs';
@@ -53,7 +58,7 @@ import { liveHolder } from '../lib/lock.js';
 import { STAGING_DIR, itemStagingEntries } from '../lib/staging.js';
 import { worktreeChanges } from '../lib/worktree.js';
 import { gitIn, isWorktree, removeIfEmpty, repoContext } from '../steps/worktrees.js';
-import { branchOf, listItems } from '../store/items.js';
+import { branchOf, checkListed, listItems } from '../store/items.js';
 import { itemClosed } from './conditions.js';
 
 /**
@@ -104,7 +109,12 @@ export function sweep(ctx, { dryRun }) {
   // Every read that may throw runs here, before the first removal: an error stops the sweep with
   // nothing removed, so no removal goes without its record (D6 step 1).
   const closed = listItems(ctx)
-    .filter((item) => itemClosed(ctx, item))
+    .filter((item) => {
+      // The read of the type's directory took directories only: check that the item's path is
+      // still one before each read of its `state.json`, so that no read goes through a link.
+      checkListed(ctx, item);
+      return itemClosed(ctx, item);
+    })
     .map((item) => {
       const holder = liveHolder(ctx.backlogDir, item.id);
       const free = holder === null;
@@ -123,10 +133,7 @@ export function sweep(ctx, { dryRun }) {
       // A process may take or reopen the item after the reads above: read its holder, then its
       // `state.json`, again just before its removals.
       holder = earlyHolder ?? liveHolder(ctx.backlogDir, id);
-      // The read of the type's directory took directories only: a link or a file that now has
-      // the item's path is not the item, whatever `state.json` it leads to.
-      const now = holder === null ? lstatSync(join(ctx.backlogDir, item.path), { throwIfNoEntry: false }) : undefined;
-      if (now !== undefined && !now.isDirectory()) throw new Error(`${item.path} is no longer a directory`);
+      if (holder === null) checkListed(ctx, item);
       reopened = holder === null && !itemClosed(ctx, item);
     } catch (error) {
       records.push({
