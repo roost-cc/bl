@@ -12,7 +12,7 @@
  * item's branch is its directory name, lowercased (`branchOf`, F-143 D2).
  */
 
-import { existsSync, lstatSync, readFileSync, readdirSync } from 'fs';
+import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync } from 'fs';
 import { basename, join, sep } from 'path';
 import { attribute } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
@@ -308,6 +308,23 @@ function readItemDirs(ctx, type) {
       return id === null ? [] : [{ ...id, path: `${dir}/${entry.name}` }];
     })
     .sort((a, b) => a.number - b.number);
+}
+
+/**
+ * Throw unless the path of the listed item `item` is still what a read of
+ * its type's `dir` takes for an item (`readItemDirs`): the `dir` is inside
+ * the backlog (`typeDir`) and can be read, and the path is a directory, not a
+ * link, a file or nothing. For a caller that keeps an `Item` of `listItems`
+ * and acts on it without a new read of the `dir` (the sweep of `bl gc`,
+ * S-2109). It does not look for a second directory of the item's id.
+ *
+ * @param {StoreContext} ctx
+ * @param {Item} item
+ */
+export function checkListed(ctx, item) {
+  accessSync(join(ctx.backlogDir, typeDir(ctx, item.type)), constants.R_OK);
+  if (!lstatSync(join(ctx.backlogDir, item.path), { throwIfNoEntry: false })?.isDirectory())
+    throw new Error(`${item.path} is no longer a directory`);
 }
 
 /**
