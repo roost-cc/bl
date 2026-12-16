@@ -27,7 +27,7 @@ import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { blNextEnv, MOCHA, utopBacklog } from '../test/helpers/utop-backlog.js';
 import { withRecorder } from '../lib/command-history.js';
-import { itemHistory, itemLogs, readHistory } from '../store/history.js';
+import { commandLines, itemHistory, itemLogs, readHistory } from '../store/history.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { TMUX_TIMEOUT_MS } from './tab-title.js';
@@ -498,7 +498,7 @@ test('bl-next run <id> records its git add and git update-ref in the command his
   });
   assert.equal(stderr, '');
   assert.equal(status, 0);
-  const lines = readHistory(ctx.backlogDir);
+  const lines = commandLines(ctx.backlogDir);
   const gitForms = new Set(lines.filter((l) => l.argv[0] === 'git').map((l) => l.argv[1]));
   assert.ok(gitForms.has('add') && gitForms.has('update-ref'), JSON.stringify([...gitForms]));
   for (const read of ['rev-parse', 'ls-files', 'status', 'log', 'cat-file']) assert.ok(!gitForms.has(read), read);
@@ -592,7 +592,7 @@ test('bl-next history <id> --commands with the uTop history view prints a line p
   );
   const item = itemDir(ctx, id);
   const [created] = itemLogs(ctx, [item]).get(id) ?? [];
-  const lines = readHistory(ctx.backlogDir).filter(({ items }) => items?.includes(id));
+  const lines = commandLines(ctx.backlogDir).filter(({ items }) => items?.includes(id));
   assert.ok(lines.some(({ argv }) => argv[0] === 'git' && argv[1] === 'update-ref'));
   const { status, stdout, stderr } = await blNextIn(dirname(ctx.backlogDir), {
     bin: WITH_UTOP_STEPS,

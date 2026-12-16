@@ -10,8 +10,17 @@ import fs, { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync
 import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
 import { spawnFiles, spawnSyncFiles } from './child-stdio.js';
-import { historyFiles, recorded, recordingFor, withRecorder } from './command-history.js';
-import { readHistory } from '../test/helpers/recording.js';
+import {
+  historyFiles,
+  historyRecord,
+  inBox,
+  outsideBox,
+  progress,
+  recorded,
+  recordingFor,
+  withRecorder,
+} from './command-history.js';
+import { commandLines, readHistory } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
 const BL = ['bl', 'run', 'F-1'];
@@ -26,11 +35,14 @@ function backlog(keepDays = 14) {
 
 const modeOf = (path) => statSync(path).mode & 0o777;
 const ok = () => ({ pid: 1, status: 0, signal: null });
-const dayLines = (root, day) =>
+/** Every record of a day file, in file order. */
+const dayRecords = (root, day) =>
   readFileSync(join(root, `${day}.jsonl`), 'utf8')
     .trim()
     .split('\n')
     .map((l) => JSON.parse(l));
+/** The end lines of a day file: the records with no `kind`. */
+const dayLines = (root, day) => dayRecords(root, day).filter((l) => !('kind' in l));
 
 test('outside withRecorder, recorded calls spawn(undefined) and writes nothing', () => {
   const { backlogDir } = backlog();
@@ -251,16 +263,23 @@ test('recorded_short_append_keeps_readable_history: after each failed append, th
     });
     syncBuiltinESMExports();
   };
-  const isLine = (_fd, buffer) => String(buffer).startsWith('{');
+  // The command's end line; its start record, appended before it, starts with `{"kind"`.
+  const isLine = (_fd, buffer) => String(buffer).startsWith('{"id"');
+  /** `when` that holds at the second call for which `pred` holds: the first is the start record's. */
+  const second = (pred) => {
+    let n = 0;
+    return (...args) => pred(...args) && ++n === 2;
+  };
   /** Write the first half of `buffer`, as a write that ran out of space does. */
   const half = (real, fd, buffer) => real(fd, buffer, 0, buffer.length >> 1);
   /**
-   * [name, how the first append fails, the lines that read]. A part of a line
-   * stays, and the second line joins it: both are lost, and the third reads
-   * (F-225 S-2074 Decision A1).
+   * [name, how the first end line's append fails, the end lines that read,
+   * whether a torn line stays]. A part of a line stays, and the next record,
+   * the second command's start record, joins it: both are lost, and the second
+   * end line reads (F-225 S-2074 Decision A1).
    */
   const CASES = [
-    ['a short append', () => breakOnce('writeSync', isLine, half), ['third']],
+    ['a short append', () => breakOnce('writeSync', isLine, half), ['second', 'third'], true],
     [
       'an append that writes bytes then throws',
       () =>
@@ -268,7 +287,8 @@ test('recorded_short_append_keeps_readable_history: after each failed append, th
           half(real, ...args);
           throw ENOSPC();
         }),
-      ['third'],
+      ['second', 'third'],
+      true,
     ],
     [
       'an append that throws',
@@ -277,50 +297,54 @@ test('recorded_short_append_keeps_readable_history: after each failed append, th
           throw ENOSPC();
         }),
       ['second', 'third'],
+      false,
     ],
     [
       'the open of the day file fails',
       () =>
         breakOnce(
           'openSync',
-          (path) => String(path).endsWith('.jsonl'),
+          second((path) => String(path).endsWith('.jsonl')),
           () => {
             throw Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' });
           },
         ),
       ['second', 'third'],
+      false,
     ],
     [
       'the mode change of the day file fails',
       () =>
         breakOnce(
           'fchmodSync',
-          () => true,
+          second(() => true),
           () => {
             throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
           },
         ),
       ['second', 'third'],
+      false,
     ],
     [
       'the close of the day file fails',
       () =>
         breakOnce(
           'closeSync',
-          () => true,
+          second(() => true),
           (real, fd) => {
             real(fd);
             throw Object.assign(new Error('EIO: i/o error, close'), { code: 'EIO' });
           },
         ),
       ['first', 'second', 'third'],
+      false,
     ],
   ];
   t.afterEach(() => {
     t.mock.restoreAll();
     syncBuiltinESMExports();
   });
-  for (const [name, breakAppend, read] of CASES) {
+  for (const [name, breakAppend, read, torn] of CASES) {
     await t.test(name, () => {
       const { backlogDir, recorder, root } = backlog();
       // A fresh stamp: no sweep runs, so the first file call of a record is the day file's.
@@ -339,10 +363,9 @@ test('recorded_short_append_keeps_readable_history: after each failed append, th
       });
       assert.ok(stderr.some((line) => line.startsWith('bl: the command history has no line for ')));
       assert.deepEqual(
-        readHistory(backlogDir).map((line) => line.argv[0]),
+        commandLines(backlogDir).map((line) => line.argv[0]),
         read,
       );
-      const torn = read.length === 1;
       assert.equal(
         stderr.some((line) => line.endsWith(': skipped 1 line that is not JSON\n')),
         torn,
@@ -407,7 +430,7 @@ test('readHistory_accepts_recorded_line_after_clock_step_back: each line recorde
     now = T;
     const { backlogDir, recorder } = backlog();
     await withRecorder(recorder, () => recordingFor(['F-1'], () => recorded(argv, cwd, spawn)));
-    const [line, ...rest] = readHistory(backlogDir);
+    const [line, ...rest] = commandLines(backlogDir);
     assert.deepEqual(rest, [], name);
     assert.deepEqual([line.argv, line.exit, line.signal], want, name);
     assert.ok(Number.isInteger(line.ms) && line.ms >= 0, name);
@@ -542,6 +565,196 @@ test('the sweep runs once per withRecorder, and leaves files it does not know', 
   });
   assert.ok(existsSync(join(root, '2026-11-01.jsonl')));
   assert.ok(existsSync(join(root, 'notes.txt')));
+});
+
+/** The one day of `root`'s history. */
+const onlyDay = (root) =>
+  readdirSync(root)
+    .find((n) => n.endsWith('.jsonl'))
+    .slice(0, 10);
+
+const BOX = { run: '2026-11-13T22:41:07.000Z-48211-00', item: 'S-1', box: 'merge_unit/merge' };
+
+test('recorded_writes_start_before_child: the child finds its own start record in the day file, sync and async', async () => {
+  const opts = (base) => ({ encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], keep: base });
+  for (const [name, start] of [
+    ['sync', (file, base) => spawnSyncFiles('cat', [file], opts(base))],
+    ['async', (file, base) => spawnFiles('cat', [file], opts(base))],
+  ]) {
+    const { recorder, root } = backlog();
+    const r = await withRecorder(recorder, () =>
+      recorded(['cat', 'day'], '/work', (base) => {
+        const id = base.split('/').pop();
+        return start(join(root, `${id.slice(0, 10)}.jsonl`), base);
+      }),
+    );
+    const [line] = dayLines(root, onlyDay(root));
+    const seen = r.stdout
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+    assert.deepEqual(
+      seen,
+      [{ kind: 'command_start', at: line.id.slice(0, 24), id: line.id, cwd: '/work', argv: ['cat', 'day'] }],
+      name,
+    );
+  }
+});
+
+test('recorded writes a start record with the id of its end line, and the end line as before', () => {
+  const { recorder, root } = backlog();
+  withRecorder(recorder, () => recordingFor(['S-1'], () => recorded(['git', 7], '/w', ok)));
+  const [start, end, ...rest] = dayRecords(root, onlyDay(root));
+  assert.deepEqual(rest, []);
+  assert.deepEqual(Object.keys(start), ['kind', 'at', 'id', 'cwd', 'argv']);
+  assert.deepEqual([start.kind, start.id, start.cwd, start.argv], ['command_start', end.id, '/w', ['git', '7']]);
+  assert.deepEqual(Object.keys(end), ['id', 'bl', 'cwd', 'argv', 'exit', 'signal', 'ms', 'items']);
+});
+
+test('inBox and outsideBox set the box of a start record, nested in each order; the end line has no box', () => {
+  const OTHER = { run: '2026-11-13T22:41:08.000Z-48211-00', item: 'S-2', box: 'deliver/test' };
+  const { recorder, root } = backlog();
+  withRecorder(recorder, () => {
+    recorded(['none'], '/', ok);
+    inBox(BOX, () => {
+      recorded(['box'], '/', ok);
+      recordingFor(['F-1'], () => recorded(['box-items'], '/', ok));
+      outsideBox(() => {
+        recorded(['outside'], '/', ok);
+        inBox(OTHER, () => recorded(['outside-in'], '/', ok));
+      });
+      inBox(OTHER, () => recorded(['inner'], '/', ok));
+      recorded(['back'], '/', ok);
+    });
+    recordingFor(['F-2'], () => inBox(BOX, () => recorded(['items-box'], '/', ok)));
+    outsideBox(() => recorded(['outside-none'], '/', ok));
+  });
+  const records = dayRecords(root, onlyDay(root));
+  const starts = records.filter((r) => r.kind === 'command_start');
+  const boxOf = ({ run, item, box }) => (run === undefined ? null : { run, item, box });
+  assert.deepEqual(
+    starts.map((r) => [r.argv[0], boxOf(r)]),
+    [
+      ['none', null],
+      ['box', BOX],
+      ['box-items', BOX],
+      ['outside', null],
+      ['outside-in', OTHER],
+      ['inner', OTHER],
+      ['back', BOX],
+      ['items-box', BOX],
+      ['outside-none', null],
+    ],
+  );
+  for (const r of starts.filter((s) => s.run === undefined)) assert.ok(!('item' in r) && !('box' in r));
+  // The box keeps the items, and the items keep the box.
+  const ends = records.filter((r) => !('kind' in r));
+  assert.deepEqual(
+    ends.map((r) => [r.argv[0], r.items]),
+    starts.map((r) => [r.argv[0], { 'box-items': ['F-1'], 'items-box': ['F-2'] }[r.argv[0]]]),
+  );
+  for (const r of ends) assert.ok(!('run' in r) && !('box' in r));
+});
+
+test('inBox keeps its box across an await, and inBox and outsideBox outside withRecorder only run fn', async () => {
+  const { recorder, root } = backlog();
+  await withRecorder(recorder, () =>
+    inBox(BOX, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      recorded(['later'], '/', ok);
+    }),
+  );
+  assert.equal(dayRecords(root, onlyDay(root))[0].box, BOX.box);
+  assert.equal(
+    inBox(BOX, () => outsideBox(() => 7)),
+    7,
+  );
+});
+
+test('progress writes a message record of the current box, and nothing outside a box', (t) => {
+  t.mock.method(Date, 'now', () => T);
+  const { recorder, root, backlogDir } = backlog();
+  const stderr = [];
+  t.mock.method(process.stderr, 'write', (text) => (stderr.push(String(text)), true));
+  assert.equal(progress('outside the recorder'), undefined);
+  withRecorder(recorder, () => {
+    progress('no box');
+    outsideBox(() => progress('outside'));
+    inBox(BOX, () => {
+      progress('bl: pushed 976c7c5fc90d to main');
+      outsideBox(() => progress('bookkeeping'));
+    });
+  });
+  assert.deepEqual(dayRecords(root, '2026-11-13'), [
+    { kind: 'message', at: '2026-11-13T22:41:07.123Z', ...BOX, text: 'bl: pushed 976c7c5fc90d to main' },
+  ]);
+  assert.deepEqual(stderr, []);
+  // Outside a box, nothing is written at all.
+  const other = backlog();
+  withRecorder(other.recorder, () => progress('no box'));
+  assert.deepEqual(readdirSync(other.backlogDir), []);
+  assert.equal(readHistory(backlogDir).length, 1);
+});
+
+test('historyRecord appends a record with at after its kind, and outside withRecorder writes nothing', (t) => {
+  t.mock.method(Date, 'now', () => T);
+  const { recorder, root, backlogDir } = backlog();
+  historyRecord({ kind: 'run_start', run: BOX.run, item: 'S-1' });
+  assert.deepEqual(readdirSync(backlogDir), []);
+  const records = [
+    { kind: 'run_start', run: BOX.run, item: 'S-1' },
+    { kind: 'box_start', ...BOX },
+    { kind: 'child_start', ...BOX, child: 'S-7' },
+    { kind: 'child_end', ...BOX, child: 'S-7', status: 'implemented', run_state: 'idle', exit: 0, signal: null },
+    { kind: 'box_end', ...BOX, outcome: 'crash', ms: 12, note: 'boom' },
+  ];
+  withRecorder(recorder, () => records.forEach(historyRecord));
+  const written = dayRecords(root, '2026-11-13');
+  assert.deepEqual(
+    written,
+    records.map((r) => ({ kind: r.kind, at: '2026-11-13T22:41:07.123Z', ...r })),
+  );
+  assert.deepEqual(Object.keys(written[0]), ['kind', 'at', 'run', 'item']);
+  // The store's reader takes each kind.
+  assert.deepEqual(readHistory(backlogDir), written);
+});
+
+test('a record that cannot be written gives one warning on stderr, and the caller goes on', (t) => {
+  t.mock.method(Date, 'now', () => T);
+  const stderr = [];
+  t.mock.method(process.stderr, 'write', (text) => (stderr.push(String(text)), true));
+  const { recorder, root } = backlog();
+  // A directory as the day file: no record can be appended.
+  mkdirSync(join(root, '2026-11-13.jsonl'), { recursive: true });
+  let started = 0;
+  withRecorder(recorder, () =>
+    inBox(BOX, () => {
+      historyRecord({ kind: 'box_start', ...BOX });
+      progress('pushed');
+      assert.equal(recorded(['git', 'push'], '/', () => (started++, ok())).status, 0);
+    }),
+  );
+  assert.equal(started, 1);
+  const base = join(root, '2026-11-13', `2026-11-13T22:41:07.123Z-${process.pid}-00`);
+  assert.deepEqual(
+    stderr.map((line) => line.replace(/: EISDIR.*\n$/, '')),
+    [
+      'bl: the command history has no box_start record',
+      'bl: the command history has no message record',
+      `bl: the command history has no start record for ${base}`,
+      `bl: the command history has no line for ${base}`,
+    ],
+  );
+  // A keep_days that is not set: historyRecord warns once and does not throw; a warning that cannot be written is lost.
+  stderr.length = 0;
+  withRecorder({ ...backlog().recorder, keepDays: undefined }, () => historyRecord({ kind: 'box_start', ...BOX }));
+  assert.deepEqual(stderr, [
+    'bl: the command history has no box_start record: backlog.yaml: history.keep_days is not set\n',
+  ]);
+  t.mock.method(process.stderr, 'write', () => {
+    throw new Error('EPIPE');
+  });
+  withRecorder(recorder, () => inBox(BOX, () => progress('lost')));
 });
 
 test('historyFiles gives [] without a history directory, and each day file path and text in date order', () => {

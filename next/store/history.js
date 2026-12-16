@@ -3,9 +3,11 @@
  * reader", "Per-status timing").
  *
  * - `itemLogs(ctx, items)` gives each item's log, through `readJsonl`.
- * - `itemCommands(ctx, items)` gives each item's lines of the command history
- *   (F-175 D6), through `readHistory`, which skips a line that is not JSON
- *   (D-806) and checks each other line.
+ * - `itemCommands(ctx, items)` gives each item's command end lines of the
+ *   command history (F-175 D6), through `commandLines` and `readHistory`,
+ *   which skips a line that is not JSON (D-806) and checks each other line.
+ *   The records with a `kind` (F-225 D9) are left out, so
+ *   `bl history --commands` gives what it gave before they existed.
  * - `itemHistory(ctx, items)` gives each item's commits, oldest first, with
  *   their trailers and the status in each commit's `state.json` (Decision
  *   A1), and its log from the same backlog state. It starts two git children
@@ -37,6 +39,7 @@ import { atOf } from './write.js';
  * @typedef {import('./items.js').Item} Item
  * @typedef {import('./jsonl.js').Entry} Entry
  * @typedef {import('../lib/command-history.js').HistoryLine} HistoryLine
+ * @typedef {import('../lib/command-history.js').HistoryRecord} HistoryRecord
  * @typedef {{ sha: string, at: string, subject: string, items?: string[], flow?: string,
  *   step?: string, status?: string }} Commit
  *   `at` in UTC ISO 8601, as the log's `at`; `items` the `Bl-Item` values;
@@ -95,10 +98,11 @@ export const itemLogs = (ctx, items) => new Map(items.map((item) => [item.id, re
  * not JSON, such as a torn append and the line that joined it, is left out
  * (D-806): for each day file with such lines, one line on stderr names the
  * file and the count. Each other line is checked against
- * `schemas/history-line.schema.json`; a line that fails the check is an
- * error that names the file, the line and each fault. No history gives `[]`.
+ * `schemas/history-line.schema.json`: by its `kind`, or as a command's end
+ * line when it has none. A line that fails the check is an error that names
+ * the file, the line and each fault. No history gives `[]`.
  * @param {string} backlogDir
- * @returns {HistoryLine[]}
+ * @returns {Array<HistoryLine | HistoryRecord>}
  */
 export function readHistory(backlogDir) {
   return historyFiles(backlogDir).flatMap(({ path, text }) => {
@@ -113,20 +117,29 @@ export function readHistory(backlogDir) {
       path,
       parsed.flatMap(({ line, value }) => checkValue(HISTORY_LINE_SCHEMA, value).map((fault) => ({ ...fault, line }))),
     );
-    return parsed.map(({ value }) => /** @type {HistoryLine} */ (value));
+    return parsed.map(({ value }) => /** @type {HistoryLine | HistoryRecord} */ (value));
   });
 }
 
 /**
- * Each item's lines of the command history (F-175 D6): the lines of
- * `readHistory` whose `items` holds the item's id, sorted by `id` (start
+ * The command end lines of the history of `backlogDir`: the lines of
+ * `readHistory` with no `kind`, in its order.
+ * @param {string} backlogDir
+ * @returns {HistoryLine[]}
+ */
+export const commandLines = (backlogDir) =>
+  /** @type {HistoryLine[]} */ (readHistory(backlogDir).filter((line) => !('kind' in line)));
+
+/**
+ * Each item's lines of the command history (F-175 D6): the end lines of
+ * `commandLines` whose `items` holds the item's id, sorted by `id` (start
  * order). Every item is a key, also one with no line.
  * @param {StoreContext} ctx
  * @param {Item[]} items
  * @returns {Map<string, HistoryLine[]>}  item id → its lines
  */
 export function itemCommands(ctx, items) {
-  const lines = readHistory(ctx.backlogDir).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const lines = commandLines(ctx.backlogDir).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return new Map(items.map(({ id }) => [id, lines.filter((line) => line.items?.includes(id))]));
 }
 

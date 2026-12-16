@@ -34,7 +34,7 @@ import {
   SIGKILL_AFTER_MS,
 } from './child.js';
 import { ignoresSigterm } from '../test/helpers/ignores-sigterm.js';
-import { readHistory, recording } from '../test/helpers/recording.js';
+import { commandLines, recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
 const CHILD = fileURLToPath(new URL('./child.js', import.meta.url));
@@ -824,7 +824,7 @@ test('the output files of a recorded child hold its stdout and stderr with mode 
     runChild('sh', ['-c', 'echo out; echo err >&2']);
     runChild('true');
   });
-  const [full, empty] = readHistory(backlogDir);
+  const [full, empty] = commandLines(backlogDir);
   const base = join(backlogDir, '.bl', 'history', full.id.slice(0, 10), full.id);
   assert.equal(readFileSync(`${base}.out`, 'utf8'), 'out\n');
   assert.equal(readFileSync(`${base}.err`, 'utf8'), 'err\n');
@@ -896,7 +896,7 @@ test('a synchronous child that SIGINT ends still has its history line', () => {
   );
   assertRaised(r, 130, 'sh -c kill -INT $$', 'SIGINT');
   assert.deepEqual(
-    readHistory(backlogDir).map((l) => [l.argv, l.exit, l.signal]),
+    commandLines(backlogDir).map((l) => [l.argv, l.exit, l.signal]),
     [[['sh', '-c', 'kill -INT $$'], null, 'SIGINT']],
   );
 });

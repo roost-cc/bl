@@ -3,8 +3,10 @@
  * `docs/bl-refactor/history.md`, "Command history" to "Reading the history").
  *
  * `bl` records each child process it starts that changes the state of the
- * system: one history line per child, and the child's output in files of its
- * own. Agents and the operator read them to see what `bl` did.
+ * system: a start record and an end line per child, and the child's output in
+ * files of its own. Beside them, the history holds the records of a run, its
+ * boxes, their progress messages and their child runs (F-225 D9). Agents, the
+ * operator and `bl watch` read them to see what `bl` did and does.
  *
  * **Where it lives.** The history is under the gitignored `.bl/` of the
  * backlog clone, one file per UTC day, next to that day's output files:
@@ -27,11 +29,32 @@
  * the next millisecond (D-803). The child's output goes to the files of its
  * id from the moment it starts, so an agent can watch a running command.
  *
- * **The line** is one JSON object, written in one append after the child
- * exits, so several processes can append to one day file at once. An append
+ * **The records.** Each line of a day file is one JSON object, written in one
+ * append, so several processes can append to one day file at once. An append
  * that fails or writes only part of the line is not repaired (D-806): a torn
  * line joins the line appended after it, and a reader skips the joined line
- * and says on stderr how many it skipped. Its fields, in this order: `id`,
+ * and says on stderr how many it skipped. A line with no `kind` is a
+ * command's end line (below). Every other line has a `kind` and `at` (the UTC
+ * time of the write), and `history-line.schema.json` defines the fields of
+ * each kind (F-225 D9):
+ *
+ * | `kind`          | written by                       | fields beside `kind` and `at`                     |
+ * | --------------- | -------------------------------- | ------------------------------------------------- |
+ * | `run_start`     | the runner, holding the lock     | `run`, `item`                                     |
+ * | `box_start`     | the runner, before the step      | `run`, `item`, `box`                              |
+ * | `box_end`       | the runner, after the box commit | `run`, `item`, `box`, `outcome`, `ms`, `note`?    |
+ * | `command_start` | `recorded`, before the child     | `id`, `cwd`, `argv`; in a box `run`, `item`, `box` |
+ * | `message`       | `progress`, in a box             | `run`, `item`, `box`, `text`                      |
+ * | `child_start`   | `run_children`                   | `run`, `item`, `box`, `child`                     |
+ * | `child_end`     | `run_children`                   | as `child_start`; `status`, `run_state`, `exit`,  |
+ * |                 |                                  | `signal`                                          |
+ *
+ * The runner and `run_children` write their records through `historyRecord`.
+ * Each write goes through one append; if it fails, `bl` says so on stderr and
+ * the caller goes on.
+ *
+ * **The end line** is written after the child exits. A reader joins it to
+ * the child's `command_start` by `id`. Its fields, in this order: `id`,
  * `bl` (the top-level `bl` argv), `cwd`, `argv`
  * (a shell line is `["sh", "-c", "<line>"]`), `exit` (the status, `null`
  * when the child could not start or a signal ended it), `signal`, `ms` (the
@@ -41,37 +64,45 @@
  * stderr, with the output files' base path, and the child's result is
  * returned as it is, also when that warning cannot be written. The order of lines in a file is not defined:
  * `sort` on the id gives start order. A child that outlives a killed `bl` has
- * output files and no line.
+ * a start record, output files and no end line.
  *
  * **The context.** One `AsyncLocalStorage` holds the recorder of the running
- * command and its current items:
+ * command, its current items and its current box:
  *
  * - `withRecorder({ backlogDir, keepDays, bl }, fn)` runs `fn` with recording
  *   on. Outside it nothing is recorded, so a test that calls the store or the
  *   runner directly writes no history. The state is per call: an in-process
  *   test of `main` leaves none behind.
  * - `recordingFor(items, fn)` runs `fn` with `items` added to the current
- *   items, without repeats.
+ *   items, without repeats. It keeps the current box.
+ * - `inBox({ run, item, box }, fn)` runs `fn` with that box as the current
+ *   box; `outsideBox(fn)` runs `fn` with no box. Both keep the items. A
+ *   command's start record names the current box, if there is one.
  * - `recorded(argv, cwd, spawn)` records one child: `spawn(base)` starts it,
  *   with `base` the path of its output files without the extension (the
  *   `keep` option of `child-stdio.js`). Outside `withRecorder` it calls
  *   `spawn(undefined)`.
+ * - `historyRecord(record)` appends one record with `at` added. Outside
+ *   `withRecorder` it writes nothing.
+ * - `progress(text)` appends a `message` record of the current box. With no
+ *   box it writes nothing. It prints nothing on the terminal.
  *
- * **The sweep** runs in the first `recorded` call of a `withRecorder`, at
- * most once in 24 hours (the `.swept` stamp); a sweep that throws stops that
- * call before the child starts, and the next call tries it again. It deletes whole day files and
- * day directories more than `keepDays` days before today (UTC), never
- * today's. `keepDays` is `backlog.yaml`'s `history.keep_days`, which has no
- * fallback in the code: without it `recorded` stops the command before the
- * child starts.
+ * **The sweep** runs in the first write of a `withRecorder`, at most once in
+ * 24 hours (the `.swept` stamp); a sweep that throws stops a `recorded` call
+ * before the child starts, and the next write tries it again. It deletes
+ * whole day files and day directories more than `keepDays` days before today
+ * (UTC), never today's. `keepDays` is `backlog.yaml`'s `history.keep_days`,
+ * which has no fallback in the code: without it `recorded` stops the command
+ * before the child starts, and `historyRecord` warns and writes nothing.
  *
  * **Reading the history.** There is no verb for the whole history (D-804);
  * `historyFiles` serves `bl history <id> --commands`, through `readHistory`
  * of `store/history.js`, which skips a line that is not JSON and checks
- * each other line. A reader opens the files
+ * each other line; `bl history --commands` shows only the end lines. A
+ * reader opens the files
  * with `jq`, `grep` and `cat`:
  *
- * - `jq -c 'select(.exit != 0)' .bl/history/2026-11-13.jsonl` lists failed commands;
+ * - `jq -c 'select(.kind == null and .exit != 0)' .bl/history/2026-11-13.jsonl` lists failed commands;
  * - `grep -h -- '-48211-' .bl/history/*.jsonl` lists one `bl` invocation's commands;
  * - `cat .bl/history/2026-11-13/<id>.err` prints one command's stderr.
  *
@@ -105,9 +136,16 @@ const DAY_ENTRY = /^(\d{4}-\d{2}-\d{2})(\.jsonl)?$/;
 
 /**
  * @typedef {{ backlogDir: string, keepDays: unknown, bl: string[], swept: boolean }} Recorder
- * @typedef {{ recorder: Recorder, items: string[] }} RecordingContext
+ * @typedef {{ run: string, item: string, box: string }} Box
+ *   `run` is the run's id, in the form of a command id; `box` is `<flow>/<box>`
+ * @typedef {{ recorder: Recorder, items: string[], box?: Box }} RecordingContext
  * @typedef {{ id: string, bl: string[], cwd: string, argv: string[], exit: number | null,
  *   signal: string | null, ms: number, items?: string[] }} HistoryLine
+ *   a command's end line
+ * @typedef {{ kind: 'run_start' | 'box_start' | 'box_end' | 'command_start' | 'message' |
+ *   'child_start' | 'child_end', [field: string]: unknown }} NewRecord
+ *   a record as a writer gives it, without `at`
+ * @typedef {NewRecord & { at: string }} HistoryRecord  a record with a `kind`, as the history holds it
  */
 
 /** @type {AsyncLocalStorage<RecordingContext>} */
@@ -143,8 +181,8 @@ export function withRecorder({ backlogDir, keepDays, bl }, fn) {
 }
 
 /**
- * Run `fn` with `items` added to the current items, without repeats. Outside
- * `withRecorder` it only runs `fn`.
+ * Run `fn` with `items` added to the current items, without repeats, and the
+ * current box kept. Outside `withRecorder` it only runs `fn`.
  * @template T
  * @param {readonly string[]} items
  * @param {() => T} fn
@@ -153,15 +191,77 @@ export function withRecorder({ backlogDir, keepDays, bl }, fn) {
 export function recordingFor(items, fn) {
   const store = context.getStore();
   if (!store) return fn();
-  return context.run({ recorder: store.recorder, items: [...new Set([...store.items, ...items])] }, fn);
+  return context.run({ ...store, items: [...new Set([...store.items, ...items])] }, fn);
 }
 
 /**
- * Record one child. `spawn(base)` starts it and returns its result, or a
- * promise of it; `base` is the path of its output files without extension.
- * After the result comes, an empty output file is deleted and the line is
- * appended. Outside `withRecorder`, `spawn(undefined)` runs and nothing is
- * written.
+ * Run `fn` with `{ run, item, box }` as the current box: each command start
+ * record and each progress message names it. The items stay. Outside
+ * `withRecorder` it only runs `fn`.
+ * @template T
+ * @param {Box} box
+ * @param {() => T} fn
+ * @returns {T}
+ */
+export function inBox({ run, item, box }, fn) {
+  const store = context.getStore();
+  if (!store) return fn();
+  return context.run({ ...store, box: { run, item, box } }, fn);
+}
+
+/**
+ * Run `fn` with no current box, for the commands that `bl` runs for its own
+ * bookkeeping (F-225 Decision A2). The items stay.
+ * @template T
+ * @param {() => T} fn
+ * @returns {T}
+ */
+export function outsideBox(fn) {
+  const store = context.getStore();
+  if (!store?.box) return fn();
+  const { box: _box, ...outside } = store;
+  return context.run(outside, fn);
+}
+
+/**
+ * Append `record` to today's day file, with `at`, the time of the write, after
+ * its `kind`. Outside `withRecorder` it writes nothing. A record that cannot
+ * be written gives a warning on stderr; it never throws.
+ * @param {NewRecord} record
+ */
+export function historyRecord(record) {
+  const store = context.getStore();
+  if (!store) return;
+  const now = Date.now();
+  const what = `${record.kind} record`;
+  let file;
+  try {
+    ({ file } = prepared(store.recorder, now));
+  } catch (e) {
+    warn(what, e);
+    return;
+  }
+  append(file, { kind: record.kind, at: new Date(now).toISOString(), ...record }, what);
+}
+
+/**
+ * Report a progress message of the current box (F-225 D3): a `message`
+ * record. With no box, or outside `withRecorder`, it writes nothing. It
+ * prints nothing on the terminal.
+ * @param {string} text
+ */
+export function progress(text) {
+  const box = context.getStore()?.box;
+  if (box) historyRecord({ kind: 'message', ...box, text });
+}
+
+/**
+ * Record one child. Its `command_start` record is appended first, with the
+ * current box if there is one. `spawn(base)` starts it and returns its result,
+ * or a promise of it; `base` is the path of its output files without
+ * extension. After the result comes, an empty output file is deleted and the
+ * end line is appended. Outside `withRecorder`, `spawn(undefined)` runs and
+ * nothing is written.
  * @template {{ status?: number | null, signal?: string | null, error?: Error } | Promise<{ status?: number | null, signal?: string | null, error?: Error }>} R
  * @param {readonly string[]} argv  the command as an argument list
  * @param {string} cwd  the child's working directory
@@ -171,22 +271,12 @@ export function recordingFor(items, fn) {
 export function recorded(argv, cwd, spawn) {
   const store = context.getStore();
   if (!store) return spawn(undefined);
-  const { recorder, items } = store;
-  const { keepDays } = recorder;
-  const unset = keepDaysFault(keepDays);
-  if (unset !== null) throw new Error(unset);
-  const root = join(recorder.backlogDir, HISTORY_DIR);
-  ownerOnlyDir(root);
+  const { recorder, items, box } = store;
   const { id, started } = nextId();
-  if (!recorder.swept) {
-    // Set after the sweep, so a sweep that throws runs again in the next call.
-    sweep(root, /** @type {number} */ (keepDays), started);
-    recorder.swept = true;
-  }
-  const day = id.slice(0, 10);
-  const dir = join(root, day);
-  ownerOnlyDir(dir);
+  const { file, dir } = prepared(recorder, started);
   const base = join(dir, id);
+  const start = { kind: 'command_start', at: new Date(started).toISOString(), id, cwd, argv: argv.map(String) };
+  append(file, { ...start, ...box }, `start record for ${base}`);
   // The wall time comes from the monotonic clock: a system clock set back
   // during the child would give a negative `ms`, which the reader rejects.
   const t0 = performance.now();
@@ -204,18 +294,9 @@ export function recorded(argv, cwd, spawn) {
       ms: Math.round(performance.now() - t0),
     };
     if (items.length > 0) line.items = items;
-    try {
-      writeOwnerOnly(join(root, `${day}.jsonl`), 'a', `${JSON.stringify(line)}\n`);
-    } catch (e) {
-      // The child ran: a lost line must not change its result, or a caller
-      // would undo after a `git add` or report a commit that was made as failed.
-      // A warning that cannot be written is lost too.
-      try {
-        process.stderr.write(`bl: the command history has no line for ${base}: ${e.message}\n`);
-      } catch {
-        // stderr is closed or broken: the child's result still stands
-      }
-    }
+    // The child ran: a lost line must not change its result, or a caller
+    // would undo after a `git add` or report a commit that was made as failed.
+    append(file, line, `line for ${base}`);
     return r;
   };
   // A spawn that throws may have started the child or written output: its
@@ -233,6 +314,62 @@ export function recorded(argv, cwd, spawn) {
   }
   if (result instanceof Promise) return /** @type {R} */ (result.then(finish, failed));
   return finish(result);
+}
+
+/**
+ * Make the history ready for a write at `now` (ms since the epoch): check
+ * `keepDays`, make the history directory and the day directory, and sweep in
+ * the first write of the recorder. A sweep that throws runs again in the next
+ * write. It throws when `keepDays` is not set or a step fails.
+ * @param {Recorder} recorder
+ * @param {number} now
+ * @returns {{ file: string, dir: string }}  the day file and the day directory of `now`
+ */
+function prepared(recorder, now) {
+  const { keepDays } = recorder;
+  const unset = keepDaysFault(keepDays);
+  if (unset !== null) throw new Error(unset);
+  const root = join(recorder.backlogDir, HISTORY_DIR);
+  ownerOnlyDir(root);
+  if (!recorder.swept) {
+    // Set after the sweep, so a sweep that throws runs again in the next write.
+    sweep(root, /** @type {number} */ (keepDays), now);
+    recorder.swept = true;
+  }
+  const day = new Date(now).toISOString().slice(0, 10);
+  const dir = join(root, day);
+  ownerOnlyDir(dir);
+  return { file: join(root, `${day}.jsonl`), dir };
+}
+
+/**
+ * Append `record` to the day file `file` as one line. If the append fails,
+ * say on stderr that the history has no `what`, and go on: the caller's work
+ * stands without its record.
+ * @param {string} file
+ * @param {object} record
+ * @param {string} what  the lost record, for example `line for <base>`
+ */
+function append(file, record, what) {
+  try {
+    writeOwnerOnly(file, 'a', `${JSON.stringify(record)}\n`);
+  } catch (e) {
+    warn(what, e);
+  }
+}
+
+/**
+ * Say on stderr that the command history has no `what`. A warning that cannot
+ * be written is lost too.
+ * @param {string} what
+ * @param {Error} e
+ */
+function warn(what, e) {
+  try {
+    process.stderr.write(`bl: the command history has no ${what}: ${e.message}\n`);
+  } catch {
+    // stderr is closed or broken: the caller's work still stands
+  }
 }
 
 /**
