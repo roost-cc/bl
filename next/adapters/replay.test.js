@@ -207,6 +207,41 @@ test('a session with no schema and no result path passes neither --schema nor --
   assert.equal(call.stdin, 'talk');
 });
 
+test("a session ignores the profile's interactive_tool_approval: start and resume, headless and interactive (S-2111)", async () => {
+  const s = setup();
+  const fake = fakeAgent('replay');
+  const env = { PATH: `${fake.dir}${delimiter}${process.env.PATH}` };
+  for (const approval of [undefined, 'ask', 'auto']) {
+    const profile = {
+      adapter: 'replay',
+      env,
+      ...(approval === undefined ? {} : { interactive_tool_approval: approval }),
+    };
+    for (const mode of ['headless', 'interactive']) {
+      for (const session of [null, 'kept']) {
+        const ids = [];
+        const run = agentRun(s, 'p', ids, {
+          profile,
+          mode,
+          tty: '/dev/null',
+          schemaPath: null,
+          resultPath: null,
+          session,
+        });
+        const ended = session === null ? await replay.start(run) : await replay.resume(run);
+        const name = `${approval} ${mode} ${session}`;
+        assert.equal(ended.error, null, name);
+        const id = session ?? ids[0].id;
+        assert.deepEqual(
+          fake.calls().at(-1)?.argv,
+          [session === null ? '--session-id' : '--resume', id, ...(mode === 'interactive' ? ['--interactive'] : [])],
+          name,
+        );
+      }
+    }
+  }
+});
+
 test('failed_replay_launch_does_not_keep_a_resumable_session', async () => {
   const s = setup();
   const rows = [

@@ -149,6 +149,7 @@ test("codexArgs: a headless start and resume, and an interactive start and resum
       'implement S-1',
     ]);
     assert.deepEqual(all(codexArgs(run)), [...headless, 'implement S-1']);
+    assert.deepEqual(all(codexArgs({ ...run, session: 'kept' })), [...headless, 'resume', 'kept', 'implement S-1']);
   }
   // No model, no effort, and a main checkout as the only write directory: its .git is inside it.
   const bare = codexArgs({

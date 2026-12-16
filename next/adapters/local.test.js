@@ -152,6 +152,52 @@ test('a headless session passes the guard hook in --settings; an interactive one
   assert.deepEqual(readdirSync(home), [], 'nothing is written under HOME');
 });
 
+// S-2111: a started or resumed local session passes the profile's tool approval on to claude.
+test("a session's --permission-mode: acceptEdits when headless; when interactive, the profile's tool approval, or none", async () => {
+  const dir = mkTempDir('bl-local-approval-');
+  const fake = fakeAgent('claude');
+  /** @type {(mode: 'headless'|'interactive', session: string|null, approval?: 'ask'|'auto') => Promise<string[]>} */
+  const modes = async (mode, session, approval) => {
+    const profile = {
+      adapter: /** @type {const} */ ('local'),
+      model: 'qwen',
+      ...(approval === undefined ? {} : { interactive_tool_approval: approval }),
+      env: { ...SERVER, HOME: dir, PATH: `${fake.dir}${delimiter}${process.env.PATH}` },
+    };
+    const run = {
+      profile,
+      prompt: 'implement S-1',
+      mode,
+      tty: '/dev/null',
+      schemaPath: null,
+      resultPath: null,
+      cwd: dir,
+      backlogDir: dir,
+      effort: null,
+      dirs: { read: [], write: [dir] },
+      permissions: { allow: [], deny: [] },
+      session,
+      unit: 'T-local',
+      onSession: async () => {},
+    };
+    const ended = session === null ? await local.start(run) : await local.resume(run);
+    assert.equal(ended.error, null);
+    const { argv } = fake.calls().at(-1) ?? { argv: [] };
+    return argv.flatMap((arg, i) => (arg === '--permission-mode' ? [argv[i + 1]] : []));
+  };
+  const rows = /** @type {const} */ ([
+    [undefined, []],
+    ['auto', ['auto']],
+    ['ask', ['manual']],
+  ]);
+  for (const [approval, expected] of rows) {
+    for (const session of [null, 'kept']) {
+      assert.deepEqual(await modes('interactive', session, approval), expected, `interactive ${approval} ${session}`);
+      assert.deepEqual(await modes('headless', session, approval), ['acceptEdits'], `headless ${approval} ${session}`);
+    }
+  }
+});
+
 test('capacity: 200 is available, a refused connection is not, any other answer is unknown', async () => {
   const profile = (/** @type {string} */ url) => ({
     adapter: /** @type {const} */ ('local'),
