@@ -40,9 +40,10 @@ The feature's stories now:
    it and never restate it. Name the behaviour that the new work shares with existing code or with
    its sibling stories, and decide whether it gets a shared abstraction (see **Simple, surgical
    changes**).
-6. Write the **Acceptance**: feature-level outcomes, one checkbox each, each one checkable on the
+6. Look for gaps and unlikely cases in the Design (see **Gaps, unlikely cases and risk**).
+7. Write the **Acceptance**: feature-level outcomes, one checkbox each, each one checkable on the
    merged result, not on one story alone.
-7. Cut the stories. If stories already exist (listed above), update or supersede them; do not
+8. Cut the stories. If stories already exist (listed above), update or supersede them; do not
    make copies.
    - Cut along functional, code and dependency boundaries. Each story is one change that later
      stories build on. Points estimate a story (1, 2, 3 or 5); they never decide where you cut it.
@@ -65,24 +66,24 @@ The feature's stories now:
    - Write each order between stories once, as a dependency entry on the later story:
      `bl depend <later story> in_progress <earlier story> 'status == "implemented"'`. A
      dependency on work outside the feature must be done first, or be pulled into the feature.
-8. If a step of the work must run after the merge, file it as a task with its task list (see
+9. If a step of the work must run after the merge, file it as a task with its task list (see
    **Tasks**), so that `bl approve` sees the real task.
-9. If you split work out of this feature into a new feature, search for that feature first (see
-   **Reading and writing an item**), and make it only if no item covers the work. Rank each new
-   feature directly after the feature it came from: `bl rank <new feature> --after {{item_id}}`. With several new
-   features, rank them in the order they build on each other, each after the one before it. Tell
-   the operator in your summary; the operator may move them.
-10. Record each decision that the operator makes in this session where it belongs: a dated bullet
+10. If you split work out of this feature into a new feature, search for that feature first (see
+    **Reading and writing an item**), and make it only if no item covers the work. Rank each new
+    feature directly after the feature it came from: `bl rank <new feature> --after {{item_id}}`. With several new
+    features, rank them in the order they build on each other, each after the one before it. Tell
+    the operator in your summary; the operator may move them.
+11. Record each decision that the operator makes in this session where it belongs: a dated bullet
     in the Design, or in the Premise when it answers the challenge, for example
     `**Decision A1 (operator, YYYY-MM-DD):** …`. Keep each open question in the Design, with
     your recommendation.
-11. Commit the backlog (see **Commits**), with one `--item` for the feature and for each item that
+12. Commit the backlog (see **Commits**), with one `--item` for the feature and for each item that
     you created or changed.
-12. Walk the operator through the feature, one item at a time, and wait after each: first the
+13. Walk the operator through the feature, one item at a time, and wait after each: first the
     feature's intended outcome, then each story in order, what it does and how it moves the
     feature toward the outcome. Make each change that the operator approves, and commit it as in
-    step 11.
-13. Write the result file as the last act of the session.
+    step 12.
+14. Write the result file as the last act of the session.
 
 Do not implement anything: refine and plan only. After this session, the operator approves the
 feature with `bl approve {{item_id}}`. Write for that reader.
@@ -112,6 +113,8 @@ The `summary` is one line: what you decided and planned, and the features that y
 {{> commit}}
 
 {{> self-consistency}}
+
+{{> gaps-and-risk}}
 
 {{> simplicity}}
 

@@ -40,6 +40,7 @@ files:
   - config/partials/dictionaries.mustache
   - config/partials/escalation.mustache
   - config/partials/finding-list.mustache
+  - config/partials/gaps-and-risk.mustache
   - config/partials/guard-backlog-commit.mustache
   - config/partials/guard-cd-git.mustache
   - config/partials/guard-cd.mustache
@@ -75,8 +76,7 @@ files:
   - config/prompts/resolution-correctness.md
   - config/prompts/resolve-conflict.md
   - config/prompts/retro.md
-  - config/prompts/review-correctness.md
-  - config/prompts/review-failure-paths.md
+  - config/prompts/review.md
   - config/prompts/review-verify.md
   - config/prompts/triage-resolution.md
   - config/prompts/triage.md

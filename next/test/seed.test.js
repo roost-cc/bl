@@ -694,19 +694,11 @@ const WAITING = {
 };
 
 /** The agent steps whose `failure` reaches no `wait` box: their prompts (`CLAIMS`) say not to escalate by it. */
-const NOT_WAITING = [
-  'self_correctness',
-  'peer_correctness',
-  'self_failure_paths',
-  'peer_failure_paths',
-  'resolution_correctness',
-  'triage',
-];
+const NOT_WAITING = ['self_review_pass', 'peer_review_pass', 'resolution_correctness', 'triage'];
 
 /** What a rendered seed prompt says about the flow (finding 4 of F-192's review, a to g): text, then has and lacks. */
 const CLAIMS = [
-  { name: 'review-correctness.md', has: ['`failure`: do not choose it', 'starts with `Operator decision:`'] },
-  { name: 'review-failure-paths.md', has: ['`failure`: do not choose it'] },
+  { name: 'review.md', has: ['`failure`: do not choose it', 'starts with `Operator decision:`'] },
   { name: 'resolution-correctness.md', has: ['`failure`: do not choose it'] },
   { name: 'fix.md', has: ['with `Operator decision:` and has no recorded decision is always such a finding'] },
   { name: 'review-verify.md', has: ['starts with `Operator decision:` needs no repro. Keep it `open`'] },
@@ -997,7 +989,7 @@ function includedBy(/** @type {string} */ name) {
 }
 
 /** The review passes and the verify pass: the "review prompts" of the Design's table. */
-const REVIEW = ['review-correctness.md', 'review-failure-paths.md', 'resolution-correctness.md', 'review-verify.md'];
+const REVIEW = ['review.md', 'resolution-correctness.md', 'review-verify.md'];
 
 /** The prompts of the refine, implement, fix and review rows of the Design's table. */
 const WORK = ['refine-story.md', 'refine-feature.md', 'implement.md', 'fix.md', ...REVIEW];
@@ -1041,7 +1033,7 @@ test("each seed prompt includes the sub-prompts that the Design's table gives it
     'task-list': [...WORK, 'triage.md', 'triage-resolution.md'],
     'task-filing': ['implement.md', 'fix.md', ...REVIEW],
     'review-categories': [...REVIEW, 'fix.md'],
-    'review-findings': ['review-correctness.md', 'review-failure-paths.md', 'resolution-correctness.md'],
+    'review-findings': ['review.md', 'resolution-correctness.md'],
     'side-changes': ['implement.md', 'fix.md', 'fix-test-failure.md'],
     'self-consistency': WORK,
     simplicity: WORK,

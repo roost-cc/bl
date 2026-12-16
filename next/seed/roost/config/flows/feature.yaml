@@ -30,7 +30,7 @@ flows:
             nargs: 1
             help: the agent profile for the review passes
             sets: agents
-            steps: [peer_correctness, peer_failure_paths, peer_verify]
+            steps: [peer_review_pass, peer_verify]
       fix:
         from: [changes_requested]
         start: fix_round
