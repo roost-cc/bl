@@ -220,19 +220,26 @@ export const GUARD_SETTINGS = JSON.stringify({
   },
 });
 
+/** Claude Code's permission mode for each `interactive_tool_approval` of a profile (S-2111). */
+const APPROVAL_MODES = Object.freeze({ ask: 'manual', auto: 'auto' });
+
 /**
  * The command line of a session of `run` (carried from `buildClaudeArgs`):
  * in headless mode `-p --output-format json`; `--session-id <id>` for a new
- * session, `--resume <id>` for `run.session`; `--permission-mode acceptEdits`;
+ * session, `--resume <id>` for `run.session`; `--permission-mode`, see below;
  * `--model` and `--effort` when the run has them; one `--add-dir` for each
  * write directory but `cwd`; `--allowedTools` with the translated `allow` and
  * the directory rules; `--disallowedTools` with the translated `deny`; in
  * headless mode, `--settings` with `GUARD_SETTINGS`. The prompt goes in
  * `tail`, after the profile's `args`.
  *
- * acceptEdits approves the file writes inside the write directories without a
- * prompt. Without it, print mode denies every shell redirection (`cmd > file`),
- * even into the worktree. Writes outside the write directories stay denied.
+ * A headless session gets the mode acceptEdits, whatever the profile says. It
+ * approves the file writes inside the write directories without a prompt.
+ * Without it, print mode denies every shell redirection (`cmd > file`), even
+ * into the worktree (S-642). Writes outside the write directories stay denied.
+ * An interactive session gets the mode of the profile's
+ * `interactive_tool_approval` (`APPROVAL_MODES`). Without one it gets no flag,
+ * so Claude Code uses the user's own settings.
  * @param {AgentRun} run
  * @param {{ id: string }} session  `id` is the session's id
  * @returns {{ args: string[], tail: string[] }}
@@ -242,7 +249,10 @@ export function claudeArgs(run, { id }) {
   const dirs = run.dirs ?? { read: [], write: [] };
   const { allow, deny } = run.permissions ?? { allow: [], deny: [] };
   const args = headless ? ['-p', '--output-format', 'json'] : [];
-  args.push(run.session === null ? '--session-id' : '--resume', id, '--permission-mode', 'acceptEdits');
+  args.push(run.session === null ? '--session-id' : '--resume', id);
+  const approval = run.profile.interactive_tool_approval;
+  if (headless) args.push('--permission-mode', 'acceptEdits');
+  else if (approval !== undefined) args.push('--permission-mode', APPROVAL_MODES[approval]);
   if (run.profile.model !== undefined) args.push('--model', run.profile.model);
   if (run.effort != null) args.push('--effort', run.effort);
   for (const dir of new Set(dirs.write)) if (dir !== run.cwd) args.push('--add-dir', dir);
