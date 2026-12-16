@@ -94,11 +94,10 @@ const found = (/** @type {Array<[string, string]>} */ list = []) =>
 const answered = (/** @type {Array<[string, string]>} */ answers = []) =>
   `{ outcome: success, answers: [${answers.map(([id, answer]) => `{ id: ${id}, answer: ${answer}, reason: 'checked' }`).join(', ')}] }`;
 
-/** The replay entries of one round of correctness, failure paths and verify. */
-const round = (/** @type {Array<[string, string]>} */ correctness, /** @type {Array<[string, string]>} */ verify) =>
+/** The replay entries of one round of the review pass and verify. */
+const round = (/** @type {Array<[string, string]>} */ review, /** @type {Array<[string, string]>} */ verify) =>
   /** @type {Array<[string, string]>} */ ([
-    ['^Review the correctness', found(correctness)],
-    ['^Review the failure paths', found()],
+    ['^Review the code', found(review)],
     ['^Verify', answered(verify)],
   ]);
 
@@ -106,8 +105,7 @@ const round = (/** @type {Array<[string, string]>} */ correctness, /** @type {Ar
 const SELF_ROUND = [
   'self_review/self_round success',
   'self_review/self_closing_round failure',
-  'self_review/self_correctness success',
-  'self_review/self_failure_paths success',
+  'self_review/self_review_pass success',
   'self_review/self_verify success',
 ];
 
@@ -115,8 +113,7 @@ const SELF_ROUND = [
 const PEER_ROUND = [
   'peer_review/peer_round success',
   'peer_review/peer_closing_round failure',
-  'peer_review/peer_correctness success',
-  'peer_review/peer_failure_paths success',
+  'peer_review/peer_review_pass success',
   'peer_review/peer_verify success',
 ];
 
@@ -170,10 +167,10 @@ test("deliver's loop runs peer_review, peer_round_cap, fix and self_check each r
     ...round([], []), // self round 1
     ...round([['Must fix', 'the date uses the server time zone']], [['R1-1', 'open']]), // peer round 1
     ['^Fix', answered([['R1-1', 'fixed']])],
-    ...round([], []), // self round 2
+    ['^Verify', answered()], // self round 2, the closing round: the self cap is 2
     ...round([['Should fix', 'test the empty list']], [['R2-1', 'open']]), // peer round 2
     ['^Fix', answered([['R2-1', 'fixed']])],
-    ['^Verify', answered()], // self round 3, the closing round
+    ['^Verify', answered()], // self round 3, past the cap: a closing round
     ['^Verify', answered()], // peer round 3, the closing round
   ]);
   assert.deepEqual(result, { ended: 'stop', status: 'ready_for_merge', outcome: 'success' });
@@ -185,6 +182,12 @@ test("deliver's loop runs peer_review, peer_round_cap, fix and self_check each r
     'self_check/test_unit success',
   ];
   const selfRound = SELF_ROUND.map((box) => `self_check/${box}`);
+  /** A self round at or past the self cap: verify only. */
+  const selfClosing = [
+    'self_check/self_review/self_round success',
+    'self_check/self_review/self_closing_round success',
+    'self_check/self_review/self_verify success',
+  ];
   const selfPassed = ['self_check/self_review/findings_closed success', 'open_pr success'];
   assert.deepEqual(boxesIn(ctx, 'deliver/'), [
     'self_check/test_unit success',
@@ -192,13 +195,11 @@ test("deliver's loop runs peer_review, peer_round_cap, fix and self_check each r
     ...selfPassed,
     ...PEER_ROUND,
     ...fixRound,
-    ...selfRound,
+    ...selfClosing,
     ...selfPassed,
     ...PEER_ROUND,
     ...fixRound,
-    'self_check/self_review/self_round success',
-    'self_check/self_review/self_closing_round success',
-    'self_check/self_review/self_verify success',
+    ...selfClosing,
     ...selfPassed,
     'peer_review/peer_round success',
     'peer_review/peer_closing_round success', // the closing round: verify only

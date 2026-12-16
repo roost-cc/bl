@@ -9,11 +9,7 @@ entries:
       - run: [git, commit, -q, -m, 'feat: utop.txt ({{id}})']
       - run: [bl, item, check, '{{id}}', Acceptance Criteria, '1']
       - result: { outcome: success, summary: 'Wrote utop.txt.' }
-  - match: '^You are a review pass on S-\d+, "[^"]*"\. Your dimension is \*\*correctness'
-    times: 2
-    turns:
-      - result: { outcome: success, findings: [] }
-  - match: '^You are a review pass on S-\d+, "[^"]*"\. Your dimension is \*\*failure paths'
+  - match: '^You are the review pass on S-\d+, "[^"]*"\. You review two dimensions'
     times: 2
     turns:
       - result: { outcome: success, findings: [] }

@@ -45,8 +45,7 @@ const SECTIONS = ['{ name: Escalation, initial: None. }', '{ name: Acceptance Cr
  * @returns {Array<[string, string[]]>}
  */
 const review = (id) => [
-  [`^Review the correctness of ${id}:`, ['result: { outcome: success, findings: [] }']],
-  [`^Review the failure paths of ${id}:`, ['result: { outcome: success, findings: [] }']],
+  [`^Review the code of ${id}:`, ['result: { outcome: success, findings: [] }']],
   [`^Verify the open findings of ${id}:`, ['result: { outcome: success, answers: [] }']],
 ];
 

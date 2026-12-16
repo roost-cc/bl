@@ -1,0 +1,21 @@
+## Gaps, unlikely cases and risk
+
+Refinement is the time to settle every question that the implementing agents would otherwise
+escalate. The run has no operator: each escalation stops it until the operator answers, and then
+costs another fix, test run and review round. Aim for a run with no escalation.
+
+Before you walk the operator through the item, look for the gaps that a reviewer would find:
+
+1. For each read, write and external call in the plan, ask what happens if it fails, if its input
+   is missing or does not parse, and if another process changes the same state at the same time.
+2. Include the unlikely cases: a hand edit during the command, a crash between two writes, a
+   second copy of the command running. First read the repo's `AGENTS.md` and `TENETS.md`: a case
+   that they already settle needs no question.
+3. For each case that neither the code nor the repo's rules settle, do not decide alone whether
+   to handle it or accept the risk. Ask the operator, one case at a time. Say how likely the case
+   is and what it costs when it happens, give the options, and recommend one.
+4. Record each answer as a decision in the Design Notes (in the Design, for a feature): the case,
+   the choice, the options not chosen, and why. An accepted risk is a decision too. Write it so
+   that a reviewer who finds the case sees that it is already decided.
+5. Turn each case that the operator chose to handle into an acceptance criterion and a step of
+   the plan.

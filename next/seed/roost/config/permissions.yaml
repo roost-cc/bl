@@ -29,6 +29,7 @@ allow:
   printf:*: true
   curl:*: true
   bl:*: true
+  bl-validate:*: true # a separate command: the rule bl:* does not match it
   node:*: true
   npx:*: true
   npm:*: true

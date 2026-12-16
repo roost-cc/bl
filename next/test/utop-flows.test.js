@@ -110,8 +110,7 @@ const selfCheck = (/** @type {'deliver'|'deliver_child'} */ subflow) =>
     'self_check/test_unit success',
     'self_check/self_review/self_round success',
     'self_check/self_review/self_closing_round failure',
-    'self_check/self_review/self_correctness success',
-    'self_check/self_review/self_failure_paths success',
+    'self_check/self_review/self_review_pass success',
     'self_check/self_review/self_verify success',
     'self_check/self_review/findings_closed success',
   ].map((box) => `${subflow}/${box}`);
@@ -123,8 +122,7 @@ const SELF_CHECK = selfCheck('deliver');
 const peerReview = (/** @type {'success'|'failure'} */ closed) => [
   'deliver/peer_review/peer_round success',
   'deliver/peer_review/peer_closing_round failure',
-  'deliver/peer_review/peer_correctness success',
-  'deliver/peer_review/peer_failure_paths success',
+  'deliver/peer_review/peer_review_pass success',
   'deliver/peer_review/peer_verify success',
   `deliver/peer_review/findings_closed ${closed}`,
 ];
@@ -234,7 +232,12 @@ test('scenario 2: a Must fix of the peer review leads to fix, self_check and a s
     ...peerReview('failure'),
     'deliver/peer_round_cap success',
     'deliver/fix success',
-    ...SELF_CHECK,
+    // Self round 2 is the closing round (the self cap is 2): verify only.
+    'deliver/self_check/test_unit success',
+    'deliver/self_check/self_review/self_round success',
+    'deliver/self_check/self_review/self_closing_round success',
+    'deliver/self_check/self_review/self_verify success',
+    'deliver/self_check/self_review/findings_closed success',
     'deliver/open_pr success',
     ...peerReview('success'),
   ]);
