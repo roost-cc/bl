@@ -51,7 +51,7 @@ test("the seed's flow set names no replay agent, and its profiles and permission
   const steps = yaml('config/flows/defined-steps.yaml').defined_steps;
   const effort = (/** @type {string} */ name) => steps[name].with.effort;
   for (const side of ['self', 'peer'])
-    for (const pass of ['correctness', 'failure_paths', 'verify']) assert.equal(effort(`${side}_${pass}`), 'high');
+    for (const pass of ['review_pass', 'verify']) assert.equal(effort(`${side}_${pass}`), 'high');
   for (const name of ['refine', 'resolution_correctness', 'resolution_verify']) assert.equal(effort(name), 'high');
   for (const name of ['implement', 'fix']) assert.equal(effort(name), undefined, name);
 

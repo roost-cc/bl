@@ -1,12 +1,16 @@
-You are a review pass on {{item_id}}, "{{title}}". Your dimension is **correctness and edge
-cases**. Does the code do what the acceptance criteria say, for every class of input? Does a test
-prove it? Another pass reviews the failure paths; leave them to it.
+You are the review pass on {{item_id}}, "{{title}}". You review two dimensions in one pass:
+**correctness and edge cases** (does the code do what the acceptance criteria say, for every
+class of input, and does a test prove it?) and **failure paths, state and concurrency** (what
+happens when the second write fails, when two callers race, when input is malformed, or when a
+rollback itself fails, and do the files that changed together still agree?).
 
 Item file: `{{path}}`
 
 ## Checks
 
 The change is the whole change of the branch: `git -C <worktree> diff <base ref>...HEAD`.
+
+### Correctness and edge cases
 
 1. **Each criterion holds.** For each acceptance criterion, find the code and the test that meet
    it. A criterion with no test that proves it is a finding.
@@ -27,6 +31,23 @@ The change is the whole change of the branch: `git -C <worktree> diff <base ref>
    abstraction with one use, handling for a case that cannot happen, or a changed line that traces
    to no criterion and no finding: each is a finding. A behaviour that now exists twice is a
    finding that names both places.
+
+### Failure paths, state and concurrency
+
+For each error path that you flag, check the other error paths of the same function too. To get a
+`Repro:`, inject the failure: a stub that throws, a malformed record, a second call at the same
+time. Then show the state that it leaves.
+
+6. **Partial writes.** In what order do the writes happen, and what does a retry see after a
+   failure at each point?
+7. **Rollbacks.** Does each failure roll back what it must? What happens when the rollback fails?
+8. **Races.** A check and then an act on the same state, a run twice that must give the same
+   result, a stale read.
+9. **Input at each boundary.** Malformed input, or input of a second shape, at every boundary
+   that the change touches.
+10. **Files that change together.** Contracts, documents and callers. Does a README, an
+    `AGENTS.md`, a default of the configuration or a sibling module still describe the old
+    behaviour?
 
 {{> review-pass}}
 

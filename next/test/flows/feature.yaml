@@ -15,11 +15,7 @@ entries:
       - run: [bl, item, check, '{{id}}', Acceptance Criteria, '1']
       - result: { outcome: success, summary: 'Wrote {{id}}.txt.' }
   # One self-review per story; the feature's self-review and peer review.
-  - match: '^You are a review pass on [SF]-\d+, "[^"]*"\. Your dimension is \*\*correctness'
-    times: 4
-    turns:
-      - result: { outcome: success, findings: [] }
-  - match: '^You are a review pass on [SF]-\d+, "[^"]*"\. Your dimension is \*\*failure paths'
+  - match: '^You are the review pass on [SF]-\d+, "[^"]*"\. You review two dimensions'
     times: 4
     turns:
       - result: { outcome: success, findings: [] }
