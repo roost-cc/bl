@@ -13,7 +13,8 @@
  * and `bl-child` (`childFlow`, F-184 D1). It ends the program on SIGINT and
  * SIGTERM (`exitOnSignal`), runs `start`, prints a fault as D-423 says, and
  * runs the work inside the command history recorder (`withRecorder`, F-175
- * D4) with `history.keep_days` from the top-level scope.
+ * D4) with `history.keep_days` from the top-level scope and the store's check
+ * of a history line (`historyLineFaults`).
  */
 
 import { withRecorder } from '../lib/command-history.js';
@@ -34,6 +35,7 @@ import {
 } from '../engine/flow-set.js';
 import { runChildrenFaults } from '../engine/run-children.js';
 import { graphFaults } from '../store/graphs.js';
+import { historyLineFaults } from '../store/history.js';
 import { entryArgFaults, startFaults } from './dispatch.js';
 import { OPS } from './ops/index.js';
 
@@ -119,6 +121,11 @@ export async function startProcess({ prog, bl, ops = OPS, steps = STEPS }, work)
     );
     return 1;
   }
-  const recorder = { backlogDir: started.backlogDir, keepDays: started.config.scope(null).history?.keep_days, bl };
+  const recorder = {
+    backlogDir: started.backlogDir,
+    keepDays: started.config.scope(null).history?.keep_days,
+    bl,
+    check: historyLineFaults,
+  };
   return withRecorder(recorder, () => work(started));
 }

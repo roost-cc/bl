@@ -115,11 +115,21 @@ export function readHistory(backlogDir) {
     }
     throwFaults(
       path,
-      parsed.flatMap(({ line, value }) => checkValue(HISTORY_LINE_SCHEMA, value).map((fault) => ({ ...fault, line }))),
+      parsed.flatMap(({ line, value }) => historyLineFaults(value).map((fault) => ({ ...fault, line }))),
     );
     return parsed.map(({ value }) => /** @type {HistoryLine | HistoryRecord} */ (value));
   });
 }
+
+/**
+ * The faults of one parsed line of the command history, by
+ * `schemas/history-line.schema.json`: the check of `readHistory`. The
+ * recorder makes the same check before it appends a line (`withRecorder`'s
+ * `check`), so it writes no line that the reader rejects.
+ * @param {unknown} value
+ * @returns {import('../config/files.js').Fault[]}
+ */
+export const historyLineFaults = (value) => checkValue(HISTORY_LINE_SCHEMA, value);
 
 /**
  * The command end lines of the history of `backlogDir`: the lines of

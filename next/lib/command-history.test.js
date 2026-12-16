@@ -20,17 +20,21 @@ import {
   recordingFor,
   withRecorder,
 } from './command-history.js';
-import { commandLines, readHistory } from '../test/helpers/recording.js';
+import { commandLines, historyLineFaults, readHistory } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
 const BL = ['bl', 'run', 'F-1'];
 const ID = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)-(\d+)-(\d{2})$/;
 const T = Date.parse('2026-11-13T22:41:07.123Z');
 
-/** A fresh backlog directory and a recorder for it. */
+/** A fresh backlog directory and a recorder for it, with the store's check of a line, as `startProcess` gives it. */
 function backlog(keepDays = 14) {
   const backlogDir = mkTempDir('bl-history-');
-  return { backlogDir, recorder: { backlogDir, keepDays, bl: BL }, root: join(backlogDir, '.bl', 'history') };
+  return {
+    backlogDir,
+    recorder: { backlogDir, keepDays, bl: BL, check: historyLineFaults },
+    root: join(backlogDir, '.bl', 'history'),
+  };
 }
 
 const modeOf = (path) => statSync(path).mode & 0o777;
@@ -755,6 +759,58 @@ test('a record that cannot be written gives one warning on stderr, and the calle
     throw new Error('EPIPE');
   });
   withRecorder(recorder, () => inBox(BOX, () => progress('lost')));
+});
+
+test('writer_holds_reader_schema: a record with a bad value of a caller is not written, warns, and the history stays readable', (t) => {
+  t.mock.method(Date, 'now', () => T);
+  const stderr = [];
+  t.mock.method(process.stderr, 'write', (text) => (stderr.push(String(text)), true));
+  const at = '2026-11-13T22:41:07.123Z';
+  const cases = [
+    ['progress with an empty text', () => inBox(BOX, () => progress('')), 'message record: /text: minLength'],
+    ['progress with no text', () => inBox(BOX, () => progress(undefined)), 'message record: /text: required'],
+    ['progress with a number', () => inBox(BOX, () => progress(42)), 'message record: /text: type'],
+    [
+      'historyRecord with a bad field',
+      () => historyRecord({ kind: 'box_end', ...BOX, outcome: 'crash', ms: -1 }),
+      'box_end record: /ms: minimum',
+    ],
+    ['historyRecord with an unknown kind', () => historyRecord({ kind: 'nope', ...BOX }), 'nope record: /kind: enum'],
+    [
+      'inBox with a run that is not an id',
+      () => inBox({ ...BOX, run: 'r1' }, () => recorded(['git', 'push'], '/', ok)),
+      'start record for',
+    ],
+    [
+      'inBox with no item',
+      () => inBox({ run: BOX.run, box: BOX.box }, () => recorded(['git', 'push'], '/', ok)),
+      'start record for',
+    ],
+  ];
+  for (const [name, write, warning] of cases) {
+    stderr.length = 0;
+    const { recorder, root, backlogDir } = backlog();
+    withRecorder(recorder, () => {
+      recorded(['git', 'status'], '/', ok);
+      write();
+    });
+    assert.equal(stderr.length, 1, name);
+    assert.ok(stderr[0].startsWith(`bl: the command history has no ${warning}`), `${name}: ${stderr[0]}`);
+    const records = dayRecords(root, '2026-11-13');
+    // Only the good records are written: the bad one is left out, and a command still gets its end line.
+    assert.ok(
+      records.every((r) => r.kind !== 'message' && r.kind !== 'box_end' && r.kind !== 'nope' && r.run === undefined),
+      name,
+    );
+    assert.equal(readHistory(backlogDir).length, records.length, name);
+    assert.equal(commandLines(backlogDir).length, name.startsWith('inBox') ? 2 : 1, name);
+  }
+  // An `at` that the caller gives does not replace the time of the write.
+  const { recorder, root } = backlog();
+  stderr.length = 0;
+  withRecorder(recorder, () => historyRecord({ kind: 'run_start', at: 'nope', run: BOX.run, item: 'S-1' }));
+  assert.deepEqual(dayRecords(root, '2026-11-13'), [{ kind: 'run_start', at, run: BOX.run, item: 'S-1' }]);
+  assert.deepEqual(stderr, []);
 });
 
 test('historyFiles gives [] without a history directory, and each day file path and text in date order', () => {

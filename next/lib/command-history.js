@@ -50,8 +50,9 @@
  * |                 |                                  | `signal`                                          |
  *
  * The runner and `run_children` write their records through `historyRecord`.
- * Each write goes through one append; if it fails, `bl` says so on stderr and
- * the caller goes on.
+ * Each write goes through one append, which first checks the line with the
+ * recorder's `check`, the reader's check; if the check or the append fails,
+ * `bl` says so on stderr, writes nothing, and the caller goes on.
  *
  * **The end line** is written after the child exits. A reader joins it to
  * the child's `command_start` by `id`. Its fields, in this order: `id`,
@@ -69,7 +70,7 @@
  * **The context.** One `AsyncLocalStorage` holds the recorder of the running
  * command, its current items and its current box:
  *
- * - `withRecorder({ backlogDir, keepDays, bl }, fn)` runs `fn` with recording
+ * - `withRecorder({ backlogDir, keepDays, bl, check }, fn)` runs `fn` with recording
  *   on. Outside it nothing is recorded, so a test that calls the store or the
  *   runner directly writes no history. The state is per call: an in-process
  *   test of `main` leaves none behind.
@@ -135,7 +136,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const DAY_ENTRY = /^(\d{4}-\d{2}-\d{2})(\.jsonl)?$/;
 
 /**
- * @typedef {{ backlogDir: string, keepDays: unknown, bl: string[], swept: boolean }} Recorder
+ * @typedef {(line: unknown) => Array<{ path: string, rule: string, message: string }>} LineCheck
+ *   the faults of a history line, as the reader finds them (`historyLineFaults` in `store/history.js`)
+ * @typedef {{ backlogDir: string, keepDays: unknown, bl: string[], check?: LineCheck, swept: boolean }} Recorder
  * @typedef {{ run: string, item: string, box: string }} Box
  *   `run` is the run's id, in the form of a command id; `box` is `<flow>/<box>`
  * @typedef {{ recorder: Recorder, items: string[], box?: Box }} RecordingContext
@@ -170,14 +173,16 @@ export const keepDaysFault = (keepDays) =>
 /**
  * Run `fn` with recording on, for the backlog `backlogDir`.
  * @template T
- * @param {{ backlogDir: string, keepDays: unknown, bl: string[] }} recorder
+ * @param {{ backlogDir: string, keepDays: unknown, bl: string[], check?: LineCheck }} recorder
  *   `keepDays` is `history.keep_days` as the configuration gives it, checked
- *   when a child is recorded; `bl` is the top-level `bl` argv
+ *   when a child is recorded; `bl` is the top-level `bl` argv; `check` gives
+ *   the faults of a line, and a line with a fault is not written (this layer
+ *   may not import the schema, so the caller gives the store's check)
  * @param {() => T} fn
  * @returns {T}
  */
-export function withRecorder({ backlogDir, keepDays, bl }, fn) {
-  return context.run({ recorder: { backlogDir, keepDays, bl, swept: false }, items: [] }, fn);
+export function withRecorder({ backlogDir, keepDays, bl, check }, fn) {
+  return context.run({ recorder: { backlogDir, keepDays, bl, check, swept: false }, items: [] }, fn);
 }
 
 /**
@@ -241,7 +246,9 @@ export function historyRecord(record) {
     warn(what, e);
     return;
   }
-  append(file, { kind: record.kind, at: new Date(now).toISOString(), ...record }, what);
+  // The time of the write wins over an `at` that the caller gives.
+  const { at: _at, ...fields } = record;
+  append(store.recorder, file, { kind: record.kind, at: new Date(now).toISOString(), ...fields }, what);
 }
 
 /**
@@ -276,7 +283,7 @@ export function recorded(argv, cwd, spawn) {
   const { file, dir } = prepared(recorder, started);
   const base = join(dir, id);
   const start = { kind: 'command_start', at: new Date(started).toISOString(), id, cwd, argv: argv.map(String) };
-  append(file, { ...start, ...box }, `start record for ${base}`);
+  append(recorder, file, { ...start, ...box }, `start record for ${base}`);
   // The wall time comes from the monotonic clock: a system clock set back
   // during the child would give a negative `ms`, which the reader rejects.
   const t0 = performance.now();
@@ -296,7 +303,7 @@ export function recorded(argv, cwd, spawn) {
     if (items.length > 0) line.items = items;
     // The child ran: a lost line must not change its result, or a caller
     // would undo after a `git add` or report a commit that was made as failed.
-    append(file, line, `line for ${base}`);
+    append(recorder, file, line, `line for ${base}`);
     return r;
   };
   // A spawn that throws may have started the child or written output: its
@@ -343,16 +350,26 @@ function prepared(recorder, now) {
 }
 
 /**
- * Append `record` to the day file `file` as one line. If the append fails,
- * say on stderr that the history has no `what`, and go on: the caller's work
- * stands without its record.
+ * Append `record` to the day file `file` as one line. With the recorder's
+ * `check`, the line must first pass the check that the reader makes
+ * (`historyLineFaults` in `store/history.js`): a line that fails is not
+ * written, so one bad value of a caller cannot stop every reader. If the check
+ * or the append fails, say on stderr that the history has no `what`, and go
+ * on: the caller's work stands without its record (F-225 D13).
+ * @param {Recorder} recorder
  * @param {string} file
  * @param {object} record
  * @param {string} what  the lost record, for example `line for <base>`
  */
-function append(file, record, what) {
+function append(recorder, file, record, what) {
   try {
-    writeOwnerOnly(file, 'a', `${JSON.stringify(record)}\n`);
+    const line = JSON.stringify(record);
+    // The reader checks the parsed line, so the writer checks the same value.
+    const faults = recorder.check?.(JSON.parse(line)) ?? [];
+    if (faults.length > 0) {
+      throw new Error(faults.map((f) => `${f.path || '/'}: ${f.rule}: ${f.message}`).join('; '));
+    }
+    writeOwnerOnly(file, 'a', `${line}\n`);
   } catch (e) {
     warn(what, e);
   }
