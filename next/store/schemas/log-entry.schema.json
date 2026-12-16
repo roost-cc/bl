@@ -51,7 +51,7 @@
     "By": {
       "type": "string",
       "minLength": 1,
-      "description": "Who started it: `operator`, or the parent item whose `run_children` step started a child."
+      "description": "Who started it: `operator`, or the parent item whose `run_children` step started a child. In a `created` entry, the item of the agent session that ran `bl new`; in a `set_status` entry, the item whose flow ran the box."
     },
     "Status": {
       "type": "string",
