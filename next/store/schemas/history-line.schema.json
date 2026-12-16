@@ -51,7 +51,7 @@
       "description": "`<start time, ISO 8601 UTC>-<bl pid>-<nn>` (D-803)."
     },
     "at": { "type": "string", "format": "utc-timestamp", "description": "When the record was written." },
-    "name": { "type": "string", "minLength": 1 },
+    "nonEmpty": { "type": "string", "minLength": 1, "description": "A text that is not empty." },
     "cwd": { "type": "string", "description": "The child's working directory." },
     "argv": {
       "type": "array",
@@ -92,7 +92,7 @@
         "kind": { "const": "run_start" },
         "at": { "$ref": "#/$defs/at" },
         "run": { "$ref": "#/$defs/id", "description": "The run: an id in the form of a command id." },
-        "item": { "$ref": "#/$defs/name", "description": "The item of the run." }
+        "item": { "$ref": "#/$defs/nonEmpty", "description": "The item of the run." }
       }
     },
     "box_start": {
@@ -104,8 +104,8 @@
         "kind": { "const": "box_start" },
         "at": { "$ref": "#/$defs/at" },
         "run": { "$ref": "#/$defs/id" },
-        "item": { "$ref": "#/$defs/name" },
-        "box": { "$ref": "#/$defs/name", "description": "The box, as `<flow>/<box>`." }
+        "item": { "$ref": "#/$defs/nonEmpty" },
+        "box": { "$ref": "#/$defs/nonEmpty", "description": "The box, as `<flow>/<box>`." }
       }
     },
     "box_end": {
@@ -117,8 +117,8 @@
         "kind": { "const": "box_end" },
         "at": { "$ref": "#/$defs/at" },
         "run": { "$ref": "#/$defs/id" },
-        "item": { "$ref": "#/$defs/name" },
-        "box": { "$ref": "#/$defs/name" },
+        "item": { "$ref": "#/$defs/nonEmpty" },
+        "box": { "$ref": "#/$defs/nonEmpty" },
         "outcome": { "enum": ["success", "failure", "crash"] },
         "ms": { "type": "integer", "minimum": 0, "description": "The box's wall time in milliseconds." },
         "note": { "type": "string", "description": "The step's note; a crash's message." }
@@ -137,8 +137,8 @@
         "cwd": { "$ref": "#/$defs/cwd" },
         "argv": { "$ref": "#/$defs/argv" },
         "run": { "$ref": "#/$defs/id" },
-        "item": { "$ref": "#/$defs/name" },
-        "box": { "$ref": "#/$defs/name" }
+        "item": { "$ref": "#/$defs/nonEmpty" },
+        "box": { "$ref": "#/$defs/nonEmpty" }
       }
     },
     "message": {
@@ -150,9 +150,9 @@
         "kind": { "const": "message" },
         "at": { "$ref": "#/$defs/at" },
         "run": { "$ref": "#/$defs/id" },
-        "item": { "$ref": "#/$defs/name" },
-        "box": { "$ref": "#/$defs/name" },
-        "text": { "$ref": "#/$defs/name" }
+        "item": { "$ref": "#/$defs/nonEmpty" },
+        "box": { "$ref": "#/$defs/nonEmpty" },
+        "text": { "$ref": "#/$defs/nonEmpty" }
       }
     },
     "child_start": {
@@ -164,9 +164,9 @@
         "kind": { "const": "child_start" },
         "at": { "$ref": "#/$defs/at" },
         "run": { "$ref": "#/$defs/id" },
-        "item": { "$ref": "#/$defs/name" },
-        "box": { "$ref": "#/$defs/name" },
-        "child": { "$ref": "#/$defs/name", "description": "The child's id." }
+        "item": { "$ref": "#/$defs/nonEmpty" },
+        "box": { "$ref": "#/$defs/nonEmpty" },
+        "child": { "$ref": "#/$defs/nonEmpty", "description": "The child's id." }
       }
     },
     "child_end": {
@@ -178,11 +178,11 @@
         "kind": { "const": "child_end" },
         "at": { "$ref": "#/$defs/at" },
         "run": { "$ref": "#/$defs/id" },
-        "item": { "$ref": "#/$defs/name" },
-        "box": { "$ref": "#/$defs/name" },
-        "child": { "$ref": "#/$defs/name" },
-        "status": { "$ref": "#/$defs/name", "description": "The child's status, read from the backlog." },
-        "run_state": { "$ref": "#/$defs/name", "description": "The child's run state, read from the backlog." },
+        "item": { "$ref": "#/$defs/nonEmpty" },
+        "box": { "$ref": "#/$defs/nonEmpty" },
+        "child": { "$ref": "#/$defs/nonEmpty" },
+        "status": { "$ref": "#/$defs/nonEmpty", "description": "The child's status, read from the backlog." },
+        "run_state": { "$ref": "#/$defs/nonEmpty", "description": "The child's run state, read from the backlog." },
         "exit": { "type": ["integer", "null"], "description": "The exit status of the child's process." },
         "signal": { "type": ["string", "null"], "description": "The signal that ended the child's process, or null." }
       }
