@@ -35,12 +35,21 @@ test('a session of --agent starts claude once, interactive, in the backlog root,
   ]);
 });
 
-test('with no text, the session gets the prompt as system prompt text and no first message', async () => {
+// Empty words and words of spaces alone are no words (S-2138, R1-2).
+for (const text of [[], [''], ['', ''], ['   '], [' ', '\t']]) {
+  test(`with the text ${JSON.stringify(text)}, the session gets the prompt as system prompt text and no first message`, async () => {
+    const { ctx, fake, tty } = sessionBacklog();
+    await agentSession(ctx, { prompt: 'agent.md', text, agent: 'talk', tty });
+    const { argv } = fake.calls()[0];
+    assert.deepEqual(argv.slice(-2), ['--append-system-prompt', 'You help with the backlog.\n']);
+    assert.ok(!argv.includes('--'), 'no first message');
+  });
+}
+
+test('words with spaces around them go in the first message as the operator typed them', async () => {
   const { ctx, fake, tty } = sessionBacklog();
-  await agentSession(ctx, { prompt: 'agent.md', text: [], agent: 'talk', tty });
-  const { argv } = fake.calls()[0];
-  assert.deepEqual(argv.slice(-2), ['--append-system-prompt', 'You help with the backlog.\n']);
-  assert.ok(!argv.includes('--'), 'no first message');
+  await agentSession(ctx, { prompt: 'agent.md', text: [' how ', 'x  '], agent: 'talk', tty });
+  assert.deepEqual(fake.calls()[0].argv.slice(-2), ['--', 'The starting prompt is:  how  x  ']);
 });
 
 test('without --agent, the session takes the first profile with capacity, in the order of agents.yaml', async () => {

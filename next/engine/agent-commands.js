@@ -39,9 +39,9 @@ const FIRST_WORDS = 'The starting prompt is: ';
  *      each profile's reason.
  *   5. The prompt is rendered over an empty record with no `session` key
  *      (`renderPrompt`) and goes in as system prompt text. `text`, joined by
- *      spaces, goes in after `FIRST_WORDS` as the first message; with no words
- *      there is none, and the session waits for the operator (S-2138).
- *      `plainSession` runs it in the backlog root.
+ *      spaces, goes in after `FIRST_WORDS` as the first message; with no words,
+ *      or only empty words and spaces, there is none, and the session waits
+ *      for the operator (S-2138). `plainSession` runs it in the backlog root.
  *
  * The capacity reads come after the checks that need no network.
  * @param {{ config: Configuration, backlogDir: string, bl?: (line: string) => Promise<string> }} ctx
@@ -88,7 +88,8 @@ export async function agentSession(ctx, { prompt, text, agent, tty }) {
   const ended = await plainSession(step, {
     profile,
     system,
-    prompt: words === '' ? null : `${FIRST_WORDS}${words}`,
+    // Words that are only spaces or empty are no words: the session waits.
+    prompt: words.trim() === '' ? null : `${FIRST_WORDS}${words}`,
     tty,
   });
   if (ended.error !== null) throw new Error(`${profile}: ${ended.error}`);
