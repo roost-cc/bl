@@ -270,6 +270,7 @@ test('failed_replay_launch_does_not_keep_a_resumable_session', async () => {
   assert.equal(ids.length, 1);
 });
 
+// A `bl session` run: interactive, with a terminal, and no schema or result path (R1-5).
 test('replay gets the system prompt text on stdin before the prompt, and alone when there is no prompt', async () => {
   const s = setup();
   const fake = fakeAgent('replay');
@@ -277,13 +278,25 @@ test('replay gets the system prompt text on stdin before the prompt, and alone w
     adapter: /** @type {const} */ ('replay'),
     env: { PATH: `${fake.dir}${delimiter}${process.env.PATH}` },
   };
-  for (const prompt of ['p', null]) {
-    await replay.start(agentRun(s, /** @type {any} */ (prompt), [], { profile, system: 'You help.' }));
+  for (const prompt of ['The starting prompt is: update', null]) {
+    const ended = await replay.start(
+      agentRun(s, /** @type {any} */ (prompt), [], {
+        profile,
+        system: 'You help.',
+        mode: 'interactive',
+        tty: '/dev/null',
+        schemaPath: null,
+        resultPath: null,
+      }),
+    );
+    assert.equal(ended.error, null);
   }
+  const calls = fake.calls();
   assert.deepEqual(
-    fake.calls().map(({ stdin }) => stdin),
-    ['You help.\n\np', 'You help.'],
+    calls.map(({ stdin }) => stdin),
+    ['You help.\n\nThe starting prompt is: update', 'You help.'],
   );
+  for (const { argv } of calls) assert.deepEqual(argv.slice(-1), ['--interactive']);
 });
 
 test('failed_replay_launch_never_keeps_a_session', async () => {

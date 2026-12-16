@@ -193,6 +193,47 @@ test("a session's --permission-mode: acceptEdits when headless; when interactive
   });
 });
 
+// S-2138, R1-5: a `bl session` run, interactive with no schema or result path, gives claude the
+// system prompt text, and the first message only when there is one.
+test('a bl session gives claude --append-system-prompt, then the first message after -- when there is one', async () => {
+  const dir = mkTempDir('bl-local-system-');
+  const fake = fakeAgent('claude');
+  const profile = {
+    adapter: /** @type {const} */ ('local'),
+    model: 'qwen',
+    env: { ...SERVER, HOME: dir, PATH: `${fake.dir}${delimiter}${process.env.PATH}` },
+  };
+  for (const prompt of ['The starting prompt is: update', null]) {
+    const ended = await local.start({
+      profile,
+      system: 'You help.',
+      prompt,
+      mode: 'interactive',
+      tty: '/dev/null',
+      schemaPath: null,
+      resultPath: null,
+      cwd: dir,
+      backlogDir: dir,
+      effort: null,
+      dirs: { read: [], write: [dir] },
+      permissions: { allow: [], deny: [] },
+      session: null,
+      unit: null,
+      onSession: async () => {},
+    });
+    assert.equal(ended.error, null);
+  }
+  const [withWords, without] = fake.calls().map(({ argv }) => argv);
+  assert.deepEqual(withWords.slice(-4), [
+    '--append-system-prompt',
+    'You help.',
+    '--',
+    'The starting prompt is: update',
+  ]);
+  assert.deepEqual(without.slice(-2), ['--append-system-prompt', 'You help.']);
+  assert.ok(!without.includes('--'), 'no first message');
+});
+
 test('capacity: 200 is available, a refused connection is not, any other answer is unknown', async () => {
   const profile = (/** @type {string} */ url) => ({
     adapter: /** @type {const} */ ('local'),
