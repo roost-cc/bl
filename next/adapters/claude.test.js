@@ -33,6 +33,8 @@ import {
 } from './claude.js';
 import { ADAPTERS } from './index.js';
 
+/** @typedef {import('./index.js').Profile} Profile */
+
 const ZERO = { input: 0, output: 0, cache_creation: 0, cache_read: 0 };
 const PRINTED = JSON.stringify({
   type: 'result',
@@ -99,8 +101,7 @@ function expectedArgs(
     ...(headless ? ['-p', '--output-format', 'json'] : []),
     flag,
     id,
-    '--permission-mode',
-    'acceptEdits',
+    ...(headless ? ['--permission-mode', 'acceptEdits'] : []),
     '--model',
     'opus',
     '--effort',
@@ -155,6 +156,25 @@ test('claudeArgs: a headless start, a resume, and an interactive session', () =>
   const interactive = claudeArgs({ ...s.run, mode: 'interactive' }, { id: 'id-1' });
   assert.deepEqual([...interactive.args, ...interactive.tail], expectedArgs(s, '--session-id', 'id-1', 'interactive'));
   assert.ok(!interactive.args.includes('--settings'));
+});
+
+test("--permission-mode: acceptEdits when headless; when interactive, the mode of the profile's tool approval, or no flag", () => {
+  const s = setup();
+  const modes = (/** @type {'headless'|'interactive'} */ mode, /** @type {Partial<Profile>} */ own) =>
+    [null, 'kept'].map((session) => {
+      const run = { ...s.run, mode, session, profile: { ...s.run.profile, ...own } };
+      const { args } = claudeArgs(run, { id: 'kept' });
+      return args.flatMap((arg, i) => (arg === '--permission-mode' ? [args[i + 1]] : []));
+    });
+  const rows = /** @type {const} */ ([
+    [{}, []],
+    [{ interactive_tool_approval: 'auto' }, ['auto']],
+    [{ interactive_tool_approval: 'ask' }, ['manual']],
+  ]);
+  for (const [own, expected] of rows) {
+    assert.deepEqual(modes('interactive', own), [expected, expected]);
+    assert.deepEqual(modes('headless', own), [['acceptEdits'], ['acceptEdits']]);
+  }
 });
 
 test('the headless settings hold one PreToolUse hook for Bash, which runs node on next/hooks/bash-guard.js', () => {
