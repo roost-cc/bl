@@ -270,6 +270,22 @@ test('failed_replay_launch_does_not_keep_a_resumable_session', async () => {
   assert.equal(ids.length, 1);
 });
 
+test('replay gets the system prompt text on stdin before the prompt, and alone when there is no prompt', async () => {
+  const s = setup();
+  const fake = fakeAgent('replay');
+  const profile = {
+    adapter: /** @type {const} */ ('replay'),
+    env: { PATH: `${fake.dir}${delimiter}${process.env.PATH}` },
+  };
+  for (const prompt of ['p', null]) {
+    await replay.start(agentRun(s, /** @type {any} */ (prompt), [], { profile, system: 'You help.' }));
+  }
+  assert.deepEqual(
+    fake.calls().map(({ stdin }) => stdin),
+    ['You help.\n\np', 'You help.'],
+  );
+});
+
 test('failed_replay_launch_never_keeps_a_session', async () => {
   const s = setup();
   // A fake replay that writes a success result; `onSession` can remove it before the spawn.

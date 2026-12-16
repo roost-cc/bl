@@ -540,7 +540,7 @@ test('plainSession starts one interactive session in the backlog root, with no s
   });
   const tty = join(mkTempDir('bl-plain-tty-'), 'tty');
   writeFileSync(tty, '');
-  const ended = await plainSession(ctx, { profile: 'talk', prompt: 'hello', tty });
+  const ended = await plainSession(ctx, { profile: 'talk', system: 'be brief', prompt: 'hello', tty });
   assert.deepEqual(ended, {
     result: null,
     error: null,
@@ -553,7 +553,7 @@ test('plainSession starts one interactive session in the backlog root, with no s
   assert.ok(!argv.includes('-p'), 'interactive: no print mode');
   assert.ok(!argv.includes('--add-dir'), 'the backlog root is the cwd, and no session directory is added');
   assert.ok(!argv.includes('--effort'), 'a session with no item takes no effort');
-  assert.deepEqual(argv.slice(-2), ['--', 'hello']);
+  assert.deepEqual(argv.slice(-4), ['--append-system-prompt', 'be brief', '--', 'hello']);
   assert.ok(argv.includes('Bash(git status:*)'), 'the permission set of permissionsOf');
 });
 

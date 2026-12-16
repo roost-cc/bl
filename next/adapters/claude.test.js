@@ -168,6 +168,14 @@ test("--permission-mode: acceptEdits when headless; when interactive, the mode o
   });
 });
 
+test('claudeArgs: system prompt text comes after the profile args, and a run with no prompt has no first message', () => {
+  const s = setup();
+  const run = { ...s.run, mode: /** @type {const} */ ('interactive'), system: 'You help.\n' };
+  const system = ['--append-system-prompt', 'You help.\n'];
+  assert.deepEqual(claudeArgs(run, { id: 'id-1' }).tail, [...system, '--', 'implement S-1']);
+  assert.deepEqual(claudeArgs({ ...run, prompt: null }, { id: 'id-1' }).tail, system);
+});
+
 test('the headless settings hold one PreToolUse hook for Bash, which runs node on next/hooks/bash-guard.js', () => {
   const script = fileURLToPath(new URL('../hooks/bash-guard.js', import.meta.url));
   assert.deepEqual(JSON.parse(GUARD_SETTINGS), {

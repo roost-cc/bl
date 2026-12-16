@@ -145,7 +145,7 @@ export function sessionCwd(ctx) {
  * else `null` (F-154, Decision A2). A session with no item (`plainSession`)
  * takes `session` as the name of its process scope (F-157 D3).
  * @param {StepContext} ctx
- * @param {{ entry: Profile, profile: string, prompt: string, mode: 'headless'|'interactive',
+ * @param {{ entry: Profile, profile: string, prompt: string|null, mode: 'headless'|'interactive',
  *   session: string|null, schemaPath: string|null, resultPath: string|null, effort?: string }} run
  *   `entry` is the profile `profile` names; `effort` is the box's
  * @returns {import('../adapters/index.js').AgentRun}
@@ -392,17 +392,20 @@ function logDenials(ctx, { profile, session, denials }) {
 }
 
 /**
- * Run one interactive session of the profile `profile` with the rendered
- * prompt `prompt`, and no item, outcome schema or result file (`bl session`,
- * F-157 D3). The adapter gets the `AgentRun` of `agentRunOf` with both paths
- * `null`, no kept session and no effort, so the session runs in the backlog
- * root when `ctx` has no repo, with the permission set of `permissionsOf`.
+ * Run one interactive session of the profile `profile` with no item, outcome
+ * schema or result file (`bl session`, F-157 D3). `system`, the rendered
+ * prompt file, goes in as system prompt text, and `prompt` is the first
+ * message; with `null`, the session waits for the operator (S-2138). The
+ * adapter gets the `AgentRun` of `agentRunOf` with both paths `null`, no kept
+ * session and no effort, so the session runs in the backlog root when `ctx`
+ * has no repo, with the permission set of `permissionsOf`.
  * @param {StepContext} ctx
- * @param {{ profile: string, prompt: string, tty?: string }} run  `profile` names a profile of
- *   `config/agents.yaml`; `tty` is the session's terminal (`AgentRun.tty`), a test seam
+ * @param {{ profile: string, system: string, prompt: string|null, tty?: string }} run  `profile`
+ *   names a profile of `config/agents.yaml`; `tty` is the session's terminal (`AgentRun.tty`), a
+ *   test seam
  * @returns {Promise<import('../adapters/index.js').Ended>}
  */
-export async function plainSession(ctx, { profile, prompt, tty }) {
+export async function plainSession(ctx, { profile, system, prompt, tty }) {
   const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
   const run = agentRunOf(ctx, {
     entry,
@@ -413,7 +416,7 @@ export async function plainSession(ctx, { profile, prompt, tty }) {
     schemaPath: null,
     resultPath: null,
   });
-  return await adapterOf(entry).start(tty === undefined ? run : { ...run, tty });
+  return await adapterOf(entry).start({ ...run, system, ...(tty === undefined ? {} : { tty }) });
 }
 
 /**

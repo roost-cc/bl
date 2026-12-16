@@ -92,7 +92,7 @@ stop: { op: stop, help: Stop the process that holds an item }
 capacity: { op: capacity, help: "Show each agent's quota" }
 session: { op: session, help: Start an agent session with a named prompt }
 agent: { op: session, args: [agent.md], help: Ask an agent about this backlog }
-retro: { op: session, args: [retro.md], help: Hold a retrospective with an agent }
+retro: { op: session, args: [retro.md, Start the retrospective.], help: Hold a retrospective with an agent }
 allow: { op: allow, help: Turn denied agent tool calls into allowed patterns }
 gc: { op: gc, help: Remove what closed items left behind }
 

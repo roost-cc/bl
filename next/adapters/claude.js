@@ -9,8 +9,8 @@
  *   endpoint (`claude-capacity.js`). A read that fails gives
  *   `capacity unknown: <reason>`, with capacity (D4).
  * - `start` makes the session id, gives it to `run.onSession`, and passes it
- *   as `--session-id`; `resume` passes `--resume <id>`. The prompt is the last
- *   argument, after `--` (`claudeArgs`).
+ *   as `--session-id`; `resume` passes `--resume <id>`. The prompt, when there
+ *   is one, is the last argument, after `--` (`claudeArgs`).
  * - The result is the JSON of the result file (A3). The usage is the `usage`
  *   of the JSON that a headless session prints, and the sum over the
  *   transcript of an interactive one. A headless session also gives the
@@ -230,8 +230,9 @@ const APPROVAL_MODES = Object.freeze({ ask: 'manual', auto: 'auto' });
  * `--model` and `--effort` when the run has them; one `--add-dir` for each
  * write directory but `cwd`; `--allowedTools` with the translated `allow` and
  * the directory rules; `--disallowedTools` with the translated `deny`; in
- * headless mode, `--settings` with `GUARD_SETTINGS`. The prompt goes in
- * `tail`, after the profile's `args`.
+ * headless mode, `--settings` with `GUARD_SETTINGS`. `run.system`
+ * (`--append-system-prompt`) and the prompt, when the run has them, go in
+ * `tail`, after the profile's `args`, so the profile cannot replace them.
  *
  * A headless session gets the mode acceptEdits, whatever the profile says. It
  * approves the file writes inside the write directories without a prompt.
@@ -260,7 +261,9 @@ export function claudeArgs(run, { id }) {
   if (allowed.length > 0) args.push('--allowedTools', ...allowed);
   if (deny.length > 0) args.push('--disallowedTools', ...claudeTools(deny));
   if (headless) args.push('--settings', GUARD_SETTINGS);
-  return { args, tail: ['--', run.prompt] };
+  const tail = run.system === undefined ? [] : ['--append-system-prompt', run.system];
+  if (run.prompt !== null) tail.push('--', run.prompt);
+  return { args, tail };
 }
 
 /**
