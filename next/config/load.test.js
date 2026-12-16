@@ -1000,6 +1000,26 @@ test("an operator agents.yaml layers a profile's args over the shop's, and adds 
   });
 });
 
+test("an operator agents.yaml replaces a profile's interactive_tool_approval, removes it with null, and keeps it with another adapter", () => {
+  const claudeWith = (/** @type {string} */ operator) =>
+    load(
+      fixture({
+        ...SHOP_ONLY,
+        'backlog/config/agents.yaml': 'claude: { adapter: claude, interactive_tool_approval: auto }\n',
+        '.config/bl/agents.yaml': `claude: ${operator}\n`,
+      }),
+      AGENT_KINDS,
+    ).file('agents').claude;
+  assert.deepEqual(claudeWith('{ interactive_tool_approval: ask }'), {
+    adapter: 'claude',
+    interactive_tool_approval: 'ask',
+  });
+  assert.deepEqual(claudeWith('{ interactive_tool_approval: null }'), { adapter: 'claude' });
+  for (const adapter of ['codex', 'local', 'replay']) {
+    assert.deepEqual(claudeWith(`{ adapter: ${adapter} }`), { adapter, interactive_tool_approval: 'auto' });
+  }
+});
+
 test('an operator permissions.yaml adds an entry with true and removes one with null (F-154 D3)', () => {
   const config = load(
     fixture({

@@ -11,6 +11,7 @@ import { delimiter, join } from 'path';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeAgent, fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { assertToolApproval } from '../test/helpers/tool-approval.js';
 import { GUARD_SETTINGS, claudeArgs } from './claude.js';
 import { ADAPTERS } from './index.js';
 import { healthUrl, local, localCapacity, probeLocalServer } from './local.js';
@@ -150,6 +151,46 @@ test('a headless session passes the guard hook in --settings; an interactive one
   ]);
   assert.ok(!claudeArgs({ ...run, mode: 'interactive' }, { id: 'id-1' }).args.includes('--settings'));
   assert.deepEqual(readdirSync(home), [], 'nothing is written under HOME');
+});
+
+// S-2111: a started or resumed local session passes the profile's tool approval on to claude.
+test("a session's --permission-mode: acceptEdits when headless; when interactive, the profile's tool approval, or none", async () => {
+  const dir = mkTempDir('bl-local-approval-');
+  const fake = fakeAgent('claude');
+  await assertToolApproval(async (mode, session, approval) => {
+    /** @type {(string|null)[]} */
+    const ids = [];
+    const profile = {
+      adapter: /** @type {const} */ ('local'),
+      model: 'qwen',
+      ...(approval === undefined ? {} : { interactive_tool_approval: approval }),
+      env: { ...SERVER, HOME: dir, PATH: `${fake.dir}${delimiter}${process.env.PATH}` },
+    };
+    const run = {
+      profile,
+      prompt: 'implement S-1',
+      mode,
+      tty: '/dev/null',
+      schemaPath: null,
+      resultPath: null,
+      cwd: dir,
+      backlogDir: dir,
+      effort: null,
+      dirs: { read: [], write: [dir] },
+      permissions: { allow: [], deny: [] },
+      session,
+      unit: 'T-local',
+      onSession: async (/** @type {string|null} */ id) => {
+        ids.push(id);
+      },
+    };
+    const before = fake.calls().length;
+    const ended = session === null ? await local.start(run) : await local.resume(run);
+    assert.equal(ended.error, null);
+    const calls = fake.calls();
+    assert.equal(calls.length, before + 1, 'each launch runs claude once');
+    return { argv: calls[before].argv, id: ids[0] ?? null };
+  });
 });
 
 test('capacity: 200 is available, a refused connection is not, any other answer is unknown', async () => {

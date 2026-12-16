@@ -108,6 +108,19 @@ export function codexGitDirs(write) {
   return found;
 }
 
+/** The sandbox that lets a session write in its write directories only. */
+const SANDBOX = Object.freeze(['--sandbox', 'workspace-write']);
+
+/**
+ * The sandbox and approval flags for each `interactive_tool_approval` of a profile (S-2111).
+ * `--approve-for-me` uses the workspace-write sandbox itself, and codex refuses it beside
+ * `--sandbox` or `--ask-for-approval`.
+ */
+const APPROVAL_FLAGS = Object.freeze({
+  ask: [...SANDBOX, '--ask-for-approval', 'on-request'],
+  auto: ['--approve-for-me'],
+});
+
 /**
  * The command line of a session of `run` (carried from `buildCodexArgs`):
  * `-C <cwd>`; `-m <model>` and `-c model_reasoning_effort=<level>` when the
@@ -115,9 +128,12 @@ export function codexGitDirs(write) {
  * each git common directory that `codexGitDirs` gives; `--sandbox
  * workspace-write`. Headless, `exec` comes first, because codex takes only
  * `-c` from before the subcommand, and `--skip-git-repo-check --json` follow
- * the options. Interactive, `--ask-for-approval on-request` follows them, and
- * a resume starts with `resume`. The session id (with `resume` when headless)
- * and the prompt go in `tail`, after the profile's `args`.
+ * the options. A headless session keeps `--sandbox workspace-write`, whatever
+ * the profile says. Interactive, the flags of the profile's
+ * `interactive_tool_approval` (`APPROVAL_FLAGS`) replace `--sandbox
+ * workspace-write`; without one, codex's own settings decide when it asks. An
+ * interactive resume starts with `resume`. The session id (with `resume` when
+ * headless) and the prompt go in `tail`, after the profile's `args`.
  * @param {AgentRun} run
  * @returns {{ args: string[], tail: string[] }}
  */
@@ -129,7 +145,8 @@ export function codexArgs(run) {
   if (run.effort != null) options.push('-c', `model_reasoning_effort=${run.effort}`);
   for (const dir of write) if (dir !== run.cwd) options.push('--add-dir', dir);
   for (const dir of codexGitDirs(write)) options.push('--add-dir', dir);
-  options.push('--sandbox', 'workspace-write');
+  const approval = headless ? undefined : run.profile.interactive_tool_approval;
+  options.push(...(approval === undefined ? SANDBOX : APPROVAL_FLAGS[approval]));
   const id = run.session === null ? [] : [run.session];
   if (headless) {
     return {
@@ -137,7 +154,6 @@ export function codexArgs(run) {
       tail: [...(id.length > 0 ? ['resume', ...id] : []), run.prompt],
     };
   }
-  options.push('--ask-for-approval', 'on-request');
   return { args: id.length > 0 ? ['resume', ...options] : options, tail: [...id, run.prompt] };
 }
 

@@ -272,6 +272,10 @@ test('each refused agent profile is a fault that names its file and path (F-141 
     ['p: { adapter: replay, args: [1] }\n', 'config/agents.yaml: /p/args/0: type: must be string'],
     ['p: { adapter: replay, env: { A: 1 } }\n', 'config/agents.yaml: /p/env/A: type: must be string'],
     ['p: { adapter: replay, model: 4 }\n', 'config/agents.yaml: /p/model: type: must be string'],
+    [
+      'p: { adapter: claude, interactive_tool_approval: plan }\n',
+      'config/agents.yaml: /p/interactive_tool_approval: enum: must be equal to one of the allowed values',
+    ],
   ];
   for (const [text, line] of rows) {
     assert.deepEqual(faultLines({ 'backlog/config/agents.yaml': text }), [line], text);
