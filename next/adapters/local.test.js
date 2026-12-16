@@ -11,6 +11,7 @@ import { delimiter, join } from 'path';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeAgent, fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { assertToolApproval } from '../test/helpers/tool-approval.js';
 import { GUARD_SETTINGS, claudeArgs } from './claude.js';
 import { ADAPTERS } from './index.js';
 import { healthUrl, local, localCapacity, probeLocalServer } from './local.js';
@@ -156,8 +157,9 @@ test('a headless session passes the guard hook in --settings; an interactive one
 test("a session's --permission-mode: acceptEdits when headless; when interactive, the profile's tool approval, or none", async () => {
   const dir = mkTempDir('bl-local-approval-');
   const fake = fakeAgent('claude');
-  /** @type {(mode: 'headless'|'interactive', session: string|null, approval?: 'ask'|'auto') => Promise<string[]>} */
-  const modes = async (mode, session, approval) => {
+  await assertToolApproval(async (mode, session, approval) => {
+    /** @type {(string|null)[]} */
+    const ids = [];
     const profile = {
       adapter: /** @type {const} */ ('local'),
       model: 'qwen',
@@ -178,24 +180,17 @@ test("a session's --permission-mode: acceptEdits when headless; when interactive
       permissions: { allow: [], deny: [] },
       session,
       unit: 'T-local',
-      onSession: async () => {},
+      onSession: async (/** @type {string|null} */ id) => {
+        ids.push(id);
+      },
     };
+    const before = fake.calls().length;
     const ended = session === null ? await local.start(run) : await local.resume(run);
     assert.equal(ended.error, null);
-    const { argv } = fake.calls().at(-1) ?? { argv: [] };
-    return argv.flatMap((arg, i) => (arg === '--permission-mode' ? [argv[i + 1]] : []));
-  };
-  const rows = /** @type {const} */ ([
-    [undefined, []],
-    ['auto', ['auto']],
-    ['ask', ['manual']],
-  ]);
-  for (const [approval, expected] of rows) {
-    for (const session of [null, 'kept']) {
-      assert.deepEqual(await modes('interactive', session, approval), expected, `interactive ${approval} ${session}`);
-      assert.deepEqual(await modes('headless', session, approval), ['acceptEdits'], `headless ${approval} ${session}`);
-    }
-  }
+    const calls = fake.calls();
+    assert.equal(calls.length, before + 1, 'each launch runs claude once');
+    return { argv: calls[before].argv, id: ids[0] ?? null };
+  });
 });
 
 test('capacity: 200 is available, a refused connection is not, any other answer is unknown', async () => {

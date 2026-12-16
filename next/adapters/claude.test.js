@@ -17,6 +17,7 @@ import { fakeAgent } from '../test/helpers/fake-agent.js';
 import { followLive, followOnce, withoutAt } from '../test/helpers/follow.js';
 import { FOLLOW_LAST } from '../lib/follow.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { assertToolApproval } from '../test/helpers/tool-approval.js';
 import {
   GUARD_SETTINGS,
   claude,
@@ -32,8 +33,6 @@ import {
   usageOf,
 } from './claude.js';
 import { ADAPTERS } from './index.js';
-
-/** @typedef {import('./index.js').Profile} Profile */
 
 const ZERO = { input: 0, output: 0, cache_creation: 0, cache_read: 0 };
 const PRINTED = JSON.stringify({
@@ -158,23 +157,15 @@ test('claudeArgs: a headless start, a resume, and an interactive session', () =>
   assert.ok(!interactive.args.includes('--settings'));
 });
 
-test("--permission-mode: acceptEdits when headless; when interactive, the mode of the profile's tool approval, or no flag", () => {
+test("--permission-mode: acceptEdits when headless; when interactive, the mode of the profile's tool approval, or no flag", async () => {
   const s = setup();
-  const modes = (/** @type {'headless'|'interactive'} */ mode, /** @type {Partial<Profile>} */ own) =>
-    [null, 'kept'].map((session) => {
-      const run = { ...s.run, mode, session, profile: { ...s.run.profile, ...own } };
-      const { args } = claudeArgs(run, { id: 'kept' });
-      return args.flatMap((arg, i) => (arg === '--permission-mode' ? [args[i + 1]] : []));
-    });
-  const rows = /** @type {const} */ ([
-    [{}, []],
-    [{ interactive_tool_approval: 'auto' }, ['auto']],
-    [{ interactive_tool_approval: 'ask' }, ['manual']],
-  ]);
-  for (const [own, expected] of rows) {
-    assert.deepEqual(modes('interactive', own), [expected, expected]);
-    assert.deepEqual(modes('headless', own), [['acceptEdits'], ['acceptEdits']]);
-  }
+  await assertToolApproval(async (mode, session, approval) => {
+    const own = approval === undefined ? {} : { interactive_tool_approval: approval };
+    const run = { ...s.run, mode, session, profile: { ...s.run.profile, ...own } };
+    const id = session ?? 'id-1';
+    const { args, tail } = claudeArgs(run, { id });
+    return { argv: [...args, ...tail], id };
+  });
 });
 
 test('the headless settings hold one PreToolUse hook for Bash, which runs node on next/hooks/bash-guard.js', () => {
