@@ -23,9 +23,10 @@
  * layer rule).
  */
 
+import { boxFaults, typeStatusProblems } from '../steps/box-faults.js';
 import { childrenOf, graphValues } from '../store/graphs.js';
 import { readState } from '../store/item-json.js';
-import { listItems, statusesOf } from '../store/items.js';
+import { listItems } from '../store/items.js';
 import { LOG, newest, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
 import { now } from '../store/write.js';
@@ -93,33 +94,15 @@ async function setStatus(step, /** @type {SetStatus} */ { created_in, children, 
  * @returns {import('../config/files.js').Fault[]}
  */
 export function setStatusFaults(storeCtx, flowSet) {
-  /** @type {Map<string, import('../config/files.js').Fault>} */
-  const faults = new Map();
-  for (const [name, flow] of Object.entries(flowSet.flows)) {
-    for (const node of Object.values(flow.nodes)) {
-      if (node.step !== SET_STATUS) continue;
-      const { created_in, types } = /** @type {SetStatus} */ (node.with);
-      const problems = created_in
+  return boxFaults(flowSet, SET_STATUS, (node, name, flow) => {
+    const { created_in, types } = /** @type {SetStatus} */ (node.with);
+    return [
+      ...created_in
         .filter((box) => !Object.hasOwn(flow.nodes, box))
-        .map((box) => `created_in '${box}' is not a box of the flow '${name}'`);
-      for (const [type, change] of Object.entries(types)) {
-        if (storeCtx.config.file('items', `${type}.yaml`) === undefined) {
-          problems.push(`the type '${type}' has no item definition`);
-          continue;
-        }
-        for (const key of /** @type {const} */ (['from', 'to'])) {
-          if (!statusesOf(storeCtx, type).all.includes(change[key]))
-            problems.push(`${key} '${change[key]}' is not a status of the type '${type}'`);
-        }
-      }
-      // A subflow that two boxes run gives its box twice in the flat graph: one fault per problem of a box.
-      const { file, path } = node.source;
-      for (const message of problems) {
-        faults.set(`${file}\0${path}\0${message}`, { file, path, rule: SET_STATUS, message });
-      }
-    }
-  }
-  return [...faults.values()];
+        .map((box) => `created_in '${box}' is not a box of the flow '${name}'`),
+      ...Object.entries(types).flatMap(([type, { from, to }]) => typeStatusProblems(storeCtx, type, { from, to })),
+    ];
+  });
 }
 
 /** @type {Step} */

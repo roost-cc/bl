@@ -47,7 +47,7 @@ import { exitStatus, gitOut } from '../lib/child.js';
 import { itemHolder } from '../lib/lock.js';
 import { runScopedChild } from '../lib/process-scope.js';
 import { info } from '../lib/stderr.js';
-import { statusesOf } from '../store/items.js';
+import { boxFaults, typeStatusProblems } from '../steps/box-faults.js';
 import { recordReader } from '../store/record.js';
 import { childStates, pickOrder } from './children.js';
 import { engineRecord } from './conditions.js';
@@ -193,29 +193,15 @@ async function runChildren(step, { type, entry, until, parallel, pick }) {
  * @returns {import('../config/files.js').Fault[]}
  */
 export function runChildrenFaults(storeCtx, flowSet) {
-  /** @type {Map<string, import('../config/files.js').Fault>} */
-  const faults = new Map();
-  for (const flow of Object.values(flowSet.flows)) {
-    for (const node of Object.values(flow.nodes)) {
-      if (node.step !== RUN_CHILDREN) continue;
-      const { type, entry, until } = /** @type {RunChildren} */ (node.with);
-      const problems = [];
-      const childFlow = flowSet.flows[type];
-      if (childFlow === undefined) problems.push(`the type '${type}' has no flow, so no entry '${entry}'`);
-      else if (!Object.hasOwn(childFlow.entries, entry))
-        problems.push(`'${entry}' is not an entry of the flow '${type}'`);
-      const definition = storeCtx.config.file('items', `${type}.yaml`);
-      if (definition === undefined) problems.push(`the type '${type}' has no item definition, so no status '${until}'`);
-      else if (!statusesOf(storeCtx, type).all.includes(until))
-        problems.push(`until '${until}' is not a status of the type '${type}'`);
-      // A subflow that two boxes run gives its box twice in the flat graph: one fault per problem of a box.
-      const { file, path } = node.source;
-      for (const message of problems) {
-        faults.set(`${file}\0${path}\0${message}`, { file, path, rule: RUN_CHILDREN, message });
-      }
-    }
-  }
-  return [...faults.values()];
+  return boxFaults(flowSet, RUN_CHILDREN, (node) => {
+    const { type, entry, until } = /** @type {RunChildren} */ (node.with);
+    const problems = [];
+    const childFlow = flowSet.flows[type];
+    if (childFlow === undefined) problems.push(`the type '${type}' has no flow, so no entry '${entry}'`);
+    else if (!Object.hasOwn(childFlow.entries, entry))
+      problems.push(`'${entry}' is not an entry of the flow '${type}'`);
+    return [...problems, ...typeStatusProblems(storeCtx, type, { until })];
+  });
 }
 
 /** @type {Step} */

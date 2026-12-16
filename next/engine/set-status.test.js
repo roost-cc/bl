@@ -173,6 +173,6 @@ test('setStatusFaults: a box that the flow does not have, a type with no definit
   assert.deepEqual(faultsOf({ ...WITH, created_in: ['refine', 'gone'], types }), [
     { path, rule, message: "created_in 'gone' is not a box of the flow 'feature'" },
     { path, rule, message: "to 'nowhere' is not a status of the type 'story'" },
-    { path, rule, message: "the type 'ghost' has no item definition" },
+    { path, rule, message: "the type 'ghost' has no item definition, so no status 'draft' or 'refined'" },
   ]);
 });
