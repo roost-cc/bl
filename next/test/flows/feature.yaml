@@ -1,7 +1,7 @@
 # Scenario 4 of next/test/utop-flows.test.js (F-194, Decision A2): the replay answers of a
-# feature's `bl refine`, which makes its two stories, its `bl run` with the two stories, each in bl-child, to ready_for_merge, and its `bl merge` to
-# done. Each entry matches the start of the seed prompt that it answers, and does what that prompt
-# asks on its success path.
+# feature's `bl refine`, which makes its two stories; of its `bl run`, which takes each story in
+# bl-child to ready_for_merge; and of its `bl merge` to done. Each entry matches the start of the
+# seed prompt that it answers, and does what that prompt asks on its success path.
 entries:
   - match: '^You are refining feature F-1'
     turns:
