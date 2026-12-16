@@ -58,6 +58,7 @@
       "minLength": 1,
       "description": "The item's status, as `state.json` stores it."
     },
+    "Box": { "type": "string", "minLength": 1, "description": "A box path." },
     "Note": { "type": "string", "description": "Prose." },
     "Items": {
       "type": "object",
@@ -73,8 +74,7 @@
         "event": { "const": "created" },
         "by": { "$ref": "#/$defs/By" },
         "box": {
-          "type": "string",
-          "minLength": 1,
+          "$ref": "#/$defs/Box",
           "description": "The box of the flow of `by` whose agent session made the item; absent when no session did."
         },
         "items": { "$ref": "#/$defs/Items" }
@@ -163,7 +163,7 @@
       "properties": {
         "at": { "$ref": "#/$defs/At" },
         "event": { "const": "outcome" },
-        "box": { "type": "string", "minLength": 1, "description": "The box path the outcome is for." },
+        "box": { "$ref": "#/$defs/Box", "description": "The box path the outcome is for." },
         "outcome": { "type": "string", "minLength": 1, "description": "The outcome name, for example `success`." },
         "note": { "$ref": "#/$defs/Note" },
         "by": { "$ref": "#/$defs/By" }
@@ -195,7 +195,7 @@
         "from": { "$ref": "#/$defs/Status", "description": "The status before." },
         "status": { "$ref": "#/$defs/Status", "description": "The status after." },
         "by": { "$ref": "#/$defs/By", "description": "The item whose flow ran the `set_status` box." },
-        "box": { "type": "string", "minLength": 1, "description": "The `set_status` box." }
+        "box": { "$ref": "#/$defs/Box", "description": "The `set_status` box." }
       }
     },
     "Signature": {
