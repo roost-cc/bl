@@ -295,6 +295,7 @@ test('agentRunOf gives the adapter the permissions and dirs of permissionsOf, in
     backlogDir: dirs.backlogDir,
     repos: [utop],
     id: 'S-1',
+    box: 'implement',
     record: {},
     session: async (/** @type {{ profile: string, id: string|null }} */ kept) => {
       sessions.push(kept);
@@ -323,6 +324,8 @@ test('agentRunOf gives the adapter the permissions and dirs of permissionsOf, in
     dirs: { read: ['/opt/ref'], write: [utop.worktree_path, dirs.backlogDir] },
     session: null,
     unit: 'S-1',
+    item: 'S-1',
+    box: 'implement',
   });
   await onSession('abc');
   assert.deepEqual(sessions, [{ profile: 'replay', id: 'abc' }]);
@@ -350,13 +353,13 @@ test("agentRunOf's effort is the box's effort, else the item's effort attribute,
   assert.equal(effortOf({}, undefined), null);
 });
 
-test("agentRunOf's unit is the item's id, or session with no item", () => {
+test("agentRunOf's unit is the item's id, or session with no item, which gives no item and no box", () => {
   const dirs = fixture({ 'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n' });
   const config = load(
     dirs,
     KINDS.filter((kind) => kind.name === 'backlog' || kind.name === 'permissions'),
   );
-  const unitOf = (/** @type {string|null} */ id) =>
+  const runOf = (/** @type {string|null} */ id) =>
     agentRunOf(/** @type {any} */ ({ config, backlogDir: dirs.backlogDir, repos: [], id, record: {} }), {
       entry: { adapter: 'replay' },
       profile: 'replay',
@@ -365,9 +368,10 @@ test("agentRunOf's unit is the item's id, or session with no item", () => {
       session: null,
       schemaPath: null,
       resultPath: null,
-    }).unit;
-  assert.equal(unitOf('S-1'), 'S-1');
-  assert.equal(unitOf(null), 'session');
+    });
+  assert.equal(runOf('S-1').unit, 'S-1');
+  const { unit, item, box } = runOf(null);
+  assert.deepEqual([unit, item, box], ['session', null, null]);
 });
 
 test('the with schema takes an effort of EFFORT_LEVELS only', () => {

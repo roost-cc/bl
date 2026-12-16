@@ -51,6 +51,7 @@ const EVENTS = {
     from_status: 'checked',
     note: "no longer in the story flow: the status 'checked', the status 'review'",
   },
+  set_status: { at: AT, event: 'set_status', from: 'draft', status: 'refined', by: 'F-1', box: 'set_refined' },
   signature: {
     at: AT,
     event: 'signature',
@@ -98,13 +99,14 @@ test('log-entry.schema.json rejects an unknown event, a missing required field, 
     force: 'note',
     outcome: 'box',
     reset: 'note',
+    set_status: 'box',
     signature: 'sig',
   };
   for (const [event, field] of Object.entries(missing)) {
     const { [field]: _dropped, ...entry } = EVENTS[/** @type {keyof EVENTS} */ (event)];
     assert.deepEqual(rules(checkLogEntry(entry)), [`required /${field}`], `${event} without ${field}`);
   }
-  assert.ok(rules(checkLogEntry({ ...EVENTS.created, box: 'x' })).includes('additionalProperties /box'));
+  assert.ok(rules(checkLogEntry({ ...EVENTS.created, note: 'x' })).includes('additionalProperties /note'));
   assert.ok(rules(checkLogEntry({ ...EVENTS.created, at: '2026-11-14 13:08' })).includes('format /at'));
   assert.ok(rules(checkLogEntry({ ...EVENTS.flow_end, ended: 'done' })).includes('pattern /ended'));
   assert.deepEqual(rules(checkLogEntry({ ...EVENTS.reset, run: 'interrupted: x' })), ['pattern /run']);
@@ -153,8 +155,8 @@ test('newest gives the newest entry of the named events that passes where, or un
   assert.equal(newest([], STATE_EVENTS), undefined);
 });
 
-test('lastState is newest of the six state events, so a signature entry after them changes nothing', () => {
-  assert.deepEqual([...STATE_EVENTS], ['created', 'flow_start', 'flow_end', 'force', 'outcome', 'reset']);
+test('lastState is newest of the seven state events, so a signature entry after them changes nothing', () => {
+  assert.deepEqual([...STATE_EVENTS], ['created', 'flow_start', 'flow_end', 'force', 'outcome', 'reset', 'set_status']);
   for (const event of STATE_EVENTS) {
     const entry = EVENTS[/** @type {keyof EVENTS} */ (event)];
     assert.equal(lastState([EVENTS.created, entry, EVENTS.signature, EVENTS.signature]), entry, event);

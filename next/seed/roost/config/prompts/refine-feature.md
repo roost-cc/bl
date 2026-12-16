@@ -88,9 +88,13 @@ The feature's stories now:
 Do not implement anything: refine and plan only. After this session, the operator approves the
 feature with `bl approve {{item_id}}`. Write for that reader.
 
-`bl new` makes each story in `draft`, and the run of {{item_id}} starts only stories that are
-`refined`. So each new story needs its own `bl refine <story>` before the feature runs. Name the
-stories that need it in your summary.
+`bl new` makes each story in `draft`. When this session ends with `success`, `bl` makes each story
+that it created, and each other `draft` story of {{item_id}}, `refined`, so the feature runs with no
+other refinement. So give each of them a full plan, or supersede it.
+
+A story that you file but do not plan, such as a defect that you notice, is not a story of
+{{item_id}}: make it with `--found-by {{item_id}}` and no `--parent`. It stays in `draft` until its own
+refinement.
 
 ## Outcome
 

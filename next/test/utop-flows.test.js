@@ -334,17 +334,28 @@ async function runAndMerge(s, unit, start, released) {
   return commits;
 }
 
-test('scenario 4: bl approve, bl run and bl merge take a feature with two stories to done, each story in bl-child', async () => {
+test('scenario 4: bl refine, bl approve, bl run and bl merge take a feature to done with no other command: the two stories that the refinement made become refined, and each runs in bl-child', async () => {
   const s = await utopBacklog('feature.yaml');
   await s.bl(['new', 'feature', '--title', 'Files', '--body-file', s.file('feature.md', FEATURE)]);
+  // The seed's refinement is interactive; this one runs with no terminal.
+  const steps = join(s.backlogDir, 'config', 'flows', 'defined-steps.yaml');
+  writeFileSync(steps, readFileSync(steps, 'utf8').replace('mode: interactive', 'mode: headless'));
+  git(s.backlogDir, 'commit', '-qam', 'a headless refinement');
+  await s.bl(['refine', 'F-1']);
   for (const id of STORIES) {
-    await s.story(['--parent', 'F-1']);
-    await s.bl(['force', id, '/status', 'refined']);
+    assert.equal(await s.state(id), `${id}: refined, idle\n`);
+    const [created, moved] = (await s.itemText(id, 'log.jsonl'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.deepEqual([created.by, created.box], ['F-1', 'refine'], id);
+    assert.deepEqual([moved.event, moved.by, moved.box], ['set_status', 'F-1', 'set_refined'], id);
   }
-  await s.bl(['force', 'F-1', '/status', 'refined']);
+  assert.equal(await s.state('F-1'), 'F-1: refined, idle\n');
   await s.bl(['approve', 'F-1']);
   assert.equal(await s.state('F-1'), 'F-1: approved, idle\n');
-  await runAndMerge(s, 'F-1', ['succeed success', 'prepare success'], true);
+  const start = ['refine success', 'set_refined success', 'succeed success', 'prepare success'];
+  await runAndMerge(s, 'F-1', start, true);
 });
 
 test('scenario 5: bl run and bl merge take a batch over two attached stories to done', async () => {

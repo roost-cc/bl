@@ -49,15 +49,16 @@ import { statusesOf } from '../store/items.js';
 import { checkFlow, deriveStatuses, STOP } from './derive.js';
 import { takesKey } from './overrides.js';
 import { run_children } from './run-children.js';
+import { set_status } from './set-status.js';
 
 /**
  * The step catalogue that `bl-next` passes to `buildFlowSet` (D2): the
  * catalogue of `steps/index.js` with `run_children`, which lives in `engine/`
- * because it reads the runner's entry check (F-184 D3). The shop's steps are
- * added to it (F-140 D6).
+ * because it reads the runner's entry check (F-184 D3), and `set_status`, which
+ * evaluates status gates (S-2134). The shop's steps are added to it (F-140 D6).
  * @type {Readonly<Record<string, import('../steps/index.js').Step>>}
  */
-export const STEPS = Object.freeze({ ...CODE_STEPS, run_children });
+export const STEPS = Object.freeze({ ...CODE_STEPS, run_children, set_status });
 
 /**
  * The engine also hands on the start checks of the plugin commands, of

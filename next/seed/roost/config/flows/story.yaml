@@ -72,8 +72,16 @@ flows:
 
     steps:
       refine:
-        success: { status: refined, next: stop }
+        success: set_refined
         failure: { status: draft, next: stop } # not ready (bl refactor 757289b27)
+      set_refined: # the stories that the session created, and the item's own draft children (S-2134)
+        use: set_status
+        with:
+          created_in: [refine]
+          children: true
+          types:
+            story: { from: draft, to: refined }
+        success: { status: refined, next: stop }
 
       prepare:
         success: { status: in_progress, next: implement } # branch and worktree ("Entries" example)

@@ -158,7 +158,8 @@ import { queues, running } from './write-queue.js';
  * @typedef {object} CreateOptions
  * @property {Record<string, unknown>} state  the new item's `state.json`
  * @property {Record<string, unknown>} [attributes]  its `attributes.json`; `{}` when not given
- * @property {string} by  who made it, for the `created` entry
+ * @property {string} by  who made it, for the `created` entry: `operator`, or the item whose agent session did
+ * @property {string} [box]  the box of that session, for the `created` entry (S-2134)
  * @property {Record<string, string>} [items]  the `created` entry's related items,
  *   for example `{ found_by: 'S-1112' }` (D-617)
  *
@@ -259,7 +260,7 @@ function writer(ctx, staged, created) {
    * @param {string} title
    * @param {CreateOptions} options
    */
-  const create = (type, title, { state, attributes = {}, by, items }) => {
+  const create = (type, title, { state, attributes = {}, by, box, items }) => {
     if (/[\r\n]/.test(title)) throw new Error(`a title is one line: ${JSON.stringify(title)} holds a line break`);
     const definition = itemDefinition(ctx, type);
     const prefix = Object.entries(idPrefixes(ctx)).find(([, t]) => t === type)?.[0];
@@ -272,7 +273,13 @@ function writer(ctx, staged, created) {
       (text, { name }) => sections.reset(text, definition, name),
       `# ${title}\n`,
     );
-    const entry = { at: now(), event: 'created', by, ...(items === undefined ? {} : { items }) };
+    const entry = {
+      at: now(),
+      event: 'created',
+      by,
+      ...(box === undefined ? {} : { box }),
+      ...(items === undefined ? {} : { items }),
+    };
     for (const [file, text] of [
       [DOCUMENT, document],
       [STATE, jsonText(state)],

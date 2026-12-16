@@ -70,7 +70,7 @@ export const UTOP_STEPS = Object.fromEntries([
     'test',
     'wait',
   ].map((name) => [name, step({})]),
-  ...['cleanup', 'increment', 'prepare', 'rank', 'succeed'].map((name) => [name, step({}, ['success'])]),
+  ...['cleanup', 'increment', 'prepare', 'rank', 'set_status', 'succeed'].map((name) => [name, step({}, ['success'])]),
 ]);
 
 /**

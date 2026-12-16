@@ -183,11 +183,14 @@ export const newItem = {
     const foundBy =
       args.found_by === undefined ? undefined : existingItem(ctx, /** @type {string} */ (args.found_by)).id;
     const body = args.body_file === undefined ? [] : bodySections(/** @type {string} */ (args.body_file));
+    // What an agent session made names the item and the box that the session works for (`agentEnv`, S-2134).
+    const { BL_ITEM: by = 'operator', BL_BOX: box } = process.env;
     const id = await storeWrite(ctx, { message: (made) => `${made}: new ${type} (bl new)` }, (w) => {
       const made = w.create(type, title, {
         state: { status: statusesOf(ctx, type).initial, run: 'idle' },
         attributes,
-        by: 'operator',
+        by,
+        ...(box === undefined ? {} : { box }),
         ...(foundBy === undefined ? {} : { items: { found_by: foundBy } }),
       });
       for (const [name, content] of body) w.set(made, name, content);

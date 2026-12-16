@@ -165,6 +165,8 @@ export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaP
     dirs: { read, write },
     session,
     unit: ctx.id ?? 'session',
+    item: ctx.id ?? null,
+    box: ctx.box ?? null,
     onSession: async (/** @type {string|null} */ id) => {
       await ctx.session({ profile, id });
     },

@@ -55,6 +55,11 @@ Component: {{parents.component}}.
 
 Do not implement the story: refine and plan only.
 
+`bl new` makes each story in `draft`. When this session ends with `success`, `bl` makes each story
+that it created `refined`, ready to run. So give each story that you split off a full plan. A story
+that you file but do not plan, such as a defect that you notice, gets `--found-by {{item_id}}` and no
+`--parent`: it stays in `draft` until its own refinement.
+
 ## Outcome
 
 - `success`: the story is refined, and `bl-validate {{item_id}}` reports nothing. The flow checks

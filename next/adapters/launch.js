@@ -113,6 +113,8 @@ export function launchOf(name, run) {
  * off), `BL_BACKLOG_DIR`, and `BL_HEADLESS=1` in headless mode only. In
  * interactive mode `BL_HEADLESS` is `undefined`, so `profileCommand` removes
  * a value that `bl` inherited (a session that a headless session started).
+ * `BL_ITEM` and `BL_BOX` name the item and the box that the session works for, and `bl new` logs them
+ * in the items that it makes (S-2134); a session with no item has neither, also not an inherited one.
  * @param {AgentRun} run
  * @returns {Record<string, string|undefined>}
  */
@@ -121,6 +123,8 @@ export function agentEnv(run) {
     BL_TAB_TITLE: '',
     BL_BACKLOG_DIR: run.backlogDir,
     BL_HEADLESS: run.mode === 'headless' ? '1' : undefined,
+    BL_ITEM: run.item ?? undefined,
+    BL_BOX: run.box ?? undefined,
   };
 }
 

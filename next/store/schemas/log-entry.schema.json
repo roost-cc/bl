@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["event"],
   "properties": {
-    "event": { "enum": ["created", "flow_start", "flow_end", "force", "outcome", "reset", "signature"] }
+    "event": { "enum": ["created", "flow_start", "flow_end", "force", "outcome", "reset", "set_status", "signature"] }
   },
   "allOf": [
     {
@@ -36,6 +36,10 @@
     {
       "if": { "required": ["event"], "properties": { "event": { "const": "signature" } } },
       "then": { "$ref": "#/$defs/Signature" }
+    },
+    {
+      "if": { "required": ["event"], "properties": { "event": { "const": "set_status" } } },
+      "then": { "$ref": "#/$defs/SetStatus" }
     }
   ],
   "$defs": {
@@ -68,6 +72,11 @@
         "at": { "$ref": "#/$defs/At" },
         "event": { "const": "created" },
         "by": { "$ref": "#/$defs/By" },
+        "box": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The box of the flow of `by` whose agent session made the item; absent when no session did."
+        },
         "items": { "$ref": "#/$defs/Items" }
       }
     },
@@ -174,6 +183,19 @@
           "description": "The status before the reset; present only when the reset changed it."
         },
         "note": { "$ref": "#/$defs/Note", "description": "What no longer exists in the flow." }
+      }
+    },
+    "SetStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at", "event", "from", "status", "by", "box"],
+      "properties": {
+        "at": { "$ref": "#/$defs/At" },
+        "event": { "const": "set_status" },
+        "from": { "$ref": "#/$defs/Status", "description": "The status before." },
+        "status": { "$ref": "#/$defs/Status", "description": "The status after." },
+        "by": { "$ref": "#/$defs/By", "description": "The item whose flow ran the `set_status` box." },
+        "box": { "type": "string", "minLength": 1, "description": "The `set_status` box." }
       }
     },
     "Signature": {

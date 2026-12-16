@@ -7,6 +7,7 @@ import { join } from 'path';
 import { itemDir } from '../../store/items.js';
 import { OPEN_CLOSED_LINES, itemStatusLines } from '../../test/helpers/config-fixture.js';
 import { BACKLOG_YAML, createItems, engineBacklog, withItemDefinition } from '../../test/helpers/engine-backlog.js';
+import { withEnv } from '../../test/helpers/env.js';
 import { git } from '../../test/helpers/git.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { utopText } from '../../test/helpers/utop-pattern.js';
@@ -103,6 +104,15 @@ test('bl-next new story makes the story, its attributes, body, created entry and
   const { at: _at, ...entry } = log[0];
   assert.deepEqual(entry, { event: 'created', by: 'operator' });
   assert.deepEqual(containment(ctx)['S-1'], { unit: 'F-1' });
+});
+
+test('bl-next new in an agent session logs the item and the box that the session works for', async () => {
+  const ctx = await backlog();
+  const { item_id: id } = await withEnv({ BL_ITEM: 'F-1', BL_BOX: 'refine' }, () =>
+    made(ctx, 'story', '--title', 'Planned', '--parent', 'F-1', '--points', '1'),
+  );
+  const { at: _at, ...entry } = logOf(ctx, id)[0];
+  assert.deepEqual(entry, { event: 'created', by: 'F-1', box: 'refine' });
 });
 
 test('bl-next new --found-by writes found_by on the created entry; two --parent options attach both edges', async () => {
