@@ -104,7 +104,9 @@
  * with `jq`, `grep` and `cat`:
  *
  * - `jq -c 'select(.kind == null and .exit != 0)' .bl/history/2026-11-13.jsonl` lists failed commands;
- * - `grep -h -- '-48211-' .bl/history/*.jsonl` lists one `bl` invocation's commands;
+ * - `grep -h -- '-48211-' .bl/history/*.jsonl` lists every record of one `bl`
+ *   invocation: each command's start record and end line, and each record of
+ *   its runs, whose `run` id names the same pid;
  * - `cat .bl/history/2026-11-13/<id>.err` prints one command's stderr.
  *
  * **What to record** (`history.md`, "What is recorded"): a child that changes
