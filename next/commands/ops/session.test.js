@@ -42,3 +42,18 @@ for (const [words, message] of /** @type {const} */ ([
     assert.deepEqual(fake.calls()[0].argv.slice(-2), ['--', message]);
   });
 }
+
+// The help of `text` is true for a line with words of its own and for one without (R1-3).
+for (const name of ['agent', 'opens']) {
+  test(`bl-next ${name} --help says that the command's own words come first`, async () => {
+    const { ctx, tty } = sessionBacklog({ commands: COMMANDS });
+    const help = /** @type {import('../dispatch.js').Exit} */ (
+      await dispatch([name, '--help'], { ...ctx, ops: OPS, tty })
+    );
+    assert.equal(help.status, 0);
+    assert.match(
+      help.stdout.replace(/\s+/g, ' '),
+      / text the first message, after the command's own words if it has any; with no words at all, the session waits for you /,
+    );
+  });
+}

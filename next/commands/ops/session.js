@@ -6,8 +6,10 @@
  * `agent.md`.
  *
  * The words after the prompt, also those after `--agent`, are `text`
- * (`rest`), the session's first message. The rendered prompt is system prompt
- * text, so with no words the session waits for the operator (S-2138). Without
+ * (`rest`), the session's first message. A `commands.yaml` line's own words,
+ * such as those of `retro`, come first (`dispatch`). The rendered prompt is
+ * system prompt text, so with no words at all the session waits for the
+ * operator (S-2138). Without
  * `--agent`, the session takes the first profile of `config/agents.yaml` with
  * capacity. The op gives no records; a session that ends with an error fails
  * it (`agentSession`).
@@ -19,7 +21,10 @@ import { agentSession } from '../../engine/agent-commands.js';
 export const session = {
   args: {
     prompt: { help: 'a prompt file of config/prompts/' },
-    text: { nargs: '*', help: 'the first message; without it, the session waits for you' },
+    text: {
+      nargs: '*',
+      help: "the first message, after the command's own words if it has any; with no words at all, the session waits for you",
+    },
     '--agent': { metavar: 'profile', help: 'the agent profile; the first with capacity by default' },
   },
   rest: 'text',
