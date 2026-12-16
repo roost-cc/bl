@@ -140,13 +140,11 @@ test('itemCommands_checks_items_shape_at_history_boundary: a malformed line is a
   mkdirSync(root, { recursive: true });
   const file = join(root, '2026-11-13.jsonl');
   const { id: _id, ...noId } = historyLine();
-  // Each bad second line, and the rule and path of its fault.
+  // Each bad second line, and the rule and path of its fault. A line that is not JSON is skipped, not an error.
   const cases = [
-    ['not json', 'json', ''],
     ['[1]', 'type', ''],
     ['"text"', 'type', ''],
     ['null', 'type', ''],
-    ['', 'json', ''],
     [historyLine({ items: 'S-1' }), 'type', '/items'],
     [historyLine({ items: 12 }), 'type', '/items'],
     [historyLine({ items: { x: 1 } }), 'type', '/items'],
@@ -177,6 +175,37 @@ test('itemCommands_checks_items_shape_at_history_boundary: a malformed line is a
       text,
     );
   }
+});
+
+test('readHistory_skips_torn_line: the lines around a torn line come back, and stderr names the file and the count', (t) => {
+  const backlogDir = mkTempDir('bl-history-');
+  const root = join(backlogDir, '.bl', 'history');
+  mkdirSync(root, { recursive: true });
+  const ids = ['2026-11-13T00:00:00.000Z-7-00', '2026-11-13T00:00:00.001Z-7-00', '2026-11-13T00:00:00.002Z-7-00'];
+  const [first, torn, last] = ids.map((id) => JSON.stringify(historyLine({ id })));
+  const file = join(root, '2026-11-13.jsonl');
+  const clean = join(root, '2026-11-14.jsonl');
+  // A torn append, and the next append joined to it, between two whole lines; then a second torn line.
+  writeFileSync(file, `${first}\n${torn.slice(0, 20)}${last}\n${last}\n{"id"\n`);
+  writeFileSync(clean, `${JSON.stringify(historyLine({ id: '2026-11-14T00:00:00.000Z-7-00' }))}\n`);
+  const stderr = [];
+  t.mock.method(process.stderr, 'write', (text) => (stderr.push(String(text)), true));
+  assert.deepEqual(
+    readHistory(backlogDir).map((l) => l.id),
+    [ids[0], ids[2], '2026-11-14T00:00:00.000Z-7-00'],
+  );
+  assert.deepEqual(stderr, [`bl: ${file}: skipped 2 lines that are not JSON\n`]);
+  // A history with no torn line writes nothing on stderr.
+  writeFileSync(file, `${first}\n`);
+  stderr.length = 0;
+  assert.equal(readHistory(backlogDir).length, 2);
+  assert.deepEqual(stderr, []);
+  // A line that is JSON and fails the schema is still an error, also next to a torn line.
+  writeFileSync(file, `${torn.slice(0, 20)}\n${JSON.stringify(historyLine({ ms: -1 }))}\n`);
+  assert.throws(
+    () => readHistory(backlogDir),
+    (/** @type {Error} */ e) => e.message.startsWith(`${file} line 2: minimum at /ms`),
+  );
 });
 
 test('readHistory reads the lines that recorded writes', () => {

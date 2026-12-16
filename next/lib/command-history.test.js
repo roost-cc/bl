@@ -238,7 +238,7 @@ test('recorded_preserves_child_result_when_history_warning_fails: a sync and an 
   }
 });
 
-test('recorded_short_append_preserves_readable_history: after each failed append, the next append gives a readable day file', async (t) => {
+test('recorded_short_append_keeps_readable_history: after each failed append, the day file reads and later lines stay (D-806)', async (t) => {
   const ENOSPC = () => Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
   /** Replace `fs[name]` so that its first call for which `when(...args)` holds runs `fail(real, ...args)`. */
   const breakOnce = (name, when, fail) => {
@@ -254,9 +254,13 @@ test('recorded_short_append_preserves_readable_history: after each failed append
   const isLine = (_fd, buffer) => String(buffer).startsWith('{');
   /** Write the first half of `buffer`, as a write that ran out of space does. */
   const half = (real, fd, buffer) => real(fd, buffer, 0, buffer.length >> 1);
-  /** [name, how the first append fails, whether its line is in the file] */
+  /**
+   * [name, how the first append fails, the lines that read]. A part of a line
+   * stays, and the second line joins it: both are lost, and the third reads
+   * (F-225 S-2074 Decision A1).
+   */
   const CASES = [
-    ['a short append', () => breakOnce('writeSync', isLine, half), false],
+    ['a short append', () => breakOnce('writeSync', isLine, half), ['third']],
     [
       'an append that writes bytes then throws',
       () =>
@@ -264,7 +268,7 @@ test('recorded_short_append_preserves_readable_history: after each failed append
           half(real, ...args);
           throw ENOSPC();
         }),
-      false,
+      ['third'],
     ],
     [
       'an append that throws',
@@ -272,7 +276,7 @@ test('recorded_short_append_preserves_readable_history: after each failed append
         breakOnce('writeSync', isLine, () => {
           throw ENOSPC();
         }),
-      false,
+      ['second', 'third'],
     ],
     [
       'the open of the day file fails',
@@ -284,7 +288,7 @@ test('recorded_short_append_preserves_readable_history: after each failed append
             throw Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' });
           },
         ),
-      false,
+      ['second', 'third'],
     ],
     [
       'the mode change of the day file fails',
@@ -296,7 +300,7 @@ test('recorded_short_append_preserves_readable_history: after each failed append
             throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
           },
         ),
-      false,
+      ['second', 'third'],
     ],
     [
       'the close of the day file fails',
@@ -309,14 +313,14 @@ test('recorded_short_append_preserves_readable_history: after each failed append
             throw Object.assign(new Error('EIO: i/o error, close'), { code: 'EIO' });
           },
         ),
-      true,
+      ['first', 'second', 'third'],
     ],
   ];
   t.afterEach(() => {
     t.mock.restoreAll();
     syncBuiltinESMExports();
   });
-  for (const [name, breakAppend, kept] of CASES) {
+  for (const [name, breakAppend, read] of CASES) {
     await t.test(name, () => {
       const { backlogDir, recorder, root } = backlog();
       // A fresh stamp: no sweep runs, so the first file call of a record is the day file's.
@@ -329,19 +333,27 @@ test('recorded_short_append_preserves_readable_history: after each failed append
         assert.equal(recorded(['first'], '/', ok).status, 0);
         t.mock.restoreAll();
         syncBuiltinESMExports();
+        t.mock.method(process.stderr, 'write', (text) => (stderr.push(String(text)), true));
         recorded(['second'], '/', ok);
+        recorded(['third'], '/', ok);
       });
       assert.ok(stderr.some((line) => line.startsWith('bl: the command history has no line for ')));
       assert.deepEqual(
         readHistory(backlogDir).map((line) => line.argv[0]),
-        kept ? ['first', 'second'] : ['second'],
+        read,
+      );
+      const torn = read.length === 1;
+      assert.equal(
+        stderr.some((line) => line.endsWith(': skipped 1 line that is not JSON\n')),
+        torn,
       );
     });
   }
 });
 
-test('recorded_short_append_preserves_readable_history: a short write of the sweep stamp leaves no part of it', (t) => {
-  t.mock.method(Date, 'now', () => T);
+test('recorded_short_append_keeps_readable_history: a short write of the sweep stamp keeps its date, which holds the sweep off for a day', (t) => {
+  let now = T;
+  t.mock.method(Date, 'now', () => now);
   const { backlogDir, recorder, root } = backlog();
   const writeSync = fs.writeSync;
   let broken = false;
@@ -356,10 +368,14 @@ test('recorded_short_append_preserves_readable_history: a short write of the swe
     syncBuiltinESMExports();
   });
   withRecorder(recorder, () => assert.throws(() => recorded(['one'], '/', ok), /wrote 10 of 25 bytes/));
-  assert.equal(readFileSync(join(root, '.swept'), 'utf8'), '');
-  // The next record sweeps again and writes the whole stamp.
+  assert.equal(readFileSync(join(root, '.swept'), 'utf8'), '2026-11-13');
+  // The 10 bytes are the date 2026-11-13, midnight UTC: no sweep runs until 24 hours after it.
+  now = Date.parse('2026-11-13T23:59:59.999Z');
   withRecorder({ backlogDir, keepDays: 14, bl: BL }, () => recorded(['two'], '/', ok));
-  assert.equal(readFileSync(join(root, '.swept'), 'utf8'), '2026-11-13T22:41:07.123Z\n');
+  assert.equal(readFileSync(join(root, '.swept'), 'utf8'), '2026-11-13');
+  now = Date.parse('2026-11-14T00:00:00.000Z');
+  withRecorder({ backlogDir, keepDays: 14, bl: BL }, () => recorded(['three'], '/', ok));
+  assert.equal(readFileSync(join(root, '.swept'), 'utf8'), '2026-11-14T00:00:00.000Z\n');
 });
 
 test('readHistory_accepts_recorded_line_after_clock_step_back: each line recorded passes the reader', async (t) => {

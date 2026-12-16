@@ -29,9 +29,10 @@
  *
  * **The line** is one JSON object, written in one append after the child
  * exits, so several processes can append to one day file at once. An append
- * that fails or writes only part of the line cuts that part off again
- * (`writeOwnerOnly`), so the next append starts a whole line. Its
- * fields, in this order: `id`, `bl` (the top-level `bl` argv), `cwd`, `argv`
+ * that fails or writes only part of the line is not repaired (D-806): a torn
+ * line joins the line appended after it, and a reader skips the joined line
+ * and says on stderr how many it skipped. Its fields, in this order: `id`,
+ * `bl` (the top-level `bl` argv), `cwd`, `argv`
  * (a shell line is `["sh", "-c", "<line>"]`), `exit` (the status, `null`
  * when the child could not start or a signal ended it), `signal`, `ms` (the
  * wall time, from the monotonic clock), and `items` (the items the command worked for, F-175 Decision
@@ -66,7 +67,8 @@
  *
  * **Reading the history.** There is no verb for the whole history (D-804);
  * `historyFiles` serves `bl history <id> --commands`, through `readHistory`
- * of `store/history.js`, which checks each line. A reader opens the files
+ * of `store/history.js`, which skips a line that is not JSON and checks
+ * each other line. A reader opens the files
  * with `jq`, `grep` and `cat`:
  *
  * - `jq -c 'select(.exit != 0)' .bl/history/2026-11-13.jsonl` lists failed commands;
@@ -83,13 +85,10 @@ import {
   chmodSync,
   closeSync,
   fchmodSync,
-  fstatSync,
-  ftruncateSync,
   mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
-  readSync,
   rmSync,
   statSync,
   writeSync,
@@ -347,49 +346,21 @@ function ownerOnlyDir(path) {
  * Write `text` to `path` in one write, with mode 0600, also when the file
  * existed with another mode: `flags` `'a'` appends, `'w'` replaces.
  *
- * A write that throws or writes only part of `text` throws, and first cuts
- * off the part it wrote: a torn line would make the day file unreadable, and
- * the next append would join it. A second write for the rest is not made,
- * because another process's line could land between the two. The cut is made
- * only when the bytes after the file's old end are the start of `text`, so a
- * line that another process appended stays.
+ * A write that throws or writes only part of `text` throws. The part that it
+ * wrote stays (D-806): a second write for the rest, or a cut of the part,
+ * could hit a line that another process appended in between. A reader skips
+ * the torn line.
  * @param {string} path
  * @param {'a' | 'w'} flags
  * @param {string} text
  */
 function writeOwnerOnly(path, flags, text) {
-  const fd = openOwnerOnly(path, `${flags}+`);
+  const fd = openOwnerOnly(path, flags);
   try {
     const bytes = Buffer.from(text);
-    const start = fstatSync(fd).size;
-    let written;
-    try {
-      written = writeSync(fd, bytes);
-    } catch (e) {
-      cutOwnPart(fd, start, bytes);
-      throw e;
-    }
-    if (written < bytes.length) {
-      cutOwnPart(fd, start, bytes);
-      throw new Error(`${path}: wrote ${written} of ${bytes.length} bytes`);
-    }
+    const written = writeSync(fd, bytes);
+    if (written < bytes.length) throw new Error(`${path}: wrote ${written} of ${bytes.length} bytes`);
   } finally {
     closeSync(fd);
   }
-}
-
-/**
- * Cut the file `fd` back to `start` when the bytes after `start` are a part
- * of `bytes` from its start, the part a failed write left.
- * @param {number} fd  opened for reading and writing
- * @param {number} start  the file's size before the write
- * @param {Buffer} bytes  what the write was given
- */
-function cutOwnPart(fd, start, bytes) {
-  const size = fstatSync(fd).size;
-  const length = size - start;
-  if (length <= 0 || length >= bytes.length) return;
-  const part = Buffer.alloc(length);
-  readSync(fd, part, 0, length, start);
-  if (part.equals(bytes.subarray(0, length))) ftruncateSync(fd, start);
 }

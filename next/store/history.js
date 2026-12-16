@@ -4,7 +4,8 @@
  *
  * - `itemLogs(ctx, items)` gives each item's log, through `readJsonl`.
  * - `itemCommands(ctx, items)` gives each item's lines of the command history
- *   (F-175 D6), through `readHistory`, which checks each line.
+ *   (F-175 D6), through `readHistory`, which skips a line that is not JSON
+ *   (D-806) and checks each other line.
  * - `itemHistory(ctx, items)` gives each item's commits, oldest first, with
  *   their trailers and the status in each commit's `state.json` (Decision
  *   A1), and its log from the same backlog state. It starts two git children
@@ -27,7 +28,7 @@ import { describeExit, git } from '../lib/child.js';
 import { historyFiles } from '../lib/command-history.js';
 import { TRAILER } from './commit.js';
 import { jsonFile, STATE, throwFaults } from './item-json.js';
-import { jsonlEntries, jsonlFile, LOG, readJsonl, STATE_EVENTS } from './jsonl.js';
+import { jsonlEntries, LOG, parseJsonl, readJsonl, STATE_EVENTS } from './jsonl.js';
 import HISTORY_LINE_SCHEMA from './schemas/history-line.schema.json' with { type: 'json' };
 import { atOf } from './write.js';
 
@@ -90,18 +91,29 @@ export const itemLogs = (ctx, items) => new Map(items.map((item) => [item.id, re
 
 /**
  * Every line of the command history of `backlogDir`: the day files in date
- * order (`historyFiles`), each file's lines in file order. Each line is
- * checked against `schemas/history-line.schema.json`; a line that is not
- * JSON or fails the check is an error that names the file, the line and
- * each fault. No history gives `[]`.
+ * order (`historyFiles`), each file's lines in file order. A line that is
+ * not JSON, such as a torn append and the line that joined it, is left out
+ * (D-806): for each day file with such lines, one line on stderr names the
+ * file and the count. Each other line is checked against
+ * `schemas/history-line.schema.json`; a line that fails the check is an
+ * error that names the file, the line and each fault. No history gives `[]`.
  * @param {string} backlogDir
  * @returns {HistoryLine[]}
  */
 export function readHistory(backlogDir) {
   return historyFiles(backlogDir).flatMap(({ path, text }) => {
-    const { faults, entries } = jsonlFile(text, (line) => checkValue(HISTORY_LINE_SCHEMA, line));
-    throwFaults(path, faults);
-    return /** @type {HistoryLine[]} */ (entries);
+    const lines = parseJsonl(text);
+    const parsed = lines.filter((line) => 'value' in line);
+    const skipped = lines.length - parsed.length;
+    if (skipped > 0) {
+      const what = skipped === 1 ? 'line that is' : 'lines that are';
+      process.stderr.write(`bl: ${path}: skipped ${skipped} ${what} not JSON\n`);
+    }
+    throwFaults(
+      path,
+      parsed.flatMap(({ line, value }) => checkValue(HISTORY_LINE_SCHEMA, value).map((fault) => ({ ...fault, line }))),
+    );
+    return parsed.map(({ value }) => /** @type {HistoryLine} */ (value));
   });
 }
 
