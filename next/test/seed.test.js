@@ -281,6 +281,8 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       for (const choice of args.choices ?? []) assert.ok(text.includes(`\`${choice}\``), `${name} lists ${choice}`);
       if (CHANGE_PROMPTS.includes(name)) assert.ok(text.includes(FAILING_TEST), `${name} shows the change document`);
       if (name === 'retro.md') assert.ok(text.includes('(bl '), `${name} for ${adapter} runs a {{#bl}} line`);
+      // S-2138: the prompt is system prompt text, and the operator's words are the first message.
+      if (name === 'agent.md') assert.doesNotMatch(text, /follow this prompt/, `${name} for ${adapter}`);
       // F-205 D6: a prompt that changes code lists each repo's commands, none for an empty stage.
       if (!session && includedBy(name).has('tool-guide')) {
         assert.ok(
