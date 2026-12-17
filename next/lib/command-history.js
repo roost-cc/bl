@@ -433,6 +433,12 @@ export function historyDays(backlogDir) {
 export const runId = () => nextId().id;
 
 /**
+ * The bl pid that a command id or a run id names: its `<bl pid>` part.
+ * @param {string} id  an id of the form `<start time>-<bl pid>-<nn>`
+ */
+export const idPid = (id) => Number(id.split('-').at(-2));
+
+/**
  * The next id and its start time. At the 101st id in one millisecond, it
  * waits for the next millisecond.
  * @returns {{ id: string, started: number }}

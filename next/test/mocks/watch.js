@@ -10,7 +10,8 @@ import { holdLock } from '../helpers/hold-lock.js';
 const ctx = engineBacklog();
 const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'gated before: merge' } }]);
 const at = '2026-12-16T10:00:00.000Z';
-const run = `${at}-4242-00`;
+// The run of the lock holder: `holdLock` below holds the item lock from this process.
+const run = `${at}-${process.pid}-00`;
 const command = `${at}-4242-01`;
 const box = { run, item: id, box: 'join' };
 const records = [

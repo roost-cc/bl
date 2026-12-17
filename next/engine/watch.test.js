@@ -323,8 +323,11 @@ function history(backlogDir, item) {
   };
 }
 
-const RUN_1 = `${DAY}T09:00:00.000Z-4242-00`;
-const RUN_2 = `${DAY}T09:30:00.000Z-4242-00`;
+// The runs of the item lock's holder: `holdLock` holds it from this process.
+const RUN_1 = `${DAY}T09:00:00.000Z-${process.pid}-00`;
+const RUN_2 = `${DAY}T09:30:00.000Z-${process.pid}-00`;
+/** A run of an earlier process, which holds the item lock no longer. */
+const EARLIER_RUN = `${DAY}T08:00:00.000Z-4242-00`;
 
 /** The watch records of a command and its end, as the history above writes them. */
 const started = (/** @type {{ id: string, start: any }} */ c) => ({
@@ -445,6 +448,30 @@ test('a watch that starts in the middle of a box gives that box so far, then liv
     ended('interrupted: test'),
   ]);
 });
+
+for (const [name, writeRunStart] of [
+  ['writes its run_start after the watch starts', true],
+  ['could not write its run_start (F-225 D13)', false],
+]) {
+  test(`the current run is the run of the item lock holder: for a holder that ${name}, --from-start gives its run and nothing of an earlier run`, async () => {
+    const { ctx, id, setState } = await watchBacklog();
+    const h = history(ctx.backlogDir, id);
+    h.append(DAY, h.runStart(EARLIER_RUN), h.boxStart(EARLIER_RUN, 'old'), h.boxEnd(EARLIER_RUN, 'old'));
+    await setState('active: build');
+    const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+    const watch = watching(ctx, id, { fromStart: true });
+    try {
+      await polls(3);
+      const records = [h.boxStart(RUN_1, 'build'), h.message(RUN_1, 'build', 'building'), h.boxEnd(RUN_1, 'build')];
+      h.append(DAY, ...(writeRunStart ? [h.runStart(RUN_1)] : []), ...records);
+      await watch.until(3);
+    } finally {
+      lock.release();
+    }
+    await watch.done;
+    assert.deepEqual(watch.seen, [entered('build'), reported('building'), left('build'), ended('interrupted: build')]);
+  });
+}
 
 test('a watch that starts between two boxes gives only what comes later', async () => {
   const { ctx, id, setState } = await watchBacklog();

@@ -9,9 +9,10 @@
  * command history, so the history holds each record written before that state:
  *
  * - **The history** (`runHistory`). The current run is the one of the newest
- *   `run_start` of the item, when a process holds the item lock; else the
- *   watch starts with the next record. The watch reads each day file from that
- *   run's day on (`jsonlTail`), and each later one as it appears: a command
+ *   `run_start` of the item, when the process that holds the item lock wrote
+ *   it (the run id names its pid); else the watch starts with the next
+ *   record. The watch reads each day file from that run's day on
+ *   (`jsonlTail`), and each later one as it appears: a command
  *   that starts before midnight UTC writes its end line to the file of its
  *   start day. It gives the item's `box_start`, `box_end`, `message` and
  *   `command_start` records of the run, and the end line of each command whose
@@ -44,7 +45,7 @@
  * watch takes no lock and writes nothing.
  */
 
-import { historyDays } from '../lib/command-history.js';
+import { historyDays, idPid } from '../lib/command-history.js';
 import { jsonlTail } from '../lib/follow.js';
 import { itemHolder, liveHolder } from '../lib/lock.js';
 import { shellWord } from '../lib/shell-word.js';
@@ -120,10 +121,12 @@ function fitting({ records }) {
 /**
  * The records of the item's current run in the command history (F-225 D11, Decision A5): each
  * `read()` gives the watch records of what was appended since the last one. The current run is
- * the one of the newest `run_start` of the item when a process holds its item lock, and then
- * each later `run_start` of the item. With no such run, the reader starts at the end of the
- * newest day file and takes the run of the first record of the item (F-225 D13). `boxOpen()` says
- * whether a box of the run has started and not ended, as far as the reads went.
+ * the one of the newest `run_start` of the item when the process that holds its item lock wrote
+ * it (`idPid` of the run is the holder's pid), and then each later `run_start` of the item. With
+ * no such run, for example before the holder writes its `run_start` or when it could not, the
+ * reader starts at the end of the newest day file and takes the run of the first record of the
+ * item (F-225 D13). `boxOpen()` says whether a box of the run has started and not ended, as far
+ * as the reads went.
  * @param {string} backlogDir
  * @param {string} item  the item's id
  * @param {boolean} fromStart  the first `read()` gives the run from its start, not from the open box
@@ -138,16 +141,16 @@ function runHistory(backlogDir, item, fromStart) {
   /** The first day file that the reader follows. */
   let firstDay = '';
   const days = historyDays(backlogDir);
-  if (itemHolder(backlogDir, item) !== null) {
+  const holder = itemHolder(backlogDir, item);
+  if (holder !== null) {
     for (const { day, path } of [...days].reverse()) {
       const chunk = jsonlTail(path).read();
       const records = chunk === null ? [] : fitting(chunk).good;
       const start = records.findLast((r) => r.kind === 'run_start' && r.item === item);
-      if (start !== undefined) {
-        run = skipTo = start.run;
-        firstDay = day;
-        break;
-      }
+      if (start === undefined) continue;
+      // The holder's run only: the run_start of another process is of an earlier run.
+      if (idPid(start.run) === holder) [run, skipTo, firstDay] = [start.run, start.run, day];
+      break;
     }
   }
   if (run === null && days.length > 0) {
