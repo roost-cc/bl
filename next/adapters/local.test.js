@@ -153,6 +153,39 @@ test('a headless session passes the guard hook in --settings; an interactive one
   assert.deepEqual(readdirSync(home), [], 'nothing is written under HOME');
 });
 
+/**
+ * A local run of the profile model `qwen` with a terminal and no schema or result path: the fake
+ * claude `fake` on PATH, and `dir` as HOME, cwd and write directory. `profile` adds to the
+ * profile, and `run` replaces the run's other fields.
+ * @param {string} dir
+ * @param {{ dir: string }} fake
+ * @param {{ profile?: object } & Record<string, unknown>} [over]
+ */
+function noPathsRun(dir, fake, { profile = {}, ...run } = {}) {
+  return {
+    profile: {
+      adapter: /** @type {const} */ ('local'),
+      model: 'qwen',
+      ...profile,
+      env: { ...SERVER, HOME: dir, PATH: `${fake.dir}${delimiter}${process.env.PATH}` },
+    },
+    prompt: 'implement S-1',
+    mode: /** @type {'headless'|'interactive'} */ ('interactive'),
+    tty: '/dev/null',
+    schemaPath: null,
+    resultPath: null,
+    cwd: dir,
+    backlogDir: dir,
+    effort: null,
+    dirs: { read: [], write: [dir] },
+    permissions: { allow: [], deny: [] },
+    session: /** @type {string|null} */ (null),
+    unit: 'T-local',
+    onSession: async (/** @type {string|null} */ _id) => {},
+    ...run,
+  };
+}
+
 // S-2111: a started or resumed local session passes the profile's tool approval on to claude.
 test("a session's --permission-mode: acceptEdits when headless; when interactive, the profile's tool approval, or none", async () => {
   const dir = mkTempDir('bl-local-approval-');
@@ -160,30 +193,14 @@ test("a session's --permission-mode: acceptEdits when headless; when interactive
   await assertToolApproval(async (mode, session, approval) => {
     /** @type {(string|null)[]} */
     const ids = [];
-    const profile = {
-      adapter: /** @type {const} */ ('local'),
-      model: 'qwen',
-      ...(approval === undefined ? {} : { interactive_tool_approval: approval }),
-      env: { ...SERVER, HOME: dir, PATH: `${fake.dir}${delimiter}${process.env.PATH}` },
-    };
-    const run = {
-      profile,
-      prompt: 'implement S-1',
+    const run = noPathsRun(dir, fake, {
+      profile: approval === undefined ? {} : { interactive_tool_approval: approval },
       mode,
-      tty: '/dev/null',
-      schemaPath: null,
-      resultPath: null,
-      cwd: dir,
-      backlogDir: dir,
-      effort: null,
-      dirs: { read: [], write: [dir] },
-      permissions: { allow: [], deny: [] },
       session,
-      unit: 'T-local',
       onSession: async (/** @type {string|null} */ id) => {
         ids.push(id);
       },
-    };
+    });
     const before = fake.calls().length;
     const ended = session === null ? await local.start(run) : await local.resume(run);
     assert.equal(ended.error, null);
@@ -198,29 +215,8 @@ test("a session's --permission-mode: acceptEdits when headless; when interactive
 test('a bl session gives claude --append-system-prompt, then the first message after -- when there is one', async () => {
   const dir = mkTempDir('bl-local-system-');
   const fake = fakeAgent('claude');
-  const profile = {
-    adapter: /** @type {const} */ ('local'),
-    model: 'qwen',
-    env: { ...SERVER, HOME: dir, PATH: `${fake.dir}${delimiter}${process.env.PATH}` },
-  };
   for (const prompt of ['The starting prompt is: update', null]) {
-    const ended = await local.start({
-      profile,
-      system: 'You help.',
-      prompt,
-      mode: 'interactive',
-      tty: '/dev/null',
-      schemaPath: null,
-      resultPath: null,
-      cwd: dir,
-      backlogDir: dir,
-      effort: null,
-      dirs: { read: [], write: [dir] },
-      permissions: { allow: [], deny: [] },
-      session: null,
-      unit: null,
-      onSession: async () => {},
-    });
+    const ended = await local.start(noPathsRun(dir, fake, { system: 'You help.', prompt, unit: null }));
     assert.equal(ended.error, null);
   }
   const [withWords, without] = fake.calls().map(({ argv }) => argv);
