@@ -13,8 +13,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'fs';
-import { dirname, join } from 'path';
-import { transcriptPath } from '../adapters/claude.js';
+import { join } from 'path';
 import { runChild, runLongChild } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
 import {
@@ -32,7 +31,7 @@ import { historyLineFaults } from '../store/history.js';
 import { storeWrite } from '../store/write.js';
 import { createItems, definedSteps, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
-import { codexSessionEnded, sayInTranscript, withoutAt } from '../test/helpers/follow.js';
+import { appendToTranscript, codexSessionEnded, sayInTranscript, withoutAt } from '../test/helpers/follow.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -156,15 +155,11 @@ for (const [name, verbose] of /** @type {const} */ ([
 ])) {
   test(`with ${name}, a session's tool call ${verbose ? 'carries its id and its result follows, at level 3' : 'gives no result, as before'}`, async () => {
     const { ctx, id, env, setState } = await watchBacklog();
-    const path = transcriptPath(env, ctx.backlogDir, 'sess-1');
-    mkdirSync(dirname(path), { recursive: true });
-    const line = (/** @type {string} */ type, /** @type {object} */ block) =>
-      `${JSON.stringify({ type, message: { content: [block] } })}\n`;
-    writeFileSync(
-      path,
-      line('assistant', { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }) +
-        line('user', { type: 'tool_result', tool_use_id: 't1', content: 'a\nb' }),
-    );
+    const call = { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } };
+    appendToTranscript(env, ctx.backlogDir, 'sess-1', 'assistant', [call]);
+    appendToTranscript(env, ctx.backlogDir, 'sess-1', 'user', [
+      { type: 'tool_result', tool_use_id: 't1', content: 'a\nb' },
+    ]);
     await setState('active: refine', 'sess-1');
     const lock = holdLock(itemLockPath(ctx.backlogDir, id));
     const watch = watching(ctx, id, { verbose });
