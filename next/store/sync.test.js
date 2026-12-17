@@ -340,6 +340,22 @@ test('a pull whose undo fails is unsafe, and reportPull says the command does no
   }
 });
 
+test('the fetch of the retry of a refused push holds neither lock', async () => {
+  const { tmp, origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
+  git(alice, 'remote', 'set-url', 'origin', `ssh://fakehost${origin}`);
+  pushes(bob, { 'other.md': 'bob\n' });
+  commits(alice, { [STORY]: 'alice\n' });
+  // Each connection is held open in the fake ssh while it asks, from a process of its own, who holds each lock.
+  const ssh = fakeSsh(join(tmp, 'bin'), { probe: [join(alice, LOCK_FILE), mainSyncLockPath(alice)] });
+  const res = await withEnv({ GIT_SSH_COMMAND: ssh.command }, () => pushBacklog(alice));
+  assert.deepEqual(res, { pushed: true });
+  const lines = ssh.log().filter((line) => !/ -G /.test(line));
+  const fetch = lines.findIndex((line) => / fakehost git-upload-pack /.test(line));
+  assert.ok(fetch > 0, 'the retry fetches after the refused push');
+  assert.deepEqual(JSON.parse(lines[fetch + 1]), [null, null], 'neither lock is held during the fetch');
+  assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'));
+});
+
 test('a push that origin refused because it moved rebases onto it and pushes again, with no warning', async () => {
   const { origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
   pushes(bob, { 'other.md': 'bob\n' });
