@@ -712,7 +712,17 @@ const CLAIMS = [
   { name: 'operator-session.md', has: ["`bl list --type task --under F-1 --all`: the item's tasks, open and closed"] },
   {
     name: 'refine-feature.md',
-    has: ['`bl` makes each story that it created, and each other `draft` story of F-1, `refined`'],
+    has: [
+      '`bl` makes `refined` each story that it created and each other story of F-1, if the story is still `draft`, no flow runs on it, and its dependencies before `refined` are met',
+      'the note of the `set_refined` step names it and the dependency that holds it',
+    ],
+  },
+  {
+    name: 'refine-story.md',
+    has: [
+      '`bl` makes `refined` each story that it created, if the story is still `draft`, no flow runs on it, and its dependencies before `refined` are met',
+      'the note of the `set_refined` step names it and the dependency that holds it',
+    ],
   },
   { name: 'refine-feature.md', has: ['make it with `--found-by F-1` and no `--parent`. It stays in `draft`'] },
   { name: 'refine-story.md', has: ['gets `--found-by F-1` and no `--parent`: it stays in `draft`'] },
