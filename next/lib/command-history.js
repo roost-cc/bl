@@ -143,7 +143,8 @@ const DAY_ENTRY = /^(\d{4}-\d{2}-\d{2})(\.jsonl)?$/;
  *   the faults of a history line, as the reader finds them (`historyLineFaults` in `store/history.js`)
  * @typedef {{ backlogDir: string, keepDays: unknown, bl: string[], check?: LineCheck, swept: boolean }} Recorder
  * @typedef {{ run: string, item: string, box: string }} Box
- *   `run` is the run's id, in the form of a command id; `box` is `<flow>/<box>`
+ *   `run` is the run's id, in the form of a command id; `box` is the box's path in the item's flow,
+ *   for example `prepare` or `merge_unit/merge`
  * @typedef {{ recorder: Recorder, items: string[], box?: Box }} RecordingContext
  * @typedef {{ id: string, bl: string[], cwd: string, argv: string[], exit: number | null,
  *   signal: string | null, ms: number, items?: string[] }} HistoryLine

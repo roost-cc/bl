@@ -105,7 +105,10 @@
         "at": { "$ref": "#/$defs/at" },
         "run": { "$ref": "#/$defs/id" },
         "item": { "$ref": "#/$defs/nonEmpty" },
-        "box": { "$ref": "#/$defs/nonEmpty", "description": "The box, as `<flow>/<box>`." }
+        "box": {
+          "$ref": "#/$defs/nonEmpty",
+          "description": "The box's path in the item's flow, for example `prepare` or `merge_unit/merge`."
+        }
       }
     },
     "box_end": {
