@@ -51,7 +51,7 @@ test("the seed's flow set names no replay agent, and its profiles and permission
   const steps = yaml('config/flows/defined-steps.yaml').defined_steps;
   const effort = (/** @type {string} */ name) => steps[name].with.effort;
   for (const side of ['self', 'peer'])
-    for (const pass of ['correctness', 'failure_paths', 'verify']) assert.equal(effort(`${side}_${pass}`), 'high');
+    for (const pass of ['review_pass', 'verify']) assert.equal(effort(`${side}_${pass}`), 'high');
   for (const name of ['refine', 'resolution_correctness', 'resolution_verify']) assert.equal(effort(name), 'high');
   for (const name of ['implement', 'fix']) assert.equal(effort(name), undefined, name);
 
@@ -134,6 +134,9 @@ test("the seed's commands.yaml has every command of commands.md, and every view 
   for (const [name, line] of Object.entries(commands)) assert.ok(line.help, `${name} has a help`);
   assert.deepEqual(commands.format, { op: 'backlog_plugin', args: ['backlog.format'], help: commands.format.help });
   assert.deepEqual(commands.lint, { op: 'backlog_plugin', args: ['backlog.lint'], help: commands.lint.help });
+
+  // `bl retro` starts by itself: its line has the first message (S-2138).
+  assert.deepEqual(commands.retro.args, ['retro.md', 'Start the retrospective.']);
 
   const help = await run('bl-next', ['--help']);
   assert.equal(help.status, 0, help.stderr);

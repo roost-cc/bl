@@ -37,9 +37,10 @@ test('the uTop flow set loads with no fault, and file(flows, story.yaml) gives t
   // A flow's statuses hold only the status gates; the item definition gives the statuses (F-191 D2).
   assert.deepEqual(Object.keys(story.flows.story.statuses), ['done']);
   assert.deepEqual(story.flows.story.steps.refine, {
-    success: { status: 'refined', next: 'stop' },
+    success: 'set_refined',
     failure: { status: 'draft', next: 'stop' },
   });
+  assert.deepEqual(story.flows.story.steps.set_refined.success, { status: 'refined', next: 'stop' });
   assert.deepEqual(config.file('flows', 'flow-set.yaml'), { max_box_visits: 20, gate_recheck_minutes: 15 });
   for (const name of Object.keys(UTOP)) assert.notEqual(config.file('flows', name), undefined, name);
 });
@@ -58,7 +59,7 @@ test('each bad shape in a flow file gives a fault at one path, with the file', (
       'an arrow key other than next, return and status',
       'story.yaml',
       (t) => t.replace('{ status: refined, next: stop }', '{ status: refined, next: stop, action: x }'),
-      '/flows/story/steps/refine/success/action',
+      '/flows/story/steps/set_refined/success/action',
       'additionalProperties',
     ],
     [

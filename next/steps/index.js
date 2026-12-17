@@ -51,6 +51,8 @@ import { wait } from './wait.js';
  * @property {import('../engine/flow-set.js').FlowSet} flowSet  the flow set the runner runs, for
  *   example for the initial status of a type that a step creates an item of (F-142 D4)
  * @property {string} backlogDir  the backlog's root
+ * @property {Record<string, string[]>} taskLists  each type's task-list sections, which the item
+ *   checks of a gate's `item_valid()` read (F-144 D2), so the step context is a whole store context
  * @property {(line: string) => Promise<string>} [bl]  runs a `{{#bl}}` command
  *   line in process (`blIn` of the op context), for a prompt (F-141 D5)
  * @property {string} childProgram  the program that `run_children` starts for each
@@ -66,12 +68,13 @@ import { wait } from './wait.js';
  *   at once the agent session id of the box, with the profile that runs it, in
  *   `state.json`, so a resumed invocation at the box continues it (F-141 D8); an
  *   `id` of `null` commits `state.json` with no session
- * @property {(message: string, fn: (w: import('../store/write.js').Writer) => void) => Promise<void>} commit
+ * @property {(message: string, fn: (w: import('../store/write.js').Writer) => void | Promise<void>) => Promise<void>} commit
  *   commits at once one store write of `fn`, with the subject `<id>: <box> <message>`
  *   and the box's trailers, so the box's post-conditions read what it wrote (F-142
- *   Decision A3); the box's own commit comes after it. The design calls it
- *   `ctx.write`: the awaited-calls guard matches async functions by name, and
- *   every stream's `write` would match that one.
+ *   Decision A3); the box's own commit comes after it. `fn` runs under the backlog lock, so
+ *   no other store write changes what it reads before the commit (`set_status`, S-2134).
+ *   The design calls it `ctx.write`: the awaited-calls guard matches async functions by
+ *   name, and every stream's `write` would match that one.
  * @property {(commit: { repo: string, sha: string }) => void} recordCommit  adds
  *   a repo commit to the invocation's `flow_end` `commits`
  * @property {(expr: string) => Promise<unknown>} evaluate  the CEL expression
@@ -95,6 +98,12 @@ import { wait } from './wait.js';
  * @property {(ctx: StepContext, withArgs: any) => StepResult | Promise<StepResult>} [run]
  *   runs the step, and the runner awaits what it gives; a step that throws is
  *   a crash. Every step without `waits` has it.
+ * @property {(ctx: import('../engine/conditions.js').EngineContext, name: string,
+ *   flow: import('../engine/flow-set.js').Flow, withArgs: any) => string[]} [problems]
+ *   the problems of a box's `with` that its schema cannot see, such as an item type, a status or a
+ *   box that does not exist, given the name of the box's flow and the flow. The step's start check
+ *   gives them for each box's own `with` (`boxFaults`), and `overrideFaults` for the `with` after
+ *   an invocation's overrides, so a value that an entry option sets is checked as a configured one.
  */
 
 /** @type {Readonly<Record<string, Step>>} code step name → step */

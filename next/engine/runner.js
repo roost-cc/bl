@@ -32,7 +32,9 @@
  * `box_start` gives one with the outcome `crash` and the crash's message. A
  * box that runs no step (a wait box, a failing step gate, a resumed start
  * with an outcome, an interactive step with no terminal) gets no box records.
- * Its first commit holds the `flow_start` and `active: <start>`; a
+ * Its first commit holds the `flow_start` and `active: <start>`, and refuses with no
+ * write when the item's status or run state is no longer the one the checks read (a
+ * `set_status` box of another item's flow changes it without the item lock, S-2134); a
  * resumed invocation keeps there the agent `session` of its start box (F-141
  * D8) and the step result `applied` that the box kept (F-142 Decision A3). A
  * resumed start with an outcome (a logged outcome, or a held
@@ -324,7 +326,7 @@ export async function runFlow(
   const item = existingItem(ctx, id);
   const flow = flowOf(ctx, item);
   if (!resume) entryOf(item, flow, /** @type {string} */ (entry));
-  const faults = overrideFaults(ctx.config, flow, catalogue, overrides);
+  const faults = overrideFaults(ctx, item.type, catalogue, overrides);
   if (faults.length > 0) throw new ConfigurationFaults(faults, ctx.backlogDir);
   const path = itemLockPath(ctx.backlogDir, item.id);
   ensureLockDir(ctx.backlogDir);
@@ -493,7 +495,7 @@ async function invoke(
    * `item_id` (D-462).
    * @param {string} message
    * @param {string|null} box
-   * @param {(w: Writer) => void} fn
+   * @param {(w: Writer) => void | Promise<void>} fn
    */
   const flowCommit = async (message, box, fn) => {
     /** @type {Record<string, unknown>[]} */
@@ -641,6 +643,13 @@ async function invoke(
   let keptResult = given === undefined && kept.applied !== undefined;
   if (given === undefined) {
     await flowCommit(resume ? `${id}: resumed at ${start}` : `${id}: ${entry} started`, start, (w) => {
+      // A `set_status` box of another item's flow changes this item's status without its item lock
+      // (S-2134). If it did so after the checks above read the state, the start would write back
+      // the status they read; under the backlog lock, it refuses instead.
+      const latest = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
+      if (latest.status !== stored.status || latest.run !== stored.run) {
+        throw new Error(`${id}: another writer changed its status or run state while the flow started; run it again`);
+      }
       setState(w, status, `active: ${start}`, { host, ...kept });
       w.log(id, flowStart);
     });
@@ -696,6 +705,7 @@ async function invoke(
       config: ctx.config,
       flowSet: ctx.flowSet,
       backlogDir: ctx.backlogDir,
+      taskLists: ctx.taskLists,
       bl: ctx.bl,
       childProgram,
       stage: (fn) => staged.push(/** @type {(w: Writer) => void} */ (fn)),

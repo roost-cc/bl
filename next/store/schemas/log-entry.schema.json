@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["event"],
   "properties": {
-    "event": { "enum": ["created", "flow_start", "flow_end", "force", "outcome", "reset", "signature"] }
+    "event": { "enum": ["created", "flow_start", "flow_end", "force", "outcome", "reset", "set_status", "signature"] }
   },
   "allOf": [
     {
@@ -36,6 +36,10 @@
     {
       "if": { "required": ["event"], "properties": { "event": { "const": "signature" } } },
       "then": { "$ref": "#/$defs/Signature" }
+    },
+    {
+      "if": { "required": ["event"], "properties": { "event": { "const": "set_status" } } },
+      "then": { "$ref": "#/$defs/SetStatus" }
     }
   ],
   "$defs": {
@@ -47,13 +51,14 @@
     "By": {
       "type": "string",
       "minLength": 1,
-      "description": "Who started it: `operator`, or the parent item whose `run_children` step started a child."
+      "description": "Who started it: `operator`, or the parent item whose `run_children` step started a child. In a `created` entry, the item of the agent session that ran `bl new`; in a `set_status` entry, the item whose flow ran the box."
     },
     "Status": {
       "type": "string",
       "minLength": 1,
       "description": "The item's status, as `state.json` stores it."
     },
+    "Box": { "type": "string", "minLength": 1, "description": "A box path." },
     "Note": { "type": "string", "description": "Prose." },
     "Items": {
       "type": "object",
@@ -68,6 +73,10 @@
         "at": { "$ref": "#/$defs/At" },
         "event": { "const": "created" },
         "by": { "$ref": "#/$defs/By" },
+        "box": {
+          "$ref": "#/$defs/Box",
+          "description": "The box of the flow of `by` whose agent session made the item; absent when no session did."
+        },
         "items": { "$ref": "#/$defs/Items" }
       }
     },
@@ -154,7 +163,7 @@
       "properties": {
         "at": { "$ref": "#/$defs/At" },
         "event": { "const": "outcome" },
-        "box": { "type": "string", "minLength": 1, "description": "The box path the outcome is for." },
+        "box": { "$ref": "#/$defs/Box", "description": "The box path the outcome is for." },
         "outcome": { "type": "string", "minLength": 1, "description": "The outcome name, for example `success`." },
         "note": { "$ref": "#/$defs/Note" },
         "by": { "$ref": "#/$defs/By" }
@@ -174,6 +183,19 @@
           "description": "The status before the reset; present only when the reset changed it."
         },
         "note": { "$ref": "#/$defs/Note", "description": "What no longer exists in the flow." }
+      }
+    },
+    "SetStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at", "event", "from", "status", "by", "box"],
+      "properties": {
+        "at": { "$ref": "#/$defs/At" },
+        "event": { "const": "set_status" },
+        "from": { "$ref": "#/$defs/Status", "description": "The status before." },
+        "status": { "$ref": "#/$defs/Status", "description": "The status after." },
+        "by": { "$ref": "#/$defs/By", "description": "The item whose flow ran the `set_status` box." },
+        "box": { "$ref": "#/$defs/Box", "description": "The `set_status` box." }
       }
     },
     "Signature": {

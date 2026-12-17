@@ -17,6 +17,9 @@
 # origin. A test that does not set BL_BACKLOG_DIR itself would act on the
 # backlog it inherited.
 #
+# Also run it without BL_ITEM and BL_BOX (S-2134): `bl new` logs them in the item
+# that it makes, so a test in an agent session would log the session's item.
+#
 # Also run it in a temp directory of its own (S-1392). TMPDIR names a new
 # bl-test-XXXXXX directory, so every mktemp, os.tmpdir() and bl process of the
 # suite writes inside it, and the wrapper removes it when "$@" ends, also on
@@ -36,7 +39,7 @@
 # and put its env first on PATH.
 # shellcheck disable=SC2046 # one variable name per word
 unset $(git rev-parse --local-env-vars)
-unset TMUX TMUX_PANE BL_TMUX_WINDOW_ID BL_TAB_TITLE BL_BACKLOG_DIR
+unset TMUX TMUX_PANE BL_TMUX_WINDOW_ID BL_TAB_TITLE BL_BACKLOG_DIR BL_ITEM BL_BOX
 # The temporary directory the wrapper inherits: os.tmpdir(), which
 # test/helpers/tempdir.js uses (TMPDIR, else /tmp). mktemp takes the same one,
 # and the suite's own directory below is made inside it.

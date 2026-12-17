@@ -9,11 +9,8 @@ subflows:
         success: peer_closing_round
       peer_closing_round:
         success: peer_verify
-        failure: peer_correctness
-      peer_correctness:
-        success: peer_failure_paths
-        failure: { return: failure } # worktree_unchanged failed
-      peer_failure_paths:
+        failure: peer_review_pass
+      peer_review_pass:
         success: peer_verify
         failure: { return: failure } # worktree_unchanged failed
       peer_verify:

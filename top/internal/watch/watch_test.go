@@ -96,9 +96,33 @@ func TestAWatchThatFailsEndsWithItsExit(t *testing.T) {
 	}
 }
 
+// TestABadLineEndsAWatchThatASIGTERMDoesNotEnd: the kill reaches a child that a SIGTERM would
+// miss. Here the shell ignores SIGTERM. In the real race, dash blocks its signals while it forks
+// `sleep`, so a SIGTERM then ends only dash, and `sleep` keeps the pipes open.
+func TestABadLineEndsAWatchThatASIGTERMDoesNotEnd(t *testing.T) {
+	w, err := Start([]string{"sh", "-c", "trap '' TERM; echo 'not json'; sleep 30"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := all(t, w)
+	if end := msgs[len(msgs)-1].(EndMsg); !strings.HasPrefix(end.Reason, "a bl watch line is not an event") {
+		t.Errorf("a bad line: %#v", msgs)
+	}
+}
+
 func TestStopEndsTheWatchAndItsChildren(t *testing.T) {
-	// A watch that never ends by itself, with a child (sleep) in its process group.
-	w, err := Start(fakeBl("sleep 30"), 1)
+	for name, argv := range map[string][]string{
+		"a watch":                   fakeBl("sleep 30"),
+		"a watch that ignores TERM": {"sh", "-c", "trap '' TERM; cat testdata/watch.jsonl; sleep 30"},
+	} {
+		t.Run(name, func(t *testing.T) { stopEnds(t, argv) })
+	}
+}
+
+// stopEnds: Stop ends a watch that never ends by itself, with a child (sleep) in its process
+// group.
+func stopEnds(t *testing.T, argv []string) {
+	w, err := Start(argv, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ const NO_CAPACITY = () => [
   `absent: { adapter: replay, env: ${JSON.stringify(noReplayPath())} }`,
 ];
 
-test('a session of --agent starts claude once, interactive, in the backlog root, with the prompt and the text', async () => {
+test('a session of --agent starts claude once, interactive, in the backlog root, with the prompt as system prompt text and the words as the first message', async () => {
   const { ctx, fake, tty } = sessionBacklog();
   await agentSession(ctx, { prompt: 'agent.md', text: ['how', 'does', 'x'], agent: 'talk', tty });
   const calls = fake.calls();
@@ -26,14 +26,38 @@ test('a session of --agent starts claude once, interactive, in the backlog root,
   assert.equal(cwd, ctx.backlogDir);
   assert.ok(!argv.includes('-p'), 'interactive: no print mode');
   assert.ok(!argv.includes('--add-dir'), 'no session directory');
-  // The rendered agent.md has no session key, then a blank line and the text.
-  assert.deepEqual(argv.slice(-2), ['--', 'You help with the backlog.\n\nhow does x']);
+  // The rendered agent.md has no session key.
+  assert.deepEqual(argv.slice(-4), [
+    '--append-system-prompt',
+    'You help with the backlog.\n',
+    '--',
+    'The starting prompt is: how does x',
+  ]);
 });
 
-test('with no text, the prompt is the rendered file alone', async () => {
+// Empty words and words of spaces alone are no words (S-2138, R1-2).
+for (const text of [[], [''], ['', ''], ['   '], [' ', '\t']]) {
+  test(`with the text ${JSON.stringify(text)}, the session gets the prompt as system prompt text and no first message`, async () => {
+    const { ctx, fake, tty } = sessionBacklog();
+    await agentSession(ctx, { prompt: 'agent.md', text, agent: 'talk', tty });
+    const { argv } = fake.calls()[0];
+    assert.deepEqual(argv.slice(-2), ['--append-system-prompt', 'You help with the backlog.\n']);
+    assert.ok(!argv.includes('--'), 'no first message');
+  });
+}
+
+// A lone word that names a subcommand of the agent CLI is a message, never that subcommand
+// (S-2138, criterion 2).
+test('the lone word update goes in the first message after the prefix', async () => {
   const { ctx, fake, tty } = sessionBacklog();
-  await agentSession(ctx, { prompt: 'agent.md', text: [], agent: 'talk', tty });
-  assert.deepEqual(fake.calls()[0].argv.slice(-2), ['--', 'You help with the backlog.\n']);
+  await agentSession(ctx, { prompt: 'agent.md', text: ['update'], agent: 'talk', tty });
+  assert.deepEqual(fake.calls()[0].argv.slice(-2), ['--', 'The starting prompt is: update']);
+});
+
+test('words with spaces around them go in the first message as the operator typed them', async () => {
+  const { ctx, fake, tty } = sessionBacklog();
+  await agentSession(ctx, { prompt: 'agent.md', text: [' how ', 'x  '], agent: 'talk', tty });
+  assert.deepEqual(fake.calls()[0].argv.slice(-2), ['--', 'The starting prompt is:  how  x  ']);
 });
 
 test('without --agent, the session takes the first profile with capacity, in the order of agents.yaml', async () => {

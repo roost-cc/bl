@@ -26,6 +26,16 @@ defined_steps:
       effort: high
     after: ['item_valid()']
 
+  # The stories that the refine session created, and the item's own draft children (S-2134). The
+  # story flow and the feature flow run it after refine, each with its own success arrow.
+  set_refined:
+    use: set_status
+    with:
+      created_in: [refine]
+      children: true
+      types:
+        story: { from: draft, to: refined }
+
   implement:
     use: agent
     with:
@@ -48,24 +58,13 @@ defined_steps:
     after: ['checkboxes["Acceptance Criteria"].all(c, c.checked)', 'worktree_clean()']
 
   # ---- self_review passes: the implementing side's agents ----
-  self_correctness:
+  self_review_pass:
     use: agent
     with:
       agents: [claude, codex]
-      prompt: review-correctness.md
+      prompt: review.md
       # Files are named after the step, or after the common job of the steps that share them
       # ("Defined steps in the default configuration", bl refactor 15d968351).
-      schema: review-findings.json
-      mode: headless
-      effort: high
-      result: findings # F-142, Decisions A2 and A4
-      round: self_rounds
-    after: ['worktree_unchanged()']
-  self_failure_paths:
-    use: agent
-    with:
-      agents: [claude, codex]
-      prompt: review-failure-paths.md
       schema: review-findings.json
       mode: headless
       effort: high
@@ -84,22 +83,11 @@ defined_steps:
     after: ['worktree_unchanged()'] # the findings check is in the findings_closed box after it
 
   # ---- peer_review passes: a different model's agents ----
-  peer_correctness:
+  peer_review_pass:
     use: agent
     with:
       agents: [codex, claude]
-      prompt: review-correctness.md
-      schema: review-findings.json
-      mode: headless
-      effort: high
-      result: findings # F-142, Decisions A2 and A4
-      round: peer_rounds
-    after: ['worktree_unchanged()']
-  peer_failure_paths:
-    use: agent
-    with:
-      agents: [codex, claude]
-      prompt: review-failure-paths.md
+      prompt: review.md
       schema: review-findings.json
       mode: headless
       effort: high
@@ -148,12 +136,12 @@ defined_steps:
     { use: assert, with: ['!findings.exists(f, f.state == "open" && f.category in ["Must fix", "Should fix"])'] }
 
   # ---- review rounds ("Counting") ----
-  self_round: { use: increment, with: { counter: self_rounds, threshold: 3 } }
+  self_round: { use: increment, with: { counter: self_rounds, threshold: 2 } }
   peer_round: { use: increment, with: { counter: peer_rounds, threshold: 3 } }
   # Numbers the findings of resolution_review (F-142, Decision A4); no box reads its threshold.
   resolution_round: { use: increment, with: { counter: resolution_rounds, threshold: 3 } }
-  self_closing_round: { use: assert, with: ['counters.self_rounds.value == counters.self_rounds.threshold'] }
-  peer_closing_round: { use: assert, with: ['counters.peer_rounds.value == counters.peer_rounds.threshold'] }
+  self_closing_round: { use: assert, with: ['counters.self_rounds.value >= counters.self_rounds.threshold'] }
+  peer_closing_round: { use: assert, with: ['counters.peer_rounds.value >= counters.peer_rounds.threshold'] }
   self_round_cap: { use: assert, with: ['counters.self_rounds.value < counters.self_rounds.threshold'] }
   peer_round_cap: { use: assert, with: ['counters.peer_rounds.value < counters.peer_rounds.threshold'] }
 

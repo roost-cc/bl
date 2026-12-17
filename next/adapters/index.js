@@ -17,6 +17,9 @@ import { replay } from './replay.js';
  * @typedef {object} Profile  an entry of `config/agents.yaml` (D-498)
  * @property {'claude'|'codex'|'local'|'replay'} adapter
  * @property {string} [model]
+ * @property {'ask'|'auto'} [interactive_tool_approval]  who approves a tool call that the permissions
+ *   of an interactive session do not allow: the operator, or the CLI's automatic review; without it,
+ *   the CLI's own settings decide (S-2111)
  * @property {string[]} [args]  arguments after `bl`'s own (`profileCommand`)
  * @property {Record<string, string>} [env]  variables over `bl`'s environment
  */
@@ -32,7 +35,10 @@ import { replay } from './replay.js';
 /**
  * @typedef {object} AgentRun
  * @property {Profile} profile
- * @property {string} prompt
+ * @property {string|null} prompt  the session's first message; `null` for none, so an interactive
+ *   session waits for the operator (`bl session` with no words, S-2138)
+ * @property {string} [system]  text that the adapter gives its CLI as system prompt text; only
+ *   `bl session` has one (S-2138)
  * @property {'headless'|'interactive'} mode
  * @property {string|null} schemaPath  the outcome schema the result must pass; `null` for a
  *   session with no outcome schema (`bl session`, F-157 D3)
@@ -50,6 +56,10 @@ import { replay } from './replay.js';
  * @property {string|null} session  the session that `resume` continues
  * @property {string} unit  the work unit's id, for the name of the session's process scope and of
  *   a headless `codex` session's event file (`codexEventsPath`, F-157 Decision A4)
+ * @property {string|null} item  the id of the item that the session works on, for the agent's
+ *   `BL_ITEM`; `null` for a session with no item (S-2134)
+ * @property {string|null} box  the path of the box that runs the session, for the agent's `BL_BOX`;
+ *   `null` for a session with no item (S-2134)
  * @property {(id: string|null) => Promise<void>} onSession  records the session id;
  *   `null` drops the id it recorded, for a session that did not launch
  */

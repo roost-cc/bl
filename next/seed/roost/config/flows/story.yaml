@@ -41,7 +41,7 @@ flows:
             nargs: 1
             help: the agent profile for the review passes
             sets: agents
-            steps: [peer_correctness, peer_failure_paths, peer_verify]
+            steps: [peer_review_pass, peer_verify]
       fix:
         from: [changes_requested]
         start: fix_round
@@ -72,8 +72,10 @@ flows:
 
     steps:
       refine:
-        success: { status: refined, next: stop }
+        success: set_refined
         failure: { status: draft, next: stop } # not ready (bl refactor 757289b27)
+      set_refined: # the defined step (defined-steps.yaml), after refine (S-2134)
+        success: { status: refined, next: stop }
 
       prepare:
         success: { status: in_progress, next: implement } # branch and worktree ("Entries" example)

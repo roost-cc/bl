@@ -17,6 +17,7 @@ import { fakeAgent } from '../test/helpers/fake-agent.js';
 import { followLive, followOnce, withoutAt } from '../test/helpers/follow.js';
 import { FOLLOW_LAST } from '../lib/follow.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { assertToolApproval } from '../test/helpers/tool-approval.js';
 import {
   GUARD_SETTINGS,
   claude,
@@ -99,8 +100,7 @@ function expectedArgs(
     ...(headless ? ['-p', '--output-format', 'json'] : []),
     flag,
     id,
-    '--permission-mode',
-    'acceptEdits',
+    ...(headless ? ['--permission-mode', 'acceptEdits'] : []),
     '--model',
     'opus',
     '--effort',
@@ -155,6 +155,25 @@ test('claudeArgs: a headless start, a resume, and an interactive session', () =>
   const interactive = claudeArgs({ ...s.run, mode: 'interactive' }, { id: 'id-1' });
   assert.deepEqual([...interactive.args, ...interactive.tail], expectedArgs(s, '--session-id', 'id-1', 'interactive'));
   assert.ok(!interactive.args.includes('--settings'));
+});
+
+test("--permission-mode: acceptEdits when headless; when interactive, the mode of the profile's tool approval, or no flag", async () => {
+  const s = setup();
+  await assertToolApproval(async (mode, session, approval) => {
+    const own = approval === undefined ? {} : { interactive_tool_approval: approval };
+    const run = { ...s.run, mode, session, profile: { ...s.run.profile, ...own } };
+    const id = session ?? 'id-1';
+    const { args, tail } = claudeArgs(run, { id });
+    return { argv: [...args, ...tail], id };
+  });
+});
+
+test('claudeArgs: system prompt text comes after the profile args, and a run with no prompt has no first message', () => {
+  const s = setup();
+  const run = { ...s.run, mode: /** @type {const} */ ('interactive'), system: 'You help.\n' };
+  const system = ['--append-system-prompt', 'You help.\n'];
+  assert.deepEqual(claudeArgs(run, { id: 'id-1' }).tail, [...system, '--', 'implement S-1']);
+  assert.deepEqual(claudeArgs({ ...run, prompt: null }, { id: 'id-1' }).tail, system);
 });
 
 test('the headless settings hold one PreToolUse hook for Bash, which runs node on next/hooks/bash-guard.js', () => {

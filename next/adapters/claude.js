@@ -9,8 +9,8 @@
  *   endpoint (`claude-capacity.js`). A read that fails gives
  *   `capacity unknown: <reason>`, with capacity (D4).
  * - `start` makes the session id, gives it to `run.onSession`, and passes it
- *   as `--session-id`; `resume` passes `--resume <id>`. The prompt is the last
- *   argument, after `--` (`claudeArgs`).
+ *   as `--session-id`; `resume` passes `--resume <id>`. The prompt, when there
+ *   is one, is the last argument, after `--` (`claudeArgs`).
  * - The result is the JSON of the result file (A3). The usage is the `usage`
  *   of the JSON that a headless session prints, and the sum over the
  *   transcript of an interactive one. A headless session also gives the
@@ -273,19 +273,27 @@ export const GUARD_SETTINGS = JSON.stringify({
   },
 });
 
+/** Claude Code's permission mode for each `interactive_tool_approval` of a profile (S-2111). */
+const APPROVAL_MODES = Object.freeze({ ask: 'manual', auto: 'auto' });
+
 /**
  * The command line of a session of `run` (carried from `buildClaudeArgs`):
  * in headless mode `-p --output-format json`; `--session-id <id>` for a new
- * session, `--resume <id>` for `run.session`; `--permission-mode acceptEdits`;
+ * session, `--resume <id>` for `run.session`; `--permission-mode`, see below;
  * `--model` and `--effort` when the run has them; one `--add-dir` for each
  * write directory but `cwd`; `--allowedTools` with the translated `allow` and
  * the directory rules; `--disallowedTools` with the translated `deny`; in
- * headless mode, `--settings` with `GUARD_SETTINGS`. The prompt goes in
- * `tail`, after the profile's `args`.
+ * headless mode, `--settings` with `GUARD_SETTINGS`. `run.system`
+ * (`--append-system-prompt`) and the prompt, when the run has them, go in
+ * `tail`, after the profile's `args`, so the profile cannot replace them.
  *
- * acceptEdits approves the file writes inside the write directories without a
- * prompt. Without it, print mode denies every shell redirection (`cmd > file`),
- * even into the worktree. Writes outside the write directories stay denied.
+ * A headless session gets the mode acceptEdits, whatever the profile says. It
+ * approves the file writes inside the write directories without a prompt.
+ * Without it, print mode denies every shell redirection (`cmd > file`), even
+ * into the worktree (S-642). Writes outside the write directories stay denied.
+ * An interactive session gets the mode of the profile's
+ * `interactive_tool_approval` (`APPROVAL_MODES`). Without one it gets no flag,
+ * so Claude Code uses the user's own settings.
  * @param {AgentRun} run
  * @param {{ id: string }} session  `id` is the session's id
  * @returns {{ args: string[], tail: string[] }}
@@ -295,7 +303,10 @@ export function claudeArgs(run, { id }) {
   const dirs = run.dirs ?? { read: [], write: [] };
   const { allow, deny } = run.permissions ?? { allow: [], deny: [] };
   const args = headless ? ['-p', '--output-format', 'json'] : [];
-  args.push(run.session === null ? '--session-id' : '--resume', id, '--permission-mode', 'acceptEdits');
+  args.push(run.session === null ? '--session-id' : '--resume', id);
+  const approval = run.profile.interactive_tool_approval;
+  if (headless) args.push('--permission-mode', 'acceptEdits');
+  else if (approval !== undefined) args.push('--permission-mode', APPROVAL_MODES[approval]);
   if (run.profile.model !== undefined) args.push('--model', run.profile.model);
   if (run.effort != null) args.push('--effort', run.effort);
   for (const dir of new Set(dirs.write)) if (dir !== run.cwd) args.push('--add-dir', dir);
@@ -303,7 +314,9 @@ export function claudeArgs(run, { id }) {
   if (allowed.length > 0) args.push('--allowedTools', ...allowed);
   if (deny.length > 0) args.push('--disallowedTools', ...claudeTools(deny));
   if (headless) args.push('--settings', GUARD_SETTINGS);
-  return { args, tail: ['--', run.prompt] };
+  const tail = run.system === undefined ? [] : ['--append-system-prompt', run.system];
+  if (run.prompt !== null) tail.push('--', run.prompt);
+  return { args, tail };
 }
 
 /**

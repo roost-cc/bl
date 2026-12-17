@@ -1,5 +1,6 @@
 # Agent profiles (agents.md, "Agent profiles", D-498). Each name maps to an adapter and,
-# optionally, a model, extra arguments and environment. Steps and --agent name a profile.
+# optionally, a model, the tool approval of interactive sessions (interactive_tool_approval),
+# extra arguments and environment. Steps and --agent name a profile.
 # The uTop sample's profiles: the seed pattern `roost`'s three, plus `replay`, the agent of the
 # flow tests (agents.md, "A replay agent for tests", D-479). A drift test
 # (next/test/utop-seed.test.js) checks that this file without `replay` equals roost's.

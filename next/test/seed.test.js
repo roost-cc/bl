@@ -243,7 +243,7 @@ const count = (/** @type {string} */ text, /** @type {string} */ part) => text.s
 // Check 3: every seed prompt renders for each adapter, with the `with` of its box, so a triage
 // prompt lists the box's `choices`. The prompt of a `result: answers` box lists the record's
 // findings, and names the unanswered ids of a resumed session (F-142 D3). The session at a `wait`
-// box shows a failing next step gate only with `gate` (F-156 D4), and `retro.md` runs `{{#bl}}`.
+// box shows a failing next step gate only with `gate` (F-156 D4), and `retro.md` runs no `{{#bl}}`.
 test('every seed prompt renders through renderPrompt for claude and codex, with its session paths', async () => {
   const { backlogDir, config, flowSet } = seedBacklog();
   const repo = {
@@ -280,7 +280,10 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       if (!session) assert.ok(text.includes(paths.resultPath), `${name} for ${adapter} names the result path`);
       for (const choice of args.choices ?? []) assert.ok(text.includes(`\`${choice}\``), `${name} lists ${choice}`);
       if (CHANGE_PROMPTS.includes(name)) assert.ok(text.includes(FAILING_TEST), `${name} shows the change document`);
-      if (name === 'retro.md') assert.ok(text.includes('(bl '), `${name} for ${adapter} runs a {{#bl}} line`);
+      // S-2138 Decision 5: a long `bl timing` report as one argument fails with `spawn E2BIG`.
+      if (name === 'retro.md') assert.ok(!text.includes('(bl '), `${name} for ${adapter} runs no {{#bl}} line`);
+      // S-2138: the prompt is system prompt text, and the operator's words are the first message.
+      if (name === 'agent.md') assert.doesNotMatch(text, /follow this prompt/, `${name} for ${adapter}`);
       // F-205 D6: a prompt that changes code lists each repo's commands, none for an empty stage.
       if (!session && includedBy(name).has('tool-guide')) {
         assert.ok(
@@ -694,19 +697,11 @@ const WAITING = {
 };
 
 /** The agent steps whose `failure` reaches no `wait` box: their prompts (`CLAIMS`) say not to escalate by it. */
-const NOT_WAITING = [
-  'self_correctness',
-  'peer_correctness',
-  'self_failure_paths',
-  'peer_failure_paths',
-  'resolution_correctness',
-  'triage',
-];
+const NOT_WAITING = ['self_review_pass', 'peer_review_pass', 'resolution_correctness', 'triage'];
 
 /** What a rendered seed prompt says about the flow (finding 4 of F-192's review, a to g): text, then has and lacks. */
 const CLAIMS = [
-  { name: 'review-correctness.md', has: ['`failure`: do not choose it', 'starts with `Operator decision:`'] },
-  { name: 'review-failure-paths.md', has: ['`failure`: do not choose it'] },
+  { name: 'review.md', has: ['`failure`: do not choose it', 'starts with `Operator decision:`'] },
   { name: 'resolution-correctness.md', has: ['`failure`: do not choose it'] },
   { name: 'fix.md', has: ['with `Operator decision:` and has no recorded decision is always such a finding'] },
   { name: 'review-verify.md', has: ['starts with `Operator decision:` needs no repro. Keep it `open`'] },
@@ -718,7 +713,22 @@ const CLAIMS = [
   },
   { name: 'operator-session.md', view: { gate: GATE }, has: [`run state \`gated before: ${GATE.box}\``] },
   { name: 'operator-session.md', has: ["`bl list --type task --under F-1 --all`: the item's tasks, open and closed"] },
-  { name: 'refine-feature.md', has: ['each new story needs its own `bl refine <story>`'] },
+  {
+    name: 'refine-feature.md',
+    has: [
+      '`bl` makes `refined` each story that it created and each other story of F-1, if the story is still `draft`, no flow runs on it, and its dependencies before `refined` are met',
+      'If a dependency holds the story, the note of the `set_refined` step names the story and that dependency',
+    ],
+  },
+  {
+    name: 'refine-story.md',
+    has: [
+      '`bl` makes `refined` each story that it created, if the story is still `draft`, no flow runs on it, and its dependencies before `refined` are met',
+      'If a dependency holds the story, the note of the `set_refined` step names the story and that dependency',
+    ],
+  },
+  { name: 'refine-feature.md', has: ['make it with `--found-by F-1` and no `--parent`. It stays in `draft`'] },
+  { name: 'refine-story.md', has: ['gets `--found-by F-1` and no `--parent`: it stays in `draft`'] },
 ];
 
 // Each claim of a seed prompt about what the flow does next holds for the uTop flows.
@@ -997,7 +1007,7 @@ function includedBy(/** @type {string} */ name) {
 }
 
 /** The review passes and the verify pass: the "review prompts" of the Design's table. */
-const REVIEW = ['review-correctness.md', 'review-failure-paths.md', 'resolution-correctness.md', 'review-verify.md'];
+const REVIEW = ['review.md', 'resolution-correctness.md', 'review-verify.md'];
 
 /** The prompts of the refine, implement, fix and review rows of the Design's table. */
 const WORK = ['refine-story.md', 'refine-feature.md', 'implement.md', 'fix.md', ...REVIEW];
@@ -1041,7 +1051,7 @@ test("each seed prompt includes the sub-prompts that the Design's table gives it
     'task-list': [...WORK, 'triage.md', 'triage-resolution.md'],
     'task-filing': ['implement.md', 'fix.md', ...REVIEW],
     'review-categories': [...REVIEW, 'fix.md'],
-    'review-findings': ['review-correctness.md', 'review-failure-paths.md', 'resolution-correctness.md'],
+    'review-findings': ['review.md', 'resolution-correctness.md'],
     'side-changes': ['implement.md', 'fix.md', 'fix-test-failure.md'],
     'self-consistency': WORK,
     simplicity: WORK,

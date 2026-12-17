@@ -20,6 +20,13 @@ import { hasTerminal } from './conditions.js';
 export const capacities = async (ctx) => await profileCapacities(ctx);
 
 /**
+ * What comes before the words of `bl session` in the first message. Without it,
+ * an agent CLI takes a lone word that names one of its subcommands, for example
+ * `update`, as that subcommand; `claude` does so even after `--` (S-2138).
+ */
+const FIRST_WORDS = 'The starting prompt is: ';
+
+/**
  * Run an interactive agent session with the prompt file `prompt` of
  * `config/prompts/`, and no item and no outcome schema (`bl session`, F-157
  * D3). The checks come first, so a session that cannot run starts nothing:
@@ -31,8 +38,10 @@ export const capacities = async (ctx) => await profileCapacities(ctx);
  *      with capacity (`firstWithCapacity`, Decision A3); with none, it throws
  *      each profile's reason.
  *   5. The prompt is rendered over an empty record with no `session` key
- *      (`renderPrompt`), and `text`, joined by spaces, follows it after a blank
- *      line. `plainSession` runs it in the backlog root.
+ *      (`renderPrompt`) and goes in as system prompt text. `text`, joined by
+ *      spaces, goes in after `FIRST_WORDS` as the first message; with no words,
+ *      or only empty words and spaces, there is none, and the session waits
+ *      for the operator (S-2138). `plainSession` runs it in the backlog root.
  *
  * The capacity reads come after the checks that need no network.
  * @param {{ config: Configuration, backlogDir: string, bl?: (line: string) => Promise<string> }} ctx
@@ -74,11 +83,13 @@ export async function agentSession(ctx, { prompt, text, agent, tty }) {
     session: async () => {},
   });
   const entry = /** @type {import('../adapters/index.js').Profile} */ (profileOf(config, profile));
-  const rendered = await renderPrompt(step, { prompt }, {}, { paths: null, profile: entry });
+  const system = await renderPrompt(step, { prompt }, {}, { paths: null, profile: entry });
   const words = text.join(' ');
   const ended = await plainSession(step, {
     profile,
-    prompt: words === '' ? rendered : `${rendered.replace(/\n*$/, '')}\n\n${words}`,
+    system,
+    // Words that are only spaces or empty are no words: the session waits.
+    prompt: words.trim() === '' ? null : `${FIRST_WORDS}${words}`,
     tty,
   });
   if (ended.error !== null) throw new Error(`${profile}: ${ended.error}`);

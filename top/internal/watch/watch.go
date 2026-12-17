@@ -99,8 +99,15 @@ func (w *Watch) Next() any {
 func (w *Watch) Stop() {
 	w.once.Do(func() {
 		close(w.done)
-		syscall.Kill(-w.cmd.Process.Pid, syscall.SIGTERM)
+		w.kill()
 	})
+}
+
+// kill ends the watch's process group with SIGKILL, as the stream and the notification senders
+// do. A SIGTERM can miss a child: a shell blocks its signals while it forks a command, so a
+// SIGTERM that comes then ends only the shell, and the new child keeps the pipes open.
+func (w *Watch) kill() {
+	syscall.Kill(-w.cmd.Process.Pid, syscall.SIGKILL)
 }
 
 // send hands m to Next, unless the watch is stopped first.
@@ -129,7 +136,7 @@ func (w *Watch) read(stdout, stderr io.Reader) {
 		var ev Event
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			reason = fmt.Sprintf("a bl watch line is not an event: %v", err)
-			syscall.Kill(-w.cmd.Process.Pid, syscall.SIGTERM)
+			w.kill()
 			return false
 		}
 		w.send(EventMsg{Gen: w.Gen, Event: ev})

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "config/agents.yaml and the operator's agents.yaml",
-  "description": "The agent profiles (agents.md, \"Agent profiles\", D-498; F-141 D2): a profile name to the adapter that runs it, and optionally a model, arguments that come after bl's own, and environment variables. Steps and `--agent` name a profile. The operator's file is patched over the shop's, so it can add an argument to one profile.",
+  "description": "The agent profiles (agents.md, \"Agent profiles\", D-498; F-141 D2): a profile name to the adapter that runs it, and optionally a model, the tool approval of interactive sessions, arguments that come after bl's own, and environment variables. Steps and `--agent` name a profile. The operator's file is patched over the shop's, so it can add an argument to one profile.",
   "type": "object",
   "additionalProperties": {
     "type": "object",
@@ -10,7 +10,15 @@
     "properties": {
       "adapter": { "enum": ["claude", "codex", "local", "replay"] },
       "model": { "type": "string" },
-      "args": { "type": "array", "items": { "type": "string" } },
+      "interactive_tool_approval": {
+        "description": "Who approves a tool call that the permissions of an interactive session do not allow (S-2111): `auto`, the agent CLI's automatic review; `ask`, the operator. Each adapter gives its CLI's flags for it. Without it, the agent CLI's own settings decide.",
+        "enum": ["ask", "auto"]
+      },
+      "args": {
+        "description": "Arguments after bl's own. bl puts its own options and the prompt after them, so `--`, which ends the options of an agent CLI, is not one of them (S-2138).",
+        "type": "array",
+        "items": { "type": "string", "not": { "const": "--" } }
+      },
       "env": { "type": "object", "additionalProperties": { "type": "string" } }
     }
   }

@@ -2,8 +2,9 @@
  * The uTop flows end to end (F-194, Design, "The end-to-end flow tests"; Decision A2): the real
  * `next/bin/bl-next` runs every real step on a `bl-init utop` backlog (`utopRun`), with the seed's
  * prompts and schemas, and `replay` answers each session from a committed script of
- * `next/test/flows/`. An item starts at its status by `bl force`, as an operator would, because
- * the `refine` entry is interactive.
+ * `next/test/flows/`. Most scenarios start an item at its status by `bl force`, as an operator
+ * would, because the seed's `refine` entry is interactive. Scenario 4 makes the refinement headless
+ * and starts with `bl refine`, whose session makes the feature's stories.
  */
 
 import { test } from 'node:test';
@@ -16,14 +17,17 @@ import { boxes, onOrigin } from './helpers/prepare-backlog.js';
 import { replaySessions } from './helpers/replay.js';
 import { utopRun } from './helpers/seed-backlog.js';
 
-/** The story's body: one acceptance criterion, which the implement session ticks. */
-const BODY = '## Summary\n\nuTop shows a file.\n\n## Acceptance Criteria\n\n- [ ] `utop.txt` exists.\n';
+/**
+ * The story's body: one acceptance criterion, which the implement session ticks. The refinement
+ * session of scenario 4 makes its stories with it too.
+ */
+const BODY = join(import.meta.dirname, 'flows', 'story-body.md');
 
 /**
  * A `utopRun` for the script `script`. It checks that `bl-validate` finds nothing and that no
  * `claude` or `codex` is on the `PATH`. `bl(argv, status)` runs `bl-next` and asserts its exit
  * code, 0 unless `status` says otherwise; `story(argv)` makes a story of one point in the repo
- * `utop` with the body `BODY` and the extra arguments `argv`.
+ * `utop` with the body file `BODY` and the extra arguments `argv`.
  * @param {string} script
  */
 async function utopBacklog(script) {
@@ -43,19 +47,7 @@ async function utopBacklog(script) {
     return path;
   };
   const story = (/** @type {string[]} */ argv = []) =>
-    bl([
-      'new',
-      'story',
-      '--title',
-      'A file',
-      '--points',
-      '1',
-      '--repos',
-      '[utop]',
-      '--body-file',
-      file('story.md', BODY),
-      ...argv,
-    ]);
+    bl(['new', 'story', '--title', 'A file', '--points', '1', '--repos', '[utop]', '--body-file', BODY, ...argv]);
   /** The item's `bl state` line. */
   const state = async (id = 'S-1') => (await bl(['state', id])).stdout;
   /** The text of the file `name` in the item's directory in the backlog's work tree. */
@@ -110,8 +102,7 @@ const selfCheck = (/** @type {'deliver'|'deliver_child'} */ subflow) =>
     'self_check/test_unit success',
     'self_check/self_review/self_round success',
     'self_check/self_review/self_closing_round failure',
-    'self_check/self_review/self_correctness success',
-    'self_check/self_review/self_failure_paths success',
+    'self_check/self_review/self_review_pass success',
     'self_check/self_review/self_verify success',
     'self_check/self_review/findings_closed success',
   ].map((box) => `${subflow}/${box}`);
@@ -123,8 +114,7 @@ const SELF_CHECK = selfCheck('deliver');
 const peerReview = (/** @type {'success'|'failure'} */ closed) => [
   'deliver/peer_review/peer_round success',
   'deliver/peer_review/peer_closing_round failure',
-  'deliver/peer_review/peer_correctness success',
-  'deliver/peer_review/peer_failure_paths success',
+  'deliver/peer_review/peer_review_pass success',
   'deliver/peer_review/peer_verify success',
   `deliver/peer_review/findings_closed ${closed}`,
 ];
@@ -234,7 +224,12 @@ test('scenario 2: a Must fix of the peer review leads to fix, self_check and a s
     ...peerReview('failure'),
     'deliver/peer_round_cap success',
     'deliver/fix success',
-    ...SELF_CHECK,
+    // Self round 2 is the closing round (the self cap is 2): verify only.
+    'deliver/self_check/test_unit success',
+    'deliver/self_check/self_review/self_round success',
+    'deliver/self_check/self_review/self_closing_round success',
+    'deliver/self_check/self_review/self_verify success',
+    'deliver/self_check/self_review/findings_closed success',
     'deliver/open_pr success',
     ...peerReview('success'),
   ]);
@@ -331,17 +326,40 @@ async function runAndMerge(s, unit, start, released) {
   return commits;
 }
 
-test('scenario 4: bl approve, bl run and bl merge take a feature with two stories to done, each story in bl-child', async () => {
+test('scenario 4: bl refine, bl approve, bl run and bl merge take a feature to done with no other command: the two stories that the refinement made become refined, and each runs in bl-child', async () => {
   const s = await utopBacklog('feature.yaml');
   await s.bl(['new', 'feature', '--title', 'Files', '--body-file', s.file('feature.md', FEATURE)]);
+  // The seed's refinement is interactive; this one runs with no terminal.
+  const steps = join(s.backlogDir, 'config', 'flows', 'defined-steps.yaml');
+  writeFileSync(steps, readFileSync(steps, 'utf8').replace('mode: interactive', 'mode: headless'));
+  git(s.backlogDir, 'commit', '-qam', 'a headless refinement');
+  await s.bl(['refine', 'F-1']);
   for (const id of STORIES) {
-    await s.story(['--parent', 'F-1']);
-    await s.bl(['force', id, '/status', 'refined']);
+    assert.equal(await s.state(id), `${id}: refined, idle\n`);
+    const [created, moved] = (await s.itemText(id, 'log.jsonl'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.deepEqual([created.by, created.box], ['F-1', 'refine'], id);
+    assert.deepEqual([moved.event, moved.by, moved.box], ['set_status', 'F-1', 'set_refined'], id);
   }
-  await s.bl(['force', 'F-1', '/status', 'refined']);
+  assert.equal(await s.state('F-1'), 'F-1: refined, idle\n');
   await s.bl(['approve', 'F-1']);
   assert.equal(await s.state('F-1'), 'F-1: approved, idle\n');
-  await runAndMerge(s, 'F-1', ['succeed success', 'prepare success'], true);
+  const start = ['refine success', 'set_refined success', 'succeed success', 'prepare success'];
+  await runAndMerge(s, 'F-1', start, true);
+});
+
+test('bl refuses to start when a set_status box of the flow names a status that its type does not have', async () => {
+  const s = await utopBacklog('feature.yaml');
+  // The defined step set_refined, which the set_refined box of the feature flow runs.
+  const defined = join(s.backlogDir, 'config', 'flows', 'defined-steps.yaml');
+  const text = readFileSync(defined, 'utf8');
+  assert.ok(text.includes('story: { from: draft, to: refined }'));
+  writeFileSync(defined, text.replace('story: { from: draft, to: refined }', 'story: { from: draft, to: nowhere }'));
+  git(s.backlogDir, 'commit', '-qam', 'a status that the story does not have');
+  const r = await s.bl(['list'], 1);
+  assert.match(r.stderr, /\/flows\/feature\/steps\/set_refined.*to 'nowhere' is not a status of the type 'story'/);
 });
 
 test('scenario 5: bl run and bl merge take a batch over two attached stories to done', async () => {

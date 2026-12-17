@@ -34,6 +34,7 @@ import {
   testScopeFaults,
 } from '../engine/flow-set.js';
 import { runChildrenFaults } from '../engine/run-children.js';
+import { setStatusFaults } from '../engine/set-status.js';
 import { graphFaults } from '../store/graphs.js';
 import { historyLineFaults } from '../store/history.js';
 import { entryArgFaults, startFaults } from './dispatch.js';
@@ -79,13 +80,15 @@ export function start({ ops = OPS, steps = STEPS } = {}) {
   const taskLists = taskListSections(flowSet);
   // A rank box needs the rank graph (F-140 D8), and an agent box the names it gives (F-141 D5);
   // only the flow set says which boxes there are, and which entry options (F-152 D6).
-  // A run_children box needs an entry and a status of its child type (F-184). A gated.<class> alert key
+  // A run_children box needs an entry and a status of its child type (F-184), and a set_status box the
+  // boxes, types and statuses that it names (S-2134). A gated.<class> alert key
   // needs a gate entry of that class, and each language file the texts of the notify boxes (D-97, D-472).
   // A test box needs its scope in each repo.test definition (D-88).
   const boxFaults = [
     ...alertFaults(config, flowSet),
     ...checkRankGraph({ backlogDir, config, taskLists }, flowSet),
     ...runChildrenFaults({ backlogDir, config, taskLists }, flowSet),
+    ...setStatusFaults({ backlogDir, config, taskLists }, flowSet),
     ...checkAgentBoxes(config, flowSet),
     ...testScopeFaults(config, flowSet),
     ...entryArgFaults(config, flowSet),

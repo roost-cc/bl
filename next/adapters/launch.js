@@ -113,6 +113,7 @@ export function launchOf(name, run) {
  * off), `BL_BACKLOG_DIR`, and `BL_HEADLESS=1` in headless mode only. In
  * interactive mode `BL_HEADLESS` is `undefined`, so `profileCommand` removes
  * a value that `bl` inherited (a session that a headless session started).
+ * `BL_ITEM` and `BL_BOX` name the session (`sessionEnv`).
  * @param {AgentRun} run
  * @returns {Record<string, string|undefined>}
  */
@@ -121,8 +122,19 @@ export function agentEnv(run) {
     BL_TAB_TITLE: '',
     BL_BACKLOG_DIR: run.backlogDir,
     BL_HEADLESS: run.mode === 'headless' ? '1' : undefined,
+    ...sessionEnv(run),
   };
 }
+
+/**
+ * The variables that name the session: `BL_ITEM` and `BL_BOX`, the item and the box that it works
+ * for, which `bl new` logs in the items that it makes (S-2134). A session with no item has neither,
+ * also not an inherited one. `runSession` puts them over the profile's `env` too, so that a
+ * profile cannot change who made an item.
+ * @param {AgentRun} run
+ * @returns {Record<string, string|undefined>}
+ */
+const sessionEnv = (run) => ({ BL_ITEM: run.item ?? undefined, BL_BOX: run.box ?? undefined });
 
 /**
  * Run one session of `name`: `program args… <profile args…> tail…` in
@@ -139,7 +151,12 @@ export function agentEnv(run) {
  * @throws {Error} when the session's process scope cannot be stopped, after the child ran
  */
 export async function runSession(name, run, { program, tty }, { args, tail = [], env = {}, input, stdout }) {
-  const command = profileCommand(args, run.profile, { ...agentEnv(run), ...env });
+  // The profile's env goes over bl's variables, except the two that name the session (`sessionEnv`).
+  const profile = {
+    ...run.profile,
+    env: /** @type {Record<string, string>} */ ({ ...run.profile.env, ...sessionEnv(run) }),
+  };
+  const command = profileCommand(args, profile, { ...agentEnv(run), ...env });
   command.args.push(...tail);
   const out = tty ?? 'pipe';
   const stdin = input !== undefined ? 'pipe' : (tty ?? 'ignore');

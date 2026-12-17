@@ -8,20 +8,16 @@ entries:
       - run: [git, commit, -q, -m, 'feat: utop.txt ({{id}})']
       - run: [bl, item, check, '{{id}}', Acceptance Criteria, '1']
       - result: { outcome: success, summary: 'Wrote utop.txt.' }
-  # The correctness passes come in the order self, peer, self, peer: the first peer pass finds one Must fix.
-  - match: '^You are a review pass on S-\d+, "[^"]*"\. Your dimension is \*\*correctness'
+  # The review passes come in the order self, peer, peer: self round 2 is the closing round (the
+  # self cap is 2), which runs only verify. The first peer pass finds one Must fix.
+  - match: '^You are the review pass on S-\d+, "[^"]*"\. You review two dimensions'
     turns:
       - result: { outcome: success, findings: [] }
-  - match: '^You are a review pass on S-\d+, "[^"]*"\. Your dimension is \*\*correctness'
+  - match: '^You are the review pass on S-\d+, "[^"]*"\. You review two dimensions'
     turns:
       - result:
           { outcome: success, findings: [{ category: Must fix, text: 'utop.txt names no version.', file: utop.txt }] }
-  - match: '^You are a review pass on S-\d+, "[^"]*"\. Your dimension is \*\*correctness'
-    times: 2
-    turns:
-      - result: { outcome: success, findings: [] }
-  - match: '^You are a review pass on S-\d+, "[^"]*"\. Your dimension is \*\*failure paths'
-    times: 4
+  - match: '^You are the review pass on S-\d+, "[^"]*"\. You review two dimensions'
     turns:
       - result: { outcome: success, findings: [] }
   # The verify pass that gets the open finding keeps it; the other three have none open.
