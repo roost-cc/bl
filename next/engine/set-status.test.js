@@ -31,13 +31,16 @@ const CATALOGUE = Object.freeze({
   set_status: STEPS.set_status,
 });
 
-/** The `with` of the set_refined box of uTop's feature flow, which the seed's is. */
-const WITH = parse(UTOP['feature.yaml']).flows.feature.steps.set_refined.with;
+/** The `with` of uTop's defined step set_refined, which the seed's is. */
+const WITH = parse(UTOP['defined-steps.yaml']).defined_steps.set_refined.with;
 
-/** uTop's feature flow whose set_refined box has the `with` keys of `args` in place of its own. */
-function featureFlow(/** @type {Record<string, unknown>} */ args) {
-  const value = parse(UTOP['feature.yaml']);
-  value.flows.feature.steps.set_refined.with = { ...WITH, ...args };
+/**
+ * uTop's defined steps whose set_refined has the `with` keys of `args` in place of its own: the
+ * set_refined box of the feature flow and of the story flow run it.
+ */
+function definedSteps(/** @type {Record<string, unknown>} */ args) {
+  const value = parse(UTOP['defined-steps.yaml']);
+  value.defined_steps.set_refined.with = { ...WITH, ...args };
   return stringify(value);
 }
 
@@ -54,14 +57,14 @@ const EPIC = { 'config/items/epic.yaml': `dir: epics\n${itemStatusLines('story')
 /**
  * A backlog with the draft feature F-1 and one item per entry of `specs`, in its order: `options` of
  * `Writer.create`, and `type`, `story` by default. `children` names the stories in the unit F-1.
- * `args` replaces keys of the `with` of F-1's set_refined box.
- * @param {Array<Record<string, any>>} specs
+ * `args` replaces keys of the `with` of the defined step set_refined (`definedSteps`).
  * `backlogYaml` ends `backlog.yaml` (`engineBacklog`), and `flows` adds or replaces other flow files.
+ * @param {Array<Record<string, any>>} specs
  * @param {{ args?: Record<string, unknown>, children?: string[], dependency?: Record<string, unknown>,
  *   backlogYaml?: string, flows?: Record<string, string> }} [options]
  */
 async function backlog(specs, { args = {}, children = [], dependency = {}, backlogYaml, flows = {} } = {}) {
-  const ctx = engineBacklog({ ...flows, 'feature.yaml': featureFlow(args) }, backlogYaml, CATALOGUE, EPIC);
+  const ctx = engineBacklog({ ...flows, 'defined-steps.yaml': definedSteps(args) }, backlogYaml, CATALOGUE, EPIC);
   await storeWrite(ctx, { message: 'items' }, (w) => {
     w.create('feature', 'The feature', { state: IDLE, by: 'operator' });
     specs.forEach(({ type = 'story', ...options }, i) =>
@@ -511,16 +514,30 @@ test('an entry option that sets the with of a set_status box is checked as the f
 });
 
 test('setStatusFaults: each name of the with that does not exist, a box that runs no session and equal statuses are faults at the box', () => {
+  // The feature flow's faults. The story flow's set_refined box runs the same defined step, so it has
+  // the same faults at its own path, its flow named in place of the feature's.
   const faultsOf = (/** @type {Record<string, unknown>} */ args) => {
     // The epic has an item definition and no flow.
-    const { config, backlogDir, flowSet } = buildLoaded({ ...UTOP, 'feature.yaml': featureFlow(args) }, CATALOGUE, {
+    const files = { ...UTOP, 'defined-steps.yaml': definedSteps(args) };
+    const { config, backlogDir, flowSet } = buildLoaded(files, CATALOGUE, {
       'epic.yaml': EPIC['config/items/epic.yaml'],
     });
-    return setStatusFaults({ backlogDir, config, taskLists: {} }, flowSet).map(({ path, rule, message }) => ({
-      path,
-      rule,
-      message,
-    }));
+    const faults = setStatusFaults({ backlogDir, config, taskLists: {} }, flowSet);
+    const at = (/** @type {string} */ flow) =>
+      faults
+        .filter(({ path }) => path === `/flows/${flow}/steps/set_refined`)
+        .map(({ path, rule, message }) => ({
+          path,
+          rule,
+          message: message.replace(`the flow '${flow}'`, "the flow 'feature'"),
+        }));
+    const feature = at('feature');
+    assert.deepEqual(
+      at('story').map(({ path: _path, ...fault }) => fault),
+      feature.map(({ path: _path, ...fault }) => fault),
+    );
+    assert.equal(faults.length, feature.length * 2, 'no fault at another box');
+    return feature;
   };
   assert.deepEqual(faultsOf({}), []);
   // A box nested in a subflow, and a wait box, run sessions too.

@@ -352,10 +352,11 @@ test('scenario 4: bl refine, bl approve, bl run and bl merge take a feature to d
 
 test('bl refuses to start when a set_status box of the flow names a status that its type does not have', async () => {
   const s = await utopBacklog('feature.yaml');
-  const flows = join(s.backlogDir, 'config', 'flows', 'feature.yaml');
-  const text = readFileSync(flows, 'utf8');
+  // The defined step set_refined, which the set_refined box of the feature flow runs.
+  const defined = join(s.backlogDir, 'config', 'flows', 'defined-steps.yaml');
+  const text = readFileSync(defined, 'utf8');
   assert.ok(text.includes('story: { from: draft, to: refined }'));
-  writeFileSync(flows, text.replace('story: { from: draft, to: refined }', 'story: { from: draft, to: nowhere }'));
+  writeFileSync(defined, text.replace('story: { from: draft, to: refined }', 'story: { from: draft, to: nowhere }'));
   git(s.backlogDir, 'commit', '-qam', 'a status that the story does not have');
   const r = await s.bl(['list'], 1);
   assert.match(r.stderr, /\/flows\/feature\/steps\/set_refined.*to 'nowhere' is not a status of the type 'story'/);

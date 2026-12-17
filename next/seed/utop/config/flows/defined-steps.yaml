@@ -27,6 +27,16 @@ defined_steps:
       effort: high
     after: ['item_valid()']
 
+  # The stories that the refine session created, and the item's own draft children (S-2134). The
+  # story flow and the feature flow run it after refine, each with its own success arrow.
+  set_refined:
+    use: set_status
+    with:
+      created_in: [refine]
+      children: true
+      types:
+        story: { from: draft, to: refined }
+
   implement:
     use: agent
     with:
