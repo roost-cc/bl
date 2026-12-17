@@ -77,7 +77,7 @@
  * command, its current items and its current box:
  *
  * - `withRecorder({ backlogDir, keepDays, bl, check }, fn)` runs `fn` with recording
- *   on. Outside it nothing is recorded, so a test that calls the store or the
+ *   on. `check` is the store's `historyLineFaults`, and it must be given. Outside it nothing is recorded, so a test that calls the store or the
  *   runner directly writes no history. The state is per call: an in-process
  *   test of `main` leaves none behind.
  * - `recordingFor(items, fn)` runs `fn` with `items` added to the current
@@ -149,7 +149,7 @@ const DAY_ENTRY = /^(\d{4}-\d{2}-\d{2})(\.jsonl)?$/;
 /**
  * @typedef {(line: unknown) => Array<{ path: string, rule: string, message: string }>} LineCheck
  *   the faults of a history line, as the reader finds them (`historyLineFaults` in `store/history.js`)
- * @typedef {{ backlogDir: string, keepDays: unknown, bl: string[], check?: LineCheck, swept: boolean }} Recorder
+ * @typedef {{ backlogDir: string, keepDays: unknown, bl: string[], check: LineCheck, swept: boolean }} Recorder
  * @typedef {{ run: string, item: string, box: string }} Box
  *   `run` is the run's id, in the form of a command id; `box` is the box's path in the item's flow,
  *   for example `prepare` or `merge_unit/merge`
@@ -185,15 +185,18 @@ export const keepDaysFault = (keepDays) =>
 /**
  * Run `fn` with recording on, for the backlog `backlogDir`.
  * @template T
- * @param {{ backlogDir: string, keepDays: unknown, bl: string[], check?: LineCheck }} recorder
+ * @param {{ backlogDir: string, keepDays: unknown, bl: string[], check: LineCheck }} recorder
  *   `keepDays` is `history.keep_days` as the configuration gives it, checked
  *   when a child is recorded; `bl` is the top-level `bl` argv; `check` gives
  *   the faults of a line, and a line with a fault is not written (this layer
- *   may not import the schema, so the caller gives the store's check)
+ *   may not import the schema, so the caller gives the store's check,
+ *   `historyLineFaults`)
  * @param {() => T} fn
  * @returns {T}
+ * @throws {TypeError} when `check` is not a function: every record goes through the reader's check
  */
 export function withRecorder({ backlogDir, keepDays, bl, check }, fn) {
+  if (typeof check !== 'function') throw new TypeError('withRecorder needs the check of a history line');
   return context.run({ recorder: { backlogDir, keepDays, bl, check, swept: false }, items: [] }, fn);
 }
 
@@ -379,8 +382,8 @@ function prepared(recorder, now) {
 }
 
 /**
- * Append `record` to the day file `file` as one line. With the recorder's
- * `check`, the line must first pass the check that the reader makes
+ * Append `record` to the day file `file` as one line. The line must first
+ * pass the recorder's `check`, the check that the reader makes
  * (`historyLineFaults` in `store/history.js`): a line that fails is not
  * written, so one bad value of a caller cannot stop every reader. If the check
  * or the append fails, say on stderr that the history has no `what`, and go
@@ -394,7 +397,7 @@ function append(recorder, file, record, what) {
   try {
     const line = JSON.stringify(record);
     // The reader checks the parsed line, so the writer checks the same value.
-    const faults = recorder.check?.(JSON.parse(line)) ?? [];
+    const faults = recorder.check(JSON.parse(line));
     if (faults.length > 0) {
       throw new Error(faults.map((f) => `${f.path || '/'}: ${f.rule}: ${f.message}`).join('; '));
     }

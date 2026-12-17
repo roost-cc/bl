@@ -34,11 +34,12 @@ import {
   SIGKILL_AFTER_MS,
 } from './child.js';
 import { ignoresSigterm } from '../test/helpers/ignores-sigterm.js';
-import { commandLines, recording } from '../test/helpers/recording.js';
+import { commandLines, historyLineFaults, recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
 const CHILD = fileURLToPath(new URL('./child.js', import.meta.url));
 const COMMAND_HISTORY = fileURLToPath(new URL('./command-history.js', import.meta.url));
+const RECORDING = fileURLToPath(new URL('../test/helpers/recording.js', import.meta.url));
 const SIGNAL_EXIT = fileURLToPath(new URL('./signal-exit.js', import.meta.url));
 
 /**
@@ -820,7 +821,7 @@ test('each entry point records its child, with its argv, cwd and kept output; a 
 
 test('the output files of a recorded child hold its stdout and stderr with mode 0600; empty ones are deleted', async () => {
   const backlogDir = mkTempDir('bl-child-rec-');
-  await withRecorder({ backlogDir, keepDays: 14, bl: ['bl'] }, () => {
+  await withRecorder({ backlogDir, keepDays: 14, bl: ['bl'], check: historyLineFaults }, () => {
     runChild('sh', ['-c', 'echo out; echo err >&2']);
     runChild('true');
   });
@@ -890,7 +891,8 @@ test('a synchronous child that SIGINT ends still has its history line', () => {
   const r = runScript(
     [
       `import { withRecorder } from ${JSON.stringify(COMMAND_HISTORY)};`,
-      `withRecorder({ backlogDir: ${JSON.stringify(backlogDir)}, keepDays: 14, bl: ['bl'] }, () =>`,
+      `import { historyLineFaults } from ${JSON.stringify(RECORDING)};`,
+      `withRecorder({ backlogDir: ${JSON.stringify(backlogDir)}, keepDays: 14, bl: ['bl'], check: historyLineFaults }, () =>`,
       `  runChild('sh', ['-c', 'kill -INT $$']));`,
     ].join('\n'),
   );

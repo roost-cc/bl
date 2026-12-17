@@ -27,7 +27,7 @@ import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { blNextEnv, MOCHA, utopBacklog } from '../test/helpers/utop-backlog.js';
 import { withRecorder } from '../lib/command-history.js';
-import { commandLines, itemHistory, itemLogs, readHistory } from '../store/history.js';
+import { commandLines, historyLineFaults, itemHistory, itemLogs, readHistory } from '../store/history.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { TMUX_TIMEOUT_MS } from './tab-title.js';
@@ -592,8 +592,9 @@ test('bl-next history <id> --commands with the uTop history view prints a line p
     files: { 'config/views.yaml': HISTORY_VIEW },
   });
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
-  await withRecorder({ backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'force', id] }, () =>
-    storeWrite(ctx, { message: 'chore: force' }, (w) => w.state(id, { status: 'done', run: 'idle' })),
+  await withRecorder(
+    { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'force', id], check: historyLineFaults },
+    () => storeWrite(ctx, { message: 'chore: force' }, (w) => w.state(id, { status: 'done', run: 'idle' })),
   );
   const item = itemDir(ctx, id);
   const [created] = itemLogs(ctx, [item]).get(id) ?? [];

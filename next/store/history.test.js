@@ -11,7 +11,7 @@ import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { itemCommands, itemHistory, itemLogs, readHistory, statusTimeline } from './history.js';
+import { historyLineFaults, itemCommands, itemHistory, itemLogs, readHistory, statusTimeline } from './history.js';
 import { existingItem } from './items.js';
 import { storeWrite } from './write.js';
 
@@ -210,7 +210,7 @@ test('readHistory_skips_torn_line: the lines around a torn line come back, and s
 
 test('readHistory reads the lines that recorded writes', () => {
   const backlogDir = mkTempDir('bl-history-');
-  const recorder = { backlogDir, keepDays: 14, bl: ['bl', 'run', 'F-1'] };
+  const recorder = { backlogDir, keepDays: 14, bl: ['bl', 'run', 'F-1'], check: historyLineFaults };
   withRecorder(recorder, () =>
     recordingFor(['S-9'], () => recorded(['git', 'add', 'x'], '/repo', () => ({ pid: 1, status: 0, signal: null }))),
   );

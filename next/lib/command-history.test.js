@@ -406,10 +406,10 @@ test('recorded_short_append_keeps_readable_history: a short write of the sweep s
   assert.equal(readFileSync(join(root, '.swept'), 'utf8'), '2026-11-13');
   // The 10 bytes are the date 2026-11-13, midnight UTC: no sweep runs until 24 hours after it.
   now = Date.parse('2026-11-13T23:59:59.999Z');
-  withRecorder({ backlogDir, keepDays: 14, bl: BL }, () => recorded(['two'], '/', ok));
+  withRecorder({ backlogDir, keepDays: 14, bl: BL, check: historyLineFaults }, () => recorded(['two'], '/', ok));
   assert.equal(readFileSync(join(root, '.swept'), 'utf8'), '2026-11-13');
   now = Date.parse('2026-11-14T00:00:00.000Z');
-  withRecorder({ backlogDir, keepDays: 14, bl: BL }, () => recorded(['three'], '/', ok));
+  withRecorder({ backlogDir, keepDays: 14, bl: BL, check: historyLineFaults }, () => recorded(['three'], '/', ok));
   assert.equal(readFileSync(join(root, '.swept'), 'utf8'), '2026-11-14T00:00:00.000Z\n');
 });
 
@@ -452,7 +452,7 @@ test('readHistory_accepts_recorded_line_after_clock_step_back: each line recorde
 test('without a positive integer keepDays, recorded throws before spawn runs', () => {
   for (const keepDays of [undefined, null, 0, -1, 1.5, '14']) {
     const { backlogDir } = backlog();
-    const recorder = { backlogDir, keepDays, bl: BL };
+    const recorder = { backlogDir, keepDays, bl: BL, check: historyLineFaults };
     let ran = false;
     assert.throws(
       () =>
@@ -550,12 +550,12 @@ test('the sweep deletes day files and directories older than keepDays, keeps the
   // 23 hours later, in a new withRecorder: the stamp holds the sweep off.
   now = Date.parse('2026-12-03T09:00:00.000Z');
   seedDays(root, ['2026-11-01']);
-  withRecorder({ backlogDir, keepDays: 14, bl: BL }, () => recorded(['true'], '/', ok));
+  withRecorder({ backlogDir, keepDays: 14, bl: BL, check: historyLineFaults }, () => recorded(['true'], '/', ok));
   assert.ok(existsSync(join(root, '2026-11-01.jsonl')));
 
   // 25 hours after the first sweep, it runs again.
   now = Date.parse('2026-12-03T11:00:00.000Z');
-  withRecorder({ backlogDir, keepDays: 14, bl: BL }, () => recorded(['true'], '/', ok));
+  withRecorder({ backlogDir, keepDays: 14, bl: BL, check: historyLineFaults }, () => recorded(['true'], '/', ok));
   assert.ok(!existsSync(join(root, '2026-11-01.jsonl')));
   assert.ok(!existsSync(join(root, '2026-11-01')));
   // 2026-11-18 is now 15 days before today; 2026-12-01 stays.
@@ -819,6 +819,35 @@ test('writer_holds_reader_schema: a record with a bad value of a caller is not w
   withRecorder(recorder, () => historyRecord({ kind: 'run_start', at: 'nope', run: BOX.run, item: 'S-1' }));
   assert.deepEqual(dayRecords(root, '2026-11-13'), [{ kind: 'run_start', at, run: BOX.run, item: 'S-1' }]);
   assert.deepEqual(stderr, []);
+});
+
+test('withRecorder refuses a recorder without the check of a line, so no supported call writes a record that the reader refuses', () => {
+  const { backlogDir, recorder, root } = backlog();
+  const { check: _check, ...unchecked } = recorder;
+  for (const without of [unchecked, { ...unchecked, check: undefined }]) {
+    let ran = false;
+    assert.throws(
+      () =>
+        withRecorder(/** @type {any} */ (without), () => {
+          ran = true;
+          inBox(BOX, () => progress(''));
+        }),
+      { name: 'TypeError', message: 'withRecorder needs the check of a history line' },
+    );
+    assert.equal(ran, false);
+  }
+  assert.equal(existsSync(root), false);
+  // With the check, the same bad record is left out, and the history reads.
+  withRecorder(recorder, () => {
+    recorded(['true'], '/', ok);
+    inBox(BOX, () => progress(''));
+    historyRecord({ kind: 'run_start', run: BOX.run });
+    inBox({ ...BOX, box: '' }, () => recorded(['false'], '/', ok));
+  });
+  assert.deepEqual(
+    commandLines(backlogDir).map((line) => line.argv),
+    [['true'], ['false']],
+  );
 });
 
 test('historyFiles leaves out a day file that the sweep of another process deletes after the listing, and gives the others', (t) => {

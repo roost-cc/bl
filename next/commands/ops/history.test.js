@@ -15,7 +15,7 @@ import { findOnPath } from '../../lib/child.js';
 import { withRecorder } from '../../lib/command-history.js';
 import { holds } from '../../lib/kernel-lock.js';
 import { LOCK_FILE } from '../../lib/lock.js';
-import { commandLines, itemCommands, itemHistory, itemLogs } from '../../store/history.js';
+import { commandLines, historyLineFaults, itemCommands, itemHistory, itemLogs } from '../../store/history.js';
 import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
@@ -38,7 +38,7 @@ async function backlog() {
     { type: 'story', state: { status: 'draft', run: 'idle' } },
     { type: 'story', state: { status: 'refined', run: 'idle' } },
   ]);
-  const recorder = { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'force', 'S-2'] };
+  const recorder = { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'force', 'S-2'], check: historyLineFaults };
   await withRecorder(recorder, () =>
     storeWrite(ctx, { message: 'chore: force' }, (w) => {
       w.state('S-2', { status: 'done', run: 'idle' });
