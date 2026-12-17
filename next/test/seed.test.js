@@ -800,19 +800,42 @@ test('each seed prompt says what to do on each path that reaches or leaves its s
 
 // After a wait box's `success`, the flow runs the step that escalated again (`wait_fix` → `fix`,
 // `wait_resolve_conflict` → `resolve_conflict`, …). The unblock session records the decision in
-// the Design or the Notes, and each step that runs after it reads it there and acts on it.
+// the Design or the Notes, and each step that runs after it reads it there and acts on it. A box
+// can wait with no escalation (a cap on the rounds, a failed check), so no prompt makes the read
+// depend on one.
 test('fix.md acts on an Operator decision finding whose decision is recorded', async () => {
   const { flowSet } = seedBacklog();
-  // The boxes that each wait box's `success` runs again.
+  // The boxes that each wait box's `success` runs again, and their prompts.
   const again = new Set();
+  const prompts = new Set();
   for (const flow of Object.values(flowSet.flows)) {
     for (const node of Object.values(/** @type {Record<string, any>} */ (flow.nodes))) {
       if (node.step !== 'wait') continue;
       const next = flow.nodes[node.arrows.success?.next];
-      if (next?.step === 'agent') again.add(next.defined);
+      if (next?.step !== 'agent') continue;
+      again.add(next.defined);
+      for (const name of filesOf(next.with.prompt)) prompts.add(name);
     }
   }
   for (const step of ['fix', 'resolve_conflict', 'fix_test_failure']) assert.ok(again.has(step), `${step} runs again`);
+  // implement.md reads the whole story; fix.md and review-verify.md say where the decisions are
+  // (below); each other prompt that runs after a wait box says DECISIONS.
+  const DECISIONS =
+    "The Design and the dated bullets under Notes of F-1 hold the operator's decisions, also when no escalation came before this pass: follow each one that applies.";
+  const READS_DECISIONS = ['implement.md', 'fix.md', 'review-verify.md'];
+  assert.deepEqual([...prompts].filter((name) => !READS_DECISIONS.includes(name)).sort(), [
+    'cross-story-pass.md',
+    'fix-test-failure.md',
+    'resolve-conflict.md',
+    'triage-resolution.md',
+  ]);
+  await assertSays(
+    [...prompts].map((name) => ({
+      name,
+      has: READS_DECISIONS.includes(name) ? [] : [DECISIONS],
+      lacks: ['If you run after an escalation', 'after an escalation, read'],
+    })),
+  );
   await assertSays([
     // fix: a decided finding is fixed or rejected by the decision; only an undecided one escalates.
     {
@@ -836,25 +859,6 @@ test('fix.md acts on an Operator decision finding whose decision is recorded', a
         'unless a decision of the operator already accepts that and says to go on',
       ],
       lacks: ['unless the Design already answers its question'],
-    },
-    { name: 'resolve-conflict.md', has: ["holds the operator's decision on the conflict: follow it"] },
-    {
-      name: 'fix-test-failure.md',
-      has: ['read what the operator decided or did, in the Design or in a dated bullet under Notes'],
-    },
-    // The cross-story pass that runs after an escalation follows the recorded decision.
-    {
-      name: 'cross-story-pass.md',
-      has: [
-        "If you run after an escalation, a dated bullet under Notes of F-1 holds the operator's decision: follow it.",
-      ],
-    },
-    // The triage resolution that runs after an escalation follows the recorded decision too.
-    {
-      name: 'triage-resolution.md',
-      has: [
-        "If you run after an escalation, the Design or a dated bullet under Notes of F-1 holds the operator's decision: follow it.",
-      ],
     },
     // The unblock session records a decision where these read it, and can put a finding off.
     {

@@ -15,8 +15,8 @@ The stories of {{item_id}} now:
 
 1. Read each story: its Summary, Acceptance Criteria and Implementation Plan
    (`bl view <id>`). Read the code that the plans name where you need it to see what a story
-   changes. If you run after an escalation, a dated bullet under Notes of {{item_id}} holds the
-   operator's decision: follow it.
+   changes. The Design and the dated bullets under Notes of {{item_id}} hold the operator's
+   decisions, also when no escalation came before this pass: follow each one that applies.
 2. Find each dependency between two of the stories: one story's change needs what the other
    story's change builds, such as a function, a schema, a key, or a contract between repos. Two
    stories that only touch the same file do not depend on each other: the flow finds an overlap
