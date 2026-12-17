@@ -399,7 +399,7 @@ function codexToolEvent(item) {
  * is a `text` event, on one line (`oneLine`); a command, a file change, an MCP
  * tool call or a web search is a `tool` event when it starts, or when it
  * completes if its start was not seen. Reasoning items (thinking), command
- * output and every other record hold none. It keeps the ids of the items it
+ * output without `results` and every other record hold none. It keeps the ids of the items it
  * saw start, so each stream gets a reader of its own. Every session of the
  * item appends to one event file (Decision A4), and each starts with its
  * `thread.started` record (a resumed session too, with the thread it
