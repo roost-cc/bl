@@ -28,6 +28,8 @@ import {
 import { itemLockPath, sessionLockPath } from '../lib/lock.js';
 import { FOLLOW_LAST } from '../lib/follow.js';
 import { historyLineFaults } from '../store/history.js';
+import { existingItem } from '../store/items.js';
+import { LOG, readJsonl } from '../store/jsonl.js';
 import { storeWrite } from '../store/write.js';
 import { replaceBuiltin } from '../test/helpers/dir-reads.js';
 import { createItems, definedSteps, engineBacklog } from '../test/helpers/engine-backlog.js';
@@ -844,6 +846,13 @@ test('for a run of the runner with a code step and an agent step, the watch give
   // Every later box gives its start and its end, and no bookkeeping command shows.
   assert.ok(seen.slice(9, -1).every(({ kind }) => kind === 'box_start' || kind === 'box_end'));
   assert.deepEqual(seen.at(-1), ended('idle'));
+  // The progress message is in the command history only: the item's log holds the flow's entries.
+  const log = readJsonl(ctx, existingItem(ctx, id), LOG);
+  assert.deepEqual(
+    log.map((entry) => entry.event),
+    ['created', 'flow_start', 'flow_end'],
+  );
+  assert.ok(!JSON.stringify(log).includes('prepared the worktree'));
 });
 
 // ---- level 3: a command's output with -v (F-225 D6, D11, Decision A5) ----
