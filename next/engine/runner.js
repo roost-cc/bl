@@ -3,7 +3,8 @@
  * flow to `stop` or to a failing gate.
  *
  * `runFlow(ctx, { id, by, entry | resume, catalogue })` holds the item
- * lock for the whole invocation (D6). Each invocation first pulls the backlog
+ * lock for the whole invocation (D6). The first invocation, and one after any
+ * wake but a local commit's (`reflog`, F-227 D3), first pulls the backlog
  * (`pullBacklog`, F-153 D3), so its checks see what other clones pushed: a
  * pull that fails is a warning and the invocation goes on from the local
  * backlog, and an `unsafe` pull throws with no commit. Then it applies the
@@ -103,7 +104,11 @@
  * (at a wait box, the `bl resume` and the `bl outcome` that end the wait,
  * F-156 Decision A4), waits for `wake`
  * (`waitForWake`), and runs a new invocation with `resume: true` and the
- * first `by`. The wake checks the item once after its watchers start
+ * first `by`. That invocation pulls unless the wake's source is `reflog`: a
+ * local commit brings nothing from `origin` (F-227 D3). The wake gets the
+ * time of the last pull as `since`, so its recheck timer counts from that
+ * pull and a local wake does not start it again (F-227 Decision A2). The
+ * wake checks the item once after its watchers start
  * (`open`), so a change before them wakes the process at once. That
  * invocation goes on where `wayOn` says, or finds the item
  * still held, commits nothing, and suspends again; the line is printed again
@@ -354,7 +359,9 @@ export async function runFlow(
     // Every recorded child of the invocations names the item in its history line (F-175 Decision A1).
     return await recordingFor([item.id], async () => {
       historyRecord({ kind: 'run_start', run: invocation.historyRun, item: item.id });
-      let { result, suspend } = await invoke(ctx, item, flow, { ...invocation, entry, resume });
+      // The time of the last pull: the recheck timer of a wait counts from it (F-227 D3).
+      let pulled = Date.now();
+      let { result, suspend } = await invoke(ctx, item, flow, { ...invocation, entry, resume, pull: true });
       if (wake === undefined) return result;
       let shown = '';
       while (suspend !== undefined) {
@@ -383,15 +390,18 @@ export async function runFlow(
             return true;
           }
         };
-        await wake(ctx, { ...suspend, open });
+        const source = await wake(ctx, { ...suspend, open, since: pulled });
         const now = /** @type {import('./run-state.js').State} */ (readState(ctx, item)).run;
         if (now !== run) {
           // Another command (`bl force`) changed the run state that this process wrote.
           info(`${item.id}: the run state changed to ${now}; this process ends`);
           return result;
         }
+        // A local commit brings nothing from origin, so the wake that it gives does not pull (F-227 L1).
+        const pull = source !== 'reflog';
+        if (pull) pulled = Date.now();
         // A new invocation (Decision A1): it commits nothing while the item is still held.
-        ({ result, suspend } = await invoke(ctx, item, flow, { ...invocation, resume: true }));
+        ({ result, suspend } = await invoke(ctx, item, flow, { ...invocation, resume: true, pull }));
       }
       return result;
     });
@@ -408,9 +418,12 @@ export async function runFlow(
  * @property {string[]} [agents]  the `agents` list that a held box's step gate checked
  */
 /**
- * @typedef {(ctx: EngineContext, suspend: Suspend & { open: () => Promise<boolean> }) => Promise<unknown>} Wake
+ * @typedef {(ctx: EngineContext, suspend: Suspend & { open: () => Promise<boolean>, since: number })
+ *   => Promise<import('./wake.js').WakeSource|void>} Wake
  *   `open` gives whether the item can go on now: its run state changed, or `wayOn` no longer
- *   finds it held
+ *   finds it held. `since` is the time of the last pull, in ms since the epoch, which the recheck
+ *   timer counts from. It gives the source of the wake; after `reflog` the new invocation does
+ *   not pull, and after any other source, or none, it does (F-227 D3)
  */
 
 /**
@@ -475,15 +488,16 @@ export async function entryRefusal(ctx, item, flow, name, stored, options) {
  * @param {Flow} flow
  * @param {{ by: string, entry?: string, resume: boolean, catalogue: Readonly<Record<string, Step>>,
  *   repoContexts: typeof itemRepoContexts, overrides: readonly import('./overrides.js').Override[],
- *   tty?: string|null, childProgram: string, emit: Emit, historyRun: string }} invocation  `historyRun`
- *   is the run that the command history's records name (F-225 D9)
+ *   tty?: string|null, childProgram: string, emit: Emit, historyRun: string, pull: boolean }} invocation
+ *   `historyRun` is the run that the command history's records name (F-225 D9); `pull` says
+ *   whether the invocation pulls the backlog first (F-227 D3)
  * @returns {Promise<{ result: FlowResult | { held: FailingEntry[] } | { entries: string[] }, suspend?: Suspend }>}
  */
 async function invoke(
   ctx,
   item,
   flow,
-  { by, entry, resume, catalogue, repoContexts, overrides, tty, childProgram, emit, historyRun },
+  { by, entry, resume, catalogue, repoContexts, overrides, tty, childProgram, emit, historyRun, pull },
 ) {
   const { id, type } = item;
   const host = hostname();
@@ -568,10 +582,14 @@ async function invoke(
 
   // The checks below decide on what other clones pushed (F-153 D3). The item lock is held, and
   // the pull takes the backlog lock after it.
-  const pull = await pullBacklog(ctx.backlogDir);
-  reportPull(pull, ctx.backlogDir);
-  if (pull.state === 'unsafe') {
-    throw new Error(`${id}: the pull of the backlog ${ctx.backlogDir} left its checkout unsafe; the flow does not run`);
+  if (pull) {
+    const pulled = await pullBacklog(ctx.backlogDir);
+    reportPull(pulled, ctx.backlogDir);
+    if (pulled.state === 'unsafe') {
+      throw new Error(
+        `${id}: the pull of the backlog ${ctx.backlogDir} left its checkout unsafe; the flow does not run`,
+      );
+    }
   }
   if (resume) {
     // No flow goes on on a closed item (D-768): a `bl force` that closed it ends a suspended process.
