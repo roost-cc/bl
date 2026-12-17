@@ -4,7 +4,9 @@
  *
  * A profile's `args` come after `bl`'s own arguments, and its `env` goes over
  * `bl`'s environment and the adapter's own variables (F-154 D4). So a profile
- * adds to what `bl` passes and cannot remove it. Every adapter builds its
+ * adds to what `bl` passes and cannot remove it. The two variables that name
+ * the session, `BL_ITEM` and `BL_BOX`, go over the profile's `env` in turn
+ * (`sessionEnv` of `launch.js`, S-2134). Every adapter builds its
  * command line through `profileCommand`, and adds the profile's `model` in its
  * own CLI's form.
  */
