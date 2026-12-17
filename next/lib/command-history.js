@@ -24,8 +24,9 @@
  * file is deleted after the child exits.
  *
  * **The id** is `<start time, ISO 8601 UTC>-<bl pid>-<nn>`, for example
- * `2026-11-13T22:41:07.123Z-48211-00`. `nn` counts the commands this process
- * started in the same millisecond, from `00`; at `99` the next id waits for
+ * `2026-11-13T22:41:07.123Z-48211-00`. `nn` counts the commands and runs that
+ * this process started in the same millisecond, from `00` (a run id, `runId`,
+ * has the same form); at `99` the next id waits for
  * the next millisecond (D-803). The child's output goes to the files of its
  * id from the moment it starts, so an agent can watch a running command.
  *
@@ -52,8 +53,10 @@
  * The runner writes its records through `historyRecord`, and `run_children`
  * writes its records through `boxRecord`.
  * Each write goes through one append, which first checks the line with the
- * recorder's `check`, the reader's check; if the check or the append fails,
- * `bl` says so on stderr, writes nothing, and the caller goes on.
+ * recorder's `check`, the reader's check. If the check fails, `bl` writes
+ * nothing; if the append fails, it writes nothing or a part of the line (a
+ * torn line, above). In both cases `bl` says so on stderr, and the caller
+ * goes on.
  *
  * **The end line** is written after the child exits. A reader joins it to
  * the child's `command_start` by `id`. Its fields, in this order: `id`,
@@ -64,8 +67,10 @@
  * A1) only when there are any. A `spawn` that throws or rejects gets a line
  * with `exit` `null` too. If the line cannot be written, `bl` says so on
  * stderr, with the output files' base path, and the child's result is
- * returned as it is, also when that warning cannot be written. The order of lines in a file is not defined:
- * `sort` on the id gives start order. A child that outlives a killed `bl` has
+ * returned as it is, also when that warning cannot be written. The order of
+ * lines in a file is not defined: `sort` of the command lines on the id gives
+ * one process's start order. The records of a run, its boxes and its messages
+ * have no command id, so a sort of a whole day file does not order them. A child that outlives a killed `bl` has
  * a start record, output files and no end line.
  *
  * **The context.** One `AsyncLocalStorage` holds the recorder of the running
