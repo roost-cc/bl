@@ -188,7 +188,7 @@ async function runChildren(step, { type, entry, until, parallel, pick }) {
  */
 function problems(ctx, _name, _flow, /** @type {RunChildren} */ { type, entry, until }) {
   const found = [];
-  const childFlow = ctx.flowSet.flows[type];
+  const childFlow = Object.hasOwn(ctx.flowSet.flows, type) ? ctx.flowSet.flows[type] : undefined;
   if (childFlow === undefined) found.push(`the type '${type}' has no flow, so no entry '${entry}'`);
   else if (!Object.hasOwn(childFlow.entries, entry)) found.push(`'${entry}' is not an entry of the flow '${type}'`);
   return [...found, ...typeStatusProblems(ctx, type, { until })];

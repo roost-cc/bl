@@ -433,6 +433,11 @@ test('an entry option that sets the with of a set_status box is checked as the f
       { ghost: { from: 'draft', to: 'refined' } },
       "the type 'ghost' has no flow, so no status gate of 'refined'",
     ],
+    [
+      'types',
+      { valueOf: { from: 'draft', to: 'refined' } },
+      "the type 'valueOf' has no flow, so no status gate of 'refined'",
+    ],
     ['types', { story: { from: 'draft', to: 'draft' } }, "from and to of the type 'story' are both 'draft'"],
     ['created_in', ['gone'], "created_in 'gone' is not a box of the flow 'feature'"],
   ])) {
@@ -480,6 +485,8 @@ test('setStatusFaults: each name of the with that does not exist, a box that run
     ghost: { from: 'draft', to: 'refined' },
     epic: { from: 'draft', to: 'refined' },
     task: { from: 'draft', to: 'draft' },
+    // The name of an inherited property of a JavaScript object is no flow either.
+    toString: { from: 'draft', to: 'refined' },
   };
   const created_in = ['refine', 'gone', 'set_refined', 'deliver/_return_success'];
   assert.deepEqual(faultsOf({ created_in, types }), [
@@ -499,5 +506,7 @@ test('setStatusFaults: each name of the with that does not exist, a box that run
     { path, rule, message: "the type 'ghost' has no item definition, so no status 'draft' or 'refined'" },
     { path, rule, message: "the type 'epic' has no flow, so no status gate of 'refined'" },
     { path, rule, message: "from and to of the type 'task' are both 'draft'" },
+    { path, rule, message: "the type 'toString' has no flow, so no status gate of 'refined'" },
+    { path, rule, message: "the type 'toString' has no item definition, so no status 'draft' or 'refined'" },
   ]);
 });

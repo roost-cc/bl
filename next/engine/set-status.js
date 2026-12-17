@@ -79,7 +79,7 @@ async function decide(step, { created_in, children, types }) {
   const moves = [];
   const held = [];
   for (const item of listItems(step)) {
-    const change = types[item.type];
+    const change = Object.hasOwn(types, item.type) ? types[item.type] : undefined;
     if (change === undefined) continue;
     // The texts before the reads: a change after them shows at the commit (`setStatus`).
     const files = [STATE, LOG].map((file) => ({ path: `${item.path}/${file}`, text: '' }));
@@ -167,7 +167,7 @@ function problems(ctx, name, flow, /** @type {SetStatus} */ { created_in, types 
     }),
     ...Object.entries(types).flatMap(([type, { from, to }]) => [
       // The run evaluates the status gate of `to`, which the type's flow defines.
-      ...(ctx.flowSet.flows[type] === undefined
+      ...(!Object.hasOwn(ctx.flowSet.flows, type)
         ? [`the type '${type}' has no flow, so no status gate of '${to}'`]
         : []),
       ...typeStatusProblems(ctx, type, { from, to }),
