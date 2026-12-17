@@ -399,8 +399,9 @@ function codexToolEvent(item) {
  * is a `text` event, on one line (`oneLine`); a command, a file change, an MCP
  * tool call or a web search is a `tool` event when it starts, or when it
  * completes if its start was not seen. Reasoning items (thinking), command
- * output without `results` and every other record hold none. It keeps the ids of the items it
- * saw start, so each stream gets a reader of its own. Every session of the
+ * output without `results` and every other record hold none. It keeps the tool and summary of
+ * each item it saw start, by the item's id, so each stream gets a reader of its own. An item
+ * whose id is not a text, or is empty, matches no other item. Every session of the
  * item appends to one event file (Decision A4), and each starts with its
  * `thread.started` record (a resumed session too, with the thread it
  * continues). So the reader gives only the records after a `thread.started`
@@ -408,13 +409,15 @@ function codexToolEvent(item) {
  *
  * With `results` (F-225 D10, Decisions A6 and A12), each `tool` event carries
  * its item's id as `call`, and the `aggregated_output` of a completed command
- * is a `result` event, whole, with the id, tool and summary of its call.
+ * is a `result` event, whole, with the id, tool and summary of its call: those of its start when
+ * the reader saw it, else those of the completion.
  * @param {string} id  the thread id of the session that the reader follows
  * @param {{ results?: boolean }} [opts]
  * @returns {(record: any) => object[]}
  */
 export function codexStreamEvents(id, { results = false } = {}) {
-  const started = new Set();
+  /** @type {Map<string, { tool: string, summary: string }>} the tool and summary of each item it saw start, by its id */
+  const started = new Map();
   let own = false;
   return (record) => {
     const type = record?.type;
@@ -427,17 +430,20 @@ export function codexStreamEvents(id, { results = false } = {}) {
     }
     const tool = codexToolEvent(item);
     if (!tool) return [];
-    // An id that is not a text is empty: the stream is another program's file.
-    const call = results && typeof item.id === 'string' ? item.id : '';
-    const ev = { ...tool, ...(results && { call }) };
+    // An id that is not a text is empty, and an empty id matches no other item: the stream is
+    // another program's file.
+    const key = typeof item.id === 'string' ? item.id : '';
+    const ev = { ...tool, ...(results && { call: key }) };
     if (type === 'item.started') {
-      started.add(item.id);
+      if (key !== '') started.set(key, tool);
       return [ev];
     }
-    const events = started.has(item.id) ? [] : [ev];
+    const start = key === '' ? undefined : started.get(key);
+    const events = start === undefined ? [ev] : [];
     if (results && item.type === 'command_execution' && typeof item.aggregated_output === 'string') {
-      const { tool: name, summary } = tool;
-      events.push({ kind: 'result', result: { call, tool: name, summary, text: item.aggregated_output } });
+      // The start names the command; a completion may hold only its output.
+      const { tool: name, summary } = start ?? tool;
+      events.push({ kind: 'result', result: { call: key, tool: name, summary, text: item.aggregated_output } });
     }
     return events;
   };

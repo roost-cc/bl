@@ -805,6 +805,26 @@ test('follow with results names the call of a result whose call is older than th
   assert.deepEqual(events.at(-1).result, { call: 'old', tool: 'Bash', summary: 'npm test', text: 'ok' });
 });
 
+test('follow with results names no tool for a result whose call id is not a text, missing or empty, though other calls have such ids', async () => {
+  const { path, session } = followSetup();
+  // Ids that are numbers, as another program could write them.
+  const [one, two] = /** @type {any[]} */ ([1, 2]);
+  const calls = [use(one, 'A', { command: 'a' }), use(two, 'B', { command: 'b' }), use('', 'C', { command: 'c' })];
+  const { id: _id, ...noId } = use('x', 'D', { command: 'd' });
+  writeFileSync(
+    path,
+    record('assistant', [...calls, noId]) +
+      record('user', [answered(one, 'output A'), answered('', 'output C')]) +
+      record('user', [{ type: 'tool_result', content: 'output D' }]),
+  );
+  const events = await followOnce((signal) => claude.follow(session, { fromStart: true, signal, results: true }));
+  const unnamed = (/** @type {string} */ text) => ({ call: '', tool: '', summary: '', text });
+  assert.deepEqual(
+    events.filter((e) => e.kind === 'result').map((e) => e.result),
+    [unnamed('output A'), unnamed('output C'), unnamed('output D')],
+  );
+});
+
 test('follow, with or without results, reads a field that is not a text as none, and gives the records after it (F-225 D13)', async () => {
   const { path, session } = followSetup();
   // An object whose conversion to a text throws.
@@ -820,7 +840,7 @@ test('follow, with or without results, reads a field that is not a text as none,
   const tool = { kind: 'tool', tool: 'Bash', summary: 'ls' };
   assert.deepEqual(withoutAt(events), [
     { ...tool, call: '' },
-    { kind: 'result', result: { call: '', tool: 'Bash', summary: 'ls', text: '\n[unknown]' } },
+    { kind: 'result', result: { call: '', tool: '', summary: '', text: '\n[unknown]' } },
     { kind: 'result', result: { call: 'a', tool: '', summary: '', text: 'late' } },
     { kind: 'text', text: 'after' },
   ]);

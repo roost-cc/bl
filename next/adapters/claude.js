@@ -106,7 +106,7 @@ const textOf = (value) => (typeof value === 'string' ? value : '');
  * `result` event with the whole text of the result (`resultText`) and the id,
  * tool and summary of its call. The reader keeps the tool and summary of each
  * call by its id, so each stream gets a reader of its own. A result whose call
- * it did not see has an empty tool and summary. Without `results`, tool
+ * it did not see, or whose id is empty, has an empty tool and summary. Without `results`, tool
  * results hold none. A call id that is not a text is empty, and an empty
  * `timestamp` counts as none, so the follow gives the time it read the record.
  * @param {{ results?: boolean }} [opts]
@@ -125,7 +125,7 @@ export function claudeTranscriptEvents({ results = false } = {}) {
       for (const block of content) {
         if (block?.type !== 'tool_result') continue;
         const call = textOf(block.tool_use_id);
-        const { tool, summary } = calls.get(call) ?? { tool: '', summary: '' };
+        const { tool, summary } = (call !== '' && calls.get(call)) || { tool: '', summary: '' };
         events.push({ kind: 'result', at, result: { call, tool, summary, text: resultText(block.content) } });
       }
     }
@@ -142,7 +142,7 @@ export function claudeTranscriptEvents({ results = false } = {}) {
           continue;
         }
         const call = textOf(block.id);
-        calls.set(call, tool);
+        if (call !== '') calls.set(call, tool);
         events.push({ kind: 'tool', at, ...tool, call });
       }
     }

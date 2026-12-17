@@ -678,6 +678,28 @@ test('follow with results names the call of a command whose start it did not see
   ]);
 });
 
+test('follow with results names a result by the start of its call, also when the completion holds only the output; an item with no id matches no other', async () => {
+  const { path, session } = followSetup();
+  const line = (/** @type {string} */ type, /** @type {object} */ item) => `${JSON.stringify({ type, item })}\n`;
+  const command = (/** @type {object} */ fields) => ({ type: 'command_execution', ...fields });
+  writeFileSync(
+    path,
+    STARTED +
+      line('item.started', command({ id: 'a', command: 'make' })) +
+      line('item.completed', command({ id: 'a', aggregated_output: 'OK' })) +
+      line('item.started', command({ command: 'first' })) +
+      line('item.completed', command({ command: 'second', aggregated_output: 'two' })),
+  );
+  const events = await followOnce((signal) => codex.follow(session, { fromStart: true, signal, results: true }));
+  assert.deepEqual(withoutAt(events), [
+    { kind: 'tool', tool: 'exec_command', summary: 'make', call: 'a' },
+    { kind: 'result', result: { call: 'a', tool: 'exec_command', summary: 'make', text: 'OK' } },
+    { kind: 'tool', tool: 'exec_command', summary: 'first', call: '' },
+    { kind: 'tool', tool: 'exec_command', summary: 'second', call: '' },
+    { kind: 'result', result: { call: '', tool: 'exec_command', summary: 'second', text: 'two' } },
+  ]);
+});
+
 test('follow starts with the last FOLLOW_LAST events, or all of them from the start', async () => {
   const { path, session } = followSetup();
   writeFileSync(path, STARTED + Array.from({ length: FOLLOW_LAST + 5 }, (_, i) => message(`i${i}`, `m${i}`)).join(''));
