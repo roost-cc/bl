@@ -410,9 +410,9 @@ export function hasSeedBase(dir) {
  * @param {() => T} fn
  * @returns {Promise<T>}
  */
-export function withSeedBaseLock(dir, fn) {
+export async function withSeedBaseLock(dir, fn) {
   const lock = inside(dir, LOCK_DIR, (real) => join(real, LOCK_DIR, SEED_BASE_LOCK));
-  return withFileLock(lock, `the seed applied to ${dir}`, fn);
+  return await withFileLock(lock, `the seed applied to ${dir}`, fn);
 }
 
 /**
