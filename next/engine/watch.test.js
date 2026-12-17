@@ -33,7 +33,9 @@ import { storeWrite } from '../store/write.js';
 import { createItems, definedSteps, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { appendToTranscript, codexSessionEnded, sayInTranscript, withoutAt } from '../test/helpers/follow.js';
+import { commitFile, git, initRepo } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
+import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
@@ -907,6 +909,67 @@ test('with -v, the lines of a running command show within one second, and its la
       ended('interrupted: build'),
     ],
   );
+});
+
+/** A bl process that runs `git push origin main` in a box, as `merge` does: synchronously (`git` in lib/child.js). */
+const PUSH = `
+import { git } from ${JSON.stringify(new URL('../lib/child.js', import.meta.url).href)};
+import { inBox, withRecorder } from ${JSON.stringify(new URL('../lib/command-history.js', import.meta.url).href)};
+import { historyLineFaults } from ${JSON.stringify(new URL('../store/history.js', import.meta.url).href)};
+const [recorder, box] = [JSON.parse(process.argv[1]), JSON.parse(process.argv[2])];
+const pushed = withRecorder({ ...recorder, check: historyLineFaults }, () =>
+  inBox(box, () => git(process.argv[3], ['push', 'origin', 'main'])),
+);
+console.log('exit', pushed.status);
+`;
+
+test('with -v, the output of a git hook shows while the synchronous git push of a box still runs (F-225 Acceptance 3)', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const dir = mkTempDir('bl-watch-push-');
+  const [repo, origin, hooks, go] = ['repo', 'origin.git', 'hooks', 'go'].map((name) => join(dir, name));
+  mkdirSync(repo);
+  initRepo(repo);
+  commitFile(repo, 'a.txt', 'a\n', 'feat: a');
+  mkdirSync(origin);
+  git(origin, 'init', '-q', '--bare');
+  git(repo, 'remote', 'add', 'origin', origin);
+  mkdirSync(hooks);
+  git(repo, 'config', 'core.hooksPath', hooks);
+  // The hook ends only once the watch has shown its line; after 10 s without it, the push fails.
+  const wait = `i=0; while [ ! -e '${go}' ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done`;
+  writeFileSync(join(hooks, 'pre-push'), `#!/bin/sh\necho test-hook >&2\n${wait}\ntest -e '${go}'\n`, { mode: 0o755 });
+  const recorder = { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'merge'] };
+  const run = runId();
+  const box = { run, item: id, box: 'merge_unit/merge' };
+  await setState('active: merge_unit/merge');
+  const lock = holdItem(ctx, id);
+  const record = (/** @type {object} */ r) =>
+    withRecorder({ ...recorder, check: historyLineFaults }, () => historyRecord(/** @type {any} */ (r)));
+  record({ kind: 'run_start', run, item: id });
+  record({ kind: 'box_start', ...box });
+  const watch = watching(ctx, id, { verbose: 1 });
+  try {
+    const push = spawnToFiles(process.execPath, [
+      '--input-type=module',
+      '-e',
+      PUSH,
+      JSON.stringify(recorder),
+      JSON.stringify(box),
+      repo,
+    ]);
+    await waitUntil(() => (watch.seen.some((r) => r.output?.text === 'test-hook') ? true : undefined), 'the hook line');
+    writeFileSync(go, '');
+    await push.closed;
+    assert.equal(push.read().stdout, 'exit 0\n', push.read().stderr);
+    record({ kind: 'box_end', ...box, outcome: 'success', ms: 5 });
+    await watch.until(5);
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  const kinds = watch.seen.map((r) => r.output?.text ?? r.exited ?? r.command ?? r.kind);
+  assert.deepEqual(kinds.slice(0, 3), ['box_start', 'git push origin main', 'test-hook']);
+  assert.deepEqual(kinds.slice(-3), ['exit 0', 'box_end', 'end']);
 });
 
 test('with -v, a watch that joins a running command gives the last 30 lines of each stream, then live lines; an empty or missing output file gives nothing; the end of the box ends the follow of a command with no end line', async () => {
