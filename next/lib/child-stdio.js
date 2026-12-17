@@ -22,7 +22,7 @@ import { spawn, spawnSync } from 'child_process';
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { openOwnerOnly } from './command-history.js';
+import { openOwnerOnly, outputFiles } from './command-history.js';
 
 /** @typedef {import('child_process').SpawnSyncOptions & { keep?: string }} SpawnFilesSyncOptions */
 
@@ -191,9 +191,9 @@ function stdioFiles(args, options) {
     opened.push(fd);
     return { path, fd };
   };
-  // A kept output file: `<keep>.out` or `<keep>.err`, owner-only (history.md, "Secrets").
-  const keptFile = (ext) => {
-    const path = `${keep}.${ext}`;
+  // A kept output file of a stream, as `outputFiles` names it, owner-only (history.md, "Secrets").
+  const keptFile = (stream) => {
+    const path = outputFiles(keep)[stream];
     const fd = openOwnerOnly(path, 'w');
     opened.push(fd);
     kept.push(path);
@@ -212,7 +212,7 @@ function stdioFiles(args, options) {
         i >= 3
           ? fileFor(`fd${i}`, 'w+')
           : keep
-            ? keptFile(i === 1 ? 'out' : 'err')
+            ? keptFile(i === 1 ? 'stdout' : 'stderr')
             : fileFor(i === 1 ? 'stdout' : 'stderr', 'w');
       stdio[i] = file.fd;
       captured[i] = file.path;

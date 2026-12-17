@@ -348,8 +348,7 @@ function prepared(recorder, now) {
     recorder.swept = true;
   }
   const day = new Date(now).toISOString().slice(0, 10);
-  const dir = join(root, day);
-  ownerOnlyDir(dir);
+  ownerOnlyDir(dayDir(recorder.backlogDir, day));
   return { file: join(root, `${day}.jsonl`) };
 }
 
@@ -465,12 +464,20 @@ function nextId() {
  * @param {string} backlogDir
  * @param {string} id
  */
-export const outputBase = (backlogDir, id) => join(backlogDir, HISTORY_DIR, id.slice(0, 10), id);
+export const outputBase = (backlogDir, id) => join(dayDir(backlogDir, id.slice(0, 10)), id);
+
+/**
+ * The day directory of `day` (`2026-11-13`) in the history of `backlogDir`:
+ * it holds the output files of the commands that started that UTC day.
+ * @param {string} backlogDir
+ * @param {string} day
+ */
+const dayDir = (backlogDir, day) => join(backlogDir, HISTORY_DIR, day);
 
 /**
  * The output files of a recorded command whose base path is `base`, by
- * stream: `<base>.out` and `<base>.err`, as `child-stdio.js` names them for
- * its `keep`. `bl watch -v` follows them (F-225 D6).
+ * stream: `<base>.out` and `<base>.err`. `child-stdio.js` writes them for its
+ * `keep`, and `bl watch -v` follows them (F-225 D6).
  * @param {string} base
  * @returns {{ stdout: string, stderr: string }}
  */
