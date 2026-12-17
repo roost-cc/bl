@@ -944,6 +944,34 @@ test('a partial with an unclosed section is a fault that names its file', () => 
   assert.deepEqual(faultLines(dirs), ['~/.config/bl/partials/broken.mustache: : mustache: Unclosed section "a" at 7']);
 });
 
+test('a prompt, a shop partial and an operator partial with a conflict marker line are faults with the first such line (F-226 D9)', () => {
+  const dirs = fixture({
+    ...SHOP_ONLY,
+    'backlog/config/prompts/implement.md': 'one\n<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> theirs\n',
+    'backlog/config/partials/shop.mustache': 'Title\n=======\n\nbody\n>>>>>>>\n',
+    '.config/bl/partials/mine.mustache': '<<<<<<< HEAD\nx\n',
+  });
+  const marker = 'conflict-marker: line';
+  assert.deepEqual(faultLines(dirs), [
+    `config/partials/shop.mustache: : ${marker} 5: a git conflict marker; resolve the merge`,
+    `config/prompts/implement.md: : ${marker} 2: a git conflict marker; resolve the merge`,
+    `~/.config/bl/partials/mine.mustache: : ${marker} 1: a git conflict marker; resolve the merge`,
+  ]);
+});
+
+test('a conflict marker inside a line, a line of equals signs, or eight brackets is no fault (F-226 D9)', () => {
+  const text = 'Resolve each `<<<<<<< ` and `>>>>>>> ` block.\nHeading\n=======\n<<<<<<<< eight\n>>>>>>>x\n';
+  const config = load(
+    fixture({
+      ...SHOP_ONLY,
+      'backlog/config/prompts/resolve-conflict.md': text,
+      'backlog/config/partials/p.mustache': text,
+    }),
+  );
+  assert.equal(config.prompt('resolve-conflict.md'), text);
+  assert.equal(config.partial('p'), text);
+});
+
 test('a none kind reads only the shop file, even when it names an operator path; a who kind reads both', () => {
   const OPEN = { type: 'object', additionalProperties: { type: 'string' } };
   const kinds = [

@@ -17,6 +17,7 @@ import { join } from 'path';
 import Mustache from 'mustache';
 import { celEnvironment, celSelfTest, predicateArity } from './cel.js';
 import { ConfigurationFaults, attribute, compileCel, shapeChecker } from './check.js';
+import { MARKER_LINE } from '../lib/conflict-marker.js';
 import { pointerToken, readYaml } from './files.js';
 import { applyLayers, bothAxes, reposLayers, scopesOf, whoAxis, whoEntries } from './layers.js';
 import FLOWS_SCHEMA from './schemas/flows.schema.json' with { type: 'json' };
@@ -142,6 +143,25 @@ function unitsOf(kind, backlogDir, operatorDir, faults) {
   return [[null, orEmpty(whoAxis(shop, operator))]];
 }
 
+/**
+ * The fault of a git conflict marker in a prompt or a partial (F-226 D9): of the first line that
+ * is a conflict marker (`MARKER_LINE`), or `undefined` with none. Such a file loads as plain
+ * text, so an agent would get both sides of the merge.
+ * @param {string} file
+ * @param {string} text
+ * @returns {Fault|undefined}
+ */
+function markerFault(file, text) {
+  const index = text.split('\n').findIndex((line) => MARKER_LINE.test(line));
+  if (index === -1) return undefined;
+  return {
+    file,
+    path: '',
+    rule: 'conflict-marker',
+    message: `line ${index + 1}: a git conflict marker; resolve the merge`,
+  };
+}
+
 /** The suffix of a partial's file. */
 const PARTIAL = '.mustache';
 
@@ -193,7 +213,7 @@ export function readPartial(backlogDir, operatorDir, name) {
  * The partials (D7): every partial of `partialDirs`, the operator's over the
  * shop's, as `readPartial` gives it. Each file, also one that the operator's
  * replaces, is parsed with `Mustache.parse`, and a parse error is a fault with
- * the file.
+ * the file, as is a conflict marker (`markerFault`).
  * @param {string} backlogDir
  * @param {string} operatorDir
  * @param {Fault[]} faults
@@ -204,6 +224,8 @@ function readPartials(backlogDir, operatorDir, faults) {
   for (const dir of partialDirs(backlogDir, operatorDir)) {
     for (const [name, file] of filesOf(dir, PARTIAL)) {
       const text = readFileSync(file, 'utf8');
+      const marker = markerFault(file, text);
+      if (marker !== undefined) faults.push(marker);
       try {
         Mustache.parse(text);
       } catch (error) {
@@ -217,12 +239,22 @@ function readPartials(backlogDir, operatorDir, faults) {
 
 /**
  * The prompts (F-141 D2, D-107): the text of every file of `config/prompts/`,
- * by file name. They are the shop's alone, not layered.
+ * by file name. They are the shop's alone, not layered. A conflict marker is a fault
+ * (`markerFault`).
  * @param {string} backlogDir
+ * @param {Fault[]} faults
  * @returns {Map<string, string>} name → text
  */
-const readPrompts = (backlogDir) =>
-  new Map(filesOf(join(backlogDir, 'config', 'prompts')).map(([name, file]) => [name, readFileSync(file, 'utf8')]));
+function readPrompts(backlogDir, faults) {
+  const prompts = new Map();
+  for (const [name, file] of filesOf(join(backlogDir, 'config', 'prompts'))) {
+    const text = readFileSync(file, 'utf8');
+    const marker = markerFault(file, text);
+    if (marker !== undefined) faults.push(marker);
+    prompts.set(name, text);
+  }
+  return prompts;
+}
 
 /**
  * The values that an outcome schema's `outcome` may take, which are the
@@ -381,7 +413,7 @@ export function loadConfiguration({ backlogDir, operatorDir, kinds }) {
   const celInputs = inputs ?? NO_CEL_INPUTS;
   celSelfTest(celInputs);
   const partials = readPartials(backlogDir, operatorDir, faults);
-  const prompts = readPrompts(backlogDir);
+  const prompts = readPrompts(backlogDir, faults);
   const schemas = readSchemas(backlogDir, checker, faults);
   if (faults.length > 0) throw new ConfigurationFaults(faults, backlogDir);
 

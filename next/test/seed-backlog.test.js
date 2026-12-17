@@ -42,6 +42,14 @@ test('bl-validate finds nothing on a fresh seed backlog, over its flow set with 
   assert.equal(status, 0);
 });
 
+test('bl-validate finds nothing on a fresh utop backlog, whose prompts hold no conflict marker line (F-226 D9)', async () => {
+  const { run } = await seedBacklog('utop');
+  const { status, stdout, stderr } = await run('bl-validate');
+  assert.equal(stdout, '');
+  assert.equal(stderr, '');
+  assert.equal(status, 0);
+});
+
 test("the seed's flow set names no replay agent, and its profiles and permissions are D-498's and Decision A2's", async () => {
   const { home, backlogDir, yaml } = await seedBacklog('roost');
   const config = load({ home, backlogDir, operatorDir: join(home, '.config', 'bl') });
