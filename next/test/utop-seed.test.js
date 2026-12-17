@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
+import { backlogPath } from '../commands/init.js';
 import { buildFlowSet, shopSteps, STEPS } from '../engine/flow-set.js';
 import { load } from './helpers/config-fixture.js';
 import { commitFile, initRepo } from './helpers/git.js';
@@ -37,12 +38,12 @@ test("bl-init utop copies roost's files with utop's three in their place, one so
   assert.deepEqual(seedFiles('utop').sort(), ['backlog.yaml', 'config/agents.yaml', 'config/flows/defined-steps.yaml']);
   const own = new Set(seedFiles('utop'));
   const all = [...new Set([...seedFiles('roost'), ...own])].sort();
-  assert.deepEqual(copied, all);
+  assert.deepEqual(copied, all.map(backlogPath).sort());
   assert.equal(existsSync(join(backlogDir, 'seed.yaml')), false);
   for (const path of all) {
     const from = own.has(path) ? 'utop' : 'roost';
     assert.equal(
-      readFileSync(join(backlogDir, path), 'utf8'),
+      readFileSync(join(backlogDir, backlogPath(path)), 'utf8'),
       readFileSync(join(patternDir(from), path), 'utf8'),
       `${path} is ${from}'s`,
     );

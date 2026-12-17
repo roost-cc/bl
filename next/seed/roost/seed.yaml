@@ -1,8 +1,8 @@
 # The seed pattern `roost` (F-193; F-194, Decision A1): the files that `bl-init` copies,
 # relative to this directory. It has no `base`. A test checks that this list holds exactly the
-# files of the directory, apart from this file.
+# files of the directory, apart from this file. `gitignore` is the backlog's `.gitignore`, which
+# npm would leave out of the package (F-226, Decision 10).
 files:
-  - .gitignore
   - TENETS.md
   - backlog.yaml
   - config/agents.yaml
@@ -94,3 +94,4 @@ files:
   - config/templates/de.yaml
   - config/templates/en.yaml
   - config/views.yaml
+  - gitignore

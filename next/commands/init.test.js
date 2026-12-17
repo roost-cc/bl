@@ -29,7 +29,7 @@ import { faultLines, fixture, itemStatusLines, load } from '../test/helpers/conf
 import { initRepo } from '../test/helpers/git.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { INIT_RECORD_SCHEMA, SEED_SCHEMA, SEEDS_SCHEMA, init, readUrl } from './init.js';
+import { backlogPath, INIT_RECORD_SCHEMA, SEED_SCHEMA, SEEDS_SCHEMA, init, readUrl } from './init.js';
 
 /** The program itself, with the real registry. */
 const BL_INIT = fileURLToPath(new URL('../bin/bl-init', import.meta.url));
@@ -42,14 +42,17 @@ const ITEM_BACKLOG = 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:
 
 /** The fixture seed `small`: path → text. */
 const SMALL = {
-  '.gitignore': '.bl/\n',
+  gitignore: '.bl/\n',
   'backlog.yaml': 'language: en\n',
   'config/b.yaml': 'b: 1\n',
   'config/a/z.md': 'z\n',
   'config/.hidden': 'h\n',
 };
 
-/** `SMALL`'s paths in sorted order. */
+/** What `bl-init small` writes: backlog path → text. */
+const COPIED = Object.fromEntries(Object.entries(SMALL).map(([path, text]) => [backlogPath(path), text]));
+
+/** `COPIED`'s paths in sorted order. */
 const SORTED = ['.gitignore', 'backlog.yaml', 'config/.hidden', 'config/a/z.md', 'config/b.yaml'];
 
 /**
@@ -169,7 +172,7 @@ test('bl-init copies every listed file of the seed, dot files included, and prin
   );
   assert.deepEqual(
     tree(dir),
-    Object.entries(SMALL).sort(([a], [b]) => (a < b ? -1 : 1)),
+    Object.entries(COPIED).sort(([a], [b]) => (a < b ? -1 : 1)),
   );
   assert.equal(existsSync(join(dir, 'seed.yaml')), false);
 });
@@ -320,7 +323,7 @@ function chain() {
   writeSeed(join(seedRoot, 'top'), { 'config/b.yaml': 'b: 3\n', 'mid.md': 'top\n' }, { base: '../mid' });
   writeFileSync(registry, 'small: small/\nother: other/\nmid: mid/\ntop: top/\n');
   /** The files that `bl-init top` copies: path → text. */
-  const expected = { ...SMALL, 'backlog.yaml': 'language: de\n', 'config/b.yaml': 'b: 3\n', 'mid.md': 'top\n' };
+  const expected = { ...COPIED, 'backlog.yaml': 'language: de\n', 'config/b.yaml': 'b: 3\n', 'mid.md': 'top\n' };
   return { ...setupResult, expected: Object.entries(expected).sort(([a], [b]) => (a < b ? -1 : 1)) };
 }
 
@@ -385,6 +388,11 @@ test('a relative URL in seeds.yaml and in base resolves against the file that ho
   );
 });
 
+test('backlogPath gives .gitignore for the top-level gitignore of a seed, and any other path as it is', () => {
+  assert.equal(backlogPath('gitignore'), '.gitignore');
+  for (const path of ['config/gitignore', 'backlog.yaml', 'config/.hidden']) assert.equal(backlogPath(path), path);
+});
+
 test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA, an HTTP 404, a file: base of an HTTP seed and a base of another scheme each exit 1 and write nothing', async (t) => {
   const { base, seedRoot, registry } = setup();
   const server = await serve(t, seedRoot);
@@ -398,6 +406,11 @@ test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA, a
   writeSeed(join(seedRoot, 'dot-dot'), { m: 'm\n' }, { seed: { files: ['m', '../small/backlog.yaml'] } });
   writeSeed(join(seedRoot, 'absolute'), { m: 'm\n' }, { seed: { files: ['/etc/hostname'] } });
   writeSeed(join(seedRoot, 'lists-itself'), { m: 'm\n' }, { seed: { files: ['m', 'seed.yaml'] } });
+  writeSeed(
+    join(seedRoot, 'lists-ignore'),
+    { m: 'm\n', '.gitignore': 'x\n' },
+    { seed: { files: ['m', '.gitignore'] } },
+  );
   writeSeed(join(seedRoot, 'file-base'), { m: 'm\n' }, { base: pathToFileURL(join(seedRoot, 'small')).href });
   writeSeed(join(seedRoot, 'ftp-base'), { m: 'm\n' }, { base: 'ftp://127.0.0.1/small/' });
   writeSeed(join(seedRoot, 'not-yaml'), { m: 'm\n' }, { seed: 'x' });
@@ -415,6 +428,7 @@ test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA, a
     { argv: at('dot-dot'), message: /seed.yaml: \/files\/1: pattern: / },
     { argv: at('absolute'), message: /seed.yaml: \/files\/0: pattern: / },
     { argv: at('lists-itself'), message: /seed.yaml: \/files\/1: not: / },
+    { argv: at('lists-ignore'), message: /seed.yaml: \/files\/1: not: / },
     { argv: at('not-yaml'), message: /seed.yaml: / },
     {
       argv: new URL('nowhere/', server).href,

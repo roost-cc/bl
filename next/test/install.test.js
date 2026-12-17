@@ -1,7 +1,8 @@
 /**
  * `npm run reinstall` (`install/reinstall.js`, F-223 Decision A5): the script installs a copy of
  * the checkout into a temporary npm prefix. The installed `bl --help` works on a fixture backlog,
- * the installed `bin/bl` is a file under the prefix, a transitive dependency has the version in
+ * the installed `bl-init roost` copies every file of the seed (F-226, Decision 10), the installed
+ * `bin/bl` is a file under the prefix, a transitive dependency has the version in
  * `package-lock.json` (the shrinkwrap), and the checkout is unchanged. The script refuses an npm
  * prefix that is the checkout or a directory in it.
  */
@@ -11,6 +12,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'fs';
 import { join, sep } from 'path';
 import { fileURLToPath } from 'url';
+import { parse as parseYaml } from 'yaml';
+import { backlogPath } from '../commands/init.js';
 import { BACKLOG_PATH, fixture, TEMPLATES, TEMPLATES_PATH } from './helpers/config-fixture.js';
 import { git } from './helpers/git.js';
 import { spawnToFiles } from './helpers/spawn-files.js';
@@ -39,7 +42,31 @@ test('npm run reinstall installs a copy of the checkout with the lockfile versio
   assert.equal(JSON.parse(readFileSync(micromark, 'utf8')).version, lock.packages['node_modules/micromark'].version);
 
   await assertHelpRuns(bl);
+  await assertInitCopiesSeed(prefix);
 });
+
+/**
+ * Assert that the installed `bl-init roost` copies every file of the installed seed, the ignore
+ * file among them (F-226, Decision 10), and prints one record per file in sorted order.
+ * @param {string} prefix  the npm prefix of the install
+ */
+async function assertInitCopiesSeed(prefix) {
+  const dir = join(realpathSync(mkTempDir('bl-install-init-')), 'backlog');
+  const seed = join(prefix, 'lib', 'node_modules', 'bl', 'next', 'seed', 'roost');
+  const init = await spawnToFiles(join(prefix, 'bin', 'bl-init'), ['roost', dir], { cwd: prefix }).closed;
+  assert.equal(init.status, 0, init.stderr);
+  const { files } = parseYaml(readFileSync(join(seed, 'seed.yaml'), 'utf8'));
+  const paths = files.map(backlogPath).sort();
+  assert.ok(paths.includes('.gitignore'), paths.join(' '));
+  const records = init.stdout
+    .trimEnd()
+    .split('\n')
+    .map((line) => JSON.parse(line).path);
+  assert.deepEqual(records, paths);
+  for (const path of files) {
+    assert.equal(readFileSync(join(dir, backlogPath(path)), 'utf8'), readFileSync(join(seed, path), 'utf8'), path);
+  }
+}
 
 /**
  * Assert that the installed `bl` prints its help on a fixture backlog.

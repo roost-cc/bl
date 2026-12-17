@@ -17,13 +17,17 @@
  *    copied. A seed read over HTTP cannot have a `file:` base, so a remote seed never copies a
  *    file of this machine into the backlog. A listed file of a local seed must resolve inside its
  *    seed directory, through any symlink, before `bl-init` reads it (`readLocal`), and no listed
- *    path may be a directory of another.
+ *    path may be a directory of another. A seed lists its ignore file as `gitignore`, because npm
+ *    leaves a file named `.gitignore` out of a package, and `bl-init` writes it as `.gitignore`
+ *    (`backlogPath`; F-226, Decision 10). Every other path is the same in the seed and the
+ *    backlog, and a seed cannot list `.gitignore`.
  * 3. It reads every seed file before it writes anything (`readUrl`: a file, or a plain GET with
  *    Node's `fetch`, no authentication, cache or retry). A failed read, a status other than 2xx, a
  *    `seed.yaml` or `seeds.yaml` that fails its schema, a cycle, a `file:` base of an HTTP seed, a
  *    listed file outside its seed and two listed paths that conflict each end it with nothing
  *    written.
- * 4. It creates `<dir>` when it does not exist, and writes each file in sorted path order. Each
+ * 4. It creates `<dir>` when it does not exist, and writes each file in sorted order of its
+ *    backlog path. Each
  *    file is written whole or not at all, and never over a file that exists or appears meanwhile
  *    (`atomicWriteFile(..., { exclusive: true })`): such a file keeps its text and is not printed,
  *    as `writeSeed` of `src/init.js` leaves it. Anything else at a seed path (a directory, a
@@ -33,7 +37,7 @@
  *    `.bl/tmp`. So if another process swaps `.bl` or `.bl/tmp` for a symlink while `bl-init` runs,
  *    a staging file (which `atomicWriteFile` removes) or a `tmp` directory can land outside
  *    `<dir>`. Node has no call that opens a path relative to an open directory.
- * 5. It prints one JSON line `{ "path": <path relative to dir> }` per copied file
+ * 5. It prints one JSON line `{ "path": <backlog path relative to dir> }` per copied file
  *    (`INIT_RECORD_SCHEMA`), and exits 0.
  * 6. When `<dir>` is not inside a git work tree, it prints one warning on stderr, also when it
  *    copied nothing. stdout holds only the records.
@@ -65,6 +69,21 @@ const SCHEMES = ['file:', 'http:', 'https:'];
 /** The file of a seed that names its files and its base. */
 const SEED_FILE = 'seed.yaml';
 
+/** The seed path of the ignore file, which npm would leave out of a package as `.gitignore`. */
+const SEED_IGNORE = 'gitignore';
+
+/** The backlog path of the ignore file, which a seed cannot list (`SEED_SCHEMA`). */
+const IGNORE = '.gitignore';
+
+/**
+ * The backlog path of the seed path `seedPath` (F-226, contract 4): `.gitignore` for the seed's
+ * `gitignore` at the top of the seed, else `seedPath` as it is.
+ * @param {string} seedPath
+ */
+export function backlogPath(seedPath) {
+  return seedPath === SEED_IGNORE ? IGNORE : seedPath;
+}
+
 /** The JSON Schema of one line of `bl-init`'s output (D-461, D-462). */
 export const INIT_RECORD_SCHEMA = Object.freeze({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -86,6 +105,7 @@ export const SEED_SCHEMA = Object.freeze({
   title: "A seed's files and base",
   description:
     'files are the paths to copy, relative to the seed directory: no leading /, no empty, . or .. segment, no \\. ' +
+    `List the ignore file as ${SEED_IGNORE}: bl-init writes it as ${IGNORE}, which a seed cannot list. ` +
     'base is the URL of the seed that this one builds on, relative to this file.',
   type: 'object',
   required: ['files'],
@@ -95,7 +115,7 @@ export const SEED_SCHEMA = Object.freeze({
       minItems: 1,
       uniqueItems: true,
       // The one relative path rule, which an item type's `dir` uses too.
-      items: { ...ITEMS_SCHEMA.$defs.RelativePath, not: { const: SEED_FILE } },
+      items: { ...ITEMS_SCHEMA.$defs.RelativePath, not: { enum: [SEED_FILE, IGNORE] } },
     },
     base: { type: 'string', minLength: 1 },
   },
@@ -368,8 +388,9 @@ export async function init(argv, { registry }) {
     const files = await readSeed(url);
     const dir = resolve(given ?? '.');
     mkdirSync(dir, { recursive: true });
-    for (const path of [...files.keys()].sort()) {
-      if (copy(dir, path, files.get(path))) process.stdout.write(`${JSON.stringify({ path })}\n`);
+    const paths = [...files.keys()].map((seedPath) => [backlogPath(seedPath), seedPath]);
+    for (const [path, seedPath] of paths.sort(([a], [b]) => (a < b ? -1 : 1))) {
+      if (copy(dir, path, files.get(seedPath))) process.stdout.write(`${JSON.stringify({ path })}\n`);
     }
     const inside = gitTry(dir, ['rev-parse', '--is-inside-work-tree']);
     if (inside.code !== 0 || inside.stdout.trim() !== 'true') {

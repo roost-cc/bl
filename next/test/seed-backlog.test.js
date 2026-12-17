@@ -13,6 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
+import { backlogPath } from '../commands/init.js';
 import { buildFlowSet, shopSteps, STEPS } from '../engine/flow-set.js';
 import { EFFORT_LEVELS } from '../steps/agent.js';
 import { pluginCommand } from '../steps/plugin.js';
@@ -27,10 +28,14 @@ test('bl-validate finds nothing on a fresh seed backlog, over its flow set with 
   // pattern's text, and seed.yaml itself is not copied (F-194, Decision A1).
   const pattern = fileURLToPath(new URL('../seed/roost/', import.meta.url));
   const { files } = parseYaml(readFileSync(join(pattern, 'seed.yaml'), 'utf8'));
-  assert.deepEqual(copied, [...files].sort());
+  assert.deepEqual(copied, files.map(backlogPath).sort());
   assert.equal(existsSync(join(backlogDir, 'seed.yaml')), false);
   for (const path of files)
-    assert.equal(readFileSync(join(backlogDir, path), 'utf8'), readFileSync(join(pattern, path), 'utf8'), path);
+    assert.equal(
+      readFileSync(join(backlogDir, backlogPath(path)), 'utf8'),
+      readFileSync(join(pattern, path), 'utf8'),
+      path,
+    );
   const { status, stdout, stderr } = await run('bl-validate');
   assert.equal(stdout, '');
   assert.equal(stderr, '');
