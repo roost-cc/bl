@@ -46,6 +46,14 @@ for (const text of [[], [''], ['', ''], ['   '], [' ', '\t']]) {
   });
 }
 
+// A lone word that names a subcommand of the agent CLI is a message, never that subcommand
+// (S-2138, criterion 2).
+test('the lone word update goes in the first message after the prefix', async () => {
+  const { ctx, fake, tty } = sessionBacklog();
+  await agentSession(ctx, { prompt: 'agent.md', text: ['update'], agent: 'talk', tty });
+  assert.deepEqual(fake.calls()[0].argv.slice(-2), ['--', 'The starting prompt is: update']);
+});
+
 test('words with spaces around them go in the first message as the operator typed them', async () => {
   const { ctx, fake, tty } = sessionBacklog();
   await agentSession(ctx, { prompt: 'agent.md', text: [' how ', 'x  '], agent: 'talk', tty });
