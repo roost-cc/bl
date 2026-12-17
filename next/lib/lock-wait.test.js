@@ -169,10 +169,14 @@ test('awaitLock sleeps FILE_LOCK_POLL_MS, or the time left to the deadline when 
     const label = `deadline ${deadlineMs}`;
     assert.ok(err instanceof LockWaitTimeout, `${label}: ${err}`);
     assert.ok(sleeps.length > 0, `${label}: it slept`);
-    // Every sleep but the last is a full poll; the last is cut to the time left.
-    for (const ms of sleeps.slice(0, -1)) assert.equal(ms, FILE_LOCK_POLL_MS, `${label}: slept ${ms} ms`);
-    const last = sleeps.at(-1);
-    assert.ok(last > 0 && last <= Math.min(FILE_LOCK_POLL_MS, deadlineMs), `${label}: last slept ${last} ms`);
+    // A real timer can end a ms or two before `Date.now()` shows the sleep
+    // over, so a cut sleep can be followed by one more short sleep: only the
+    // first sleep and the bounds of each sleep are exact.
+    for (const ms of sleeps) {
+      assert.ok(ms > 0 && ms <= Math.min(FILE_LOCK_POLL_MS, deadlineMs), `${label}: slept ${ms} ms`);
+    }
+    if (deadlineMs >= FILE_LOCK_POLL_MS) assert.equal(sleeps[0], FILE_LOCK_POLL_MS, `${label}: a full first poll`);
+    else assert.ok(sleeps[0] < FILE_LOCK_POLL_MS, `${label}: the first sleep is cut to ${sleeps[0]} ms`);
     assert.ok(Date.now() - start < deadlineMs + 500, `${label}: took ${Date.now() - start} ms`);
   }
 });
