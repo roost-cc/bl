@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { FOLLOW_LAST, followJsonl, jsonlTail, oneLine } from './follow.js';
+import { FOLLOW_LAST, followJsonl, followLines, jsonlTail, oneLine } from './follow.js';
 
 /** Each record as one event. */
 const asEvent = (/** @type {any} */ record) => [record];
@@ -121,4 +121,49 @@ test('a tail starts at the byte offset from', () => {
   writeFileSync(path, '{"a":1}\n');
   appendFileSync(path, '{"b":2}\n');
   assert.deepEqual(jsonlTail(path, { from: 8 }).read(), { records: [{ b: 2 }], skipped: 0 });
+});
+
+/** Every line a follow of `path` gives, read once (the signal is already aborted). */
+async function linesOf(/** @type {string} */ path, opts = {}) {
+  const controller = new AbortController();
+  controller.abort();
+  return Array.fromAsync(followLines(path, { ...opts, signal: controller.signal }));
+}
+
+test('followLines gives nothing and no error for a file that is missing or empty', async () => {
+  const dir = mkTempDir('bl-lines-');
+  assert.deepEqual(await linesOf(join(dir, 'missing.out')), []);
+  writeFileSync(join(dir, 'empty.out'), '');
+  assert.deepEqual(await linesOf(join(dir, 'empty.out')), []);
+});
+
+test('followLines starts with the last lines of a file that exists, or all of them, and keeps empty lines', async () => {
+  const path = join(mkTempDir('bl-lines-'), 'cmd.out');
+  const lines = Array.from({ length: FOLLOW_LAST + 5 }, (_, i) => `line ${i + 1}`);
+  writeFileSync(path, `${lines.join('\n')}\n\nend\n`);
+  assert.deepEqual(await linesOf(path, { last: FOLLOW_LAST }), [...lines.slice(-FOLLOW_LAST + 2), '', 'end']);
+  assert.deepEqual(await linesOf(path), [...lines, '', 'end']);
+});
+
+test('followLines waits for a late file, gives all of it, and gives an unended last line when it stops', async () => {
+  const path = join(mkTempDir('bl-lines-'), 'late.err');
+  const controller = new AbortController();
+  /** @type {string[]} */
+  const seen = [];
+  const loop = (async () => {
+    for await (const line of followLines(path, { last: 1, signal: controller.signal, intervalMs: 10 })) seen.push(line);
+  })();
+  const until = async (/** @type {number} */ n) => {
+    for (let i = 0; i < 500 && seen.length < n; i++) await new Promise((r) => setTimeout(r, 10));
+  };
+  await new Promise((r) => setTimeout(r, 30));
+  // The file appears after the follow started: all of it is new, not only its last line.
+  writeFileSync(path, 'one\ntwo\nthr');
+  await until(2);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(seen, ['one', 'two']);
+  appendFileSync(path, 'ee\nfour, no newline');
+  controller.abort();
+  await loop;
+  assert.deepEqual(seen, ['one', 'two', 'three', 'four, no newline']);
 });
