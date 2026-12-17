@@ -246,6 +246,22 @@ test('gate_recheck_minutes wakes it with no commit and no signal', async () => {
   assert.ok(ms >= 250, `woke after ${ms} ms`);
 });
 
+test('wake_timer_since: the timer is due gate_recheck_minutes after since, and at once when that time has passed', async () => {
+  const ctx = backlog(LONG_MINUTES); // 6 s
+  // A since that the wait used up before it started: the timer wakes it at once.
+  const past = await timed(waitForWake(ctx, { failing: PLAIN, since: Date.now() - timerMs(ctx) - 1000 }));
+  assert.equal(past.source, 'timer');
+  assert.ok(past.ms < AT_ONCE_MS, `woke after ${past.ms} ms`);
+  // A since that is partly used up: the timer wakes it at the rest of the time, not a whole one.
+  const partly = await timed(waitForWake(ctx, { failing: PLAIN, since: Date.now() - timerMs(ctx) + 1000 }));
+  assert.equal(partly.source, 'timer');
+  assert.ok(partly.ms >= 900 && partly.ms < AT_ONCE_MS, `woke after ${partly.ms} ms`);
+  // With no since, the timer counts from the start of the wait (run_children).
+  const none = await timed(waitForWake(backlog(0.005), { failing: PLAIN })); // 300 ms
+  assert.equal(none.source, 'timer');
+  assert.ok(none.ms >= 250, `woke after ${none.ms} ms`);
+});
+
 test("a failing has_capacity() entry wakes it at the earliest resets_at of the box's profiles with no capacity", async () => {
   const ctx = backlog();
   const env = replayEnv(capacityScript('{ available: true }'));
