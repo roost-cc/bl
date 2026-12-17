@@ -21,7 +21,9 @@ const WITH_UTOP_STEPS = fileURLToPath(new URL('bl-next-utop-steps.js', import.me
 /**
  * The environment of a `bl-next` process in the fixture home `home`: `HOME` and
  * `XDG_CONFIG_HOME` in it, the walk for a backlog no higher than it, and no tmux, so it never
- * renames a real window. `extra` adds to it, or removes a variable whose value is undefined.
+ * renames a real window. A `bl` session that runs the tests gives them its own backlog, item, box
+ * and headless mode; none of them reaches the child, so its `bl-next` never acts on the real
+ * backlog. `extra` adds to it, or removes a variable whose value is undefined.
  * @param {string} home
  * @param {Record<string, string|undefined>} [extra]
  * @returns {Record<string, string>}
@@ -35,6 +37,10 @@ export function blNextEnv(home, extra = {}) {
     TMUX: undefined,
     BL_TMUX_WINDOW_ID: undefined,
     BL_TAB_TITLE: undefined,
+    BL_BACKLOG_DIR: undefined,
+    BL_ITEM: undefined,
+    BL_BOX: undefined,
+    BL_HEADLESS: undefined,
     ...extra,
   };
   return /** @type {Record<string, string>} */ (
