@@ -52,6 +52,7 @@ files:
   - config/partials/outcome-file.mustache
   - config/partials/page.mustache
   - config/partials/plain-writing.mustache
+  - config/partials/recorded-decisions.mustache
   - config/partials/report.mustache
   - config/partials/review-categories.mustache
   - config/partials/review-findings.mustache

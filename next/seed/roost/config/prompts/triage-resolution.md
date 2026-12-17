@@ -26,9 +26,8 @@ The change document now:
 ## Steps
 
 1. Show the operator the open bullets with their proposals, in bullet order: for each one, the
-   text, the proposed choice and target, and the reason. The Design and the dated bullets under
-   Notes of {{item_id}} hold the operator's decisions, also when no escalation came before this
-   pass: follow each one that applies.
+   text, the proposed choice and target, and the reason.
+   {{> recorded-decisions}}
 2. Go through the bullets with the operator, one at a time. For each, the operator approves the
    proposal or gives another choice, target or title. Check each target before you accept it:
    `bl view <id>` shows that it exists and is open, and `bl item describe <type>` shows that a

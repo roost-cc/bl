@@ -26,6 +26,7 @@ import { join as joinStep } from '../steps/join.js';
 import { prepare } from '../steps/prepare.js';
 import { lacks, RESULT_KINDS } from '../steps/results.js';
 import { repoCommands } from '../steps/stage.js';
+import { defined } from '../store/sections.js';
 import { fixture, load } from './helpers/config-fixture.js';
 import { engineBacklog, withItemDefinition } from './helpers/engine-backlog.js';
 import { withEnv } from './helpers/env.js';
@@ -819,16 +820,13 @@ test('fix.md acts on an Operator decision finding whose decision is recorded', a
   }
   for (const step of ['fix', 'resolve_conflict', 'fix_test_failure']) assert.ok(again.has(step), `${step} runs again`);
   // implement.md reads the whole story; fix.md and review-verify.md say where the decisions are
-  // (below); each other prompt that runs after a wait box says DECISIONS.
+  // (below); each other prompt that runs after a wait box includes the partial that says DECISIONS.
   const DECISIONS =
-    "The Design and the dated bullets under Notes of F-1 hold the operator's decisions, also when no escalation came before this pass: follow each one that applies.";
+    "The operator's decisions are in the dated bullets under Notes of F-1, and in the Design of a feature or the Design Notes of a story. Follow each decision that applies, also when no escalation came before this pass.";
   const READS_DECISIONS = ['implement.md', 'fix.md', 'review-verify.md'];
-  assert.deepEqual([...prompts].filter((name) => !READS_DECISIONS.includes(name)).sort(), [
-    'cross-story-pass.md',
-    'fix-test-failure.md',
-    'resolve-conflict.md',
-    'triage-resolution.md',
-  ]);
+  const others = [...prompts].filter((name) => !READS_DECISIONS.includes(name));
+  assert.ok(others.length > 0, 'a prompt after a wait box includes the partial');
+  for (const name of others) assert.ok(includedBy(name).has('recorded-decisions'), name);
   await assertSays(
     [...prompts].map((name) => ({
       name,
@@ -836,6 +834,14 @@ test('fix.md acts on an Operator decision finding whose decision is recorded', a
       lacks: ['If you run after an escalation', 'after an escalation, read'],
     })),
   );
+  // Each section that DECISIONS names is a section of the item type that it names, and Notes is a
+  // section of each type whose flow runs these prompts.
+  const typeOf = (/** @type {string} */ type) => parseYaml(SEED_FILES[`items/${type}.yaml`]);
+  for (const [, section, type] of DECISIONS.matchAll(/the (Design(?: Notes)?) of a (\w+)/g)) {
+    assert.doesNotThrow(() => defined(typeOf(type), section), `${type} ${section}`);
+  }
+  for (const type of ['story', 'feature', 'batch']) defined(typeOf(type), 'Notes');
+  assert.throws(() => defined(typeOf('batch'), 'Design'), /unknown section "Design"/);
   await assertSays([
     // fix: a decided finding is fixed or rejected by the decision; only an undecided one escalates.
     {
