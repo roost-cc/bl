@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
-import fs, { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { flowWrite } from '../../engine/runner.js';
@@ -15,7 +15,7 @@ import { findOnPath } from '../../lib/child.js';
 import { withRecorder } from '../../lib/command-history.js';
 import { holds } from '../../lib/kernel-lock.js';
 import { LOCK_FILE } from '../../lib/lock.js';
-import { itemCommands, itemHistory, itemLogs, readHistory } from '../../store/history.js';
+import { commandLines, historyLineFaults, itemCommands, itemHistory, itemLogs } from '../../store/history.js';
 import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
@@ -38,7 +38,7 @@ async function backlog() {
     { type: 'story', state: { status: 'draft', run: 'idle' } },
     { type: 'story', state: { status: 'refined', run: 'idle' } },
   ]);
-  const recorder = { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'force', 'S-2'] };
+  const recorder = { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'force', 'S-2'], check: historyLineFaults };
   await withRecorder(recorder, () =>
     storeWrite(ctx, { message: 'chore: force' }, (w) => {
       w.state('S-2', { status: 'done', run: 'idle' });
@@ -112,8 +112,39 @@ test('bl-next history <a> <b> --commits --commands gives log, commits and comman
     ['S-1', 'S-2'].map((id) => ({ item_id: id, ...commits.get(id), commands: commands.get(id) })),
   );
   assert.deepEqual(records[0].commands, []);
-  assert.equal(records[1].commands.length, readHistory(ctx.backlogDir).length);
+  assert.equal(records[1].commands.length, commandLines(ctx.backlogDir).length);
   assert.ok(records[1].commands.length > 0);
+});
+
+test('bl-next history <id> --commands gives the same records on a history with and without the records of a kind', async () => {
+  const ctx = await backlog();
+  const root = join(ctx.backlogDir, '.bl', 'history');
+  const days = readdirSync(root).filter((name) => name.endsWith('.jsonl'));
+  const texts = days.map((name) => readFileSync(join(root, name), 'utf8'));
+  assert.ok(texts.join('').includes('"kind":"command_start"'), 'the recorder wrote start records');
+  const ofDays = (/** @type {(line: string) => boolean} */ keep, /** @type {string[]} */ more = []) =>
+    days.forEach((name, i) => {
+      const lines = texts[i].split('\n').filter((line) => line !== '' && keep(line));
+      writeFileSync(join(root, name), [...lines, ...(i === 0 ? more : [])].map((line) => `${line}\n`).join(''));
+    });
+  // Without: only the end lines.
+  ofDays((line) => !line.includes('"kind"'));
+  const without = await history(ctx, ['S-2', '--commands']);
+  // With: the start records, and a record of each other kind, about S-2.
+  const at = '2026-03-01T00:00:00.000Z';
+  const box = { run: '2026-03-01T00:00:00.000Z-7-00', item: 'S-2', box: 'merge_unit/merge' };
+  const more = [
+    { kind: 'run_start', at, run: box.run, item: 'S-2' },
+    { kind: 'box_start', at, ...box },
+    { kind: 'message', at, ...box, text: 'bl: pushed' },
+    { kind: 'child_start', at, ...box, child: 'S-1' },
+    { kind: 'child_end', at, ...box, child: 'S-1', status: 'done', run_state: 'idle', exit: 0, signal: null },
+    { kind: 'box_end', at, ...box, outcome: 'success', ms: 3 },
+  ].map((record) => JSON.stringify(record));
+  ofDays(() => true, more);
+  const withKinds = await history(ctx, ['S-2', '--commands']);
+  assert.deepEqual(withKinds, without);
+  assert.ok(without[0].commands.length > 0);
 });
 
 test('history concurrent write keeps log and commits together', async () => {

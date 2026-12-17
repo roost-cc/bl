@@ -20,6 +20,7 @@ import { syncBuiltinESMExports } from 'module';
 import { delimiter, join } from 'path';
 import { pathToFileURL } from 'url';
 import { SIGKILL_AFTER_MS, runChild } from './child.js';
+import { inBox } from './command-history.js';
 import {
   isPidAlive,
   runScopedChild,
@@ -293,9 +294,10 @@ exit 1
   }
 });
 
-// F-175 D3: a query (`is-active`, `show`) and the probe are not recorded; `systemctl stop` is.
+// F-175 D3: a query (`is-active`, `show`) and the probe are not recorded; `systemctl stop` is. The
+// stop is bl's own cleanup, so its start record names no box, also inside one (F-225 Decision A2).
 test(
-  'the history records systemctl stop, and no systemctl query or probe',
+  'the history records systemctl stop, with no box also inside a box, and no systemctl query or probe',
   { skip: process.platform !== 'linux' },
   async () => {
     const bin = mkTempDir('bl-fake-systemd-');
@@ -308,19 +310,26 @@ test(
     const saved = process.env.PATH;
     process.env.PATH = `${bin}${delimiter}${saved}`;
     let lines;
+    let records;
     try {
-      ({ lines } = await recording(() => {
-        assert.deepEqual(fresh.scopeAvailable(), { ok: true });
-        assert.equal(fresh.scopeActive('bl-t-1-1'), false);
-        assert.deepEqual(fresh.staleScopes('T-fake'), []);
-        assert.deepEqual(fresh.stopScope('bl-t-1-1'), { ok: true });
-      }));
+      ({ lines, records } = await recording(() =>
+        inBox({ run: '2026-12-16T10:00:00.000Z-1-00', item: 'S-1', box: 'merge_unit/merge' }, () => {
+          assert.deepEqual(fresh.scopeAvailable(), { ok: true });
+          assert.equal(fresh.scopeActive('bl-t-1-1'), false);
+          assert.deepEqual(fresh.staleScopes('T-fake'), []);
+          assert.deepEqual(fresh.stopScope('bl-t-1-1'), { ok: true });
+        }),
+      ));
     } finally {
       process.env.PATH = saved;
     }
     assert.deepEqual(
       lines.map((l) => l.argv),
       [['systemctl', '--user', 'stop', 'bl-t-1-1.scope']],
+    );
+    assert.deepEqual(
+      records.map(({ kind, box }) => ({ kind, box })),
+      [{ kind: 'command_start', box: undefined }],
     );
   },
 );

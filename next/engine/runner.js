@@ -23,6 +23,15 @@
  * entry of the item that the commit wrote, with `item_id` (D-462).
  * While it holds the item lock, every child that the command history records
  * names the item in its line's `items` (`recordingFor`, F-175 Decision A1).
+ * Once it holds the lock, it writes a `run_start` record to the command
+ * history, with one run id for the whole call, also across a suspend (F-225
+ * D9). A box whose step runs gets a `box_start` record just before the step,
+ * and the step runs in that box (`inBox`), so each command that the step
+ * starts names it. The `box_end` record, with the outcome, the time and the
+ * note of the box's commit, comes after that commit; a crash after the
+ * `box_start` gives one with the outcome `crash` and the crash's message. A
+ * box that runs no step (a wait box, a failing step gate, a resumed start
+ * with an outcome, an interactive step with no terminal) gets no box records.
  * Its first commit holds the `flow_start` and `active: <start>`, and refuses with no
  * write when the item's status or run state is no longer the one the checks read (a
  * `set_status` box of another item's flow changes it without the item lock, S-2134); a
@@ -117,7 +126,7 @@ import { relative } from 'path';
 import { hostname } from 'os';
 import { ConfigurationFaults } from '../config/check.js';
 import { BL_CHILD_PATH } from '../lib/child.js';
-import { recordingFor } from '../lib/command-history.js';
+import { historyRecord, inBox, recordingFor, runId } from '../lib/command-history.js';
 import { release, tryLockOnce } from '../lib/kernel-lock.js';
 import { ensureLockDir, itemLockPath } from '../lib/lock.js';
 import { info } from '../lib/stderr.js';
@@ -340,9 +349,11 @@ export async function runFlow(
     throw error;
   }
   try {
-    const invocation = { by, catalogue, repoContexts, overrides, tty, childProgram, emit };
+    // One run for every invocation of this call, so a run that suspends and goes on keeps it (F-225 D9).
+    const invocation = { by, catalogue, repoContexts, overrides, tty, childProgram, emit, historyRun: runId() };
     // Every recorded child of the invocations names the item in its history line (F-175 Decision A1).
     return await recordingFor([item.id], async () => {
+      historyRecord({ kind: 'run_start', run: invocation.historyRun, item: item.id });
       let { result, suspend } = await invoke(ctx, item, flow, { ...invocation, entry, resume });
       if (wake === undefined) return result;
       let shown = '';
@@ -464,14 +475,15 @@ export async function entryRefusal(ctx, item, flow, name, stored, options) {
  * @param {Flow} flow
  * @param {{ by: string, entry?: string, resume: boolean, catalogue: Readonly<Record<string, Step>>,
  *   repoContexts: typeof itemRepoContexts, overrides: readonly import('./overrides.js').Override[],
- *   tty?: string|null, childProgram: string, emit: Emit }} invocation
+ *   tty?: string|null, childProgram: string, emit: Emit, historyRun: string }} invocation  `historyRun`
+ *   is the run that the command history's records name (F-225 D9)
  * @returns {Promise<{ result: FlowResult | { held: FailingEntry[] } | { entries: string[] }, suspend?: Suspend }>}
  */
 async function invoke(
   ctx,
   item,
   flow,
-  { by, entry, resume, catalogue, repoContexts, overrides, tty, childProgram, emit },
+  { by, entry, resume, catalogue, repoContexts, overrides, tty, childProgram, emit, historyRun },
 ) {
   const { id, type } = item;
   const host = hostname();
@@ -723,6 +735,19 @@ async function invoke(
   for (let box = start; ;) {
     /** @type {StepContext|undefined} */
     let step;
+    /** @type {number|undefined} when the box's step started, while the box has no `box_end` */
+    let began;
+    /**
+     * The box's `box_end` in the command history, once, when its step ran (F-225 D9, Decision A1).
+     * @param {string} outcome
+     * @param {string|undefined} note
+     */
+    const boxEnd = (outcome, note) => {
+      if (began === undefined) return;
+      const ms = Math.round(performance.now() - began);
+      began = undefined;
+      historyRecord({ kind: 'box_end', run: historyRun, item: id, box, outcome, ms, ...(note && { note }) });
+    };
     try {
       const node = flow.nodes[box];
       /** @type {Array<(w: Writer) => void>} */
@@ -801,7 +826,12 @@ async function invoke(
           await alertOrReport(id, 'ended.normal', async () => sendAlert(step, 'ended', ['normal'], { box }));
           return { result: endedBefore(STOP) };
         }
-        const result = await /** @type {NonNullable<Step['run']>} */ (code.run)(step, withArgs);
+        // The box's records frame the step, and each command that the step starts names the box.
+        const inside = { run: historyRun, item: id, box };
+        historyRecord({ kind: 'box_start', ...inside });
+        began = performance.now();
+        const run = /** @type {NonNullable<Step['run']>} */ (code.run);
+        const result = await inBox(inside, async () => await run(/** @type {StepContext} */ (step), withArgs));
         // A step gives a bare outcome or { outcome, note } (F-140 Decision A2).
         outcome = typeof result === 'string' ? result : result.outcome;
         stepNote = typeof result === 'string' ? undefined : result.note;
@@ -826,8 +856,13 @@ async function invoke(
           }
         }
       }
-      // The note is printed once the box's writes are committed, so a failed write prints none.
-      const printNote = () => stepNote !== undefined && info(`${box}: ${stepNote}`);
+      // The note is printed, and the box ends in the history, once the box's writes are committed: a
+      // failed write prints none, and a watch shows no result that the commit refused (F-225 D9).
+      /** @param {string|undefined} note  the note of the box's commit */
+      const committed = (note) => {
+        if (stepNote !== undefined) info(`${box}: ${stepNote}`);
+        boxEnd(outcome, note);
+      };
       /**
        * The box's one commit: its `flow_start` first when it has no commit of its own (`logStart`).
        * When `checkStagedView` refuses the commit because another writer changed a file that the
@@ -883,7 +918,7 @@ async function invoke(
             setState(w, status, `active: ${box}`, { host }, staged);
             w.log(id, { at: now(), event: 'outcome', box, outcome, note: notes.join('; ') || undefined, by });
           });
-          printNote();
+          committed(notes.join('; ') || undefined);
           const file = relative(ctx.backlogDir, flow.nodes[from].source.file);
           throw new FlowCrash(`${from}: no arrow for the outcome ${followed} in ${file}`);
         }
@@ -922,7 +957,7 @@ async function invoke(
           w.log(id, flowEnd(end.ended, outcome, note));
         }
       });
-      printNote();
+      committed(note);
       if (end !== null) {
         // A status gate has no box (D-97); a stop is the normal end (F-140 Decision A3).
         const { ended, gated } = end;
@@ -946,6 +981,8 @@ async function invoke(
         error instanceof FlowCrash
           ? error
           : new FlowCrash(`${box}: ${/** @type {Error} */ (error).message}`, { cause: error });
+      // A box whose step started and that has no box_end yet ends as a crash.
+      boxEnd('crash', crash.message);
       // An alert that cannot be sent does not hide the crash it is about.
       await alertOrReport(id, 'ended.crash', async () =>
         sendAlert(step ?? stepContext(box, current(), [], [], []), 'ended', ['crash'], { box, error: crash.message }),

@@ -75,6 +75,13 @@ export function parseRun(run) {
 }
 
 /**
+ * The kinds of a held run state (`parseRun`): a suspended run, whose unit a live process holds
+ * only while it holds the item lock (D-500). `bl next` skips such a unit, and `bl watch` gives a
+ * `held` record for it (F-225 Decision A8).
+ */
+export const HELD_KINDS = new Set(['waiting', 'gated', 'gated before']);
+
+/**
  * The run state of the item `id` as `bl` reads it (D-3, D-4, D-50): the
  * stored run state, except that a stored `active: <box>` of this host whose
  * item lock no process holds reads `interrupted: <box>`. An `active` whose

@@ -18,6 +18,7 @@ import { withEnv } from '../test/helpers/env.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { commitFile, git } from '../test/helpers/git.js';
 import { assertCleaned, boxes, onOrigin, prepareBacklog, stateOf } from '../test/helpers/prepare-backlog.js';
+import { recording } from '../test/helpers/recording.js';
 import { replayEnv, scriptOf } from '../test/helpers/replay.js';
 import { runFlow } from './runner.js';
 
@@ -168,6 +169,40 @@ test('a loose story merges clean with no tag and no release manifest, and its tr
   assert.equal(git(main, 'ls-remote', '--tags', 'origin'), '');
   assert.equal(existsSync(join(b.ctx.backlogDir, 'releases')), false);
   assertCleaned(b, b.id);
+});
+
+test("in a merge, the steps' own commands name their box, and bl's backlog commits and scope stops name none (F-225 Decision A2)", async () => {
+  const b = await prepareBacklog({ stages: stages(), deployable: ['web'], sections: [DEFERRED] });
+  const { worktree_path: wt } = await readyForMerge(b, b.id);
+  commitFile(wt, 'b', 'b\n', 'branch work');
+  const { result, records } = await recording(() => runMerge(b.ctx, b.id, [TRIAGE]));
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  const starts = records.filter(({ kind }) => kind === 'command_start');
+  const [{ run }] = records;
+  // The steps' commands: through git (join, merge, cleanup), and test_merge's test stage through
+  // runPlugin and runScopedChild.
+  assert.deepEqual(
+    starts
+      .filter(({ box }) => box !== undefined)
+      .map(({ box, argv, ...r }) => [box, argv.slice(0, 2).join(' '), r.run]),
+    [
+      ['merge_unit/join', 'git fetch', run],
+      ['merge_unit/join', 'git merge', run],
+      ['merge_unit/test_merge', 'sh -c', run],
+      ['merge_unit/merge', 'git push', run],
+      ['merge_unit/cleanup', 'git worktree', run],
+      ['merge_unit/cleanup', 'git worktree', run],
+      ['merge_unit/cleanup', 'git update-ref', run],
+      ['merge_unit/cleanup', 'git config', run],
+    ],
+  );
+  // Every other command is bl's own: a backlog commit or the stop of a step's scope.
+  const own = starts.filter(({ box }) => box === undefined);
+  assert.ok(own.length > 0);
+  for (const { argv, cwd } of own) {
+    const stop = argv[0] === 'systemctl' && argv[2] === 'stop';
+    assert.ok(stop || cwd === b.ctx.backlogDir, `${argv.join(' ')} in ${cwd}`);
+  }
 });
 
 test('a base that moves during test_merge sends the flow from merge back to join, and the second merge lands', async () => {

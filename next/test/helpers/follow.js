@@ -52,20 +52,39 @@ export function followLive(follow) {
 export const withoutAt = (/** @type {any[]} */ events) => events.map(({ at: _at, ...rest }) => rest);
 
 /**
+ * Append one record per block to the `claude` transcript of the session `id`
+ * that runs in `cwd` under `env` (`transcriptPath`), as Claude Code writes it:
+ * each block is the content of a message of the record type `type`. The first
+ * call makes the file.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {string} cwd
+ * @param {string} id
+ * @param {'assistant'|'user'} type
+ * @param {object[]} blocks
+ */
+export function appendToTranscript(env, cwd, id, type, blocks) {
+  const path = transcriptPath(env, cwd, id);
+  mkdirSync(dirname(path), { recursive: true });
+  const line = (/** @type {object} */ block) => `${JSON.stringify({ type, message: { content: [block] } })}\n`;
+  appendFileSync(path, blocks.map(line).join(''));
+}
+
+/**
  * Append one assistant message per text to the `claude` transcript of the
- * session `id` that runs in `cwd` under `env` (`transcriptPath`), as Claude
- * Code writes it; the first call makes the file.
+ * session `id` that runs in `cwd` under `env` (`appendToTranscript`).
  * @param {NodeJS.ProcessEnv} env
  * @param {string} cwd
  * @param {string} id
  * @param {string[]} texts
  */
 export function sayInTranscript(env, cwd, id, texts) {
-  const path = transcriptPath(env, cwd, id);
-  mkdirSync(dirname(path), { recursive: true });
-  const line = (/** @type {string} */ text) =>
-    `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text }] } })}\n`;
-  appendFileSync(path, texts.map(line).join(''));
+  appendToTranscript(
+    env,
+    cwd,
+    id,
+    'assistant',
+    texts.map((text) => ({ type: 'text', text })),
+  );
 }
 
 /**

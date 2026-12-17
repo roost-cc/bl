@@ -5,6 +5,8 @@
  * An op's mock is `next/test/mocks/<op>.js`, whose default export is
  * `{ argv, ctx }`: the arguments as typed, which the op's parser parses as
  * `dispatch` builds it (`addOpArgs`, F-150 D2), and the context of the run.
+ * A mock may add `kinds`, the `kind` of each record that the run must give, in
+ * order, so a mock that gives fewer records than it holds fails too.
  * A registered op with no mock file fails. A record is checked by
  * `checkValue`, the shape checker of the store's files, so an op whose record
  * is a log entry gives the log entry schema as it is. A pass-through op gives
@@ -42,7 +44,7 @@ async function opFaults(ops, mocksDir) {
       faults.push(`${name}: no mock file ${name}.js`);
       continue;
     }
-    const { argv, ctx } = (await import(pathToFileURL(mock).href)).default;
+    const { argv, ctx, kinds } = (await import(pathToFileURL(mock).href)).default;
     const parser = new Parser({ prog: name });
     // An op with `configured` is the op its mock's configuration shapes, as `dispatch` reads it.
     addOpArgs(parser, opOf({ op: name }, { ops, flowSet: ctx.flowSet, config: ctx.config }));
@@ -59,10 +61,15 @@ async function opFaults(ops, mocksDir) {
       if (!Number.isInteger(result)) faults.push(`${name}: a pass-through op's run gave ${JSON.stringify(result)}`);
       continue;
     }
-    let index = 0;
+    const given = [];
     for await (const record of recordsOf(result)) {
-      faults.push(...checkValue(op.schema, record).map((fault) => `${name}: record ${index}${faultText(fault)}`));
-      index += 1;
+      faults.push(
+        ...checkValue(op.schema, record).map((fault) => `${name}: record ${given.length}${faultText(fault)}`),
+      );
+      given.push(record.kind);
+    }
+    if (kinds !== undefined && given.join(' ') !== kinds.join(' ')) {
+      faults.push(`${name}: the mock gave the kinds ${given.join(' ')}, not ${kinds.join(' ')}`);
     }
   }
   return faults;
@@ -74,7 +81,7 @@ for (const [name, op] of Object.entries(OPS)) {
   });
 }
 
-test('the check fails on an op whose record breaks its schema, on an op with no mock and on a pass-through op that gives records', async () => {
+test('the check fails on an op whose record breaks its schema, on an op with no mock, on a pass-through op that gives records and on a mock that gives other kinds than it names', async () => {
   const schema = {
     type: 'object',
     properties: { id: { type: 'string' }, points: { type: 'integer' } },
@@ -94,15 +101,18 @@ test('the check fails on an op whose record breaks its schema, on an op with no 
     unmocked: { args: {}, schema, run: () => ({ id: 'S-1' }) },
     exits: { passthrough: true, args: {}, run: async () => 3 },
     prints: { passthrough: true, args: {}, run: () => [{ id: 'S-1' }] },
+    fewer: { args: {}, schema: { type: 'object' }, run: () => [{ kind: 'end' }] },
   };
   const mocks = mkTempDir('bl-op-mocks-');
   writeFileSync(join(mocks, 'good.js'), "export default { argv: ['S-1', 'S-2'], ctx: {} };\n");
   writeFileSync(join(mocks, 'broken.js'), 'export default { argv: [], ctx: {} };\n');
   writeFileSync(join(mocks, 'exits.js'), 'export default { argv: [], ctx: {} };\n');
   writeFileSync(join(mocks, 'prints.js'), 'export default { argv: [], ctx: {} };\n');
+  writeFileSync(join(mocks, 'fewer.js'), "export default { argv: [], ctx: {}, kinds: ['box_start', 'end'] };\n");
   assert.deepEqual(await opFaults(ops, mocks), [
     'broken: record 1: type at /points: must be integer',
     'unmocked: no mock file unmocked.js',
     `prints: a pass-through op's run gave [{"id":"S-1"}]`,
+    'fewer: the mock gave the kinds end, not box_start end',
   ]);
 });

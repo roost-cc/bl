@@ -35,7 +35,7 @@
 
 import { engineRecord, itemClosed } from '../../engine/conditions.js';
 import { failingDependencies } from '../../engine/gates.js';
-import { parseRun } from '../../engine/run-state.js';
+import { HELD_KINDS, parseRun } from '../../engine/run-state.js';
 import { itemHolder } from '../../lib/lock.js';
 import { dependencyEntries, descendantsOf, graphValues, onListingView, workUnit } from '../../store/graphs.js';
 import { existingItem, idOf, listItems } from '../../store/items.js';
@@ -52,9 +52,6 @@ const SCHEMA = recordSchemaWith('next-record.schema.json', {
   after: { type: 'string', description: 'On the answer of `bl next --after <id>`: that id.' },
 });
 
-/** The run states whose unit a live process holds only while it holds the item lock (D-500). */
-const LOCKED_KINDS = ['gated', 'gated before', 'waiting'];
-
 /**
  * Whether a live process holds the unit of `record` (D-500): an `active` run
  * state as `bl` reads it (a stale `active` of this host reads `interrupted`),
@@ -64,7 +61,7 @@ const LOCKED_KINDS = ['gated', 'gated before', 'waiting'];
  */
 function held(backlogDir, record) {
   const { kind } = parseRun(record.run);
-  return kind === 'active' || (LOCKED_KINDS.includes(kind) && itemHolder(backlogDir, record.item_id) !== null);
+  return kind === 'active' || (HELD_KINDS.has(kind) && itemHolder(backlogDir, record.item_id) !== null);
 }
 
 /** @type {import('./index.js').Op} */

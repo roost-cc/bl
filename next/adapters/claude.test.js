@@ -670,9 +670,11 @@ function followSetup(id = 'sess-1') {
   return { profile, cwd, path, session: { profile, id, cwd, backlogDir: dir, unit: 'S-1' } };
 }
 
+/** A transcript record of `type` with `content`, as Claude Code writes it. */
+const record = (/** @type {string} */ type, /** @type {object[]} */ content, extra = {}) =>
+  `${JSON.stringify({ type, timestamp: '2026-11-30T10:00:00.000Z', message: { content }, ...extra })}\n`;
 /** An assistant transcript record with one text block. */
-const said = (/** @type {string} */ text) =>
-  `${JSON.stringify({ type: 'assistant', timestamp: '2026-11-30T10:00:00.000Z', message: { content: [{ type: 'text', text }] } })}\n`;
+const said = (/** @type {string} */ text) => record('assistant', [{ type: 'text', text }]);
 
 test('follow gives the text and tool calls of a recorded transcript, on one line; never thinking, tool output or a subagent', async () => {
   const { path, session } = followSetup();
@@ -729,4 +731,139 @@ test('follow gives each record appended to the transcript while it runs, and end
     live.seen.map((e) => e.text),
     ['one', 'two lines', 'three'],
   );
+});
+
+/** A `tool_use` block of the call `id`. */
+const use = (/** @type {string} */ id, /** @type {string} */ name, /** @type {object} */ input) => ({
+  type: 'tool_use',
+  id,
+  name,
+  input,
+});
+/** A `tool_result` block of the call `id`. */
+const answered = (/** @type {string} */ id, /** @type {unknown} */ content) => ({
+  type: 'tool_result',
+  tool_use_id: id,
+  content,
+});
+
+test('follow with results gives each tool result whole, under the call it names; never thinking or a subagent', async () => {
+  const { path, session } = followSetup();
+  copyFileSync(TRANSCRIPT_FIXTURE, path);
+  const events = await followOnce((signal) => claude.follow(session, { fromStart: true, signal, results: true }));
+  assert.deepEqual(withoutAt(events), [
+    { kind: 'text', text: "I'll read the story first." },
+    { kind: 'tool', tool: 'Read', summary: '/w/backlog/stories/S1-first/index.md', call: 'toolu_1' },
+    {
+      kind: 'result',
+      result: {
+        call: 'toolu_1',
+        tool: 'Read',
+        summary: '/w/backlog/stories/S1-first/index.md',
+        text: 'TOOL-OUTPUT-MUST-NOT-SHOW',
+      },
+    },
+    { kind: 'tool', tool: 'Grep', summary: 'followSession', call: 'toolu_2' },
+    { kind: 'tool', tool: 'Bash', summary: 'Run the unit tests', call: 'toolu_3' },
+    {
+      kind: 'result',
+      result: {
+        call: 'toolu_3',
+        tool: 'Bash',
+        summary: 'Run the unit tests',
+        text: 'ok 1 - TOOL-OUTPUT-MUST-NOT-SHOW',
+      },
+    },
+    { kind: 'text', text: 'Done. All unit tests pass.' },
+  ]);
+  assert.equal(events[2].at, '2026-11-12T01:17:35.500Z', "a result's time is its record's");
+  const shown = JSON.stringify(events);
+  for (const hidden of ['THINKING', 'SIDECHAIN', 'BLOB']) assert.ok(!shown.includes(`${hidden}-MUST-NOT-SHOW`), hidden);
+  // Without results, the follow gives what it gave before: no result and no call.
+  const plain = await followOnce((signal) => claude.follow(session, { fromStart: true, signal }));
+  assert.ok(plain.every((e) => e.kind !== 'result' && !('call' in e)));
+  assert.ok(!JSON.stringify(plain).includes('TOOL-OUTPUT'));
+});
+
+test('follow with results names the right call for results in another order, and gives a part that is not text as its type', async () => {
+  const { path, session } = followSetup();
+  const parts = [
+    { type: 'text', text: 'one\ntwo' },
+    { type: 'image', source: {} },
+    { type: 'text', text: 'three' },
+  ];
+  const calls = [use('a', 'Bash', { command: 'ls', description: 'List' }), use('b', 'Read', { file_path: '/x' })];
+  writeFileSync(
+    path,
+    record('assistant', calls) +
+      record('user', [answered('b', parts)]) +
+      // A subagent's result never shows.
+      record('user', [answered('a', 'SUBAGENT')], { isSidechain: true }) +
+      record('user', [answered('a', 'file\n')]),
+  );
+  const events = await followOnce((signal) => claude.follow(session, { fromStart: true, signal, results: true }));
+  assert.deepEqual(
+    events.filter((e) => e.kind === 'result').map((e) => e.result),
+    [
+      { call: 'b', tool: 'Read', summary: '/x', text: 'one\ntwo\n[image]\nthree' },
+      { call: 'a', tool: 'Bash', summary: 'List', text: 'file\n' },
+    ],
+  );
+});
+
+test('follow with results names the call of a result whose call is older than the events it starts with', async () => {
+  const { path, session } = followSetup();
+  writeFileSync(
+    path,
+    record('assistant', [use('old', 'Bash', { command: 'npm test' })]) +
+      Array.from({ length: FOLLOW_LAST + 5 }, (_, i) => said(`m${i}`)).join('') +
+      record('user', [answered('old', 'ok')]),
+  );
+  const events = await followOnce((signal) => claude.follow(session, { signal, results: true }));
+  assert.equal(events.length, FOLLOW_LAST);
+  assert.deepEqual(events.at(-1).result, { call: 'old', tool: 'Bash', summary: 'npm test', text: 'ok' });
+});
+
+test('follow with results names no tool for a result whose call id is not a text, missing or empty, though other calls have such ids', async () => {
+  const { path, session } = followSetup();
+  // Ids that are numbers, as another program could write them.
+  const [one, two] = /** @type {any[]} */ ([1, 2]);
+  const calls = [use(one, 'A', { command: 'a' }), use(two, 'B', { command: 'b' }), use('', 'C', { command: 'c' })];
+  const { id: _id, ...noId } = use('x', 'D', { command: 'd' });
+  writeFileSync(
+    path,
+    record('assistant', [...calls, noId]) +
+      record('user', [answered(one, 'output A'), answered('', 'output C')]) +
+      record('user', [{ type: 'tool_result', content: 'output D' }]),
+  );
+  const events = await followOnce((signal) => claude.follow(session, { fromStart: true, signal, results: true }));
+  const unnamed = (/** @type {string} */ text) => ({ call: '', tool: '', summary: '', text });
+  assert.deepEqual(
+    events.filter((e) => e.kind === 'result').map((e) => e.result),
+    [unnamed('output A'), unnamed('output C'), unnamed('output D')],
+  );
+});
+
+test('follow, with or without results, reads a field that is not a text as none, and gives the records after it (F-225 D13)', async () => {
+  const { path, session } = followSetup();
+  // An object whose conversion to a text throws.
+  const odd = /** @type {any} */ ({ toString: 0 });
+  writeFileSync(
+    path,
+    record('assistant', [use(odd, 'Bash', { command: 'ls' })]) +
+      record('user', [answered(odd, [{ type: 'text', text: odd }, { type: odd }])]) +
+      record('user', [answered('a', 'late')], { timestamp: '' }) +
+      said('after'),
+  );
+  const events = await followOnce((signal) => claude.follow(session, { fromStart: true, signal, results: true }));
+  const tool = { kind: 'tool', tool: 'Bash', summary: 'ls' };
+  assert.deepEqual(withoutAt(events), [
+    { ...tool, call: '' },
+    { kind: 'result', result: { call: '', tool: '', summary: '', text: '\n[unknown]' } },
+    { kind: 'result', result: { call: 'a', tool: '', summary: '', text: 'late' } },
+    { kind: 'text', text: 'after' },
+  ]);
+  assert.ok(Number.isFinite(Date.parse(events[2].at)), 'an empty timestamp gives the read time');
+  const plain = await followOnce((signal) => claude.follow(session, { fromStart: true, signal }));
+  assert.deepEqual(withoutAt(plain), [tool, { kind: 'text', text: 'after' }]);
 });

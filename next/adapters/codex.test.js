@@ -655,6 +655,77 @@ test('follow gives the messages and tool calls of a recorded event stream, on on
   assert.ok(!JSON.stringify(events).includes('MUST-NOT-SHOW'));
 });
 
+test('follow with results gives the whole output of each command under its call; never reasoning', async () => {
+  const { path, session } = followSetup();
+  writeFileSync(path, readFileSync(EVENTS_FIXTURE));
+  const recorded = { ...session, id: '0199a213-81c0-7800-8aa1-bbab2a035a53' };
+  const events = await followOnce((signal) => codex.follow(recorded, { fromStart: true, signal, results: true }));
+  const command = "bash -lc 'rg -n followSession src'";
+  assert.deepEqual(withoutAt(events).slice(0, 3), [
+    { kind: 'tool', tool: 'exec_command', summary: command, call: 'item_1' },
+    {
+      kind: 'result',
+      result: {
+        call: 'item_1',
+        tool: 'exec_command',
+        summary: command,
+        text: 'src/agents/provider.js:12: TOOL-OUTPUT-MUST-NOT-SHOW\n',
+      },
+    },
+    { kind: 'text', text: 'The adapter has no follow method yet.' },
+  ]);
+  assert.deepEqual(
+    events.filter((e) => e.kind === 'tool').map((e) => e.call),
+    ['item_1', 'item_3', 'item_4', 'item_6'],
+  );
+  assert.equal(events.filter((e) => e.kind === 'result').length, 1, 'only a command has a result');
+  assert.ok(!JSON.stringify(events).includes('THINKING-MUST-NOT-SHOW'));
+});
+
+test('follow with results names the call of a command whose start it did not see, and of commands that end in another order', async () => {
+  const { path, session } = followSetup();
+  const item = (/** @type {string} */ type, /** @type {string} */ id, /** @type {string} */ output) => {
+    const command = { id, type: 'command_execution', command: `cmd ${id}`, aggregated_output: output };
+    return `${JSON.stringify({ type, item: command })}\n`;
+  };
+  writeFileSync(
+    path,
+    STARTED + item('item.started', 'a', '') + item('item.started', 'b', '') + item('item.completed', 'b', 'B\n'),
+  );
+  appendFileSync(path, item('item.completed', 'a', 'A1\nA2\n') + item('item.completed', 'c', ''));
+  const events = await followOnce((signal) => codex.follow(session, { fromStart: true, signal, results: true }));
+  assert.deepEqual(withoutAt(events), [
+    { kind: 'tool', tool: 'exec_command', summary: 'cmd a', call: 'a' },
+    { kind: 'tool', tool: 'exec_command', summary: 'cmd b', call: 'b' },
+    { kind: 'result', result: { call: 'b', tool: 'exec_command', summary: 'cmd b', text: 'B\n' } },
+    { kind: 'result', result: { call: 'a', tool: 'exec_command', summary: 'cmd a', text: 'A1\nA2\n' } },
+    { kind: 'tool', tool: 'exec_command', summary: 'cmd c', call: 'c' },
+    { kind: 'result', result: { call: 'c', tool: 'exec_command', summary: 'cmd c', text: '' } },
+  ]);
+});
+
+test('follow with results names a result by the start of its call, also when the completion holds only the output; an item with no id matches no other', async () => {
+  const { path, session } = followSetup();
+  const line = (/** @type {string} */ type, /** @type {object} */ item) => `${JSON.stringify({ type, item })}\n`;
+  const command = (/** @type {object} */ fields) => ({ type: 'command_execution', ...fields });
+  writeFileSync(
+    path,
+    STARTED +
+      line('item.started', command({ id: 'a', command: 'make' })) +
+      line('item.completed', command({ id: 'a', aggregated_output: 'OK' })) +
+      line('item.started', command({ command: 'first' })) +
+      line('item.completed', command({ command: 'second', aggregated_output: 'two' })),
+  );
+  const events = await followOnce((signal) => codex.follow(session, { fromStart: true, signal, results: true }));
+  assert.deepEqual(withoutAt(events), [
+    { kind: 'tool', tool: 'exec_command', summary: 'make', call: 'a' },
+    { kind: 'result', result: { call: 'a', tool: 'exec_command', summary: 'make', text: 'OK' } },
+    { kind: 'tool', tool: 'exec_command', summary: 'first', call: '' },
+    { kind: 'tool', tool: 'exec_command', summary: 'second', call: '' },
+    { kind: 'result', result: { call: '', tool: 'exec_command', summary: 'second', text: 'two' } },
+  ]);
+});
+
 test('follow starts with the last FOLLOW_LAST events, or all of them from the start', async () => {
   const { path, session } = followSetup();
   writeFileSync(path, STARTED + Array.from({ length: FOLLOW_LAST + 5 }, (_, i) => message(`i${i}`, `m${i}`)).join(''));
@@ -756,4 +827,24 @@ test("each headless session gives the usage of its own events, after the item's 
     s.ids.map(({ id }) => id),
     [THREAD, THREAD],
   );
+});
+
+test('follow, with or without results, reads a command id that is not a text as none, and gives the records after it (F-225 D13)', async () => {
+  const { path, session } = followSetup();
+  // An object whose conversion to a text throws.
+  const odd = { toString: 0 };
+  const done = {
+    type: 'item.completed',
+    item: { id: odd, type: 'command_execution', command: 'ls', aggregated_output: 'O' },
+  };
+  writeFileSync(path, STARTED + `${JSON.stringify(done)}\n` + message('i1', 'after'));
+  const events = await followOnce((signal) => codex.follow(session, { fromStart: true, signal, results: true }));
+  const tool = { kind: 'tool', tool: 'exec_command', summary: 'ls' };
+  assert.deepEqual(withoutAt(events), [
+    { ...tool, call: '' },
+    { kind: 'result', result: { call: '', tool: 'exec_command', summary: 'ls', text: 'O' } },
+    { kind: 'text', text: 'after' },
+  ]);
+  const plain = await followOnce((signal) => codex.follow(session, { fromStart: true, signal }));
+  assert.deepEqual(withoutAt(plain), [tool, { kind: 'text', text: 'after' }]);
 });

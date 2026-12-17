@@ -30,6 +30,10 @@
  *    commit, a tip other than B means that the base moved, and gives
  *    `failure`.
  *
+ * Each repo that the step pushes or skips gives a progress message (F-225
+ * D12): `<repo>: pushed <sha> to <base>` after its `merged` commit, or
+ * `<repo>: nothing to merge`.
+ *
  * - `success`: every repo was pushed or skipped.
  * - `failure`: a base moved, was deleted or was rolled back since `join`; the
  *   note is `<repo>: <base> moved`.
@@ -41,10 +45,11 @@
  */
 
 import { describeExit, git } from '../lib/child.js';
+import { progress } from '../lib/command-history.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { commitState } from './state-fields.js';
-import { gitIn, gitYes } from './worktrees.js';
+import { gitIn, gitYes, shortSha } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 
@@ -66,7 +71,10 @@ export const merge = Object.freeze({
       if (!Object.hasOwn(joined, repo)) throw new Error(`${repo}: no joined base tip; merge runs after join`);
       const tip = joined[repo];
       const head = gitIn(repo, cwd, ['rev-parse', 'HEAD']);
-      if (head === tip) continue;
+      if (head === tip) {
+        progress(`${repo}: nothing to merge`);
+        continue;
+      }
       if (!gitYes(repo, cwd, ['merge-base', '--is-ancestor', tip, head])) {
         throw new Error(`${repo}: the branch tip ${head} does not contain the joined base tip ${tip}`);
       }
@@ -96,6 +104,7 @@ export const merge = Object.freeze({
       }
       await commitState(ctx, 'merged', (state) => ({ merged: { ...state.merged, [repo]: landed } }));
       ctx.recordCommit({ repo, sha: landed });
+      progress(`${repo}: pushed ${shortSha(landed)} to ${base}`);
     }
     return 'success';
   },

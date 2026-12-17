@@ -20,7 +20,8 @@
  *   the `turn.completed` usage in the events of a headless session, and zeros
  *   for an interactive one.
  * - `follow` reads a headless session's messages and tool calls from the
- *   item's event file, for `watch` (`codexFollow`, F-157 D5, Decision A4).
+ *   item's event file, and with `results` each command's output, for `watch`
+ *   (`codexFollow`, F-157 D5, Decision A4; F-225 Decision A6).
  */
 
 import {
@@ -419,17 +420,25 @@ function codexToolEvent(item) {
  * is a `text` event, on one line (`oneLine`); a command, a file change, an MCP
  * tool call or a web search is a `tool` event when it starts, or when it
  * completes if its start was not seen. Reasoning items (thinking), command
- * output and every other record hold none. It keeps the ids of the items it
- * saw start, so each stream gets a reader of its own. Every session of the
+ * output without `results` and every other record hold none. It keeps the tool and summary of
+ * each item it saw start, by the item's id, so each stream gets a reader of its own. An item
+ * whose id is not a text, or is empty, matches no other item. Every session of the
  * item appends to one event file (Decision A4), and each starts with its
  * `thread.started` record (a resumed session too, with the thread it
  * continues). So the reader gives only the records after a `thread.started`
  * of `id`, up to the next `thread.started` of another thread.
+ *
+ * With `results` (F-225 D10, Decisions A6 and A12), each `tool` event carries
+ * its item's id as `call`, and the `aggregated_output` of a completed command
+ * is a `result` event, whole, with the id, tool and summary of its call: those of its start when
+ * the reader saw it, else those of the completion.
  * @param {string} id  the thread id of the session that the reader follows
+ * @param {{ results?: boolean }} [opts]
  * @returns {(record: any) => object[]}
  */
-export function codexStreamEvents(id) {
-  const started = new Set();
+export function codexStreamEvents(id, { results = false } = {}) {
+  /** @type {Map<string, { tool: string, summary: string }>} the tool and summary of each item it saw start, by its id */
+  const started = new Map();
   let own = false;
   return (record) => {
     const type = record?.type;
@@ -440,13 +449,24 @@ export function codexStreamEvents(id) {
     if (item.type === 'agent_message') {
       return type === 'item.completed' && oneLine(item.text) ? [{ kind: 'text', text: oneLine(item.text) }] : [];
     }
-    const ev = codexToolEvent(item);
-    if (!ev) return [];
+    const tool = codexToolEvent(item);
+    if (!tool) return [];
+    // An id that is not a text is empty, and an empty id matches no other item: the stream is
+    // another program's file.
+    const key = typeof item.id === 'string' ? item.id : '';
+    const ev = { ...tool, ...(results && { call: key }) };
     if (type === 'item.started') {
-      started.add(item.id);
+      if (key !== '') started.set(key, tool);
       return [ev];
     }
-    return started.has(item.id) ? [] : [ev];
+    const start = key === '' ? undefined : started.get(key);
+    const events = start === undefined ? [ev] : [];
+    if (results && item.type === 'command_execution' && typeof item.aggregated_output === 'string') {
+      // The start names the command; a completion may hold only its output.
+      const { tool: name, summary } = start ?? tool;
+      events.push({ kind: 'result', result: { call: key, tool: name, summary, text: item.aggregated_output } });
+    }
+    return events;
   };
 }
 
@@ -456,11 +476,12 @@ export function codexStreamEvents(id) {
  * session ends, and the item's next session appends to it, so a session that
  * ended before the follow gives its events. The events of the item's other
  * sessions in the same file are not the session's (`codexStreamEvents`).
+ * With `results`, it gives the output of each command too.
  * @param {import('./index.js').FollowedSession} session
- * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} opts
+ * @param {import('./index.js').FollowOptions} opts
  */
-export function codexFollow(session, opts) {
-  return followJsonl(codexEventsPath(session), codexStreamEvents(session.id), opts);
+export function codexFollow(session, { results, ...opts }) {
+  return followJsonl(codexEventsPath(session), codexStreamEvents(session.id, { results }), opts);
 }
 
 /**

@@ -2,17 +2,56 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "history-line.schema.json",
   "title": "One line of the command history",
-  "description": "A command history line: one recorded child (history.md, \"Command history\"; F-175 D2). `lib/command-history.js` writes it after the child exits; `store/history.js` reads it for `bl history --commands`.",
+  "description": "A command history line (history.md, \"Command history\"; F-175 D2; F-225 D9). A line with no `kind` is a command's end line, which `lib/command-history.js` writes after the child exits. A line with a `kind` is a record of that kind, which the same module writes. `store/history.js` reads every line.",
   "type": "object",
-  "additionalProperties": false,
-  "required": ["id", "bl", "cwd", "argv", "exit", "signal", "ms"],
   "properties": {
+    "kind": {
+      "enum": ["run_start", "box_start", "box_end", "command_start", "message", "child_start", "child_end"],
+      "description": "The kind of record (F-225 D9). An end line has none."
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": true }, "required": ["kind"] },
+      "else": { "$ref": "#/$defs/end" }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "run_start" } }, "required": ["kind"] },
+      "then": { "$ref": "#/$defs/run_start" }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "box_start" } }, "required": ["kind"] },
+      "then": { "$ref": "#/$defs/box_start" }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "box_end" } }, "required": ["kind"] },
+      "then": { "$ref": "#/$defs/box_end" }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "command_start" } }, "required": ["kind"] },
+      "then": { "$ref": "#/$defs/command_start" }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "message" } }, "required": ["kind"] },
+      "then": { "$ref": "#/$defs/message" }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "child_start" } }, "required": ["kind"] },
+      "then": { "$ref": "#/$defs/child_start" }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "child_end" } }, "required": ["kind"] },
+      "then": { "$ref": "#/$defs/child_end" }
+    }
+  ],
+  "$defs": {
     "id": {
       "type": "string",
       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z-\\d+-\\d{2}$",
       "description": "`<start time, ISO 8601 UTC>-<bl pid>-<nn>` (D-803)."
     },
-    "bl": { "type": "array", "items": { "type": "string" }, "description": "The top-level `bl` argv." },
+    "at": { "type": "string", "format": "utc-timestamp", "description": "When the record was written." },
+    "nonEmpty": { "type": "string", "minLength": 1, "description": "A text that is not empty." },
     "cwd": { "type": "string", "description": "The child's working directory." },
     "argv": {
       "type": "array",
@@ -20,17 +59,136 @@
       "items": { "type": "string" },
       "description": "The command; a shell line is `[\"sh\", \"-c\", <line>]`."
     },
-    "exit": {
-      "type": ["integer", "null"],
-      "description": "The exit status; null when the child could not start or a signal ended it."
+    "end": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "bl", "cwd", "argv", "exit", "signal", "ms"],
+      "description": "A command's end line: one recorded child, after it exits.",
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "bl": { "type": "array", "items": { "type": "string" }, "description": "The top-level `bl` argv." },
+        "cwd": { "$ref": "#/$defs/cwd" },
+        "argv": { "$ref": "#/$defs/argv" },
+        "exit": {
+          "type": ["integer", "null"],
+          "description": "The exit status; null when the child could not start or a signal ended it."
+        },
+        "signal": { "type": ["string", "null"], "description": "The signal that ended the child, or null." },
+        "ms": { "type": "integer", "minimum": 0, "description": "The wall time in milliseconds." },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "The ids of the items the command worked for (F-175 Decision A1); left out when there are none."
+        }
+      }
     },
-    "signal": { "type": ["string", "null"], "description": "The signal that ended the child, or null." },
-    "ms": { "type": "integer", "minimum": 0, "description": "The wall time in milliseconds." },
-    "items": {
-      "type": "array",
-      "minItems": 1,
-      "items": { "type": "string", "minLength": 1 },
-      "description": "The ids of the items the command worked for (F-175 Decision A1); left out when there are none."
+    "run_start": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "at", "run", "item"],
+      "description": "The runner holds the item lock and starts a run.",
+      "properties": {
+        "kind": { "const": "run_start" },
+        "at": { "$ref": "#/$defs/at" },
+        "run": { "$ref": "#/$defs/id", "description": "The run: an id in the form of a command id." },
+        "item": { "$ref": "#/$defs/nonEmpty", "description": "The item of the run." }
+      }
+    },
+    "box_start": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "at", "run", "item", "box"],
+      "description": "The runner starts the step of a box.",
+      "properties": {
+        "kind": { "const": "box_start" },
+        "at": { "$ref": "#/$defs/at" },
+        "run": { "$ref": "#/$defs/id" },
+        "item": { "$ref": "#/$defs/nonEmpty" },
+        "box": {
+          "$ref": "#/$defs/nonEmpty",
+          "description": "The box's path in the item's flow, for example `prepare` or `merge_unit/merge`."
+        }
+      }
+    },
+    "box_end": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "at", "run", "item", "box", "outcome", "ms"],
+      "description": "The runner has made the box's commit.",
+      "properties": {
+        "kind": { "const": "box_end" },
+        "at": { "$ref": "#/$defs/at" },
+        "run": { "$ref": "#/$defs/id" },
+        "item": { "$ref": "#/$defs/nonEmpty" },
+        "box": { "$ref": "#/$defs/nonEmpty" },
+        "outcome": { "enum": ["success", "failure", "crash"] },
+        "ms": { "type": "integer", "minimum": 0, "description": "The box's wall time in milliseconds." },
+        "note": { "type": "string", "description": "The step's note; a crash's message." }
+      }
+    },
+    "command_start": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "at", "id", "cwd", "argv"],
+      "dependentRequired": { "run": ["item", "box"], "item": ["run", "box"], "box": ["run", "item"] },
+      "description": "A recorded child starts. Its end line has the same `id`. In a box, it names the run, the item and the box.",
+      "properties": {
+        "kind": { "const": "command_start" },
+        "at": { "$ref": "#/$defs/at" },
+        "id": { "$ref": "#/$defs/id" },
+        "cwd": { "$ref": "#/$defs/cwd" },
+        "argv": { "$ref": "#/$defs/argv" },
+        "run": { "$ref": "#/$defs/id" },
+        "item": { "$ref": "#/$defs/nonEmpty" },
+        "box": { "$ref": "#/$defs/nonEmpty" }
+      }
+    },
+    "message": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "at", "run", "item", "box", "text"],
+      "description": "A progress message of a box's step (`progress`).",
+      "properties": {
+        "kind": { "const": "message" },
+        "at": { "$ref": "#/$defs/at" },
+        "run": { "$ref": "#/$defs/id" },
+        "item": { "$ref": "#/$defs/nonEmpty" },
+        "box": { "$ref": "#/$defs/nonEmpty" },
+        "text": { "$ref": "#/$defs/nonEmpty" }
+      }
+    },
+    "child_start": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "at", "run", "item", "box", "child"],
+      "description": "`run_children` starts a child run.",
+      "properties": {
+        "kind": { "const": "child_start" },
+        "at": { "$ref": "#/$defs/at" },
+        "run": { "$ref": "#/$defs/id" },
+        "item": { "$ref": "#/$defs/nonEmpty" },
+        "box": { "$ref": "#/$defs/nonEmpty" },
+        "child": { "$ref": "#/$defs/nonEmpty", "description": "The child's id." }
+      }
+    },
+    "child_end": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "at", "run", "item", "box", "child", "status", "run_state", "exit", "signal"],
+      "description": "A child run's process has ended.",
+      "properties": {
+        "kind": { "const": "child_end" },
+        "at": { "$ref": "#/$defs/at" },
+        "run": { "$ref": "#/$defs/id" },
+        "item": { "$ref": "#/$defs/nonEmpty" },
+        "box": { "$ref": "#/$defs/nonEmpty" },
+        "child": { "$ref": "#/$defs/nonEmpty" },
+        "status": { "$ref": "#/$defs/nonEmpty", "description": "The child's status, read from the backlog." },
+        "run_state": { "$ref": "#/$defs/nonEmpty", "description": "The child's run state, read from the backlog." },
+        "exit": { "type": ["integer", "null"], "description": "The exit status of the child's process." },
+        "signal": { "type": ["string", "null"], "description": "The signal that ended the child's process, or null." }
+      }
     }
   }
 }

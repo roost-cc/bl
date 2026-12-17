@@ -6,10 +6,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, writeFileSync } from 'fs';
+import fs, { appendFileSync, unlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { replaceBuiltin } from '../test/helpers/dir-reads.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { FOLLOW_LAST, followJsonl, oneLine } from './follow.js';
+import { FOLLOW_LAST, followJsonl, followLines, jsonlTail, oneLine } from './follow.js';
 
 /** Each record as one event. */
 const asEvent = (/** @type {any} */ record) => [record];
@@ -102,4 +103,84 @@ test('oneLine puts text on one line: each run of whitespace is one space, and th
   assert.equal(oneLine('  Done.\n\n  All\ttests pass. '), 'Done. All tests pass.');
   assert.equal(oneLine(undefined), '');
   assert.equal(oneLine(42), '42');
+});
+
+test('a tail gives null while the file is missing, then the records of each complete line since its last read, and how many lines were not JSON', () => {
+  const path = join(mkTempDir('bl-tail-'), 'day.jsonl');
+  const tail = jsonlTail(path);
+  assert.equal(tail.read(), null);
+  writeFileSync(path, '{"a":1}\n{"torn":\nnot json\n{"b"');
+  assert.deepEqual(tail.read(), { records: [{ a: 1 }], skipped: 2 });
+  assert.deepEqual(tail.read(), { records: [], skipped: 0 });
+  // The unended line waits for its end.
+  appendFileSync(path, ':2}\n');
+  assert.deepEqual(tail.read(), { records: [{ b: 2 }], skipped: 0 });
+});
+
+test('a tail starts at the byte offset from', () => {
+  const path = join(mkTempDir('bl-tail-'), 'day.jsonl');
+  writeFileSync(path, '{"a":1}\n');
+  appendFileSync(path, '{"b":2}\n');
+  assert.deepEqual(jsonlTail(path, { from: 8 }).read(), { records: [{ b: 2 }], skipped: 0 });
+});
+
+/** Every line a follow of `path` gives, read once (the signal is already aborted). */
+async function linesOf(/** @type {string} */ path, opts = {}) {
+  const controller = new AbortController();
+  controller.abort();
+  return Array.fromAsync(followLines(path, { ...opts, signal: controller.signal }));
+}
+
+test('followLines gives nothing and no error for a file that is missing or empty', async () => {
+  const dir = mkTempDir('bl-lines-');
+  assert.deepEqual(await linesOf(join(dir, 'missing.out')), []);
+  writeFileSync(join(dir, 'empty.out'), '');
+  assert.deepEqual(await linesOf(join(dir, 'empty.out')), []);
+});
+
+test('a file that another process deletes between the stat and the open gives nothing and no error, as a missing one does (F-225 D13)', async (t) => {
+  const dir = mkTempDir('bl-lines-');
+  const out = join(dir, 'gone.out');
+  const day = join(dir, 'gone.jsonl');
+  // The stat sees the file, and the file is gone before the open: a sweep, or an empty output file deleted.
+  replaceBuiltin(t, fs, 'statSync', (original, path, ...rest) => {
+    const stat = original(path, ...rest);
+    if (path === out || path === day) unlinkSync(path);
+    return stat;
+  });
+  writeFileSync(out, 'lost\n');
+  assert.deepEqual(await linesOf(out), []);
+  writeFileSync(day, '{"a":1}\n');
+  assert.equal(jsonlTail(day).read(), null);
+});
+
+test('followLines starts with the last lines of a file that exists, or all of them, and keeps empty lines', async () => {
+  const path = join(mkTempDir('bl-lines-'), 'cmd.out');
+  const lines = Array.from({ length: FOLLOW_LAST + 5 }, (_, i) => `line ${i + 1}`);
+  writeFileSync(path, `${lines.join('\n')}\n\nend\n`);
+  assert.deepEqual(await linesOf(path, { last: FOLLOW_LAST }), [...lines.slice(-FOLLOW_LAST + 2), '', 'end']);
+  assert.deepEqual(await linesOf(path), [...lines, '', 'end']);
+});
+
+test('followLines waits for a late file, gives all of it, and gives an unended last line when it stops', async () => {
+  const path = join(mkTempDir('bl-lines-'), 'late.err');
+  const controller = new AbortController();
+  /** @type {string[]} */
+  const seen = [];
+  const loop = (async () => {
+    for await (const line of followLines(path, { last: 1, signal: controller.signal, intervalMs: 10 })) seen.push(line);
+  })();
+  const until = async (/** @type {number} */ n) => {
+    for (let i = 0; i < 500 && seen.length < n; i++) await new Promise((r) => setTimeout(r, 10));
+  };
+  await new Promise((r) => setTimeout(r, 30));
+  // The file appears after the follow started: all of it is new, not only its last line.
+  writeFileSync(path, 'one\ntwo\nthr');
+  await until(2);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(seen, ['one', 'two']);
+  appendFileSync(path, 'ee\nfour, no newline');
+  controller.abort();
+  await loop;
+  assert.deepEqual(seen, ['one', 'two', 'three', 'four, no newline']);
 });

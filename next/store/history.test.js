@@ -11,7 +11,7 @@ import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { itemCommands, itemHistory, itemLogs, readHistory, statusTimeline } from './history.js';
+import { historyLineFaults, itemCommands, itemHistory, itemLogs, readHistory, statusTimeline } from './history.js';
 import { existingItem } from './items.js';
 import { storeWrite } from './write.js';
 
@@ -140,13 +140,11 @@ test('itemCommands_checks_items_shape_at_history_boundary: a malformed line is a
   mkdirSync(root, { recursive: true });
   const file = join(root, '2026-11-13.jsonl');
   const { id: _id, ...noId } = historyLine();
-  // Each bad second line, and the rule and path of its fault.
+  // Each bad second line, and the rule and path of its fault. A line that is not JSON is skipped, not an error.
   const cases = [
-    ['not json', 'json', ''],
     ['[1]', 'type', ''],
     ['"text"', 'type', ''],
     ['null', 'type', ''],
-    ['', 'json', ''],
     [historyLine({ items: 'S-1' }), 'type', '/items'],
     [historyLine({ items: 12 }), 'type', '/items'],
     [historyLine({ items: { x: 1 } }), 'type', '/items'],
@@ -179,17 +177,128 @@ test('itemCommands_checks_items_shape_at_history_boundary: a malformed line is a
   }
 });
 
+test('readHistory_skips_torn_line: the lines around a torn line come back, and stderr names the file and the count', (t) => {
+  const backlogDir = mkTempDir('bl-history-');
+  const root = join(backlogDir, '.bl', 'history');
+  mkdirSync(root, { recursive: true });
+  const ids = ['2026-11-13T00:00:00.000Z-7-00', '2026-11-13T00:00:00.001Z-7-00', '2026-11-13T00:00:00.002Z-7-00'];
+  const [first, torn, last] = ids.map((id) => JSON.stringify(historyLine({ id })));
+  const file = join(root, '2026-11-13.jsonl');
+  const clean = join(root, '2026-11-14.jsonl');
+  // A torn append, and the next append joined to it, between two whole lines; then a second torn line.
+  writeFileSync(file, `${first}\n${torn.slice(0, 20)}${last}\n${last}\n{"id"\n`);
+  writeFileSync(clean, `${JSON.stringify(historyLine({ id: '2026-11-14T00:00:00.000Z-7-00' }))}\n`);
+  const stderr = [];
+  t.mock.method(process.stderr, 'write', (text) => (stderr.push(String(text)), true));
+  assert.deepEqual(
+    readHistory(backlogDir).map((l) => l.id),
+    [ids[0], ids[2], '2026-11-14T00:00:00.000Z-7-00'],
+  );
+  assert.deepEqual(stderr, [`bl: ${file}: skipped 2 lines that are not JSON\n`]);
+  // A history with no torn line writes nothing on stderr.
+  writeFileSync(file, `${first}\n`);
+  stderr.length = 0;
+  assert.equal(readHistory(backlogDir).length, 2);
+  assert.deepEqual(stderr, []);
+  // A line that is JSON and fails the schema is still an error, also next to a torn line.
+  writeFileSync(file, `${torn.slice(0, 20)}\n${JSON.stringify(historyLine({ ms: -1 }))}\n`);
+  assert.throws(
+    () => readHistory(backlogDir),
+    (/** @type {Error} */ e) => e.message.startsWith(`${file} line 2: minimum at /ms`),
+  );
+});
+
 test('readHistory reads the lines that recorded writes', () => {
   const backlogDir = mkTempDir('bl-history-');
-  const recorder = { backlogDir, keepDays: 14, bl: ['bl', 'run', 'F-1'] };
+  const recorder = { backlogDir, keepDays: 14, bl: ['bl', 'run', 'F-1'], check: historyLineFaults };
   withRecorder(recorder, () =>
     recordingFor(['S-9'], () => recorded(['git', 'add', 'x'], '/repo', () => ({ pid: 1, status: 0, signal: null }))),
   );
-  const [line] = readHistory(backlogDir);
+  const [start, line, ...rest] = readHistory(backlogDir);
+  assert.deepEqual(rest, []);
+  assert.deepEqual(
+    { ...start, at: undefined, id: undefined },
+    { kind: 'command_start', at: undefined, id: undefined, cwd: '/repo', argv: ['git', 'add', 'x'] },
+  );
+  assert.equal(start.id, line.id);
   assert.deepEqual(
     { ...line, id: undefined, ms: undefined },
     { ...historyLine({ bl: recorder.bl, argv: ['git', 'add', 'x'], items: ['S-9'] }), id: undefined, ms: undefined },
   );
+});
+
+const RUN = '2026-11-13T00:00:00.000Z-7-00';
+const AT = '2026-11-13T00:00:01.000Z';
+const IN_BOX = { run: RUN, item: 'S-1', box: 'merge_unit/merge' };
+
+/** A good record of each kind of F-225 D9, and a bad one with the rule and path of its first fault. */
+const KINDS = [
+  [{ kind: 'run_start', at: AT, run: RUN, item: 'S-1' }, { item: undefined }, 'required', ''],
+  [{ kind: 'box_start', at: AT, ...IN_BOX }, { box: '' }, 'minLength', '/box'],
+  [
+    { kind: 'box_end', at: AT, ...IN_BOX, outcome: 'crash', ms: 4, note: 'boom' },
+    { outcome: 'done' },
+    'enum',
+    '/outcome',
+  ],
+  [{ kind: 'box_end', at: AT, ...IN_BOX, outcome: 'success', ms: 0 }, { ms: undefined }, 'required', ''],
+  [{ kind: 'command_start', at: AT, id: RUN, cwd: '/repo', argv: ['git', 'push'] }, { argv: [] }, 'minItems', '/argv'],
+  [
+    { kind: 'command_start', at: AT, id: RUN, cwd: '/repo', argv: ['git', 'push'], ...IN_BOX },
+    { box: undefined },
+    'dependentRequired',
+    '',
+  ],
+  [{ kind: 'message', at: AT, ...IN_BOX, text: 'bl: pushed' }, { at: 'yesterday' }, 'format', '/at'],
+  [{ kind: 'child_start', at: AT, ...IN_BOX, child: 'S-2' }, { child: 2 }, 'type', '/child'],
+  [
+    {
+      kind: 'child_end',
+      at: AT,
+      ...IN_BOX,
+      child: 'S-2',
+      status: 'implemented',
+      run_state: 'idle',
+      exit: null,
+      signal: 'SIGTERM',
+    },
+    { signal: undefined },
+    'required',
+    '',
+  ],
+  [{ kind: 'run_start', at: AT, run: RUN, item: 'S-1' }, { kind: 'run_started' }, 'enum', '/kind'],
+  [{ kind: 'run_start', at: AT, run: RUN, item: 'S-1' }, { exit: 0 }, 'additionalProperties', ''],
+];
+
+test('readHistory takes a good line of each kind and a line with no kind; a bad one is a fault that names the file and the line', () => {
+  const backlogDir = mkTempDir('bl-history-');
+  const root = join(backlogDir, '.bl', 'history');
+  mkdirSync(root, { recursive: true });
+  const file = join(root, '2026-11-13.jsonl');
+  const goods = [historyLine(), ...KINDS.map(([good]) => good)];
+  writeFileSync(file, goods.map((good) => `${JSON.stringify(good)}\n`).join(''));
+  assert.deepEqual(readHistory(backlogDir), goods);
+  for (const [good, change, rule, path] of KINDS) {
+    const bad = JSON.parse(JSON.stringify({ ...good, ...change }));
+    writeFileSync(file, `${JSON.stringify(good)}\n${JSON.stringify(bad)}\n`);
+    assert.throws(
+      () => readHistory(backlogDir),
+      (/** @type {Error} */ e) =>
+        e.message.startsWith(`${file} line 2: ${rule}${path ? ` at ${path}` : ''}`) && !e.message.includes('line 1'),
+      JSON.stringify(bad),
+    );
+  }
+});
+
+test('itemCommands leaves out the records with a kind', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  const root = join(ctx.backlogDir, '.bl', 'history');
+  mkdirSync(root, { recursive: true });
+  const end = historyLine({ id: RUN, items: ['S-1'] });
+  const records = KINDS.map(([good]) => good);
+  writeFileSync(join(root, '2026-11-13.jsonl'), [...records, end].map((r) => `${JSON.stringify(r)}\n`).join(''));
+  assert.deepEqual(itemCommands(ctx, items(ctx, ['S-1'])).get('S-1'), [end]);
 });
 
 test('a commit that changes two items is listed for each, with the status in each own state.json and its at in UTC', async () => {

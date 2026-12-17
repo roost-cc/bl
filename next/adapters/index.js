@@ -83,8 +83,19 @@ import { replay } from './replay.js';
  * @property {string} unit  the item's id, as in `AgentRun`
  */
 /**
- * @typedef {{ kind: 'text', at: string, text: string } | { kind: 'tool', at: string, tool: string, summary: string }}
- *   FollowEvent  a message or a tool call of a session; `text` and `summary` are on one line (`oneLine`)
+ * @typedef {{ kind: 'text', at: string, text: string }
+ *   | { kind: 'tool', at: string, tool: string, summary: string, call?: string }
+ *   | { kind: 'result', at: string, result: { call: string, tool: string, summary: string, text: string } }}
+ *   FollowEvent  a message, a tool call or a tool call's result of a session (F-225 D10). `text` and
+ *   `summary` are on one line (`oneLine`); a result's `text` is whole. With `results`, a `tool`
+ *   event carries its call's id as `call`, and a `result` names its call by its id, tool and summary
+ */
+/**
+ * @typedef {object} FollowOptions  how `follow` reads a session
+ * @property {boolean} [fromStart]  every event, not the last `FOLLOW_LAST`
+ * @property {AbortSignal} [signal]  ends the follow
+ * @property {number} [intervalMs]  how often the follow reads again
+ * @property {boolean} [results]  also the result of each tool call (`bl watch -v`, F-225 Decision A6)
  */
 /**
  * @typedef {object} Adapter
@@ -100,10 +111,11 @@ import { replay } from './replay.js';
  *   the CLI-neutral pattern that would allow a denied tool call of the denial log, or `null`
  *   when the line holds no tool call that a pattern can allow; `groups` holds the two-word
  *   commands. Only the adapters that give `Ended.denials` have it (F-157 D4)
- * @property {(session: FollowedSession, opts: { fromStart?: boolean, signal?: AbortSignal, intervalMs?: number })
- *   => AsyncIterable<FollowEvent>} follow  the messages and tool calls of `session`: the last
- *   `FOLLOW_LAST`, or every one with `fromStart`, then each one that comes later, until `signal`
- *   aborts (`followJsonl`, F-157 D5). An adapter with nothing to read gives nothing
+ * @property {(session: FollowedSession, opts: FollowOptions) => AsyncIterable<FollowEvent>} follow  the
+ *   messages and tool calls of `session`, and with `results` their results: the last `FOLLOW_LAST`, or
+ *   every one with `fromStart`, then each one that comes later, until `signal` aborts (`followJsonl`,
+ *   F-157 D5). Without `results`, it gives no `result` and no `call`. An adapter with nothing to read
+ *   gives nothing
  */
 
 /** @type {Readonly<Record<string, Adapter>>} Each built adapter, by its name in a profile. */

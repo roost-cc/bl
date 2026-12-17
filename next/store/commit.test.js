@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from 'module';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { withRecorder } from '../lib/command-history.js';
+import { historyLineFaults } from './history.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git, gitBefore, gitUnknownUpdate, initRepo, REAL_GIT } from '../test/helpers/git.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
@@ -776,7 +777,7 @@ test('commitPaths_restores_state_after_recording_failure', async (t) => {
     [0, 1].map((n) =>
       join(root, '.bl', 'history', `${new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)}.jsonl`),
     );
-  const recorder = (root) => ({ backlogDir: root, keepDays: 14, bl: ['bl'] });
+  const recorder = (root) => ({ backlogDir: root, keepDays: 14, bl: ['bl'], check: historyLineFaults });
   /**
    * Make the open of the `n`th kept stdout file throw. The recorded git children of a commit are, in
    * order: 1 the read-tree, 2 the add, 3 the update-ref, 4 the reset.
@@ -900,7 +901,7 @@ test('commitPaths_post_commit_output_failure_keeps_head_and_index_consistent', a
       writeFileSync(join(root, 'a.md'), 'a2\n');
       const head = git(root, 'rev-parse', 'HEAD');
       failReadBack(n);
-      const commit = withRecorder({ backlogDir: root, keepDays: 14, bl: ['bl'] }, () =>
+      const commit = withRecorder({ backlogDir: root, keepDays: 14, bl: ['bl'], check: historyLineFaults }, () =>
         commitPaths(root, ['a.md'], 'm', []),
       );
       if (commits) {

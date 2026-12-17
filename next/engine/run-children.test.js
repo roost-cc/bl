@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { dirname, join } from 'path';
-import { itemHolder, itemLockPath } from '../lib/lock.js';
+import { itemHolder, itemLockPath, LOCK_FILE } from '../lib/lock.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { existingItem } from '../store/items.js';
 import { record } from '../store/record.js';
@@ -18,6 +18,7 @@ import { faultLines, build, buildLoaded, TASK_SUPERSEDE } from '../test/helpers/
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
 import { holdLock, holdLockInChild } from '../test/helpers/hold-lock.js';
+import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { BL_CHILD_STEPS } from '../test/helpers/utop-process-steps.js';
 import { blNextEnv, utopBacklog } from '../test/helpers/utop-backlog.js';
@@ -27,6 +28,7 @@ import { STEPS } from './flow-set.js';
 import { recordOutcome } from './outcome.js';
 import { runChildrenFaults } from './run-children.js';
 import { runFlow } from './runner.js';
+import { watchItem } from './watch.js';
 
 /** The child program: bl-child with the catalogue `BL_CHILD_STEPS`. */
 const CHILD = join(import.meta.dirname, '..', 'test', 'helpers', 'bl-child-utop-steps.js');
@@ -506,4 +508,166 @@ test('a run_children box without pick, or with parallel: 0, fails the load of th
       `${key}: ${lines.join('\n')}`,
     );
   }
+});
+
+// ---- the child records in the command history (F-225 D7, D9, Decision A4) ----
+
+/**
+ * The parent's records of its child runs, and the start records of the `bl-child` commands, from
+ * the history records `records`.
+ * @param {any[]} records
+ */
+function childRecords(records) {
+  return {
+    children: records.filter(({ kind }) => kind === 'child_start' || kind === 'child_end'),
+    blChild: records.filter(({ kind, argv }) => kind === 'command_start' && argv.includes('F-1')),
+  };
+}
+
+/** The box of the parent's run, as its child records name it. */
+const inBox = (/** @type {any[]} */ records, /** @type {string} */ box) => {
+  const run = records.find(({ kind }) => kind === 'run_start')?.run;
+  return { run, item: 'F-1', box };
+};
+
+test('each child that run_children starts gives a child_start before its process and a child_end with its status, run state and exit; the bl-child command names no box', async () => {
+  const story = { type: 'story', state: { status: 'implemented', run: 'idle' } };
+  const { ctx, ids } = await backlog([story, story]);
+  const { result, records } = await recording(() => runParent(ctx, 'close_three'));
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  const { children, blChild } = childRecords(records);
+  const box = inBox(records, 'close_three');
+  for (const id of ids) {
+    const own = children.filter(({ child }) => child === id).map(({ at: _, ...rest }) => rest);
+    assert.deepEqual(
+      own,
+      [
+        { kind: 'child_start', ...box, child: id },
+        { kind: 'child_end', ...box, child: id, status: 'done', run_state: 'idle', exit: 0, signal: null },
+      ],
+      id,
+    );
+    // The child_start comes before the start record of its process.
+    const start = records.findIndex(({ kind, child }) => kind === 'child_start' && child === id);
+    const command = records.findIndex(({ kind, argv }) => kind === 'command_start' && argv.includes(id));
+    assert.ok(start >= 0 && start < command, `${id}: child_start before the bl-child command`);
+  }
+  assert.equal(blChild.length, ids.length);
+  for (const command of blChild) assert.equal(command.box, undefined, 'the bl-child command names no box');
+});
+
+test('a child whose process could not start has a child_end', async () => {
+  const { ctx, ids } = await backlog([{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
+  const execPath = process.execPath;
+  // run_children starts each child with process.execPath: a missing program cannot start.
+  process.execPath = join(mkTempDir('bl-run-children-'), 'no-node');
+  /** @type {any} */
+  let got;
+  try {
+    got = await recording(() => runParent(ctx, 'crash_tasks'));
+  } finally {
+    process.execPath = execPath;
+  }
+  assert.deepEqual(got.result, { ended: 'stop', status: 'in_progress', outcome: 'failure' });
+  const { children } = childRecords(got.records);
+  assert.deepEqual(
+    children.map(({ kind, child, status, run_state }) => ({ kind, child, status, run_state })),
+    [
+      { kind: 'child_start', child: ids[0], status: undefined, run_state: undefined },
+      { kind: 'child_end', child: ids[0], status: 'draft', run_state: 'idle' },
+    ],
+  );
+  const end = children[1];
+  assert.ok(end.exit !== 0, `a process that could not start does not exit 0: ${JSON.stringify(end)}`);
+});
+
+test('a child whose process the step stops, because the step throws, has a child_end', async () => {
+  const { ctx, ids } = await backlog([{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
+  const [id] = ids;
+  let fail = false;
+  const file = ctx.config.file.bind(ctx.config);
+  // Once the child waits, the next read of the step's childStates throws.
+  const config = {
+    ...ctx.config,
+    file: (/** @type {any[]} */ ...args) => {
+      if (fail && new Error().stack?.includes('childStates')) throw new Error('the backlog cannot be read');
+      return file(...args);
+    },
+  };
+  const got = recording(() => runParent({ ...ctx, config }, 'hold_one').catch((/** @type {Error} */ e) => e));
+  await waiting(ctx, id, 'hold');
+  fail = true;
+  // A backlog commit, under the backlog lock that every writer takes, wakes the waiting step.
+  const backlogLock = await waitUntil(() => {
+    try {
+      return holdLock(join(ctx.backlogDir, LOCK_FILE));
+    } catch {
+      return undefined;
+    }
+  }, 'the backlog lock');
+  try {
+    git(ctx.backlogDir, 'commit', '--allow-empty', '-q', '-m', 'chore: wake');
+  } finally {
+    backlogLock.release();
+  }
+  const { result, records } = await got;
+  assert.match(String(result), /the backlog cannot be read/);
+  const { children } = childRecords(records);
+  assert.deepEqual(
+    children.map(({ kind, child }) => ({ kind, child })),
+    [
+      { kind: 'child_start', child: id },
+      { kind: 'child_end', child: id },
+    ],
+  );
+  // The child was stopped at its wait box, which a stopped process keeps (D-50).
+  const { status, run_state, exit, signal } = children[1];
+  assert.deepEqual({ status, run_state }, { status: 'draft', run_state: 'waiting: hold' });
+  assert.ok(exit !== 0 || signal !== null, `the stopped process did not exit 0: ${exit} ${signal}`);
+  assert.equal(itemHolder(ctx.backlogDir, id), null);
+});
+
+test('bl watch <child> gives the child its own boxes while the parent runs it through the real bl-child', async () => {
+  const { ctx, ids } = await backlog([{ type: 'task', state: { status: 'draft', run: 'idle' } }]);
+  const [id] = ids;
+  const got = recording(() => runParent(ctx, 'linger_tasks'));
+  await waiting(ctx, id, 'linger');
+  /** @type {any[]} */
+  const seen = [];
+  const watch = (async () => {
+    for await (const r of watchItem(/** @type {any} */ (ctx), id, { fromStart: true, pollMs: 20 })) {
+      const { at: _, ...rest } = /** @type {any} */ (r);
+      seen.push(rest);
+    }
+  })();
+  await waitUntil(() => (seen.length >= 3 ? true : undefined), 'the child records');
+  await outcome(ctx, id, 'linger');
+  const { records } = await got;
+  await watch;
+  assert.deepEqual(seen.slice(0, 3), [
+    { kind: 'box_start', level: 1, entered: 'mark' },
+    { kind: 'box_end', level: 1, left: 'mark', outcome: 'success', ms: seen[1].ms, took: seen[1].took },
+    { kind: 'held', level: 1, held: 'waiting: linger' },
+  ]);
+  assert.equal(seen.at(-1).kind, 'end');
+  assert.deepEqual(
+    childRecords(records).children.map(({ kind, child }) => ({ kind, child })),
+    [
+      { kind: 'child_start', child: id },
+      { kind: 'child_end', child: id },
+    ],
+  );
+});
+
+test('a child that another process started gives no child record', async () => {
+  const { ctx, ids } = await backlog([
+    { type: 'task', state: { status: 'draft', run: 'active: crash', host: hostname() } },
+  ]);
+  const holder = await holdLockInChild(itemLockPath(ctx.backlogDir, ids[0]));
+  const got = recording(() => runParent(ctx, 'crash_tasks'));
+  await waitUntil(() => (record(ctx, 'F-1').run === 'active: crash_tasks' ? true : undefined), 'F-1 active');
+  await holder.kill();
+  const { result, records } = await got;
+  assert.deepEqual(result, { ended: 'stop', status: 'in_progress', outcome: 'failure' });
+  assert.deepEqual(childRecords(records), { children: [], blChild: [] });
 });

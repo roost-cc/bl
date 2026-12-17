@@ -33,6 +33,7 @@
 import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';
 import { SIGKILL_AFTER_MS, describeExit, runChild, runLongChild } from './child.js';
+import { outsideBox } from './command-history.js';
 
 /** The `systemd-run` flags of the probe and of every scoped command. */
 const SCOPE_FLAGS = ['--user', '--scope', '--quiet', '--collect', '--expand-environment=no'];
@@ -290,11 +291,18 @@ export function scopeProcesses(unit) {
  * output }` with why. A scope whose last process exited between the listing
  * and the stop is gone, and `systemctl stop` fails with "not loaded": that is
  * a success, not a reason to escalate. A check after the stop that cannot
- * answer is a failure, whatever the stop returned.
+ * answer is a failure, whatever the stop returned. The stop is `bl`'s own
+ * cleanup, so its command names no box, also in a step (`outsideBox`, F-225
+ * Decision A2).
  *
  * @returns {{ ok: boolean, output?: string }}
  */
 export function stopScope(unit) {
+  return outsideBox(() => stopped(unit));
+}
+
+/** The stop of `stopScope`, which runs it outside any box. */
+function stopped(unit) {
   const r = systemctl(['stop', `${unit}.scope`], 60_000);
   const stopFailed = r.error || r.status !== 0;
   let active;

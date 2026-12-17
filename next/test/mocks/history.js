@@ -2,11 +2,13 @@
 // command history of that commit, with --commands.
 import { withRecorder } from '../../lib/command-history.js';
 import { createItems, engineBacklog } from '../helpers/engine-backlog.js';
+import { historyLineFaults } from '../../store/history.js';
 import { storeWrite } from '../../store/write.js';
 
 const ctx = engineBacklog();
 const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
-await withRecorder({ backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'refine', id] }, () =>
+const recorder = { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'refine', id], check: historyLineFaults };
+await withRecorder(recorder, () =>
   storeWrite(ctx, { message: 'refine: write', trailers: ['Bl-Flow: story'] }, (w) =>
     w.state(id, { status: 'in_review', run: 'idle' }),
   ),

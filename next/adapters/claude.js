@@ -18,7 +18,8 @@
  * - `suggest` gives the CLI-neutral pattern that would allow a logged denial,
  *   for `bl allow` (`claudeSuggest`, F-157 D4).
  * - `follow` reads a session's messages and tool calls from its transcript,
- *   for `watch` (`claudeFollow`, F-157 D5).
+ *   and with `results` each call's result, for `watch` (`claudeFollow`,
+ *   F-157 D5; F-225 Decision A6).
  */
 
 import { existsSync, readFileSync } from 'fs';
@@ -72,42 +73,94 @@ export function transcriptPath(env, cwd, id) {
 const SUMMARY_FIELDS = ['description', 'command', 'file_path', 'pattern', 'path'];
 
 /**
- * The events one transcript record holds (carried from
- * `claudeTranscriptEvents` in `src/agents/claude.js`; F-157 D5): a text block
- * of an assistant message is a `text` event, a `tool_use` block a `tool`
- * event, each on one line (`oneLine`). Thinking blocks, tool results (user
- * records), a subagent's records (`isSidechain`) and every other record type
- * hold none. `at` is the record's `timestamp`.
- * @param {any} record
- * @returns {object[]}
+ * The text of a `tool_result` block's `content`, whole: a text, or a list of
+ * parts whose text parts give their text and every other part its type in
+ * brackets, such as `[image]`, each on a line of its own (F-225 Decision A6).
+ * A field that is not a text counts as none: `unknown` for a type.
+ * @param {unknown} content
  */
-export function claudeTranscriptEvents(record) {
-  if (record?.type !== 'assistant' || record.isSidechain === true) return [];
-  const content = record.message?.content;
-  if (!Array.isArray(content)) return [];
-  const at = typeof record.timestamp === 'string' ? record.timestamp : undefined;
-  const events = [];
-  for (const block of content) {
-    if (block?.type === 'text' && oneLine(block.text)) {
-      events.push({ kind: 'text', at, text: oneLine(block.text) });
-    } else if (block?.type === 'tool_use') {
-      const input = block.input && typeof block.input === 'object' ? block.input : {};
-      const field = SUMMARY_FIELDS.find((k) => oneLine(input[k]));
-      events.push({ kind: 'tool', at, tool: oneLine(block.name), summary: field ? oneLine(input[field]) : '' });
+function resultText(content) {
+  if (!Array.isArray(content)) return textOf(content);
+  return content
+    .map((part) => (part?.type === 'text' ? textOf(part.text) : `[${textOf(part?.type) || 'unknown'}]`))
+    .join('\n');
+}
+
+/**
+ * `value` when it is a text, else `''`: a field of a transcript record, which another program
+ * wrote, is read without a conversion that could throw.
+ * @param {unknown} value
+ */
+const textOf = (value) => (typeof value === 'string' ? value : '');
+
+/**
+ * A reader of a transcript (carried from `claudeTranscriptEvents` in
+ * `src/agents/claude.js`; F-157 D5): a function that gives the events one
+ * transcript record holds. A text block of an assistant message is a `text`
+ * event, a `tool_use` block a `tool` event, each on one line (`oneLine`).
+ * Thinking blocks, a subagent's records (`isSidechain`) and every other record
+ * type hold none. `at` is the record's `timestamp`.
+ *
+ * With `results` (F-225 D10, Decisions A6 and A12), each `tool` event carries
+ * its call's id as `call`, and each `tool_result` block of a user record is a
+ * `result` event with the whole text of the result (`resultText`) and the id,
+ * tool and summary of its call. The reader keeps the tool and summary of each
+ * call by its id, so each stream gets a reader of its own. A result whose call
+ * it did not see, or whose id is empty, has an empty tool and summary. Without `results`, tool
+ * results hold none. A call id that is not a text is empty, and an empty
+ * `timestamp` counts as none, so the follow gives the time it read the record.
+ * @param {{ results?: boolean }} [opts]
+ * @returns {(record: any) => object[]}
+ */
+export function claudeTranscriptEvents({ results = false } = {}) {
+  /** @type {Map<string, { tool: string, summary: string }>} each call's tool and summary, by the call's id */
+  const calls = new Map();
+  return (record) => {
+    if (record?.isSidechain === true) return [];
+    const content = record?.message?.content;
+    if (!Array.isArray(content)) return [];
+    const at = textOf(record.timestamp) || undefined;
+    const events = [];
+    if (record.type === 'user' && results) {
+      for (const block of content) {
+        if (block?.type !== 'tool_result') continue;
+        const call = textOf(block.tool_use_id);
+        const { tool, summary } = (call !== '' && calls.get(call)) || { tool: '', summary: '' };
+        events.push({ kind: 'result', at, result: { call, tool, summary, text: resultText(block.content) } });
+      }
     }
-  }
-  return events;
+    if (record.type !== 'assistant') return events;
+    for (const block of content) {
+      if (block?.type === 'text' && oneLine(block.text)) {
+        events.push({ kind: 'text', at, text: oneLine(block.text) });
+      } else if (block?.type === 'tool_use') {
+        const input = block.input && typeof block.input === 'object' ? block.input : {};
+        const field = SUMMARY_FIELDS.find((k) => oneLine(input[k]));
+        const tool = { tool: oneLine(block.name), summary: field ? oneLine(input[field]) : '' };
+        if (!results) {
+          events.push({ kind: 'tool', at, ...tool });
+          continue;
+        }
+        const call = textOf(block.id);
+        if (call !== '') calls.set(call, tool);
+        events.push({ kind: 'tool', at, ...tool, call });
+      }
+    }
+    return events;
+  };
 }
 
 /**
  * The messages and tool calls of the session `id`, from its transcript
- * (`transcriptPath` under the profile's environment and `cwd`). `local`
+ * (`transcriptPath` under the profile's environment and `cwd`), and with
+ * `results` the result of each call (`claudeTranscriptEvents`). `local`
  * follows its sessions with it too.
  * @param {import('./index.js').FollowedSession} session
- * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} opts
+ * @param {import('./index.js').FollowOptions} opts
  */
-export function claudeFollow({ profile, id, cwd }, opts) {
-  return followJsonl(transcriptPath(profileCommand([], profile).env, cwd, id), claudeTranscriptEvents, opts);
+export function claudeFollow({ profile, id, cwd }, { results, ...opts }) {
+  const path = transcriptPath(profileCommand([], profile).env, cwd, id);
+  return followJsonl(path, claudeTranscriptEvents({ results }), opts);
 }
 
 /**

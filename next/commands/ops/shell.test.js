@@ -6,7 +6,7 @@ import { existsSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { blNextOn, utopBacklog } from '../../test/helpers/utop-backlog.js';
-import { readHistory } from '../../store/history.js';
+import { commandLines } from '../../store/history.js';
 import { SHELL } from '../terminal.js';
 
 /** A uTop backlog whose `top` line runs `program` through the `shell` op, and more `commands`. */
@@ -23,7 +23,7 @@ test('bl-next top gives every word to the program, options too, prints nothing i
   const none = await blNextOn(ctx, ['top']);
   assert.deepEqual([none.status, none.stdout, none.stderr], [3, 'top\n', '']);
   assert.deepEqual(
-    readHistory(ctx.backlogDir).filter(({ argv }) => argv[0] === SHELL),
+    commandLines(ctx.backlogDir).filter(({ argv }) => argv[0] === SHELL),
     [],
     'the program is not in the command history',
   );

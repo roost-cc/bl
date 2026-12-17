@@ -67,14 +67,14 @@
  * killed (F-124 D6).
  *
  * **Every child is recorded (F-175 D3).** Each entry point starts its child
- * through `recorded` (`command-history.js`), which writes one line of the
- * command history and keeps the child's captured output in the history's
- * files (the `keep` option of `child-stdio.js`). The line's `argv` is the
- * argv that starts the child; a command line is `['sh', '-c', <line>]`. A
- * wrapper that execs the requested child (`systemd-run --scope`,
+ * through `recorded` (`command-history.js`), which writes a start record and
+ * an end line to the command history and keeps the child's captured output in
+ * the history's files (the `keep` option of `child-stdio.js`). Their `argv`
+ * is the argv that starts the child; a command line is `['sh', '-c', <line>]`.
+ * A wrapper that execs the requested child (`systemd-run --scope`,
  * `process-scope.js`) passes `opts.recordArgv`, the requested child's argv,
- * and the line records that instead. The line is written before `settle` raises an interrupt, so a child that
- * Ctrl+C ends has its line. Outside the recorder (`withRecorder`), nothing
+ * and the records hold that instead. The end line is written before `settle`
+ * raises an interrupt, so a child that Ctrl+C ends has its end line. Outside the recorder (`withRecorder`), nothing
  * is recorded.
  *
  * `opts.record` (default `true`) chooses, and the entry point removes it

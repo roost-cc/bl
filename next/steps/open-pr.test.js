@@ -15,6 +15,7 @@ import { storeWrite } from '../store/write.js';
 import { withEnv } from '../test/helpers/env.js';
 import { commitFile, git, gitBefore } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { boxMessages } from '../test/helpers/recording.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { STEPS } from './index.js';
@@ -485,4 +486,20 @@ test('open_pr prints the gh credential helper advisory before its first push', a
     chunks.join(''),
     /^GitHub CLI credential helper detected:\n {2}- credential\.helper: !gh auth git-credential\n/m,
   );
+});
+
+test('open_pr reports the change of each repo that it pushed, and each repo with no commits to push (F-225 D12)', async () => {
+  const b = await forgeBacklog(['api', 'web']);
+  commitFile(b.worktree('web'), 'b', 'b\n', 'b');
+  const opened = await boxMessages(() => runOpenPr(b));
+  assert.equal(opened.result.result, 'success');
+  assert.deepEqual(opened.messages, ['api: no commits to push', 'web: change #7 https://forge/web/7']);
+
+  // A hook that refuses gives no message for its repo.
+  const refused = await forgeBacklog();
+  commitFile(refused.worktree('web'), 'b', 'b\n', 'b');
+  writeFileSync(join(refused.root, 'refuse'), '');
+  const failed = await boxMessages(() => stderrOfAsync(() => runOpenPr(refused)));
+  assert.deepEqual(failed.result.value.result, { outcome: 'failure', note: 'web: the pre-push hook exited 1' });
+  assert.deepEqual(failed.messages, []);
 });
