@@ -23,11 +23,17 @@
  * `initial` content. The op strips no HTML comments (D-759).
  *
  * The one store write makes the item at its type's `initial` status
- * (`statusesOf`, F-191 D1), with a `created` entry by `operator` that holds
- * `found_by` (D-118, D-617), then sets the body's sections, then attaches
- * each parent (`attachEdge`, F-190 D1). Any check that fails refuses the whole
- * write, so no id is used and no file is left. Each `--parent` and
- * `--found-by` id must name an item: the edge helpers trust their ids.
+ * (`statusesOf`, F-191 D1), with a `created` entry that holds `found_by`
+ * (D-118, D-617), then sets the body's sections, then attaches each parent
+ * (`attachEdge`, F-190 D1). Any check that fails refuses the whole write, so
+ * no id is used and no file is left. Each `--parent` and `--found-by` id must
+ * name an item: the edge helpers trust their ids.
+ *
+ * The `created` entry's `by` is `operator`, with no `box`. In an agent session
+ * of an item, `BL_ITEM` and `BL_BOX` (`agentEnv`, S-2134) give the item's id as
+ * `by` and the session's box as `box`. The op takes the two only together, and
+ * `BL_ITEM` must name an item, so a log never names a session by half or names
+ * an id that is not there.
  */
 
 import { readFileSync } from 'fs';
@@ -184,7 +190,14 @@ export const newItem = {
       args.found_by === undefined ? undefined : existingItem(ctx, /** @type {string} */ (args.found_by)).id;
     const body = args.body_file === undefined ? [] : bodySections(/** @type {string} */ (args.body_file));
     // What an agent session made names the item and the box that the session works for (`agentEnv`, S-2134).
-    const { BL_ITEM: by = 'operator', BL_BOX: box } = process.env;
+    const { BL_ITEM: session, BL_BOX: box } = process.env;
+    if ((session === undefined) !== (box === undefined)) {
+      const [set, unset] = session === undefined ? ['BL_BOX', 'BL_ITEM'] : ['BL_ITEM', 'BL_BOX'];
+      throw new Error(
+        `${set} is set and ${unset} is not: an agent session of an item sets both, and no other bl new sets either`,
+      );
+    }
+    const by = session === undefined ? 'operator' : existingItem(ctx, session).id;
     const id = await storeWrite(ctx, { message: (made) => `${made}: new ${type} (bl new)` }, (w) => {
       const made = w.create(type, title, {
         state: { status: statusesOf(ctx, type).initial, run: 'idle' },
