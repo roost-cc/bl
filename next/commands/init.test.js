@@ -419,7 +419,7 @@ test('a relative URL in seeds.yaml and in base resolves against the file that ho
   );
 });
 
-test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA, an HTTP 404, a file: base of an HTTP seed and a base of another scheme each exit 1 and write nothing', async (t) => {
+test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA (also a path in .seed-base/), an HTTP 404, a file: base of an HTTP seed and a base of another scheme each exit 1 and write nothing', async (t) => {
   const { base, seedRoot, registry } = setup();
   const server = await serve(t, seedRoot);
   writeSeed(join(seedRoot, 'a'), { a: 'a\n' }, { base: '../b/' });
@@ -437,6 +437,10 @@ test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA, a
     { m: 'm\n', '.gitignore': 'x\n' },
     { seed: { files: ['m', '.gitignore'] } },
   );
+  // .seed-base/ is bl's: a file under it, its seed.yaml, and .seed-base itself as a file.
+  writeSeed(join(seedRoot, 'in-seed-base'), { a: 'a\n', '.seed-base/notes.md': 'n\n' });
+  writeSeed(join(seedRoot, 'seed-base-record'), { a: 'a\n', '.seed-base/seed.yaml': 'seed: forged\n' });
+  writeSeed(join(seedRoot, 'seed-base-file'), { a: 'a\n', '.seed-base': 'f\n' });
   writeSeed(join(seedRoot, 'file-base'), { m: 'm\n' }, { base: pathToFileURL(join(seedRoot, 'small')).href });
   writeSeed(join(seedRoot, 'ftp-base'), { m: 'm\n' }, { base: 'ftp://127.0.0.1/small/' });
   writeSeed(join(seedRoot, 'not-yaml'), { m: 'm\n' }, { seed: 'x' });
@@ -455,6 +459,9 @@ test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA, a
     { argv: at('absolute'), message: /seed.yaml: \/files\/0: pattern: / },
     { argv: at('lists-itself'), message: /seed.yaml: \/files\/1: not: / },
     { argv: at('lists-ignore'), message: /seed.yaml: \/files\/1: not: / },
+    { argv: at('in-seed-base'), message: /seed.yaml: \/files\/1: not: / },
+    { argv: at('seed-base-record'), message: /seed.yaml: \/files\/1: not: / },
+    { argv: at('seed-base-file'), message: /seed.yaml: \/files\/1: not: / },
     { argv: at('not-yaml'), message: /seed.yaml: / },
     {
       argv: new URL('nowhere/', server).href,

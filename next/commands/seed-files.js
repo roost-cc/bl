@@ -19,6 +19,7 @@
  * 3. A seed lists its ignore file as `gitignore`, because npm leaves a file named `.gitignore` out
  *    of a package, and the backlog gets it as `.gitignore` (`backlogPath`; F-226, Decision 10).
  *    Every other path is the same in the seed and the backlog, and a seed cannot list `.gitignore`.
+ *    Nor can it list `.seed-base` or a path under it, which only `writeSeedBase` writes.
  * 4. `writeInside` writes one file whole or not at all (`atomicWriteFile`). Every file and directory
  *    that it makes is inside the backlog: a symlink in the directory path of the file, or in
  *    `.bl/tmp`, is an error (`enter`). One limit stays: `atomicWriteFile` names its staging file by
@@ -88,6 +89,7 @@ export const SEED_SCHEMA = Object.freeze({
   description:
     'files are the paths to copy, relative to the seed directory: no leading /, no empty, . or .. segment, no \\. ' +
     `List the ignore file as ${SEED_IGNORE}: the backlog gets it as ${IGNORE}, which a seed cannot list. ` +
+    `Nor can a seed list ${SEED_BASE} or a path under it, which holds the seed that was applied. ` +
     'base is the URL of the seed that this one builds on, relative to this file.',
   type: 'object',
   required: ['files'],
@@ -97,7 +99,10 @@ export const SEED_SCHEMA = Object.freeze({
       minItems: 1,
       uniqueItems: true,
       // The one relative path rule, which an item type's `dir` uses too.
-      items: { ...ITEMS_SCHEMA.$defs.RelativePath, not: { enum: [SEED_FILE, IGNORE] } },
+      items: {
+        ...ITEMS_SCHEMA.$defs.RelativePath,
+        not: { anyOf: [{ enum: [SEED_FILE, IGNORE] }, { pattern: `^${RegExp.escape(SEED_BASE)}(/|$)` }] },
+      },
     },
     base: { type: 'string', minLength: 1 },
   },
