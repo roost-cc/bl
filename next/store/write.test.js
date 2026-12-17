@@ -12,6 +12,7 @@ import { fakeSsh } from '../test/helpers/fake-ssh.js';
 import { git, gitBefore, gitUnknownUpdate, initRepo, withOrigin } from '../test/helpers/git.js';
 import { recording } from '../test/helpers/recording.js';
 import { inBox } from '../lib/command-history.js';
+import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { LOCK_FILE } from '../lib/lock.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
@@ -281,6 +282,21 @@ test("inside a box, the commit and the push of a store write are bl's bookkeepin
   );
   assert.deepEqual(
     starts.filter((r) => 'box' in r || 'run' in r),
+    [],
+  );
+});
+
+test('inside a box, the wait of a store write for the backlog lock gives no progress message (F-225 D12)', async () => {
+  const ctx = backlog();
+  const box = { run: '2026-12-16T10:00:00.000Z-1-00', item: 'S-1', box: 'merge_unit/merge' };
+  const other = holdLock(join(ctx.backlogDir, LOCK_FILE));
+  setTimeout(other.release, 100);
+  const { chunks, value } = await stderrOfAsync(() =>
+    recording(() => inBox(box, () => storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')))),
+  );
+  assert.match(chunks.join(''), /Waiting for lock/, 'the write waited for the lock');
+  assert.deepEqual(
+    value.records.filter(({ kind }) => kind === 'message'),
     [],
   );
 });
