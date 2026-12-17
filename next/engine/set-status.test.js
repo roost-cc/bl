@@ -11,13 +11,15 @@ import { spawnSyncFiles } from '../lib/child-stdio.js';
 import { release, tryLockOnce } from '../lib/kernel-lock.js';
 import { ensureLockDir, itemLockPath } from '../lib/lock.js';
 import { STATE, readState } from '../store/item-json.js';
+import { attachEdge } from '../store/graphs.js';
 import { existingItem } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { now, storeWrite } from '../store/write.js';
-import { engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { BACKLOG_YAML, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { buildLoaded, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
+import { utopText } from '../test/helpers/utop-pattern.js';
 import { STEPS } from './flow-set.js';
 import { FlowCrash, runFlow } from './runner.js';
 import { setStatusFaults } from './set-status.js';
@@ -127,7 +129,7 @@ test('set_status changes the items that the named box created and the own childr
       { ...CREATED, items: { found_by: 'F-1' } }, // S-9, the same, and a child
       { ...CREATED, type: 'task' }, // T-1, a type that the box does not name
     ],
-    { children: ['S-2', 'S-9'] },
+    { args: { types: { story: WITH.types.story } }, children: ['S-2', 'S-9'] },
   );
   const base = git(ctx.backlogDir, 'rev-parse', 'HEAD');
   assert.equal((await refine(ctx)).status, 'refined');
@@ -512,6 +514,135 @@ test('an entry option that sets the with of a set_status box is checked as the f
   assert.equal((await refine(ctx, CATALOGUE, /** @type {any} */ ({ entry: 'refine', overrides }))).status, 'refined');
   assert.equal(status(ctx, 'S-1'), 'refined');
 });
+
+/** The uTop pattern's `backlog.yaml`. */
+const UTOP_BACKLOG = parse(utopText('backlog.yaml'));
+
+/** The item types of `unitBacklog`: the uTop pattern's work types, each with a flow in the uTop flow set. */
+const UNIT_TYPES = UTOP_BACKLOG.work_types;
+
+/** `types` without a type that `unitBacklog` does not define. */
+const ofUnitTypes = (/** @type {string[]} */ types) => types.filter((type) => UNIT_TYPES.includes(type));
+
+/**
+ * A backlog of the seed's flows whose id prefixes, work types, graph nodes and parent slots are the uTop
+ * pattern's, each cut to `UNIT_TYPES`, so that the tests run on the seed's containment rules.
+ */
+function unitBacklog() {
+  const seed = UTOP_BACKLOG;
+  const value = parse(BACKLOG_YAML);
+  value.id_prefixes = Object.fromEntries(
+    Object.entries(seed.id_prefixes).filter(([, type]) => UNIT_TYPES.includes(/** @type {string} */ (type))),
+  );
+  value.work_types = UNIT_TYPES;
+  value.graphs = value.graphs.map((/** @type {{ name: string }} */ graph) => ({
+    ...graph,
+    nodes: ofUnitTypes(seed.graphs.find((/** @type {{ name: string }} */ { name }) => name === graph.name).nodes),
+  }));
+  const item = (/** @type {string} */ type) => {
+    const { dir, parents } = parse(utopText(`config/items/${type}.yaml`));
+    const slots = parents
+      .map((/** @type {{ types: string[] }} */ slot) => ({ ...slot, types: ofUnitTypes(slot.types) }))
+      .filter((/** @type {{ types: string[] }} */ { types }) => types.length > 0);
+    return [
+      `config/items/${type}.yaml`,
+      `${stringify({ dir })}${itemStatusLines(/** @type {any} */ (type))}${stringify({ parents: slots })}`,
+    ];
+  };
+  return engineBacklog({}, undefined, CATALOGUE, {
+    'backlog.yaml': stringify(value),
+    ...Object.fromEntries(UNIT_TYPES.map(item)),
+  });
+}
+
+/**
+ * A `unitBacklog` with `unit`, an item of the type `type` at `status`, and these draft items: `migrate`, a
+ * task of the work unit `unit` that a session of another item created; `unrelated`, a task with no work
+ * unit; `other`, a story of no work unit; and, when `type` is not story, `byHand`, a task that the
+ * operator made under `inner`, a story of `unit`, so that `unit` is the work unit of `byHand` but not its
+ * parent.
+ */
+async function unitWithTasks(/** @type {string} */ type, /** @type {string} */ status) {
+  const ctx = unitBacklog();
+  /** @type {Record<string, string>} */
+  const ids = await storeWrite(ctx, { message: 'items' }, (w) => {
+    const made = {
+      migrate: w.create('task', 'Migrate', { state: IDLE, by: 'S-9', box: 'implement' }),
+      unrelated: w.create('task', 'Unrelated', { state: IDLE, by: 'operator' }),
+      other: w.create('story', 'Another unit', { state: IDLE, by: 'operator' }),
+      unit: w.create(type, 'The unit', { state: { status, run: 'idle' }, by: 'operator' }),
+    };
+    attachEdge(ctx, w, made.migrate, made.unit);
+    if (type === 'story') return made;
+    const inner = w.create('story', 'In the unit', { state: IDLE, by: 'operator' });
+    const byHand = w.create('task', 'By hand', { state: IDLE, by: 'operator' });
+    attachEdge(ctx, w, inner, made.unit);
+    attachEdge(ctx, w, byHand, inner);
+    return { ...made, inner, byHand };
+  });
+  return { ctx, ids };
+}
+
+/**
+ * The tasks that a session of `id` at `box` files, in one store write: one with no work unit, and two with
+ * `--found-by`, one with no work unit and one under `other`.
+ */
+const sessionTasks = (/** @type {any} */ ctx, /** @type {string} */ id, /** @type {string} */ box, other) =>
+  storeWrite(ctx, { message: 'tasks' }, (w) => {
+    const found = { state: IDLE, by: id, box, items: { found_by: id } };
+    const made = [
+      w.create('task', 'Planned', { state: IDLE, by: id, box }),
+      w.create('task', 'Found', found),
+      w.create('task', 'Found under another unit', found),
+    ];
+    attachEdge(ctx, w, made[2], /** @type {string} */ (other));
+    return made;
+  });
+
+const statuses = (/** @type {any} */ ctx, /** @type {string[]} */ ids) => ids.map((id) => status(ctx, id));
+
+for (const type of ['story', 'feature']) {
+  test(`the seed's ${type} flow: a successful refinement changes the tasks that it created, also with --found-by, and the own draft tasks`, async () => {
+    const { ctx, ids } = await unitWithTasks(type, 'draft');
+    const made = await sessionTasks(ctx, ids.unit, 'refine', ids.other);
+    await runFlow(ctx, { id: ids.unit, by: 'operator', entry: 'refine', catalogue: CATALOGUE, tty: null });
+    assert.deepEqual(statuses(ctx, [ids.migrate, ids.unrelated, ...made]), [
+      'refined',
+      'draft',
+      'refined',
+      'refined',
+      'refined',
+    ]);
+  });
+}
+
+for (const type of ['story', 'feature', 'batch']) {
+  test(`the seed's ${type} flow: the merge changes the draft tasks of the work unit at any depth before triage, and triage_resolution those that it created, also with --found-by`, async () => {
+    const { ctx, ids } = await unitWithTasks(type, 'ready_for_merge');
+    const ofUnit = ids.byHand === undefined ? [ids.migrate] : [ids.migrate, ids.byHand];
+    /** @type {Record<string, string[]>} */
+    const seen = {};
+    /** @type {string[]} */
+    let made = [];
+    const catalogue = {
+      ...CATALOGUE,
+      // A Deferred bullet is open after triage.
+      assert: { ...CATALOGUE.assert, run: async ({ box }) => (box === 'deferred_closed' ? 'failure' : 'success') },
+      agent: {
+        ...CATALOGUE.agent,
+        run: async (/** @type {any} */ step) => {
+          if (step.box === 'triage_resolution') made = await sessionTasks(ctx, step.id, step.box, ids.other);
+          seen[step.box] = statuses(ctx, [...ofUnit, ids.unrelated]);
+          return 'success';
+        },
+      },
+    };
+    await runFlow(ctx, { id: ids.unit, by: 'operator', entry: 'merge', catalogue, tty: null });
+    const before = [...ofUnit.map(() => 'refined'), 'draft'];
+    assert.deepEqual(seen, { triage: before, triage_resolution: before });
+    assert.deepEqual(statuses(ctx, [...ofUnit, ids.unrelated, ...made]), [...before, 'refined', 'refined', 'refined']);
+  });
+}
 
 test('setStatusFaults: each name of the with that does not exist, a box that runs no session and equal statuses are faults at the box', () => {
   // The feature flow's faults. The story flow's set_refined box runs the same defined step, so it has

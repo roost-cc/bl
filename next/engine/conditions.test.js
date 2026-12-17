@@ -10,7 +10,7 @@ import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'j
 import { itemLockPath } from '../lib/lock.js';
 import { ALLOWED_SIGNERS, sign as sshSign } from '../lib/ssh-signature.js';
 import { DOCUMENT } from '../store/document.js';
-import { itemDir } from '../store/items.js';
+import { itemDir, statusesOf } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
 import { signedText } from '../store/signatures.js';
@@ -29,7 +29,7 @@ const BOX = 'deliver/self_check/test_unit';
 
 /**
  * The backlog: F-1 holds the stories S-1 (done), S-2 (superseded) and S-3 (in_progress, active on
- * this host) and the task T-1 (draft); S-1 holds the task T-2 (done).
+ * this host) and the task T-1 (refined); S-1 holds the task T-2 (done).
  * @param {string} [config]  the backlog's config, as `engineBacklog` takes it
  */
 async function backlog(config) {
@@ -39,7 +39,7 @@ async function backlog(config) {
     { type: 'story', state: { status: 'done', run: 'idle' } },
     { type: 'story', state: { status: 'superseded', run: 'idle' } },
     { type: 'story', state: { status: 'in_progress', run: `active: ${BOX}`, host: hostname() } },
-    { type: 'task', state: { status: 'draft', run: 'idle' } },
+    { type: 'task', state: { status: 'refined', run: 'idle' } },
     { type: 'task', state: { status: 'done', run: 'idle' } },
   ]);
   await setGraph(ctx, 'containment', {
@@ -97,16 +97,24 @@ test('engineRecord and statusHas read closed and the properties from the item de
   const { task: _, ...flows } = base.flowSet.flows;
   const ctx = { ...base, flowSet: { ...base.flowSet, flows } };
   const read = recordReader(ctx);
-  // T-1 is draft, T-2 done; uTop's task definition gives ready to draft only.
-  const [draft, done] = ['T-1', 'T-2'].map(read);
+  // T-1 is refined, T-2 done; uTop's task definition gives ready to refined only.
+  const [refined, done] = ['T-1', 'T-2'].map(read);
   assert.deepEqual(
-    [draft, done].map((r) => engineRecord(ctx, r).closed),
+    [refined, done].map((r) => engineRecord(ctx, r).closed),
     [false, true],
   );
   const has = (/** @type {any} */ record, /** @type {string} */ property) => statusHas(ctx, record, property);
-  assert.deepEqual(await Promise.all([draft, done].map((r) => has(r, 'closed'))), [false, true]);
-  assert.deepEqual(await Promise.all([draft, done].map((r) => has(r, 'ready'))), [true, false]);
-  assert.equal(await has(draft, 'started'), false, 'the task definition has no started property');
+  assert.deepEqual(await Promise.all([refined, done].map((r) => has(r, 'closed'))), [false, true]);
+  assert.deepEqual(await Promise.all([refined, done].map((r) => has(r, 'ready'))), [true, false]);
+  assert.equal(await has(refined, 'started'), false, 'the task definition has no started property');
+  // ready holds for refined alone, the status that the run entry starts from, of each task status.
+  const { all } = statusesOf(ctx, 'task');
+  assert.deepEqual(
+    Object.fromEntries(
+      await Promise.all(all.map(async (status) => [status, await has({ ...refined, status }, 'ready')])),
+    ),
+    Object.fromEntries(all.map((status) => [status, status === 'refined'])),
+  );
 });
 
 test('closedRefusal gives the one message for a closed status of the type, and undefined for an open one (D-768)', () => {

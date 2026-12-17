@@ -135,8 +135,10 @@ flows:
 
       # merge_unit → merged → triage → done ("Merging a work unit", "Triage in two steps").
       merge_unit:
-        success: { status: merged, next: triage }
+        success: { status: merged, next: set_tasks_refined }
         failure: stop # a wait inside merge_unit ended with failure: the story stays ready_for_merge
+      set_tasks_refined: # the draft tasks of the work unit (defined-steps.yaml)
+        success: triage
       triage:
         success: deferred_closed
         failure: at_terminal # the agent could not propose a choice for every open bullet
@@ -154,8 +156,11 @@ flows:
         success: triage_resolution # with no terminal, it leaves the item idle, next box triage_resolution
         failure: triage_resolution
       triage_resolution:
-        success: { status: done, next: stop }
+        success: set_triage_tasks_refined
         failure: notify_triage_resolution # the post-condition failed; the operator was in the session
+      set_triage_tasks_refined: # the tasks that the triage created
+        use: set_tasks_refined
+        success: { status: done, next: stop } # gated until the story's tasks close
       notify_triage_resolution:
         use: notify
         with: { template: triage_resolution_failed, topic: escalation }

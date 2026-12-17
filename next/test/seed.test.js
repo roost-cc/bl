@@ -728,19 +728,33 @@ const CLAIMS = [
   {
     name: 'refine-feature.md',
     has: [
-      '`bl` makes `refined` each story that it created and each other story of F-1, if the story is still `draft`, no flow runs on it, and its dependencies before `refined` are met',
-      'If a dependency holds the story, the note of the `set_refined` step names the story and that dependency',
+      '`bl` makes `refined` each story and task that it created and each other story and task of F-1, if it is still `draft`, no flow runs on it, and its dependencies before `refined` are met',
+      'If a dependency holds a story or task, the note of the `set_refined` step names it and that dependency',
     ],
   },
   {
     name: 'refine-story.md',
     has: [
-      '`bl` makes `refined` each story that it created, if the story is still `draft`, no flow runs on it, and its dependencies before `refined` are met',
-      'If a dependency holds the story, the note of the `set_refined` step names the story and that dependency',
+      '`bl` makes `refined` each story and task that it created and each other task of F-1, if it is still `draft`, no flow runs on it, and its dependencies before `refined` are met',
+      'If a dependency holds a story or task, the note of the `set_refined` step names it and that dependency',
     ],
   },
   { name: 'refine-feature.md', has: ['make it with `--found-by F-1` and no `--parent`. It stays in `draft`'] },
   { name: 'refine-story.md', has: ['gets `--found-by F-1` and no `--parent`: it stays in `draft`'] },
+  // A task under S-1, a story of F-1: its work unit is F-1, not its parent (finding R1-2).
+  {
+    name: 'refine-task.md',
+    view: { item_id: 'T-1', type: 'task', parents: { unit: 'S-1' } },
+    has: ['Work unit: F-1. `bl which F-1` prints the path', '`bl list --type task --under F-1 --all`'],
+    lacks: ['S-1', 'The task has no work unit'],
+  },
+  {
+    name: 'implement.md',
+    has: [
+      'the operator runs it with `bl run T-<n>`, which starts only a `refined` task',
+      'The task is a `draft` at first. `bl` makes it `refined` when a refinement session that filed it succeeds, and otherwise when F-1 merges.',
+    ],
+  },
 ];
 
 // Each claim of a seed prompt about what the flow does next holds for the uTop flows.
