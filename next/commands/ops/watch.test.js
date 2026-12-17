@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkValue } from '../../config/check.js';
 import { runChild } from '../../lib/child.js';
+import { watchItem } from '../../engine/watch.js';
 import { historyRecord, inBox, runId, withRecorder } from '../../lib/command-history.js';
 import { FOLLOW_LAST } from '../../lib/follow.js';
 import { itemLockPath, sessionLockPath } from '../../lib/lock.js';
@@ -21,6 +22,14 @@ import { waitUntil } from '../../test/helpers/wait-until.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
 import { watch } from './watch.js';
+
+test("the op's mock gives each kind of record of its run, held and the end, on any date", async () => {
+  const { default: mock } = await import('../../test/mocks/watch.js');
+  const kinds = [];
+  for await (const record of watchItem(mock.ctx, mock.argv[0], { fromStart: true, pollMs: 20 }))
+    kinds.push(record.kind);
+  assert.deepEqual(kinds, ['box_start', 'command_start', 'message', 'command_end', 'box_end', 'held', 'end']);
+});
 
 test('bl-next watch <id> --from-start gives the box record, every event of the session, and the end', async () => {
   const env = { CLAUDE_CONFIG_DIR: mkTempDir('bl-watch-op-') };

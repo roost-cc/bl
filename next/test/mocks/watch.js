@@ -25,7 +25,8 @@ const records = [
 const dir = join(ctx.backlogDir, '.bl', 'history');
 mkdirSync(dir, { recursive: true });
 appendFileSync(join(dir, '2026-12-16.jsonl'), records.map((r) => `${JSON.stringify(r)}\n`).join(''));
-const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+// Taken before the run started, as the runner takes it, whatever the date of the test (F-225 D11).
+const lock = holdLock(itemLockPath(ctx.backlogDir, id), undefined, '2026-12-16T09:00:00.000Z');
 setTimeout(() => lock.release(), 1000);
 
 export default { argv: [id, '--from-start'], ctx };
