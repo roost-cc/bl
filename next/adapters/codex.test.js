@@ -780,3 +780,23 @@ test("each headless session gives the usage of its own events, after the item's 
     [THREAD, THREAD],
   );
 });
+
+test('follow, with or without results, reads a command id that is not a text as none, and gives the records after it (F-225 D13)', async () => {
+  const { path, session } = followSetup();
+  // An object whose conversion to a text throws.
+  const odd = { toString: 0 };
+  const done = {
+    type: 'item.completed',
+    item: { id: odd, type: 'command_execution', command: 'ls', aggregated_output: 'O' },
+  };
+  writeFileSync(path, STARTED + `${JSON.stringify(done)}\n` + message('i1', 'after'));
+  const events = await followOnce((signal) => codex.follow(session, { fromStart: true, signal, results: true }));
+  const tool = { kind: 'tool', tool: 'exec_command', summary: 'ls' };
+  assert.deepEqual(withoutAt(events), [
+    { ...tool, call: '' },
+    { kind: 'result', result: { call: '', tool: 'exec_command', summary: 'ls', text: 'O' } },
+    { kind: 'text', text: 'after' },
+  ]);
+  const plain = await followOnce((signal) => codex.follow(session, { fromStart: true, signal }));
+  assert.deepEqual(withoutAt(plain), [tool, { kind: 'text', text: 'after' }]);
+});

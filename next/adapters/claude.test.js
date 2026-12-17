@@ -804,3 +804,27 @@ test('follow with results names the call of a result whose call is older than th
   assert.equal(events.length, FOLLOW_LAST);
   assert.deepEqual(events.at(-1).result, { call: 'old', tool: 'Bash', summary: 'npm test', text: 'ok' });
 });
+
+test('follow, with or without results, reads a field that is not a text as none, and gives the records after it (F-225 D13)', async () => {
+  const { path, session } = followSetup();
+  // An object whose conversion to a text throws.
+  const odd = /** @type {any} */ ({ toString: 0 });
+  writeFileSync(
+    path,
+    record('assistant', [use(odd, 'Bash', { command: 'ls' })]) +
+      record('user', [answered(odd, [{ type: 'text', text: odd }, { type: odd }])]) +
+      record('user', [answered('a', 'late')], { timestamp: '' }) +
+      said('after'),
+  );
+  const events = await followOnce((signal) => claude.follow(session, { fromStart: true, signal, results: true }));
+  const tool = { kind: 'tool', tool: 'Bash', summary: 'ls' };
+  assert.deepEqual(withoutAt(events), [
+    { ...tool, call: '' },
+    { kind: 'result', result: { call: '', tool: 'Bash', summary: 'ls', text: '\n[unknown]' } },
+    { kind: 'result', result: { call: 'a', tool: '', summary: '', text: 'late' } },
+    { kind: 'text', text: 'after' },
+  ]);
+  assert.ok(Number.isFinite(Date.parse(events[2].at)), 'an empty timestamp gives the read time');
+  const plain = await followOnce((signal) => claude.follow(session, { fromStart: true, signal }));
+  assert.deepEqual(withoutAt(plain), [tool, { kind: 'text', text: 'after' }]);
+});

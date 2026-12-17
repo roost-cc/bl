@@ -76,14 +76,22 @@ const SUMMARY_FIELDS = ['description', 'command', 'file_path', 'pattern', 'path'
  * The text of a `tool_result` block's `content`, whole: a text, or a list of
  * parts whose text parts give their text and every other part its type in
  * brackets, such as `[image]`, each on a line of its own (F-225 Decision A6).
+ * A field that is not a text counts as none: `unknown` for a type.
  * @param {unknown} content
  */
 function resultText(content) {
-  if (!Array.isArray(content)) return typeof content === 'string' ? content : '';
+  if (!Array.isArray(content)) return textOf(content);
   return content
-    .map((part) => (part?.type === 'text' ? String(part.text ?? '') : `[${part?.type ?? 'unknown'}]`))
+    .map((part) => (part?.type === 'text' ? textOf(part.text) : `[${textOf(part?.type) || 'unknown'}]`))
     .join('\n');
 }
+
+/**
+ * `value` when it is a text, else `''`: a field of a transcript record, which another program
+ * wrote, is read without a conversion that could throw.
+ * @param {unknown} value
+ */
+const textOf = (value) => (typeof value === 'string' ? value : '');
 
 /**
  * A reader of a transcript (carried from `claudeTranscriptEvents` in
@@ -99,7 +107,8 @@ function resultText(content) {
  * tool and summary of its call. The reader keeps the tool and summary of each
  * call by its id, so each stream gets a reader of its own. A result whose call
  * it did not see has an empty tool and summary. Without `results`, tool
- * results hold none.
+ * results hold none. A call id that is not a text is empty, and an empty
+ * `timestamp` counts as none, so the follow gives the time it read the record.
  * @param {{ results?: boolean }} [opts]
  * @returns {(record: any) => object[]}
  */
@@ -110,12 +119,12 @@ export function claudeTranscriptEvents({ results = false } = {}) {
     if (record?.isSidechain === true) return [];
     const content = record?.message?.content;
     if (!Array.isArray(content)) return [];
-    const at = typeof record.timestamp === 'string' ? record.timestamp : undefined;
+    const at = textOf(record.timestamp) || undefined;
     const events = [];
     if (record.type === 'user' && results) {
       for (const block of content) {
         if (block?.type !== 'tool_result') continue;
-        const call = String(block.tool_use_id ?? '');
+        const call = textOf(block.tool_use_id);
         const { tool, summary } = calls.get(call) ?? { tool: '', summary: '' };
         events.push({ kind: 'result', at, result: { call, tool, summary, text: resultText(block.content) } });
       }
@@ -128,9 +137,13 @@ export function claudeTranscriptEvents({ results = false } = {}) {
         const input = block.input && typeof block.input === 'object' ? block.input : {};
         const field = SUMMARY_FIELDS.find((k) => oneLine(input[k]));
         const tool = { tool: oneLine(block.name), summary: field ? oneLine(input[field]) : '' };
-        const call = String(block.id ?? '');
+        if (!results) {
+          events.push({ kind: 'tool', at, ...tool });
+          continue;
+        }
+        const call = textOf(block.id);
         calls.set(call, tool);
-        events.push({ kind: 'tool', at, ...tool, ...(results && { call }) });
+        events.push({ kind: 'tool', at, ...tool, call });
       }
     }
     return events;

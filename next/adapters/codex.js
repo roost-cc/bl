@@ -427,7 +427,8 @@ export function codexStreamEvents(id, { results = false } = {}) {
     }
     const tool = codexToolEvent(item);
     if (!tool) return [];
-    const call = String(item.id ?? '');
+    // An id that is not a text is empty: the stream is another program's file.
+    const call = results && typeof item.id === 'string' ? item.id : '';
     const ev = { ...tool, ...(results && { call }) };
     if (type === 'item.started') {
       started.add(item.id);
