@@ -14,6 +14,8 @@ import {
   historyFiles,
   historyRecord,
   inBox,
+  outputBase,
+  outputFiles,
   outsideBox,
   progress,
   recorded,
@@ -92,6 +94,11 @@ test('recorded writes one line per child with the fields of D2 in order, and kee
   assert.equal(modeOf(join(root, day)), 0o700);
   assert.equal(modeOf(join(root, `${day}.jsonl`)), 0o600);
   assert.equal(modeOf(join(root, day, `${line.id}.out`)), 0o600);
+  // A reader finds the same files from the id alone (F-225 D6).
+  assert.deepEqual(outputFiles(outputBase(recorder.backlogDir, line.id)), {
+    stdout: join(root, day, `${line.id}.out`),
+    stderr: join(root, day, `${line.id}.err`),
+  });
 });
 
 test('recorded_restricts_existing_history_paths: existing paths with loose modes get 0700 and 0600', (t) => {

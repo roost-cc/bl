@@ -284,8 +284,8 @@ export function recorded(argv, cwd, spawn) {
   if (!store) return spawn(undefined);
   const { recorder, items, box } = store;
   const { id, started } = nextId();
-  const { file, dir } = prepared(recorder, started);
-  const base = join(dir, id);
+  const { file } = prepared(recorder, started);
+  const base = outputBase(recorder.backlogDir, id);
   const start = { kind: 'command_start', at: new Date(started).toISOString(), id, cwd, argv: argv.map(String) };
   append(recorder, file, { ...start, ...box }, `start record for ${base}`);
   // The wall time comes from the monotonic clock: a system clock set back
@@ -334,7 +334,7 @@ export function recorded(argv, cwd, spawn) {
  * write. It throws when `keepDays` is not set or a step fails.
  * @param {Recorder} recorder
  * @param {number} now
- * @returns {{ file: string, dir: string }}  the day file and the day directory of `now`
+ * @returns {{ file: string }}  the day file of `now`
  */
 function prepared(recorder, now) {
   const { keepDays } = recorder;
@@ -350,7 +350,7 @@ function prepared(recorder, now) {
   const day = new Date(now).toISOString().slice(0, 10);
   const dir = join(root, day);
   ownerOnlyDir(dir);
-  return { file: join(root, `${day}.jsonl`), dir };
+  return { file: join(root, `${day}.jsonl`) };
 }
 
 /**
@@ -457,9 +457,28 @@ function nextId() {
   return { id: `${new Date(now).toISOString()}-${process.pid}-${nn}`, started: now };
 }
 
-/** Delete `<base>.out` and `<base>.err` when they are empty. A missing file is skipped. */
+/**
+ * The base path of the output files of the recorded command `id`, without
+ * extension: `<backlog>/.bl/history/<day>/<id>`, in the day directory of its
+ * start time, which `id` begins with. The recorder gives it to the child as
+ * its `keep`.
+ * @param {string} backlogDir
+ * @param {string} id
+ */
+export const outputBase = (backlogDir, id) => join(backlogDir, HISTORY_DIR, id.slice(0, 10), id);
+
+/**
+ * The output files of a recorded command whose base path is `base`, by
+ * stream: `<base>.out` and `<base>.err`, as `child-stdio.js` names them for
+ * its `keep`. `bl watch -v` follows them (F-225 D6).
+ * @param {string} base
+ * @returns {{ stdout: string, stderr: string }}
+ */
+export const outputFiles = (base) => ({ stdout: `${base}.out`, stderr: `${base}.err` });
+
+/** Delete the output files of `base` when they are empty. A missing file is skipped. */
 function dropEmpty(base) {
-  for (const path of [`${base}.out`, `${base}.err`]) {
+  for (const path of Object.values(outputFiles(base))) {
     try {
       if (statSync(path).size === 0) rmSync(path, { force: true });
     } catch {
