@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
-import { backlogPath } from '../commands/init.js';
+import { backlogPath } from '../commands/seed-files.js';
 import { buildFlowSet, shopSteps, STEPS } from '../engine/flow-set.js';
 import { load } from './helpers/config-fixture.js';
 import { commitFile, initRepo } from './helpers/git.js';

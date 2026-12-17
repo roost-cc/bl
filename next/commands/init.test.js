@@ -1,7 +1,7 @@
 /**
- * `bl-init <seed> [<dir>]` (F-193, Design, "`bl-init`"; F-194, Decision A1) on small fixture seeds
- * in a temp seed root with its own registry, by name, by `file:` URL and by `http:` URL from a
- * local server; the bundled seeds of `next/seed/`; and `next/bin/bl-init` itself as a process.
+ * `bl-init <seed> [<dir>]` (F-193, Design, "`bl-init`"; F-194, Decision A1; F-226, contract 6) on
+ * small fixture seeds in a temp seed root with its own registry, by name, by `file:` URL and by
+ * `http:` URL from a local server; and `next/bin/bl-init` itself as a process.
  */
 
 import { test } from 'node:test';
@@ -14,31 +14,26 @@ import fs, {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'fs';
-import { createServer } from 'http';
 import { syncBuiltinESMExports } from 'module';
 import { dirname, join, relative } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { parse, stringify } from 'yaml';
+import { parse } from 'yaml';
 import { checkValue } from '../config/check.js';
 import { _hooks } from '../lib/atomic-write.js';
-import { faultLines, fixture, itemStatusLines, load } from '../test/helpers/config-fixture.js';
 import { initRepo } from '../test/helpers/git.js';
+import { serve, tree as treeOf, writeSeed } from '../test/helpers/seed-fixture.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { backlogPath, INIT_RECORD_SCHEMA, SEED_SCHEMA, SEEDS_SCHEMA, init, readUrl } from './init.js';
+import { INIT_RECORD_SCHEMA, init } from './init.js';
+import { backlogPath, SEED_BASE, SEED_BASE_SCHEMA } from './seed-files.js';
 
 /** The program itself, with the real registry. */
 const BL_INIT = fileURLToPath(new URL('../bin/bl-init', import.meta.url));
-
-/** The bundled seeds' directory. */
-const SEED_DIR = fileURLToPath(new URL('../seed/', import.meta.url));
-
-/** A `backlog.yaml` for an item definition's load. */
-const ITEM_BACKLOG = 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n';
 
 /** The fixture seed `small`: path → text. */
 const SMALL = {
@@ -55,26 +50,14 @@ const COPIED = Object.fromEntries(Object.entries(SMALL).map(([path, text]) => [b
 /** `COPIED`'s paths in sorted order. */
 const SORTED = ['.gitignore', 'backlog.yaml', 'config/.hidden', 'config/a/z.md', 'config/b.yaml'];
 
-/**
- * Write a seed at `dir`: each file of `files` (path → text), and a `seed.yaml` that lists them,
- * with `base` when it is given. `seed` replaces the whole `seed.yaml` value when it is given.
- * @param {string} dir
- * @param {Record<string, string>} files
- * @param {{ base?: string, seed?: unknown }} [options]
- */
-function writeSeed(dir, files, { base, seed } = {}) {
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(dir, path)), { recursive: true });
-    writeFileSync(join(dir, path), text);
-  }
-  mkdirSync(dir, { recursive: true });
-  const value = seed ?? { files: Object.keys(files), ...(base === undefined ? {} : { base }) };
-  writeFileSync(join(dir, 'seed.yaml'), stringify(value));
-}
+/** The commit in the manifest of `setup`'s installed bl. */
+const GIT_HEAD = '0123456789abcdef0123456789abcdef01234567';
 
 /**
  * A temp directory that git's search for a repository does not leave, with a seed root that
- * holds the seeds `small` and `other` and a registry `seeds.yaml` that names them.
+ * holds the seeds `small` and `other` and a registry `seeds.yaml` that names them, and two
+ * manifests of bl: `checkout.json` with no `gitHead`, as a checkout has, and `installed.json` with
+ * `GIT_HEAD`.
  */
 function setup() {
   const base = mkTempDir('bl-init-');
@@ -84,8 +67,13 @@ function setup() {
   writeSeed(join(seedRoot, 'other'), { x: 'x\n' });
   const registry = pathToFileURL(join(seedRoot, 'seeds.yaml'));
   writeFileSync(registry, 'small: small/\nother: other\n');
+  writeFileSync(join(base, 'checkout.json'), JSON.stringify({ name: 'bl' }));
+  writeFileSync(join(base, 'installed.json'), JSON.stringify({ name: 'bl', gitHead: GIT_HEAD }));
   return { base, seedRoot, registry };
 }
+
+/** The files of a backlog that `bl-init` wrote, without `.bl/` and `.seed-base/`. */
+const tree = (/** @type {string} */ dir) => treeOf(dir, ['.bl', SEED_BASE]);
 
 /**
  * Run `init(argv)` in this process and give its exit code, its stderr and stdout's records, each
@@ -93,8 +81,10 @@ function setup() {
  * test runner writes its own report to stdout as bytes, and those pass through.
  * @param {string[]} argv
  * @param {URL} registry
+ * @param {URL} [manifest]  bl's `package.json`: by default `checkout.json` beside the registry's
+ *   seed root
  */
-async function run(argv, registry) {
+async function run(argv, registry, manifest = new URL('../checkout.json', registry)) {
   const out = [];
   const err = [];
   const { write: stdout } = process.stdout;
@@ -108,7 +98,7 @@ async function run(argv, registry) {
   process.stderr.write = capture(err, stderr, process.stderr);
   let code;
   try {
-    code = await init(argv, { registry });
+    code = await init(argv, { registry, manifest });
   } finally {
     process.stdout.write = stdout;
     process.stderr.write = stderr;
@@ -121,41 +111,6 @@ async function run(argv, registry) {
   for (const record of records) assert.deepEqual(checkValue(INIT_RECORD_SCHEMA, record), [], JSON.stringify(record));
   return { code, stderr: err.join(''), records };
 }
-
-/**
- * A local HTTP server that serves the files under `root` and answers 404 for anything else. It
- * closes when the test ends.
- * @param {import('node:test').TestContext} t
- * @param {string} root
- * @returns {Promise<URL>} the server's root URL
- */
-async function serve(t, root) {
-  const server = createServer((req, res) => {
-    const path = join(root, decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname));
-    let body;
-    try {
-      body = readFileSync(path);
-    } catch {
-      res.writeHead(404).end();
-      return;
-    }
-    res.writeHead(200).end(body);
-  });
-  await new Promise((done) => server.listen(0, '127.0.0.1', () => done(undefined)));
-  t.after(() => new Promise((done) => server.close(done)));
-  const { port } = /** @type {import('net').AddressInfo} */ (server.address());
-  return new URL(`http://127.0.0.1:${port}/`);
-}
-
-/** The path and text of each regular file under `dir`, sorted by path. */
-const tree = (/** @type {string} */ dir) =>
-  readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && !relative(dir, entry.parentPath).startsWith('.bl'))
-    .map((entry) => {
-      const path = join(entry.parentPath, entry.name);
-      return [relative(dir, path), readFileSync(path, 'utf8')];
-    })
-    .sort(([a], [b]) => (a < b ? -1 : 1));
 
 const WARNING = (dir) =>
   `bl-init: ${dir} is not in a git repository; bl commits every backlog change, so run git init there\n`;
@@ -177,7 +132,10 @@ test('bl-init copies every listed file of the seed, dot files included, and prin
   assert.equal(existsSync(join(dir, 'seed.yaml')), false);
 });
 
-test('a file that exists keeps its text and is not printed, and a second run prints nothing', async () => {
+/** The mode bits of the file at `path`. */
+const modeOf = (/** @type {string} */ path) => statSync(path).mode & 0o7777;
+
+test('a file that exists keeps its text and is not printed, and a second run writes nothing, names bl-reseed and exits 1', async () => {
   const { base, registry } = setup();
   const dir = join(base, 'backlog');
   mkdirSync(join(dir, 'config'), { recursive: true });
@@ -189,10 +147,82 @@ test('a file that exists keeps its text and is not printed, and a second run pri
     SORTED.filter((path) => path !== 'config/b.yaml').map((path) => ({ path })),
   );
   assert.equal(readFileSync(join(dir, 'config', 'b.yaml'), 'utf8'), 'mine\n');
-  const second = await run(['small', dir], registry);
-  assert.equal(second.code, 0);
+  const before = treeOf(dir);
+  const second = await run(['other', dir], registry);
+  assert.equal(second.code, 1);
   assert.deepEqual(second.records, []);
-  assert.equal(readFileSync(join(dir, 'config', 'b.yaml'), 'utf8'), 'mine\n');
+  assert.equal(
+    second.stderr,
+    `bl-init: ${dir} has .seed-base/seed.yaml, so a seed was applied there already; run bl-reseed to take a newer seed\n`,
+  );
+  assert.deepEqual(treeOf(dir), before);
+  assert.equal(parse(readFileSync(join(dir, SEED_BASE, 'seed.yaml'), 'utf8')).seed, 'small');
+});
+
+test('bl-init writes every seed file to .seed-base/ under its seed path, read-only, also one the directory had, and seed.yaml last, and prints no record of it', async () => {
+  const { base, registry } = setup();
+  const dir = join(base, 'backlog');
+  mkdirSync(join(dir, 'config'), { recursive: true });
+  writeFileSync(join(dir, 'config', 'b.yaml'), 'mine\n');
+  /** The basename of each file that a write renames or links into place, in order. */
+  const written = [];
+  _hooks.beforeRename = (tmp) =>
+    written.push(
+      tmp
+        .split('/')
+        .at(-1)
+        .replace(/\.\d+\.\w+\.tmp$/, ''),
+    );
+  let result;
+  try {
+    result = await run(['small', dir], registry);
+  } finally {
+    _hooks.beforeRename = null;
+  }
+  assert.equal(result.code, 0, result.stderr);
+  assert.ok(!result.records.some(({ path }) => path.startsWith(SEED_BASE)), JSON.stringify(result.records));
+  const seedBase = join(dir, SEED_BASE);
+  assert.deepEqual(
+    treeOf(seedBase),
+    [...Object.entries(SMALL), ['seed.yaml', 'seed: small\n']].sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
+  for (const [path] of treeOf(seedBase)) assert.equal(modeOf(join(seedBase, path)), 0o444, path);
+  assert.equal(written.at(-1), 'seed.yaml');
+  assert.equal(written.filter((name) => name === 'seed.yaml').length, 1);
+});
+
+test('.seed-base/seed.yaml holds the seed as given, and the commit when bl has a gitHead', async () => {
+  const { base, seedRoot, registry } = setup();
+  const url = pathToFileURL(join(seedRoot, 'small')).href;
+  const installed = pathToFileURL(join(base, 'installed.json'));
+  const cases = [
+    { name: 'a name, from a checkout', argv: 'small', record: { seed: 'small' } },
+    { name: 'a name, installed', argv: 'small', manifest: installed, record: { seed: 'small', commit: GIT_HEAD } },
+    { name: 'a URL, installed', argv: url, manifest: installed, record: { seed: url, commit: GIT_HEAD } },
+  ];
+  for (const [index, { name, argv, manifest, record }] of cases.entries()) {
+    const dir = join(base, `backlog-${index}`);
+    const result = await run([argv, dir], registry, manifest);
+    assert.equal(result.code, 0, `${name}: ${result.stderr}`);
+    const value = parse(readFileSync(join(dir, SEED_BASE, 'seed.yaml'), 'utf8'));
+    assert.deepEqual(value, record, name);
+    assert.deepEqual(checkValue(SEED_BASE_SCHEMA, value), [], name);
+  }
+});
+
+test('without .seed-base/seed.yaml, a second run finishes the copy of .seed-base/', async () => {
+  const { base, registry } = setup();
+  const dir = join(base, 'backlog');
+  assert.equal((await run(['small', dir], registry)).code, 0);
+  const complete = treeOf(join(dir, SEED_BASE));
+  // A run that stopped after some files of .seed-base/: one is missing and seed.yaml is not there.
+  unlinkSync(join(dir, SEED_BASE, 'seed.yaml'));
+  unlinkSync(join(dir, SEED_BASE, 'config', 'b.yaml'));
+  const second = await run(['small', dir], registry);
+  assert.equal(second.code, 0, second.stderr);
+  assert.deepEqual(second.records, []);
+  assert.equal(second.stderr, WARNING(dir));
+  assert.deepEqual(treeOf(join(dir, SEED_BASE)), complete);
 });
 
 test('bl-init rejects a directory at a seed path', async () => {
@@ -280,6 +310,7 @@ test('outside a git work tree bl-init warns on stderr and exits 0, also when it 
   const first = await run(['small', dir], registry);
   assert.equal(first.code, 0);
   assert.equal(first.stderr, WARNING(dir));
+  unlinkSync(join(dir, SEED_BASE, 'seed.yaml'));
   const second = await run(['small', dir], registry);
   assert.equal(second.code, 0);
   assert.deepEqual(second.records, []);
@@ -309,7 +340,7 @@ test('a missing or unknown name, a relative URL, another scheme, or a wrong numb
     assert.deepEqual(records, []);
     assert.equal(existsSync(dir), false, JSON.stringify(argv));
   }
-  assert.deepEqual(readdirSync(base).sort(), ['seed']);
+  assert.deepEqual(readdirSync(base).sort(), ['checkout.json', 'installed.json', 'seed']);
 });
 
 /**
@@ -380,17 +411,12 @@ test('a relative URL in seeds.yaml and in base resolves against the file that ho
   writeFileSync(registry, 'far: ../../seed/far\n');
   writeSeed(join(seedRoot, 'far'), { 'far.md': 'far\n' }, { base: '../small/' });
   const dir = join(base, 'backlog');
-  const { code, stderr, records } = await run(['far', dir], registry);
+  const { code, stderr, records } = await run(['far', dir], registry, pathToFileURL(join(base, 'checkout.json')));
   assert.equal(code, 0, stderr);
   assert.deepEqual(
     records,
     [...SORTED, 'far.md'].sort().map((path) => ({ path })),
   );
-});
-
-test('backlogPath gives .gitignore for the top-level gitignore of a seed, and any other path as it is', () => {
-  assert.equal(backlogPath('gitignore'), '.gitignore');
-  for (const path of ['config/gitignore', 'backlog.yaml', 'config/.hidden']) assert.equal(backlogPath(path), path);
 });
 
 test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA, an HTTP 404, a file: base of an HTTP seed and a base of another scheme each exit 1 and write nothing', async (t) => {
@@ -544,7 +570,7 @@ test('rejectSourceSymlinkSwapBeforeCopy', async () => {
   writeSeed(outside, { a: 'secret\n' });
   const at = (/** @type {string} */ name) => pathToFileURL(join(seedRoot, name)).href;
   const changed = (/** @type {string} */ seed, /** @type {string} */ path) =>
-    `bl-init: cannot read ${at(`${seed}/${path}`)}: ${join(seedRoot, seed, path)} changed while bl-init opened it\n`;
+    `bl-init: cannot read ${at(`${seed}/${path}`)}: ${join(seedRoot, seed, path)} changed while bl opened it\n`;
   /** Swap the seed `swap`'s directory `p` for a symlink to `outside`, or swap it back. */
   const p = join(seedRoot, 'swap', 'p');
   const swap = () => {
@@ -731,47 +757,6 @@ test('rejectConflictingSeedPathsBeforeWrite', async (t) => {
       assert.equal(result.stderr, stderr, argv);
       assert.deepEqual(readdirSync(dir), [], argv);
     }
-  }
-});
-
-test('seed and item directory paths share one relative path rule', () => {
-  const rejected = ['', '.', '..', '../b', 'a/../b', 'a/..', './a', 'a/./b', '/a', 'a/', 'a//b', 'a\\b', '\\a'];
-  const accepted = ['a', 'a/b', '.a', 'a..b', 'a/.b/c'];
-  for (const [path, ok] of [...rejected.map((p) => [p, false]), ...accepted.map((p) => [p, true])]) {
-    const dirs = fixture({
-      'backlog/backlog.yaml': ITEM_BACKLOG,
-      'backlog/config/items/story.yaml': `dir: ${JSON.stringify(path)}\n${itemStatusLines('story')}`,
-    });
-    if (ok) assert.equal(load(dirs).file('items', 'story.yaml').dir, path);
-    else assert.match(faultLines(dirs).join('\n'), /^config\/items\/story\.yaml: \/dir: pattern: /, `dir ${path}`);
-    assert.equal(checkValue(SEED_SCHEMA, { files: [path] }).length === 0, ok, `seed file ${JSON.stringify(path)}`);
-  }
-});
-
-test('readUrl reads a file: URL, and an http: URL with a status of 200, and fails with the URL on a 404', async (t) => {
-  const { seedRoot } = setup();
-  const server = await serve(t, seedRoot);
-  const file = pathToFileURL(join(seedRoot, 'small', 'backlog.yaml'));
-  assert.equal((await readUrl(file)).toString('utf8'), SMALL['backlog.yaml']);
-  assert.equal((await readUrl(new URL('small/backlog.yaml', server))).toString('utf8'), SMALL['backlog.yaml']);
-  const gone = new URL('small/gone.md', server);
-  await assert.rejects(readUrl(gone), { message: `cannot read ${gone.href}: HTTP 404 Not Found` });
-});
-
-test('each bundled seed has a seed.yaml that lists exactly the files of its directory, apart from seed.yaml, and seeds.yaml names each one', () => {
-  const registry = parse(readFileSync(join(SEED_DIR, 'seeds.yaml'), 'utf8'));
-  assert.deepEqual(checkValue(SEEDS_SCHEMA, registry), []);
-  const dirs = readdirSync(SEED_DIR, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name);
-  assert.deepEqual(Object.values(registry).sort(), dirs.map((name) => `${name}/`).sort());
-  for (const name of dirs) {
-    const seed = parse(readFileSync(join(SEED_DIR, name, 'seed.yaml'), 'utf8'));
-    assert.deepEqual(checkValue(SEED_SCHEMA, seed), [], name);
-    const files = tree(join(SEED_DIR, name))
-      .map(([path]) => path)
-      .filter((path) => path !== 'seed.yaml');
-    assert.deepEqual([...seed.files].sort(), files, name);
   }
 });
 

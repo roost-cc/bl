@@ -1,0 +1,447 @@
+/**
+ * seed-files.js — what `bl-init` and `bl-reseed` share (F-226, contract 5): the registry and a
+ * seed chain, the path rule of the ignore file, the write of one file inside a backlog, and
+ * `.seed-base/`.
+ *
+ * 1. The registry `seeds.yaml` (`SEEDS_SCHEMA`) maps a pattern name to a seed URL. Every seed has a
+ *    file `seed.yaml` (`SEED_SCHEMA`): `files`, the paths to copy relative to the seed directory,
+ *    and an optional `base`, the URL of the seed that this one builds on. A relative URL, in
+ *    `seeds.yaml` or in `base`, resolves against the URL of the file that holds it, and a seed URL
+ *    gets a final `/` when it has none (`seedUrl`).
+ * 2. `readSeed` follows `base` until a seed has none; a seed that comes up twice in one chain is an
+ *    error. When two seeds list the same path, the seed nearer to the first one wins. `seed.yaml`
+ *    itself is never a seed file. A seed read over HTTP cannot have a `file:` base, so a remote
+ *    seed never copies a file of this machine into the backlog. A listed file of a local seed must
+ *    resolve inside its seed directory, through any symlink, before it is read (`readLocal`), and
+ *    no listed path may be a directory of another, as a seed path or as a backlog path (`oneTree`).
+ *    It reads every file before the caller writes anything (`readUrl`: a file, or a plain GET with
+ *    Node's `fetch`, no authentication, cache or retry).
+ * 3. A seed lists its ignore file as `gitignore`, because npm leaves a file named `.gitignore` out
+ *    of a package, and the backlog gets it as `.gitignore` (`backlogPath`; F-226, Decision 10).
+ *    Every other path is the same in the seed and the backlog, and a seed cannot list `.gitignore`.
+ * 4. `writeInside` writes one file whole or not at all (`atomicWriteFile`). Every file and directory
+ *    that it makes is inside the backlog: a symlink in the directory path of the file, or in
+ *    `.bl/tmp`, is an error (`enter`). One limit stays: `atomicWriteFile` names its staging file by
+ *    its path in `.bl/tmp`. So if another process swaps `.bl` or `.bl/tmp` for a symlink meanwhile,
+ *    a staging file (which `atomicWriteFile` removes) or a `tmp` directory can land outside the
+ *    backlog. Node has no call that opens a path relative to an open directory.
+ * 5. `.seed-base/` (F-226, contracts 2 and 3) holds every file of the seed chain under its seed
+ *    path, with mode 0444, and `seed.yaml` (`SEED_BASE_SCHEMA`), which `writeSeedBase` writes last:
+ *    its presence means that `.seed-base/` is complete.
+ */
+
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmdirSync,
+  statSync,
+  unlinkSync,
+} from 'fs';
+import { basename, dirname, join, sep } from 'path';
+import { fileURLToPath } from 'url';
+import { parse, stringify } from 'yaml';
+import { checkValue, lineOf } from '../config/check.js';
+import ITEMS_SCHEMA from '../config/schemas/items.schema.json' with { type: 'json' };
+import { atomicWriteFile } from '../lib/atomic-write.js';
+import { STAGING_DIR } from '../lib/staging.js';
+
+/** The URL schemes that a seed is read over. */
+const SCHEMES = ['file:', 'http:', 'https:'];
+
+/** The file of a seed that names its files and its base, and the record of `.seed-base/`. */
+const SEED_FILE = 'seed.yaml';
+
+/** The seed path of the ignore file, which npm would leave out of a package as `.gitignore`. */
+const SEED_IGNORE = 'gitignore';
+
+/** The backlog path of the ignore file, which a seed cannot list (`SEED_SCHEMA`). */
+const IGNORE = '.gitignore';
+
+/** The directory at the backlog's root that holds the seed that was applied (F-226, Decision 2). */
+export const SEED_BASE = '.seed-base';
+
+/** The mode of each file of `.seed-base/`: read-only for everybody. */
+const SEED_BASE_MODE = 0o444;
+
+/**
+ * The backlog path of the seed path `seedPath` (F-226, contract 4): `.gitignore` for the seed's
+ * `gitignore` at the top of the seed, else `seedPath` as it is.
+ * @param {string} seedPath
+ */
+export function backlogPath(seedPath) {
+  return seedPath === SEED_IGNORE ? IGNORE : seedPath;
+}
+
+/** The JSON Schema of a seed's `seed.yaml` (F-194, Decision A1). */
+export const SEED_SCHEMA = Object.freeze({
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  $id: 'seed.schema.json',
+  title: "A seed's files and base",
+  description:
+    'files are the paths to copy, relative to the seed directory: no leading /, no empty, . or .. segment, no \\. ' +
+    `List the ignore file as ${SEED_IGNORE}: the backlog gets it as ${IGNORE}, which a seed cannot list. ` +
+    'base is the URL of the seed that this one builds on, relative to this file.',
+  type: 'object',
+  required: ['files'],
+  properties: {
+    files: {
+      type: 'array',
+      minItems: 1,
+      uniqueItems: true,
+      // The one relative path rule, which an item type's `dir` uses too.
+      items: { ...ITEMS_SCHEMA.$defs.RelativePath, not: { enum: [SEED_FILE, IGNORE] } },
+    },
+    base: { type: 'string', minLength: 1 },
+  },
+  additionalProperties: false,
+});
+
+/** The JSON Schema of the registry `seeds.yaml`: a map from a pattern name to a seed URL. */
+export const SEEDS_SCHEMA = Object.freeze({
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  $id: 'seeds.schema.json',
+  title: 'The seed patterns that bl-init knows by name',
+  description: 'Each value is the URL of a seed directory, relative to this file.',
+  type: 'object',
+  additionalProperties: { type: 'string', minLength: 1 },
+});
+
+/** The JSON Schema of `.seed-base/seed.yaml` (F-226, contract 2). */
+export const SEED_BASE_SCHEMA = Object.freeze({
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  $id: 'seed-base.schema.json',
+  title: 'The seed that .seed-base/ holds',
+  description:
+    'seed is the pattern name or the absolute URL of the seed, as given to bl-init. ' +
+    'commit is the gitHead of the bl that wrote the file, when it had one.',
+  type: 'object',
+  required: ['seed'],
+  properties: {
+    seed: { type: 'string', minLength: 1 },
+    commit: { type: 'string', minLength: 1 },
+  },
+  additionalProperties: false,
+});
+
+/**
+ * The bytes at `url`: a `file:` URL is read from the disk (`readLocal`), an `http:` or `https:` URL
+ * with a plain GET. A failed read, a status other than 2xx and any other scheme are an error that
+ * names the URL.
+ * @param {URL} url
+ * @param {string} [root]  for a `file:` URL, the real path of the directory that must hold the file
+ * @returns {Promise<Buffer>}
+ */
+export async function readUrl(url, root) {
+  const fail = (/** @type {string} */ reason) => new Error(`cannot read ${url.href}: ${reason}`);
+  if (url.protocol === 'file:') return readLocal(url, root, fail);
+  if (!SCHEMES.includes(url.protocol)) throw fail(`${url.protocol} is not ${SCHEMES.join(', ')}`);
+  let response;
+  try {
+    response = await fetch(url);
+  } catch (error) {
+    const { message, cause } = /** @type {Error} */ (error);
+    throw fail(cause instanceof Error ? `${message}: ${cause.message}` : message);
+  }
+  if (!response.ok) throw fail(`HTTP ${response.status} ${response.statusText}`.trimEnd());
+  return Buffer.from(await response.arrayBuffer());
+}
+
+/**
+ * The bytes of the regular file at the `file:` URL `url`. Before it reads a byte, it establishes
+ * which file it reads:
+ *
+ * 1. The real path of `url` (all symlinks resolved) must be inside `root`, when `root` is given.
+ * 2. It opens that real path without following a symlink at its end and without blocking (a FIFO
+ *    opens at once), and the open file must be a regular file.
+ * 3. The real path must still have no symlink, and still name the open file. So a symlink swapped
+ *    into the path before the open, also one swapped back after it, is an error.
+ *
+ * Then it reads the open file, which stays the checked file when its path changes or goes.
+ * @param {URL} url
+ * @param {string|undefined} root
+ * @param {(reason: string) => Error} fail  makes the error of a failed read
+ * @returns {Buffer}
+ */
+function readLocal(url, root, fail) {
+  let real;
+  try {
+    real = realpathSync(fileURLToPath(url));
+  } catch (error) {
+    throw fail(/** @type {Error} */ (error).message);
+  }
+  if (root !== undefined && !real.startsWith(root + sep)) {
+    throw new Error(`${url.href} resolves to ${real}, outside its seed ${root}`);
+  }
+  let fd;
+  try {
+    fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    throw fail(/** @type {Error} */ (error).message);
+  }
+  try {
+    const open = fstatSync(fd);
+    if (!open.isFile()) throw fail(`${real} is not a regular file`);
+    const now = statSync(real, { throwIfNoEntry: false });
+    if (realpathSync(real) !== real || now?.dev !== open.dev || now?.ino !== open.ino) {
+      throw fail(`${real} changed while bl opened it`);
+    }
+    return readFileSync(fd);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === undefined) throw error;
+    throw fail(/** @type {Error} */ (error).message);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * The YAML file at `url`, parsed and checked against `schema`; a fault is an error.
+ * @param {URL} url
+ * @param {Record<string, unknown>} schema
+ * @param {string} [root]  as `readUrl` takes it
+ */
+export async function readChecked(url, schema, root) {
+  const text = (await readUrl(url, root)).toString('utf8');
+  let value;
+  try {
+    value = parse(text);
+  } catch (error) {
+    throw new Error(`${url.href}: ${/** @type {Error} */ (error).message.split('\n')[0]}`);
+  }
+  const faults = checkValue(schema, value);
+  if (faults.length > 0) throw new Error(faults.map((fault) => lineOf({ ...fault, file: url.href })).join('; '));
+  return value;
+}
+
+/**
+ * `url` as a seed URL: with a final `/` on its path.
+ * @param {URL} url
+ */
+function seedUrl(url) {
+  const out = new URL(url);
+  if (!out.pathname.endsWith('/')) out.pathname += '/';
+  return out;
+}
+
+/**
+ * Every file of the seed at `url` and of its bases: seed path → bytes, where the seed nearer to
+ * `url` wins a path that two seeds list. It reads every `seed.yaml` of the chain first, then every
+ * listed file.
+ * @param {URL} url  a seed URL
+ * @returns {Promise<Map<string, Buffer>>}
+ */
+export async function readSeed(url) {
+  /** @type {{ url: URL, root: string|undefined, files: string[] }[]} nearest first */
+  const chain = [];
+  for (let next = url; next !== undefined;) {
+    if (chain.some((seed) => seed.url.href === next.href)) {
+      throw new Error(`base cycle: ${[...chain.map((seed) => seed.url.href), next.href].join(' -> ')}`);
+    }
+    const file = new URL(SEED_FILE, next);
+    const root = localRoot(next, file);
+    const seed = await readChecked(file, SEED_SCHEMA, root);
+    chain.push({ url: next, root, files: seed.files });
+    const base = seed.base === undefined ? undefined : seedUrl(new URL(seed.base, file));
+    if (base?.protocol === 'file:' && next.protocol !== 'file:') {
+      throw new Error(`${file.href}: a seed read over HTTP cannot have the file: base ${base.href}`);
+    }
+    next = base;
+  }
+  const paths = new Set(chain.flatMap((seed) => seed.files));
+  oneTree(paths, 'the seed lists');
+  oneTree(new Set([...paths].map(backlogPath)), 'the backlog gets');
+  /** @type {Map<string, Buffer>} the farthest base first, so a nearer seed's file replaces its path */
+  const files = new Map();
+  for (const seed of chain.reverse()) {
+    for (const path of seed.files) {
+      // Each segment is encoded, so a path is never read as a scheme, a query or a fragment.
+      const url = new URL(path.split('/').map(encodeURIComponent).join('/'), seed.url);
+      files.set(path, await readUrl(url, seed.root));
+    }
+  }
+  return files;
+}
+
+/**
+ * Throw when one path is a directory of another, such as `a` and `a/b`, in one seed or across a
+ * chain: the copy would write one of them and then fail on the other. `readSeed` checks the seed
+ * paths and their backlog paths (`backlogPath`), which differ at the ignore file.
+ * @param {Set<string>} paths
+ * @param {string} tree  what holds the paths, which starts the error
+ */
+function oneTree(paths, tree) {
+  for (const path of [...paths].sort()) {
+    for (let at = path.indexOf('/'); at !== -1; at = path.indexOf('/', at + 1)) {
+      const dir = path.slice(0, at);
+      if (paths.has(dir)) throw new Error(`${tree} ${dir} both as a file and as a directory of ${path}`);
+    }
+  }
+}
+
+/**
+ * The real path of the local seed directory at `seed`, taken once per seed, so every file of the
+ * seed comes from one directory, also when a symlink on the way to it changes: a symlink, at a
+ * listed file or in its parent path, must not copy a file of this machine that the seed does not
+ * hold. A seed read over HTTP has no symlinks, so it gives undefined.
+ * @param {URL} seed  a seed URL
+ * @param {URL} file  its `seed.yaml`, which an error names
+ * @returns {string|undefined}
+ */
+function localRoot(seed, file) {
+  if (seed.protocol !== 'file:') return undefined;
+  try {
+    return realpathSync(fileURLToPath(seed));
+  } catch (error) {
+    throw new Error(`cannot read ${file.href}: ${/** @type {Error} */ (error).message}`);
+  }
+}
+
+/**
+ * Make the directory `rel` of `dir` the working directory, one segment at a time: it creates a
+ * missing segment in the working directory and enters it. After each step the working directory
+ * must be the segment inside the one before, so a symlink or a swapped directory on the way is an
+ * error and nothing is made outside `dir`. The working directory then holds that directory itself,
+ * also when its path changes later.
+ * @param {string} dir  a real path
+ * @param {string} rel  a directory relative to `dir`, `.` for `dir` itself
+ */
+function enter(dir, rel) {
+  process.chdir(dir);
+  let at = dir;
+  for (const segment of ['', ...rel.split(sep).filter((s) => s !== '.')]) {
+    if (segment !== '') {
+      try {
+        mkdirSync(segment);
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
+      }
+      process.chdir(segment);
+    }
+    const want = join(at, segment);
+    at = process.cwd();
+    if (at !== want) throw new Error(`${want} leads to ${at}, which is not a directory inside ${dir}`);
+  }
+}
+
+/**
+ * Run `fn` with the directory `rel` of `dir` as the working directory (`enter`), and restore the
+ * working directory afterwards.
+ * @template T
+ * @param {string} dir
+ * @param {string} rel
+ * @param {(real: string) => T} fn  takes the real path of `dir`
+ * @returns {T}
+ */
+function inside(dir, rel, fn) {
+  const cwd = process.cwd();
+  try {
+    const real = realpathSync(dir);
+    enter(real, STAGING_DIR);
+    enter(real, rel);
+    return fn(real);
+  } finally {
+    process.chdir(cwd);
+  }
+}
+
+/**
+ * Write `bytes` at `path` in `dir`. The staging directory and `path`'s directory must be inside
+ * `dir` (`enter`), and the file is written in its directory by name, so it lands inside `dir`.
+ * The working directory is the same afterwards.
+ *
+ * With `exclusive`, it never writes over a file that exists or appears meanwhile
+ * (`atomicWriteFile(..., { exclusive: true })`): a regular file (or a symlink to one) at `path`
+ * keeps its text, and anything else there (a directory, a symlink to one, a dangling symlink) is an
+ * error. Without it, the file replaces what is at `path`. With `mode`, the file gets that mode.
+ * @param {string} dir
+ * @param {string} path  relative to `dir`
+ * @param {Buffer|string} bytes
+ * @param {{ exclusive?: boolean, mode?: number }} [options]
+ * @returns {boolean} whether it wrote the file
+ */
+export function writeInside(dir, path, bytes, { exclusive = false, mode } = {}) {
+  return inside(dir, dirname(path), (real) => {
+    try {
+      atomicWriteFile(real, basename(path), bytes, { exclusive });
+    } catch (error) {
+      if (!exclusive || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
+      if (statSync(basename(path), { throwIfNoEntry: false })?.isFile()) return false;
+      throw new Error(`${path} exists in ${dir} and is not a regular file`);
+    }
+    if (mode !== undefined) chmodSync(basename(path), mode);
+    return true;
+  });
+}
+
+/**
+ * Whether `dir` has `.seed-base/seed.yaml`, so a seed was applied there whole. A symlink there
+ * counts too.
+ * @param {string} dir
+ */
+export function hasSeedBase(dir) {
+  return lstatSync(join(dir, SEED_BASE, SEED_FILE), { throwIfNoEntry: false }) !== undefined;
+}
+
+/**
+ * Make `<dir>/.seed-base/` hold `files` (seed path → bytes) and nothing else, and record `seed` and
+ * `commit` in its `seed.yaml` (F-226, contracts 2 and 3):
+ *
+ * 1. It removes each entry of `.seed-base/` that `files` does not have, `seed.yaml` apart, and each
+ *    directory that is then empty, so a file can take the path of a directory and the reverse.
+ * 2. It writes each file of `files` in sorted order, over the file that is there, and sets its mode
+ *    to 0444.
+ * 3. It writes `seed.yaml` last, with mode 0444: its presence means `.seed-base/` is complete.
+ *
+ * Every write and removal is inside `<dir>/.seed-base/` (`enter`).
+ * @param {string} dir
+ * @param {Map<string, Buffer>} files
+ * @param {{ seed: string, commit?: string }} record
+ */
+export function writeSeedBase(dir, files, { seed, commit }) {
+  inside(dir, SEED_BASE, () => {
+    const keep = new Set([...files.keys(), SEED_FILE]);
+    const entries = readdirSync('.', { recursive: true, withFileTypes: true }).map((entry) => ({
+      path: join(entry.parentPath, entry.name),
+      dir: entry.isDirectory(),
+    }));
+    // A path sorts after its directory's, so the reverse order empties a directory before its turn.
+    for (const { path, dir: isDir } of entries.sort((a, b) => (a.path < b.path ? 1 : -1))) {
+      if (!isDir) {
+        if (!keep.has(path)) unlinkSync(path);
+        continue;
+      }
+      try {
+        rmdirSync(path);
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOTEMPTY') throw error;
+      }
+    }
+  });
+  for (const path of [...files.keys()].sort()) {
+    writeInside(dir, join(SEED_BASE, path), files.get(path), { mode: SEED_BASE_MODE });
+  }
+  const record = { seed, ...(commit === undefined ? {} : { commit }) };
+  writeInside(dir, join(SEED_BASE, SEED_FILE), stringify(record), { mode: SEED_BASE_MODE });
+}
+
+/**
+ * The seed URL that `given` names: a name of `registry`, resolved against `registryUrl`, or an
+ * absolute URL of a scheme that a seed is read over; else undefined.
+ * @param {string} given
+ * @param {Record<string, string>} registry
+ * @param {URL} registryUrl
+ * @returns {URL|undefined}
+ */
+export function namedSeed(given, registry, registryUrl) {
+  if (Object.hasOwn(registry, given)) return seedUrl(new URL(registry[given], registryUrl));
+  const url = URL.parse(given);
+  return url !== null && SCHEMES.includes(url.protocol) ? seedUrl(url) : undefined;
+}

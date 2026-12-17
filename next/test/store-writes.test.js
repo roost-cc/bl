@@ -5,9 +5,10 @@
 // `%A`, and git then writes the backlog file; config/operator-file.js (F-157
 // D4) replaces a file of the operator's directory; commands/ops/report.js
 // (F-174 D6) writes the report page under `reports/`, which is gitignored output
-// and not backlog data; commands/init.js (F-193, "`bl-init`") copies a seed
-// pattern into a directory that is not a backlog yet, with no configuration to
-// start a store write on; migrate/txn.js (F-146 D1) is the one-off migration's
+// and not backlog data; commands/seed-files.js (F-193, "`bl-init`"; F-226,
+// contract 5) copies a seed pattern into a directory that is not a backlog yet,
+// or one whose configuration may not load, with no configuration to start a
+// store write on; migrate/txn.js (F-146 D1) is the one-off migration's
 // transaction, which writes a backlog that is in neither the old nor the new
 // format until its last step, so the store write's checks cannot run on it, and
 // F-223 deletes it after the real run. An import counts in every form the layer rule reads
@@ -30,7 +31,7 @@ const ALLOWED = [
   join('commands', 'merge-driver.js'),
   join('config', 'operator-file.js'),
   join('commands', 'ops', 'report.js'),
-  join('commands', 'init.js'),
+  join('commands', 'seed-files.js'),
   join('migrate', 'txn.js'),
 ];
 

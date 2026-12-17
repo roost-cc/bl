@@ -8,7 +8,7 @@
  *    so a seed's `dictionary.yaml` never takes its place.
  * 2. `bl-init roost` copies the seed's files into the backlog. It skips each
  *    file that exists, so `backlog.yaml`, `dictionary.yaml`, `TENETS.md` and
- *    `.gitignore` keep their text.
+ *    `.gitignore` keep their text. It writes the seed to `.seed-base/` too.
  * 3. `roadmap.md` loses its frontmatter: each entry's status becomes a
  *    `Status: <status>` line at the start of its `## <title>` section (D-490).
  * 4. `backlog.json`, `flow.json`, `allowed-tools.json` and
@@ -143,6 +143,10 @@ export const SHOP_FILES = Object.freeze({
       ops.move(join(root, 'coding-dictionary.yaml'), join(root, 'dictionary.yaml'));
     }
     for (const path of seedFiles(root)) ops.record(join(root, path));
+    // `bl-init` also writes the seed it applied to `.seed-base/` (F-226, Decision 2), which the
+    // commit takes whole. The name is `SEED_BASE` of `commands/seed-files.js`, which a migrate/
+    // module may not import.
+    ops.record(join(root, '.seed-base'));
     const roadmap = join(root, 'roadmap.md');
     if (existsSync(roadmap)) {
       const before = readFileSync(roadmap, 'utf8');
