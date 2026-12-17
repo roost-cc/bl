@@ -347,6 +347,8 @@ test('the status and log rule fails for each case of D8', () => {
   assert.deepEqual(at({ status: 'in_progress', run: 'waiting: other' }, EVENTS.flow_end), ['status-and-log /run']);
   // force: status
   assert.deepEqual(at({ status: 'review', run: 'idle' }, EVENTS.force), ['status-and-log /status']);
+  // set_status: status (S-2134)
+  assert.deepEqual(at({ status: 'draft', run: 'idle' }, EVENTS.set_status), ['status-and-log /status']);
   // flow_start: an active run
   assert.deepEqual(at({ status: 'draft', run: 'idle' }, EVENTS.flow_start), ['status-and-log /run']);
   assert.deepEqual(at({ status: 'draft', run: 'waiting: refine' }, EVENTS.flow_start), ['status-and-log /run']);

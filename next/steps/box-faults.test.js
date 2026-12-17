@@ -21,17 +21,18 @@ test('boxFaults gives each problem of a box of the step once, at the box, and re
     },
   });
   const seen = [];
-  const faults = boxFaults(flowSet, 'x', (node, name, flow) => {
-    seen.push([name, Object.keys(flow.nodes).length]);
-    return [`bad ${node.with.n}`, 'worse'];
+  const storeCtx = /** @type {any} */ ({ backlogDir: '/b' });
+  const faults = boxFaults(storeCtx, flowSet, 'x', (ctx, name, flow, args) => {
+    seen.push([ctx.backlogDir, ctx.flowSet === flowSet, name, Object.keys(flow.nodes).length]);
+    return [`bad ${args.n}`, 'worse'];
   });
   assert.deepEqual(faults, [
     { ...AT, rule: 'x', message: 'bad 1' },
     { ...AT, rule: 'x', message: 'worse' },
   ]);
   assert.deepEqual(seen, [
-    ['story', 3],
-    ['story', 3],
+    ['/b', true, 'story', 3],
+    ['/b', true, 'story', 3],
   ]);
 });
 

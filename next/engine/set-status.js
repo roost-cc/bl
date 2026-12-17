@@ -4,7 +4,8 @@
  * A box of a flow runs `set_status` with `{ created_in, children, types }`. The step changes the
  * status of other items than the one whose flow runs. It takes each item that
  *
- *   - has a type that `types` names, the status `from` of that type, and the run state `idle`; and
+ *   - has a type that `types` names, the status `from` of that type, the run state `idle`, and no
+ *     process that holds its item lock (a flow that starts on it); and
  *   - was created in a session of this item at a box that `created_in` names (the `by` and `box` of
  *     its `created` entry, which `bl new` writes), or, with `children`, is a child of this item.
  *
@@ -15,15 +16,20 @@
  * gate of `to` (a dependency entry, for example) stays at `from`, and the step's note names it and
  * the failing entries. The outcome is `success` in each case.
  *
- * The step stages its changes through `ctx.stage`, so they go into the box's one commit: after a
- * crash, either each status changed and the box has its outcome, or nothing changed and the box runs
- * again.
+ * The step reads and writes in one store write of its own (`ctx.commit`), under the backlog lock, so
+ * no other `bl` command changes what it reads (the states, the logs, the containment and the
+ * dependencies) before its commit. That commit comes before the box's: a crash between the two
+ * leaves the items moved and the box at `active`, and `bl resume` runs the step again, which finds
+ * no item at `from` (Decision 10). A flow that starts on an item reads its state under its item lock
+ * only, so the runner checks the state again in its first commit (`runner.js`).
  *
  * It lives in `engine/`, because it evaluates status gates, and `steps/` may not import `engine/` (the
  * layer rule).
  */
 
+import { itemHolder } from '../lib/lock.js';
 import { boxFaults, NAME, typeStatusProblems } from '../steps/box-faults.js';
+import { SESSION_STEPS } from '../steps/capacity.js';
 import { childrenOf, graphValues } from '../store/graphs.js';
 import { readState } from '../store/item-json.js';
 import { listItems } from '../store/items.js';
@@ -44,66 +50,86 @@ import { statusGate } from './gates.js';
 /** The step's name in the catalogue (`STEPS` of `flow-set.js`). */
 const SET_STATUS = 'set_status';
 
-/** Whether an item in `state` can take the change from the status `from`. */
-const takes = (/** @type {Record<string, any>|null} */ state, /** @type {string} */ from) =>
-  state?.status === from && state.run === 'idle';
-
 /** @type {NonNullable<Step['run']>} */
 async function setStatus(step, /** @type {SetStatus} */ { created_in, children, types }) {
-  const own = new Set(children ? childrenOf(graphValues(step), step.id) : []);
-  const read = recordReader(step);
-  const moved = [];
-  const held = [];
-  for (const item of listItems(step)) {
-    const change = types[item.type];
-    if (change === undefined || !takes(readState(step, item), change.from)) continue;
-    if (!own.has(item.id)) {
-      const created = newest(readJsonl(step, item, LOG), ['created']);
-      if (created?.by !== step.id || !created_in.includes(created.box)) continue;
-      if (created.items?.found_by !== undefined) continue;
-    }
-    const failing = await statusGate(/** @type {any} */ (step), engineRecord(step, read(item.id)), change.to);
-    if (failing.length === 0) moved.push({ item, ...change });
-    else held.push(`${item.id} stays ${change.from}: ${failing.map(({ text }) => text).join(', ')}`);
-  }
-  // The note comes from the states read now. The staged write reads each one again under the backlog
-  // lock, and throws when another writer changed it since, so the note says what the commit holds.
-  step.stage((/** @type {import('../store/write.js').Writer} */ w) => {
-    for (const { item, from, to } of moved) {
-      const state = /** @type {any} */ (readState(step, item));
-      if (!takes(state, from)) {
-        throw new Error(`${item.id}: another writer changed its status or run state while the set_status step ran`);
+  /** @type {string[]} */
+  let notes = [];
+  await step.commit(SET_STATUS, async (w) => {
+    const own = new Set(children ? childrenOf(graphValues(step), step.id) : []);
+    const read = recordReader(step);
+    const moved = [];
+    const held = [];
+    for (const item of listItems(step)) {
+      const change = types[item.type];
+      if (change === undefined) continue;
+      const state = /** @type {Record<string, any>|null} */ (readState(step, item));
+      if (state?.status !== change.from || state.run !== 'idle' || itemHolder(step.backlogDir, item.id) !== null) {
+        continue;
       }
-      w.state(item.id, { ...state, status: to });
-      w.log(item.id, { at: now(), event: 'set_status', from, status: to, by: step.id, box: step.box });
+      if (!own.has(item.id)) {
+        const created = newest(readJsonl(step, item, LOG), ['created']);
+        if (created?.by !== step.id || !created_in.includes(created.box)) continue;
+        if (created.items?.found_by !== undefined) continue;
+      }
+      const failing = await statusGate(/** @type {any} */ (step), engineRecord(step, read(item.id)), change.to);
+      if (failing.length > 0) {
+        held.push(`${item.id} stays ${change.from}: ${failing.map(({ text }) => text).join(', ')}`);
+        continue;
+      }
+      w.state(item.id, { ...state, status: change.to });
+      w.log(item.id, {
+        at: now(),
+        event: SET_STATUS,
+        from: change.from,
+        status: change.to,
+        by: step.id,
+        box: step.box,
+      });
+      moved.push(`${item.id} to ${change.to}`);
     }
+    notes = [...moved, ...held];
   });
-  const note = [...moved.map(({ item, to }) => `${item.id} to ${to}`), ...held].join('; ');
+  const note = notes.join('; ');
   return note === '' ? 'success' : { outcome: 'success', note };
 }
 
 /**
- * The start faults of a flow set's `set_status` boxes: a `created_in` entry that is no box of the
- * flow, a type with no flow or no item definition, and a `from` or `to` that is no status of its type.
- * `start.js` calls it after `buildFlowSet`, as it calls the other box checks.
+ * The problems of a `set_status` box's `with` (`problems` of a step): a `created_in` entry that is no
+ * box of the flow, or a box that runs no agent session (only a session's `bl new` logs its box); a
+ * type with no flow or no item definition; a `from` or `to` that is no status of its type; and a
+ * `from` that equals its `to`, which would log a change that changes nothing.
+ * @type {NonNullable<Step['problems']>}
+ */
+function problems(ctx, name, flow, /** @type {SetStatus} */ { created_in, types }) {
+  return [
+    ...created_in.flatMap((box) => {
+      if (!Object.hasOwn(flow.nodes, box)) return [`created_in '${box}' is not a box of the flow '${name}'`];
+      const { step } = flow.nodes[box];
+      if (SESSION_STEPS.includes(/** @type {string} */ (step))) return [];
+      return [
+        `created_in '${box}' runs no agent session: its step is ${step ?? 'none'}, not ${SESSION_STEPS.join(' or ')}`,
+      ];
+    }),
+    ...Object.entries(types).flatMap(([type, { from, to }]) => [
+      // The run evaluates the status gate of `to`, which the type's flow defines.
+      ...(ctx.flowSet.flows[type] === undefined
+        ? [`the type '${type}' has no flow, so no status gate of '${to}'`]
+        : []),
+      ...typeStatusProblems(ctx, type, { from, to }),
+      ...(from === to ? [`from and to of the type '${type}' are both '${from}'`] : []),
+    ]),
+  ];
+}
+
+/**
+ * The start faults of a flow set's `set_status` boxes (`problems`). `start.js` calls it after
+ * `buildFlowSet`, as it calls the other box checks.
  * @param {import('../store/items.js').StoreContext} storeCtx
  * @param {import('./flow-set.js').FlowSet} flowSet
  * @returns {import('../config/files.js').Fault[]}
  */
 export function setStatusFaults(storeCtx, flowSet) {
-  return boxFaults(flowSet, SET_STATUS, (node, name, flow) => {
-    const { created_in, types } = /** @type {SetStatus} */ (node.with);
-    return [
-      ...created_in
-        .filter((box) => !Object.hasOwn(flow.nodes, box))
-        .map((box) => `created_in '${box}' is not a box of the flow '${name}'`),
-      ...Object.entries(types).flatMap(([type, { from, to }]) => [
-        // The run evaluates the status gate of `to`, which the type's flow defines.
-        ...(flowSet.flows[type] === undefined ? [`the type '${type}' has no flow, so no status gate of '${to}'`] : []),
-        ...typeStatusProblems(storeCtx, type, { from, to }),
-      ]),
-    ];
-  });
+  return boxFaults(storeCtx, flowSet, SET_STATUS, problems);
 }
 
 /** @type {Step} */
@@ -128,5 +154,6 @@ export const set_status = Object.freeze({
     required: ['created_in', 'children', 'types'],
     additionalProperties: false,
   },
+  problems,
   run: setStatus,
 });

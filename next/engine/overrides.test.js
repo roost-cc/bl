@@ -17,10 +17,10 @@ import { applyOverrides, overrideFaults } from './overrides.js';
 
 const CATALOGUE = { ...UTOP_STEPS, agent };
 
-/** The uTop backlog with the real agent step: its configuration and its story flow. */
+/** The uTop backlog with the real agent step: its context and its story flow. */
 function story() {
-  const { config, flowSet } = engineBacklog({}, undefined, CATALOGUE);
-  return { config, flow: flowSet.flows.story };
+  const ctx = engineBacklog({}, undefined, CATALOGUE);
+  return { ctx, flow: ctx.flowSet.flows.story };
 }
 
 /** The `agents` of `node` after `overrides`. */
@@ -42,8 +42,8 @@ test('an override with steps replaces the with key in the boxes of the defined s
 
 test("an override of agents for operator_session replaces the agents of a wait box's session (F-156 D2)", () => {
   const catalogue = { ...CATALOGUE, wait };
-  const { config, flowSet } = engineBacklog({}, undefined, catalogue);
-  const flow = flowSet.flows.story;
+  const ctx = engineBacklog({}, undefined, catalogue);
+  const flow = ctx.flowSet.flows.story;
   const node = flow.nodes['deliver/self_check/wait_fix'];
   assert.equal(node.defined, 'operator_session');
   const override = [{ sets: 'agents', value: ['replay'], steps: ['operator_session'] }];
@@ -52,7 +52,7 @@ test("an override of agents for operator_session replaces the agents of a wait b
   assert.deepEqual(agentList(node, applyOverrides(node, override, catalogue)), ['replay'], "the session's list");
   // The profiles of the override are checked at each wait box as at an agent box.
   const nobody = [{ sets: 'agents', value: ['nobody'], steps: ['operator_session'] }];
-  const messages = overrideFaults(config, flow, catalogue, nobody).map((f) => f.message);
+  const messages = overrideFaults(ctx, 'story', catalogue, nobody).map((f) => f.message);
   assert.ok(messages.length > 0);
   for (const message of messages) {
     assert.equal(message, "the override of with.agents: the profile 'nobody' is not in config/agents.yaml");
@@ -71,10 +71,10 @@ test('an override without steps applies to every box whose step has the property
 });
 
 test('overrideFaults refuses a with that fails the step schema, and an undefined profile, at each box it changes', () => {
-  const { config, flow } = story();
+  const { ctx, flow } = story();
   const { file, path } = flow.nodes.implement.source;
   const faultsOf = (/** @type {unknown} */ value) =>
-    overrideFaults(config, flow, CATALOGUE, [{ sets: 'agents', value, steps: ['implement'] }]).map(
+    overrideFaults(ctx, 'story', CATALOGUE, [{ sets: 'agents', value, steps: ['implement'] }]).map(
       (f) => `${f.file === file ? '' : f.file}${f.path}: ${f.rule}: ${f.message}`,
     );
   const at = `${path}: override: the override of with.agents`;
@@ -90,7 +90,7 @@ test('overrideFaults refuses a with that fails the step schema, and an undefined
     faultsOf(names),
     names.map((name) => `${at}: the profile '${name}' is not in config/agents.yaml`),
   );
-  assert.deepEqual(overrideFaults(config, flow, CATALOGUE, []), []);
+  assert.deepEqual(overrideFaults(ctx, 'story', CATALOGUE, []), []);
 });
 
 test('overrideFaults checks the combined with of each box', () => {
@@ -125,8 +125,8 @@ test('overrideFaults checks the combined with of each box', () => {
     ],
   ])) {
     const got = overrideFaults(
-      /** @type {any} */ ({}),
-      /** @type {any} */ ({ nodes: { probe: node } }),
+      /** @type {any} */ ({ flowSet: { flows: { probe: { nodes: { probe: node } } } } }),
+      'probe',
       probe(schema),
       overrides,
     );
@@ -137,11 +137,11 @@ test('overrideFaults checks the combined with of each box', () => {
     );
   }
   // The profiles checked are those of the final agents list (F-141 D7).
-  const { config, flow } = story();
+  const { ctx } = story();
   const agents = (/** @type {string[]} */ value) => ({ sets: 'agents', value, steps: ['implement'] });
-  assert.deepEqual(overrideFaults(config, flow, CATALOGUE, [agents(['nobody']), agents(['replay'])]), []);
+  assert.deepEqual(overrideFaults(ctx, 'story', CATALOGUE, [agents(['nobody']), agents(['replay'])]), []);
   assert.deepEqual(
-    overrideFaults(config, flow, CATALOGUE, [agents(['replay']), agents(['nobody'])]).map((f) => f.message),
+    overrideFaults(ctx, 'story', CATALOGUE, [agents(['replay']), agents(['nobody'])]).map((f) => f.message),
     ["the override of with.agents: the profile 'nobody' is not in config/agents.yaml"],
   );
 });

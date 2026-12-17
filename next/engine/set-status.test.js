@@ -3,11 +3,16 @@
 // store write that `bl new` uses.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { dirname } from 'node:path';
 import { parse, stringify } from 'yaml';
+import { ConfigurationFaults } from '../config/check.js';
+import { spawnSyncFiles } from '../lib/child-stdio.js';
+import { release, tryLockOnce } from '../lib/kernel-lock.js';
+import { ensureLockDir, itemLockPath } from '../lib/lock.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
-import { storeWrite } from '../store/write.js';
+import { now, storeWrite } from '../store/write.js';
 import { engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { buildLoaded, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
@@ -25,24 +30,28 @@ const CATALOGUE = Object.freeze({
   set_status: STEPS.set_status,
 });
 
-/** The `with` of the seed's set_refined box. */
-const WITH = { created_in: ['refine'], children: true, types: { story: { from: 'draft', to: 'refined' } } };
+/** The `with` of the set_refined box of uTop's feature flow, which the seed's is. */
+const WITH = parse(UTOP['feature.yaml']).flows.feature.steps.set_refined.with;
 
-/** uTop's feature flow whose set_refined box has `args`. */
-function featureFlow(args) {
+/** uTop's feature flow whose set_refined box has the `with` keys of `args` in place of its own. */
+function featureFlow(/** @type {Record<string, unknown>} */ args) {
   const value = parse(UTOP['feature.yaml']);
-  value.flows.feature.steps.set_refined.with = args;
+  value.flows.feature.steps.set_refined.with = { ...WITH, ...args };
   return stringify(value);
 }
+
+/** An item definition with the story's statuses, and no flow. */
+const EPIC = { 'config/items/epic.yaml': `dir: epics\n${itemStatusLines('story')}` };
 
 /**
  * A backlog with the draft feature F-1 and one item per entry of `specs`, in its order: `options` of
  * `Writer.create`, and `type`, `story` by default. `children` names the stories in the unit F-1.
+ * `args` replaces keys of the `with` of F-1's set_refined box.
  * @param {Array<Record<string, any>>} specs
  * @param {{ args?: Record<string, unknown>, children?: string[], dependency?: Record<string, unknown> }} [options]
  */
-async function backlog(specs, { args = WITH, children = [], dependency = {} } = {}) {
-  const ctx = engineBacklog({ 'feature.yaml': featureFlow(args) }, undefined, CATALOGUE);
+async function backlog(specs, { args = {}, children = [], dependency = {} } = {}) {
+  const ctx = engineBacklog({ 'feature.yaml': featureFlow(args) }, undefined, CATALOGUE, EPIC);
   await storeWrite(ctx, { message: 'items' }, (w) => {
     w.create('feature', 'The feature', { state: IDLE, by: 'operator' });
     specs.forEach(({ type = 'story', ...options }, i) =>
@@ -59,6 +68,22 @@ const status = (ctx, id) => readState(ctx, existingItem(ctx, id)).status;
 const entries = (ctx, id, event) => readJsonl(ctx, existingItem(ctx, id), LOG).filter((entry) => entry.event === event);
 const refine = (ctx, catalogue = CATALOGUE, how = { entry: 'refine' }) =>
   runFlow(ctx, { id: 'F-1', by: 'operator', ...how, catalogue, tty: null });
+const runOf = /** @type {NonNullable<typeof STEPS.set_status.run>} */ (STEPS.set_status.run);
+
+/** The catalogue whose set_status runs `before` on the step's context, then the step. */
+const wrapped = (/** @type {(step: any) => any} */ before) => ({
+  ...CATALOGUE,
+  set_status: {
+    ...STEPS.set_status,
+    run: async (/** @type {any} */ step, /** @type {any} */ args) => runOf(before(step), args),
+  },
+});
+
+/** A store write of S-n's state, with the log entry that the status and log rule asks for. */
+const moveTo = (/** @type {string} */ id, /** @type {string} */ to) => (/** @type {any} */ w) => {
+  w.state(id, { status: to, run: 'idle' });
+  w.log(id, { at: now(), event: 'set_status', from: 'draft', status: to, by: 'F-9', box: 'other' });
+};
 
 test('set_status changes the items that the named box created and the own children, and no other item', async () => {
   const ctx = await backlog(
@@ -85,19 +110,43 @@ test('set_status changes the items that the named box created and the own childr
     assert.equal(status(ctx, id), moved.includes(id) ? 'refined' : id === 'S-6' ? 'in_progress' : 'draft', id);
   const [{ at: _at, ...entry }] = entries(ctx, 'S-1', 'set_status');
   assert.deepEqual(entry, { event: 'set_status', from: 'draft', status: 'refined', by: 'F-1', box: 'set_refined' });
-  // One commit holds the three changes and the feature's own.
+  // The step's own commit holds the three changes, and the box's commit, the feature's own, comes after it.
   const commits = git(ctx.backlogDir, 'log', '--format=%s', `${base}..HEAD`).split('\n');
   assert.deepEqual(
     commits.filter((subject) => subject.includes('set_refined')),
-    ['F-1: set_refined success'],
+    ['F-1: set_refined success', 'F-1: set_refined set_status'],
   );
+  const changed = git(ctx.backlogDir, 'show', '--format=', '--name-only', 'HEAD~1').split('\n');
+  const dirs = moved.map((id) => existingItem(ctx, id).path);
+  assert.deepEqual([...new Set(changed.map((path) => dirname(path)))].sort(), dirs.sort());
   assert.equal(entries(ctx, 'F-1', 'flow_end').at(-1).note, 'S-1 to refined; S-2 to refined; S-9 to refined');
 });
 
 test('with children false, set_status leaves a child that the session did not create', async () => {
-  const ctx = await backlog([CREATED, {}], { args: { ...WITH, children: false }, children: ['S-1', 'S-2'] });
+  const ctx = await backlog([CREATED, {}], { args: { children: false }, children: ['S-1', 'S-2'] });
   await refine(ctx);
   assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2')], ['refined', 'draft']);
+});
+
+test('the flow names the creating box, the type and both statuses: another valid with moves what it names', async () => {
+  // A task that the triage session created goes from draft to done; the story of the refine session stays.
+  const args = { created_in: ['triage'], children: false, types: { task: { from: 'draft', to: 'done' } } };
+  const ctx = await backlog([{ ...CREATED, box: 'triage', type: 'task' }, CREATED], { args });
+  assert.equal((await refine(ctx)).status, 'refined');
+  assert.deepEqual([status(ctx, 'T-1'), status(ctx, 'S-1')], ['done', 'draft']);
+  const [{ at: _at, ...entry }] = entries(ctx, 'T-1', 'set_status');
+  assert.deepEqual(entry, { event: 'set_status', from: 'draft', status: 'done', by: 'F-1', box: 'set_refined' });
+});
+
+test("a story's refinement moves a loose story that its session created, and not one that another story's did", async () => {
+  const ctx = await backlog([{}, { by: 'S-1', box: 'refine' }, { by: 'S-9', box: 'refine' }]);
+  const result = await runFlow(ctx, { id: 'S-1', by: 'operator', entry: 'refine', catalogue: CATALOGUE, tty: null });
+  assert.equal(result.status, 'refined');
+  assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2'), status(ctx, 'S-3')], ['refined', 'refined', 'draft']);
+  assert.deepEqual(
+    entries(ctx, 'S-2', 'set_status').map(({ by, box }) => [by, box]),
+    [['S-1', 'set_refined']],
+  );
 });
 
 test('a story with an unmet dependency before the status stays, and the note names it and the dependency', async () => {
@@ -118,51 +167,182 @@ test('a failed refinement changes no other item, and a later success changes wha
   assert.deepEqual([status(ctx, 'F-1'), status(ctx, 'S-1')], ['refined', 'refined']);
 });
 
-test('after a crash in set_status, no item has changed, and a resume changes each one once', async () => {
-  const ctx = await backlog([CREATED, CREATED]);
-  const run = /** @type {NonNullable<typeof STEPS.set_status.run>} */ (STEPS.set_status.run);
-  const crashing = {
-    ...CATALOGUE,
-    set_status: {
-      ...STEPS.set_status,
-      run: async (/** @type {any} */ step, /** @type {any} */ args) => {
-        await run(step, args);
+for (const [when, crashing, moved] of /** @type {const} */ ([
+  [
+    'before its commit, no item has changed',
+    wrapped((step) => ({
+      ...step,
+      commit: async () => {
         throw new Error('crashed');
       },
-    },
-  };
-  await assert.rejects(refine(ctx, crashing), FlowCrash);
-  assert.deepEqual([status(ctx, 'F-1'), status(ctx, 'S-1'), status(ctx, 'S-2')], ['draft', 'draft', 'draft']);
-  await refine(ctx, CATALOGUE, /** @type {any} */ ({ resume: true }));
-  assert.deepEqual([status(ctx, 'F-1'), status(ctx, 'S-1'), status(ctx, 'S-2')], ['refined', 'refined', 'refined']);
-  for (const id of ['S-1', 'S-2']) assert.equal(entries(ctx, id, 'set_status').length, 1, id);
-});
-
-test('set_status crashes when another writer changed an item after it read it, and changes nothing', async () => {
-  const ctx = await backlog([CREATED, CREATED]);
-  const run = /** @type {NonNullable<typeof STEPS.set_status.run>} */ (STEPS.set_status.run);
-  const racing = {
-    ...CATALOGUE,
-    set_status: {
-      ...STEPS.set_status,
-      run: async (/** @type {any} */ step, /** @type {any} */ args) => {
-        const result = await run(step, args);
-        await storeWrite(ctx, { message: 'another writer' }, (w) =>
-          w.state('S-2', /** @type {any} */ ({ status: 'superseded', run: 'idle' })),
-        );
-        return result;
+    })),
+    'draft',
+  ],
+  [
+    'after its commit, the stories have changed and the feature has not',
+    {
+      ...CATALOGUE,
+      set_status: {
+        ...STEPS.set_status,
+        run: async (/** @type {any} */ step, /** @type {any} */ args) => {
+          await runOf(step, args);
+          throw new Error('crashed');
+        },
       },
     },
-  };
-  await assert.rejects(refine(ctx, racing), /S-2: another writer changed its status or run state/);
-  assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2')], ['draft', 'superseded']);
+    'refined',
+  ],
+])) {
+  test(`after a crash in set_status ${when}, and a resume changes each one once`, async () => {
+    const ctx = await backlog([CREATED, CREATED]);
+    await assert.rejects(refine(ctx, crashing), FlowCrash);
+    assert.deepEqual([status(ctx, 'F-1'), status(ctx, 'S-1'), status(ctx, 'S-2')], ['draft', moved, moved]);
+    assert.equal(readState(ctx, existingItem(ctx, 'F-1')).run, 'active: set_refined');
+    await refine(ctx, CATALOGUE, /** @type {any} */ ({ resume: true }));
+    assert.deepEqual([status(ctx, 'F-1'), status(ctx, 'S-1'), status(ctx, 'S-2')], ['refined', 'refined', 'refined']);
+    for (const id of ['S-1', 'S-2']) assert.equal(entries(ctx, id, 'set_status').length, 1, id);
+  });
+}
+
+// Another bl command that commits while the step runs: the step reads and writes in one store write,
+// so it decides on what that command committed. Each case commits just before the step's store write.
+for (const [what, options, write, expected] of /** @type {const} */ ([
+  ['detaches a child', { children: ['S-1'] }, (ctx) => setGraph(ctx, 'containment', {}), ['draft', 'draft', '']],
+  [
+    'attaches a child',
+    {},
+    (ctx) => setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } }),
+    ['refined', 'draft', 'S-1 to refined'],
+  ],
+  [
+    'adds an unmet dependency',
+    { children: ['S-1'] },
+    (ctx) => setGraph(ctx, 'dependency', { 'S-1': { refined: [{ 'S-2': 'status == "done"' }] } }),
+    ['draft', 'draft', 'S-1 stays draft: S-2: status == "done"'],
+  ],
+  [
+    'removes an unmet dependency',
+    { children: ['S-1'], dependency: { 'S-1': { refined: [{ 'S-2': 'status == "done"' }] } } },
+    (ctx) => setGraph(ctx, 'dependency', {}),
+    ['refined', 'draft', 'S-1 to refined'],
+  ],
+  [
+    'changes the item that a dependency names, so that the dependency fails',
+    { children: ['S-1'], dependency: { 'S-1': { refined: [{ 'S-2': 'status == "draft"' }] } } },
+    (ctx) => storeWrite(ctx, { message: 'other' }, moveTo('S-2', 'superseded')),
+    ['draft', 'superseded', 'S-1 stays draft: S-2: status == "draft"'],
+  ],
+])) {
+  test(`set_status decides on what another bl command committed while it ran: the command ${what}`, async () => {
+    const ctx = await backlog([{}, {}], options);
+    const racing = wrapped((step) => ({
+      ...step,
+      commit: async (/** @type {string} */ message, /** @type {any} */ fn) => {
+        await write(ctx);
+        await step.commit(message, fn);
+      },
+    }));
+    assert.equal((await refine(ctx, racing)).status, 'refined');
+    const [s1, s2, note] = expected;
+    assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2')], [s1, s2]);
+    assert.equal(entries(ctx, 'F-1', 'flow_end').at(-1).note ?? '', note);
+  });
+}
+
+test('set_status does not move a story whose item lock a flow holds', async () => {
+  const ctx = await backlog([CREATED, CREATED]);
+  ensureLockDir(ctx.backlogDir);
+  const lock = tryLockOnce(itemLockPath(ctx.backlogDir, 'S-1'), 'a flow of S-1');
+  assert.ok('taken' in lock);
+  try {
+    await refine(ctx);
+  } finally {
+    release(lock.taken);
+  }
+  assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2')], ['draft', 'refined']);
+  assert.deepEqual(entries(ctx, 'S-1', 'set_status'), []);
 });
 
-test('setStatusFaults: a box that the flow does not have, a type with no flow or no definition and a status that the type does not have are faults at the box', () => {
+test("a story's flow refuses to start when a set_status changed it after its checks, and keeps that change", async () => {
+  const ctx = await backlog([CREATED]);
+  // Another process commits what a set_status box of F-1 commits, after the runner of S-1 read its state.
+  const other = [
+    `import { load } from ${JSON.stringify(new URL('../test/helpers/config-fixture.js', import.meta.url).href)};`,
+    `import { now, storeWrite } from ${JSON.stringify(new URL('../store/write.js', import.meta.url).href)};`,
+    'const dirs = JSON.parse(process.argv[1]);',
+    'const ctx = { dirs, backlogDir: dirs.backlogDir, config: load(dirs), taskLists: {} };',
+    "await storeWrite(ctx, { message: 'set_status' }, (w) => {",
+    "  w.state('S-1', { status: 'refined', run: 'idle' });",
+    "  w.log('S-1', { at: now(), event: 'set_status', from: 'draft', status: 'refined', by: 'F-1', box: 'set_refined' });",
+    '});',
+  ].join('\n');
+  let first = true;
+  const repoContexts = () => {
+    if (first) {
+      first = false;
+      const r = spawnSyncFiles(process.execPath, ['--input-type=module', '-e', other, JSON.stringify(ctx.dirs)], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(r.status, 0, r.stderr);
+    }
+    return [];
+  };
+  await assert.rejects(
+    runFlow(ctx, { id: 'S-1', by: 'operator', entry: 'refine', catalogue: CATALOGUE, tty: null, repoContexts }),
+    /S-1: another writer changed its status or run state while the flow started/,
+  );
+  assert.deepEqual(readState(ctx, existingItem(ctx, 'S-1')), { status: 'refined', run: 'idle' });
+  assert.deepEqual(entries(ctx, 'S-1', 'flow_start'), []);
+});
+
+test('an entry option that sets the with of a set_status box is checked as the flow file is, before any commit', async () => {
+  const ctx = await backlog([CREATED]);
+  const base = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+  const path = '/flows/feature/steps/set_refined';
+  for (const [sets, value, message] of /** @type {const} */ ([
+    [
+      'types',
+      { epic: { from: 'draft', to: 'refined' } },
+      "the type 'epic' has no flow, so no status gate of 'refined'",
+    ],
+    ['types', { story: { from: 'draft', to: 'nowhere' } }, "to 'nowhere' is not a status of the type 'story'"],
+    ['types', { story: { from: 'gone', to: 'refined' } }, "from 'gone' is not a status of the type 'story'"],
+    [
+      'types',
+      { ghost: { from: 'draft', to: 'refined' } },
+      "the type 'ghost' has no flow, so no status gate of 'refined'",
+    ],
+    ['types', { story: { from: 'draft', to: 'draft' } }, "from and to of the type 'story' are both 'draft'"],
+    ['created_in', ['gone'], "created_in 'gone' is not a box of the flow 'feature'"],
+  ])) {
+    const error = await refine(
+      ctx,
+      CATALOGUE,
+      /** @type {any} */ ({ entry: 'refine', overrides: [{ sets, value }] }),
+    ).then(
+      () => assert.fail(`${sets} ${JSON.stringify(value)} started`),
+      (e) => e,
+    );
+    assert.ok(error instanceof ConfigurationFaults, error.message);
+    assert.ok(
+      error.message.includes(path) && error.message.includes(`the override of with.${sets}: ${message}`),
+      error.message,
+    );
+  }
+  assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), base, 'no commit');
+  // A valid override runs: with children true and no story created at the box, only the child moves.
+  await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
+  const overrides = [{ sets: 'types', value: { story: { from: 'draft', to: 'refined' } } }];
+  assert.equal((await refine(ctx, CATALOGUE, /** @type {any} */ ({ entry: 'refine', overrides }))).status, 'refined');
+  assert.equal(status(ctx, 'S-1'), 'refined');
+});
+
+test('setStatusFaults: each name of the with that does not exist, a box that runs no session and equal statuses are faults at the box', () => {
   const faultsOf = (/** @type {Record<string, unknown>} */ args) => {
     // The epic has an item definition and no flow.
     const { config, backlogDir, flowSet } = buildLoaded({ ...UTOP, 'feature.yaml': featureFlow(args) }, CATALOGUE, {
-      'epic.yaml': `dir: epics\n${itemStatusLines('story')}`,
+      'epic.yaml': EPIC['config/items/epic.yaml'],
     });
     return setStatusFaults({ backlogDir, config, taskLists: {} }, flowSet).map(({ path, rule, message }) => ({
       path,
@@ -170,19 +350,34 @@ test('setStatusFaults: a box that the flow does not have, a type with no flow or
       message,
     }));
   };
-  assert.deepEqual(faultsOf(WITH), []);
+  assert.deepEqual(faultsOf({}), []);
+  // A box nested in a subflow, and a wait box, run sessions too.
+  assert.deepEqual(faultsOf({ created_in: ['refine', 'deliver/fix', 'wait_triage_resolution'] }), []);
   const path = '/flows/feature/steps/set_refined';
   const rule = 'set_status';
   const types = {
     story: { from: 'draft', to: 'nowhere' },
     ghost: { from: 'draft', to: 'refined' },
     epic: { from: 'draft', to: 'refined' },
+    task: { from: 'draft', to: 'draft' },
   };
-  assert.deepEqual(faultsOf({ ...WITH, created_in: ['refine', 'gone'], types }), [
+  const created_in = ['refine', 'gone', 'set_refined', 'deliver/_return_success'];
+  assert.deepEqual(faultsOf({ created_in, types }), [
     { path, rule, message: "created_in 'gone' is not a box of the flow 'feature'" },
+    {
+      path,
+      rule,
+      message: "created_in 'set_refined' runs no agent session: its step is set_status, not agent or wait",
+    },
+    {
+      path,
+      rule,
+      message: "created_in 'deliver/_return_success' runs no agent session: its step is none, not agent or wait",
+    },
     { path, rule, message: "to 'nowhere' is not a status of the type 'story'" },
     { path, rule, message: "the type 'ghost' has no flow, so no status gate of 'refined'" },
     { path, rule, message: "the type 'ghost' has no item definition, so no status 'draft' or 'refined'" },
     { path, rule, message: "the type 'epic' has no flow, so no status gate of 'refined'" },
+    { path, rule, message: "from and to of the type 'task' are both 'draft'" },
   ]);
 });

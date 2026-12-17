@@ -18,15 +18,15 @@ import { statusesOf } from '../store/items.js';
 export const NAME = Object.freeze({ type: 'string', minLength: 1 });
 
 /**
- * The faults of the boxes of `flowSet` that run `step`: one for each message that `problemsOf`
- * gives for a box, at the box's file and path, with the rule `step`.
+ * The faults of the boxes of `flowSet` that run `step`: one for each message that `problems` (the
+ * step's `problems`) gives for a box's own `with`, at the box's file and path, with the rule `step`.
+ * @param {import('../store/items.js').StoreContext} storeCtx
  * @param {FlowSet} flowSet
  * @param {string} step
- * @param {(node: any, name: string, flow: any) => string[]} problemsOf  the problems of a box, given
- *   the box, the name of its flow and the flow
+ * @param {NonNullable<import('./index.js').Step['problems']>} problems
  * @returns {Fault[]}
  */
-export function boxFaults(flowSet, step, problemsOf) {
+export function boxFaults(storeCtx, flowSet, step, problems) {
   /** @type {Map<string, Fault>} */
   const faults = new Map();
   for (const [name, flow] of Object.entries(flowSet.flows)) {
@@ -34,7 +34,7 @@ export function boxFaults(flowSet, step, problemsOf) {
       if (node.step !== step) continue;
       // A subflow that two boxes run gives its box twice in the flat graph: one fault per problem of a box.
       const { file, path } = node.source;
-      for (const message of problemsOf(node, name, flow)) {
+      for (const message of problems({ ...storeCtx, flowSet }, name, flow, node.with)) {
         faults.set(`${file}\0${path}\0${message}`, { file, path, rule: step, message });
       }
     }

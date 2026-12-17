@@ -181,24 +181,28 @@ async function runChildren(step, { type, entry, until, parallel, pick }) {
 }
 
 /**
- * The start faults of the `run_children` boxes of the flow set (F-184; children.md, "Running
- * children"): a box whose `entry` is not an entry of the flow of its `type`, or whose `until` is
- * not a status of that type. Each fault is at the box's file and path. `start.js` calls it right
- * after `buildFlowSet`, as it calls the other box checks.
+ * The problems of a `run_children` box's `with` (`problems` of a step; F-184; children.md, "Running
+ * children"): its `entry` is not an entry of the flow of its `type`, or its `until` is not a status
+ * of that type.
+ * @type {NonNullable<Step['problems']>}
+ */
+function problems(ctx, _name, _flow, /** @type {RunChildren} */ { type, entry, until }) {
+  const found = [];
+  const childFlow = ctx.flowSet.flows[type];
+  if (childFlow === undefined) found.push(`the type '${type}' has no flow, so no entry '${entry}'`);
+  else if (!Object.hasOwn(childFlow.entries, entry)) found.push(`'${entry}' is not an entry of the flow '${type}'`);
+  return [...found, ...typeStatusProblems(ctx, type, { until })];
+}
+
+/**
+ * The start faults of the `run_children` boxes of the flow set (`problems`), each at the box's file
+ * and path. `start.js` calls it right after `buildFlowSet`, as it calls the other box checks.
  * @param {import('../store/items.js').StoreContext} storeCtx
  * @param {import('./flow-set.js').FlowSet} flowSet
  * @returns {import('../config/files.js').Fault[]}
  */
 export function runChildrenFaults(storeCtx, flowSet) {
-  return boxFaults(flowSet, RUN_CHILDREN, (node) => {
-    const { type, entry, until } = /** @type {RunChildren} */ (node.with);
-    const problems = [];
-    const childFlow = flowSet.flows[type];
-    if (childFlow === undefined) problems.push(`the type '${type}' has no flow, so no entry '${entry}'`);
-    else if (!Object.hasOwn(childFlow.entries, entry))
-      problems.push(`'${entry}' is not an entry of the flow '${type}'`);
-    return [...problems, ...typeStatusProblems(storeCtx, type, { until })];
-  });
+  return boxFaults(storeCtx, flowSet, RUN_CHILDREN, problems);
 }
 
 /** @type {Step} */
@@ -216,5 +220,6 @@ export const run_children = Object.freeze({
     required: ['type', 'entry', 'until', 'parallel', 'pick'],
     additionalProperties: false,
   },
+  problems,
   run: runChildren,
 });
