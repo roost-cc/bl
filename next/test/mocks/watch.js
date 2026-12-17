@@ -29,4 +29,5 @@ appendFileSync(join(dir, '2026-12-16.jsonl'), records.map((r) => `${JSON.stringi
 const lock = holdLock(itemLockPath(ctx.backlogDir, id), undefined, '2026-12-16T09:00:00.000Z');
 setTimeout(() => lock.release(), 1000);
 
-export default { argv: [id, '--from-start'], ctx };
+const kinds = ['box_start', 'command_start', 'message', 'command_end', 'box_end', 'held', 'end'];
+export default { argv: [id, '--from-start'], ctx, kinds };
