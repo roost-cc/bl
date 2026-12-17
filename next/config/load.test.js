@@ -948,7 +948,7 @@ test('a prompt, a shop partial and an operator partial with a conflict marker li
   const dirs = fixture({
     ...SHOP_ONLY,
     'backlog/config/prompts/implement.md': 'one\n<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> theirs\n',
-    'backlog/config/partials/shop.mustache': 'Title\n=======\n\nbody\n>>>>>>> seed\n',
+    'backlog/config/partials/shop.mustache': 'Title\n=======\n\nbody\n>>>>>>>\n',
     '.config/bl/partials/mine.mustache': '<<<<<<< HEAD\nx\n',
   });
   const marker = 'conflict-marker: line';
@@ -959,8 +959,8 @@ test('a prompt, a shop partial and an operator partial with a conflict marker li
   ]);
 });
 
-test('a conflict marker inside a line, or a line of equals signs, is no fault (F-226 D9)', () => {
-  const text = 'Resolve each `<<<<<<< ` and `>>>>>>> ` block.\nHeading\n=======\n<<<<<<<\n';
+test('a conflict marker inside a line, a line of equals signs, or eight brackets is no fault (F-226 D9)', () => {
+  const text = 'Resolve each `<<<<<<< ` and `>>>>>>> ` block.\nHeading\n=======\n<<<<<<<< eight\n>>>>>>>x\n';
   const config = load(
     fixture({
       ...SHOP_ONLY,

@@ -17,6 +17,7 @@ import { join } from 'path';
 import Mustache from 'mustache';
 import { celEnvironment, celSelfTest, predicateArity } from './cel.js';
 import { ConfigurationFaults, attribute, compileCel, shapeChecker } from './check.js';
+import { MARKER_LINE } from '../lib/conflict-marker.js';
 import { pointerToken, readYaml } from './files.js';
 import { applyLayers, bothAxes, reposLayers, scopesOf, whoAxis, whoEntries } from './layers.js';
 import FLOWS_SCHEMA from './schemas/flows.schema.json' with { type: 'json' };
@@ -144,15 +145,14 @@ function unitsOf(kind, backlogDir, operatorDir, faults) {
 
 /**
  * The fault of a git conflict marker in a prompt or a partial (F-226 D9): of the first line that
- * starts with `<<<<<<< ` or `>>>>>>> `, or `undefined` with none. Such a file loads as plain
- * text, so an agent would get both sides of the merge. `=======` alone is no sign: it is also a
- * Markdown heading underline.
+ * is a conflict marker (`MARKER_LINE`), or `undefined` with none. Such a file loads as plain
+ * text, so an agent would get both sides of the merge.
  * @param {string} file
  * @param {string} text
  * @returns {Fault|undefined}
  */
 function markerFault(file, text) {
-  const index = text.split('\n').findIndex((line) => line.startsWith('<<<<<<< ') || line.startsWith('>>>>>>> '));
+  const index = text.split('\n').findIndex((line) => MARKER_LINE.test(line));
   if (index === -1) return undefined;
   return {
     file,
