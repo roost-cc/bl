@@ -14,7 +14,7 @@ import { STATE, readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { now, storeWrite } from '../store/write.js';
-import { engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { BACKLOG_YAML, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { buildLoaded, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
@@ -127,7 +127,7 @@ test('set_status changes the items that the named box created and the own childr
       { ...CREATED, items: { found_by: 'F-1' } }, // S-9, the same, and a child
       { ...CREATED, type: 'task' }, // T-1, a type that the box does not name
     ],
-    { children: ['S-2', 'S-9'] },
+    { args: { types: { story: WITH.types.story } }, children: ['S-2', 'S-9'] },
   );
   const base = git(ctx.backlogDir, 'rev-parse', 'HEAD');
   assert.equal((await refine(ctx)).status, 'refined');
@@ -512,6 +512,75 @@ test('an entry option that sets the with of a set_status box is checked as the f
   assert.equal((await refine(ctx, CATALOGUE, /** @type {any} */ ({ entry: 'refine', overrides }))).status, 'refined');
   assert.equal(status(ctx, 'S-1'), 'refined');
 });
+
+/** The seed's flows with the types feature, story, batch and task, each of the first three a task's unit. */
+const unitBacklog = () =>
+  engineBacklog({}, undefined, CATALOGUE, {
+    'backlog.yaml': BACKLOG_YAML.replace('T: task', 'T: task, B: batch')
+      .replaceAll('[feature, story, task]', '[feature, story, batch, task]')
+      .replace('work_types: [feature, story]', 'work_types: [feature, story, batch, task]'),
+    'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}parents:\n  - { name: unit, types: [feature, story, batch], min: 0, max: 1 }\n`,
+  });
+
+/**
+ * A `unitBacklog` with one item of the type `type` at `status`, and the draft tasks T-1, its child, which a
+ * session of another item created, and T-2, which has no unit.
+ */
+async function unitWithTasks(/** @type {string} */ type, /** @type {string} */ status) {
+  const ctx = unitBacklog();
+  const id = await storeWrite(ctx, { message: 'items' }, (w) => {
+    w.create('task', 'Migrate', { state: IDLE, by: 'S-9', box: 'implement' });
+    w.create('task', 'Unrelated', { state: IDLE, by: 'operator' });
+    return w.create(type, 'The unit', { state: { status, run: 'idle' }, by: 'operator' });
+  });
+  await setGraph(ctx, 'containment', { 'T-1': { unit: id } });
+  return { ctx, id };
+}
+
+for (const type of ['story', 'feature']) {
+  test(`the seed's ${type} flow: a successful refinement changes the tasks that it created and the own draft tasks`, async () => {
+    const { ctx, id } = await unitWithTasks(type, 'draft');
+    await storeWrite(ctx, { message: 'a task' }, (w) =>
+      w.create('task', 'For the unit of the item', { state: IDLE, by: id, box: 'refine' }),
+    );
+    await runFlow(ctx, { id, by: 'operator', entry: 'refine', catalogue: CATALOGUE, tty: null });
+    assert.deepEqual(
+      ['T-1', 'T-2', 'T-3'].map((task) => status(ctx, task)),
+      ['refined', 'draft', 'refined'],
+    );
+  });
+}
+
+for (const type of ['story', 'feature', 'batch']) {
+  test(`the seed's ${type} flow: the merge changes the unit's draft tasks before triage, and triage_resolution those that it created`, async () => {
+    const { ctx, id } = await unitWithTasks(type, 'ready_for_merge');
+    /** @type {Record<string, string[]>} */
+    const seen = {};
+    const catalogue = {
+      ...CATALOGUE,
+      // A Deferred bullet is open after triage.
+      assert: { ...CATALOGUE.assert, run: async ({ box }) => (box === 'deferred_closed' ? 'failure' : 'success') },
+      agent: {
+        ...CATALOGUE.agent,
+        run: async (/** @type {any} */ step) => {
+          if (step.box === 'triage_resolution') {
+            await storeWrite(ctx, { message: 'a task' }, (w) =>
+              w.create('task', 'From triage', { state: IDLE, by: step.id, box: step.box }),
+            );
+          }
+          seen[step.box] = ['T-1', 'T-2'].map((task) => status(ctx, task));
+          return 'success';
+        },
+      },
+    };
+    await runFlow(ctx, { id, by: 'operator', entry: 'merge', catalogue, tty: null });
+    assert.deepEqual(seen, { triage: ['refined', 'draft'], triage_resolution: ['refined', 'draft'] });
+    assert.deepEqual(
+      ['T-1', 'T-2', 'T-3'].map((task) => status(ctx, task)),
+      ['refined', 'draft', 'refined'],
+    );
+  });
+}
 
 test('setStatusFaults: each name of the with that does not exist, a box that runs no session and equal statuses are faults at the box', () => {
   // The feature flow's faults. The story flow's set_refined box runs the same defined step, so it has

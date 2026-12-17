@@ -716,15 +716,15 @@ const CLAIMS = [
   {
     name: 'refine-feature.md',
     has: [
-      '`bl` makes `refined` each story that it created and each other story of F-1, if the story is still `draft`, no flow runs on it, and its dependencies before `refined` are met',
-      'If a dependency holds the story, the note of the `set_refined` step names the story and that dependency',
+      '`bl` makes `refined` each story and task that it created and each other story and task of F-1, if it is still `draft`, no flow runs on it, and its dependencies before `refined` are met',
+      'If a dependency holds a story or task, the note of the `set_refined` step names it and that dependency',
     ],
   },
   {
     name: 'refine-story.md',
     has: [
-      '`bl` makes `refined` each story that it created, if the story is still `draft`, no flow runs on it, and its dependencies before `refined` are met',
-      'If a dependency holds the story, the note of the `set_refined` step names the story and that dependency',
+      '`bl` makes `refined` each story and task that it created and each other task of F-1, if it is still `draft`, no flow runs on it, and its dependencies before `refined` are met',
+      'If a dependency holds a story or task, the note of the `set_refined` step names it and that dependency',
     ],
   },
   { name: 'refine-feature.md', has: ['make it with `--found-by F-1` and no `--parent`. It stays in `draft`'] },

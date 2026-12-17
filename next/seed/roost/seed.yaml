@@ -73,6 +73,7 @@ files:
   - config/prompts/operator-session.md
   - config/prompts/refine-feature.md
   - config/prompts/refine-story.md
+  - config/prompts/refine-task.md
   - config/prompts/resolution-correctness.md
   - config/prompts/resolve-conflict.md
   - config/prompts/retro.md

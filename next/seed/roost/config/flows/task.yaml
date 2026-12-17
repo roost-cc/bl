@@ -1,20 +1,25 @@
 # The task flow (statuses.md, "Statuses in the default configuration"; tasks.md, "The
 # `run_task_list` step", "After-merge tasks in the refactor").
 #
-#   draft → done
-#   draft → superseded
+#   draft → refined → done
+#   draft → done, through the close entry
+#   any open status → superseded, through the supersede entry
 
 flows:
   task:
     entries:
+      refine: { from: [draft, refined], start: refine } # as for a story
       # bl run T-<n>: a bl-owned task, once its unit is merged (run_task is a defined step on
       # run_task_list; its step gates are in defined-steps.yaml).
-      run: { from: [draft], start: run_task }
+      run: { from: [refined], start: run_task }
       # "Operator tasks in the refactor" (bl refactor 2f8318124): bl close T-<n>.
-      close: { from: [draft], run_states: [idle, waiting], start: close } # also from wait_run_task
-      supersede: { from: [draft], run_states: [idle, waiting, gated, interrupted], start: supersede }
+      close: { from: [draft, refined], run_states: [idle, waiting], start: close } # also from wait_run_task
+      supersede: { from: [draft, refined], run_states: [idle, waiting, gated, interrupted], start: supersede }
 
     steps:
+      refine:
+        success: { status: refined, next: stop }
+        failure: { status: draft, next: stop } # not ready
       run_task:
         success: { status: done, next: stop }
         failure: notify_task_failed # a task list item exited with a non-zero code

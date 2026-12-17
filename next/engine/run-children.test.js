@@ -83,11 +83,11 @@ const TASK_FLOW = [
   '',
 ].join('\n');
 
-/** The task's item definition, with the open status `marked` that `linger` sets. */
+/** The task's item definition, with `refined`, which the uTop flows set, and `marked`, which `linger` sets. */
 const TASK_ITEM = [
   'dir: tasks',
   'initial: draft',
-  'statuses: { open: [draft, marked], closed: [done, superseded] }',
+  'statuses: { open: [draft, refined, marked], closed: [done, superseded] }',
   'properties:',
   `  in_scope: 'status != "superseded"'`,
   `  ready: 'status in ["draft"]'`,
