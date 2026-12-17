@@ -10,7 +10,7 @@ import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'j
 import { itemLockPath } from '../lib/lock.js';
 import { ALLOWED_SIGNERS, sign as sshSign } from '../lib/ssh-signature.js';
 import { DOCUMENT } from '../store/document.js';
-import { itemDir } from '../store/items.js';
+import { itemDir, statusesOf } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
 import { signedText } from '../store/signatures.js';
@@ -107,6 +107,14 @@ test('engineRecord and statusHas read closed and the properties from the item de
   assert.deepEqual(await Promise.all([refined, done].map((r) => has(r, 'closed'))), [false, true]);
   assert.deepEqual(await Promise.all([refined, done].map((r) => has(r, 'ready'))), [true, false]);
   assert.equal(await has(refined, 'started'), false, 'the task definition has no started property');
+  // ready holds for refined alone, the status that the run entry starts from, of each task status.
+  const { all } = statusesOf(ctx, 'task');
+  assert.deepEqual(
+    Object.fromEntries(
+      await Promise.all(all.map(async (status) => [status, await has({ ...refined, status }, 'ready')])),
+    ),
+    Object.fromEntries(all.map((status) => [status, status === 'refined'])),
+  );
 });
 
 test('closedRefusal gives the one message for a closed status of the type, and undefined for an open one (D-768)', () => {
