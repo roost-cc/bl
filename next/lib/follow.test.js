@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { FOLLOW_LAST, followJsonl, oneLine } from './follow.js';
+import { FOLLOW_LAST, followJsonl, jsonlTail, oneLine } from './follow.js';
 
 /** Each record as one event. */
 const asEvent = (/** @type {any} */ record) => [record];
@@ -102,4 +102,23 @@ test('oneLine puts text on one line: each run of whitespace is one space, and th
   assert.equal(oneLine('  Done.\n\n  All\ttests pass. '), 'Done. All tests pass.');
   assert.equal(oneLine(undefined), '');
   assert.equal(oneLine(42), '42');
+});
+
+test('a tail gives null while the file is missing, then the records of each complete line since its last read, and how many lines were not JSON', () => {
+  const path = join(mkTempDir('bl-tail-'), 'day.jsonl');
+  const tail = jsonlTail(path);
+  assert.equal(tail.read(), null);
+  writeFileSync(path, '{"a":1}\n{"torn":\nnot json\n{"b"');
+  assert.deepEqual(tail.read(), { records: [{ a: 1 }], skipped: 2 });
+  assert.deepEqual(tail.read(), { records: [], skipped: 0 });
+  // The unended line waits for its end.
+  appendFileSync(path, ':2}\n');
+  assert.deepEqual(tail.read(), { records: [{ b: 2 }], skipped: 0 });
+});
+
+test('a tail starts at the byte offset from', () => {
+  const path = join(mkTempDir('bl-tail-'), 'day.jsonl');
+  writeFileSync(path, '{"a":1}\n');
+  appendFileSync(path, '{"b":2}\n');
+  assert.deepEqual(jsonlTail(path, { from: 8 }).read(), { records: [{ b: 2 }], skipped: 0 });
 });

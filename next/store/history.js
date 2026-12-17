@@ -108,17 +108,26 @@ export function readHistory(backlogDir) {
   return historyFiles(backlogDir).flatMap(({ path, text }) => {
     const lines = parseJsonl(text);
     const parsed = lines.filter((line) => 'value' in line);
-    const skipped = lines.length - parsed.length;
-    if (skipped > 0) {
-      const what = skipped === 1 ? 'line that is' : 'lines that are';
-      process.stderr.write(`bl: ${path}: skipped ${skipped} ${what} not JSON\n`);
-    }
+    warnSkipped(path, lines.length - parsed.length);
     throwFaults(
       path,
       parsed.flatMap(({ line, value }) => historyLineFaults(value).map((fault) => ({ ...fault, line }))),
     );
     return parsed.map(({ value }) => /** @type {HistoryLine | HistoryRecord} */ (value));
   });
+}
+
+/**
+ * Say on stderr that a reader of the command history left out `skipped` lines
+ * of the day file `path` because they are not JSON (D-806). Zero says nothing.
+ * `readHistory` and `bl watch` say it the same way.
+ * @param {string} path
+ * @param {number} skipped
+ */
+export function warnSkipped(path, skipped) {
+  if (skipped === 0) return;
+  const what = skipped === 1 ? 'line that is' : 'lines that are';
+  process.stderr.write(`bl: ${path}: skipped ${skipped} ${what} not JSON\n`);
 }
 
 /**

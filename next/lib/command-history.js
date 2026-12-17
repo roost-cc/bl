@@ -400,7 +400,17 @@ function warn(what, e) {
  * @param {string} backlogDir
  * @returns {{ path: string, text: string }[]}
  */
-export function historyFiles(backlogDir) {
+export const historyFiles = (backlogDir) =>
+  historyDays(backlogDir).map(({ path }) => ({ path, text: readFileSync(path, 'utf8') }));
+
+/**
+ * The day files of the history of `backlogDir`, in date order: each one's
+ * UTC day (`2026-11-13`) and path. No history directory gives `[]`. `bl watch`
+ * follows them (F-225 D11).
+ * @param {string} backlogDir
+ * @returns {{ day: string, path: string }[]}
+ */
+export function historyDays(backlogDir) {
   const root = join(backlogDir, HISTORY_DIR);
   let names;
   try {
@@ -412,10 +422,7 @@ export function historyFiles(backlogDir) {
   return names
     .filter((n) => DAY_ENTRY.exec(n)?.[2])
     .sort()
-    .map((name) => {
-      const path = join(root, name);
-      return { path, text: readFileSync(path, 'utf8') };
-    });
+    .map((name) => ({ day: name.slice(0, -'.jsonl'.length), path: join(root, name) }));
 }
 
 /**

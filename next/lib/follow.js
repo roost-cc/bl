@@ -56,11 +56,51 @@ function readFrom(path, offset) {
 }
 
 /**
+ * The tail of the JSON Lines file `path`, from the byte offset `from`: each
+ * `read()` gives the records of the complete lines appended since the last
+ * one, and how many lines it left out because they are not JSON. A line not
+ * yet ended waits for its end. `read()` gives null while the file does not
+ * exist. A file that shrank (a new run reuses the name) is read again from its
+ * start. `followJsonl` reads through it, and `bl watch` reads the command
+ * history through it, at its own poll (F-225 D11).
+ * @param {string} path
+ * @param {{ from?: number }} [opts]
+ * @returns {{ read: () => { records: unknown[], skipped: number } | null }}
+ */
+export function jsonlTail(path, { from = 0 } = {}) {
+  let offset = from;
+  let pending = Buffer.alloc(0);
+  return {
+    read: () => {
+      const chunk = readFrom(path, offset);
+      if (!chunk) return null;
+      if (chunk.from < offset) pending = Buffer.alloc(0);
+      offset = chunk.from + chunk.bytes.length;
+      const bytes = Buffer.concat([pending, chunk.bytes]);
+      const end = bytes.lastIndexOf(0x0a);
+      pending = end < 0 ? bytes : bytes.subarray(end + 1);
+      const lines = end < 0 ? [] : bytes.subarray(0, end).toString('utf8').split('\n');
+      const records = [];
+      let skipped = 0;
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          records.push(JSON.parse(line));
+        } catch {
+          skipped += 1;
+        }
+      }
+      return { records, skipped };
+    },
+  };
+}
+
+/**
  * Follow the JSON Lines file `path` as it grows: each complete line is parsed
  * and handed to `toEvents(record)`, which returns the events it holds (for
  * example the `thread.started` id of a `codex` stream). An event without `at`
  * gets the time it was read. A line that is not JSON is left out, and a line not yet ended waits
- * for its end.
+ * for its end (`jsonlTail`).
  *
  * The first read of a file that already exists yields only its last
  * FOLLOW_LAST events, unless `fromStart`. A file that does not exist yet is
@@ -81,29 +121,15 @@ export async function* followJsonl(
   toEvents,
   { fromStart = false, signal, intervalMs = FOLLOW_INTERVAL_MS, from = 0 } = {},
 ) {
-  let offset = from;
-  let pending = Buffer.alloc(0);
+  const tail = jsonlTail(path, { from });
   let first = true;
   for (;;) {
     const stopping = signal?.aborted === true;
-    const chunk = readFrom(path, offset);
+    const chunk = tail.read();
     if (chunk) {
-      if (chunk.from < offset) pending = Buffer.alloc(0);
-      offset = chunk.from + chunk.bytes.length;
-      const bytes = Buffer.concat([pending, chunk.bytes]);
-      const end = bytes.lastIndexOf(0x0a);
-      pending = end < 0 ? bytes : bytes.subarray(end + 1);
-      const lines = end < 0 ? [] : bytes.subarray(0, end).toString('utf8').split('\n');
       const now = new Date().toISOString();
       let events = [];
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        let record;
-        try {
-          record = JSON.parse(line);
-        } catch {
-          continue;
-        }
+      for (const record of chunk.records) {
         for (const ev of toEvents(record)) events.push({ ...ev, at: ev.at ?? now });
       }
       if (first && !fromStart) events = events.slice(-FOLLOW_LAST);
