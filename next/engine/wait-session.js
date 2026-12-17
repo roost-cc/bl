@@ -118,7 +118,7 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
   const flow = flowOf(ctx, item);
   const box = waitingBox(ctx, item, flow, catalogue);
   // As `runFlow`: an override is checked at each box it changes before the session takes capacity.
-  const faults = overrideFaults(ctx.config, flow, catalogue, overrides);
+  const faults = overrideFaults(ctx, type, catalogue, overrides);
   if (faults.length > 0) throw new ConfigurationFaults(faults, ctx.backlogDir);
   if (!hasTerminal(tty)) {
     throw new Error(

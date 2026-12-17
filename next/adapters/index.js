@@ -56,6 +56,10 @@ import { replay } from './replay.js';
  * @property {string|null} session  the session that `resume` continues
  * @property {string} unit  the work unit's id, for the name of the session's process scope and of
  *   a headless `codex` session's event file (`codexEventsPath`, F-157 Decision A4)
+ * @property {string|null} item  the id of the item that the session works on, for the agent's
+ *   `BL_ITEM`; `null` for a session with no item (S-2134)
+ * @property {string|null} box  the path of the box that runs the session, for the agent's `BL_BOX`;
+ *   `null` for a session with no item (S-2134)
  * @property {(id: string|null) => Promise<void>} onSession  records the session id;
  *   `null` drops the id it recorded, for a session that did not launch
  */

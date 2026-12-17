@@ -1,8 +1,43 @@
 # Scenario 4 of next/test/utop-flows.test.js (F-194, Decision A2): the replay answers of a
-# feature's `bl run` with two stories, each in bl-child, to ready_for_merge, and its `bl merge` to
-# done. Each entry matches the start of the seed prompt that it answers, and does what that prompt
-# asks on its success path.
+# feature's `bl refine`, which makes its two stories; of its `bl run`, which takes each story in
+# bl-child to ready_for_merge; and of its `bl merge` to done. Each entry matches the start of the
+# seed prompt that it answers, and does what that prompt asks on its success path.
 entries:
+  - match: '^You are refining feature F-1'
+    turns:
+      - run:
+          [
+            bl,
+            new,
+            story,
+            --title,
+            A file,
+            --parent,
+            F-1,
+            --points,
+            '1',
+            --repos,
+            '[utop]',
+            --body-file,
+            '{{script_dir}}/story-body.md',
+          ]
+      - run:
+          [
+            bl,
+            new,
+            story,
+            --title,
+            A file,
+            --parent,
+            F-1,
+            --points,
+            '1',
+            --repos,
+            '[utop]',
+            --body-file,
+            '{{script_dir}}/story-body.md',
+          ]
+      - result: { outcome: success, summary: 'Two stories.' }
   # Each story writes utop.txt, which the repo.test scopes check, and a file of its own. The two
   # stories run side by side; both add the same utop.txt, so their joins merge cleanly.
   - match: '^You are implementing story (?<id>S-\d+)'

@@ -53,8 +53,10 @@ flows:
 
     steps:
       refine:
-        success: { status: refined, next: stop }
+        success: set_refined
         failure: { status: draft, next: stop } # not ready (bl refactor 757289b27)
+      set_refined: # the defined step (defined-steps.yaml), after refine (S-2134)
+        success: { status: refined, next: stop }
       succeed:
         success: { status: approved, next: stop }
 

@@ -713,7 +713,22 @@ const CLAIMS = [
   },
   { name: 'operator-session.md', view: { gate: GATE }, has: [`run state \`gated before: ${GATE.box}\``] },
   { name: 'operator-session.md', has: ["`bl list --type task --under F-1 --all`: the item's tasks, open and closed"] },
-  { name: 'refine-feature.md', has: ['each new story needs its own `bl refine <story>`'] },
+  {
+    name: 'refine-feature.md',
+    has: [
+      '`bl` makes `refined` each story that it created and each other story of F-1, if the story is still `draft`, no flow runs on it, and its dependencies before `refined` are met',
+      'If a dependency holds the story, the note of the `set_refined` step names the story and that dependency',
+    ],
+  },
+  {
+    name: 'refine-story.md',
+    has: [
+      '`bl` makes `refined` each story that it created, if the story is still `draft`, no flow runs on it, and its dependencies before `refined` are met',
+      'If a dependency holds the story, the note of the `set_refined` step names the story and that dependency',
+    ],
+  },
+  { name: 'refine-feature.md', has: ['make it with `--found-by F-1` and no `--parent`. It stays in `draft`'] },
+  { name: 'refine-story.md', has: ['gets `--found-by F-1` and no `--parent`: it stays in `draft`'] },
 ];
 
 // Each claim of a seed prompt about what the flow does next holds for the uTop flows.

@@ -39,7 +39,15 @@ export const USAGE = 'usage.jsonl';
  * (history.md, "Reading the log"; F-155 Decision A2). A `signature` is not
  * one.
  */
-export const STATE_EVENTS = Object.freeze(['created', 'flow_start', 'flow_end', 'force', 'outcome', 'reset']);
+export const STATE_EVENTS = Object.freeze([
+  'created',
+  'flow_start',
+  'flow_end',
+  'force',
+  'outcome',
+  'reset',
+  'set_status',
+]);
 
 /**
  * The newest entry whose `event` is in `events` and that passes `where` when
@@ -227,8 +235,8 @@ export function checkLogItems(entry, idPrefixes, exists) {
  * agree with the item's newest state entry (`lastState`, F-155 Decision A2),
  * so an entry of another event, such as a `signature`, changes nothing here.
  *
- * - After a `flow_end`, a `force` or a `reset`, `status` equals the entry's
- *   `status`.
+ * - After a `flow_end`, a `force`, a `reset` or a `set_status`, `status` equals
+ *   the entry's `status`.
  * - After a `flow_end`, `run` is `idle` for `ended: stop`, and equals `ended`
  *   otherwise.
  * - After a `flow_start`, `run` is an `active` state.
@@ -247,7 +255,7 @@ export function checkStatusAndLog(state, last) {
   const fault = (/** @type {string} */ path, /** @type {string} */ message) =>
     faults.push({ file: '', path, rule: 'status-and-log', message });
   const after = `after the newest state entry, a ${last?.event}`;
-  if (['flow_end', 'force', 'reset'].includes(last?.event) && state.status !== last?.status) {
+  if (['flow_end', 'force', 'reset', 'set_status'].includes(last?.event) && state.status !== last?.status) {
     fault('/status', `${after}, status must be "${last?.status}", not "${state.status}"`);
   }
   if (last?.event === 'flow_end') {

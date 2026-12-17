@@ -468,10 +468,13 @@ test('runChildrenFaults: an entry that is not an entry of the child flow, an unt
     { path, rule, message: "'close' is not an entry of the flow 'story'" },
     { path, rule, message: "until 'nowhere' is not a status of the type 'story'" },
   ]);
-  assert.deepEqual(faultsOf({ ...WITH, type: 'ghost' }), [
-    { path, rule, message: "the type 'ghost' has no flow, so no entry 'run'" },
-    { path, rule, message: "the type 'ghost' has no item definition, so no status 'done'" },
-  ]);
+  // A name of an inherited property of a JavaScript object (toString, __proto__) is no flow either.
+  for (const type of ['ghost', 'toString', '__proto__']) {
+    assert.deepEqual(faultsOf({ ...WITH, type }), [
+      { path, rule, message: `the type '${type}' has no flow, so no entry 'run'` },
+      { path, rule, message: `the type '${type}' has no item definition, so no status 'done'` },
+    ]);
+  }
 });
 
 test('a run_children box without pick, or with parallel: 0, fails the load of the flow set', () => {

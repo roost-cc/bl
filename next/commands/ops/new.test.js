@@ -7,6 +7,7 @@ import { join } from 'path';
 import { itemDir } from '../../store/items.js';
 import { OPEN_CLOSED_LINES, itemStatusLines } from '../../test/helpers/config-fixture.js';
 import { BACKLOG_YAML, createItems, engineBacklog, withItemDefinition } from '../../test/helpers/engine-backlog.js';
+import { withEnv } from '../../test/helpers/env.js';
 import { git } from '../../test/helpers/git.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { utopText } from '../../test/helpers/utop-pattern.js';
@@ -103,6 +104,39 @@ test('bl-next new story makes the story, its attributes, body, created entry and
   const { at: _at, ...entry } = log[0];
   assert.deepEqual(entry, { event: 'created', by: 'operator' });
   assert.deepEqual(containment(ctx)['S-1'], { unit: 'F-1' });
+});
+
+test('bl-next new in an agent session logs the item and the box that the session works for', async () => {
+  const ctx = await backlog();
+  const { item_id: id } = await withEnv({ BL_ITEM: 'F-1', BL_BOX: 'refine' }, () =>
+    made(ctx, 'story', '--title', 'Planned', '--parent', 'F-1', '--points', '1'),
+  );
+  const { at: _at, ...entry } = logOf(ctx, id)[0];
+  assert.deepEqual(entry, { event: 'created', by: 'F-1', box: 'refine' });
+  // The id as the item has it, and a box nested in a subflow.
+  const nested = await withEnv({ BL_ITEM: 'f-1', BL_BOX: 'deliver/fix' }, () => made(ctx, 'task', '--title', 'Nested'));
+  const { at: _at2, ...second } = logOf(ctx, nested.item_id)[0];
+  assert.deepEqual(second, { event: 'created', by: 'F-1', box: 'deliver/fix' });
+});
+
+test('bl-next new refuses half a session, an item that is not there and an empty value, and writes nothing', async () => {
+  const ctx = await backlog();
+  const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+  for (const [env, error] of /** @type {const} */ ([
+    [{ BL_ITEM: undefined, BL_BOX: 'refine' }, /BL_BOX is set and BL_ITEM is not/],
+    [{ BL_ITEM: 'F-1', BL_BOX: undefined }, /BL_ITEM is set and BL_BOX is not/],
+    [{ BL_ITEM: 'hmm', BL_BOX: 'refine' }, /not an item id: "hmm"/],
+    [{ BL_ITEM: 'F-9', BL_BOX: 'refine' }, /there is no item F-9 in the backlog/],
+    [{ BL_ITEM: '', BL_BOX: 'refine' }, /not an item id: ""/],
+    [{ BL_ITEM: 'F-1', BL_BOX: '' }, /box/],
+  ])) {
+    await assert.rejects(
+      withEnv(env, () => run(ctx, 'story', '--title', 'Half', '--points', '1')),
+      error,
+      JSON.stringify(env),
+    );
+  }
+  assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), head);
 });
 
 test('bl-next new --found-by writes found_by on the created entry; two --parent options attach both edges', async () => {

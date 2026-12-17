@@ -143,15 +143,32 @@ test("launchOf opens the run's terminal in interactive mode, and names it when i
   );
 });
 
-test('agentEnv gives BL_HEADLESS=1 in headless mode only', () => {
+test('agentEnv gives BL_HEADLESS=1 in headless mode only, and BL_ITEM and BL_BOX in a session with an item', () => {
   const { run } = setup();
-  assert.deepEqual(agentEnv(run), { BL_TAB_TITLE: '', BL_BACKLOG_DIR: run.backlogDir, BL_HEADLESS: '1' });
-  assert.deepEqual(agentEnv({ ...run, mode: 'interactive' }), {
-    BL_TAB_TITLE: '',
-    BL_BACKLOG_DIR: run.backlogDir,
-    BL_HEADLESS: undefined,
-  });
+  const env = { BL_TAB_TITLE: '', BL_BACKLOG_DIR: run.backlogDir, BL_ITEM: undefined, BL_BOX: undefined };
+  assert.deepEqual(agentEnv(run), { ...env, BL_HEADLESS: '1' });
+  assert.deepEqual(agentEnv({ ...run, mode: 'interactive' }), { ...env, BL_HEADLESS: undefined });
+  const works = { ...run, item: 'F-1', box: 'deliver/fix' };
+  assert.deepEqual(agentEnv(works), { ...env, BL_HEADLESS: '1', BL_ITEM: 'F-1', BL_BOX: 'deliver/fix' });
 });
+
+// A session of one item can start bl, and that bl a session with no item (`bl agent`). A profile's
+// env does not change the two variables that name the session.
+for (const [what, works, expected] of /** @type {const} */ ([
+  ['a session with no item has neither', { item: null, box: null }, [undefined, undefined]],
+  ['a session with an item has its own', { item: 'S-2', box: 'implement' }, ['S-2', 'implement']],
+])) {
+  test(`with an inherited BL_ITEM and BL_BOX, and a profile that sets them, ${what}`, async () => {
+    const s = setup({ mode: 'headless' });
+    s.run.profile.env = { ...s.run.profile.env, FAKE_ENV_OUT: s.envOut, BL_ITEM: 'S-1', BL_BOX: 'deliver/fix' };
+    await withEnv({ BL_ITEM: 'F-1', BL_BOX: 'refine' }, async () => {
+      const run = { ...s.run, ...works };
+      await runSession(NAME, run, { program: s.program, tty: null }, { args: [s.run.resultPath] });
+    });
+    const { BL_ITEM, BL_BOX } = envOf(s.envOut);
+    assert.deepEqual([BL_ITEM, BL_BOX], expected);
+  });
+}
 
 // Every adapter (claude, codex, local, replay) builds its child's environment in runSession.
 for (const [mode, expected] of /** @type {const} */ ([

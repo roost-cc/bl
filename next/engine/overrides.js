@@ -12,10 +12,12 @@
  *     without `steps` applies to every box whose step's `with` schema has the
  *     property `sets`. The runner calls it once per node, before the step
  *     gate, so `has_capacity()` (`agentList`) and the step see one `with`.
- *   - `overrideFaults(config, flow, catalogue, overrides)` gives, for each box
- *     of the flow that an override changes, the faults of its `with` after
- *     all its overrides (`applyOverrides`) by the step's `with` schema
- *     (`checkValue`), and for an `agent` or `wait` box (F-156 D2) each
+ *   - `overrideFaults(ctx, type, catalogue, overrides)` gives, for each box
+ *     of the flow of `type` that an override changes, the faults of its `with`
+ *     after all its overrides (`applyOverrides`) by the step's `with` schema
+ *     (`checkValue`), then the step's `problems` of that `with` (the names it
+ *     gives, as the step's start check reads them; S-2134), and for an
+ *     `agent` or `wait` box (F-156 D2) each
  *     profile of the new `agents` that `config/agents.yaml` does not define
  *     or that has a fault (`profileFaults`, F-141 D7). `runFlow` throws them
  *     before its first commit.
@@ -79,15 +81,17 @@ export function applyOverrides(node, overrides, catalogue) {
 }
 
 /**
- * The faults of `overrides` in the boxes of `flow` that they change: each at
- * the box, its message naming the key the override sets.
- * @param {import('../config/load.js').Configuration} config
- * @param {import('./flow-set.js').Flow} flow
+ * The faults of `overrides` in the boxes of the flow of `type` that they
+ * change: each at the box, its message naming the key the override sets.
+ * @param {import('./conditions.js').EngineContext} ctx
+ * @param {string} type  the item type, whose flow it is
  * @param {Catalogue} catalogue
  * @param {readonly Override[]} overrides
  * @returns {Fault[]}
  */
-export function overrideFaults(config, flow, catalogue, overrides) {
+export function overrideFaults(ctx, type, catalogue, overrides) {
+  const { config } = ctx;
+  const flow = ctx.flowSet.flows[type];
   /** @type {Fault[]} */
   const faults = [];
   for (const node of Object.values(flow.nodes)) {
@@ -105,7 +109,10 @@ export function overrideFaults(config, flow, catalogue, overrides) {
     const args = /** @type {Record<string, unknown>} */ (applyOverrides(node, overrides, catalogue));
     const shape = checkValue(schema, args);
     for (const f of shape) add(`with${f.path}: ${f.rule}: ${f.message}`);
-    if (shape.length > 0 || !SESSION_STEPS.includes(step) || !keys.includes('with.agents')) continue;
+    if (shape.length > 0) continue;
+    // The names that the new `with` gives (types, statuses, boxes), as the step's start check reads them.
+    for (const problem of catalogue[step].problems?.(ctx, type, flow, args) ?? []) add(problem);
+    if (!SESSION_STEPS.includes(step) || !keys.includes('with.agents')) continue;
     for (const name of /** @type {string[]} */ (args.agents))
       for (const fault of profileFaults(config, name)) add(fault);
   }
