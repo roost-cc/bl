@@ -10,7 +10,9 @@
  * 1. packs the checkout into a temporary directory;
  * 2. unpacks the tarball there;
  * 3. writes the checkout's `package-lock.json` into the unpacked package as
- *    `npm-shrinkwrap.json`;
+ *    `npm-shrinkwrap.json`, and the checkout's `git rev-parse HEAD` into the unpacked
+ *    `package.json` as `gitHead`, npm's own field for a package's commit (F-226, contract 1). It
+ *    names `HEAD` also when the checkout has uncommitted changes, and `bl-init` records it;
  * 4. packs the unpacked package;
  * 5. runs `npm install -g` on that tarball, and checks that the installed copy is the packed one
  *    and that its commands can run.
@@ -42,10 +44,12 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'fs';
 import { tmpdir } from 'os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
+import { gitOut } from '../next/lib/child.js';
 import { withFileLock } from '../next/lib/lock-wait.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -144,6 +148,9 @@ try {
   const tarball = pack(ROOT, work);
   execFileSync('tar', ['-xzf', tarball, '-C', work], { stdio: 'inherit' });
   copyFileSync(join(ROOT, 'package-lock.json'), join(work, 'package', 'npm-shrinkwrap.json'));
+  const manifest = join(work, 'package', 'package.json');
+  const gitHead = gitOut(ROOT, ['rev-parse', 'HEAD']);
+  writeFileSync(manifest, `${JSON.stringify({ ...JSON.parse(readFileSync(manifest, 'utf8')), gitHead }, null, 2)}\n`);
   // The second tarball has the first's name, and replaces it: the first is unpacked already.
   const locked = pack(join(work, 'package'), work);
   // npm does not lock a global install: two at once into one prefix can leave it without `bl`.
