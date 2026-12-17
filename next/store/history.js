@@ -119,15 +119,17 @@ export function readHistory(backlogDir) {
 
 /**
  * Say on stderr that a reader of the command history left out `skipped` lines
- * of the day file `path` because they are not JSON (D-806). Zero says nothing.
- * `readHistory` and `bl watch` say it the same way.
+ * of the day file `path` because they are `why`: by default not JSON (D-806).
+ * Zero says nothing. `readHistory` and `bl watch` say it the same way, and
+ * `bl watch` also says it for lines that fail the schema (`historyLineFaults`).
  * @param {string} path
  * @param {number} skipped
+ * @param {string} [why]
  */
-export function warnSkipped(path, skipped) {
+export function warnSkipped(path, skipped, why = 'not JSON') {
   if (skipped === 0) return;
   const what = skipped === 1 ? 'line that is' : 'lines that are';
-  process.stderr.write(`bl: ${path}: skipped ${skipped} ${what} not JSON\n`);
+  process.stderr.write(`bl: ${path}: skipped ${skipped} ${what} ${why}\n`);
 }
 
 /**

@@ -565,6 +565,39 @@ test('a history line that does not parse is left out, and stderr says how many l
   assert.deepEqual(chunks, [`bl: ${path}: skipped 2 lines that are not JSON\n`]);
 });
 
+test('a history line that is JSON but fails the history schema is left out, at the start and in a poll, and stderr says how many', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  const make = h.command(['make'], { run: RUN_1, box: 'build' });
+  const { argv, ...noArgv } = h.command(['make', 'two'], { run: RUN_1, box: 'build' }).start;
+  const { ms, ...endNoMs } = make.end();
+  const { ms: boxMs, ...boxEndNoMs } = h.boxEnd(RUN_1, 'build');
+  const { text, ...messageNoText } = h.message(RUN_1, 'build', 'lost');
+  // The start search reads a line that is not an object.
+  h.append(DAY, 'null\n', h.runStart(RUN_1), h.boxStart(RUN_1, 'build'), make.start);
+  await setState('active: build');
+  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const { chunks } = await stderrOfAsync(async () => {
+    const watch = watching(ctx, id);
+    try {
+      await watch.until(2);
+      const bad = ['null\n', '42\n', noArgv, endNoMs, boxEndNoMs, messageNoText];
+      h.append(DAY, ...bad, make.end(), h.boxEnd(RUN_1, 'build'));
+      await watch.until(4);
+    } finally {
+      lock.release();
+    }
+    await watch.done;
+    const given = [entered('build'), started(make), exited(make), left('build')];
+    assert.deepEqual(watch.seen, [...given, ended('interrupted: build')]);
+  });
+  const path = join(ctx.backlogDir, '.bl', 'history', `${DAY}.jsonl`);
+  assert.deepEqual(chunks, [
+    `bl: ${path}: skipped 1 line that is not valid by history-line.schema.json\n`,
+    `bl: ${path}: skipped 6 lines that are not valid by history-line.schema.json\n`,
+  ]);
+});
+
 test('for a run of the runner with a code step and an agent step, the watch gives box_start, command_start, command_end, message, box_end and the session records, in order', async () => {
   const env = { CLAUDE_CONFIG_DIR: mkTempDir('bl-watch-claude-') };
   const ctx = engineBacklog({ 'defined-steps.yaml': definedSteps() }, undefined, undefined, {

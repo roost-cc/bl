@@ -19,7 +19,8 @@
  *   another item, is not given. Without `fromStart`, the watch starts at the
  *   box that is open: its start, its commands and messages so far, then each
  *   later record. With `fromStart`, it starts at the run's first box. A line
- *   that is not JSON is left out, and stderr says how many (`warnSkipped`).
+ *   that is not JSON, or that fails `history-line.schema.json`, is left out,
+ *   and stderr says how many (`warnSkipped`).
  * - **Agent sessions.** When `state.json` names a session (`box`, `profile`,
  *   `id`) other than the one it follows, or none, the watch ends that follow
  *   once its last events are given. For a new session, it gives a `box` record
@@ -50,7 +51,7 @@ import { shellWord } from '../lib/shell-word.js';
 import { warn } from '../lib/stderr.js';
 import { followSession } from '../steps/agent.js';
 import { repoContexts } from '../steps/worktrees.js';
-import { warnSkipped } from '../store/history.js';
+import { historyLineFaults, warnSkipped } from '../store/history.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { parseRun, readRunState } from './run-state.js';
@@ -107,6 +108,16 @@ const exitText = ({ exit, signal }) =>
   signal !== null ? `signal ${signal}` : exit !== null ? `exit ${exit}` : 'did not start';
 
 /**
+ * The records of a chunk of a day file's tail that pass `history-line.schema.json`
+ * (`historyLineFaults`), the check of `readHistory`; `bad` counts the others.
+ * @param {{ records: unknown[] }} chunk
+ */
+function fitting({ records }) {
+  const good = /** @type {any[]} */ (records.filter((r) => historyLineFaults(r).length === 0));
+  return { good, bad: records.length - good.length };
+}
+
+/**
  * The records of the item's current run in the command history (F-225 D11, Decision A5): each
  * `read()` gives the watch records of what was appended since the last one. The current run is
  * the one of the newest `run_start` of the item when a process holds its item lock, and then
@@ -129,7 +140,8 @@ function runHistory(backlogDir, item, fromStart) {
   const days = historyDays(backlogDir);
   if (itemHolder(backlogDir, item) !== null) {
     for (const { day, path } of [...days].reverse()) {
-      const records = /** @type {any[]} */ (jsonlTail(path).read()?.records ?? []);
+      const chunk = jsonlTail(path).read();
+      const records = chunk === null ? [] : fitting(chunk).good;
       const start = records.findLast((r) => r.kind === 'run_start' && r.item === item);
       if (start !== undefined) {
         run = skipTo = start.run;
@@ -223,8 +235,10 @@ function runHistory(backlogDir, item, fromStart) {
       for (const [path, tail] of tails) {
         const chunk = tail.read();
         if (chunk === null) continue;
+        const { good, bad } = fitting(chunk);
         warnSkipped(path, chunk.skipped);
-        for (const r of chunk.records) {
+        warnSkipped(path, bad, 'not valid by history-line.schema.json');
+        for (const r of good) {
           const own = accept(r);
           if (own !== null) got.push(own);
         }
