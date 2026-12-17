@@ -7,6 +7,7 @@
 import { existsSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { agentEnv } from '../../adapters/launch.js';
 import { fixtureText } from './config-fixture.js';
 import { definedSteps, engineBacklog } from './engine-backlog.js';
 import { fakeAgentPath } from './fake-agent.js';
@@ -19,10 +20,18 @@ import { utopText } from './utop-pattern.js';
 const WITH_UTOP_STEPS = fileURLToPath(new URL('bl-next-utop-steps.js', import.meta.url));
 
 /**
+ * The names of the variables that a `bl` session gives its agent (`agentEnv`), with every one of
+ * them set.
+ */
+export const SESSION_VARIABLES = Object.freeze(
+  Object.keys(agentEnv(/** @type {any} */ ({ backlogDir: '', mode: 'headless', item: 'x', box: 'x' }))),
+);
+
+/**
  * The environment of a `bl-next` process in the fixture home `home`: `HOME` and
  * `XDG_CONFIG_HOME` in it, the walk for a backlog no higher than it, and no tmux, so it never
- * renames a real window. A `bl` session that runs the tests gives them its own backlog, item, box
- * and headless mode; none of them reaches the child, so its `bl-next` never acts on the real
+ * renames a real window. A `bl` session that runs the tests gives them its own variables
+ * (`SESSION_VARIABLES`), such as its backlog and item; none of them reaches the child, so its `bl-next` never acts on the real
  * backlog. `extra` adds to it, or removes a variable whose value is undefined.
  * @param {string} home
  * @param {Record<string, string|undefined>} [extra]
@@ -36,11 +45,7 @@ export function blNextEnv(home, extra = {}) {
     BL_CEILING_DIRECTORIES: dirname(home),
     TMUX: undefined,
     BL_TMUX_WINDOW_ID: undefined,
-    BL_TAB_TITLE: undefined,
-    BL_BACKLOG_DIR: undefined,
-    BL_ITEM: undefined,
-    BL_BOX: undefined,
-    BL_HEADLESS: undefined,
+    ...Object.fromEntries(SESSION_VARIABLES.map((name) => [name, undefined])),
     ...extra,
   };
   return /** @type {Record<string, string>} */ (
