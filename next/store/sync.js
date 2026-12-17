@@ -9,9 +9,12 @@
  * - The pull calls `configureMergeDrivers` (`graphs.js`, F-148 D6) before its
  *   rebase, so the graph files merge by key. Any conflict aborts the rebase:
  *   the rewrite's backlog has no generated file to settle by taking a side.
- * - The push holds no lock while it waits on the network. Only the retry
- *   after a push that origin refused because it moved takes the backlog lock
- *   and the main sync lock, for its rebase.
+ * - The fetch and the push hold no lock while they wait on the network
+ *   (F-227 L2). A fetch changes only `refs/remotes/origin/main`, which no
+ *   store write and no view reads. Only a pull that may have something to
+ *   rebase, or that read a branch other than `main`, takes the backlog lock
+ *   and the main sync lock, for its rebase. The retry after a push that
+ *   origin refused because it moved pulls the same way.
  * - The fetch and the push get an SSH connect timeout of `CONNECT_TIMEOUT_S`
  *   seconds, unless the operator set an SSH command of their own
  *   (`networkEnv`).
@@ -137,7 +140,8 @@ async function withBacklogLocks(root, fn) {
  * @typedef {object} BacklogPull
  * @property {"no-remote"|"not-main"|"fetch-failed"|"current"|"pulled"|"failed"|"conflict"|"lock-timeout"|"unsafe"} state
  *   `no-remote`: the backlog has no `origin` remote of its own; nothing ran.
- *   `not-main`: the checkout is not on `main`; nothing ran. `fetch-failed`:
+ *   `not-main`: the checkout is not on `main`; only the fetch may have run,
+ *   and nothing was rebased. `fetch-failed`:
  *   `git fetch` failed (offline, auth). `current`: `origin/main` has nothing
  *   that `main` lacks; the work tree was not touched. `pulled`: rebased onto
  *   `origin/main`. `failed`: the rebase did not start or could not finish,
@@ -159,25 +163,44 @@ async function withBacklogLocks(root, fn) {
  */
 
 /**
+ * Whether `origin/main` holds commits that `HEAD` lacks. A count that git
+ * cannot give says yes, so the pull goes on under the locks.
+ * @param {string} root
+ */
+function originBrings(root) {
+  const behind = git(root, ['rev-list', '--count', 'HEAD..origin/main']);
+  return !(behind.status === 0 && parseInt(behind.stdout, 10) === 0);
+}
+
+/**
  * The equivalent of `git pull --rebase --autostash origin main` for the
- * backlog at `root` (F-153 D2): under the backlog lock and the main sync lock
- * (`pullLocked`), which also reads the branch. Gives `no-remote` without a
- * lock. Never throws for a git failure: each comes back as a state.
+ * backlog at `root` (F-153 D2, F-227 D2). It fetches `main` by its explicit
+ * refspec (`MAIN_REFSPEC`) with no lock held, so another process can commit
+ * and read while the fetch waits on the network; two fetches at once leave
+ * the ref right, and the one that loses gives `fetch-failed`. When the
+ * checkout is on `main` and `origin/main` brings nothing, it gives `current`
+ * with no lock. Else it rebases under the backlog lock and the main sync lock
+ * (`pullLocked`), which read the branch and the count again. Gives
+ * `no-remote` without a fetch. Never throws for a git failure: each comes
+ * back as a state.
  * @param {string} root
  * @returns {Promise<BacklogPull>}
  */
 export async function pullBacklog(root) {
   if (!hasOrigin(root)) return { state: 'no-remote' };
+  const fetch = git(root, ['fetch', '-q', 'origin', MAIN_REFSPEC], networkEnv(root));
+  if (fetch.status !== 0) return { state: 'fetch-failed', message: describeExit(fetch, 'git fetch') };
+  if (branchOf(root) === 'main' && !originBrings(root)) return { state: 'current' };
   return /** @type {Promise<BacklogPull>} */ (withBacklogLocks(root, () => pullLocked(root)));
 }
 
 /**
- * The pull, for a caller that holds the backlog lock and the main sync lock
- * (`pullBacklog`, `pushBacklog`'s retry). A checkout that is not on `main`,
- * before the fetch or just before the rebase (the operator takes no lock to
- * check out a branch), is `not-main`, and nothing is rebased. `main` is
- * fetched by its explicit refspec (`MAIN_REFSPEC`); when `origin/main` brings
- * nothing, no rebase runs and no edit is stashed. Else it names the merge drivers
+ * The rebase of a pull, for a caller that holds the backlog lock and the main
+ * sync lock (`pullBacklog`), after its fetch. A checkout that is not on
+ * `main`, read under the locks or just before the rebase (the operator takes
+ * no lock to check out a branch), is `not-main`, and nothing is rebased. When
+ * `origin/main` brings nothing (`originBrings`), no rebase runs and no edit is
+ * stashed. Else it names the merge drivers
  * (`configureMergeDrivers`) and runs `git rebase --autostash origin/main`.
  * Any conflict aborts the rebase, which puts back the work tree and the
  * stashed edits. When the edits conflict with what was pulled, `main` goes
@@ -206,10 +229,7 @@ function pullLocked(root) {
 function pullUndoable(root) {
   const off = notOnMain(root);
   if (off) return off;
-  const fetch = git(root, ['fetch', '-q', 'origin', MAIN_REFSPEC], networkEnv(root));
-  if (fetch.status !== 0) return { state: 'fetch-failed', message: describeExit(fetch, 'git fetch') };
-  const behind = git(root, ['rev-list', '--count', 'HEAD..origin/main']);
-  if (behind.status === 0 && parseInt(behind.stdout, 10) === 0) return { state: 'current' };
+  if (!originBrings(root)) return { state: 'current' };
   const before = git(root, ['rev-parse', 'HEAD']).stdout.trim();
   // What a pull that does not go through has to give back.
   const dirty = dirtySnapshot(root);
@@ -459,9 +479,10 @@ export function isNonFastForwardRejection(stderr) {
  * (Decision A5), so another `bl` process can take the backlog lock and the
  * main sync lock while the push waits on the network. If origin refuses the
  * push because its `main` moved (`isNonFastForwardRejection`) and the
- * checkout is on `main`, it takes the backlog lock and the main sync lock,
- * rebases onto `origin/main` (`pullLocked`), releases both, and pushes once
- * more. Any other refusal, and a push that a signal ended, is not retried.
+ * checkout is on `main`, it pulls (`pullBacklog`): the fetch with no lock,
+ * the rebase onto `origin/main` under the backlog lock and the main sync
+ * lock. Then it pushes once more. Any other refusal, and a push that a
+ * signal ended, is not retried.
  * Without an `origin` remote nothing is pushed (`skipped`). When the checkout
  * is on another branch or a detached `HEAD`, read under the backlog lock and
  * the main sync lock, nothing is pushed either (`offMain`). A
@@ -506,16 +527,17 @@ export async function pushBacklog(root) {
 const offMain = (branch) => ({ pushed: false, error: 'the backlog is not on main', branch });
 
 /**
- * The retry of a push that origin refused because it moved: the rebase under
- * both locks, then one more push with no lock held. A pull that finds `main`
- * already on top of `origin/main` (`current`: another process pulled since
- * the refusal) pushes once more too.
+ * The retry of a push that origin refused because it moved: the pull
+ * (`pullBacklog`), then one more push with no lock held. A pull that finds
+ * `main` already on top of `origin/main` (`current`: another process pulled
+ * since the refusal) pushes once more too. A fetch that fails leaves the
+ * commit for the next push.
  * @param {string} root
  * @param {NodeJS.ProcessEnv} env  the push's environment (`networkEnv`)
  * @returns {Promise<BacklogPush>}
  */
 async function pushAgain(root, env) {
-  const pull = /** @type {BacklogPull} */ (await withBacklogLocks(root, () => pullLocked(root)));
+  const pull = await pullBacklog(root);
   if (pull.state === 'not-main') return offMain(/** @type {string} */ (pull.branch));
   if (pull.state !== 'pulled' && pull.state !== 'current') {
     const why = pull.paths?.length

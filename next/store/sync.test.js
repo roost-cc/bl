@@ -13,6 +13,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'f
 import { dirname, join } from 'path';
 import { setTimeout as delay } from 'timers/promises';
 import { LOCK_FILE } from '../lib/lock.js';
+import { mainSyncLockPath } from '../lib/main-sync.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
 import { cloneRepo, git, gitBefore, initRepo, REAL_GIT } from '../test/helpers/git.js';
@@ -250,6 +251,34 @@ test('pullBacklog gives not-main on another branch or a detached HEAD, and no-re
   mkdirSync(inner);
   assert.deepEqual((await pull(inner)).res, { state: 'no-remote' });
   assert.equal(stderrOf(() => reportPull({ state: 'no-remote' }, lone)).chunks.join(''), '');
+});
+
+test('while the fetch of pullBacklog waits on the network, another process can take the backlog lock and the main sync lock', async () => {
+  const { tmp, origin, alice, bob } = clones({ [STORY]: 'a\n' });
+  git(alice, 'remote', 'set-url', 'origin', `ssh://fakehost${origin}`);
+  pushes(bob, { 'bob.md': 'bob\n' });
+  // The fetch is held open in the fake ssh while it asks, from a process of its own, who holds each lock.
+  const ssh = fakeSsh(join(tmp, 'bin'), { probe: [join(alice, LOCK_FILE), mainSyncLockPath(alice)] });
+  const res = await withEnv({ GIT_SSH_COMMAND: ssh.command }, () => pullBacklog(alice));
+  assert.equal(res.state, 'pulled', res.message);
+  const lines = ssh.log().filter((line) => !/ -G /.test(line));
+  assert.match(lines[0], / fakehost git-upload-pack /);
+  assert.deepEqual(JSON.parse(lines[1]), [null, null], 'neither lock is held during the fetch');
+  assert.equal(git(alice, 'rev-parse', 'HEAD'), git(bob, 'rev-parse', 'HEAD'));
+});
+
+test('a pull that finds nothing new on origin/main takes neither lock, and gives current', async () => {
+  const { alice } = clones({ [STORY]: 'a\n' });
+  commits(alice, { 'notes.md': 'alice\n' });
+  // Another process holds both locks: a pull that waited for either would not end before the release.
+  const held = [holdLock(join(alice, LOCK_FILE)), holdLock(mainSyncLockPath(alice))];
+  try {
+    const { res, err } = await pull(alice);
+    assert.deepEqual(res, { state: 'current' });
+    assert.equal(err, '', 'no line says that the pull waits for a lock');
+  } finally {
+    for (const h of held) h.release();
+  }
 });
 
 test('pullBacklog gives fetch-failed for an origin it cannot reach, and reportPull warns that the command goes on', async () => {
@@ -493,6 +522,20 @@ test('push_during_another_rebase_is_not_off_main: the branch is read under the b
       assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'), run.name);
     }
   }
+  // A pull whose fetch brings something, so that it goes on under the locks.
+  const { alice, bob } = clones({ [STORY]: 'a\n' });
+  pushes(bob, { 'bob.md': 'bob\n' });
+  commits(alice, { 'notes.md': 'alice\n' });
+  git(alice, 'checkout', '-q', '--detach');
+  const held = holdLock(join(alice, LOCK_FILE));
+  const done = stderrOfAsync(() => pullBacklog(alice));
+  await delay(300);
+  git(alice, 'checkout', '-q', 'main');
+  held.release();
+  const { value, chunks } = await done;
+  assert.doesNotMatch(chunks.join(''), /not main/);
+  assert.equal(value.state, 'pulled', value.message);
+  assert.equal(git(alice, 'rev-parse', 'HEAD~1'), git(bob, 'rev-parse', 'HEAD'));
 });
 
 test('pull_never_rebases_a_branch_other_than_main: pullBacklog and the push retry', async () => {
