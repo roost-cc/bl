@@ -11,6 +11,7 @@ import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
 import { git, gitBefore, gitUnknownUpdate, initRepo, withOrigin } from '../test/helpers/git.js';
 import { recording } from '../test/helpers/recording.js';
+import { inBox } from '../lib/command-history.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { LOCK_FILE } from '../lib/lock.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
@@ -264,6 +265,24 @@ test('inside the recorder, the git lines of the commit name the items the write 
     { command: ['update-ref'], items: ['S-1', 'S-2'] },
     { command: ['reset'], items: ['S-1', 'S-2'] },
   ]);
+});
+
+test("inside a box, the commit and the push of a store write are bl's bookkeeping: their start records name no box (F-225 Decision A2)", async () => {
+  const ctx = backlog();
+  withOrigin(ctx.backlogDir);
+  const box = { run: '2026-12-16T10:00:00.000Z-1-00', item: 'S-1', box: 'merge_unit/merge' };
+  const { records } = await recording(() =>
+    inBox(box, () => storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.'))),
+  );
+  const starts = records.filter(({ kind }) => kind === 'command_start');
+  assert.deepEqual(
+    starts.map(({ argv }) => /** @type {string[]} */ (argv)[1]),
+    ['read-tree', 'add', 'update-ref', 'reset', 'push'],
+  );
+  assert.deepEqual(
+    starts.filter((r) => 'box' in r || 'run' in r),
+    [],
+  );
 });
 
 test('a store write in a clone with an origin has pushed its commit when it returns, and prints nothing', async () => {

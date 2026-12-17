@@ -11,7 +11,9 @@
  * every written file back, removes each directory it made, and throws. So a
  * store write either commits all of its changes or changes nothing. After it
  * releases the backlog lock, it pushes its commit to `origin`
- * (`sync.js` `pushBacklog`, F-153 Decisions A1 and A5).
+ * (`sync.js` `pushBacklog`, F-153 Decisions A1 and A5). Its commands run
+ * outside any box (`outsideBox`, F-225 Decision A2): the command history
+ * records them as `bl`'s own bookkeeping, also when a step causes them.
  *
  * `w.create` makes a new item: its directory, `index.md` with the type's
  * sections at their `initial` content, `state.json`, `attributes.json` and a
@@ -50,7 +52,7 @@
 import { lstatSync, mkdirSync, rmdirSync, unlinkSync } from 'fs';
 import { dirname, join } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
-import { recordingFor } from '../lib/command-history.js';
+import { outsideBox, recordingFor } from '../lib/command-history.js';
 import { notStatus } from '../config/item-statuses.js';
 import { repoNames } from '../config/load.js';
 import { canonical, withLock } from '../lib/lock.js';
@@ -592,22 +594,26 @@ function putBack(ctx, written, made) {
  * @returns {Promise<T>}  what `fn` returned
  */
 export async function storeWrite(ctx, commit, fn) {
-  if (ctx.listings !== undefined) throw new Error('a store write cannot run on a listing view');
-  const root = canonical(ctx.backlogDir);
-  const outer = running.getStore() ?? [];
-  if (outer.includes(root)) throw new Error(`a store write to ${root} cannot start inside another store write to it`);
-  const run = (queues.get(root) ?? Promise.resolve()).then(() =>
-    running.run([...outer, root], async () => withLock(ctx.backlogDir, async () => writeLocked(ctx, commit, fn))),
-  );
-  const done = run.then(
-    () => {},
-    () => {},
-  );
-  queues.set(root, done);
-  done.then(() => queues.get(root) === done && queues.delete(root));
-  const { result, made } = await run;
-  if (made !== null) await pushBacklog(ctx.backlogDir);
-  return result;
+  // Its commit and its push are bl's own bookkeeping, also when a step causes them: their commands
+  // name no box, so a watch does not show them (F-225 Decision A2).
+  return await outsideBox(async () => {
+    if (ctx.listings !== undefined) throw new Error('a store write cannot run on a listing view');
+    const root = canonical(ctx.backlogDir);
+    const outer = running.getStore() ?? [];
+    if (outer.includes(root)) throw new Error(`a store write to ${root} cannot start inside another store write to it`);
+    const run = (queues.get(root) ?? Promise.resolve()).then(() =>
+      running.run([...outer, root], async () => withLock(ctx.backlogDir, async () => writeLocked(ctx, commit, fn))),
+    );
+    const done = run.then(
+      () => {},
+      () => {},
+    );
+    queues.set(root, done);
+    done.then(() => queues.get(root) === done && queues.delete(root));
+    const { result, made } = await run;
+    if (made !== null) await pushBacklog(ctx.backlogDir);
+    return result;
+  });
 }
 
 /**

@@ -2633,3 +2633,172 @@ test('a pull whose fetch fails prints its warning, and the invocation goes on fr
   assert.deepEqual(ran, RUN_BOXES);
   assert.match(chunks.join(''), /backlog fetch of origin\/main failed \(.*\); continuing from the local backlog/);
 });
+
+// ---- the run and box records of the command history (F-225 D9, Decisions A1 and A2) ----
+
+/**
+ * The `run_start`, `box_start` and `box_end` records of `records`, in their order, without `at` and
+ * `ms`.
+ * @param {any[]} records
+ */
+const framing = (records) =>
+  records
+    .filter(({ kind }) => ['run_start', 'box_start', 'box_end'].includes(kind))
+    .map(({ at, ms, ...record }) => record);
+
+/** The `box_end` records of `records`. */
+const boxEnds = (/** @type {any[]} */ records) => records.filter(({ kind }) => kind === 'box_end');
+
+test("a run writes one run_start, then a box_start and a box_end for each box, all with one run; a box_end carries the outcome, the time and the note of the box's commit, and comes after that commit", async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { catalogue } = fakeSteps({
+    prepare: () => ({ outcome: 'success', note: 'prepared' }),
+    implement: () => {
+      runChild('true', [], { cwd: ctx.backlogDir });
+      return 'success';
+    },
+  });
+  const { records } = await recording(() => runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue }));
+  const [{ run }] = records;
+  assert.match(run, new RegExp(`^\\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z-${process.pid}-\\d\\d$`));
+  assert.deepEqual(framing(records), [
+    { kind: 'run_start', run, item: id },
+    ...RUN_BOXES.flatMap((box) => [
+      { kind: 'box_start', run, item: id, box },
+      { kind: 'box_end', run, item: id, box, outcome: 'success', ...(box === 'prepare' ? { note: 'prepared' } : {}) },
+    ]),
+  ]);
+  assert.ok(boxEnds(records).every(({ ms }) => Number.isInteger(ms) && ms >= 0));
+
+  // In the box: the step's command names the box; the box's commit names none and ends before the box_end.
+  const start = records.findIndex(({ kind, box }) => kind === 'box_start' && box === 'implement');
+  const end = records.findIndex(({ kind, box }) => kind === 'box_end' && box === 'implement');
+  const inside = records.slice(start + 1, end).map(({ kind, argv, run: r, item, box }) => ({
+    kind,
+    command: argv.slice(0, 2).join(' '),
+    ...(box === undefined ? {} : { run: r, item, box }),
+  }));
+  assert.deepEqual(inside, [
+    { kind: 'command_start', command: 'true', run, item: id, box: 'implement' },
+    { kind: 'command_start', command: 'git read-tree' },
+    { kind: 'command_start', command: 'git add' },
+    { kind: 'command_start', command: 'git update-ref' },
+    { kind: 'command_start', command: 'git reset' },
+  ]);
+});
+
+test("a box_end carries a failed post-condition's failure and note, and the note of a held status gate", async () => {
+  const failing = engineBacklog({
+    'defined-steps.yaml': definedSteps((steps) => {
+      steps.implement.after = ['status == "implemented"'];
+    }),
+  });
+  const id = await story(failing, { status: 'refined', run: 'idle' });
+  // wait_implement's failure ends the run after the failed implement.
+  const { catalogue } = fakeSteps({ wait_implement: 'failure' });
+  const { records } = await recording(() => runFlow(failing, { id, by: 'operator', entry: 'run', catalogue }));
+  const { at, ms, ...implement } = boxEnds(records).find(({ box }) => box === 'implement');
+  assert.deepEqual(implement, {
+    kind: 'box_end',
+    run: records[0].run,
+    item: id,
+    box: 'implement',
+    outcome: 'failure',
+    note: 'the post-conditions of implement failed: status == "implemented"',
+  });
+
+  const held = backlog();
+  const [S] = await createItems(held, [
+    { type: 'story', state: { status: 'implemented', run: 'idle', next: 'close' } },
+    { type: 'task', state: { status: 'draft', run: 'idle' } },
+  ]);
+  await setGraph(held, 'containment', { 'T-1': { parent: S } });
+  const gated = await recording(() =>
+    runFlow(held, { id: S, by: 'operator', resume: true, catalogue: fakeSteps().catalogue }),
+  );
+  const { run } = gated.records[0];
+  assert.deepEqual(framing(gated.records), [
+    { kind: 'run_start', run, item: S },
+    { kind: 'box_start', run, item: S, box: 'close' },
+    {
+      kind: 'box_end',
+      run,
+      item: S,
+      box: 'close',
+      outcome: 'success',
+      note: 'the status gate of done failed: children("task").all(c, c.closed)',
+    },
+  ]);
+});
+
+test('a box whose step throws ends with the outcome crash and the message as its note; a missing arrow gives one box_end, with the outcome', async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { catalogue } = fakeSteps({
+    implement: () => {
+      throw new Error('the agent crashed');
+    },
+  });
+  const crashed = await recording(() => runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue }).catch((e) => e));
+  assert.ok(crashed.result instanceof FlowCrash);
+  const { run } = crashed.records[0];
+  assert.deepEqual(framing(crashed.records).slice(-2), [
+    { kind: 'box_start', run, item: id, box: 'implement' },
+    { kind: 'box_end', run, item: id, box: 'implement', outcome: 'crash', note: 'implement: the agent crashed' },
+  ]);
+
+  // close has only a success arrow; a failing post-condition makes it fail.
+  const noArrow = engineBacklog({
+    'defined-steps.yaml': definedSteps((steps) => {
+      steps.close.after = ['status == "merged"'];
+    }),
+  });
+  const S = await story(noArrow, { status: 'implemented', run: 'idle' });
+  const missing = await recording(() =>
+    runFlow(noArrow, { id: S, by: 'operator', entry: 'close', catalogue: fakeSteps().catalogue }).catch((e) => e),
+  );
+  assert.ok(missing.result instanceof FlowCrash);
+  const run2 = missing.records[0].run;
+  assert.deepEqual(framing(missing.records), [
+    { kind: 'run_start', run: run2, item: S },
+    { kind: 'box_start', run: run2, item: S, box: 'close' },
+    {
+      kind: 'box_end',
+      run: run2,
+      item: S,
+      box: 'close',
+      outcome: 'failure',
+      note: 'the post-conditions of close failed: status == "merged"',
+    },
+  ]);
+});
+
+test('a wait box and a box whose step gate fails get no box records, and a run that suspends and goes on keeps its run', async (t) => {
+  const ctx = backlog({ 'gates.yaml': 'step_gates:\n  wait: [\'item("T-1").closed\']\n' });
+  const [id] = await createItems(ctx, [
+    { type: 'story', state: { status: 'in_progress', run: 'idle', next: 'wait_implement' } },
+    { type: 'task', state: { status: 'draft', run: 'idle' } },
+  ]);
+  const { catalogue, ran } = waitingSteps();
+  const { runs, wake } = recordingWake();
+  const { records } = await recording(async () => {
+    const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
+    await until('the gated wait', () => runs.length === 1);
+    await closeTask(ctx, 'T-1');
+    await until('the wait', () => runs.length === 2);
+    await appendLog(ctx, id, outcomeEntry('wait_implement', 'success'));
+    await run.pending;
+  });
+  t.mock.restoreAll();
+  assert.deepEqual(runs, ['gated before: wait_implement', 'waiting: wait_implement']);
+  assert.ok(ran.length > 0, 'a box after the wait runs its step');
+  const { run } = records[0];
+  assert.deepEqual(framing(records), [
+    { kind: 'run_start', run, item: id },
+    ...ran.flatMap((box) => [
+      { kind: 'box_start', run, item: id, box },
+      { kind: 'box_end', run, item: id, box, outcome: 'success' },
+    ]),
+  ]);
+});

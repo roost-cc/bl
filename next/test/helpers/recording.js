@@ -10,13 +10,18 @@ export { commandLines, historyLineFaults, readHistory };
 /**
  * Run `fn` inside `withRecorder` for a fresh backlog directory, with
  * `keep_days` 14 and the store's check of a line, as `startProcess` gives
- * them, and give its result and the command end lines it wrote.
+ * them, and give its result, the command end lines it wrote, and every
+ * record with a `kind` in the order of the day file (F-225 D9).
  * @template T
  * @param {() => T | Promise<T>} fn
- * @returns {Promise<{ result: T, lines: import('../../lib/command-history.js').HistoryLine[] }>}
+ * @returns {Promise<{ result: T, lines: import('../../lib/command-history.js').HistoryLine[],
+ *   records: import('../../lib/command-history.js').HistoryRecord[] }>}
  */
 export async function recording(fn) {
   const backlogDir = mkTempDir('bl-recording-');
   const result = await withRecorder({ backlogDir, keepDays: 14, bl: ['bl', 'test'], check: historyLineFaults }, fn);
-  return { result, lines: commandLines(backlogDir) };
+  const records = /** @type {import('../../lib/command-history.js').HistoryRecord[]} */ (
+    readHistory(backlogDir).filter((line) => 'kind' in line)
+  );
+  return { result, lines: commandLines(backlogDir), records };
 }

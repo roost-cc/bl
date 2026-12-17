@@ -87,6 +87,7 @@
  *   `withRecorder` it writes nothing.
  * - `progress(text)` appends a `message` record of the current box. With no
  *   box it writes nothing. It prints nothing on the terminal.
+ * - `runId()` gives a new run id, from the same counter as the command ids.
  *
  * **The sweep** runs in the first write of a `withRecorder`, at most once in
  * 24 hours (the `.swept` stamp); a sweep that throws stops a `recorded` call
@@ -415,6 +416,13 @@ export function historyFiles(backlogDir) {
       return { path, text: readFileSync(path, 'utf8') };
     });
 }
+
+/**
+ * A new run id (F-225 D9): the next id, so a run's id has the form of a
+ * command id and names this process.
+ * @returns {string}
+ */
+export const runId = () => nextId().id;
 
 /**
  * The next id and its start time. At the 101st id in one millisecond, it
