@@ -29,7 +29,7 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { parse, stringify } from 'yaml';
-import { operatorDir } from '../config/files.js';
+import { operatorDir, SEED_BASE } from '../config/files.js';
 import { addOperatorEntries, createOperatorFile, operatorFile } from '../config/operator-file.js';
 import { describeExit, runBl } from '../lib/child.js';
 import { parseDocument } from '../store/document.js';
@@ -144,9 +144,8 @@ export const SHOP_FILES = Object.freeze({
     }
     for (const path of seedFiles(root)) ops.record(join(root, path));
     // `bl-init` also writes the seed it applied to `.seed-base/` (F-226, Decision 2), which the
-    // commit takes whole. The name is `SEED_BASE` of `commands/seed-files.js`, which a migrate/
-    // module may not import.
-    ops.record(join(root, '.seed-base'));
+    // commit takes whole.
+    ops.record(join(root, SEED_BASE));
     const roadmap = join(root, 'roadmap.md');
     if (existsSync(roadmap)) {
       const before = readFileSync(roadmap, 'utf8');

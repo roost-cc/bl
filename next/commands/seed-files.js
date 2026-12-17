@@ -51,6 +51,7 @@ import { basename, dirname, join, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { parse, stringify } from 'yaml';
 import { checkValue, lineOf } from '../config/check.js';
+import { SEED_BASE } from '../config/files.js';
 import ITEMS_SCHEMA from '../config/schemas/items.schema.json' with { type: 'json' };
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { LOCK_DIR } from '../lib/lock.js';
@@ -69,8 +70,7 @@ const SEED_IGNORE = 'gitignore';
 /** The backlog path of the ignore file, which a seed cannot list (`SEED_SCHEMA`). */
 const IGNORE = '.gitignore';
 
-/** The directory at the backlog's root that holds the seed that was applied (F-226, Decision 2). */
-export const SEED_BASE = '.seed-base';
+export { SEED_BASE };
 
 /** The lock file in `LOCK_DIR` of the backlog that `withSeedBaseLock` takes. */
 const SEED_BASE_LOCK = 'seed-base.lock';
