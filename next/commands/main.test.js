@@ -522,7 +522,12 @@ test('bl-next run <id> on a backlog without history.keep_days exits 1 and names 
     argv: ['run', id],
     env: UTOP_AGENTS,
   });
-  assert.equal(stderr, 'bl-next: backlog.yaml: history.keep_days is not set\n');
+  // The run_start record is lost with a warning (F-225 D13); the first recorded command stops the run.
+  assert.equal(
+    stderr,
+    'bl: the command history has no run_start record: backlog.yaml: history.keep_days is not set\n' +
+      'bl-next: backlog.yaml: history.keep_days is not set\n',
+  );
   assert.equal(status, 1);
   assert.equal(stdout, '');
   assert.deepEqual(readHistory(ctx.backlogDir), []);
