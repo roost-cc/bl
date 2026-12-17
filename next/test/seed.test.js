@@ -235,7 +235,9 @@ const CHANGE = `## test_unit: app\n\nThe command \`npm test\` exited 1.\n\nnot o
 const CHANGE_PROMPTS = ['fix-test-failure.md', 'resolve-conflict.md', 'triage-resolution.md'];
 
 /** The prompts of the sessions at a `wait` box, each with its section for a failing next step gate. */
-const WAIT_PROMPTS = ['operator-session.md', 'unblock.md'];
+const WAIT_PROMPTS = Object.values(parseYaml(SEED_FILES['flows/defined-steps.yaml']).defined_steps)
+  .filter((/** @type {any} */ step) => step.use === 'wait')
+  .flatMap((/** @type {any} */ step) => filesOf(step.with.prompt));
 
 /** The `gate` view of a session whose next step gate fails (F-156 D4): one failing entry. */
 const GATE = { box: 'deliver_stories', failing: ['S-140: status == "done"'] };
