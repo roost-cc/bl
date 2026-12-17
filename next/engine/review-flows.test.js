@@ -243,7 +243,8 @@ test('triage with open Deferred bullets goes to at_terminal; with no terminal it
     "{ bullet: 2, choice: 'create:story', target: F-1, reason: 'a story of its own' }] }";
   const result = await run(ctx, 'merge', [['^Triage the open Deferred bullets of F-1', proposals]]);
   assert.deepEqual(result, { ended: 'stop', status: 'merged', outcome: 'success' });
-  assert.deepEqual(boxes(ctx).slice(-4), [
+  assert.deepEqual(boxes(ctx).slice(-5), [
+    'set_tasks_refined success',
     'triage success',
     'deferred_closed failure', // both bullets are still open
     'at_terminal failure', // no terminal
@@ -266,7 +267,11 @@ test('triage with open Deferred bullets goes to at_terminal; with no terminal it
   }).ended();
   assert.equal(code, 0, output);
   assert.deepEqual(JSON.parse(readFileSync(resultFile, 'utf8')), { ended: 'stop', status: 'done', outcome: 'success' });
-  assert.deepEqual(boxes(ctx).slice(-2), ['triage_resolution success', 'close_stories success']);
+  assert.deepEqual(boxes(ctx).slice(-3), [
+    'triage_resolution success',
+    'set_triage_tasks_refined success',
+    'close_stories success',
+  ]);
   const document = readFileSync(join(ctx.backlogDir, itemDir(ctx, 'F-1').path, 'index.md'), 'utf8');
   assert.match(document, /- \[x\] ~~cache the list~~ dropped: short\n- \[x\] add a dark theme → S-1\n$/);
   assert.match(

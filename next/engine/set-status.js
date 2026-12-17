@@ -7,10 +7,12 @@
  *   - has a type that `types` names, the status `from` of that type, the run state `idle`, and no
  *     process that holds its item lock (a flow that starts on it); and
  *   - was created in a session of this item at a box that `created_in` names (the `by` and `box` of
- *     its `created` entry, which `bl new` writes), or, with `children`, is a child of this item.
+ *     its `created` entry, which `bl new` writes), or, with `children`, is a child of this item, or,
+ *     with `unit`, has this item as its work unit (`workUnit`), at any depth (S-2135).
  *
  * An item that the session found but did not plan (`found_by` in its `created` entry, from
- * `bl new --found-by`) is not taken, unless it is such a child (S-2134, Decision 11).
+ * `bl new --found-by`) is not taken, unless it is such a child or an item of the work unit (S-2134, Decision 11), or
+ * its type's change has `found_by: true` (S-2135: a task is light, so it moves too).
  *
  * The status becomes `to`, with a `set_status` entry in the item's log. An item that fails the status
  * gate of `to` (a dependency entry, for example) stays at `from`, and the step's note names it and
@@ -33,7 +35,7 @@ import { itemHolder } from '../lib/lock.js';
 import { boxFaults, NAME, typeStatusProblems } from '../steps/box-faults.js';
 import { SESSION_STEPS } from '../steps/capacity.js';
 import { headOf } from '../store/commit.js';
-import { childrenOf, graphValues } from '../store/graphs.js';
+import { childrenOf, graphValues, workUnit } from '../store/graphs.js';
 import { STATE, readState } from '../store/item-json.js';
 import { backlogText, listItems } from '../store/items.js';
 import { LOG, newest, readJsonl } from '../store/jsonl.js';
@@ -47,7 +49,9 @@ import { statusGate } from './gates.js';
  * @typedef {object} SetStatus  the `with` of a `set_status` box
  * @property {string[]} created_in  the boxes of this flow whose sessions created the items
  * @property {boolean} children  also the item's own children, whoever created them
- * @property {Record<string, { from: string, to: string }>} types  item type → its change
+ * @property {boolean} [unit]  also each item whose work unit is this item, whoever created it
+ * @property {Record<string, { from: string, to: string, found_by?: boolean }>} types  item type → its
+ *   change; `found_by` also takes an item that the session filed with `--found-by`
  */
 
 /** The step's name in the catalogue (`STEPS` of `flow-set.js`). */
@@ -72,8 +76,9 @@ const TRIES = 5;
  * @param {SetStatus} args
  * @returns {Promise<{ moves: Move[], held: string[] }>}
  */
-async function decide(step, { created_in, children, types }) {
-  const own = new Set(children ? childrenOf(graphValues(step), step.id) : []);
+async function decide(step, { created_in, children, unit = false, types }) {
+  const graphs = graphValues(step);
+  const own = new Set(children ? childrenOf(graphs, step.id) : []);
   const read = recordReader(step);
   /** @type {Move[]} */
   const moves = [];
@@ -88,10 +93,10 @@ async function decide(step, { created_in, children, types }) {
     if (state?.status !== change.from || state.run !== 'idle' || itemHolder(step.backlogDir, item.id) !== null) {
       continue;
     }
-    if (!own.has(item.id)) {
+    if (!own.has(item.id) && !(unit && item.id !== step.id && workUnit(step, graphs, item.id) === step.id)) {
       const created = newest(readJsonl(step, item, LOG), ['created']);
       if (created?.by !== step.id || !created_in.includes(created.box)) continue;
-      if (created.items?.found_by !== undefined) continue;
+      if (created.items?.found_by !== undefined && change.found_by !== true) continue;
     }
     const failing = await statusGate(step, engineRecord(step, read(item.id)), change.to);
     if (failing.length > 0) {
@@ -195,12 +200,13 @@ export const set_status = Object.freeze({
     properties: {
       created_in: { type: 'array', items: NAME, minItems: 1 },
       children: { type: 'boolean' },
+      unit: { type: 'boolean' },
       types: {
         type: 'object',
         minProperties: 1,
         additionalProperties: {
           type: 'object',
-          properties: { from: NAME, to: NAME },
+          properties: { from: NAME, to: NAME, found_by: { type: 'boolean' } },
           required: ['from', 'to'],
           additionalProperties: false,
         },

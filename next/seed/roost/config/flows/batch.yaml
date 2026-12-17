@@ -64,8 +64,10 @@ flows:
         success: stop # sets in_review, then ready_for_merge
         failure: { status: changes_requested, next: stop } # a wait inside deliver ended with failure: bl fix
       merge_unit:
-        success: { status: merged, next: triage }
+        success: { status: merged, next: set_tasks_refined }
         failure: stop # a wait inside merge_unit ended with failure: it stays ready_for_merge
+      set_tasks_refined: # the draft tasks of the work unit (defined-steps.yaml)
+        success: triage
       triage:
         success: deferred_closed
         failure: at_terminal # the agent could not propose a choice for every open bullet
@@ -83,8 +85,11 @@ flows:
         success: triage_resolution
         failure: triage_resolution
       triage_resolution:
-        success: close_stories
+        success: set_triage_tasks_refined
         failure: wait_triage_resolution # the post-condition failed; the operator was in the session
+      set_triage_tasks_refined: # the tasks that the triage created
+        use: set_tasks_refined
+        success: close_stories
       wait_triage_resolution:
         use: operator_session
         success: triage_resolution
