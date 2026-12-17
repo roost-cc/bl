@@ -729,6 +729,13 @@ const CLAIMS = [
   },
   { name: 'refine-feature.md', has: ['make it with `--found-by F-1` and no `--parent`. It stays in `draft`'] },
   { name: 'refine-story.md', has: ['gets `--found-by F-1` and no `--parent`: it stays in `draft`'] },
+  {
+    name: 'implement.md',
+    has: [
+      'the operator runs it with `bl run T-<n>`, which starts only a `refined` task',
+      'The task is a `draft` at first. `bl` makes it `refined` when a refinement session that filed it succeeds, and otherwise when F-1 merges.',
+    ],
+  },
 ];
 
 // Each claim of a seed prompt about what the flow does next holds for the uTop flows.

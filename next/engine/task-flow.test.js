@@ -14,6 +14,7 @@ import { LOG, readJsonl } from '../store/jsonl.js';
 import { existingItem } from '../store/items.js';
 import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
+import { fileFor } from '../steps/agent.js';
 import { STEPS } from '../steps/index.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { BACKLOG_YAML, setGraph } from '../test/helpers/engine-backlog.js';
@@ -232,11 +233,31 @@ test('the run entry refuses an operator task, a done task and a task whose unit 
   }
 });
 
-/** `CATALOGUE` whose `agent` step runs no session and gives `outcome`. */
-const answering = (/** @type {'success'|'failure'} */ outcome) =>
-  Object.freeze({ ...CATALOGUE, agent: { ...STEPS.agent, interactive: undefined, run: async () => ({ outcome }) } });
+/**
+ * `CATALOGUE` whose `agent` step runs no session and gives `outcome`. Each run adds to `sessions`
+ * the prompt file that the box's `prompt` names for the item's type (`fileFor`, as the session
+ * reads it) and whether the step is interactive.
+ * @param {'success'|'failure'} outcome
+ * @param {Array<{ prompt: string, interactive: boolean }>} sessions
+ */
+const answering = (outcome, sessions) =>
+  Object.freeze({
+    ...CATALOGUE,
+    agent: {
+      ...STEPS.agent,
+      // The runner starts no interactive step without a terminal; `sessions` records the mode.
+      interactive: undefined,
+      run: async (/** @type {any} */ ctx, /** @type {any} */ args) => {
+        sessions.push({
+          prompt: fileFor(args.prompt, ctx.type, 'prompt', ctx.box),
+          interactive: STEPS.agent.interactive(args),
+        });
+        return { outcome };
+      },
+    },
+  });
 
-test('the run entry refuses a draft task; the refine entry sets refined on success and draft on failure, from both statuses', async () => {
+test('the run entry refuses a draft task; the refine entry runs refine-task.md interactively, and sets refined on success and draft on failure, from both statuses', async () => {
   const { ctx, id, out } = await taskBacklog({ state: { status: 'draft', run: 'idle' } });
   await assert.rejects(runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue: CATALOGUE }), {
     message: `${id}: the entry run is refused: the status is draft; it starts only from refined`,
@@ -250,7 +271,10 @@ test('the run entry refuses a draft task; the refine entry sets refined on succe
     ['failure', 'draft'],
   ];
   for (const [outcome, status] of refinements) {
-    await runFlow(ctx, { id, by: 'operator', entry: 'refine', catalogue: answering(outcome) });
+    /** @type {Array<{ prompt: string, interactive: boolean }>} */
+    const sessions = [];
+    await runFlow(ctx, { id, by: 'operator', entry: 'refine', catalogue: answering(outcome, sessions) });
+    assert.deepEqual(sessions, [{ prompt: 'refine-task.md', interactive: true }]);
     assert.deepEqual(stateOf(ctx, id), { status, run: 'idle' });
   }
 });
