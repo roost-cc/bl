@@ -12,9 +12,12 @@
  *   `run_start` of the item, when the process that holds the item lock wrote
  *   it after it took the lock (the run id names its pid and starts with the
  *   time it was made); else the watch goes on from where its search read the
- *   newest day file, and starts with the next record. A read ends with a pass
+ *   newest day file, and starts with the next record. The watch reads on from
+ *   where its search read each file, so a file that a sweep removes after the
+ *   search does not lose what the search read. A read ends with a pass
  *   over the day files that finds nothing new, and a command's end line comes
- *   before the `box_end` of its box. The watch reads each day file from that run's day on
+ *   before the next `box_end` after its start. Each command start and each end
+ *   line is given once. The watch reads each day file from that run's day on
  *   (`jsonlTail`), and each later one as it appears: a command
  *   that starts before midnight UTC writes its end line to the file of its
  *   start day. It gives the item's `box_start`, `box_end`, `message`,
@@ -33,8 +36,9 @@
  *   with the last `FOLLOW_LAST` events; every later one is followed from its
  *   start. A `box_end` first ends the follow of its box's session, so the
  *   session's last events come before it, and that session is not followed
- *   again until its box starts again. When the same read holds a later visit
- *   to that box, the session is that visit's, and is given after its start. With `verbose` 1 or more, the follow
+ *   again: a session belongs to one visit to its box. When the same read holds
+ *   a later visit to that box, the session is that visit's, and is given after
+ *   its start. With `verbose` 1 or more, the follow
  *   gives each tool call's `call` id and a `result` record for each tool
  *   call's result (F-225 Decision A6).
  * - **Output** (`verbose` 1 or more; F-225 D6). For each command start that it
@@ -47,10 +51,13 @@
  *   before the end. A file that is missing or empty gives nothing.
  * - **Held.** Each time the run state changes to `waiting`, `gated` or
  *   `gated before`, the watch gives one `held` record with it, once no box is
- *   open: after the `box_end` before it. A box that starts in between gives
- *   the next hold again, also the same one. A box still open after
- *   `LOST_BOX_END_POLLS` polls of a held run state lost its `box_end`, and
- *   the hold is given (F-225 D13).
+ *   open: after the `box_end` before it. A box that is open has lost its
+ *   `box_end` (F-225 D13) when a record of a later box comes, when the run
+ *   state moves on from the hold, or when the holder ends: the hold is given
+ *   then. A watch that starts while the run is held gives the hold first, and
+ *   nothing of the open box (Decision A8). A record of a box after the hold,
+ *   other than a `box_end`, shows that the run went on: it gives the next hold
+ *   again, also the same one.
  * - **The end.** When no process holds the item lock or the item's session
  *   lock, the watch ends the follow, gives the events and records still in the
  *   files, and gives the `end` record with the run state, which is
@@ -146,12 +153,6 @@ function goodRecords(path, chunk) {
 }
 
 /**
- * How many polls in a row the run state may be held while a box is open, before the watch takes
- * the box's `box_end` as lost (F-225 D13).
- */
-const LOST_BOX_END_POLLS = 20;
-
-/**
  * The records of the item's current run in the command history (F-225 D11, Decision A5): each
  * `read()` gives the watch records of what was appended since the last one. The current run is
  * the one of the newest `run_start` of the item when the process that holds its item lock wrote
@@ -171,64 +172,77 @@ function runHistory(backlogDir, item, fromStart) {
   const tails = new Map();
   /** @type {string|null} the current run */
   let run = null;
-  /** @type {string|null} a run whose `run_start` the reader passes over records to reach */
-  let skipTo = null;
   /** The first day file that the reader follows. */
   let firstDay = '';
   const days = historyDays(backlogDir);
   const holder = holderFileOf(itemLockPath(backlogDir, item));
   /**
-   * The day files that the start search read, newest first.
-   * @type {{ path: string, tail: ReturnType<typeof jsonlTail>, chunk: ReturnType<ReturnType<typeof jsonlTail>['read']> }[]}
+   * The day files that the start search read, newest first, with the records that the first
+   * `read()` gives to `accept` before it reads on from where the search stopped.
+   * @type {{ path: string, tail: ReturnType<typeof jsonlTail>, records: any[] }[]}
    */
   const searched = [];
   for (const { day, path } of holder === null ? [] : [...days].reverse()) {
     const tail = jsonlTail(path);
-    const chunk = tail.read();
-    searched.push({ path, tail, chunk });
-    const start = (chunk?.records ?? []).findLast(
-      (/** @type {any} */ r) => historyLineFaults(r).length === 0 && r.kind === 'run_start' && r.item === item,
-    );
-    if (start === undefined) continue;
+    const records = goodRecords(path, tail.read());
+    searched.push({ path, tail, records });
+    const at = records.findLastIndex((r) => r.kind === 'run_start' && r.item === item);
+    if (at === -1) continue;
     // The holder's run only: a run_start of another process, or of this pid before it took the
     // lock, is of an earlier run. A run id starts with its time, so it sorts as that time.
+    const start = records[at];
     const pid = holder !== null && idPid(start.run) === holder.pid;
-    if (pid && holder.since !== null && start.run >= holder.since)
-      [run, skipTo, firstDay] = [start.run, start.run, day];
+    if (pid && holder.since !== null && start.run >= holder.since) {
+      [run, firstDay] = [start.run, day];
+      searched[searched.length - 1].records = records.slice(at);
+    }
     break;
   }
-  if (run === null && days.length > 0) {
+  if (run === null) {
     // No run to start from: the newest day file is followed from where the search read it to, so a
-    // record appended after that read is not lost. The lines that the search read are not read
-    // again, so stderr counts their faults now.
-    const { day, path } = /** @type {{ day: string, path: string }} */ (days.at(-1));
-    if (searched.length === 0) {
-      const tail = jsonlTail(path);
-      searched.push({ path, tail, chunk: tail.read() });
+    // record appended after that read is not lost. The search counted the faults of what it read.
+    searched.length = Math.min(searched.length, 1);
+    for (const s of searched) s.records = [];
+    const newest = days.at(-1);
+    if (searched.length === 0 && newest !== undefined) {
+      const tail = jsonlTail(newest.path);
+      goodRecords(newest.path, tail.read());
+      searched.push({ path: newest.path, tail, records: [] });
     }
-    tails.set(path, searched[0].tail);
-    firstDay = day;
-    for (const { path: read, chunk } of searched) goodRecords(read, chunk);
+    firstDay = newest?.day ?? '';
   }
+  // The searched files in date order, each followed on from where the search read it to: a file
+  // that a sweep removes after the search does not lose the records that the search read.
+  searched.reverse();
+  for (const { path, tail } of searched) tails.set(path, tail);
 
   /** @type {string|null} the box of the run that has started and not ended */
   let openBox = null;
   /** @type {Map<string, any>} each command start of the run, by `id`, until its end line */
   const starts = new Map();
+  /** @type {Set<string>} the ids of every command start of the run that the reader took */
+  const startIds = new Set();
   /** @type {Set<string>} the ids of the command starts that the watch gave */
   const given = new Set();
   let firstRead = true;
+  // The place of each record of the run in the order that the reader took them.
+  let taken = 0;
 
   /** The box of the run's history record `r`: an end line's is the box of its command start. */
-  const boxOf = (/** @type {any} */ r) => (r.kind === undefined ? starts.get(r.id)?.box : r.box);
+  const boxOf = (/** @type {any} */ r) => (r.kind === undefined ? r.start.box : r.box);
 
-  /** The history record `r` when it is one of the run, else null. It follows the run and its open box. */
+  /**
+   * The history record `r` when it is one of the run, else null; a record of the run carries its
+   * place (`taken`), and a command's end line its start (`start`). Each command start and each end
+   * line is taken once: a repeated one is not of the run. It follows the run and its open box.
+   */
   const accept = (/** @type {any} */ r) => {
-    if (skipTo !== null) {
-      if (r.kind === 'run_start' && r.run === skipTo) skipTo = null;
-      return null;
+    if (r.kind === undefined) {
+      const start = starts.get(r.id);
+      if (start === undefined) return null;
+      starts.delete(r.id);
+      return { ...r, start };
     }
-    if (r.kind === undefined) return starts.has(r.id) ? r : null;
     if (r.item !== item) return null;
     if (r.kind === 'run_start') {
       if (r.run !== run) [run, openBox] = [r.run, null];
@@ -237,16 +251,23 @@ function runHistory(backlogDir, item, fromStart) {
     if (!BOX_KINDS.has(r.kind)) return null;
     run ??= r.run;
     if (r.run !== run) return null;
+    if (r.kind === 'command_start' && startIds.has(r.id)) return null;
     // A record of a box opens it, also when its box_start could not be written (F-225 D13).
     openBox = r.kind === 'box_end' ? null : r.box;
-    if (r.kind === 'command_start') starts.set(r.id, r);
-    return r;
+    const own = { ...r, taken: taken++ };
+    if (r.kind === 'command_start') {
+      startIds.add(r.id);
+      starts.set(r.id, own);
+    }
+    return own;
   };
 
   /**
-   * The run's records `got` of one read, with each command's end line before the `box_end` of
-   * its box: a command that started on an earlier day writes its end line to that day's file,
-   * which the read may reach after the newer file that holds the `box_end` (F-225 D11).
+   * The run's records `got` of one read, with each command's end line before the first `box_end`
+   * that the reader took after the command's start: a command that started on an earlier day
+   * writes its end line to that day's file, which the read may reach after the newer file that
+   * holds the `box_end` (F-225 D11). An end line never moves before its own start, so a later
+   * visit to the same box keeps its commands.
    * @param {any[]} got
    */
   const endsFirst = (got) => {
@@ -254,7 +275,7 @@ function runHistory(backlogDir, item, fromStart) {
     return got.flatMap((r, i) => {
       if (moved.has(r)) return [];
       if (r.kind !== 'box_end') return [r];
-      const ends = got.slice(i + 1).filter((e) => e.kind === undefined && !moved.has(e) && boxOf(e) === r.box);
+      const ends = got.slice(i + 1).filter((e) => e.kind === undefined && !moved.has(e) && e.start.taken < r.taken);
       for (const e of ends) moved.add(e);
       return [...ends, r];
     });
@@ -265,8 +286,7 @@ function runHistory(backlogDir, item, fromStart) {
     /** @type {WatchRecord[]} */
     const out = [];
     if (r.kind === undefined) {
-      const start = starts.get(r.id);
-      starts.delete(r.id);
+      const { start } = r;
       // The schema bounds `ms` only from below: an end past the last time a Date holds is left out.
       const end = new Date(Date.parse(start.at) + r.ms);
       if (Number.isNaN(end.getTime())) {
@@ -309,10 +329,21 @@ function runHistory(backlogDir, item, fromStart) {
     closeBox: () => {
       openBox = null;
     },
-    /** @returns {WatchRecord[]} */
-    read: () => {
+    /**
+     * @param {boolean} held  the run is held: a first read without `fromStart` gives nothing of
+     *   the box that is open, which ended though its `box_end` is not there yet (Decision A8)
+     * @returns {WatchRecord[]}
+     */
+    read: (held) => {
       /** @type {any[]} */
       const got = [];
+      // The records that the start search read come first, once.
+      for (const s of searched) {
+        for (const r of s.records.splice(0)) {
+          const own = accept(r);
+          if (own !== null) got.push(own);
+        }
+      }
       // Each pass reads every day file; the read ends with a pass that finds nothing new, so
       // every file was read as it was at one instant: no record of an older file is missed
       // while a later record of a newer file is given (F-225 D11).
@@ -337,6 +368,7 @@ function runHistory(backlogDir, item, fromStart) {
       if (firstRead && !fromStart) {
         // The open box from its box_start, or, when that is missing, from its first record.
         from = ordered.length;
+        if (held) openBox = null;
         while (openBox !== null && from > 0) {
           const r = ordered[from - 1];
           if (r.kind === 'box_end' || boxOf(r) !== openBox) break;
@@ -405,12 +437,13 @@ export async function* watchItem(ctx, id, { fromStart = false, verbose = 0, poll
   const queue = recordQueue();
   /** @type {{ session: Session, stop: () => Promise<void> }|null} */
   let current = null;
-  /** @type {Session[]} the sessions whose box ended, which are not followed again until it starts again */
-  let ended = [];
-  /** @type {string|null} the held run state that the watch gave last, until it is no longer held or a box starts */
+  /** @type {Session[]} the sessions whose box ended: a session belongs to one visit to its box */
+  const ended = [];
+  /** @type {string|null} the held run state that the watch gave last, until it is no longer held or the run goes on */
   let heldGiven = null;
-  // How many polls in a row the run state was held while a box was open.
-  let heldOpen = 0;
+  /** @type {string|null} a held run state that the watch read while a box was open, until that box ends */
+  let heldNext = null;
+  const heldRecord = (/** @type {string} */ held) => /** @type {WatchRecord} */ ({ kind: 'held', level: 1, held });
   // Whether the watch followed a session already: every later one is followed from its start.
   let followedOne = false;
   /** @type {Map<string, () => Promise<void>>} each followed command's id → the stop of its output follow */
@@ -496,8 +529,9 @@ export async function* watchItem(ctx, id, { fromStart = false, verbose = 0, poll
     for (let firstRead = true; ; firstRead = false) {
       const holding = liveHolder(ctx.backlogDir, item.id) !== null;
       const state = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
+      const held = HELD_KINDS.has(parseRun(state.run).kind) ? state.run : null;
       // Read after the state, so the history holds each record written before it.
-      const records = history.read();
+      const records = history.read(held !== null);
       const named = state.session && !ended.some((s) => sameSession(s, state.session)) ? state.session : undefined;
       // A session that `state.json` replaced or cleared ends its follow, once its last events are given.
       if (current !== null && !sameSession(current.session, named)) {
@@ -505,6 +539,13 @@ export async function* watchItem(ctx, id, { fromStart = false, verbose = 0, poll
         yield* queue.take();
       }
       for (const [i, record] of records.entries()) {
+        if (record.kind !== 'box_end') {
+          // A record of a later box: the box before the hold ended, though its box_end is lost.
+          if (heldNext !== null) yield heldRecord(heldNext);
+          heldNext = null;
+          // The run went on: the next hold is given again, also the same one.
+          heldGiven = null;
+        }
         // A command's last lines of output come before its end, and the end of its box ends the follow.
         if (record.kind === 'command_end' || record.kind === 'box_end') {
           await stopOutput(record.kind === 'command_end' ? record.id : undefined);
@@ -524,26 +565,31 @@ export async function* watchItem(ctx, id, { fromStart = false, verbose = 0, poll
           }
           yield* queue.take();
         }
-        if (record.kind === 'box_start') {
-          ended = ended.filter((s) => s.box !== record.entered);
-          // A box that starts proves that the run went on: the next hold is given again, also the same one.
-          heldGiven = null;
-        }
         yield record;
+        if (record.kind === 'box_end' && heldNext !== null) {
+          yield heldRecord(heldNext);
+          [heldGiven, heldNext] = [heldNext, null];
+        }
         // A command that the watch joins in its first read starts with its last lines (Decision A5).
         if (record.kind === 'command_start' && verbose > 0) {
           followOutput(record.id, firstRead && !fromStart ? FOLLOW_LAST : Infinity);
         }
       }
-      const held = HELD_KINDS.has(parseRun(state.run).kind) ? state.run : null;
-      // The box commit writes the held run state just before the box_end. A box still open after
-      // many polls of a held run state lost its box_end (F-225 D13), and the hold is given.
-      heldOpen = held !== null && history.boxOpen() ? heldOpen + 1 : 0;
-      if (heldOpen >= LOST_BOX_END_POLLS) history.closeBox();
+      // The box commit writes a held run state before the box_end, and a slow push can keep the
+      // box_end out for long. The hold waits for it, unless the run state moves on or the holder
+      // ends: the history read after that state holds the box_end, so the box_end is lost (D13).
+      if (heldNext !== null && held !== heldNext) {
+        yield heldRecord(heldNext);
+        history.closeBox();
+        [heldGiven, heldNext] = [heldNext, null];
+      }
       if (held === null) heldGiven = null;
-      else if (held !== heldGiven && !history.boxOpen()) {
-        heldGiven = held;
-        yield { kind: 'held', level: 1, held };
+      else if (held !== heldGiven && heldNext === null) {
+        if (history.boxOpen()) heldNext = held;
+        else {
+          heldGiven = held;
+          yield heldRecord(held);
+        }
       }
       if (named !== undefined && current === null && !ended.some((s) => sameSession(s, named))) {
         yield { kind: 'box', level: 2, box: named.box, profile: named.profile, session: named.id };
@@ -553,6 +599,7 @@ export async function* watchItem(ctx, id, { fromStart = false, verbose = 0, poll
         await stopOutput();
         await stop();
         yield* queue.take();
+        if (heldNext !== null) yield heldRecord(heldNext);
         yield { kind: 'end', level: 1, run: readRunState(ctx, item.id, state) };
         return;
       }
