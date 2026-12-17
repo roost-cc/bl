@@ -6,7 +6,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, writeFileSync } from 'fs';
+import fs, { appendFileSync, unlinkSync, writeFileSync } from 'fs';
+import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { FOLLOW_LAST, followJsonl, followLines, jsonlTail, oneLine } from './follow.js';
@@ -135,6 +136,31 @@ test('followLines gives nothing and no error for a file that is missing or empty
   assert.deepEqual(await linesOf(join(dir, 'missing.out')), []);
   writeFileSync(join(dir, 'empty.out'), '');
   assert.deepEqual(await linesOf(join(dir, 'empty.out')), []);
+});
+
+test('a file that another process deletes between the stat and the open gives nothing and no error, as a missing one does (F-225 D13)', async () => {
+  const dir = mkTempDir('bl-lines-');
+  const out = join(dir, 'gone.out');
+  const day = join(dir, 'gone.jsonl');
+  const original = fs.statSync;
+  // The stat sees the file, and the file is gone before the open: a sweep, or an empty output file deleted.
+  fs.statSync = /** @type {typeof fs.statSync} */ (
+    (/** @type {any[]} */ ...args) => {
+      const stat = /** @type {any} */ (original)(...args);
+      if (args[0] === out || args[0] === day) unlinkSync(args[0]);
+      return stat;
+    }
+  );
+  syncBuiltinESMExports();
+  try {
+    writeFileSync(out, 'lost\n');
+    assert.deepEqual(await linesOf(out), []);
+    writeFileSync(day, '{"a":1}\n');
+    assert.equal(jsonlTail(day).read(), null);
+  } finally {
+    fs.statSync = original;
+    syncBuiltinESMExports();
+  }
 });
 
 test('followLines starts with the last lines of a file that exists, or all of them, and keeps empty lines', async () => {

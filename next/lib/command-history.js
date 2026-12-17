@@ -415,13 +415,21 @@ function warn(what, e) {
 
 /**
  * The day files of the history of `backlogDir`, in date order: each one's
- * path and text. No history directory gives `[]`. The store parses and
- * checks the lines (`readHistory` in `store/history.js`).
+ * path and text. No history directory gives `[]`, and a day file that the sweep
+ * of another process deletes after the listing is left out. The store parses
+ * and checks the lines (`readHistory` in `store/history.js`).
  * @param {string} backlogDir
  * @returns {{ path: string, text: string }[]}
  */
 export const historyFiles = (backlogDir) =>
-  historyDays(backlogDir).map(({ path }) => ({ path, text: readFileSync(path, 'utf8') }));
+  historyDays(backlogDir).flatMap(({ path }) => {
+    try {
+      return [{ path, text: readFileSync(path, 'utf8') }];
+    } catch (e) {
+      if (/** @type {NodeJS.ErrnoException} */ (e).code === 'ENOENT') return [];
+      throw e;
+    }
+  });
 
 /**
  * The day files of the history of `backlogDir`, in date order: each one's

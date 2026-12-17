@@ -29,7 +29,10 @@ function pause(ms, signal) {
   });
 }
 
-/** The bytes of `path` from `offset` to its end; null when the file does not exist. */
+/**
+ * The bytes of `path` from `offset` to its end; null when the file does not exist, also when
+ * it is deleted between the stat and the open (a history sweep, F-225 D13).
+ */
 function readFrom(path, offset) {
   let size;
   try {
@@ -42,7 +45,13 @@ function readFrom(path, offset) {
   const from = size < offset ? 0 : offset;
   const buf = Buffer.alloc(size - from);
   if (buf.length === 0) return { from, bytes: buf };
-  const fd = openSync(path, 'r');
+  let fd;
+  try {
+    fd = openSync(path, 'r');
+  } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  }
   try {
     let read = 0;
     while (read < buf.length) {
@@ -91,7 +100,8 @@ function lineTail(path, { from = 0 } = {}) {
 /**
  * The tail of the JSON Lines file `path`, from the byte offset `from`: each
  * `read()` gives the records of the complete lines appended since the last
- * one, and how many lines it left out because they are not JSON. It reads
+ * one, and how many lines it left out because they are not JSON, an empty
+ * line too, as `readHistory` counts it. It reads
  * through `lineTail`: a line not yet ended waits for its end, and `read()`
  * gives null while the file does not exist. `followJsonl` reads through it,
  * and `bl watch` reads the command history through it, at its own poll
@@ -109,7 +119,6 @@ export function jsonlTail(path, opts) {
       const records = [];
       let skipped = 0;
       for (const line of lines) {
-        if (!line.trim()) continue;
         try {
           records.push(JSON.parse(line));
         } catch {

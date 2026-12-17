@@ -12,7 +12,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'fs';
+import fs, { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
+import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
 import { runChild, runLongChild } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
@@ -75,6 +76,16 @@ function watching(
   return { seen, done, until };
 }
 
+/**
+ * Hold the item lock of `id` as another process would, taken at the start of `DAY`, so the runs
+ * of the history below are newer than the lock (the watch's start rule, F-225 D11).
+ * @param {any} ctx
+ * @param {string} id
+ * @param {string} [since]  when the lock was taken
+ */
+const holdItem = (ctx, id, since = `${DAY}T00:00:00.000Z`) =>
+  holdLock(itemLockPath(ctx.backlogDir, id), undefined, since);
+
 /** Let the watch poll a few times. */
 const polls = (n = 5) => new Promise((resolve) => setTimeout(resolve, POLL_MS * n));
 
@@ -95,7 +106,7 @@ test('a held item gives a box record per session, the last FOLLOW_LAST events of
   const first = texts('one', FOLLOW_LAST + 5);
   say('sess-1', first);
   await setState('active: refine', 'sess-1');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   const watch = watching(ctx, id);
   try {
     await watch.until(1 + FOLLOW_LAST);
@@ -161,7 +172,7 @@ for (const [name, verbose] of /** @type {const} */ ([
       { type: 'tool_result', tool_use_id: 't1', content: 'a\nb' },
     ]);
     await setState('active: refine', 'sess-1');
-    const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+    const lock = holdItem(ctx, id);
     const watch = watching(ctx, id, { verbose });
     try {
       await watch.until(verbose ? 3 : 2);
@@ -182,7 +193,7 @@ for (const [name, verbose] of /** @type {const} */ ([
 
 test('a session that starts and ends between two polls is still given, before the end', async () => {
   const { ctx, id, say, setState } = await watchBacklog();
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   const watch = watching(ctx, id);
   try {
     await polls(3);
@@ -199,7 +210,7 @@ test('watchItem stops the follow when state.json clears the session, and follows
   const { ctx, id, say, setState } = await watchBacklog();
   say('sess-1', ['before']);
   await setState('active: refine', 'sess-1');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   const watch = watching(ctx, id);
   try {
     await watch.until(2);
@@ -243,7 +254,7 @@ for (const [name, exit] of /** @type {const} */ ([
       storeWrite(ctx, { message: 'chore: state' }, (w) =>
         w.state(id, { status: 'draft', run: `active: ${box}`, session: { box, profile: 'worker', id: session } }),
       );
-    const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+    const lock = holdItem(ctx, id);
     const watch = watching(ctx, id);
     try {
       // Each session ends, and its directory is gone, before state.json names it.
@@ -271,7 +282,7 @@ for (const [name, exit] of /** @type {const} */ ([
 test('a follow that throws gives one warning line, and the watch goes on to the next session', async () => {
   const { ctx, id, say, setState } = await watchBacklog();
   await setState('active: refine', 'sess-0', 'gone');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   const { chunks } = await stderrOfAsync(async () => {
     const watch = watching(ctx, id);
     try {
@@ -408,7 +419,7 @@ test("the watch gives the boxes, commands and messages of the run as they are wr
   const { ctx, id, setState } = await watchBacklog();
   const h = history(ctx.backlogDir, id);
   await setState('active: build');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   h.append(DAY, h.runStart(RUN_1));
   const watch = watching(ctx, id, { pollMs: 200 });
   const inBuild = { run: RUN_1, box: 'build' };
@@ -444,7 +455,7 @@ test("two children that run at once give a child_start and a child_end each, wit
   const { ctx, id, setState } = await watchBacklog();
   const h = history(ctx.backlogDir, id);
   await setState('active: children');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   h.append(DAY, h.runStart(RUN_1));
   const watch = watching(ctx, id);
   const inChildren = { run: RUN_1, item: id, box: 'children' };
@@ -522,7 +533,7 @@ test('a watch that starts in the middle of a box gives that box so far, then liv
     running.start,
   );
   await setState('active: test');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   const current = watching(ctx, id);
   const fromStart = watching(ctx, id, { fromStart: true });
   try {
@@ -556,7 +567,7 @@ for (const [name, writeRunStart] of [
     const h = history(ctx.backlogDir, id);
     h.append(DAY, h.runStart(EARLIER_RUN), h.boxStart(EARLIER_RUN, 'old'), h.boxEnd(EARLIER_RUN, 'old'));
     await setState('active: build');
-    const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+    const lock = holdItem(ctx, id);
     const watch = watching(ctx, id, { fromStart: true });
     try {
       await polls(3);
@@ -577,7 +588,7 @@ test("a box_end while state.json still names the box's session gives the session
   h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'refine'));
   say('sess-1', ['one']);
   await setState('active: refine', 'sess-1');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   const watch = watching(ctx, id);
   try {
     await watch.until(3);
@@ -605,7 +616,7 @@ test('--from-start gives the session of a box that ended before the watch, befor
   h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'refine'), h.boxEnd(RUN_1, 'refine'));
   say('sess-1', ['one', 'two']);
   await setState('active: refine', 'sess-1');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   const watch = watching(ctx, id, { fromStart: true });
   try {
     await watch.until(5);
@@ -629,7 +640,7 @@ test('a watch that starts between two boxes gives only what comes later', async 
   const h = history(ctx.backlogDir, id);
   h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'build'), h.boxEnd(RUN_1, 'build'));
   await setState('active: test');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   const watch = watching(ctx, id);
   try {
     await polls(3);
@@ -652,7 +663,7 @@ for (const [name, held] of [
     const h = history(ctx.backlogDir, id);
     h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'close'));
     await setState('active: close');
-    const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+    const lock = holdItem(ctx, id);
     const watch = watching(ctx, id);
     try {
       await watch.until(1);
@@ -677,7 +688,7 @@ test('a run that crosses midnight UTC gives the end of a command that started th
   const push = h.command(['git', 'push'], { run: RUN_1, box: 'merge' });
   h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'merge'), push.start);
   await setState('active: merge');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   const watch = watching(ctx, id);
   try {
     await watch.until(2);
@@ -708,7 +719,7 @@ test('when the holder is killed in the middle of a command, the watch ends with 
   const push = h.command(['git', 'push'], { run: RUN_1, box: 'merge' });
   h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'merge'), push.start);
   await setState('active: merge');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   const watch = watching(ctx, id);
   try {
     await watch.until(2);
@@ -724,7 +735,7 @@ test('a history line that does not parse is left out, and stderr says how many l
   const h = history(ctx.backlogDir, id);
   h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'build'));
   await setState('active: build');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   const { chunks } = await stderrOfAsync(async () => {
     const watch = watching(ctx, id);
     try {
@@ -754,7 +765,7 @@ test('a history line that is JSON but fails the history schema is left out, at t
   // The start search reads a line that is not an object.
   h.append(DAY, 'null\n', h.runStart(RUN_1), h.boxStart(RUN_1, 'build'), make.start);
   await setState('active: build');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   const { chunks } = await stderrOfAsync(async () => {
     const watch = watching(ctx, id);
     try {
@@ -851,7 +862,7 @@ test('with -v, the lines of a running command show within one second, and its la
   const run = runId();
   const box = { run, item: id, box: 'build' };
   await setState('active: build');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   withRecorder(recorder, () => {
     historyRecord({ kind: 'run_start', run, item: id });
     historyRecord({ kind: 'box_start', ...box });
@@ -912,7 +923,7 @@ test('with -v, a watch that joins a running command gives the last 30 lines of e
   writeFileSync(files(running).stderr, `${err.join('\n')}\n`);
   h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'build'), running.start);
   await setState('active: build');
-  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const lock = holdItem(ctx, id);
   const joined = 2 + 2 * FOLLOW_LAST;
   const { chunks } = await stderrOfAsync(async () => {
     const watch = watching(ctx, id, { verbose: 1 });
@@ -974,7 +985,7 @@ for (const [name, verbose, shows] of /** @type {const} */ ([
     writeFileSync(outputFiles(outputBase(ctx.backlogDir, make.id)).stdout, lines.join('\n'));
     h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'build'), make.start, make.end(), h.boxEnd(RUN_1, 'build'));
     await setState('active: test');
-    const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+    const lock = holdItem(ctx, id);
     const output = shows ? lines.map((text) => printed(make.id, 'stdout', text)) : [];
     const watch = watching(ctx, id, { fromStart: true, verbose });
     try {
@@ -994,3 +1005,285 @@ for (const [name, verbose, shows] of /** @type {const} */ ([
     ]);
   });
 }
+
+// ---- review F-225 R1-20 to R1-26 ----
+
+/**
+ * Run `fn` once, at the first `readSync` after which the bytes read hold `marker` for the
+ * `nth` time, while the watch reads the history (the instant between two reads of one poll).
+ * @param {string} marker
+ * @param {number} nth
+ * @param {() => void} fn
+ * @returns {() => void}  puts `readSync` back
+ */
+function onRead(marker, nth, fn) {
+  const original = fs.readSync;
+  const restore = () => {
+    fs.readSync = original;
+    syncBuiltinESMExports();
+  };
+  let hits = 0;
+  fs.readSync = /** @type {typeof fs.readSync} */ (
+    (/** @type {any[]} */ ...args) => {
+      const n = /** @type {any} */ (original)(...args);
+      if (args[1].subarray(0, n).toString().includes(marker) && ++hits === nth) {
+        restore();
+        fn();
+      }
+      return n;
+    }
+  );
+  syncBuiltinESMExports();
+  return restore;
+}
+
+test('--from-start on a flow that went back to a box gives the session that state.json names once, after the start of the last visit, with its tool results', async () => {
+  const { ctx, id, env, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  const call = { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } };
+  appendToTranscript(env, ctx.backlogDir, 'sess-3', 'assistant', [call]);
+  appendToTranscript(env, ctx.backlogDir, 'sess-3', 'user', [{ type: 'tool_result', tool_use_id: 't1', content: 'a' }]);
+  const visit = [h.boxStart(RUN_1, 'fix'), h.boxEnd(RUN_1, 'fix')];
+  h.append(DAY, h.runStart(RUN_1), ...visit, ...visit, h.boxStart(RUN_1, 'fix'));
+  await setState('active: fix', 'sess-3');
+  const lock = holdItem(ctx, id);
+  const watch = watching(ctx, id, { fromStart: true, verbose: 1 });
+  try {
+    await watch.until(8);
+    await polls();
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  const visitOf = [entered('fix'), left('fix')];
+  assert.deepEqual(watch.seen, [
+    ...visitOf,
+    ...visitOf,
+    entered('fix'),
+    boxOf('fix', 'sess-3'),
+    { kind: 'tool', level: 2, tool: 'Bash', summary: 'ls', call: 't1' },
+    { kind: 'result', level: 3, result: { call: 't1', tool: 'Bash', summary: 'ls', text: 'a' } },
+    ended('interrupted: fix'),
+  ]);
+});
+
+test("a holder that writes its run_start, a box and a message between the watch's search and its first poll: --from-start gives that run from its first box", async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  const make = h.command(['make'], { run: RUN_1, box: 'build' });
+  h.append(DAY, h.runStart(EARLIER_RUN));
+  await setState('active: build');
+  const lock = holdItem(ctx, id);
+  // The search reads the run_start of the earlier process; the holder's records come right after.
+  const restore = onRead(EARLIER_RUN, 1, () =>
+    h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'build'), h.message(RUN_1, 'build', 'building')),
+  );
+  const watch = watching(ctx, id, { fromStart: true });
+  try {
+    await watch.until(2);
+    h.append(DAY, make.start, make.end(), h.boxEnd(RUN_1, 'build'));
+    await watch.until(5);
+  } finally {
+    restore();
+    lock.release();
+  }
+  await watch.done;
+  assert.deepEqual(watch.seen, [
+    entered('build'),
+    reported('building'),
+    started(make),
+    exited(make),
+    left('build'),
+    ended('interrupted: build'),
+  ]);
+});
+
+test('an earlier run of the same pid as the holder, from before it took the lock, is not the current run', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'old'), h.boxEnd(RUN_1, 'old'));
+  await setState('active: build');
+  // RUN_1 (09:00) is of this pid, before the lock; RUN_2 (09:30) after it.
+  const lock = holdItem(ctx, id, `${DAY}T09:15:00.000Z`);
+  const watch = watching(ctx, id, { fromStart: true });
+  try {
+    await polls(3);
+    h.append(DAY, h.runStart(RUN_2), h.boxStart(RUN_2, 'build'), h.message(RUN_2, 'build', 'building'));
+    await watch.until(2);
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  assert.deepEqual(watch.seen, [entered('build'), reported('building'), ended('interrupted: build')]);
+});
+
+test('a watch that joins a box whose box_start could not be written gives the records of that box so far (F-225 D13)', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  const make = h.command(['make'], { run: RUN_1, box: 'close' });
+  h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'build'), h.boxEnd(RUN_1, 'build'));
+  h.append(DAY, h.message(RUN_1, 'close', 'closing'), make.start, make.end());
+  await setState('active: close');
+  const lock = holdItem(ctx, id);
+  const watch = watching(ctx, id);
+  try {
+    await watch.until(3);
+    h.append(DAY, h.boxEnd(RUN_1, 'close'));
+    await watch.until(4);
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  assert.deepEqual(watch.seen, [
+    reported('closing'),
+    started(make),
+    exited(make),
+    left('close'),
+    ended('interrupted: close'),
+  ]);
+});
+
+test('a box_end that could not be written does not hide the hold: the watch that runs and a watch that starts later give held (F-225 D13)', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'close'));
+  await setState('active: close');
+  const lock = holdItem(ctx, id);
+  const running = watching(ctx, id);
+  try {
+    await running.until(1);
+    await setState('gated: done');
+    const later = watching(ctx, id);
+    await running.until(2);
+    await later.until(2);
+    lock.release();
+    await Promise.all([running.done, later.done]);
+    const held = { kind: 'held', level: 1, held: 'gated: done' };
+    assert.deepEqual(running.seen, [entered('close'), held, ended('gated: done')]);
+    assert.deepEqual(later.seen, [entered('close'), held, ended('gated: done')]);
+  } finally {
+    lock.release();
+  }
+});
+
+test('a run that goes on and comes back to the same hold between two polls gives held again after the box between', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  h.append(DAY, h.runStart(RUN_1));
+  // The watch reads only this run state: the active one between the two holds is too short for a poll.
+  await setState('waiting: wait_merge');
+  const lock = holdItem(ctx, id);
+  const watch = watching(ctx, id);
+  try {
+    await watch.until(1);
+    h.append(DAY, h.boxStart(RUN_1, 'fix'), h.boxEnd(RUN_1, 'fix'));
+    await watch.until(4);
+    await polls();
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  const held = { kind: 'held', level: 1, held: 'waiting: wait_merge' };
+  assert.deepEqual(watch.seen, [held, entered('fix'), left('fix'), held, ended('waiting: wait_merge')]);
+});
+
+test("a command's end line that reaches the day before while its box_end reaches the new day, in one poll, comes before the box_end", async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  const push = h.command(['git', 'push'], { run: RUN_1, box: 'merge' });
+  h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'merge'), push.start);
+  h.append(NEXT_DAY, h.runStart(RUN_2, 'S-9'));
+  await setState('active: merge');
+  const lock = holdItem(ctx, id);
+  // The search reads the day file once; the first poll reads it again, and both appends come
+  // after that read and before the read of the new day's file.
+  const restore = onRead('"kind":"command_start"', 2, () => {
+    h.append(DAY, push.end());
+    h.append(NEXT_DAY, h.boxEnd(RUN_1, 'merge'));
+  });
+  const watch = watching(ctx, id, { fromStart: true });
+  try {
+    await watch.until(4);
+  } finally {
+    restore();
+    lock.release();
+  }
+  await watch.done;
+  assert.deepEqual(watch.seen, [
+    entered('merge'),
+    started(push),
+    exited(push),
+    left('merge'),
+    ended('interrupted: merge'),
+  ]);
+});
+
+test('at the start, stderr counts each history line that the watch leaves out once: one that is not JSON, empty or blank, and one that fails the schema', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  await setState('active: build');
+  const path = join(ctx.backlogDir, '.bl', 'history', `${DAY}.jsonl`);
+  for (const [lines, warnings] of [
+    // No run_start of the holder: the watch goes on from the end of the newest day file.
+    [
+      ['{\n', 'null\n'],
+      ['skipped 1 line that is not JSON', 'skipped 1 line that is not valid by history-line.schema.json'],
+    ],
+    // The holder's run: its day file is read again from its start.
+    [
+      [h.runStart(RUN_1), h.boxStart(RUN_1, 'build'), '\n', '   \n', '{\n', h.message(RUN_1, 'build', 'kept')],
+      ['skipped 3 lines that are not JSON'],
+    ],
+  ]) {
+    rmSync(join(ctx.backlogDir, '.bl', 'history'), { recursive: true, force: true });
+    h.append(DAY, ...lines);
+    const lock = holdItem(ctx, id);
+    const { chunks } = await stderrOfAsync(async () => {
+      const watch = watching(ctx, id, { fromStart: true });
+      try {
+        await polls();
+      } finally {
+        lock.release();
+      }
+      await watch.done;
+    });
+    assert.deepEqual(
+      chunks,
+      warnings.map((w) => `bl: ${path}: ${w}\n`),
+    );
+  }
+});
+
+test('a history line that passes the schema gives a record with no empty key, or is left out with a warning: an end past the last Date, an empty shell line', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  const far = h.command(['make'], { run: RUN_1, box: 'build' });
+  const empty = h.command(['sh', '-c', ''], { run: RUN_1, box: 'build' });
+  h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'build'), far.start, far.end(0, 1e16), empty.start, empty.end());
+  h.append(DAY, h.message(RUN_1, 'build', 'later'), h.boxEnd(RUN_1, 'build'));
+  await setState('active: build');
+  const lock = holdItem(ctx, id);
+  /** @type {any[]} */
+  const records = [];
+  const { chunks } = await stderrOfAsync(async () => {
+    const done = (async () => {
+      for await (const r of watchItem(ctx, id, { fromStart: true, pollMs: POLL_MS })) records.push(r);
+    })();
+    try {
+      await waitUntil(() => (records.length >= 6 ? true : undefined), '6 records');
+    } finally {
+      lock.release();
+    }
+    await done;
+  });
+  assert.deepEqual(withoutAt(records), [
+    entered('build'),
+    started(far),
+    { ...started(empty), command: "sh -c ''" },
+    exited(empty),
+    reported('later'),
+    left('build'),
+    ended('interrupted: build'),
+  ]);
+  assert.deepEqual(chunks, [`warning: the command history: the end line of ${far.id} has no valid time; left out\n`]);
+});

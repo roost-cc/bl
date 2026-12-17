@@ -152,6 +152,8 @@ for (const [flags, shows] of /** @type {const} */ ([
     });
     const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'active: build' } }]);
     const recorder = { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'run'], check: historyLineFaults };
+    // The lock first: the watch takes a run as the holder's only when it is newer than the lock.
+    const lock = holdLock(itemLockPath(ctx.backlogDir, id));
     const run = runId();
     const box = { run, item: id, box: 'build' };
     withRecorder(recorder, () => {
@@ -160,7 +162,6 @@ for (const [flags, shows] of /** @type {const} */ ([
       inBox(box, () => runChild('sh', ['-c', 'echo out; echo err >&2'], { cwd: ctx.backlogDir }));
       historyRecord({ kind: 'box_end', ...box, outcome: 'success', ms: 5 });
     });
-    const lock = holdLock(itemLockPath(ctx.backlogDir, id));
     /** @type {any[]} */
     const seen = [];
     let done;
