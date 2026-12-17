@@ -66,7 +66,7 @@ flows:
       merge_unit:
         success: { status: merged, next: set_tasks_refined }
         failure: stop # a wait inside merge_unit ended with failure: it stays ready_for_merge
-      set_tasks_refined: # the unit's own draft tasks (defined-steps.yaml)
+      set_tasks_refined: # the draft tasks of the work unit (defined-steps.yaml)
         success: triage
       triage:
         success: deferred_closed

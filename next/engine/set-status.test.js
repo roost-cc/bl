@@ -557,9 +557,10 @@ function unitBacklog() {
 
 /**
  * A `unitBacklog` with `unit`, an item of the type `type` at `status`, and these draft items: `migrate`, a
- * task of the unit that a session of another item created; `unrelated`, a task with no unit; `other`, a
- * story of no unit; and, when `type` is not story, `byHand`, a task that the operator made under `inner`,
- * a story of the unit, so that the unit is the work unit of `byHand` but not its parent.
+ * task of the work unit `unit` that a session of another item created; `unrelated`, a task with no work
+ * unit; `other`, a story of no work unit; and, when `type` is not story, `byHand`, a task that the
+ * operator made under `inner`, a story of `unit`, so that `unit` is the work unit of `byHand` but not its
+ * parent.
  */
 async function unitWithTasks(/** @type {string} */ type, /** @type {string} */ status) {
   const ctx = unitBacklog();
@@ -583,8 +584,8 @@ async function unitWithTasks(/** @type {string} */ type, /** @type {string} */ s
 }
 
 /**
- * The tasks that a session of `id` at `box` files, in one store write: one with no unit, and two with
- * `--found-by`, one with no unit and one under `other`.
+ * The tasks that a session of `id` at `box` files, in one store write: one with no work unit, and two with
+ * `--found-by`, one with no work unit and one under `other`.
  */
 const sessionTasks = (/** @type {any} */ ctx, /** @type {string} */ id, /** @type {string} */ box, other) =>
   storeWrite(ctx, { message: 'tasks' }, (w) => {

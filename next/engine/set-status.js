@@ -11,7 +11,7 @@
  *     with `unit`, has this item as its work unit (`workUnit`), at any depth (S-2135).
  *
  * An item that the session found but did not plan (`found_by` in its `created` entry, from
- * `bl new --found-by`) is not taken, unless it is such a child or unit item (S-2134, Decision 11), or
+ * `bl new --found-by`) is not taken, unless it is such a child or an item of the work unit (S-2134, Decision 11), or
  * its type's change has `found_by: true` (S-2135: a task is light, so it moves too).
  *
  * The status becomes `to`, with a `set_status` entry in the item's log. An item that fails the status
