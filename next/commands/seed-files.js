@@ -28,7 +28,8 @@
  *    backlog. Node has no call that opens a path relative to an open directory.
  * 5. `.seed-base/` (F-226, contracts 2 and 3) holds every file of the seed chain under its seed
  *    path, with mode 0444, and `seed.yaml` (`SEED_BASE_SCHEMA`), which `writeSeedBase` writes last:
- *    its presence means that `.seed-base/` is complete.
+ *    its presence means that `.seed-base/` is complete. A command that checks `.seed-base/` and
+ *    then writes the backlog holds `withSeedBaseLock` from the check to the write of `seed.yaml`.
  */
 
 import {
@@ -52,6 +53,8 @@ import { parse, stringify } from 'yaml';
 import { checkValue, lineOf } from '../config/check.js';
 import ITEMS_SCHEMA from '../config/schemas/items.schema.json' with { type: 'json' };
 import { atomicWriteFile } from '../lib/atomic-write.js';
+import { LOCK_DIR } from '../lib/lock.js';
+import { withFileLock } from '../lib/lock-wait.js';
 import { STAGING_DIR } from '../lib/staging.js';
 
 /** The URL schemes that a seed is read over. */
@@ -68,6 +71,9 @@ const IGNORE = '.gitignore';
 
 /** The directory at the backlog's root that holds the seed that was applied (F-226, Decision 2). */
 export const SEED_BASE = '.seed-base';
+
+/** The lock file in `LOCK_DIR` of the backlog that `withSeedBaseLock` takes. */
+const SEED_BASE_LOCK = 'seed-base.lock';
 
 /** The mode of each file of `.seed-base/`: read-only for everybody. */
 const SEED_BASE_MODE = 0o444;
@@ -393,6 +399,20 @@ export function writeInside(dir, path, bytes, { exclusive = false, mode } = {}) 
  */
 export function hasSeedBase(dir) {
   return lstatSync(join(dir, SEED_BASE, SEED_FILE), { throwIfNoEntry: false }) !== undefined;
+}
+
+/**
+ * Run `fn` under the lock of `<dir>/.seed-base/` (`withFileLock`), so two commands that check
+ * `.seed-base/seed.yaml` and then write the backlog never interleave. The lock file is in
+ * `<dir>/.bl/lock/`, which it makes inside `dir` (`enter`).
+ * @template T
+ * @param {string} dir
+ * @param {() => T} fn
+ * @returns {Promise<T>}
+ */
+export function withSeedBaseLock(dir, fn) {
+  const lock = inside(dir, LOCK_DIR, (real) => join(real, LOCK_DIR, SEED_BASE_LOCK));
+  return withFileLock(lock, `the seed applied to ${dir}`, fn);
 }
 
 /**

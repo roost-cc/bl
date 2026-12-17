@@ -27,14 +27,17 @@ export function writeSeed(dir, files, { base, seed } = {}) {
 
 /**
  * A local HTTP server that serves the files under `root` and answers 404 for anything else. It
- * closes when the test ends.
+ * closes when the test ends. With `gate`, it answers each request only when `gate` of the
+ * request's path resolves.
  * @param {import('node:test').TestContext} t
  * @param {string} root
+ * @param {{ gate?: (path: string) => Promise<unknown> }} [options]
  * @returns {Promise<URL>} the server's root URL
  */
-export async function serve(t, root) {
-  const server = createServer((req, res) => {
+export async function serve(t, root, { gate } = {}) {
+  const server = createServer(async (req, res) => {
     const path = join(root, decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname));
+    await gate?.(path);
     let body;
     try {
       body = readFileSync(path);

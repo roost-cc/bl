@@ -225,6 +225,43 @@ test('without .seed-base/seed.yaml, a second run finishes the copy of .seed-base
   assert.deepEqual(treeOf(join(dir, SEED_BASE)), complete);
 });
 
+test('of two bl-init processes on one directory, one copies its seed and the other names bl-reseed and exits 1', async (t) => {
+  const { base, seedRoot } = setup();
+  writeSeed(join(seedRoot, 'a'), { 'from-a.md': 'a\n' });
+  writeSeed(join(seedRoot, 'b'), { 'from-b.md': 'b\n' });
+  const dir = join(base, 'backlog');
+  mkdirSync(dir);
+  // The server answers no seed.yaml before both processes ask for theirs, so both have checked
+  // <dir> for .seed-base/seed.yaml before either one writes.
+  let asked = 0;
+  /** @type {() => void} */
+  let both = () => {};
+  const bothAsked = new Promise((done) => (both = () => done(undefined)));
+  const server = await serve(t, seedRoot, {
+    gate: (path) => {
+      if (!path.endsWith('/seed.yaml')) return Promise.resolve();
+      asked += 1;
+      if (asked === 2) both();
+      return bothAsked;
+    },
+  });
+  const results = await Promise.all(
+    ['a', 'b'].map((name) => spawnToFiles(process.execPath, [BL_INIT, new URL(`${name}/`, server).href, dir]).closed),
+  );
+  const winner = results.findIndex(({ status }) => status === 0);
+  assert.notEqual(winner, -1, JSON.stringify(results));
+  const loser = results[1 - winner];
+  assert.equal(loser.status, 1, loser.stderr);
+  assert.match(loser.stderr, /has \.seed-base\/seed\.yaml, so a seed was applied there already; run bl-reseed/);
+  assert.equal(loser.stdout, '');
+  const name = ['a', 'b'][winner];
+  assert.deepEqual(tree(dir), [[`from-${name}.md`, `${name}\n`]]);
+  assert.deepEqual(
+    treeOf(join(dir, SEED_BASE)).map(([path]) => path),
+    [`from-${name}.md`, 'seed.yaml'],
+  );
+});
+
 test('bl-init rejects a directory at a seed path', async () => {
   const at = 'config/b.yaml';
   /** Each case: what it puts at `at` (before the run, or in the race window) and the outcome. */

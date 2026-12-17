@@ -10,7 +10,9 @@
  *    stderr, nothing is written, and the exit code is 2.
  * 2. When `<dir>` has `.seed-base/seed.yaml`, a seed was applied there already: it writes nothing,
  *    names `bl-reseed` on stderr and exits 1. A second `bl-init` from a newer bl would record a
- *    seed that the config never got.
+ *    seed that the config never got. It checks before it reads the seed, and again under the lock
+ *    of `.seed-base/` (`withSeedBaseLock`), which it holds until `.seed-base/seed.yaml` is
+ *    written. So of two `bl-init` runs on one directory, the second one refuses.
  * 3. It reads the seed and its bases whole (`readSeed` of `seed-files.js`, which says how a seed
  *    chain resolves) before it writes anything. A failed read, a seed that fails its schema, a
  *    cycle and two listed paths that conflict each end it with nothing written.
@@ -45,6 +47,7 @@ import {
   readSeed,
   SEED_BASE,
   SEEDS_SCHEMA,
+  withSeedBaseLock,
   writeInside,
   writeSeedBase,
 } from './seed-files.js';
@@ -87,23 +90,31 @@ export async function init(argv, { registry, manifest }) {
       return 2;
     }
     const dir = resolve(given ?? '.');
-    if (hasSeedBase(dir)) {
+    /** Whether a seed was applied to `dir` already; then it says so on stderr. */
+    const applied = () => {
+      if (!hasSeedBase(dir)) return false;
       process.stderr.write(
         `${PROG}: ${given ?? dir} has ${SEED_BASE}/seed.yaml, so a seed was applied there already; run bl-reseed to take a newer seed\n`,
       );
-      return 1;
-    }
+      return true;
+    };
+    if (applied()) return 1;
     /** @type {{ gitHead?: string }} */
     const { gitHead } = JSON.parse(readFileSync(new URL(manifest), 'utf8'));
     const files = await readSeed(url);
     mkdirSync(dir, { recursive: true });
-    const paths = [...files.keys()].map((seedPath) => [backlogPath(seedPath), seedPath]);
-    for (const [path, seedPath] of paths.sort(([a], [b]) => (a < b ? -1 : 1))) {
-      if (writeInside(dir, path, files.get(seedPath), { exclusive: true })) {
-        process.stdout.write(`${JSON.stringify({ path })}\n`);
+    const refused = await withSeedBaseLock(dir, () => {
+      if (applied()) return true;
+      const paths = [...files.keys()].map((seedPath) => [backlogPath(seedPath), seedPath]);
+      for (const [path, seedPath] of paths.sort(([a], [b]) => (a < b ? -1 : 1))) {
+        if (writeInside(dir, path, files.get(seedPath), { exclusive: true })) {
+          process.stdout.write(`${JSON.stringify({ path })}\n`);
+        }
       }
-    }
-    writeSeedBase(dir, files, { seed: name, commit: gitHead });
+      writeSeedBase(dir, files, { seed: name, commit: gitHead });
+      return false;
+    });
+    if (refused) return 1;
     const inside = gitTry(dir, ['rev-parse', '--is-inside-work-tree']);
     if (inside.code !== 0 || inside.stdout.trim() !== 'true') {
       process.stderr.write(
