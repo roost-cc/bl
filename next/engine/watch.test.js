@@ -401,6 +401,65 @@ test("the watch gives the boxes, commands and messages of the run as they are wr
   ]);
 });
 
+test("two children that run at once give a child_start and a child_end each, with the child's id; nothing else of a child is given", async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  await setState('active: children');
+  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  h.append(DAY, h.runStart(RUN_1));
+  const watch = watching(ctx, id);
+  const inChildren = { run: RUN_1, item: id, box: 'children' };
+  const child = (/** @type {string} */ c) => ({
+    kind: 'child_start',
+    at: `${DAY}T10:00:00.000Z`,
+    ...inChildren,
+    child: c,
+  });
+  const childEnd = (/** @type {string} */ c, /** @type {number|null} */ exit, /** @type {string|null} */ signal) => ({
+    ...child(c),
+    kind: 'child_end',
+    status: 'implemented',
+    run_state: 'idle',
+    exit,
+    signal,
+  });
+  // The bl-child commands run outside the box, and each child's own run names the child.
+  const blChild = (/** @type {string} */ c) => h.command(['node', 'bl-child', id, 'run', c], null);
+  const [one, two] = [blChild('S-2'), blChild('S-3')];
+  const childRun = `${DAY}T10:00:01.000Z-4243-00`;
+  try {
+    h.append(DAY, h.boxStart(RUN_1, 'children'), child('S-2'), one.start, child('S-3'), two.start);
+    h.append(DAY, h.runStart(childRun, 'S-2'), h.boxStart(childRun, 'prepare', 'S-2'));
+    await watch.until(3);
+    h.append(DAY, two.end(0), childEnd('S-3', 0, null), one.end(null), childEnd('S-2', null, 'SIGTERM'));
+    h.append(DAY, h.boxEnd(RUN_1, 'children'));
+    await watch.until(6);
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  const started = (/** @type {string} */ c) => ({ kind: 'child_start', level: 1, started: c, child: c });
+  const ended = (/** @type {string} */ c, /** @type {number|null} */ exit, /** @type {string|null} */ signal) => ({
+    kind: 'child_end',
+    level: 1,
+    ended: c,
+    child: c,
+    status: 'implemented',
+    run_state: 'idle',
+    exit,
+    signal,
+  });
+  assert.deepEqual(watch.seen, [
+    entered('children'),
+    started('S-2'),
+    started('S-3'),
+    ended('S-3', 0, null),
+    ended('S-2', null, 'SIGTERM'),
+    left('children'),
+    { kind: 'end', level: 1, run: 'interrupted: children' },
+  ]);
+});
+
 test('a watch that starts in the middle of a box gives that box so far, then live records; --from-start gives the current run from its first box and nothing of an earlier run', async () => {
   const { ctx, id, setState } = await watchBacklog();
   const h = history(ctx.backlogDir, id);

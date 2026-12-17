@@ -5,7 +5,8 @@
  * the `watch` line).
  *
  * The op gives `watchItem`'s records as they come. Each record has `kind`,
- * `level` (1 for a box, `held` and `end`, 2 for what happens inside a box) and
+ * `level` (1 for a box, a child run, `held` and `end`, 2 for what happens inside
+ * a box) and
  * one key that only its kind has, never a number or a text that can be empty,
  * so a Mustache template tells the kinds apart with sections:
  *
@@ -14,6 +15,8 @@
  * | `box_start`     | 1     | `entered` |
  * | `box_end`       | 1     | `left`    |
  * | `held`          | 1     | `held`    |
+ * | `child_start`   | 1     | `started` |
+ * | `child_end`     | 1     | `ended`   |
  * | `end`           | 1     | `run`     |
  * | `box`           | 2     | `box`     |
  * | `text`          | 2     | `text`    |
@@ -59,6 +62,16 @@ const SCHEMA = Object.freeze({
     branch('box_start', 1, { entered: TEXT, ...AT }),
     branch('box_end', 1, { left: TEXT, ...AT, outcome: TEXT, ...TOOK, note: { type: 'string' } }, ['note']),
     branch('held', 1, { held: TEXT }),
+    branch('child_start', 1, { started: TEXT, ...AT, child: TEXT }),
+    branch('child_end', 1, {
+      ended: TEXT,
+      ...AT,
+      child: TEXT,
+      status: TEXT,
+      run_state: TEXT,
+      exit: { type: ['integer', 'null'] },
+      signal: { type: ['string', 'null'] },
+    }),
     branch('end', 1, { run: TEXT }),
     branch('box', 2, { box: TEXT, profile: TEXT, session: TEXT }),
     branch('text', 2, { ...AT, text: { type: 'string' } }),

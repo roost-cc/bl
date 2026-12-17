@@ -14,8 +14,8 @@
  *   record. The watch reads each day file from that run's day on
  *   (`jsonlTail`), and each later one as it appears: a command
  *   that starts before midnight UTC writes its end line to the file of its
- *   start day. It gives the item's `box_start`, `box_end`, `message` and
- *   `command_start` records of the run, and the end line of each command whose
+ *   start day. It gives the item's `box_start`, `box_end`, `message`,
+ *   `command_start`, `child_start` and `child_end` records of the run, and the end line of each command whose
  *   start it gave, joined by `id`. A command with no box, or with a box of
  *   another item, is not given. Without `fromStart`, the watch starts at the
  *   box that is open: its start, its commands and messages so far, then each
@@ -40,8 +40,8 @@
  *   `interrupted: <box>` for a killed holder. An item that no process holds at
  *   the start gives only the `end` record.
  *
- * Each record has `kind`, `level` (1 for `box_start`, `box_end`, `held` and
- * `end`, 2 for the rest) and one key that only its kind has (F-225 D10). The
+ * Each record has `kind`, `level` (1 for `box_start`, `box_end`, `held`,
+ * `child_start`, `child_end` and `end`, 2 for the rest) and one key that only its kind has (F-225 D10). The
  * watch takes no lock and writes nothing.
  */
 
@@ -61,13 +61,16 @@ import { HELD_KINDS, parseRun, readRunState } from './run-state.js';
 export const WATCH_POLL_MS = 500;
 
 /** The kinds of history record of a box that the watch gives (F-225 D9, D10). */
-const BOX_KINDS = new Set(['box_start', 'box_end', 'message', 'command_start']);
+const BOX_KINDS = new Set(['box_start', 'box_end', 'message', 'command_start', 'child_start', 'child_end']);
 
 /**
  * @typedef {{ kind: 'box_start', level: 1, entered: string, at: string }
  *   | { kind: 'box_end', level: 1, left: string, at: string, outcome: string, ms: number, took: string,
  *       note?: string }
  *   | { kind: 'held', level: 1, held: string }
+ *   | { kind: 'child_start', level: 1, started: string, at: string, child: string }
+ *   | { kind: 'child_end', level: 1, ended: string, at: string, child: string, status: string,
+ *       run_state: string, exit: number|null, signal: string|null }
  *   | { kind: 'end', level: 1, run: string }
  *   | { kind: 'box', level: 2, box: string, profile: string, session: string }
  *   | (import('../adapters/index.js').FollowEvent & { level: 2 })
@@ -216,6 +219,11 @@ function runHistory(backlogDir, item, fromStart) {
       out.push({ kind: 'message', level: 2, message: r.text, at: r.at });
     } else if (r.kind === 'box_start') {
       out.push({ kind: 'box_start', level: 1, entered: r.box, at: r.at });
+    } else if (r.kind === 'child_start') {
+      out.push({ kind: 'child_start', level: 1, started: r.child, at: r.at, child: r.child });
+    } else if (r.kind === 'child_end') {
+      const { child, at, status, run_state, exit, signal } = r;
+      out.push({ kind: 'child_end', level: 1, ended: child, at, child, status, run_state, exit, signal });
     } else {
       const { box: left, at, outcome, ms, note } = r;
       out.push({ kind: 'box_end', level: 1, left, at, outcome, ms, took: took(ms), ...(note && { note }) });
