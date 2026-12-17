@@ -420,9 +420,10 @@ export function historyDays(backlogDir) {
     throw e;
   }
   return names
-    .filter((n) => DAY_ENTRY.exec(n)?.[2])
     .sort()
-    .map((name) => ({ day: name.slice(0, -'.jsonl'.length), path: join(root, name) }));
+    .map((name) => DAY_ENTRY.exec(name))
+    .filter((match) => match?.[2])
+    .map((match) => ({ day: match[1], path: join(root, match[0]) }));
 }
 
 /**

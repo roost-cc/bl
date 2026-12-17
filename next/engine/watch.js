@@ -55,13 +55,10 @@ import { repoContexts } from '../steps/worktrees.js';
 import { historyLineFaults, warnSkipped } from '../store/history.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
-import { parseRun, readRunState } from './run-state.js';
+import { HELD_KINDS, parseRun, readRunState } from './run-state.js';
 
 /** How often `watch` reads `state.json` and the command history again, in ms (F-225 D11). */
 export const WATCH_POLL_MS = 500;
-
-/** The kinds of run state at which a run is held (F-225 Decision A8). */
-const HELD = new Set(['waiting', 'gated', 'gated before']);
 
 /** The kinds of history record of a box that the watch gives (F-225 D9, D10). */
 const BOX_KINDS = new Set(['box_start', 'box_end', 'message', 'command_start']);
@@ -377,7 +374,7 @@ export async function* watchItem(ctx, id, { fromStart = false, pollMs = WATCH_PO
         if (record.kind === 'box_start') ended = ended.filter((s) => s.box !== record.entered);
         yield record;
       }
-      const held = HELD.has(parseRun(state.run).kind) ? state.run : null;
+      const held = HELD_KINDS.has(parseRun(state.run).kind) ? state.run : null;
       if (held === null) heldGiven = null;
       else if (held !== heldGiven && !history.boxOpen()) {
         heldGiven = held;
