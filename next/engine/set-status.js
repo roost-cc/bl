@@ -87,7 +87,7 @@ async function setStatus(step, /** @type {SetStatus} */ { created_in, children, 
 
 /**
  * The start faults of a flow set's `set_status` boxes: a `created_in` entry that is no box of the
- * flow, a type with no item definition, and a `from` or `to` that is no status of its type.
+ * flow, a type with no flow or no item definition, and a `from` or `to` that is no status of its type.
  * `start.js` calls it after `buildFlowSet`, as it calls the other box checks.
  * @param {import('../store/items.js').StoreContext} storeCtx
  * @param {import('./flow-set.js').FlowSet} flowSet
@@ -100,7 +100,11 @@ export function setStatusFaults(storeCtx, flowSet) {
       ...created_in
         .filter((box) => !Object.hasOwn(flow.nodes, box))
         .map((box) => `created_in '${box}' is not a box of the flow '${name}'`),
-      ...Object.entries(types).flatMap(([type, { from, to }]) => typeStatusProblems(storeCtx, type, { from, to })),
+      ...Object.entries(types).flatMap(([type, { from, to }]) => [
+        // The run evaluates the status gate of `to`, which the type's flow defines.
+        ...(flowSet.flows[type] === undefined ? [`the type '${type}' has no flow, so no status gate of '${to}'`] : []),
+        ...typeStatusProblems(storeCtx, type, { from, to }),
+      ]),
     ];
   });
 }

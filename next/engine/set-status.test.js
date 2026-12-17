@@ -9,6 +9,7 @@ import { existingItem } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { storeWrite } from '../store/write.js';
 import { engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { buildLoaded, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
 import { STEPS } from './flow-set.js';
@@ -157,9 +158,12 @@ test('set_status crashes when another writer changed an item after it read it, a
   assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2')], ['draft', 'superseded']);
 });
 
-test('setStatusFaults: a box that the flow does not have, a type with no definition and a status that the type does not have are faults at the box', () => {
+test('setStatusFaults: a box that the flow does not have, a type with no flow or no definition and a status that the type does not have are faults at the box', () => {
   const faultsOf = (/** @type {Record<string, unknown>} */ args) => {
-    const { config, backlogDir, flowSet } = buildLoaded({ ...UTOP, 'feature.yaml': featureFlow(args) }, CATALOGUE);
+    // The epic has an item definition and no flow.
+    const { config, backlogDir, flowSet } = buildLoaded({ ...UTOP, 'feature.yaml': featureFlow(args) }, CATALOGUE, {
+      'epic.yaml': `dir: epics\n${itemStatusLines('story')}`,
+    });
     return setStatusFaults({ backlogDir, config, taskLists: {} }, flowSet).map(({ path, rule, message }) => ({
       path,
       rule,
@@ -169,10 +173,16 @@ test('setStatusFaults: a box that the flow does not have, a type with no definit
   assert.deepEqual(faultsOf(WITH), []);
   const path = '/flows/feature/steps/set_refined';
   const rule = 'set_status';
-  const types = { story: { from: 'draft', to: 'nowhere' }, ghost: { from: 'draft', to: 'refined' } };
+  const types = {
+    story: { from: 'draft', to: 'nowhere' },
+    ghost: { from: 'draft', to: 'refined' },
+    epic: { from: 'draft', to: 'refined' },
+  };
   assert.deepEqual(faultsOf({ ...WITH, created_in: ['refine', 'gone'], types }), [
     { path, rule, message: "created_in 'gone' is not a box of the flow 'feature'" },
     { path, rule, message: "to 'nowhere' is not a status of the type 'story'" },
+    { path, rule, message: "the type 'ghost' has no flow, so no status gate of 'refined'" },
     { path, rule, message: "the type 'ghost' has no item definition, so no status 'draft' or 'refined'" },
+    { path, rule, message: "the type 'epic' has no flow, so no status gate of 'refined'" },
   ]);
 });
