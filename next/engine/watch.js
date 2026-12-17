@@ -137,7 +137,7 @@ const exitText = ({ exit, signal }) =>
  * @param {{ records: unknown[], skipped: number } | null} chunk
  * @returns {any[]}
  */
-function checked(path, chunk) {
+function goodRecords(path, chunk) {
   if (chunk === null) return [];
   const good = chunk.records.filter((r) => historyLineFaults(r).length === 0);
   warnSkipped(path, chunk.skipped);
@@ -208,7 +208,7 @@ function runHistory(backlogDir, item, fromStart) {
     }
     tails.set(path, searched[0].tail);
     firstDay = day;
-    for (const { path: read, chunk } of searched) checked(read, chunk);
+    for (const { path: read, chunk } of searched) goodRecords(read, chunk);
   }
 
   /** @type {string|null} the box of the run that has started and not ended */
@@ -326,7 +326,7 @@ function runHistory(backlogDir, item, fromStart) {
           const chunk = tail.read();
           if (chunk === null || chunk.records.length + chunk.skipped === 0) continue;
           fresh = true;
-          for (const r of checked(path, chunk)) {
+          for (const r of goodRecords(path, chunk)) {
             const own = accept(r);
             if (own !== null) got.push(own);
           }
