@@ -515,8 +515,11 @@ test('an entry option that sets the with of a set_status box is checked as the f
   assert.equal(status(ctx, 'S-1'), 'refined');
 });
 
-/** The item types of `unitBacklog`, each with a flow in the uTop flow set. */
-const UNIT_TYPES = ['feature', 'story', 'batch', 'task'];
+/** The uTop pattern's `backlog.yaml`. */
+const UTOP_BACKLOG = parse(utopText('backlog.yaml'));
+
+/** The item types of `unitBacklog`: the uTop pattern's work types, each with a flow in the uTop flow set. */
+const UNIT_TYPES = UTOP_BACKLOG.work_types;
 
 /** `types` without a type that `unitBacklog` does not define. */
 const ofUnitTypes = (/** @type {string[]} */ types) => types.filter((type) => UNIT_TYPES.includes(type));
@@ -526,12 +529,12 @@ const ofUnitTypes = (/** @type {string[]} */ types) => types.filter((type) => UN
  * pattern's, each cut to `UNIT_TYPES`, so that the tests run on the seed's containment rules.
  */
 function unitBacklog() {
-  const seed = parse(utopText('backlog.yaml'));
+  const seed = UTOP_BACKLOG;
   const value = parse(BACKLOG_YAML);
   value.id_prefixes = Object.fromEntries(
     Object.entries(seed.id_prefixes).filter(([, type]) => UNIT_TYPES.includes(/** @type {string} */ (type))),
   );
-  value.work_types = ofUnitTypes(seed.work_types);
+  value.work_types = UNIT_TYPES;
   value.graphs = value.graphs.map((/** @type {{ name: string }} */ graph) => ({
     ...graph,
     nodes: ofUnitTypes(seed.graphs.find((/** @type {{ name: string }} */ { name }) => name === graph.name).nodes),
@@ -568,13 +571,13 @@ async function unitWithTasks(/** @type {string} */ type, /** @type {string} */ s
       other: w.create('story', 'Another unit', { state: IDLE, by: 'operator' }),
       unit: w.create(type, 'The unit', { state: { status, run: 'idle' }, by: 'operator' }),
     };
+    attachEdge(ctx, w, made.migrate, made.unit);
     if (type === 'story') return made;
     const inner = w.create('story', 'In the unit', { state: IDLE, by: 'operator' });
-    return { ...made, inner, byHand: w.create('task', 'By hand', { state: IDLE, by: 'operator' }) };
-  });
-  await setGraph(ctx, 'containment', {
-    [ids.migrate]: { unit: ids.unit },
-    ...(ids.inner === undefined ? {} : { [ids.inner]: { unit: ids.unit }, [ids.byHand]: { unit: ids.inner } }),
+    const byHand = w.create('task', 'By hand', { state: IDLE, by: 'operator' });
+    attachEdge(ctx, w, inner, made.unit);
+    attachEdge(ctx, w, byHand, inner);
+    return { ...made, inner, byHand };
   });
   return { ctx, ids };
 }
