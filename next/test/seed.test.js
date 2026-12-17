@@ -849,6 +849,13 @@ test('fix.md acts on an Operator decision finding whose decision is recorded', a
         "If you run after an escalation, a dated bullet under Notes of F-1 holds the operator's decision: follow it.",
       ],
     },
+    // The triage resolution that runs after an escalation follows the recorded decision too.
+    {
+      name: 'triage-resolution.md',
+      has: [
+        "If you run after an escalation, the Design or a dated bullet under Notes of F-1 holds the operator's decision: follow it.",
+      ],
+    },
     // The unblock session records a decision where these read it, and can put a finding off.
     {
       name: 'unblock.md',
