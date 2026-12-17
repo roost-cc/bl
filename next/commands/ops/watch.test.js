@@ -7,8 +7,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkValue } from '../../config/check.js';
+import { runChild } from '../../lib/child.js';
+import { historyRecord, inBox, runId, withRecorder } from '../../lib/command-history.js';
 import { FOLLOW_LAST } from '../../lib/follow.js';
-import { sessionLockPath } from '../../lib/lock.js';
+import { itemLockPath, sessionLockPath } from '../../lib/lock.js';
+import { historyLineFaults } from '../../store/history.js';
 import { storeWrite } from '../../store/write.js';
 import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { sayInTranscript, withoutAt } from '../../test/helpers/follow.js';
@@ -94,8 +97,65 @@ test('each kind of watch record, with its level, fits the schema of the op, and 
       ...took,
     },
     { kind: 'message', level: 2, message: 'bl: pushed 976c7c5fc90d to main', at },
+    { kind: 'output', level: 3, output: { id, stream: 'stderr', text: '' } },
+    { kind: 'output', level: 3, output: { id, stream: 'stdout', text: 'ok 1 - it works' } },
   ];
   for (const record of records) assert.deepEqual(checkValue(watch.schema, record), [], record.kind);
   const { level: _level, ...noLevel } = records[0];
   assert.notDeepEqual(checkValue(watch.schema, noLevel), []);
+  const output = { kind: 'output', level: 3, output: { id, stream: 'stdin', text: 'x' } };
+  assert.notDeepEqual(checkValue(watch.schema, output), [], 'a stream other than stdout and stderr');
 });
+
+for (const [flags, shows] of /** @type {const} */ ([
+  [[], false],
+  [['-v'], true],
+  [['-vv'], true],
+  [['--verbose'], true],
+])) {
+  test(`bl-next watch <id> --from-start ${flags.join(' ') || 'with no flag'} gives ${shows ? 'the output of each command' : 'no output record'}`, async () => {
+    const ctx = engineBacklog({}, undefined, undefined, {
+      'config/commands.yaml': 'watch: { op: watch, help: follow the run of an item }\n',
+    });
+    const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'active: build' } }]);
+    const recorder = { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'run'], check: historyLineFaults };
+    const run = runId();
+    const box = { run, item: id, box: 'build' };
+    withRecorder(recorder, () => {
+      historyRecord({ kind: 'run_start', run, item: id });
+      historyRecord({ kind: 'box_start', ...box });
+      inBox(box, () => runChild('sh', ['-c', 'echo out; echo err >&2'], { cwd: ctx.backlogDir }));
+      historyRecord({ kind: 'box_end', ...box, outcome: 'success', ms: 5 });
+    });
+    const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+    /** @type {any[]} */
+    const seen = [];
+    let done;
+    try {
+      const watching = /** @type {import('../dispatch.js').Run} */ (
+        await dispatch(['watch', id, '--from-start', ...flags], { ...ctx, ops: OPS })
+      );
+      done = (async () => {
+        for await (const record of /** @type {AsyncIterable<any>} */ (watching.result)) seen.push(record);
+      })();
+      await waitUntil(() => (seen.some((r) => r.kind === 'box_end') ? true : undefined), 'the end of the box');
+    } finally {
+      lock.release();
+    }
+    await done;
+    for (const record of seen) assert.deepEqual(checkValue(watch.schema, record), [], record.kind);
+    const command = seen[1].id;
+    const outputs = shows
+      ? [
+          { kind: 'output', level: 3, output: { id: command, stream: 'stdout', text: 'out' } },
+          { kind: 'output', level: 3, output: { id: command, stream: 'stderr', text: 'err' } },
+        ]
+      : [];
+    const sorted = (/** @type {any[]} */ list) => list.map((r) => JSON.stringify(r)).sort();
+    assert.deepEqual(
+      seen.map((r) => r.kind),
+      ['box_start', 'command_start', ...outputs.map(() => 'output'), 'command_end', 'box_end', 'end'],
+    );
+    assert.deepEqual(sorted(seen.filter((r) => r.kind === 'output')), sorted(outputs));
+  });
+}

@@ -1,11 +1,12 @@
 /**
- * watch.js — `bl watch <id> [--from-start]`: follow the run of an item, its
- * boxes, the commands and progress messages of its code steps, and its agent
- * sessions, until no process holds it (F-157 D5; F-225 D8, D10; commands.md,
- * the `watch` line).
+ * watch.js — `bl watch <id> [--from-start] [-v]`: follow the run of an item,
+ * its boxes, the commands and progress messages of its code steps, and its
+ * agent sessions, until no process holds it (F-157 D5; F-225 D2, D8, D10;
+ * commands.md, the `watch` line).
  *
  * The op gives `watchItem`'s records as they come. Each record has `kind`,
- * `level` (1 for a box, `held` and `end`, 2 for what happens inside a box) and
+ * `level` (1 for a box, `held` and `end`, 2 for what happens inside a box, 3
+ * for a command's output) and
  * one key that only its kind has, never a number or a text that can be empty,
  * so a Mustache template tells the kinds apart with sections:
  *
@@ -21,9 +22,13 @@
  * | `command_start` | 2     | `command` |
  * | `command_end`   | 2     | `exited`  |
  * | `message`       | 2     | `message` |
+ * | `output`        | 3     | `output`  |
  *
  * Without `--from-start`, the watch starts at the box that is open and the
- * last events of a session; with it, at the first box of the run.
+ * last events of a session; with it, at the first box of the run. `-v`, or
+ * `--verbose`, adds the `output` records: each line that a command of a box
+ * writes to its stdout or stderr. `-vv` is reserved for more detail, and gives
+ * what `-v` gives.
  */
 
 import { watchItem } from '../../engine/watch.js';
@@ -40,7 +45,7 @@ const TOOK = { ms: { type: 'integer', minimum: 0 }, took: TEXT };
  * One `oneOf` branch: a record of the kind `kind` at the level `level`, with the fields
  * `properties`, of which `required` must be there beside `kind` and `level`.
  * @param {string} kind
- * @param {1|2} level
+ * @param {1|2|3} level
  * @param {Record<string, object>} properties
  * @param {string[]} [optional]  the fields of `properties` that may be left out
  */
@@ -74,6 +79,14 @@ const SCHEMA = Object.freeze({
       ...TOOK,
     }),
     branch('message', 2, { message: TEXT, ...AT }),
+    branch('output', 3, {
+      output: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'stream', 'text'],
+        properties: { id: TEXT, stream: { enum: ['stdout', 'stderr'] }, text: { type: 'string' } },
+      },
+    }),
   ],
 });
 
@@ -85,8 +98,14 @@ export const watch = {
       action: 'store_true',
       help: 'the run from its first box, and the first session from its start, not its last events',
     },
+    // Two entries with one dest: `addArgs` takes one option string per entry.
+    '-v': { dest: 'verbose', action: 'count', default: 0, help: 'also the output of each command; -vv gives the same' },
+    '--verbose': { dest: 'verbose', action: 'count', default: 0, help: 'the same as -v' },
   },
   schema: SCHEMA,
-  run: ({ id, from_start: fromStart }, ctx) =>
-    watchItem(ctx, /** @type {string} */ (id), { fromStart: /** @type {boolean} */ (fromStart) }),
+  run: ({ id, from_start: fromStart, verbose }, ctx) =>
+    watchItem(ctx, /** @type {string} */ (id), {
+      fromStart: /** @type {boolean} */ (fromStart),
+      verbose: /** @type {number} */ (verbose),
+    }),
 };
