@@ -14,6 +14,9 @@ import { statusesOf } from '../store/items.js';
  * @typedef {import('../engine/flow-set.js').FlowSet} FlowSet
  */
 
+/** A non-empty string of a box's `with` schema. */
+export const NAME = Object.freeze({ type: 'string', minLength: 1 });
+
 /**
  * The faults of the boxes of `flowSet` that run `step`: one for each message that `problemsOf`
  * gives for a box, at the box's file and path, with the rule `step`.

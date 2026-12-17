@@ -47,7 +47,7 @@ import { exitStatus, gitOut } from '../lib/child.js';
 import { itemHolder } from '../lib/lock.js';
 import { runScopedChild } from '../lib/process-scope.js';
 import { info } from '../lib/stderr.js';
-import { boxFaults, typeStatusProblems } from '../steps/box-faults.js';
+import { boxFaults, NAME, typeStatusProblems } from '../steps/box-faults.js';
 import { recordReader } from '../store/record.js';
 import { childStates, pickOrder } from './children.js';
 import { engineRecord } from './conditions.js';
@@ -63,9 +63,6 @@ import { waitForWake } from './wake.js';
  * @property {number} parallel  how many children run at once, at most
  * @property {'critical_path'|'id'} pick  the order of the ready children (`pickOrder`)
  */
-
-/** A non-empty string of the `with` schema. */
-const NAME = Object.freeze({ type: 'string', minLength: 1 });
 
 /** The step's name in the catalogue (`STEPS` of `flow-set.js`). */
 const RUN_CHILDREN = 'run_children';

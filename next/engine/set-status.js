@@ -23,7 +23,7 @@
  * layer rule).
  */
 
-import { boxFaults, typeStatusProblems } from '../steps/box-faults.js';
+import { boxFaults, NAME, typeStatusProblems } from '../steps/box-faults.js';
 import { childrenOf, graphValues } from '../store/graphs.js';
 import { readState } from '../store/item-json.js';
 import { listItems } from '../store/items.js';
@@ -40,9 +40,6 @@ import { statusGate } from './gates.js';
  * @property {boolean} children  also the item's own children, whoever created them
  * @property {Record<string, { from: string, to: string }>} types  item type → its change
  */
-
-/** A non-empty string of the `with` schema. */
-const NAME = Object.freeze({ type: 'string', minLength: 1 });
 
 /** The step's name in the catalogue (`STEPS` of `flow-set.js`). */
 const SET_STATUS = 'set_status';
