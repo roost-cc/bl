@@ -4,12 +4,6 @@ because the instructions were not precise, or because an assumption was not chec
 work started. The session ends with decisions that the operator approves, each one a new item.
 The session has no item and runs in the backlog's root directory.
 
-## The data
-
-When each item was created, started and closed (`bl timing`):
-
-{{#bl}}timing{{/bl}}
-
 Each retrospective is a file `retros/<YYYY-MM-DD>.md` in the backlog, or
 `retros/<YYYY-MM-DD>-<n>.md` for a second one on a day. The newest one's date starts
 the window; with none, the window has no start. The units of this retrospective are the work units
@@ -32,8 +26,7 @@ the window and the list of units before you go on.
 3. Write the retrospective file `retros/<today>.md`. If a retrospective ran today already, that
    file exists: name this one `retros/<today>-2.md`, or the next free number, and use that name
    in the commands below. The file holds a `units:` list of the unit ids, sorted, in
-   YAML front matter; then `## Numbers` (units, points, review rounds and the data above, in
-   short); `## Classification`, one line per finding,
+   YAML front matter; then `## Numbers` (units, points and review rounds, in short); `## Classification`, one line per finding,
    `- <unit> r<round> · <origin> · <reason> · <what it traces to>`; and `## Decisions`.
 4. Show the operator the classification by origin, and discuss with the operator what to change: a
    refine or review prompt, the configuration, `bl`, or a rule for the points. Take one decision at

@@ -14,7 +14,11 @@
         "description": "Who approves a tool call that the permissions of an interactive session do not allow (S-2111): `auto`, the agent CLI's automatic review; `ask`, the operator. Each adapter gives its CLI's flags for it. Without it, the agent CLI's own settings decide.",
         "enum": ["ask", "auto"]
       },
-      "args": { "type": "array", "items": { "type": "string" } },
+      "args": {
+        "description": "Arguments after bl's own. bl puts its own options and the prompt after them, so `--`, which ends the options of an agent CLI, is not one of them (S-2138).",
+        "type": "array",
+        "items": { "type": "string", "not": { "const": "--" } }
+      },
       "env": { "type": "object", "additionalProperties": { "type": "string" } }
     }
   }

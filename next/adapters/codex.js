@@ -133,7 +133,8 @@ const APPROVAL_FLAGS = Object.freeze({
  * `interactive_tool_approval` (`APPROVAL_FLAGS`) replace `--sandbox
  * workspace-write`; without one, codex's own settings decide when it asks. An
  * interactive resume starts with `resume`. The session id (with `resume` when
- * headless) and the prompt go in `tail`, after the profile's `args`.
+ * headless) and the prompt go in `tail`, after the profile's `args`. So does
+ * the `run.system` of an interactive session, as `-c developer_instructions=…`.
  * @param {AgentRun} run
  * @returns {{ args: string[], tail: string[] }}
  */
@@ -154,7 +155,11 @@ export function codexArgs(run) {
       tail: [...(id.length > 0 ? ['resume', ...id] : []), run.prompt],
     };
   }
-  return { args: id.length > 0 ? ['resume', ...options] : options, tail: [...id, run.prompt] };
+  // codex reads the value of `-c` as TOML, and a JSON string is a TOML string.
+  const tail = run.system === undefined ? [] : ['-c', `developer_instructions=${JSON.stringify(run.system)}`];
+  tail.push(...id);
+  if (run.prompt !== null) tail.push(run.prompt);
+  return { args: id.length > 0 ? ['resume', ...options] : options, tail };
 }
 
 /** The characters that make a command more than a plain prefix of words. */

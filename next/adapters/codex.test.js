@@ -499,6 +499,14 @@ test('codexUsageAcceptsBothCacheFields: either cache field, in the event usage o
   assert.deepEqual(codexUsage(both), { ...ZERO, input: 1 });
 });
 
+test('codexArgs: system prompt text is developer_instructions, and a run with no prompt has no first message', () => {
+  const s = setup();
+  const run = { ...s.run, mode: /** @type {const} */ ('interactive'), system: 'You "help".\n' };
+  const system = ['-c', 'developer_instructions="You \\"help\\".\\n"'];
+  assert.deepEqual(codexArgs(run).tail, [...system, 'implement S-1']);
+  assert.deepEqual(codexArgs({ ...run, prompt: null }).tail, system);
+});
+
 test('codexUsageFallsBackFromEmptyDirectUsage: an empty or malformed usage gives way to a later one; a zero count does not', () => {
   /** Each place a usage can be, in the order codexUsage reads them. */
   const at = [
