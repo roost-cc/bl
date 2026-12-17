@@ -41,6 +41,13 @@ function featureFlow(/** @type {Record<string, unknown>} */ args) {
   return stringify(value);
 }
 
+/** uTop's story flow whose status refined has the gate `condition`. */
+function storyGate(/** @type {string} */ condition) {
+  const value = parse(UTOP['story.yaml']);
+  value.flows.story.statuses.refined = { gate: [{ condition, class: 'expected' }] };
+  return stringify(value);
+}
+
 /** An item definition with the story's statuses, and no flow. */
 const EPIC = { 'config/items/epic.yaml': `dir: epics\n${itemStatusLines('story')}` };
 
@@ -49,12 +56,12 @@ const EPIC = { 'config/items/epic.yaml': `dir: epics\n${itemStatusLines('story')
  * `Writer.create`, and `type`, `story` by default. `children` names the stories in the unit F-1.
  * `args` replaces keys of the `with` of F-1's set_refined box.
  * @param {Array<Record<string, any>>} specs
- * `backlogYaml` ends `backlog.yaml` (`engineBacklog`).
+ * `backlogYaml` ends `backlog.yaml` (`engineBacklog`), and `flows` adds or replaces other flow files.
  * @param {{ args?: Record<string, unknown>, children?: string[], dependency?: Record<string, unknown>,
- *   backlogYaml?: string }} [options]
+ *   backlogYaml?: string, flows?: Record<string, string> }} [options]
  */
-async function backlog(specs, { args = {}, children = [], dependency = {}, backlogYaml } = {}) {
-  const ctx = engineBacklog({ 'feature.yaml': featureFlow(args) }, backlogYaml, CATALOGUE, EPIC);
+async function backlog(specs, { args = {}, children = [], dependency = {}, backlogYaml, flows = {} } = {}) {
+  const ctx = engineBacklog({ ...flows, 'feature.yaml': featureFlow(args) }, backlogYaml, CATALOGUE, EPIC);
   await storeWrite(ctx, { message: 'items' }, (w) => {
     w.create('feature', 'The feature', { state: IDLE, by: 'operator' });
     specs.forEach(({ type = 'story', ...options }, i) =>
@@ -175,6 +182,36 @@ test('a story with an unmet dependency before the status stays, and the note nam
   assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2')], ['draft', 'refined']);
   assert.equal(entries(ctx, 'F-1', 'flow_end').at(-1).note, 'S-2 to refined; S-1 stays draft: S-3: status == "done"');
 });
+
+// The step evaluates a gate on the whole store context, as the runner does, so a gate that checks an
+// item (`item_valid()`, which reads each type's task-list sections) gives its real result.
+for (const [where, options, expected, note] of /** @type {const} */ ([
+  [
+    'a dependency that holds',
+    { dependency: { 'S-1': { refined: [{ 'S-3': 'item_valid()' }] } } },
+    ['refined', 'refined'],
+    'S-1 to refined; S-2 to refined',
+  ],
+  [
+    'a dependency that fails',
+    { dependency: { 'S-1': { refined: [{ 'S-3': '!item_valid()' }] } } },
+    ['draft', 'refined'],
+    'S-2 to refined; S-1 stays draft: S-3: !item_valid()',
+  ],
+  [
+    "the story flow's status gate",
+    { flows: { 'story.yaml': storyGate('item_valid()') } },
+    ['refined', 'refined'],
+    'S-1 to refined; S-2 to refined',
+  ],
+])) {
+  test(`set_status evaluates item_valid() of ${where} on valid stories`, async () => {
+    const ctx = await backlog([CREATED, CREATED, {}], options);
+    await refine(ctx);
+    assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2')], expected);
+    assert.equal(entries(ctx, 'F-1', 'flow_end').at(-1).note, note);
+  });
+}
 
 test('a failed refinement changes no other item, and a later success changes what the failed attempt created', async () => {
   const ctx = await backlog([CREATED]);

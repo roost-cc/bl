@@ -51,6 +51,8 @@ import { wait } from './wait.js';
  * @property {import('../engine/flow-set.js').FlowSet} flowSet  the flow set the runner runs, for
  *   example for the initial status of a type that a step creates an item of (F-142 D4)
  * @property {string} backlogDir  the backlog's root
+ * @property {Record<string, string[]>} taskLists  each type's task-list sections, which the item
+ *   checks of a gate's `item_valid()` read (F-144 D2), so the step context is a whole store context
  * @property {(line: string) => Promise<string>} [bl]  runs a `{{#bl}}` command
  *   line in process (`blIn` of the op context), for a prompt (F-141 D5)
  * @property {string} childProgram  the program that `run_children` starts for each

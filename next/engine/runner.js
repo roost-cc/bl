@@ -693,6 +693,7 @@ async function invoke(
       config: ctx.config,
       flowSet: ctx.flowSet,
       backlogDir: ctx.backlogDir,
+      taskLists: ctx.taskLists,
       bl: ctx.bl,
       childProgram,
       stage: (fn) => staged.push(/** @type {(w: Writer) => void} */ (fn)),

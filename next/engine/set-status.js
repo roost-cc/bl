@@ -93,7 +93,7 @@ async function decide(step, { created_in, children, types }) {
       if (created?.by !== step.id || !created_in.includes(created.box)) continue;
       if (created.items?.found_by !== undefined) continue;
     }
-    const failing = await statusGate(/** @type {any} */ (step), engineRecord(step, read(item.id)), change.to);
+    const failing = await statusGate(step, engineRecord(step, read(item.id)), change.to);
     if (failing.length > 0) {
       held.push(`${item.id} stays ${change.from}: ${failing.map(({ text }) => text).join(', ')}`);
       continue;
