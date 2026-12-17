@@ -12,11 +12,19 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync } from 'fs';
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { runChild } from '../lib/child.js';
+import { runChild, runLongChild } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
-import { progress, withRecorder } from '../lib/command-history.js';
+import {
+  historyRecord,
+  inBox,
+  outputBase,
+  outputFiles,
+  progress,
+  runId,
+  withRecorder,
+} from '../lib/command-history.js';
 import { itemLockPath, sessionLockPath } from '../lib/lock.js';
 import { FOLLOW_LAST } from '../lib/follow.js';
 import { historyLineFaults } from '../store/history.js';
@@ -29,7 +37,7 @@ import { stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
 import { runFlow } from './runner.js';
-import { commandLine, took, watchItem } from './watch.js';
+import { WATCH_POLL_MS, commandLine, took, watchItem } from './watch.js';
 
 const POLL_MS = 20;
 
@@ -56,7 +64,7 @@ async function watchBacklog(flows = {}) {
 function watching(
   /** @type {any} */ ctx,
   /** @type {string} */ id,
-  /** @type {{ fromStart?: boolean, pollMs?: number }} */ options = {},
+  /** @type {{ fromStart?: boolean, verbose?: number, pollMs?: number }} */ options = {},
 ) {
   /** @type {any[]} */
   const seen = [];
@@ -681,3 +689,165 @@ test('for a run of the runner with a code step and an agent step, the watch give
   assert.ok(seen.slice(9, -1).every(({ kind }) => kind === 'box_start' || kind === 'box_end'));
   assert.deepEqual(seen.at(-1), ended('idle'));
 });
+
+// ---- level 3: a command's output with -v (F-225 D6, D11, Decision A5) ----
+
+/** The watch record of one line of output of the command `id`. */
+const printed = (/** @type {string} */ id, /** @type {'stdout'|'stderr'} */ stream, /** @type {string} */ text) => ({
+  kind: 'output',
+  level: 3,
+  output: { id, stream, text },
+});
+
+test('with -v, the lines of a running command show within one second, and its last line with no newline comes before its command_end', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const dir = mkTempDir('bl-watch-child-');
+  const [wrote, go] = [join(dir, 'wrote'), join(dir, 'go')];
+  const script = `echo one; echo two >&2; touch '${wrote}'; while [ ! -e '${go}' ]; do sleep 0.02; done; printf last`;
+  const recorder = { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'run'], check: historyLineFaults };
+  const run = runId();
+  const box = { run, item: id, box: 'build' };
+  await setState('active: build');
+  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  withRecorder(recorder, () => {
+    historyRecord({ kind: 'run_start', run, item: id });
+    historyRecord({ kind: 'box_start', ...box });
+  });
+  // The watch reads at its real poll, so the time below is the operator's.
+  const watch = watching(ctx, id, { verbose: 1, pollMs: WATCH_POLL_MS });
+  try {
+    await watch.until(1);
+    const child = withRecorder(recorder, () =>
+      inBox(box, () => runLongChild('sh', ['-c', script], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] })),
+    );
+    await waitUntil(() => (existsSync(wrote) ? true : undefined), 'the first lines of the child');
+    const written = Date.now();
+    const outputs = () => watch.seen.filter((r) => r.kind === 'output');
+    await waitUntil(() => (outputs().length >= 2 ? true : undefined), 'the first lines in the watch');
+    const late = Date.now() - written;
+    assert.ok(late < 1000, `the first lines showed ${late} ms after the child wrote them`);
+    writeFileSync(go, '');
+    await child;
+    withRecorder(recorder, () => historyRecord({ kind: 'box_end', ...box, outcome: 'success', ms: 5 }));
+    await watch.until(7);
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  const command = watch.seen[1].id;
+  assert.deepEqual(watch.seen.slice(0, 2), [
+    entered('build'),
+    { kind: 'command_start', level: 2, command: script, id: command, cwd: dir },
+  ]);
+  assert.deepEqual(
+    watch.seen.slice(2, 4).sort((a, b) => a.output.stream.localeCompare(b.output.stream)),
+    [printed(command, 'stderr', 'two'), printed(command, 'stdout', 'one')],
+  );
+  const { ms: _ms, took: _took, ...end } = watch.seen[5];
+  assert.deepEqual(
+    [watch.seen[4], end, ...watch.seen.slice(6)],
+    [
+      printed(command, 'stdout', 'last'),
+      { kind: 'command_end', level: 2, exited: 'exit 0', id: command, command_line: script, exit: 0, signal: null },
+      left('build', 'success', 5),
+      ended('interrupted: build'),
+    ],
+  );
+});
+
+test('with -v, a watch that joins a running command gives the last 30 lines of each stream, then live lines; an empty or missing output file gives nothing; the end of the box ends the follow of a command with no end line', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  const inBuild = { run: RUN_1, box: 'build' };
+  const running = h.command(['make'], inBuild);
+  const quiet = h.command(['true'], inBuild);
+  const files = (/** @type {{ id: string }} */ c) => outputFiles(outputBase(ctx.backlogDir, c.id));
+  mkdirSync(join(ctx.backlogDir, '.bl', 'history', DAY), { recursive: true });
+  const out = texts('out', FOLLOW_LAST + 10);
+  const err = texts('err', FOLLOW_LAST + 5);
+  writeFileSync(files(running).stdout, `${out.join('\n')}\n`);
+  writeFileSync(files(running).stderr, `${err.join('\n')}\n`);
+  h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'build'), running.start);
+  await setState('active: build');
+  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const joined = 2 + 2 * FOLLOW_LAST;
+  const { chunks } = await stderrOfAsync(async () => {
+    const watch = watching(ctx, id, { verbose: 1 });
+    try {
+      await watch.until(joined);
+      appendFileSync(files(running).stdout, 'live\nunended');
+      await watch.until(joined + 1);
+      // A command whose stdout is empty and whose stderr was never made.
+      writeFileSync(files(quiet).stdout, '');
+      h.append(DAY, quiet.start, quiet.end());
+      await watch.until(joined + 3);
+      // bl was killed in the middle of `make`: its box ends with no end line for it.
+      h.append(DAY, h.boxEnd(RUN_1, 'build', 'failure'));
+      await watch.until(joined + 5);
+      appendFileSync(files(running).stdout, ' after the box\n');
+      await polls();
+    } finally {
+      lock.release();
+    }
+    await watch.done;
+    const first = watch.seen.slice(2, joined);
+    const ofStream = (/** @type {string} */ stream) => first.filter((r) => r.output.stream === stream);
+    assert.deepEqual(
+      ofStream('stdout'),
+      out.slice(-FOLLOW_LAST).map((text) => printed(running.id, 'stdout', text)),
+    );
+    assert.deepEqual(
+      ofStream('stderr'),
+      err.slice(-FOLLOW_LAST).map((text) => printed(running.id, 'stderr', text)),
+    );
+    assert.deepEqual(
+      [...watch.seen.slice(0, 2), ...watch.seen.slice(joined)],
+      [
+        entered('build'),
+        started(running),
+        printed(running.id, 'stdout', 'live'),
+        started(quiet),
+        exited(quiet),
+        printed(running.id, 'stdout', 'unended'),
+        left('build', 'failure'),
+        ended('interrupted: build'),
+      ],
+    );
+  });
+  assert.deepEqual(chunks, []);
+});
+
+for (const [name, verbose, shows] of /** @type {const} */ ([
+  ['-v', 1, true],
+  ['-vv', 2, true],
+  ['no flag', 0, false],
+])) {
+  test(`--from-start with ${name}: a command that already ended gives ${shows ? 'its whole output, before its end' : 'no output record'}`, async () => {
+    const { ctx, id, setState } = await watchBacklog();
+    const h = history(ctx.backlogDir, id);
+    const make = h.command(['make'], { run: RUN_1, box: 'build' });
+    const lines = [...texts('line', FOLLOW_LAST + 10), 'no newline'];
+    mkdirSync(join(ctx.backlogDir, '.bl', 'history', DAY), { recursive: true });
+    writeFileSync(outputFiles(outputBase(ctx.backlogDir, make.id)).stdout, lines.join('\n'));
+    h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'build'), make.start, make.end(), h.boxEnd(RUN_1, 'build'));
+    await setState('active: test');
+    const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+    const output = shows ? lines.map((text) => printed(make.id, 'stdout', text)) : [];
+    const watch = watching(ctx, id, { fromStart: true, verbose });
+    try {
+      await watch.until(4 + output.length);
+      await polls();
+    } finally {
+      lock.release();
+    }
+    await watch.done;
+    assert.deepEqual(watch.seen, [
+      entered('build'),
+      started(make),
+      ...output,
+      exited(make),
+      left('build'),
+      ended('interrupted: test'),
+    ]);
+  });
+}

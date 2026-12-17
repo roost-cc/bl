@@ -31,6 +31,14 @@
  *   start. A `box_end` first ends the follow of its box's session, so the
  *   session's last events come before it, and that session is not followed
  *   again until its box starts again.
+ * - **Output** (`verbose` 1 or more; F-225 D6). For each command start that it
+ *   gives, the watch follows the command's `.out` and `.err` files
+ *   (`followLines`) and gives an `output` record for each line. A command
+ *   whose start the first read gives starts with the last `FOLLOW_LAST` lines
+ *   of each file, unless `fromStart`; every later one is followed from its
+ *   start. The command's end, its box's end or the end of the watch ends the
+ *   follow, once its last lines, an unended one too, are given: they come
+ *   before the end. A file that is missing or empty gives nothing.
  * - **Held.** Each time the run state changes to `waiting`, `gated` or
  *   `gated before`, the watch gives one `held` record with it, once no box is
  *   open: after the `box_end` before it.
@@ -41,12 +49,12 @@
  *   the start gives only the `end` record.
  *
  * Each record has `kind`, `level` (1 for `box_start`, `box_end`, `held` and
- * `end`, 2 for the rest) and one key that only its kind has (F-225 D10). The
+ * `end`, 3 for `output`, 2 for the rest) and one key that only its kind has (F-225 D10). The
  * watch takes no lock and writes nothing.
  */
 
-import { historyDays, idPid } from '../lib/command-history.js';
-import { jsonlTail } from '../lib/follow.js';
+import { historyDays, idPid, outputBase, outputFiles } from '../lib/command-history.js';
+import { FOLLOW_LAST, followLines, jsonlTail } from '../lib/follow.js';
 import { itemHolder, liveHolder } from '../lib/lock.js';
 import { shellWord } from '../lib/shell-word.js';
 import { warn } from '../lib/stderr.js';
@@ -74,7 +82,8 @@ const BOX_KINDS = new Set(['box_start', 'box_end', 'message', 'command_start']);
  *   | { kind: 'command_start', level: 2, command: string, at: string, id: string, cwd: string }
  *   | { kind: 'command_end', level: 2, exited: string, at: string, id: string, command_line: string,
  *       exit: number|null, signal: string|null, ms: number, took: string }
- *   | { kind: 'message', level: 2, message: string, at: string }} WatchRecord
+ *   | { kind: 'message', level: 2, message: string, at: string }
+ *   | { kind: 'output', level: 3, output: { id: string, stream: 'stdout'|'stderr', text: string } }} WatchRecord
  */
 
 /** @typedef {NonNullable<import('./run-state.js').State['session']>} Session */
@@ -288,18 +297,20 @@ const sameSession = (/** @type {Session} */ a, /** @type {Session|undefined} */ 
 /**
  * Follow the run of the item `id` until no process holds it (F-157 D5; F-225 D11). It gives the
  * history records of the run, a `box` record for each session that `state.json` names, the
- * session's `text` and `tool` events, a `held` record for each time the run is held, and, last,
+ * session's `text` and `tool` events, with `verbose` the `output` records of each command, a
+ * `held` record for each time the run is held, and, last,
  * `{ kind: 'end', level: 1, run }` with the run state as `readRunState` reads it. An item that no
  * process holds at the start gives only the `end` record. A follow that throws prints one warning
  * line on stderr, and the watch goes on.
  * @param {{ config: import('../config/load.js').Configuration, backlogDir: string }} ctx
  * @param {string} id  the item, as typed
- * @param {{ fromStart?: boolean, pollMs?: number }} [options]  `fromStart`: the run from its first
- *   box, and the first session from its start, not its last `FOLLOW_LAST` events
+ * @param {{ fromStart?: boolean, verbose?: number, pollMs?: number }} [options]  `fromStart`: the run
+ *   from its first box, and the first session from its start, not its last `FOLLOW_LAST` events;
+ *   `verbose`: how many times `-v` was given, and from 1 on the `output` records
  * @returns {AsyncGenerator<WatchRecord>}
  * @throws {Error} when the backlog has no item `id`
  */
-export async function* watchItem(ctx, id, { fromStart = false, pollMs = WATCH_POLL_MS } = {}) {
+export async function* watchItem(ctx, id, { fromStart = false, verbose = 0, pollMs = WATCH_POLL_MS } = {}) {
   const item = existingItem(ctx, id);
   const step = /** @type {any} */ ({ ...ctx, id: item.id, repos: repoContexts({ ...ctx, id: item.id }) });
   const queue = recordQueue();
@@ -311,28 +322,41 @@ export async function* watchItem(ctx, id, { fromStart = false, pollMs = WATCH_PO
   let heldGiven = null;
   // Whether the watch followed a session already: every later one is followed from its start.
   let followedOne = false;
+  /** @type {Map<string, () => Promise<void>>} each followed command's id → the stop of its output follow */
+  const outputs = new Map();
 
-  /** Follow `session` into the queue until `stop()`, which resolves once its last events are in. */
-  const follow = (/** @type {Session} */ session) => {
+  /**
+   * Push each record of `records(signal)` into the queue until the returned stop, which resolves
+   * once the last one is in. A follow that throws gives one warning line about `what`.
+   * @param {(signal: AbortSignal) => AsyncIterable<WatchRecord>} records
+   * @param {string} what
+   */
+  const into = (records, what) => {
     const controller = new AbortController();
     const done = (async () => {
       try {
-        const events = followSession(step, session, {
-          fromStart: followedOne || fromStart,
-          signal: controller.signal,
-        });
-        for await (const event of events) queue.push({ kind: event.kind, level: 2, ...event });
+        for await (const record of records(controller.signal)) queue.push(record);
       } catch (e) {
-        warn(`cannot follow the ${session.profile} session ${session.id}: ${/** @type {Error} */ (e).message}`);
+        warn(`cannot follow ${what}: ${/** @type {Error} */ (e).message}`);
       }
     })();
+    return async () => {
+      controller.abort();
+      await done;
+    };
+  };
+
+  /** Follow `session` into the queue until `stop()`, which resolves once its last events are in. */
+  const follow = (/** @type {Session} */ session) => {
+    const opts = { fromStart: followedOne || fromStart };
     followedOne = true;
     return {
       session,
-      stop: async () => {
-        controller.abort();
-        await done;
-      },
+      stop: into(async function* (signal) {
+        for await (const event of followSession(step, session, { ...opts, signal })) {
+          yield { kind: event.kind, level: 2, ...event };
+        }
+      }, `the ${session.profile} session ${session.id}`),
     };
   };
   /** End the follow of the current session, once its last events are in the queue. */
@@ -341,13 +365,44 @@ export async function* watchItem(ctx, id, { fromStart = false, pollMs = WATCH_PO
     current = null;
   };
 
+  /**
+   * Follow both output files of the recorded command `command` into the queue, as `output`
+   * records, each file from its last `last` lines (F-225 D6, Decision A5).
+   * @param {string} command  the command's id
+   * @param {number} last
+   */
+  const followOutput = (command, last) => {
+    const files = Object.entries(outputFiles(outputBase(ctx.backlogDir, command)));
+    const stops = files.map(([stream, path]) =>
+      into(async function* (signal) {
+        for await (const text of followLines(path, { last, signal, intervalMs: pollMs })) {
+          yield { kind: 'output', level: 3, output: { id: command, stream, text } };
+        }
+      }, path),
+    );
+    outputs.set(command, async () => {
+      await Promise.all(stops.map((s) => s()));
+    });
+  };
+  /**
+   * End the output follow of the command `command`, or of every command, once the last lines are in the queue.
+   * @param {string} [command]
+   */
+  const stopOutput = async (command) => {
+    for (const [id, stopOne] of outputs) {
+      if (command !== undefined && id !== command) continue;
+      outputs.delete(id);
+      await stopOne();
+    }
+  };
+
   if (liveHolder(ctx.backlogDir, item.id) === null) {
     yield { kind: 'end', level: 1, run: readRunState(ctx, item.id, readState(ctx, item)) };
     return;
   }
   const history = runHistory(ctx.backlogDir, item.id, fromStart);
   try {
-    for (;;) {
+    for (let firstRead = true; ; firstRead = false) {
       const holding = liveHolder(ctx.backlogDir, item.id) !== null;
       const state = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
       // Read after the state, so the history holds each record written before it.
@@ -359,6 +414,11 @@ export async function* watchItem(ctx, id, { fromStart = false, pollMs = WATCH_PO
         yield* queue.take();
       }
       for (const record of records) {
+        // A command's last lines of output come before its end, and the end of its box ends the follow.
+        if (record.kind === 'command_end' || record.kind === 'box_end') {
+          await stopOutput(record.kind === 'command_end' ? record.id : undefined);
+          yield* queue.take();
+        }
         if (record.kind === 'box_end') {
           // The session of the box gives its last events before the box's end, also one not followed yet.
           if (current === null && named?.box === record.left) {
@@ -373,6 +433,10 @@ export async function* watchItem(ctx, id, { fromStart = false, pollMs = WATCH_PO
         }
         if (record.kind === 'box_start') ended = ended.filter((s) => s.box !== record.entered);
         yield record;
+        // A command that the watch joins in its first read starts with its last lines (Decision A5).
+        if (record.kind === 'command_start' && verbose > 0) {
+          followOutput(record.id, firstRead && !fromStart ? FOLLOW_LAST : Infinity);
+        }
       }
       const held = HELD_KINDS.has(parseRun(state.run).kind) ? state.run : null;
       if (held === null) heldGiven = null;
@@ -385,6 +449,7 @@ export async function* watchItem(ctx, id, { fromStart = false, pollMs = WATCH_PO
         current = follow(named);
       }
       if (!holding) {
+        await stopOutput();
         await stop();
         yield* queue.take();
         yield { kind: 'end', level: 1, run: readRunState(ctx, item.id, state) };
@@ -397,6 +462,7 @@ export async function* watchItem(ctx, id, { fromStart = false, pollMs = WATCH_PO
       }
     }
   } finally {
+    await stopOutput();
     await stop();
   }
 }
