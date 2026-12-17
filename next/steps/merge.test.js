@@ -14,6 +14,7 @@ import { existingItem } from '../store/items.js';
 import { withEnv } from '../test/helpers/env.js';
 import { commitFile, git, gitBefore } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { boxMessages } from '../test/helpers/recording.js';
 import { STEPS } from './index.js';
 import { join } from './join.js';
 import { merge } from './merge.js';
@@ -325,4 +326,40 @@ test('with two repos, when the second base moved, the first merged entry is comm
   assert.deepEqual(commits, [{ repo: 'api', sha: api }]);
   assert.deepEqual(stateOf(b).merged, { api });
   assert.equal(git(b.ctx.backlogDir, 'log', '-1', '--format=%s'), `${b.id}: merged`);
+});
+
+test('merge reports each repo that it pushes, with the commit and the base, and each repo with nothing to merge (F-225 D12)', async () => {
+  const b = await mergeBacklog(['api', 'docs', 'web']);
+  commitFile(b.worktree('api'), 'b', 'b\n', 'api work');
+  commitFile(b.worktree('web'), 'b', 'b\n', 'web work');
+  await runJoin(b);
+  const { result, messages } = await boxMessages(() => runMerge(b));
+  assert.equal(result.result, 'success');
+  assert.deepEqual(messages, [
+    `api: pushed ${originMain(b, 'api').slice(0, 12)} to main`,
+    'docs: nothing to merge',
+    `web: pushed ${originMain(b, 'web').slice(0, 12)} to main`,
+  ]);
+});
+
+test('merge reports no push that git refused: a moved base and a refusing hook give no message for that repo', async () => {
+  const moved = await mergeBacklog(['api', 'web']);
+  commitFile(moved.worktree('api'), 'b', 'b\n', 'api work');
+  commitFile(moved.worktree('web'), 'b', 'b\n', 'web work');
+  await runJoin(moved);
+  moved.origins.web.bobPushes('c', 'c\n', 'Bob on main');
+  const first = await boxMessages(() => runMerge(moved));
+  assert.deepEqual(first.result.result, { outcome: 'failure', note: 'web: main moved' });
+  assert.deepEqual(first.messages, [`api: pushed ${originMain(moved, 'api').slice(0, 12)} to main`]);
+
+  const refused = await mergeBacklog();
+  commitFile(refused.worktree('web'), 'b', 'b\n', 'branch work');
+  await runJoin(refused);
+  const hooks = joinPath(refused.root, 'hooks');
+  mkdirSync(hooks);
+  writeFileSync(joinPath(hooks, 'pre-push'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  git(refused.origins.web.path, 'config', 'core.hooksPath', hooks);
+  const second = await boxMessages(() => runMerge(refused).catch((e) => e));
+  assert.match(second.result.message, /^web: git push /);
+  assert.deepEqual(second.messages, []);
 });

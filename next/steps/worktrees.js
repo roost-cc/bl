@@ -119,6 +119,12 @@ export function repoContexts(ctx) {
 }
 
 /**
+ * The commit name `sha` as a progress message shows it: its first 12 characters (F-225 D12).
+ * @param {string} sha
+ */
+export const shortSha = (sha) => sha.slice(0, 12);
+
+/**
  * The git command `args` in `cwd`, which must succeed: its trimmed stdout;
  * else an error that names the repo `repo` and the command. The steps that
  * run git in a repo (`prepare`, `open_pr`, `join`, `fast_forward`, `merge`,

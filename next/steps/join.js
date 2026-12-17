@@ -17,6 +17,9 @@
  * 5. crashes when the merge fails with no unmerged entries, for example when
  *    it would overwrite an untracked file.
  *
+ * Each repo whose merge is done gives the progress message
+ * `<repo>: joined <ref> at <sha>` (F-225 D12); a repo with paths left gives none.
+ *
  * Then it commits `joined`, repo name → B, for every repo, conflicted repos
  * too, in the item's `state.json` (`commitState`): `conflict_free()` and
  * `merge` read it. An item with no repo contexts commits nothing.
@@ -30,12 +33,13 @@
  */
 
 import { describeExit, git } from '../lib/child.js';
+import { progress } from '../lib/command-history.js';
 import { shellWord } from '../lib/shell-word.js';
 import { codeSpan } from './command-output.js';
 import { regenerateConflicts } from './regenerate.js';
 import { stageFailureSummary } from './stage.js';
 import { commitState } from './state-fields.js';
-import { baseTip, gitIn, mergeInProgress, namesOf } from './worktrees.js';
+import { baseTip, gitIn, mergeInProgress, namesOf, shortSha } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 /** @typedef {import('./index.js').StepContext} StepContext */
@@ -80,7 +84,11 @@ export const join = Object.freeze({
       joined[repo] = tip;
       const args = ['merge', '-m', `Merge ${ref} into ${branch} (${ctx.id})`, tip];
       const merged = git(cwd, args);
-      if (!merged.error && merged.status === 0) continue;
+      const done = () => progress(`${repo}: joined ${ref} at ${shortSha(tip)}`);
+      if (!merged.error && merged.status === 0) {
+        done();
+        continue;
+      }
       if (gitIn(repo, cwd, ['ls-files', '-u']) === '') {
         // The form of `gitIn`'s message.
         throw new Error(`${repo}: git ${args.join(' ')}: ${describeExit(merged, 'git merge')}`);
@@ -89,6 +97,7 @@ export const join = Object.freeze({
       const { regenerated, remaining, failed } = await regenerateConflicts(ctx, context, conflicted);
       if (remaining.length === 0) {
         gitIn(repo, cwd, ['commit', '--no-edit']);
+        done();
         continue;
       }
       const block = conflictBlock(ctx.box, repo, regenerated, remaining);

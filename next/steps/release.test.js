@@ -15,6 +15,7 @@ import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { cloneRepo, commitFile, git, initRepo, withOrigin } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { boxMessages } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { STEPS } from './index.js';
 import { join } from './join.js';
@@ -363,4 +364,25 @@ test('tagRepos: the take-back does not delete a tag that another caller publishe
   assert.match(git(a.repo_path, 'cat-file', '-p', 'F-9'), /the operator's own/);
   assert.equal(tagObject(a.origin, 'F-9'), null, "a's remote tag, this run's, is taken back");
   assert.equal(tagObject(b.repo_path, 'F-9'), null);
+});
+
+test('release reports each read of an origin before it starts, and each tag once every tag is pushed (F-225 D12)', async () => {
+  const b = await mergedBacklog({ repos: ['api', 'tools', 'web'], work: ['api', 'web'], deployable: ['web'] });
+  const released = await boxMessages(() => runRelease(b));
+  assert.deepEqual(released.result, { result: 'success', staged: 1 });
+  assert.deepEqual(released.messages, [
+    // The deployable repo's default branch, then each merged repo's tag on its origin.
+    'web: reading origin',
+    'api: reading origin',
+    'web: reading origin',
+    `api: tagged ${b.id}`,
+    `web: tagged ${b.id}`,
+  ]);
+
+  // A tag push that fails takes back every tag, so no repo reports one.
+  const refused = await mergedBacklog({ repos: ['api', 'web'], work: ['api', 'web'] });
+  hook(joinPath(originOf(checkout(refused, 'web')), 'hooks'), 'pre-receive', 'exit 1');
+  const failed = await boxMessages(() => runRelease(refused));
+  assert.equal(/** @type {any} */ (failed.result.result).outcome, 'failure');
+  assert.deepEqual(failed.messages, ['api: reading origin', 'web: reading origin']);
 });

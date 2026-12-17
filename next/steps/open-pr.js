@@ -15,6 +15,9 @@
  *    that `change.find` lists, in the item's `state.json` at once
  *    (`commitState`), so a crash in a later repo keeps it.
  *
+ * Each repo gives a progress message (F-225 D12): `<repo>: change #<number>
+ * <url>` after step 4, or `<repo>: no commits to push`.
+ *
  * For a repo whose `repo.change` is `none` (the shop has no forge, F-205
  * Decision A8), the step does steps 1 and 2 only: it runs no `change.*`
  * command and records no change for that repo.
@@ -38,6 +41,7 @@ import { rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../config/check.js';
 import { describeExit, exitStatus } from '../lib/child.js';
+import { progress } from '../lib/command-history.js';
 import { detectGhCredentialHelper, formatGhCredentialHelperAdvisory } from '../lib/credential-helper.js';
 import { runScopedChild } from '../lib/process-scope.js';
 import { itemStagingName, makeStagingDir } from '../lib/staging.js';
@@ -178,7 +182,10 @@ export const open_pr = Object.freeze({
     for (const context of ctx.repos) {
       const { repo, worktree_path: cwd, branch, base } = context;
       const group = stageGroup(ctx.config, repo, 'repo.change');
-      if (Number(gitIn(repo, cwd, ['rev-list', '--count', `origin/${base}..${branch}`])) === 0) continue;
+      if (Number(gitIn(repo, cwd, ['rev-list', '--count', `origin/${base}..${branch}`])) === 0) {
+        progress(`${repo}: no commits to push`);
+        continue;
+      }
       if (!advised) {
         const advisory = formatGhCredentialHelperAdvisory(detectGhCredentialHelper());
         if (advisory) process.stderr.write(`${advisory}\n`);
@@ -200,7 +207,9 @@ export const open_pr = Object.freeze({
           throw new Error(`${repo}: change.find \`${group['change.find']}\` listed no open change after change.open`);
         }
       }
-      await recordChange(ctx, repo, { number: changes[0].number, url: changes[0].url });
+      const [{ number, url }] = changes;
+      await recordChange(ctx, repo, { number, url });
+      progress(`${repo}: change #${number} ${url}`);
     }
     return 'success';
   },
