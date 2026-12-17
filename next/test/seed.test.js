@@ -888,6 +888,27 @@ test('a wait box opens the unblock session exactly when its success runs an agen
     }
   }
   assert.deepEqual([...used].sort(), ['operator_session', 'unblock_session']);
+  // In both patterns the two defined steps differ only in their prompt: the same step, agents
+  // (in the same order) and schema.
+  for (const [pattern, text] of [
+    ['roost', SEED_FILES['flows/defined-steps.yaml']],
+    ['utop', utopText('config/flows/defined-steps.yaml')],
+  ]) {
+    const { operator_session, unblock_session } = parseYaml(text).defined_steps;
+    assert.deepEqual(
+      unblock_session,
+      { ...operator_session, with: { ...operator_session.with, prompt: 'unblock.md' } },
+      pattern,
+    );
+  }
+  // The first paragraph says that the session unblocks the item and settles what stopped it.
+  const opening = SEED_FILES['prompts/unblock.md'].split('\n\n')[0].replace(/\s+/g, ' ');
+  for (const part of [
+    'This session unblocks the item.',
+    'Settle with the operator what stopped the item, and record each decision in the item.',
+  ]) {
+    assert.ok(opening.includes(part), `the first paragraph of unblock.md says: ${part}`);
+  }
   await assertSays([
     {
       name: 'unblock.md',
@@ -1107,6 +1128,8 @@ test("each seed prompt includes the sub-prompts that the Design's table gives it
     'side-changes': ['implement.md', 'fix.md', 'fix-test-failure.md'],
     'self-consistency': WORK,
     simplicity: WORK,
+    'wait-reasons': WAIT_PROMPTS,
+    'wait-outcome': WAIT_PROMPTS,
   };
   const missing = Object.entries(rows).flatMap(([partial, prompts]) =>
     prompts.filter((name) => !includedBy(name).has(partial)).map((name) => `${partial} ${name}`),
