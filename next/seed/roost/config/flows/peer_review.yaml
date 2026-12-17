@@ -22,7 +22,7 @@ subflows:
         success: wait_peer_verify
         failure: wait_peer_verify
       wait_peer_verify:
-        use: operator_session
+        use: unblock_session
         success: peer_verify
         failure: { return: failure }
       findings_closed: # a defined step: assert no open Must or Should finding (defined-steps.yaml)

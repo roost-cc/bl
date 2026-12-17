@@ -102,7 +102,7 @@ flows:
         success: close_stories
         failure: wait_triage_resolution # the post-condition failed; the operator was in the session
       wait_triage_resolution:
-        use: operator_session
+        use: unblock_session
         success: triage_resolution
         failure: stop
       close_stories:

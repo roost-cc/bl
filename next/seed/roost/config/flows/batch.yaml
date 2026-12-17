@@ -45,7 +45,7 @@ flows:
         success: wait_cross_story_pass
         failure: wait_cross_story_pass
       wait_cross_story_pass:
-        use: operator_session
+        use: unblock_session
         success: cross_story_pass
         failure: stop # the batch stays approved
       deliver_stories:
@@ -86,7 +86,7 @@ flows:
         success: close_stories
         failure: wait_triage_resolution # the post-condition failed; the operator was in the session
       wait_triage_resolution:
-        use: operator_session
+        use: unblock_session
         success: triage_resolution
         failure: stop
       close_stories:

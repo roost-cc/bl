@@ -192,10 +192,12 @@ test('checkAgentBoxes gives no fault on the uTop flow set over the seed, and eac
       .filter((/** @type {any} */ node) => node.with?.prompt !== undefined)
       .map((/** @type {any} */ node) => node.with),
   );
-  assert.ok(
-    named.some(({ prompt }) => filesOf(prompt).includes('operator-session.md')),
-    'the wait boxes count',
-  );
+  for (const name of WAIT_PROMPTS) {
+    assert.ok(
+      named.some(({ prompt }) => filesOf(prompt).includes(name)),
+      `the wait boxes count: ${name}`,
+    );
+  }
   assert.deepEqual(
     [...new Set(named.flatMap(({ prompt }) => filesOf(prompt)))].filter((name) => !PROMPTS.includes(name)),
     [],
@@ -231,8 +233,8 @@ const CHANGE = `## test_unit: app\n\nThe command \`npm test\` exited 1.\n\nnot o
 /** The prompts that show the record's change document: the failure, the conflicts or the proposals. */
 const CHANGE_PROMPTS = ['fix-test-failure.md', 'resolve-conflict.md', 'triage-resolution.md'];
 
-/** The prompt of the session at a `wait` box, with its section for a failing next step gate. */
-const GATE_PROMPT = 'operator-session.md';
+/** The prompts of the sessions at a `wait` box, each with its section for a failing next step gate. */
+const WAIT_PROMPTS = ['operator-session.md', 'unblock.md'];
 
 /** The `gate` view of a session whose next step gate fails (F-156 D4): one failing entry. */
 const GATE = { box: 'deliver_stories', failing: ['S-140: status == "done"'] };
@@ -298,7 +300,7 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
           `${name} for ${adapter} shows none for format and lint`,
         );
       }
-      if (name === GATE_PROMPT) {
+      if (WAIT_PROMPTS.includes(name)) {
         const gated = await render({ gate: GATE });
         assert.ok(gated.includes(`\`${GATE.failing[0]}\``), `${name} for ${adapter} shows the failing entry`);
         assert.ok(gated.includes(GATE.box), `${name} for ${adapter} names the gated box`);
@@ -323,7 +325,7 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
     'check 3 shows the change document in each prompt that reads it',
   );
   assert.deepEqual(
-    [GATE_PROMPT, ...SESSION_PROMPTS].filter((name) => !PROMPTS.includes(name)),
+    [...WAIT_PROMPTS, ...SESSION_PROMPTS].filter((name) => !PROMPTS.includes(name)),
     [],
     'check 3 renders the gate section and the session prompts',
   );
@@ -552,7 +554,7 @@ function resolutionMerge(text, wt) {
 // the merge's parents, whatever its message, also when an earlier round's merge of the base has
 // bl's message. An unrelated merge on the branch is never the one.
 test('a real conflict, resolved as the prompts say or with a new message, is the merge that resolution-correctness names', async () => {
-  // Both prompts that may commit a merge in progress keep bl's message (`commit` is in operator-session too).
+  // The prompts that may commit a merge in progress keep bl's message (`commit` is in both wait prompts too).
   const resolve = SEED_FILES['prompts/resolve-conflict.md'].replace(/\s+/g, ' ');
   assert.match(resolve, /`git -C <worktree> commit --no-edit`, and add `--trailer 'Resolution: /);
   assert.ok(!resolve.includes("merge commit's body"), 'no note goes where --no-edit cannot put it');
@@ -560,7 +562,7 @@ test('a real conflict, resolved as the prompts say or with a new message, is the
     SEED_FILES[`partials/commit${PARTIAL}`].replace(/\s+/g, ' '),
     /commit it with `git -C <worktree> commit --no-edit`/,
   );
-  assert.ok(includedBy('operator-session.md').has('commit'));
+  for (const name of WAIT_PROMPTS) assert.ok(includedBy(name).has('commit'), name);
 
   for (const how of ['as the prompts say', 'with a new message']) {
     const b = await prepareBacklog({ stages: ["repo.regenerate: { regenerate: 'true', paths: ['*.lock'] }"] });
@@ -711,8 +713,10 @@ const CLAIMS = [
     name: 'implement.md',
     has: ['resumed for unanswered findings: the step ends with `failure`', 'stops at `ready_for_merge`'],
   },
-  { name: 'operator-session.md', view: { gate: GATE }, has: [`run state \`gated before: ${GATE.box}\``] },
-  { name: 'operator-session.md', has: ["`bl list --type task --under F-1 --all`: the item's tasks, open and closed"] },
+  ...WAIT_PROMPTS.flatMap((name) => [
+    { name, view: { gate: GATE }, has: [`run state \`gated before: ${GATE.box}\``] },
+    { name, has: ["`bl list --type task --under F-1 --all`: the item's tasks, open and closed"] },
+  ]),
   {
     name: 'refine-feature.md',
     has: [
@@ -795,7 +799,7 @@ test('each seed prompt says what to do on each path that reaches or leaves its s
 });
 
 // After a wait box's `success`, the flow runs the step that escalated again (`wait_fix` → `fix`,
-// `wait_resolve_conflict` → `resolve_conflict`, …). The operator session records the decision in
+// `wait_resolve_conflict` → `resolve_conflict`, …). The unblock session records the decision in
 // the Design or the Notes, and each step that runs after it reads it there and acts on it.
 test('fix.md acts on an Operator decision finding whose decision is recorded', async () => {
   const { flowSet } = seedBacklog();
@@ -838,14 +842,51 @@ test('fix.md acts on an Operator decision finding whose decision is recorded', a
       name: 'fix-test-failure.md',
       has: ['read what the operator decided or did, in the Design or in a dated bullet under Notes'],
     },
-    // The operator session records a decision where these read it, and can put a finding off.
+    // The cross-story pass that runs after an escalation follows the recorded decision.
     {
-      name: 'operator-session.md',
+      name: 'cross-story-pass.md',
       has: [
-        'dated decision in the Design or a bullet under Notes',
+        "If you run after an escalation, a dated bullet under Notes of F-1 holds the operator's decision: follow it.",
+      ],
+    },
+    // The unblock session records a decision where these read it, and can put a finding off.
+    {
+      name: 'unblock.md',
+      has: [
+        'dated decision in the Design (the Design Notes of a story) or a dated bullet under Notes',
         "Name the finding's id in the decision",
         'run `bl defer F-1 <finding id>`',
       ],
+    },
+    // The operator session follows no agent box: it has no step for escalations and findings.
+    { name: 'operator-session.md', lacks: ['bl defer', 'Escalation section back'] },
+  ]);
+});
+
+// A wait box whose `success` runs an agent box again opens the unblock session, which leaves the
+// work to that agent box. Every other wait box opens the operator session.
+test('a wait box opens the unblock session exactly when its success runs an agent box again', async () => {
+  const { flowSet } = seedBacklog();
+  const used = new Set();
+  for (const flow of Object.values(flowSet.flows)) {
+    for (const [id, node] of Object.entries(/** @type {Record<string, any>} */ (flow.nodes))) {
+      if (node.step !== 'wait') continue;
+      const again = flow.nodes[node.arrows.success?.next]?.step === 'agent';
+      assert.equal(node.defined, again ? 'unblock_session' : 'operator_session', id);
+      used.add(node.defined);
+    }
+  }
+  assert.deepEqual([...used].sort(), ['operator_session', 'unblock_session']);
+  await assertSays([
+    {
+      name: 'unblock.md',
+      has: [
+        'This session unblocks the item.',
+        'Do not change code',
+        "The operator's approval of a decision is not an instruction to implement it.",
+        'Change code only when the operator explicitly tells you to make the change in this session.',
+      ],
+      lacks: ['Make each change that the operator approves'],
     },
   ]);
 });
@@ -1035,8 +1076,8 @@ test("each seed prompt includes the sub-prompts that the Design's table gives it
   ];
   const headless = promptsOf((node) => node.with.mode === 'headless');
   const interactive = [...promptsOf((node) => node.with.mode !== 'headless'), ...SESSION_PROMPTS];
-  const commits = [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', 'cross-story-pass.md', 'operator-session.md'];
-  const changesCode = ['implement.md', 'fix.md', 'fix-test-failure.md', 'resolve-conflict.md', 'operator-session.md'];
+  const commits = [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', 'cross-story-pass.md', ...WAIT_PROMPTS];
+  const changesCode = ['implement.md', 'fix.md', 'fix-test-failure.md', 'resolve-conflict.md', ...WAIT_PROMPTS];
   /** @type {Record<string, string[]>} */
   const rows = {
     'outcome-file': PROMPTS.filter((name) => !SESSION_PROMPTS.includes(name)),
@@ -1044,9 +1085,9 @@ test("each seed prompt includes the sub-prompts that the Design's table gives it
     collaboration: interactive,
     'plain-writing': PROMPTS,
     dictionaries: PROMPTS,
-    'working-dir': [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', 'operator-session.md'],
+    'working-dir': [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', ...WAIT_PROMPTS],
     'tool-guide': changesCode,
-    'item-writer': [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', 'operator-session.md', 'retro.md'],
+    'item-writer': [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', ...WAIT_PROMPTS, 'retro.md'],
     commit: [...commits, 'retro.md'],
     'task-list': [...WORK, 'triage.md', 'triage-resolution.md'],
     'task-filing': ['implement.md', 'fix.md', ...REVIEW],

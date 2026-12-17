@@ -63,6 +63,8 @@ files:
   - config/partials/task-list.mustache
   - config/partials/tool-guide.mustache
   - config/partials/triage-choices.mustache
+  - config/partials/wait-outcome.mustache
+  - config/partials/wait-reasons.mustache
   - config/partials/working-dir.mustache
   - config/permissions.yaml
   - config/prompts/agent.md
@@ -80,6 +82,7 @@ files:
   - config/prompts/review-verify.md
   - config/prompts/triage-resolution.md
   - config/prompts/triage.md
+  - config/prompts/unblock.md
   - config/schemas/cross-story-pass.json
   - config/schemas/fix-test-failure.json
   - config/schemas/fix.json
