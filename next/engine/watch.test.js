@@ -571,6 +571,59 @@ for (const [name, writeRunStart] of [
   });
 }
 
+test("a box_end while state.json still names the box's session gives the session's last events first, and the watch does not follow that session again", async () => {
+  const { ctx, id, say, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'refine'));
+  say('sess-1', ['one']);
+  await setState('active: refine', 'sess-1');
+  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const watch = watching(ctx, id);
+  try {
+    await watch.until(3);
+    say('sess-1', ['late']);
+    h.append(DAY, h.boxEnd(RUN_1, 'refine'));
+    await watch.until(5);
+    say('sess-1', ['after end']);
+    await polls();
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  assert.deepEqual(watch.seen, [
+    entered('refine'),
+    boxOf('refine', 'sess-1'),
+    ...said(['one', 'late']),
+    left('refine'),
+    ended('interrupted: refine'),
+  ]);
+});
+
+test('--from-start gives the session of a box that ended before the watch, before its box_end, while state.json still names it', async () => {
+  const { ctx, id, say, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'refine'), h.boxEnd(RUN_1, 'refine'));
+  say('sess-1', ['one', 'two']);
+  await setState('active: refine', 'sess-1');
+  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const watch = watching(ctx, id, { fromStart: true });
+  try {
+    await watch.until(5);
+    say('sess-1', ['after end']);
+    await polls();
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  assert.deepEqual(watch.seen, [
+    entered('refine'),
+    boxOf('refine', 'sess-1'),
+    ...said(['one', 'two']),
+    left('refine'),
+    ended('interrupted: refine'),
+  ]);
+});
+
 test('a watch that starts between two boxes gives only what comes later', async () => {
   const { ctx, id, setState } = await watchBacklog();
   const h = history(ctx.backlogDir, id);
