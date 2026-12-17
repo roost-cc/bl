@@ -85,7 +85,9 @@ export function mainSyncLockPath(repoPath) {
  * Throw unless this process holds `repoPath`'s main sync lock (`assertHeld`).
  * Every bl git call that changes the backlog's index, working tree or refs
  * makes this check first (F-126 D1): `store/sync.js` `pullLocked`, under
- * `pullBacklog` and the retry of `pushBacklog`.
+ * `pullBacklog` and the retry of `pushBacklog`. The one exception is the
+ * fetch of `pullBacklog`, which holds no lock (F-227 L2): it changes only
+ * `refs/remotes/origin/main`, and git's own ref lock keeps that ref right.
  *
  * @param {string} repoPath
  */
@@ -150,8 +152,11 @@ export async function syncMain(repoPath, opts = {}) {
  * Run `fn` holding `repoPath`'s main sync lock, and return what it returns.
  * When another live process holds the lock for `lockTimeoutMs`, `fn` does
  * not run and the result is `{ state: "lock-timeout", holder, lockPath }`.
- * `bl`'s backlog pull (`store/sync.js` `pullBacklog`) takes it too, so a
- * pull never interleaves with a `syncMain` of the same checkout.
+ * `bl`'s backlog pull (`store/sync.js` `pullBacklog`) takes it too for its
+ * rebase, so the rebase of a pull never interleaves with a `syncMain` of the
+ * same checkout. The fetch of a pull holds no lock (F-227 L2), so it can
+ * meet the fetch of a `syncMain`: git's own ref lock keeps
+ * `refs/remotes/origin/main` right, and the fetch that loses fails.
  *
  * The wait goes through `awaitLock` (`lock-wait.js`, F-105 W1): the first try
  * that finds a live holder says so once on stderr, and Ctrl+C during the wait
@@ -209,7 +214,10 @@ export function withMainSyncLockNow(repoPath, fn) {
 /**
  * `git fetch origin main` into `repoPath`'s `origin/main`, from synchronous
  * code: under the main sync lock taken with one try (`withMainSyncLockNow`),
- * so the fetch never meets a pull or a commit of the same checkout (F-126 D1).
+ * so the fetch never meets the rebase of a pull or a commit of the same
+ * checkout (F-126 D1). It can meet the fetch of a pull, which holds no lock
+ * (F-227 L2): git's own ref lock keeps `refs/remotes/origin/main` right, and
+ * the fetch that loses fails.
  *
  * @param {string} repoPath
  * @param {import('./child.js').ChildOptions} [opts]
