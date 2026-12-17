@@ -13,6 +13,7 @@ import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { commitFile, git, tempRepo } from '../test/helpers/git.js';
 import { prepareBacklog } from '../test/helpers/prepare-backlog.js';
+import { boxMessages } from '../test/helpers/recording.js';
 import { SHELL_PATH_NAMES, runSuggested } from '../test/helpers/shell-paths.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { STEPS } from './index.js';
@@ -225,4 +226,23 @@ test('a merge that fails with no unmerged entries is a crash', async () => {
   });
   assert.equal(merging(wt), false);
   assert.equal(joinedOf(b), undefined);
+});
+
+test('join reports each repo that it joined, with the ref and the base tip, and none whose paths are left (F-225 D12)', async () => {
+  const b = await joinBacklog({ repos: ['api', 'web'] });
+  commitFile(b.worktree('web'), 'gen.lock', 'x\n', 'branch lock');
+  b.origins.web.bobPushes('gen.lock', 'y\n', 'Bob lock');
+  const joined = await boxMessages(() => runJoin(b));
+  assert.deepEqual(joined.result, { result: 'success', blocks: [] });
+  assert.deepEqual(joined.messages, [
+    `api: joined origin/main at ${originMain(b, 'api').slice(0, 12)}`,
+    `web: joined origin/main at ${originMain(b, 'web').slice(0, 12)}`,
+  ]);
+
+  const left = await joinBacklog();
+  commitFile(left.worktree('web'), 'a', 'branch a\n', 'branch a');
+  left.origins.web.bobPushes('a', 'Bob a\n', 'Bob a');
+  const conflicted = await boxMessages(() => runJoin(left));
+  assert.deepEqual(conflicted.result.result, { outcome: 'failure', note: 'web: 1 path left to resolve' });
+  assert.deepEqual(conflicted.messages, []);
 });

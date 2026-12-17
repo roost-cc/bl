@@ -10,7 +10,9 @@ import { join } from 'node:path';
 import { awaitLock, LockWaitTimeout, waitingForLock } from './lock-wait.js';
 import { holderOf, release, tryLock } from './kernel-lock.js';
 import { acquireLock, LOCK_FILE, withLock } from './lock.js';
+import { inBox, outsideBox } from './command-history.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
+import { recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
 /**
@@ -265,4 +267,23 @@ test('awaitLock awaits a timer by default, so the event loop runs while it waits
     clearInterval(ticker);
   }
   assert.ok(ticks > 0, 'the interval ran during the wait');
+});
+
+test('inside a box, awaitLock reports the announced line once as a progress message; outside a box it reports none (F-225 D12)', async () => {
+  const BOX = { run: '2026-12-16T10:00:00.000Z-1-00', item: 'S-1', box: 'merge_unit/merge' };
+  const wait = (holder) => {
+    const { take } = takeAfter([holder, holder]);
+    return awaitLock('x.lock', take, { deadlineMs: 1000, pollMs: 1, announce: () => {}, sleep: async () => {} });
+  };
+  const { records } = await recording(async () => {
+    await wait(41);
+    await inBox(BOX, async () => {
+      await wait(42);
+      await outsideBox(() => wait(43));
+    });
+  });
+  assert.deepEqual(
+    records.map(({ kind, run, item, box, text }) => ({ kind, run, item, box, text })),
+    [{ kind: 'message', ...BOX, text: waitingForLock('x.lock', 42) }],
+  );
 });

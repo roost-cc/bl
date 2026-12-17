@@ -18,6 +18,10 @@
  *    `date` is the UTC day and `repos` maps each deployable repo to the
  *    commit of step 1.
  *
+ * Each read of a repo's `origin` gives the progress message `<repo>: reading
+ * origin` before it starts, and once every tag is pushed, each repo of
+ * `merged` gives `<repo>: tagged <id>` (F-225 D12).
+ *
  * A tag is a pointer for finding a unit's commits from git alone; the
  * manifest is the release. The flow decides which items reach `release`
  * (Decision A1): the seed `merge_unit` sends only a feature there.
@@ -30,11 +34,12 @@
  */
 
 import { gitTry } from '../lib/child.js';
+import { progress } from '../lib/command-history.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { CHANGE } from '../store/record.js';
 import { now } from '../store/write.js';
-import { repoPaths } from './worktrees.js';
+import { repoPaths, shortSha } from './worktrees.js';
 
 /** @typedef {import('./index.js').Step} Step */
 
@@ -102,7 +107,7 @@ export function tagRepos(repos, tag, message) {
     const have = gitTry(r.repo_path, ['rev-parse', '-q', '--verify', `refs/tags/${tag}^{commit}`]);
     if (have.code === 0) {
       if (have.stdout.trim() !== want.stdout.trim()) {
-        return fail(`${r.repo}: tag ${tag} already names ${have.stdout.trim().slice(0, 12)}, not ${r.commit}`);
+        return fail(`${r.repo}: tag ${tag} already names ${shortSha(have.stdout.trim())}, not ${r.commit}`);
       }
       // A re-run keeps only an annotated tag with this message: a lightweight tag or other text is not this release's.
       const kept = gitTry(r.repo_path, ['for-each-ref', '--format=%(objecttype)%0a%(contents)', `refs/tags/${tag}`]);
@@ -119,6 +124,7 @@ export function tagRepos(repos, tag, message) {
   }
   // Every remote answers before the first push.
   for (const r of repos) {
+    progress(`${r.repo}: reading origin`);
     const l = gitTry(r.repo_path, ['ls-remote', 'origin', `refs/tags/${tag}`]);
     if (l.code !== 0) return fail(`${r.repo}: git ls-remote origin failed: ${l.stderr.trim()}`);
   }
@@ -150,6 +156,7 @@ export const release = Object.freeze({
     const errors = [];
     for (const [repo, { deployable }] of Object.entries(entries)) {
       if (!deployable) continue;
+      progress(`${repo}: reading origin`);
       const head = originHead(repoPaths(ctx, repo).repo_path);
       if ('error' in head) errors.push(`${repo}: ${head.error}`);
       else commits[repo] = head.commit;
@@ -164,6 +171,8 @@ export const release = Object.freeze({
       `${ctx.id}: ${title}\n\nChange: ${change}`,
     );
     if (!tagged.ok) return { outcome: 'failure', note: tagged.error };
+    // After every push: a failed push takes back the tags of the repos before it.
+    for (const repo of Object.keys(merged)) progress(`${repo}: tagged ${ctx.id}`);
     const manifest = { release: ctx.id, title, date: now().slice(0, 'YYYY-MM-DD'.length), change, repos: commits };
     ctx.stage((/** @type {import('../store/write.js').Writer} */ w) => w.release(ctx.id, manifest));
     return 'success';

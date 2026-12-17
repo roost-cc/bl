@@ -5,12 +5,16 @@
  * a live process holds it, awaits a timer and tries again. The wait never
  * blocks the event loop, so the SIGINT and SIGTERM listeners (`signal-exit.js`)
  * run during it, and one Ctrl+C ends `bl` at once. Each caller keeps its own
- * deadline (F-105 A3) and its own outcome on a timeout.
+ * deadline (F-105 A3) and its own outcome on a timeout. The announced line is
+ * also the progress message of the current box (F-225 D12), so a watch shows
+ * a step that waits for a lock; a store write waits outside any box, so its
+ * wait gives no message.
  */
 
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { progress } from './command-history.js';
 import { release, tryLock } from './kernel-lock.js';
 import { warn } from './stderr.js';
 
@@ -48,8 +52,8 @@ export class LockWaitTimeout extends Error {
  * Take a lock, waiting for a live holder. `take()` tries once and returns
  * `{ holder: number | 'unknown' }` while a live process holds the lock, and
  * `{ taken: handle }` once it took it (`tryLock`, `kernel-lock.js`). On the
- * first holder it calls `announce(waitingForLock(name, holder))` once,
- * then awaits `pollMs` (at most the time left to the deadline) and tries
+ * first holder it calls `announce(waitingForLock(name, holder))` once, and
+ * reports the same line through `progress` (`command-history.js`), then awaits `pollMs` (at most the time left to the deadline) and tries
  * again, until it takes the lock or `deadlineMs` (null: none) has passed.
  * Resolves what the taking `take()` returned; rejects with a LockWaitTimeout
  * naming the lock and the live holder. The message never tells anyone to
@@ -71,7 +75,9 @@ export async function awaitLock(name, take, { deadlineMs, pollMs, announce, slee
     if (!('holder' in got)) return got;
     if (!announced) {
       announced = true;
-      announce(waitingForLock(name, got.holder));
+      const line = waitingForLock(name, got.holder);
+      announce(line);
+      progress(line);
     }
     // Never sleeps past the deadline (`withMainSyncLock` before F-105 did the same).
     const left = deadlineMs == null ? pollMs : deadlineMs - (Date.now() - start);
