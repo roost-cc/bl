@@ -651,9 +651,11 @@ function followSetup(id = 'sess-1') {
   return { profile, cwd, path, session: { profile, id, cwd, backlogDir: dir, unit: 'S-1' } };
 }
 
+/** A transcript record of `type` with `content`, as Claude Code writes it. */
+const record = (/** @type {string} */ type, /** @type {object[]} */ content, extra = {}) =>
+  `${JSON.stringify({ type, timestamp: '2026-11-30T10:00:00.000Z', message: { content }, ...extra })}\n`;
 /** An assistant transcript record with one text block. */
-const said = (/** @type {string} */ text) =>
-  `${JSON.stringify({ type: 'assistant', timestamp: '2026-11-30T10:00:00.000Z', message: { content: [{ type: 'text', text }] } })}\n`;
+const said = (/** @type {string} */ text) => record('assistant', [{ type: 'text', text }]);
 
 test('follow gives the text and tool calls of a recorded transcript, on one line; never thinking, tool output or a subagent', async () => {
   const { path, session } = followSetup();
@@ -712,9 +714,6 @@ test('follow gives each record appended to the transcript while it runs, and end
   );
 });
 
-/** A transcript record of `type` with `content`, as Claude Code writes it. */
-const record = (/** @type {string} */ type, /** @type {object[]} */ content, extra = {}) =>
-  `${JSON.stringify({ type, timestamp: '2026-11-30T10:00:00.000Z', message: { content }, ...extra })}\n`;
 /** A `tool_use` block of the call `id`. */
 const use = (/** @type {string} */ id, /** @type {string} */ name, /** @type {object} */ input) => ({
   type: 'tool_use',
