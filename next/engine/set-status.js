@@ -16,9 +16,11 @@
  * gate of `to` (a dependency entry, for example) stays at `from`, and the step's note names it and
  * the failing entries. The outcome is `success` in each case.
  *
- * The step reads and writes in one store write of its own (`ctx.commit`), under the backlog lock, so
- * no other `bl` command changes what it reads (the states, the logs, the containment and the
- * dependencies) before its commit. That commit comes before the box's: a crash between the two
+ * The step decides with no lock, so that a gate's predicate may run `bl`, which takes the backlog
+ * lock. Then it commits in one store write of its own (`ctx.commit`), under the backlog lock, only
+ * when no other `bl` command committed since the decision and no item to change was edited; else it
+ * decides again. So it commits on what it read (the states, the logs, the containment and the
+ * dependencies), and keeps every other change. That commit comes before the box's: a crash between the two
  * leaves the items moved and the box at `active`, and `bl resume` runs the step again, which finds
  * no item at `from` (Decision 10). A flow that starts on an item reads its state under its item lock
  * only, so the runner checks the state again in its first commit (`runner.js`).
@@ -30,9 +32,10 @@
 import { itemHolder } from '../lib/lock.js';
 import { boxFaults, NAME, typeStatusProblems } from '../steps/box-faults.js';
 import { SESSION_STEPS } from '../steps/capacity.js';
+import { headOf } from '../store/commit.js';
 import { childrenOf, graphValues } from '../store/graphs.js';
-import { readState } from '../store/item-json.js';
-import { listItems } from '../store/items.js';
+import { STATE, readState } from '../store/item-json.js';
+import { backlogText, listItems } from '../store/items.js';
 import { LOG, newest, readJsonl } from '../store/jsonl.js';
 import { recordReader } from '../store/record.js';
 import { now } from '../store/write.js';
@@ -50,47 +53,99 @@ import { statusGate } from './gates.js';
 /** The step's name in the catalogue (`STEPS` of `flow-set.js`). */
 const SET_STATUS = 'set_status';
 
-/** @type {NonNullable<Step['run']>} */
-async function setStatus(step, /** @type {SetStatus} */ { created_in, children, types }) {
-  /** @type {string[]} */
-  let notes = [];
-  await step.commit(SET_STATUS, async (w) => {
-    const own = new Set(children ? childrenOf(graphValues(step), step.id) : []);
-    const read = recordReader(step);
-    const moved = [];
-    const held = [];
-    for (const item of listItems(step)) {
-      const change = types[item.type];
-      if (change === undefined) continue;
-      const state = /** @type {Record<string, any>|null} */ (readState(step, item));
-      if (state?.status !== change.from || state.run !== 'idle' || itemHolder(step.backlogDir, item.id) !== null) {
-        continue;
-      }
-      if (!own.has(item.id)) {
-        const created = newest(readJsonl(step, item, LOG), ['created']);
-        if (created?.by !== step.id || !created_in.includes(created.box)) continue;
-        if (created.items?.found_by !== undefined) continue;
-      }
-      const failing = await statusGate(/** @type {any} */ (step), engineRecord(step, read(item.id)), change.to);
-      if (failing.length > 0) {
-        held.push(`${item.id} stays ${change.from}: ${failing.map(({ text }) => text).join(', ')}`);
-        continue;
-      }
-      w.state(item.id, { ...state, status: change.to });
-      w.log(item.id, {
-        at: now(),
-        event: SET_STATUS,
-        from: change.from,
-        status: change.to,
-        by: step.id,
-        box: step.box,
-      });
-      moved.push(`${item.id} to ${change.to}`);
+/** How many times the step decides again when the backlog changed between its decision and its commit. */
+const TRIES = 5;
+
+/**
+ * @typedef {object} Move  an item that the step changes
+ * @property {import('../store/items.js').Item} item
+ * @property {Record<string, any>} state  its `state.json`, as the decision read it
+ * @property {{ from: string, to: string }} change
+ * @property {Array<{ path: string, text: string|null }>} files  its `state.json` and `log.jsonl`, as
+ *   the backlog held them before the decision read them
+ */
+
+/**
+ * The step's decision on the backlog as it is now: the items to change, and a note for each item
+ * that the status gate holds. It takes no lock, so a gate's predicate may run `bl`.
+ * @param {import('../steps/index.js').StepContext} step
+ * @param {SetStatus} args
+ * @returns {Promise<{ moves: Move[], held: string[] }>}
+ */
+async function decide(step, { created_in, children, types }) {
+  const own = new Set(children ? childrenOf(graphValues(step), step.id) : []);
+  const read = recordReader(step);
+  /** @type {Move[]} */
+  const moves = [];
+  const held = [];
+  for (const item of listItems(step)) {
+    const change = types[item.type];
+    if (change === undefined) continue;
+    // The texts before the reads: a change after them shows at the commit (`setStatus`).
+    const files = [STATE, LOG].map((file) => ({ path: `${item.path}/${file}`, text: '' }));
+    for (const file of files) file.text = backlogText(step, file.path);
+    const state = /** @type {Record<string, any>|null} */ (readState(step, item));
+    if (state?.status !== change.from || state.run !== 'idle' || itemHolder(step.backlogDir, item.id) !== null) {
+      continue;
     }
-    notes = [...moved, ...held];
-  });
-  const note = notes.join('; ');
-  return note === '' ? 'success' : { outcome: 'success', note };
+    if (!own.has(item.id)) {
+      const created = newest(readJsonl(step, item, LOG), ['created']);
+      if (created?.by !== step.id || !created_in.includes(created.box)) continue;
+      if (created.items?.found_by !== undefined) continue;
+    }
+    const failing = await statusGate(/** @type {any} */ (step), engineRecord(step, read(item.id)), change.to);
+    if (failing.length > 0) {
+      held.push(`${item.id} stays ${change.from}: ${failing.map(({ text }) => text).join(', ')}`);
+      continue;
+    }
+    moves.push({ item, state, change, files });
+  }
+  return { moves, held };
+}
+
+/**
+ * The step (`decide`), then its commit, in one store write of its own (`step.commit`). Under the
+ * backlog lock, the commit first checks that no other store write committed since the decision
+ * (the backlog's `HEAD`), that no item to change has a flow that holds its item lock, and that its
+ * `state.json` and `log.jsonl` hold what they held before the decision read them (a hand edit). If
+ * one check fails, it writes nothing and the step decides again on the changed backlog, up to
+ * `TRIES` times. So the commit holds what the decision read, with every other change kept.
+ * @type {NonNullable<Step['run']>}
+ */
+async function setStatus(step, /** @type {SetStatus} */ args) {
+  for (let tries = 1; ; tries += 1) {
+    const head = headOf(step.backlogDir);
+    const { moves, held } = await decide(step, args);
+    let stale = false;
+    await step.commit(SET_STATUS, (w) => {
+      stale =
+        headOf(step.backlogDir) !== head ||
+        moves.some(
+          ({ item, files }) =>
+            itemHolder(step.backlogDir, item.id) !== null ||
+            files.some(({ path, text }) => backlogText(step, path) !== text),
+        );
+      if (stale) return;
+      for (const { item, state, change } of moves) {
+        w.state(item.id, { ...state, status: change.to });
+        w.log(item.id, {
+          at: now(),
+          event: SET_STATUS,
+          from: change.from,
+          status: change.to,
+          by: step.id,
+          box: step.box,
+        });
+      }
+    });
+    if (!stale) {
+      const note = [...moves.map(({ item, change }) => `${item.id} to ${change.to}`), ...held].join('; ');
+      return note === '' ? 'success' : { outcome: 'success', note };
+    }
+    if (tries === TRIES) {
+      throw new Error(`the backlog changed before each of ${TRIES} commits of the step, so it changed no item`);
+    }
+  }
 }
 
 /**

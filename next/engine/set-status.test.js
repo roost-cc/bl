@@ -3,13 +3,14 @@
 // store write that `bl new` uses.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dirname } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { ConfigurationFaults } from '../config/check.js';
 import { spawnSyncFiles } from '../lib/child-stdio.js';
 import { release, tryLockOnce } from '../lib/kernel-lock.js';
 import { ensureLockDir, itemLockPath } from '../lib/lock.js';
-import { readState } from '../store/item-json.js';
+import { STATE, readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { now, storeWrite } from '../store/write.js';
@@ -48,10 +49,12 @@ const EPIC = { 'config/items/epic.yaml': `dir: epics\n${itemStatusLines('story')
  * `Writer.create`, and `type`, `story` by default. `children` names the stories in the unit F-1.
  * `args` replaces keys of the `with` of F-1's set_refined box.
  * @param {Array<Record<string, any>>} specs
- * @param {{ args?: Record<string, unknown>, children?: string[], dependency?: Record<string, unknown> }} [options]
+ * `backlogYaml` ends `backlog.yaml` (`engineBacklog`).
+ * @param {{ args?: Record<string, unknown>, children?: string[], dependency?: Record<string, unknown>,
+ *   backlogYaml?: string }} [options]
  */
-async function backlog(specs, { args = {}, children = [], dependency = {} } = {}) {
-  const ctx = engineBacklog({ 'feature.yaml': featureFlow(args) }, undefined, CATALOGUE, EPIC);
+async function backlog(specs, { args = {}, children = [], dependency = {}, backlogYaml } = {}) {
+  const ctx = engineBacklog({ 'feature.yaml': featureFlow(args) }, backlogYaml, CATALOGUE, EPIC);
   await storeWrite(ctx, { message: 'items' }, (w) => {
     w.create('feature', 'The feature', { state: IDLE, by: 'operator' });
     specs.forEach(({ type = 'story', ...options }, i) =>
@@ -78,6 +81,21 @@ const wrapped = (/** @type {(step: any) => any} */ before) => ({
     run: async (/** @type {any} */ step, /** @type {any} */ args) => runOf(before(step), args),
   },
 });
+
+/** The catalogue whose set_status runs `action` once: after its first decision, before that commit. */
+const beforeFirstCommit = (/** @type {() => unknown} */ action) => {
+  let first = true;
+  return wrapped((step) => ({
+    ...step,
+    commit: async (/** @type {string} */ message, /** @type {any} */ fn) => {
+      if (first) {
+        first = false;
+        await action();
+      }
+      await step.commit(message, fn);
+    },
+  }));
+};
 
 /** A store write of S-n's state, with the log entry that the status and log rule asks for. */
 const moveTo = (/** @type {string} */ id, /** @type {string} */ to) => (/** @type {any} */ w) => {
@@ -204,8 +222,9 @@ for (const [when, crashing, moved] of /** @type {const} */ ([
   });
 }
 
-// Another bl command that commits while the step runs: the step reads and writes in one store write,
-// so it decides on what that command committed. Each case commits just before the step's store write.
+// Another bl command that commits while the step runs: the step's commit sees the new commit and
+// decides again, so it decides on what that command committed. Each case commits after the step's
+// first decision, just before its store write.
 for (const [what, options, write, expected] of /** @type {const} */ ([
   ['detaches a child', { children: ['S-1'] }, (ctx) => setGraph(ctx, 'containment', {}), ['draft', 'draft', '']],
   [
@@ -235,19 +254,83 @@ for (const [what, options, write, expected] of /** @type {const} */ ([
 ])) {
   test(`set_status decides on what another bl command committed while it ran: the command ${what}`, async () => {
     const ctx = await backlog([{}, {}], options);
-    const racing = wrapped((step) => ({
-      ...step,
-      commit: async (/** @type {string} */ message, /** @type {any} */ fn) => {
-        await write(ctx);
-        await step.commit(message, fn);
-      },
-    }));
+    const racing = beforeFirstCommit(() => write(ctx));
     assert.equal((await refine(ctx, racing)).status, 'refined');
     const [s1, s2, note] = expected;
     assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2')], [s1, s2]);
     assert.equal(entries(ctx, 'F-1', 'flow_end').at(-1).note ?? '', note);
   });
 }
+
+test('set_status changes no item when another bl command commits before each of its commits', async () => {
+  const ctx = await backlog([CREATED, {}]);
+  let n = 0;
+  const racing = wrapped((step) => ({
+    ...step,
+    commit: async (/** @type {string} */ message, /** @type {any} */ fn) => {
+      n += 1;
+      await storeWrite(ctx, { message: 'other' }, moveTo('S-2', n % 2 === 0 ? 'draft' : 'superseded'));
+      await step.commit(message, fn);
+    },
+  }));
+  await assert.rejects(refine(ctx, racing), /the backlog changed before each of 5 commits of the step/);
+  assert.equal(n, 5);
+  assert.deepEqual(entries(ctx, 'S-1', 'set_status'), []);
+  assert.equal(status(ctx, 'S-1'), 'draft');
+});
+
+// A hand edit of a story's file after the step read it and before its commit: a predicate of the
+// story's status gate copies the edited file over the story's, with the same text each time. The
+// step's commit sees the edit and the step decides again, so its commit keeps the edit and agrees
+// with it.
+/**
+ * A backlog with S-1, made at refine, whose gate of refined copies `.bl/<file>` over its `<file>`,
+ * and the path of that `<file>`.
+ * @param {string} file
+ */
+async function handEdit(file) {
+  const predicates = `repos: {}\nplugin_registry:\n  predicates:\n    edit: 'cp .bl/${file} */S1-*/${file}'\n`;
+  const dependency = { 'S-1': { refined: [{ 'S-2': 'predicates.edit()' }] } };
+  const ctx = await backlog([CREATED, {}], { backlogYaml: predicates, dependency });
+  mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
+  return {
+    ctx,
+    path: join(ctx.backlogDir, existingItem(ctx, 'S-1').path, file),
+    edited: join(ctx.backlogDir, '.bl', file),
+  };
+}
+
+test('set_status keeps a hand edit of the state.json of a story that it moves', async () => {
+  const { ctx, path, edited } = await handEdit(STATE);
+  const state = { ...IDLE, counters: { visits: { value: 42 } } };
+  writeFileSync(edited, `${JSON.stringify(state)}\n`);
+  await refine(ctx);
+  assert.deepEqual(readState(ctx, existingItem(ctx, 'S-1')), { ...state, status: 'refined' });
+  assert.equal(entries(ctx, 'S-1', 'set_status').length, 1);
+  assert.equal(git(ctx.backlogDir, 'status', '--porcelain', '--', dirname(path)), '', 'the commit holds the edit');
+});
+
+test('set_status does not move a story whose created entry a hand edit marks as found', async () => {
+  const { ctx, path, edited } = await handEdit(LOG);
+  const [created] = entries(ctx, 'S-1', 'created');
+  const text = `${JSON.stringify({ ...created, items: { found_by: 'F-1' } })}\n`;
+  writeFileSync(edited, text);
+  assert.equal((await refine(ctx)).status, 'refined');
+  assert.equal(status(ctx, 'S-1'), 'draft');
+  assert.deepEqual(entries(ctx, 'S-1', 'set_status'), []);
+  assert.equal(readFileSync(path, 'utf8'), text, 'the edit stays');
+});
+
+test('a gate predicate of set_status runs while no process holds the backlog lock, so it may run bl', async () => {
+  // The predicate is true when it can take the backlog lock, as a `bl` command that it ran would.
+  const predicates =
+    "repos: {}\nplugin_registry:\n  predicates:\n    unlocked: 'flock -n .bl/lock/backlog.lock true'\n";
+  const dependency = { 'S-1': { refined: [{ 'S-2': 'predicates.unlocked()' }] } };
+  const ctx = await backlog([CREATED, CREATED], { backlogYaml: predicates, dependency });
+  await refine(ctx);
+  assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2')], ['refined', 'refined']);
+  assert.equal(entries(ctx, 'F-1', 'flow_end').at(-1).note, 'S-1 to refined; S-2 to refined');
+});
 
 test('set_status does not move a story whose item lock a flow holds', async () => {
   const ctx = await backlog([CREATED, CREATED]);
