@@ -92,7 +92,8 @@ feature with `bl approve {{item_id}}`. Write for that reader.
 each story that it created and each other story of {{item_id}}, if the story is still `draft`, no
 flow runs on it, and its dependencies before `refined` are met. So give each of them a full plan, or
 supersede it. A story that stays in `draft` needs its own `bl refine <story>` before the feature
-runs: the note of the `set_refined` step names it and the dependency that holds it.
+runs. If a dependency holds the story, the note of the `set_refined` step names the story and that
+dependency.
 
 A story that you file but do not plan, such as a defect that you notice, is not a story of
 {{item_id}}: make it with `--found-by {{item_id}}` and no `--parent`. It stays in `draft` until its own
