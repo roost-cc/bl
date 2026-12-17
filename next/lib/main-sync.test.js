@@ -281,7 +281,7 @@ const waitLines = (stderr) => stderr.split('\n').filter((l) => l.startsWith('Wai
 test('withMainSyncLock announces the wait once over several polls', async () => {
   const { root, repo } = makeClone();
   const lockPath = mainSyncLockPath(repo);
-  // A live holder that ends about 6 polls after the announcement, which frees its lock.
+  // A live holder that ends about 300 ms (several polls) after the announcement, which frees its lock.
   const holder = await holdLockInChild(lockPath);
   try {
     const run = lockInChild(repo, {});
