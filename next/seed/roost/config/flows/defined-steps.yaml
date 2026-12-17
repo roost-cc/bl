@@ -35,7 +35,7 @@ defined_steps:
       children: true
       types:
         story: { from: draft, to: refined }
-        task: { from: draft, to: refined }
+        task: { from: draft, to: refined, found_by: true } # a task is light: --found-by does not hold it
 
   implement:
     use: agent
@@ -202,16 +202,17 @@ defined_steps:
     after: ['checkboxes["Deferred"].all(c, c.checked)'] # every Deferred bullet is ticked (F-142, Decision A5)
   # After triage: is a Deferred bullet still open? ("Triage in two steps", operator 2026-11-20)
   deferred_closed: { use: assert, with: ['checkboxes["Deferred"].all(c, c.checked)'] }
-  # The unit's own draft tasks, whoever filed them, and the tasks that triage_resolution created. Each
-  # flow runs it twice: after the merge, because a task runs once its unit is merged, and after
-  # triage_resolution (S-2135).
+  # The draft tasks whose work unit is the unit, at any depth and whoever filed them, and the tasks that
+  # triage_resolution created, also with --found-by. Each flow runs it twice: after the merge, because a
+  # task runs once its unit is merged, and after triage_resolution (S-2135).
   set_tasks_refined:
     use: set_status
     with:
       created_in: [triage_resolution]
-      children: true
+      children: false
+      unit: true
       types:
-        task: { from: draft, to: refined }
+        task: { from: draft, to: refined, found_by: true }
 
   # ---- the batch's run entry starts here (commands.md, "Commands", bl refactor e620ed798) ----
   cross_story_pass:

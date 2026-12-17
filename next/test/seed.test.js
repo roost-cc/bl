@@ -729,6 +729,13 @@ const CLAIMS = [
   },
   { name: 'refine-feature.md', has: ['make it with `--found-by F-1` and no `--parent`. It stays in `draft`'] },
   { name: 'refine-story.md', has: ['gets `--found-by F-1` and no `--parent`: it stays in `draft`'] },
+  // A task under S-1, a story of F-1: its work unit is F-1, not its parent (finding R1-2).
+  {
+    name: 'refine-task.md',
+    view: { item_id: 'T-1', type: 'task', parents: { unit: 'S-1' } },
+    has: ['Work unit: F-1. `bl which F-1` prints the path', '`bl list --type task --under F-1 --all`'],
+    lacks: ['S-1', 'The task has no work unit'],
+  },
   {
     name: 'implement.md',
     has: [

@@ -11,6 +11,7 @@ import { spawnSyncFiles } from '../lib/child-stdio.js';
 import { release, tryLockOnce } from '../lib/kernel-lock.js';
 import { ensureLockDir, itemLockPath } from '../lib/lock.js';
 import { STATE, readState } from '../store/item-json.js';
+import { attachEdge } from '../store/graphs.js';
 import { existingItem } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { now, storeWrite } from '../store/write.js';
@@ -18,6 +19,7 @@ import { BACKLOG_YAML, engineBacklog, setGraph } from '../test/helpers/engine-ba
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { buildLoaded, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
+import { utopText } from '../test/helpers/utop-pattern.js';
 import { STEPS } from './flow-set.js';
 import { FlowCrash, runFlow } from './runner.js';
 import { setStatusFaults } from './set-status.js';
@@ -513,49 +515,111 @@ test('an entry option that sets the with of a set_status box is checked as the f
   assert.equal(status(ctx, 'S-1'), 'refined');
 });
 
-/** The seed's flows with the types feature, story, batch and task, each of the first three a task's unit. */
-const unitBacklog = () =>
-  engineBacklog({}, undefined, CATALOGUE, {
-    'backlog.yaml': BACKLOG_YAML.replace('T: task', 'T: task, B: batch')
-      .replaceAll('[feature, story, task]', '[feature, story, batch, task]')
-      .replace('work_types: [feature, story]', 'work_types: [feature, story, batch, task]'),
-    'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}parents:\n  - { name: unit, types: [feature, story, batch], min: 0, max: 1 }\n`,
-  });
+/** The item types of `unitBacklog`, each with a flow in the uTop flow set. */
+const UNIT_TYPES = ['feature', 'story', 'batch', 'task'];
+
+/** `types` without a type that `unitBacklog` does not define. */
+const ofUnitTypes = (/** @type {string[]} */ types) => types.filter((type) => UNIT_TYPES.includes(type));
 
 /**
- * A `unitBacklog` with one item of the type `type` at `status`, and the draft tasks T-1, its child, which a
- * session of another item created, and T-2, which has no unit.
+ * A backlog of the seed's flows whose id prefixes, work types, graph nodes and parent slots are the uTop
+ * pattern's, each cut to `UNIT_TYPES`, so that the tests run on the seed's containment rules.
+ */
+function unitBacklog() {
+  const seed = parse(utopText('backlog.yaml'));
+  const value = parse(BACKLOG_YAML);
+  value.id_prefixes = Object.fromEntries(
+    Object.entries(seed.id_prefixes).filter(([, type]) => UNIT_TYPES.includes(/** @type {string} */ (type))),
+  );
+  value.work_types = ofUnitTypes(seed.work_types);
+  value.graphs = value.graphs.map((/** @type {{ name: string }} */ graph) => ({
+    ...graph,
+    nodes: ofUnitTypes(seed.graphs.find((/** @type {{ name: string }} */ { name }) => name === graph.name).nodes),
+  }));
+  const item = (/** @type {string} */ type) => {
+    const { dir, parents } = parse(utopText(`config/items/${type}.yaml`));
+    const slots = parents
+      .map((/** @type {{ types: string[] }} */ slot) => ({ ...slot, types: ofUnitTypes(slot.types) }))
+      .filter((/** @type {{ types: string[] }} */ { types }) => types.length > 0);
+    return [
+      `config/items/${type}.yaml`,
+      `${stringify({ dir })}${itemStatusLines(/** @type {any} */ (type))}${stringify({ parents: slots })}`,
+    ];
+  };
+  return engineBacklog({}, undefined, CATALOGUE, {
+    'backlog.yaml': stringify(value),
+    ...Object.fromEntries(UNIT_TYPES.map(item)),
+  });
+}
+
+/**
+ * A `unitBacklog` with `unit`, an item of the type `type` at `status`, and these draft items: `migrate`, a
+ * task of the unit that a session of another item created; `unrelated`, a task with no unit; `other`, a
+ * story of no unit; and, when `type` is not story, `byHand`, a task that the operator made under `inner`,
+ * a story of the unit, so that the unit is the work unit of `byHand` but not its parent.
  */
 async function unitWithTasks(/** @type {string} */ type, /** @type {string} */ status) {
   const ctx = unitBacklog();
-  const id = await storeWrite(ctx, { message: 'items' }, (w) => {
-    w.create('task', 'Migrate', { state: IDLE, by: 'S-9', box: 'implement' });
-    w.create('task', 'Unrelated', { state: IDLE, by: 'operator' });
-    return w.create(type, 'The unit', { state: { status, run: 'idle' }, by: 'operator' });
+  /** @type {Record<string, string>} */
+  const ids = await storeWrite(ctx, { message: 'items' }, (w) => {
+    const made = {
+      migrate: w.create('task', 'Migrate', { state: IDLE, by: 'S-9', box: 'implement' }),
+      unrelated: w.create('task', 'Unrelated', { state: IDLE, by: 'operator' }),
+      other: w.create('story', 'Another unit', { state: IDLE, by: 'operator' }),
+      unit: w.create(type, 'The unit', { state: { status, run: 'idle' }, by: 'operator' }),
+    };
+    if (type === 'story') return made;
+    const inner = w.create('story', 'In the unit', { state: IDLE, by: 'operator' });
+    return { ...made, inner, byHand: w.create('task', 'By hand', { state: IDLE, by: 'operator' }) };
   });
-  await setGraph(ctx, 'containment', { 'T-1': { unit: id } });
-  return { ctx, id };
+  await setGraph(ctx, 'containment', {
+    [ids.migrate]: { unit: ids.unit },
+    ...(ids.inner === undefined ? {} : { [ids.inner]: { unit: ids.unit }, [ids.byHand]: { unit: ids.inner } }),
+  });
+  return { ctx, ids };
 }
 
+/**
+ * The tasks that a session of `id` at `box` files, in one store write: one with no unit, and two with
+ * `--found-by`, one with no unit and one under `other`.
+ */
+const sessionTasks = (/** @type {any} */ ctx, /** @type {string} */ id, /** @type {string} */ box, other) =>
+  storeWrite(ctx, { message: 'tasks' }, (w) => {
+    const found = { state: IDLE, by: id, box, items: { found_by: id } };
+    const made = [
+      w.create('task', 'Planned', { state: IDLE, by: id, box }),
+      w.create('task', 'Found', found),
+      w.create('task', 'Found under another unit', found),
+    ];
+    attachEdge(ctx, w, made[2], /** @type {string} */ (other));
+    return made;
+  });
+
+const statuses = (/** @type {any} */ ctx, /** @type {string[]} */ ids) => ids.map((id) => status(ctx, id));
+
 for (const type of ['story', 'feature']) {
-  test(`the seed's ${type} flow: a successful refinement changes the tasks that it created and the own draft tasks`, async () => {
-    const { ctx, id } = await unitWithTasks(type, 'draft');
-    await storeWrite(ctx, { message: 'a task' }, (w) =>
-      w.create('task', 'For the unit of the item', { state: IDLE, by: id, box: 'refine' }),
-    );
-    await runFlow(ctx, { id, by: 'operator', entry: 'refine', catalogue: CATALOGUE, tty: null });
-    assert.deepEqual(
-      ['T-1', 'T-2', 'T-3'].map((task) => status(ctx, task)),
-      ['refined', 'draft', 'refined'],
-    );
+  test(`the seed's ${type} flow: a successful refinement changes the tasks that it created, also with --found-by, and the own draft tasks`, async () => {
+    const { ctx, ids } = await unitWithTasks(type, 'draft');
+    const made = await sessionTasks(ctx, ids.unit, 'refine', ids.other);
+    await runFlow(ctx, { id: ids.unit, by: 'operator', entry: 'refine', catalogue: CATALOGUE, tty: null });
+    assert.deepEqual(statuses(ctx, [ids.migrate, ids.unrelated, ...made]), [
+      'refined',
+      'draft',
+      'refined',
+      'refined',
+      'refined',
+    ]);
   });
 }
 
 for (const type of ['story', 'feature', 'batch']) {
-  test(`the seed's ${type} flow: the merge changes the unit's draft tasks before triage, and triage_resolution those that it created`, async () => {
-    const { ctx, id } = await unitWithTasks(type, 'ready_for_merge');
+  test(`the seed's ${type} flow: the merge changes the draft tasks of the work unit at any depth before triage, and triage_resolution those that it created, also with --found-by`, async () => {
+    const { ctx, ids } = await unitWithTasks(type, 'ready_for_merge');
+    const ofUnit = ids.byHand === undefined ? [ids.migrate] : [ids.migrate, ids.byHand];
     /** @type {Record<string, string[]>} */
     const seen = {};
+    /** @type {string[]} */
+    let made = [];
     const catalogue = {
       ...CATALOGUE,
       // A Deferred bullet is open after triage.
@@ -563,22 +627,16 @@ for (const type of ['story', 'feature', 'batch']) {
       agent: {
         ...CATALOGUE.agent,
         run: async (/** @type {any} */ step) => {
-          if (step.box === 'triage_resolution') {
-            await storeWrite(ctx, { message: 'a task' }, (w) =>
-              w.create('task', 'From triage', { state: IDLE, by: step.id, box: step.box }),
-            );
-          }
-          seen[step.box] = ['T-1', 'T-2'].map((task) => status(ctx, task));
+          if (step.box === 'triage_resolution') made = await sessionTasks(ctx, step.id, step.box, ids.other);
+          seen[step.box] = statuses(ctx, [...ofUnit, ids.unrelated]);
           return 'success';
         },
       },
     };
-    await runFlow(ctx, { id, by: 'operator', entry: 'merge', catalogue, tty: null });
-    assert.deepEqual(seen, { triage: ['refined', 'draft'], triage_resolution: ['refined', 'draft'] });
-    assert.deepEqual(
-      ['T-1', 'T-2', 'T-3'].map((task) => status(ctx, task)),
-      ['refined', 'draft', 'refined'],
-    );
+    await runFlow(ctx, { id: ids.unit, by: 'operator', entry: 'merge', catalogue, tty: null });
+    const before = [...ofUnit.map(() => 'refined'), 'draft'];
+    assert.deepEqual(seen, { triage: before, triage_resolution: before });
+    assert.deepEqual(statuses(ctx, [...ofUnit, ids.unrelated, ...made]), [...before, 'refined', 'refined', 'refined']);
   });
 }
 
