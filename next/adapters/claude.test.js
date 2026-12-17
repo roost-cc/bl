@@ -711,3 +711,97 @@ test('follow gives each record appended to the transcript while it runs, and end
     ['one', 'two lines', 'three'],
   );
 });
+
+/** A transcript record of `type` with `content`, as Claude Code writes it. */
+const record = (/** @type {string} */ type, /** @type {object[]} */ content, extra = {}) =>
+  `${JSON.stringify({ type, timestamp: '2026-11-30T10:00:00.000Z', message: { content }, ...extra })}\n`;
+/** A `tool_use` block of the call `id`. */
+const use = (/** @type {string} */ id, /** @type {string} */ name, /** @type {object} */ input) => ({
+  type: 'tool_use',
+  id,
+  name,
+  input,
+});
+/** A `tool_result` block of the call `id`. */
+const answered = (/** @type {string} */ id, /** @type {unknown} */ content) => ({
+  type: 'tool_result',
+  tool_use_id: id,
+  content,
+});
+
+test('follow with results gives each tool result whole, under the call it names; never thinking or a subagent', async () => {
+  const { path, session } = followSetup();
+  copyFileSync(TRANSCRIPT_FIXTURE, path);
+  const events = await followOnce((signal) => claude.follow(session, { fromStart: true, signal, results: true }));
+  assert.deepEqual(withoutAt(events), [
+    { kind: 'text', text: "I'll read the story first." },
+    { kind: 'tool', tool: 'Read', summary: '/w/backlog/stories/S1-first/index.md', call: 'toolu_1' },
+    {
+      kind: 'result',
+      result: {
+        call: 'toolu_1',
+        tool: 'Read',
+        summary: '/w/backlog/stories/S1-first/index.md',
+        text: 'TOOL-OUTPUT-MUST-NOT-SHOW',
+      },
+    },
+    { kind: 'tool', tool: 'Grep', summary: 'followSession', call: 'toolu_2' },
+    { kind: 'tool', tool: 'Bash', summary: 'Run the unit tests', call: 'toolu_3' },
+    {
+      kind: 'result',
+      result: {
+        call: 'toolu_3',
+        tool: 'Bash',
+        summary: 'Run the unit tests',
+        text: 'ok 1 - TOOL-OUTPUT-MUST-NOT-SHOW',
+      },
+    },
+    { kind: 'text', text: 'Done. All unit tests pass.' },
+  ]);
+  assert.equal(events[2].at, '2026-11-12T01:17:35.500Z', "a result's time is its record's");
+  const shown = JSON.stringify(events);
+  for (const hidden of ['THINKING', 'SIDECHAIN', 'BLOB']) assert.ok(!shown.includes(`${hidden}-MUST-NOT-SHOW`), hidden);
+  // Without results, the follow gives what it gave before: no result and no call.
+  const plain = await followOnce((signal) => claude.follow(session, { fromStart: true, signal }));
+  assert.ok(plain.every((e) => e.kind !== 'result' && !('call' in e)));
+  assert.ok(!JSON.stringify(plain).includes('TOOL-OUTPUT'));
+});
+
+test('follow with results names the right call for results in another order, and gives a part that is not text as its type', async () => {
+  const { path, session } = followSetup();
+  const parts = [
+    { type: 'text', text: 'one\ntwo' },
+    { type: 'image', source: {} },
+    { type: 'text', text: 'three' },
+  ];
+  const calls = [use('a', 'Bash', { command: 'ls', description: 'List' }), use('b', 'Read', { file_path: '/x' })];
+  writeFileSync(
+    path,
+    record('assistant', calls) +
+      record('user', [answered('b', parts)]) +
+      // A subagent's result never shows.
+      record('user', [answered('a', 'SUBAGENT')], { isSidechain: true }) +
+      record('user', [answered('a', 'file\n')]),
+  );
+  const events = await followOnce((signal) => claude.follow(session, { fromStart: true, signal, results: true }));
+  assert.deepEqual(
+    events.filter((e) => e.kind === 'result').map((e) => e.result),
+    [
+      { call: 'b', tool: 'Read', summary: '/x', text: 'one\ntwo\n[image]\nthree' },
+      { call: 'a', tool: 'Bash', summary: 'List', text: 'file\n' },
+    ],
+  );
+});
+
+test('follow with results names the call of a result whose call is older than the events it starts with', async () => {
+  const { path, session } = followSetup();
+  writeFileSync(
+    path,
+    record('assistant', [use('old', 'Bash', { command: 'npm test' })]) +
+      Array.from({ length: FOLLOW_LAST + 5 }, (_, i) => said(`m${i}`)).join('') +
+      record('user', [answered('old', 'ok')]),
+  );
+  const events = await followOnce((signal) => claude.follow(session, { signal, results: true }));
+  assert.equal(events.length, FOLLOW_LAST);
+  assert.deepEqual(events.at(-1).result, { call: 'old', tool: 'Bash', summary: 'npm test', text: 'ok' });
+});

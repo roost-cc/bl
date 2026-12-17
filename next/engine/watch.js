@@ -30,7 +30,9 @@
  *   with the last `FOLLOW_LAST` events; every later one is followed from its
  *   start. A `box_end` first ends the follow of its box's session, so the
  *   session's last events come before it, and that session is not followed
- *   again until its box starts again.
+ *   again until its box starts again. With `verbose` 1 or more, the follow
+ *   gives each tool call's `call` id and a `result` record for each tool
+ *   call's result (F-225 Decision A6).
  * - **Output** (`verbose` 1 or more; F-225 D6). For each command start that it
  *   gives, the watch follows the command's `.out` and `.err` files
  *   (`followLines`) and gives an `output` record for each line. A command
@@ -49,7 +51,7 @@
  *   the start gives only the `end` record.
  *
  * Each record has `kind`, `level` (1 for `box_start`, `box_end`, `held`,
- * `child_start`, `child_end` and `end`, 3 for `output`, 2 for the rest) and
+ * `child_start`, `child_end` and `end`, 3 for `output` and `result`, 2 for the rest) and
  * one key that only its kind has (F-225 D10). The watch takes no lock and
  * writes nothing.
  */
@@ -82,7 +84,8 @@ const BOX_KINDS = new Set(['box_start', 'box_end', 'message', 'command_start', '
  *       run_state: string, exit: number|null, signal: string|null }
  *   | { kind: 'end', level: 1, run: string }
  *   | { kind: 'box', level: 2, box: string, profile: string, session: string }
- *   | (import('../adapters/index.js').FollowEvent & { level: 2 })
+ *   | (Exclude<import('../adapters/index.js').FollowEvent, { kind: 'result' }> & { level: 2 })
+ *   | (Extract<import('../adapters/index.js').FollowEvent, { kind: 'result' }> & { level: 3 })
  *   | { kind: 'command_start', level: 2, command: string, at: string, id: string, cwd: string }
  *   | { kind: 'command_end', level: 2, exited: string, at: string, id: string, command_line: string,
  *       exit: number|null, signal: string|null, ms: number, took: string }
@@ -306,7 +309,8 @@ const sameSession = (/** @type {Session} */ a, /** @type {Session|undefined} */ 
 /**
  * Follow the run of the item `id` until no process holds it (F-157 D5; F-225 D11). It gives the
  * history records of the run, a `box` record for each session that `state.json` names, the
- * session's `text` and `tool` events, with `verbose` the `output` records of each command, a
+ * session's `text` and `tool` events, with `verbose` the `output` records of each command and the
+ * `result` records of each tool call, a
  * `held` record for each time the run is held, and, last,
  * `{ kind: 'end', level: 1, run }` with the run state as `readRunState` reads it. An item that no
  * process holds at the start gives only the `end` record. A follow that throws prints one warning
@@ -315,7 +319,7 @@ const sameSession = (/** @type {Session} */ a, /** @type {Session|undefined} */ 
  * @param {string} id  the item, as typed
  * @param {{ fromStart?: boolean, verbose?: number, pollMs?: number }} [options]  `fromStart`: the run
  *   from its first box, and the first session from its start, not its last `FOLLOW_LAST` events;
- *   `verbose`: how many times `-v` was given, and from 1 on the `output` records
+ *   `verbose`: how many times `-v` was given, and from 1 on the `output` and `result` records
  * @returns {AsyncGenerator<WatchRecord>}
  * @throws {Error} when the backlog has no item `id`
  */
@@ -357,13 +361,13 @@ export async function* watchItem(ctx, id, { fromStart = false, verbose = 0, poll
 
   /** Follow `session` into the queue until `stop()`, which resolves once its last events are in. */
   const follow = (/** @type {Session} */ session) => {
-    const opts = { fromStart: followedOne || fromStart };
+    const opts = { fromStart: followedOne || fromStart, results: verbose > 0 };
     followedOne = true;
     return {
       session,
       stop: into(async function* (signal) {
         for await (const event of followSession(step, session, { ...opts, signal })) {
-          yield { kind: event.kind, level: 2, ...event };
+          yield /** @type {WatchRecord} */ ({ kind: event.kind, level: event.kind === 'result' ? 3 : 2, ...event });
         }
       }, `the ${session.profile} session ${session.id}`),
     };

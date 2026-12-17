@@ -6,7 +6,7 @@
  *
  * The op gives `watchItem`'s records as they come. Each record has `kind`,
  * `level` (1 for a box, a child run, `held` and `end`, 2 for what happens inside
- * a box, 3 for a command's output) and
+ * a box, 3 for a command's output and a tool call's result) and
  * one key that only its kind has, never a number or a text that can be empty,
  * so a Mustache template tells the kinds apart with sections:
  *
@@ -25,12 +25,15 @@
  * | `command_end`   | 2     | `exited`  |
  * | `message`       | 2     | `message` |
  * | `output`        | 3     | `output`  |
+ * | `result`        | 3     | `result`  |
  *
  * Without `--from-start`, the watch starts at the box that is open and the
  * last events of a session; with it, at the first box of the run. `-v`, or
  * `--verbose`, adds the `output` records: each line that a command of a box
- * writes to its stdout or stderr. `-vv` is reserved for more detail, and gives
- * what `-v` gives.
+ * writes to its stdout or stderr; and the `result` records: the whole result
+ * of each tool call of an agent session, with the id (also on each `tool`
+ * record, as `call`), the tool and the summary of its call. `-vv` is reserved
+ * for more detail, and gives what `-v` gives.
  */
 
 import { watchItem } from '../../engine/watch.js';
@@ -79,7 +82,9 @@ const SCHEMA = Object.freeze({
     branch('end', 1, { run: TEXT }),
     branch('box', 2, { box: TEXT, profile: TEXT, session: TEXT }),
     branch('text', 2, { ...AT, text: { type: 'string' } }),
-    branch('tool', 2, { ...AT, tool: { type: 'string' }, summary: { type: 'string' } }),
+    branch('tool', 2, { ...AT, tool: { type: 'string' }, summary: { type: 'string' }, call: { type: 'string' } }, [
+      'call',
+    ]),
     branch('command_start', 2, { command: TEXT, ...AT, id: TEXT, cwd: { type: 'string' } }),
     branch('command_end', 2, {
       exited: TEXT,
@@ -99,6 +104,20 @@ const SCHEMA = Object.freeze({
         properties: { id: TEXT, stream: { enum: ['stdout', 'stderr'] }, text: { type: 'string' } },
       },
     }),
+    branch('result', 3, {
+      ...AT,
+      result: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['call', 'tool', 'summary', 'text'],
+        properties: {
+          call: { type: 'string' },
+          tool: { type: 'string' },
+          summary: { type: 'string' },
+          text: { type: 'string' },
+        },
+      },
+    }),
   ],
 });
 
@@ -111,7 +130,12 @@ export const watch = {
       help: 'the run from its first box, and the first session from its start, not its last events',
     },
     // Two entries with one dest: `addArgs` takes one option string per entry.
-    '-v': { dest: 'verbose', action: 'count', default: 0, help: 'also the output of each command; -vv gives the same' },
+    '-v': {
+      dest: 'verbose',
+      action: 'count',
+      default: 0,
+      help: 'also the output of each command and the result of each tool call; -vv gives the same',
+    },
     '--verbose': { dest: 'verbose', action: 'count', default: 0, help: 'the same as -v' },
   },
   schema: SCHEMA,

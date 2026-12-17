@@ -220,10 +220,11 @@ function removeSessionDir(dir) {
  * Follow the session `session` of the item of `ctx`, as `state.json` keeps
  * it: the adapter of its profile reads its messages and tool calls
  * (`Adapter.follow`) in `sessionCwd`, or in the item's event file under the
- * backlog root (F-157 Decision A4). `watch` calls it (F-157 D5).
+ * backlog root (F-157 Decision A4), and with `options.results` the result of
+ * each tool call (F-225 Decision A6). `watch` calls it (F-157 D5).
  * @param {StepContext} ctx
  * @param {{ profile: string, id: string }} session
- * @param {{ fromStart?: boolean, signal?: AbortSignal, intervalMs?: number }} options
+ * @param {import('../adapters/index.js').FollowOptions} options
  * @returns {AsyncIterable<import('../adapters/index.js').FollowEvent>}
  * @throws {Error} when `config/agents.yaml` has no profile `session.profile`
  */

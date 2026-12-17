@@ -13,7 +13,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { dirname, join } from 'path';
+import { transcriptPath } from '../adapters/claude.js';
 import { runChild, runLongChild } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
 import {
@@ -57,7 +58,7 @@ async function watchBacklog(flows = {}) {
     const extra = session === null ? {} : { session: { box, profile, id: session } };
     return storeWrite(ctx, { message: 'chore: state' }, (w) => w.state(id, { status: 'draft', run, ...extra }));
   };
-  return { ctx, id, say, setState };
+  return { ctx, id, env, say, setState };
 }
 
 /** Run the watch in the background: `seen` holds each record without `at`, `until(n)` waits for `n`. */
@@ -148,6 +149,41 @@ test('an item that no process holds at the start gives only the end record', asy
   const records = await Array.fromAsync(watchItem(ctx, id, { pollMs: POLL_MS }));
   assert.deepEqual(records, [ended('waiting: refine')]);
 });
+
+for (const [name, verbose] of /** @type {const} */ ([
+  ['-v', 1],
+  ['no flag', 0],
+])) {
+  test(`with ${name}, a session's tool call ${verbose ? 'carries its id and its result follows, at level 3' : 'gives no result, as before'}`, async () => {
+    const { ctx, id, env, setState } = await watchBacklog();
+    const path = transcriptPath(env, ctx.backlogDir, 'sess-1');
+    mkdirSync(dirname(path), { recursive: true });
+    const line = (/** @type {string} */ type, /** @type {object} */ block) =>
+      `${JSON.stringify({ type, message: { content: [block] } })}\n`;
+    writeFileSync(
+      path,
+      line('assistant', { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }) +
+        line('user', { type: 'tool_result', tool_use_id: 't1', content: 'a\nb' }),
+    );
+    await setState('active: refine', 'sess-1');
+    const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+    const watch = watching(ctx, id, { verbose });
+    try {
+      await watch.until(verbose ? 3 : 2);
+      await polls();
+    } finally {
+      lock.release();
+    }
+    await watch.done;
+    const tool = { kind: 'tool', level: 2, tool: 'Bash', summary: 'ls' };
+    const result = { kind: 'result', level: 3, result: { call: 't1', tool: 'Bash', summary: 'ls', text: 'a\nb' } };
+    assert.deepEqual(watch.seen, [
+      boxOf('refine', 'sess-1'),
+      ...(verbose ? [{ ...tool, call: 't1' }, result] : [tool]),
+      ended('interrupted: refine'),
+    ]);
+  });
+}
 
 test('a session that starts and ends between two polls is still given, before the end', async () => {
   const { ctx, id, say, setState } = await watchBacklog();

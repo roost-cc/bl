@@ -122,12 +122,22 @@ test('each kind of watch record, with its level, fits the schema of the op, and 
     { kind: 'message', level: 2, message: 'bl: pushed 976c7c5fc90d to main', at },
     { kind: 'output', level: 3, output: { id, stream: 'stderr', text: '' } },
     { kind: 'output', level: 3, output: { id, stream: 'stdout', text: 'ok 1 - it works' } },
+    { kind: 'tool', level: 2, at, tool: 'Bash', summary: 'npm test', call: 'toolu_1' },
+    {
+      kind: 'result',
+      level: 3,
+      at,
+      result: { call: 'toolu_1', tool: 'Bash', summary: 'npm test', text: 'ok 1 - one\nok 2 - two\n[image]\n' },
+    },
   ];
   for (const record of records) assert.deepEqual(checkValue(watch.schema, record), [], record.kind);
   const { level: _level, ...noLevel } = records[0];
   assert.notDeepEqual(checkValue(watch.schema, noLevel), []);
   const output = { kind: 'output', level: 3, output: { id, stream: 'stdin', text: 'x' } };
   assert.notDeepEqual(checkValue(watch.schema, output), [], 'a stream other than stdout and stderr');
+  const { summary: _summary, ...unnamed } = /** @type {any} */ (records.at(-1)).result;
+  const result = { kind: 'result', level: 3, at, result: unnamed };
+  assert.notDeepEqual(checkValue(watch.schema, result), [], 'a result that does not name its call by tool and summary');
 });
 
 for (const [flags, shows] of /** @type {const} */ ([
