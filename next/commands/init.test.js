@@ -14,7 +14,6 @@ import fs, {
   readdirSync,
   renameSync,
   rmSync,
-  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -26,7 +25,7 @@ import { parse } from 'yaml';
 import { checkValue } from '../config/check.js';
 import { _hooks } from '../lib/atomic-write.js';
 import { initRepo } from '../test/helpers/git.js';
-import { serve, tree as treeOf, writeSeed } from '../test/helpers/seed-fixture.js';
+import { modeOf, serve, tree as treeOf, writeSeed, writtenBy } from '../test/helpers/seed-fixture.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { INIT_RECORD_SCHEMA, init } from './init.js';
@@ -132,9 +131,6 @@ test('bl-init copies every listed file of the seed, dot files included, and prin
   assert.equal(existsSync(join(dir, 'seed.yaml')), false);
 });
 
-/** The mode bits of the file at `path`. */
-const modeOf = (/** @type {string} */ path) => statSync(path).mode & 0o7777;
-
 test('a file that exists keeps its text and is not printed, and a second run writes nothing, names bl-reseed and exits 1', async () => {
   const { base, registry } = setup();
   const dir = join(base, 'backlog');
@@ -164,21 +160,7 @@ test('bl-init writes every seed file to .seed-base/ under its seed path, read-on
   const dir = join(base, 'backlog');
   mkdirSync(join(dir, 'config'), { recursive: true });
   writeFileSync(join(dir, 'config', 'b.yaml'), 'mine\n');
-  /** The basename of each file that a write renames or links into place, in order. */
-  const written = [];
-  _hooks.beforeRename = (tmp) =>
-    written.push(
-      tmp
-        .split('/')
-        .at(-1)
-        .replace(/\.\d+\.\w+\.tmp$/, ''),
-    );
-  let result;
-  try {
-    result = await run(['small', dir], registry);
-  } finally {
-    _hooks.beforeRename = null;
-  }
+  const { result, written } = await writtenBy(() => run(['small', dir], registry));
   assert.equal(result.code, 0, result.stderr);
   assert.ok(!result.records.some(({ path }) => path.startsWith(SEED_BASE)), JSON.stringify(result.records));
   const seedBase = join(dir, SEED_BASE);

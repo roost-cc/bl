@@ -1,12 +1,14 @@
 /**
  * Fixture seeds for the tests of `commands/seed-files.js` and `commands/init.js`: a seed directory
- * on the disk, a local HTTP server over a seed root, and the files of a directory tree.
+ * on the disk, a local HTTP server over a seed root, the files of a directory tree, the mode of a
+ * file, and the names of the files that a call writes.
  */
 
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { createServer } from 'http';
-import { dirname, join, relative } from 'path';
+import { basename, dirname, join, relative } from 'path';
 import { stringify } from 'yaml';
+import { _hooks } from '../../lib/atomic-write.js';
 
 /**
  * Write a seed at `dir`: each file of `files` (path → text), and a `seed.yaml` that lists them,
@@ -68,4 +70,28 @@ export function tree(dir, skip = []) {
       return /** @type {[string, string]} */ ([relative(dir, path), readFileSync(path, 'utf8')]);
     })
     .sort(([a], [b]) => (a < b ? -1 : 1));
+}
+
+/**
+ * The mode bits of the file at `path`.
+ * @param {string} path
+ */
+export const modeOf = (path) => statSync(path).mode & 0o7777;
+
+/**
+ * Run `fn`, and give what it returns and the base name of each file that `atomicWriteFile` renames
+ * or links into place meanwhile, in order. The staging file is `<name>.<pid>.<random>.tmp`.
+ * @template T
+ * @param {() => T | Promise<T>} fn
+ * @returns {Promise<{ result: T, written: string[] }>}
+ */
+export async function writtenBy(fn) {
+  /** @type {string[]} */
+  const written = [];
+  _hooks.beforeRename = (tmp) => written.push(basename(tmp).replace(/\.\d+\.\w+\.tmp$/, ''));
+  try {
+    return { result: await fn(), written };
+  } finally {
+    _hooks.beforeRename = null;
+  }
 }

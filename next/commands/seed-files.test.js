@@ -5,14 +5,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { parse } from 'yaml';
 import { checkValue } from '../config/check.js';
-import { _hooks } from '../lib/atomic-write.js';
 import { faultLines, fixture, itemStatusLines, load } from '../test/helpers/config-fixture.js';
-import { serve, tree } from '../test/helpers/seed-fixture.js';
+import { modeOf, serve, tree, writtenBy } from '../test/helpers/seed-fixture.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
   backlogPath,
@@ -88,7 +87,7 @@ test('SEED_BASE_SCHEMA requires seed, allows commit, and refuses any other key',
 const asFiles = (/** @type {Record<string, string>} */ files) =>
   new Map(Object.entries(files).map(([path, text]) => [path, Buffer.from(text)]));
 
-test('writeSeedBase writes each file with mode 0444, replaces an older .seed-base/ whole, and writes seed.yaml last', () => {
+test('writeSeedBase writes each file with mode 0444, replaces an older .seed-base/ whole, and writes seed.yaml last', async () => {
   const dir = mkTempDir('bl-seed-base-');
   const seedBase = join(dir, SEED_BASE);
   writeSeedBase(dir, asFiles({ gitignore: '.bl/\n', 'a/b.md': 'old\n', gone: 'g\n', 'deep/x/y': 'y\n', c: 'c\n' }), {
@@ -97,20 +96,9 @@ test('writeSeedBase writes each file with mode 0444, replaces an older .seed-bas
   });
   // An entry that the seed never had, and the dir `c` and file `a` take each other's place.
   writeFileSync(join(seedBase, 'stray'), 's\n');
-  /** The basename of each file that a write renames into place, in order. */
-  const written = [];
-  _hooks.beforeRename = (tmp) =>
-    written.push(
-      tmp
-        .split('/')
-        .at(-1)
-        .replace(/\.\d+\.\w+\.tmp$/, ''),
-    );
-  try {
-    writeSeedBase(dir, asFiles({ gitignore: '.bl/\n', a: 'file\n', 'c/d': 'd\n' }), { seed: 'new' });
-  } finally {
-    _hooks.beforeRename = null;
-  }
+  const { written } = await writtenBy(() =>
+    writeSeedBase(dir, asFiles({ gitignore: '.bl/\n', a: 'file\n', 'c/d': 'd\n' }), { seed: 'new' }),
+  );
   assert.deepEqual(tree(seedBase), [
     ['a', 'file\n'],
     ['c/d', 'd\n'],
@@ -118,7 +106,7 @@ test('writeSeedBase writes each file with mode 0444, replaces an older .seed-bas
     ['seed.yaml', 'seed: new\n'],
   ]);
   assert.deepEqual(readdirSync(seedBase).sort(), ['a', 'c', 'gitignore', 'seed.yaml']);
-  for (const [path] of tree(seedBase)) assert.equal(statSync(join(seedBase, path)).mode & 0o7777, 0o444, path);
+  for (const [path] of tree(seedBase)) assert.equal(modeOf(join(seedBase, path)), 0o444, path);
   assert.deepEqual(written, ['a', 'd', 'gitignore', 'seed.yaml']);
 });
 
