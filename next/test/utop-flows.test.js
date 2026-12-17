@@ -2,8 +2,9 @@
  * The uTop flows end to end (F-194, Design, "The end-to-end flow tests"; Decision A2): the real
  * `next/bin/bl-next` runs every real step on a `bl-init utop` backlog (`utopRun`), with the seed's
  * prompts and schemas, and `replay` answers each session from a committed script of
- * `next/test/flows/`. An item starts at its status by `bl force`, as an operator would, because
- * the `refine` entry is interactive.
+ * `next/test/flows/`. Most scenarios start an item at its status by `bl force`, as an operator
+ * would, because the seed's `refine` entry is interactive. Scenario 4 makes the refinement headless
+ * and starts with `bl refine`, whose session makes the feature's stories.
  */
 
 import { test } from 'node:test';
@@ -16,14 +17,17 @@ import { boxes, onOrigin } from './helpers/prepare-backlog.js';
 import { replaySessions } from './helpers/replay.js';
 import { utopRun } from './helpers/seed-backlog.js';
 
-/** The story's body: one acceptance criterion, which the implement session ticks. */
-const BODY = '## Summary\n\nuTop shows a file.\n\n## Acceptance Criteria\n\n- [ ] `utop.txt` exists.\n';
+/**
+ * The story's body: one acceptance criterion, which the implement session ticks. The refinement
+ * session of scenario 4 makes its stories with it too.
+ */
+const BODY = join(import.meta.dirname, 'flows', 'story-body.md');
 
 /**
  * A `utopRun` for the script `script`. It checks that `bl-validate` finds nothing and that no
  * `claude` or `codex` is on the `PATH`. `bl(argv, status)` runs `bl-next` and asserts its exit
  * code, 0 unless `status` says otherwise; `story(argv)` makes a story of one point in the repo
- * `utop` with the body `BODY` and the extra arguments `argv`.
+ * `utop` with the body file `BODY` and the extra arguments `argv`.
  * @param {string} script
  */
 async function utopBacklog(script) {
@@ -43,19 +47,7 @@ async function utopBacklog(script) {
     return path;
   };
   const story = (/** @type {string[]} */ argv = []) =>
-    bl([
-      'new',
-      'story',
-      '--title',
-      'A file',
-      '--points',
-      '1',
-      '--repos',
-      '[utop]',
-      '--body-file',
-      file('story.md', BODY),
-      ...argv,
-    ]);
+    bl(['new', 'story', '--title', 'A file', '--points', '1', '--repos', '[utop]', '--body-file', BODY, ...argv]);
   /** The item's `bl state` line. */
   const state = async (id = 'S-1') => (await bl(['state', id])).stdout;
   /** The text of the file `name` in the item's directory in the backlog's work tree. */
@@ -356,6 +348,17 @@ test('scenario 4: bl refine, bl approve, bl run and bl merge take a feature to d
   assert.equal(await s.state('F-1'), 'F-1: approved, idle\n');
   const start = ['refine success', 'set_refined success', 'succeed success', 'prepare success'];
   await runAndMerge(s, 'F-1', start, true);
+});
+
+test('bl refuses to start when a set_status box of the flow names a status that its type does not have', async () => {
+  const s = await utopBacklog('feature.yaml');
+  const flows = join(s.backlogDir, 'config', 'flows', 'feature.yaml');
+  const text = readFileSync(flows, 'utf8');
+  assert.ok(text.includes('story: { from: draft, to: refined }'));
+  writeFileSync(flows, text.replace('story: { from: draft, to: refined }', 'story: { from: draft, to: nowhere }'));
+  git(s.backlogDir, 'commit', '-qam', 'a status that the story does not have');
+  const r = await s.bl(['list'], 1);
+  assert.match(r.stderr, /\/flows\/feature\/steps\/set_refined.*to 'nowhere' is not a status of the type 'story'/);
 });
 
 test('scenario 5: bl run and bl merge take a batch over two attached stories to done', async () => {
