@@ -49,7 +49,8 @@
  * | `child_end`     | `run_children`                   | as `child_start`; `status`, `run_state`, `exit`,  |
  * |                 |                                  | `signal`                                          |
  *
- * The runner and `run_children` write their records through `historyRecord`.
+ * The runner writes its records through `historyRecord`, and `run_children`
+ * writes its records through `boxRecord`.
  * Each write goes through one append, which first checks the line with the
  * recorder's `check`, the reader's check; if the check or the append fails,
  * `bl` says so on stderr, writes nothing, and the caller goes on.
@@ -85,8 +86,10 @@
  *   `spawn(undefined)`.
  * - `historyRecord(record)` appends one record with `at` added. Outside
  *   `withRecorder` it writes nothing.
- * - `progress(text)` appends a `message` record of the current box. With no
- *   box it writes nothing. It prints nothing on the terminal.
+ * - `boxRecord(record)` appends `record` with the current box's `run`, `item`
+ *   and `box`. With no box it writes nothing.
+ * - `progress(text)` appends a `message` record of the current box
+ *   (`boxRecord`). It prints nothing on the terminal.
  * - `runId()` gives a new run id, from the same counter as the command ids.
  *
  * **The sweep** runs in the first write of a `withRecorder`, at most once in
@@ -256,15 +259,22 @@ export function historyRecord(record) {
 }
 
 /**
+ * Append `record` with the current box's `run`, `item` and `box`
+ * (`historyRecord`). With no box, or outside `withRecorder`, it writes
+ * nothing.
+ * @param {NewRecord} record
+ */
+export function boxRecord(record) {
+  const box = context.getStore()?.box;
+  if (box) historyRecord({ ...record, ...box });
+}
+
+/**
  * Report a progress message of the current box (F-225 D3): a `message`
- * record. With no box, or outside `withRecorder`, it writes nothing. It
- * prints nothing on the terminal.
+ * record (`boxRecord`). It prints nothing on the terminal.
  * @param {string} text
  */
-export function progress(text) {
-  const box = context.getStore()?.box;
-  if (box) historyRecord({ kind: 'message', ...box, text });
-}
+export const progress = (text) => boxRecord({ kind: 'message', text });
 
 /**
  * Record one child. Its `command_start` record is appended first, with the
@@ -300,8 +310,7 @@ export function recorded(argv, cwd, spawn) {
       bl: recorder.bl,
       cwd,
       argv: argv.map(String),
-      exit: r.error || r.signal ? null : (r.status ?? null),
-      signal: r.signal ?? null,
+      ...exitFields(r),
       ms: Math.round(performance.now() - t0),
     };
     if (items.length > 0) line.items = items;
@@ -326,6 +335,18 @@ export function recorded(argv, cwd, spawn) {
   if (result instanceof Promise) return /** @type {R} */ (result.then(finish, failed));
   return finish(result);
 }
+
+/**
+ * How a child process ended, as a history record holds it: `exit`, the status,
+ * is null when the child could not start or a signal ended it; `signal` is the
+ * signal, or null. A command's end line and a `child_end` record use it.
+ * @param {{ status?: number | null, signal?: string | null, error?: Error }} result  a spawn's result
+ * @returns {{ exit: number | null, signal: string | null }}
+ */
+export const exitFields = (result) => ({
+  exit: result.error || result.signal ? null : (result.status ?? null),
+  signal: result.signal ?? null,
+});
 
 /**
  * Make the history ready for a write at `now` (ms since the epoch): check

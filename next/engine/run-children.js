@@ -25,6 +25,14 @@
  *      commits move the backlog's reflog, so most changes wake it through
  *      `reflog`. Then it goes back to 1.
  *
+ * The command history holds a `child_start` record of the box before each
+ * child's process starts, and a `child_end` record once the process has
+ * ended, also when it could not start or the step stopped it (F-225 D7,
+ * Decision A4). `child_end` holds the child's status and run state as the
+ * backlog has them then (`engineRecord`), and how the process ended. The
+ * `bl-child` command runs outside the box (`outsideBox`), so the parent's
+ * watch shows no line of it; `bl watch <child>` shows the child's own run.
+ *
  * A child process suspends at a gate or a wait box and keeps its item lock, so
  * the child counts as running, and the parent stays `active` (Decision A2).
  *
@@ -44,9 +52,10 @@
  */
 
 import { exitStatus, gitOut } from '../lib/child.js';
+import { boxRecord, exitFields, outsideBox } from '../lib/command-history.js';
 import { itemHolder } from '../lib/lock.js';
 import { runScopedChild } from '../lib/process-scope.js';
-import { info } from '../lib/stderr.js';
+import { info, warn } from '../lib/stderr.js';
 import { statusesOf } from '../store/items.js';
 import { recordReader } from '../store/record.js';
 import { childStates, pickOrder } from './children.js';
@@ -115,6 +124,26 @@ function stuckNote(step, stuck) {
 }
 
 /**
+ * Write the `child_end` record of the child `id`, whose process ended with `result` (F-225
+ * Decision A4): its status and run state as the backlog has them now (`engineRecord`), and how the
+ * process ended. If the backlog cannot be read, stderr says so and the step goes on without the
+ * record (F-225 D13).
+ * @param {StepContext} step
+ * @param {string} id
+ * @param {{ status?: number|null, signal?: string|null, error?: Error }} result
+ */
+function childEnd(step, id, result) {
+  let now;
+  try {
+    now = engineRecord(step, recordReader(step)(id));
+  } catch (e) {
+    warn(`the command history has no child_end record for ${id}: ${/** @type {Error} */ (e).message}`);
+    return;
+  }
+  boxRecord({ kind: 'child_end', child: id, status: now.status, run_state: now.run, ...exitFields(result) });
+}
+
+/**
  * Run the children of the parent `step.id` (the loop of the file header).
  * @param {StepContext} step
  * @param {RunChildren} args
@@ -131,17 +160,23 @@ async function runChildren(step, { type, entry, until, parallel, pick }) {
   const startChild = (/** @type {string} */ id) => {
     const argv = [step.childProgram, step.id, entry, id];
     const opts = { env, stdio: /** @type {const} */ (['ignore', 'ignore', 'inherit']), signal: stop.signal };
-    /** @param {string} how */
-    const markEnded = (how) => {
+    /**
+     * @param {string} how
+     * @param {{ status?: number|null, signal?: string|null, error?: Error }} result
+     */
+    const markEnded = (how, result) => {
       alive.delete(id);
       ended.set(id, how);
+      childEnd(step, id, result);
     };
-    const done = runScopedChild(process.execPath, argv, opts, id).then(
+    boxRecord({ kind: 'child_start', child: id });
+    // The child's lines are in its own watch: the bl-child command names no box (F-225 Decision A4).
+    const done = outsideBox(() => runScopedChild(process.execPath, argv, opts, id)).then(
       ({ result, unit, stop: scope }) => {
         if (!scope.ok) info(`${id}: could not stop what bl-child left in ${unit}.scope: ${scope.output}`);
-        markEnded(`its bl-child process exited ${exitStatus(result)}`);
+        markEnded(`its bl-child process exited ${exitStatus(result)}`, result);
       },
-      (/** @type {Error} */ error) => markEnded(`its bl-child process failed: ${error.message}`),
+      (/** @type {Error} */ error) => markEnded(`its bl-child process failed: ${error.message}`, { error }),
     );
     alive.set(id, done);
   };
