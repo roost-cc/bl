@@ -1,31 +1,42 @@
 /**
- * `watchItem` (F-157 D5): the box record of each session that `state.json`
- * names, the session's events from a fake `claude` transcript or a fake
- * `codex` session's event file, the end when no
- * process holds the item, and a follow that throws. The test holds the item
- * lock or the session lock as another process would (`holdLock`), and writes
- * `state.json` and the transcripts while the watch polls.
+ * `watchItem` (F-157 D5; F-225 D10, D11, D13, Decisions A5 and A8): the box
+ * record of each session that `state.json` names, the session's events from a
+ * fake `claude` transcript or a fake `codex` session's event file, the end
+ * when no process holds the item, and a follow that throws. Then the run's
+ * records in the command history: its boxes, commands and messages, the start
+ * rule, `held`, a run across midnight, a killed holder and a torn line, and a
+ * real run of the runner. The test holds the item lock or the session lock as
+ * another process would (`holdLock`), and writes `state.json`, the
+ * transcripts and the day files of the history while the watch polls.
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { appendFileSync, mkdirSync } from 'fs';
+import { join } from 'path';
+import { runChild } from '../lib/child.js';
+import { holderOf } from '../lib/kernel-lock.js';
+import { progress, withRecorder } from '../lib/command-history.js';
 import { itemLockPath, sessionLockPath } from '../lib/lock.js';
 import { FOLLOW_LAST } from '../lib/follow.js';
+import { historyLineFaults } from '../store/history.js';
 import { storeWrite } from '../store/write.js';
-import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { createItems, definedSteps, engineBacklog } from '../test/helpers/engine-backlog.js';
+import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { codexSessionEnded, sayInTranscript, withoutAt } from '../test/helpers/follow.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
-import { watchItem } from './watch.js';
+import { runFlow } from './runner.js';
+import { commandLine, took, watchItem } from './watch.js';
 
 const POLL_MS = 20;
 
 /** A backlog with one draft story and a `claude` profile `worker` whose config dir is a temporary one. */
-async function watchBacklog() {
+async function watchBacklog(flows = {}) {
   const env = { CLAUDE_CONFIG_DIR: mkTempDir('bl-watch-claude-') };
-  const ctx = engineBacklog({}, undefined, undefined, {
+  const ctx = engineBacklog(flows, undefined, undefined, {
     'config/agents.yaml': `worker: { adapter: claude, env: ${JSON.stringify(env)} }\n`,
   });
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
@@ -33,7 +44,7 @@ async function watchBacklog() {
   const say = (/** @type {string} */ session, /** @type {string[]} */ texts) =>
     sayInTranscript(env, ctx.backlogDir, session, texts);
   /** Write the run state `run` of the story, with the session `session` of the profile `profile`. */
-  const setState = (/** @type {string} */ run, /** @type {string|null} */ session, profile = 'worker') => {
+  const setState = (/** @type {string} */ run, /** @type {string|null} */ session = null, profile = 'worker') => {
     const box = run.slice(run.indexOf(': ') + 2);
     const extra = session === null ? {} : { session: { box, profile, id: session } };
     return storeWrite(ctx, { message: 'chore: state' }, (w) => w.state(id, { status: 'draft', run, ...extra }));
@@ -45,20 +56,31 @@ async function watchBacklog() {
 function watching(
   /** @type {any} */ ctx,
   /** @type {string} */ id,
-  /** @type {{ fromStart?: boolean }} */ options = {},
+  /** @type {{ fromStart?: boolean, pollMs?: number }} */ options = {},
 ) {
   /** @type {any[]} */
   const seen = [];
   const done = (async () => {
-    for await (const record of watchItem(ctx, id, { ...options, pollMs: POLL_MS })) seen.push(...withoutAt([record]));
+    for await (const record of watchItem(ctx, id, { pollMs: POLL_MS, ...options })) seen.push(...withoutAt([record]));
   })();
   const until = (/** @type {number} */ n) => waitUntil(() => (seen.length >= n ? true : undefined), `${n} records`);
   return { seen, done, until };
 }
 
+/** Let the watch poll a few times. */
+const polls = (n = 5) => new Promise((resolve) => setTimeout(resolve, POLL_MS * n));
+
 const texts = (/** @type {string} */ prefix, /** @type {number} */ n) =>
   Array.from({ length: n }, (_, i) => `${prefix} ${i + 1}`);
-const said = (/** @type {string[]} */ list) => list.map((text) => ({ kind: 'text', text }));
+const said = (/** @type {string[]} */ list) => list.map((text) => ({ kind: 'text', level: 2, text }));
+const boxOf = (/** @type {string} */ box, /** @type {string} */ session, profile = 'worker') => ({
+  kind: 'box',
+  level: 2,
+  box,
+  profile,
+  session,
+});
+const ended = (/** @type {string} */ run) => ({ kind: 'end', level: 1, run });
 
 test('a held item gives a box record per session, the last FOLLOW_LAST events of the first, every event of a later one, and the end', async () => {
   const { ctx, id, say, setState } = await watchBacklog();
@@ -81,16 +103,16 @@ test('a held item gives a box record per session, the last FOLLOW_LAST events of
   }
   await watch.done;
   assert.deepEqual(watch.seen, [
-    { kind: 'box', box: 'refine', profile: 'worker', session: 'sess-1' },
+    boxOf('refine', 'sess-1'),
     ...said(first.slice(-FOLLOW_LAST)),
     ...said(['one more']),
-    { kind: 'box', box: 'refine', profile: 'worker', session: 'sess-2' },
+    boxOf('refine', 'sess-2'),
     ...said(['two 1', 'two 2', 'two 3']),
-    { kind: 'end', run: 'interrupted: refine' },
+    ended('interrupted: refine'),
   ]);
 });
 
-test('--from-start gives the first session from its start', async () => {
+test('--from-start gives the first session from its start; a watch that starts while the run waits gives held first', async () => {
   const { ctx, id, say, setState } = await watchBacklog();
   const first = texts('one', FOLLOW_LAST + 5);
   say('sess-1', first);
@@ -98,15 +120,16 @@ test('--from-start gives the first session from its start', async () => {
   const lock = holdLock(sessionLockPath(ctx.backlogDir, id));
   const watch = watching(ctx, id, { fromStart: true });
   try {
-    await watch.until(1 + first.length);
+    await watch.until(2 + first.length);
   } finally {
     lock.release();
   }
   await watch.done;
   assert.deepEqual(watch.seen, [
-    { kind: 'box', box: 'refine', profile: 'worker', session: 'sess-1' },
+    { kind: 'held', level: 1, held: 'waiting: refine' },
+    boxOf('refine', 'sess-1'),
     ...said(first),
-    { kind: 'end', run: 'waiting: refine' },
+    ended('waiting: refine'),
   ]);
 });
 
@@ -115,7 +138,7 @@ test('an item that no process holds at the start gives only the end record', asy
   say('sess-1', ['one']);
   await setState('waiting: refine', 'sess-1');
   const records = await Array.fromAsync(watchItem(ctx, id, { pollMs: POLL_MS }));
-  assert.deepEqual(records, [{ kind: 'end', run: 'waiting: refine' }]);
+  assert.deepEqual(records, [ended('waiting: refine')]);
 });
 
 test('a session that starts and ends between two polls is still given, before the end', async () => {
@@ -123,24 +146,18 @@ test('a session that starts and ends between two polls is still given, before th
   const lock = holdLock(itemLockPath(ctx.backlogDir, id));
   const watch = watching(ctx, id);
   try {
-    // Two polls with no session.
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS * 3));
+    await polls(3);
     say('sess-1', ['quick']);
     await setState('active: refine', 'sess-1');
   } finally {
     lock.release();
   }
   await watch.done;
-  assert.deepEqual(watch.seen, [
-    { kind: 'box', box: 'refine', profile: 'worker', session: 'sess-1' },
-    ...said(['quick']),
-    { kind: 'end', run: 'interrupted: refine' },
-  ]);
+  assert.deepEqual(watch.seen, [boxOf('refine', 'sess-1'), ...said(['quick']), ended('interrupted: refine')]);
 });
 
 test('watchItem stops the follow when state.json clears the session, and follows a later session from its start (F-157 review 1)', async () => {
   const { ctx, id, say, setState } = await watchBacklog();
-  const polls = () => new Promise((resolve) => setTimeout(resolve, POLL_MS * 5));
   say('sess-1', ['before']);
   await setState('active: refine', 'sess-1');
   const lock = holdLock(itemLockPath(ctx.backlogDir, id));
@@ -165,13 +182,13 @@ test('watchItem stops the follow when state.json clears the session, and follows
   }
   await watch.done;
   assert.deepEqual(watch.seen, [
-    { kind: 'box', box: 'refine', profile: 'worker', session: 'sess-1' },
+    boxOf('refine', 'sess-1'),
     ...said(['before']),
-    { kind: 'box', box: 'implement', profile: 'worker', session: 'sess-2' },
+    boxOf('implement', 'sess-2'),
     ...said(['two 1']),
-    { kind: 'box', box: 'review', profile: 'worker', session: 'sess-3' },
+    boxOf('review', 'sess-3'),
     ...said(['three 1']),
-    { kind: 'end', run: 'interrupted: review' },
+    ended('interrupted: review'),
   ]);
 });
 
@@ -203,11 +220,11 @@ for (const [name, exit] of /** @type {const} */ ([
     }
     await watch.done;
     assert.deepEqual(watch.seen, [
-      { kind: 'box', box: 'refine', profile: 'worker', session: 'thread-1' },
+      boxOf('refine', 'thread-1'),
       ...said(['one 1', 'one 2']),
-      { kind: 'box', box: 'implement', profile: 'worker', session: 'thread-2' },
+      boxOf('implement', 'thread-2'),
       ...said(['two 1']),
-      { kind: 'end', run: 'interrupted: implement' },
+      ended('interrupted: implement'),
     ]);
   });
 }
@@ -228,10 +245,10 @@ test('a follow that throws gives one warning line, and the watch goes on to the 
     }
     await watch.done;
     assert.deepEqual(watch.seen, [
-      { kind: 'box', box: 'refine', profile: 'gone', session: 'sess-0' },
-      { kind: 'box', box: 'refine', profile: 'worker', session: 'sess-1' },
+      boxOf('refine', 'sess-0', 'gone'),
+      boxOf('refine', 'sess-1'),
       ...said(['after']),
-      { kind: 'end', run: 'interrupted: refine' },
+      ended('interrupted: refine'),
     ]);
   });
   assert.deepEqual(chunks, [
@@ -242,4 +259,365 @@ test('a follow that throws gives one warning line, and the watch goes on to the 
 test('an item the backlog does not have is an error', async () => {
   const { ctx } = await watchBacklog();
   await assert.rejects(Array.fromAsync(watchItem(ctx, 'S-99')), { message: 'there is no item S-99 in the backlog' });
+});
+
+// ---- the run's records in the command history (F-225 D10, D11, D13, Decisions A5 and A8) ----
+
+const DAY = '2026-12-16';
+const NEXT_DAY = '2026-12-17';
+
+/**
+ * Write history records for the item `item`, as the runner and the recorder write them, into the
+ * day files of `backlogDir`. Each builder gives a record of the run `run`; `append(day, ...lines)`
+ * appends records, or raw text for a torn line, to the day file `day`.
+ * @param {string} backlogDir
+ * @param {string} item
+ */
+function history(backlogDir, item) {
+  let n = 0;
+  /** A new command id, in the form of the recorder's. */
+  const nextId = () => `${DAY}T10:00:${String(n).padStart(2, '0')}.000Z-4242-${String(n++).padStart(2, '0')}`;
+  const at = `${DAY}T10:00:00.000Z`;
+  return {
+    /** @param {string} day @param {...(object|string)} lines */
+    append: (day, ...lines) => {
+      const dir = join(backlogDir, '.bl', 'history');
+      mkdirSync(dir, { recursive: true });
+      const text = lines.map((line) => (typeof line === 'string' ? line : `${JSON.stringify(line)}\n`)).join('');
+      appendFileSync(join(dir, `${day}.jsonl`), text);
+    },
+    runStart: (/** @type {string} */ run, other = item) => ({ kind: 'run_start', at, run, item: other }),
+    boxStart: (/** @type {string} */ run, /** @type {string} */ box, other = item) => ({
+      kind: 'box_start',
+      at,
+      run,
+      item: other,
+      box,
+    }),
+    boxEnd: (/** @type {string} */ run, /** @type {string} */ box, outcome = 'success', ms = 1500) => ({
+      kind: 'box_end',
+      at,
+      run,
+      item,
+      box,
+      outcome,
+      ms,
+    }),
+    message: (/** @type {string} */ run, /** @type {string} */ box, /** @type {string} */ text) => ({
+      kind: 'message',
+      at,
+      run,
+      item,
+      box,
+      text,
+    }),
+    /** A command start, with the box `{ run, item, box }` or none, and its end line. */
+    command: (/** @type {string[]} */ argv, /** @type {{ run: string, item?: string, box: string }|null} */ box) => {
+      const id = nextId();
+      return {
+        id,
+        start: { kind: 'command_start', at: id.slice(0, 24), id, cwd: '/w', argv, ...(box && { item, ...box }) },
+        end: (exit = 0, ms = 2000) => ({ id, bl: ['bl', 'run'], cwd: '/w', argv, exit, signal: null, ms }),
+      };
+    },
+  };
+}
+
+const RUN_1 = `${DAY}T09:00:00.000Z-4242-00`;
+const RUN_2 = `${DAY}T09:30:00.000Z-4242-00`;
+
+/** The watch records of a command and its end, as the history above writes them. */
+const started = (/** @type {{ id: string, start: any }} */ c) => ({
+  kind: 'command_start',
+  level: 2,
+  command: commandLine(c.start.argv),
+  id: c.id,
+  cwd: '/w',
+});
+const exited = (/** @type {{ id: string, start: any }} */ c, exit = 0, ms = 2000) => ({
+  kind: 'command_end',
+  level: 2,
+  exited: `exit ${exit}`,
+  id: c.id,
+  command_line: commandLine(c.start.argv),
+  exit,
+  signal: null,
+  ms,
+  took: took(ms),
+});
+const entered = (/** @type {string} */ box) => ({ kind: 'box_start', level: 1, entered: box });
+const left = (/** @type {string} */ box, outcome = 'success', ms = 1500) => ({
+  kind: 'box_end',
+  level: 1,
+  left: box,
+  outcome,
+  ms,
+  took: took(ms),
+});
+const reported = (/** @type {string} */ message) => ({ kind: 'message', level: 2, message });
+
+test('took and commandLine word a wall time and a recorded command', () => {
+  assert.deepEqual([400, 12_340, 291_000, 3_723_000].map(took), ['0.4s', '12.3s', '4m 51s', '1h 2m 3s']);
+  assert.equal(commandLine(['sh', '-c', 'npm test && echo ok']), 'npm test && echo ok');
+  assert.equal(commandLine(['git', 'commit', '-m', "it's done"]), `git commit -m 'it'\\''s done'`);
+});
+
+test("the watch gives the boxes, commands and messages of the run as they are written; a box shorter than one poll is given; a command with no box, or of another item's box, is not", async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  await setState('active: build');
+  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  h.append(DAY, h.runStart(RUN_1));
+  const watch = watching(ctx, id, { pollMs: 200 });
+  const inBuild = { run: RUN_1, box: 'build' };
+  const push = h.command(['git', 'push', 'origin', 'main'], inBuild);
+  const bookkeeping = h.command(['git', 'commit', '-q'], null);
+  const others = h.command(['make'], { run: RUN_1, item: 'S-9', box: 'build' });
+  try {
+    await polls(3);
+    h.append(DAY, h.boxStart(RUN_1, 'build'), push.start, bookkeeping.start, others.start);
+    await watch.until(2);
+    h.append(DAY, bookkeeping.end(), others.end(), h.message(RUN_1, 'build', 'bl: pushed'), push.end(1));
+    await watch.until(4);
+    // A whole box between two polls of 200 ms.
+    h.append(DAY, h.boxEnd(RUN_1, 'build', 'failure'), h.boxStart(RUN_1, 'fix'), h.boxEnd(RUN_1, 'fix', 'success', 30));
+    await watch.until(7);
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  assert.deepEqual(watch.seen, [
+    entered('build'),
+    started(push),
+    reported('bl: pushed'),
+    exited(push, 1),
+    left('build', 'failure'),
+    entered('fix'),
+    left('fix', 'success', 30),
+    ended('interrupted: build'),
+  ]);
+});
+
+test('a watch that starts in the middle of a box gives that box so far, then live records; --from-start gives the current run from its first box and nothing of an earlier run', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  const earlier = h.command(['make', 'old'], { run: RUN_1, box: 'build' });
+  const before = h.command(['make', 'one'], { run: RUN_2, box: 'build' });
+  const running = h.command(['make', 'two'], { run: RUN_2, box: 'test' });
+  h.append(
+    DAY,
+    h.runStart(RUN_1),
+    h.boxStart(RUN_1, 'build'),
+    earlier.start,
+    earlier.end(),
+    h.boxEnd(RUN_1, 'build'),
+    h.runStart(RUN_2),
+    h.boxStart(RUN_2, 'build'),
+    before.start,
+    before.end(),
+    h.boxEnd(RUN_2, 'build'),
+    h.boxStart(RUN_2, 'test'),
+    h.message(RUN_2, 'test', 'testing'),
+    running.start,
+  );
+  await setState('active: test');
+  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const current = watching(ctx, id);
+  const fromStart = watching(ctx, id, { fromStart: true });
+  try {
+    await current.until(3);
+    await fromStart.until(7);
+    h.append(DAY, running.end(), h.boxEnd(RUN_2, 'test'));
+    await current.until(5);
+    await fromStart.until(9);
+  } finally {
+    lock.release();
+  }
+  await Promise.all([current.done, fromStart.done]);
+  const tail = [entered('test'), reported('testing'), started(running), exited(running), left('test')];
+  assert.deepEqual(current.seen, [...tail, ended('interrupted: test')]);
+  assert.deepEqual(fromStart.seen, [
+    entered('build'),
+    started(before),
+    exited(before),
+    left('build'),
+    ...tail,
+    ended('interrupted: test'),
+  ]);
+});
+
+test('a watch that starts between two boxes gives only what comes later', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'build'), h.boxEnd(RUN_1, 'build'));
+  await setState('active: test');
+  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const watch = watching(ctx, id);
+  try {
+    await polls(3);
+    h.append(DAY, h.boxStart(RUN_1, 'test'));
+    await watch.until(1);
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  assert.deepEqual(watch.seen, [entered('test'), ended('interrupted: test')]);
+});
+
+for (const [name, held] of [
+  ['a wait box', 'waiting: wait_merge'],
+  ['a status gate', 'gated: done'],
+  ['a step gate', 'gated before: merge'],
+]) {
+  test(`at ${name}, the watch gives one held record after the box_end before it, and none again while the run state stays`, async () => {
+    const { ctx, id, setState } = await watchBacklog();
+    const h = history(ctx.backlogDir, id);
+    h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'close'));
+    await setState('active: close');
+    const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+    const watch = watching(ctx, id);
+    try {
+      await watch.until(1);
+      // The run state is held before the box_end is written: the held record waits for it.
+      await setState(held);
+      await polls();
+      assert.deepEqual(watch.seen, [entered('close')]);
+      h.append(DAY, h.boxEnd(RUN_1, 'close'));
+      await watch.until(3);
+      await polls();
+    } finally {
+      lock.release();
+    }
+    await watch.done;
+    assert.deepEqual(watch.seen, [entered('close'), left('close'), { kind: 'held', level: 1, held }, ended(held)]);
+  });
+}
+
+test('a run that crosses midnight UTC gives the end of a command that started the day before, and the boxes of the new day', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  const push = h.command(['git', 'push'], { run: RUN_1, box: 'merge' });
+  h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'merge'), push.start);
+  await setState('active: merge');
+  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const watch = watching(ctx, id);
+  try {
+    await watch.until(2);
+    h.append(NEXT_DAY, h.message(RUN_1, 'merge', 'bl: pushed'));
+    await watch.until(3);
+    // The end line goes to the file of the command's start day.
+    h.append(DAY, push.end());
+    await watch.until(4);
+    h.append(NEXT_DAY, h.boxEnd(RUN_1, 'merge'));
+    await watch.until(5);
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  assert.deepEqual(watch.seen, [
+    entered('merge'),
+    started(push),
+    reported('bl: pushed'),
+    exited(push),
+    left('merge'),
+    ended('interrupted: merge'),
+  ]);
+});
+
+test('when the holder is killed in the middle of a command, the watch ends with interrupted: <box>', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  const push = h.command(['git', 'push'], { run: RUN_1, box: 'merge' });
+  h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'merge'), push.start);
+  await setState('active: merge');
+  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const watch = watching(ctx, id);
+  try {
+    await watch.until(2);
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  assert.deepEqual(watch.seen, [entered('merge'), started(push), ended('interrupted: merge')]);
+});
+
+test('a history line that does not parse is left out, and stderr says how many lines were left out', async () => {
+  const { ctx, id, setState } = await watchBacklog();
+  const h = history(ctx.backlogDir, id);
+  h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'build'));
+  await setState('active: build');
+  const lock = holdLock(itemLockPath(ctx.backlogDir, id));
+  const { chunks } = await stderrOfAsync(async () => {
+    const watch = watching(ctx, id);
+    try {
+      await watch.until(1);
+      // A torn append: the record appended after it joins it, and is lost too.
+      h.append(DAY, '{"kind":"message","at', h.message(RUN_1, 'build', 'lost'), 'not json\n');
+      h.append(DAY, h.message(RUN_1, 'build', 'kept'));
+      await watch.until(2);
+    } finally {
+      lock.release();
+    }
+    await watch.done;
+    assert.deepEqual(watch.seen, [entered('build'), reported('kept'), ended('interrupted: build')]);
+  });
+  const path = join(ctx.backlogDir, '.bl', 'history', `${DAY}.jsonl`);
+  assert.deepEqual(chunks, [`bl: ${path}: skipped 2 lines that are not JSON\n`]);
+});
+
+test('for a run of the runner with a code step and an agent step, the watch gives box_start, command_start, command_end, message, box_end and the session records, in order', async () => {
+  const env = { CLAUDE_CONFIG_DIR: mkTempDir('bl-watch-claude-') };
+  const ctx = engineBacklog({ 'defined-steps.yaml': definedSteps() }, undefined, undefined, {
+    'config/agents.yaml': `worker: { adapter: claude, env: ${JSON.stringify(env)} }\n`,
+  });
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'refined', run: 'idle' } }]);
+  /** @type {ReturnType<typeof watching> | null} */
+  let watch = null;
+  const steps = /** @type {Record<string, (step: any) => Promise<string>>} */ ({
+    // A code step: one command of the box, and a progress message.
+    prepare: async () => {
+      runChild('true', [], { cwd: ctx.backlogDir });
+      progress('prepared the worktree');
+      return 'success';
+    },
+    // An agent step: the session that state.json names, whose message the watch gives before the box ends.
+    implement: async (step) => {
+      await step.session({ profile: 'worker', id: 'sess-1' });
+      sayInTranscript(env, ctx.backlogDir, 'sess-1', ['working']);
+      await waitUntil(() => (watch?.seen.some((r) => r.text === 'working') ? true : undefined), 'the message');
+      return 'success';
+    },
+  });
+  const catalogue = Object.fromEntries(
+    Object.entries(UTOP_STEPS).map(([name, step]) => [
+      name,
+      { ...step, run: async (/** @type {any} */ c) => (steps[c.box] ? steps[c.box](c) : 'success') },
+    ]),
+  );
+  const run = withRecorder(
+    { backlogDir: ctx.backlogDir, keepDays: 14, bl: ['bl', 'run'], check: historyLineFaults },
+    () => runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue }),
+  );
+  await waitUntil(() => (holderOf(itemLockPath(ctx.backlogDir, id)) !== null ? true : undefined), 'the item lock');
+  watch = watching(ctx, id, { fromStart: true });
+  await run;
+  await watch.done;
+  const seen = watch.seen.map(({ id: _id, cwd: _cwd, ms: _ms, took: _took, ...rest }) => rest);
+  const prepare = seen.slice(0, 5);
+  assert.deepEqual(prepare, [
+    entered('prepare'),
+    { kind: 'command_start', level: 2, command: 'true' },
+    { kind: 'command_end', level: 2, exited: 'exit 0', command_line: 'true', exit: 0, signal: null },
+    reported('prepared the worktree'),
+    { kind: 'box_end', level: 1, left: 'prepare', outcome: 'success' },
+  ]);
+  assert.deepEqual(seen.slice(5, 9), [
+    entered('implement'),
+    boxOf('implement', 'sess-1'),
+    ...said(['working']),
+    { kind: 'box_end', level: 1, left: 'implement', outcome: 'success' },
+  ]);
+  // Every later box gives its start and its end, and no bookkeeping command shows.
+  assert.ok(seen.slice(9, -1).every(({ kind }) => kind === 'box_start' || kind === 'box_end'));
+  assert.deepEqual(seen.at(-1), ended('idle'));
 });
