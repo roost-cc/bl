@@ -38,7 +38,6 @@ export const MAIN_SYNC_LOCK = 'bl-main-sync.lock';
  */
 export const MAIN_REFSPEC = '+refs/heads/main:refs/remotes/origin/main';
 const LOCK_TIMEOUT_MS = 120_000;
-const LOCK_POLL_MS = 200;
 
 /**
  * @typedef {object} MainSyncResult
@@ -67,7 +66,6 @@ const LOCK_POLL_MS = 200;
  *   `main` is still fetched explicitly afterwards (`--prune` only prunes what
  *   the given refspecs cover, so the two cannot be one fetch).
  * @property {number} [lockTimeoutMs=120000] how long to wait for the lock.
- * @property {number} [pollMs=200] how often to retry the lock while held.
  */
 
 // SIGINT or SIGTERM that ends one of these git children ends `bl`
@@ -166,16 +164,16 @@ export async function syncMain(repoPath, opts = {}) {
  * @template T
  * @param {string} repoPath
  * @param {() => T} fn
- * @param {{ lockTimeoutMs?: number, pollMs?: number }} [opts]
+ * @param {{ lockTimeoutMs?: number }} [opts]
  * @returns {Promise<T | { state: "lock-timeout", holder: number|string, lockPath: string }>}
  */
 export async function withMainSyncLock(repoPath, fn, opts = {}) {
-  const { lockTimeoutMs = LOCK_TIMEOUT_MS, pollMs = LOCK_POLL_MS } = opts;
+  const { lockTimeoutMs = LOCK_TIMEOUT_MS } = opts;
   const lockPath = mainSyncLockPath(repoPath);
   const take = () => tryLockOnce(lockPath, `bl main sync ${repoPath}`);
   let handle;
   try {
-    ({ taken: handle } = await awaitLock(lockPath, take, { deadlineMs: lockTimeoutMs, pollMs, announce: info }));
+    ({ taken: handle } = await awaitLock(lockPath, take, { deadlineMs: lockTimeoutMs, announce: info }));
   } catch (e) {
     if (!(e instanceof LockWaitTimeout)) throw e;
     return { state: 'lock-timeout', holder: e.holder, lockPath };

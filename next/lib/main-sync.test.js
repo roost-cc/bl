@@ -230,7 +230,7 @@ test('a lock held by a live process → lock-timeout, nothing synced', async () 
     advanceOrigin(root, origin);
     const before = git(repo, 'rev-parse', 'main');
     const started = Date.now();
-    const r = await syncMain(repo, { lockTimeoutMs: 300, pollMs: 50 });
+    const r = await syncMain(repo, { lockTimeoutMs: 300 });
     assert.equal(r.state, 'lock-timeout');
     assert.equal(r.holder, process.pid);
     assert.equal(r.lockPath, lockPath);
@@ -244,15 +244,15 @@ test('a lock held by a live process → lock-timeout, nothing synced', async () 
 });
 
 // From `test/unit/lock-wait.test.js`, "every lock wait with a live holder
-// gives up near its deadline, not after a full poll": the main-sync row.
-test('withMainSyncLock with a live holder gives up near its deadline, not after a full poll', async () => {
+// gives up near its deadline": the main-sync row.
+test('withMainSyncLock with a live holder gives up near its deadline', async () => {
   const repo = mkTempDir('bl-lock-wait-');
   git(repo, 'init', '-q', '-b', 'main');
   const lockPath = mainSyncLockPath(repo);
   const holder = holdLock(lockPath);
   try {
     const start = Date.now();
-    const r = await withMainSyncLock(repo, () => 'ran', { lockTimeoutMs: 100, pollMs: 2000 });
+    const r = await withMainSyncLock(repo, () => 'ran', { lockTimeoutMs: 100 });
     assert.equal(r.state, 'lock-timeout');
     const ms = Date.now() - start;
     assert.ok(ms < 1000, `took ${ms} ms`);
@@ -284,7 +284,7 @@ test('withMainSyncLock announces the wait once over several polls', async () => 
   // A live holder that ends about 6 polls after the announcement, which frees its lock.
   const holder = await holdLockInChild(lockPath);
   try {
-    const run = lockInChild(repo, { pollMs: 50 });
+    const run = lockInChild(repo, {});
     await untilStderrHas(run, waitingForLock(lockPath, holder.pid));
     await delay(300);
     await holder.kill();
@@ -303,7 +303,7 @@ test('withMainSyncLock announces a wait that times out once, at once or after se
   const lockPath = mainSyncLockPath(repo);
   const holder = holdLock(lockPath);
   try {
-    for (const opts of [{ lockTimeoutMs: 0 }, { lockTimeoutMs: 300, pollMs: 50 }]) {
+    for (const opts of [{ lockTimeoutMs: 0 }, { lockTimeoutMs: 300 }]) {
       const r = await lockInChild(repo, opts).closed;
       assert.equal(r.status, 0, r.stderr);
       assert.equal(JSON.parse(r.stdout).state, 'lock-timeout', JSON.stringify(opts));

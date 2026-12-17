@@ -19,6 +19,7 @@ import {
   sessionLockPath,
   withLock,
 } from './lock.js';
+import { FILE_LOCK_POLL_MS } from './lock-wait.js';
 import { holdLock, holdLockInChild } from '../test/helpers/hold-lock.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
@@ -103,7 +104,6 @@ test('acquireLock keeps a held lock and exits after the configured timeout', asy
           await new Promise((resolve) => setTimeout(resolve, 80));
         },
         timeoutMs: 50,
-        pollMs: 2,
         error: (message) => errors.push(message),
         exit: (code) => {
           throw Object.assign(new Error(`exit ${code}`), { code });
@@ -112,7 +112,7 @@ test('acquireLock keeps a held lock and exits after the configured timeout', asy
       /exit 1/,
     );
 
-    assert.deepEqual(sleeps, [2]);
+    assert.deepEqual(sleeps, [FILE_LOCK_POLL_MS]);
     assert.equal(readFileSync(lockPath, 'utf8'), holder.content);
     // The wait is announced once (two polls, one line), then the timeout,
     // which names the holder and never tells anyone to remove the file.
@@ -186,7 +186,6 @@ test('a waiter that polls a held lock writes nothing in the backlog root', async
   try {
     await assert.rejects(
       acquireLock(dir, {
-        pollMs: 1,
         error: () => {},
         sleep: async () => {
           statuses.push(git('status', '--porcelain', '--untracked-files=all').stdout);
@@ -220,7 +219,6 @@ test('acquireLock names a holder that has not written its PID yet as unknown, an
     let polls = 0;
 
     await acquireLock(dir, {
-      pollMs: 1,
       error: (message) => errors.push(message),
       sleep: async () => {
         polls += 1;

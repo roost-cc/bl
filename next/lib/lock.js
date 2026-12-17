@@ -40,7 +40,6 @@ import { awaitLock, LOCK_WAIT_MS, LockWaitTimeout } from './lock-wait.js';
 export const LOCK_DIR = join('.bl', 'lock');
 /** The backlog lock file, backlog-relative. */
 export const LOCK_FILE = join(LOCK_DIR, 'backlog.lock');
-const LOCK_POLL_MS = 500;
 
 /**
  * Absolute `path` with the links of its longest existing ancestor resolved,
@@ -234,20 +233,13 @@ function adoptInherited(lockPath) {
  * @returns {Promise<import('./kernel-lock.js').LockHandle | undefined>}
  */
 export async function acquireLock(backlogRoot, options = {}) {
-  const {
-    sleep,
-    timeoutMs = LOCK_WAIT_MS,
-    pollMs = LOCK_POLL_MS,
-    exit = process.exit,
-    error = console.error,
-  } = options;
+  const { sleep, timeoutMs = LOCK_WAIT_MS, exit = process.exit, error = console.error } = options;
   const lockPath = join(backlogRoot, LOCK_FILE);
   ensureLockDir(backlogRoot);
   adoptInherited(lockPath);
   try {
     const { taken } = await awaitLock(LOCK_FILE, () => tryLock(lockPath), {
       deadlineMs: timeoutMs,
-      pollMs,
       announce: error,
       sleep,
     });
