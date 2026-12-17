@@ -22,6 +22,7 @@ import {
   recordingFor,
   withRecorder,
 } from './command-history.js';
+import { replaceBuiltin } from '../test/helpers/dir-reads.js';
 import { commandLines, historyLineFaults, readHistory } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 
@@ -820,26 +821,17 @@ test('writer_holds_reader_schema: a record with a bad value of a caller is not w
   assert.deepEqual(stderr, []);
 });
 
-test('historyFiles leaves out a day file that the sweep of another process deletes after the listing, and gives the others', () => {
+test('historyFiles leaves out a day file that the sweep of another process deletes after the listing, and gives the others', (t) => {
   const { backlogDir, root } = backlog();
   mkdirSync(root, { recursive: true });
   writeFileSync(join(root, '2026-11-13.jsonl'), 'old\n');
   writeFileSync(join(root, '2026-11-14.jsonl'), 'new\n');
-  const original = fs.readdirSync;
-  fs.readdirSync = /** @type {typeof fs.readdirSync} */ (
-    (/** @type {any[]} */ ...args) => {
-      const names = /** @type {any} */ (original)(...args);
-      rmSync(join(root, '2026-11-13.jsonl'), { force: true });
-      return names;
-    }
-  );
-  syncBuiltinESMExports();
-  try {
-    assert.deepEqual(historyFiles(backlogDir), [{ path: join(root, '2026-11-14.jsonl'), text: 'new\n' }]);
-  } finally {
-    fs.readdirSync = original;
-    syncBuiltinESMExports();
-  }
+  replaceBuiltin(t, fs, 'readdirSync', (original, ...args) => {
+    const names = original(...args);
+    rmSync(join(root, '2026-11-13.jsonl'), { force: true });
+    return names;
+  });
+  assert.deepEqual(historyFiles(backlogDir), [{ path: join(root, '2026-11-14.jsonl'), text: 'new\n' }]);
 });
 
 test('historyFiles gives [] without a history directory, and each day file path and text in date order', () => {
