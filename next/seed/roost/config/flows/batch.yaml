@@ -45,7 +45,7 @@ flows:
         success: wait_cross_story_pass
         failure: wait_cross_story_pass
       wait_cross_story_pass:
-        use: operator_session
+        use: unblock_session
         success: cross_story_pass
         failure: stop # the batch stays approved
       deliver_stories:
@@ -91,7 +91,7 @@ flows:
         use: set_tasks_refined
         success: close_stories
       wait_triage_resolution:
-        use: operator_session
+        use: unblock_session
         success: triage_resolution
         failure: stop
       close_stories:

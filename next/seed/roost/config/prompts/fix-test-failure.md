@@ -23,9 +23,8 @@ The change document now:
 
 1. Read the failure before you change anything. Start with the excerpt, then find the assertion
    or error, the code it runs, and the commit on the branch that changed that code
-   (`git -C <worktree> log --oneline <base ref>..HEAD -- <file>`). If you run after an
-   escalation, read what the operator decided or did, in the Design or in a dated bullet under
-   Notes of {{item_id}}, and start from it.
+   (`git -C <worktree> log --oneline <base ref>..HEAD -- <file>`).
+   {{> recorded-decisions}}
 2. Run the failing command, or the one failing test, in the repo's worktree, and redirect its
    output to a scratch file. If a service that the tests run against exited at startup, read its
    log first.

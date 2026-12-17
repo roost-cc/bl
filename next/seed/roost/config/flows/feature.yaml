@@ -107,7 +107,7 @@ flows:
         use: set_tasks_refined
         success: close_stories
       wait_triage_resolution:
-        use: operator_session
+        use: unblock_session
         success: triage_resolution
         failure: stop
       close_stories:
