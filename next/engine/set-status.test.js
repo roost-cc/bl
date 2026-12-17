@@ -163,6 +163,53 @@ test('the flow names the creating box, the type and both statuses: another valid
   assert.deepEqual(entry, { event: 'set_status', from: 'draft', status: 'done', by: 'F-1', box: 'set_refined' });
 });
 
+test('the flow names the starting status: a story at it moves, and one at the default draft stays', async () => {
+  const args = { types: { story: { from: 'refined', to: 'in_progress' } } };
+  const ctx = await backlog([{ ...CREATED, state: { status: 'refined', run: 'idle' } }, CREATED], { args });
+  assert.equal((await refine(ctx)).status, 'refined');
+  assert.deepEqual([status(ctx, 'S-1'), status(ctx, 'S-2')], ['in_progress', 'draft']);
+  const [{ at: _at, ...entry }] = entries(ctx, 'S-1', 'set_status');
+  assert.deepEqual(entry, {
+    event: 'set_status',
+    from: 'refined',
+    status: 'in_progress',
+    by: 'F-1',
+    box: 'set_refined',
+  });
+});
+
+test("a story's run whose session files a loose story succeeds and leaves that story in draft", async () => {
+  const ctx = await backlog([{ state: { status: 'refined', run: 'idle' } }]);
+  // The step gate of implement.
+  await storeWrite(ctx, { message: 'escalation' }, (w) => w.set('S-1', 'Escalation', 'None.'));
+  /** @type {string[]} the boxes whose sessions filed a story */
+  const filed = [];
+  const filing = {
+    ...CATALOGUE,
+    agent: {
+      ...CATALOGUE.agent,
+      run: async (/** @type {any} */ step) => {
+        if (filed.length === 0) {
+          await storeWrite(ctx, { message: 'new story' }, (w) =>
+            w.create('story', 'Found', { state: IDLE, by: step.id, box: step.box }),
+          );
+          filed.push(step.box);
+        }
+        return 'success';
+      },
+    },
+  };
+  const result = await runFlow(ctx, { id: 'S-1', by: 'operator', entry: 'run', catalogue: filing, tty: null });
+  assert.deepEqual([result.status, result.outcome], ['implemented', 'success']);
+  assert.equal(filed.length, 1, 'a session of the run filed S-2');
+  assert.deepEqual(
+    entries(ctx, 'S-2', 'created').map(({ by, box }) => [by, box]),
+    [['S-1', filed[0]]],
+  );
+  assert.equal(status(ctx, 'S-2'), 'draft');
+  assert.deepEqual(entries(ctx, 'S-2', 'set_status'), []);
+});
+
 test("a story's refinement moves a loose story that its session created, and not one that another story's did", async () => {
   const ctx = await backlog([{}, { by: 'S-1', box: 'refine' }, { by: 'S-9', box: 'refine' }]);
   const result = await runFlow(ctx, { id: 'S-1', by: 'operator', entry: 'refine', catalogue: CATALOGUE, tty: null });
