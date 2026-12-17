@@ -306,6 +306,11 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
         assert.ok(gated.includes(`\`${GATE.failing[0]}\``), `${name} for ${adapter} shows the failing entry`);
         assert.ok(gated.includes(GATE.box), `${name} for ${adapter} names the gated box`);
         assert.ok(!text.includes(GATE.failing[0]) && !text.includes(GATE.box), `${name} without gate has no section`);
+        // The gate section only adds: the rules of the session, such as the code rules of
+        // unblock.md, hold on a failed gate too.
+        for (const paragraph of text.split('\n\n')) {
+          assert.ok(gated.includes(paragraph), `${name} for ${adapter} with gate keeps: ${paragraph}`);
+        }
       }
       if (!answering.includes(name)) continue;
       for (const { id } of FINDINGS) assert.ok(text.includes(`\`${id}\``), `${name} lists ${id}`);
