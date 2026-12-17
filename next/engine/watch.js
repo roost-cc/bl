@@ -8,11 +8,13 @@
  * `watchItem` reads, every `pollMs` (500 ms), first `state.json` and then the
  * command history, so the history holds each record written before that state:
  *
- * - **The history** (`runHistory`). The current run is the one of the newest
- *   `run_start` of the item, when the process that holds the item lock wrote
- *   it after it took the lock (the run id names its pid and starts with the
- *   time it was made); else the watch goes on from where its search read the
- *   newest day file, and starts with the next record. The watch reads on from
+ * - **The history** (`runHistory`). The current run is the run of the newest
+ *   record of the item that names a run, and then of each later such record
+ *   (Decision A13): a lost `run_start` loses only itself. The watch reads no
+ *   lock file. A new run writes its first record a few milliseconds after it
+ *   takes the item lock; a watch that starts in that window gives the earlier
+ *   run first, which the operator accepts. With no such record, the watch goes
+ *   on from where its search read the newest day file. The watch reads on from
  *   where its search read each file, so a file that a sweep removes after the
  *   search does not lose what the search read. A read ends with a pass
  *   over the day files that finds nothing new, and a command's end line comes
@@ -70,10 +72,9 @@
  * writes nothing.
  */
 
-import { historyDays, idPid, outputBase, outputFiles } from '../lib/command-history.js';
+import { historyDays, outputBase, outputFiles } from '../lib/command-history.js';
 import { FOLLOW_LAST, followLines, jsonlTail } from '../lib/follow.js';
-import { holderFileOf } from '../lib/kernel-lock.js';
-import { itemLockPath, liveHolder } from '../lib/lock.js';
+import { liveHolder } from '../lib/lock.js';
 import { shellWord } from '../lib/shell-word.js';
 import { warn } from '../lib/stderr.js';
 import { followSession } from '../steps/agent.js';
@@ -155,12 +156,11 @@ function goodRecords(path, chunk) {
 /**
  * The records of the item's current run in the command history (F-225 D11, Decision A5): each
  * `read()` gives the watch records of what was appended since the last one. The current run is
- * the one of the newest `run_start` of the item when the process that holds its item lock wrote
- * it after it took the lock (`idPid` of the run is the holder's pid, and the run id, which starts
- * with the time it was made, is not older than the lock), and then each later `run_start` of the
- * item. With no such run, for example before the holder writes its `run_start` or when it could
- * not, the reader goes on from where the start search read the newest day file to, and takes the
- * run of the first record of the item (F-225 D13). `boxOpen()` says whether a box of the run has
+ * the run of the newest record of the item that names a run (`namesRun`), and then of each later
+ * one: a lost `run_start` loses only itself (Decision A13). The run starts at its `run_start`, or,
+ * when that is lost or swept, at its first record that the search found (F-225 D13). With no such
+ * record, the reader goes on from where the start search read the newest day file to, and takes
+ * the run of the next record of the item. `boxOpen()` says whether a box of the run has
  * started and not ended, as far as the reads went; a record of a box opens it, also when its
  * `box_start` is missing. `closeBox()` takes the open box as ended, when its `box_end` is lost.
  * @param {string} backlogDir
@@ -174,43 +174,40 @@ function runHistory(backlogDir, item, fromStart) {
   let run = null;
   /** The first day file that the reader follows. */
   let firstDay = '';
+  /** Whether the history record `r` is a record of the item that names a run. */
+  const namesRun = (/** @type {any} */ r) => r.item === item && (r.kind === 'run_start' || BOX_KINDS.has(r.kind));
   const days = historyDays(backlogDir);
-  const holder = holderFileOf(itemLockPath(backlogDir, item));
   /**
    * The day files that the start search read, newest first, with the records that the first
    * `read()` gives to `accept` before it reads on from where the search stopped.
    * @type {{ path: string, tail: ReturnType<typeof jsonlTail>, records: any[] }[]}
    */
   const searched = [];
-  for (const { day, path } of holder === null ? [] : [...days].reverse()) {
+  /** How many of `searched` hold a record of the run: the files that the reader follows. */
+  let kept = 0;
+  for (const { day, path } of [...days].reverse()) {
     const tail = jsonlTail(path);
     const records = goodRecords(path, tail.read());
     searched.push({ path, tail, records });
-    const at = records.findLastIndex((r) => r.kind === 'run_start' && r.item === item);
-    if (at === -1) continue;
-    // The holder's run only: a run_start of another process, or of this pid before it took the
-    // lock, is of an earlier run. A run id starts with its time, so it sorts as that time.
-    const start = records[at];
-    const pid = holder !== null && idPid(start.run) === holder.pid;
-    if (pid && holder.since !== null && start.run >= holder.since) {
-      [run, firstDay] = [start.run, day];
-      searched[searched.length - 1].records = records.slice(at);
-    }
-    break;
+    run ??= records.findLast(namesRun)?.run ?? null;
+    if (run === null) continue;
+    // The run's first record in this file: its run_start, or, when that is lost or in an older
+    // file, its first other record. The search goes on to older files until it has the run_start.
+    const first = records.findIndex((r) => namesRun(r) && r.run === run);
+    if (first === -1) continue;
+    [kept, firstDay] = [searched.length, day];
+    searched[kept - 1].records = records.slice(first);
+    if (records[first].kind === 'run_start') break;
   }
   if (run === null) {
     // No run to start from: the newest day file is followed from where the search read it to, so a
     // record appended after that read is not lost. The search counted the faults of what it read.
-    searched.length = Math.min(searched.length, 1);
-    for (const s of searched) s.records = [];
-    const newest = days.at(-1);
-    if (searched.length === 0 && newest !== undefined) {
-      const tail = jsonlTail(newest.path);
-      goodRecords(newest.path, tail.read());
-      searched.push({ path: newest.path, tail, records: [] });
-    }
-    firstDay = newest?.day ?? '';
+    kept = Math.min(searched.length, 1);
+    if (kept === 1) searched[0].records = [];
+    firstDay = days.at(-1)?.day ?? '';
   }
+  // The older files that the search read hold nothing of the run.
+  searched.length = kept;
   // The searched files in date order, each followed on from where the search read it to: a file
   // that a sweep removes after the search does not lose the records that the search read.
   searched.reverse();
@@ -243,14 +240,11 @@ function runHistory(backlogDir, item, fromStart) {
       starts.delete(r.id);
       return { ...r, start };
     }
-    if (r.item !== item) return null;
-    if (r.kind === 'run_start') {
-      if (r.run !== run) [run, openBox] = [r.run, null];
-      return null;
-    }
-    if (!BOX_KINDS.has(r.kind)) return null;
-    run ??= r.run;
-    if (r.run !== run) return null;
+    if (!namesRun(r)) return null;
+    // The newest record of the item that names a run is of the current run, also when the run's
+    // run_start is lost (Decision A13): only a later process writes a record of another run.
+    if (r.run !== run) [run, openBox] = [r.run, null];
+    if (r.kind === 'run_start') return null;
     if (r.kind === 'command_start' && startIds.has(r.id)) return null;
     // A record of a box opens it, also when its box_start could not be written (F-225 D13).
     openBox = r.kind === 'box_end' ? null : r.box;

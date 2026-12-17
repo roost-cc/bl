@@ -10,7 +10,7 @@ import { holdLock } from '../helpers/hold-lock.js';
 const ctx = engineBacklog();
 const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'gated before: merge' } }]);
 const at = '2026-12-16T10:00:00.000Z';
-// The run of the lock holder: `holdLock` below holds the item lock from this process.
+// The run of the lock holder: the newest record of the item names it (F-225 Decision A13).
 const run = `${at}-${process.pid}-00`;
 const command = `${at}-4242-01`;
 const box = { run, item: id, box: 'join' };
@@ -25,8 +25,7 @@ const records = [
 const dir = join(ctx.backlogDir, '.bl', 'history');
 mkdirSync(dir, { recursive: true });
 appendFileSync(join(dir, '2026-12-16.jsonl'), records.map((r) => `${JSON.stringify(r)}\n`).join(''));
-// Taken before the run started, as the runner takes it, whatever the date of the test (F-225 D11).
-const lock = holdLock(itemLockPath(ctx.backlogDir, id), undefined, '2026-12-16T09:00:00.000Z');
+const lock = holdLock(itemLockPath(ctx.backlogDir, id));
 setTimeout(() => lock.release(), 1000);
 
 const kinds = ['box_start', 'command_start', 'message', 'command_end', 'box_end', 'held', 'end'];

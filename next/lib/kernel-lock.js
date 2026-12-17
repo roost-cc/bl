@@ -76,21 +76,20 @@ function takeExclusive(fd) {
 
 /**
  * The PID on the first line of `path`, or 'unknown' when the file holds none
- * yet (D4), the time the holder took the lock (the second line), or null, and
- * its info line (the third line, `tryLock`'s `info`), or null. All come from
- * one read, so they are always one holder's.
+ * yet (D4), and its info line (the third line, `tryLock`'s `info`), or null.
+ * Both come from one read, so they are always one holder's.
  *
- * @returns {{ pid: number | 'unknown', since: string | null, info: string | null }}
+ * @returns {{ pid: number | 'unknown', info: string | null }}
  */
 function fileOf(path) {
   let lines;
   try {
     lines = readFileSync(path, 'utf8').split('\n');
   } catch {
-    return { pid: 'unknown', since: null, info: null };
+    return { pid: 'unknown', info: null };
   }
   const pid = Number(lines[0]);
-  return { pid: Number.isInteger(pid) && pid > 0 ? pid : 'unknown', since: lines[1] || null, info: lines[2] || null };
+  return { pid: Number.isInteger(pid) && pid > 0 ? pid : 'unknown', info: lines[2] || null };
 }
 
 /**
@@ -194,19 +193,17 @@ export function holderOf(path) {
 }
 
 /**
- * Who holds the lock on `path`, with the time it took the lock and the info
- * line of the same holder: null when it is free or the file is missing (as
- * `holderOf`); else `{ pid, since, info }` from one read of the lock file
- * (`fileOf`), so they never come from two holders. `pid` is `process.pid`
- * when this process holds it. `bl watch` tells the holder's run from an
- * earlier run of the same PID by `since` (F-225 D11).
+ * Who holds the lock on `path`, with the info line of the same holder: null
+ * when it is free or the file is missing (as `holderOf`); else `{ pid, info }`
+ * from one read of the lock file (`fileOf`), so the PID and the info line
+ * never come from two holders. `pid` is `process.pid` when this process holds it.
  *
  * @param {string} path
- * @returns {{ pid: number | 'unknown', since: string | null, info: string | null } | null}
+ * @returns {{ pid: number | 'unknown', info: string | null } | null}
  */
 export function holderFileOf(path) {
   const key = resolve(path);
-  if (held.has(key)) return { ...fileOf(key), pid: process.pid };
+  if (held.has(key)) return { pid: process.pid, info: fileOf(key).info };
   let fd;
   try {
     fd = openSync(key, constants.O_RDONLY);

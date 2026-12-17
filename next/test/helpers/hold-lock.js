@@ -26,15 +26,14 @@ import { spawnToFiles } from './spawn-files.js';
  *
  * @param {string} path
  * @param {string} [info]  the info line written after the PID and the time
- * @param {string} [since]  the time written after the PID, when the lock was taken; now by default
  * @returns {{ content: string, release: () => void }}  `content` is what the file holds
  */
-export function holdLock(path, info = 'held by the test', since = new Date().toISOString()) {
+export function holdLock(path, info = 'held by the test') {
   mkdirSync(dirname(path), { recursive: true });
   const fd = openSync(path, constants.O_RDWR | constants.O_CREAT, 0o644);
   try {
     fsExt.flockSync(fd, 'exnb');
-    const content = `${process.pid}\n${since}\n${info}\n`;
+    const content = `${process.pid}\n${new Date().toISOString()}\n${info}\n`;
     ftruncateSync(fd, 0);
     writeSync(fd, content, 0);
     let open = true;

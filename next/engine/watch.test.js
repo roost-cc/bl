@@ -81,14 +81,11 @@ function watching(
 }
 
 /**
- * Hold the item lock of `id` as another process would, taken at the start of `DAY`, so the runs
- * of the history below are newer than the lock (the watch's start rule, F-225 D11).
+ * Hold the item lock of `id` as another process would.
  * @param {any} ctx
  * @param {string} id
- * @param {string} [since]  when the lock was taken
  */
-const holdItem = (ctx, id, since = `${DAY}T00:00:00.000Z`) =>
-  holdLock(itemLockPath(ctx.backlogDir, id), undefined, since);
+const holdItem = (ctx, id) => holdLock(itemLockPath(ctx.backlogDir, id));
 
 /** Let the watch poll a few times. */
 const polls = (n = 5) => new Promise((resolve) => setTimeout(resolve, POLL_MS * n));
@@ -377,7 +374,7 @@ function history(backlogDir, item) {
   };
 }
 
-// The runs of the item lock's holder: `holdLock` holds it from this process.
+// The runs of the item lock's holder, in the form of a run id.
 const RUN_1 = `${DAY}T09:00:00.000Z-${process.pid}-00`;
 const RUN_2 = `${DAY}T09:30:00.000Z-${process.pid}-00`;
 /** A run of an earlier process, which holds the item lock no longer. */
@@ -563,10 +560,41 @@ test('a watch that starts in the middle of a box gives that box so far, then liv
 });
 
 for (const [name, writeRunStart] of [
-  ['writes its run_start after the watch starts', true],
+  ['wrote its run_start', true],
   ['could not write its run_start (F-225 D13)', false],
 ]) {
-  test(`the current run is the run of the item lock holder: for a holder that ${name}, --from-start gives its run and nothing of an earlier run`, async () => {
+  test(`the current run is the run of the newest record of the item (Decision A13): for a holder that ${name}, a watch that joins after a command_start gives its box so far, and --from-start gives its run and nothing of an earlier run`, async () => {
+    const { ctx, id, setState } = await watchBacklog();
+    const h = history(ctx.backlogDir, id);
+    const make = h.command(['make'], { run: RUN_1, box: 'build' });
+    h.append(DAY, h.runStart(EARLIER_RUN), h.boxStart(EARLIER_RUN, 'old'), h.boxEnd(EARLIER_RUN, 'old'));
+    h.append(
+      DAY,
+      ...(writeRunStart ? [h.runStart(RUN_1)] : []),
+      h.boxStart(RUN_1, 'build'),
+      make.start,
+      h.message(RUN_1, 'build', 'building'),
+    );
+    await setState('active: build');
+    const lock = holdItem(ctx, id);
+    const current = watching(ctx, id);
+    const fromStart = watching(ctx, id, { fromStart: true });
+    try {
+      await current.until(3);
+      await fromStart.until(3);
+      h.append(DAY, make.end(), h.boxEnd(RUN_1, 'build'));
+      await current.until(5);
+      await fromStart.until(5);
+    } finally {
+      lock.release();
+    }
+    await Promise.all([current.done, fromStart.done]);
+    const run = [entered('build'), started(make), reported('building'), exited(make), left('build')];
+    assert.deepEqual(current.seen, [...run, ended('interrupted: build')]);
+    assert.deepEqual(fromStart.seen, [...run, ended('interrupted: build')]);
+  });
+
+  test(`a --from-start watch that starts after a holder took the item lock and before its first record gives the earlier run first, then the holder's run, for a holder that ${name} (the window that Decision A13 accepts)`, async () => {
     const { ctx, id, setState } = await watchBacklog();
     const h = history(ctx.backlogDir, id);
     h.append(DAY, h.runStart(EARLIER_RUN), h.boxStart(EARLIER_RUN, 'old'), h.boxEnd(EARLIER_RUN, 'old'));
@@ -574,15 +602,22 @@ for (const [name, writeRunStart] of [
     const lock = holdItem(ctx, id);
     const watch = watching(ctx, id, { fromStart: true });
     try {
-      await polls(3);
+      await watch.until(2);
       const records = [h.boxStart(RUN_1, 'build'), h.message(RUN_1, 'build', 'building'), h.boxEnd(RUN_1, 'build')];
       h.append(DAY, ...(writeRunStart ? [h.runStart(RUN_1)] : []), ...records);
-      await watch.until(3);
+      await watch.until(5);
     } finally {
       lock.release();
     }
     await watch.done;
-    assert.deepEqual(watch.seen, [entered('build'), reported('building'), left('build'), ended('interrupted: build')]);
+    assert.deepEqual(watch.seen, [
+      entered('old'),
+      left('old'),
+      entered('build'),
+      reported('building'),
+      left('build'),
+      ended('interrupted: build'),
+    ]);
   });
 }
 
@@ -1161,25 +1196,6 @@ test("a holder that writes its run_start, a box and a message between the watch'
     left('build'),
     ended('interrupted: build'),
   ]);
-});
-
-test('an earlier run of the same pid as the holder, from before it took the lock, is not the current run', async () => {
-  const { ctx, id, setState } = await watchBacklog();
-  const h = history(ctx.backlogDir, id);
-  h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'old'), h.boxEnd(RUN_1, 'old'));
-  await setState('active: build');
-  // RUN_1 (09:00) is of this pid, before the lock; RUN_2 (09:30) after it.
-  const lock = holdItem(ctx, id, `${DAY}T09:15:00.000Z`);
-  const watch = watching(ctx, id, { fromStart: true });
-  try {
-    await polls(3);
-    h.append(DAY, h.runStart(RUN_2), h.boxStart(RUN_2, 'build'), h.message(RUN_2, 'build', 'building'));
-    await watch.until(2);
-  } finally {
-    lock.release();
-  }
-  await watch.done;
-  assert.deepEqual(watch.seen, [entered('build'), reported('building'), ended('interrupted: build')]);
 });
 
 test('a watch that joins a box whose box_start could not be written gives the records of that box so far (F-225 D13)', async () => {
