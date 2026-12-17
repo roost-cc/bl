@@ -310,6 +310,20 @@ test('next/bin/bl-validate on a configuration that fails a start check prints on
   assert.equal(status, 1);
 });
 
+test('bl-validate reports a prompt with a conflict marker line and exits 1, and bl list stops with the same fault (F-226 D9)', async () => {
+  const ctx = await backlog();
+  mkdirSync(join(ctx.backlogDir, 'config/prompts'), { recursive: true });
+  edit(ctx, 'config/prompts/mine.md', 'one\n<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> theirs\n');
+  const { status, stderr, records } = await blValidate(ctx);
+  assert.equal(stderr, '');
+  const message = 'line 2: a git conflict marker; resolve the merge';
+  assert.deepEqual(records, [{ where: 'config/prompts/mine.md', rule: 'conflict-marker', message }]);
+  assert.equal(status, 1);
+  const list = await blNextOn(ctx, ['list']);
+  assert.match(list.stderr, new RegExp(`config/prompts/mine\\.md: : conflict-marker: ${message}`));
+  assert.notEqual(list.status, 0);
+});
+
 test('bl-validate reports a box check of the start, a gated.<class> alert key that no gate entry gives, as a configuration fault (F-145 S-1902)', async () => {
   const ctx = await backlog();
   edit(ctx, 'config/alerts.yaml', 'gated: []\nended: []\nnotify: []\ngated.nope: []\n');
