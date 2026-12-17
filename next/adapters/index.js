@@ -17,6 +17,9 @@ import { replay } from './replay.js';
  * @typedef {object} Profile  an entry of `config/agents.yaml` (D-498)
  * @property {'claude'|'codex'|'local'|'replay'} adapter
  * @property {string} [model]
+ * @property {'ask'|'auto'} [interactive_tool_approval]  who approves a tool call that the permissions
+ *   of an interactive session do not allow: the operator, or the CLI's automatic review; without it,
+ *   the CLI's own settings decide (S-2111)
  * @property {string[]} [args]  arguments after `bl`'s own (`profileCommand`)
  * @property {Record<string, string>} [env]  variables over `bl`'s environment
  */
@@ -32,7 +35,10 @@ import { replay } from './replay.js';
 /**
  * @typedef {object} AgentRun
  * @property {Profile} profile
- * @property {string} prompt
+ * @property {string|null} prompt  the session's first message; `null` for none, so an interactive
+ *   session waits for the operator (`bl session` with no words, S-2138)
+ * @property {string} [system]  text that the adapter gives its CLI as system prompt text; only
+ *   `bl session` has one (S-2138)
  * @property {'headless'|'interactive'} mode
  * @property {string|null} schemaPath  the outcome schema the result must pass; `null` for a
  *   session with no outcome schema (`bl session`, F-157 D3)

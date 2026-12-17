@@ -125,7 +125,7 @@ test("codexArgs: a headless start and resume, and an interactive start and resum
   const headless = ['exec', ...optionsOf(s), '--skip-git-repo-check', '--json'];
   assert.deepEqual(all(codexArgs(s.run)), [...headless, 'implement S-1']);
   assert.deepEqual(all(codexArgs({ ...s.run, session: 'kept' })), [...headless, 'resume', 'kept', 'implement S-1']);
-  const interactive = [...optionsOf(s), '--ask-for-approval', 'on-request'];
+  const interactive = optionsOf(s);
   assert.deepEqual(all(codexArgs({ ...s.run, mode: 'interactive' })), [...interactive, 'implement S-1']);
   assert.deepEqual(all(codexArgs({ ...s.run, mode: 'interactive', session: 'kept' })), [
     'resume',
@@ -133,6 +133,24 @@ test("codexArgs: a headless start and resume, and an interactive start and resum
     'kept',
     'implement S-1',
   ]);
+  // The profile's tool approval changes an interactive session only. `--approve-for-me` brings its own
+  // sandbox, and codex refuses it beside `--sandbox`.
+  const rows = /** @type {const} */ ([
+    ['ask', [...optionsOf(s), '--ask-for-approval', 'on-request']],
+    ['auto', [...optionsOf(s).slice(0, -2), '--approve-for-me']],
+  ]);
+  for (const [approval, options] of rows) {
+    const run = { ...s.run, profile: { ...s.run.profile, interactive_tool_approval: approval } };
+    assert.deepEqual(all(codexArgs({ ...run, mode: 'interactive' })), [...options, 'implement S-1']);
+    assert.deepEqual(all(codexArgs({ ...run, mode: 'interactive', session: 'kept' })), [
+      'resume',
+      ...options,
+      'kept',
+      'implement S-1',
+    ]);
+    assert.deepEqual(all(codexArgs(run)), [...headless, 'implement S-1']);
+    assert.deepEqual(all(codexArgs({ ...run, session: 'kept' })), [...headless, 'resume', 'kept', 'implement S-1']);
+  }
   // No model, no effort, and a main checkout as the only write directory: its .git is inside it.
   const bare = codexArgs({
     ...s.run,
@@ -481,6 +499,14 @@ test('codexUsageAcceptsBothCacheFields: either cache field, in the event usage o
   assert.deepEqual(codexUsage(both), { ...ZERO, input: 1 });
 });
 
+test('codexArgs: system prompt text is developer_instructions, and a run with no prompt has no first message', () => {
+  const s = setup();
+  const run = { ...s.run, mode: /** @type {const} */ ('interactive'), system: 'You "help".\n' };
+  const system = ['-c', 'developer_instructions="You \\"help\\".\\n"'];
+  assert.deepEqual(codexArgs(run).tail, [...system, 'implement S-1']);
+  assert.deepEqual(codexArgs({ ...run, prompt: null }).tail, system);
+});
+
 test('codexUsageFallsBackFromEmptyDirectUsage: an empty or malformed usage gives way to a later one; a zero count does not', () => {
   /** Each place a usage can be, in the order codexUsage reads them. */
   const at = [
@@ -514,7 +540,7 @@ test('codexUsageFallsBackFromEmptyDirectUsage: an empty or malformed usage gives
   }
 });
 
-test('an interactive session runs on the terminal with --ask-for-approval on-request, gives no id and zero usage', async (t) => {
+test('an interactive session runs on the terminal, gives no id and zero usage', async (t) => {
   if (findOnPath('script', process.env.PATH) === undefined) return t.skip('no script (util-linux) for a terminal');
   const s = setup({ stdout: `on the terminal\n${STARTED}${TURN(1)}` });
   const out = join(s.dir, 'out.json');
@@ -544,7 +570,7 @@ test('an interactive session runs on the terminal with --ask-for-approval on-req
   assert.deepEqual(ended, { result: { outcome: 'success' }, error: null, usage: ZERO });
   const [call] = s.fake.calls();
   assert.equal(call.tty, true);
-  assert.deepEqual(call.argv, [...optionsOf(s), '--ask-for-approval', 'on-request', 'implement S-1']);
+  assert.deepEqual(call.argv, [...optionsOf(s), 'implement S-1']);
   assert.equal(existsSync(s.events), false);
 });
 

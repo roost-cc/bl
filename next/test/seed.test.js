@@ -243,7 +243,7 @@ const count = (/** @type {string} */ text, /** @type {string} */ part) => text.s
 // Check 3: every seed prompt renders for each adapter, with the `with` of its box, so a triage
 // prompt lists the box's `choices`. The prompt of a `result: answers` box lists the record's
 // findings, and names the unanswered ids of a resumed session (F-142 D3). The session at a `wait`
-// box shows a failing next step gate only with `gate` (F-156 D4), and `retro.md` runs `{{#bl}}`.
+// box shows a failing next step gate only with `gate` (F-156 D4), and `retro.md` runs no `{{#bl}}`.
 test('every seed prompt renders through renderPrompt for claude and codex, with its session paths', async () => {
   const { backlogDir, config, flowSet } = seedBacklog();
   const repo = {
@@ -280,7 +280,10 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       if (!session) assert.ok(text.includes(paths.resultPath), `${name} for ${adapter} names the result path`);
       for (const choice of args.choices ?? []) assert.ok(text.includes(`\`${choice}\``), `${name} lists ${choice}`);
       if (CHANGE_PROMPTS.includes(name)) assert.ok(text.includes(FAILING_TEST), `${name} shows the change document`);
-      if (name === 'retro.md') assert.ok(text.includes('(bl '), `${name} for ${adapter} runs a {{#bl}} line`);
+      // S-2138 Decision 5: a long `bl timing` report as one argument fails with `spawn E2BIG`.
+      if (name === 'retro.md') assert.ok(!text.includes('(bl '), `${name} for ${adapter} runs no {{#bl}} line`);
+      // S-2138: the prompt is system prompt text, and the operator's words are the first message.
+      if (name === 'agent.md') assert.doesNotMatch(text, /follow this prompt/, `${name} for ${adapter}`);
       // F-205 D6: a prompt that changes code lists each repo's commands, none for an empty stage.
       if (!session && includedBy(name).has('tool-guide')) {
         assert.ok(

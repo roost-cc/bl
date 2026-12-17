@@ -135,6 +135,9 @@ test("the seed's commands.yaml has every command of commands.md, and every view 
   assert.deepEqual(commands.format, { op: 'backlog_plugin', args: ['backlog.format'], help: commands.format.help });
   assert.deepEqual(commands.lint, { op: 'backlog_plugin', args: ['backlog.lint'], help: commands.lint.help });
 
+  // `bl retro` starts by itself: its line has the first message (S-2138).
+  assert.deepEqual(commands.retro.args, ['retro.md', 'Start the retrospective.']);
+
   const help = await run('bl-next', ['--help']);
   assert.equal(help.status, 0, help.stderr);
   const listed = [...help.stdout.matchAll(/^ {4}(\S+)/gm)].map((m) => m[1]);

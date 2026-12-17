@@ -11,6 +11,7 @@ import { delimiter, join } from 'path';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeAgent, fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { assertToolApproval } from '../test/helpers/tool-approval.js';
 import { GUARD_SETTINGS, claudeArgs } from './claude.js';
 import { ADAPTERS } from './index.js';
 import { healthUrl, local, localCapacity, probeLocalServer } from './local.js';
@@ -150,6 +151,83 @@ test('a headless session passes the guard hook in --settings; an interactive one
   ]);
   assert.ok(!claudeArgs({ ...run, mode: 'interactive' }, { id: 'id-1' }).args.includes('--settings'));
   assert.deepEqual(readdirSync(home), [], 'nothing is written under HOME');
+});
+
+/**
+ * A local run of the profile model `qwen` with a terminal and no schema or result path: the fake
+ * claude `fake` on PATH, and `dir` as HOME, cwd and write directory. `profile` adds to the
+ * profile, and `run` replaces the run's other fields.
+ * @param {string} dir
+ * @param {{ dir: string }} fake
+ * @param {{ profile?: object } & Record<string, unknown>} [over]
+ */
+function noPathsRun(dir, fake, { profile = {}, ...run } = {}) {
+  return {
+    profile: {
+      adapter: /** @type {const} */ ('local'),
+      model: 'qwen',
+      ...profile,
+      env: { ...SERVER, HOME: dir, PATH: `${fake.dir}${delimiter}${process.env.PATH}` },
+    },
+    prompt: 'implement S-1',
+    mode: /** @type {'headless'|'interactive'} */ ('interactive'),
+    tty: '/dev/null',
+    schemaPath: null,
+    resultPath: null,
+    cwd: dir,
+    backlogDir: dir,
+    effort: null,
+    dirs: { read: [], write: [dir] },
+    permissions: { allow: [], deny: [] },
+    session: /** @type {string|null} */ (null),
+    unit: 'T-local',
+    onSession: async (/** @type {string|null} */ _id) => {},
+    ...run,
+  };
+}
+
+// S-2111: a started or resumed local session passes the profile's tool approval on to claude.
+test("a session's --permission-mode: acceptEdits when headless; when interactive, the profile's tool approval, or none", async () => {
+  const dir = mkTempDir('bl-local-approval-');
+  const fake = fakeAgent('claude');
+  await assertToolApproval(async (mode, session, approval) => {
+    /** @type {(string|null)[]} */
+    const ids = [];
+    const run = noPathsRun(dir, fake, {
+      profile: approval === undefined ? {} : { interactive_tool_approval: approval },
+      mode,
+      session,
+      onSession: async (/** @type {string|null} */ id) => {
+        ids.push(id);
+      },
+    });
+    const before = fake.calls().length;
+    const ended = session === null ? await local.start(run) : await local.resume(run);
+    assert.equal(ended.error, null);
+    const calls = fake.calls();
+    assert.equal(calls.length, before + 1, 'each launch runs claude once');
+    return { argv: calls[before].argv, id: ids[0] ?? null };
+  });
+});
+
+// S-2138, R1-5: a `bl session` run, interactive with no schema or result path, gives claude the
+// system prompt text, and the first message only when there is one.
+test('a bl session gives claude --append-system-prompt, then the first message after -- when there is one', async () => {
+  const dir = mkTempDir('bl-local-system-');
+  const fake = fakeAgent('claude');
+  for (const prompt of ['The starting prompt is: update', null]) {
+    const ended = await local.start(noPathsRun(dir, fake, { system: 'You help.', prompt, unit: null }));
+    assert.equal(ended.error, null);
+  }
+  const [withWords, without] = fake.calls().map(({ argv }) => argv);
+  assert.deepEqual(withWords.slice(-4), [
+    '--append-system-prompt',
+    'You help.',
+    '--',
+    'The starting prompt is: update',
+  ]);
+  assert.deepEqual(without.slice(-2), ['--append-system-prompt', 'You help.']);
+  assert.ok(!without.includes('--'), 'no first message');
 });
 
 test('capacity: 200 is available, a refused connection is not, any other answer is unknown', async () => {

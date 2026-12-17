@@ -207,6 +207,41 @@ test('a session with no schema and no result path passes neither --schema nor --
   assert.equal(call.stdin, 'talk');
 });
 
+test("a session ignores the profile's interactive_tool_approval: start and resume, headless and interactive (S-2111)", async () => {
+  const s = setup();
+  const fake = fakeAgent('replay');
+  const env = { PATH: `${fake.dir}${delimiter}${process.env.PATH}` };
+  for (const approval of [undefined, 'ask', 'auto']) {
+    const profile = {
+      adapter: 'replay',
+      env,
+      ...(approval === undefined ? {} : { interactive_tool_approval: approval }),
+    };
+    for (const mode of ['headless', 'interactive']) {
+      for (const session of [null, 'kept']) {
+        const ids = [];
+        const run = agentRun(s, 'p', ids, {
+          profile,
+          mode,
+          tty: '/dev/null',
+          schemaPath: null,
+          resultPath: null,
+          session,
+        });
+        const ended = session === null ? await replay.start(run) : await replay.resume(run);
+        const name = `${approval} ${mode} ${session}`;
+        assert.equal(ended.error, null, name);
+        const id = session ?? ids[0].id;
+        assert.deepEqual(
+          fake.calls().at(-1)?.argv,
+          [session === null ? '--session-id' : '--resume', id, ...(mode === 'interactive' ? ['--interactive'] : [])],
+          name,
+        );
+      }
+    }
+  }
+});
+
 test('failed_replay_launch_does_not_keep_a_resumable_session', async () => {
   const s = setup();
   const rows = [
@@ -233,6 +268,35 @@ test('failed_replay_launch_does_not_keep_a_resumable_session', async () => {
   const ids = [];
   await withEnv(replayEnv(s.script), () => replay.start(agentRun(s, 'crash S-8', ids)));
   assert.equal(ids.length, 1);
+});
+
+// A `bl session` run: interactive, with a terminal, and no schema or result path (R1-5).
+test('replay gets the system prompt text on stdin before the prompt, and alone when there is no prompt', async () => {
+  const s = setup();
+  const fake = fakeAgent('replay');
+  const profile = {
+    adapter: /** @type {const} */ ('replay'),
+    env: { PATH: `${fake.dir}${delimiter}${process.env.PATH}` },
+  };
+  for (const prompt of ['The starting prompt is: update', null]) {
+    const ended = await replay.start(
+      agentRun(s, /** @type {any} */ (prompt), [], {
+        profile,
+        system: 'You help.',
+        mode: 'interactive',
+        tty: '/dev/null',
+        schemaPath: null,
+        resultPath: null,
+      }),
+    );
+    assert.equal(ended.error, null);
+  }
+  const calls = fake.calls();
+  assert.deepEqual(
+    calls.map(({ stdin }) => stdin),
+    ['You help.\n\nThe starting prompt is: update', 'You help.'],
+  );
+  for (const { argv } of calls) assert.deepEqual(argv.slice(-1), ['--interactive']);
 });
 
 test('failed_replay_launch_never_keeps_a_session', async () => {
