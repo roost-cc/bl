@@ -698,6 +698,10 @@ test('rejectConflictingSeedPathsBeforeWrite', async (t) => {
   writeSeed(join(seedRoot, 'dir-base'), { 'a/b': 'b\n' });
   writeSeed(join(seedRoot, 'file-child'), { a: 'a\n' }, { base: '../dir-base/' });
   writeSeed(join(seedRoot, 'prefix'), { a: 'a\n', 'ab/c': 'c\n', 'a.d/e': 'e\n' });
+  // The seed's gitignore becomes the backlog's .gitignore (F-226, Decision 10).
+  writeSeed(join(seedRoot, 'ignore'), { gitignore: 'x\n', '.gitignore/x': 'x\n' });
+  writeSeed(join(seedRoot, 'ignore-base'), { gitignore: 'x\n' });
+  writeSeed(join(seedRoot, 'ignore-child'), { '.gitignore/x': 'x\n' }, { base: '../ignore-base/' });
   const at = (/** @type {string} */ name) => pathToFileURL(join(seedRoot, name)).href;
   const conflict = (/** @type {string} */ path) =>
     `bl-init: the seed lists a both as a file and as a directory of ${path}\n`;
@@ -709,6 +713,14 @@ test('rejectConflictingSeedPathsBeforeWrite', async (t) => {
     { argv: new URL('dir-child/', server).href, stderr: conflict('a/b') },
     { argv: new URL('file-child/', server).href, stderr: conflict('a/b') },
     { argv: at('prefix'), code: 0 },
+    {
+      argv: at('ignore'),
+      stderr: 'bl-init: the backlog gets .gitignore both as a file and as a directory of .gitignore/x\n',
+    },
+    {
+      argv: at('ignore-child'),
+      stderr: 'bl-init: the backlog gets .gitignore both as a file and as a directory of .gitignore/x\n',
+    },
   ];
   for (const [index, { argv, stderr, code = 1 }] of cases.entries()) {
     const dir = join(base, `backlog-${index}`);

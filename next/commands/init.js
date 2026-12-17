@@ -17,9 +17,10 @@
  *    copied. A seed read over HTTP cannot have a `file:` base, so a remote seed never copies a
  *    file of this machine into the backlog. A listed file of a local seed must resolve inside its
  *    seed directory, through any symlink, before `bl-init` reads it (`readLocal`), and no listed
- *    path may be a directory of another. A seed lists its ignore file as `gitignore`, because npm
- *    leaves a file named `.gitignore` out of a package, and `bl-init` writes it as `.gitignore`
- *    (`backlogPath`; F-226, Decision 10). Every other path is the same in the seed and the
+ *    path may be a directory of another, as a seed path or as a backlog path (`oneTree`). A seed
+ *    lists its ignore file as `gitignore`, because npm leaves a file named `.gitignore` out of a
+ *    package, and `bl-init` writes it as `.gitignore` (`backlogPath`; F-226, Decision 10). Every
+ *    other path is the same in the seed and the
  *    backlog, and a seed cannot list `.gitignore`.
  * 3. It reads every seed file before it writes anything (`readUrl`: a file, or a plain GET with
  *    Node's `fetch`, no authentication, cache or retry). A failed read, a status other than 2xx, a
@@ -256,7 +257,9 @@ async function readSeed(url) {
     }
     next = base;
   }
-  oneTree(new Set(chain.flatMap((seed) => seed.files)));
+  const paths = new Set(chain.flatMap((seed) => seed.files));
+  oneTree(paths, 'the seed lists');
+  oneTree(new Set([...paths].map(backlogPath)), 'the backlog gets');
   /** @type {Map<string, Buffer>} the farthest base first, so a nearer seed's file replaces its path */
   const files = new Map();
   for (const seed of chain.reverse()) {
@@ -270,15 +273,17 @@ async function readSeed(url) {
 }
 
 /**
- * Throw when one listed path is a directory of another, such as `a` and `a/b`, in one seed or
- * across a chain: the copy would write one of them and then fail on the other.
+ * Throw when one path is a directory of another, such as `a` and `a/b`, in one seed or across a
+ * chain: the copy would write one of them and then fail on the other. `readSeed` checks the seed
+ * paths and their backlog paths (`backlogPath`), which differ at the ignore file.
  * @param {Set<string>} paths
+ * @param {string} tree  what holds the paths, which starts the error
  */
-function oneTree(paths) {
+function oneTree(paths, tree) {
   for (const path of [...paths].sort()) {
     for (let at = path.indexOf('/'); at !== -1; at = path.indexOf('/', at + 1)) {
       const dir = path.slice(0, at);
-      if (paths.has(dir)) throw new Error(`the seed lists ${dir} both as a file and as a directory of ${path}`);
+      if (paths.has(dir)) throw new Error(`${tree} ${dir} both as a file and as a directory of ${path}`);
     }
   }
 }
