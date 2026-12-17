@@ -360,7 +360,7 @@ export async function runFlow(
     return await recordingFor([item.id], async () => {
       historyRecord({ kind: 'run_start', run: invocation.historyRun, item: item.id });
       // The time of the last pull: the recheck timer of a wait counts from it (F-227 D3).
-      let pulled = Date.now();
+      let lastPull = Date.now();
       let { result, suspend } = await invoke(ctx, item, flow, { ...invocation, entry, resume, pull: true });
       if (wake === undefined) return result;
       let shown = '';
@@ -390,7 +390,7 @@ export async function runFlow(
             return true;
           }
         };
-        const source = await wake(ctx, { ...suspend, open, since: pulled });
+        const source = await wake(ctx, { ...suspend, open, since: lastPull });
         const now = /** @type {import('./run-state.js').State} */ (readState(ctx, item)).run;
         if (now !== run) {
           // Another command (`bl force`) changed the run state that this process wrote.
@@ -399,7 +399,7 @@ export async function runFlow(
         }
         // A local commit brings nothing from origin, so the wake that it gives does not pull (F-227 L1).
         const pull = source !== 'reflog';
-        if (pull) pulled = Date.now();
+        if (pull) lastPull = Date.now();
         // A new invocation (Decision A1): it commits nothing while the item is still held.
         ({ result, suspend } = await invoke(ctx, item, flow, { ...invocation, resume: true, pull }));
       }
