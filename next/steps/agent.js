@@ -26,8 +26,9 @@
  * - Each new session's id goes into `state.json` through `ctx.session` as
  *   soon as the adapter knows it. A session that `state.json` keeps for the
  *   box is resumed before the list is tried (D-417, F-141 D8): with a profile
- *   that is still defined, or in the list when an override chose the list
- *   (`keptSession`, S-2136).
+ *   that is in the list, or, on a plain resume, one that an `--agent`
+ *   override chose and that is still defined (`keptSession`, S-2136
+ *   Decision 5).
  * - A box with a `result` kind (`results.js`, F-142 D2) applies the valid
  *   result of its session, and commits the writes at once through
  *   `ctx.commit`, before the box's own commit (Decision A3). When a `success`
@@ -172,7 +173,7 @@ export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaP
     item: ctx.id ?? null,
     box: ctx.box ?? null,
     onSession: async (/** @type {string|null} */ id) => {
-      await ctx.session({ profile, id });
+      await ctx.session({ profile, id, ...(chosenBy(ctx, profile, session) ? { chosen: true } : {}) });
     },
   };
 }
@@ -442,23 +443,39 @@ export async function preAgent(ctx) {
 }
 
 /**
+ * Whether an `--agent` override chose the agent `profile` of the step's
+ * session: this invocation's overrides replace `agents` (`ctx.overridden`), or
+ * the session resumes a kept session of `profile` that such an override
+ * chose (S-2136 Decision 5).
+ * @param {StepContext} ctx
+ * @param {string} profile
+ * @param {string|null} resumed  the id of the session that the run resumes, else `null`
+ */
+function chosenBy(ctx, profile, resumed) {
+  if (ctx.overridden?.includes('agents')) return true;
+  if (resumed === null) return false;
+  const { session } = stateOf(ctx);
+  return session?.box === ctx.box && session.profile === profile && session.chosen === true;
+}
+
+/**
  * The agent session that `state.json` keeps for the step's box; else `null`,
- * and the step starts as for a new box (D-417, F-141 D8). When the
- * invocation's overrides replace `agents` (`ctx.overridden`), the session's
- * profile must be in `agents`: `bl resume --agent` chooses another agent.
- * Otherwise its profile only has to be defined, so a plain `bl resume`
- * continues a session that an earlier `--agent` started (S-2136). The session
- * at a `wait` box finds its kept session through it too (F-156 D3).
+ * and the step starts as for a new box (D-417, F-141 D8). Its profile must be
+ * in `agents`. The one exception (S-2136 Decision 5): with no override of
+ * `agents` in this invocation, a session that an `--agent` override chose
+ * (`chosen`) continues while its profile is defined, so a plain `bl resume`
+ * continues it. The session at a `wait` box finds its kept session through it
+ * too (F-156 D3).
  * @param {StepContext} ctx
  * @param {readonly string[]} agents
- * @returns {{ profile: string, id: string }|null}
+ * @returns {{ profile: string, id: string, chosen?: true }|null}
  */
 export function keptSession(ctx, agents) {
   const { session } = stateOf(ctx);
   if (session?.box !== ctx.box) return null;
-  const chosen = ctx.overridden?.includes('agents') ?? false;
-  const usable = chosen ? agents.includes(session.profile) : profileOf(ctx.config, session.profile) !== undefined;
-  return usable ? session : null;
+  if (agents.includes(session.profile)) return session;
+  const plain = !(ctx.overridden?.includes('agents') ?? false);
+  return plain && session.chosen === true && profileOf(ctx.config, session.profile) !== undefined ? session : null;
 }
 
 /** @type {Step} */

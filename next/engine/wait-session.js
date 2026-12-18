@@ -166,10 +166,11 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       backlogDir: ctx.backlogDir,
       bl: ctx.bl,
       // Its own commit, as the runner's (F-141 D8), and only while the item still waits for an outcome.
-      session: async ({ profile, id: session }) => {
+      session: async ({ profile, id: session, ...chosen }) => {
         sessionId = session;
         await flowWrite(ctx, type, `${id}: ${box} session ${session ?? `of ${profile} did not launch`}`, box, (w) => {
-          if (awaitsOutcome()) w.state(id, stateWith(session === null ? undefined : { box, profile, id: session }));
+          if (awaitsOutcome())
+            w.state(id, stateWith(session === null ? undefined : { box, profile, id: session, ...chosen }));
         });
       },
     });

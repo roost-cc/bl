@@ -758,12 +758,12 @@ async function invoke(
       // Its own commit, so a crash after it leaves the id in the stored state (F-141 D8).
       // `null`: the session did not launch, so no id stays to resume. The box's kept step result stays
       // (F-142 Decision A3): a resumed session starts after a result commit.
-      session: async ({ profile, id: session }) => {
+      session: async ({ profile, id: session, ...chosen }) => {
         const { applied } = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
         await flowCommit(`${id}: ${box} session ${session ?? `of ${profile} did not launch`}`, box, (w) =>
           setState(w, status, `active: ${box}`, {
             host,
-            ...(session === null ? {} : { session: { box, profile, id: session } }),
+            ...(session === null ? {} : { session: { box, profile, id: session, ...chosen } }),
             ...(applied?.box === box ? { applied } : {}),
           }),
         );

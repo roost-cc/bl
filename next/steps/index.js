@@ -73,10 +73,11 @@ import { wait } from './wait.js';
  *   writes from the same files
  * @property {readonly string[]} [overridden]  the keys of the box's `with` that the
  *   invocation's overrides replace (`overriddenKeys`, F-152 D4); none when absent
- * @property {(session: { profile: string, id: string|null }) => Promise<void>} session  commits
+ * @property {(session: { profile: string, id: string|null, chosen?: true }) => Promise<void>} session  commits
  *   at once the agent session id of the box, with the profile that runs it, in
  *   `state.json`, so a resumed invocation at the box continues it (F-141 D8); an
- *   `id` of `null` commits `state.json` with no session
+ *   `id` of `null` commits `state.json` with no session; `chosen` when an
+ *   `--agent` override chose the profile (S-2136 Decision 5)
  * @property {(message: string, fn: (w: import('../store/write.js').Writer) => void | Promise<void>) => Promise<void>} commit
  *   commits at once one store write of `fn`, with the subject `<id>: <box> <message>`
  *   and the box's trailers, so the box's post-conditions read what it wrote (F-142

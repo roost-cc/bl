@@ -1564,7 +1564,7 @@ test('a session id dropped with ctx.session({ id: null }) is not in state.json a
   assert.equal(stateAt(ctx, id, 'HEAD~2').session, undefined, 'the resumed flow_start keeps no session');
 });
 
-test('a kept session whose profile is no longer in the list is not resumed: the step starts a new session', async () => {
+test('a resume whose --agent list does not name the kept session profile starts a new session', async () => {
   const log = join(mkTempDir('bl-agent-log-'), 'log');
   const { ctx, id } = await listTask('replay');
   const scriptPath = scriptOf([
@@ -1577,6 +1577,23 @@ test('a kept session whose profile is no longer in the list is not resumed: the 
   assert.deepEqual(readFileSync(log, 'utf8').split('\n'), ['new', '']);
   assert.equal(stateAt(ctx, id, 'HEAD~1').session.profile, 'replay-b');
   assert.deepEqual(stateAt(ctx, id), { status: 'done', run: 'idle' });
+  assert.deepEqual(agentsAtHead(ctx, id), ['first: replay-b']);
+});
+
+test("a plain resume starts a new session when the flow removed the kept session's profile from the box's list (F-141 D8)", async () => {
+  const log = join(mkTempDir('bl-agent-log-'), 'log');
+  const { ctx, id } = await listTask('replay');
+  const scriptPath = scriptOf([
+    ['Work', ['exit: 3', logTurn(log, 'resumed'), SUCCESS]],
+    ['Work', [logTurn(log, 'new'), SUCCESS]],
+  ]);
+  const { env, session } = await crashInSession(ctx, id, scriptPath);
+  assert.equal(session.chosen, undefined, 'no override chose the profile');
+  // The operator changes the box's list to [replay-b] in the flow file; no --agent.
+  const { ctx: changed } = await listTask('replay-b');
+  const result = await run({ ...ctx, flowSet: changed.flowSet }, id, scriptPath, RESUME, env);
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.deepEqual(readFileSync(log, 'utf8').split('\n'), ['new', '']);
   assert.deepEqual(agentsAtHead(ctx, id), ['first: replay-b']);
 });
 
@@ -1720,6 +1737,7 @@ test('a plain bl resume continues the session that an --agent override started a
     const ran = await flowChildUnderPty(ctx.backlogDir, id, 'run', { env, flags: ['agents=replay-b'] }).ended();
     assert.deepEqual(ran.result, { ended: 'stop', status: 'draft' }, ran.output);
     assert.equal(stateAt(ctx, id).session.profile, 'replay-b');
+    assert.equal(stateAt(ctx, id).session.chosen, true, 'the override chose the profile');
     const resumed = await flowChildUnderPty(ctx.backlogDir, id, 'resume', { env, flags }).ended();
     assert.deepEqual(resumed.result, { ended: 'stop', status: 'done', outcome: 'success' }, resumed.output);
     assert.equal(readFileSync(log, 'utf8'), `${expected}\n`, `resume ${flags.join(' ')}`);
