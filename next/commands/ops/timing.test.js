@@ -8,12 +8,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'fs';
+import { DatabaseSync } from 'node:sqlite';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
+import { CACHE_FILE, VERSION } from '../../store/commit-cache.js';
 import { storeWrite } from '../../store/write.js';
 import { gitChildren, typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
+import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
 
@@ -140,7 +143,7 @@ test('timing names the item whose status property fails to evaluate', async () =
   await assert.rejects(timing(ctx, ['--type', 'story']), /^Error: S-1: attributes\.points > 0: /);
 });
 
-test('bl-next timing reads no dir of a type on disk and starts the same five git children for 4 stories and for 16, for a type with a started property (S-2110)', async (t) => {
+test('bl-next timing reads no dir of a type on disk and starts the same git children for 4 stories and for 16, with no git log when HEAD has not moved, for a type with a started property (S-2110)', async (t) => {
   const ctx = engineBacklog({}, undefined, undefined, FILES);
   const children = gitChildren(t, ctx);
   const dirReads = typeDirReads(t, ctx);
@@ -163,18 +166,37 @@ test('bl-next timing reads no dir of a type on disk and starts the same five git
     assert.equal(records.length, made);
     assert.equal(records[made - 1].started, date, `${made} stories`);
     assert.deepEqual(dirReads(), [], `${made} stories`);
-    assert.deepEqual(
-      children(),
-      [
-        ['rev-parse', true],
-        ['ls-tree', false],
-        ['cat-file', false],
-        ['log', false],
-        ['cat-file', false],
-      ],
-      `${made} stories`,
-    );
+    const view = [
+      ['rev-parse', true],
+      ['ls-tree', false],
+      ['cat-file', false],
+    ];
+    // The commit cache is empty for the 4 stories, and behind HEAD for the 16.
+    const behind = made === 4 ? [] : [['merge-base', false]];
+    assert.deepEqual(children(), [...view, ...behind, ['log', false], ['cat-file', false]], `${made} stories`);
+    assert.equal((await timing(ctx, ['--type', 'story'])).length, made);
+    assert.deepEqual(children(), [...view, ['cat-file', false]], `${made} stories, HEAD has not moved`);
   }
+});
+
+test('bl-next timing with a commit cache of a higher schema version prints the error after the bl-next prefix, exits 1 and leaves the file as it is (F-229, Decision 9)', async () => {
+  const ctx = utopBacklog({ commands: FILES['config/commands.yaml'] });
+  await createItems(ctx, [{ type: 'story', state: DRAFT }]);
+  assert.equal((await timing(ctx, ['--type', 'story'])).length, 1);
+  const file = join(ctx.backlogDir, CACHE_FILE);
+  const db = new DatabaseSync(file);
+  db.exec(`PRAGMA user_version = ${VERSION + 1}`);
+  db.close();
+  const bytes = readFileSync(file);
+  const { status, stdout, stderr } = await blNext(ctx, ['timing', '--type', 'story']);
+  assert.equal(
+    stderr,
+    `bl-next: .bl/commits.sqlite has schema version ${VERSION + 1}, and this bl reads version ${VERSION}.\n` +
+      'A newer bl wrote it. Update bl: run `npm run reinstall` in the bl checkout.\n',
+  );
+  assert.equal(status, 1);
+  assert.equal(stdout, '');
+  assert.deepEqual(readFileSync(file), bytes);
 });
 
 test("timing's code names no item type, attribute or status", () => {

@@ -235,19 +235,17 @@ test('bl-next burnup with a measure that does not compile fails before any recor
   await assert.rejects(burnup(ctx, ['--measure', '1']), (e) => !/^--measure/.test(/** @type {Error} */ (e).message));
 });
 
-test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only for git rev-parse, and starts the same five git children for 3 stories and for 12 (S-2110)', async (t) => {
+test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only for git rev-parse, and starts the same git children for 3 stories and for 12: five with an empty commit cache, six after new commits and four when HEAD has not moved (S-2110)', async (t) => {
   const ctx = await backlog();
   const children = gitChildren(t, ctx);
   const dirReads = typeDirReads(t, ctx);
-  const FIVE = [
+  const VIEW = [
     ['rev-parse', true],
     ['ls-tree', false],
     ['cat-file', false],
-    ['log', false],
-    ['cat-file', false],
   ];
   assert.deepEqual(await burnup(ctx, STORIES), DAYS);
-  assert.deepEqual(children(), FIVE, '3 stories');
+  assert.deepEqual(children(), [...VIEW, ['log', false], ['cat-file', false]], '3 stories, an empty commit cache');
   await createItems(
     ctx,
     Array.from({ length: 9 }, () => ({ type: 'story', state: DRAFT })),
@@ -255,7 +253,13 @@ test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only
   children();
   dirReads();
   await burnup(ctx, STORIES);
-  assert.deepEqual(children(), FIVE, '12 stories');
+  assert.deepEqual(
+    children(),
+    [...VIEW, ['merge-base', false], ['log', false], ['cat-file', false]],
+    '12 stories, after new commits',
+  );
+  await burnup(ctx, STORIES);
+  assert.deepEqual(children(), [...VIEW, ['cat-file', false]], '12 stories, HEAD has not moved');
   assert.deepEqual(dirReads(), []);
 });
 
