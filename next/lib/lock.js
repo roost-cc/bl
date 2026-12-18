@@ -11,7 +11,8 @@
  *
  * Every lock file bl keeps in a backlog lives under `.bl/` (S-1495), which
  * the backlog's `.gitignore` ignores, so git never sees one: the backlog
- * lock, the session locks, the work unit locks and the report locks in `.bl/lock/` (`LOCK_DIR`,
+ * lock, the push lock (`store/sync.js` `PUSH_LOCK_FILE`), the session locks, the work unit locks
+ * and the report locks in `.bl/lock/` (`LOCK_DIR`,
  * `dirLockPath`), the item locks and the item session locks of the flow engine there too
  * (`itemLockPath`, `sessionLockPath`), and the run
  * locks in `.bl/run/` (`run-lock.js`).

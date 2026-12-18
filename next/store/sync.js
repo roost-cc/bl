@@ -9,8 +9,9 @@
  * - The pull calls `configureMergeDrivers` (`graphs.js`, F-148 D6) before its
  *   rebase, so the graph files merge by key. Any conflict aborts the rebase:
  *   the rewrite's backlog has no generated file to settle by taking a side.
- * - The fetch and the push hold no lock while they wait on the network
- *   (F-227 L2). A fetch changes only `refs/remotes/origin/main`, which no
+ * - The fetch and the push hold neither the backlog lock nor the main sync
+ *   lock while they wait on the network (F-227 L2). A push through
+ *   `pushIfAhead` holds the push lock (F-227 A1). A fetch changes only `refs/remotes/origin/main`, which no
  *   store write and no view reads. Only a pull that may have something to
  *   rebase, or that read a branch other than `main`, takes the backlog lock
  *   and the main sync lock, for its rebase. The retry after a push that
@@ -488,11 +489,12 @@ export function isNonFastForwardRejection(stderr) {
  */
 
 /**
- * `git push -q origin main` in the backlog at `root`, with no lock held
- * (Decision A5), so another `bl` process can take the backlog lock and the
+ * `git push -q origin main` in the backlog at `root`, with neither the
+ * backlog lock nor the main sync lock held (Decision A5; `pushIfAhead` holds
+ * the push lock around it, F-227 A1), so another `bl` process can take the backlog lock and the
  * main sync lock while the push waits on the network. If origin refuses the
  * push because its `main` moved (`isNonFastForwardRejection`) and the
- * checkout is on `main`, it pulls (`pullBacklog`): the fetch with no lock,
+ * checkout is on `main`, it pulls (`pullBacklog`): the fetch with neither of those locks,
  * the rebase onto `origin/main` under the backlog lock and the main sync
  * lock. Then it pushes once more. Any other refusal, and a push that a
  * signal ended, is not retried.
@@ -541,7 +543,8 @@ const offMain = (branch) => ({ pushed: false, error: 'the backlog is not on main
 
 /**
  * The retry of a push that origin refused because it moved: the pull
- * (`pullBacklog`), then one more push with no lock held. A pull that finds
+ * (`pullBacklog`), then one more push with neither the backlog lock nor the
+ * main sync lock held. A pull that finds
  * `main` already on top of `origin/main` (`current`: another process pulled
  * since the refusal) pushes once more too. A fetch that fails leaves the
  * commit for the next push.
