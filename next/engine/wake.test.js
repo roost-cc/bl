@@ -14,12 +14,24 @@ import { utopText } from '../test/helpers/utop-pattern.js';
 import { assertWoke } from '../test/helpers/woke.js';
 import { BURST_MS, waitForWake } from './wake.js';
 
-/** A replay script with the top-level `capacity` text `capacity`. */
+/** Write the replay script `path` with the top-level `capacity` text `capacity`: the one writer of a script. */
+const writeCapacity = (/** @type {string} */ path, /** @type {string} */ capacity) =>
+  writeFileSync(path, `capacity: ${capacity}\nentries: []\n`);
+
+/** A new replay script with the top-level `capacity` text `capacity`. */
 function capacityScript(/** @type {string} */ capacity) {
   const path = join(mkTempDir('bl-wake-script-'), 'script.yaml');
-  writeFileSync(path, `capacity: ${capacity}\nentries: []\n`);
+  writeCapacity(path, capacity);
   return path;
 }
+
+/**
+ * The `capacity` text of a profile with no capacity that resets at `at`, in ms since the epoch, or
+ * that gives no reset (`resets_at: null`) when `at` is null.
+ * @param {number | null} at
+ */
+const noCapacity = (at) =>
+  `{ available: false, resets_at: ${at === null ? 'null' : `'${new Date(at).toISOString()}'`} }`;
 
 /** The ISO time `ms` from now. */
 const inMs = (/** @type {number} */ ms) => new Date(Date.now() + ms).toISOString();
@@ -48,7 +60,7 @@ function backlog(minutes = 15, more = []) {
     utopText('config/agents.yaml'),
     profile('soon', scripts.soon),
     profile('later', scripts.later),
-    profile('never', capacityScript('{ available: false, resets_at: null }')),
+    profile('never', capacityScript(noCapacity(null))),
     profile('free', capacityScript(`{ available: true, resets_at: '${inMs(100)}' }`)),
     ...more,
     '',
@@ -66,10 +78,8 @@ function backlog(minutes = 15, more = []) {
  */
 function resets({ scripts }) {
   const soon = Date.now() + SOON_MS;
-  const text = (/** @type {number} */ at) =>
-    `capacity: { available: false, resets_at: '${new Date(at).toISOString()}' }\nentries: []\n`;
-  writeFileSync(scripts.soon, text(soon));
-  writeFileSync(scripts.later, text(Date.now() + LATER_MS));
+  writeCapacity(scripts.soon, noCapacity(soon));
+  writeCapacity(scripts.later, noCapacity(Date.now() + LATER_MS));
   return soon;
 }
 
@@ -173,8 +183,7 @@ test('a capacity reset that passes while open runs still wakes it at once', asyn
 });
 
 test('wake_capacity_becomes_available_after_open: a profile that gets capacity while open runs wakes it at once', async () => {
-  const NONE = 'capacity: { available: false, resets_at: null }\nentries: []\n';
-  const script = capacityScript('{ available: false, resets_at: null }');
+  const script = capacityScript(noCapacity(null));
   const base = backlog(15, [`switch: { adapter: replay, env: { REPLAY_SCRIPT: '${script}' } }`]);
   // The timer: LONG_MINUTES (6 s), which a capacity wake must come well before, or 600 ms, which wins.
   for (const [what, names, gets, minutes, expected] of /** @type {const} */ ([
@@ -184,10 +193,10 @@ test('wake_capacity_becomes_available_after_open: a profile that gets capacity w
     ['a profile that had capacity before open too', ['free'], false, 0.01, 'timer'],
   ])) {
     const ctx = { ...base, flowSet: { ...base.flowSet, gateRecheckMinutes: minutes } };
-    writeFileSync(script, NONE);
+    writeCapacity(script, noCapacity(null));
     // open checks the gate, then the profile gets capacity, before open returns.
     const open = async () => {
-      if (gets) writeFileSync(script, NONE.replace('available: false', 'available: true'));
+      if (gets) writeCapacity(script, '{ available: true, resets_at: null }');
       return false;
     };
     const woke = await withEnv(replayEnv(script), () =>
@@ -199,7 +208,7 @@ test('wake_capacity_becomes_available_after_open: a profile that gets capacity w
 
 test('waitForWake_first_source_wins_during_recheck: a wake while open or the capacity calls run ends the wait', async () => {
   const sleep = (/** @type {number} */ ms) => new Promise((done) => setTimeout(done, ms));
-  const script = capacityScript('{ available: false, resets_at: null }');
+  const script = capacityScript(noCapacity(null));
   const profile = `broken: { adapter: replay, env: { REPLAY_SCRIPT: '${script}' } }`;
   /** @type {unknown[]} */
   const unhandled = [];
@@ -229,7 +238,7 @@ test('waitForWake_first_source_wins_during_recheck: a wake while open or the cap
         'timer',
       ],
     ])) {
-      writeFileSync(script, 'capacity: { available: false, resets_at: null }\nentries: []\n');
+      writeCapacity(script, noCapacity(null));
       const ctx = backlog(minutes, [profile]);
       const before = usr2();
       // The wake comes before open returns: an order, not a time, so a slow capacity call before
@@ -325,10 +334,7 @@ test('waitForWake starts the capacity timer from the reset deadline after slow c
   ].join('\n');
   const ctx = engineBacklog({}, 'repos: {}\n', undefined, { 'config/agents.yaml': agents });
   const deadline = Date.now() + 5000;
-  writeFileSync(
-    script,
-    `capacity: { available: false, resets_at: '${new Date(deadline).toISOString()}' }\nentries: []\n`,
-  );
+  writeCapacity(script, noCapacity(deadline));
   const source = await withEnv(replayEnv(script), () => waitForWake(ctx, { failing: CAPACITY, agents: names }));
   const late = Date.now() - deadline;
   assert.equal(source, 'capacity');
