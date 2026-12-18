@@ -186,8 +186,9 @@ export function atomicWriteFile(
     }
     _hooks.beforeRename?.(tmp);
     if (unchanged !== undefined) {
-      const now = textOrNull(path, typeof unchanged === 'string' ? 'utf8' : null);
-      const same = typeof unchanged === 'string' ? now === unchanged : now !== null && unchanged.equals(now);
+      const bytes = Buffer.isBuffer(unchanged);
+      const now = textOrNull(path, bytes ? null : 'utf8');
+      const same = bytes ? now !== null && unchanged.equals(now) : now === unchanged;
       if (!same) throw Object.assign(new Error(`${path} changed while bl wrote it`), { code: 'ECHANGED' });
     }
     try {
