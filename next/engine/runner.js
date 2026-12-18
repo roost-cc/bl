@@ -143,7 +143,7 @@ import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { LOG, lastState, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
-import { onSettledCheckout, pullBacklog, reportPull } from '../store/sync.js';
+import { pullBacklog, reportPull } from '../store/sync.js';
 import { checkStagedView, now, stagedView, storeWrite } from '../store/write.js';
 import { arrowsFrom, previousOf } from './arrows.js';
 import { bindConditions, closedRefusal, engineRecord, hasTerminal } from './conditions.js';
@@ -377,26 +377,21 @@ export async function runFlow(
         if (report !== shown) info(report);
         shown = report;
         // Whether the item can go on now. The wake checks it after its watchers start, so an
-        // outcome, a commit or a signal before them is not lost (D3). It and the check after the
-        // wake read a checkout that no rebase changes meanwhile, such as the one of this process's
-        // own detached push (`onSettledCheckout`, F-227 L3).
-        const open = async () =>
-          await onSettledCheckout(ctx.backlogDir, async () => {
-            const stored = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
-            if (stored.run !== run) return true;
-            // A closed item wakes the process, and the new invocation ends it (D-768).
-            if (closedRefusal(ctx, item.id, item.type, stored.status) !== undefined) return true;
-            try {
-              return !('held' in (await wayNow(ctx, item, stored, invocation)));
-            } catch {
-              // The error shows again in the invocation that the wake starts.
-              return true;
-            }
-          });
+        // outcome, a commit or a signal before them is not lost (D3).
+        const open = async () => {
+          const stored = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
+          if (stored.run !== run) return true;
+          // A closed item wakes the process, and the new invocation ends it (D-768).
+          if (closedRefusal(ctx, item.id, item.type, stored.status) !== undefined) return true;
+          try {
+            return !('held' in (await wayNow(ctx, item, stored, invocation)));
+          } catch {
+            // The error shows again in the invocation that the wake starts.
+            return true;
+          }
+        };
         const source = await wake(ctx, { ...suspend, open, since: lastPull });
-        const now = /** @type {import('./run-state.js').State} */ (
-          await onSettledCheckout(ctx.backlogDir, () => readState(ctx, item))
-        ).run;
+        const now = /** @type {import('./run-state.js').State} */ (readState(ctx, item)).run;
         if (now !== run) {
           // Another command (`bl force`) changed the run state that this process wrote.
           info(`${item.id}: the run state changed to ${now}; this process ends`);
@@ -596,16 +591,13 @@ async function invoke(
       );
     }
   }
-  // The checks below read a checkout that no rebase changes meanwhile (`onSettledCheckout`): after a
-  // wake with no pull, the rebase of a detached push may still run (F-227 L3).
-  const settled = async (/** @type {() => any} */ fn) => await onSettledCheckout(ctx.backlogDir, fn);
   if (resume) {
     // No flow goes on on a closed item (D-768): a `bl force` that closed it ends a suspended process.
     // The check comes before the flow-change reset, so the process writes nothing.
-    const closed = await settled(() => closedRefusal(ctx, id, type, /** @type {any} */ (readState(ctx, item)).status));
+    const closed = closedRefusal(ctx, id, type, /** @type {any} */ (readState(ctx, item)).status);
     if (closed !== undefined) throw new Error(closed);
   }
-  const reset = await settled(() => checkAgainstFlow(ctx, type, /** @type {any} */ (readState(ctx, item))));
+  const reset = checkAgainstFlow(ctx, type, /** @type {any} */ (readState(ctx, item)));
   if (reset !== null) {
     await flowCommit(`${id}: reset to the ${type} flow`, null, (w) => {
       w.state(id, reset.state);
@@ -613,15 +605,13 @@ async function invoke(
     });
     info(`${id}: reset: ${reset.entry.note}`);
   }
-  const { stored, way } = await settled(async () => {
-    const read = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
-    return { stored: read, way: resume ? await wayNow(ctx, item, read, { repoContexts, overrides, catalogue }) : null };
-  });
+  const stored = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
   /** @type {string|undefined} the outcome a resumed start follows with no step (F-152 D2) */
   let given;
   /** @type {string} */
   let start;
-  if (way !== null) {
+  if (resume) {
+    const way = await wayNow(ctx, item, stored, { repoContexts, overrides, catalogue });
     if ('held' in way) {
       // Still held: the process suspends at the stored run state, with no commit (F-152 D3).
       const { kind, arg } = parseRun(stored.run);
