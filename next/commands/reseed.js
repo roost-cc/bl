@@ -64,7 +64,7 @@ import {
   readSeed,
   readSeedBase,
   requireSeedBase,
-  SEED_BASE,
+  SEED_RECORD,
   SEEDS_SCHEMA,
   withSeedBaseLock,
   writeInside,
@@ -282,7 +282,7 @@ export async function reseed(argv, { registry, manifest }) {
       const { record, files: old } = await readSeedBase(dir);
       const url = namedSeed(record.seed, names, registryUrl);
       if (url === undefined) {
-        throw new Error(`${SEED_BASE}/seed.yaml names the seed ${record.seed}, which is not a pattern name or a URL`);
+        throw new Error(`${SEED_RECORD} names the seed ${record.seed}, which is not a pattern name or a URL`);
       }
       const next = await readSeed(url);
       const real = realpathSync(dir);

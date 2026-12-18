@@ -46,7 +46,7 @@ import {
   namedSeed,
   readChecked,
   readSeed,
-  SEED_BASE,
+  SEED_RECORD,
   SEEDS_SCHEMA,
   withSeedBaseLock,
   writeInside,
@@ -95,7 +95,7 @@ export async function init(argv, { registry, manifest }) {
     const applied = () => {
       if (!hasSeedBase(dir)) return false;
       process.stderr.write(
-        `${PROG}: ${given ?? dir} has ${SEED_BASE}/seed.yaml, so a seed was applied there already; run bl-reseed to take a newer seed\n`,
+        `${PROG}: ${given ?? dir} has ${SEED_RECORD}, so a seed was applied there already; run bl-reseed to take a newer seed\n`,
       );
       return true;
     };

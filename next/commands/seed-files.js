@@ -75,6 +75,9 @@ const IGNORE = '.gitignore';
 
 export { SEED_BASE };
 
+/** The record of `.seed-base/`, relative to the backlog: its presence means a seed was applied whole. */
+export const SEED_RECORD = `${SEED_BASE}/${SEED_FILE}`;
+
 /** The lock file in `LOCK_DIR` of the backlog that `withSeedBaseLock` takes. */
 const SEED_BASE_LOCK = 'seed-base.lock';
 
@@ -428,7 +431,7 @@ export function writeInside(dir, path, bytes, { exclusive = false, mode } = {}) 
  * @param {string} dir
  */
 export function hasSeedBase(dir) {
-  return lstatSync(join(dir, SEED_BASE, SEED_FILE), { throwIfNoEntry: false }) !== undefined;
+  return lstatSync(join(dir, SEED_RECORD), { throwIfNoEntry: false }) !== undefined;
 }
 
 /**
@@ -436,7 +439,7 @@ export function hasSeedBase(dir) {
  * @param {string} dir
  */
 export function requireSeedBase(dir) {
-  if (!hasSeedBase(dir)) throw new Error(`${dir} has no ${SEED_BASE}/${SEED_FILE}: run bl-init first`);
+  if (!hasSeedBase(dir)) throw new Error(`${dir} has no ${SEED_RECORD}: run bl-init first`);
 }
 
 /**
@@ -523,7 +526,7 @@ export function writeSeedBase(dir, files, { seed, commit }) {
     writeInside(dir, join(SEED_BASE, path), files.get(path), { mode: SEED_BASE_MODE });
   }
   const record = { seed, ...(commit === undefined ? {} : { commit }) };
-  writeInside(dir, join(SEED_BASE, SEED_FILE), stringify(record), { mode: SEED_BASE_MODE });
+  writeInside(dir, SEED_RECORD, stringify(record), { mode: SEED_BASE_MODE });
   prune(dir, stale);
 }
 
