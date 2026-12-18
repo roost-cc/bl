@@ -10,8 +10,15 @@
  * is then a push whose `ssh` runs the probe.
  */
 
+import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { LOCK_FILE } from '../../lib/lock.js';
+import { mainSyncLockPath } from '../../lib/main-sync.js';
+import { withEnv } from './env.js';
+import { git } from './git.js';
+import { mkTempDir } from './tempdir.js';
+import { waitUntil } from './wait-until.js';
 
 const KERNEL_LOCK = new URL('../../lib/kernel-lock.js', import.meta.url).href;
 
@@ -56,4 +63,29 @@ export function fakeSsh(dir, { name = 'ssh', probe = [] } = {}) {
     bin: dir,
     log: () => (existsSync(logFile) ? readFileSync(logFile, 'utf8').split('\n').filter(Boolean) : []),
   };
+}
+
+/**
+ * Run `command`, which commits in the backlog `dir` and so starts its detached push (`bl-push`,
+ * F-227 L3), with `dir`'s `origin`, the bare repo `origin`, reached through a fake `ssh` that probes
+ * the backlog lock and the main sync lock. Then wait for the push, and assert that it went to
+ * `git-receive-pack` with neither lock held, and that `origin`'s `main` became `dir`'s `HEAD`. Only
+ * `bl-push` uses the fake `ssh`, so the wait reads the bare `origin` itself.
+ * @param {string} dir
+ * @param {string} origin
+ * @param {() => Promise<unknown>} command
+ */
+export async function assertPushHoldsNoBacklogLock(dir, origin, command) {
+  git(dir, 'remote', 'set-url', 'origin', `ssh://fakehost${origin}`);
+  // The push is held open in the fake ssh while it asks, from a process of its own, who holds each lock.
+  const ssh = fakeSsh(join(mkTempDir('bl-push-ssh-'), 'bin'), { probe: [join(dir, LOCK_FILE), mainSyncLockPath(dir)] });
+  await withEnv({ GIT_SSH_COMMAND: ssh.command }, command);
+  const lines = await waitUntil(() => {
+    const all = ssh.log().filter((line) => !/ -G /.test(line));
+    return all.length >= 2 ? all : undefined;
+  }, 'the probe of the push');
+  assert.match(lines[0], / fakehost git-receive-pack /);
+  assert.deepEqual(JSON.parse(lines[1]), [null, null], 'neither lock is held during the push');
+  const head = git(dir, 'rev-parse', 'HEAD');
+  await waitUntil(() => (git(origin, 'rev-parse', 'main') === head ? true : undefined), 'the push');
 }

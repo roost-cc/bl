@@ -11,8 +11,9 @@
  * record (D-462). It writes nothing in `.bl/`. The store write reads the run
  * state again under the backlog lock: when a store write of this process or
  * another one changed the run state in between, the op refuses and writes
- * nothing. The op holds no lock of its own, so the store write pushes its
- * commit with no lock held (F-153 Decision A5).
+ * nothing. The op holds no lock of its own. The store write starts the
+ * detached push of its commit, which holds neither lock while it pushes
+ * (F-227 L3).
  *
  * The commit changes the `HEAD` reflog, so a process suspended at a `wait`
  * box wakes and follows the outcome's arrow (F-152 D5). A process whose step

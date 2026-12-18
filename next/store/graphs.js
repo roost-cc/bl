@@ -35,7 +35,6 @@ import { fileURLToPath } from 'url';
 import { checkValue, tokensOf } from '../config/check.js';
 import { git } from '../lib/child.js';
 import { withLock } from '../lib/lock.js';
-import { FILE_LOCK_POLL_MS } from '../lib/lock-wait.js';
 import { headOf } from './commit.js';
 import * as containment from './engines/containment.js';
 import * as dependency from './engines/dependency.js';
@@ -318,8 +317,7 @@ function keptGraphTexts(ctx) {
  *   none: after the commit, or after the write put its files back. A view
  *   that is made inside the `fn` of a store write does not wait: that write
  *   has written no file yet.
- * - It waits for the lock with the poll of a short hold (`FILE_LOCK_POLL_MS`):
- *   a view holds the lock for a few milliseconds, so a read command that
+ * - A view holds the lock for a few milliseconds, so a read command that
  *   meets the view of another read command waits about that long. While
  *   another command holds the lock for long, the command waits, and exits 1
  *   after 60 s (`acquireLock`).
@@ -350,13 +348,10 @@ export async function listingView(ctx) {
   for (;;) {
     await pendingWrite(ctx.backlogDir);
     // A store write of this process can start while the view waits for the lock: then no read, and one more wait.
-    const view = await withLock(
-      ctx.backlogDir,
-      () =>
-        pendingWrite(ctx.backlogDir) === undefined
-          ? { ...ctx, listings: dirListings(ctx), graphTexts: keptGraphTexts(ctx) }
-          : null,
-      { pollMs: FILE_LOCK_POLL_MS },
+    const view = await withLock(ctx.backlogDir, () =>
+      pendingWrite(ctx.backlogDir) === undefined
+        ? { ...ctx, listings: dirListings(ctx), graphTexts: keptGraphTexts(ctx) }
+        : null,
     );
     if (view !== null) return view;
   }

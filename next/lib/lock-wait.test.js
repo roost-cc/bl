@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { awaitLock, LockWaitTimeout, waitingForLock } from './lock-wait.js';
+import { awaitLock, FILE_LOCK_POLL_MS, LockWaitTimeout, waitingForLock, withFileLock } from './lock-wait.js';
 import { holderOf, release, tryLock } from './kernel-lock.js';
 import { acquireLock, LOCK_FILE, withLock } from './lock.js';
 import { inBox, outsideBox } from './command-history.js';
@@ -38,7 +38,6 @@ test('awaitLock takes a free lock at once, with no announcement and no sleep', a
   const said = [];
   const got = await awaitLock('x.lock', take, {
     deadlineMs: 1000,
-    pollMs: 5,
     announce: (l) => said.push(l),
     sleep: noSleep,
   });
@@ -53,13 +52,12 @@ test('awaitLock takes the lock after its holder ends, announcing the wait once',
   const sleeps = [];
   const got = await awaitLock('x.lock', take, {
     deadlineMs: 60_000,
-    pollMs: 7,
     announce: (l) => said.push(l),
     sleep: async (ms) => void sleeps.push(ms),
   });
   assert.deepEqual(got, { taken: 'mine' });
   assert.equal(tries.count, 4);
-  assert.deepEqual(sleeps, [7, 7, 7]);
+  assert.deepEqual(sleeps, [FILE_LOCK_POLL_MS, FILE_LOCK_POLL_MS, FILE_LOCK_POLL_MS]);
   assert.deepEqual(said, [waitingForLock('x.lock', 41)]);
   assert.equal(said[0], 'Waiting for lock (x.lock) held by pid 41…');
 });
@@ -70,7 +68,6 @@ test('awaitLock rejects with a LockWaitTimeout naming the lock and the holder', 
   const sleeps = [];
   const err = await awaitLock('x.lock', take, {
     deadlineMs: 50,
-    pollMs: 3,
     announce: (l) => said.push(l),
     // A real wait past the deadline, so the second try is the last.
     sleep: async (ms) => {
@@ -84,14 +81,14 @@ test('awaitLock rejects with a LockWaitTimeout naming the lock and the holder', 
   assert.match(err.message, /x\.lock/);
   assert.match(err.message, /pid 42/);
   assert.doesNotMatch(err.message, /\brm\b|remove/i, 'the message never tells anyone to remove the file');
-  assert.deepEqual(sleeps, [3]);
+  assert.deepEqual(sleeps, [FILE_LOCK_POLL_MS]);
   assert.equal(said.length, 1);
 });
 
 test('awaitLock takes tryLock as it is: it resolves what the take returned, and waits while another descriptor holds the lock', async () => {
   const dir = mkTempDir('bl-lock-wait-');
   const lockPath = join(dir, 'x.lock');
-  const opts = { deadlineMs: 0, pollMs: 5, announce: () => {}, sleep: noSleep };
+  const opts = { deadlineMs: 0, announce: () => {}, sleep: noSleep };
   const got = await awaitLock(lockPath, () => tryLock(lockPath, 'mine'), opts);
   assert.equal(got.taken.path, lockPath);
   assert.match(readFileSync(lockPath, 'utf8'), new RegExp(`^${process.pid}\\n.*\\nmine\\n$`));
@@ -121,7 +118,7 @@ test('two concurrent takes of one re-entrant lock in one process: the second re-
             await delay(50);
             order.push(`${tag} end`);
           },
-          { timeoutMs: 3000, pollMs: 200, error: (l) => said.push(l), exit: (c) => said.push(`exit ${c}`) },
+          { timeoutMs: 3000, error: (l) => said.push(l), exit: (c) => said.push(`exit ${c}`) },
         ),
       // B re-enters while A holds the lock, as one task re-entering does:
       // each task starts before the other ends.
@@ -156,32 +153,35 @@ test('two concurrent takes of one re-entrant lock in one process: the second re-
   }
 });
 
-test('awaitLock sleeps at most the time left to the deadline', async () => {
-  for (const { deadlineMs, pollMs } of [
-    { deadlineMs: 100, pollMs: 2000 },
-    { deadlineMs: 100, pollMs: 60 },
-    { deadlineMs: 30, pollMs: 31 },
-  ]) {
+test('awaitLock sleeps FILE_LOCK_POLL_MS, or the time left to the deadline when that is shorter', async () => {
+  const deadlines = [100, FILE_LOCK_POLL_MS + 5, FILE_LOCK_POLL_MS - 5];
+  for (const deadlineMs of deadlines) {
     const sleeps = [];
     const start = Date.now();
     const err = await awaitLock('x.lock', () => ({ holder: 42 }), {
       deadlineMs,
-      pollMs,
       announce: () => {},
       sleep: async (ms) => {
         sleeps.push(ms);
         await delay(ms);
       },
     }).catch((e) => e);
-    const label = `deadline ${deadlineMs}, poll ${pollMs}`;
+    const label = `deadline ${deadlineMs}`;
     assert.ok(err instanceof LockWaitTimeout, `${label}: ${err}`);
     assert.ok(sleeps.length > 0, `${label}: it slept`);
-    for (const ms of sleeps) assert.ok(ms > 0 && ms <= Math.min(pollMs, deadlineMs), `${label}: slept ${ms} ms`);
+    // A real timer can end a ms or two before `Date.now()` shows the sleep
+    // over, so a cut sleep can be followed by one more short sleep: only the
+    // first sleep and the bounds of each sleep are exact.
+    for (const ms of sleeps) {
+      assert.ok(ms > 0 && ms <= Math.min(FILE_LOCK_POLL_MS, deadlineMs), `${label}: slept ${ms} ms`);
+    }
+    if (deadlineMs >= FILE_LOCK_POLL_MS) assert.equal(sleeps[0], FILE_LOCK_POLL_MS, `${label}: a full first poll`);
+    else assert.ok(sleeps[0] < FILE_LOCK_POLL_MS, `${label}: the first sleep is cut to ${sleeps[0]} ms`);
     assert.ok(Date.now() - start < deadlineMs + 500, `${label}: took ${Date.now() - start} ms`);
   }
 });
 
-test('every lock wait with a live holder gives up near its deadline, not after a full poll', async () => {
+test('every lock wait with a live holder gives up near its deadline', async () => {
   const repo = mkTempDir('bl-lock-wait-');
   execFileSync('git', ['init', '-q', '-b', 'main', repo], { stdio: ['ignore', 'pipe', 'pipe'] });
   const cases = [
@@ -190,7 +190,7 @@ test('every lock wait with a live holder gives up near its deadline, not after a
       lockPath: join(repo, LOCK_FILE),
       wait: async () => {
         const exits = [];
-        await acquireLock(repo, { timeoutMs: 100, pollMs: 2000, exit: (c) => exits.push(c), error: () => {} });
+        await acquireLock(repo, { timeoutMs: 100, exit: (c) => exits.push(c), error: () => {} });
         return exits[0] === 1;
       },
     },
@@ -214,7 +214,6 @@ test('awaitLock with a deadline of 0 tries once, announces, and rejects with no 
   const said = [];
   const err = await awaitLock('x.lock', take, {
     deadlineMs: 0,
-    pollMs: 5,
     announce: (l) => said.push(l),
     sleep: noSleep,
   }).catch((e) => e);
@@ -229,7 +228,6 @@ test('awaitLock with no deadline keeps waiting until the lock frees', async () =
   const said = [];
   const got = await awaitLock('x.lock', take, {
     deadlineMs: null,
-    pollMs: 1,
     announce: (l) => said.push(l),
     sleep: async () => {},
   });
@@ -246,10 +244,26 @@ test('awaitLock passes an error from take through and does not wait', async () =
       () => {
         throw boom;
       },
-      { deadlineMs: 1000, pollMs: 1, announce: () => {}, sleep: noSleep },
+      { deadlineMs: 1000, announce: () => {}, sleep: noSleep },
     ),
     (e) => e === boom,
   );
+});
+
+test('withFileLock holds the lock until the promise of its function settles, and frees the lock when the promise rejects', async () => {
+  const lock = join(mkTempDir('bl-file-lock-'), 'lock', 'x.lock');
+  /** @type {unknown} */
+  let during;
+  await assert.rejects(
+    withFileLock(lock, 'a test', async () => {
+      await delay(20);
+      during = holderOf(lock);
+      throw new Error('the work failed');
+    }),
+    { message: 'the work failed' },
+  );
+  assert.equal(during, process.pid, 'held while the promise is pending');
+  assert.equal(holderOf(lock), null, 'free once the promise rejected');
 });
 
 test('awaitLock awaits a timer by default, so the event loop runs while it waits', async () => {
@@ -260,7 +274,6 @@ test('awaitLock awaits a timer by default, so the event loop runs while it waits
   try {
     await awaitLock('x.lock', () => (held ? { holder: 43 } : { taken: 'mine' }), {
       deadlineMs: 5000,
-      pollMs: 5,
       announce: () => {},
     });
   } finally {
@@ -273,7 +286,7 @@ test('inside a box, awaitLock reports the announced line once as a progress mess
   const BOX = { run: '2026-12-16T10:00:00.000Z-1-00', item: 'S-1', box: 'merge_unit/merge' };
   const wait = (holder) => {
     const { take } = takeAfter([holder, holder]);
-    return awaitLock('x.lock', take, { deadlineMs: 1000, pollMs: 1, announce: () => {}, sleep: async () => {} });
+    return awaitLock('x.lock', take, { deadlineMs: 1000, announce: () => {}, sleep: async () => {} });
   };
   const { records } = await recording(async () => {
     await wait(41);

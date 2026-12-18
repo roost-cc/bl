@@ -39,7 +39,12 @@
  * (F-183). `BL_PATH` is this `bl`'s own entry point,
  * `next/bin/bl-next` (F-124 D5, F-135 D2), the `entry` for a `runBl` of this
  * `bl`. `BL_CHILD_PATH` is `next/bin/bl-child`, which `run_children` starts
- * for each child (F-184 D1).
+ * for each child (F-184 D1). `BL_PUSH_PATH` is `next/bin/bl-push`, the
+ * detached push of the backlog (F-227 D4).
+ *
+ * `startDetached(command, args, cwd)` starts a detached child, which `bl`
+ * does not wait for and does not end (F-227 D4). `startPush` starts `bl-push`
+ * through it.
  *
  * **An interrupt is raised at once (D2).** If SIGINT or SIGTERM
  * (`INTERRUPT_SIGNALS`) ends a synchronous child, the module prints
@@ -75,7 +80,9 @@
  * `process-scope.js`) passes `opts.recordArgv`, the requested child's argv,
  * and the records hold that instead. The end line is written before `settle`
  * raises an interrupt, so a child that Ctrl+C ends has its end line. Outside the recorder (`withRecorder`), nothing
- * is recorded.
+ * is recorded. A child of `startDetached` is not recorded either: `bl` never
+ * sees it end, so it would have no end line. `bl-push` records its own git
+ * commands instead.
  *
  * `opts.record` (default `true`) chooses, and the entry point removes it
  * before Node sees the options. `git()` records only the forms that change
@@ -86,6 +93,7 @@
  * recorded.
  */
 
+import { spawn } from 'child_process';
 import { accessSync, constants, statSync } from 'fs';
 import { delimiter, isAbsolute, join } from 'path';
 import { fileURLToPath } from 'url';
@@ -102,6 +110,36 @@ export const BL_PATH = fileURLToPath(new URL('../bin/bl-next', import.meta.url))
  * child's flow for its parent (F-184 D1). `run_children` starts it.
  */
 export const BL_CHILD_PATH = fileURLToPath(new URL('../bin/bl-child', import.meta.url));
+
+/**
+ * The path of `next/bin/bl-push`, the detached push of the backlog (F-227 D4).
+ * `startPush` (`store/sync.js`) starts it.
+ */
+export const BL_PUSH_PATH = fileURLToPath(new URL('../bin/bl-push', import.meta.url));
+
+/**
+ * Start `command` with `args` and no shell as a detached child (F-227 D4): in
+ * a session of its own, with every stdio stream ignored, in `cwd`, and
+ * `unref`, so `bl` neither waits for it nor ends it on exit. Resolves once the
+ * child started, and rejects with Node's error when it could not start.
+ * The command history does not record it: `bl` never sees it end, so it
+ * would have a start record and no end line. The child records its own
+ * commands when it runs a recorder (`bl-push`).
+ * @param {string} command
+ * @param {readonly string[]} args
+ * @param {string} cwd
+ * @returns {Promise<void>}
+ */
+export function startDetached(command, args, cwd) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd, detached: true, stdio: 'ignore' });
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+    child.once('error', reject);
+  });
+}
 
 /** How many `raiseAfter` calls are running, and the first interrupt one of them kept. */
 let depth = 0;

@@ -29,6 +29,8 @@ import { assertHeld, release, tryLockOnce } from './kernel-lock.js';
 import { describeExit, git } from './child.js';
 
 export const MAIN_SYNC_LOCK = 'bl-main-sync.lock';
+/** The ref that holds `origin`'s `main`: the destination of `MAIN_REFSPEC`. */
+export const ORIGIN_MAIN_REF = 'refs/remotes/origin/main';
 /**
  * `main` is always fetched by this explicit refspec: `git fetch origin main`
  * updates `origin/main` only when `remote.origin.fetch` happens to cover it,
@@ -36,9 +38,8 @@ export const MAIN_SYNC_LOCK = 'bl-main-sync.lock';
  * `main` at all. Either way the fast-forward would then merge a stale
  * `origin/main` and report `updated`.
  */
-export const MAIN_REFSPEC = '+refs/heads/main:refs/remotes/origin/main';
+export const MAIN_REFSPEC = `+refs/heads/main:${ORIGIN_MAIN_REF}`;
 const LOCK_TIMEOUT_MS = 120_000;
-const LOCK_POLL_MS = 200;
 
 /**
  * @typedef {object} MainSyncResult
@@ -67,7 +68,6 @@ const LOCK_POLL_MS = 200;
  *   `main` is still fetched explicitly afterwards (`--prune` only prunes what
  *   the given refspecs cover, so the two cannot be one fetch).
  * @property {number} [lockTimeoutMs=120000] how long to wait for the lock.
- * @property {number} [pollMs=200] how often to retry the lock while held.
  */
 
 // SIGINT or SIGTERM that ends one of these git children ends `bl`
@@ -85,9 +85,14 @@ export function mainSyncLockPath(repoPath) {
 
 /**
  * Throw unless this process holds `repoPath`'s main sync lock (`assertHeld`).
- * Every bl git call that changes the backlog's index, working tree or refs
- * makes this check first (F-126 D1): `store/sync.js` `pullLocked`, under
- * `pullBacklog` and the retry of `pushBacklog`.
+ * Every bl git call that changes the backlog's index, working tree or local
+ * `main` in a pull makes this check first (F-126 D1): `store/sync.js`
+ * `pullLocked`, under `pullBacklog` and the retry of `pushBacklog`. The
+ * network calls of the pull and the push hold no main sync lock (F-227 L2,
+ * A1), and change other refs: the fetch of `pullBacklog` moves
+ * `refs/remotes/origin/main` and adds the tags that follow the fetched
+ * commits, and a push moves `refs/remotes/origin/main`. Git's own ref locks
+ * keep those refs right.
  *
  * @param {string} repoPath
  */
@@ -152,8 +157,11 @@ export async function syncMain(repoPath, opts = {}) {
  * Run `fn` holding `repoPath`'s main sync lock, and return what it returns.
  * When another live process holds the lock for `lockTimeoutMs`, `fn` does
  * not run and the result is `{ state: "lock-timeout", holder, lockPath }`.
- * `bl`'s backlog pull (`store/sync.js` `pullBacklog`) takes it too, so a
- * pull never interleaves with a `syncMain` of the same checkout.
+ * `bl`'s backlog pull (`store/sync.js` `pullBacklog`) takes it too for its
+ * rebase, so the rebase of a pull never interleaves with a `syncMain` of the
+ * same checkout. The fetch of a pull holds no lock (F-227 L2), so it can
+ * meet the fetch of a `syncMain`: git's own ref lock keeps
+ * `refs/remotes/origin/main` right, and the fetch that loses fails.
  *
  * The wait goes through `awaitLock` (`lock-wait.js`, F-105 W1): the first try
  * that finds a live holder says so once on stderr, and Ctrl+C during the wait
@@ -166,16 +174,16 @@ export async function syncMain(repoPath, opts = {}) {
  * @template T
  * @param {string} repoPath
  * @param {() => T} fn
- * @param {{ lockTimeoutMs?: number, pollMs?: number }} [opts]
+ * @param {{ lockTimeoutMs?: number }} [opts]
  * @returns {Promise<T | { state: "lock-timeout", holder: number|string, lockPath: string }>}
  */
 export async function withMainSyncLock(repoPath, fn, opts = {}) {
-  const { lockTimeoutMs = LOCK_TIMEOUT_MS, pollMs = LOCK_POLL_MS } = opts;
+  const { lockTimeoutMs = LOCK_TIMEOUT_MS } = opts;
   const lockPath = mainSyncLockPath(repoPath);
   const take = () => tryLockOnce(lockPath, `bl main sync ${repoPath}`);
   let handle;
   try {
-    ({ taken: handle } = await awaitLock(lockPath, take, { deadlineMs: lockTimeoutMs, pollMs, announce: info }));
+    ({ taken: handle } = await awaitLock(lockPath, take, { deadlineMs: lockTimeoutMs, announce: info }));
   } catch (e) {
     if (!(e instanceof LockWaitTimeout)) throw e;
     return { state: 'lock-timeout', holder: e.holder, lockPath };
@@ -211,7 +219,10 @@ export function withMainSyncLockNow(repoPath, fn) {
 /**
  * `git fetch origin main` into `repoPath`'s `origin/main`, from synchronous
  * code: under the main sync lock taken with one try (`withMainSyncLockNow`),
- * so the fetch never meets a pull or a commit of the same checkout (F-126 D1).
+ * so the fetch never meets the rebase of a pull or a commit of the same
+ * checkout (F-126 D1). It can meet the fetch of a pull, which holds no lock
+ * (F-227 L2): git's own ref lock keeps `refs/remotes/origin/main` right, and
+ * the fetch that loses fails.
  *
  * @param {string} repoPath
  * @param {import('./child.js').ChildOptions} [opts]

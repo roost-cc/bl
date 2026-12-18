@@ -12,8 +12,8 @@
  * fails its check never reaches `main`, so nothing is ever undone, and a kill
  * at any point leaves no rejected commit on `main` (Decision A1). No git commit
  * hook runs. Paths that hold what `HEAD` holds make no commit. `commitPaths`
- * leaves the push to its callers, which push after they release their locks
- * (`sync.js` `pushBacklog`, F-153 Decision A5).
+ * leaves the push to its callers, which start the detached push after they
+ * release their locks (`sync.js` `startPush`, F-227 L3).
  *
  * A backlog that is not a git repo of its own is an error; today's no-repo
  * mode is not carried. The store write (`write.js`) and `sync --commit`

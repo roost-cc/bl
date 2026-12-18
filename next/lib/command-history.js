@@ -80,6 +80,8 @@
  *   on. `check` is the store's `historyLineFaults`, and it must be given. Outside it nothing is recorded, so a test that calls the store or the
  *   runner directly writes no history. The state is per call: an in-process
  *   test of `main` leaves none behind.
+ * - `recorderKeepDays()` gives the current recorder's `keepDays`, or undefined
+ *   outside `withRecorder`.
  * - `recordingFor(items, fn)` runs `fn` with `items` added to the current
  *   items, without repeats. It keeps the current box.
  * - `inBox({ run, item, box }, fn)` runs `fn` with that box as the current
@@ -199,6 +201,14 @@ export function withRecorder({ backlogDir, keepDays, bl, check }, fn) {
   if (typeof check !== 'function') throw new TypeError('withRecorder needs the check of a history line');
   return context.run({ recorder: { backlogDir, keepDays, bl, check, swept: false }, items: [] }, fn);
 }
+
+/**
+ * The `keepDays` of the current recorder, as `withRecorder` got it, or
+ * undefined outside `withRecorder`. `startPush` gives it to `bl-push`, so the
+ * detached push records when its parent records (F-227 D4).
+ * @returns {unknown}
+ */
+export const recorderKeepDays = () => context.getStore()?.recorder.keepDays;
 
 /**
  * Run `fn` with `items` added to the current items, without repeats, and the

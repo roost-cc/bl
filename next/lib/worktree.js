@@ -103,7 +103,7 @@ export async function prepareWorktreeOnce(repoPath, branchName, fn) {
   const commonDir = gitOut(repoPath, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
   const lockPath = join(commonDir, `bl-prepare-${branchName.replace(/[^\w.-]/g, '_')}.lock`);
   const take = () => tryLockOnce(lockPath, `prepare ${branchName}`);
-  const { taken } = await awaitLock(lockPath, take, { deadlineMs: null, pollMs: 100, announce: info });
+  const { taken } = await awaitLock(lockPath, take, { deadlineMs: null, announce: info });
   try {
     return await fn();
   } finally {
