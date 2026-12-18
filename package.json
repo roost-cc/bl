@@ -9,6 +9,7 @@
     "bl-complete": "./next/bin/bl-complete",
     "bl-init": "./next/bin/bl-init",
     "bl-merge-driver": "./next/bin/bl-merge-driver",
+    "bl-reseed": "./next/bin/bl-reseed",
     "bl-validate": "./next/bin/bl-validate"
   },
   "files": [

@@ -1,0 +1,446 @@
+/**
+ * `bl-reseed [<dir>]` (F-226, Decisions 4 to 7 and 12, contracts 7 and 8) on backlogs that
+ * `bl-init` made from a fixture seed, which the test then replaces with a newer one: `planFile`
+ * case by case, `mergeFile` with git, each case of Decision 5 in a run, the report, the errors, a
+ * run that stopped between two writes, and `next/bin/bl-reseed` itself as a process.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'child_process';
+import { existsSync, mkdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
+import { fileURLToPath, pathToFileURL } from 'url';
+import { _hooks } from '../lib/atomic-write.js';
+import { git, initRepo } from '../test/helpers/git.js';
+import { runProgram, tree, writeSeed, writtenBy } from '../test/helpers/seed-fixture.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
+import { INIT_RECORD_SCHEMA, init } from './init.js';
+import { mergeFile, planFile, RESEED_RECORD_SCHEMA, reseed } from './reseed.js';
+import { SEED_BASE } from './seed-files.js';
+
+/** The program itself, with the real registry. */
+const BL_RESEED = fileURLToPath(new URL('../bin/bl-reseed', import.meta.url));
+
+/** The commit in the manifest of the bl that runs `bl-reseed` in these tests. */
+const GIT_HEAD = '0123456789abcdef0123456789abcdef01234567';
+
+/** The `message` of a conflict with markers, and of a dropped file that the shop edited. */
+const MARKERS = 'the file has conflict markers: resolve them, then run bl-validate';
+const DROPPED = 'the seed dropped the file, which the shop edited: keep it or delete it';
+
+/**
+ * The conflict that `git merge-file --diff3` writes for one line on each side.
+ * @param {string} shop
+ * @param {string} old  empty for no line
+ * @param {string} next
+ */
+const conflict = (shop, old, next) => `<<<<<<< shop\n${shop}||||||| old seed\n${old}=======\n${next}>>>>>>> new seed\n`;
+
+/**
+ * A backlog that `bl-init` made from the seed `s` with `old`, then edited as `shop` says (path →
+ * text, or null to delete the file), and a seed `s` that now has `next`. Each map is path → text,
+ * by seed path for the seeds and by backlog path for `shop`.
+ * @param {Record<string, string>} old
+ * @param {Record<string, string|null>} shop
+ * @param {Record<string, string>} next
+ */
+async function prepare(old, shop, next) {
+  const base = mkTempDir('bl-reseed-');
+  process.env.GIT_CEILING_DIRECTORIES = base;
+  const seedRoot = join(base, 'seed');
+  writeSeed(join(seedRoot, 's'), old);
+  const registry = pathToFileURL(join(seedRoot, 'seeds.yaml'));
+  writeFileSync(registry, 's: s/\n');
+  const manifest = pathToFileURL(join(base, 'installed.json'));
+  writeFileSync(manifest, JSON.stringify({ name: 'bl', gitHead: GIT_HEAD }));
+  const dir = join(base, 'backlog');
+  const made = await runProgram(() => init(['s', dir], { registry, manifest }), INIT_RECORD_SCHEMA);
+  assert.equal(made.code, 0, made.stderr);
+  for (const [path, text] of Object.entries(shop)) {
+    if (text === null) unlinkSync(join(dir, path));
+    else {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), text);
+    }
+  }
+  rmSync(join(seedRoot, 's'), { recursive: true });
+  writeSeed(join(seedRoot, 's'), next);
+  /** Run `reseed` on the backlog (`runProgram`). */
+  const run = (argv = [dir]) => runProgram(() => reseed(argv, { registry, manifest }), RESEED_RECORD_SCHEMA);
+  return { base, seedRoot, dir, run };
+}
+
+/** The files of a backlog without `.bl/` and `.seed-base/`. */
+const files = (/** @type {string} */ dir) => tree(dir, ['.bl', SEED_BASE]);
+
+/** `files` as `tree` gives them: sorted [path, text] pairs. */
+const sorted = (/** @type {Record<string, string>} */ map) => Object.entries(map).sort(([a], [b]) => (a < b ? -1 : 1));
+
+/** A file that every seed of the case tests has, so a seed always lists one. */
+const KEEP = { 'keep.md': 'k\n' };
+
+/**
+ * One case of F-226, Decision 5 for the file `f.md`: its text in the old seed, in the shop after
+ * `bl-init` (`null` deletes it, no key leaves it as `bl-init` wrote it) and in the new seed, and
+ * what a run gives: the records, the exit code and the file's text afterwards (undefined: gone).
+ * @type {{ name: string, old?: string, shop?: string|null, next?: string, records: object[],
+ *   code: number, after: string|undefined }[]}
+ */
+const CASES = [
+  {
+    name: 'a file that the shop did not edit is replaced',
+    old: 'a\n',
+    next: 'b\n',
+    records: [{ path: 'f.md', result: 'replaced' }],
+    code: 0,
+    after: 'b\n',
+  },
+  {
+    name: 'a file that only the shop edited is kept, with no record',
+    old: 'a\n',
+    shop: 'mine\n',
+    next: 'a\n',
+    records: [],
+    code: 0,
+    after: 'mine\n',
+  },
+  {
+    name: 'a file that both edited on other lines is merged',
+    old: '1\n2\n3\n4\n5\n',
+    shop: '1\n2\n3\n4\n5\n6\n',
+    next: '0\n1\n2\n3\n4\n5\n',
+    records: [{ path: 'f.md', result: 'merged' }],
+    code: 0,
+    after: '0\n1\n2\n3\n4\n5\n6\n',
+  },
+  {
+    name: 'a file that both edited on one line is a conflict with the markers shop, old seed and new seed',
+    old: 'x\n',
+    shop: 'z\n',
+    next: 'y\n',
+    records: [{ path: 'f.md', result: 'conflict', message: MARKERS }],
+    code: 1,
+    after: conflict('z\n', 'x\n', 'y\n'),
+  },
+  {
+    name: 'a seed file that the shop deleted is added',
+    old: 'a\n',
+    shop: null,
+    next: 'a\n',
+    records: [{ path: 'f.md', result: 'added' }],
+    code: 0,
+    after: 'a\n',
+  },
+  {
+    name: 'a file new in the seed that the shop does not have is added',
+    next: 'n\n',
+    records: [{ path: 'f.md', result: 'added' }],
+    code: 0,
+    after: 'n\n',
+  },
+  {
+    name: 'a file new in the seed where the shop has its own file is merged with an empty base, so a difference is a conflict',
+    shop: 'own\n',
+    next: 'seed\n',
+    records: [{ path: 'f.md', result: 'conflict', message: MARKERS }],
+    code: 1,
+    after: conflict('own\n', '', 'seed\n'),
+  },
+  {
+    name: 'a file that the seed dropped and the shop did not edit is deleted',
+    old: 'a\n',
+    records: [{ path: 'f.md', result: 'deleted' }],
+    code: 0,
+    after: undefined,
+  },
+  {
+    name: 'a file that the seed dropped and the shop edited is kept and is a conflict',
+    old: 'a\n',
+    shop: 'mine\n',
+    records: [{ path: 'f.md', result: 'conflict', message: DROPPED }],
+    code: 1,
+    after: 'mine\n',
+  },
+  {
+    name: 'a file that the seed never had is untouched',
+    shop: 'mine\n',
+    records: [],
+    code: 0,
+    after: 'mine\n',
+  },
+];
+
+for (const c of CASES) {
+  test(`F-226, Decision 5: ${c.name}`, async () => {
+    const side = (/** @type {string|undefined} */ text) => ({
+      ...KEEP,
+      ...(text === undefined ? {} : { 'f.md': text }),
+    });
+    const { dir, run } = await prepare(side(c.old), c.shop === undefined ? {} : { 'f.md': c.shop }, side(c.next));
+    const { code, records, stderr } = await run();
+    assert.equal(stderr, '');
+    assert.deepEqual(records, c.records);
+    assert.equal(code, c.code);
+    assert.deepEqual(files(dir), sorted({ ...KEEP, ...(c.after === undefined ? {} : { 'f.md': c.after }) }));
+  });
+}
+
+test('planFile gives the plan of each combination of the three versions', () => {
+  const [a, b, s] = ['a\n', 'b\n', 's\n'].map((text) => Buffer.from(text));
+  const marked = Buffer.from(conflict('s\n', 'a\n', 'b\n'));
+  /** @type {[Buffer|undefined, Buffer|undefined, Buffer|undefined, unknown][]} old, shop, next, plan */
+  const rows = [
+    [a, a, a, undefined],
+    [a, a, b, { result: 'replaced', bytes: b }],
+    [a, s, a, undefined],
+    [a, s, b, 'merge'],
+    [a, b, b, undefined],
+    [a, marked, b, { result: 'conflict', message: MARKERS }],
+    [a, marked, a, undefined],
+    [undefined, undefined, b, { result: 'added', bytes: b }],
+    [a, undefined, b, { result: 'added', bytes: b }],
+    [a, undefined, a, { result: 'added', bytes: a }],
+    [undefined, s, b, 'merge'],
+    [undefined, b, b, undefined],
+    [a, a, undefined, { result: 'deleted', bytes: null }],
+    [a, s, undefined, { result: 'conflict', message: DROPPED }],
+    [a, undefined, undefined, undefined],
+    [undefined, s, undefined, undefined],
+  ];
+  for (const [old, shop, next, plan] of rows) {
+    assert.deepEqual(planFile(old, shop, next), plan, [old, shop, next].map(String).join(' | '));
+  }
+});
+
+test('mergeFile merges cleanly, leaves labelled markers on a conflict, takes an empty old file, and fails on a binary file', () => {
+  const buf = (/** @type {string} */ text) => Buffer.from(text);
+  assert.deepEqual(mergeFile('f.md', buf('1\n2\n3\n4\n5\n'), buf('1\n2\n3\n4\n5\n6\n'), buf('0\n1\n2\n3\n4\n5\n')), {
+    result: 'merged',
+    bytes: buf('0\n1\n2\n3\n4\n5\n6\n'),
+  });
+  assert.deepEqual(mergeFile('f.md', buf('x\n'), buf('z\n'), buf('y\n')), {
+    result: 'conflict',
+    message: MARKERS,
+    bytes: buf(conflict('z\n', 'x\n', 'y\n')),
+  });
+  assert.deepEqual(mergeFile('f.md', undefined, buf('same\n'), buf('same\n')), {
+    result: 'merged',
+    bytes: buf('same\n'),
+  });
+  assert.deepEqual(mergeFile('f.md', undefined, buf('own\n'), buf('seed\n')), {
+    result: 'conflict',
+    message: MARKERS,
+    bytes: buf(conflict('own\n', '', 'seed\n')),
+  });
+  assert.throws(() => mergeFile('f.bin', buf('a\0b'), buf('a\0c'), buf('a\0d')), {
+    message: /^cannot merge f\.bin: .*Cannot merge binary files/,
+  });
+});
+
+/** The old seed of the run with every case at once. */
+const OLD = {
+  gitignore: '.bl/\n',
+  'backlog.yaml': 'language: en\n',
+  'unedited.md': 'u1\n',
+  'shop-only.md': 'a\n',
+  'both.md': '1\n2\n3\n4\n5\n',
+  'clash.md': 'x\n',
+  'missing.md': 'm\n',
+  'dropped.md': 'd\n',
+  'dropped-edited.md': 'e\n',
+};
+
+/** The shop's edits of the run with every case at once; its `backlog.yaml` does not parse. */
+const SHOP = {
+  'backlog.yaml': 'language: [\n',
+  'shop-only.md': 'mine\n',
+  'both.md': '1\n2\n3\n4\n5\n6\n',
+  'clash.md': 'z\n',
+  'missing.md': null,
+  'own.md': 'own\n',
+  'dropped-edited.md': 'mine\n',
+  'shop-file.md': 'shop\n',
+};
+
+/** The new seed of the run with every case at once. */
+const NEXT = {
+  gitignore: '.bl/\nnew/\n',
+  'backlog.yaml': 'language: en\n',
+  'unedited.md': 'u2\n',
+  'shop-only.md': 'a\n',
+  'both.md': '0\n1\n2\n3\n4\n5\n',
+  'clash.md': 'y\n',
+  'missing.md': 'm\n',
+  'new.md': 'n\n',
+  'own.md': 'seed\n',
+  'sub/new.md': 'deep\n',
+};
+
+/** The backlog's files after the run with every case at once. */
+const AFTER = sorted({
+  '.gitignore': '.bl/\nnew/\n',
+  'backlog.yaml': 'language: [\n',
+  'both.md': '0\n1\n2\n3\n4\n5\n6\n',
+  'clash.md': conflict('z\n', 'x\n', 'y\n'),
+  'dropped-edited.md': 'mine\n',
+  'missing.md': 'm\n',
+  'new.md': 'n\n',
+  'own.md': conflict('own\n', '', 'seed\n'),
+  'shop-file.md': 'shop\n',
+  'shop-only.md': 'mine\n',
+  'sub/new.md': 'deep\n',
+  'unedited.md': 'u2\n',
+});
+
+test('a run prints one record per file in sorted order of the backlog path, exits 1 on a conflict, and leaves .seed-base/ the new seed with the new commit; a second run prints nothing and exits 0', async () => {
+  const { dir, run } = await prepare(OLD, SHOP, NEXT);
+  const first = await run();
+  assert.equal(first.stderr, '');
+  assert.deepEqual(first.records, [
+    { path: '.gitignore', result: 'replaced' },
+    { path: 'both.md', result: 'merged' },
+    { path: 'clash.md', result: 'conflict', message: MARKERS },
+    { path: 'dropped-edited.md', result: 'conflict', message: DROPPED },
+    { path: 'dropped.md', result: 'deleted' },
+    { path: 'missing.md', result: 'added' },
+    { path: 'new.md', result: 'added' },
+    { path: 'own.md', result: 'conflict', message: MARKERS },
+    { path: 'sub/new.md', result: 'added' },
+    { path: 'unedited.md', result: 'replaced' },
+  ]);
+  assert.equal(first.code, 1);
+  assert.deepEqual(files(dir), AFTER);
+  const seedBase = sorted({ ...NEXT, 'seed.yaml': `seed: s\ncommit: ${GIT_HEAD}\n` });
+  assert.deepEqual(tree(join(dir, SEED_BASE)), seedBase);
+  const second = await run();
+  assert.deepEqual(second, { code: 0, stderr: '', records: [] });
+  assert.deepEqual(files(dir), AFTER);
+  assert.deepEqual(tree(join(dir, SEED_BASE)), seedBase);
+});
+
+test('without a conflict, a run exits 0; without a directory, it takes the current one', async () => {
+  const { dir, run } = await prepare({ 'a.md': 'a\n' }, {}, { 'a.md': 'b\n' });
+  const cwd = process.cwd();
+  process.chdir(dir);
+  try {
+    assert.deepEqual(await run([]), { code: 0, stderr: '', records: [{ path: 'a.md', result: 'replaced' }] });
+  } finally {
+    process.chdir(cwd);
+  }
+});
+
+test('bl-reseed runs on a backlog whose backlog.yaml does not parse, and makes no commit', async () => {
+  const { dir, run } = await prepare(OLD, SHOP, NEXT);
+  initRepo(dir);
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'before');
+  const head = git(dir, 'rev-parse', 'HEAD');
+  assert.equal((await run()).code, 1);
+  assert.deepEqual(tree(dir, ['.bl', '.git', SEED_BASE]), AFTER);
+  assert.equal(git(dir, 'rev-parse', 'HEAD'), head);
+  assert.match(git(dir, 'status', '--porcelain'), /^ M unedited\.md$/m);
+});
+
+test('a run that stopped at any write is finished by a second run: the files are as after one run', async () => {
+  const done = await prepare(OLD, SHOP, NEXT);
+  const { written } = await writtenBy(() => done.run());
+  const expected = tree(done.dir, ['.bl']);
+  assert.ok(written.length > 10, written.join(' '));
+  for (let stop = 1; stop <= written.length; stop += 1) {
+    const { dir, run } = await prepare(OLD, SHOP, NEXT);
+    let count = 0;
+    _hooks.beforeRename = () => {
+      count += 1;
+      if (count === stop) throw new Error('stopped');
+    };
+    let first;
+    try {
+      first = await run();
+    } finally {
+      _hooks.beforeRename = null;
+    }
+    assert.deepEqual([first.code, first.stderr], [1, 'bl-reseed: stopped\n'], `stop at ${stop}: ${written[stop - 1]}`);
+    await run();
+    assert.deepEqual(tree(dir, ['.bl']), expected, `stop at ${stop}: ${written[stop - 1]}`);
+  }
+});
+
+test('each error of contract 8 prints one line, exits 1 and writes nothing', async (t) => {
+  /** Each case: how it breaks the prepared backlog or its seed, and the error line it gives. */
+  const cases = [
+    {
+      name: 'no .seed-base/seed.yaml',
+      breaks: ({ dir }) => rmSync(join(dir, SEED_BASE), { recursive: true }),
+      error: (dir) => `${dir} has no .seed-base/seed.yaml: run bl-init first`,
+    },
+    {
+      name: 'a faulty .seed-base/seed.yaml',
+      breaks: ({ dir }) => {
+        unlinkSync(join(dir, SEED_BASE, 'seed.yaml'));
+        writeFileSync(join(dir, SEED_BASE, 'seed.yaml'), 'seed: s\nextra: 1\n');
+      },
+      error: () => /seed\.yaml: .*extra/,
+    },
+    {
+      name: 'a seed that the registry does not name',
+      breaks: ({ dir }) => {
+        unlinkSync(join(dir, SEED_BASE, 'seed.yaml'));
+        writeFileSync(join(dir, SEED_BASE, 'seed.yaml'), 'seed: nope\n');
+      },
+      error: () => '.seed-base/seed.yaml names the seed nope, which is not a pattern name or a URL',
+    },
+    {
+      name: 'a seed that cannot be read',
+      breaks: ({ seedRoot }) => unlinkSync(join(seedRoot, 's', 'unedited.md')),
+      error: () => /^cannot read file:.*unedited\.md: ENOENT/,
+    },
+    {
+      name: 'a directory at a seed path',
+      breaks: ({ dir }) => {
+        unlinkSync(join(dir, 'unedited.md'));
+        mkdirSync(join(dir, 'unedited.md'));
+      },
+      error: (dir) => `unedited.md is not a regular file in ${dir}`,
+    },
+    {
+      name: 'a symlink at a seed path',
+      breaks: ({ dir }) => {
+        unlinkSync(join(dir, 'unedited.md'));
+        symlinkSync('shop-only.md', join(dir, 'unedited.md'));
+      },
+      error: (dir) => `unedited.md is not a regular file in ${dir}`,
+    },
+    {
+      name: 'a merge of a binary file',
+      breaks: ({ dir, seedRoot }) => {
+        writeFileSync(join(dir, 'both.md'), 'a\0shop');
+        writeFileSync(join(seedRoot, 's', 'both.md'), 'a\0seed');
+      },
+      error: () => /^cannot merge both\.md: .*Cannot merge binary files/,
+    },
+  ];
+  for (const c of cases) {
+    await t.test(c.name, async () => {
+      const prepared = await prepare(OLD, SHOP, NEXT);
+      c.breaks(prepared);
+      const { dir, run } = prepared;
+      const before = tree(dir, ['.bl']);
+      const { code, stderr, records } = await run();
+      assert.equal(code, 1);
+      assert.deepEqual(records, []);
+      assert.match(stderr, /^bl-reseed: [^\n]+\n$/);
+      const error = c.error(dir);
+      const line = stderr.slice('bl-reseed: '.length, -1);
+      if (typeof error === 'string') assert.equal(line, error);
+      else assert.match(line, error);
+      assert.deepEqual(tree(dir, ['.bl']), before);
+      assert.equal(existsSync(join(dir, '.bl', 'tmp')) ? tree(join(dir, '.bl', 'tmp')).length : 0, 0);
+    });
+  }
+});
+
+test('next/bin/bl-reseed with two arguments prints the usage and exits 2', () => {
+  const r = spawnSync(process.execPath, [BL_RESEED, 'a', 'b'], { encoding: 'utf8' });
+  assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', 'usage: bl-reseed [<dir>]\n']);
+});

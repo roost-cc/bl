@@ -3,9 +3,10 @@
  * the checkout into a temporary npm prefix. The installed `bl --help` works on a fixture backlog,
  * the installed `bl-init roost` copies every file of the seed (F-226, Decision 10), the installed
  * `package.json` has the checkout's `HEAD` as `gitHead`, which the installed `bl-init` records
- * (F-226, contract 1), the installed `bin/bl` is a file under the prefix, a transitive dependency
- * has the version in `package-lock.json` (the shrinkwrap), and the checkout is unchanged. The
- * script refuses an npm prefix that is the checkout or a directory in it.
+ * (F-226, contract 1), the installed `bl-reseed` then changes nothing, the installed `bin/bl` is
+ * a file under the prefix, a transitive dependency has the version in `package-lock.json` (the
+ * shrinkwrap), and the checkout is unchanged. The script refuses an npm prefix that is the
+ * checkout or a directory in it.
  */
 
 import { test } from 'node:test';
@@ -53,7 +54,8 @@ test('npm run reinstall installs a copy of the checkout with the lockfile versio
 /**
  * Assert that the installed `bl-init roost` copies every file of the installed seed, the ignore
  * file among them (F-226, Decision 10), and prints one record per file in sorted order; and that
- * it records the seed and the installed commit in `.seed-base/seed.yaml` (F-226, contract 2).
+ * it records the seed and the installed commit in `.seed-base/seed.yaml` (F-226, contract 2); and
+ * that the installed `bl-reseed` then prints nothing and exits 0, as the seed has not changed.
  * @param {string} prefix  the npm prefix of the install
  * @param {string} head  the checkout's `HEAD`, which the install recorded
  */
@@ -75,6 +77,8 @@ async function assertInitCopiesSeed(prefix, head) {
     assert.equal(readFileSync(join(dir, SEED_BASE, path), 'utf8'), readFileSync(join(seed, path), 'utf8'), path);
   }
   assert.deepEqual(parseYaml(readFileSync(join(dir, SEED_BASE, 'seed.yaml'), 'utf8')), { seed: 'roost', commit: head });
+  const reseed = await spawnToFiles(join(prefix, 'bin', 'bl-reseed'), [dir], { cwd: prefix }).closed;
+  assert.deepEqual([reseed.status, reseed.stdout, reseed.stderr], [0, '', '']);
 }
 
 /**

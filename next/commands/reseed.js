@@ -1,0 +1,231 @@
+/**
+ * reseed.js — the program `bl-reseed` (F-226, Decisions 4 to 7, 12 and 13, contracts 7 and 8).
+ *
+ * `bl-reseed [<dir>]` merges the seed of this bl into the backlog at `<dir>`, the current directory
+ * when it is not given. More than one argument is a usage error: the usage line goes to stderr,
+ * nothing is written, and the exit code is 2.
+ *
+ * 1. Under the lock of `.seed-base/` (`withSeedBaseLock`), it reads the old seed from `.seed-base/`
+ *    (`readSeedBase`), then the new seed that `.seed-base/seed.yaml` names, from this bl's
+ *    registry (`readSeed`), and then the backlog's file at each path of either seed. A path that
+ *    is not a regular file in the backlog, also through a symlink, is an error.
+ * 2. It plans each path from its three versions (`planFile`, F-226, Decision 5), and merges a file
+ *    that both sides changed with `git merge-file` (`mergeFile`). Every plan and merge is made
+ *    before the first write, so an error leaves the backlog as it was.
+ * 3. It writes the backlog's files in sorted order of their backlog path, and deletes the dropped
+ *    ones. Then it makes `.seed-base/` the new seed, with the seed as it was and the commit of this
+ *    bl (`writeSeedBase`), whose `seed.yaml` it writes last (F-226, Decision 12).
+ * 4. It prints one JSON line `{ path, result, message? }` (`RESEED_RECORD_SCHEMA`) per file that it
+ *    changed or that needs the shop, in sorted order, and exits 1 when one is a `conflict`, else 0.
+ *
+ * A run that stopped between two writes is finished by the next run: a file that the run wrote
+ * already equals the new seed or the merge, and a file with conflict markers is a conflict that is
+ * not merged again (`planFile`).
+ *
+ * It loads no configuration, so it runs while the config holds conflict markers or does not parse
+ * (F-226, Decision 4). It makes no commit and does not look at uncommitted changes (Decisions 6
+ * and 12). Any other error is one line `bl-reseed: <message>` on stderr and exit 1.
+ */
+
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join, resolve } from 'path';
+import { describeExit, git } from '../lib/child.js';
+import { MARKER_LINE } from '../lib/conflict-marker.js';
+import {
+  backlogPath,
+  blCommit,
+  namedSeed,
+  readChecked,
+  readSeed,
+  readSeedBase,
+  requireSeedBase,
+  SEED_BASE,
+  SEEDS_SCHEMA,
+  withSeedBaseLock,
+  writeInside,
+  writeSeedBase,
+} from './seed-files.js';
+
+/** The program's name, which starts each line it prints on stderr. */
+const PROG = 'bl-reseed';
+
+/** The usage line. */
+const USAGE = `usage: ${PROG} [<dir>]`;
+
+/** The labels of the three sides of a merge, in the order `git merge-file` takes its files. */
+const LABELS = ['shop', 'old seed', 'new seed'];
+
+/** The `message` of a `conflict` whose file has conflict markers. */
+const MARKERS = 'the file has conflict markers: resolve them, then run bl-validate';
+
+/** The `message` of a `conflict` whose file the seed dropped. */
+const DROPPED = 'the seed dropped the file, which the shop edited: keep it or delete it';
+
+/** The JSON Schema of one line of `bl-reseed`'s output (F-226, contract 7). */
+export const RESEED_RECORD_SCHEMA = Object.freeze({
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  $id: 'reseed-record.schema.json',
+  title: 'One file that bl-reseed changed or that needs the shop',
+  description:
+    'path is the file, relative to the backlog. result is replaced (the shop had not edited it), ' +
+    'merged (both had edited it, with no conflict), added (the shop did not have it), deleted (the ' +
+    'seed dropped it, and the shop had not edited it) or conflict (the shop must look at it; message says why).',
+  type: 'object',
+  required: ['path', 'result'],
+  properties: {
+    path: { type: 'string', minLength: 1 },
+    result: { enum: ['replaced', 'merged', 'added', 'deleted', 'conflict'] },
+    message: { type: 'string', minLength: 1 },
+  },
+  additionalProperties: false,
+});
+
+/**
+ * @typedef {object} Plan  what `bl-reseed` does with one file
+ * @property {'replaced'|'merged'|'added'|'deleted'|'conflict'} result
+ * @property {string} [message]  why the shop must look at a `conflict`
+ * @property {Buffer|null} [bytes]  the file's new bytes, null to delete it, or none to leave it
+ */
+
+/**
+ * The plan for one file from its three versions (F-226, Decision 5): the old seed (`.seed-base/`),
+ * the shop's file and the new seed, each undefined when that side has no file. It gives undefined
+ * when there is nothing to do or to report, and `'merge'` when `mergeFile` must merge the three.
+ *
+ * - The shop's file is the new seed's already: nothing.
+ * - The new seed has the file and the shop does not: `added`.
+ * - The shop did not edit it: `replaced`, or `deleted` when the new seed dropped it.
+ * - Only the shop edited it, or the seed never had it: nothing, the shop's file stays.
+ * - The new seed dropped a file that the shop edited: a `conflict`, and the file stays.
+ * - Both edited it, or it is new in the seed and the shop has its own: `'merge'`. If the shop's
+ *   file has conflict markers, it is a `conflict` that is not merged, so a second run never nests
+ *   markers in markers.
+ * @param {Buffer|undefined} old
+ * @param {Buffer|undefined} shop
+ * @param {Buffer|undefined} next
+ * @returns {Plan|'merge'|undefined}
+ */
+export function planFile(old, shop, next) {
+  const same = (/** @type {Buffer|undefined} */ a, /** @type {Buffer|undefined} */ b) =>
+    a !== undefined && b !== undefined && a.equals(b);
+  if (shop === undefined) return next === undefined ? undefined : { result: 'added', bytes: next };
+  if (same(shop, next)) return undefined;
+  if (same(shop, old))
+    return next === undefined ? { result: 'deleted', bytes: null } : { result: 'replaced', bytes: next };
+  if (old === undefined && next === undefined) return undefined;
+  if (next === undefined) return { result: 'conflict', message: DROPPED };
+  if (same(old, next)) return undefined;
+  if (MARKER_LINE.test(shop.toString('utf8'))) return { result: 'conflict', message: MARKERS };
+  return 'merge';
+}
+
+/**
+ * Merge the shop's file and the new seed over the old seed, an empty file when there is none, with
+ * `git merge-file --diff3`, on three files in a temporary directory outside the backlog. A clean
+ * merge (exit 0) is `merged`. A merge with conflicts (exit 1 to 127) is a `conflict` whose bytes
+ * have the markers, labelled `shop`, `old seed` and `new seed`. A git that cannot start, or that
+ * exits over 127 (a binary file), is an error that names `path`.
+ * @param {string} path  the backlog path, which an error names
+ * @param {Buffer|undefined} old
+ * @param {Buffer} shop
+ * @param {Buffer} next
+ * @returns {Plan}
+ */
+export function mergeFile(path, old, shop, next) {
+  const tmp = mkdtempSync(join(tmpdir(), `${PROG}-`));
+  try {
+    const sides = /** @type {const} */ ([
+      ['shop', shop],
+      ['old', old ?? Buffer.alloc(0)],
+      ['new', next],
+    ]);
+    for (const [name, bytes] of sides) writeFileSync(join(tmp, name), bytes);
+    const labels = LABELS.flatMap((label) => ['-L', label]);
+    const r = git(tmp, ['merge-file', '-p', '--diff3', ...labels, ...sides.map(([name]) => name)], {
+      encoding: 'buffer',
+    });
+    if (r.error || r.status === null || r.status > 127) {
+      throw new Error(`cannot merge ${path}: ${describeExit(r, 'git merge-file')}`);
+    }
+    const bytes = /** @type {Buffer} */ (r.stdout);
+    return r.status === 0 ? { result: 'merged', bytes } : { result: 'conflict', message: MARKERS, bytes };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The bytes of the backlog's file at `path`, or undefined when there is none. A path that is not a
+ * regular file, or that leads through a symlink, is an error.
+ * @param {string} real  the real path of the backlog
+ * @param {string} path  a backlog path
+ * @returns {Buffer|undefined}
+ */
+function readShop(real, path) {
+  const full = join(real, path);
+  const stat = lstatSync(full, { throwIfNoEntry: false });
+  if (stat === undefined) return undefined;
+  if (!stat.isFile() || realpathSync(full) !== full) throw new Error(`${path} is not a regular file in ${real}`);
+  return readFileSync(full);
+}
+
+/**
+ * Run `bl-reseed`.
+ * @param {string[]} argv  the arguments after the program name: `[<dir>]`
+ * @param {{ registry: URL|string, manifest: URL|string }} options  `registry` is the URL of
+ *   `seeds.yaml`, `manifest` the URL of bl's `package.json`
+ * @returns {Promise<number>} the exit code: 2 for a usage error, 1 for a conflict or any other
+ *   error, else 0
+ */
+export async function reseed(argv, { registry, manifest }) {
+  if (argv.length > 1) {
+    process.stderr.write(`${USAGE}\n`);
+    return 2;
+  }
+  try {
+    const dir = resolve(argv[0] ?? '.');
+    requireSeedBase(dir);
+    const registryUrl = new URL(registry);
+    const names = await readChecked(registryUrl, SEEDS_SCHEMA);
+    const commit = blCommit(manifest);
+    const records = await withSeedBaseLock(dir, async () => {
+      const { record, files: old } = await readSeedBase(dir);
+      const url = namedSeed(record.seed, names, registryUrl);
+      if (url === undefined) {
+        throw new Error(`${SEED_BASE}/seed.yaml names the seed ${record.seed}, which is not a pattern name or a URL`);
+      }
+      const next = await readSeed(url);
+      const real = realpathSync(dir);
+      const paths = [...new Set([...old.keys(), ...next.keys()])].map((seedPath) => [backlogPath(seedPath), seedPath]);
+      /** @type {({ path: string } & Plan)[]} */
+      const plans = [];
+      for (const [path, seedPath] of paths.sort(([a], [b]) => (a < b ? -1 : 1))) {
+        const shop = readShop(real, path);
+        const [before, after] = [old.get(seedPath), next.get(seedPath)];
+        const plan = planFile(before, shop, after);
+        if (plan === undefined) continue;
+        if (plan !== 'merge') plans.push({ path, ...plan });
+        else {
+          const merged = mergeFile(path, before, /** @type {Buffer} */ (shop), /** @type {Buffer} */ (after));
+          if (!merged.bytes?.equals(/** @type {Buffer} */ (shop))) plans.push({ path, ...merged });
+        }
+      }
+      for (const { path, bytes } of plans) {
+        if (bytes === null) unlinkSync(join(real, path));
+        else if (bytes !== undefined) writeInside(dir, path, bytes);
+      }
+      writeSeedBase(dir, next, { seed: record.seed, commit });
+      return plans.map(({ path, result, message }) => ({
+        path,
+        result,
+        ...(message === undefined ? {} : { message }),
+      }));
+    });
+    for (const record of records) process.stdout.write(`${JSON.stringify(record)}\n`);
+    return records.some(({ result }) => result === 'conflict') ? 1 : 0;
+  } catch (error) {
+    process.stderr.write(`${PROG}: ${/** @type {Error} */ (error).message}\n`);
+    return 1;
+  }
+}
