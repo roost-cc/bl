@@ -211,6 +211,11 @@ test('planFile gives the plan of each combination of the three versions', () => 
   for (const [old, shop, next, plan] of rows) {
     assert.deepEqual(planFile(old, shop, next), plan, [old, shop, next].map(String).join(' | '));
   }
+  // After a run that stopped, a file with markers is a conflict also where .seed-base/ has the new seed.
+  for (const old of [a, b, undefined]) {
+    assert.deepEqual(planFile(old, marked, b, true), { result: 'conflict', message: MARKERS }, String(old));
+  }
+  assert.deepEqual(planFile(a, s, a, true), undefined);
 });
 
 test('mergeFile merges cleanly, leaves labelled markers on a conflict, takes an empty old file, and fails on a binary file', () => {
@@ -342,10 +347,12 @@ test('bl-reseed runs on a backlog whose backlog.yaml does not parse, and makes n
   assert.match(git(dir, 'status', '--porcelain'), /^ M unedited\.md$/m);
 });
 
-test('a run that stopped at any write is finished by a second run: the files are as after one run', async () => {
+test('a run that stopped at any write has printed its records, and a second run reports every conflict and finishes it: the files are as after one run', async () => {
   const done = await prepare(OLD, SHOP, NEXT);
-  const { written } = await writtenBy(() => done.run());
+  const { written, result: all } = await writtenBy(() => done.run());
   const expected = tree(done.dir, ['.bl']);
+  const conflicts = all.records.filter(({ result }) => result === 'conflict');
+  assert.equal(conflicts.length, 3);
   assert.ok(written.length > 10, written.join(' '));
   for (let stop = 1; stop <= written.length; stop += 1) {
     const { dir, run } = await prepare(OLD, SHOP, NEXT);
@@ -360,9 +367,16 @@ test('a run that stopped at any write is finished by a second run: the files are
     } finally {
       _hooks.beforeRename = null;
     }
-    assert.deepEqual([first.code, first.stderr], [1, 'bl-reseed: stopped\n'], `stop at ${stop}: ${written[stop - 1]}`);
-    await run();
-    assert.deepEqual(tree(dir, ['.bl']), expected, `stop at ${stop}: ${written[stop - 1]}`);
+    const at = `stop at ${stop}: ${written[stop - 1]}`;
+    assert.deepEqual([first.code, first.stderr, first.records], [1, 'bl-reseed: stopped\n', all.records], at);
+    const second = await run();
+    assert.deepEqual([second.code, second.stderr], [1, ''], at);
+    assert.deepEqual(
+      second.records.filter(({ result }) => result === 'conflict'),
+      conflicts,
+      at,
+    );
+    assert.deepEqual(tree(dir, ['.bl']), expected, at);
   }
 });
 

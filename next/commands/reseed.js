@@ -12,26 +12,33 @@
  * 2. It plans each path from its three versions (`planFile`, F-226, Decision 5), and merges a file
  *    that both sides changed with `git merge-file` (`mergeFile`). Every plan and merge is made
  *    before the first write, so an error leaves the backlog as it was.
- * 3. It writes the backlog's files in sorted order of their backlog path, and deletes the dropped
- *    ones. Then it makes `.seed-base/` the new seed, with the seed as it was and the commit of this
- *    bl (`writeSeedBase`), whose `seed.yaml` it writes last (F-226, Decision 12).
- * 4. It prints one JSON line `{ path, result, message? }` (`RESEED_RECORD_SCHEMA`) per file that it
- *    changed or that needs the shop, in sorted order, and exits 1 when one is a `conflict`, else 0.
+ * 3. Before the first write, it prints one JSON line `{ path, result, message? }`
+ *    (`RESEED_RECORD_SCHEMA`) per file that it changes or that needs the shop, in sorted order of
+ *    the backlog path. So a run that stops at a write has printed its records already.
+ * 4. It writes the backlog's files in that order, and deletes the dropped ones. Then it makes
+ *    `.seed-base/` the new seed, with the seed as it was and the commit of this bl
+ *    (`writeSeedBase`), whose `seed.yaml` it writes before it removes the dropped files from
+ *    `.seed-base/` (F-226, Decision 12). It exits 1 when a record is a `conflict`, else 0.
  *
- * A run that stopped between two writes is finished by the next run: a file that the run wrote
- * already equals the new seed or the merge, and a file with conflict markers is a conflict that is
- * not merged again (`planFile`).
+ * A run that stopped between two writes is finished by the next run, which reports every conflict
+ * that the backlog then holds. A run writes `.bl/lock/reseed.pending` (`PENDING`) before its first
+ * write and removes it after its last one. A file that the stopped run wrote already equals the new
+ * seed or the merge. While `PENDING` is there, a file with conflict markers is a conflict whatever
+ * `.seed-base/` holds (`planFile`), and a dropped file stays in `.seed-base/` until the end of
+ * `writeSeedBase`. A file that the stopped run merged cleanly gets no record again, as the rerun
+ * does not change it. After a run that finished, a second run prints nothing and exits 0.
  *
  * It loads no configuration, so it runs while the config holds conflict markers or does not parse
  * (F-226, Decision 4). It makes no commit and does not look at uncommitted changes (Decisions 6
  * and 12). Any other error is one line `bl-reseed: <message>` on stderr and exit 1.
  */
 
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { describeExit, git } from '../lib/child.js';
 import { MARKER_LINE } from '../lib/conflict-marker.js';
+import { LOCK_DIR } from '../lib/lock.js';
 import {
   backlogPath,
   blCommit,
@@ -52,6 +59,12 @@ const PROG = 'bl-reseed';
 
 /** The usage line. */
 const USAGE = `usage: ${PROG} [<dir>]`;
+
+/**
+ * The empty file in the backlog that a run writes before its first write and removes after its
+ * last one, so the next run knows that this one stopped (`planFile`'s `unfinished`).
+ */
+const PENDING = join(LOCK_DIR, 'reseed.pending');
 
 /** The labels of the three sides of a merge, in the order `git merge-file` takes its files. */
 const LABELS = ['shop', 'old seed', 'new seed'];
@@ -98,15 +111,19 @@ export const RESEED_RECORD_SCHEMA = Object.freeze({
  * - The shop did not edit it: `replaced`, or `deleted` when the new seed dropped it.
  * - Only the shop edited it, or the seed never had it: nothing, the shop's file stays.
  * - The new seed dropped a file that the shop edited: a `conflict`, and the file stays.
- * - Both edited it, or it is new in the seed and the shop has its own: `'merge'`. If the shop's
- *   file has conflict markers, it is a `conflict` that is not merged, so a second run never nests
- *   markers in markers.
+ * - The shop's file has conflict markers, and the new seed changed it or the run before this one
+ *   did not finish (`unfinished`): a `conflict` that is not merged. So a second run never nests
+ *   markers in markers, and it reports the conflict also when the run before it stopped after it
+ *   wrote the new seed's file to `.seed-base/`.
+ * - The new seed did not change it: nothing.
+ * - Both edited it, or it is new in the seed and the shop has its own: `'merge'`.
  * @param {Buffer|undefined} old
  * @param {Buffer|undefined} shop
  * @param {Buffer|undefined} next
+ * @param {boolean} [unfinished]  whether a run before this one stopped before its end
  * @returns {Plan|'merge'|undefined}
  */
-export function planFile(old, shop, next) {
+export function planFile(old, shop, next, unfinished = false) {
   const same = (/** @type {Buffer|undefined} */ a, /** @type {Buffer|undefined} */ b) =>
     a !== undefined && b !== undefined && a.equals(b);
   if (shop === undefined) return next === undefined ? undefined : { result: 'added', bytes: next };
@@ -115,8 +132,10 @@ export function planFile(old, shop, next) {
     return next === undefined ? { result: 'deleted', bytes: null } : { result: 'replaced', bytes: next };
   if (old === undefined && next === undefined) return undefined;
   if (next === undefined) return { result: 'conflict', message: DROPPED };
+  if (MARKER_LINE.test(shop.toString('utf8')) && (unfinished || !same(old, next))) {
+    return { result: 'conflict', message: MARKERS };
+  }
   if (same(old, next)) return undefined;
-  if (MARKER_LINE.test(shop.toString('utf8'))) return { result: 'conflict', message: MARKERS };
   return 'merge';
 }
 
@@ -189,7 +208,7 @@ export async function reseed(argv, { registry, manifest }) {
     const registryUrl = new URL(registry);
     const names = await readChecked(registryUrl, SEEDS_SCHEMA);
     const commit = blCommit(manifest);
-    const records = await withSeedBaseLock(dir, async () => {
+    return await withSeedBaseLock(dir, async () => {
       const { record, files: old } = await readSeedBase(dir);
       const url = namedSeed(record.seed, names, registryUrl);
       if (url === undefined) {
@@ -197,13 +216,14 @@ export async function reseed(argv, { registry, manifest }) {
       }
       const next = await readSeed(url);
       const real = realpathSync(dir);
+      const unfinished = existsSync(join(real, PENDING));
       const paths = [...new Set([...old.keys(), ...next.keys()])].map((seedPath) => [backlogPath(seedPath), seedPath]);
       /** @type {({ path: string } & Plan)[]} */
       const plans = [];
       for (const [path, seedPath] of paths.sort(([a], [b]) => (a < b ? -1 : 1))) {
         const shop = readShop(real, path);
         const [before, after] = [old.get(seedPath), next.get(seedPath)];
-        const plan = planFile(before, shop, after);
+        const plan = planFile(before, shop, after, unfinished);
         if (plan === undefined) continue;
         if (plan !== 'merge') plans.push({ path, ...plan });
         else {
@@ -211,19 +231,18 @@ export async function reseed(argv, { registry, manifest }) {
           if (!merged.bytes?.equals(/** @type {Buffer} */ (shop))) plans.push({ path, ...merged });
         }
       }
+      for (const { path, result, message } of plans) {
+        process.stdout.write(`${JSON.stringify({ path, result, ...(message === undefined ? {} : { message }) })}\n`);
+      }
+      writeInside(dir, PENDING, '');
       for (const { path, bytes } of plans) {
         if (bytes === null) unlinkSync(join(real, path));
         else if (bytes !== undefined) writeInside(dir, path, bytes);
       }
       writeSeedBase(dir, next, { seed: record.seed, commit });
-      return plans.map(({ path, result, message }) => ({
-        path,
-        result,
-        ...(message === undefined ? {} : { message }),
-      }));
+      unlinkSync(join(real, PENDING));
+      return plans.some(({ result }) => result === 'conflict') ? 1 : 0;
     });
-    for (const record of records) process.stdout.write(`${JSON.stringify(record)}\n`);
-    return records.some(({ result }) => result === 'conflict') ? 1 : 0;
   } catch (error) {
     process.stderr.write(`${PROG}: ${/** @type {Error} */ (error).message}\n`);
     return 1;

@@ -11,6 +11,7 @@ import { join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { parse } from 'yaml';
 import { checkValue } from '../config/check.js';
+import { _hooks } from '../lib/atomic-write.js';
 import { faultLines, fixture, itemStatusLines, load } from '../test/helpers/config-fixture.js';
 import { modeOf, serve, tree, writtenBy } from '../test/helpers/seed-fixture.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -110,6 +111,23 @@ test('writeSeedBase writes each file with mode 0444, replaces an older .seed-bas
   assert.deepEqual(readdirSync(seedBase).sort(), ['a', 'c', 'gitignore', 'seed.yaml']);
   for (const [path] of tree(seedBase)) assert.equal(modeOf(join(seedBase, path)), 0o444, path);
   assert.deepEqual(written, ['a', 'd', 'gitignore', 'seed.yaml']);
+});
+
+test("writeSeedBase keeps a dropped file that is in nobody's way until it has written seed.yaml", async () => {
+  const dir = mkTempDir('bl-seed-base-');
+  const seedBase = join(dir, SEED_BASE);
+  writeSeedBase(dir, asFiles({ a: 'a\n', gone: 'g\n', 'deep/x': 'x\n' }), { seed: 'old' });
+  /** @type {string[][]} the entries of .seed-base/ at each write */
+  const seen = [];
+  _hooks.beforeRename = () => seen.push(tree(seedBase).map(([path]) => path));
+  try {
+    writeSeedBase(dir, asFiles({ a: 'b\n' }), { seed: 'new' });
+  } finally {
+    _hooks.beforeRename = null;
+  }
+  for (const entries of seen) assert.deepEqual(entries, ['a', 'deep/x', 'gone', 'seed.yaml']);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(readdirSync(seedBase).sort(), ['a', 'seed.yaml']);
 });
 
 test('readSeedBase gives the checked seed.yaml and every other file of .seed-base/ that writeSeedBase wrote', async () => {

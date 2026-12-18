@@ -60,7 +60,9 @@ shop edited, and merges each file that both changed. It makes no commit. Do thes
 7. Review the change with `git diff`, and commit it, `.seed-base/` included.
 8. If you worked in a clone, push the commit and pull it into the backlog that the sessions use.
 
-If a run stops before its end, run `bl-reseed` again: it finishes the run.
+If a run stops before its end, run `bl-reseed` again: it finishes the run, and reports each
+conflict again. It does not report again a file that the stopped run merged without a conflict,
+but `git diff` shows it.
 
 A formatter must not change `.seed-base/` or `config/`. A formatted file no longer equals its
 seed version, so `bl-reseed` reads it as a shop edit and merges it. If the backlog has a

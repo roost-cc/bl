@@ -27,10 +27,10 @@
  *    a staging file (which `atomicWriteFile` removes) or a `tmp` directory can land outside the
  *    backlog. Node has no call that opens a path relative to an open directory.
  * 5. `.seed-base/` (F-226, contracts 2 and 3) holds every file of the seed chain under its seed
- *    path, with mode 0444, and `seed.yaml` (`SEED_BASE_SCHEMA`), which `writeSeedBase` writes last:
- *    its presence means that `.seed-base/` is complete, and `readSeedBase` reads it back. A command
- *    that checks `.seed-base/` and then writes the backlog holds `withSeedBaseLock` from the check
- *    to the write of `seed.yaml`.
+ *    path, with mode 0444, and `seed.yaml` (`SEED_BASE_SCHEMA`), which `writeSeedBase` writes after
+ *    those files: its presence means that `.seed-base/` is complete, and `readSeedBase` reads it
+ *    back. A command that checks `.seed-base/` and then writes the backlog holds `withSeedBaseLock`
+ *    from the check to the end of `writeSeedBase`.
  */
 
 import {
@@ -463,11 +463,16 @@ export async function readSeedBase(dir) {
  * Make `<dir>/.seed-base/` hold `files` (seed path → bytes) and nothing else, and record `seed` and
  * `commit` in its `seed.yaml` (F-226, contracts 2 and 3):
  *
- * 1. It removes each entry of `.seed-base/` that `files` does not have, `seed.yaml` apart, and each
- *    directory that is then empty, so a file can take the path of a directory and the reverse.
+ * 1. It removes each file of `.seed-base/` that `files` does not have and that is in the way of a
+ *    file of `files` (one path is a directory of the other), and each directory that is then
+ *    empty, so a file can take the path of a directory and the reverse.
  * 2. It writes each file of `files` in sorted order, over the file that is there, and sets its mode
  *    to 0444.
- * 3. It writes `seed.yaml` last, with mode 0444: its presence means `.seed-base/` is complete.
+ * 3. It writes `seed.yaml`, with mode 0444: its presence means `.seed-base/` holds every file of
+ *    `files`.
+ * 4. It removes every other file that `files` does not have, `seed.yaml` apart, and each directory
+ *    that is then empty. Until then, a command that stopped keeps the dropped files readable for
+ *    its rerun (`bl-reseed`), and the rerun removes them.
  *
  * Every write and removal is inside `<dir>/.seed-base/` (`enter`).
  * @param {string} dir
@@ -475,8 +480,27 @@ export async function readSeedBase(dir) {
  * @param {{ seed: string, commit?: string }} record
  */
 export function writeSeedBase(dir, files, { seed, commit }) {
+  const keep = new Set([...files.keys(), SEED_FILE]);
+  const stale = (/** @type {string} */ path) => !keep.has(path);
+  const inTheWay = (/** @type {string} */ path) =>
+    [...keep].some((kept) => kept.startsWith(`${path}/`) || path.startsWith(`${kept}/`));
+  prune(dir, (path) => stale(path) && inTheWay(path));
+  for (const path of [...files.keys()].sort()) {
+    writeInside(dir, join(SEED_BASE, path), files.get(path), { mode: SEED_BASE_MODE });
+  }
+  const record = { seed, ...(commit === undefined ? {} : { commit }) };
+  writeInside(dir, join(SEED_BASE, SEED_FILE), stringify(record), { mode: SEED_BASE_MODE });
+  prune(dir, stale);
+}
+
+/**
+ * Remove each file of `<dir>/.seed-base/` for which `remove` is true, and each directory that is
+ * then empty. Every removal is inside `<dir>/.seed-base/` (`enter`).
+ * @param {string} dir
+ * @param {(path: string) => boolean} remove  takes the file's seed path
+ */
+function prune(dir, remove) {
   inside(dir, SEED_BASE, () => {
-    const keep = new Set([...files.keys(), SEED_FILE]);
     const entries = readdirSync('.', { recursive: true, withFileTypes: true }).map((entry) => ({
       path: join(entry.parentPath, entry.name),
       dir: entry.isDirectory(),
@@ -484,7 +508,7 @@ export function writeSeedBase(dir, files, { seed, commit }) {
     // A path sorts after its directory's, so the reverse order empties a directory before its turn.
     for (const { path, dir: isDir } of entries.sort((a, b) => (a.path < b.path ? 1 : -1))) {
       if (!isDir) {
-        if (!keep.has(path)) unlinkSync(path);
+        if (remove(path)) unlinkSync(path);
         continue;
       }
       try {
@@ -494,11 +518,6 @@ export function writeSeedBase(dir, files, { seed, commit }) {
       }
     }
   });
-  for (const path of [...files.keys()].sort()) {
-    writeInside(dir, join(SEED_BASE, path), files.get(path), { mode: SEED_BASE_MODE });
-  }
-  const record = { seed, ...(commit === undefined ? {} : { commit }) };
-  writeInside(dir, join(SEED_BASE, SEED_FILE), stringify(record), { mode: SEED_BASE_MODE });
 }
 
 /**
