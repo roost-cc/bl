@@ -40,7 +40,7 @@ import { describeExit, git } from '../lib/child.js';
 import { MARKER_LINE } from '../lib/conflict-marker.js';
 import { LOCK_DIR } from '../lib/lock.js';
 import {
-  backlogPath,
+  backlogPaths,
   blCommit,
   namedSeed,
   readChecked,
@@ -217,10 +217,9 @@ export async function reseed(argv, { registry, manifest }) {
       const next = await readSeed(url);
       const real = realpathSync(dir);
       const unfinished = existsSync(join(real, PENDING));
-      const paths = [...new Set([...old.keys(), ...next.keys()])].map((seedPath) => [backlogPath(seedPath), seedPath]);
       /** @type {({ path: string } & Plan)[]} */
       const plans = [];
-      for (const [path, seedPath] of paths.sort(([a], [b]) => (a < b ? -1 : 1))) {
+      for (const [path, seedPath] of backlogPaths(new Set([...old.keys(), ...next.keys()]))) {
         const shop = readShop(real, path);
         const [before, after] = [old.get(seedPath), next.get(seedPath)];
         const plan = planFile(before, shop, after, unfinished);

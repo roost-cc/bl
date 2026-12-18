@@ -17,7 +17,7 @@
  *    chain resolves) before it writes anything. A failed read, a seed that fails its schema, a
  *    cycle and two listed paths that conflict each end it with nothing written.
  * 4. It creates `<dir>` when it does not exist, and writes each file in sorted order of its
- *    backlog path (`backlogPath`: the seed's `gitignore` becomes `.gitignore`). It never writes
+ *    backlog path (`backlogPaths`: the seed's `gitignore` becomes `.gitignore`). It never writes
  *    over a file that exists or appears meanwhile (`writeInside(..., { exclusive: true })`): such a
  *    file keeps its text and is not printed, as `writeSeed` of `src/init.js` leaves it. Anything
  *    else at a seed path (a directory, a symlink that does not end at a regular file) is an error.
@@ -40,7 +40,7 @@ import { mkdirSync } from 'fs';
 import { resolve } from 'path';
 import { gitTry } from '../lib/child.js';
 import {
-  backlogPath,
+  backlogPaths,
   blCommit,
   hasSeedBase,
   namedSeed,
@@ -105,8 +105,7 @@ export async function init(argv, { registry, manifest }) {
     mkdirSync(dir, { recursive: true });
     const refused = await withSeedBaseLock(dir, () => {
       if (applied()) return true;
-      const paths = [...files.keys()].map((seedPath) => [backlogPath(seedPath), seedPath]);
-      for (const [path, seedPath] of paths.sort(([a], [b]) => (a < b ? -1 : 1))) {
+      for (const [path, seedPath] of backlogPaths(files.keys())) {
         if (writeInside(dir, path, files.get(seedPath), { exclusive: true })) {
           process.stdout.write(`${JSON.stringify({ path })}\n`);
         }

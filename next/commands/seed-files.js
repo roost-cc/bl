@@ -98,6 +98,18 @@ const SEED_PATH = Object.freeze({
   not: { anyOf: [{ enum: [SEED_FILE, IGNORE] }, { pattern: `^${RegExp.escape(SEED_BASE)}(/|$)` }] },
 });
 
+/**
+ * Each of `seedPaths` as a pair `[backlog path, seed path]` (`backlogPath`), in sorted order of the
+ * backlog path: the order in which `bl-init` and `bl-reseed` write and report the files.
+ * @param {Iterable<string>} seedPaths
+ * @returns {[string, string][]}
+ */
+export function backlogPaths(seedPaths) {
+  return [...seedPaths]
+    .map((seedPath) => /** @type {[string, string]} */ ([backlogPath(seedPath), seedPath]))
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+}
+
 /** The JSON Schema of a seed's `seed.yaml` (F-194, Decision A1). */
 export const SEED_SCHEMA = Object.freeze({
   $schema: 'https://json-schema.org/draft/2020-12/schema',

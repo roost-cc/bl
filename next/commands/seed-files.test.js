@@ -17,6 +17,7 @@ import { modeOf, serve, tree, writtenBy } from '../test/helpers/seed-fixture.js'
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
   backlogPath,
+  backlogPaths,
   readSeedBase,
   readUrl,
   SEED_BASE,
@@ -35,6 +36,15 @@ const ITEM_BACKLOG = 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:
 test('backlogPath gives .gitignore for the top-level gitignore of a seed, and any other path as it is', () => {
   assert.equal(backlogPath('gitignore'), '.gitignore');
   for (const path of ['config/gitignore', 'backlog.yaml', 'config/.hidden']) assert.equal(backlogPath(path), path);
+});
+
+test('backlogPaths gives [backlog path, seed path] pairs in sorted order of the backlog path', () => {
+  assert.deepEqual(backlogPaths(new Set(['b.md', 'gitignore', 'a/x', 'config/gitignore'])), [
+    ['.gitignore', 'gitignore'],
+    ['a/x', 'a/x'],
+    ['b.md', 'b.md'],
+    ['config/gitignore', 'config/gitignore'],
+  ]);
 });
 
 test('seed and item directory paths share one relative path rule', () => {
