@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { awaitLock, LockWaitTimeout, waitingForLock } from './lock-wait.js';
+import { awaitLock, LockWaitTimeout, waitingForLock, withFileLock } from './lock-wait.js';
 import { holderOf, release, tryLock } from './kernel-lock.js';
 import { acquireLock, LOCK_FILE, withLock } from './lock.js';
 import { inBox, outsideBox } from './command-history.js';
@@ -286,4 +286,17 @@ test('inside a box, awaitLock reports the announced line once as a progress mess
     records.map(({ kind, run, item, box, text }) => ({ kind, run, item, box, text })),
     [{ kind: 'message', ...BOX, text: waitingForLock('x.lock', 42) }],
   );
+});
+
+test('withFileLock holds the lock until an async fn settles, and releases it then', async () => {
+  const lock = join(mkTempDir('bl-lock-wait-'), 'x.lock');
+  let held;
+  const result = await withFileLock(lock, 'x', async () => {
+    await delay(1);
+    held = holderOf(lock);
+    return 'done';
+  });
+  assert.equal(result, 'done');
+  assert.equal(held, process.pid);
+  assert.equal(holderOf(lock), null);
 });
