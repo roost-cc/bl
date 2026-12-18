@@ -710,7 +710,8 @@ test('a commit cache whose kept commit is not in the history of HEAD, or that gi
   const run = gitRuns(t, ctx);
   const rewritten = () => {
     const { value: history, args } = run(() => readThree(ctx));
-    assert.deepEqual(subcommands(args), ['rev-parse', 'merge-base', 'log', 'cat-file']);
+    // The second git merge-base finds that the cache is not ahead of HEAD.
+    assert.deepEqual(subcommands(args), ['rev-parse', 'merge-base', 'log', 'cat-file', 'merge-base']);
     assert.deepEqual(args[2].slice(-2), [headIn(ctx), '--'], 'git log lists every commit');
     assert.deepEqual(statuses(history), THREE);
     assert.deepEqual(
@@ -728,6 +729,24 @@ test('a commit cache whose kept commit is not in the history of HEAD, or that gi
   rewritten();
   withConnection(ctx, (db) => db.prepare('UPDATE kept SET sha = ?').run('0'.repeat(40)));
   rewritten();
+});
+
+test('a read of a commit older than the one that the commit cache holds lists every commit and leaves the cache as it is', async (t) => {
+  const ctx = await threeItems();
+  const older = headIn(ctx);
+  await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
+  readThree(ctx);
+  const newer = keptIn(ctx);
+  assert.notEqual(newer, older);
+  const rows = () => withConnection(ctx, (db) => db.prepare('SELECT count(*) AS n FROM commits').get().n);
+  const before = rows();
+  // This run took its commit view at the older commit, and another process kept the newer one since.
+  const { value, args } = gitRuns(t, ctx)(() => readThree({ ...ctx, commit: older }));
+  assert.deepEqual(statuses(value), THREE);
+  assert.deepEqual(subcommands(args), ['merge-base', 'log', 'cat-file', 'merge-base']);
+  assert.deepEqual(args[1].slice(-2), [older, '--'], 'git log lists every commit');
+  assert.equal(keptIn(ctx), newer);
+  assert.equal(rows(), before);
 });
 
 test('a commit cache of a higher schema version fails the read: the error names the file and both versions and says how to update bl, and the file stays as it is', async () => {

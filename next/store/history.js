@@ -186,11 +186,15 @@ export function itemCommands(ctx, items) {
  * 2. When `kept` is the commit that is read, no `git log` runs. When `kept`
  *    is in that commit's history (`git merge-base --is-ancestor`), one
  *    `git log` lists only the commits after it. Else (an empty cache, a
- *    rewritten history, a cache that cannot be read) one `git log` lists every commit, and
- *    the cache is emptied before it is filled.
+ *    rewritten history, a cache that cannot be read, a cache that is ahead)
+ *    one `git log` lists every commit, and the cache is emptied before it is
+ *    filled.
  * 3. The listed commits go in the cache, for every item of the backlog and
  *    not only for `items`, so the cache holds every commit of every item up
- *    to `kept` whatever a run selects.
+ *    to `kept` whatever a run selects. When the commit that is read is in the
+ *    history of `kept` (a second `git merge-base --is-ancestor`), the cache is
+ *    ahead: another process kept a newer commit after this run took its
+ *    commit view. The cache then stays as it is.
  *
  * `git log` gets no path (S-2110): it lists each commit with the files that
  * it changes, and `owners` keeps the commits of each item. git checks each
@@ -234,7 +238,8 @@ export function itemHistory(ctx, items) {
     throwFaults(objectName(commit, owner, STATE), faults);
     owner.status = /** @type {{ status: string }} */ (value).status;
   });
-  if (cached !== null && kept !== head) writeCache(ctx, was, kept, head, fresh);
+  const ahead = was !== null && kept === null && isAncestor(ctx, head, was);
+  if (cached !== null && kept !== head && !ahead) writeCache(ctx, was, kept, head, fresh);
   /** @type {Map<string, Commit[]>}  item directory → its listed commits */
   const listed = new Map(items.map(({ path }) => [path, []]));
   for (const { commit, owner } of pairs) {
