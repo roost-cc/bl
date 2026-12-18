@@ -481,9 +481,10 @@ export async function withSeedBaseLock(dir, fn) {
 /**
  * The seed that `<dir>/.seed-base/` holds (F-226, contracts 2 and 3): its `seed.yaml`, checked
  * against `SEED_BASE_SCHEMA`, and every other file under its seed path. No `seed.yaml`, a faulty
- * one, a `.seed-base` that is a symlink, an entry that is not a regular file or a directory, and a
- * file whose path a seed cannot list (`SEED_PATH`), such as `.gitignore`, are each an error. Each
- * file must resolve inside `.seed-base/` (`readUrl`).
+ * one or one that is not a regular file (also a symlink), a `.seed-base` that is a symlink, an entry that is not a regular file or a directory, and a
+ * file whose path a seed cannot list (`SEED_PATH`), such as `.gitignore`, are each an error, as are
+ * two files whose backlog paths conflict (`oneTree`), as `readSeed` refuses them. Each file must
+ * resolve inside `.seed-base/` (`readUrl`).
  * @param {string} dir
  * @returns {Promise<{ record: { seed: string, commit?: string }, files: Map<string, Buffer> }>}
  */
@@ -492,6 +493,7 @@ export async function readSeedBase(dir) {
   const root = realpathSync(join(dir, SEED_BASE));
   if (root !== join(realpathSync(dir), SEED_BASE)) throw new Error(`${SEED_BASE} in ${dir} leads to ${root}`);
   const url = (/** @type {string} */ path) => pathToFileURL(join(root, path));
+  if (!lstatSync(join(root, SEED_FILE)).isFile()) throw new Error(`${SEED_RECORD} in ${dir} is not a regular file`);
   const record = await readChecked(url(SEED_FILE), SEED_BASE_SCHEMA, root);
   /** @type {Map<string, Buffer>} */
   const files = new Map();
@@ -505,6 +507,7 @@ export async function readSeedBase(dir) {
     }
     files.set(path, await readUrl(url(path), root));
   }
+  oneTree(new Set([...files.keys()].map(backlogPath)), `${SEED_BASE} in ${dir} gives the backlog`);
   return { record, files };
 }
 

@@ -175,6 +175,21 @@ test('readSeedBase fails on a missing seed.yaml, a faulty one, an entry that is 
     });
     unlinkSync(join(dir, SEED_BASE, path));
   }
+  // seed.yaml as a symlink to a sibling that holds a valid record.
+  writeFileSync(join(dir, SEED_BASE, 'record'), 'seed: roost\n');
+  unlinkSync(record);
+  symlinkSync('record', record);
+  await assert.rejects(readSeedBase(dir), { message: `.seed-base/seed.yaml in ${dir} is not a regular file` });
+  unlinkSync(record);
+  unlinkSync(join(dir, SEED_BASE, 'record'));
+  writeFileSync(record, 'seed: roost\n');
+  // Two files whose backlog paths conflict: gitignore is the backlog's .gitignore.
+  writeFileSync(join(dir, SEED_BASE, 'gitignore'), 'x\n');
+  mkdirSync(join(dir, SEED_BASE, '.gitignore'));
+  writeFileSync(join(dir, SEED_BASE, '.gitignore', 'x'), 'x\n');
+  await assert.rejects(readSeedBase(dir), {
+    message: `.seed-base in ${dir} gives the backlog .gitignore both as a file and as a directory of .gitignore/x`,
+  });
 });
 
 test('writeSeedBase records the commit when it is given, and makes no file outside .seed-base/ but .bl/tmp', () => {
