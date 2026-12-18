@@ -52,6 +52,7 @@ files:
   - config/partials/outcome-file.mustache
   - config/partials/page.mustache
   - config/partials/plain-writing.mustache
+  - config/partials/recorded-decisions.mustache
   - config/partials/report.mustache
   - config/partials/review-categories.mustache
   - config/partials/review-findings.mustache
@@ -63,6 +64,8 @@ files:
   - config/partials/task-list.mustache
   - config/partials/tool-guide.mustache
   - config/partials/triage-choices.mustache
+  - config/partials/wait-outcome.mustache
+  - config/partials/wait-reasons.mustache
   - config/partials/working-dir.mustache
   - config/permissions.yaml
   - config/prompts/agent.md
@@ -73,6 +76,7 @@ files:
   - config/prompts/operator-session.md
   - config/prompts/refine-feature.md
   - config/prompts/refine-story.md
+  - config/prompts/refine-task.md
   - config/prompts/resolution-correctness.md
   - config/prompts/resolve-conflict.md
   - config/prompts/retro.md
@@ -80,6 +84,7 @@ files:
   - config/prompts/review-verify.md
   - config/prompts/triage-resolution.md
   - config/prompts/triage.md
+  - config/prompts/unblock.md
   - config/schemas/cross-story-pass.json
   - config/schemas/fix-test-failure.json
   - config/schemas/fix.json

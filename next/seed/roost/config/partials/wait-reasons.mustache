@@ -1,0 +1,11 @@
+## Why the item waits
+
+A flow waits at a `wait` box for the operator: for an escalation, for a decision, for a review,
+or for a task that only the operator can do. These commands show why:
+
+- `bl state {{item_id}}`: the status and the run state.
+- `bl item get {{item_id}} Escalation`: an escalation, when the section holds anything other than
+  `None.`.
+- `bl change {{item_id}}`: the change document of the item's unit, with its newest entries last.
+- `bl list --type task --under {{item_id}} --all`: the item's tasks, open and closed.
+- `bl findings {{item_id}}`: the review findings of the item's unit.

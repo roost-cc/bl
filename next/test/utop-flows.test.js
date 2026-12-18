@@ -168,6 +168,7 @@ const unitMerged = (/** @type {boolean} */ released) => [
   ...MERGE_JOIN,
   ...(released ? ['merge_unit/releasable success', 'merge_unit/release success'] : ['merge_unit/releasable failure']),
   'merge_unit/cleanup success',
+  'set_tasks_refined success',
   'triage success',
   'deferred_closed success',
   'close_stories success',
@@ -197,6 +198,7 @@ test('scenario 1: bl run takes a loose story from refined to ready_for_merge, an
     ...MERGE_JOIN,
     'merge_unit/releasable failure',
     'merge_unit/cleanup success',
+    'set_tasks_refined success',
     'triage success',
     'deferred_closed success',
   ]);
@@ -398,6 +400,7 @@ test('scenario 6: bl run takes a task under a merged story to done, runs its tas
     '--body-file',
     s.file('task.md', taskBody(log)),
   ]);
+  await s.bl(['force', 'T-1', '/status', 'refined']);
 
   await s.bl(['run', 'T-1']);
   assert.equal(await s.state('T-1'), 'T-1: done, idle\n');

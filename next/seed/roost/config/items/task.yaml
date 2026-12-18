@@ -3,11 +3,11 @@ type: task
 dir: tasks
 initial: draft
 statuses:
-  open: [draft]
+  open: [draft, refined]
   closed: [done, superseded]
 properties: # statuses.md, "Statuses in the default configuration"; closed is the closed list
   in_scope: 'status != "superseded"'
-  ready: 'status in ["draft"]' # a task runs from draft (bl refactor, 2026-11-18)
+  ready: 'status in ["refined"]' # as the run entry of config/flows/task.yaml
 parents: # graphs.md, "Containment"
   - name: unit
     types: [feature, story, batch]

@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { parse } from 'yaml';
 import { KINDS } from './kinds.js';
 import { readPartial, repoNames } from './load.js';
 import { render } from './template.js';
@@ -23,6 +24,7 @@ import {
   withRequiredKeys,
   WORKTREES,
 } from '../test/helpers/config-fixture.js';
+import { utopText } from '../test/helpers/utop-pattern.js';
 
 /** The shipped backlog kind alone: the fixture kinds below reuse the names and paths of other shipped kinds. */
 const BACKLOG_KINDS = KINDS.filter((kind) => kind.name === 'backlog');
@@ -1071,12 +1073,22 @@ test('schema(name) gives the parsed schema and its validate, compiled at load (F
   assert.deepEqual(shown({ outcome: 'failure' }), ['/summary: required']);
 });
 
-test("the fixture backlog has the wait box session's prompt, with its gate section, and schema (F-156 D2)", () => {
+test("the fixture backlog has each wait box session's prompt, with its gate section, and schema (F-156 D2)", () => {
   const config = load(fixture(SHOP_ONLY));
-  assert.match(
-    config.prompt('operator-session.md') ?? assert.fail('no prompt'),
-    /\{\{#gate\}\}[^]*\{\{box\}\}[^]*\{\{#failing\}\}/,
+  // The wait steps of the uTop flows, which the fixture's flow tests run: each prompt they name.
+  const waits = Object.values(parse(utopText('config/flows/defined-steps.yaml')).defined_steps).filter(
+    (step) => step.use === 'wait',
   );
+  assert.ok(waits.length > 0, 'the uTop flows have a wait step');
+  for (const {
+    with: { prompt, schema },
+  } of waits) {
+    assert.match(
+      config.prompt(prompt) ?? assert.fail(`no prompt ${prompt}`),
+      /\{\{#gate\}\}[^]*\{\{box\}\}[^]*\{\{#failing\}\}/,
+    );
+    assert.ok(config.schema(schema), `no schema ${schema}`);
+  }
   const { validate } = config.schema('operator-session.json') ?? assert.fail('no schema');
   const shown = (value) => validate(value).map(({ path, rule }) => `${path}: ${rule}`);
   assert.deepEqual(shown({ outcome: 'failure' }), []);
