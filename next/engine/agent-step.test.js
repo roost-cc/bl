@@ -17,10 +17,9 @@ import { withEnv } from '../test/helpers/env.js';
 import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git, tempRepo } from '../test/helpers/git.js';
-import { underPty } from '../test/helpers/pty.js';
 import { noReplayPath, REPLAY_BIN, replayEnv, replaySessions, scriptOf } from '../test/helpers/replay.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
-import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
+import { flowChildUnderPty } from '../test/helpers/flow-child-run.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { utopText } from '../test/helpers/utop-pattern.js';
 import { runFlow } from './runner.js';
@@ -1084,9 +1083,9 @@ const NO_REPLAY = noReplayPath();
  */
 const NEXT_FIRST = { state: { status: 'draft', run: 'idle', next: 'first' } };
 
-/** A task whose first box runs the agents `list` headless, with `PROFILES`. */
-const listTask = (/** @type {string} */ list, options = {}) =>
-  task(`{ agents: [${list}], prompt: work.md, schema: implement.json, mode: headless }`, {
+/** A task whose first box runs the agents `list` in `mode` (headless by default), with `PROFILES`. */
+const listTask = (/** @type {string} */ list, { mode = 'headless', ...options } = {}) =>
+  task(`{ agents: [${list}], prompt: work.md, schema: implement.json, mode: ${mode} }`, {
     files: PROFILES,
     ...options,
   });
@@ -1636,49 +1635,17 @@ test('under a pseudo-terminal, an interactive agent box on replay answers a scri
     'no: [{ result: { outcome: failure, summary: held } }] } }',
   ].join(' ');
   const scriptPath = scriptOf([['Work (?<id>T-\\d+)', ["say: 'Looking at {{id}}.'", ask]]]);
-  const resultFile = join(mkTempDir('bl-agent-pty-'), 'result.json');
-  const session = underPty([FLOW_CHILD, ctx.backlogDir, id, 'run', resultFile], {
-    env: { ...process.env, ...replayEnv(scriptPath) },
-  });
-  await session.until('Ship T-1? [yes/no]');
-  session.term.write('no\r');
-  const { code, output } = await session.ended();
+  const session = flowChildUnderPty(ctx.backlogDir, id, 'run', { env: replayEnv(scriptPath) });
+  await session.terminal.until('Ship T-1? [yes/no]');
+  session.terminal.term.write('no\r');
+  const { code, output, result } = await session.ended();
   assert.match(output, /Looking at T-1\./);
   assert.equal(code, 0, output);
-  assert.deepEqual(JSON.parse(readFileSync(resultFile, 'utf8')), {
-    ended: 'stop',
-    status: 'superseded',
-    outcome: 'failure',
-  });
+  assert.deepEqual(result, { ended: 'stop', status: 'superseded', outcome: 'failure' });
   assert.deepEqual(agentsAtHead(ctx, id), ['first: replay']);
 });
 
 // ---- an interactive session that exits 0 with no result file (S-2136) ----
-
-/** A task whose first box runs the agents `list` interactive, with `PROFILES`. */
-const interactiveTask = (/** @type {string} */ list, options = {}) =>
-  task(`{ agents: [${list}], prompt: work.md, schema: implement.json, mode: interactive }`, {
-    files: PROFILES,
-    ...options,
-  });
-
-/**
- * Run the entry `entry` (or `resume`) of the task under a pseudo-terminal, with replay's variables
- * `env`, and give the child's exit code, its terminal output and the invocation's result.
- * @param {any} ctx
- * @param {string} id
- * @param {string} entry
- * @param {Record<string, string>} env
- * @param {string[]} [flags]  the flags of `flow-child.js`, such as `agents=<profile>`
- */
-async function inTerminal(ctx, id, entry, env, flags = []) {
-  const resultFile = join(mkTempDir('bl-agent-pty-'), 'result.json');
-  const child = underPty([FLOW_CHILD, ctx.backlogDir, id, entry, resultFile, ...flags], {
-    env: { ...process.env, ...env },
-  });
-  const { code, output } = await child.ended();
-  return { code, output, result: JSON.parse(readFileSync(resultFile, 'utf8')) };
-}
 
 /** The script of a first session that exits 0 at once, then gives success, and a second that logs. */
 const exitThenSecond = (/** @type {string} */ log, /** @type {string[]} */ before = []) =>
@@ -1730,13 +1697,13 @@ function assertNoOutcome(ctx, id, { code, output, result }) {
 
 test('an interactive session that exits 0 with no result file ends the box: no other agent starts, the item is idle at the box with the session kept, and bl resume continues that session', async () => {
   const log = join(mkTempDir('bl-agent-log-'), 'log');
-  const { ctx, id } = await interactiveTask('replay, replay-b');
+  const { ctx, id } = await listTask('replay, replay-b', { mode: 'interactive' });
   const env = replayEnv(exitThenSecond(log));
-  const session = assertNoOutcome(ctx, id, await inTerminal(ctx, id, 'run', env));
+  const session = assertNoOutcome(ctx, id, await flowChildUnderPty(ctx.backlogDir, id, 'run', { env }).ended());
   assert.notEqual(replaySessions(env)[session.id] ?? null, null, 'replay has a record of the kept session');
   assert.ok(!existsSync(log), 'no second session ran');
 
-  const resumed = await inTerminal(ctx, id, 'resume', env);
+  const resumed = await flowChildUnderPty(ctx.backlogDir, id, 'resume', { env }).ended();
   assert.deepEqual(resumed.result, { ended: 'stop', status: 'done', outcome: 'success' }, resumed.output);
   assert.equal(readFileSync(log, 'utf8'), 'resumed\n', 'the same session went on after its exit: 0 turn');
   assert.deepEqual(agentsAtHead(ctx, id), ['first: replay', 'first: replay']);
@@ -1748,12 +1715,12 @@ test('a plain bl resume continues the session that an --agent override started a
     [['agents=replay'], 'second'],
   ]) {
     const log = join(mkTempDir('bl-agent-log-'), 'log');
-    const { ctx, id } = await interactiveTask('replay');
+    const { ctx, id } = await listTask('replay', { mode: 'interactive' });
     const env = replayEnv(exitThenSecond(log));
-    const ran = await inTerminal(ctx, id, 'run', env, ['agents=replay-b']);
+    const ran = await flowChildUnderPty(ctx.backlogDir, id, 'run', { env, flags: ['agents=replay-b'] }).ended();
     assert.deepEqual(ran.result, { ended: 'stop', status: 'draft' }, ran.output);
     assert.equal(stateAt(ctx, id).session.profile, 'replay-b');
-    const resumed = await inTerminal(ctx, id, 'resume', env, flags);
+    const resumed = await flowChildUnderPty(ctx.backlogDir, id, 'resume', { env, flags }).ended();
     assert.deepEqual(resumed.result, { ended: 'stop', status: 'done', outcome: 'success' }, resumed.output);
     assert.equal(readFileSync(log, 'utf8'), `${expected}\n`, `resume ${flags.join(' ')}`);
   }
@@ -1761,10 +1728,10 @@ test('a plain bl resume continues the session that an --agent override started a
 
 test('after an interactive session that exits 0 with no result file, the entry starts a new session', async () => {
   const log = join(mkTempDir('bl-agent-log-'), 'log');
-  const { ctx, id } = await interactiveTask('replay, replay-b');
+  const { ctx, id } = await listTask('replay, replay-b', { mode: 'interactive' });
   const env = replayEnv(exitThenSecond(log));
-  assertNoOutcome(ctx, id, await inTerminal(ctx, id, 'run', env));
-  const again = await inTerminal(ctx, id, 'run', env);
+  assertNoOutcome(ctx, id, await flowChildUnderPty(ctx.backlogDir, id, 'run', { env }).ended());
+  const again = await flowChildUnderPty(ctx.backlogDir, id, 'run', { env }).ended();
   assert.deepEqual(again.result, { ended: 'stop', status: 'done', outcome: 'success' }, again.output);
   assert.equal(readFileSync(log, 'utf8'), 'second\n', 'a new session ran, not the first one');
 });
@@ -1773,7 +1740,8 @@ test('an interactive session that commits in a repo context and exits 0 with no 
   const log = join(mkTempDir('bl-agent-log-'), 'log');
   const main = tempRepo('a');
   const backlogYaml = `repos: { a: { path: '${main.repo_path}' } }\nplugin_registry: { stages: { repo.pre-agent: 'true' } }\n`;
-  const { ctx, id } = await interactiveTask('replay, replay-b', {
+  const { ctx, id } = await listTask('replay, replay-b', {
+    mode: 'interactive',
     backlogYaml,
     state: { status: 'draft', run: 'idle', bases: { a: 'main' } },
   });
@@ -1781,7 +1749,7 @@ test('an interactive session that commits in a repo context and exits 0 with no 
   git(main.repo_path, 'worktree', 'add', '-q', '-b', context.branch, context.worktree_path);
   const wip = 'run: [git, commit, -q, --allow-empty, -m, wip]';
   const env = replayEnv(exitThenSecond(log, [wip]));
-  const ran = await inTerminal(ctx, id, 'run', env);
+  const ran = await flowChildUnderPty(ctx.backlogDir, id, 'run', { env }).ended();
   assert.deepEqual(ran.result, { ended: 'stop', status: 'draft' }, ran.output);
   assert.equal(git(context.worktree_path, 'log', '-1', '--format=%s'), 'wip', 'the session committed');
   assert.deepEqual(stateAt(ctx, id).next, 'first');
@@ -1789,14 +1757,14 @@ test('an interactive session that commits in a repo context and exits 0 with no 
 });
 
 test('an interactive session that exits 3 with no result makes the step run the next entry', async () => {
-  const { ctx, id } = await interactiveTask('replay, replay-b');
+  const { ctx, id } = await listTask('replay, replay-b', { mode: 'interactive' });
   const env = replayEnv(
     scriptOf([
       ['Work', ['exit: 3']],
       ['Work', [SUCCESS]],
     ]),
   );
-  const ran = await inTerminal(ctx, id, 'run', env);
+  const ran = await flowChildUnderPty(ctx.backlogDir, id, 'run', { env }).ended();
   assert.deepEqual(ran.result, { ended: 'stop', status: 'done', outcome: 'success' }, ran.output);
   assert.deepEqual(agentsAtHead(ctx, id), ['first: replay', 'first: replay-b']);
 });
@@ -1809,7 +1777,7 @@ test('an interactive session resumed for unanswered findings that exits 0 with n
       ['^Fix \\S+ unanswered R1-2\\n$', ['exit: 0']],
     ]),
   );
-  const ran = await inTerminal(ctx, id, 'run', env);
+  const ran = await flowChildUnderPty(ctx.backlogDir, id, 'run', { env }).ended();
   assert.equal(ran.code, 0, ran.output);
   assert.deepEqual(ran.result, { ended: 'stop', status: 'superseded', outcome: 'failure' }, ran.output);
   assert.match(ran.output, /the resumed session gave no valid result: the session ended with no outcome/);

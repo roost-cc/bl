@@ -14,12 +14,10 @@ import { storeWrite } from '../store/write.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
-import { FLOW_CHILD } from '../test/helpers/flow-child-run.js';
+import { flowChildUnderPty } from '../test/helpers/flow-child-run.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git } from '../test/helpers/git.js';
-import { underPty } from '../test/helpers/pty.js';
 import { replayEnv, scriptOf } from '../test/helpers/replay.js';
-import { mkTempDir } from '../test/helpers/tempdir.js';
 import { utopText } from '../test/helpers/utop-pattern.js';
 import { runFlow } from './runner.js';
 
@@ -259,14 +257,13 @@ test('triage with open Deferred bullets goes to at_terminal; with no terminal it
   const resolutions =
     "result: { outcome: success, resolutions: [{ bullet: 1, choice: drop, target: null, title: null, reason: 'short' }, " +
     "{ bullet: 2, choice: 'create:story', target: null, title: 'Offer a dark theme', reason: 'a story of its own' }] }";
-  const resultFile = join(mkTempDir('bl-triage-'), 'result.json');
   // The proposals of triage reach triage_resolution's prompt through the change document.
   const script = scriptOf([['^Settle the triage of F-1[^]*- 2: add a dark theme → create:story F-1', [resolutions]]]);
-  const { code, output } = await underPty([FLOW_CHILD, ctx.backlogDir, 'F-1', 'resume', resultFile], {
-    env: { ...process.env, ...replayEnv(script) },
+  const resumed = await flowChildUnderPty(ctx.backlogDir, 'F-1', 'resume', {
+    env: replayEnv(script),
   }).ended();
-  assert.equal(code, 0, output);
-  assert.deepEqual(JSON.parse(readFileSync(resultFile, 'utf8')), { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.equal(resumed.code, 0, resumed.output);
+  assert.deepEqual(resumed.result, { ended: 'stop', status: 'done', outcome: 'success' });
   assert.deepEqual(boxes(ctx).slice(-3), [
     'triage_resolution success',
     'set_triage_tasks_refined success',
