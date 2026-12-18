@@ -55,6 +55,27 @@ test('selectRecords with gates: false makes a --where that reads gates an error 
   });
 });
 
+test('--where reads the record of another item with item(<id>), and an id that names no item is an error that names the expression and the item (S-2157)', async () => {
+  const ctx = engineBacklog();
+  // The work types of this backlog are feature and story: the unit of S-1 is F-1, and of S-2 is F-2.
+  await createItems(ctx, [
+    { type: 'feature', state: { status: 'merged', run: 'idle' } },
+    { type: 'feature', state: { status: 'in_progress', run: 'idle' } },
+    { type: 'story', state: OPEN },
+    { type: 'story', state: OPEN },
+  ]);
+  await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-2' } });
+  const merged = await selectRecords(ctx, { types: ['story'], where: 'item(unit).status == "merged"', gates: false });
+  assert.deepEqual(
+    merged.map((record) => record.item_id),
+    ['S-1'],
+  );
+  await assert.rejects(selectRecords(ctx, { ids: ['S-1'], where: 'item("S-99").closed', gates: false }), (error) => {
+    assert.match(/** @type {Error} */ (error).message, /^--where item\("S-99"\)\.closed: S-1: .*S-99/);
+    return true;
+  });
+});
+
 test('selectTimelines gives the selected items, closed ones included, with their logs and status timelines, from one git log', async (t) => {
   const ctx = await withEnv({ GIT_COMMITTER_DATE: '2026-03-01T09:00:00Z' }, async () => {
     const made = await backlog();

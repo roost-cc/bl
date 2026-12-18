@@ -28,6 +28,7 @@
  * are in this module only.
  */
 
+import { unmetChildren } from '../config/cel.js';
 import { dependencyEntries, graphValues } from '../store/graphs.js';
 import { bindConditions, itemRecord } from './conditions.js';
 
@@ -46,7 +47,9 @@ import { bindConditions, itemRecord } from './conditions.js';
  * @typedef {object} FailingEntry  one failing gate entry, as commands.md gives the record's `gates`
  * @property {GateEntry | { item: string, expression: string }} entry  the entry as the
  *   configuration writes it, or a dependency entry
- * @property {string} text  the expression; for a dependency entry, prefixed `<item>: `
+ * @property {string} text  the expression; for a dependency entry, prefixed `<item>: `; for an entry
+ *   `children("<type>").all(<v>, <condition>)`, followed by the ids of the children that do not meet
+ *   the condition, in parentheses
  */
 
 /** The expression of a configuration gate entry. */
@@ -80,7 +83,35 @@ async function failing(ctx, record, entries, options = {}) {
   if (entries.length === 0) return [];
   const conditions = bindConditions(ctx, record.item_id, { current: record, ...options });
   const failed = await notTrue(entries, async (entry) => conditions.evaluate(conditionOf(entry), record));
-  return failed.map((entry) => ({ entry, text: conditionOf(entry) }));
+  /** @type {FailingEntry[]} */
+  const out = [];
+  for (const entry of failed) {
+    const condition = conditionOf(entry);
+    const ids = await unmetIds(conditions, condition, record);
+    out.push({ entry, text: ids.length === 0 ? condition : `${condition} (${ids.join(', ')})` });
+  }
+  return out;
+}
+
+/**
+ * The ids of the children that do not meet the failing entry `condition`, or
+ * none when it is not a children gate. CEL's `all()` gives `false` where one
+ * child's evaluation throws and another's is `false`, but the derived
+ * `filter()` throws there; the entry then keeps its plain condition text,
+ * since the entry failed and did not throw.
+ * @param {ReturnType<typeof bindConditions>} conditions
+ * @param {string} condition
+ * @param {ItemRecord} record
+ * @returns {Promise<string[]>}
+ */
+async function unmetIds(conditions, condition, record) {
+  const unmet = unmetChildren(condition);
+  if (unmet === undefined) return [];
+  try {
+    return /** @type {string[]} */ (await conditions.evaluate(unmet, record));
+  } catch {
+    return [];
+  }
 }
 
 /**

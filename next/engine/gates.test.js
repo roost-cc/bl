@@ -37,13 +37,44 @@ test("the status gate of done fails while a task child is open, with the flow's 
   const before = snapshot(ctx);
   const condition = 'children("task").all(c, c.closed)';
   assert.deepEqual(await statusGate(ctx, recordOf(ctx, 'S-1'), 'done'), [
-    { entry: { condition, class: 'expected' }, text: condition },
+    { entry: { condition, class: 'expected' }, text: `${condition} (T-1)` },
   ]);
   assert.deepEqual(await statusGate(ctx, recordOf(ctx, 'S-1'), 'merged'), [], 'merged has no gate');
   assert.deepEqual(snapshot(ctx), before, 'the evaluation commits nothing and changes no file');
 
   await setStatuses(ctx, { 'T-1': 'superseded' });
   assert.deepEqual(await statusGate(ctx, recordOf(ctx, 'S-1'), 'done'), []);
+});
+
+test('a failing children gate names every child that does not meet its condition, in the order of children()', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'implemented', ...IDLE } },
+    { type: 'task', state: { status: 'draft', ...IDLE } },
+    { type: 'task', state: { status: 'draft', ...IDLE } },
+  ]);
+  await setGraph(ctx, 'containment', { 'T-1': { parent: 'S-1' }, 'T-2': { parent: 'S-1' } });
+  assert.deepEqual(
+    (await statusGate(ctx, recordOf(ctx, 'S-1'), 'done')).map(({ text }) => text),
+    ['children("task").all(c, c.closed) (T-1, T-2)'],
+  );
+});
+
+test('a children gate whose condition throws for one child and is false for another fails with its plain text', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'implemented', ...IDLE } },
+    { type: 'task', state: { status: 'draft', ...IDLE } },
+    { type: 'task', state: { status: 'draft', ...IDLE } },
+  ]);
+  await setGraph(ctx, 'containment', { 'T-1': { parent: 'S-1' }, 'T-2': { parent: 'S-1' } });
+  // T-1 gives false; T-2 throws (no such key), which all() absorbs, but filter() would not.
+  const condition = 'children("task").all(c, c.item_id == "T-1" ? false : c.attributes.nokey == "x")';
+  const story = recordOf(ctx, 'S-1');
+  const node = { entryGates: [], gate: [condition], after: [condition] };
+  const expected = [{ entry: condition, text: condition }];
+  assert.deepEqual(await stepGate(ctx, story, node), expected);
+  assert.deepEqual(await postConditions(ctx, story, node), expected);
 });
 
 test('a dependency entry under the target status fails while its expression is false over the named item', async () => {
@@ -85,7 +116,7 @@ test("the status gate gives the flow's failing entries, then the dependency entr
   await setGraph(ctx, 'dependency', { 'S-1': { done: [{ 'T-1': 'status == "done"' }] } });
   assert.deepEqual(
     (await statusGate(ctx, recordOf(ctx, 'S-1'), 'done')).map(({ text }) => text),
-    ['children("task").all(c, c.closed)', 'T-1: status == "done"'],
+    ['children("task").all(c, c.closed) (T-1)', 'T-1: status == "done"'],
   );
 });
 

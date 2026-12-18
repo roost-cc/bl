@@ -35,11 +35,12 @@ inbox:
     - { field: item_id, header: ID, justify: left, truncate: false }
     - { field: status, header: Status, justify: left, truncate: false }
     - field: >-
-        run.startsWith("waiting") ? "bl resume " + item_id
+        run.startsWith("waiting") || run.startsWith("interrupted") ? "bl resume " + item_id
+        : run.startsWith("gated") ? (size(gates) == 0 ? "bl resume " : "bl state ") + item_id
         : status == "ready_for_merge" ? "bl merge " + item_id
         : status == "in_review" ? "bl review " + item_id
         : status == "changes_requested" ? "bl fix " + item_id
-        : record.type == "task" ? "bl close " + item_id
+        : record.type == "task" ? (attributes.owner == "bl" ? "bl run " : "bl close ") + item_id
         : ""
       header: Next
       justify: left

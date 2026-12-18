@@ -26,6 +26,7 @@
  */
 
 import { Environment } from '@marcbachmann/cel-js';
+import { serialize } from '@marcbachmann/cel-js/serialize';
 import { tokensOf } from './check.js';
 import { templateNames } from './template.js';
 import RECORD_SCHEMA from './schemas/record.schema.json' with { type: 'json' };
@@ -513,6 +514,23 @@ export function* sectionLiterals(ast) {
     if (node.op === 'in' && isString(args[0]) && isSectionMap(args[1], scope)) yield args[0].args;
     if (node.op === 'call' && args[0] === 'signed' && isString(args[1]?.[0])) yield args[1][0].args;
   }
+}
+
+/** Parses a condition for its form only: it checks no name and no type. */
+const PARSER = new Environment({ enableOptionalTypes: true });
+
+/**
+ * For a condition `children("<type>").all(<v>, <body>)`, the expression that gives the ids of the
+ * children for which `<body>` is not true, in the order of `children()`. Undefined for a condition
+ * of any other form, which names no child.
+ * @param {string} expr
+ * @returns {string|undefined}
+ */
+export function unmetChildren(expr) {
+  const { op, args } = PARSER.parse(expr).ast;
+  if (op !== 'rcall' || args[0] !== 'all' || denote(args[1], new Map())?.kind !== 'children') return undefined;
+  const [list, v, body] = [args[1], ...args[2]].map(serialize);
+  return `${list}.filter(${v}, !(${body})).map(${v}, ${v}.item_id)`;
 }
 
 /** A handler's result as CEL takes it, after the promise when it gives one. */

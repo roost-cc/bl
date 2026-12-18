@@ -189,6 +189,9 @@ export class FlowCrash extends Error {
 /** The texts of failing gate entries, as one note. */
 const texts = (/** @type {FailingEntry[]} */ failing) => failing.map(({ text }) => text).join(', ');
 
+/** Which entries fail, without the children that their texts name: the result of a condition check. */
+const entriesOf = (/** @type {FailingEntry[]} */ failing) => JSON.stringify(failing.map(({ entry }) => entry));
+
 /** The class of a failing entry, or undefined for a plain or a dependency entry. */
 const classOf = (/** @type {FailingEntry} */ { entry }) =>
   typeof entry === 'object' && 'class' in entry ? entry.class : undefined;
@@ -787,7 +790,7 @@ async function invoke(
       /** @param {(v: EngineContext) => Promise<FailingEntry[]>} again */
       const checked = async (again) => {
         const failing = await again(view());
-        checks.push({ again, result: texts(failing) });
+        checks.push({ again, result: entriesOf(failing) });
         return failing;
       };
       /** @type {string} */
@@ -915,7 +918,7 @@ async function invoke(
           } catch (error) {
             if (refused === undefined || error !== refused) throw error;
             staging = viewOf(staged);
-            for (const { again, result } of checks) if (texts(await again(staging)) !== result) throw error;
+            for (const { again, result } of checks) if (entriesOf(await again(staging)) !== result) throw error;
           }
         }
         logStart = null;

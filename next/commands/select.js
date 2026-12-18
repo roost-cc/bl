@@ -34,10 +34,11 @@
  *    and `[]` for every other item. With `gates: false`, no gate is evaluated
  *    and no record has `gates`. An entry whose evaluation throws ends the
  *    command (D-496).
- * 6. `where`: CEL over one record in the view environment (F-150 D4); it keeps
- *    the records for which the value is `true`. It reads `gates` only when
- *    step 5 gave them: otherwise the expression is an error that names it and
- *    the item (D-496).
+ * 6. `where`: CEL over one record in the view environment (F-150 D4), with
+ *    `item(<id>)`, the record of another item (S-2157); it keeps the records
+ *    for which the value is `true`. It reads `gates` only when step 5 gave
+ *    them: otherwise the expression is an error that names it and the item
+ *    (D-496). An `item(<id>)` whose id names no item is such an error too.
  */
 
 import { engineRecord, itemClosed } from '../engine/conditions.js';
@@ -57,15 +58,30 @@ import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'j
 const ENV = viewEnvironment(RECORD_SCHEMA);
 
 /**
+ * The environment of `--where`: the view environment and `item(<id>)`, the record of that item, as a
+ * condition reads it (`bindConditions`).
+ * @param {(id: string) => Record<string, any>} read  the record of an item
+ */
+const whereEnvironment = (read) =>
+  viewEnvironment(RECORD_SCHEMA).registerFunction(
+    'item(string): dyn',
+    (/** @type {string} */ id) => recordVars(read(id)).record,
+  );
+
+/** Checks a `--where` before any record is read (`checkedFilters`); it evaluates nothing. */
+const WHERE_CHECK = whereEnvironment(() => ({}));
+
+/**
  * Check each expression of `option` in the view environment. An expression
  * that does not compile is an error that names `option`.
  * @param {string} option  for example `--where` or `--sort`
  * @param {string[]} exprs
+ * @param {import('@marcbachmann/cel-js').Environment} [env]
  */
-export function compiled(option, exprs) {
+export function compiled(option, exprs, env = ENV) {
   const [fault] = compileCel(
     exprs.map((expr) => ({ file: '', path: option, expr, type: 'dyn' })),
-    ENV,
+    env,
   );
   if (fault) throw new Error(`${option}: ${fault.message}`);
 }
@@ -76,10 +92,11 @@ export function compiled(option, exprs) {
  * @param {string} option
  * @param {string} expr
  * @param {Record<string, any>} record
+ * @param {import('@marcbachmann/cel-js').Environment} [env]
  */
-export function valueOf(option, expr, record) {
+export function valueOf(option, expr, record, env = ENV) {
   try {
-    return evaluateStrict(ENV, expr, recordVars(record));
+    return evaluateStrict(env, expr, recordVars(record));
   } catch (e) {
     throw new Error(`${option} ${expr}: ${record.item_id}: ${/** @type {Error} */ (e).message.split('\n')[0]}`);
   }
@@ -90,9 +107,10 @@ export function valueOf(option, expr, record) {
  * value that is not a boolean is an error that names the expression and the item.
  * @param {string} expr
  * @param {Record<string, any>} record
+ * @param {import('@marcbachmann/cel-js').Environment} env  of `whereEnvironment`
  */
-function where(expr, record) {
-  const value = valueOf('--where', expr, record);
+function where(expr, record, env) {
+  const value = valueOf('--where', expr, record, env);
   if (typeof value !== 'boolean') {
     throw new Error(`--where ${expr}: ${record.item_id}: the value is a ${kindOf(value)}, not a bool`);
   }
@@ -160,7 +178,7 @@ export function engineRecords(ctx) {
  */
 export function checkedFilters(ctx, { grep = null, where: condition = null, types = null, idTexts = [] }) {
   const regex = grep == null ? null : regexArg('--grep', grep, 'm');
-  compiled('--where', condition == null ? [] : [condition]);
+  compiled('--where', condition == null ? [] : [condition], WHERE_CHECK);
   const kept = types == null ? null : new Set(types.map((t) => itemType(ctx, t)));
   for (const text of idTexts) if (text != null) idOf(ctx, text);
   return { regex, kept };
@@ -210,7 +228,9 @@ export async function selectRecords(
         ),
       );
     if (gates) await withGates(ctx, records);
-    return condition == null ? records : records.filter((record) => where(condition, record));
+    if (condition == null) return records;
+    const env = whereEnvironment(build);
+    return records.filter((record) => where(condition, record, env));
   });
 }
 
