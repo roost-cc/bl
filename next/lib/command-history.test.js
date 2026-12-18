@@ -19,6 +19,7 @@ import {
   outsideBox,
   progress,
   recorded,
+  recorderKeepDays,
   recordingFor,
   withRecorder,
 } from './command-history.js';
@@ -874,4 +875,15 @@ test('historyFiles gives [] without a history directory, and each day file path 
     { path: join(root, '2026-11-13.jsonl'), text: 'b\na\n' },
     { path: join(root, '2026-11-14.jsonl'), text: 'c\n' },
   ]);
+});
+
+test('recorderKeepDays gives the keepDays of the current recorder, and undefined outside one (F-227 D4)', async () => {
+  assert.equal(recorderKeepDays(), undefined);
+  const backlogDir = mkTempDir('bl-history-');
+  const inside = await withRecorder({ backlogDir, keepDays: 9, bl: BL, check: historyLineFaults }, async () => {
+    await Promise.resolve();
+    return recorderKeepDays();
+  });
+  assert.equal(inside, 9);
+  assert.equal(recorderKeepDays(), undefined);
 });

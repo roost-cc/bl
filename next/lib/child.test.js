@@ -32,10 +32,12 @@ import {
   runCommandLine,
   runLongChild,
   SIGKILL_AFTER_MS,
+  startDetached,
 } from './child.js';
 import { ignoresSigterm } from '../test/helpers/ignores-sigterm.js';
 import { commandLines, historyLineFaults, recording } from '../test/helpers/recording.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { waitUntil } from '../test/helpers/wait-until.js';
 
 const CHILD = fileURLToPath(new URL('./child.js', import.meta.url));
 const COMMAND_HISTORY = fileURLToPath(new URL('./command-history.js', import.meta.url));
@@ -901,4 +903,42 @@ test('a synchronous child that SIGINT ends still has its history line', () => {
     commandLines(backlogDir).map((l) => [l.argv, l.exit, l.signal]),
     [[['sh', '-c', 'kill -INT $$'], null, 'SIGINT']],
   );
+});
+
+test('startDetached starts a child that outlives its parent, in a session of its own, and records nothing (F-227 D4)', async () => {
+  const dir = mkTempDir('bl-detached-');
+  const marker = join(dir, 'marker');
+  // The child waits 300 ms, then writes its session id and its parent's pid to the marker.
+  const child = `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, require('child_process').execSync('ps -o sid= -p ' + process.pid).toString().trim() + ' ' + process.ppid), 300)`;
+  const parent = [
+    `import { startDetached } from ${JSON.stringify(new URL('./child.js', import.meta.url).href)};`,
+    `import { withRecorder } from ${JSON.stringify(new URL('./command-history.js', import.meta.url).href)};`,
+    `const recorder = { backlogDir: ${JSON.stringify(dir)}, keepDays: 14, bl: ['bl'], check: () => [] };`,
+    `await withRecorder(recorder, () => startDetached(process.execPath, ['-e', ${JSON.stringify(child)}], ${JSON.stringify(dir)}));`,
+    'console.log(process.pid);',
+  ].join('\n');
+  const r = spawnSyncFiles(process.execPath, ['--input-type=module', '-e', parent], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  assert.equal(r.status, 0, String(r.stderr));
+  assert.equal(existsSync(marker), false, 'the parent ended before the child');
+  const [sid, ppid] = (
+    await waitUntil(() => (existsSync(marker) ? readFileSync(marker, 'utf8') : undefined), 'the child')
+  ).split(' ');
+  assert.notEqual(ppid, String(r.stdout).trim(), 'the parent is gone');
+  assert.notEqual(sid, String(process.pid));
+  const ownSid = String(
+    spawnSyncFiles('ps', ['-o', 'sid=', '-p', String(process.pid)], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).stdout,
+  ).trim();
+  assert.notEqual(sid, ownSid, 'the child has a session of its own');
+  assert.deepEqual(readdirSync(dir), ['marker'], 'nothing is recorded');
+});
+
+test('startDetached rejects with the error of a child that cannot start', async () => {
+  const dir = mkTempDir('bl-detached-');
+  await assert.rejects(startDetached(join(dir, 'missing'), [], dir), { code: 'ENOENT' });
 });
