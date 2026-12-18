@@ -669,7 +669,7 @@ test('two create:story resolutions may name one story, also one that the triage 
   assert.match(documentOf(ctx, 'F-1'), /- \[x\] split the module → S-1\n- \[x\] add a dark theme → S-1\n$/);
 });
 
-test('text that bl writes into a bullet becomes one line: a wrapped bullet, and a reason with line breaks (multi_line_result_text_makes_one_bullet)', async () => {
+test('text that bl writes into a bullet becomes one line: a wrapped bullet, and a reason with line breaks (multi_line_result_text_makes_one_bullet_and_one_title)', async () => {
   // Each Deferred bullet wraps over two lines.
   const wrapped = ['cache the list\n  between requests', 'split the\n  module', 'add a dark theme\n  for the night'];
   const injected = 'short\n\n## Notes\n\n- [ ] injected';
