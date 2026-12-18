@@ -721,6 +721,23 @@ for (const [name, held] of [
   });
 }
 
+test('at a step gate, the session that state.json keeps for the resume does not run: the watch gives held, and none of its events (S-2136)', async () => {
+  const { ctx, id, say, setState } = await watchBacklog();
+  say('sess-old', ['old 1', 'old 2']);
+  await setState('gated before: merge', 'sess-old');
+  const lock = holdItem(ctx, id);
+  const watch = watching(ctx, id);
+  try {
+    await watch.until(1);
+    await polls();
+  } finally {
+    lock.release();
+  }
+  await watch.done;
+  const held = 'gated before: merge';
+  assert.deepEqual(watch.seen, [{ kind: 'held', level: 1, held }, ended(held)]);
+});
+
 test('a run that crosses midnight UTC gives the end of a command that started the day before, and the boxes of the new day', async () => {
   const { ctx, id, setState } = await watchBacklog();
   const h = history(ctx.backlogDir, id);

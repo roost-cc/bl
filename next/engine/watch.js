@@ -31,7 +31,10 @@
  *   that is not JSON, or that fails `history-line.schema.json`, is left out,
  *   and stderr says how many (`warnSkipped`).
  * - **Agent sessions.** When `state.json` names a session (`box`, `profile`,
- *   `id`) other than the one it follows, or none, the watch ends that follow
+ *   `id`) with the run state `active` or `waiting`, the session runs. A
+ *   session beside `gated before` or `idle` is only kept for a resume
+ *   (S-2136), and the watch takes it as none. When `state.json` names a
+ *   running session other than the one it follows, or none, the watch ends that follow
  *   once its last events are given. For a new session, it gives a `box` record
  *   and follows the session through `followSession` (`steps/agent.js`). Only
  *   the first session can have started before the watch, so only it starts
@@ -110,6 +113,9 @@ const BOX_KINDS = new Set(['box_start', 'box_end', 'message', 'command_start', '
  */
 
 /** @typedef {NonNullable<import('./run-state.js').State['session']>} Session */
+
+/** The kinds of a run state (`parseRun`) whose `session` runs or waits: the watch follows only those. */
+const LIVE_SESSION_KINDS = new Set(['active', 'waiting']);
 
 /**
  * A wall time as text: `0.4s` and `12.3s` under a minute, then `4m 51s` and `1h 2m 3s`.
@@ -526,7 +532,10 @@ export async function* watchItem(ctx, id, { fromStart = false, verbose = 0, poll
       const held = HELD_KINDS.has(parseRun(state.run).kind) ? state.run : null;
       // Read after the state, so the history holds each record written before it.
       const records = history.read(held !== null);
-      const named = state.session && !ended.some((s) => sameSession(s, state.session)) ? state.session : undefined;
+      // Only `active` and `waiting` run a session: `gated before` and `idle` keep one for a resume (S-2136).
+      const runs = LIVE_SESSION_KINDS.has(parseRun(state.run).kind);
+      const named =
+        runs && state.session && !ended.some((s) => sameSession(s, state.session)) ? state.session : undefined;
       // A session that `state.json` replaced or cleared ends its follow, once its last events are given.
       if (current !== null && !sameSession(current.session, named)) {
         await stop();
