@@ -672,8 +672,9 @@ test('a result: triage_resolution box applies drop, carry and create in one comm
   );
 });
 
-test('two create:story resolutions may name one story, also one that the triage did not create', async () => {
+test('two create:story resolutions may name one story, also a closed one that the triage did not create', async () => {
   const ctx = await triageFeature('triage_resolution');
+  await storeWrite(ctx, { message: 'chore: S-1 is done' }, (w) => w.state('S-1', { status: 'done', run: 'idle' }));
   const resolutions = triageResult('resolutions', [
     [1, 'drop', null, 'short'],
     [2, 'create:story', 'S-1', 'S-1 covers it'],
@@ -728,7 +729,7 @@ test('text that bl writes into a bullet becomes one line: a wrapped bullet, and 
 test('a carry to a type that lacks the section, or a create with no target, an unknown one or one of another type, changes nothing and is failure with the error', async () => {
   for (const [entry, error] of /** @type {const} */ ([
     [
-      [2, 'carry:Acceptance Criteria', 'T-1', 'T-1 holds it'],
+      [3, 'carry:Acceptance Criteria', 'T-1', 'T-1 holds it'],
       'first: unknown section "Acceptance Criteria": the type\'s sections are Task List\n',
     ],
     [[3, 'create:story', null, 'its own'], "first: bullet 3 has the choice 'create:story' and no target\n"],
@@ -740,12 +741,21 @@ test('a carry to a type that lacks the section, or a create with no target, an u
   ])) {
     const ctx = await triageFeature('triage_resolution');
     const before = documentOf(ctx, 'F-1');
+    const carried = documentOf(ctx, 'S-2');
     const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
-    const resolutions = triageResult('resolutions', [[1, 'drop', null, 'short'], entry]);
+    // A valid carry to S-2 comes before the bad entry.
+    const resolutions = triageResult('resolutions', [
+      [1, 'drop', null, 'short'],
+      [2, 'carry:Acceptance Criteria', 'S-2', 'S-2 splits it'],
+      entry,
+    ]);
     const { value, chunks } = await stderrOfAsync(() => run(ctx, 'F-1', script('^Triage', resolutions)));
     assert.deepEqual(value, { ended: 'stop', status: 'superseded', outcome: 'failure' }, error);
     assert.deepEqual(chunks, [error]);
     assert.equal(documentOf(ctx, 'F-1'), before, error);
+    // S-2 holds no carry, committed or not.
+    assert.equal(documentOf(ctx, 'S-2'), carried, error);
+    assert.equal(git(ctx.backlogDir, 'status', '--porcelain', '--', itemDir(ctx, 'S-2').path), '', error);
     // No commit of the result came after the bullets were set.
     const subjects = git(ctx.backlogDir, 'log', '--format=%s', `${head}..HEAD`).split('\n');
     assert.ok(!subjects.includes('F-1: first triage_resolution'), error);
