@@ -1733,7 +1733,7 @@ test('an interactive session that exits 0 with no result file ends the box: no o
   const { ctx, id } = await interactiveTask('replay, replay-b');
   const env = replayEnv(exitThenSecond(log));
   const session = assertNoOutcome(ctx, id, await inTerminal(ctx, id, 'run', env));
-  assert.deepEqual(replaySessions(env)[session.id] !== null, true, 'replay knows the kept session');
+  assert.notEqual(replaySessions(env)[session.id] ?? null, null, 'replay has a record of the kept session');
   assert.ok(!existsSync(log), 'no second session ran');
 
   const resumed = await inTerminal(ctx, id, 'resume', env);
