@@ -9,6 +9,9 @@
  *   capacity (`firstWithCapacity`). A session with no valid result moves on to
  *   the next entry with capacity while the worktree is unchanged, and is a
  *   crash when the worktree changed or no entry is left (D-120, F-141 D7).
+ *   An interactive session that exits 0 with no result file is the exception:
+ *   the operator ended it, so the step ends with no outcome and no other
+ *   entry starts (S-2136).
  *   Every session runs in the one directory, which `inSessionDir` removes at
  *   the step's end; a removal that fails is a warning, not a crash. It stages
  *   one usage entry per session, so the entries go into the box's commit
@@ -318,8 +321,9 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
  *   `config/agents.yaml`; `prompt` is the rendered text; `schema` names the file of `config/schemas/`
  *   that `paths` holds; `effort` is the box's
  * @returns {Promise<{ outcome: 'success'|'failure'|null, result?: Record<string, any>, error: string|null,
- *   usage: Usage }>}  `outcome` is `null` when there is no valid result, and `error` then says why;
- *   `result` is the valid result
+ *   usage: Usage }>}  `outcome` is `null` when there is no valid result, and `error` then says why,
+ *   except for an interactive session that exited 0 with no result file: its `error` is `null`
+ *   (S-2136); `result` is the valid result
  */
 export async function runSession(ctx, { profile, prompt, schema, mode, session = null, paths, effort }) {
   const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
