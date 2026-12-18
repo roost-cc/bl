@@ -11,7 +11,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
 import { join, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { parse as parseYaml } from 'yaml';
@@ -55,7 +55,8 @@ test('npm run reinstall installs a copy of the checkout with the lockfile versio
  * Assert that the installed `bl-init roost` copies every file of the installed seed, the ignore
  * file among them (F-226, Decision 10), and prints one record per file in sorted order; and that
  * it records the seed and the installed commit in `.seed-base/seed.yaml` (F-226, contract 2); and
- * that the installed `bl-reseed` then prints nothing and exits 0, as the seed has not changed.
+ * that the installed `bl-reseed` then prints nothing and exits 0, as the seed has not changed, and
+ * records its commit where a bl from a checkout recorded none.
  * @param {string} prefix  the npm prefix of the install
  * @param {string} head  the checkout's `HEAD`, which the install recorded
  */
@@ -76,9 +77,14 @@ async function assertInitCopiesSeed(prefix, head) {
     assert.equal(readFileSync(join(dir, backlogPath(path)), 'utf8'), readFileSync(join(seed, path), 'utf8'), path);
     assert.equal(readFileSync(join(dir, SEED_BASE, path), 'utf8'), readFileSync(join(seed, path), 'utf8'), path);
   }
-  assert.deepEqual(parseYaml(readFileSync(join(dir, SEED_BASE, 'seed.yaml'), 'utf8')), { seed: 'roost', commit: head });
+  const record = join(dir, SEED_BASE, 'seed.yaml');
+  assert.deepEqual(parseYaml(readFileSync(record, 'utf8')), { seed: 'roost', commit: head });
+  // As if a bl from a checkout, with no commit, had run bl-init: bl-reseed records its own commit.
+  unlinkSync(record);
+  writeFileSync(record, 'seed: roost\n');
   const reseed = await spawnToFiles(join(prefix, 'bin', 'bl-reseed'), [dir], { cwd: prefix }).closed;
   assert.deepEqual([reseed.status, reseed.stdout, reseed.stderr], [0, '', '']);
+  assert.deepEqual(parseYaml(readFileSync(record, 'utf8')), { seed: 'roost', commit: head });
 }
 
 /**

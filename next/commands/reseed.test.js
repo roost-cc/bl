@@ -49,15 +49,16 @@ const conflict = (shop, old, next) => `<<<<<<< shop\n${shop}||||||| old seed\n${
 /**
  * A backlog that `bl-init` made from the seed `s` with `old`, then edited as `shop` says (path →
  * text, or null to delete the file), and a seed `s` that now has `next`. Each map is path → text,
- * by seed path for the seeds and by backlog path for `shop`. An older bl, whose commit is
- * `initHead` (none: a checkout), runs `bl-init`, and the installed bl with `GIT_HEAD` runs
- * `bl-reseed`.
+ * by seed path for the seeds and by backlog path for `shop`. An older bl runs `bl-init`: an
+ * installed one with `OLD_GIT_HEAD`, or with `checkout` one from a checkout, with no commit. The
+ * installed bl with `GIT_HEAD` runs `bl-reseed`.
  * @param {Record<string, string>} old
  * @param {Record<string, string|null>} shop
  * @param {Record<string, string>} next
- * @param {{ initHead?: string }} [options]
+ * @param {{ checkout?: boolean }} [options]
  */
-async function prepare(old, shop, next, { initHead = OLD_GIT_HEAD } = {}) {
+async function prepare(old, shop, next, { checkout = false } = {}) {
+  const initHead = checkout ? undefined : OLD_GIT_HEAD;
   const base = mkTempDir('bl-reseed-');
   process.env.GIT_CEILING_DIRECTORIES = base;
   const seedRoot = join(base, 'seed');
@@ -544,8 +545,8 @@ test('a file that the run replaces keeps its mode', async () => {
   }
 });
 
-test('without a conflict, a run exits 0; without a directory, it takes the current one', async () => {
-  const { dir, run } = await prepare({ 'a.md': 'a\n' }, {}, { 'a.md': 'b\n' });
+test('without a conflict, a run exits 0, and records its commit where a bl from a checkout recorded none; without a directory, it takes the current one', async () => {
+  const { dir, run } = await prepare({ 'a.md': 'a\n' }, {}, { 'a.md': 'b\n' }, { checkout: true });
   const cwd = process.cwd();
   process.chdir(dir);
   try {
@@ -553,6 +554,7 @@ test('without a conflict, a run exits 0; without a directory, it takes the curre
   } finally {
     process.chdir(cwd);
   }
+  assert.deepEqual(record(dir), { seed: 's', commit: GIT_HEAD });
 });
 
 test('bl-reseed runs on a backlog whose backlog.yaml does not parse, and makes no commit', async () => {
