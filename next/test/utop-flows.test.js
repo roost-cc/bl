@@ -416,3 +416,39 @@ test('scenario 6: bl run takes a task under a merged story to done, runs its tas
   assert.deepEqual(replaySessions(/** @type {any} */ (s.env)), {});
   assert.deepEqual(s.notices(), [], 'the path sends no notice');
 });
+
+test('scenario 7: the triage session makes a story and a task with bl new, and bl ticks the bullets with their ids: the task is refined, the story a draft', async () => {
+  const s = await utopBacklog('story-triage.yaml');
+  await s.story();
+  const bullets = ['cache the list', 'add a dark theme', 'remove the old cache'];
+  await s.bl(['item', 'set', 'S-1', 'Deferred', bullets.map((text) => `- [ ] ${text}`).join('\n')]);
+  // The seed's triage_resolution is interactive; this one runs with no terminal.
+  const steps = join(s.backlogDir, 'config', 'flows', 'defined-steps.yaml');
+  const text = readFileSync(steps, 'utf8');
+  const headless = text.replace(/(schema: triage-resolution\.json\n\s+mode: )interactive/, '$1headless');
+  assert.notEqual(headless, text);
+  writeFileSync(steps, headless);
+  git(s.backlogDir, 'commit', '-qam', 'a headless triage_resolution');
+  // S-1 as the merge entry leaves it when no operator is there: merged, idle, next triage_resolution.
+  await s.bl(['force', 'S-1', '/status', 'merged']);
+  await s.bl(['force', 'S-1', '/next', 'triage_resolution']);
+
+  await s.bl(['resume', 'S-1']);
+  assert.equal(await s.state('S-1'), 'S-1: done, idle\n');
+  assert.deepEqual(boxes(s, 'S-1'), ['triage_resolution success', 'set_triage_tasks_refined success']);
+  assert.match(
+    await s.itemText('S-1', 'index.md'),
+    /- \[x\] ~~cache the list~~ dropped: The list is short\.\n- \[x\] add a dark theme → S-2\n- \[x\] remove the old cache → T-1\n/,
+  );
+  assert.equal(await s.state('S-2'), 'S-2: draft, idle\n');
+  assert.equal(await s.state('T-1'), 'T-1: refined, idle\n');
+  for (const id of ['S-2', 'T-1']) {
+    const [created] = (await s.itemText(id, 'log.jsonl'))
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    assert.deepEqual([created.by, created.box], ['S-1', 'triage_resolution'], id);
+  }
+  const validate = await s.run('bl-validate');
+  assert.deepEqual([validate.status, validate.stdout, validate.stderr], [0, '', '']);
+});

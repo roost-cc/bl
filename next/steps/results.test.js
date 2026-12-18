@@ -235,7 +235,6 @@ const KIND_FIELDS = {
       choice: { type: 'string' },
       // The order of a type list does not count.
       target: { type: ['null', 'string'] },
-      title: { type: ['string', 'null'] },
       reason: { type: 'string' },
     },
   },
@@ -702,7 +701,7 @@ const MIXED_CTX = /** @type {any} */ ({
 });
 
 /** A proposal or a resolution of `bullet` that drops it. */
-const drop = (/** @type {number} */ bullet) => ({ bullet, choice: 'drop', target: null, title: null, reason: 'r' });
+const drop = (/** @type {number} */ bullet) => ({ bullet, choice: 'drop', target: null, reason: 'r' });
 
 test('result: triage proposes one choice for each open bullet, and no other (triage_requires_one_proposal_per_open_bullet)', () => {
   const apply = (/** @type {any[]} */ proposals) =>
@@ -732,7 +731,7 @@ test('result: triage_resolution acts once on each open bullet it names (triage_r
     'checkboxText F-1 | Deferred | 3 | ~~split the module~~ dropped: r | split the module',
     'check F-1 | Deferred | 3',
   ]);
-  const carry = { bullet: 1, choice: 'carry:Acceptance Criteria', target: 'S-2', title: null, reason: 'r' };
+  const carry = { bullet: 1, choice: 'carry:Acceptance Criteria', target: 'S-2', reason: 'r' };
   for (const [name, resolutions, message] of [
     ['ticked drop', [drop(2)], 'bullet 2 of "Deferred" is ticked: triage acts only on an open bullet'],
     ['ticked carry', [{ ...carry, bullet: 2 }], 'bullet 2 of "Deferred" is ticked: triage acts only on an open bullet'],
@@ -748,7 +747,7 @@ test('a triage proposal whose choice is not in the box choices, or whose bullet 
   for (const kind of ['triage', 'triage_resolution']) {
     const key = kind === 'triage' ? 'proposals' : 'resolutions';
     const apply = (/** @type {any} */ entry) =>
-      RESULT_KINDS[kind].apply(TRIAGE_CTX, TRIAGE_ARGS, { [key]: [{ target: null, title: null, ...entry }] }, {}, []);
+      RESULT_KINDS[kind].apply(TRIAGE_CTX, TRIAGE_ARGS, { [key]: [{ target: null, ...entry }] }, {}, []);
     assert.throws(() => apply({ bullet: 2, choice: 'create:story', reason: 'r' }), {
       message:
         "bullet 2 has the choice 'create:story', which is not one of the box's choices: drop, carry:Acceptance Criteria",

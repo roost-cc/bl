@@ -1,7 +1,7 @@
 You are settling the triage of {{item_id}}, "{{title}}", with the operator. The `triage` step
 proposed one choice for each open bullet of the Deferred section. The operator approves or
-changes each proposal, and your result applies them: `bl` acts on each bullet as its choice says
-and ticks it.
+changes each proposal. You make the new items, and your result applies the choices: `bl` acts on
+each bullet as its choice says and ticks it.
 
 Item file: `{{path}}`
 
@@ -29,15 +29,29 @@ The change document now:
    text, the proposed choice and target, and the reason.
    {{> recorded-decisions}}
 2. Go through the bullets with the operator, one at a time. For each, the operator approves the
-   proposal or gives another choice, target or title. Check each target before you accept it:
+   proposal or gives another choice or target. Check each target before you accept it:
    `bl view <id>` shows that it exists and is open, and `bl item describe <type>` shows that a
    `carry:` target's type defines the section. If a target breaks a rule of **The choices**, say
    which rule, and ask again.
-3. For a `create:` choice, agree a short title for the new item with the operator; `null` takes
-   the bullet's text.
+3. For a `create:` choice, search for an item that covers the bullet already (see **Reading and
+   writing an item**). If an open item of the type covers it, propose that item as the `target`.
+   If none does, agree these parts of the new item with the operator:
+   - a short title, and the container or none;
+   - the text of each section that its type requires. A story needs a Summary and Acceptance
+     Criteria, and no plan: it stays in `draft` until its own `bl refine`. A task needs a Why and
+     a Task List (see **Writing a task list**): `bl` makes it `refined` when this triage succeeds;
+   - its attributes. A story needs `points`, an estimate that its refinement replaces, and
+     `repos`, the one repo that it changes. A task needs an `owner`: `bl` when a command can do
+     the work, else `operator`. A task that `bl` owns runs only when its work unit is merged, so
+     choose `bl` only for a task with a container.
 4. When every open bullet has a choice that the operator approved, read the full list back to
    the operator, and wait for a yes.
-5. Write the result file, with one resolution for each open bullet. The `reason` is the
+5. Make each new item, with its sections in a file:
+   `bl new <type> --title "<title>" [--parent <container>] --<attribute> <value> … --body-file <file>`.
+   `bl new <type> --help` lists the attributes. The command commits the item and prints its id,
+   which is the `target` of the bullet's resolution. If it refuses, correct what it names and run
+   it again.
+6. Write the result file, with one resolution for each open bullet. The `reason` is the
    operator's reason, in one line. After the session, `bl` applies each resolution, ticks its
    bullet, and records the triage in the change document. You do not edit the Deferred section
    yourself.
@@ -47,10 +61,20 @@ The change document now:
 - `success`: every open bullet has a resolution that the operator approved. The flow checks after
   the session that every Deferred bullet is ticked; if one is not, the outcome becomes `failure`.
 - `failure`: the operator stops before every open bullet has an approved choice. Give a
-  resolution for each bullet that the operator did approve; the others stay open, and the item
-  waits for the operator.
+  resolution for each bullet that the operator did approve, and make the new items of those
+  bullets first, as in step 5. The others stay open, and the item waits for the operator.
+
+{{> item-writer}}
+
+{{> task-list}}
+
+{{> commit}}
 
 {{> collaboration}}
+
+{{> working-dir}}
+
+{{> tool-guide}}
 
 {{> plain-writing}}
 

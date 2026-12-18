@@ -716,6 +716,14 @@ const CLAIMS = [
   { name: 'fix.md', has: ['with `Operator decision:` and has no recorded decision is always such a finding'] },
   { name: 'review-verify.md', has: ['starts with `Operator decision:` needs no repro. Keep it `open`'] },
   { name: 'triage.md', has: ['Give an empty list of proposals'], lacks: ['Escalation section first'] },
+  {
+    name: 'triage-resolution.md',
+    has: [
+      'The `target` of a resolution is the id of the item itself, never its container and never `null`',
+      '`bl new <type> --title "<title>" [--parent <container>] --<attribute> <value> … --body-file <file>`',
+      'Before each `bl new`, look for the item that you are about to make',
+    ],
+  },
   { name: 'implement.md', lacks: ['While the section holds anything other than', '`bl deliver` run this'] },
   {
     name: 'implement.md',
@@ -1114,11 +1122,11 @@ const WORK = ['refine-story.md', 'refine-feature.md', 'implement.md', 'fix.md', 
 
 /**
  * A difference from the Design's table that the feature's Notes record:
- * `<partial> <prompt>`. The triage prompts have no `task-list` (S-1962): `bl`
- * makes their tasks after the session. `retro.md` has no `commit`: with no new
+ * `<partial> <prompt>`. `triage.md` has no `task-list` (S-1962): it proposes,
+ * and the `triage_resolution` session makes the tasks (S-2137). `retro.md` has no `commit`: with no new
  * item, the operator commits its file by hand (fix round 1).
  */
-const RECORDED = ['task-list triage.md', 'task-list triage-resolution.md', 'commit retro.md'];
+const RECORDED = ['task-list triage.md', 'commit retro.md'];
 
 // The F-192 Design's table "Sub-prompts", column "Included by": each prompt includes the
 // partials that its row gives it, at any depth, unless a Note records the difference.

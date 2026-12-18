@@ -13,7 +13,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["bullet", "choice", "target", "title", "reason"],
+        "required": ["bullet", "choice", "target", "reason"],
         "properties": {
           "bullet": {
             "type": "integer",
@@ -24,9 +24,6 @@
             "minLength": 1
           },
           "target": {
-            "type": ["string", "null"]
-          },
-          "title": {
             "type": ["string", "null"]
           },
           "reason": {
