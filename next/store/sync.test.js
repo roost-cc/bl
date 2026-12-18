@@ -752,8 +752,10 @@ test('pushIfAhead pushes a main that is ahead, gives null when it is not, and wa
   assert.equal(git(ahead.origin, 'rev-parse', 'main'), git(ahead.alice, 'rev-parse', 'HEAD'));
 
   const lost = clones({ [STORY]: 'a\n' });
-  git(lost.alice, 'update-ref', '-d', 'refs/remotes/origin/main');
-  const { value, chunks } = await stderrOfAsync(() => pushIfAhead(lost.alice));
+  const failing = gitBefore('rev-list', 'echo "fatal: injected" >&2; exit 128');
+  const { value, chunks } = await withEnv({ PATH: `${failing}:${process.env.PATH}` }, () =>
+    stderrOfAsync(() => pushIfAhead(lost.alice)),
+  );
   assert.equal(value?.pushed, false, 'a failed count is not "nothing ahead"');
   assert.match(value?.error ?? '', /^cannot count the commits origin\/main lacks \([^\n]*\)$/);
   assert.match(chunks.join(''), /^warning: backlog commit not pushed \(cannot count the commits origin\/main lacks/);
@@ -761,6 +763,23 @@ test('pushIfAhead pushes a main that is ahead, gives null when it is not, and wa
   const lone = mkTempDir('bl-sync-lone-');
   initRepo(lone);
   assert.deepEqual(await pushIfAhead(lone), { pushed: false, skipped: true });
+});
+
+test('a clone that has not fetched origin/main yet pushes its main, to an origin with commits and to an empty one (F-227 L3)', async () => {
+  for (const empty of [false, true]) {
+    const how = empty ? 'an empty origin' : 'an origin with commits';
+    const { tmp, origin, alice } = clones({ [STORY]: 'a\n' });
+    const target = empty ? join(tmp, 'empty.git') : origin;
+    if (empty) git(tmp, 'init', '-q', '--bare', '-b', 'main', target);
+    // The remote is added again, as `git remote add` does it: with no fetch, so no origin/main.
+    git(alice, 'remote', 'remove', 'origin');
+    git(alice, 'remote', 'add', 'origin', target);
+    commits(alice, { [STORY]: 'alice\n' });
+    const { value, chunks } = await stderrOfAsync(() => pushIfAhead(alice));
+    assert.deepEqual(value, { pushed: true }, how);
+    assert.equal(chunks.join(''), '', how);
+    assert.equal(git(target, 'rev-parse', 'main'), git(alice, 'rev-parse', 'main'), how);
+  }
 });
 
 test('with no SSH command of the operator, the fetch and the push run with an SSH connect timeout', async () => {

@@ -630,7 +630,8 @@ async function pushAgain(root, env, lockFd) {
  * under the push lock `PUSH_LOCK_FILE` (F-227 A1) and no other lock. It
  * counts the commits under the push lock, so a process that waited for
  * another's push pushes only what that push did not carry. Gives null when
- * `main` holds none, and `skipped` with no `origin` remote. A count that git
+ * `main` holds none, and `skipped` with no `origin` remote. A clone with no
+ * `origin/main` yet (never fetched) pushes with no count. A count that git
  * cannot give is a failed push with its warning, never taken as zero. A wait
  * for the push lock that passes `LOCK_WAIT_MS` is a failed push with its
  * warning too.
@@ -661,6 +662,11 @@ export async function pushIfAhead(root) {
  * @returns {Promise<BacklogPush | null>}
  */
 async function pushCounted(root, lockFd) {
+  // A clone that has not fetched yet has no `origin/main`, so there is nothing to count against:
+  // the push itself finds out what origin lacks (F-227 L3).
+  if (git(root, ['show-ref', '--verify', '-q', 'refs/remotes/origin/main']).status === 1) {
+    return await pushBacklog(root, lockFd);
+  }
   const ahead = git(root, ['rev-list', '--count', 'origin/main..main']);
   const count = String(ahead.stdout ?? '').trim();
   // A query that fails or answers something else is not "nothing ahead".
