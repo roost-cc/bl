@@ -288,6 +288,37 @@ test('a pull that finds nothing new on origin/main takes neither lock, and gives
   }
 });
 
+test("a pull that counts while another process's rebase has HEAD detached gives current only once main holds origin/main, in a pull and in the retry of a push (F-227 D2)", async () => {
+  for (const how of ['pullBacklog', 'pushBacklog']) {
+    const { alice, bob } = clones({ [STORY]: 'a\n' });
+    commits(alice, { 'alice.md': 'alice\n' });
+    pushes(bob, { 'bob.md': 'bob\n' });
+    // The rebase of Alice's bl-push detaches HEAD at origin/main and stays there for 0.9 s.
+    const detached = join(alice, '.git', 'detached');
+    const hook = join(alice, '.git', 'hooks', 'post-checkout');
+    writeFileSync(hook, `#!/bin/sh\ntouch "${detached}"\nsleep 0.9\n`, { mode: 0o755 });
+    // Just before the first count of the pull, after it read the branch `main`, that bl-push starts
+    // with the real git, and the count waits until its rebase has detached HEAD.
+    const racing = gitBefore(
+      'rev-list',
+      `if [ "$2" = --count ] && [ ! -e "${detached}" ]; then
+        PATH="${process.env.PATH}" "${process.execPath}" "${BL_PUSH_PATH}" "${alice}" </dev/null >/dev/null 2>&1 &
+        i=0; while [ ! -e "${detached}" ] && [ $i -lt 250 ]; do sleep 0.02; i=$((i+1)); done
+      fi`,
+    );
+    const { value, chunks } = await withEnv({ PATH: `${racing}:${process.env.PATH}` }, () =>
+      stderrOfAsync(() => (how === 'pullBacklog' ? pullBacklog(alice) : pushBacklog(alice))),
+    );
+    assert.ok(existsSync(detached), `${how}: the other rebase ran during the pull`);
+    if (how === 'pullBacklog') assert.ok(['current', 'pulled'].includes(value.state), `${how}: ${value.state}`);
+    else assert.deepEqual(value, { pushed: true }, `${how}: ${chunks.join('')}`);
+    assert.equal(git(alice, 'branch', '--show-current'), 'main', how);
+    assert.equal(git(alice, 'rev-list', '--count', 'main..origin/main'), '0', `${how}: main holds origin/main`);
+    await waitUntil(() => (holderOf(join(alice, PUSH_LOCK_FILE)) === null ? true : undefined), `${how}: bl-push ends`);
+    assert.equal(git(alice, 'rev-parse', 'HEAD~1'), git(bob, 'rev-parse', 'HEAD'), how);
+  }
+});
+
 test('pullBacklog gives fetch-failed for an origin it cannot reach, and reportPull warns that the command goes on', async () => {
   const { tmp, alice } = clones({ [STORY]: 'a\n' });
   git(alice, 'remote', 'set-url', 'origin', join(tmp, 'gone.git'));

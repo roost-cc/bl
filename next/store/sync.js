@@ -220,12 +220,15 @@ async function withBacklogLocks(root, fn) {
  */
 
 /**
- * Whether `origin/main` holds commits that `HEAD` lacks. A count that git
- * cannot give says yes, so the pull goes on under the locks.
+ * Whether `origin/main` holds commits that the local `main` lacks. A count
+ * that git cannot give says yes, so the pull goes on under the locks. It
+ * counts from the `main` ref, not from `HEAD`: off the locks, another
+ * process's rebase may have detached `HEAD` at `origin/main` since the branch
+ * was read, and `main` moves only when that rebase ends.
  * @param {string} root
  */
 function originBrings(root) {
-  const behind = git(root, ['rev-list', '--count', 'HEAD..origin/main']);
+  const behind = git(root, ['rev-list', '--count', `refs/heads/main..${ORIGIN_MAIN_REF}`]);
   return !(behind.status === 0 && parseInt(behind.stdout, 10) === 0);
 }
 
