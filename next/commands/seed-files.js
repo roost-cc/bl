@@ -19,7 +19,9 @@
  * 3. A seed lists its ignore file as `gitignore`, because npm leaves a file named `.gitignore` out
  *    of a package, and the backlog gets it as `.gitignore` (`backlogPath`; F-226, Decision 10).
  *    Every other path is the same in the seed and the backlog, and a seed cannot list `.gitignore`.
- *    Nor can it list `.seed-base` or a path under it, which only `writeSeedBase` writes.
+ *    Nor can it list a path that bl owns, or a path under one (`OWNED`): `seed.yaml`, which is the
+ *    record of `.seed-base/`, `.seed-base`, which only `writeSeedBase` writes, and `.bl`, which
+ *    holds bl's lock and staging files.
  * 4. `writeInside` writes one file whole or not at all (`atomicWriteFile`). Every file and directory
  *    that it makes is inside the backlog: a symlink in the directory path of the file, or in
  *    `.bl/tmp`, is an error (`enter`). One limit stays: `atomicWriteFile` names its staging file by
@@ -89,13 +91,22 @@ export function backlogPath(seedPath) {
 }
 
 /**
+ * The paths that bl owns, in the backlog or in `.seed-base/`, so a seed path cannot be one of them
+ * or under one: the record `seed.yaml` of `.seed-base/`, `.seed-base/` itself, and the top directory
+ * of bl's lock and staging files (`.bl`).
+ */
+const OWNED = [SEED_FILE, SEED_BASE, ...new Set([LOCK_DIR, STAGING_DIR].map((path) => path.split(sep)[0]))];
+
+/**
  * The rule of one seed path, a listed file of `seed.yaml` and a file of `.seed-base/`: the one
  * relative path rule, which an item type's `dir` uses too, and none of the paths that a seed
- * cannot list.
+ * cannot list: the backlog's ignore file, and a path of `OWNED` or under one.
  */
 const SEED_PATH = Object.freeze({
   ...ITEMS_SCHEMA.$defs.RelativePath,
-  not: { anyOf: [{ enum: [SEED_FILE, IGNORE] }, { pattern: `^${RegExp.escape(SEED_BASE)}(/|$)` }] },
+  not: {
+    anyOf: [{ const: IGNORE }, { pattern: `^(${OWNED.map((path) => RegExp.escape(path)).join('|')})(/|$)` }],
+  },
 });
 
 /**
@@ -118,7 +129,7 @@ export const SEED_SCHEMA = Object.freeze({
   description:
     'files are the paths to copy, relative to the seed directory: no leading /, no empty, . or .. segment, no \\. ' +
     `List the ignore file as ${SEED_IGNORE}: the backlog gets it as ${IGNORE}, which a seed cannot list. ` +
-    `Nor can a seed list ${SEED_BASE} or a path under it, which holds the seed that was applied. ` +
+    `Nor can a seed list ${OWNED.join(', ')} or a path under one, which bl owns. ` +
     'base is the URL of the seed that this one builds on, relative to this file.',
   type: 'object',
   required: ['files'],

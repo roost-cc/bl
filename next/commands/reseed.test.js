@@ -514,6 +514,14 @@ test('each error of contract 8 prints one line, exits 1 and writes nothing', asy
       error: () => /seed\.yaml: \/files\/\d+: pattern: /,
     },
     {
+      name: "a new seed with a path that bl owns, such as bl-reseed's own .bl/lock/reseed.pending",
+      breaks: ({ seedRoot }) => {
+        const seed = join(seedRoot, 's', 'seed.yaml');
+        writeFileSync(seed, readFileSync(seed, 'utf8').replace('- unedited.md', '- .bl/lock/reseed.pending'));
+      },
+      error: () => /seed\.yaml: \/files\/\d+: not: /,
+    },
+    {
       name: 'a seed that cannot be read',
       breaks: ({ seedRoot }) => unlinkSync(join(seedRoot, 's', 'unedited.md')),
       error: () => /^cannot read file:.*unedited\.md: ENOENT/,

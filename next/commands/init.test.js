@@ -439,6 +439,11 @@ test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA (a
   writeSeed(join(seedRoot, 'in-seed-base'), { a: 'a\n', '.seed-base/notes.md': 'n\n' });
   writeSeed(join(seedRoot, 'seed-base-record'), { a: 'a\n', '.seed-base/seed.yaml': 'seed: forged\n' });
   writeSeed(join(seedRoot, 'seed-base-file'), { a: 'a\n', '.seed-base': 'f\n' });
+  // bl's other files: under the record seed.yaml of .seed-base/, and bl's lock and staging files.
+  const OWNED = ['seed.yaml/child', '.bl/lock/seed-base.lock', '.bl/lock/reseed.pending', '.bl/tmp/x', '.bl'];
+  for (const [index, path] of OWNED.entries()) {
+    writeSeed(join(seedRoot, `owned-${index}`), { a: 'a\n' }, { seed: { files: ['a', path] } });
+  }
   writeSeed(join(seedRoot, 'file-base'), { m: 'm\n' }, { base: pathToFileURL(join(seedRoot, 'small')).href });
   writeSeed(join(seedRoot, 'ftp-base'), { m: 'm\n' }, { base: 'ftp://127.0.0.1/small/' });
   writeSeed(join(seedRoot, 'not-yaml'), { m: 'm\n' }, { seed: 'x' });
@@ -461,6 +466,7 @@ test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA (a
     { argv: at('in-seed-base'), message: /seed.yaml: \/files\/1: not: / },
     { argv: at('seed-base-record'), message: /seed.yaml: \/files\/1: not: / },
     { argv: at('seed-base-file'), message: /seed.yaml: \/files\/1: not: / },
+    ...OWNED.map((_, index) => ({ argv: at(`owned-${index}`), message: /seed.yaml: \/files\/1: not: / })),
     { argv: at('not-yaml'), message: /seed.yaml: / },
     {
       argv: new URL('nowhere/', server).href,

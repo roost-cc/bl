@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { parse } from 'yaml';
 import { checkValue } from '../config/check.js';
@@ -49,7 +49,9 @@ test('backlogPaths gives [backlog path, seed path] pairs in sorted order of the 
 
 test('seed and item directory paths share one relative path rule', () => {
   const rejected = ['', '.', '..', '../b', 'a/../b', 'a/..', './a', 'a/./b', '/a', 'a/', 'a//b', 'a\\b', '\\a'];
-  const accepted = ['a', 'a/b', '.a', 'a..b', 'a/.b/c'];
+  // A line break before a . or .. segment does not hide it (F-226, R1-16).
+  rejected.push('a\n/../b', 'a\r/./b', 'a\u2028/..', 'a\u2029/../b');
+  const accepted = ['a', 'a/b', '.a', 'a..b', 'a/.b/c', 'a\nb/c'];
   for (const [path, ok] of [...rejected.map((p) => [p, false]), ...accepted.map((p) => [p, true])]) {
     const dirs = fixture({
       'backlog/backlog.yaml': ITEM_BACKLOG,
@@ -165,8 +167,8 @@ test('readSeedBase fails on a missing seed.yaml, a faulty one, an entry that is 
   symlinkSync('a', join(dir, SEED_BASE, 'link'));
   await assert.rejects(readSeedBase(dir), { message: `.seed-base/link in ${dir} is not a regular file` });
   unlinkSync(join(dir, SEED_BASE, 'link'));
-  for (const path of ['.gitignore', '.seed-base/x']) {
-    mkdirSync(join(dir, SEED_BASE, '.seed-base'), { recursive: true });
+  for (const path of ['.gitignore', '.seed-base/x', '.bl/lock/reseed.pending']) {
+    mkdirSync(dirname(join(dir, SEED_BASE, path)), { recursive: true });
     writeFileSync(join(dir, SEED_BASE, path), 'x\n');
     await assert.rejects(readSeedBase(dir), {
       message: new RegExp(`^\\.seed-base/${RegExp.escape(path)} in .* is not a seed path: `),
