@@ -12,11 +12,9 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { fixture, itemStatusLines, storeContext } from '../test/helpers/config-fixture.js';
-import { holderOf } from '../lib/kernel-lock.js';
-import { cloneRepo, git, initRepo, pushedToOrigin } from '../test/helpers/git.js';
+import { blPushEnded, cloneRepo, git, initRepo, pushedToOrigin } from '../test/helpers/git.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
-import { waitUntil } from '../test/helpers/wait-until.js';
-import { PUSH_LOCK_FILE, pushIfAhead } from './sync.js';
+import { pushIfAhead } from './sync.js';
 import { storeWrite } from './write.js';
 
 const STORY = `dir: stories\n${itemStatusLines('story')}parents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n`;
@@ -133,9 +131,7 @@ test('a containment slot that the two clones set to different parents leaves con
     storeWrite(bob, { message: 'bob' }, (w) => w.graph('containment', (g) => ({ ...g, 'S-1': { unit: 'F-2' } }))),
   );
   assert.deepEqual(written.chunks, [], 'the store write does not wait for its push');
-  // bl-push took the push lock and released it: its push has ended.
-  const lock = join(bob.backlogDir, PUSH_LOCK_FILE);
-  await waitUntil(() => (existsSync(lock) && holderOf(lock) === null ? true : undefined), 'the end of bl-push');
+  await blPushEnded(bob.backlogDir);
   // The push's rebase stops at the conflict and is aborted: Bob's commit stays local. A push names it.
   const { chunks } = await stderrOfAsync(() => pushIfAhead(bob.backlogDir));
   assert.match(

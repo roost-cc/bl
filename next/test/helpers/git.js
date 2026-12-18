@@ -9,8 +9,9 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { BL_PUSH_PATH } from '../../lib/child.js';
 import { mkTempDir } from './tempdir.js';
 import { waitUntil } from './wait-until.js';
 
@@ -114,6 +115,27 @@ export async function pushedToOrigin(dir) {
     const head = git(dir, 'rev-parse', 'refs/heads/main');
     return git(dir, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0] === head ? head : undefined;
   }, `origin's main at the main of ${dir}`);
+}
+
+/**
+ * Wait (`waitUntil`) until no `bl-push` of the clone `dir` runs: no process in `/proc` has
+ * `BL_PUSH_PATH` and `dir` in its argv. It does not read the push lock, whose file can exist
+ * before a `bl-push` that started takes the lock (F-227 L3).
+ * @param {string} dir
+ */
+export async function blPushEnded(dir) {
+  const running = () =>
+    readdirSync('/proc')
+      .filter((pid) => /^\d+$/.test(pid))
+      .some((pid) => {
+        try {
+          const argv = readFileSync(join('/proc', pid, 'cmdline'), 'utf8').split('\0');
+          return argv.includes(BL_PUSH_PATH) && argv.includes(dir);
+        } catch {
+          return false;
+        }
+      });
+  await waitUntil(() => (running() ? undefined : true), `the end of every bl-push of ${dir}`);
 }
 
 /**

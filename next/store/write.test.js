@@ -355,14 +355,16 @@ test('when the push of a store write fails, the write prints nothing and the com
   assert.deepEqual(chunks, []);
   assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD~1'), before);
   assert.deepEqual(changedIn(ctx, 'HEAD'), [S1]);
+  // The write's bl-push and this push run in either order: the second one waits for the push lock.
   const pushed = await stderrOfAsync(() => pushIfAhead(ctx.backlogDir));
   assert.equal(pushed.value?.pushed, false);
   assert.equal(git(origin, 'rev-parse', 'main'), before);
-  assert.equal(pushed.chunks.length, 1, pushed.chunks.join(''));
-  assert.match(
-    pushed.chunks[0],
-    /^warning: backlog commit not pushed \(.*\[remote rejected\].*\); .*push it now: git -C /,
-  );
+  const warnings = pushed.chunks
+    .join('')
+    .split('\n')
+    .filter((l) => /not pushed/.test(l));
+  assert.equal(warnings.length, 1, pushed.chunks.join(''));
+  assert.match(warnings[0], /^warning: backlog commit not pushed \(.*\[remote rejected\].*\); .*push it now: git -C /);
 });
 
 test('a store write in a backlog with no origin remote, and one that makes no commit, start no bl-push (F-227 D4)', async () => {
