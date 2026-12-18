@@ -342,27 +342,29 @@ test('bl-next resume with no holder opens the session, records its outcome, and 
   assert.deepEqual(stored(ctx, id).state, { status: 'superseded', run: 'idle' });
 });
 
-test('bl-next resume of a session with no outcome says the item waits, and the next bl-next resume continues the same session', async () => {
-  const { ctx, id } = await sessionBacklog({ status: 'draft', run: 'waiting: hold' });
-  const log = join(mkTempDir('bl-resume-log-'), 'log');
-  const turn = (/** @type {string} */ text) => `run: [sh, -c, 'echo ${text} >> ${log}']`;
-  // One script and one replay state for both runs, so the second resumes the first session.
-  const env = replayEnv(scriptOf([[PROMPT, [turn('before'), 'exit: 3', turn('after'), result('success')]]]));
-  const first = await blNext(ctx, ['resume', id], env).ended();
-  assert.equal(first.code, 0, first.output);
-  assert.ok(first.output.includes(`${id}: no outcome; the item waits at hold`), first.output);
-  const { session } = stored(ctx, id).state;
-  assert.deepEqual(stored(ctx, id).state, { status: 'draft', run: 'waiting: hold', session });
-  assert.equal(session.profile, 'replay');
+test('bl-next resume of a session with no outcome says the item waits, and the next bl-next resume continues the same session, whether it exits 3 or 0 with no result file (S-2136)', async () => {
+  for (const exit of [3, 0]) {
+    const { ctx, id } = await sessionBacklog({ status: 'draft', run: 'waiting: hold' });
+    const log = join(mkTempDir('bl-resume-log-'), 'log');
+    const turn = (/** @type {string} */ text) => `run: [sh, -c, 'echo ${text} >> ${log}']`;
+    // One script and one replay state for both runs, so the second resumes the first session.
+    const env = replayEnv(scriptOf([[PROMPT, [turn('before'), `exit: ${exit}`, turn('after'), result('success')]]]));
+    const first = await blNext(ctx, ['resume', id], env).ended();
+    assert.equal(first.code, 0, `exit ${exit}: ${first.output}`);
+    assert.ok(first.output.includes(`${id}: no outcome; the item waits at hold`), first.output);
+    const { session } = stored(ctx, id).state;
+    assert.deepEqual(stored(ctx, id).state, { status: 'draft', run: 'waiting: hold', session });
+    assert.equal(session.profile, 'replay');
 
-  const second = await blNext(ctx, ['resume', id], env).ended();
-  assert.equal(second.code, 0, second.output);
-  assert.deepEqual(
-    readFileSync(log, 'utf8').split('\n'),
-    ['before', 'after', ''],
-    'the second run went on after the exit',
-  );
-  assert.deepEqual(stored(ctx, id).state, { status: 'done', run: 'idle' });
+    const second = await blNext(ctx, ['resume', id], env).ended();
+    assert.equal(second.code, 0, second.output);
+    assert.deepEqual(
+      readFileSync(log, 'utf8').split('\n'),
+      ['before', 'after', ''],
+      'the second run went on after the exit',
+    );
+    assert.deepEqual(stored(ctx, id).state, { status: 'done', run: 'idle' });
+  }
 });
 
 /** An ask whose answer `yes` ends the session with no valid result. */

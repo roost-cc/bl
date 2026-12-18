@@ -804,6 +804,25 @@ async function assertSays(claims) {
   }
 }
 
+// An interactive first session that exits 0 with no result file ends the step; any other first
+// session with no valid result moves on to the next agent (S-2136).
+test("each seed prompt with the result file tells an interactive session's exit 0 from any other session with no valid result", async () => {
+  const prompts = PROMPTS.filter((name) => includedBy(name).has('outcome-file'));
+  assert.ok(prompts.length > 0);
+  await assertSays(
+    prompts.map((name) => ({
+      name,
+      has: [
+        "A step's first session, interactive, that exits 0 with no file: the step ends with no outcome, " +
+          '`bl` starts no other agent, and the operator continues the session with `bl resume`.',
+        'Any other first session with no valid result: `bl` tries the next agent of the box while every ' +
+          'worktree is unchanged, and else stops with a crash.',
+      ],
+      lacks: ["A step's first session: `bl` tries the next agent"],
+    })),
+  );
+});
+
 // Each path that reaches or leaves a session has an instruction in its prompt.
 test('each seed prompt says what to do on each path that reaches or leaves its session', async () => {
   await assertSays([
