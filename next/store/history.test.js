@@ -23,15 +23,17 @@ const BOX = 'deliver/self_check/test_unit';
 const at = (/** @type {string} */ date, /** @type {() => any} */ fn) => withEnv({ GIT_COMMITTER_DATE: date }, fn);
 
 /**
- * Each item's commits, from `itemHistory`. It reads them twice, and the reads must agree: the
- * second one takes them from the commit cache that the first one filled.
+ * Each item's log and commits, from `itemHistory`. It reads them twice, and the reads must agree:
+ * the second one takes the commits from the commit cache that the first one filled.
  */
-const itemCommits = (ctx, list) => {
-  const read = () => new Map([...itemHistory(ctx, list)].map(([id, { commits }]) => [id, commits]));
-  const first = read();
-  assert.deepEqual(read(), first);
+const historyTwice = (ctx, list) => {
+  const first = itemHistory(ctx, list);
+  assert.deepEqual(itemHistory(ctx, list), first);
   return first;
 };
+
+/** Each item's commits, from `historyTwice`. */
+const itemCommits = (ctx, list) => new Map([...historyTwice(ctx, list)].map(([id, { commits }]) => [id, commits]));
 
 /**
  * A `git` on the PATH that writes the arguments of each git child to a file, one line for each,
@@ -502,7 +504,7 @@ test('itemHistory keeps status and log for a type directory with a newline', asy
     );
     const [item] = items(ctx, ['S-1']);
     assert.ok(item.path.startsWith(`${dir}/`), JSON.stringify(dir));
-    const history = itemHistory(ctx, [item]).get('S-1');
+    const history = historyTwice(ctx, [item]).get('S-1');
     assert.deepEqual(
       history?.commits.map(({ status }) => status),
       ['draft', 'refined'],
@@ -995,7 +997,7 @@ test('flow writes of two statuses in one second, with no log entry, both stay in
       ),
     );
   }
-  const { log, commits } = itemHistory(ctx, items(ctx, ['S-1'])).get('S-1') ?? { log: [], commits: [] };
+  const { log, commits } = historyTwice(ctx, items(ctx, ['S-1'])).get('S-1') ?? { log: [], commits: [] };
   assert.deepEqual(statusTimeline(log, commits), [
     { at: '2026-03-01T00:00:00Z', status: 'draft' },
     { at: T, status: 'in_review' },
