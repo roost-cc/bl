@@ -722,6 +722,12 @@ const CLAIMS = [
       'The `target` of a resolution is the id of the item itself, never its container and never `null`',
       '`bl new <type> --title "<title>" [--parent <container>] --<attribute> <value> … --body-file <file>`',
       'Before each `bl new`, look for the item that you are about to make',
+      // The operator agrees each part of a new item, then approves the whole list, before `bl new`.
+      'If none does, agree these parts of the new item with the operator: - a short title, and the container or none; - the text of each section',
+      "read the full list back to the operator, with each new item's title, container, attributes and sections, and wait for a yes. 5. After the operator's yes, make each new item",
+      // What an item needs comes from `bl`, not from the prompt.
+      '`bl item describe <type>` lists the sections',
+      '`bl new <type> --help` lists them, and shows which ones `bl new` requires',
     ],
   },
   { name: 'implement.md', lacks: ['While the section holds anything other than', '`bl deliver` run this'] },

@@ -37,16 +37,19 @@ The change document now:
    writing an item**). If an open item of the type covers it, propose that item as the `target`.
    If none does, agree these parts of the new item with the operator:
    - a short title, and the container or none;
-   - the text of each section that its type requires. A story needs a Summary and Acceptance
-     Criteria, and no plan: it stays in `draft` until its own `bl refine`. A task needs a Why and
-     a Task List (see **Writing a task list**): `bl` makes it `refined` when this triage succeeds;
-   - its attributes. A story needs `points`, an estimate that its refinement replaces, and
-     `repos`, the one repo that it changes. A task needs an `owner`: `bl` when a command can do
-     the work, else `operator`. A task that `bl` owns runs only when its work unit is merged, so
-     choose `bl` only for a task with a container.
+   - the text of each section that its type requires: `bl item describe <type>` lists the
+     sections. A story gets no plan: it stays in `draft` until its own `bl refine`. A task's
+     Task List follows **Writing a task list**: `bl` makes the task `refined` when this triage
+     succeeds;
+   - its attributes: `bl new <type> --help` lists them, and shows which ones `bl new` requires.
+     For a story's `points`, give an estimate, which its refinement replaces. For a story that
+     changes a repo, name that one repo in `repos`. A task's `owner` is `bl` when a command can
+     do the work, else `operator`. A task that `bl` owns runs only when its work unit is merged,
+     so choose `bl` only for a task with a container.
 4. When every open bullet has a choice that the operator approved, read the full list back to
-   the operator, and wait for a yes.
-5. Make each new item, with its sections in a file:
+   the operator, with each new item's title, container, attributes and sections, and wait for a
+   yes.
+5. After the operator's yes, make each new item, with its sections in a file:
    `bl new <type> --title "<title>" [--parent <container>] --<attribute> <value> … --body-file <file>`.
    `bl new <type> --help` lists the attributes. The command commits the item and prints its id,
    which is the `target` of the bullet's resolution. If it refuses, correct what it names and run
