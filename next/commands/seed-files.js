@@ -24,10 +24,12 @@
  *    holds bl's lock and staging files.
  * 4. `writeInside` writes one file whole or not at all (`atomicWriteFile`). Every file and directory
  *    that it makes is inside the backlog: a symlink in the directory path of the file, or in
- *    `.bl/tmp`, is an error (`enter`). One limit stays: `atomicWriteFile` names its staging file by
- *    its path in `.bl/tmp`. So if another process swaps `.bl` or `.bl/tmp` for a symlink meanwhile,
- *    a staging file (which `atomicWriteFile` removes) or a `tmp` directory can land outside the
- *    backlog. Node has no call that opens a path relative to an open directory.
+ *    `.bl/tmp`, is an error (`enter`). With `unchanged`, it replaces a file only while the file
+ *    holds the bytes that the caller read, as `removeInside` removes one. One limit stays:
+ *    `atomicWriteFile` names its staging file by its path in `.bl/tmp`. So if another process swaps
+ *    `.bl` or `.bl/tmp` for a symlink meanwhile, a staging file (which `atomicWriteFile` removes)
+ *    or a `tmp` directory can land outside the backlog. Node has no call that opens a path
+ *    relative to an open directory.
  * 5. `.seed-base/` (F-226, contracts 2 and 3) holds every file of the seed chain under its seed
  *    path, with mode 0444, and `seed.yaml` (`SEED_BASE_SCHEMA`), which `writeSeedBase` writes after
  *    those files: its presence means that `.seed-base/` is complete, and `readSeedBase` reads it
