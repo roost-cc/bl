@@ -122,6 +122,39 @@ function notOnMain(root) {
   return branch === 'main' ? null : { state: 'not-main', branch: branch || '(detached HEAD)' };
 }
 
+/**
+ * The branch and `HEAD` of the backlog at `root`, or `''` when it is no git
+ * repo of its own (`hasOrigin`).
+ * @param {string} root
+ */
+const checkoutTip = (root) =>
+  existsSync(join(root, '.git'))
+    ? `${branchOf(root)} ${String(git(root, ['rev-parse', '-q', '--verify', 'HEAD']).stdout ?? '').trim()}`
+    : '';
+
+/**
+ * The result of `fn`, which reads the backlog at `root`, from a checkout that
+ * no rebase changed while `fn` ran. The rebase of a pull, also the pull of
+ * another process's detached push (`pullLocked`), holds the backlog lock. It
+ * detaches `HEAD` and leaves the files of `origin/main` in the work tree
+ * until it ends. So the branch and `HEAD` are read under the backlog lock,
+ * which waits for such a rebase to end, and again after `fn`. When the two
+ * reads differ, `fn` runs again. `fn` holds no lock, so it may run gates and
+ * other slow checks. A caller that decides from the backlog after a wake reads
+ * through it (`runFlow`).
+ * @template T
+ * @param {string} root
+ * @param {() => T | Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+export async function onSettledCheckout(root, fn) {
+  for (;;) {
+    const before = await withLock(root, () => checkoutTip(root));
+    const result = await fn();
+    if (checkoutTip(root) === before) return result;
+  }
+}
+
 /** `acquireLock`'s exit on a timeout of the backlog lock, inside `withBacklogLocks`. */
 class BacklogLockTimeout extends Error {}
 

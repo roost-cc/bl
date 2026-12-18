@@ -2649,6 +2649,47 @@ for (const source of /** @type {const} */ (['timer', 'signal', 'capacity', 'rech
   });
 }
 
+test("a reflog wake during the slow rebase of the run's own detached push reads the checkout after the rebase: the run stays suspended (F-227 L3)", async (t) => {
+  const ctx = backlog();
+  const { id, task } = await storyWithTask(ctx);
+  const { bobPushes: push } = originOf(ctx.backlogDir);
+  const statePath = (/** @type {string} */ item) => join(itemDir(ctx, item).path, 'state.json');
+  // Bob pushes while close runs, so the push of the suspend's commit is refused, and bl-push rebases.
+  const { catalogue, ran } = fakeSteps({ close: () => (push('unrelated', 'bob\n', 'bob: unrelated'), 'success') });
+  // The rebase's checkout of origin/main runs this hook once: HEAD stays detached for 2 s, and the
+  // work tree holds origin's state.json of the story, which has no gated run state.
+  const once = join(mkTempDir('bl-rebase-'), 'ran');
+  writeFileSync(
+    join(ctx.backlogDir, '.git', 'hooks', 'post-checkout'),
+    `#!/bin/sh\n[ -e ${JSON.stringify(once)} ] && exit 0\n: > ${JSON.stringify(once)}\nsleep 2\n`,
+    { mode: 0o755 },
+  );
+  /** @type {string[]} */
+  const sources = [];
+  const wake = async (/** @type {any} */ c, /** @type {any} */ suspend) => {
+    if (sources.length === 0) {
+      sources.push(await waitForWake(c, suspend));
+      return sources[0];
+    }
+    // The second suspend: bl-push has pushed the rebased commits. Bob closes the task, and a signal
+    // makes the new invocation pull his close.
+    sources.push('signal');
+    await pushedToOrigin(ctx.backlogDir);
+    push(statePath(task), `${JSON.stringify({ status: 'done', run: 'idle' })}\n`, `bob: ${task}`);
+    return 'signal';
+  };
+  // The push waits 0.6 s, so the wait has started when the rebase moves HEAD.
+  const result = await withEnv({ PATH: `${gitBefore('push', 'sleep 0.6')}:${process.env.PATH}` }, async () => {
+    const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
+    return { value: await run.pending, lines: run.lines() };
+  });
+  t.mock.restoreAll();
+  assert.deepEqual(sources, ['reflog', 'signal'], 'the rebase woke the run');
+  assert.ok(!result.lines.some((line) => line.includes('the run state changed')), result.lines.join('\n'));
+  assert.deepEqual(result.value, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.deepEqual(ran, ['close']);
+});
+
 test('an unsafe pull (a rebase left in progress) stops the invocation with an error that names the backlog, and no commit', async (t) => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });
