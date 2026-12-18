@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from '
 import { hostname } from 'os';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
+import { outcome as outcomeOp } from '../commands/ops/outcome.js';
 import { runChild } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
 import { itemLockPath } from '../lib/lock.js';
@@ -2517,6 +2518,34 @@ test('an outcome that bl outcome logs while a step runs wins over no outcome: th
   const commit = commitsSince(ctx, base).find(({ subject }) => subject === `${id}: implement success`);
   assert.ok(commit !== undefined, 'the commit of implement names the logged outcome');
   assert.ok(!git(ctx.backlogDir, 'log', '-1', '--format=%B', commit.sha).includes(NO_OUTCOME.note));
+});
+
+test('an outcome that bl outcome commits after the step with no outcome returned, before the idle end commits, still wins', async () => {
+  for (const name of ['success', 'failure']) {
+    const ctx = backlog();
+    const id = await story(ctx, { status: 'refined', run: 'idle' });
+    /** @type {Promise<unknown>|undefined} */
+    let written;
+    const { catalogue } = fakeSteps({
+      implement: (/** @type {any} */ step) => {
+        // A failure arrow leads back to implement, which then succeeds.
+        if (written !== undefined) return 'success';
+        // The write takes the backlog lock now, and the runner reads the log before it commits.
+        written = outcomeOp.run({ id: step.id, outcome: name, note: 'operator done' }, ctx);
+        return NO_OUTCOME;
+      },
+    });
+    const { result: printed, records } = await recording(() =>
+      stderrOfAsync(() => runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue })),
+    );
+    await written;
+    assert.equal(printed.value.ended, 'stop', name);
+    assert.ok(!printed.chunks.join('').includes(NO_OUTCOME.note), `${name}: the no-outcome note is not printed`);
+    const ended = framing(records).find((r) => r.kind === 'box_end' && r.box === 'implement');
+    assert.equal(ended.outcome, name, `${name}: the box_end of implement has the logged outcome`);
+    assert.ok(!logOf(ctx, id).some((e) => e.event === 'flow_end' && e.note === NO_OUTCOME.note), name);
+    assert.notDeepEqual(stateOf(ctx, id), { status: 'refined', run: 'idle', next: 'implement' }, name);
+  }
 });
 
 // ---- the checks of an entry (F-152 D6, D-48) ----
