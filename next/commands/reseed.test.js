@@ -7,13 +7,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'child_process';
 import { existsSync, mkdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { _hooks } from '../lib/atomic-write.js';
 import { git, initRepo } from '../test/helpers/git.js';
 import { runProgram, tree, writeSeed, writtenBy } from '../test/helpers/seed-fixture.js';
+import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { INIT_RECORD_SCHEMA, init } from './init.js';
 import { mergeFile, planFile, RESEED_RECORD_SCHEMA, reseed } from './reseed.js';
@@ -440,7 +440,7 @@ test('each error of contract 8 prints one line, exits 1 and writes nothing', asy
   }
 });
 
-test('next/bin/bl-reseed with two arguments prints the usage and exits 2', () => {
-  const r = spawnSync(process.execPath, [BL_RESEED, 'a', 'b'], { encoding: 'utf8' });
+test('next/bin/bl-reseed with two arguments prints the usage and exits 2', async () => {
+  const r = await spawnToFiles(process.execPath, [BL_RESEED, 'a', 'b']).closed;
   assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', 'usage: bl-reseed [<dir>]\n']);
 });
