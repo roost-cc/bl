@@ -155,6 +155,14 @@ export async function onSettledCheckout(root, fn) {
   }
 }
 
+/**
+ * Why a pull or a push did not go through: another process held the lock
+ * file `lockPath` past the wait. Each caller puts its own warning around it.
+ * @param {string} lockPath
+ * @param {number | string} holder
+ */
+const lockTimeout = (lockPath, holder) => `timed out waiting for ${lockPath} (PID ${holder})`;
+
 /** `acquireLock`'s exit on a timeout of the backlog lock, inside `withBacklogLocks`. */
 class BacklogLockTimeout extends Error {}
 
@@ -551,7 +559,7 @@ export async function pushBacklog(root, lockFd) {
     const res =
       off.state === 'not-main'
         ? offMain(/** @type {string} */ (off.branch))
-        : { pushed: false, error: `timed out waiting for ${off.lockPath} (PID ${off.holder})` };
+        : { pushed: false, error: lockTimeout(off.lockPath, off.holder) };
     pushWarning(root, res);
     return res;
   }
@@ -613,7 +621,7 @@ async function pushAgain(root, env, lockFd) {
       : pull.state === 'unsafe'
         ? 'could not put the checkout back'
         : pull.state === 'lock-timeout'
-          ? `timed out waiting for ${pull.lockPath} (PID ${pull.holder})`
+          ? lockTimeout(pull.lockPath, pull.holder)
           : `ended ${pull.state}`;
     return {
       pushed: false,
@@ -649,7 +657,7 @@ export async function pushIfAhead(root) {
   } catch (e) {
     if (!(e instanceof LockWaitTimeout)) throw e;
     /** @type {BacklogPush} */
-    const res = { pushed: false, error: `timed out waiting for ${e.lock} (PID ${e.holder})` };
+    const res = { pushed: false, error: lockTimeout(e.lock, e.holder) };
     pushWarning(root, res);
     return res;
   }
@@ -763,7 +771,7 @@ export function reportPull(res, root) {
       );
       return;
     case 'lock-timeout':
-      warn(`backlog pull timed out waiting for ${res.lockPath} (PID ${res.holder}); ${local}`);
+      warn(`backlog pull ${lockTimeout(res.lockPath, res.holder)}; ${local}`);
       return;
     case 'unsafe':
       info(
