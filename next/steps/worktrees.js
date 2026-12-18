@@ -53,6 +53,7 @@ import { dirname, join, resolve } from 'path';
 import { checkValue } from '../config/check.js';
 import BACKLOG_SCHEMA from '../config/schemas/backlog.schema.json' with { type: 'json' };
 import { describeExit, git, gitOut } from '../lib/child.js';
+import { ADDED_MARKER_LINE } from '../lib/conflict-marker.js';
 import { lockGitFile } from '../lib/git-lock.js';
 import { listWorktrees } from '../lib/worktree.js';
 import { readState } from '../store/item-json.js';
@@ -440,13 +441,6 @@ export const mergeInProgress = (/** @type {string} */ repo, /** @type {string} *
   gitYes(repo, cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
 
 /**
- * An added conflict marker in a `git diff -U0` text: a `+<<<<<<<` or `+>>>>>>>` line, the seven
- * characters followed by a space or the line end. git writes all three markers for every
- * conflict, so the `=======` line, which a Markdown underline can be, is not needed.
- */
-const ADDED_MARKER = /^\+(<{7}|>{7})( |$)/m;
-
-/**
  * Whether every repo of `repos` is free of conflicts (F-183, "`conflict_free()`"): no merge in
  * progress, no unmerged index entries, and no conflict marker in what the branch changed since
  * the base tip that `join` recorded in `joined`. A repo with no `joined` entry is an error that
@@ -462,6 +456,6 @@ export function conflictFree(repos, joined) {
   return repos.every(({ repo, worktree_path: cwd }) => {
     if (mergeInProgress(repo, cwd)) return false;
     if (gitIn(repo, cwd, ['ls-files', '-u']) !== '') return false;
-    return !ADDED_MARKER.test(gitIn(repo, cwd, ['diff', '-U0', '--no-color', joined[repo]]));
+    return !ADDED_MARKER_LINE.test(gitIn(repo, cwd, ['diff', '-U0', '--no-color', joined[repo]]));
   });
 }

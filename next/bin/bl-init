@@ -9,4 +9,7 @@
 
 import { init } from '../commands/init.js';
 
-process.exitCode = await init(process.argv.slice(2), { registry: new URL('../seed/seeds.yaml', import.meta.url) });
+process.exitCode = await init(process.argv.slice(2), {
+  registry: new URL('../seed/seeds.yaml', import.meta.url),
+  manifest: new URL('../../package.json', import.meta.url),
+});

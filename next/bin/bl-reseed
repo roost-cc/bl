@@ -1,0 +1,15 @@
+#!/usr/bin/env node
+/**
+ * bl-reseed — merge the seed of this bl into a backlog's config (F-226, Decisions 4 and 5): the
+ * seed that `.seed-base/seed.yaml` names, by a pattern name of `next/seed/seeds.yaml` or a URL.
+ *
+ * It calls `reseed` of `commands/reseed.js`, so `bin/` imports only `commands/`
+ * (F-135 D3).
+ */
+
+import { reseed } from '../commands/reseed.js';
+
+process.exitCode = await reseed(process.argv.slice(2), {
+  registry: new URL('../seed/seeds.yaml', import.meta.url),
+  manifest: new URL('../../package.json', import.meta.url),
+});

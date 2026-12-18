@@ -1,16 +1,21 @@
 /**
  * `npm run reinstall` (`install/reinstall.js`, F-223 Decision A5): the script installs a copy of
  * the checkout into a temporary npm prefix. The installed `bl --help` works on a fixture backlog,
- * the installed `bin/bl` is a file under the prefix, a transitive dependency has the version in
- * `package-lock.json` (the shrinkwrap), and the checkout is unchanged. The script refuses an npm
- * prefix that is the checkout or a directory in it.
+ * the installed `bl-init roost` copies every file of the seed (F-226, Decision 10), the installed
+ * `package.json` has the checkout's `HEAD` as `gitHead`, which the installed `bl-init` records
+ * (F-226, contract 1), the installed `bl-reseed` then changes nothing, the installed `bin/bl` is
+ * a file under the prefix, a transitive dependency has the version in `package-lock.json` (the
+ * shrinkwrap), and the checkout is unchanged. The script refuses an npm prefix that is the
+ * checkout or a directory in it.
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
 import { join, sep } from 'path';
 import { fileURLToPath } from 'url';
+import { parse as parseYaml } from 'yaml';
+import { backlogPath, SEED_BASE } from '../commands/seed-files.js';
 import { BACKLOG_PATH, fixture, TEMPLATES, TEMPLATES_PATH } from './helpers/config-fixture.js';
 import { git } from './helpers/git.js';
 import { spawnToFiles } from './helpers/spawn-files.js';
@@ -38,8 +43,49 @@ test('npm run reinstall installs a copy of the checkout with the lockfile versio
   const micromark = join(prefix, 'lib', 'node_modules', 'bl', 'node_modules', 'micromark', 'package.json');
   assert.equal(JSON.parse(readFileSync(micromark, 'utf8')).version, lock.packages['node_modules/micromark'].version);
 
+  const head = git(ROOT, 'rev-parse', 'HEAD');
+  const installed = join(prefix, 'lib', 'node_modules', 'bl', 'package.json');
+  assert.equal(JSON.parse(readFileSync(installed, 'utf8')).gitHead, head);
+
   await assertHelpRuns(bl);
+  await assertInitCopiesSeed(prefix, head);
 });
+
+/**
+ * Assert that the installed `bl-init roost` copies every file of the installed seed, the ignore
+ * file among them (F-226, Decision 10), and prints one record per file in sorted order; and that
+ * it records the seed and the installed commit in `.seed-base/seed.yaml` (F-226, contract 2); and
+ * that the installed `bl-reseed` then prints nothing and exits 0, as the seed has not changed, and
+ * records its commit where a bl from a checkout recorded none.
+ * @param {string} prefix  the npm prefix of the install
+ * @param {string} head  the checkout's `HEAD`, which the install recorded
+ */
+async function assertInitCopiesSeed(prefix, head) {
+  const dir = join(realpathSync(mkTempDir('bl-install-init-')), 'backlog');
+  const seed = join(prefix, 'lib', 'node_modules', 'bl', 'next', 'seed', 'roost');
+  const init = await spawnToFiles(join(prefix, 'bin', 'bl-init'), ['roost', dir], { cwd: prefix }).closed;
+  assert.equal(init.status, 0, init.stderr);
+  const { files } = parseYaml(readFileSync(join(seed, 'seed.yaml'), 'utf8'));
+  const paths = files.map(backlogPath).sort();
+  assert.ok(paths.includes('.gitignore'), paths.join(' '));
+  const records = init.stdout
+    .trimEnd()
+    .split('\n')
+    .map((line) => JSON.parse(line).path);
+  assert.deepEqual(records, paths);
+  for (const path of files) {
+    assert.equal(readFileSync(join(dir, backlogPath(path)), 'utf8'), readFileSync(join(seed, path), 'utf8'), path);
+    assert.equal(readFileSync(join(dir, SEED_BASE, path), 'utf8'), readFileSync(join(seed, path), 'utf8'), path);
+  }
+  const record = join(dir, SEED_BASE, 'seed.yaml');
+  assert.deepEqual(parseYaml(readFileSync(record, 'utf8')), { seed: 'roost', commit: head });
+  // As if a bl from a checkout, with no commit, had run bl-init: bl-reseed records its own commit.
+  unlinkSync(record);
+  writeFileSync(record, 'seed: roost\n');
+  const reseed = await spawnToFiles(join(prefix, 'bin', 'bl-reseed'), [dir], { cwd: prefix }).closed;
+  assert.deepEqual([reseed.status, reseed.stdout, reseed.stderr], [0, '', '']);
+  assert.deepEqual(parseYaml(readFileSync(record, 'utf8')), { seed: 'roost', commit: head });
+}
 
 /**
  * Assert that the installed `bl` prints its help on a fixture backlog.

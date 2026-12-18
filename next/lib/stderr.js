@@ -9,6 +9,21 @@
  */
 
 /**
+ * `text` as one line: a control character (a newline) or a Unicode line
+ * separator is escaped as JSON escapes it, and as `\uXXXX` where JSON leaves it
+ * as it is (DEL, the C1 controls such as NEL, U+2028, U+2029). For a line on
+ * stderr that holds a name or a message from outside, such as a path.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export const oneLine = (text) =>
+  text.replace(/[\p{Cc}\u2028\u2029]/gu, (c) => {
+    const json = JSON.stringify(c).slice(1, -1);
+    return json !== c ? json : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`;
+  });
+
+/**
  * Write the arguments, joined by spaces, as one line on stderr.
  *
  * @param {...unknown} a  each is written as `String(x ?? '')`

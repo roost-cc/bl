@@ -101,6 +101,7 @@ import { spawnFiles, spawnSyncFiles } from './child-stdio.js';
 import { recorded } from './command-history.js';
 import { recordsGit } from './git-forms.js';
 import { EXIT_CODES, INTERRUPT_SIGNALS, interruptOf, raiseSignal, signalExitCode } from './signal-exit.js';
+import { oneLine } from './stderr.js';
 
 /** The path of this `bl`'s own entry point, `next/bin/bl-next` (F-135 D2). */
 export const BL_PATH = fileURLToPath(new URL('../bin/bl-next', import.meta.url));
@@ -480,13 +481,8 @@ export function reportExit(cmd, result) {
 function settle(r, child, { codes = false } = {}) {
   const signal = interruptOf(r) ?? (codes && !r.error ? signalOfCode(r.status) : null);
   if (!signal) return r;
-  // One line: a control character (a newline in a command line) or a Unicode
-  // line separator is escaped as JSON escapes it, and as `\uXXXX` where JSON
-  // leaves it as it is (DEL, the C1 controls such as NEL, U+2028, U+2029).
-  const name = child.replace(/[\p{Cc}\u2028\u2029]/gu, (c) => {
-    const json = JSON.stringify(c).slice(1, -1);
-    return json !== c ? json : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`;
-  });
+  // One line: a newline in a command line is escaped (`oneLine`).
+  const name = oneLine(child);
   try {
     process.stderr.write(`bl: ${name} was ended by ${signal}\n`);
   } catch {

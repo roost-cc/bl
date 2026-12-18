@@ -16,6 +16,9 @@ import { realOrResolved } from '../lib/real-path.js';
 /** The file that marks a directory as a backlog; the `backlog` kind's shop file. */
 export const MARKER = 'backlog.yaml';
 
+/** The directory at the backlog's root that holds the seed that was applied (F-226, Decision 2). */
+export const SEED_BASE = '.seed-base';
+
 /** True when `value` is a mapping: an object that is not a list. */
 export const isMapping = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 

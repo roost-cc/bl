@@ -127,7 +127,7 @@
   "$defs": {
     "RelativePath": {
       "type": "string",
-      "pattern": "^(?!\\.\\.?(?:/|$))(?!.*/\\.\\.?(?:/|$))[^/\\\\]+(?:/[^/\\\\]+)*$",
+      "pattern": "^(?!\\.\\.?(?:/|$))(?![\\s\\S]*/\\.\\.?(?:/|$))[^/\\\\]+(?:/[^/\\\\]+)*$",
       "description": "A path relative to a directory that it cannot leave: one or more names joined by `/`, none of them empty, `.` or `..`, and no `\\`. An item type's `dir` and a seed's listed files use it (F-194)."
     },
     "Statuses": {

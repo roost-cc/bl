@@ -8,7 +8,7 @@
  *    so a seed's `dictionary.yaml` never takes its place.
  * 2. `bl-init roost` copies the seed's files into the backlog. It skips each
  *    file that exists, so `backlog.yaml`, `dictionary.yaml`, `TENETS.md` and
- *    `.gitignore` keep their text.
+ *    `.gitignore` keep their text. It writes the seed to `.seed-base/` too.
  * 3. `roadmap.md` loses its frontmatter: each entry's status becomes a
  *    `Status: <status>` line at the start of its `## <title>` section (D-490).
  * 4. `backlog.json`, `flow.json`, `allowed-tools.json` and
@@ -29,7 +29,7 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { parse, stringify } from 'yaml';
-import { operatorDir } from '../config/files.js';
+import { operatorDir, SEED_BASE } from '../config/files.js';
 import { addOperatorEntries, createOperatorFile, operatorFile } from '../config/operator-file.js';
 import { describeExit, runBl } from '../lib/child.js';
 import { parseDocument } from '../store/document.js';
@@ -143,6 +143,9 @@ export const SHOP_FILES = Object.freeze({
       ops.move(join(root, 'coding-dictionary.yaml'), join(root, 'dictionary.yaml'));
     }
     for (const path of seedFiles(root)) ops.record(join(root, path));
+    // `bl-init` also writes the seed it applied to `.seed-base/` (F-226, Decision 2), which the
+    // commit takes whole.
+    ops.record(join(root, SEED_BASE));
     const roadmap = join(root, 'roadmap.md');
     if (existsSync(roadmap)) {
       const before = readFileSync(roadmap, 'utf8');

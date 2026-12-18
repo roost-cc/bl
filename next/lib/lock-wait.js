@@ -15,7 +15,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { progress } from './command-history.js';
-import { release, tryLock } from './kernel-lock.js';
+import { release, tryLock, tryLockOnce } from './kernel-lock.js';
 import { warn } from './stderr.js';
 
 /** How long the backlog lock and the spec lock wait for a live holder (F-104 D2). */
@@ -102,16 +102,21 @@ export async function awaitLock(name, take, { deadlineMs, announce, sleep = dela
  * `fn`, so two callers in two processes never change it at the same time
  * (F-157 review 2). A backlog push runs under the push lock in the same way
  * (`pushIfAhead`, F-227 A1). A wait for another holder prints one line on stderr and
- * ends after `LOCK_WAIT_MS` with a `LockWaitTimeout`.
+ * ends after `LOCK_WAIT_MS` with a `LockWaitTimeout`. The lock is re-entrant in one
+ * process (`tryLock`); with `reentrant: false` (`tryLockOnce`), a second call
+ * in this process waits for the first one as a call in another process does,
+ * so two async callers in one process never run their `fn` at the same time.
  * @template T
  * @param {string} lock  the lock file's path
  * @param {string} info  one line that says what the lock guards
  * @param {() => T | Promise<T>} fn
+ * @param {{ reentrant?: boolean }} [options]
  * @returns {Promise<T>}
  */
-export async function withFileLock(lock, info, fn) {
+export async function withFileLock(lock, info, fn, { reentrant = true } = {}) {
   mkdirSync(dirname(lock), { recursive: true });
-  const { taken } = await awaitLock(lock, () => tryLock(lock, info), {
+  const take = reentrant ? tryLock : tryLockOnce;
+  const { taken } = await awaitLock(lock, () => take(lock, info), {
     deadlineMs: LOCK_WAIT_MS,
     announce: warn,
   });
