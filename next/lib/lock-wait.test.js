@@ -300,3 +300,28 @@ test('withFileLock holds the lock until an async fn settles, and releases it the
   assert.equal(held, process.pid);
   assert.equal(holderOf(lock), null);
 });
+
+test('withFileLock with reentrant: false makes a second call in this process wait for the first; the default lets it in', async () => {
+  for (const [reentrant, order] of [
+    [false, ['in 1', 'out 1', 'in 2', 'out 2']],
+    [true, ['in 1', 'in 2', 'out 1', 'out 2']],
+  ]) {
+    const lock = join(mkTempDir('bl-lock-wait-'), 'x.lock');
+    /** @type {string[]} */
+    const seen = [];
+    const call = (/** @type {number} */ n) =>
+      withFileLock(
+        lock,
+        'x',
+        async () => {
+          seen.push(`in ${n}`);
+          await delay(30);
+          seen.push(`out ${n}`);
+        },
+        { reentrant },
+      );
+    await Promise.all([call(1), call(2)]);
+    assert.deepEqual(seen, order, `reentrant: ${reentrant}`);
+    assert.equal(holderOf(lock), null);
+  }
+});

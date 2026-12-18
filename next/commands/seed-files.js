@@ -466,8 +466,9 @@ export function blCommit(manifest) {
 
 /**
  * Run `fn` under the lock of `<dir>/.seed-base/` (`withFileLock`), so two commands that check
- * `.seed-base/seed.yaml` and then write the backlog never interleave. The lock file is in
- * `<dir>/.bl/lock/`, which it makes inside `dir` (`enter`).
+ * `.seed-base/seed.yaml` and then write the backlog never interleave, also two calls in one
+ * process (`reentrant: false`). The lock file is in `<dir>/.bl/lock/`, which it makes inside
+ * `dir` (`enter`).
  * @template T
  * @param {string} dir
  * @param {() => T | Promise<T>} fn
@@ -475,7 +476,7 @@ export function blCommit(manifest) {
  */
 export async function withSeedBaseLock(dir, fn) {
   const lock = inside(dir, LOCK_DIR, (real) => join(real, LOCK_DIR, SEED_BASE_LOCK));
-  return await withFileLock(lock, `the seed applied to ${dir}`, fn);
+  return await withFileLock(lock, `the seed applied to ${dir}`, fn, { reentrant: false });
 }
 
 /**

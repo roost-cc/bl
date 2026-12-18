@@ -12,7 +12,7 @@ import { dirname, join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { _hooks } from '../lib/atomic-write.js';
 import { git, initRepo } from '../test/helpers/git.js';
-import { runProgram, tree, writeSeed, writtenBy } from '../test/helpers/seed-fixture.js';
+import { runProgram, serve, tree, writeSeed, writtenBy } from '../test/helpers/seed-fixture.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { INIT_RECORD_SCHEMA, init } from './init.js';
@@ -67,8 +67,9 @@ async function prepare(old, shop, next) {
   rmSync(join(seedRoot, 's'), { recursive: true });
   writeSeed(join(seedRoot, 's'), next);
   /** Run `reseed` on the backlog (`runProgram`). */
-  const run = (argv = [dir]) => runProgram(() => reseed(argv, { registry, manifest }), RESEED_RECORD_SCHEMA);
-  return { base, seedRoot, dir, run };
+  const options = { registry, manifest };
+  const run = (argv = [dir]) => runProgram(() => reseed(argv, options), RESEED_RECORD_SCHEMA);
+  return { base, seedRoot, dir, run, options };
 }
 
 /** The files of a backlog without `.bl/` and `.seed-base/`. */
@@ -418,6 +419,36 @@ test('a run prints one record per file in sorted order of the backlog path, exit
   assert.deepEqual(second, { code: 0, stderr: '', records: [] });
   assert.deepEqual(files(dir), AFTER);
   assert.deepEqual(tree(join(dir, SEED_BASE)), seedBase);
+});
+
+/**
+ * A clean merge with repeated lines, which conflicts when it is merged a second time over the same
+ * old seed: the shop appends S, and the new seed replaces the middle.
+ */
+const REPEATED = {
+  old: 'c\na\nb\nc\nb\n',
+  shop: 'c\na\nb\nc\nb\nS\n',
+  next: 'c\na\nN\nb\n',
+  merged: 'c\na\nN\nb\nS\n',
+};
+
+test('of two runs that overlap in one process, the second waits for the first and then has nothing to do', async (t) => {
+  const { dir, seedRoot, options } = await prepare(
+    { ...KEEP, 'f.md': REPEATED.old },
+    { 'f.md': REPEATED.shop },
+    { ...KEEP, 'f.md': REPEATED.next },
+  );
+  // Over HTTP, each run awaits its reads of the seed, so the two runs interleave.
+  const registry = new URL('seeds.yaml', await serve(t, seedRoot));
+  /** @type {number[]} */
+  let codes = [];
+  const { records } = await runProgram(async () => {
+    codes = await Promise.all([reseed([dir], { ...options, registry }), reseed([dir], { ...options, registry })]);
+    return 0;
+  }, RESEED_RECORD_SCHEMA);
+  assert.deepEqual(codes, [0, 0]);
+  assert.deepEqual(records, [{ path: 'f.md', result: 'merged' }]);
+  assert.deepEqual(files(dir), sorted({ ...KEEP, 'f.md': REPEATED.merged }));
 });
 
 test('without a conflict, a run exits 0; without a directory, it takes the current one', async () => {
