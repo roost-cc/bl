@@ -3,13 +3,16 @@
  *
  * A code step is a step in `bl`'s code that a flow box runs, by name or with
  * `use:` (architecture.md, "Step"; flow-config.md, "Boxes"). The flow engine
- * runs it and follows the arrow of the outcome it returns. F-140 and later
+ * runs it and follows the arrow of the outcome it returns, except for an
+ * outcome `null` (below). F-140 and later
  * each add one line here. `buildFlowSet` and the runner take the catalogue as
  * an argument, so tests pass fake steps.
  *
  * A step gives a bare outcome, or `{ outcome, note }` (F-140 Decision A2):
  * the runner prints `<box path>: <note>` on stderr, and puts the note in the
- * `flow_end` `note` when the outcome ends the invocation.
+ * `flow_end` `note` when the outcome ends the invocation. A step that gives
+ * `{ outcome: null, note }` ended with no outcome (S-2136): the runner follows
+ * no arrow, and the invocation ends `idle` with the box `next`.
  */
 
 import { agent } from './agent.js';

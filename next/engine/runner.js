@@ -178,7 +178,8 @@ import { checkAgainstFlow, keptFields, lockedRunState, parseRun } from './run-st
  * @typedef {object} FlowResult  how the invocation ended, as its `flow_end` gives it
  * @property {string} ended  `stop`, `gated: <to status>`, `gated before: <box>` or `waiting: <box>`
  * @property {string} status  the status at the end
- * @property {string} [outcome]  the outcome of the last step; absent when no step ran
+ * @property {string} [outcome]  the outcome of the last step that gave one; absent when no step
+ *   ran or gave one, as at an end with no outcome at the invocation's first box (S-2136)
  */
 
 /**
@@ -717,7 +718,8 @@ async function invoke(
   const flowEnd = (ended, outcome, note) => ({ at: now(), event: 'flow_end', ended, outcome, status, commits, note });
   /**
    * The result of an invocation that ends `ended` before the step of its box
-   * runs: the outcome is the last step's, absent when no step ran.
+   * runs, or after it ran and gave no outcome (S-2136): the outcome is the last
+   * step's that gave one, absent when no step gave one.
    * @param {string} ended
    * @returns {FlowResult}
    */
