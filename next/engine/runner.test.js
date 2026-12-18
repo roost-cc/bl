@@ -2581,6 +2581,19 @@ test('an entry pulls the backlog first, so its checks see the status that anothe
   );
 });
 
+test('the first invocation of a resume pulls the backlog first, so its gate sees what another clone pushed (F-227 D3)', async () => {
+  const ctx = backlog();
+  const { id, task } = await storyWithTask(ctx);
+  const { bobPushes } = withOrigin(ctx);
+  bobPushes(task, { status: 'done', run: 'idle' });
+  assert.deepEqual(stateOf(ctx, task), { status: 'draft', run: 'idle' }, 'the local backlog is behind');
+  const { catalogue, ran } = fakeSteps();
+  // No wake: an invocation that did not pull would end at gated: done.
+  const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.deepEqual(ran, ['close']);
+});
+
 test('a new invocation after a wake pulls the backlog, so it sees a gate that another clone opened', async (t) => {
   const ctx = backlog();
   const { id, task } = await storyWithTask(ctx);
