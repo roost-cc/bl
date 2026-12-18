@@ -165,7 +165,7 @@ test("bl-next list gives a gated item the failing entries of its status gate, a 
   const [gated] = await records(ctx, ['--id', 'S-1']);
   const gate = 'children("task").all(c, c.closed)';
   assert.deepEqual(gated.gates, [
-    { entry: { condition: gate, class: 'expected' }, text: gate },
+    { entry: { condition: gate, class: 'expected' }, text: `${gate} (T-1)` },
     { entry: { item: 'T-1', expression: 'status == "done"' }, text: 'T-1: status == "done"' },
   ]);
   assert.deepEqual(checkValue(OPS.list.schema, gated), []);

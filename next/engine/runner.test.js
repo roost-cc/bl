@@ -600,6 +600,40 @@ test('box_commits_when_another_writer_ranks_another_item: when another writer ch
   }
 });
 
+test('box_commits_when_another_writer_closes_one_failing_child: when another writer changes a staged file and closes one of two open tasks after the gate check, the same entry still fails, and the box commits gated: done (S-2157 D7)', async () => {
+  const ctx = backlog();
+  const [id] = await createItems(ctx, [
+    { type: 'story', state: { status: 'implemented', run: 'idle', next: 'close' } },
+    { type: 'task', state: { status: 'draft', run: 'idle' } },
+    { type: 'task', state: { status: 'draft', run: 'idle' } },
+  ]);
+  await setGraph(ctx, 'containment', { 'T-1': { parent: id }, 'T-2': { parent: id } });
+  await storeWrite(ctx, { message: 'a first block' }, (w) => w.change(id, 'First block.'));
+  const change = join(itemPath(ctx, id), 'change.md');
+  let calls = 0;
+  const { catalogue } = fakeSteps({
+    close: (/** @type {any} */ step) => {
+      step.stage((/** @type {any} */ w) => {
+        w.change(id, 'Staged block.');
+        // The other writer changes change.md after the staged view read it (the first call), so the
+        // commit makes a new view (the second call), and closes T-1 before the gate check runs again.
+        if (++calls === 1) appendFileSync(change, '\nOther block.\n');
+        if (calls === 2) {
+          writeFileSync(
+            join(itemPath(ctx, 'T-1'), 'state.json'),
+            `${JSON.stringify({ status: 'done', run: 'idle' })}\n`,
+          );
+        }
+      });
+      return 'success';
+    },
+  });
+  const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
+  assert.deepEqual(result, { ended: 'gated: done', status: 'implemented', outcome: 'success' });
+  assert.equal(stateOf(ctx, id).run, 'gated: done');
+  assert.ok(readFileSync(change, 'utf8').includes('Staged block.'));
+});
+
 test('box_commit_does_not_retry_after_its_own_write: when the store write fails with ECHANGED after it began to write the files, the box crashes and stages nothing again, so no commit holds a staged write twice (F-182)', async () => {
   const q = JSON.stringify;
   /** @type {Array<[string, (dir: string, flag: string) => string | null, boolean]>} */
@@ -717,7 +751,7 @@ test('a failing status gate keeps the status and ends at gated: <to> with held; 
     outcome: 'success',
     status: 'implemented',
     commits: [],
-    note: 'the status gate of done failed: children("task").all(c, c.closed)',
+    note: 'the status gate of done failed: children("task").all(c, c.closed) (T-1)',
   });
   assert.deepEqual(
     commitsSince(ctx, base).map(({ subject }) => subject),
@@ -1242,7 +1276,7 @@ test('a failing status gate sends one gated alert with no box, and a dependency 
   const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
   assert.deepEqual(result, { ended: 'gated: done', status: 'implemented', outcome: 'success' });
   // uTop's gate of done gives this entry the class expected, which ROUTES sends by gated.
-  assert.equal(delivered(ctx, 'terminal'), `${id} is held: children("task").all(c, c.closed) [expected]\n`);
+  assert.equal(delivered(ctx, 'terminal'), `${id} is held: children("task").all(c, c.closed) (T-1) [expected]\n`);
   assert.equal(delivered(ctx, 'bell'), null);
 
   const other = alerting({}, ROUTES);
@@ -1890,7 +1924,7 @@ test('resume commits nothing while a gate still fails, at waiting: <box> with no
   const { catalogue, ran } = fakeSteps();
   const done = 'children("task").all(c, c.closed)';
   assert.deepEqual(await resume(ctx, gated, catalogue), {
-    held: [{ entry: { condition: done, class: 'expected' }, text: done }],
+    held: [{ entry: { condition: done, class: 'expected' }, text: `${done} (T-1)` }],
   });
   const merged = 'status == "merged"';
   assert.deepEqual(await resume(ctx, before, catalogue), { held: [{ entry: merged, text: merged }] });
@@ -1950,13 +1984,15 @@ async function storyWithTask(/** @type {any} */ ctx) {
 }
 
 const DONE_GATE = 'children("task").all(c, c.closed)';
+/** The text of DONE_GATE while the task T-1 is open. */
+const DONE_GATE_T1 = `${DONE_GATE} (T-1)`;
 
 test('with waitForWake, a failing status gate commits gated: <to> and a flow_end and keeps the item lock; a commit that opens the gate wakes it within 2 seconds, and the same process resumes with the first by and goes on to stop', async (t) => {
   const ctx = backlog();
   const { id, task } = await storyWithTask(ctx);
   const { catalogue, ran } = fakeSteps();
   const run = suspending(t, ctx, { id, resume: true, by: 'F-1', catalogue });
-  await until('the suspend', () => run.lines().includes(`${id}: suspended at gated: done: ${DONE_GATE}`));
+  await until('the suspend', () => run.lines().includes(`${id}: suspended at gated: done: ${DONE_GATE_T1}`));
   assert.deepEqual(stateOf(ctx, id), {
     status: 'implemented',
     run: 'gated: done',
@@ -2631,7 +2667,7 @@ test('runFlow refuses an entry, with the reason and no commit, when the flow has
       { status: 'implemented', run: 'idle' },
       'close',
       true,
-      `the entry close is refused: the status gate of done, which the success arrow of close sets, fails: ${DONE_GATE}`,
+      `the entry close is refused: the status gate of done, which the success arrow of close sets, fails: ${DONE_GATE_T1}`,
     ],
   ];
   for (const [what, flows, state, entry, withTask, reason] of cases) {
@@ -2956,7 +2992,7 @@ test("a box_end carries a failed post-condition's failure and note, and the note
       item: S,
       box: 'close',
       outcome: 'success',
-      note: 'the status gate of done failed: children("task").all(c, c.closed)',
+      note: 'the status gate of done failed: children("task").all(c, c.closed) (T-1)',
     },
   ]);
 });

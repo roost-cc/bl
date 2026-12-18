@@ -251,12 +251,13 @@ test('triage with open Deferred bullets goes to at_terminal; with no terminal it
   const state = JSON.parse(readFileSync(join(ctx.backlogDir, itemDir(ctx, 'F-1').path, 'state.json'), 'utf8'));
   assert.deepEqual(state, { status: 'merged', run: 'idle', next: 'triage_resolution' });
 
-  // The resume runs in a child under a pseudo-terminal: the interactive session needs one. The
-  // resolution changes the proposed container to none: F-1 closes after triage, and a feature
-  // with an open story does not close (D-624).
+  // The story that the session makes with `bl new`, with no container, where the proposal named F-1:
+  // F-1 closes after triage, and a feature with an open story does not close (D-624).
+  await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  // The resume runs in a child under a pseudo-terminal: the interactive session needs one.
   const resolutions =
-    "result: { outcome: success, resolutions: [{ bullet: 1, choice: drop, target: null, title: null, reason: 'short' }, " +
-    "{ bullet: 2, choice: 'create:story', target: null, title: 'Offer a dark theme', reason: 'a story of its own' }] }";
+    "result: { outcome: success, resolutions: [{ bullet: 1, choice: drop, target: null, reason: 'short' }, " +
+    "{ bullet: 2, choice: 'create:story', target: S-1, reason: 'a story of its own' }] }";
   // The proposals of triage reach triage_resolution's prompt through the change document.
   const script = scriptOf([['^Settle the triage of F-1[^]*- 2: add a dark theme → create:story F-1', [resolutions]]]);
   const resumed = await flowChildUnderPty(ctx.backlogDir, 'F-1', 'resume', {
@@ -271,8 +272,4 @@ test('triage with open Deferred bullets goes to at_terminal; with no terminal it
   ]);
   const document = readFileSync(join(ctx.backlogDir, itemDir(ctx, 'F-1').path, 'index.md'), 'utf8');
   assert.match(document, /- \[x\] ~~cache the list~~ dropped: short\n- \[x\] add a dark theme → S-1\n$/);
-  assert.match(
-    readFileSync(join(ctx.backlogDir, itemDir(ctx, 'S-1').path, 'index.md'), 'utf8'),
-    /^# Offer a dark theme\n/,
-  );
 });

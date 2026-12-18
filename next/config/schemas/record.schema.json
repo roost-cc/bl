@@ -127,7 +127,7 @@
     },
     "Gate": {
       "type": "object",
-      "description": "A failing gate entry: `entry` as the configuration writes it (a CEL string or an object `{condition, class}`), `text` the expression as written.",
+      "description": "A failing gate entry: `entry` as the configuration writes it (a CEL string or an object `{condition, class}`), `text` the expression as written; for an entry `children(\"<type>\").all(<v>, <condition>)`, followed by the ids of the children that do not meet the condition, in parentheses.",
       "properties": {
         "entry": { "anyOf": [{ "type": "string" }, { "type": "object" }] },
         "text": { "type": "string" }

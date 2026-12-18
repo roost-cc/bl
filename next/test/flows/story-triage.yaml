@@ -1,0 +1,38 @@
+# Scenario 7 of next/test/utop-flows.test.js (S-2137): the replay answer of the triage_resolution
+# session of a merged loose story with three open Deferred bullets. As the seed prompt asks, the
+# session makes the story and the task with `bl new`, and its result names them.
+entries:
+  - match: '^You are settling the triage of S-1'
+    turns:
+      - run:
+          [
+            bl,
+            new,
+            story,
+            --title,
+            Offer a dark theme,
+            --points,
+            '2',
+            --repos,
+            '[utop]',
+            --body-file,
+            '{{script_dir}}/story-body.md',
+          ]
+      - run:
+          [
+            bl,
+            new,
+            task,
+            --title,
+            Remove the old cache,
+            --owner,
+            operator,
+            --body-file,
+            '{{script_dir}}/triage-task-body.md',
+          ]
+      - result:
+          outcome: success
+          resolutions:
+            - { bullet: 1, choice: drop, target: null, reason: The list is short. }
+            - { bullet: 2, choice: 'create:story', target: S-2, reason: Too large to carry. }
+            - { bullet: 3, choice: 'create:task', target: T-1, reason: It happens once. }

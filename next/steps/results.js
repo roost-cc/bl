@@ -40,6 +40,8 @@
  * by its place among the section's checkboxes. `triage` adds its proposals to
  * `change.md` and changes no section. `triage_resolution` applies `drop`,
  * `carry:<section>` and `create:<type>` to the bullets, and ticks each one.
+ * It creates no item: the session makes the item of a `create:<type>` with
+ * `bl new`, and the result names it (S-2137).
  * Each choice of a result is one of the box's `choices`, and acts once on an
  * open bullet; `triage` gives a choice for every open bullet. The store write
  * of `triage_resolution` refuses a bullet that is no longer the open one the
@@ -50,8 +52,7 @@ import { categoryLiterals } from '../config/cel.js';
 import { tokensOf } from '../config/check.js';
 import { oneLine } from '../lib/follow.js';
 import { DEFERRED, OPEN, readFindings } from '../store/findings.js';
-import { attachEdge } from '../store/graphs.js';
-import { existingItem, statusesOf } from '../store/items.js';
+import { existingItem } from '../store/items.js';
 import { checkbox } from '../store/sections.js';
 
 /**
@@ -444,7 +445,7 @@ const answers = Object.freeze({
 /** The choice that strikes a bullet through and ticks it (D-104, Decision A5). */
 const DROP = 'drop';
 
-/** The prefix of a choice that creates an item of a type (D-104). */
+/** The prefix of a choice for which the session creates an item of a type (D-104, S-2137). */
 const CREATE = 'create:';
 
 /** The prefix of a choice that carries a bullet to a section of another item (D-104). */
@@ -453,7 +454,7 @@ const CARRY = 'carry:';
 /**
  * The start faults of the arguments of a triage kind (F-142 D2): no
  * `section`, no `choices`, and each `create:<type>` choice whose type has no
- * flow in the flow set, so `bl` has no initial status to create it in (D-104).
+ * flow in the flow set, so nothing could take the new item to a closed status (D-104, D-123).
  * @param {string} kind
  * @returns {ResultKind['faults']}
  */
@@ -510,13 +511,18 @@ function unitOf(/** @type {StepContext} */ ctx) {
   return unit;
 }
 
+/** The fields of a triage proposal and of a resolution, each with the type that `bl` reads. */
+const TRIAGE_ENTRY = Object.freeze({ bullet: 'integer', choice: 'string', target: STRING_OR_NULL, reason: 'string' });
+
+/** @typedef {{ bullet: number, choice: string, target: string|null, reason: string }} TriageEntry */
+
 /** @type {ResultKind} */
 const triage = Object.freeze({
-  needs: arrayOf('proposals', { bullet: 'integer', choice: 'string', target: STRING_OR_NULL, reason: 'string' }),
+  needs: arrayOf('proposals', TRIAGE_ENTRY),
   schemaFaults: () => [],
   faults: triageFaults('triage'),
   apply: (ctx, args, result) => {
-    /** @type {Array<{ bullet: number, choice: string, target: string|null, reason: string }>} */
+    /** @type {TriageEntry[]} */
     const proposals = result.proposals ?? [];
     const texts = openBullets(ctx, args, proposals);
     // triage proposes a choice for every open bullet.
@@ -541,38 +547,30 @@ const triage = Object.freeze({
 });
 
 /**
- * Create an item of `type` from a bullet (`create:<type>`, D4): titled
- * `title`, in its type's `initial` status (`statusesOf`) and run state `idle`.
- * With a `target`, the new item goes in the target as its type's slot that
- * takes the target's type holds it (`attachEdge`, F-190 D1); a type with no
- * such slot is an error, so the step writes nothing.
+ * The id of the item that a bullet with the choice `create:<type>` became (S-2137): the resolution's
+ * `target`, which the session made with `bl new`, or an item that covered the bullet before.
  * @param {StepContext} ctx
- * @param {Writer} w
+ * @param {number} bullet
  * @param {string} type
- * @param {string} title
- * @param {string|null} target
- * @returns {string}  the new item's id
+ * @param {string} target
+ * @returns {string}
+ * @throws {Error} when the backlog has no such item, or the item has another type
  */
-function createFrom(ctx, w, type, title, target) {
-  const state = { status: statusesOf(ctx, type).initial, run: 'idle' };
-  const id = w.create(type, title, { state, by: ctx.id });
-  if (target !== null) attachEdge(ctx, w, id, target);
-  return id;
+function createdItem(ctx, bullet, type, target) {
+  const item = existingItem(ctx, target);
+  if (item.type !== type) {
+    throw new Error(`bullet ${bullet} has the choice '${CREATE}${type}', but its target ${item.id} is a ${item.type}`);
+  }
+  return item.id;
 }
 
 /** @type {ResultKind} */
 const triageResolution = Object.freeze({
-  needs: arrayOf('resolutions', {
-    bullet: 'integer',
-    choice: 'string',
-    target: STRING_OR_NULL,
-    title: STRING_OR_NULL,
-    reason: 'string',
-  }),
+  needs: arrayOf('resolutions', TRIAGE_ENTRY),
   schemaFaults: () => [],
   faults: triageFaults('triage_resolution'),
   apply: (ctx, args, result) => {
-    /** @type {Array<{ bullet: number, choice: string, target: string|null, title: string|null, reason: string }>} */
+    /** @type {TriageEntry[]} */
     const resolutions = result.resolutions ?? [];
     const texts = openBullets(ctx, args, resolutions);
     const unit = resolutions.length === 0 ? null : unitOf(ctx);
@@ -583,20 +581,21 @@ const triageResolution = Object.freeze({
         unit === null
           ? null
           : (w) => {
-              const lines = resolutions.map(({ bullet, choice, target, title, reason: given }, i) => {
+              const lines = resolutions.map(({ bullet, choice, target, reason: given }, i) => {
                 // A bullet that wraps over lines, and the agent's text, become one line.
                 const text = oneLine(texts[i]);
                 const reason = oneLine(given);
                 /** @type {string} */
                 let done;
                 if (choice === DROP) done = 'dropped';
+                else if (!choice.startsWith(CARRY) && !choice.startsWith(CREATE)) {
+                  throw new Error(`bullet ${bullet} has the choice '${choice}', which bl does not know`);
+                } else if (target === null)
+                  throw new Error(`bullet ${bullet} has the choice '${choice}' and no target`);
                 else if (choice.startsWith(CARRY)) {
-                  if (target === null) throw new Error(`bullet ${bullet} has the choice '${choice}' and no target`);
                   w.append(target, choice.slice(CARRY.length), `- [ ] ${text}`);
                   done = `carried to ${target}`;
-                } else if (choice.startsWith(CREATE)) {
-                  done = createFrom(ctx, w, choice.slice(CREATE.length), oneLine(title ?? text), target);
-                } else throw new Error(`bullet ${bullet} has the choice '${choice}', which bl does not know`);
+                } else done = createdItem(ctx, bullet, choice.slice(CREATE.length), target);
                 w.checkboxText(
                   ctx.id,
                   section,

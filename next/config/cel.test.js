@@ -18,6 +18,7 @@ import {
   statusLiterals,
   toCelValue,
   UNBOUND,
+  unmetChildren,
 } from './cel.js';
 
 /**
@@ -378,5 +379,19 @@ test('a comprehension variable named status, sections or record hides the item f
     [sections, 'children("story").exists(c, record.sections["Yes"] != "")', ['Yes']],
   ]) {
     assert.deepEqual(/** @type {Function} */ (of)(expr), want, String(expr));
+  }
+});
+
+test('unmetChildren gives the ids of the children that fail an all() over children(), and undefined for any other form', () => {
+  assert.equal(
+    unmetChildren('children("task").all(c, c.closed)'),
+    'children("task").filter(c, !(c.closed)).map(c, c.item_id)',
+  );
+  for (const expr of [
+    'status == "x"',
+    'children("task").exists(c, c.closed)',
+    'children("task").all(c, c.closed) && true',
+  ]) {
+    assert.equal(unmetChildren(expr), undefined, expr);
   }
 });
