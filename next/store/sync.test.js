@@ -13,12 +13,13 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'f
 import { dirname, join } from 'path';
 import { setTimeout as delay } from 'timers/promises';
 import { BL_PUSH_PATH } from '../lib/child.js';
+import { holderOf } from '../lib/kernel-lock.js';
 import { LOCK_FILE } from '../lib/lock.js';
 import { LOCK_WAIT_MS } from '../lib/lock-wait.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
-import { cloneRepo, git, gitBefore, initRepo, REAL_GIT } from '../test/helpers/git.js';
+import { cloneRepo, git, gitBefore, holdPushes, initRepo, REAL_GIT } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOf, stderrOfAsync } from '../test/helpers/streams.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
@@ -468,6 +469,27 @@ test('bl-push processes of one clone push one at a time: commits made while a pu
   assert.deepEqual(lines(), ['start', 'end', 'start', 'end'], 'two pushes, one after the other');
   assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'main'));
   assert.equal(git(origin, 'log', '-1', '--format=%s'), 'three');
+});
+
+test('the push lock lasts as long as git push runs, on the first push and on the retry, also after bl-push is killed (F-227 A1)', async () => {
+  for (const retry of [false, true]) {
+    const how = retry ? 'the retry' : 'the first push';
+    const { origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
+    // Origin refuses the first push of a retry before its hook runs, so the hook holds the retry's push.
+    if (retry) pushes(bob, { 'other.md': 'bob\n' });
+    commits(alice, { [STORY]: 'alice\n' });
+    const hold = holdPushes(origin);
+    const lock = join(alice, PUSH_LOCK_FILE);
+    const blPush = spawnToFiles(process.execPath, [BL_PUSH_PATH, alice]);
+    await waitUntil(() => (hold.started() ? true : undefined), `${how} reaches origin's hook`);
+    blPush.child.kill('SIGKILL');
+    await blPush.closed;
+    assert.notEqual(holderOf(lock), null, `${how}: git push still holds the push lock`);
+    hold.release();
+    await waitUntil(() => (holderOf(lock) === null ? true : undefined), `${how}: the lock is free after git push`);
+    assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'main'), how);
+    assert.equal(hold.timedOut(), false, how);
+  }
 });
 
 test('bl-push rebases onto an origin that moved and pushes again (F-227 L3)', async () => {

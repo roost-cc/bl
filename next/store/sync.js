@@ -538,9 +538,11 @@ export function isNonFastForwardRejection(stderr) {
  * repeats it, and never throws: the commit stands, and the next push carries
  * it.
  * @param {string} root
+ * @param {number} [lockFd]  the descriptor of the push lock, when the caller
+ *   holds it (`pushIfAhead`); each `git push` gets it (`gitPush`)
  * @returns {Promise<BacklogPush>}
  */
-export async function pushBacklog(root) {
+export async function pushBacklog(root, lockFd) {
   if (!hasOrigin(root)) return { pushed: false, skipped: true };
   // Read off `main`, the branch is read again under the locks (`notOnMain`).
   const off = notOnMain(root) && (await withBacklogLocks(root, () => notOnMain(root)));
@@ -554,17 +556,33 @@ export async function pushBacklog(root) {
     return res;
   }
   const env = networkEnv(root);
-  const r = git(root, ['push', '-q', 'origin', 'main'], env);
+  const r = gitPush(root, env, lockFd);
   if (r.status === 0) return { pushed: true };
   /** @type {BacklogPush} */
   let res = { pushed: false, error: describeExit(r, 'git push') };
   // git exits 1 when it refuses a push. A push that a signal ended has no exit
   // status: it failed, whatever it wrote. The rebase reads the branch under
   // the locks and runs only on `main` (`pullLocked`).
-  if (r.status === 1 && isNonFastForwardRejection(r.stderr)) res = await pushAgain(root, env);
+  if (r.status === 1 && isNonFastForwardRejection(r.stderr)) res = await pushAgain(root, env, lockFd);
   if (!res.pushed) pushWarning(root, res);
   return res;
 }
+
+/**
+ * `git push -q origin main` in the backlog at `root`, with `env`. The push
+ * lock's descriptor `lockFd`, when given, is git's descriptor 3, which its
+ * own children inherit. The kernel frees the lock only when every copy of the
+ * descriptor is closed, so the lock lasts as long as the push, also when its
+ * `bl-push` is killed while git still runs (F-227 A1).
+ * @param {string} root
+ * @param {NodeJS.ProcessEnv} env
+ * @param {number} [lockFd]
+ */
+const gitPush = (root, env, lockFd) =>
+  runGit(root, ['push', '-q', 'origin', 'main'], {
+    env,
+    ...(lockFd === undefined ? {} : { stdio: ['ignore', 'pipe', 'pipe', lockFd] }),
+  });
 
 /**
  * A push that did not run because the backlog is on `branch`, not `main`: a
@@ -583,9 +601,10 @@ const offMain = (branch) => ({ pushed: false, error: 'the backlog is not on main
  * commit for the next push.
  * @param {string} root
  * @param {NodeJS.ProcessEnv} env  the push's environment (`networkEnv`)
+ * @param {number} [lockFd]  the push lock's descriptor (`gitPush`)
  * @returns {Promise<BacklogPush>}
  */
-async function pushAgain(root, env) {
+async function pushAgain(root, env, lockFd) {
   const pull = await pullBacklog(root);
   if (pull.state === 'not-main') return offMain(/** @type {string} */ (pull.branch));
   if (pull.state !== 'pulled' && pull.state !== 'current') {
@@ -602,7 +621,7 @@ async function pushAgain(root, env) {
       ...(pull.paths ? { paths: pull.paths } : {}),
     };
   }
-  const again = git(root, ['push', '-q', 'origin', 'main'], env);
+  const again = gitPush(root, env, lockFd);
   return again.status === 0 ? { pushed: true } : { pushed: false, error: describeExit(again, 'git push') };
 }
 
@@ -621,7 +640,11 @@ async function pushAgain(root, env) {
 export async function pushIfAhead(root) {
   if (!hasOrigin(root)) return { pushed: false, skipped: true };
   try {
-    return await withFileLock(join(root, PUSH_LOCK_FILE), 'a backlog push', async () => await pushCounted(root));
+    return await withFileLock(
+      join(root, PUSH_LOCK_FILE),
+      'a backlog push',
+      async (lock) => await pushCounted(root, lock.fd),
+    );
   } catch (e) {
     if (!(e instanceof LockWaitTimeout)) throw e;
     /** @type {BacklogPush} */
@@ -634,9 +657,10 @@ export async function pushIfAhead(root) {
 /**
  * The count and the push of `pushIfAhead`, under the push lock.
  * @param {string} root
+ * @param {number} lockFd  the push lock's descriptor (`gitPush`)
  * @returns {Promise<BacklogPush | null>}
  */
-async function pushCounted(root) {
+async function pushCounted(root, lockFd) {
   const ahead = git(root, ['rev-list', '--count', 'origin/main..main']);
   const count = String(ahead.stdout ?? '').trim();
   // A query that fails or answers something else is not "nothing ahead".
@@ -651,7 +675,7 @@ async function pushCounted(root) {
     return res;
   }
   if (count === '0') return null;
-  return await pushBacklog(root);
+  return await pushBacklog(root, lockFd);
 }
 
 /**

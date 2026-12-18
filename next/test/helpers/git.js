@@ -120,21 +120,27 @@ export async function pushedToOrigin(dir) {
  * Make each push to the bare repo `origin` wait in its `pre-receive` hook until
  * the test calls `release()`. The hook waits at most about 10 s: then it writes
  * a marker, refuses the push and ends, so a command that waits for its push
- * returns, and `timedOut()` says so, instead of the test hanging.
+ * returns, and `timedOut()` says so, instead of the test hanging. `started()`
+ * says whether a push has reached the hook.
  * @param {string} origin
- * @returns {{ release: () => void, timedOut: () => boolean }}
+ * @returns {{ release: () => void, timedOut: () => boolean, started: () => boolean }}
  */
 export function holdPushes(origin) {
   const tmp = mkTempDir('bl-hold-');
   const go = JSON.stringify(join(tmp, 'go'));
   const late = join(tmp, 'timed-out');
+  const start = join(tmp, 'started');
   writeFileSync(
     join(origin, 'hooks', 'pre-receive'),
-    `#!/bin/sh\ni=0\nwhile [ ! -e ${go} ]; do\n  i=$((i + 1))\n` +
+    `#!/bin/sh\n: > ${JSON.stringify(start)}\ni=0\nwhile [ ! -e ${go} ]; do\n  i=$((i + 1))\n` +
       `  if [ $i -gt 200 ]; then : > ${JSON.stringify(late)}; exit 1; fi\n  sleep 0.05\ndone\n`,
     { mode: 0o755 },
   );
-  return { release: () => writeFileSync(join(tmp, 'go'), ''), timedOut: () => existsSync(late) };
+  return {
+    release: () => writeFileSync(join(tmp, 'go'), ''),
+    timedOut: () => existsSync(late),
+    started: () => existsSync(start),
+  };
 }
 
 /** The path of the real `git`, for a fake `git` first on `PATH` to run. */
