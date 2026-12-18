@@ -588,13 +588,14 @@ const triageResolution = Object.freeze({
                 /** @type {string} */
                 let done;
                 if (choice === DROP) done = 'dropped';
-                else if (target === null) throw new Error(`bullet ${bullet} has the choice '${choice}' and no target`);
+                else if (!choice.startsWith(CARRY) && !choice.startsWith(CREATE)) {
+                  throw new Error(`bullet ${bullet} has the choice '${choice}', which bl does not know`);
+                } else if (target === null)
+                  throw new Error(`bullet ${bullet} has the choice '${choice}' and no target`);
                 else if (choice.startsWith(CARRY)) {
                   w.append(target, choice.slice(CARRY.length), `- [ ] ${text}`);
                   done = `carried to ${target}`;
-                } else if (choice.startsWith(CREATE)) {
-                  done = createdItem(ctx, bullet, choice.slice(CREATE.length), target);
-                } else throw new Error(`bullet ${bullet} has the choice '${choice}', which bl does not know`);
+                } else done = createdItem(ctx, bullet, choice.slice(CREATE.length), target);
                 w.checkboxText(
                   ctx.id,
                   section,

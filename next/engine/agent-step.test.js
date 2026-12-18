@@ -535,9 +535,9 @@ const DEFERRED_BULLETS = ['cache the list', 'split the module', 'add a dark them
  * for the item that the triage session made with `bl new`. F-1's flow is the task flow's one box,
  * with the result kind `kind` and the post-condition that every Deferred bullet is ticked.
  * @param {'triage'|'triage_resolution'} kind
+ * @param {string} [choices]  the box's choices, as YAML
  */
-async function triageFeature(kind) {
-  const choices = "[drop, 'carry:Acceptance Criteria', 'create:story']";
+async function triageFeature(kind, choices = "[drop, 'carry:Acceptance Criteria', 'create:story']") {
   const schema = kind === 'triage' ? 'triage.json' : 'triage-resolution.json';
   const box = `{ agents: [replay], prompt: triage.md, schema: ${schema}, mode: headless, result: ${kind}, section: Deferred, choices: ${choices} }`;
   const after = kind === 'triage' ? '' : `, after: ['checkboxes["Deferred"].all(c, c.checked)']`;
@@ -726,20 +726,27 @@ test('text that bl writes into a bullet becomes one line: a wrapped bullet, and 
   );
 });
 
-test('a carry to a type that lacks the section, or a create with no target, an unknown one or one of another type, changes nothing and is failure with the error', async () => {
+test('a carry to a type that lacks the section or with no target, a create with no target, an unknown one or one of another type, or a choice bl does not know, changes nothing and is failure with the error', async () => {
   for (const [entry, error] of /** @type {const} */ ([
     [
       [3, 'carry:Acceptance Criteria', 'T-1', 'T-1 holds it'],
       'first: unknown section "Acceptance Criteria": the type\'s sections are Task List\n',
     ],
+    [
+      [3, 'carry:Acceptance Criteria', null, 'somewhere'],
+      "first: bullet 3 has the choice 'carry:Acceptance Criteria' and no target\n",
+    ],
     [[3, 'create:story', null, 'its own'], "first: bullet 3 has the choice 'create:story' and no target\n"],
+    // A choice of the box that bl does not know gets its own message, with a target or without one.
+    [[3, 'defer', null, 'later'], "first: bullet 3 has the choice 'defer', which bl does not know\n"],
+    [[3, 'defer', 'S-2', 'later'], "first: bullet 3 has the choice 'defer', which bl does not know\n"],
     [[3, 'create:story', 'S-9', 'its own'], 'first: there is no item S-9 in the backlog\n'],
     [
       [3, 'create:story', 'T-1', 'its own'],
       "first: bullet 3 has the choice 'create:story', but its target T-1 is a task\n",
     ],
   ])) {
-    const ctx = await triageFeature('triage_resolution');
+    const ctx = await triageFeature('triage_resolution', "[drop, 'carry:Acceptance Criteria', 'create:story', defer]");
     const before = documentOf(ctx, 'F-1');
     const carried = documentOf(ctx, 'S-2');
     const head = git(ctx.backlogDir, 'rev-parse', 'HEAD');
