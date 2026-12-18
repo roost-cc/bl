@@ -154,14 +154,20 @@ export const readAttributes = (ctx, item) =>
 export function checkState(state) {
   const faults = checkValue(STATE_SCHEMA, state);
   if (faults.length > 0) return faults;
-  const { run, session, applied } =
-    /** @type {{ run: string, session?: { box: string }, applied?: { box: string } }} */ (state);
-  if (session !== undefined && run !== `active: ${session.box}` && run !== `waiting: ${session.box}`) {
+  const { run, session, applied, next } =
+    /** @type {{ run: string, session?: { box: string }, applied?: { box: string }, next?: string }} */ (state);
+  // With `idle`, the session is the one of the box `next` (S-2136).
+  const ofRun =
+    run === 'idle' ? next === session?.box : [`active: ${session?.box}`, `waiting: ${session?.box}`].includes(run);
+  if (session !== undefined && !ofRun) {
     faults.push({
       file: '',
       path: '/session/box',
       rule: 'session',
-      message: `the session's box must be the box of '${run}'`,
+      message:
+        run === 'idle'
+          ? "the session's box must be the box of 'next'"
+          : `the session's box must be the box of '${run}'`,
     });
   }
   if (applied !== undefined && run !== `active: ${applied.box}`) {

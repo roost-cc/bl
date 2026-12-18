@@ -8,6 +8,7 @@ import { hostname } from 'os';
 import { delimiter, join } from 'path';
 import { ConfigurationFaults } from '../config/check.js';
 import { STEPS } from '../steps/index.js';
+import { repoContexts } from '../steps/worktrees.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { fixtureText, itemStatusLines } from '../test/helpers/config-fixture.js';
@@ -1647,4 +1648,162 @@ test('under a pseudo-terminal, an interactive agent box on replay answers a scri
     outcome: 'failure',
   });
   assert.deepEqual(agentsAtHead(ctx, id), ['first: replay']);
+});
+
+// ---- an interactive session that exits 0 with no result file (S-2136) ----
+
+/** A task whose first box runs the agents `list` interactive, with `PROFILES`. */
+const interactiveTask = (/** @type {string} */ list, options = {}) =>
+  task(`{ agents: [${list}], prompt: work.md, schema: implement.json, mode: interactive }`, {
+    files: PROFILES,
+    ...options,
+  });
+
+/**
+ * Run the entry `entry` (or `resume`) of the task under a pseudo-terminal, with replay's variables
+ * `env`, and give the child's exit code, its terminal output and the invocation's result.
+ * @param {any} ctx
+ * @param {string} id
+ * @param {string} entry
+ * @param {Record<string, string>} env
+ */
+async function inTerminal(ctx, id, entry, env) {
+  const resultFile = join(mkTempDir('bl-agent-pty-'), 'result.json');
+  const child = underPty([FLOW_CHILD, ctx.backlogDir, id, entry, resultFile], { env: { ...process.env, ...env } });
+  const { code, output } = await child.ended();
+  return { code, output, result: JSON.parse(readFileSync(resultFile, 'utf8')) };
+}
+
+/** The script of a first session that exits 0 at once, then gives success, and a second that logs. */
+const exitThenSecond = (/** @type {string} */ log, /** @type {string[]} */ before = []) =>
+  scriptOf([
+    ['Work', [...before, 'exit: 0', logTurn(log, 'resumed'), SUCCESS]],
+    ['Work', [logTurn(log, 'second'), SUCCESS]],
+  ]);
+
+/**
+ * Check the end of an interactive session that exited 0 with no result file: the result, the two
+ * printed lines and no crash, the state with the session of replay, the flow_end, and one usage
+ * entry; give the session.
+ * @param {any} ctx
+ * @param {string} id
+ * @param {{ code: number, output: string, result: unknown }} ran
+ */
+function assertNoOutcome(ctx, id, { code, output, result }) {
+  assert.equal(code, 0, output);
+  assert.deepEqual(result, { ended: 'stop', status: 'draft' });
+  assert.match(output, /first: the replay session ended with no outcome\r?\n/);
+  assert.match(output, new RegExp(`run \`bl resume ${id}\` to continue`));
+  assert.doesNotMatch(output, /crash|no entry of agents gave a valid result/);
+  const state = stateAt(ctx, id);
+  assert.match(state.session.id, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(state, {
+    status: 'draft',
+    run: 'idle',
+    next: 'first',
+    session: { box: 'first', profile: 'replay', id: state.session.id },
+  });
+  assert.equal(subjectAt(ctx), `${id}: first no outcome`);
+  const { at, ...end } = JSON.parse(
+    /** @type {string} */ (
+      git(ctx.backlogDir, 'show', `HEAD:${itemDir(ctx, id).path}/log.jsonl`)
+        .split('\n')
+        .at(-1)
+    ),
+  );
+  assert.deepEqual(end, {
+    event: 'flow_end',
+    ended: 'stop',
+    status: 'draft',
+    commits: [],
+    note: 'the replay session ended with no outcome',
+  });
+  assert.deepEqual(agentsAtHead(ctx, id), ['first: replay']);
+  return state.session;
+}
+
+test('an interactive session that exits 0 with no result file ends the box: no other agent starts, the item is idle at the box with the session kept, and bl resume continues that session', async () => {
+  const log = join(mkTempDir('bl-agent-log-'), 'log');
+  const { ctx, id } = await interactiveTask('replay, replay-b');
+  const env = replayEnv(exitThenSecond(log));
+  const session = assertNoOutcome(ctx, id, await inTerminal(ctx, id, 'run', env));
+  assert.deepEqual(replaySessions(env)[session.id] !== null, true, 'replay knows the kept session');
+  assert.ok(!existsSync(log), 'no second session ran');
+
+  const resumed = await inTerminal(ctx, id, 'resume', env);
+  assert.deepEqual(resumed.result, { ended: 'stop', status: 'done', outcome: 'success' }, resumed.output);
+  assert.equal(readFileSync(log, 'utf8'), 'resumed\n', 'the same session went on after its exit: 0 turn');
+  assert.deepEqual(agentsAtHead(ctx, id), ['first: replay', 'first: replay']);
+});
+
+test('after an interactive session that exits 0 with no result file, the entry starts a new session', async () => {
+  const log = join(mkTempDir('bl-agent-log-'), 'log');
+  const { ctx, id } = await interactiveTask('replay, replay-b');
+  const env = replayEnv(exitThenSecond(log));
+  assertNoOutcome(ctx, id, await inTerminal(ctx, id, 'run', env));
+  const again = await inTerminal(ctx, id, 'run', env);
+  assert.deepEqual(again.result, { ended: 'stop', status: 'done', outcome: 'success' }, again.output);
+  assert.equal(readFileSync(log, 'utf8'), 'second\n', 'a new session ran, not the first one');
+});
+
+test('an interactive session that commits in a repo context and exits 0 with no result file ends the box too', async () => {
+  const log = join(mkTempDir('bl-agent-log-'), 'log');
+  const main = tempRepo('a');
+  const backlogYaml = `repos: { a: { path: '${main.repo_path}' } }\nplugin_registry: { stages: { repo.pre-agent: 'true' } }\n`;
+  const { ctx, id } = await interactiveTask('replay, replay-b', {
+    backlogYaml,
+    state: { status: 'draft', run: 'idle', bases: { a: 'main' } },
+  });
+  const [context] = repoContexts({ ...ctx, id });
+  git(main.repo_path, 'worktree', 'add', '-q', '-b', context.branch, context.worktree_path);
+  const wip = 'run: [git, commit, -q, --allow-empty, -m, wip]';
+  const env = replayEnv(exitThenSecond(log, [wip]));
+  const ran = await inTerminal(ctx, id, 'run', env);
+  assert.deepEqual(ran.result, { ended: 'stop', status: 'draft' }, ran.output);
+  assert.equal(git(context.worktree_path, 'log', '-1', '--format=%s'), 'wip', 'the session committed');
+  assert.deepEqual(stateAt(ctx, id).next, 'first');
+  assert.ok(!existsSync(log), 'no second session ran');
+});
+
+test('an interactive session that exits 3 with no result makes the step run the next entry', async () => {
+  const { ctx, id } = await interactiveTask('replay, replay-b');
+  const env = replayEnv(
+    scriptOf([
+      ['Work', ['exit: 3']],
+      ['Work', [SUCCESS]],
+    ]),
+  );
+  const ran = await inTerminal(ctx, id, 'run', env);
+  assert.deepEqual(ran.result, { ended: 'stop', status: 'done', outcome: 'success' }, ran.output);
+  assert.deepEqual(agentsAtHead(ctx, id), ['first: replay', 'first: replay-b']);
+});
+
+test('a headless session that exits 0 with no result file makes the step run the next entry', async () => {
+  const { ctx, id } = await listTask('replay, replay-b');
+  const scriptPath = scriptOf([
+    ['Work', ['exit: 0']],
+    ['Work', [SUCCESS]],
+  ]);
+  assert.deepEqual(await run(ctx, id, scriptPath), { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.deepEqual(agentsAtHead(ctx, id), ['first: replay', 'first: replay-b']);
+});
+
+test('a session whose result file holds null gives no valid result: the step runs the next entry, and the crash with none left says so', async () => {
+  const { ctx, id } = await task(
+    '{ agents: [replay, replay-b], prompt: work.md, schema: implement.json, mode: headless }',
+    {
+      files: { ...PROFILES, 'config/prompts/work.md': 'Write {{session.result_path}}\n' },
+    },
+  );
+  const writeNull = "run: [sh, -c, 'printf null > {{result}}']";
+  const scriptPath = scriptOf([
+    ['^Write (?<result>\\S+)\\n$', [writeNull, 'exit: 0']],
+    ['^Write (?<result>\\S+)\\n$', [writeNull, 'exit: 0']],
+  ]);
+  const crash = await run(ctx, id, scriptPath);
+  assert.equal(crash.name, 'FlowCrash');
+  assert.match(
+    crash.message,
+    /^first: no entry of agents gave a valid result: replay: the result \S+result\.json holds null; replay-b: the result \S+result\.json holds null$/,
+  );
 });

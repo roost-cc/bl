@@ -66,9 +66,11 @@ import { replay } from './replay.js';
 /**
  * @typedef {object} Ended
  * @property {unknown} result  the parsed result, or `null` when there is none
- * @property {string|null} error  `null` with a result; else one line: the exit
- *   code and the last line of stderr, why the result could not be read, or why
- *   the session could not start
+ * @property {string|null} error  `null` with a result, and for a session that
+ *   exits 0 with no result file to read: one with no result path, or an
+ *   interactive one that wrote none (S-2136); else one line: the exit code and
+ *   the last line of stderr, why the result could not be read, or why the
+ *   session could not start
  * @property {Usage} usage  zeros when the adapter cannot read them
  * @property {{ tool: string, input: object }[]} [denials]  the tool calls that the CLI denied,
  *   each with a tool name and an input object; only a headless `claude` or `local` session

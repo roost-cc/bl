@@ -30,7 +30,11 @@ import { wait } from './wait.js';
 
 /** @typedef {'success'|'failure'} Outcome */
 
-/** @typedef {Outcome | { outcome: Outcome, note?: string }} StepResult  what a step's `run` gives */
+/**
+ * @typedef {Outcome | { outcome: Outcome, note?: string } | { outcome: null, note: string }} StepResult
+ *   what a step's `run` gives; `outcome: null` says that the step ended with no outcome (an
+ *   interactive agent session that the operator ended, S-2136), and the invocation ends at its box
+ */
 
 /**
  * @typedef {object} StepContext

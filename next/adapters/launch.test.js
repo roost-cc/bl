@@ -129,6 +129,32 @@ test('a session with no result path reads no result: exit 0 gives no result and 
   assert.equal(failed.ended.error, 'fake-agent exited 3: broke');
 });
 
+for (const mode of /** @type {const} */ (['headless', 'interactive'])) {
+  test(`a ${mode} session that writes no result file: exit 0 and exit 3 (S-2136)`, async () => {
+    const s = setup({ mode });
+    const launch = { program: s.program, tty: null };
+    writeFileSync(s.program, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const ok = await runSession(NAME, s.run, launch, { args: [] });
+    if (mode === 'interactive') assert.deepEqual(ok.ended, { result: null, error: null, usage: ok.ended.usage });
+    else {
+      assert.equal(ok.ended.result, null);
+      assert.match(/** @type {string} */ (ok.ended.error), /^could not read the result .*result\.json: ENOENT/);
+    }
+    writeFileSync(s.program, '#!/bin/sh\necho broke >&2\nexit 3\n', { mode: 0o755 });
+    const failed = await runSession(NAME, s.run, launch, { args: [] });
+    assert.equal(failed.ended.error, 'fake-agent exited 3: broke');
+  });
+
+  test(`a ${mode} session whose result file holds null gives an error that says so`, async () => {
+    const s = setup({ mode });
+    writeFileSync(s.program, '#!/bin/sh\nprintf null > "$1"\n', { mode: 0o755 });
+    const ended = (await runSession(NAME, s.run, { program: s.program, tty: null }, { args: [s.run.resultPath] }))
+      .ended;
+    assert.equal(ended.result, null);
+    assert.equal(ended.error, `the result ${s.run.resultPath} holds null`);
+  });
+}
+
 test("launchOf opens the run's terminal in interactive mode, and names it when it cannot", () => {
   const s = setup({ mode: 'interactive' });
   const tty = join(s.dir, 'tty');

@@ -478,6 +478,8 @@ export const agent = Object.freeze({
     // One directory for every try of the box (F-154, Decision A3).
     return await inSessionDir(ctx, schemaFile, async (paths) => {
       const ended = await runTries(ctx, args, schemaFile, paths);
+      // An interactive session that the operator ended with no outcome ends the step (S-2136).
+      if (ended.outcome === null) return ended;
       return args.result === undefined ? ended.outcome : await applyResult(ctx, args, schemaFile, paths, ended);
     });
   },
@@ -616,7 +618,9 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
     view: { ...readRecord(ctx, /** @type {string} */ (ctx.id)), unanswered: first.unanswered },
   });
   if (resumed.outcome === null) {
-    return await end(withNotes('failure', [...notes, `the resumed session gave no valid result: ${resumed.error}`]));
+    // An interactive resume that the operator ended has no error text (S-2136).
+    const why = resumed.error ?? 'the session ended with no outcome';
+    return await end(withNotes('failure', [...notes, `the resumed session gave no valid result: ${why}`]));
   }
   const again = resumed.outcome;
   const second = await commitResult(
@@ -671,12 +675,15 @@ async function boxSession(ctx, args, schemaFile, paths, { profile, session, view
  * The tries of an `agent` box in the session directory `paths`: `repo.pre-agent`,
  * then the kept session and each entry of `agents` with capacity, until one
  * gives a valid result (D-120, F-141 D7). Each try renders the prompt for its
- * profile.
+ * profile. A session that gives no result and no error, an interactive one
+ * that exited 0 with no result file, ends the tries with no outcome: the
+ * operator ended it, so no other agent starts (S-2136).
  * @param {StepContext} ctx
  * @param {AgentArgs} args
  * @param {string} schemaFile
  * @param {SessionPaths} paths
- * @returns {Promise<{ outcome: 'success'|'failure', result: Record<string, any> }>}  the valid result
+ * @returns {Promise<{ outcome: 'success'|'failure', result: Record<string, any> } | { outcome: null, note: string }>}
+ *   the valid result, or the note of a session that ended with no outcome
  */
 async function runTries(ctx, args, schemaFile, paths) {
   const { agents } = args;
@@ -690,16 +697,20 @@ async function runTries(ctx, args, schemaFile, paths) {
   /**
    * Run a session of `profile`, a new one or the session `session`, with the
    * prompt rendered for its adapter, and give its outcome and valid result,
-   * or `null` when it gave no valid result.
+   * the note of a session that ended with no outcome, or `null` when it gave
+   * no valid result.
    * @param {string} profile
    * @param {string|null} [session]
-   * @returns {Promise<{ outcome: 'success'|'failure', result: Record<string, any> }|null>}
+   * @returns {Promise<{ outcome: 'success'|'failure', result: Record<string, any> }
+   *   | { outcome: null, note: string } | null>}
    */
   const attempt = async (profile, session = null) => {
     const ended = await boxSession(ctx, args, schemaFile, paths, { profile, session, view: {} });
     // A `failure` is a result too: it ends the step and never moves on.
     if (ended.outcome !== null)
       return { outcome: ended.outcome, result: /** @type {Record<string, any>} */ (ended.result) };
+    // No result and no error: the operator ended the session (S-2136), whatever the worktree holds.
+    if (ended.error === null) return { outcome: null, note: `the ${profile} session ended with no outcome` };
     tried.push(`${profile}: ${ended.error}`);
     skip.add(profile);
     // A second agent never starts on the partial work of the first: `bl resume` reruns the box.

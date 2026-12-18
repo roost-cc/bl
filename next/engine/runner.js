@@ -53,7 +53,8 @@
  *      `waiting: <box>`, and the process suspends until an `outcome` entry for
  *      the box is the newest state entry (D-32, F-152 D5, F-155 A2);
  *   3. an interactive step with no terminal does not start: the invocation
- *      ends `idle` with that box `next` (D-29, F-141 D9); a resumed start box
+ *      ends `idle` with that box `next` (D-29, F-141 D9), and `state.json`
+ *      keeps the agent `session` of the box, if it has one; a resumed start box
  *      that keeps a step result (`applied`) skips 2 and 3, because its step
  *      gives that result again with no session (F-142 Decision A3);
  *   4. the step from the catalogue (D2), with that `with`, and with
@@ -67,6 +68,11 @@
  *      so a `flow_end` at this box holds it (F-140 Decision A2); a `flow_end`
  *      at a later wait box of the invocation holds the notes of the newest
  *      box that had any, whatever that box's outcome (F-144 Decision A2);
+ *      a step that gives `{ outcome: null, note }` ended with no outcome (an
+ *      interactive agent session that the operator ended, S-2136): unless
+ *      `bl outcome` logged an outcome for the box (5), the invocation ends as
+ *      in 3, in one commit with the step's staged writes, and the box's
+ *      `box_end` has the outcome `none` and the note;
  *   5. when the item's newest state entry is an `outcome` for the box that
  *      `bl outcome` wrote while the step ran, that outcome wins over the
  *      step's, with no post-conditions (D-9); the box's commit then logs a
@@ -87,7 +93,8 @@
  *   7. one commit for the box: the step's staged writes, the status and the
  *      run state that follows, `active: <next node>` with `host`, or at the end
  *      the end run state and a `flow_end`. It holds no `session`, so a session
- *      id lasts only while its box runs. Every field of `state.json` that the
+ *      id lasts only while its box runs, or until a resume of an `idle` end at
+ *      the box (3). Every field of `state.json` that the
  *      runner does not own (`counters`, `changes`, `bases`) is kept from the
  *      last commit, and a staged `state.json` of the item replaces only the
  *      ones it gives (`keptFields`, F-143 D3).
@@ -766,6 +773,29 @@ async function invoke(
       began = undefined;
       historyRecord({ kind: 'box_end', run: historyRun, item: id, box, outcome, ms, ...(note && { note }) });
     };
+    /**
+     * End the invocation `idle` with this box `next`, so a later `bl resume` runs it (D-29): an
+     * interactive step with no terminal, or a step that ended with no outcome (S-2136). The commit
+     * holds the step's staged writes and the agent session that `state.json` keeps for the box, so
+     * the resume continues it. A box whose step ran ends with the outcome `none`.
+     * @param {string} message  the commit subject after `<id>: <box> `
+     * @param {string} note  printed as `<box>: <note>`, and the `flow_end`'s note
+     * @param {Array<(w: Writer) => void>} [staged]
+     */
+    const endIdle = async (message, note, staged = []) => {
+      await flowCommit(`${id}: ${box} ${message}`, box, (w) => {
+        const { session } = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
+        setState(w, status, 'idle', { next: box, ...(session?.box === box ? { session } : {}) }, staged);
+        w.log(id, flowEnd(STOP, last, note));
+      });
+      boxEnd('none', note);
+      info(`${box}: ${note}`);
+      info(`run \`bl resume ${id}\` to continue`);
+      await alertOrReport(id, 'ended.normal', async () =>
+        sendAlert(/** @type {StepContext} */ (step), 'ended', ['normal'], { box }),
+      );
+      return { result: endedBefore(STOP) };
+    };
     try {
       const node = flow.nodes[box];
       /** @type {Array<(w: Writer) => void>} */
@@ -790,7 +820,7 @@ async function invoke(
         checks.push({ again, result: texts(failing) });
         return failing;
       };
-      /** @type {string} */
+      /** @type {string|null} `null` only for a step that ended with no outcome, which ends at its box */
       let outcome;
       /** @type {string[]} */
       const notes = [];
@@ -834,15 +864,7 @@ async function invoke(
         }
         if (!again && code.interactive?.(withArgs) && !hasTerminal(tty)) {
           // The step needs the operator, so it does not start (D-29): a later `bl resume` runs it.
-          const note = `no terminal for the interactive step ${box}`;
-          await flowCommit(`${id}: ${box} no terminal`, box, (w) => {
-            setState(w, status, 'idle', { next: box });
-            w.log(id, flowEnd(STOP, last, note));
-          });
-          info(`${box}: ${note}`);
-          info(`run \`bl resume ${id}\` to continue`);
-          await alertOrReport(id, 'ended.normal', async () => sendAlert(step, 'ended', ['normal'], { box }));
-          return { result: endedBefore(STOP) };
+          return await endIdle('no terminal', `no terminal for the interactive step ${box}`);
         }
         // The box's records frame the step, and each command that the step starts names the box.
         const inside = { run: historyRun, item: id, box };
@@ -862,6 +884,9 @@ async function invoke(
           // outcome does, so the outcome is no longer the newest state entry (D-612).
           const resumed = { at: now(), event: 'flow_start', resume: true, status, by };
           logStart = (w) => w.log(id, resumed);
+        } else if (outcome === null) {
+          // The step ended with no outcome (S-2136): the invocation ends at the box, as with no terminal.
+          return await endIdle('no outcome', /** @type {string} */ (stepNote), staged);
         } else if (outcome === 'success') {
           // The step's snapshot: an agent step takes a new one after repo.pre-agent (F-143 Decision A4).
           const reached = status;

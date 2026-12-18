@@ -104,7 +104,7 @@ test('state.schema.json rejects host, next, held and session with any other run 
     host: ['running-man', ['active: x']],
     next: ['implement', ['idle']],
     held: [{ box: 'x', outcome: 'success' }, ['gated: done']],
-    session: [{ ...SESSION, box: 'x' }, ['active: x', 'waiting: x']],
+    session: [{ ...SESSION, box: 'x' }, ['idle', 'active: x', 'waiting: x']],
   };
   for (const [name, [value, allowed]] of Object.entries(FIELDS)) {
     for (const run of RUNS.filter((r) => !allowed.includes(r))) {
@@ -126,6 +126,20 @@ test('state.schema.json rejects host, next, held and session with any other run 
   ]);
 });
 
+test('state.schema.json accepts idle with next and the session of that box, and rejects a session with no next or another next (S-2136)', () => {
+  assert.deepEqual(checkState({ status: 'in_progress', run: 'idle', next: 'implement', session: SESSION }), []);
+  assert.deepEqual(rules(checkState({ status: 'in_progress', run: 'idle', session: SESSION })), [
+    'session /session/box',
+  ]);
+  assert.deepEqual(rules(checkState({ status: 'in_progress', run: 'idle', next: 'fix', session: SESSION })), [
+    'session /session/box',
+  ]);
+  assert.deepEqual(
+    checkState({ status: 'in_progress', run: 'idle', session: SESSION }).map(({ message }) => message),
+    ["the session's box must be the box of 'next'"],
+  );
+});
+
 test('state_rejects_session_for_a_different_active_box', () => {
   /** Each row: the run state, the session, and the rules of its faults. */
   const rows = [
@@ -143,7 +157,6 @@ test('state_rejects_session_for_a_different_active_box', () => {
     ['waiting: implement', SESSION, []],
     ['waiting: wait_implement', SESSION, ['session /session/box']],
     ['waiting: implement/x', SESSION, ['session /session/box']],
-    ['idle', SESSION, ['pattern /run']],
     ['gated before: implement', SESSION, ['pattern /run']],
     ['gated: implement', SESSION, ['pattern /run']],
   ];

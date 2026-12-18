@@ -2418,6 +2418,82 @@ test("an outcome entry for the box that another writer commits while the step ru
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle' });
 });
 
+// ---- a step that ends with no outcome (S-2136) ----
+
+const NO_OUTCOME = { outcome: null, note: 'the claude session ended with no outcome' };
+
+test('a step that ends with no outcome ends the invocation idle at its box: it keeps the status and the box session, commits the staged writes, prints how to resume, sends no crash alert, and its box_end has the outcome none', async () => {
+  const ctx = alerting({}, BELL_ROUTES);
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const session = { box: 'implement', profile: 'claude', id: 's-1' };
+  const usage = { at: AT, step: 'implement', agent: 'claude', input: 1, output: 2, cache_creation: 0, cache_read: 0 };
+  const { catalogue, ran } = fakeSteps({
+    implement: async (/** @type {any} */ step) => {
+      await step.session({ profile: 'claude', id: 's-1' });
+      step.stage((/** @type {any} */ w) => w.usage(step.id, usage));
+      return NO_OUTCOME;
+    },
+  });
+  const { result: printed, records } = await recording(() =>
+    stderrOfAsync(() => runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue })),
+  );
+  assert.deepEqual(printed.value, { ended: 'stop', status: 'in_progress', outcome: 'success' });
+  assert.deepEqual(ran, ['prepare', 'implement']);
+  assert.deepEqual(printed.chunks, [
+    'implement: the claude session ended with no outcome\n',
+    `run \`bl resume ${id}\` to continue\n`,
+  ]);
+  assert.deepEqual(stateOf(ctx, id), { status: 'in_progress', run: 'idle', next: 'implement', session });
+  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: implement no outcome`);
+  const { at, ...end } = logOf(ctx, id).at(-1);
+  assert.deepEqual(end, {
+    event: 'flow_end',
+    ended: 'stop',
+    outcome: 'success',
+    status: 'in_progress',
+    commits: [],
+    note: NO_OUTCOME.note,
+  });
+  const usagePath = `${itemDir(ctx, id).path}/usage.jsonl`;
+  assert.deepEqual(JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${usagePath}`)), usage);
+  assert.equal(delivered(ctx, 'bell'), null, 'no ended.crash alert');
+  assert.equal(delivered(ctx, 'terminal'), null, 'no ended.crash alert');
+  const { run } = records[0];
+  assert.deepEqual(framing(records).slice(-2), [
+    { kind: 'box_start', run, item: id, box: 'implement' },
+    { kind: 'box_end', run, item: id, box: 'implement', outcome: 'none', note: NO_OUTCOME.note },
+  ]);
+
+  // `bl resume` starts at the box with its session kept, so the step continues it.
+  /** @type {unknown} */
+  let kept;
+  const again = fakeSteps({
+    implement: (/** @type {any} */ step) => {
+      kept = stateOf(ctx, step.id).session;
+      return 'success';
+    },
+  });
+  const resumed = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue: again.catalogue });
+  assert.equal(again.ran[0], 'implement');
+  assert.deepEqual(kept, session);
+  assert.deepEqual(resumed, { ended: 'stop', status: 'implemented', outcome: 'success' });
+});
+
+test('an outcome that bl outcome logs while a step runs wins over no outcome: the runner follows its arrow', async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const { catalogue, ran } = fakeSteps({
+    implement: async (/** @type {any} */ step) => {
+      await appendLog(ctx, step.id, outcomeEntry('implement', 'success'));
+      return NO_OUTCOME;
+    },
+  });
+  const result = await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
+  assert.deepEqual(result, { ended: 'stop', status: 'implemented', outcome: 'success' });
+  assert.deepEqual(ran, RUN_BOXES);
+  assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle' });
+});
+
 // ---- the checks of an entry (F-152 D6, D-48) ----
 
 test('runFlow refuses an entry, with the reason and no commit, when the flow has no such entry, the run state or the status does not allow it, or a start gate fails', async () => {
