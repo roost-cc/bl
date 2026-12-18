@@ -2479,19 +2479,31 @@ test('a step that ends with no outcome ends the invocation idle at its box: it k
   assert.deepEqual(resumed, { ended: 'stop', status: 'implemented', outcome: 'success' });
 });
 
-test('an outcome that bl outcome logs while a step runs wins over no outcome: the runner follows its arrow', async () => {
+test('an outcome that bl outcome logs while a step runs wins over no outcome: the runner follows its arrow, and carries no note of the no-outcome end', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const base = git(ctx.backlogDir, 'rev-parse', 'HEAD');
   const { catalogue, ran } = fakeSteps({
     implement: async (/** @type {any} */ step) => {
       await appendLog(ctx, step.id, outcomeEntry('implement', 'success'));
       return NO_OUTCOME;
     },
   });
-  const result = await runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue });
-  assert.deepEqual(result, { ended: 'stop', status: 'implemented', outcome: 'success' });
+  const { result: printed, records } = await recording(() =>
+    stderrOfAsync(() => runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue })),
+  );
+  assert.deepEqual(printed.value, { ended: 'stop', status: 'implemented', outcome: 'success' });
   assert.deepEqual(ran, RUN_BOXES);
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle' });
+  assert.ok(!printed.chunks.join('').includes(NO_OUTCOME.note), 'the no-outcome note is not printed');
+  const { run } = records[0];
+  assert.deepEqual(
+    framing(records).find((r) => r.kind === 'box_end' && r.box === 'implement'),
+    { kind: 'box_end', run, item: id, box: 'implement', outcome: 'success' },
+  );
+  const commit = commitsSince(ctx, base).find(({ subject }) => subject === `${id}: implement success`);
+  assert.ok(commit !== undefined, 'the commit of implement names the logged outcome');
+  assert.ok(!git(ctx.backlogDir, 'log', '-1', '--format=%B', commit.sha).includes(NO_OUTCOME.note));
 });
 
 // ---- the checks of an entry (F-152 D6, D-48) ----

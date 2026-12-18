@@ -874,7 +874,9 @@ async function invoke(
         const result = await inBox(inside, async () => await run(/** @type {StepContext} */ (step), withArgs));
         // A step gives a bare outcome or { outcome, note } (F-140 Decision A2).
         outcome = typeof result === 'string' ? result : result.outcome;
-        stepNote = typeof result === 'string' ? undefined : result.note;
+        const noted = typeof result === 'string' ? undefined : result.note;
+        // The note of a step with no outcome belongs only to the no-outcome end (S-2136).
+        stepNote = outcome === null ? undefined : noted;
         if (stepNote !== undefined) notes.push(stepNote);
         // An outcome that `bl outcome` logged for the box while the step ran wins (D-9).
         const logged = outcomeFor(lastState(readJsonl(ctx, item, LOG)), box);
@@ -886,7 +888,7 @@ async function invoke(
           logStart = (w) => w.log(id, resumed);
         } else if (outcome === null) {
           // The step ended with no outcome (S-2136): the invocation ends at the box, as with no terminal.
-          return await endIdle('no outcome', /** @type {string} */ (stepNote), staged);
+          return await endIdle('no outcome', /** @type {string} */ (noted), staged);
         } else if (outcome === 'success') {
           // The step's snapshot: an agent step takes a new one after repo.pre-agent (F-143 Decision A4).
           const reached = status;
