@@ -535,26 +535,38 @@ test('push_retry_after_concurrent_pull_retries_current', async () => {
   }
 });
 
-test('the retry rebases under the main sync lock, and the push before it holds none', async () => {
+test('through pushIfAhead, each push and the fetch of the retry hold only the push lock, and the rebase holds all three locks (F-227 A1, L2)', async () => {
   const { tmp, origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
   const seen = join(tmp, 'lock-seen');
-  const lock = join(alice, '.git', 'bl-main-sync.lock');
-  const probe = `${JSON.stringify(process.execPath)} -e 'import("${new URL('../lib/kernel-lock.js', import.meta.url).href}").then((m) => console.log(m.holderOf(process.argv[1]) === null ? "free" : "held"))' "${lock}"`;
-  // git runs pre-rebase as the rebase starts, and pre-push before the push.
+  // The backlog lock, the main sync lock and the push lock, each probed from a process of its own.
+  const locks = [join(alice, LOCK_FILE), mainSyncLockPath(alice), join(alice, PUSH_LOCK_FILE)];
+  const kernelLock = new URL('../lib/kernel-lock.js', import.meta.url).href;
+  const probe =
+    `${JSON.stringify(process.execPath)} -e 'import("${kernelLock}").then((m) => console.log(process.argv.slice(1)` +
+    `.map((l) => (m.holderOf(l) === null ? "free" : "held")).join(" ")))' ${locks.map((l) => JSON.stringify(l)).join(' ')}`;
+  // git runs pre-push before each push and pre-rebase as the rebase starts; a fake git probes before the fetch.
   for (const hook of ['pre-rebase', 'pre-push']) {
     writeFileSync(join(alice, '.git', 'hooks', hook), `#!/bin/sh\necho "${hook} $(${probe})" >> "${seen}"\n`, {
       mode: 0o755,
     });
   }
+  const fetching = gitBefore('fetch', `echo "fetch $(${probe})" >> "${seen}"`);
   pushes(bob, { 'other.md': 'bob\n' });
   commits(alice, { [STORY]: 'alice\n' });
-  assert.deepEqual(await pushBacklog(alice), { pushed: true });
+  const res = await withEnv({ PATH: `${fetching}:${process.env.PATH}` }, () => pushIfAhead(alice));
+  assert.deepEqual(res, { pushed: true });
   assert.deepEqual(readFileSync(seen, 'utf8').split('\n').filter(Boolean), [
-    'pre-push free',
-    'pre-rebase held',
-    'pre-push free',
+    'pre-push free free held',
+    'fetch free free held',
+    'pre-rebase held held held',
+    'pre-push free free held',
   ]);
   assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'));
+  assert.deepEqual(
+    locks.map((l) => holderOf(l)),
+    [null, null, null],
+    'every lock is free after the push',
+  );
 });
 
 test("a push whose retry's rebase conflicts prints one warning that names the path, and the commit and edits stay", async () => {

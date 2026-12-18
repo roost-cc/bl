@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { awaitLock, FILE_LOCK_POLL_MS, LockWaitTimeout, waitingForLock } from './lock-wait.js';
+import { awaitLock, FILE_LOCK_POLL_MS, LockWaitTimeout, waitingForLock, withFileLock } from './lock-wait.js';
 import { holderOf, release, tryLock } from './kernel-lock.js';
 import { acquireLock, LOCK_FILE, withLock } from './lock.js';
 import { inBox, outsideBox } from './command-history.js';
@@ -248,6 +248,23 @@ test('awaitLock passes an error from take through and does not wait', async () =
     ),
     (e) => e === boom,
   );
+});
+
+test('withFileLock holds the lock until the promise of its function settles, gives the function its handle, and frees the lock when the promise rejects', async () => {
+  const lock = join(mkTempDir('bl-file-lock-'), 'lock', 'x.lock');
+  /** @type {{ holder: unknown, fd: unknown } | undefined} */
+  let during;
+  await assert.rejects(
+    withFileLock(lock, 'a test', async (handle) => {
+      await delay(20);
+      during = { holder: holderOf(lock), fd: handle.fd };
+      throw new Error('the work failed');
+    }),
+    { message: 'the work failed' },
+  );
+  assert.equal(during?.holder, process.pid, 'held while the promise is pending');
+  assert.equal(typeof during?.fd, 'number', 'the function gets the handle');
+  assert.equal(holderOf(lock), null, 'free once the promise rejected');
 });
 
 test('awaitLock awaits a timer by default, so the event loop runs while it waits', async () => {
