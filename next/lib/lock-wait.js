@@ -96,15 +96,17 @@ export async function awaitLock(name, take, { deadlineMs, announce, sleep = dela
 
 /**
  * Run `fn` under the lock file `lock` (`tryLock`; its directory is made when
- * missing), and release the lock when `fn` returns or throws. A caller that
+ * missing), and release the lock when `fn` returns or throws, or when the
+ * promise that it returns settles. A caller that
  * reads a shared file, changes it and writes it back runs those steps in
  * `fn`, so two callers in two processes never change it at the same time
- * (F-157 review 2). A wait for another holder prints one line on stderr and
+ * (F-157 review 2). A backlog push runs under the push lock in the same way
+ * (`pushIfAhead`, F-227 A1). A wait for another holder prints one line on stderr and
  * ends after `LOCK_WAIT_MS` with a `LockWaitTimeout`.
  * @template T
  * @param {string} lock  the lock file's path
  * @param {string} info  one line that says what the lock guards
- * @param {() => T} fn
+ * @param {() => T | Promise<T>} fn
  * @returns {Promise<T>}
  */
 export async function withFileLock(lock, info, fn) {
@@ -114,7 +116,7 @@ export async function withFileLock(lock, info, fn) {
     announce: warn,
   });
   try {
-    return fn();
+    return await fn();
   } finally {
     release(taken);
   }
