@@ -175,6 +175,12 @@ export const SEED_BASE_SCHEMA = Object.freeze({
   additionalProperties: false,
 });
 
+/** The JSON Schema of the part of bl's `package.json` that `blCommit` reads: `commit` of `SEED_BASE_SCHEMA`. */
+const MANIFEST_SCHEMA = Object.freeze({
+  type: 'object',
+  properties: { gitHead: SEED_BASE_SCHEMA.properties.commit },
+});
+
 /**
  * The bytes at `url`: a `file:` URL is read from the disk (`readLocal`), an `http:` or `https:` URL
  * with a plain GET. A failed read, a status other than 2xx and any other scheme are an error that
@@ -444,12 +450,18 @@ export function requireSeedBase(dir) {
 
 /**
  * The commit of the bl whose `package.json` is at `manifest`: its `gitHead`, which `npm run
- * reinstall` writes (F-226, contract 1), or undefined for a bl that runs from a checkout.
+ * reinstall` writes (F-226, contract 1), or undefined for a bl that runs from a checkout. A
+ * `gitHead` that `commit` of `SEED_BASE_SCHEMA` refuses is an error, so a command never writes a
+ * `.seed-base/seed.yaml` that the next `readSeedBase` refuses.
  * @param {URL|string} manifest
  * @returns {string|undefined}
  */
 export function blCommit(manifest) {
-  return JSON.parse(readFileSync(new URL(manifest), 'utf8')).gitHead;
+  const url = new URL(manifest);
+  const { gitHead } = JSON.parse(readFileSync(url, 'utf8'));
+  const faults = checkValue(MANIFEST_SCHEMA, gitHead === undefined ? {} : { gitHead });
+  if (faults.length > 0) throw new Error(faults.map((fault) => lineOf({ ...fault, file: url.href })).join('; '));
+  return gitHead;
 }
 
 /**

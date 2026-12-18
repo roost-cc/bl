@@ -165,6 +165,20 @@ test('.seed-base/seed.yaml holds the seed as given, and the commit when bl has a
   }
 });
 
+test('a gitHead that .seed-base/seed.yaml cannot record (empty, a number, an array) is an error: exit 1, nothing written', async () => {
+  const { base, registry } = setup();
+  for (const [index, gitHead] of ['', 42, ['x']].entries()) {
+    const manifest = pathToFileURL(join(base, `bad-${index}.json`));
+    writeFileSync(manifest, JSON.stringify({ name: 'bl', gitHead }));
+    const dir = join(base, `backlog-${index}`);
+    mkdirSync(dir);
+    const { code, stderr, records } = await run(['small', dir], registry, manifest);
+    assert.deepEqual([code, records], [1, []], JSON.stringify(gitHead));
+    assert.match(stderr, new RegExp(`^bl-init: ${RegExp.escape(manifest.href)}: /gitHead: \\w+: [^\\n]+\\n$`));
+    assert.deepEqual(readdirSync(dir), [], JSON.stringify(gitHead));
+  }
+});
+
 test('without .seed-base/seed.yaml, a second run finishes the copy of .seed-base/', async () => {
   const { base, registry } = setup();
   const dir = join(base, 'backlog');

@@ -498,6 +498,11 @@ test('each error of contract 8 prints one line, exits 1 and writes nothing', asy
       error: (dir) => new RegExp(`^\\.seed-base/\\.gitignore in ${RegExp.escape(dir)} is not a seed path: `),
     },
     {
+      name: 'a gitHead of bl that .seed-base/seed.yaml cannot record',
+      breaks: ({ base }) => writeFileSync(join(base, 'installed.json'), JSON.stringify({ name: 'bl', gitHead: 42 })),
+      error: () => /installed\.json: \/gitHead: type: /,
+    },
+    {
       name: 'a seed that the registry does not name',
       breaks: ({ dir }) => {
         unlinkSync(join(dir, SEED_BASE, 'seed.yaml'));
