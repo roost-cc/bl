@@ -295,12 +295,13 @@ test('on a seed backlog, bl-next inbox lists gated items and the bl-owned tasks 
     return stdout;
   };
   for (const title of ['s1', 's2', 's3']) await bl('new', 'story', '--title', title, '--points', '1');
-  /** @type {Array<[string, string]>} each task's unit and owner, T-1 to T-5 */
+  /** @type {Array<[string, string]>} each task's unit and owner, T-1 to T-6 */
   const tasks = [
     ['S-1', 'bl'],
     ['S-1', 'bl'],
     ['S-2', 'bl'],
     ['S-1', 'operator'],
+    ['S-1', 'bl'],
     ['S-1', 'bl'],
   ];
   const body = join(home, 'task.md');
@@ -323,6 +324,8 @@ test('on a seed backlog, bl-next inbox lists gated items and the bl-owned tasks 
   setState('S-3', gated);
   setState('T-2', { status: 'done' });
   setState('T-5', { run: 'active: run_task', host: hostname() });
+  // A process on another host runs T-6, so its read run state stays `active: run_task`.
+  setState('T-6', { run: 'active: run_task', host: 'another-host' });
 
   const rows = (await bl('inbox'))
     .trim()
@@ -340,6 +343,6 @@ test('on a seed backlog, bl-next inbox lists gated items and the bl-owned tasks 
   });
   assert.match(
     await bl('state', 'S-1'),
-    /\n {2}gate fails: children\("task"\)\.all\(c, c\.closed\) \(T-1, T-4, T-5\)\n/,
+    /\n {2}gate fails: children\("task"\)\.all\(c, c\.closed\) \(T-1, T-4, T-5, T-6\)\n/,
   );
 });
