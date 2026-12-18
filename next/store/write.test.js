@@ -14,6 +14,7 @@ import {
   git,
   gitBefore,
   gitUnknownUpdate,
+  holdPushes,
   initRepo,
   pushedToOrigin,
   REAL_GIT,
@@ -328,20 +329,15 @@ test('a store write returns before its push ends, prints nothing, and bl-push th
   const ctx = backlog();
   const { origin } = withOrigin(ctx.backlogDir);
   const before = head(ctx);
-  // origin's pre-receive hook waits until the test lets it go on.
-  const go = join(mkdtempSync(join(tmpdir(), 'bl-hook-')), 'go');
-  writeFileSync(
-    join(origin, 'hooks', 'pre-receive'),
-    `#!/bin/sh\nwhile [ ! -e ${JSON.stringify(go)} ]; do sleep 0.05; done\n`,
-    { mode: 0o755 },
-  );
+  const hold = holdPushes(origin);
   const { chunks } = await stderrOfAsync(() =>
     storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
   );
+  assert.equal(hold.timedOut(), false, 'the write did not wait for its push');
   assert.deepEqual(changedIn(ctx, 'HEAD'), [S1]);
   assert.deepEqual(chunks, []);
   assert.equal(git(origin, 'rev-parse', 'main'), before, 'the push has not ended');
-  writeFileSync(go, '');
+  hold.release();
   assert.equal(await pushedToOrigin(ctx.backlogDir), head(ctx));
 });
 

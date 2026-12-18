@@ -13,7 +13,7 @@ import { itemDir, listItems } from '../../store/items.js';
 import { pushBacklog } from '../../store/sync.js';
 import { createItems } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
-import { commitFile, git, gitBefore, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
+import { commitFile, git, gitBefore, holdPushes, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
 import { stderrOfAsync } from '../../test/helpers/streams.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { blNextOn, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -132,20 +132,13 @@ test('bl-next sync --commit formats the changed Markdown, commits only the named
 test('bl-next sync --commit returns before its push ends, and bl-push then pushes the commit (F-227 L3)', async () => {
   const { ctx, ids, origin } = await backlog();
   const before = head(origin, 'main');
-  // origin's pre-receive hook waits until the test lets it go on.
-  const go = join(mkTempDir('sync-hook-'), 'go');
-  writeFileSync(
-    join(origin, 'hooks', 'pre-receive'),
-    `#!/bin/sh\nwhile [ ! -e ${JSON.stringify(go)} ]; do sleep 0.05; done\n`,
-    {
-      mode: 0o755,
-    },
-  );
+  const hold = holdPushes(origin);
   edit(ctx, documentOf(ctx, ids[0]));
   const { result } = await run(ctx, 'sync', '--commit', '-m', 'm', '--item', ids[0]);
+  assert.equal(hold.timedOut(), false, 'sync --commit did not wait for its push');
   assert.equal(result.commit, head(ctx.backlogDir));
   assert.equal(head(origin, 'main'), before, 'the push has not ended');
-  writeFileSync(go, '');
+  hold.release();
   assert.equal(await pushedToOrigin(ctx.backlogDir), result.commit);
 });
 

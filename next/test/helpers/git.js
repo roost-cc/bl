@@ -9,7 +9,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mkTempDir } from './tempdir.js';
 import { waitUntil } from './wait-until.js';
@@ -114,6 +114,27 @@ export async function pushedToOrigin(dir) {
     const head = git(dir, 'rev-parse', 'refs/heads/main');
     return git(dir, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0] === head ? head : undefined;
   }, `origin's main at the main of ${dir}`);
+}
+
+/**
+ * Make each push to the bare repo `origin` wait in its `pre-receive` hook until
+ * the test calls `release()`. The hook waits at most about 10 s: then it writes
+ * a marker, refuses the push and ends, so a command that waits for its push
+ * returns, and `timedOut()` says so, instead of the test hanging.
+ * @param {string} origin
+ * @returns {{ release: () => void, timedOut: () => boolean }}
+ */
+export function holdPushes(origin) {
+  const tmp = mkTempDir('bl-hold-');
+  const go = JSON.stringify(join(tmp, 'go'));
+  const late = join(tmp, 'timed-out');
+  writeFileSync(
+    join(origin, 'hooks', 'pre-receive'),
+    `#!/bin/sh\ni=0\nwhile [ ! -e ${go} ]; do\n  i=$((i + 1))\n` +
+      `  if [ $i -gt 200 ]; then : > ${JSON.stringify(late)}; exit 1; fi\n  sleep 0.05\ndone\n`,
+    { mode: 0o755 },
+  );
+  return { release: () => writeFileSync(join(tmp, 'go'), ''), timedOut: () => existsSync(late) };
 }
 
 /** The path of the real `git`, for a fake `git` first on `PATH` to run. */
