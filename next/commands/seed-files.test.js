@@ -139,7 +139,7 @@ test('readSeedBase gives the checked seed.yaml and every other file of .seed-bas
   assert.deepEqual(read.files, files);
 });
 
-test('readSeedBase fails on a missing seed.yaml, a faulty one, and an entry that is not a regular file', async () => {
+test('readSeedBase fails on a missing seed.yaml, a faulty one, an entry that is not a regular file, and a path that a seed cannot list', async () => {
   const dir = mkTempDir('bl-seed-base-');
   await assert.rejects(readSeedBase(dir), { message: `${dir} has no .seed-base/seed.yaml: run bl-init first` });
   writeSeedBase(dir, asFiles({ a: 'a\n' }), { seed: 'roost' });
@@ -154,6 +154,15 @@ test('readSeedBase fails on a missing seed.yaml, a faulty one, and an entry that
   writeFileSync(record, 'seed: roost\n');
   symlinkSync('a', join(dir, SEED_BASE, 'link'));
   await assert.rejects(readSeedBase(dir), { message: `.seed-base/link in ${dir} is not a regular file` });
+  unlinkSync(join(dir, SEED_BASE, 'link'));
+  for (const path of ['.gitignore', '.seed-base/x']) {
+    mkdirSync(join(dir, SEED_BASE, '.seed-base'), { recursive: true });
+    writeFileSync(join(dir, SEED_BASE, path), 'x\n');
+    await assert.rejects(readSeedBase(dir), {
+      message: new RegExp(`^\\.seed-base/${RegExp.escape(path)} in .* is not a seed path: `),
+    });
+    unlinkSync(join(dir, SEED_BASE, path));
+  }
 });
 
 test('writeSeedBase records the commit when it is given, and makes no file outside .seed-base/ but .bl/tmp', () => {

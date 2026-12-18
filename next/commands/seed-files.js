@@ -88,6 +88,16 @@ export function backlogPath(seedPath) {
   return seedPath === SEED_IGNORE ? IGNORE : seedPath;
 }
 
+/**
+ * The rule of one seed path, a listed file of `seed.yaml` and a file of `.seed-base/`: the one
+ * relative path rule, which an item type's `dir` uses too, and none of the paths that a seed
+ * cannot list.
+ */
+const SEED_PATH = Object.freeze({
+  ...ITEMS_SCHEMA.$defs.RelativePath,
+  not: { anyOf: [{ enum: [SEED_FILE, IGNORE] }, { pattern: `^${RegExp.escape(SEED_BASE)}(/|$)` }] },
+});
+
 /** The JSON Schema of a seed's `seed.yaml` (F-194, Decision A1). */
 export const SEED_SCHEMA = Object.freeze({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -105,11 +115,7 @@ export const SEED_SCHEMA = Object.freeze({
       type: 'array',
       minItems: 1,
       uniqueItems: true,
-      // The one relative path rule, which an item type's `dir` uses too.
-      items: {
-        ...ITEMS_SCHEMA.$defs.RelativePath,
-        not: { anyOf: [{ enum: [SEED_FILE, IGNORE] }, { pattern: `^${RegExp.escape(SEED_BASE)}(/|$)` }] },
-      },
+      items: SEED_PATH,
     },
     base: { type: 'string', minLength: 1 },
   },
@@ -437,8 +443,9 @@ export async function withSeedBaseLock(dir, fn) {
 /**
  * The seed that `<dir>/.seed-base/` holds (F-226, contracts 2 and 3): its `seed.yaml`, checked
  * against `SEED_BASE_SCHEMA`, and every other file under its seed path. No `seed.yaml`, a faulty
- * one, a `.seed-base` that is a symlink, and an entry that is not a regular file or a directory
- * are each an error. Each file must resolve inside `.seed-base/` (`readUrl`).
+ * one, a `.seed-base` that is a symlink, an entry that is not a regular file or a directory, and a
+ * file whose path a seed cannot list (`SEED_PATH`), such as `.gitignore`, are each an error. Each
+ * file must resolve inside `.seed-base/` (`readUrl`).
  * @param {string} dir
  * @returns {Promise<{ record: { seed: string, commit?: string }, files: Map<string, Buffer> }>}
  */
@@ -454,6 +461,10 @@ export async function readSeedBase(dir) {
     const path = relative(root, join(entry.parentPath, entry.name)).split(sep).join('/');
     if (entry.isDirectory() || path === SEED_FILE) continue;
     if (!entry.isFile()) throw new Error(`${SEED_BASE}/${path} in ${dir} is not a regular file`);
+    const faults = checkValue(SEED_PATH, path);
+    if (faults.length > 0) {
+      throw new Error(`${SEED_BASE}/${path} in ${dir} is not a seed path: ${faults.map((f) => f.message).join('; ')}`);
+    }
     files.set(path, await readUrl(url(path), root));
   }
   return { record, files };
