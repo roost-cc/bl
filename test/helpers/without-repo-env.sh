@@ -34,6 +34,14 @@
 # SIGINT and SIGQUIT, and `env --default-signal=INT,QUIT` gives them back;
 # `<&0` keeps its stdin, which bash would set to /dev/null.
 #
+# A process of the suite can outlive "$@": a detached child of a test, or a
+# file process of a `node --test` that crashed, which still writes its
+# coverage. Such a writer makes the directory again after an `rm -rf`, and the
+# directory then stays in /tmp (about 1 GB a run). So the EXIT trap first
+# waits, for at most 10 s, until no process has this TMPDIR in its
+# environment (Linux /proc). The wrapper's own /proc environ is the one it was
+# started with, which does not hold it.
+#
 # Requires GNU env (coreutils 8.31 or later) for --default-signal. BSD and
 # macOS env lack it, so there every suite fails at once; install coreutils
 # and put its env first on PATH.
@@ -62,7 +70,17 @@ export TMPDIR
 export BL_CEILING_DIRECTORIES="$TMPDIR"
 child=
 pending=()
-trap 'rm -rf -- "$TMPDIR"' EXIT
+# remove_tmpdir: wait until no process of the suite is left, then remove TMPDIR.
+# grep runs without TMPDIR, so it does not find itself.
+remove_tmpdir() {
+  local i
+  for ((i = 0; i < 100; i++)); do
+    env -u TMPDIR grep -qszxF "TMPDIR=$TMPDIR" /proc/[0-9]*/environ || break
+    sleep 0.1
+  done
+  rm -rf -- "$TMPDIR"
+}
+trap remove_tmpdir EXIT
 # stop SIG STATUS: send SIG to the child, wait for it, and exit with STATUS.
 # Before `child` is set, only record the signal: the child may already run,
 # and the line after `child=$!` stops it.
