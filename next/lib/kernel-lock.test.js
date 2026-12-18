@@ -1,7 +1,7 @@
 // Carried from `test/unit/kernel-lock.test.js` (F-135 D4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, linkSync, openSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fsExt from 'fs-ext';
 import { spawnSyncFiles } from './child-stdio.js';
@@ -26,6 +26,26 @@ test('tryLock takes a free lock, writes its PID after it, and release frees it b
   release(got.taken);
   assert.equal(holderOf(path), null, 'free after release');
   assert.equal(existsSync(path), true, 'the lock file stays (D3)');
+});
+
+test('tryLock refuses a lock file that is a symlink, a dangling symlink or a file with two links, and changes no file (F-226, R1-17)', () => {
+  const dir = mkTempDir('bl-kernel-lock-');
+  const notes = join(dir, 'notes.md');
+  writeFileSync(notes, "the shop's notes\n");
+  symlinkSync(notes, join(dir, 'soft.lock'));
+  symlinkSync(join(dir, 'gone.md'), join(dir, 'dangling.lock'));
+  linkSync(notes, join(dir, 'hard.lock'));
+  const cases = [
+    ['soft.lock', /is a symlink: bl locks only a regular file with one link$/],
+    ['dangling.lock', /is a symlink: bl locks only a regular file with one link$/],
+    ['hard.lock', /is not a regular file with one link: bl locks only such a file$/],
+  ];
+  for (const [name, message] of cases) {
+    assert.throws(() => tryLock(join(dir, name)), { message }, name);
+    assert.equal(holds(join(dir, name)), false, name);
+  }
+  assert.equal(readFileSync(notes, 'utf8'), "the shop's notes\n");
+  assert.equal(existsSync(join(dir, 'gone.md')), false);
 });
 
 test('tryLock writes only the PID and the time when it has no info line', () => {

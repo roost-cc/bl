@@ -93,9 +93,37 @@ function fileOf(path) {
 }
 
 /**
+ * Open the lock file `key` to read and write, created when missing. A symlink
+ * at `key` (also a dangling one: O_NOFOLLOW creates nothing at its target), and
+ * an open file that is not a regular file or has more than one link, is an
+ * error: the holder truncates the file it locks (D4), so a lock must never
+ * reach another file. The check is on the open descriptor, so a swap after it
+ * reaches nothing.
+ *
+ * @param {string} key  the lock's absolute path
+ * @returns {number} the open descriptor
+ */
+function openLockFile(key) {
+  let fd;
+  try {
+    fd = openSync(key, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o644);
+  } catch (e) {
+    if (e.code !== 'ELOOP') throw e;
+    throw new Error(`${key} is a symlink: bl locks only a regular file with one link`, { cause: e });
+  }
+  const open = fstatSync(fd);
+  if (!open.isFile() || open.nlink !== 1) {
+    closeSync(fd);
+    throw new Error(`${key} is not a regular file with one link: bl locks only such a file`);
+  }
+  return fd;
+}
+
+/**
  * One try-lock on `path`, created if missing and never truncated before the
- * lock is taken. Taken: truncate, write `${pid}\n${iso}\n` and `info` as one
- * more line when given (D4), and return `{ taken: handle }`. Held by another
+ * lock is taken, which must be a regular file with one link (`openLockFile`).
+ * Taken: truncate, write `${pid}\n${iso}\n` and `info` as one more line when
+ * given (D4), and return `{ taken: handle }`. Held by another
  * descriptor: close ours and return `{ holder: pid | 'unknown' }`. A path this
  * process holds: the same handle, one depth deeper (re-entrant). The return
  * shape is the one `awaitLock`'s `take()` expects (`lock-wait.js`).
@@ -111,7 +139,7 @@ export function tryLock(path, info) {
     mine.depth += 1;
     return { taken: mine.handle };
   }
-  const fd = openSync(key, constants.O_RDWR | constants.O_CREAT, 0o644);
+  const fd = openLockFile(key);
   let taken;
   try {
     taken = takeExclusive(fd);

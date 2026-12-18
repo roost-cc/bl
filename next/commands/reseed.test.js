@@ -503,6 +503,14 @@ test('each error of contract 8 prints one line, exits 1 and writes nothing', asy
       error: () => /installed\.json: \/gitHead: type: /,
     },
     {
+      name: 'a lock file of .seed-base/ that is a symlink to a file of the shop',
+      breaks: ({ dir }) => {
+        unlinkSync(join(dir, '.bl', 'lock', 'seed-base.lock'));
+        symlinkSync(join(dir, 'shop-file.md'), join(dir, '.bl', 'lock', 'seed-base.lock'));
+      },
+      error: () => /seed-base\.lock is a symlink: bl locks only a regular file with one link$/,
+    },
+    {
       name: 'a seed that the registry does not name',
       breaks: ({ dir }) => {
         unlinkSync(join(dir, SEED_BASE, 'seed.yaml'));
