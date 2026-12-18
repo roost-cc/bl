@@ -2,17 +2,17 @@
 // status timeline, over a backlog repo that store writes and plain git commits build.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
-import { DatabaseSync } from 'node:sqlite';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { findOnPath } from '../lib/child.js';
 import { recorded, recordingFor, withRecorder } from '../lib/command-history.js';
+import { cacheFile, raiseVersion, withConnection } from '../test/helpers/commit-cache.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
+import { gitCalls } from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { CACHE_FILE, VERSION } from './commit-cache.js';
+import { VERSION } from './commit-cache.js';
 import { historyLineFaults, itemCommands, itemHistory, itemLogs, readHistory, statusTimeline } from './history.js';
 import { existingItem } from './items.js';
 import { storeWrite } from './write.js';
@@ -36,41 +36,20 @@ const historyTwice = (ctx, list) => {
 const itemCommits = (ctx, list) => new Map([...historyTwice(ctx, list)].map(([id, { commits }]) => [id, commits]));
 
 /**
- * A `git` on the PATH that writes the arguments of each git child to a file, one line for each,
- * and runs the real git. `run(fn)` runs `fn` with it, and `calls()` gives the lines since the
- * last call.
+ * Watch the git children through `gitCalls` until the test `t` ends: `run(fn)` gives the value
+ * of `fn` and the arguments of each git child that `fn` started.
  */
-function loggingGit() {
-  const real = findOnPath('git', process.env.PATH);
-  assert.ok(real, 'git is on the PATH');
-  const bin = mkTempDir('bl-logging-git-');
-  const file = join(bin, 'calls');
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${file}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
-  return {
-    run: (/** @type {() => any} */ fn) => withEnv({ PATH: `${bin}:${process.env.PATH}` }, fn),
-    calls: () => {
-      const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
-      rmSync(file, { force: true });
-      return text.split('\n').filter((line) => line !== '');
-    },
+function gitRuns(t, ctx) {
+  const calls = gitCalls(t, ctx);
+  return (/** @type {() => any} */ fn) => {
+    calls();
+    const value = fn();
+    return { value, args: calls().map(({ args }) => args) };
   };
 }
 
-/** The subcommand of each line of `loggingGit`'s `calls()`. */
-const subcommands = (/** @type {string[]} */ calls) => calls.map((line) => line.split(' ')[0]);
-
-/** The path of the commit cache of `ctx`. */
-const cacheFile = (ctx) => join(ctx.backlogDir, CACHE_FILE);
-
-/** Run `use` on a connection to the commit cache of `ctx`, as another process has one. */
-function withConnection(ctx, /** @type {(db: DatabaseSync) => any} */ use) {
-  const db = new DatabaseSync(cacheFile(ctx));
-  try {
-    return use(db);
-  } finally {
-    db.close();
-  }
-}
+/** The subcommand of each git child of `gitRuns`. */
+const subcommands = (/** @type {string[][]} */ args) => args.map(([subcommand]) => subcommand);
 
 /** The commit that the commit cache of `ctx` holds every commit up to. */
 const keptIn = (ctx) => withConnection(ctx, (db) => db.prepare('SELECT sha FROM kept').get()?.sha);
@@ -624,7 +603,7 @@ test('itemCommits of no items runs no git and gives an empty map', () => {
   assert.deepEqual(itemCommits(ctx, []), new Map());
 });
 
-test('itemHistory gives git log no path, and lists a commit that moves a file out of an item directory for that item (S-2110); a read of three items after a read of one runs no git log', async () => {
+test('itemHistory gives git log no path, and lists a commit that moves a file out of an item directory for that item (S-2110); a read of three items after a read of one runs no git log', async (t) => {
   const ctx = engineBacklog();
   await createItems(ctx, [
     { type: 'story', state: { status: 'draft', run: 'idle' } },
@@ -640,14 +619,14 @@ test('itemHistory gives git log no path, and lists a commit that moves a file ou
   git(ctx.backlogDir, 'commit', '-q', '-m', 'docs: a note');
   git(ctx.backlogDir, 'mv', `${s1.path}/notes.txt`, 'notes.txt');
   git(ctx.backlogDir, 'commit', '-q', '-m', 'docs: the note moves out');
-  const logging = loggingGit();
-  const one = logging.run(() => itemHistory(ctx, [s1]));
-  const logs = logging.calls().filter((line) => line.startsWith('log '));
+  const run = gitRuns(t, ctx);
+  const { value: one, args } = run(() => itemHistory(ctx, [s1]));
+  const logs = args.filter(([subcommand]) => subcommand === 'log');
   assert.equal(logs.length, 1);
-  assert.ok(logs[0].endsWith(` ${headIn(ctx)} --`), 'the commit that is read, and no path after --');
+  assert.deepEqual(logs[0].slice(-2), [headIn(ctx), '--'], 'the commit that is read, and no path after --');
   // The first read put the commits of every item in the commit cache, not only those of S-1.
-  const three = logging.run(() => itemHistory(ctx, items(ctx, ['S-1', 'S-2', 'T-1'])));
-  assert.deepEqual(subcommands(logging.calls()), ['rev-parse', 'cat-file']);
+  const { value: three, args: again } = run(() => itemHistory(ctx, items(ctx, ['S-1', 'S-2', 'T-1'])));
+  assert.deepEqual(subcommands(again), ['rev-parse', 'cat-file']);
   for (const found of [one, three]) {
     assert.deepEqual(
       found.get('S-1')?.commits.map(({ subject }) => subject),
@@ -685,30 +664,28 @@ const THREE = [['draft', 'in_review'], ['draft'], ['draft', 'done']];
 /** `itemHistory` of the three items of `ctx`. */
 const readThree = (ctx) => itemHistory(ctx, items(ctx, ['S-1', 'S-2', 'T-1']));
 
-test('itemHistory starts one git log and one git cat-file --batch for three items with an empty commit cache, and no git log when the cache holds the commit that is read', async () => {
+test('itemHistory starts one git log and one git cat-file --batch for three items with an empty commit cache, and no git log when the cache holds the commit that is read', async (t) => {
   const ctx = await threeItems();
-  const logging = loggingGit();
-  const cold = logging.run(() => readThree(ctx));
-  assert.deepEqual(subcommands(logging.calls()), ['rev-parse', 'log', 'cat-file']);
+  const run = gitRuns(t, ctx);
+  const { value: cold, args } = run(() => readThree(ctx));
+  assert.deepEqual(subcommands(args), ['rev-parse', 'log', 'cat-file']);
   assert.equal(keptIn(ctx), headIn(ctx));
-  const warm = logging.run(() => readThree(ctx));
-  assert.deepEqual(subcommands(logging.calls()), ['rev-parse', 'cat-file']);
+  const { value: warm, args: again } = run(() => readThree(ctx));
+  assert.deepEqual(subcommands(again), ['rev-parse', 'cat-file']);
   assert.deepEqual(statuses(cold), THREE);
   assert.deepEqual(warm, cold);
 });
 
-test('after new commits, git log lists only the commits after the one that the commit cache holds, and an item that is created after it gets its commits', async () => {
+test('after new commits, git log lists only the commits after the one that the commit cache holds, and an item that is created after it gets its commits', async (t) => {
   const ctx = await threeItems();
   readThree(ctx);
   const before = headIn(ctx);
   await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
   await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
-  const logging = loggingGit();
   const all = () => itemHistory(ctx, items(ctx, ['S-1', 'S-2', 'T-1', 'S-3']));
-  const extended = logging.run(all);
-  const calls = logging.calls();
-  assert.deepEqual(subcommands(calls), ['rev-parse', 'merge-base', 'log', 'cat-file']);
-  assert.ok(calls[2].endsWith(` ${before}..${headIn(ctx)} --`), calls[2]);
+  const { value: extended, args } = gitRuns(t, ctx)(all);
+  assert.deepEqual(subcommands(args), ['rev-parse', 'merge-base', 'log', 'cat-file']);
+  assert.deepEqual(args[2].slice(-2), [`${before}..${headIn(ctx)}`, '--']);
   assert.deepEqual(statuses(extended), [
     ['draft', 'in_review'],
     ['draft', 'refined'],
@@ -724,18 +701,17 @@ test('after new commits, git log lists only the commits after the one that the c
   assert.deepEqual(all(), extended);
 });
 
-test('a commit cache whose kept commit is not in the history of HEAD, or that git does not have, is emptied and built again from every commit', async () => {
+test('a commit cache whose kept commit is not in the history of HEAD, or that git does not have, is emptied and built again from every commit', async (t) => {
   const ctx = await threeItems();
   readThree(ctx);
   const old = keptIn(ctx);
   // A rewritten history: the newest commit gets a new id.
   git(ctx.backlogDir, 'commit', '-q', '--amend', '-m', 'chore: refine, rewritten');
+  const run = gitRuns(t, ctx);
   const rewritten = () => {
-    const logging = loggingGit();
-    const history = logging.run(() => readThree(ctx));
-    const calls = logging.calls();
-    assert.deepEqual(subcommands(calls), ['rev-parse', 'merge-base', 'log', 'cat-file']);
-    assert.ok(calls[2].endsWith(` ${headIn(ctx)} --`), 'git log lists every commit');
+    const { value: history, args } = run(() => readThree(ctx));
+    assert.deepEqual(subcommands(args), ['rev-parse', 'merge-base', 'log', 'cat-file']);
+    assert.deepEqual(args[2].slice(-2), [headIn(ctx), '--'], 'git log lists every commit');
     assert.deepEqual(statuses(history), THREE);
     assert.deepEqual(
       history.get('S-1')?.commits.map(({ subject }) => subject),
@@ -757,7 +733,7 @@ test('a commit cache whose kept commit is not in the history of HEAD, or that gi
 test('a commit cache of a higher schema version fails the read: the error names the file and both versions and says how to update bl, and the file stays as it is', async () => {
   const ctx = await threeItems();
   readThree(ctx);
-  withConnection(ctx, (db) => db.exec(`PRAGMA user_version = ${VERSION + 1}`));
+  raiseVersion(ctx);
   const bytes = readFileSync(cacheFile(ctx));
   assert.throws(
     () => readThree(ctx),
@@ -793,7 +769,7 @@ test('a commit cache file that is not a database is removed and built again', as
   assert.equal(keptIn(ctx), headIn(ctx));
 });
 
-test('a commit cache that another process is writing: the read does not wait, gives the right commits and leaves the cache as it is', async () => {
+test('a commit cache that another process is writing: the read does not wait, gives the right commits and leaves the cache as it is', async (t) => {
   const ctx = await threeItems();
   readThree(ctx);
   const before = keptIn(ctx);
@@ -811,11 +787,10 @@ test('a commit cache that another process is writing: the read does not wait, gi
     assert.equal(keptIn(ctx), before);
     // The other process is at the end of its write: this read gets nothing from the cache.
     other.exec('BEGIN EXCLUSIVE');
-    const logging = loggingGit();
-    assert.deepEqual(statuses(logging.run(() => readThree(ctx))), want);
-    const calls = logging.calls();
-    assert.deepEqual(subcommands(calls), ['rev-parse', 'log', 'cat-file']);
-    assert.ok(calls[1].endsWith(` ${headIn(ctx)} --`), 'git log lists every commit');
+    const { value, args } = gitRuns(t, ctx)(() => readThree(ctx));
+    assert.deepEqual(statuses(value), want);
+    assert.deepEqual(subcommands(args), ['rev-parse', 'log', 'cat-file']);
+    assert.deepEqual(args[1].slice(-2), [headIn(ctx), '--'], 'git log lists every commit');
     other.exec('ROLLBACK');
   });
   assert.equal(keptIn(ctx), before);

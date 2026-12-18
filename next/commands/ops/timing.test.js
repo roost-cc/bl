@@ -8,11 +8,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'fs';
-import { DatabaseSync } from 'node:sqlite';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
-import { CACHE_FILE, VERSION } from '../../store/commit-cache.js';
+import { VERSION } from '../../store/commit-cache.js';
 import { storeWrite } from '../../store/write.js';
+import { cacheFile, raiseVersion } from '../../test/helpers/commit-cache.js';
 import { gitChildren, typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
@@ -183,10 +183,8 @@ test('bl-next timing with a commit cache of a higher schema version prints the e
   const ctx = utopBacklog({ commands: FILES['config/commands.yaml'] });
   await createItems(ctx, [{ type: 'story', state: DRAFT }]);
   assert.equal((await timing(ctx, ['--type', 'story'])).length, 1);
-  const file = join(ctx.backlogDir, CACHE_FILE);
-  const db = new DatabaseSync(file);
-  db.exec(`PRAGMA user_version = ${VERSION + 1}`);
-  db.close();
+  const file = cacheFile(ctx);
+  raiseVersion(ctx);
   const bytes = readFileSync(file);
   const { status, stdout, stderr } = await blNext(ctx, ['timing', '--type', 'story']);
   assert.equal(
