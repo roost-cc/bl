@@ -1,7 +1,8 @@
 ## Why
 
-The old cache must go once. It is not code, because it happens once.
+The old cache on the build host must go once. It is not code, because it happens once, and only
+the operator can reach that host.
 
 ## Task List
 
-- [ ] `rm -rf /tmp/utop-cache`
+- [ ] Delete the old cache on the build host

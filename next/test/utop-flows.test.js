@@ -442,6 +442,9 @@ test('scenario 7: the triage session makes a story and a task with bl new, and b
   );
   assert.equal(await s.state('S-2'), 'S-2: draft, idle\n');
   assert.equal(await s.state('T-1'), 'T-1: refined, idle\n');
+  // An operator task's items are plain labels: the operator does the work and ticks it.
+  assert.equal(JSON.parse(await s.itemText('T-1', 'attributes.json')).owner, 'operator');
+  assert.match(await s.itemText('T-1', 'index.md'), /## Task List\n\n- \[ \] Delete the old cache on the build host\n/);
   for (const id of ['S-2', 'T-1']) {
     const [created] = await s.logEntries(id);
     assert.deepEqual([created.by, created.box], ['S-1', 'triage_resolution'], id);
