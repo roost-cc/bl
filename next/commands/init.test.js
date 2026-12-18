@@ -25,7 +25,17 @@ import { parse } from 'yaml';
 import { checkValue } from '../config/check.js';
 import { _hooks } from '../lib/atomic-write.js';
 import { initRepo } from '../test/helpers/git.js';
-import { modeOf, runProgram, serve, tree as treeOf, writeSeed, writtenBy } from '../test/helpers/seed-fixture.js';
+import {
+  backlogTree as tree,
+  GIT_HEAD,
+  manifest,
+  modeOf,
+  runProgram,
+  serve,
+  tree as treeOf,
+  writeSeed,
+  writtenBy,
+} from '../test/helpers/seed-fixture.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { INIT_RECORD_SCHEMA, init } from './init.js';
@@ -49,9 +59,6 @@ const COPIED = Object.fromEntries(Object.entries(SMALL).map(([path, text]) => [b
 /** `COPIED`'s paths in sorted order. */
 const SORTED = ['.gitignore', 'backlog.yaml', 'config/.hidden', 'config/a/z.md', 'config/b.yaml'];
 
-/** The commit in the manifest of `setup`'s installed bl. */
-const GIT_HEAD = '0123456789abcdef0123456789abcdef01234567';
-
 /**
  * A temp directory that git's search for a repository does not leave, with a seed root that
  * holds the seeds `small` and `other` and a registry `seeds.yaml` that names them, and two
@@ -66,13 +73,10 @@ function setup() {
   writeSeed(join(seedRoot, 'other'), { x: 'x\n' });
   const registry = pathToFileURL(join(seedRoot, 'seeds.yaml'));
   writeFileSync(registry, 'small: small/\nother: other\n');
-  writeFileSync(join(base, 'checkout.json'), JSON.stringify({ name: 'bl' }));
-  writeFileSync(join(base, 'installed.json'), JSON.stringify({ name: 'bl', gitHead: GIT_HEAD }));
+  manifest(join(base, 'checkout.json'));
+  manifest(join(base, 'installed.json'), GIT_HEAD);
   return { base, seedRoot, registry };
 }
-
-/** The files of a backlog that `bl-init` wrote, without `.bl/` and `.seed-base/`. */
-const tree = (/** @type {string} */ dir) => treeOf(dir, ['.bl', SEED_BASE]);
 
 /**
  * Run `init(argv)` in this process (`runProgram`).
@@ -402,6 +406,15 @@ test("a seed with a base copies the base's files and its own, its own file wins 
   assert.deepEqual(tree(top), expected);
   assert.equal(existsSync(join(top, 'seed.yaml')), false);
   assert.ok(existsSync(join(seedRoot, 'top', 'seed.yaml')));
+  // .seed-base/ holds the chain under its seed paths (gitignore, not .gitignore): the files that
+  // only the farthest base has, and at each path that two seeds list, the nearer seed's file.
+  const seedBase = join(top, SEED_BASE);
+  const saved = { ...SMALL, 'backlog.yaml': 'language: de\n', 'config/b.yaml': 'b: 3\n', 'mid.md': 'top\n' };
+  assert.deepEqual(
+    treeOf(seedBase),
+    [...Object.entries(saved), ['seed.yaml', 'seed: top\n']].sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
+  for (const [path] of treeOf(seedBase)) assert.equal(modeOf(join(seedBase, path)), 0o444, path);
 });
 
 test('bl-init takes a file: URL and an http: URL of a seed whose base is relative, with and without a final /, and copies the same files as by name', async (t) => {
