@@ -380,8 +380,8 @@ export async function runFlow(
         // outcome, a commit or a signal before them is not lost (D3). It and the check after the
         // wake read a checkout that no rebase changes meanwhile, such as the one of this process's
         // own detached push (`onSettledCheckout`, F-227 L3).
-        const open = () =>
-          onSettledCheckout(ctx.backlogDir, async () => {
+        const open = async () =>
+          await onSettledCheckout(ctx.backlogDir, async () => {
             const stored = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
             if (stored.run !== run) return true;
             // A closed item wakes the process, and the new invocation ends it (D-768).
@@ -598,7 +598,7 @@ async function invoke(
   }
   // The checks below read a checkout that no rebase changes meanwhile (`onSettledCheckout`): after a
   // wake with no pull, the rebase of a detached push may still run (F-227 L3).
-  const settled = (/** @type {() => any} */ fn) => onSettledCheckout(ctx.backlogDir, fn);
+  const settled = async (/** @type {() => any} */ fn) => await onSettledCheckout(ctx.backlogDir, fn);
   if (resume) {
     // No flow goes on on a closed item (D-768): a `bl force` that closed it ends a suspended process.
     // The check comes before the flow-change reset, so the process writes nothing.
