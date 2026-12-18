@@ -349,10 +349,13 @@ const NO_OPEN_FIX = `!findings.exists(f, f.state == "open" && f.category in ["Mu
 /**
  * A feature, its own work unit, whose flow is the task flow's one box with `result: answers` and
  * fix's post-condition, with `HELD_FINDINGS`. Its prompt is `prompt`, which by default names the ids
- * of `unanswered`.
+ * of `unanswered`, and its box runs in `mode`.
  */
-async function fixFeature(prompt = 'Fix {{item_id}}{{#unanswered}} unanswered {{.}}{{/unanswered}}\n') {
-  const box = '{ agents: [replay], prompt: fix.md, schema: fix.json, mode: headless, result: answers }';
+async function fixFeature(
+  prompt = 'Fix {{item_id}}{{#unanswered}} unanswered {{.}}{{/unanswered}}\n',
+  mode = 'headless',
+) {
+  const box = `{ agents: [replay], prompt: fix.md, schema: fix.json, mode: ${mode}, result: answers }`;
   const flow = taskFlow(`${box}, after: ['${NO_OPEN_FIX}']`).replace('  task:', '  feature:');
   const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
     'config/prompts/fix.md': prompt,
@@ -1776,6 +1779,21 @@ test('an interactive session that exits 3 with no result makes the step run the 
   const ran = await inTerminal(ctx, id, 'run', env);
   assert.deepEqual(ran.result, { ended: 'stop', status: 'done', outcome: 'success' }, ran.output);
   assert.deepEqual(agentsAtHead(ctx, id), ['first: replay', 'first: replay-b']);
+});
+
+test('an interactive session resumed for unanswered findings that exits 0 with no result file ends the step with failure, as one that gives no valid result', async () => {
+  const { ctx, id, dir } = await fixFeature(undefined, 'interactive');
+  const env = replayEnv(
+    scriptOf([
+      ['^Fix \\S+\\n$', [`result: ${answersResult('success', [['R1-1', 'fixed', 'UTC']])}`]],
+      ['^Fix \\S+ unanswered R1-2\\n$', ['exit: 0']],
+    ]),
+  );
+  const ran = await inTerminal(ctx, id, 'run', env);
+  assert.equal(ran.code, 0, ran.output);
+  assert.deepEqual(ran.result, { ended: 'stop', status: 'superseded', outcome: 'failure' }, ran.output);
+  assert.match(ran.output, /the resumed session gave no valid result: the session ended with no outcome/);
+  assert.deepEqual(statesAt(ctx, 'HEAD', dir), ['R1-1 fixed', 'R1-2 open', 'R1-3 fixed']);
 });
 
 test('a headless session that exits 0 with no result file makes the step run the next entry', async () => {

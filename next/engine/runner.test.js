@@ -1661,6 +1661,19 @@ test('an interactive step with no terminal does not start: the invocation ends i
   assert.ok(runs.includes('implement'));
 });
 
+test('a resumed interactive step with no terminal keeps the box session for the next bl resume (S-2136)', async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'in_progress', run: 'idle', next: 'implement', session: SESSION });
+  const { catalogue, ran } = fakeSteps();
+  const interactive = { ...catalogue, agent: { ...catalogue.agent, interactive: () => true } };
+  await stderrOfAsync(() =>
+    runFlow(ctx, { id, by: 'operator', resume: true, catalogue: interactive, tty: '/nonexistent/tty' }),
+  );
+  assert.deepEqual(ran, []);
+  assert.deepEqual(stateOf(ctx, id), { status: 'in_progress', run: 'idle', next: 'implement', session: SESSION });
+  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: implement no terminal`);
+});
+
 test("a step's has_terminal() opens the invocation's terminal, not the process's", async () => {
   // Each terminal fails one way when the step reads /dev/tty: the missing one where the process has
   // a terminal, /dev/null where it has none.
