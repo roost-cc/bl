@@ -422,6 +422,37 @@ test('pushIfAhead waits for the push lock that another process holds, then pushe
   assert.match(chunks.join(''), /Waiting for lock \(.*push\.lock\) held by pid \d+/);
 });
 
+test('a push that waited for the push lock counts under it, and runs no git push when the push before it carried its commits (F-227 A1)', async () => {
+  const { tmp, origin, alice } = clones({ [STORY]: 'a\n' });
+  commits(alice, { [STORY]: 'alice\n' });
+  const lock = join(alice, PUSH_LOCK_FILE);
+  const seen = join(tmp, 'git-seen');
+  // A git first on PATH logs each push, and each count with whether a process holds the push lock.
+  const kernelLock = new URL('../lib/kernel-lock.js', import.meta.url).href;
+  const probe =
+    `${JSON.stringify(process.execPath)} -e 'import("${kernelLock}").then((m) => ` +
+    `console.log(m.holderOf(process.argv[1]) === null ? "free" : "held"))' ${JSON.stringify(lock)}`;
+  const bin = join(tmp, 'logbin');
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh\nif [ "$1" = push ]; then echo push >> "${seen}"; fi\n` +
+      `if [ "$1" = rev-list ]; then echo "rev-list $(${probe})" >> "${seen}"; fi\nexec "${REAL_GIT}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  const other = holdLock(lock);
+  const pending = withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => stderrOfAsync(() => pushIfAhead(alice)));
+  await delay(300);
+  // The push that holds the lock carries Alice's commit, then frees the lock.
+  spawnSync(REAL_GIT, ['push', '-q', 'origin', 'main'], { cwd: alice, stdio: 'ignore' });
+  other.release();
+  const { value, chunks } = await pending;
+  assert.equal(value, null, chunks.join(''));
+  assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'main'));
+  assert.deepEqual(readFileSync(seen, 'utf8').split('\n').filter(Boolean), ['rev-list held'], 'one count, no push');
+  assert.doesNotMatch(chunks.join(''), /not pushed/);
+});
+
 test('a wait for the push lock that passes LOCK_WAIT_MS is a failed push: one warning, and the commit stays for the next push (F-227 D4)', async (t) => {
   const { origin, alice } = clones({ [STORY]: 'a\n' });
   const before = git(origin, 'rev-parse', 'main');
