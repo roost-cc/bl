@@ -423,6 +423,12 @@ test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA (a
   writeSeed(join(seedRoot, 'unknown-key'), { m: 'm\n' }, { seed: { files: ['m'], extra: true } });
   writeSeed(join(seedRoot, 'dot-dot'), { m: 'm\n' }, { seed: { files: ['m', '../small/backlog.yaml'] } });
   writeSeed(join(seedRoot, 'absolute'), { m: 'm\n' }, { seed: { files: ['/etc/hostname'] } });
+  // A line break before a . or .. segment (LF, CR, U+2028, U+2029): the path would not round-trip.
+  const BREAKS = ['folder\n/../m', 'folder\r/./m', 'folder\u2028/../m', 'folder\u2029/./m'];
+  for (const [index, path] of BREAKS.entries()) {
+    writeSeed(join(seedRoot, `break-${index}`), { m: 'm\n' }, { seed: { files: ['k', path] } });
+    writeFileSync(join(seedRoot, `break-${index}`, 'k'), 'k\n');
+  }
   writeSeed(join(seedRoot, 'lists-itself'), { m: 'm\n' }, { seed: { files: ['m', 'seed.yaml'] } });
   writeSeed(
     join(seedRoot, 'lists-ignore'),
@@ -449,6 +455,7 @@ test('a base cycle, a missing listed file, a seed.yaml that fails SEED_SCHEMA (a
     { argv: at('unknown-key'), message: /seed.yaml: \/extra: additionalProperties: / },
     { argv: at('dot-dot'), message: /seed.yaml: \/files\/1: pattern: / },
     { argv: at('absolute'), message: /seed.yaml: \/files\/0: pattern: / },
+    ...BREAKS.map((_, index) => ({ argv: at(`break-${index}`), message: /seed.yaml: \/files\/1: pattern: / })),
     { argv: at('lists-itself'), message: /seed.yaml: \/files\/1: not: / },
     { argv: at('lists-ignore'), message: /seed.yaml: \/files\/1: not: / },
     { argv: at('in-seed-base'), message: /seed.yaml: \/files\/1: not: / },

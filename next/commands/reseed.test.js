@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { _hooks } from '../lib/atomic-write.js';
@@ -504,6 +504,14 @@ test('each error of contract 8 prints one line, exits 1 and writes nothing', asy
         writeFileSync(join(dir, SEED_BASE, 'seed.yaml'), 'seed: nope\n');
       },
       error: () => '.seed-base/seed.yaml names the seed nope, which is not a pattern name or a URL',
+    },
+    {
+      name: 'a new seed with a path that leaves its directory after a line break',
+      breaks: ({ seedRoot }) => {
+        const seed = join(seedRoot, 's', 'seed.yaml');
+        writeFileSync(seed, readFileSync(seed, 'utf8').replace('- unedited.md', '- "x\\n/../unedited.md"'));
+      },
+      error: () => /seed\.yaml: \/files\/\d+: pattern: /,
     },
     {
       name: 'a seed that cannot be read',
