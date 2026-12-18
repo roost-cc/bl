@@ -36,6 +36,36 @@ Shell completions for `bl` are in `next/completions/`: `bl.bash` for bash and `b
 The head of each file says how to install it. In the installed copy they are under
 `$(npm root -g)/bl/next/completions/`.
 
+## Pick up a newer seed
+
+`bl-init <seed> [<dir>]` copies a seed's config into a backlog, and keeps a copy of the seed in
+`.seed-base/`. A newer `bl` can bring a newer seed. `bl-reseed [<dir>]` merges it into the
+backlog's config: it replaces each file that the shop did not edit, keeps each file that only the
+shop edited, and merges each file that both changed. It makes no commit. Do these steps in order:
+
+1. Run `npm run reinstall` in the bl checkout, so the `bl` on your PATH has the newer seed.
+2. If other sessions use the backlog, clone the backlog and do the next steps in the clone.
+   `bl-reseed` has no protection for other sessions, and a conflict stops every `bl` command
+   until it is resolved.
+3. Commit the backlog's config, so that `git diff` shows only what `bl-reseed` changed.
+4. Run `bl-reseed` in the backlog. It prints one JSON line `{ path, result, message? }` per file
+   that it changed or that needs you. `result` is `replaced`, `merged`, `added`, `deleted` or
+   `conflict`. It exits 1 when there is a conflict.
+5. Resolve each `conflict`. For conflict markers (labelled `shop`, `old seed` and `new seed`),
+   edit the file to the text that you want, and remove the markers. For a file that the seed
+   dropped and you edited, keep it or delete it. `bl` refuses to run while a prompt or a partial
+   has a conflict marker.
+6. Run `bl-validate`, and fix what it reports. It also finds what the new seed renamed or
+   requires and your own files still lack.
+7. Review the change with `git diff`, and commit it, `.seed-base/` included.
+8. If you worked in a clone, push the commit and pull it into the backlog that the sessions use.
+
+If a run stops before its end, run `bl-reseed` again: it finishes the run.
+
+A formatter must not change `.seed-base/` or `config/`. A formatted file no longer equals its
+seed version, so `bl-reseed` reads it as a shop edit and merges it. If the backlog has a
+formatter, exclude these two directories from it, for example in `.prettierignore`.
+
 ## The layout
 
 A workspace is one directory holding the backlog and the code repositories:
