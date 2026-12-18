@@ -26,7 +26,9 @@
  *
  * No call waits for the file (Decision 7): SQLite's wait for a locked
  * database is off. When another process holds the lock, a read gives `null`
- * and a write does nothing; the caller then reads git.
+ * and a write does nothing; the caller then reads git. Any other error of
+ * SQLite, such as a read-only file or a full disk, does the same: the cache
+ * is optional, and a read-only command does not fail because of it.
  */
 
 import { mkdirSync, rmSync } from 'node:fs';
@@ -64,7 +66,6 @@ const SCHEMA = `
 `;
 
 /** SQLite's primary result codes that the cache acts on (https://sqlite.org/rescode.html). */
-const BUSY = 5;
 const CORRUPT = 11;
 const NOTADB = 26;
 
@@ -135,8 +136,11 @@ function openCache(ctx) {
 
 /**
  * Run `use` on the open cache of `ctx`, and close it. It gives `null` when
- * another process holds the file's lock. A file that is not a database is
- * removed, with its journal, and `use` runs on a new one (Decisions 8 and 12).
+ * another process holds the file's lock, and for any other error of SQLite,
+ * such as a file that is read-only, a full disk or a file that this user
+ * cannot open. A file that is not a database is removed, with its journal,
+ * and `use` runs on a new one (Decisions 8 and 12). A cache of a higher
+ * schema version is the one error that it throws (Decision 9).
  * @template T
  * @param {StoreContext} ctx
  * @param {(db: DatabaseSync) => T} use
@@ -162,7 +166,8 @@ function withCache(ctx, use) {
       return once();
     }
   } catch (error) {
-    if (codeOf(error) === BUSY) return null;
+    // The cache is optional: a locked, read-only, full or unopenable file leaves the read to git.
+    if (codeOf(error) !== null) return null;
     throw error;
   }
 }
@@ -175,7 +180,7 @@ const keptOf = (/** @type {DatabaseSync} */ db) =>
  * What the cache holds, as of one state of it: `kept`, the commit that it
  * holds every commit up to, or `null` when it is empty, and for each
  * directory of `paths` its commits, oldest first, each with its status when
- * the commit holds one. `null` when another process holds the file's lock.
+ * the commit holds one. `null` when the cache cannot be read (`withCache`).
  * @param {StoreContext} ctx
  * @param {string[]} paths  item directories, from the backlog's root
  * @returns {{ kept: string | null, commits: Map<string, Commit[]> } | null}
@@ -208,7 +213,7 @@ export function readCache(ctx, paths) {
  * when `fresh` is every commit up to `head`, and the cache is then emptied
  * first. `was` is the `kept` that the caller read (`readCache`): when the
  * cache holds another one now, another process wrote it, and this write does
- * nothing. It does nothing either when another process holds the file's lock.
+ * nothing. It does nothing either when the cache cannot be written (`withCache`).
  * @param {StoreContext} ctx
  * @param {string | null} was
  * @param {string | null} base

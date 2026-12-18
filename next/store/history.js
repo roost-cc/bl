@@ -186,7 +186,7 @@ export function itemCommands(ctx, items) {
  * 2. When `kept` is the commit that is read, no `git log` runs. When `kept`
  *    is in that commit's history (`git merge-base --is-ancestor`), one
  *    `git log` lists only the commits after it. Else (an empty cache, a
- *    rewritten history, a locked cache) one `git log` lists every commit, and
+ *    rewritten history, a cache that cannot be read) one `git log` lists every commit, and
  *    the cache is emptied before it is filled.
  * 3. The listed commits go in the cache, for every item of the backlog and
  *    not only for `items`, so the cache holds every commit of every item up

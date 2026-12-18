@@ -2,7 +2,7 @@
 // status timeline, over a backlog repo that store writes and plain git commits build.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { recorded, recordingFor, withRecorder } from '../lib/command-history.js';
 import { cacheFile, raiseVersion, withConnection } from '../test/helpers/commit-cache.js';
@@ -797,6 +797,34 @@ test('a commit cache that another process is writing: the read does not wait, gi
   assert.deepEqual(statuses(readThree(ctx)), want);
   assert.equal(keptIn(ctx), headIn(ctx));
 });
+
+test(
+  'a commit cache that this user cannot write or cannot open: the read gives the right commits and does not fail',
+  { skip: process.getuid?.() === 0 },
+  async () => {
+    const ctx = await threeItems();
+    readThree(ctx);
+    const before = keptIn(ctx);
+    await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
+    const want = [
+      ['draft', 'in_review'],
+      ['draft', 'refined'],
+      ['draft', 'done'],
+    ];
+    try {
+      // A read-only file: the read takes the kept commits, and its write fails with SQLite's READONLY.
+      chmodSync(cacheFile(ctx), 0o444);
+      assert.deepEqual(statuses(readThree(ctx)), want);
+      assert.equal(keptIn(ctx), before);
+      // A file that this user cannot open: the read fails with SQLite's CANTOPEN, and git gives every commit.
+      chmodSync(cacheFile(ctx), 0o000);
+      assert.deepEqual(statuses(readThree(ctx)), want);
+    } finally {
+      chmodSync(cacheFile(ctx), 0o644);
+    }
+    assert.equal(keptIn(ctx), before);
+  },
+);
 
 test('statusTimeline merges the state entries and the commits in time order and drops a repeated status', () => {
   const log = [
