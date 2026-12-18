@@ -100,7 +100,7 @@ test('bl-next outcome with no note writes an entry with no note', async () => {
   assert.deepEqual(entry, { event: 'outcome', box: 'wait_implement', outcome: 'failure', by: 'operator' });
 });
 
-test('bl-next outcome pushes its commit with neither the backlog lock nor the main sync lock held (F-153 Decision A5)', async () => {
+test('bl-next outcome starts bl-push, which pushes its commit with neither the backlog lock nor the main sync lock held (F-227 L3)', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
   const { origin } = withOrigin(ctx.backlogDir);
@@ -110,10 +110,14 @@ test('bl-next outcome pushes its commit with neither the backlog lock nor the ma
     probe: [join(ctx.backlogDir, LOCK_FILE), mainSyncLockPath(ctx.backlogDir)],
   });
   await withEnv({ GIT_SSH_COMMAND: ssh.command }, () => outcome(ctx, id, 'success'));
-  const lines = ssh.log().filter((line) => !/ -G /.test(line));
+  const lines = await waitUntil(() => {
+    const all = ssh.log().filter((line) => !/ -G /.test(line));
+    return all.length >= 2 ? all : undefined;
+  }, 'the probe of the push');
   assert.match(lines[0], / fakehost git-receive-pack /);
   assert.deepEqual(JSON.parse(lines[1]), [null, null], 'neither lock is held during the push');
-  assert.equal(git(origin, 'rev-parse', 'main'), head(ctx));
+  // The remote is the fake ssh, which only bl-push uses: the test reads origin itself.
+  await waitUntil(() => (git(origin, 'rev-parse', 'main') === head(ctx) ? true : undefined), 'the push');
 });
 
 test('bl-next outcome refuses an outcome other than success and failure, with no commit', async () => {

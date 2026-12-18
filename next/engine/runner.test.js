@@ -17,7 +17,7 @@ import { WITH_RANK, createItems, definedSteps, engineBacklog, setGraph } from '.
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
-import { git, gitBefore, tempRepo, withOrigin as originOf } from '../test/helpers/git.js';
+import { git, gitBefore, pushedToOrigin, tempRepo, withOrigin as originOf } from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
 import { recording } from '../test/helpers/recording.js';
 import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
@@ -2591,6 +2591,8 @@ test('a new invocation after a wake pulls the backlog, so it sees a gate that an
   // the close to the local backlog. A second wake means that the new invocation did not pull.
   const wake = async () => {
     if (++wakes > 1) throw new Error('woke again: the new invocation did not see the close');
+    // bl-push pushes the run's commits after the store writes return (F-227 L3); Bob clones after it.
+    await pushedToOrigin(ctx.backlogDir);
     bobPushes(task, { status: 'done', run: 'idle' });
   };
   const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
@@ -2623,6 +2625,7 @@ for (const source of /** @type {const} */ (['timer', 'signal', 'capacity', 'rech
       await new Promise((done) => setTimeout(done, 20));
       if (sinces.length === 1) return source;
       if (sinces.length === 2) {
+        await pushedToOrigin(ctx.backlogDir);
         bobPushes(task, { status: 'done', run: 'idle' });
         before = { head: head(ctx), origin: originMain() };
         return 'reflog';

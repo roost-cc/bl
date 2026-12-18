@@ -12,6 +12,7 @@ import { spawnSync } from 'child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { setTimeout as delay } from 'timers/promises';
+import { BL_PUSH_PATH } from '../lib/child.js';
 import { LOCK_FILE } from '../lib/lock.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
 import { withEnv } from '../test/helpers/env.js';
@@ -19,7 +20,9 @@ import { fakeSsh } from '../test/helpers/fake-ssh.js';
 import { cloneRepo, git, gitBefore, initRepo, REAL_GIT } from '../test/helpers/git.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOf, stderrOfAsync } from '../test/helpers/streams.js';
+import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { waitUntil } from '../test/helpers/wait-until.js';
 import { markdownFiles } from './paths.js';
 import {
   dirtySnapshot,
@@ -27,6 +30,7 @@ import {
   parsePorcelainZ,
   pullBacklog,
   pushBacklog,
+  PUSH_LOCK_FILE,
   pushIfAhead,
   reportPull,
   SSH_COMMAND,
@@ -367,6 +371,62 @@ test('a push that origin refused because it moved rebases onto it and pushes aga
   assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'HEAD'));
   assert.equal(git(alice, 'rev-parse', 'HEAD~1'), git(bob, 'rev-parse', 'HEAD'));
   assert.equal(readFileSync(join(alice, 'scratch.md'), 'utf8'), 'operator, uncommitted\n');
+});
+
+test('pushIfAhead waits for the push lock that another process holds, then pushes (F-227 A1)', async () => {
+  const { origin, alice } = clones({ [STORY]: 'a\n' });
+  const before = git(origin, 'rev-parse', 'main');
+  commits(alice, { [STORY]: 'alice\n' });
+  const other = holdLock(join(alice, PUSH_LOCK_FILE));
+  const pending = stderrOfAsync(() => pushIfAhead(alice));
+  await delay(300);
+  assert.equal(git(origin, 'rev-parse', 'main'), before, 'no push while another process holds the push lock');
+  other.release();
+  const { value, chunks } = await pending;
+  assert.deepEqual(value, { pushed: true });
+  assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'main'));
+  assert.match(chunks.join(''), /Waiting for lock \(.*push\.lock\) held by pid \d+/);
+});
+
+test('bl-push processes of one clone push one at a time: commits made while a push runs reach origin in the next push, with none refused (F-227 A1)', async () => {
+  const { tmp, origin, alice } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
+  // origin's pre-receive hook logs the start and the end of each push, 300 ms apart.
+  const log = join(tmp, 'pushes');
+  writeFileSync(
+    join(origin, 'hooks', 'pre-receive'),
+    `#!/bin/sh\necho start >> ${JSON.stringify(log)}\nsleep 0.3\necho end >> ${JSON.stringify(log)}\n`,
+    { mode: 0o755 },
+  );
+  const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : []);
+  const blPush = () => spawnToFiles(process.execPath, [BL_PUSH_PATH, alice]).closed;
+  commits(alice, { [STORY]: 'one\n' }, 'one');
+  const first = blPush();
+  await waitUntil(() => (lines().length > 0 ? true : undefined), 'the first push');
+  commits(alice, { [STORY]: 'two\n' }, 'two');
+  commits(alice, { 'other.md': 'three\n' }, 'three');
+  const ends = await Promise.all([first, blPush(), blPush()]);
+  assert.deepEqual(
+    ends.map(({ status }) => status),
+    [0, 0, 0],
+  );
+  // The two later processes wait for the push lock, and none warns of a push that failed.
+  assert.deepEqual(
+    ends.filter(({ stderr }) => /not pushed/.test(stderr)),
+    [],
+  );
+  assert.deepEqual(lines(), ['start', 'end', 'start', 'end'], 'two pushes, one after the other');
+  assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'main'));
+  assert.equal(git(origin, 'log', '-1', '--format=%s'), 'three');
+});
+
+test('bl-push rebases onto an origin that moved and pushes again (F-227 L3)', async () => {
+  const { origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
+  pushes(bob, { 'other.md': 'bob\n' });
+  commits(alice, { [STORY]: 'alice\n' });
+  const end = await spawnToFiles(process.execPath, [BL_PUSH_PATH, alice]).closed;
+  assert.deepEqual({ status: end.status, stderr: end.stderr }, { status: 0, stderr: '' });
+  assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'main'));
+  assert.equal(git(alice, 'rev-parse', 'main~1'), git(bob, 'rev-parse', 'main'));
 });
 
 test('push_retry_after_concurrent_pull_retries_current', async () => {

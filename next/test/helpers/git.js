@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mkTempDir } from './tempdir.js';
+import { waitUntil } from './wait-until.js';
 
 /** Identity for commits, without reading the developer's git config. */
 const GIT_ENV = {
@@ -97,6 +98,22 @@ export function withOrigin(dir) {
     git(bob, 'push', '-q', 'origin', 'main');
   };
   return { origin, bobPushes };
+}
+
+/**
+ * Wait (`waitUntil`) until the `main` of the clone `dir`'s `origin` is the
+ * clone's `main`: a store write and `bl sync --commit` push through the
+ * detached `bl-push`, which ends after they return (F-227 L3). It reads `main`,
+ * not `HEAD`, at each check: during the rebase of a refused push, `HEAD` is
+ * detached on `origin/main`, and `main` moves when the rebase ends.
+ * @param {string} dir
+ * @returns {Promise<string>}  the commit
+ */
+export async function pushedToOrigin(dir) {
+  return await waitUntil(() => {
+    const head = git(dir, 'rev-parse', 'refs/heads/main');
+    return git(dir, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0] === head ? head : undefined;
+  }, `origin's main at the main of ${dir}`);
 }
 
 /** The path of the real `git`, for a fake `git` first on `PATH` to run. */

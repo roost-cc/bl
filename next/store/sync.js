@@ -24,18 +24,25 @@
  * checkout back (`unsafe`): the command does not go on. A backlog with no
  * `origin` remote is pulled and pushed by nobody, and nothing is printed.
  *
- * The store write (`write.js`) pushes after each commit. The `sync` op and
- * the flow runner pull. No other module runs `git push` or `git rebase` in
- * the backlog. The lock order is the item lock, then the backlog lock, then
- * the main sync lock.
+ * After each commit, the store write (`write.js`) and `bl sync --commit` start
+ * the detached push, `bl-push` (`startPush`, F-227 L3), and do not wait for it.
+ * `bl-push` and `bl sync` push through `pushIfAhead`, under the push lock
+ * (`PUSH_LOCK_FILE`, F-227 A1), so one clone runs one backlog push at a time.
+ * `bl-migrate` pushes through `pushBacklog` and waits for it. The `sync` op
+ * and the flow runner pull. No other module runs `git push` or `git rebase` in
+ * the backlog. The lock order is the item lock, then the push lock, then the
+ * backlog lock, then the main sync lock: a process never takes the push lock
+ * while it holds the backlog lock or the main sync lock.
  */
 
 import { createHash } from 'crypto';
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { describeExit, git as runGit, interruptKept, raiseAfter } from '../lib/child.js';
+import { BL_PUSH_PATH, describeExit, git as runGit, interruptKept, raiseAfter, startDetached } from '../lib/child.js';
+import { recorderKeepDays } from '../lib/command-history.js';
 import { holderOf } from '../lib/kernel-lock.js';
-import { LOCK_FILE, withLock } from '../lib/lock.js';
+import { LOCK_DIR, LOCK_FILE, withLock } from '../lib/lock.js';
+import { LockWaitTimeout, withFileLock } from '../lib/lock-wait.js';
 import { MAIN_REFSPEC, assertMainSyncLock, withMainSyncLock } from '../lib/main-sync.js';
 import { info, warn } from '../lib/stderr.js';
 import { configureMergeDrivers } from './graphs.js';
@@ -46,6 +53,12 @@ import { configureMergeDrivers } from './graphs.js';
  * two minutes on Linux, on a network that is half up.
  */
 const CONNECT_TIMEOUT_S = 10;
+
+/**
+ * The push lock of a backlog clone, backlog-relative (F-227 A1): a backlog
+ * push holds it (`pushIfAhead`), so two pushes of one clone never overlap.
+ */
+export const PUSH_LOCK_FILE = join(LOCK_DIR, 'push.lock');
 
 /** The SSH command of a backlog fetch or push when the operator set none. */
 export const SSH_COMMAND = `ssh -o ConnectTimeout=${CONNECT_TIMEOUT_S}`;
@@ -558,15 +571,36 @@ async function pushAgain(root, env) {
 }
 
 /**
- * Push `main` when it holds commits that `origin/main` lacks, with no lock
- * held (Decision A5): `pushBacklog`. Gives null when it holds none, and
- * `skipped` with no `origin` remote. A count that git cannot give is a failed
- * push with its warning, never taken as zero.
+ * Push `main` when it holds commits that `origin/main` lacks: `pushBacklog`,
+ * under the push lock `PUSH_LOCK_FILE` (F-227 A1) and no other lock. It
+ * counts the commits under the push lock, so a process that waited for
+ * another's push pushes only what that push did not carry. Gives null when
+ * `main` holds none, and `skipped` with no `origin` remote. A count that git
+ * cannot give is a failed push with its warning, never taken as zero. A wait
+ * for the push lock that passes `LOCK_WAIT_MS` is a failed push with its
+ * warning too.
  * @param {string} root
  * @returns {Promise<BacklogPush | null>}
  */
 export async function pushIfAhead(root) {
   if (!hasOrigin(root)) return { pushed: false, skipped: true };
+  try {
+    return await withFileLock(join(root, PUSH_LOCK_FILE), 'a backlog push', async () => await pushCounted(root));
+  } catch (e) {
+    if (!(e instanceof LockWaitTimeout)) throw e;
+    /** @type {BacklogPush} */
+    const res = { pushed: false, error: `timed out waiting for ${e.lock} (PID ${e.holder})` };
+    pushWarning(root, res);
+    return res;
+  }
+}
+
+/**
+ * The count and the push of `pushIfAhead`, under the push lock.
+ * @param {string} root
+ * @returns {Promise<BacklogPush | null>}
+ */
+async function pushCounted(root) {
   const ahead = git(root, ['rev-list', '--count', 'origin/main..main']);
   const count = String(ahead.stdout ?? '').trim();
   // A query that fails or answers something else is not "nothing ahead".
@@ -581,7 +615,30 @@ export async function pushIfAhead(root) {
     return res;
   }
   if (count === '0') return null;
-  return pushBacklog(root);
+  return await pushBacklog(root);
+}
+
+/**
+ * Start the detached push of the backlog at `root` (F-227 L3, D4): `bl-push`
+ * (`BL_PUSH_PATH`) through `startDetached`, which gives it a session of its
+ * own and no stdio. It runs `pushIfAhead` and outlives this process. The
+ * caller does not wait for the push, only for the start. When this process
+ * records (`withRecorder`), `bl-push` gets its `keep_days` and records its
+ * git commands too. With no `origin` remote, nothing starts. A process that
+ * cannot start gives the warning of a failed push; the commit stays, and the
+ * next push carries it.
+ * @param {string} root
+ * @returns {Promise<void>}
+ */
+export async function startPush(root) {
+  if (!hasOrigin(root)) return;
+  const keepDays = recorderKeepDays();
+  const args = [BL_PUSH_PATH, root, ...(keepDays === undefined ? [] : [String(keepDays)])];
+  try {
+    await startDetached(process.execPath, args, root);
+  } catch (e) {
+    pushWarning(root, { pushed: false, error: `bl-push did not start: ${/** @type {Error} */ (e).message}` });
+  }
 }
 
 /**
