@@ -45,7 +45,8 @@
  *   1. the visit limit (D-115, Decision A6);
  *   2. the step gate with the entry gates of the subflows the flow enters
  *      (D-11, Decision A4); a failing entry ends the invocation at
- *      `gated before: <box>`, and the process suspends. The gate and the step
+ *      `gated before: <box>`, with the agent `session` of the box that
+ *      `state.json` keeps, if it has one, and the process suspends. The gate and the step
  *      see one `with`: the node's, with the invocation's overrides that apply
  *      to it (`applyOverrides`, F-152 D4), so in an `agent` box
  *      `has_capacity()` reads the list that the step runs (`agentList`);
@@ -96,7 +97,8 @@
  *      run state that follows, `active: <next node>` with `host`, or at the end
  *      the end run state and a `flow_end`. It holds no `session`, so a session
  *      id lasts only while its box runs, or until a resume of an `idle` end at
- *      the box (3). Every field of `state.json` that the
+ *      the box (3) or of a `gated before` end at the box (2). Every field of
+ *      `state.json` that the
  *      runner does not own (`counters`, `changes`, `bases`) is kept from the
  *      last commit, and a staged `state.json` of the item replaces only the
  *      ones it gives (`keptFields`, F-143 D3).
@@ -869,7 +871,8 @@ async function invoke(
         if (gated.length > 0) {
           const ended = `gated before: ${box}`;
           await flowCommit(`${id}: ${box} gated before`, box, (w) => {
-            setState(w, status, ended);
+            // The box's kept session stays, so the resume after the gate continues it (S-2136).
+            setState(w, status, ended, sessionOf(box));
             w.log(id, flowEnd(ended, last, `the step gate of ${box} failed: ${texts(gated)}`));
           });
           // A gated end suspends, so it sends no ended alert (F-140 Decision A3).

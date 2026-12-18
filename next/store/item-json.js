@@ -144,10 +144,10 @@ export const readAttributes = (ctx, item) =>
 
 /**
  * The faults of a `state.json` value by the state schema, and, for a value
- * that passes it, a `session` whose `box` is not the box of `active: <box>`
- * or `waiting: <box>`, and an `applied` whose `box` is not the box of
- * `active: <box>`: a schema cannot compare two fields (F-141 D8, F-156 D3,
- * F-142 Decision A3).
+ * that passes it, a `session` whose `box` is not the box of `active: <box>`,
+ * `waiting: <box>` or `gated before: <box>`, or with `idle` the box `next`
+ * (S-2136), and an `applied` whose `box` is not the box of `active: <box>`: a
+ * schema cannot compare two fields (F-141 D8, F-156 D3, F-142 Decision A3).
  * @param {unknown} state
  * @returns {Fault[]}
  */
@@ -158,7 +158,9 @@ export function checkState(state) {
     /** @type {{ run: string, session?: { box: string }, applied?: { box: string }, next?: string }} */ (state);
   // With `idle`, the session is the one of the box `next` (S-2136).
   const ofRun =
-    run === 'idle' ? next === session?.box : [`active: ${session?.box}`, `waiting: ${session?.box}`].includes(run);
+    run === 'idle'
+      ? next === session?.box
+      : ['active', 'waiting', 'gated before'].map((kind) => `${kind}: ${session?.box}`).includes(run);
   if (session !== undefined && !ofRun) {
     faults.push({
       file: '',

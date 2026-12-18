@@ -2520,6 +2520,42 @@ test('an outcome that bl outcome logs while a step runs wins over no outcome: th
   assert.ok(!git(ctx.backlogDir, 'log', '-1', '--format=%B', commit.sha).includes(NO_OUTCOME.note));
 });
 
+test('a resume of an idle end with a kept session whose step gate fails keeps the session at gated before: <box>, and the step continues it once the gate passes, in a new invocation or after a wake', async (t) => {
+  for (const woken of [false, true]) {
+    const ctx = backlog({ 'gates.yaml': 'step_gates:\n  implement: [\'item("T-1").closed\']\n' });
+    const [id, task] = await createItems(ctx, [
+      { type: 'story', state: { status: 'in_progress', run: 'idle', next: 'implement', session: SESSION } },
+      { type: 'task', state: { status: 'draft', run: 'idle' } },
+    ]);
+    /** @type {unknown} */
+    let kept;
+    const { catalogue, ran } = fakeSteps({
+      implement: (/** @type {any} */ step) => {
+        kept = stateOf(ctx, step.id).session;
+        return 'failure';
+      },
+      wait_implement: 'failure',
+    });
+    const gated = { status: 'in_progress', run: 'gated before: implement', session: SESSION };
+    if (woken) {
+      const { runs, wake } = recordingWake();
+      const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
+      await until('the suspend', () => runs.length === 1);
+      assert.deepEqual(stateOf(ctx, id), gated, 'woken: the session stays at the gated end');
+      await closeTask(ctx, task);
+      await run.pending;
+      t.mock.restoreAll();
+    } else {
+      assert.deepEqual(await resume(ctx, id, catalogue), { ended: 'gated before: implement', status: 'in_progress' });
+      assert.deepEqual(stateOf(ctx, id), gated, 'the session stays at the gated end');
+      await closeTask(ctx, task);
+      await resume(ctx, id, catalogue);
+    }
+    assert.equal(ran[0], 'implement', `woken: ${woken}`);
+    assert.deepEqual(kept, SESSION, `woken: ${woken}: the step continues the kept session`);
+  }
+});
+
 test('an outcome that bl outcome commits after the step with no outcome returned, before the idle end commits, still wins', async () => {
   for (const name of ['success', 'failure']) {
     const ctx = backlog();

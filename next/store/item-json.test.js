@@ -104,7 +104,7 @@ test('state.schema.json rejects host, next, held and session with any other run 
     host: ['running-man', ['active: x']],
     next: ['implement', ['idle']],
     held: [{ box: 'x', outcome: 'success' }, ['gated: done']],
-    session: [{ ...SESSION, box: 'x' }, ['idle', 'active: x', 'waiting: x']],
+    session: [{ ...SESSION, box: 'x' }, ['idle', 'active: x', 'waiting: x', 'gated before: x']],
   };
   for (const [name, [value, allowed]] of Object.entries(FIELDS)) {
     for (const run of RUNS.filter((r) => !allowed.includes(r))) {
@@ -157,7 +157,8 @@ test('state_rejects_session_for_a_different_active_box', () => {
     ['waiting: implement', SESSION, []],
     ['waiting: wait_implement', SESSION, ['session /session/box']],
     ['waiting: implement/x', SESSION, ['session /session/box']],
-    ['gated before: implement', SESSION, ['pattern /run']],
+    ['gated before: implement', SESSION, []],
+    ['gated before: close', SESSION, ['session /session/box']],
     ['gated: implement', SESSION, ['pattern /run']],
   ];
   for (const [run, session, expected] of rows) {
