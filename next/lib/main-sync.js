@@ -83,11 +83,14 @@ export function mainSyncLockPath(repoPath) {
 
 /**
  * Throw unless this process holds `repoPath`'s main sync lock (`assertHeld`).
- * Every bl git call that changes the backlog's index, working tree or refs
- * makes this check first (F-126 D1): `store/sync.js` `pullLocked`, under
- * `pullBacklog` and the retry of `pushBacklog`. The one exception is the
- * fetch of `pullBacklog`, which holds no lock (F-227 L2): it changes only
- * `refs/remotes/origin/main`, and git's own ref lock keeps that ref right.
+ * Every bl git call that changes the backlog's index, working tree or local
+ * `main` in a pull makes this check first (F-126 D1): `store/sync.js`
+ * `pullLocked`, under `pullBacklog` and the retry of `pushBacklog`. The
+ * network calls of the pull and the push hold no main sync lock (F-227 L2,
+ * A1), and change other refs: the fetch of `pullBacklog` moves
+ * `refs/remotes/origin/main` and adds the tags that follow the fetched
+ * commits, and a push moves `refs/remotes/origin/main`. Git's own ref locks
+ * keep those refs right.
  *
  * @param {string} repoPath
  */

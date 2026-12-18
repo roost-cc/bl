@@ -11,8 +11,10 @@
  *   the rewrite's backlog has no generated file to settle by taking a side.
  * - The fetch and the push hold neither the backlog lock nor the main sync
  *   lock while they wait on the network (F-227 L2). A push through
- *   `pushIfAhead` holds the push lock (F-227 A1). A fetch changes only `refs/remotes/origin/main`, which no
- *   store write and no view reads. Only a pull that may have something to
+ *   `pushIfAhead` holds the push lock (F-227 A1). A fetch or a push changes
+ *   no index, work tree or local branch: it moves `refs/remotes/origin/main`,
+ *   and a fetch adds the tags that follow the fetched commits. No store write
+ *   and no view reads those refs. Only a pull that may have something to
  *   rebase, or that read a branch other than `main`, takes the backlog lock
  *   and the main sync lock, for its rebase. The retry after a push that
  *   origin refused because it moved pulls the same way.
