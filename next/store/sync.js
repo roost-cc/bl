@@ -43,10 +43,16 @@ import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'f
 import { join } from 'path';
 import { BL_PUSH_PATH, describeExit, git as runGit, interruptKept, raiseAfter, startDetached } from '../lib/child.js';
 import { recorderKeepDays } from '../lib/command-history.js';
-import { holderOf } from '../lib/kernel-lock.js';
+import { heldDescriptor, holderOf } from '../lib/kernel-lock.js';
 import { LOCK_DIR, LOCK_FILE, withLock } from '../lib/lock.js';
 import { LockWaitTimeout, withFileLock } from '../lib/lock-wait.js';
-import { MAIN_REFSPEC, ORIGIN_MAIN_REF, assertMainSyncLock, withMainSyncLock } from '../lib/main-sync.js';
+import {
+  MAIN_REFSPEC,
+  ORIGIN_MAIN_REF,
+  assertMainSyncLock,
+  mainSyncLockPath,
+  withMainSyncLock,
+} from '../lib/main-sync.js';
 import { info, warn } from '../lib/stderr.js';
 import { configureMergeDrivers } from './graphs.js';
 
@@ -83,6 +89,35 @@ const gitEnv = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 't
  * @param {NodeJS.ProcessEnv} [env]
  */
 const git = (root, args, env = gitEnv()) => runGit(root, args, { env });
+
+/**
+ * `git …args` in the backlog `root`, with `env`, for work that a bl lock
+ * guards: a push or a step of a pull's rebase. Git gets the descriptor of
+ * each lock of `root` that this process holds (the push lock, the backlog
+ * lock, the main sync lock; `heldDescriptor`) as its descriptor 3 and up,
+ * which its own children inherit. The kernel frees a lock only when every
+ * copy of its descriptor is closed, so each lock lasts as long as git runs,
+ * also when this process is killed first, for example a `bl-push` (F-227
+ * A1). A `bl` process that waits for a lock then waits for git too. Git's
+ * automatic maintenance is off for it: its `gc` goes on in the background
+ * after git ends, and would keep the locks.
+ * @param {string} root
+ * @param {readonly string[]} args
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+function lockedGit(root, args, env = gitEnv()) {
+  const fds = [join(root, PUSH_LOCK_FILE), join(root, LOCK_FILE), mainSyncLockPath(root)]
+    .map(heldDescriptor)
+    .filter((fd) => fd !== undefined);
+  // One more `-c maintenance.auto=false`, after any that the environment gives already.
+  const n = Number(env.GIT_CONFIG_COUNT ?? 0);
+  const config = {
+    GIT_CONFIG_COUNT: String(n + 1),
+    [`GIT_CONFIG_KEY_${n}`]: 'maintenance.auto',
+    [`GIT_CONFIG_VALUE_${n}`]: 'false',
+  };
+  return runGit(root, args, { env: { ...env, ...config }, stdio: ['ignore', 'pipe', 'pipe', ...fds] });
+}
 
 /**
  * The environment of a fetch or a push in `root` (Decision A5): `gitEnv`, with
@@ -310,11 +345,11 @@ function pullUndoable(root) {
   // The rebase moves the checked-out branch: only `main` may move.
   const moved = notOnMain(root);
   if (moved) return moved;
-  const r = git(root, ['rebase', '--autostash', 'origin/main']);
+  const r = lockedGit(root, ['rebase', '--autostash', 'origin/main']);
   if (r.status !== 0) {
     if (!rebaseInProgress(root)) return back({ state: 'failed', message: describeExit(r, 'git rebase') });
     const paths = conflictedPaths(root);
-    const abort = git(root, ['rebase', '--abort']);
+    const abort = lockedGit(root, ['rebase', '--abort']);
     const message =
       describeExit(r, 'git rebase') +
       (abort.status === 0 ? '' : `\n(git rebase --abort also failed: ${describeExit(abort, 'git rebase --abort')})`);
@@ -332,8 +367,8 @@ function pullUndoable(root) {
   // back from the stash; the pulled commits wait for the next pull.
   if (stashed) {
     const paths = conflictedPaths(root);
-    const reset = git(root, ['reset', '-q', '--hard', before]);
-    const pop = reset.status === 0 ? git(root, ['stash', 'pop', '-q', '--index']) : reset;
+    const reset = lockedGit(root, ['reset', '-q', '--hard', before]);
+    const pop = reset.status === 0 ? lockedGit(root, ['stash', 'pop', '-q', '--index']) : reset;
     return back({
       state: 'conflict',
       paths,
@@ -345,7 +380,7 @@ function pullUndoable(root) {
   }
   // The edits are in the work tree: `reset --keep` moves `main` back and
   // keeps them, or refuses, and `restored` then reports the checkout unsafe.
-  const reset = git(root, ['reset', '-q', '--keep', before]);
+  const reset = lockedGit(root, ['reset', '-q', '--keep', before]);
   return back({
     state: 'failed',
     message: reset.status === 0 ? 'interrupted after the rebase' : describeExit(reset, 'git reset --keep'),
@@ -550,12 +585,11 @@ export function isNonFastForwardRejection(stderr) {
  * failed push prints its one warning here (`pushWarning`), so no caller
  * repeats it, and never throws: the commit stands, and the next push carries
  * it.
+ * Each `git push` keeps the locks that this process holds (`lockedGit`).
  * @param {string} root
- * @param {number} [lockFd]  the descriptor of the push lock, when the caller
- *   holds it (`pushIfAhead`); each `git push` gets it (`gitPush`)
  * @returns {Promise<BacklogPush>}
  */
-export async function pushBacklog(root, lockFd) {
+export async function pushBacklog(root) {
   if (!hasOrigin(root)) return { pushed: false, skipped: true };
   // Read off `main`, the branch is read again under the locks (`notOnMain`).
   const off = notOnMain(root) && (await withBacklogLocks(root, () => notOnMain(root)));
@@ -569,33 +603,27 @@ export async function pushBacklog(root, lockFd) {
     return res;
   }
   const env = networkEnv(root);
-  const r = gitPush(root, env, lockFd);
+  const r = gitPush(root, env);
   if (r.status === 0) return { pushed: true };
   /** @type {BacklogPush} */
   let res = { pushed: false, error: describeExit(r, 'git push') };
   // git exits 1 when it refuses a push. A push that a signal ended has no exit
   // status: it failed, whatever it wrote. The rebase reads the branch under
   // the locks and runs only on `main` (`pullLocked`).
-  if (r.status === 1 && isNonFastForwardRejection(r.stderr)) res = await pushAgain(root, env, lockFd);
+  if (r.status === 1 && isNonFastForwardRejection(r.stderr)) res = await pushAgain(root, env);
   if (!res.pushed) pushWarning(root, res);
   return res;
 }
 
 /**
- * `git push -q origin main` in the backlog at `root`, with `env`. The push
- * lock's descriptor `lockFd`, when given, is git's descriptor 3, which its
- * own children inherit. The kernel frees the lock only when every copy of the
- * descriptor is closed, so the lock lasts as long as the push, also when its
- * `bl-push` is killed while git still runs (F-227 A1).
+ * `git push -q origin main` in the backlog at `root`, with `env`, under the
+ * locks that this process holds (`lockedGit`): the push lock of `pushIfAhead`
+ * lasts as long as the push, also when its `bl-push` is killed while git
+ * still runs (F-227 A1).
  * @param {string} root
  * @param {NodeJS.ProcessEnv} env
- * @param {number} [lockFd]
  */
-const gitPush = (root, env, lockFd) =>
-  runGit(root, ['push', '-q', 'origin', 'main'], {
-    env,
-    ...(lockFd === undefined ? {} : { stdio: ['ignore', 'pipe', 'pipe', lockFd] }),
-  });
+const gitPush = (root, env) => lockedGit(root, ['push', '-q', 'origin', 'main'], env);
 
 /**
  * A push that did not run because the backlog is on `branch`, not `main`: a
@@ -614,10 +642,9 @@ const offMain = (branch) => ({ pushed: false, error: 'the backlog is not on main
  * commit for the next push.
  * @param {string} root
  * @param {NodeJS.ProcessEnv} env  the push's environment (`networkEnv`)
- * @param {number} [lockFd]  the push lock's descriptor (`gitPush`)
  * @returns {Promise<BacklogPush>}
  */
-async function pushAgain(root, env, lockFd) {
+async function pushAgain(root, env) {
   const pull = await pullBacklog(root);
   if (pull.state === 'not-main') return offMain(/** @type {string} */ (pull.branch));
   if (pull.state !== 'pulled' && pull.state !== 'current') {
@@ -634,7 +661,7 @@ async function pushAgain(root, env, lockFd) {
       ...(pull.paths ? { paths: pull.paths } : {}),
     };
   }
-  const again = gitPush(root, env, lockFd);
+  const again = gitPush(root, env);
   return again.status === 0 ? { pushed: true } : { pushed: false, error: describeExit(again, 'git push') };
 }
 
@@ -654,11 +681,7 @@ async function pushAgain(root, env, lockFd) {
 export async function pushIfAhead(root) {
   if (!hasOrigin(root)) return { pushed: false, skipped: true };
   try {
-    return await withFileLock(
-      join(root, PUSH_LOCK_FILE),
-      'a backlog push',
-      async (lock) => await pushCounted(root, lock.fd),
-    );
+    return await withFileLock(join(root, PUSH_LOCK_FILE), 'a backlog push', async () => await pushCounted(root));
   } catch (e) {
     if (!(e instanceof LockWaitTimeout)) throw e;
     /** @type {BacklogPush} */
@@ -671,14 +694,13 @@ export async function pushIfAhead(root) {
 /**
  * The count and the push of `pushIfAhead`, under the push lock.
  * @param {string} root
- * @param {number} lockFd  the push lock's descriptor (`gitPush`)
  * @returns {Promise<BacklogPush | null>}
  */
-async function pushCounted(root, lockFd) {
+async function pushCounted(root) {
   // A clone that has not fetched yet has no `origin/main`, so there is nothing to count against:
   // the push itself finds out what origin lacks (F-227 L3).
   if (git(root, ['show-ref', '--verify', '-q', ORIGIN_MAIN_REF]).status === 1) {
-    return await pushBacklog(root, lockFd);
+    return await pushBacklog(root);
   }
   const ahead = git(root, ['rev-list', '--count', 'origin/main..main']);
   const count = String(ahead.stdout ?? '').trim();
@@ -694,7 +716,7 @@ async function pushCounted(root, lockFd) {
     return res;
   }
   if (count === '0') return null;
-  return await pushBacklog(root, lockFd);
+  return await pushBacklog(root);
 }
 
 /**

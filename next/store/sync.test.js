@@ -554,6 +554,35 @@ test('the push lock lasts as long as git push runs, on the first push and on the
   }
 });
 
+test("the rebase of a push's retry keeps the push lock, the backlog lock and the main sync lock while git runs, also after bl-push is killed (F-227 A1)", async () => {
+  const { tmp, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
+  pushes(bob, { 'other.md': 'bob\n' });
+  commits(alice, { [STORY]: 'alice\n' });
+  // The rebase waits 1.5 s in its first checkout, and the hook writes git's maintenance.auto there.
+  const detached = join(alice, '.git', 'detached');
+  const maintenance = join(tmp, 'maintenance');
+  writeFileSync(
+    join(alice, '.git', 'hooks', 'post-checkout'),
+    `#!/bin/sh\ngit config --get maintenance.auto > "${maintenance}"\ntouch "${detached}"\nsleep 1.5\n`,
+    { mode: 0o755 },
+  );
+  const locks = [join(alice, PUSH_LOCK_FILE), join(alice, LOCK_FILE), mainSyncLockPath(alice)];
+  const blPush = spawnToFiles(process.execPath, [BL_PUSH_PATH, alice]);
+  await waitUntil(() => (existsSync(detached) ? true : undefined), 'the rebase of the retry');
+  blPush.child.kill('SIGKILL');
+  await blPush.closed;
+  assert.deepEqual(
+    locks.map((l) => holderOf(l) !== null),
+    [true, true, true],
+    'git rebase still holds each lock',
+  );
+  await waitUntil(() => (locks.every((l) => holderOf(l) === null) ? true : undefined), 'the end of git rebase');
+  assert.equal(readFileSync(maintenance, 'utf8'), 'false\n', 'no gc of the rebase keeps the locks after it');
+  assert.equal(git(alice, 'branch', '--show-current'), 'main');
+  assert.equal(git(alice, 'rev-parse', 'main~1'), git(bob, 'rev-parse', 'main'), 'the rebase ended on main');
+  assert.equal(git(alice, 'log', '-1', '--format=%s'), 'alice');
+});
+
 test('bl-push rebases onto an origin that moved and pushes again (F-227 L3)', async () => {
   const { origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
   pushes(bob, { 'other.md': 'bob\n' });

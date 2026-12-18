@@ -95,10 +95,9 @@ export async function awaitLock(name, take, { deadlineMs, announce, sleep = dela
 }
 
 /**
- * Run `fn(handle)` under the lock file `lock` (`tryLock`; its directory is
- * made when missing), and release the lock when `fn` returns or throws, or
- * when the promise that it returns settles. `handle` is the lock's
- * (`kernel-lock.js`), so `fn` can give its descriptor to a child. A caller that
+ * Run `fn` under the lock file `lock` (`tryLock`; its directory is made
+ * when missing), and release the lock when `fn` returns or throws, or when
+ * the promise that it returns settles. A caller that
  * reads a shared file, changes it and writes it back runs those steps in
  * `fn`, so two callers in two processes never change it at the same time
  * (F-157 review 2). A backlog push runs under the push lock in the same way
@@ -107,7 +106,7 @@ export async function awaitLock(name, take, { deadlineMs, announce, sleep = dela
  * @template T
  * @param {string} lock  the lock file's path
  * @param {string} info  one line that says what the lock guards
- * @param {(handle: import('./kernel-lock.js').LockHandle) => T | Promise<T>} fn
+ * @param {() => T | Promise<T>} fn
  * @returns {Promise<T>}
  */
 export async function withFileLock(lock, info, fn) {
@@ -117,7 +116,7 @@ export async function withFileLock(lock, info, fn) {
     announce: warn,
   });
   try {
-    return await fn(taken);
+    return await fn();
   } finally {
     release(taken);
   }

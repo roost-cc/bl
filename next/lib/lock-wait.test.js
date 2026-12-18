@@ -250,20 +250,19 @@ test('awaitLock passes an error from take through and does not wait', async () =
   );
 });
 
-test('withFileLock holds the lock until the promise of its function settles, gives the function its handle, and frees the lock when the promise rejects', async () => {
+test('withFileLock holds the lock until the promise of its function settles, and frees the lock when the promise rejects', async () => {
   const lock = join(mkTempDir('bl-file-lock-'), 'lock', 'x.lock');
-  /** @type {{ holder: unknown, fd: unknown } | undefined} */
+  /** @type {unknown} */
   let during;
   await assert.rejects(
-    withFileLock(lock, 'a test', async (handle) => {
+    withFileLock(lock, 'a test', async () => {
       await delay(20);
-      during = { holder: holderOf(lock), fd: handle.fd };
+      during = holderOf(lock);
       throw new Error('the work failed');
     }),
     { message: 'the work failed' },
   );
-  assert.equal(during?.holder, process.pid, 'held while the promise is pending');
-  assert.equal(typeof during?.fd, 'number', 'the function gets the handle');
+  assert.equal(during, process.pid, 'held while the promise is pending');
   assert.equal(holderOf(lock), null, 'free once the promise rejected');
 });
 
