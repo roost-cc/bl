@@ -128,6 +128,22 @@ test('a file that exists keeps its text and is not printed, and a second run wri
   assert.equal(parse(readFileSync(join(dir, SEED_BASE, 'seed.yaml'), 'utf8')).seed, 'small');
 });
 
+test('each line on stderr is one line: a line break in the directory or in an error is escaped', async () => {
+  const { base, seedRoot, registry } = setup();
+  const dir = join(base, 'back\nlog\r');
+  const shown = `${base}/back\\nlog\\r`;
+  assert.equal((await run(['small', dir], registry)).stderr, WARNING(shown));
+  const again = await run(['small', dir], registry);
+  assert.equal(
+    again.stderr,
+    `bl-init: ${shown} has .seed-base/seed.yaml, so a seed was applied there already; run bl-reseed to take a newer seed\n`,
+  );
+  writeSeed(join(seedRoot, 'missing'), { m: 'm\n' }, { seed: { files: ['m', 'gone\nfile'] } });
+  const missing = await run([pathToFileURL(join(seedRoot, 'missing')).href, join(base, 'other')], registry);
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /^bl-init: cannot read [^\n]*gone%0Afile: ENOENT[^\n]*'[^\n]*gone\\nfile'\n$/);
+});
+
 test('bl-init writes every seed file to .seed-base/ under its seed path, read-only, also one the directory had, and seed.yaml last, and prints no record of it', async () => {
   const { base, registry } = setup();
   const dir = join(base, 'backlog');

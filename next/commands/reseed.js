@@ -36,7 +36,8 @@
  *
  * It loads no configuration, so it runs while the config holds conflict markers or does not parse
  * (F-226, Decision 4). It makes no commit and does not look at uncommitted changes (Decisions 6
- * and 12). Any other error is one line `bl-reseed: <message>` on stderr and exit 1.
+ * and 12). Any other error is one line `bl-reseed: <message>` on stderr, with each line break in
+ * the message escaped (`oneLine`), and exit 1.
  */
 
 import {
@@ -56,6 +57,7 @@ import { join, relative, resolve, sep } from 'path';
 import { describeExit, git } from '../lib/child.js';
 import { MARKER_LINE } from '../lib/conflict-marker.js';
 import { LOCK_DIR } from '../lib/lock.js';
+import { oneLine } from '../lib/stderr.js';
 import {
   backlogPaths,
   blCommit,
@@ -321,7 +323,7 @@ export async function reseed(argv, { registry, manifest }) {
       return plans.some(({ result }) => result === 'conflict') ? 1 : 0;
     });
   } catch (error) {
-    process.stderr.write(`${PROG}: ${/** @type {Error} */ (error).message}\n`);
+    process.stderr.write(`${PROG}: ${oneLine(/** @type {Error} */ (error).message)}\n`);
     return 1;
   }
 }

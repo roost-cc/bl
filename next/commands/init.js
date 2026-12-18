@@ -32,13 +32,14 @@
  *    copied nothing. stdout holds only the records.
  *
  * It loads no configuration and reads no view, as `bl-validate` does. It runs no `git init`, makes
- * no commit and writes no git config. Any other error is one line `bl-init: <message>` on stderr
- * and exit 1.
+ * no commit and writes no git config. Any other error is one line `bl-init: <message>` on stderr,
+ * with each line break in the message escaped (`oneLine`), and exit 1.
  */
 
 import { mkdirSync } from 'fs';
 import { resolve } from 'path';
 import { gitTry } from '../lib/child.js';
+import { oneLine } from '../lib/stderr.js';
 import {
   backlogPaths,
   blCommit,
@@ -95,7 +96,7 @@ export async function init(argv, { registry, manifest }) {
     const applied = () => {
       if (!hasSeedBase(dir)) return false;
       process.stderr.write(
-        `${PROG}: ${given ?? dir} has ${SEED_RECORD}, so a seed was applied there already; run bl-reseed to take a newer seed\n`,
+        `${PROG}: ${oneLine(given ?? dir)} has ${SEED_RECORD}, so a seed was applied there already; run bl-reseed to take a newer seed\n`,
       );
       return true;
     };
@@ -117,12 +118,12 @@ export async function init(argv, { registry, manifest }) {
     const inside = gitTry(dir, ['rev-parse', '--is-inside-work-tree']);
     if (inside.code !== 0 || inside.stdout.trim() !== 'true') {
       process.stderr.write(
-        `${PROG}: ${given ?? dir} is not in a git repository; bl commits every backlog change, so run git init there\n`,
+        `${PROG}: ${oneLine(given ?? dir)} is not in a git repository; bl commits every backlog change, so run git init there\n`,
       );
     }
     return 0;
   } catch (error) {
-    process.stderr.write(`${PROG}: ${/** @type {Error} */ (error).message}\n`);
+    process.stderr.write(`${PROG}: ${oneLine(/** @type {Error} */ (error).message)}\n`);
     return 1;
   }
 }

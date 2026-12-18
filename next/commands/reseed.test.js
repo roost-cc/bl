@@ -566,6 +566,24 @@ test('each error of contract 8 prints one line, exits 1 and writes nothing', asy
       error: () => /seed\.yaml: \/files\/\d+: not: /,
     },
     {
+      name: 'a seed name with a line break that the registry does not name: the line break is escaped',
+      breaks: ({ dir }) => {
+        unlinkSync(join(dir, SEED_BASE, 'seed.yaml'));
+        writeFileSync(join(dir, SEED_BASE, 'seed.yaml'), 'seed: "no\\nsuch"\n');
+      },
+      error: () => '.seed-base/seed.yaml names the seed no\\nsuch, which is not a pattern name or a URL',
+    },
+    {
+      name: 'a directory at a seed path with a line break and a carriage return: both are escaped',
+      breaks: ({ dir, seedRoot }) => {
+        const seed = join(seedRoot, 's', 'seed.yaml');
+        writeFileSync(seed, readFileSync(seed, 'utf8').replace('- unedited.md', '- unedited.md\n  - "x\\ny\\r.md"'));
+        writeFileSync(join(seedRoot, 's', 'x\ny\r.md'), 'n\n');
+        mkdirSync(join(dir, 'x\ny\r.md'));
+      },
+      error: (dir) => `x\\ny\\r.md is not a regular file in ${dir}`,
+    },
+    {
       name: 'a seed that cannot be read',
       breaks: ({ seedRoot }) => unlinkSync(join(seedRoot, 's', 'unedited.md')),
       error: () => /^cannot read file:.*unedited\.md: ENOENT/,
