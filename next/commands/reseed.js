@@ -16,7 +16,8 @@
  *    that both sides changed with `git merge-file` (`mergeFile`). Every plan and merge is made
  *    before the first write, so an error leaves the backlog as it was. A file that the run writes
  *    must have room after the run's deletes (`requireRoom`): a file of the shop in the way of a
- *    reshape is an error that names both paths.
+ *    reshape is an error that names both paths. A file of the shop with a conflict marker line,
+ *    which the new seed changed, is an error that names it: the shop resolves the markers first.
  * 3. Before the first write, it prints one JSON line `{ path, result, message? }`
  *    (`RESEED_RECORD_SCHEMA`) per file that it changes or that needs the shop, in sorted order of
  *    the backlog path. So a run that stops at a write has printed its records already.
@@ -33,9 +34,11 @@
  *
  * A run that stopped between two writes, or at a removal, is finished by the next run, which prints
  * the same records and leaves the same files as one run. A run writes `.bl/lock/reseed.pending`
- * (`PENDING`) before its first write and removes it after its last one: it holds every record of
- * the run, each with the `digest` of the file that the backlog has at its path when the run is
- * done with it. The next run takes the record of each file that has that digest, and writes it
+ * (`PENDING`) before its first write and removes it after its last one: it holds the digest of the
+ * new seed (`seedDigest`) and every record of the run, each with the `digest` of the file that the
+ * backlog has at its path when the run is done with it. A `PENDING` of another new seed, such as
+ * after the install of a newer bl, is an error. The next run takes the record of each file that has
+ * that digest, and writes it
  * no more: a merge is never made twice, and a conflict of a dropped file is reported again also
  * when `.seed-base/` no longer has the file. It plans every other file again, from a
  * `.seed-base/` that the stopped run had not begun to write. After a run that finished, a second
@@ -77,6 +80,7 @@ import {
   readSeedBase,
   removeInside,
   requireSeedBase,
+  SEED_BASE,
   SEED_RECORD,
   SEEDS_SCHEMA,
   withSeedBaseLock,
@@ -126,15 +130,26 @@ export const RESEED_RECORD_SCHEMA = Object.freeze({
   additionalProperties: false,
 });
 
-/** The JSON Schema of `PENDING`: the records of the run, each with its `target` (`digest`). */
+/**
+ * The JSON Schema of `PENDING`: the `seed` that the run planned against (`seedDigest`), and the
+ * records of the run, each with its `target` (`digest`).
+ */
 const PENDING_SCHEMA = Object.freeze({
-  type: 'array',
-  items: {
-    type: 'object',
-    required: ['path', 'result', 'target'],
-    properties: { ...RESEED_RECORD_SCHEMA.properties, target: { type: ['string', 'null'] } },
-    additionalProperties: false,
+  type: 'object',
+  required: ['seed', 'steps'],
+  properties: {
+    seed: { type: 'string', minLength: 1 },
+    steps: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['path', 'result', 'target'],
+        properties: { ...RESEED_RECORD_SCHEMA.properties, target: { type: ['string', 'null'] } },
+        additionalProperties: false,
+      },
+    },
   },
+  additionalProperties: false,
 });
 
 /**
@@ -160,6 +175,17 @@ function digest(bytes) {
 }
 
 /**
+ * The SHA-256 in hex of the seed `files` (seed path → bytes): of each path in sorted order with the
+ * `digest` of its bytes. Two seeds with the same paths and bytes have the same one.
+ * @param {Map<string, Buffer>} files
+ * @returns {string}
+ */
+function seedDigest(files) {
+  const entries = [...files].map(([path, bytes]) => [path, digest(bytes)]).sort(([a], [b]) => (a < b ? -1 : 1));
+  return createHash('sha256').update(JSON.stringify(entries)).digest('hex');
+}
+
+/**
  * One line of the report (`RESEED_RECORD_SCHEMA`).
  * @param {string} path
  * @param {Plan['result']} result
@@ -172,11 +198,14 @@ function reportLine(path, result, message) {
 /**
  * The steps that a run before this one wrote to `PENDING` in the backlog `real`, by path: none
  * when there is no `PENDING`, so the run before this one finished. A `PENDING` that is not JSON or
- * fails `PENDING_SCHEMA` is an error.
+ * fails `PENDING_SCHEMA` is an error. So is a `PENDING` of a run that planned against another seed
+ * than `seed` (`seedDigest`): its records hold for that seed only, and its files may hold that
+ * seed's versions, which the new `.seed-base/` would then not record.
  * @param {string} real  the real path of the backlog
+ * @param {string} seed  the `seedDigest` of the new seed
  * @returns {Map<string, Step>}
  */
-function readPending(real) {
+function readPending(real, seed) {
   const name = `${PENDING} in ${real}`;
   let value;
   try {
@@ -187,27 +216,35 @@ function readPending(real) {
   }
   const faults = checkValue(PENDING_SCHEMA, value);
   if (faults.length > 0) throw new Error(faults.map((fault) => lineOf({ ...fault, file: name })).join('; '));
-  return new Map(value.map((/** @type {Step} */ step) => [step.path, step]));
+  if (value.seed !== seed) {
+    throw new Error(
+      `${name} is from a run of ${PROG} with another seed, which stopped before its end: ` +
+        `restore the backlog's files and ${SEED_BASE}/ with git, remove ${PENDING}, then run ${PROG} again`,
+    );
+  }
+  return new Map(value.steps.map((/** @type {Step} */ step) => [step.path, step]));
 }
 
 /**
  * The plan for one file from its three versions (F-226, Decision 5): the old seed (`.seed-base/`),
  * the shop's file and the new seed, each undefined when that side has no file. It gives undefined
- * when there is nothing to do or to report, and `'merge'` when `mergeFile` must merge the three.
+ * when there is nothing to do or to report, `'merge'` when `mergeFile` must merge the three, and
+ * `'markers'` when the run must not go on.
  *
  * - The shop's file is the new seed's already: nothing.
  * - The new seed has the file and the shop does not: `added`.
  * - The shop did not edit it: `replaced`, or `deleted` when the new seed dropped it.
  * - Only the shop edited it, or the seed never had it: nothing, the shop's file stays.
  * - The new seed dropped a file that the shop edited: a `conflict`, and the file stays.
- * - The shop's file has conflict markers, and the new seed changed it: a `conflict` that is not
- *   merged. So a second run never nests markers in markers.
+ * - The shop's file has a conflict marker line, and the new seed changed it: `'markers'`. A merge
+ *   would nest markers in markers, and without a merge the file would not get the new seed's
+ *   change that `.seed-base/` then records.
  * - The new seed did not change it: nothing.
  * - Both edited it, or it is new in the seed and the shop has its own: `'merge'`.
  * @param {Buffer|undefined} old
  * @param {Buffer|undefined} shop
  * @param {Buffer|undefined} next
- * @returns {Plan|'merge'|undefined}
+ * @returns {Plan|'merge'|'markers'|undefined}
  */
 export function planFile(old, shop, next) {
   const same = (/** @type {Buffer|undefined} */ a, /** @type {Buffer|undefined} */ b) =>
@@ -218,9 +255,7 @@ export function planFile(old, shop, next) {
     return next === undefined ? { result: 'deleted', bytes: null } : { result: 'replaced', bytes: next };
   if (old === undefined && next === undefined) return undefined;
   if (next === undefined) return { result: 'conflict', message: DROPPED };
-  if (MARKER_LINE.test(shop.toString('utf8')) && !same(old, next)) {
-    return { result: 'conflict', message: MARKERS };
-  }
+  if (MARKER_LINE.test(shop.toString('utf8')) && !same(old, next)) return 'markers';
   if (same(old, next)) return undefined;
   return 'merge';
 }
@@ -383,7 +418,8 @@ export async function reseed(argv, { registry, manifest }) {
       }
       const next = await readSeed(url);
       const real = realpathSync(dir);
-      const pending = readPending(real);
+      const seed = seedDigest(next);
+      const pending = readPending(real, seed);
       /** @type {Step[]} */
       const plans = [];
       // Each path of either seed, and each path of the stopped run that neither seed has any more.
@@ -405,6 +441,12 @@ export async function reseed(argv, { registry, manifest }) {
           throw new Error(`${path} is not a regular file in ${real}`);
         }
         if (plan === undefined) continue;
+        if (plan === 'markers') {
+          throw new Error(
+            `${path} in ${real} has a conflict marker line, and the new seed changed the file: ` +
+              `resolve the markers, then run ${PROG} again`,
+          );
+        }
         const made =
           plan === 'merge'
             ? mergeFile(path, before, /** @type {Buffer} */ (shop), /** @type {Buffer} */ (after))
@@ -421,7 +463,7 @@ export async function reseed(argv, { registry, manifest }) {
         ...reportLine(path, result, message),
         target,
       }));
-      writeInside(dir, PENDING, JSON.stringify(steps));
+      writeInside(dir, PENDING, JSON.stringify({ seed, steps }));
       for (const { path, bytes, shop } of plans) {
         if (bytes === null) removeInside(dir, path, /** @type {Buffer} */ (shop));
       }

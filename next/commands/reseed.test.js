@@ -326,7 +326,8 @@ test('planFile gives the plan of each combination of the three versions', () => 
     [a, s, a, undefined],
     [a, s, b, 'merge'],
     [a, b, b, undefined],
-    [a, marked, b, { result: 'conflict', message: MARKERS }],
+    [a, marked, b, 'markers'],
+    [undefined, marked, b, 'markers'],
     [a, marked, a, undefined],
     [undefined, undefined, b, { result: 'added', bytes: b }],
     [a, undefined, b, { result: 'added', bytes: b }],
@@ -584,6 +585,59 @@ test('a run that stopped at any write or failed removal has printed its records,
   await stoppedRuns(() =>
     prepare({ ...KEEP, 'gitignore/b': 'b\n' }, { 'gitignore/b': 'mine\n' }, { ...KEEP, gitignore: 'x\n' }),
   );
+});
+
+test('a run never records in .seed-base/ a new seed version that the shop file did not get: it refuses a stopped run of another seed, and a marker file that the new seed changed', async () => {
+  /** Make the seed s of `seedRoot` hold `files`, as a newer bl would. */
+  const newSeed = (/** @type {string} */ seedRoot, /** @type {Record<string, string>} */ files) => {
+    rmSync(join(seedRoot, 's'), { recursive: true });
+    writeSeed(join(seedRoot, 's'), files);
+  };
+  /**
+   * Run once more, and check that the run wrote nothing, also to its `PENDING`, and gave `error` as
+   * its one line. The lock file holds the time of each run, so it is left out.
+   */
+  const refused = async (
+    /** @type {Awaited<ReturnType<typeof prepare>>} */ { dir, run },
+    /** @type {string} */ error,
+  ) => {
+    const state = () => tree(dir).filter(([path]) => path !== '.bl/lock/seed-base.lock');
+    const before = state();
+    assert.deepEqual(await run(), { code: 1, stderr: `bl-reseed: ${error}\n`, records: [] });
+    assert.deepEqual(state(), before);
+  };
+  const otherSeed = (/** @type {string} */ dir) =>
+    `.bl/lock/reseed.pending in ${dir} is from a run of bl-reseed with another seed, which stopped before its end: ` +
+    "restore the backlog's files and .seed-base/ with git, remove .bl/lock/reseed.pending, then run bl-reseed again";
+
+  // 1. A run stops after it replaced f.md with v2, and then a newer bl has v3.
+  const stopped = await prepare({ ...KEEP, 'f.md': 'v1\n' }, {}, { ...KEEP, 'f.md': 'v2\n' });
+  await stepsOf(stopped.run, 3);
+  assert.deepEqual(files(stopped.dir), sorted({ ...KEEP, 'f.md': 'v2\n' }));
+  assert.equal(readFileSync(join(stopped.dir, SEED_BASE, 'f.md'), 'utf8'), 'v1\n');
+  newSeed(stopped.seedRoot, { ...KEEP, 'f.md': 'v3\n' });
+  await refused(stopped, otherSeed(stopped.dir));
+
+  // 2. A run stops before it is done with a dropped file that the shop edited, the shop leaves it
+  // so, and a newer seed has the file again.
+  const stale = await prepare({ ...KEEP, 'd.md': '1\n2\n3\n' }, { 'd.md': '1\n2\n3\nmine\n' }, KEEP);
+  await stepsOf(stale.run, 2);
+  assert.ok(existsSync(join(stale.dir, '.bl', 'lock', 'reseed.pending')));
+  newSeed(stale.seedRoot, { ...KEEP, 'd.md': '0\n1\n2\n3\n' });
+  await refused(stale, otherSeed(stale.dir));
+
+  // 3. A run leaves markers in f.md, and a newer seed changes f.md before the shop resolves them.
+  const marked = await prepare({ ...KEEP, 'f.md': 'x\n' }, { 'f.md': 'z\n' }, { ...KEEP, 'f.md': 'y\n' });
+  assert.equal((await marked.run()).code, 1);
+  newSeed(marked.seedRoot, { ...KEEP, 'f.md': 'y\nNEW3\n' });
+  await refused(
+    marked,
+    `f.md in ${marked.dir} has a conflict marker line, and the new seed changed the file: resolve the markers, then run bl-reseed again`,
+  );
+  // Once the shop resolves the markers, the next run brings the change of the newer seed.
+  writeFileSync(join(marked.dir, 'f.md'), 'y\n');
+  assert.deepEqual(await marked.run(), { code: 0, stderr: '', records: [{ path: 'f.md', result: 'replaced' }] });
+  assert.equal(readFileSync(join(marked.dir, 'f.md'), 'utf8'), 'y\nNEW3\n');
 });
 
 test('each error of contract 8 prints one line, exits 1 and writes nothing', async (t) => {
