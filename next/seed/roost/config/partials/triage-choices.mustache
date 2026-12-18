@@ -13,14 +13,18 @@ What each kind of choice does, and its `target`:
 - `carry:<section>`: the bullet joins the named section of an existing item, for a small piece of
   work that belongs to that item. The `target` is that item's id. The item's type must define the
   section (`bl item describe <type>`), and the item must still be open.
-- `create:<type>`: `bl` creates a new item of that type from the bullet, for work too large to
-  carry. The `target` is a container for the new item, or `null` for an item that stands alone.
-  The item types' containment rules decide the containers: in the default configuration, a
-  feature or a batch for a story, and a feature, a story or a batch for a task.
+- `create:<type>`: the bullet becomes an item of that type, for work too large to carry. The
+  `triage_resolution` session makes the item with `bl new`. The `target` of a proposal is a
+  container for the new item, or `null` for an item that stands alone. The item types'
+  containment rules decide the containers: in the default configuration, a feature or a batch for
+  a story, and a feature, a story or a batch for a task. The `target` of a resolution is the id of
+  the item itself, never its container and never `null`. If an open item of that type covers the
+  bullet already, nobody makes a new one: that item is the `target`, of the proposal too.
 
 `bl` ticks each bullet that it acts on, and records where the bullet went: `→ carried to <id>`,
-or the new item's id.
+or the id of the item that it became.
 
-Never give {{item_id}} itself as a `target`, nor an item inside it. {{item_id}} closes after
-triage, and `bl` refuses to close an item that holds an open item. For a new story, give another
-open feature that the work belongs to, or `null`, so that the operator ranks it.
+Never give {{item_id}} itself as a `target` or a container, nor an item inside it. {{item_id}}
+closes after triage, and `bl` refuses to close an item that holds an open item. For a new story,
+choose another open feature or batch that the work belongs to as its container, or none, so that
+the operator ranks it.
