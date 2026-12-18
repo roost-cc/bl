@@ -9,7 +9,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
@@ -18,7 +19,7 @@ import { buildFlowSet, shopSteps, STEPS } from '../engine/flow-set.js';
 import { EFFORT_LEVELS } from '../steps/agent.js';
 import { pluginCommand } from '../steps/plugin.js';
 import { load } from './helpers/config-fixture.js';
-import { git } from './helpers/git.js';
+import { commitFile, git } from './helpers/git.js';
 import { seedBacklog } from './helpers/seed-backlog.js';
 import { utopText } from './helpers/utop-pattern.js';
 
@@ -284,4 +285,61 @@ test('on a seed backlog, bl-next report writes each section, with a Vega-Lite ch
   }
   const columns = views.progress.columns.slice(1).map((/** @type {any} */ c) => c.header);
   assert.deepEqual([...columns].sort(), statuses);
+});
+
+test('on a seed backlog, bl-next inbox lists gated items and the bl-owned tasks of a merged unit that no process runs, each with its next command (S-2157)', async () => {
+  const { run, backlogDir, home } = await seedBacklog('roost');
+  const bl = async (/** @type {string[]} */ ...argv) => {
+    const { status, stdout, stderr } = await run('bl-next', argv);
+    assert.equal(status, 0, `bl-next ${argv.join(' ')}: ${stderr}`);
+    return stdout;
+  };
+  for (const title of ['s1', 's2', 's3']) await bl('new', 'story', '--title', title, '--points', '1');
+  /** @type {Array<[string, string]>} each task's unit and owner, T-1 to T-5 */
+  const tasks = [
+    ['S-1', 'bl'],
+    ['S-1', 'bl'],
+    ['S-2', 'bl'],
+    ['S-1', 'operator'],
+    ['S-1', 'bl'],
+  ];
+  const body = join(home, 'task.md');
+  writeFileSync(body, '## Why\n\nA step after the merge.\n\n## Task List\n\n- [ ] `true`\n');
+  for (const [unit, owner] of tasks) {
+    await bl('new', 'task', '--title', 't', '--parent', unit, '--owner', owner, '--body-file', body);
+  }
+
+  /** Merge `fields` into the item's committed `state.json`, in a commit of its own. */
+  const setState = (/** @type {string} */ id, /** @type {Record<string, unknown>} */ fields) => {
+    const dir = id.startsWith('S-') ? 'stories' : 'tasks';
+    const [name] = readdirSync(join(backlogDir, dir)).filter((n) => n.startsWith(`${id.replace('-', '')}-`));
+    const path = join(dir, name, 'state.json');
+    const state = JSON.parse(readFileSync(join(backlogDir, path), 'utf8'));
+    commitFile(backlogDir, path, `${JSON.stringify({ ...state, ...fields }, null, 2)}\n`, `state of ${id}`);
+  };
+  const gated = { status: 'merged', run: 'gated: done', held: { box: 'deferred_closed', outcome: 'success' } };
+  setState('S-1', gated);
+  setState('S-2', { status: 'in_progress' });
+  setState('S-3', gated);
+  setState('T-2', { status: 'done' });
+  setState('T-5', { run: 'active: run_task', host: hostname() });
+
+  const rows = (await bl('inbox'))
+    .trim()
+    .split('\n')
+    .slice(1)
+    .map((line) => line.trim());
+  /** The ID and the Next column of each row: the row's one `bl <command> <id>`. */
+  const next = Object.fromEntries(rows.map((row) => [row.split(' ')[0], row.match(/\bbl \w+ [A-Z]+-\d+/)?.[0]]));
+  assert.deepEqual(next, {
+    'S-1': 'bl state S-1',
+    'S-3': 'bl resume S-3',
+    'T-1': 'bl run T-1',
+    'T-4': 'bl close T-4',
+    'T-5': 'bl resume T-5',
+  });
+  assert.match(
+    await bl('state', 'S-1'),
+    /\n {2}gate fails: children\("task"\)\.all\(c, c\.closed\) \(T-1, T-4, T-5\)\n/,
+  );
 });

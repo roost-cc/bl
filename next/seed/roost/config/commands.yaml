@@ -29,15 +29,18 @@ change: { op: list, args: [--id], help: "Show the change document of an item's u
 tree: { op: list, args: [--tree], help: Show items along the dependency graph }
 inbox:
   op: list
-  # What waits for the operator: waiting items, open operator tasks, and units in review, with
-  # changes requested, or ready for merge. Its view names the command that answers each one.
+  # What waits for the operator: waiting and gated items, open operator tasks, open bl-owned tasks
+  # whose unit has merged (the step gate of run_task, flows/defined-steps.yaml) and that no process
+  # runs, and units in review, with changes requested, or ready for merge. Its view names the
+  # command that answers each one.
   # CEL's own `type` hides the record's, so the expression reads `record.type`.
   args:
     - --where
     - >-
-      run.startsWith("waiting")
-      || (record.type == "task" && has(attributes.owner) && attributes.owner == "operator"
-          && !(status in ["done", "superseded"]))
+      run.startsWith("waiting") || run.startsWith("gated")
+      || (record.type == "task" && !closed
+          && (attributes.owner == "operator"
+              || (item(unit).status == "merged" && !run.startsWith("active"))))
       || (!has(parents.unit) && status in ["in_review", "changes_requested", "ready_for_merge"])
   help: What waits for you
 findings: { op: findings, help: "List a unit's review findings" }
