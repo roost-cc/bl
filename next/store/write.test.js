@@ -9,7 +9,7 @@ import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../te
 import { _hooks } from '../lib/atomic-write.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
-import { fakeSsh } from '../test/helpers/fake-ssh.js';
+import { assertPushHoldsNoBacklogLock } from '../test/helpers/fake-ssh.js';
 import {
   git,
   gitBefore,
@@ -26,7 +26,6 @@ import { inBox } from '../lib/command-history.js';
 import { holdLock } from '../test/helpers/hold-lock.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { LOCK_FILE } from '../lib/lock.js';
-import { mainSyncLockPath } from '../lib/main-sync.js';
 import { parseDocument } from './document.js';
 import { taskList } from './task-list.js';
 import { attachEdge, listingView } from './graphs.js';
@@ -407,22 +406,9 @@ test('a store write in a backlog with no origin remote, and one that makes no co
 test('while bl-push pushes, the backlog lock and the main sync lock are free (F-227 L3)', async () => {
   const ctx = backlog();
   const { origin } = withOrigin(ctx.backlogDir);
-  git(ctx.backlogDir, 'remote', 'set-url', 'origin', `ssh://fakehost${origin}`);
-  // The push is held open in the fake ssh while it asks, from a process of its own, who holds each lock.
-  const ssh = fakeSsh(join(mkdtempSync(join(tmpdir(), 'bl-write-ssh-')), 'bin'), {
-    probe: [join(ctx.backlogDir, LOCK_FILE), mainSyncLockPath(ctx.backlogDir)],
-  });
-  await withEnv({ GIT_SSH_COMMAND: ssh.command }, () =>
+  await assertPushHoldsNoBacklogLock(ctx.backlogDir, origin, () =>
     storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Second.')),
   );
-  const lines = await waitUntil(() => {
-    const all = ssh.log().filter((line) => !/ -G /.test(line));
-    return all.length >= 2 ? all : undefined;
-  }, 'the probe of the push');
-  assert.match(lines[0], / fakehost git-receive-pack /);
-  assert.deepEqual(JSON.parse(lines[1]), [null, null], 'neither lock is held during the push');
-  // The remote is the fake ssh, which only bl-push uses: the test reads origin itself.
-  await waitUntil(() => (git(origin, 'rev-parse', 'main') === head(ctx) ? true : undefined), 'the push');
 });
 
 test('a file with uncommitted edits is committed as the write leaves it, edits included', async () => {

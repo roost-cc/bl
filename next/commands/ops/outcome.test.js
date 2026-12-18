@@ -5,19 +5,16 @@ import { hostname } from 'os';
 import { join, sep } from 'path';
 import { STEPS } from '../../engine/flow-set.js';
 import { holderOf } from '../../lib/kernel-lock.js';
-import { itemLockPath, LOCK_FILE } from '../../lib/lock.js';
-import { mainSyncLockPath } from '../../lib/main-sync.js';
+import { itemLockPath } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
-import { withEnv } from '../../test/helpers/env.js';
-import { fakeSsh } from '../../test/helpers/fake-ssh.js';
+import { assertPushHoldsNoBacklogLock } from '../../test/helpers/fake-ssh.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { git, withOrigin } from '../../test/helpers/git.js';
 import { holdLockInChild } from '../../test/helpers/hold-lock.js';
 import { recorder } from '../../test/helpers/streams.js';
 import { recordingWake, suspending } from '../../test/helpers/suspending.js';
-import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { waitUntil } from '../../test/helpers/wait-until.js';
 import { dispatch } from '../dispatch.js';
 import { writeOutput } from '../output.js';
@@ -104,20 +101,7 @@ test('bl-next outcome starts bl-push, which pushes its commit with neither the b
   const ctx = backlog();
   const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
   const { origin } = withOrigin(ctx.backlogDir);
-  git(ctx.backlogDir, 'remote', 'set-url', 'origin', `ssh://fakehost${origin}`);
-  // The push is held open in the fake ssh while it asks, from a process of its own, who holds each lock.
-  const ssh = fakeSsh(join(mkTempDir('bl-outcome-ssh-'), 'bin'), {
-    probe: [join(ctx.backlogDir, LOCK_FILE), mainSyncLockPath(ctx.backlogDir)],
-  });
-  await withEnv({ GIT_SSH_COMMAND: ssh.command }, () => outcome(ctx, id, 'success'));
-  const lines = await waitUntil(() => {
-    const all = ssh.log().filter((line) => !/ -G /.test(line));
-    return all.length >= 2 ? all : undefined;
-  }, 'the probe of the push');
-  assert.match(lines[0], / fakehost git-receive-pack /);
-  assert.deepEqual(JSON.parse(lines[1]), [null, null], 'neither lock is held during the push');
-  // The remote is the fake ssh, which only bl-push uses: the test reads origin itself.
-  await waitUntil(() => (git(origin, 'rev-parse', 'main') === head(ctx) ? true : undefined), 'the push');
+  await assertPushHoldsNoBacklogLock(ctx.backlogDir, origin, () => outcome(ctx, id, 'success'));
 });
 
 test('bl-next outcome refuses an outcome other than success and failure, with no commit', async () => {
