@@ -6,15 +6,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import childProcess from 'child_process';
-import fs, { readFileSync, writeFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { syncBuiltinESMExports } from 'module';
-import { holds } from '../../lib/kernel-lock.js';
-import { LOCK_FILE } from '../../lib/lock.js';
 import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { itemStatusLines } from '../../test/helpers/config-fixture.js';
+import { gitChildren, typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile } from '../../test/helpers/git.js';
@@ -226,55 +223,47 @@ test('bl-next burnup with a committed state.json that has no status is an error 
   await assert.rejects(burnup(ctx, STORIES), { message: /:stories\/S3-[^/]+\/state\.json: type at \/status/ });
 });
 
-test('bl-next burnup with a measure that does not compile fails before any record is read', async () => {
+test('bl-next burnup with a measure that does not compile fails before any record is read, also when a committed state.json does not parse', async () => {
   const ctx = await backlog();
-  writeFileSync(join(ctx.backlogDir, existingItem(ctx, 'S-3').path, 'state.json'), '{');
+  commitFile(
+    ctx.backlogDir,
+    `${existingItem(ctx, 'S-3').path}/state.json`,
+    '{',
+    'docs: a state.json that does not parse',
+  );
   await assert.rejects(burnup(ctx, ['--measure', '1 +']), { message: /^--measure: / });
   await assert.rejects(burnup(ctx, ['--measure', '1']), (e) => !/^--measure/.test(/** @type {Error} */ (e).message));
 });
 
-test('bl-next burnup runs one git log and one git cat-file for all the selected items', async (t) => {
+test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only for git rev-parse, and starts the same five git children for 3 stories and for 12 (S-2110)', async (t) => {
   const ctx = await backlog();
-  /** @type {string[]} */
-  const calls = [];
-  const spawnSync = childProcess.spawnSync;
-  t.mock.method(childProcess, 'spawnSync', (/** @type {string} */ command, /** @type {any} */ args, ...rest) => {
-    if (command === 'git') calls.push(args[0]);
-    return spawnSync(command, args, ...rest);
-  });
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-  });
+  const children = gitChildren(t, ctx);
+  const dirReads = typeDirReads(t, ctx);
+  const FIVE = [
+    ['rev-parse', true],
+    ['ls-tree', false],
+    ['cat-file', false],
+    ['log', false],
+    ['cat-file', false],
+  ];
   assert.deepEqual(await burnup(ctx, STORIES), DAYS);
-  assert.deepEqual(calls, ['log', 'cat-file']);
+  assert.deepEqual(children(), FIVE, '3 stories');
+  await createItems(
+    ctx,
+    Array.from({ length: 9 }, () => ({ type: 'story', state: DRAFT })),
+  );
+  children();
+  dirReads();
+  await burnup(ctx, STORIES);
+  assert.deepEqual(children(), FIVE, '12 stories');
+  assert.deepEqual(dirReads(), []);
 });
 
-test('bl-next burnup reads its records and the history under the backlog lock', async (t) => {
+test('bl-next burnup reads the commit: a status written to state.json on disk and not committed leaves its records as they were (S-2110)', async () => {
   const ctx = await backlog();
-  const lock = join(ctx.backlogDir, LOCK_FILE);
-  /** @type {Array<[string, boolean]>} */
-  const reads = [];
-  const readFileSync = fs.readFileSync;
-  t.mock.method(fs, 'readFileSync', (/** @type {any} */ path, ...rest) => {
-    if (String(path).endsWith('/state.json')) reads.push(['state.json', holds(lock)]);
-    return readFileSync(path, ...rest);
-  });
-  const spawnSync = childProcess.spawnSync;
-  t.mock.method(childProcess, 'spawnSync', (/** @type {string} */ command, /** @type {any} */ args, ...rest) => {
-    if (command === 'git') reads.push([args[0], holds(lock)]);
-    return spawnSync(command, args, ...rest);
-  });
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-  });
-  assert.deepEqual(await burnup(ctx, STORIES), DAYS);
-  assert.ok(reads.some(([what]) => what === 'state.json'));
-  assert.deepEqual(
-    reads.filter(([, held]) => !held),
-    [],
+  writeFileSync(
+    join(ctx.backlogDir, existingItem(ctx, 'S-3').path, 'state.json'),
+    `${JSON.stringify({ status: 'done', run: 'idle' })}\n`,
   );
+  assert.deepEqual(await burnup(ctx, STORIES), DAYS);
 });

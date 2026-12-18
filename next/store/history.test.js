@@ -595,6 +595,44 @@ test('itemCommits starts exactly two git children for three items: one git log a
   );
 });
 
+test('itemHistory gives git log no path, for one item and for three, and lists a commit that moves a file out of an item directory for that item (S-2110)', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+    { type: 'task', state: { status: 'draft', run: 'idle' } },
+  ]);
+  const dir = existingItem(ctx, 'S-1').path;
+  writeFileSync(join(ctx.backlogDir, dir, 'notes.txt'), 'notes\n');
+  git(ctx.backlogDir, 'add', '--', `${dir}/notes.txt`);
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'docs: notes');
+  git(ctx.backlogDir, 'mv', `${dir}/notes.txt`, 'notes.txt');
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'docs: the notes out of S-1');
+  const real = findOnPath('git', process.env.PATH);
+  assert.ok(real, 'git is on the PATH');
+  const bin = mkTempDir('bl-log-args-git-');
+  const calls = join(bin, 'calls');
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh\nif [ "$1" = log ]; then echo "$*" >> '${calls}'; fi\nexec '${real}' "$@"\n`,
+    {
+      mode: 0o755,
+    },
+  );
+  const subjects = withEnv({ PATH: `${bin}:${process.env.PATH}` }, () =>
+    [['S-1'], ['S-1', 'S-2', 'T-1']].map((ids) =>
+      itemCommits(ctx, items(ctx, ids))
+        .get('S-1')
+        ?.map(({ subject }) => subject),
+    ),
+  );
+  const logs = readFileSync(calls, 'utf8').trim().split('\n');
+  assert.equal(logs.length, 2);
+  for (const line of logs) assert.ok(line.endsWith(' HEAD --'), line);
+  for (const got of subjects) assert.deepEqual(got?.slice(1), ['docs: notes', 'docs: the notes out of S-1']);
+  assert.ok(subjects.every((got) => got?.length === 3));
+});
+
 test('statusTimeline merges the state entries and the commits in time order and drops a repeated status', () => {
   const log = [
     { at: '2026-03-01T00:00:00Z', event: 'created', by: 'operator' },

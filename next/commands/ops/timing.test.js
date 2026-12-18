@@ -11,6 +11,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { storeWrite } from '../../store/write.js';
+import { gitChildren, typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { dispatch } from '../dispatch.js';
@@ -137,6 +138,43 @@ test('timing names the item whose status property fails to evaluate', async () =
     properties: { ...story.properties, started: 'attributes.points > 0' },
   }));
   await assert.rejects(timing(ctx, ['--type', 'story']), /^Error: S-1: attributes\.points > 0: /);
+});
+
+test('bl-next timing reads no dir of a type on disk and starts the same five git children for 4 stories and for 16, for a type with a started property (S-2110)', async (t) => {
+  const ctx = engineBacklog({}, undefined, undefined, FILES);
+  const children = gitChildren(t, ctx);
+  const dirReads = typeDirReads(t, ctx);
+  let made = 0;
+  for (const [count, date] of [
+    [4, '2026-03-02T10:00:00Z'],
+    [16, '2026-03-03T10:00:00Z'],
+  ]) {
+    await at('2026-03-01T09:00:00Z', () =>
+      createItems(
+        ctx,
+        Array.from({ length: Number(count) - made }, () => ({ type: 'story', state: DRAFT })),
+      ),
+    );
+    made = Number(count);
+    await setStatus(ctx, `S-${made}`, 'in_progress', String(date), true);
+    children();
+    dirReads();
+    const records = await timing(ctx, ['--type', 'story']);
+    assert.equal(records.length, made);
+    assert.equal(records[made - 1].started, date, `${made} stories`);
+    assert.deepEqual(dirReads(), [], `${made} stories`);
+    assert.deepEqual(
+      children(),
+      [
+        ['rev-parse', true],
+        ['ls-tree', false],
+        ['cat-file', false],
+        ['log', false],
+        ['cat-file', false],
+      ],
+      `${made} stories`,
+    );
+  }
 });
 
 test("timing's code names no item type, attribute or status", () => {

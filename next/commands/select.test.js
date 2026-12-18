@@ -5,9 +5,7 @@
 // record is built (S-2108).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import childProcess from 'child_process';
 import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'fs';
-import { syncBuiltinESMExports } from 'module';
 import { join } from 'path';
 import { LOCK_FILE } from '../lib/lock.js';
 import { DOCUMENT } from '../store/document.js';
@@ -15,7 +13,14 @@ import { graph, graphText } from '../store/graphs.js';
 import { ATTRIBUTES, STATE } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
-import { afterFirstRead, graphFileReads, graphPaths, typeDirReads, typeDirs } from '../test/helpers/dir-reads.js';
+import {
+  afterFirstRead,
+  gitChildren,
+  graphFileReads,
+  graphPaths,
+  typeDirReads,
+  typeDirs,
+} from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { git } from '../test/helpers/git.js';
@@ -93,23 +98,12 @@ test('selectTimelines gives the selected items, closed ones included, with their
       w.state('S-1', { status: 'in_review', run: 'idle' }),
     ),
   );
-  /** @type {string[]} */
-  const calls = [];
-  const spawnSync = childProcess.spawnSync;
-  t.mock.method(childProcess, 'spawnSync', (/** @type {string} */ command, /** @type {any} */ args, ...rest) => {
-    if (command === 'git') calls.push(args[0]);
-    return spawnSync(command, args, ...rest);
-  });
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-  });
+  const children = gitChildren(t, ctx);
   const selected = await selectTimelines(ctx, { types: ['story'], under: ['F-1'], where: 'status != "superseded"' });
   assert.deepEqual(
-    calls.filter((call) => call === 'log'),
-    ['log'],
-    'one itemHistory',
+    children().filter(([command]) => command === 'log'),
+    [['log', false]],
+    'one itemHistory, with no backlog lock',
   );
   assert.deepEqual(
     selected.map(({ record }) => [record.item_id, record.status, record.closed]),
@@ -172,7 +166,7 @@ test('selectRecords gives the error of a wrong --grep, --where or --type, and of
   }
 });
 
-test('selectRecords and selectTimelines give the read error of a graph file only when they read that graph, and after the checks of the arguments (S-2108)', async () => {
+test('selectRecords gives the read error of a graph file only when it reads that graph, and after the checks of the arguments, and selectTimelines reads the graph file of the commit (S-2108, S-2110)', async () => {
   const ctx = await backlog();
   const ids = async (/** @type {any} */ selection) =>
     (await selectRecords(ctx, { gates: false, ...selection })).map((record) => record.item_id);
@@ -188,7 +182,8 @@ test('selectRecords and selectTimelines give the read error of a graph file only
   // Every record reads the containment graph, for its unit. A selection of no item reads no graph.
   mkdirSync(containment, { recursive: true });
   await assert.rejects(ids({}), { code: 'EISDIR' });
-  await assert.rejects(selectTimelines(ctx, {}), { code: 'EISDIR' });
+  // selectTimelines reads the graph file of the commit, not the directory on disk (S-2110).
+  assert.equal((await selectTimelines(ctx, {})).length, 3);
   assert.deepEqual(await ids({ ids: [] }), []);
   // An argument that is wrong gets its own error.
   await assert.rejects(ids({ grep: '[' }), { message: /^--grep: / });
@@ -199,7 +194,7 @@ test('selectRecords and selectTimelines give the read error of a graph file only
   await assert.rejects(selectTimelines(ctx, { types: ['epic'] }), { message: /epic/ });
 });
 
-test("selectRecords and selectTimelines read each type's dir once, however many items they select (S-2108)", async (t) => {
+test("selectRecords reads each type's dir once, however many items it selects, and selectTimelines reads none on disk (S-2108, S-2110)", async (t) => {
   const ctx = await backlog();
   await createItems(
     ctx,
@@ -211,7 +206,7 @@ test("selectRecords and selectTimelines read each type's dir once, however many 
   assert.equal(selected.length, 9);
   assert.deepEqual(dirReads(), dirs, 'selectRecords');
   await selectTimelines(ctx, {});
-  assert.deepEqual(dirReads(), dirs, 'selectTimelines');
+  assert.deepEqual(dirReads(), [], 'selectTimelines');
 });
 
 for (const condition of ['item_valid()', 'graph_valid()', 'item_valid() && graph_valid()']) {
