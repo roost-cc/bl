@@ -1669,10 +1669,13 @@ const interactiveTask = (/** @type {string} */ list, options = {}) =>
  * @param {string} id
  * @param {string} entry
  * @param {Record<string, string>} env
+ * @param {string[]} [flags]  the flags of `flow-child.js`, such as `agents=<profile>`
  */
-async function inTerminal(ctx, id, entry, env) {
+async function inTerminal(ctx, id, entry, env, flags = []) {
   const resultFile = join(mkTempDir('bl-agent-pty-'), 'result.json');
-  const child = underPty([FLOW_CHILD, ctx.backlogDir, id, entry, resultFile], { env: { ...process.env, ...env } });
+  const child = underPty([FLOW_CHILD, ctx.backlogDir, id, entry, resultFile, ...flags], {
+    env: { ...process.env, ...env },
+  });
   const { code, output } = await child.ended();
   return { code, output, result: JSON.parse(readFileSync(resultFile, 'utf8')) };
 }
@@ -1737,6 +1740,23 @@ test('an interactive session that exits 0 with no result file ends the box: no o
   assert.deepEqual(resumed.result, { ended: 'stop', status: 'done', outcome: 'success' }, resumed.output);
   assert.equal(readFileSync(log, 'utf8'), 'resumed\n', 'the same session went on after its exit: 0 turn');
   assert.deepEqual(agentsAtHead(ctx, id), ['first: replay', 'first: replay']);
+});
+
+test('a plain bl resume continues the session that an --agent override started and that exited 0 with no result file; bl resume --agent with another profile starts a new session', async () => {
+  for (const [flags, expected] of [
+    [[], 'resumed'],
+    [['agents=replay'], 'second'],
+  ]) {
+    const log = join(mkTempDir('bl-agent-log-'), 'log');
+    const { ctx, id } = await interactiveTask('replay');
+    const env = replayEnv(exitThenSecond(log));
+    const ran = await inTerminal(ctx, id, 'run', env, ['agents=replay-b']);
+    assert.deepEqual(ran.result, { ended: 'stop', status: 'draft' }, ran.output);
+    assert.equal(stateAt(ctx, id).session.profile, 'replay-b');
+    const resumed = await inTerminal(ctx, id, 'resume', env, flags);
+    assert.deepEqual(resumed.result, { ended: 'stop', status: 'done', outcome: 'success' }, resumed.output);
+    assert.equal(readFileSync(log, 'utf8'), `${expected}\n`, `resume ${flags.join(' ')}`);
+  }
 });
 
 test('after an interactive session that exits 0 with no result file, the entry starts a new session', async () => {

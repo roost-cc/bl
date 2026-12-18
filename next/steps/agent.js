@@ -25,8 +25,9 @@
  *   level is the box's `effort`, else the item's (F-154 A2).
  * - Each new session's id goes into `state.json` through `ctx.session` as
  *   soon as the adapter knows it. A session that `state.json` keeps for the
- *   box, with a profile that is still in the list, is resumed before the
- *   list is tried (D-417, F-141 D8).
+ *   box is resumed before the list is tried (D-417, F-141 D8): with a profile
+ *   that is still defined, or in the list when an override chose the list
+ *   (`keptSession`, S-2136).
  * - A box with a `result` kind (`results.js`, F-142 D2) applies the valid
  *   result of its session, and commits the writes at once through
  *   `ctx.commit`, before the box's own commit (Decision A3). When a `success`
@@ -441,17 +442,23 @@ export async function preAgent(ctx) {
 }
 
 /**
- * The agent session that `state.json` keeps for the step's box, when its
- * profile is in `agents`; else `null`, and the step starts as for a new box
- * (D-417, F-141 D8). The session at a `wait` box finds its kept session
- * through it too (F-156 D3).
+ * The agent session that `state.json` keeps for the step's box; else `null`,
+ * and the step starts as for a new box (D-417, F-141 D8). When the
+ * invocation's overrides replace `agents` (`ctx.overridden`), the session's
+ * profile must be in `agents`: `bl resume --agent` chooses another agent.
+ * Otherwise its profile only has to be defined, so a plain `bl resume`
+ * continues a session that an earlier `--agent` started (S-2136). The session
+ * at a `wait` box finds its kept session through it too (F-156 D3).
  * @param {StepContext} ctx
  * @param {readonly string[]} agents
  * @returns {{ profile: string, id: string }|null}
  */
 export function keptSession(ctx, agents) {
   const { session } = stateOf(ctx);
-  return session?.box === ctx.box && agents.includes(session.profile) ? session : null;
+  if (session?.box !== ctx.box) return null;
+  const chosen = ctx.overridden?.includes('agents') ?? false;
+  const usable = chosen ? agents.includes(session.profile) : profileOf(ctx.config, session.profile) !== undefined;
+  return usable ? session : null;
 }
 
 /** @type {Step} */
@@ -723,7 +730,7 @@ async function runTries(ctx, args, schemaFile, paths) {
     }
     return null;
   };
-  // A session that the box kept continues first, while its profile is in the list (D-417, F-141 D8).
+  // A session that the box kept continues first (D-417, F-141 D8, `keptSession`).
   const kept = keptSession(ctx, agents);
   if (kept !== null) {
     const ended = await attempt(kept.profile, kept.id);

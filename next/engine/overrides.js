@@ -64,6 +64,25 @@ const applies = (node, override, catalogue) =>
     : node.defined !== null && override.steps.includes(node.defined));
 
 /**
+ * The overrides of `overrides` that apply to `node`.
+ * @param {Node} node
+ * @param {readonly Override[]} overrides
+ * @param {Catalogue} catalogue
+ */
+const overridesOf = (node, overrides, catalogue) => overrides.filter((override) => applies(node, override, catalogue));
+
+/**
+ * The keys of the `with` of `node` that an override of `overrides` replaces. A
+ * step reads them as `ctx.overridden` (S-2136).
+ * @param {Node} node
+ * @param {readonly Override[]} overrides
+ * @param {Catalogue} catalogue
+ * @returns {string[]}
+ */
+export const overriddenKeys = (node, overrides, catalogue) =>
+  overridesOf(node, overrides, catalogue).map(({ sets }) => sets);
+
+/**
  * The `with` of `node` with each override of `overrides` that applies to it;
  * the node's own `with` when none applies.
  * @param {Node} node
@@ -72,7 +91,7 @@ const applies = (node, override, catalogue) =>
  * @returns {unknown}
  */
 export function applyOverrides(node, overrides, catalogue) {
-  const set = overrides.filter((override) => applies(node, override, catalogue));
+  const set = overridesOf(node, overrides, catalogue);
   if (set.length === 0) return node.with;
   return {
     .../** @type {object|null} */ (node.with),

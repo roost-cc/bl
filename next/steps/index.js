@@ -68,6 +68,8 @@ import { wait } from './wait.js';
  *   the status gate of its arrow read these writes through a staged view
  *   (`stagedView`, F-182), so each function runs twice and must stage the same
  *   writes from the same files
+ * @property {readonly string[]} [overridden]  the keys of the box's `with` that the
+ *   invocation's overrides replace (`overriddenKeys`, F-152 D4); none when absent
  * @property {(session: { profile: string, id: string|null }) => Promise<void>} session  commits
  *   at once the agent session id of the box, with the profile that runs it, in
  *   `state.json`, so a resumed invocation at the box continues it (F-141 D8); an

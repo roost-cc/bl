@@ -70,7 +70,7 @@ import { outcomeFor } from './continuation.js';
 import { OUTCOMES, STOP } from './flow-set.js';
 import { stepGate } from './gates.js';
 import { recordOutcome } from './outcome.js';
-import { applyOverrides, overrideFaults } from './overrides.js';
+import { applyOverrides, overriddenKeys, overrideFaults } from './overrides.js';
 import { parseRun, readRunState } from './run-state.js';
 import { flowOf, flowWrite } from './runner.js';
 
@@ -161,6 +161,7 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       box,
       record: engineRecord(ctx, readRecord(ctx, id)),
       repos: repoContexts({ ...ctx, id }),
+      overridden: overriddenKeys(node, overrides, catalogue),
       config: ctx.config,
       backlogDir: ctx.backlogDir,
       bl: ctx.bl,

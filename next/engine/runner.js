@@ -161,7 +161,7 @@ import { bindConditions, closedRefusal, engineRecord, hasTerminal } from './cond
 import { outcomeFor, wayOn } from './continuation.js';
 import { OUTCOMES, STOP } from './flow-set.js';
 import { postConditions, statusGate, stepGate } from './gates.js';
-import { applyOverrides, overrideFaults } from './overrides.js';
+import { applyOverrides, overriddenKeys, overrideFaults } from './overrides.js';
 import { checkAgainstFlow, keptFields, lockedRunState, parseRun } from './run-state.js';
 
 /**
@@ -745,6 +745,7 @@ async function invoke(
       record,
       repos,
       snapshot,
+      overridden: overriddenKeys(flow.nodes[box], overrides, catalogue),
       config: ctx.config,
       flowSet: ctx.flowSet,
       backlogDir: ctx.backlogDir,
