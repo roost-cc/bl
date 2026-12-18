@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { parseDocument } from 'yaml';
 import { findOnPath } from '../lib/child.js';
 import { git } from './helpers/git.js';
 import { boxes, onOrigin } from './helpers/prepare-backlog.js';
@@ -55,14 +56,25 @@ async function utopBacklog(script) {
     readFileSync(join(dirname((await bl(['which', id])).stdout.trim()), name), 'utf8');
   /** The item's `state.json`. */
   const stateJson = async (id = 'S-1') => JSON.parse(await itemText(id, 'state.json'));
-  /** The `flow_start` events of the item's `log.jsonl`, each as its entry and who started it. */
-  const starts = async (/** @type {string} */ id) =>
+  /** The entries of the item's `log.jsonl`, in order. */
+  const logEntries = async (/** @type {string} */ id) =>
     (await itemText(id, 'log.jsonl'))
       .split('\n')
       .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .filter(({ event }) => event === 'flow_start')
-      .map(({ entry, by }) => ({ entry, by }));
+      .map((line) => JSON.parse(line));
+  /** The `flow_start` events of the item's `log.jsonl`, each as its entry and who started it. */
+  const starts = async (/** @type {string} */ id) =>
+    (await logEntries(id)).filter(({ event }) => event === 'flow_start').map(({ entry, by }) => ({ entry, by }));
+  /** Makes the seed's interactive defined step `name` headless, and commits it: no terminal is here. */
+  const headless = (/** @type {string} */ name) => {
+    const path = join(u.backlogDir, 'config', 'flows', 'defined-steps.yaml');
+    const doc = parseDocument(readFileSync(path, 'utf8'));
+    const mode = ['defined_steps', name, 'with', 'mode'];
+    assert.equal(doc.getIn(mode), 'interactive', name);
+    doc.setIn(mode, 'headless');
+    writeFileSync(path, String(doc));
+    git(u.backlogDir, 'commit', '-qam', `a headless ${name}`);
+  };
   /** The branches on `origin` of the repo `utop`. */
   const heads = () =>
     git(u.repo, 'ls-remote', '--heads', 'origin')
@@ -82,7 +94,7 @@ async function utopBacklog(script) {
     assert.equal(onOrigin(u.repo, `refs/heads/${name}`), head, 'open_pr pushed the branch commit');
     return name;
   };
-  return { ...u, bl, file, story, state, itemText, stateJson, starts, heads, branch, pushed };
+  return { ...u, bl, file, story, state, itemText, stateJson, logEntries, starts, headless, heads, branch, pushed };
 }
 
 /**
@@ -331,17 +343,11 @@ async function runAndMerge(s, unit, start, released) {
 test('scenario 4: bl refine, bl approve, bl run and bl merge take a feature to done with no other command: the two stories that the refinement made become refined, and each runs in bl-child', async () => {
   const s = await utopBacklog('feature.yaml');
   await s.bl(['new', 'feature', '--title', 'Files', '--body-file', s.file('feature.md', FEATURE)]);
-  // The seed's refinement is interactive; this one runs with no terminal.
-  const steps = join(s.backlogDir, 'config', 'flows', 'defined-steps.yaml');
-  writeFileSync(steps, readFileSync(steps, 'utf8').replace('mode: interactive', 'mode: headless'));
-  git(s.backlogDir, 'commit', '-qam', 'a headless refinement');
+  s.headless('refine');
   await s.bl(['refine', 'F-1']);
   for (const id of STORIES) {
     assert.equal(await s.state(id), `${id}: refined, idle\n`);
-    const [created, moved] = (await s.itemText(id, 'log.jsonl'))
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line));
+    const [created, moved] = await s.logEntries(id);
     assert.deepEqual([created.by, created.box], ['F-1', 'refine'], id);
     assert.deepEqual([moved.event, moved.by, moved.box], ['set_status', 'F-1', 'set_refined'], id);
   }
@@ -422,13 +428,7 @@ test('scenario 7: the triage session makes a story and a task with bl new, and b
   await s.story();
   const bullets = ['cache the list', 'add a dark theme', 'remove the old cache'];
   await s.bl(['item', 'set', 'S-1', 'Deferred', bullets.map((text) => `- [ ] ${text}`).join('\n')]);
-  // The seed's triage_resolution is interactive; this one runs with no terminal.
-  const steps = join(s.backlogDir, 'config', 'flows', 'defined-steps.yaml');
-  const text = readFileSync(steps, 'utf8');
-  const headless = text.replace(/(schema: triage-resolution\.json\n\s+mode: )interactive/, '$1headless');
-  assert.notEqual(headless, text);
-  writeFileSync(steps, headless);
-  git(s.backlogDir, 'commit', '-qam', 'a headless triage_resolution');
+  s.headless('triage_resolution');
   // S-1 as the merge entry leaves it when no operator is there: merged, idle, next triage_resolution.
   await s.bl(['force', 'S-1', '/status', 'merged']);
   await s.bl(['force', 'S-1', '/next', 'triage_resolution']);
@@ -443,10 +443,7 @@ test('scenario 7: the triage session makes a story and a task with bl new, and b
   assert.equal(await s.state('S-2'), 'S-2: draft, idle\n');
   assert.equal(await s.state('T-1'), 'T-1: refined, idle\n');
   for (const id of ['S-2', 'T-1']) {
-    const [created] = (await s.itemText(id, 'log.jsonl'))
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
+    const [created] = await s.logEntries(id);
     assert.deepEqual([created.by, created.box], ['S-1', 'triage_resolution'], id);
   }
   const validate = await s.run('bl-validate');
