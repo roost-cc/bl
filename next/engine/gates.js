@@ -28,6 +28,7 @@
  * are in this module only.
  */
 
+import { unmetChildren } from '../config/cel.js';
 import { dependencyEntries, graphValues } from '../store/graphs.js';
 import { bindConditions, itemRecord } from './conditions.js';
 
@@ -46,7 +47,9 @@ import { bindConditions, itemRecord } from './conditions.js';
  * @typedef {object} FailingEntry  one failing gate entry, as commands.md gives the record's `gates`
  * @property {GateEntry | { item: string, expression: string }} entry  the entry as the
  *   configuration writes it, or a dependency entry
- * @property {string} text  the expression; for a dependency entry, prefixed `<item>: `
+ * @property {string} text  the expression; for a dependency entry, prefixed `<item>: `; for an entry
+ *   `children("<type>").all(<v>, <condition>)`, followed by the ids of the children that do not meet
+ *   the condition, in parentheses
  */
 
 /** The expression of a configuration gate entry. */
@@ -80,7 +83,15 @@ async function failing(ctx, record, entries, options = {}) {
   if (entries.length === 0) return [];
   const conditions = bindConditions(ctx, record.item_id, { current: record, ...options });
   const failed = await notTrue(entries, async (entry) => conditions.evaluate(conditionOf(entry), record));
-  return failed.map((entry) => ({ entry, text: conditionOf(entry) }));
+  /** @type {FailingEntry[]} */
+  const out = [];
+  for (const entry of failed) {
+    const condition = conditionOf(entry);
+    const unmet = unmetChildren(condition);
+    const ids = unmet === undefined ? [] : /** @type {string[]} */ (await conditions.evaluate(unmet, record));
+    out.push({ entry, text: ids.length === 0 ? condition : `${condition} (${ids.join(', ')})` });
+  }
+  return out;
 }
 
 /**

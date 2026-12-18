@@ -71,7 +71,7 @@ test('gated: <to> follows the held arrow when the gate of to passes or the statu
   assert.deepEqual(await gatedWay('implemented', false), held, 'the gate passes');
   const gate = 'children("task").all(c, c.closed)';
   assert.deepEqual(await gatedWay('implemented', true), {
-    held: [{ entry: { condition: gate, class: 'expected' }, text: gate }],
+    held: [{ entry: { condition: gate, class: 'expected' }, text: `${gate} (T-1)` }],
   });
   // close's success arrow sets done only from implemented: the runner drops the held transition.
   assert.deepEqual(await gatedWay('draft', true), held, 'the status left the arrow from');
@@ -137,7 +137,7 @@ test('heldBy of gated: <to> gives the failing entries of the status gate of to w
   const gated = { run: 'gated: done', held: { box: 'close', outcome: 'success' } };
   const gate = 'children("task").all(c, c.closed)';
   assert.deepEqual(await held(engineBacklog(), { status: 'implemented', ...gated }, true), [
-    { entry: { condition: gate, class: 'expected' }, text: gate },
+    { entry: { condition: gate, class: 'expected' }, text: `${gate} (T-1)` },
   ]);
   assert.deepEqual(await held(engineBacklog(), { status: 'implemented', ...gated }), [], 'the gate passes');
   const left = await held(engineBacklog(), { status: 'draft', ...gated }, true);
