@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildLoaded, step, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
+import { resultSchema, TRIAGE_FIELDS } from '../test/helpers/result-schema.js';
 import {
   answersBlock,
   categoriesOf,
@@ -205,14 +206,6 @@ test('a category literal over filtered or indexed findings is checked, and a reu
   }
 });
 
-/** The subschema of each field of a triage proposal and of a resolution. */
-const TRIAGE_FIELDS = {
-  bullet: { type: 'integer' },
-  choice: { type: 'string' },
-  target: { type: ['string', 'null'] },
-  reason: { type: 'string' },
-};
-
 /**
  * Each kind: the array it reads, and each field of its items with a subschema
  * that gives the type the kind reads.
@@ -231,16 +224,6 @@ const KIND_FIELDS = {
   // The order of a type list does not count.
   triage_resolution: { key: 'resolutions', fields: { ...TRIAGE_FIELDS, target: { type: ['null', 'string'] } } },
 };
-
-/** An outcome schema that requires the array `key`, whose items require each of `fields`. */
-const resultSchema = (/** @type {string} */ key, /** @type {Record<string, unknown>} */ fields) => ({
-  type: 'object',
-  required: ['outcome', key],
-  properties: {
-    outcome: { enum: ['success', 'failure'] },
-    [key]: { type: 'array', items: { type: 'object', required: Object.keys(fields), properties: fields } },
-  },
-});
 
 test('lacks refuses a result schema unless it requires and types the array and every item field its kind reads (checkAgentBoxes_rejects_optional_or_unconstrained_result_fields)', () => {
   for (const [kind, { key, fields }] of Object.entries(KIND_FIELDS)) {

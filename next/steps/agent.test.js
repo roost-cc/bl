@@ -19,6 +19,7 @@ import { fakeAgent, fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { sayInTranscript } from '../test/helpers/follow.js';
 import { faultLines, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { tempRepo } from '../test/helpers/git.js';
+import { resultSchema, TRIAGE_FIELDS } from '../test/helpers/result-schema.js';
 import { stderrOf } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
@@ -130,19 +131,12 @@ test('checkAgentBoxes gives a category literal of a condition that the findings 
   ]);
 });
 
-/** An outcome schema that requires the array `key`, whose items require each of `fields`. */
-const resultSchema = (/** @type {string} */ key, /** @type {Record<string, unknown>} */ fields) =>
-  JSON.stringify({
-    type: 'object',
-    required: ['outcome', key],
-    properties: {
-      outcome: { enum: ['success', 'failure'] },
-      [key]: { type: 'array', items: { type: 'object', required: Object.keys(fields), properties: fields } },
-    },
-  });
+/** An outcome schema file's text: the array `key`, whose items require each of `fields`. */
+const resultFile = (/** @type {string} */ key, /** @type {Record<string, unknown>} */ fields) =>
+  JSON.stringify(resultSchema(key, fields));
 
 /** An outcome schema whose findings have the properties `finding`. */
-const findingsSchema = (/** @type {Record<string, unknown>} */ finding) => resultSchema('findings', finding);
+const findingsSchema = (/** @type {Record<string, unknown>} */ finding) => resultFile('findings', finding);
 
 test('checkAgentBoxes names a result: findings box whose schema lacks what the kind needs, or whose round is missing or not counted', () => {
   const full = { category: { enum: ['Must fix', 'Nit'] }, text: { type: 'string' }, file: { type: 'string' } };
@@ -181,7 +175,7 @@ test('checkAgentBoxes names a result: findings box whose schema lacks what the k
 });
 
 /** An outcome schema whose answers have the properties `answer`. */
-const answersSchema = (/** @type {Record<string, unknown>} */ answer) => resultSchema('answers', answer);
+const answersSchema = (/** @type {Record<string, unknown>} */ answer) => resultFile('answers', answer);
 
 test('checkAgentBoxes names a result: answers box whose answers lack an id, an answer enum or a reason, or allow deferred', () => {
   const full = { id: { type: 'string' }, answer: { enum: ['fixed', 'rejected'] }, reason: { type: 'string' } };
@@ -212,18 +206,10 @@ test('checkAgentBoxes names a result: answers box whose answers lack an id, an a
   ]);
 });
 
-/** The subschema of each field of a triage proposal or resolution. */
-const TRIAGE_FIELDS = /** @type {Record<string, unknown>} */ ({
-  bullet: { type: 'integer' },
-  choice: { type: 'string' },
-  target: { type: ['string', 'null'] },
-  reason: { type: 'string' },
-});
-
 test('checkAgentBoxes names a triage or triage_resolution box with no section or choices, an undefined create type, or a schema that lacks what the kind needs', () => {
   const files = {
-    'config/schemas/triage.json': resultSchema('proposals', TRIAGE_FIELDS),
-    'config/schemas/resolution.json': resultSchema('resolutions', TRIAGE_FIELDS),
+    'config/schemas/triage.json': resultFile('proposals', TRIAGE_FIELDS),
+    'config/schemas/resolution.json': resultFile('resolutions', TRIAGE_FIELDS),
   };
   /** The result-kind faults of the story box `work` with the `with:` text `args`. */
   const faults = (/** @type {string} */ args) => {
