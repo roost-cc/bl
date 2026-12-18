@@ -87,11 +87,31 @@ async function failing(ctx, record, entries, options = {}) {
   const out = [];
   for (const entry of failed) {
     const condition = conditionOf(entry);
-    const unmet = unmetChildren(condition);
-    const ids = unmet === undefined ? [] : /** @type {string[]} */ (await conditions.evaluate(unmet, record));
+    const ids = await unmetIds(conditions, condition, record);
     out.push({ entry, text: ids.length === 0 ? condition : `${condition} (${ids.join(', ')})` });
   }
   return out;
+}
+
+/**
+ * The ids of the children that do not meet the failing entry `condition`, or
+ * none when it is not a children gate. CEL's `all()` gives `false` where one
+ * child's evaluation throws and another's is `false`, but the derived
+ * `filter()` throws there; the entry then keeps its plain condition text,
+ * since the entry failed and did not throw.
+ * @param {ReturnType<typeof bindConditions>} conditions
+ * @param {string} condition
+ * @param {ItemRecord} record
+ * @returns {Promise<string[]>}
+ */
+async function unmetIds(conditions, condition, record) {
+  const unmet = unmetChildren(condition);
+  if (unmet === undefined) return [];
+  try {
+    return /** @type {string[]} */ (await conditions.evaluate(unmet, record));
+  } catch {
+    return [];
+  }
 }
 
 /**

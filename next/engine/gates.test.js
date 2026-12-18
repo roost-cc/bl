@@ -60,6 +60,23 @@ test('a failing children gate names every child that does not meet its condition
   );
 });
 
+test('a children gate whose condition throws for one child and is false for another fails with its plain text', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'implemented', ...IDLE } },
+    { type: 'task', state: { status: 'draft', ...IDLE } },
+    { type: 'task', state: { status: 'draft', ...IDLE } },
+  ]);
+  await setGraph(ctx, 'containment', { 'T-1': { parent: 'S-1' }, 'T-2': { parent: 'S-1' } });
+  // T-1 gives false; T-2 throws (no such key), which all() absorbs, but filter() would not.
+  const condition = 'children("task").all(c, c.item_id == "T-1" ? false : c.attributes.nokey == "x")';
+  const story = recordOf(ctx, 'S-1');
+  const node = { entryGates: [], gate: [condition], after: [condition] };
+  const expected = [{ entry: condition, text: condition }];
+  assert.deepEqual(await stepGate(ctx, story, node), expected);
+  assert.deepEqual(await postConditions(ctx, story, node), expected);
+});
+
 test('a dependency entry under the target status fails while its expression is false over the named item', async () => {
   const ctx = engineBacklog();
   await createItems(ctx, [
