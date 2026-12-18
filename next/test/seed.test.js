@@ -1110,6 +1110,35 @@ test('each bl new line of the seed comes after a search for the item, and a retr
   assert.match(SEED_FILES['prompts/retro.md'], /name this one `retros\/<today>-2\.md`, or the next free number/);
 });
 
+// S-2140: a retrospective covers a period that the operator gives. The prompt embeds no report
+// (S-2138 Decision 5); the agent reads the timing data itself, for the units that closed in the
+// period only, because one record of `bl timing --json` holds an item's whole text.
+test('retro.md takes the period from the first message or asks for it, waits for approval, and reads bl timing through a filter on the period', () => {
+  const text = SEED_FILES['prompts/retro.md'].replace(/\s+/g, ' ');
+  assert.match(text, /## The period/);
+  assert.match(text, /Take the period from the operator's first message: the words after `Start the retrospective\.`/);
+  for (const example of ['`November, 2026`', '`2026-12-01 to 2026-12-14`', '`the last two weeks`']) {
+    assert.ok(text.includes(example), example);
+  }
+  assert.match(text, /If the message gives no period, or you cannot tell which days it means, ask the operator/);
+  assert.match(text, /you may propose the days since the newest one/);
+  assert.match(text, /never covers all of history because no period was given/);
+  assert.match(
+    text,
+    /as two dates, `<YYYY-MM-DD> to <YYYY-MM-DD>`, and wait for the operator's approval\. Read no data before it\./,
+  );
+  assert.match(text, /A day is a date in the backlog's time zone/);
+  assert.match(text, /`time_zone` in the operator's `config\.yaml` when it has one, else in `backlog\.yaml`/);
+  assert.ok(
+    text.includes(
+      'bl timing --json | jq -c \'select(.item_id == .unit and .closed != null and .closed >= "<start>" and .closed < "<end>") | {item_id, type, title, status, attributes, created, started, closed}\'',
+    ),
+  );
+  assert.match(text, /Write both as UTC times in the form `2026-11-01T07:00:00Z`/);
+  assert.match(text, /Never run `bl timing --json` without the filter/);
+  assert.doesNotMatch(text, /window/);
+});
+
 /** The names of the partials that `template` includes (`{{> name}}`), in sections too. */
 function includes(/** @type {string} */ template) {
   /** @type {string[]} */

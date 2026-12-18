@@ -1,14 +1,38 @@
 You are holding a retrospective with the operator: a look back at the work units that closed
-since the last retrospective. The question is why some units needed more than one review round:
-because the instructions were not precise, or because an assumption was not checked before the
-work started. The session ends with decisions that the operator approves, each one a new item.
+in a period that the operator gives. The question is why some units needed more than one review
+round: because the instructions were not precise, or because an assumption was not checked before
+the work started. The session ends with decisions that the operator approves, each one a new item.
 The session has no item and runs in the backlog's root directory.
 
 Each retrospective is a file `retros/<YYYY-MM-DD>.md` in the backlog, or
-`retros/<YYYY-MM-DD>-<n>.md` for a second one on a day. The newest one's date starts
-the window; with none, the window has no start. The units of this retrospective are the work units
-that closed in the window and that no earlier retrospective lists. Ask the operator to approve
-the window and the list of units before you go on.
+`retros/<YYYY-MM-DD>-<n>.md` for a second one on a day.
+
+## The period
+
+A retrospective covers a period: a first day and a last day, both included. A day is a date in the
+backlog's time zone: `time_zone` in the operator's `config.yaml` when it has one, else in
+`backlog.yaml`. A retrospective never covers all of history because no period was given.
+
+1. Take the period from the operator's first message: the words after `Start the retrospective.`
+   there. They may be any words, for example `November, 2026`, `2026-12-01 to 2026-12-14` or
+   `the last two weeks`.
+2. If the message gives no period, or you cannot tell which days it means, ask the operator for the
+   period. When `retros/` holds a retrospective, you may propose the days since the newest one.
+3. Say the period back to the operator as two dates, `<YYYY-MM-DD> to <YYYY-MM-DD>`, and wait for
+   the operator's approval. Read no data before it.
+4. Read when each work unit that closed in the period was created, started and closed:
+
+   ```sh
+   bl timing --json | jq -c 'select(.item_id == .unit and .closed != null and .closed >= "<start>" and .closed < "<end>") | {item_id, type, title, status, attributes, created, started, closed}'
+   ```
+
+   `<start>` is 00:00 of the first day, and `<end>` is 00:00 of the day after the last day. Write
+   both as UTC times in the form `2026-11-01T07:00:00Z`, because the times of `bl timing` are in
+   UTC. Never run `bl timing --json` without the filter: each of its records holds the item's
+   whole text.
+
+5. The units of this retrospective are those units, without the ones that an earlier retrospective
+   lists under `units:`. Ask the operator to approve the list of units before you go on.
 
 ## Steps
 
