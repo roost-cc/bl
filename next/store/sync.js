@@ -46,7 +46,7 @@ import { recorderKeepDays } from '../lib/command-history.js';
 import { holderOf } from '../lib/kernel-lock.js';
 import { LOCK_DIR, LOCK_FILE, withLock } from '../lib/lock.js';
 import { LockWaitTimeout, withFileLock } from '../lib/lock-wait.js';
-import { MAIN_REFSPEC, assertMainSyncLock, withMainSyncLock } from '../lib/main-sync.js';
+import { MAIN_REFSPEC, ORIGIN_MAIN_REF, assertMainSyncLock, withMainSyncLock } from '../lib/main-sync.js';
 import { info, warn } from '../lib/stderr.js';
 import { configureMergeDrivers } from './graphs.js';
 
@@ -674,7 +674,7 @@ export async function pushIfAhead(root) {
 async function pushCounted(root, lockFd) {
   // A clone that has not fetched yet has no `origin/main`, so there is nothing to count against:
   // the push itself finds out what origin lacks (F-227 L3).
-  if (git(root, ['show-ref', '--verify', '-q', 'refs/remotes/origin/main']).status === 1) {
+  if (git(root, ['show-ref', '--verify', '-q', ORIGIN_MAIN_REF]).status === 1) {
     return await pushBacklog(root, lockFd);
   }
   const ahead = git(root, ['rev-list', '--count', 'origin/main..main']);

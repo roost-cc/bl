@@ -29,6 +29,8 @@ import { assertHeld, release, tryLockOnce } from './kernel-lock.js';
 import { describeExit, git } from './child.js';
 
 export const MAIN_SYNC_LOCK = 'bl-main-sync.lock';
+/** The ref that holds `origin`'s `main`: the destination of `MAIN_REFSPEC`. */
+export const ORIGIN_MAIN_REF = 'refs/remotes/origin/main';
 /**
  * `main` is always fetched by this explicit refspec: `git fetch origin main`
  * updates `origin/main` only when `remote.origin.fetch` happens to cover it,
@@ -36,7 +38,7 @@ export const MAIN_SYNC_LOCK = 'bl-main-sync.lock';
  * `main` at all. Either way the fast-forward would then merge a stale
  * `origin/main` and report `updated`.
  */
-export const MAIN_REFSPEC = '+refs/heads/main:refs/remotes/origin/main';
+export const MAIN_REFSPEC = `+refs/heads/main:${ORIGIN_MAIN_REF}`;
 const LOCK_TIMEOUT_MS = 120_000;
 
 /**
