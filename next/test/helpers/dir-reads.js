@@ -2,10 +2,15 @@
 // over many items on a listing view (`listingView`) reads each one once. And runs an action after the first read of a
 // file, as another session that changes the backlog while the read over many items runs. Both
 // replace a method of `fs` through `replaceBuiltin`, which a test also uses for a method of another
-// built-in module (`setTimeout` of `timers/promises` in `next/store/graphs.test.js`).
+// built-in module (`setTimeout` of `timers/promises` in `next/store/graphs.test.js`). And records
+// the git children and whether the backlog lock is held when each starts (`gitChildren`, S-2110),
+// through `replaceBuiltin` on `spawnSync` of `child_process`.
+import childProcess from 'child_process';
 import fs from 'fs';
 import { syncBuiltinESMExports } from 'module';
-import { relative } from 'path';
+import { join, relative } from 'path';
+import { holds } from '../../lib/kernel-lock.js';
+import { LOCK_FILE } from '../../lib/lock.js';
 import { graphs } from '../../store/graphs.js';
 import { itemTypes, typeDir } from '../../store/items.js';
 
@@ -130,4 +135,23 @@ export function afterFirstRead(t, file, action) {
     }
     return value;
   });
+}
+
+/**
+ * Record each git child that this process starts (`spawnSync` of `git`), until the test `t` ends:
+ * its subcommand, and whether this process holds the backlog lock of `ctx` when the child starts.
+ * The one place that watches the git children in a test (S-2110).
+ * @param {import('node:test').TestContext} t
+ * @param {import('../../store/items.js').StoreContext} ctx
+ * @returns {() => Array<[string, boolean]>}  the git children since the last call, in start order
+ */
+export function gitChildren(t, ctx) {
+  const lock = join(ctx.backlogDir, LOCK_FILE);
+  /** @type {Array<[string, boolean]>} */
+  const children = [];
+  replaceBuiltin(t, childProcess, 'spawnSync', (original, command, args, ...rest) => {
+    if (command === 'git') children.push([args[0], holds(lock)]);
+    return original(command, args, ...rest);
+  });
+  return () => children.splice(0);
 }

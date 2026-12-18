@@ -335,6 +335,7 @@ function keptGraphTexts(ctx) {
  * - A selection takes its view through `onListingView`, which sees a store
  *   write that commits after the view freed the lock.
  *
+ * A commit view (`commitView` in `commit-view.js`) is a listing view whose reads come from a commit.
  * A listing view of a listing view is that view. Code that lives longer than
  * one such read keeps none, and no store write runs on one (`storeWrite`
  * refuses it): the view does not see the directory that the write makes.

@@ -1,7 +1,8 @@
 /**
  * select.js — the item selection that `list`, `burnup` and `timing` share
  * (F-150 D1, F-151 D4, F-174 D4; commands.md D-433, D-436, D-437).
- * `selectTimelines` adds each selected item's status timeline to it.
+ * `selectTimelines` adds each selected item's status timeline to it, and reads
+ * the records and the history from one commit view (`commitView`, S-2110).
  *
  * `selectRecords` runs these steps:
  *
@@ -44,10 +45,10 @@
 import { engineRecord, itemClosed } from '../engine/conditions.js';
 import { heldBy } from '../engine/continuation.js';
 import { compileCel } from '../config/check.js';
-import { withLock } from '../lib/lock.js';
+import { commitView } from '../store/commit-view.js';
 import { itemHistory, statusTimeline } from '../store/history.js';
 import { readState } from '../store/item-json.js';
-import { descendantsOf, graphValues, listingView, onListingView } from '../store/graphs.js';
+import { descendantsOf, graphValues, onListingView } from '../store/graphs.js';
 import { existingItem, idOf, itemDir, itemType, listItems } from '../store/items.js';
 import { itemBody, recordReader } from '../store/record.js';
 import { regexArg } from './args.js';
@@ -267,8 +268,9 @@ export const SELECTION_ARGS = Object.freeze({
 
 /**
  * The selected items, closed ones included, each with its log and its status timeline (F-174 D4):
- * the step that `burnup` and `timing` share. Under the backlog lock, so no store write lands
- * between the record reads and the history reads, it runs `selectRecords` with no gates and one
+ * the step that `burnup` and `timing` share. It reads the records and the history from one commit
+ * view (`commitView`), so both are of one state of the backlog, and it holds the backlog lock only
+ * for the view's read of `HEAD` (S-2110 Decision 1). It runs `selectRecords` with no gates and one
  * `itemHistory` for all the selected items. `timeline` is `statusTimeline`, so a status that a
  * flow sets between its `flow_start` and its `flow_end` counts from its commit (F-151 Decision A1).
  * @param {import('../engine/conditions.js').EngineContext} store
@@ -277,17 +279,14 @@ export const SELECTION_ARGS = Object.freeze({
  *   timeline: import('../store/history.js').TimelineEntry[] }>>}  in selection order
  */
 export async function selectTimelines(store, { types = null, under = null, where: condition = null }) {
-  return await withLock(store.backlogDir, async () => {
-    // Under the lock, so the view's one read of each directory is the read of this selection.
-    const ctx = await listingView(store);
-    const records = await selectRecords(ctx, { types, under, where: condition, all: true, gates: false });
-    const history = itemHistory(
-      ctx,
-      records.map(({ item_id }) => existingItem(ctx, item_id)),
-    );
-    return records.map((record) => {
-      const { log, commits } = /** @type {{ log: any[], commits: any[] }} */ (history.get(record.item_id));
-      return { record, log, timeline: statusTimeline(log, commits) };
-    });
+  const ctx = await commitView(store);
+  const records = await selectRecords(ctx, { types, under, where: condition, all: true, gates: false });
+  const history = itemHistory(
+    ctx,
+    records.map(({ item_id }) => existingItem(ctx, item_id)),
+  );
+  return records.map((record) => {
+    const { log, commits } = /** @type {{ log: any[], commits: any[] }} */ (history.get(record.item_id));
+    return { record, log, timeline: statusTimeline(log, commits) };
   });
 }

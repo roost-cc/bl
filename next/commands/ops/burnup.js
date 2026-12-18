@@ -15,8 +15,9 @@
  * 4. Timelines: each item's `statusTimeline` from `selectTimelines`, which reads one
  *    `itemHistory` for all the selected items, so a status that a flow sets between its
  *    `flow_start` and its `flow_end` counts from the day of its commit (Decision A1).
- *    `selectTimelines` reads the records and the history under the backlog lock, so no store
- *    write lands between them.
+ *    `selectTimelines` reads the records and the history from one commit view (`commitView`,
+ *    S-2110), so both are of the commit that `HEAD` names, and it holds the backlog lock only
+ *    while `git rev-parse` reads it.
  * 5. Days: for each day on which a timeline entry falls, in date order, `{ date, by_status }`:
  *    each status → the sum of the measure over the items whose last entry on or before that day
  *    has that status. A day is a date in the top-level scope's `time_zone` (`dayIn`), which the

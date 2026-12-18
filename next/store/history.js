@@ -11,8 +11,9 @@
  * - `itemHistory(ctx, items)` gives each item's commits, oldest first, with
  *   their trailers and the status in each commit's `state.json` (Decision
  *   A1), and its log from the same backlog state. It starts two git children
- *   for any number of items: one `git log` over the items' directories, and
- *   one `git cat-file --batch` for every pair of a commit and an item it
+ *   for any number of items: one `git log` with no path, from the commit of a
+ *   commit view (`commitView`) or else from `HEAD`, and one
+ *   `git cat-file --batch` for every pair of a commit and an item it
  *   changed and for each item's log. A legacy commit (one from before
  *   the trailers, D-618) has no trailer fields, and a commit whose tree holds
  *   no `state.json` for the item has no `status`. A `state.json` that a
@@ -26,9 +27,9 @@
  */
 
 import { checkValue } from '../config/check.js';
-import { describeExit, git } from '../lib/child.js';
 import { historyFiles } from '../lib/command-history.js';
 import { TRAILER } from './commit.js';
+import { catFile, gitOutput } from './commit-view.js';
 import { jsonFile, STATE, throwFaults } from './item-json.js';
 import { jsonlEntries, LOG, parseJsonl, readJsonl, STATE_EVENTS } from './jsonl.js';
 import HISTORY_LINE_SCHEMA from './schemas/history-line.schema.json' with { type: 'json' };
@@ -167,16 +168,22 @@ export function itemCommands(ctx, items) {
 /**
  * Each item's commits, oldest first, and its log, both from the one backlog
  * state that `git log` saw: one `git log` and one `git cat-file --batch` for
- * all the items (F-151 D1). A commit that changes several of the items is
- * listed for each, with the status in each item's own `state.json`. The log
- * is the item's `log.jsonl` in the newest commit that `git log` lists,
- * checked as `readJsonl` checks it, so a write after `git log` changes
- * neither. That commit may change only another item, or be a merge that
- * lists no path, but on the items' directories its tree is the tree that
- * `git log` started from: each commit that `git log` passes over before it
- * has the same tree there as its one followed parent. So a merge that brings
- * in log entries from both sides gives all of them. An item that this commit
- * does not hold has no log. Either child's failure is an error that names it.
+ * all the items (F-151 D1). `git log` starts from the commit of a commit view
+ * (`ctx.commit`), else from `HEAD`. It gets no path, for any number of items
+ * (S-2110 Decision 4): git checks each changed tree entry against each path
+ * that it is given, so with the items' directories as paths the time grows
+ * with the number of paths times the entries of their type's directory. It
+ * lists every commit with the files that it changes, and `owners` keeps each
+ * item's commits. It gets `--no-renames`: else git pairs a file that a commit
+ * moves out of an item's directory with its new name, `--name-only` gives
+ * only the new name, and the item loses that commit. A commit that changes
+ * several of the items is listed for each, with the status in each item's own
+ * `state.json`. The log is the item's `log.jsonl` in the newest commit that
+ * `git log` lists, which is the commit that it started from, checked as
+ * `readJsonl` checks it, so a write after `git log` changes neither. So a
+ * merge that brings in log entries from both sides gives all of them. An item
+ * that this commit does not hold has no log. Either child's failure is an
+ * error that names it.
  * @param {StoreContext} ctx
  * @param {Item[]} items
  * @returns {Map<string, { log: Entry[], commits: Commit[] }>}  item id → its log and its commits
@@ -184,11 +191,11 @@ export function itemCommands(ctx, items) {
 export function itemHistory(ctx, items) {
   /** @type {Map<string, { log: Entry[], commits: Commit[] }>} */
   const history = new Map(items.map((item) => [item.id, { log: [], commits: [] }]));
-  // With no path, `git log` would list every commit of the backlog.
+  // No item has no commit to find: no git child runs.
   if (items.length === 0) return history;
   const byPath = new Map(items.map((item) => [item.path, item]));
   const fields = String(
-    gitOutput(ctx, ['log', '--reverse', '-z', '--name-only', FORMAT, '--', ...byPath.keys()]),
+    gitOutput(ctx, ['log', '--reverse', '-z', '--name-only', '--no-renames', FORMAT, ctx.commit ?? 'HEAD', '--']),
   ).split('\0');
   /** @type {Array<{ commit: Commit, item: Item }>} */
   const pairs = [];
@@ -233,34 +240,6 @@ export function itemHistory(ctx, items) {
     if (text !== null) entry.log = jsonlEntries(name, LOG, text);
   });
   return history;
-}
-
-/**
- * The text of each object of `names` (`<rev>:<path>`), in their order, or
- * `null` for one that is not there: one `git cat-file --batch -Z`. A NUL ends
- * each request and each reply line, because a path may hold a newline and
- * never holds a NUL.
- * @param {StoreContext} ctx
- * @param {string[]} names
- * @returns {Array<string | null>}
- */
-function catFile(ctx, names) {
-  const out = /** @type {Buffer} */ (
-    gitOutput(ctx, ['cat-file', '--batch', '-Z'], names.map((name) => `${name}\0`).join(''))
-  );
-  // Each reply is `<oid> <type> <size>`, a NUL, `size` bytes and a NUL, or
-  // `<object> missing` and a NUL (`git help cat-file`, `-Z`).
-  let at = 0;
-  return names.map(() => {
-    const end = out.indexOf(0x00, at);
-    const header = out.toString('utf8', at, end);
-    at = end + 1;
-    if (header.endsWith(' missing')) return null;
-    const size = Number(header.split(' ')[2]);
-    const text = out.toString('utf8', at, at + size);
-    at += size + 1;
-    return text;
-  });
 }
 
 /**
@@ -319,20 +298,3 @@ function owners(byPath, names) {
 /** The object name of the item's file `file` in the commit: `<sha>:<path>/<file>`. */
 const objectName = (/** @type {{ sha: string }} */ commit, /** @type {Item} */ item, /** @type {string} */ file) =>
   `${commit.sha}:${item.path}/${file}`;
-
-/**
- * The stdout of `git …args` in the backlog, as text, or as a `Buffer` when
- * `input` is given as its stdin (a reply's size is in bytes). A child that
- * fails is an error that names `git <subcommand>`.
- * @param {StoreContext} ctx
- * @param {string[]} args
- * @param {string} [input]
- * @returns {string | Buffer}
- */
-function gitOutput(ctx, args, input) {
-  const what = `git ${args[0]}`;
-  const opts = input === undefined ? {} : { input, stdio: ['pipe', 'pipe', 'pipe'], encoding: 'buffer' };
-  const r = git(ctx.backlogDir, args, /** @type {import('../lib/child.js').ChildOptions} */ (opts));
-  if (r.error || r.status !== 0) throw new Error(`${what}: ${describeExit(r, what)}`);
-  return r.stdout;
-}
