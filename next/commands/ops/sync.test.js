@@ -10,9 +10,11 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { checkValue } from '../../config/check.js';
 import { itemDir, listItems } from '../../store/items.js';
+import { pushBacklog } from '../../store/sync.js';
 import { createItems } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
-import { commitFile, git, gitBefore, withOrigin } from '../../test/helpers/git.js';
+import { commitFile, git, gitBefore, holdPushes, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
+import { stderrOfAsync } from '../../test/helpers/streams.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
 import { blNextOn, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
@@ -91,7 +93,18 @@ test('bl-next sync in a clone behind origin/main rebases onto it and pushes the 
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), 'alice: a doc');
 });
 
-test('bl-next sync --commit formats the changed Markdown, commits only the named paths with -m paragraphs, and pushes after the lock is released', async () => {
+test('bl-next sync with no --commit waits for its push, and prints the warning of a push that origin refuses (F-227 Decision A8)', async () => {
+  const { ctx, origin } = await backlog();
+  writeFileSync(join(origin, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const before = head(origin, 'main');
+  commitFile(ctx.backlogDir, 'docs/alice.md', '# alice\n', 'alice: a doc');
+  const out = await blNextOn(ctx, ['sync']);
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stderr, /^warning: backlog commit not pushed \(.*\[remote rejected\].*\); .*push it now: git -C /m);
+  assert.equal(head(origin, 'main'), before);
+});
+
+test('bl-next sync --commit formats the changed Markdown, commits only the named paths with -m paragraphs, and bl-push pushes with the lock released', async () => {
   const { ctx, ids } = await backlog({ format: `'printf "formatted\\n" >> {{path}}'` });
   const [id] = ids;
   const pushes = pushProbe(ctx.backlogDir);
@@ -112,8 +125,21 @@ test('bl-next sync --commit formats the changed Markdown, commits only the named
   assert.equal(git(ctx.backlogDir, 'show', 'HEAD:docs/a.md'), '# a\nmore\nformatted', 'the changed file is formatted');
   assert.equal(git(ctx.backlogDir, 'show', 'HEAD:docs/b.md'), '# b', 'an unchanged file is not formatted');
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), 'M roadmap.md', 'a path not named stays uncommitted');
+  assert.equal(await pushedToOrigin(ctx.backlogDir), result.commit);
   assert.deepEqual(pushes(), ['free'], 'one push, with the backlog lock free');
-  assert.equal(head(ctx.backlogDir, 'origin/main'), result.commit);
+});
+
+test('bl-next sync --commit returns before its push ends, and bl-push then pushes the commit (F-227 L3)', async () => {
+  const { ctx, ids, origin } = await backlog();
+  const before = head(origin, 'main');
+  const hold = holdPushes(origin);
+  edit(ctx, documentOf(ctx, ids[0]));
+  const { result } = await run(ctx, 'sync', '--commit', '-m', 'm', '--item', ids[0]);
+  assert.equal(hold.timedOut(), false, 'sync --commit did not wait for its push');
+  assert.equal(result.commit, head(ctx.backlogDir));
+  assert.equal(head(origin, 'main'), before, 'the push has not ended');
+  hold.release();
+  assert.equal(await pushedToOrigin(ctx.backlogDir), result.commit);
 });
 
 test('the commit carries Bl-Flow and Bl-Step for each item whose run state is active or waiting at a box', async () => {
@@ -464,6 +490,7 @@ test('sync_commit_renamed_item_leaves_one_directory', async () => {
     move(ctx.backlogDir, from, to);
     const { result } = await run(ctx, 'sync', '--commit', '-m', 'rename', '--item', id);
     assert.deepEqual(result, { pull: null, commit: head(ctx.backlogDir), paths: [to, from] }, how);
+    await pushedToOrigin(ctx.backlogDir);
     const stories = git(origin, 'ls-tree', '--name-only', 'main', 'stories/').split('\n');
     assert.deepEqual(stories, [to], `${how}: origin holds one directory for ${id}`);
     const clone = join(mkTempDir('sync-clone-'), 'c');
@@ -574,11 +601,17 @@ test('sync_commit_off_main_does_not_claim_a_push', async () => {
     const out = await blNextOn(ctx, ['sync', '--commit', '-m', 'off main', '--item', ids[0]]);
     assert.equal(out.status, 0, out.stderr);
     assert.notEqual(head(ctx.backlogDir), before, `${branch}: the commit is made`);
+    // The command does not wait for its push, so its warning is lost (F-227 Decision A8); a push names it.
+    const pushed = await stderrOfAsync(() => pushBacklog(ctx.backlogDir));
+    assert.equal(pushed.value.pushed, false, branch);
     assert.equal(git(ctx.backlogDir, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0], before, branch);
     const warning = `warning: backlog commit not pushed: the backlog is on ${branch}, not main`;
     assert.ok(
-      out.stderr.split('\n').some((line) => line.startsWith(warning)),
-      out.stderr,
+      pushed.chunks
+        .join('')
+        .split('\n')
+        .some((line) => line.startsWith(warning)),
+      pushed.chunks.join(''),
     );
   }
 });

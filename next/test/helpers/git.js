@@ -9,9 +9,11 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { BL_PUSH_PATH } from '../../lib/child.js';
 import { mkTempDir } from './tempdir.js';
+import { waitUntil } from './wait-until.js';
 
 /** Identity for commits, without reading the developer's git config. */
 const GIT_ENV = {
@@ -97,6 +99,70 @@ export function withOrigin(dir) {
     git(bob, 'push', '-q', 'origin', 'main');
   };
   return { origin, bobPushes };
+}
+
+/**
+ * Wait (`waitUntil`) until the `main` of the clone `dir`'s `origin` is the
+ * clone's `main`: a store write and `bl sync --commit` push through the
+ * detached `bl-push`, which ends after they return (F-227 L3). It reads `main`,
+ * not `HEAD`, at each check: during the rebase of a refused push, `HEAD` is
+ * detached on `origin/main`, and `main` moves when the rebase ends.
+ * @param {string} dir
+ * @returns {Promise<string>}  the commit
+ */
+export async function pushedToOrigin(dir) {
+  return await waitUntil(() => {
+    const head = git(dir, 'rev-parse', 'refs/heads/main');
+    return git(dir, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0] === head ? head : undefined;
+  }, `origin's main at the main of ${dir}`);
+}
+
+/**
+ * Wait (`waitUntil`) until no `bl-push` of the clone `dir` runs: no process in `/proc` has
+ * `BL_PUSH_PATH` and `dir` in its argv. It does not read the push lock, whose file can exist
+ * before a `bl-push` that started takes the lock (F-227 L3).
+ * @param {string} dir
+ */
+export async function blPushEnded(dir) {
+  const running = () =>
+    readdirSync('/proc')
+      .filter((pid) => /^\d+$/.test(pid))
+      .some((pid) => {
+        try {
+          const argv = readFileSync(join('/proc', pid, 'cmdline'), 'utf8').split('\0');
+          return argv.includes(BL_PUSH_PATH) && argv.includes(dir);
+        } catch {
+          return false;
+        }
+      });
+  await waitUntil(() => (running() ? undefined : true), `the end of every bl-push of ${dir}`);
+}
+
+/**
+ * Make each push to the bare repo `origin` wait in its `pre-receive` hook until
+ * the test calls `release()`. The hook waits at most about 10 s: then it writes
+ * a marker, refuses the push and ends, so a command that waits for its push
+ * returns, and `timedOut()` says so, instead of the test hanging. `started()`
+ * says whether a push has reached the hook.
+ * @param {string} origin
+ * @returns {{ release: () => void, timedOut: () => boolean, started: () => boolean }}
+ */
+export function holdPushes(origin) {
+  const tmp = mkTempDir('bl-hold-');
+  const go = JSON.stringify(join(tmp, 'go'));
+  const late = join(tmp, 'timed-out');
+  const start = join(tmp, 'started');
+  writeFileSync(
+    join(origin, 'hooks', 'pre-receive'),
+    `#!/bin/sh\n: > ${JSON.stringify(start)}\ni=0\nwhile [ ! -e ${go} ]; do\n  i=$((i + 1))\n` +
+      `  if [ $i -gt 200 ]; then : > ${JSON.stringify(late)}; exit 1; fi\n  sleep 0.05\ndone\n`,
+    { mode: 0o755 },
+  );
+  return {
+    release: () => writeFileSync(join(tmp, 'go'), ''),
+    timedOut: () => existsSync(late),
+    started: () => existsSync(start),
+  };
 }
 
 /** The path of the real `git`, for a fake `git` first on `PATH` to run. */

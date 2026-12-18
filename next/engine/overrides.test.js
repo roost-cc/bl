@@ -40,18 +40,18 @@ test('an override with steps replaces the with key in the boxes of the defined s
   assert.equal(applyOverrides(nodes.refine, only, CATALOGUE), nodes.refine.with, 'another defined step');
 });
 
-test("an override of agents for operator_session replaces the agents of a wait box's session (F-156 D2)", () => {
+test("an override of agents for unblock_session replaces the agents of a wait box's session (F-156 D2)", () => {
   const catalogue = { ...CATALOGUE, wait };
   const ctx = engineBacklog({}, undefined, catalogue);
   const flow = ctx.flowSet.flows.story;
   const node = flow.nodes['deliver/self_check/wait_fix'];
-  assert.equal(node.defined, 'operator_session');
-  const override = [{ sets: 'agents', value: ['replay'], steps: ['operator_session'] }];
+  assert.equal(node.defined, 'unblock_session');
+  const override = [{ sets: 'agents', value: ['replay'], steps: ['unblock_session'] }];
   assert.deepEqual(applyOverrides(node, override, catalogue), { ...node.with, agents: ['replay'] });
   assert.deepEqual(node.with.agents, ['replay', 'claude', 'codex'], 'the node is not changed');
   assert.deepEqual(agentList(node, applyOverrides(node, override, catalogue)), ['replay'], "the session's list");
   // The profiles of the override are checked at each wait box as at an agent box.
-  const nobody = [{ sets: 'agents', value: ['nobody'], steps: ['operator_session'] }];
+  const nobody = [{ sets: 'agents', value: ['nobody'], steps: ['unblock_session'] }];
   const messages = overrideFaults(ctx, 'story', catalogue, nobody).map((f) => f.message);
   assert.ok(messages.length > 0);
   for (const message of messages) {

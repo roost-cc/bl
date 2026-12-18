@@ -14,6 +14,7 @@ import { LOG, readJsonl } from '../store/jsonl.js';
 import { existingItem } from '../store/items.js';
 import { record } from '../store/record.js';
 import { storeWrite } from '../store/write.js';
+import { fileFor } from '../steps/agent.js';
 import { STEPS } from '../steps/index.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { BACKLOG_YAML, setGraph } from '../test/helpers/engine-backlog.js';
@@ -59,7 +60,7 @@ const WORK_TASKS = stringify({ ...parse(BACKLOG_YAML), work_types: ['feature', '
  * `fixed`.
  * @param {{ unit?: string, owner?: string, state?: Record<string, unknown> }} [options]
  */
-async function taskBacklog({ unit = 'merged', owner = 'bl', state = { status: 'draft', run: 'idle' } } = {}) {
+async function taskBacklog({ unit = 'merged', owner = 'bl', state = { status: 'refined', run: 'idle' } } = {}) {
   const ctx = notifyBacklog({
     channels: { terminal: channel('terminal'), bell: channel('bell') },
     catalogue: CATALOGUE,
@@ -133,7 +134,7 @@ test('a failed item waits at wait_run_task with the earlier items ticked and the
   const { ctx, id, out } = await taskBacklog({});
   const run = suspending(t, ctx, { id, entry: 'run', catalogue: CATALOGUE });
   await waiting(ctx, id);
-  assert.deepEqual(stateOf(ctx, id), { status: 'draft', run: 'waiting: wait_run_task' });
+  assert.deepEqual(stateOf(ctx, id), { status: 'refined', run: 'waiting: wait_run_task' });
   assert.deepEqual(ran(out), ['1', '2']);
   assert.deepEqual(boxes(ctx, id), ['x', ' ', ' ']);
   assert.equal(delivered(ctx, 'terminal'), `${id}: a task list item failed; see its Task List\n`);
@@ -181,7 +182,7 @@ test('task_flow_closes_while_run_is_suspended: bl close refuses while bl run wai
     message: `${id}: process ${run.child.pid} runs or waits on this item; bl stop ${id} ends it`,
   });
   assert.equal(head(ctx), base, 'the refused close commits nothing');
-  assert.deepEqual(stateOf(ctx, id), { status: 'draft', run: 'waiting: wait_run_task' });
+  assert.deepEqual(stateOf(ctx, id), { status: 'refined', run: 'waiting: wait_run_task' });
 
   // What `bl stop` does (`commands/ops/stop.js`, a layer the engine does not import).
   assert.equal(signalHolder(ctx.backlogDir, id, 'SIGTERM', 'bl stop'), run.child.pid);
@@ -192,7 +193,7 @@ test('task_flow_closes_while_run_is_suspended: bl close refuses while bl run wai
   assert.deepEqual(flowStart, {
     event: 'flow_start',
     entry: 'close',
-    status: 'draft',
+    status: 'refined',
     replaced: 'waiting: wait_run_task',
     by: 'operator',
   });
@@ -211,7 +212,7 @@ test('the run entry refuses an operator task, a done task and a task whose unit 
     [
       'a done task',
       { state: { status: 'done', run: 'idle' } },
-      'the entry run is refused: the status is done; it starts only from draft',
+      'the entry run is refused: the status is done; it starts only from refined',
     ],
     [
       'a unit that is not merged',
@@ -229,5 +230,64 @@ test('the run entry refuses an operator task, a done task and a task whose unit 
     );
     assert.deepEqual(ran(out), [], `${what}: no item ran`);
     assert.equal(head(ctx), base, `${what}: no commit`);
+  }
+});
+
+/**
+ * `CATALOGUE` whose `agent` step runs no session and gives `outcome`. Each run adds to `sessions`
+ * the prompt file that the box's `prompt` names for the item's type (`fileFor`, as the session
+ * reads it) and whether the step is interactive.
+ * @param {'success'|'failure'} outcome
+ * @param {Array<{ prompt: string, interactive: boolean }>} sessions
+ */
+const answering = (outcome, sessions) =>
+  Object.freeze({
+    ...CATALOGUE,
+    agent: {
+      ...STEPS.agent,
+      // The runner starts no interactive step without a terminal; `sessions` records the mode.
+      interactive: undefined,
+      run: async (/** @type {any} */ ctx, /** @type {any} */ args) => {
+        sessions.push({
+          prompt: fileFor(args.prompt, ctx.type, 'prompt', ctx.box),
+          interactive: STEPS.agent.interactive(args),
+        });
+        return { outcome };
+      },
+    },
+  });
+
+test('the run entry refuses a draft task; the refine entry runs refine-task.md interactively, and sets refined on success and draft on failure, from both statuses', async () => {
+  const { ctx, id, out } = await taskBacklog({ state: { status: 'draft', run: 'idle' } });
+  await assert.rejects(runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue: CATALOGUE }), {
+    message: `${id}: the entry run is refused: the status is draft; it starts only from refined`,
+  });
+  assert.deepEqual(ran(out), []);
+  /** @type {Array<['success'|'failure', string]>} */
+  const refinements = [
+    ['failure', 'draft'],
+    ['success', 'refined'],
+    ['success', 'refined'],
+    ['failure', 'draft'],
+  ];
+  for (const [outcome, status] of refinements) {
+    /** @type {Array<{ prompt: string, interactive: boolean }>} */
+    const sessions = [];
+    await runFlow(ctx, { id, by: 'operator', entry: 'refine', catalogue: answering(outcome, sessions) });
+    assert.deepEqual(sessions, [{ prompt: 'refine-task.md', interactive: true }]);
+    assert.deepEqual(stateOf(ctx, id), { status, run: 'idle' });
+  }
+});
+
+test('the close and supersede entries take a task from draft and from refined', async () => {
+  for (const status of ['draft', 'refined']) {
+    for (const [entry, ended] of [
+      ['close', 'done'],
+      ['supersede', 'superseded'],
+    ]) {
+      const { ctx, id } = await taskBacklog({ state: { status, run: 'idle' } });
+      await runFlow(ctx, { id, by: 'operator', entry, catalogue: CATALOGUE });
+      assert.deepEqual(stateOf(ctx, id), { status: ended, run: 'idle' }, `${entry} from ${status}`);
+    }
   }
 });

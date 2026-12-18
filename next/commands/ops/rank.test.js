@@ -9,7 +9,7 @@ import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { graphOfEngine } from '../../store/graphs.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
-import { git, withOrigin } from '../../test/helpers/git.js';
+import { git, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
 
@@ -55,7 +55,8 @@ test('bl-next rank F-3 --before F-1 makes one commit whose only change is the ra
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), 'F-3: rank --before (bl rank)');
   const path = /** @type {any} */ (graphOfEngine(ctx, 'rank')).path;
   assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n'), [path]);
-  assert.equal(git(origin, 'rev-parse', 'main'), head(ctx), 'the store write pushed the commit (F-153 Decision A1)');
+  await pushedToOrigin(ctx.backlogDir);
+  assert.equal(git(origin, 'rev-parse', 'main'), head(ctx), 'bl-push pushed the commit (F-227 L3)');
 });
 
 test('bl-next rank --top, --bottom, --after and --remove move the unit, and the record gives its new place or null', async () => {

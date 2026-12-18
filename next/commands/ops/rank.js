@@ -6,7 +6,7 @@
  * The op checks both ids with `existingItem`, then makes one store write: it
  * applies `moveInRank` to the graph whose engine is `rank` (`graphOfEngine`),
  * under the backlog lock, as the `rank` step writes it, and commits. The store
- * write pushes after its commit (F-153 Decision A1). A unit that is no work unit
+ * write starts the detached push of its commit (F-227 L3). A unit that is no work unit
  * is refused by the rank engine's own check (`not-work-unit`) in the write.
  * It does not check `BL_HEADLESS`, so a headless agent may change the ranking
  * (D2, operator 2026-12-01). The record is `{ item_id, rank }`: the unit's

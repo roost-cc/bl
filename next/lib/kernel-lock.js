@@ -263,6 +263,19 @@ export function holds(path) {
 }
 
 /**
+ * The descriptor that holds the lock on `path` in this process (`holds`), or
+ * undefined. A caller gives it to a child that does the work the lock guards:
+ * the kernel frees the lock only when every copy of the descriptor is closed,
+ * so the lock lasts as long as that child.
+ *
+ * @param {string} path
+ * @returns {number | undefined}
+ */
+export function heldDescriptor(path) {
+  return held.get(resolve(path))?.handle.fd;
+}
+
+/**
  * Throw unless this process holds the lock on `path` (`holds`). Every "this
  * process must hold this lock" check in bl goes through it (F-126):
  * `${context}: this process does not hold ${lockName} ${path}`.

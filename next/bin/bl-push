@@ -1,0 +1,12 @@
+#!/usr/bin/env node
+/**
+ * bl-push — the detached push of the backlog (F-227 D4).
+ *
+ * It calls `backlogPush` of `commands/push.js`, so `bin/` imports only
+ * `commands/` (F-135 D3). `bl` starts it after a backlog commit as
+ * `bl-push <backlog> [<keep_days>]` (`startPush`, `store/sync.js`).
+ */
+
+import { backlogPush } from '../commands/push.js';
+
+process.exitCode = await backlogPush(process.argv.slice(2));

@@ -20,14 +20,14 @@ defined_steps:
     with:
       agents: [claude, codex]
       # "The `agent` step": prompt and schema MAY be a map from item type to file.
-      prompt: { story: refine-story.md, feature: refine-feature.md }
+      prompt: { story: refine-story.md, feature: refine-feature.md, task: refine-task.md }
       schema: refine.json
       mode: interactive
       effort: high
     after: ['item_valid()']
 
-  # The stories that the refine session created, and the item's own draft children (S-2134). The
-  # story flow and the feature flow run it after refine, each with its own success arrow.
+  # The stories and tasks that the refine session created, and the item's own draft children (S-2134,
+  # S-2135). The story flow and the feature flow run it after refine, each with its own success arrow.
   set_refined:
     use: set_status
     with:
@@ -35,6 +35,7 @@ defined_steps:
       children: true
       types:
         story: { from: draft, to: refined }
+        task: { from: draft, to: refined, found_by: true } # a task is light: --found-by does not hold it
 
   implement:
     use: agent
@@ -201,6 +202,17 @@ defined_steps:
     after: ['checkboxes["Deferred"].all(c, c.checked)'] # every Deferred bullet is ticked (F-142, Decision A5)
   # After triage: is a Deferred bullet still open? ("Triage in two steps", operator 2026-11-20)
   deferred_closed: { use: assert, with: ['checkboxes["Deferred"].all(c, c.checked)'] }
+  # The draft tasks whose work unit is this item, at any depth and whoever filed them, and the tasks that
+  # triage_resolution created, also with --found-by. Each flow runs it twice: after the merge, because a
+  # task runs once its work unit is merged, and after triage_resolution (S-2135).
+  set_tasks_refined:
+    use: set_status
+    with:
+      created_in: [triage_resolution]
+      children: false
+      unit: true
+      types:
+        task: { from: draft, to: refined, found_by: true }
 
   # ---- the batch's run entry starts here (commands.md, "Commands", bl refactor e620ed798) ----
   cross_story_pass:
@@ -240,7 +252,7 @@ defined_steps:
 
   # Notify boxes are inline in the flows ("Who sends notifications", bl refactor c60ba84be).
 
-  # ---- every wait box ("The `wait` step"; F-156, Decision A1) ----
+  # ---- the wait boxes ("The `wait` step"; F-156, Decision A1) ----
   # The wait step's with: is the interactive session that `bl resume` opens at the box, in its
   # own terminal (F-156, Decision A2). It is always interactive, so it takes no mode.
   operator_session:
@@ -248,6 +260,15 @@ defined_steps:
     with:
       agents: [claude, codex]
       prompt: operator-session.md
+      schema: operator-session.json
+
+  # The wait boxes whose `success` runs an agent box again (S-2141): the session records the
+  # operator's decision, and that agent box does the work.
+  unblock_session:
+    use: wait
+    with:
+      agents: [claude, codex]
+      prompt: unblock.md
       schema: operator-session.json
 
 step_gates:

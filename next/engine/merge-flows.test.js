@@ -119,6 +119,7 @@ test('a feature whose join conflicts is resolved, tested, reviewed, merged on th
     'merge_unit/test_merge success',
     ...MERGED,
     END,
+    'set_tasks_refined success',
     'triage success',
     'deferred_closed success',
     'close_stories success',
@@ -162,6 +163,7 @@ test('a loose story merges clean with no tag and no release manifest, and its tr
     'merge_unit/merge success',
     'merge_unit/releasable failure',
     END,
+    'set_tasks_refined success',
     'triage success',
     'deferred_closed success',
   ]);
@@ -226,6 +228,7 @@ test('a base that moves during test_merge sends the flow from merge back to join
     'merge_unit/merge success',
     'merge_unit/releasable failure',
     END,
+    'set_tasks_refined success',
     'triage success',
     'deferred_closed success',
   ]);

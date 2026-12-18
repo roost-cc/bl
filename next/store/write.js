@@ -10,8 +10,8 @@
  * one backlog commit (`commit.js`). If a write or the commit fails, it puts
  * every written file back, removes each directory it made, and throws. So a
  * store write either commits all of its changes or changes nothing. After it
- * releases the backlog lock, it pushes its commit to `origin`
- * (`sync.js` `pushBacklog`, F-153 Decisions A1 and A5). Its commands run
+ * releases the backlog lock, it starts the detached push of its commit
+ * (`sync.js` `startPush`, F-227 L3) and returns without waiting for it. Its commands run
  * outside any box (`outsideBox`, F-225 Decision A2): the command history
  * records them as `bl`'s own bookkeeping, also when a step causes them.
  *
@@ -96,7 +96,7 @@ import {
 } from './jsonl.js';
 import { CHANGE } from './record.js';
 import * as sections from './sections.js';
-import { pushBacklog } from './sync.js';
+import { startPush } from './sync.js';
 import { taskList } from './task-list.js';
 import { queues, running } from './write-queue.js';
 
@@ -557,11 +557,11 @@ function putBack(ctx, written, made) {
  *    and the others) name those ids in `items` (`recordingFor`, F-175
  *    Decision A1);
  * 6. after the backlog lock is released and the write's entry in the
- *    in-process queue is done, push the commit (`pushBacklog`, F-153
- *    Decisions A1 and A5), so the push waits on the network with no lock
- *    held. A failed push prints one warning and does not throw: the commit
- *    stands, and the next push carries it. A write that made no commit
- *    pushes nothing.
+ *    in-process queue is done, start the detached push of the commit
+ *    (`startPush`, F-227 L3, D4), and return without waiting for the push.
+ *    A push that fails warns nobody (F-227 Decision A8): the commit stands,
+ *    and the next push carries it. A write that made no commit starts no
+ *    push.
  *
  * If a write or the commit fails, each written file is put back as it was,
  * each directory that the write made is removed, and the error is thrown;
@@ -618,7 +618,7 @@ export async function storeWrite(ctx, commit, fn) {
     queues.set(root, done);
     done.then(() => queues.get(root) === done && queues.delete(root));
     const { result, made } = await run;
-    if (made !== null) await pushBacklog(ctx.backlogDir);
+    if (made !== null) await startPush(ctx.backlogDir);
     return result;
   });
 }

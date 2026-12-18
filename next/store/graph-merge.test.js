@@ -2,7 +2,7 @@
  * Two clones of one backlog that change the same graph files (F-148 D4, D6):
  * each writes through the store write, which adds the graph lines to
  * `.gitattributes`, names `bl-merge-driver` in the clone's git config and
- * pushes (F-153 Decision A1). Origin refuses the second clone's push because
+ * starts `bl-push` (F-227 L3). Origin refuses the second clone's push because
  * it moved, and the push's rebase (`store/sync.js`) merges each graph file by
  * key and pushes again.
  */
@@ -12,8 +12,9 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { fixture, itemStatusLines, storeContext } from '../test/helpers/config-fixture.js';
-import { cloneRepo, git, initRepo } from '../test/helpers/git.js';
+import { blPushEnded, cloneRepo, git, initRepo, pushedToOrigin } from '../test/helpers/git.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
+import { pushIfAhead } from './sync.js';
 import { storeWrite } from './write.js';
 
 const STORY = `dir: stories\n${itemStatusLines('story')}parents:\n  - { name: unit, types: [feature], min: 0, max: 1 }\n`;
@@ -81,6 +82,7 @@ test('two clones that each add a containment entry, a dependency entry and a ran
     w.graph('dependency', (g) => ({ ...g, 'S-1': { in_progress: [{ 'S-2': 'status == "done"' }] } }));
     w.graph('rank', (g) => [...g, 'F-2']);
   });
+  await pushedToOrigin(alice.backlogDir);
   // Bob writes the three graphs in the other order, one write each.
   await storeWrite(bob, { message: 'bob rank' }, (w) => w.graph('rank', (g) => [...g, 'S-3']));
   await storeWrite(bob, { message: 'bob dependency' }, (w) =>
@@ -89,6 +91,7 @@ test('two clones that each add a containment entry, a dependency entry and a ran
   await storeWrite(bob, { message: 'bob containment' }, (w) =>
     w.graph('containment', (g) => ({ ...g, 'S-4': { unit: 'F-2' } })),
   );
+  await pushedToOrigin(bob.backlogDir);
 
   assert.equal(git(origin, 'rev-parse', 'main'), git(bob.backlogDir, 'rev-parse', 'HEAD'), "origin holds Bob's writes");
   assert.equal(
@@ -123,10 +126,14 @@ test('a containment slot that the two clones set to different parents leaves con
   await storeWrite(alice, { message: 'alice' }, (w) =>
     w.graph('containment', (g) => ({ ...g, 'S-1': { unit: 'F-1' } })),
   );
-  const { chunks } = await stderrOfAsync(() =>
+  await pushedToOrigin(alice.backlogDir);
+  const written = await stderrOfAsync(() =>
     storeWrite(bob, { message: 'bob' }, (w) => w.graph('containment', (g) => ({ ...g, 'S-1': { unit: 'F-2' } }))),
   );
-  // The push's rebase stops at the conflict and is aborted: Bob's commit stays local.
+  assert.deepEqual(written.chunks, [], 'the store write does not wait for its push');
+  await blPushEnded(bob.backlogDir);
+  // The push's rebase stops at the conflict and is aborted: Bob's commit stays local. A push names it.
+  const { chunks } = await stderrOfAsync(() => pushIfAhead(bob.backlogDir));
   assert.match(
     chunks.join(''),
     /^warning: backlog commit not pushed \(origin\/main moved and the rebase onto it conflicts in graphs\/containment\.json\)/,

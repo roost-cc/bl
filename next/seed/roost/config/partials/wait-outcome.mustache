@@ -1,0 +1,39 @@
+## Ending the session
+
+1. Commit every change with `bl sync --commit` before you write the result (see **Commits**).
+   After a `success`, `bl` checks the step gate of the next box against the committed record, not
+   against your working tree. A change that is not committed does not count.
+2. Ask the operator which outcome to write, and write the result file last.
+{{#gate}}
+
+## The next step's gate still fails
+
+Your result was `success`, but the step gate of `{{box}}`, the box that the flow goes to next,
+still fails. Its failing entries:
+
+{{#failing}}
+- `{{.}}`
+{{/failing}}
+
+Show the operator each entry, and work on it with the operator as in the steps above. Commit with
+`bl sync --commit` again, then write the result file again. The earlier `success` now counts
+until you write another result:
+
+- `success` again: while the gate still fails, this session goes on again with its entries.
+- `failure`: the flow follows the box's `failure` arrow instead.
+- No result, if the operator stops: `bl` records the earlier `success`. The item no longer waits
+  here: the flow stops before `{{box}}`, with the run state `gated before: {{box}}`, until the
+  gate passes.
+{{/gate}}
+
+## Outcome
+
+The outcome is the operator's decision. It chooses the box's arrow that the flow follows.
+
+- `success`: what stopped the item is settled, and the operator wants the flow to go on along the
+  box's `success` arrow. While the next step's gate fails, this session goes on with its failing
+  entries.
+- `failure`: the operator wants the flow to follow the box's `failure` arrow, for example to send
+  the item back. If the operator stops before deciding, and before any `success` of this session,
+  write no result: the item still waits, and the next `bl resume {{item_id}}` continues this
+  session.

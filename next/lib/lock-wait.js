@@ -49,11 +49,19 @@ export class LockWaitTimeout extends Error {
 }
 
 /**
+ * How often every lock wait tries again, in ms (F-227 L4). `awaitLock` is the only reader, and no caller
+ * chooses another interval, so a waiter takes a released lock within about this time. A try is one
+ * non-blocking `flock` call, so a short interval costs little.
+ */
+export const FILE_LOCK_POLL_MS = 20;
+
+/**
  * Take a lock, waiting for a live holder. `take()` tries once and returns
  * `{ holder: number | 'unknown' }` while a live process holds the lock, and
  * `{ taken: handle }` once it took it (`tryLock`, `kernel-lock.js`). On the
  * first holder it calls `announce(waitingForLock(name, holder))` once, and
- * reports the same line through `progress` (`command-history.js`), then awaits `pollMs` (at most the time left to the deadline) and tries
+ * reports the same line through `progress` (`command-history.js`), then awaits
+ * `FILE_LOCK_POLL_MS` (at most the time left to the deadline) and tries
  * again, until it takes the lock or `deadlineMs` (null: none) has passed.
  * Resolves what the taking `take()` returned; rejects with a LockWaitTimeout
  * naming the lock and the live holder. The message never tells anyone to
@@ -63,11 +71,11 @@ export class LockWaitTimeout extends Error {
  * @template T
  * @param {string} name  the lock's name or path, as the reader should see it
  * @param {() => T | { holder: number | 'unknown' }} take
- * @param {{ deadlineMs: number | null, pollMs: number, announce: (line: string) => void,
+ * @param {{ deadlineMs: number | null, announce: (line: string) => void,
  *   sleep?: (ms: number) => Promise<unknown> }} opts
  * @returns {Promise<T>}
  */
-export async function awaitLock(name, take, { deadlineMs, pollMs, announce, sleep = delay }) {
+export async function awaitLock(name, take, { deadlineMs, announce, sleep = delay }) {
   const start = Date.now();
   let announced = false;
   for (;;) {
@@ -80,26 +88,21 @@ export async function awaitLock(name, take, { deadlineMs, pollMs, announce, slee
       progress(line);
     }
     // Never sleeps past the deadline (`withMainSyncLock` before F-105 did the same).
-    const left = deadlineMs == null ? pollMs : deadlineMs - (Date.now() - start);
+    const left = deadlineMs == null ? FILE_LOCK_POLL_MS : deadlineMs - (Date.now() - start);
     if (left <= 0) throw new LockWaitTimeout(name, got.holder, deadlineMs);
-    await sleep(Math.min(pollMs, left));
+    await sleep(Math.min(FILE_LOCK_POLL_MS, left));
   }
 }
 
 /**
- * How often a wait for a lock of a short hold tries again, in ms: a holder of a file's lock keeps it
- * for one read and one write, and a listing view keeps the backlog lock for its reads (S-2108).
- */
-export const FILE_LOCK_POLL_MS = 20;
-
-/**
- * Run `fn` under the lock file `lock` (`tryLock`; its directory is made when
- * missing), and release the lock when `fn` returns or throws. A caller that
+ * Run `fn` under the lock file `lock` (`tryLock`; its directory is made
+ * when missing), and release the lock when `fn` returns or throws, or when
+ * the promise that it returns settles. A caller that
  * reads a shared file, changes it and writes it back runs those steps in
  * `fn`, so two callers in two processes never change it at the same time
- * (F-157 review 2). An async `fn` holds the lock until its promise settles.
- * A wait for another holder prints one line on stderr and ends after
- * `LOCK_WAIT_MS` with a `LockWaitTimeout`. The lock is re-entrant in one
+ * (F-157 review 2). A backlog push runs under the push lock in the same way
+ * (`pushIfAhead`, F-227 A1). A wait for another holder prints one line on stderr and
+ * ends after `LOCK_WAIT_MS` with a `LockWaitTimeout`. The lock is re-entrant in one
  * process (`tryLock`); with `reentrant: false` (`tryLockOnce`), a second call
  * in this process waits for the first one as a call in another process does,
  * so two async callers in one process never run their `fn` at the same time.
@@ -115,7 +118,6 @@ export async function withFileLock(lock, info, fn, { reentrant = true } = {}) {
   const take = reentrant ? tryLock : tryLockOnce;
   const { taken } = await awaitLock(lock, () => take(lock, info), {
     deadlineMs: LOCK_WAIT_MS,
-    pollMs: FILE_LOCK_POLL_MS,
     announce: warn,
   });
   try {

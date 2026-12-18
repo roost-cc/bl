@@ -276,7 +276,7 @@ test('onListingView runs a selection again, once, on a new listing view, when th
   assert.equal(await onListingView(plain, (on) => listItems(on).length), 0);
 });
 
-test('listing views that start at the same time while the backlog lock is held wait with the poll of a short hold, and each gets the lock at its first try after the holder freed it (S-2108)', async (t) => {
+test('listing views that start at the same time while the backlog lock is held wait with FILE_LOCK_POLL_MS, and each gets the lock at its first try after the holder freed it (S-2108)', async (t) => {
   const ctx = engineBacklog();
   await createItems(ctx, [{ type: 'story', state: OPEN }]);
   const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
@@ -290,13 +290,13 @@ test('listing views that start at the same time while the backlog lock is held w
     return sleep(ms, ...rest);
   });
   const views = await Promise.all([listingView(ctx), listingView(ctx), listingView(ctx)]);
-  assert.deepEqual(sleeps, [FILE_LOCK_POLL_MS, FILE_LOCK_POLL_MS, FILE_LOCK_POLL_MS], 'one short sleep for each view');
+  assert.deepEqual(sleeps, [FILE_LOCK_POLL_MS, FILE_LOCK_POLL_MS, FILE_LOCK_POLL_MS], 'one poll for each view');
   assert.equal(waits.mock.callCount(), 3, 'each view waited for the lock once');
   for (const view of views) assert.deepEqual(listItems(view), listItems(ctx));
   assert.equal(holderOf(join(ctx.backlogDir, LOCK_FILE)), null);
 });
 
-test('a read process that meets the listing view of another read process waits with the poll of a short hold, and makes its view when the other one freed the lock (S-2108)', async (t) => {
+test('a read process that meets the listing view of another read process waits with FILE_LOCK_POLL_MS, and makes its view when the other one freed the lock (S-2108)', async (t) => {
   const ctx = engineBacklog();
   await createItems(ctx, [{ type: 'story', state: OPEN }]);
   const dirs = JSON.stringify(ctx.dirs);
@@ -334,7 +334,7 @@ test('a read process that meets the listing view of another read process waits w
   const made = JSON.parse(second.stdout);
   assert.deepEqual(made.items, ['S-1']);
   assert.ok(made.sleeps.length > 0, 'the second process slept in its wait for the lock');
-  assert.deepEqual([...new Set(made.sleeps)], [FILE_LOCK_POLL_MS], 'each sleep is the poll of a short hold');
+  assert.deepEqual([...new Set(made.sleeps)], [FILE_LOCK_POLL_MS], 'each sleep is FILE_LOCK_POLL_MS');
   assert.equal(holderOf(join(ctx.backlogDir, LOCK_FILE)), null);
 });
 
@@ -465,7 +465,8 @@ test('a listing view that waits for the backlog lock while a store write of its 
   const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
   t.after(lock.release);
   t.mock.method(console, 'error', () => {});
-  // The view's sleep in its wait for the backlog lock ends only after the store write wrote its files.
+  // Every lock wait of this process sleeps FILE_LOCK_POLL_MS, and each such sleep ends only after the
+  // store write wrote its files: so the view's wait for the backlog lock does.
   const written = Promise.withResolvers();
   replaceBuiltin(t, timers, 'setTimeout', (sleep, ms, ...rest) =>
     ms === FILE_LOCK_POLL_MS ? written.promise.then(() => sleep(ms, ...rest)) : sleep(ms, ...rest),

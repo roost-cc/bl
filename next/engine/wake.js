@@ -2,20 +2,24 @@
  * wake.js — the wake of a process that a gate or a `wait` box suspended
  * (F-152 D3; flows.md, "Waking a suspended process", D-21, D-22).
  *
- * `waitForWake(ctx, { failing, agents, open, child })` resolves at the first of
- * six sources, and removes the watchers of all of them before it resolves:
+ * `waitForWake(ctx, { failing, agents, open, child, since })` resolves at the
+ * first of six sources, and removes the watchers of all of them before it resolves:
  *
  *   1. `reflog`: a change of the backlog's `HEAD` reflog, the file that
  *      `git rev-parse --git-path logs/HEAD` names. Every commit, pull, merge
  *      and reset changes it. The changes of one burst give one wake: it
  *      resolves `BURST_MS` after the last change;
  *   2. `signal`: SIGUSR2, which `bl resume` sends (D-22);
- *   3. `timer`: `gate_recheck_minutes` of the flow set (D-21);
+ *   3. `timer`: `gate_recheck_minutes` of the flow set (D-21) after `since`,
+ *      the time that the timer counts from, or after the start of the wait
+ *      when `since` is absent. The runner gives the time of its last pull, so
+ *      a local wake does not start the timer again (F-227 D3); when that time
+ *      has passed before the wait starts, the timer wakes the process at once;
  *   4. `capacity`: when a failing entry calls `has_capacity()`, a profile of
  *      `agents` that has capacity after `open` ran and had none before it
  *      (with no `open`, the profiles are asked once, after the start);
  *      else the earliest `resets_at` in the future among the profiles that
- *      have no capacity, when it comes before the timer. A profile with
+ *      have no capacity, when it comes before the timer is due. A profile with
  *      `resets_at: null` adds none;
  *   5. `recheck`: `open`, the caller's check of the item, run once after the
  *      other sources start, gives true. So a change between the caller's
@@ -84,15 +88,15 @@ async function capacities(ctx, failing, agents) {
  * since the epoch, or `null` when there is none to wait for. The caller
  * schedules it from the time, so the capacity calls do not move it later.
  * @param {Map<string, Capacity>} found
- * @param {number} since  the start of the wait: a reset before it is in the past
+ * @param {number} start  the start of the wait: a reset before it is in the past
  * @returns {number|null}
  */
-function earliestReset(found, since) {
+function earliestReset(found, start) {
   const resets = [...found.values()].flatMap(({ available, resets_at }) => {
     // A reset in the past would wake the process at once, again and again: the timer covers it.
     // One after the start of the wait, while `open` or the capacity calls ran, still wakes it at once.
     const at = resets_at === null ? NaN : Date.parse(resets_at);
-    return !available && at > since ? [at] : [];
+    return !available && at > start ? [at] : [];
   });
   return resets.length === 0 ? null : Math.min(...resets);
 }
@@ -101,13 +105,14 @@ function earliestReset(found, since) {
  * Resolve at the next wake of a suspended process, with its source.
  * @param {EngineContext} ctx
  * @param {{ failing: readonly FailingEntry[], agents?: readonly string[],
- *   open?: () => Promise<boolean>, child?: Promise<unknown> }} suspend  the failing entries that
- *   hold the item, the `agents` list that the box's step gate checked, whether the item can go on
- *   now (source 5), and a promise that settles when a child process ends (source 6)
+ *   open?: () => Promise<boolean>, child?: Promise<unknown>, since?: number }} suspend  the failing
+ *   entries that hold the item, the `agents` list that the box's step gate checked, whether the item
+ *   can go on now (source 5), a promise that settles when a child process ends (source 6), and the
+ *   time that the timer counts from, in ms since the epoch (source 3)
  * @returns {Promise<WakeSource>}
  * @throws {Error} when the capacity call of a profile fails, or `open` throws, before any wake
  */
-export async function waitForWake(ctx, { failing, agents, open, child }) {
+export async function waitForWake(ctx, { failing, agents, open, child, since }) {
   const reflog = resolve(ctx.backlogDir, gitOut(ctx.backlogDir, ['rev-parse', '--git-path', 'logs/HEAD']));
   const recheck = ctx.flowSet.gateRecheckMinutes * 60_000;
   /** @type {NodeJS.Timeout[]} */
@@ -132,7 +137,8 @@ export async function waitForWake(ctx, { failing, agents, open, child }) {
     () => wake('child'),
   );
   const start = Date.now();
-  timers.push(setTimeout(() => wake('timer'), recheck));
+  const due = (since ?? start) + recheck;
+  timers.push(setTimeout(() => wake('timer'), Math.max(0, due - start)));
   // Set when the wait ends, so a check that still runs then adds no timer.
   let ended = false;
   /** `open` and the capacity calls, which wake the process with sources 4 and 5. */
@@ -148,7 +154,7 @@ export async function waitForWake(ctx, { failing, agents, open, child }) {
       return wake('capacity');
     }
     const at = earliestReset(after, start);
-    if (!ended && at !== null && at < start + recheck) {
+    if (!ended && at !== null && at < due) {
       timers.push(setTimeout(() => wake('capacity'), Math.max(0, at - Date.now())));
     }
   };
