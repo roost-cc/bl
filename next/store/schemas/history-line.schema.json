@@ -122,7 +122,10 @@
         "run": { "$ref": "#/$defs/id" },
         "item": { "$ref": "#/$defs/nonEmpty" },
         "box": { "$ref": "#/$defs/nonEmpty" },
-        "outcome": { "enum": ["success", "failure", "crash"] },
+        "outcome": {
+          "enum": ["success", "failure", "crash", "none"],
+          "description": "The outcome of the box; `none` when its step ended with no outcome (S-2136)."
+        },
         "ms": { "type": "integer", "minimum": 0, "description": "The box's wall time in milliseconds." },
         "note": { "type": "string", "description": "The step's note; a crash's message." }
       }

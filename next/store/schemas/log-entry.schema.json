@@ -117,7 +117,7 @@
         "outcome": {
           "type": "string",
           "minLength": 1,
-          "description": "The outcome of the last step; absent when an interactive session at a `wait` box ended with no outcome."
+          "description": "The outcome of the last step that gave one; absent when an interactive session at a `wait` box ended with no outcome, or when no step of the invocation gave one, as when its first box ended with no outcome (S-2136)."
         },
         "status": { "$ref": "#/$defs/Status", "description": "The status at the end." },
         "commits": {

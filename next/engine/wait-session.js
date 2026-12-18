@@ -70,7 +70,7 @@ import { outcomeFor } from './continuation.js';
 import { OUTCOMES, STOP } from './flow-set.js';
 import { stepGate } from './gates.js';
 import { recordOutcome } from './outcome.js';
-import { applyOverrides, overrideFaults } from './overrides.js';
+import { applyOverrides, overriddenKeys, overrideFaults } from './overrides.js';
 import { parseRun, readRunState } from './run-state.js';
 import { flowOf, flowWrite } from './runner.js';
 
@@ -161,14 +161,16 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       box,
       record: engineRecord(ctx, readRecord(ctx, id)),
       repos: repoContexts({ ...ctx, id }),
+      overridden: overriddenKeys(node, overrides, catalogue),
       config: ctx.config,
       backlogDir: ctx.backlogDir,
       bl: ctx.bl,
       // Its own commit, as the runner's (F-141 D8), and only while the item still waits for an outcome.
-      session: async ({ profile, id: session }) => {
+      session: async ({ profile, id: session, ...chosen }) => {
         sessionId = session;
         await flowWrite(ctx, type, `${id}: ${box} session ${session ?? `of ${profile} did not launch`}`, box, (w) => {
-          if (awaitsOutcome()) w.state(id, stateWith(session === null ? undefined : { box, profile, id: session }));
+          if (awaitsOutcome())
+            w.state(id, stateWith(session === null ? undefined : { box, profile, id: session, ...chosen }));
         });
       },
     });

@@ -293,38 +293,44 @@ test("a session that gives success or failure commits its usage, the box's outco
   }
 });
 
-test('a session with no valid result keeps session beside waiting, tries no other entry, and the next openSession resumes it', async () => {
-  const { ctx, id } = await waitingTask('replay, replay-b');
-  const log = join(mkTempDir('bl-session-log-'), 'log');
-  // One script and one replay state for both sessions, so the second resumes the first.
-  const env = replayEnv(
-    scriptOf([
-      ['^Work', [logTurn(log, 'before'), 'exit: 3', logTurn(log, 'after'), result('success')]],
-      ['^Work', [logTurn(log, 'another entry'), result('failure')]],
-    ]),
-  );
-  const first = await sessionUnderPty(ctx, id, env).ended();
-  assert.equal(first.code, 0, first.output);
-  assert.deepEqual(
-    { ...first.result, records: first.result.records.map((/** @type {any} */ { at, ...rest }) => rest) },
-    { outcome: null, ended: null, pending: false, run: 'waiting: hold', records: [{ item_id: id, ...USAGE }] },
-  );
-  const { session } = stateAt(ctx, id);
-  assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold', session });
-  assert.deepEqual({ ...session, id: '' }, { box: 'hold', profile: 'replay', id: '' });
-  assert.equal(subjectAt(ctx), `${id}: hold no outcome (the interactive session)`);
-  assert.deepEqual(changedAt(ctx, id), ['usage.jsonl']);
-  assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), [USAGE], 'replay-b did not run');
-  assert.equal(linesAt(ctx, id, 'log.jsonl').filter(({ event }) => event === 'outcome').length, 0);
+test('a session with no valid result keeps session beside waiting, tries no other entry, and the next openSession resumes it, whether it exits 3 or 0 with no result file (S-2136)', async () => {
+  for (const exit of [3, 0]) {
+    const { ctx, id } = await waitingTask('replay, replay-b');
+    const log = join(mkTempDir('bl-session-log-'), 'log');
+    // One script and one replay state for both sessions, so the second resumes the first.
+    const env = replayEnv(
+      scriptOf([
+        ['^Work', [logTurn(log, 'before'), `exit: ${exit}`, logTurn(log, 'after'), result('success')]],
+        ['^Work', [logTurn(log, 'another entry'), result('failure')]],
+      ]),
+    );
+    const first = await sessionUnderPty(ctx, id, env).ended();
+    assert.equal(first.code, 0, `exit ${exit}: ${first.output}`);
+    assert.deepEqual(
+      { ...first.result, records: first.result.records.map((/** @type {any} */ { at, ...rest }) => rest) },
+      { outcome: null, ended: null, pending: false, run: 'waiting: hold', records: [{ item_id: id, ...USAGE }] },
+    );
+    const { session } = stateAt(ctx, id);
+    assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold', session });
+    assert.deepEqual({ ...session, id: '' }, { box: 'hold', profile: 'replay', id: '' });
+    assert.equal(subjectAt(ctx), `${id}: hold no outcome (the interactive session)`);
+    assert.deepEqual(changedAt(ctx, id), ['usage.jsonl']);
+    assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), [USAGE], 'replay-b did not run');
+    assert.equal(linesAt(ctx, id, 'log.jsonl').filter(({ event }) => event === 'outcome').length, 0);
 
-  const second = await sessionUnderPty(ctx, id, env).ended();
-  assert.equal(second.code, 0, second.output);
-  assert.equal(second.result.outcome, 'success');
-  // The turn before the exit: ran once, in the first session; the second continued after it.
-  assert.deepEqual(readFileSync(log, 'utf8').split('\n'), ['before', 'after', '']);
-  assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold' });
-  assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), [USAGE, USAGE]);
-  assert.equal(subjectAt(ctx, 'HEAD~1'), `${id}: hold no outcome (the interactive session)`, 'a resume commits no id');
+    const second = await sessionUnderPty(ctx, id, env).ended();
+    assert.equal(second.code, 0, second.output);
+    assert.equal(second.result.outcome, 'success');
+    // The turn before the exit: ran once, in the first session; the second continued after it.
+    assert.deepEqual(readFileSync(log, 'utf8').split('\n'), ['before', 'after', '']);
+    assert.deepEqual(stateAt(ctx, id), { status: 'draft', run: 'waiting: hold' });
+    assert.deepEqual(linesAt(ctx, id, 'usage.jsonl'), [USAGE, USAGE]);
+    assert.equal(
+      subjectAt(ctx, 'HEAD~1'),
+      `${id}: hold no outcome (the interactive session)`,
+      'a resume commits no id',
+    );
+  }
 });
 
 /** An ask whose answer `yes` ends the session with no valid result, and `no` with `failure`. */
@@ -595,18 +601,20 @@ test("the gate check reads the agents that the overrides give the next box, and 
   assert.equal(linesAt(ctx, id, 'log.jsonl').at(-1).outcome, 'failure');
 });
 
-test('a resumed session with no new result records the earlier success, and the invocation that follows it ends at gated before: <box>', async () => {
-  const { ctx, id } = await waitingTask('replay', GATED_FLOW);
-  const log = join(mkTempDir('bl-session-log-'), 'log');
-  const env = replayEnv(scriptOf([FIRST, [gatePrompt([FIXED]), [logTurn(log, 'resumed'), 'exit: 3']]]));
-  const { code, output, result: given } = await sessionUnderPty(ctx, id, env).ended();
-  assert.equal(code, 0, output);
-  assert.equal(readFileSync(log, 'utf8'), 'resumed\n', 'the resumed session ran, with the gate in its prompt');
-  assert.deepEqual(withoutAt(given), { ...recordedResult('success'), records: twoRunsThen(id, 'success') });
-  // What a holder runs when the outcome commit wakes it (F-152 D3): an invocation with resume.
-  const ended = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue: CATALOGUE });
-  assert.deepEqual(ended, { ended: 'gated before: check/look', status: 'ready', outcome: 'success' });
-  assert.equal(stateAt(ctx, id).run, 'gated before: check/look');
+test('a resumed session with no new result records the earlier success, and the invocation that follows it ends at gated before: <box>, whether it exits 3 or 0 (S-2136)', async () => {
+  for (const exit of [3, 0]) {
+    const { ctx, id } = await waitingTask('replay', GATED_FLOW);
+    const log = join(mkTempDir('bl-session-log-'), 'log');
+    const env = replayEnv(scriptOf([FIRST, [gatePrompt([FIXED]), [logTurn(log, 'resumed'), `exit: ${exit}`]]]));
+    const { code, output, result: given } = await sessionUnderPty(ctx, id, env).ended();
+    assert.equal(code, 0, `exit ${exit}: ${output}`);
+    assert.equal(readFileSync(log, 'utf8'), 'resumed\n', 'the resumed session ran, with the gate in its prompt');
+    assert.deepEqual(withoutAt(given), { ...recordedResult('success'), records: twoRunsThen(id, 'success') });
+    // What a holder runs when the outcome commit wakes it (F-152 D3): an invocation with resume.
+    const ended = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue: CATALOGUE });
+    assert.deepEqual(ended, { ended: 'gated before: check/look', status: 'ready', outcome: 'success' });
+    assert.equal(stateAt(ctx, id).run, 'gated before: check/look');
+  }
 });
 
 test('openSession_records_result_when_cleanup_fails: when the session directory cannot be removed, the first run and each gate retry keep their result and usage, and a warning names the directory', async () => {

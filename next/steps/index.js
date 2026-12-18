@@ -3,13 +3,16 @@
  *
  * A code step is a step in `bl`'s code that a flow box runs, by name or with
  * `use:` (architecture.md, "Step"; flow-config.md, "Boxes"). The flow engine
- * runs it and follows the arrow of the outcome it returns. F-140 and later
+ * runs it and follows the arrow of the outcome it returns, except for an
+ * outcome `null` (below). F-140 and later
  * each add one line here. `buildFlowSet` and the runner take the catalogue as
  * an argument, so tests pass fake steps.
  *
  * A step gives a bare outcome, or `{ outcome, note }` (F-140 Decision A2):
  * the runner prints `<box path>: <note>` on stderr, and puts the note in the
- * `flow_end` `note` when the outcome ends the invocation.
+ * `flow_end` `note` when the outcome ends the invocation. A step that gives
+ * `{ outcome: null, note }` ended with no outcome (S-2136): the runner follows
+ * no arrow, and the invocation ends `idle` with the box `next`.
  */
 
 import { agent } from './agent.js';
@@ -30,7 +33,11 @@ import { wait } from './wait.js';
 
 /** @typedef {'success'|'failure'} Outcome */
 
-/** @typedef {Outcome | { outcome: Outcome, note?: string }} StepResult  what a step's `run` gives */
+/**
+ * @typedef {Outcome | { outcome: Outcome, note?: string } | { outcome: null, note: string }} StepResult
+ *   what a step's `run` gives; `outcome: null` says that the step ended with no outcome (an
+ *   interactive agent session that the operator ended, S-2136), and the invocation ends at its box
+ */
 
 /**
  * @typedef {object} StepContext
@@ -64,10 +71,13 @@ import { wait } from './wait.js';
  *   the status gate of its arrow read these writes through a staged view
  *   (`stagedView`, F-182), so each function runs twice and must stage the same
  *   writes from the same files
- * @property {(session: { profile: string, id: string|null }) => Promise<void>} session  commits
+ * @property {readonly string[]} [overridden]  the keys of the box's `with` that the
+ *   invocation's overrides replace (`overriddenKeys`, F-152 D4); none when absent
+ * @property {(session: { profile: string, id: string|null, chosen?: true }) => Promise<void>} session  commits
  *   at once the agent session id of the box, with the profile that runs it, in
  *   `state.json`, so a resumed invocation at the box continues it (F-141 D8); an
- *   `id` of `null` commits `state.json` with no session
+ *   `id` of `null` commits `state.json` with no session; `chosen` when an
+ *   `--agent` override chose the profile (S-2136 Decision 5)
  * @property {(message: string, fn: (w: import('../store/write.js').Writer) => void | Promise<void>) => Promise<void>} commit
  *   commits at once one store write of `fn`, with the subject `<id>: <box> <message>`
  *   and the box's trailers, so the box's post-conditions read what it wrote (F-142

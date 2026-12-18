@@ -4,13 +4,15 @@
 // a running step (F-152 D3, D7).
 //
 //   node flow-child.js <backlog dir> <item id> <entry, or resume> <result file> [wake] [hang]
+//     [agents=<profile>,...]
 //
 // It loads the backlog's configuration with `$HOME` the backlog's parent, as `engineBacklog` does,
 // builds the flow set with the real step catalogue, runs the entry `entry` or a resume, and writes
 // the result, or `{ crash: <message> }`, as JSON to the result file: its stdout is the terminal. Its `{{#bl}}` runner gives `[<line>]`, as the tests' runner does. With
 // `wake`, it suspends at a gate with `waitForWake`. With `hang`, its `agent` step prints
 // `running <box>` on stderr and never returns. With either, it ends on SIGINT and SIGTERM through
-// `exitOnSignal`, as `bl` does.
+// `exitOnSignal`, as `bl` does. With `agents=<profile>,...`, the invocation overrides `with.agents`
+// of every box that takes it, as `--agent` does.
 import { writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { buildFlowSet, taskListSections } from '../../engine/flow-set.js';
@@ -24,6 +26,10 @@ import { UTOP_STEPS } from './flow-fixture.js';
 const [backlogDir, id, entry, resultFile, ...flags] = process.argv.slice(2);
 const wake = flags.includes('wake');
 const hang = flags.includes('hang');
+const agents = flags
+  .find((flag) => flag.startsWith('agents='))
+  ?.slice('agents='.length)
+  .split(',');
 const home = dirname(backlogDir);
 const config = load({ home, backlogDir, operatorDir: join(home, '.config', 'bl') });
 /** An `agent` step that runs until a signal ends the process. */
@@ -49,6 +55,7 @@ const result = await runFlow(ctx, {
   by: 'operator',
   ...(entry === 'resume' ? { resume: true } : { entry }),
   catalogue,
+  ...(agents === undefined ? {} : { overrides: [{ sets: 'agents', value: agents }] }),
   ...(wake ? { wake: waitForWake } : {}),
 }).catch((error) => ({
   crash: error.message,

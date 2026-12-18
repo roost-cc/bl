@@ -182,9 +182,12 @@ export async function runSession(name, run, { program, tty }, { args, tail = [],
 
 /**
  * The `Ended` of a session that launched: the exit code and the last line of
- * stderr, or the JSON of the result file. A session with no result file
- * (`run.resultPath` is `null`, F-157 D3) that exits 0 gives no result and no
- * error. The usage is zeros; an adapter that reads its CLI's usage puts it in.
+ * stderr, or the JSON of the result file. A session that exits 0 gives no
+ * result and no error when it has no result file (`run.resultPath` is `null`,
+ * F-157 D3), and when it is interactive and wrote no file: the operator ended
+ * it with no outcome (S-2136). A headless session that wrote no file, and a
+ * file that holds `null` or no JSON, give an error. The usage is zeros; an
+ * adapter that reads its CLI's usage puts it in.
  * @param {string} name
  * @param {AgentRun} run
  * @param {ChildResult} r
@@ -197,11 +200,16 @@ function endedOf(name, run, r) {
     return { result: null, error: `${name} exited ${code}${line === undefined ? '' : `: ${line}`}`, usage: NO_USAGE };
   }
   if (run.resultPath === null) return { result: null, error: null, usage: NO_USAGE };
+  /** @type {unknown} */
+  let result;
   try {
-    return { result: JSON.parse(readFileSync(run.resultPath, 'utf8')), error: null, usage: NO_USAGE };
+    result = JSON.parse(readFileSync(run.resultPath, 'utf8'));
   } catch (e) {
+    if (e.code === 'ENOENT' && run.mode === 'interactive') return { result: null, error: null, usage: NO_USAGE };
     return { result: null, error: `could not read the result ${run.resultPath}: ${e.message}`, usage: NO_USAGE };
   }
+  if (result === null) return { result: null, error: `the result ${run.resultPath} holds null`, usage: NO_USAGE };
+  return { result, error: null, usage: NO_USAGE };
 }
 
 /**

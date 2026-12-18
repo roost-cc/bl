@@ -9,6 +9,9 @@
  *   capacity (`firstWithCapacity`). A session with no valid result moves on to
  *   the next entry with capacity while the worktree is unchanged, and is a
  *   crash when the worktree changed or no entry is left (D-120, F-141 D7).
+ *   An interactive session that exits 0 with no result file is the exception:
+ *   the operator ended it, so the step ends with no outcome and no other
+ *   entry starts (S-2136).
  *   Every session runs in the one directory, which `inSessionDir` removes at
  *   the step's end; a removal that fails is a warning, not a crash. It stages
  *   one usage entry per session, so the entries go into the box's commit
@@ -22,8 +25,10 @@
  *   level is the box's `effort`, else the item's (F-154 A2).
  * - Each new session's id goes into `state.json` through `ctx.session` as
  *   soon as the adapter knows it. A session that `state.json` keeps for the
- *   box, with a profile that is still in the list, is resumed before the
- *   list is tried (D-417, F-141 D8).
+ *   box is resumed before the list is tried (D-417, F-141 D8): with a profile
+ *   that is in the list, or, on a plain resume, one that an `--agent`
+ *   override chose and that is still defined (`keptSession`, S-2136
+ *   Decision 5).
  * - A box with a `result` kind (`results.js`, F-142 D2) applies the valid
  *   result of its session, and commits the writes at once through
  *   `ctx.commit`, before the box's own commit (Decision A3). When a `success`
@@ -168,7 +173,7 @@ export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaP
     item: ctx.id ?? null,
     box: ctx.box ?? null,
     onSession: async (/** @type {string|null} */ id) => {
-      await ctx.session({ profile, id });
+      await ctx.session({ profile, id, ...(chosenBy(ctx, profile, session) ? { chosen: true } : {}) });
     },
   };
 }
@@ -318,8 +323,9 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
  *   `config/agents.yaml`; `prompt` is the rendered text; `schema` names the file of `config/schemas/`
  *   that `paths` holds; `effort` is the box's
  * @returns {Promise<{ outcome: 'success'|'failure'|null, result?: Record<string, any>, error: string|null,
- *   usage: Usage }>}  `outcome` is `null` when there is no valid result, and `error` then says why;
- *   `result` is the valid result
+ *   usage: Usage }>}  `outcome` is `null` when there is no valid result, and `error` then says why,
+ *   except for an interactive session that exited 0 with no result file: its `error` is `null`
+ *   (S-2136); `result` is the valid result
  */
 export async function runSession(ctx, { profile, prompt, schema, mode, session = null, paths, effort }) {
   const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
@@ -437,17 +443,39 @@ export async function preAgent(ctx) {
 }
 
 /**
- * The agent session that `state.json` keeps for the step's box, when its
- * profile is in `agents`; else `null`, and the step starts as for a new box
- * (D-417, F-141 D8). The session at a `wait` box finds its kept session
- * through it too (F-156 D3).
+ * Whether an `--agent` override chose the agent `profile` of the step's
+ * session: this invocation's overrides replace `agents` (`ctx.overridden`), or
+ * the session resumes a kept session of `profile` that such an override
+ * chose (S-2136 Decision 5).
+ * @param {StepContext} ctx
+ * @param {string} profile
+ * @param {string|null} resumed  the id of the session that the run resumes, else `null`
+ */
+function chosenBy(ctx, profile, resumed) {
+  if (ctx.overridden?.includes('agents')) return true;
+  if (resumed === null) return false;
+  const { session } = stateOf(ctx);
+  return session?.box === ctx.box && session.profile === profile && session.chosen === true;
+}
+
+/**
+ * The agent session that `state.json` keeps for the step's box; else `null`,
+ * and the step starts as for a new box (D-417, F-141 D8). Its profile must be
+ * in `agents`. The one exception (S-2136 Decision 5): with no override of
+ * `agents` in this invocation, a session that an `--agent` override chose
+ * (`chosen`) continues while its profile is defined, so a plain `bl resume`
+ * continues it. The session at a `wait` box finds its kept session through it
+ * too (F-156 D3).
  * @param {StepContext} ctx
  * @param {readonly string[]} agents
- * @returns {{ profile: string, id: string }|null}
+ * @returns {{ profile: string, id: string, chosen?: true }|null}
  */
 export function keptSession(ctx, agents) {
   const { session } = stateOf(ctx);
-  return session?.box === ctx.box && agents.includes(session.profile) ? session : null;
+  if (session?.box !== ctx.box) return null;
+  if (agents.includes(session.profile)) return session;
+  const plain = !(ctx.overridden?.includes('agents') ?? false);
+  return plain && session.chosen === true && profileOf(ctx.config, session.profile) !== undefined ? session : null;
 }
 
 /** @type {Step} */
@@ -478,6 +506,8 @@ export const agent = Object.freeze({
     // One directory for every try of the box (F-154, Decision A3).
     return await inSessionDir(ctx, schemaFile, async (paths) => {
       const ended = await runTries(ctx, args, schemaFile, paths);
+      // An interactive session that the operator ended with no outcome ends the step (S-2136).
+      if (ended.outcome === null) return ended;
       return args.result === undefined ? ended.outcome : await applyResult(ctx, args, schemaFile, paths, ended);
     });
   },
@@ -616,7 +646,9 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
     view: { ...readRecord(ctx, /** @type {string} */ (ctx.id)), unanswered: first.unanswered },
   });
   if (resumed.outcome === null) {
-    return await end(withNotes('failure', [...notes, `the resumed session gave no valid result: ${resumed.error}`]));
+    // An interactive resume that the operator ended has no error text (S-2136).
+    const why = resumed.error ?? 'the session ended with no outcome';
+    return await end(withNotes('failure', [...notes, `the resumed session gave no valid result: ${why}`]));
   }
   const again = resumed.outcome;
   const second = await commitResult(
@@ -671,12 +703,15 @@ async function boxSession(ctx, args, schemaFile, paths, { profile, session, view
  * The tries of an `agent` box in the session directory `paths`: `repo.pre-agent`,
  * then the kept session and each entry of `agents` with capacity, until one
  * gives a valid result (D-120, F-141 D7). Each try renders the prompt for its
- * profile.
+ * profile. A session that gives no result and no error, an interactive one
+ * that exited 0 with no result file, ends the tries with no outcome: the
+ * operator ended it, so no other agent starts (S-2136).
  * @param {StepContext} ctx
  * @param {AgentArgs} args
  * @param {string} schemaFile
  * @param {SessionPaths} paths
- * @returns {Promise<{ outcome: 'success'|'failure', result: Record<string, any> }>}  the valid result
+ * @returns {Promise<{ outcome: 'success'|'failure', result: Record<string, any> } | { outcome: null, note: string }>}
+ *   the valid result, or the note of a session that ended with no outcome
  */
 async function runTries(ctx, args, schemaFile, paths) {
   const { agents } = args;
@@ -690,16 +725,20 @@ async function runTries(ctx, args, schemaFile, paths) {
   /**
    * Run a session of `profile`, a new one or the session `session`, with the
    * prompt rendered for its adapter, and give its outcome and valid result,
-   * or `null` when it gave no valid result.
+   * the note of a session that ended with no outcome, or `null` when it gave
+   * no valid result.
    * @param {string} profile
    * @param {string|null} [session]
-   * @returns {Promise<{ outcome: 'success'|'failure', result: Record<string, any> }|null>}
+   * @returns {Promise<{ outcome: 'success'|'failure', result: Record<string, any> }
+   *   | { outcome: null, note: string } | null>}
    */
   const attempt = async (profile, session = null) => {
     const ended = await boxSession(ctx, args, schemaFile, paths, { profile, session, view: {} });
     // A `failure` is a result too: it ends the step and never moves on.
     if (ended.outcome !== null)
       return { outcome: ended.outcome, result: /** @type {Record<string, any>} */ (ended.result) };
+    // No result and no error: the operator ended the session (S-2136), whatever the worktree holds.
+    if (ended.error === null) return { outcome: null, note: `the ${profile} session ended with no outcome` };
     tried.push(`${profile}: ${ended.error}`);
     skip.add(profile);
     // A second agent never starts on the partial work of the first: `bl resume` reruns the box.
@@ -708,7 +747,7 @@ async function runTries(ctx, args, schemaFile, paths) {
     }
     return null;
   };
-  // A session that the box kept continues first, while its profile is in the list (D-417, F-141 D8).
+  // A session that the box kept continues first (D-417, F-141 D8, `keptSession`).
   const kept = keptSession(ctx, agents);
   if (kept !== null) {
     const ended = await attempt(kept.profile, kept.id);

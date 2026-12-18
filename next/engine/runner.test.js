@@ -29,7 +29,8 @@ import { mkTempDir } from '../test/helpers/tempdir.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
 import { assertWoke } from '../test/helpers/woke.js';
 import { readRunState } from './run-state.js';
-import { FlowCrash, runFlow } from './runner.js';
+import { recordOutcome } from './outcome.js';
+import { FlowCrash, flowWrite, runFlow } from './runner.js';
 import { BURST_MS, waitForWake } from './wake.js';
 
 /** uTop's `story.yaml` after `edit` changes the story flow. */
@@ -1695,6 +1696,19 @@ test('an interactive step with no terminal does not start: the invocation ends i
   assert.ok(runs.includes('implement'));
 });
 
+test('a resumed interactive step with no terminal keeps the box session for the next bl resume (S-2136)', async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'in_progress', run: 'idle', next: 'implement', session: SESSION });
+  const { catalogue, ran } = fakeSteps();
+  const interactive = { ...catalogue, agent: { ...catalogue.agent, interactive: () => true } };
+  await stderrOfAsync(() =>
+    runFlow(ctx, { id, by: 'operator', resume: true, catalogue: interactive, tty: '/nonexistent/tty' }),
+  );
+  assert.deepEqual(ran, []);
+  assert.deepEqual(stateOf(ctx, id), { status: 'in_progress', run: 'idle', next: 'implement', session: SESSION });
+  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: implement no terminal`);
+});
+
 test("a step's has_terminal() opens the invocation's terminal, not the process's", async () => {
   // Each terminal fails one way when the step reads /dev/tty: the missing one where the process has
   // a terminal, /dev/null where it has none.
@@ -2452,6 +2466,161 @@ test("an outcome entry for the box that another writer commits while the step ru
     `${path}/state.json`,
   ]);
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle' });
+});
+
+// ---- a step that ends with no outcome (S-2136) ----
+
+const NO_OUTCOME = { outcome: null, note: 'the claude session ended with no outcome' };
+
+test('a step that ends with no outcome ends the invocation idle at its box: it keeps the status and the box session, commits the staged writes, prints how to resume, sends no crash alert, and its box_end has the outcome none', async () => {
+  const ctx = alerting({}, BELL_ROUTES);
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const session = { box: 'implement', profile: 'claude', id: 's-1' };
+  const usage = { at: AT, step: 'implement', agent: 'claude', input: 1, output: 2, cache_creation: 0, cache_read: 0 };
+  const { catalogue, ran } = fakeSteps({
+    implement: async (/** @type {any} */ step) => {
+      await step.session({ profile: 'claude', id: 's-1' });
+      step.stage((/** @type {any} */ w) => w.usage(step.id, usage));
+      return NO_OUTCOME;
+    },
+  });
+  const { result: printed, records } = await recording(() =>
+    stderrOfAsync(() => runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue })),
+  );
+  assert.deepEqual(printed.value, { ended: 'stop', status: 'in_progress', outcome: 'success' });
+  assert.deepEqual(ran, ['prepare', 'implement']);
+  assert.deepEqual(printed.chunks, [
+    'implement: the claude session ended with no outcome\n',
+    `run \`bl resume ${id}\` to continue\n`,
+  ]);
+  assert.deepEqual(stateOf(ctx, id), { status: 'in_progress', run: 'idle', next: 'implement', session });
+  assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${id}: implement no outcome`);
+  const { at, ...end } = logOf(ctx, id).at(-1);
+  assert.deepEqual(end, {
+    event: 'flow_end',
+    ended: 'stop',
+    outcome: 'success',
+    status: 'in_progress',
+    commits: [],
+    note: NO_OUTCOME.note,
+  });
+  const usagePath = `${itemDir(ctx, id).path}/usage.jsonl`;
+  assert.deepEqual(JSON.parse(git(ctx.backlogDir, 'show', `HEAD:${usagePath}`)), usage);
+  assert.equal(delivered(ctx, 'bell'), null, 'no ended.crash alert');
+  assert.equal(delivered(ctx, 'terminal'), null, 'no ended.crash alert');
+  const { run } = records[0];
+  assert.deepEqual(framing(records).slice(-2), [
+    { kind: 'box_start', run, item: id, box: 'implement' },
+    { kind: 'box_end', run, item: id, box: 'implement', outcome: 'none', note: NO_OUTCOME.note },
+  ]);
+
+  // `bl resume` starts at the box with its session kept, so the step continues it.
+  /** @type {unknown} */
+  let kept;
+  const again = fakeSteps({
+    implement: (/** @type {any} */ step) => {
+      kept = stateOf(ctx, step.id).session;
+      return 'success';
+    },
+  });
+  const resumed = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue: again.catalogue });
+  assert.equal(again.ran[0], 'implement');
+  assert.deepEqual(kept, session);
+  assert.deepEqual(resumed, { ended: 'stop', status: 'implemented', outcome: 'success' });
+});
+
+test('an outcome that bl outcome logs while a step runs wins over no outcome: the runner follows its arrow, and carries no note of the no-outcome end', async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'refined', run: 'idle' });
+  const base = git(ctx.backlogDir, 'rev-parse', 'HEAD');
+  const { catalogue, ran } = fakeSteps({
+    implement: async (/** @type {any} */ step) => {
+      await appendLog(ctx, step.id, outcomeEntry('implement', 'success'));
+      return NO_OUTCOME;
+    },
+  });
+  const { result: printed, records } = await recording(() =>
+    stderrOfAsync(() => runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue })),
+  );
+  assert.deepEqual(printed.value, { ended: 'stop', status: 'implemented', outcome: 'success' });
+  assert.deepEqual(ran, RUN_BOXES);
+  assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle' });
+  assert.ok(!printed.chunks.join('').includes(NO_OUTCOME.note), 'the no-outcome note is not printed');
+  const { run } = records[0];
+  assert.deepEqual(
+    framing(records).find((r) => r.kind === 'box_end' && r.box === 'implement'),
+    { kind: 'box_end', run, item: id, box: 'implement', outcome: 'success' },
+  );
+  const commit = commitsSince(ctx, base).find(({ subject }) => subject === `${id}: implement success`);
+  assert.ok(commit !== undefined, 'the commit of implement names the logged outcome');
+  assert.ok(!git(ctx.backlogDir, 'log', '-1', '--format=%B', commit.sha).includes(NO_OUTCOME.note));
+});
+
+test('a resume of an idle end with a kept session whose step gate fails keeps the session at gated before: <box>, and the step continues it once the gate passes, in a new invocation or after a wake', async (t) => {
+  for (const woken of [false, true]) {
+    const ctx = backlog({ 'gates.yaml': 'step_gates:\n  implement: [\'item("T-1").closed\']\n' });
+    const [id, task] = await createItems(ctx, [
+      { type: 'story', state: { status: 'in_progress', run: 'idle', next: 'implement', session: SESSION } },
+      { type: 'task', state: { status: 'draft', run: 'idle' } },
+    ]);
+    /** @type {unknown} */
+    let kept;
+    const { catalogue, ran } = fakeSteps({
+      implement: (/** @type {any} */ step) => {
+        kept = stateOf(ctx, step.id).session;
+        return 'failure';
+      },
+      wait_implement: 'failure',
+    });
+    const gated = { status: 'in_progress', run: 'gated before: implement', session: SESSION };
+    if (woken) {
+      const { runs, wake } = recordingWake();
+      const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
+      await until('the suspend', () => runs.length === 1);
+      assert.deepEqual(stateOf(ctx, id), gated, 'woken: the session stays at the gated end');
+      await closeTask(ctx, task);
+      await run.pending;
+      t.mock.restoreAll();
+    } else {
+      assert.deepEqual(await resume(ctx, id, catalogue), { ended: 'gated before: implement', status: 'in_progress' });
+      assert.deepEqual(stateOf(ctx, id), gated, 'the session stays at the gated end');
+      await closeTask(ctx, task);
+      await resume(ctx, id, catalogue);
+    }
+    assert.equal(ran[0], 'implement', `woken: ${woken}`);
+    assert.deepEqual(kept, SESSION, `woken: ${woken}: the step continues the kept session`);
+  }
+});
+
+test('an outcome that bl outcome commits after the step with no outcome returned, before the idle end commits, still wins', async () => {
+  for (const name of ['success', 'failure']) {
+    const ctx = backlog();
+    const id = await story(ctx, { status: 'refined', run: 'idle' });
+    /** @type {Promise<unknown>|undefined} */
+    let written;
+    const { catalogue } = fakeSteps({
+      implement: (/** @type {any} */ step) => {
+        // A failure arrow leads back to implement, which then succeeds.
+        if (written !== undefined) return 'success';
+        // The store write of `bl outcome` takes the backlog lock now, and the runner reads the log
+        // before it commits.
+        written = flowWrite(ctx, 'story', `${step.id}: implement ${name} (bl outcome)`, 'implement', (w) =>
+          recordOutcome(w, step.id, 'implement', name, 'operator done'),
+        );
+        return NO_OUTCOME;
+      },
+    });
+    const { result: printed, records } = await recording(() =>
+      stderrOfAsync(() => runFlow(ctx, { id, by: 'operator', entry: 'run', catalogue })),
+    );
+    await written;
+    assert.equal(printed.value.ended, 'stop', name);
+    assert.ok(!printed.chunks.join('').includes(NO_OUTCOME.note), `${name}: the no-outcome note is not printed`);
+    const ended = framing(records).find((r) => r.kind === 'box_end' && r.box === 'implement');
+    assert.equal(ended.outcome, name, `${name}: the box_end of implement has the logged outcome`);
+    assert.ok(!logOf(ctx, id).some((e) => e.event === 'flow_end' && e.note === NO_OUTCOME.note), name);
+    assert.notDeepEqual(stateOf(ctx, id), { status: 'refined', run: 'idle', next: 'implement' }, name);
+  }
 });
 
 // ---- the checks of an entry (F-152 D6, D-48) ----

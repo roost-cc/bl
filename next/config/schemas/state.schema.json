@@ -76,9 +76,13 @@
           "minLength": 1,
           "description": "The profile of `config/agents.yaml` that runs it."
         },
-        "id": { "type": "string", "minLength": 1, "description": "The agent session id." }
+        "id": { "type": "string", "minLength": 1, "description": "The agent session id." },
+        "chosen": {
+          "const": true,
+          "description": "An `--agent` override chose `profile`, so a plain `bl resume` continues the session even when the box's `agents` list does not name the profile (S-2136 Decision 5). Absent otherwise."
+        }
       },
-      "description": "With `active: <box>` or `waiting: <box>` only: the agent session of the box that runs, so that a resumed invocation at that box continues it (D-417, F-141 D8), or of the interactive session at the wait box that waits, so that the next `bl resume` continues it (D-10, F-156 D3). Its `box` is the box of the run state, which `checkState` checks, because a schema cannot compare two fields."
+      "description": "With `active: <box>`, `waiting: <box>`, `gated before: <box>` or `idle` only: the agent session of the box that runs, so that a resumed invocation at that box continues it (D-417, F-141 D8), of the interactive session at the wait box that waits, so that the next `bl resume` continues it (D-10, F-156 D3), or of the box `next` of an `idle` item, whose interactive session the operator ended with no outcome, or of the box of `gated before`, so that `bl resume` continues it (S-2136). Its `box` is the box of the run state, or `next` with `idle`, which `checkState` checks, because a schema cannot compare two fields."
     },
     "applied": {
       "type": "object",
@@ -96,7 +100,7 @@
     "host": { "properties": { "run": { "type": "string", "pattern": "^active: " } } },
     "next": { "properties": { "run": { "const": "idle" } } },
     "held": { "properties": { "run": { "type": "string", "pattern": "^gated: " } } },
-    "session": { "properties": { "run": { "type": "string", "pattern": "^(active|waiting): " } } },
+    "session": { "properties": { "run": { "type": "string", "pattern": "^((active|waiting|gated before): |idle$)" } } },
     "applied": { "properties": { "run": { "type": "string", "pattern": "^active: " } } }
   },
   "$defs": {

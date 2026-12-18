@@ -33,8 +33,10 @@ import { statusesOf } from '../store/items.js';
  * @property {string} [host]  with `active` only: the host that runs the box
  * @property {string} [next]  with `idle` only: the box where the next invocation starts
  * @property {{ box: string, outcome: string }} [held]  with `gated` only: the arrow that holds the transition
- * @property {{ box: string, profile: string, id: string }} [session]  with `active` or `waiting` only: the agent
- *   session of the box that runs (F-141 D8), or of the session at the wait box (F-156 D3)
+ * @property {{ box: string, profile: string, id: string, chosen?: true }} [session]  with `active`, `waiting`,
+ *   `gated before` or `idle` only: the agent session of the box that runs (F-141 D8), of the session at the
+ *   wait box (F-156 D3), or of the box of `gated before` or `next`, kept so that `bl resume` continues it
+ *   (S-2136); `chosen` when an `--agent` override chose its profile (S-2136 Decision 5)
  * @property {{ box: string, outcome: 'success'|'failure', note?: string }} [applied]  with `active` only: the
  *   step result of the box's agent result, whose effects are committed (F-142 Decision A3)
  */

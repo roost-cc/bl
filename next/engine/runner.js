@@ -45,7 +45,8 @@
  *   1. the visit limit (D-115, Decision A6);
  *   2. the step gate with the entry gates of the subflows the flow enters
  *      (D-11, Decision A4); a failing entry ends the invocation at
- *      `gated before: <box>`, and the process suspends. The gate and the step
+ *      `gated before: <box>`, with the agent `session` of the box that
+ *      `state.json` keeps, if it has one, and the process suspends. The gate and the step
  *      see one `with`: the node's, with the invocation's overrides that apply
  *      to it (`applyOverrides`, F-152 D4), so in an `agent` box
  *      `has_capacity()` reads the list that the step runs (`agentList`);
@@ -53,7 +54,8 @@
  *      `waiting: <box>`, and the process suspends until an `outcome` entry for
  *      the box is the newest state entry (D-32, F-152 D5, F-155 A2);
  *   3. an interactive step with no terminal does not start: the invocation
- *      ends `idle` with that box `next` (D-29, F-141 D9); a resumed start box
+ *      ends `idle` with that box `next` (D-29, F-141 D9), and `state.json`
+ *      keeps the agent `session` of the box, if it has one; a resumed start box
  *      that keeps a step result (`applied`) skips 2 and 3, because its step
  *      gives that result again with no session (F-142 Decision A3);
  *   4. the step from the catalogue (D2), with that `with`, and with
@@ -67,6 +69,13 @@
  *      so a `flow_end` at this box holds it (F-140 Decision A2); a `flow_end`
  *      at a later wait box of the invocation holds the notes of the newest
  *      box that had any, whatever that box's outcome (F-144 Decision A2);
+ *      a step that gives `{ outcome: null, note }` ended with no outcome (an
+ *      interactive agent session that the operator ended, S-2136): unless
+ *      `bl outcome` logged an outcome for the box (5), the invocation ends as
+ *      in 3, in one commit with the step's staged writes, and the box's
+ *      `box_end` has the outcome `none` and the note; that commit reads the
+ *      log again under the backlog lock, so an outcome that `bl outcome`
+ *      commits after the read of 5 still wins;
  *   5. when the item's newest state entry is an `outcome` for the box that
  *      `bl outcome` wrote while the step ran, that outcome wins over the
  *      step's, with no post-conditions (D-9); the box's commit then logs a
@@ -87,7 +96,9 @@
  *   7. one commit for the box: the step's staged writes, the status and the
  *      run state that follows, `active: <next node>` with `host`, or at the end
  *      the end run state and a `flow_end`. It holds no `session`, so a session
- *      id lasts only while its box runs. Every field of `state.json` that the
+ *      id lasts only while its box runs, or until a resume of an `idle` end at
+ *      the box (3) or of a `gated before` end at the box (2). Every field of
+ *      `state.json` that the
  *      runner does not own (`counters`, `changes`, `bases`) is kept from the
  *      last commit, and a staged `state.json` of the item replaces only the
  *      ones it gives (`keptFields`, F-143 D3).
@@ -150,7 +161,7 @@ import { bindConditions, closedRefusal, engineRecord, hasTerminal } from './cond
 import { outcomeFor, wayOn } from './continuation.js';
 import { OUTCOMES, STOP } from './flow-set.js';
 import { postConditions, statusGate, stepGate } from './gates.js';
-import { applyOverrides, overrideFaults } from './overrides.js';
+import { applyOverrides, overriddenKeys, overrideFaults } from './overrides.js';
 import { checkAgainstFlow, keptFields, lockedRunState, parseRun } from './run-state.js';
 
 /**
@@ -167,7 +178,8 @@ import { checkAgainstFlow, keptFields, lockedRunState, parseRun } from './run-st
  * @typedef {object} FlowResult  how the invocation ended, as its `flow_end` gives it
  * @property {string} ended  `stop`, `gated: <to status>`, `gated before: <box>` or `waiting: <box>`
  * @property {string} status  the status at the end
- * @property {string} [outcome]  the outcome of the last step; absent when no step ran
+ * @property {string} [outcome]  the outcome of the last step that gave one; absent when no step
+ *   ran or gave one, as at an end with no outcome at the invocation's first box (S-2136)
  */
 
 /**
@@ -582,6 +594,20 @@ async function invoke(
    * @param {string} [reached]  the status the invocation reached (by default the one it holds now)
    */
   const current = (view = ctx, reached = status) => engineRecord(view, { ...readRecord(view, id), status: reached });
+  /**
+   * The outcome that `bl outcome` logged for `box`, when it is the item's newest state entry (D-9).
+   * @param {string} box
+   */
+  const loggedFor = (box) => outcomeFor(lastState(readJsonl(ctx, item, LOG)), box);
+  /**
+   * `{ session }` when `state.json` keeps an agent session of `box`, else `{}`: an end before the
+   * box's step gives a result keeps it, so `bl resume` continues it (S-2136).
+   * @param {string} box
+   */
+  const sessionOf = (box) => {
+    const { session } = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
+    return session?.box === box ? { session } : {};
+  };
 
   // The checks below decide on what other clones pushed (F-153 D3). The item lock is held, and
   // the pull takes the backlog lock after it.
@@ -695,7 +721,8 @@ async function invoke(
   const flowEnd = (ended, outcome, note) => ({ at: now(), event: 'flow_end', ended, outcome, status, commits, note });
   /**
    * The result of an invocation that ends `ended` before the step of its box
-   * runs: the outcome is the last step's, absent when no step ran.
+   * runs, or after it ran and gave no outcome (S-2136): the outcome is the last
+   * step's that gave one, absent when no step gave one.
    * @param {string} ended
    * @returns {FlowResult}
    */
@@ -723,6 +750,7 @@ async function invoke(
       record,
       repos,
       snapshot,
+      overridden: overriddenKeys(flow.nodes[box], overrides, catalogue),
       config: ctx.config,
       flowSet: ctx.flowSet,
       backlogDir: ctx.backlogDir,
@@ -733,12 +761,12 @@ async function invoke(
       // Its own commit, so a crash after it leaves the id in the stored state (F-141 D8).
       // `null`: the session did not launch, so no id stays to resume. The box's kept step result stays
       // (F-142 Decision A3): a resumed session starts after a result commit.
-      session: async ({ profile, id: session }) => {
+      session: async ({ profile, id: session, ...chosen }) => {
         const { applied } = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
         await flowCommit(`${id}: ${box} session ${session ?? `of ${profile} did not launch`}`, box, (w) =>
           setState(w, status, `active: ${box}`, {
             host,
-            ...(session === null ? {} : { session: { box, profile, id: session } }),
+            ...(session === null ? {} : { session: { box, profile, id: session, ...chosen } }),
             ...(applied?.box === box ? { applied } : {}),
           }),
         );
@@ -769,6 +797,39 @@ async function invoke(
       began = undefined;
       historyRecord({ kind: 'box_end', run: historyRun, item: id, box, outcome, ms, ...(note && { note }) });
     };
+    /**
+     * End the invocation `idle` with this box `next`, so a later `bl resume` runs it (D-29): an
+     * interactive step with no terminal, or a step that ended with no outcome (S-2136). The commit
+     * holds the step's staged writes and the agent session that `state.json` keeps for the box, so
+     * the resume continues it. A box whose step ran ends with the outcome `none`.
+     * @param {string} message  the commit subject after `<id>: <box> `
+     * @param {string} note  printed as `<box>: <note>`, and the `flow_end`'s note
+     * @param {Array<(w: Writer) => void>} [staged]
+     * @param {boolean} [unlessLogged]  when true, the end checks under the backlog lock that `bl
+     *   outcome` logged no outcome for the box, and gives `null` with no write when it did
+     * @returns {Promise<{ result: FlowResult } | null>}
+     */
+    const endIdle = async (message, note, staged = [], unlessLogged = false) => {
+      /** @type {Error|undefined} */
+      let refused;
+      try {
+        await flowCommit(`${id}: ${box} ${message}`, box, (w) => {
+          if (unlessLogged && loggedFor(box) !== undefined) throw (refused = new Error(`${box} has an outcome`));
+          setState(w, status, 'idle', { next: box, ...sessionOf(box) }, staged);
+          w.log(id, flowEnd(STOP, last, note));
+        });
+      } catch (error) {
+        if (refused !== undefined && error === refused) return null;
+        throw error;
+      }
+      boxEnd('none', note);
+      info(`${box}: ${note}`);
+      info(`run \`bl resume ${id}\` to continue`);
+      await alertOrReport(id, 'ended.normal', async () =>
+        sendAlert(/** @type {StepContext} */ (step), 'ended', ['normal'], { box }),
+      );
+      return { result: endedBefore(STOP) };
+    };
     try {
       const node = flow.nodes[box];
       /** @type {Array<(w: Writer) => void>} */
@@ -793,7 +854,7 @@ async function invoke(
         checks.push({ again, result: entriesOf(failing) });
         return failing;
       };
-      /** @type {string} */
+      /** @type {string|null} `null` only for a step that ended with no outcome, which ends at its box */
       let outcome;
       /** @type {string[]} */
       const notes = [];
@@ -816,7 +877,8 @@ async function invoke(
         if (gated.length > 0) {
           const ended = `gated before: ${box}`;
           await flowCommit(`${id}: ${box} gated before`, box, (w) => {
-            setState(w, status, ended);
+            // The box's kept session stays, so the resume after the gate continues it (S-2136).
+            setState(w, status, ended, sessionOf(box));
             w.log(id, flowEnd(ended, last, `the step gate of ${box} failed: ${texts(gated)}`));
           });
           // A gated end suspends, so it sends no ended alert (F-140 Decision A3).
@@ -837,15 +899,9 @@ async function invoke(
         }
         if (!again && code.interactive?.(withArgs) && !hasTerminal(tty)) {
           // The step needs the operator, so it does not start (D-29): a later `bl resume` runs it.
-          const note = `no terminal for the interactive step ${box}`;
-          await flowCommit(`${id}: ${box} no terminal`, box, (w) => {
-            setState(w, status, 'idle', { next: box });
-            w.log(id, flowEnd(STOP, last, note));
-          });
-          info(`${box}: ${note}`);
-          info(`run \`bl resume ${id}\` to continue`);
-          await alertOrReport(id, 'ended.normal', async () => sendAlert(step, 'ended', ['normal'], { box }));
-          return { result: endedBefore(STOP) };
+          return /** @type {{ result: FlowResult }} */ (
+            await endIdle('no terminal', `no terminal for the interactive step ${box}`)
+          );
         }
         // The box's records frame the step, and each command that the step starts names the box.
         const inside = { run: historyRun, item: id, box };
@@ -855,10 +911,18 @@ async function invoke(
         const result = await inBox(inside, async () => await run(/** @type {StepContext} */ (step), withArgs));
         // A step gives a bare outcome or { outcome, note } (F-140 Decision A2).
         outcome = typeof result === 'string' ? result : result.outcome;
-        stepNote = typeof result === 'string' ? undefined : result.note;
+        const noted = typeof result === 'string' ? undefined : result.note;
+        // The note of a step with no outcome belongs only to the no-outcome end (S-2136).
+        stepNote = outcome === null ? undefined : noted;
         if (stepNote !== undefined) notes.push(stepNote);
-        // An outcome that `bl outcome` logged for the box while the step ran wins (D-9).
-        const logged = outcomeFor(lastState(readJsonl(ctx, item, LOG)), box);
+        // An outcome that `bl outcome` logged for the box while the step ran wins (D-9). A step with
+        // no outcome ends at its box (S-2136), unless `bl outcome` logs one before that end commits.
+        let logged = loggedFor(box);
+        if (logged === undefined && outcome === null) {
+          const ended = await endIdle('no outcome', /** @type {string} */ (noted), staged, true);
+          if (ended !== null) return ended;
+          logged = loggedFor(box);
+        }
         if (logged !== undefined) {
           outcome = logged;
           // The commit of its arrow logs a flow_start after it, as a resume that follows a logged

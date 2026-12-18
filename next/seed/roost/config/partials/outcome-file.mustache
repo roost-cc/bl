@@ -7,8 +7,10 @@ matches the schema in `{{session.schema_path}}`. Write it, and nothing else, to
 nothing of your other text. A missing or invalid file is not an outcome, and what `bl` does then
 depends on the session:
 
-- A step's first session: `bl` tries the next agent of the box while every worktree is
-  unchanged, and else stops with a crash.
+- A step's first session, interactive, that exits 0 with no file: the step ends with no outcome,
+  `bl` starts no other agent, and the operator continues the session with `bl resume`.
+- Any other first session with no valid result: `bl` tries the next agent of the box while every
+  worktree is unchanged, and else stops with a crash.
 - A session that `bl` resumed for unanswered findings: the step ends with `failure`.
 - A session at a `wait` box: the item still waits, and the next `bl resume` continues the
   session. After a `success` of the session whose next step gate failed, `bl` records that
