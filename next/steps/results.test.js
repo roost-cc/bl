@@ -205,6 +205,14 @@ test('a category literal over filtered or indexed findings is checked, and a reu
   }
 });
 
+/** The subschema of each field of a triage proposal and of a resolution. */
+const TRIAGE_FIELDS = {
+  bullet: { type: 'integer' },
+  choice: { type: 'string' },
+  target: { type: ['string', 'null'] },
+  reason: { type: 'string' },
+};
+
 /**
  * Each kind: the array it reads, and each field of its items with a subschema
  * that gives the type the kind reads.
@@ -219,25 +227,9 @@ const KIND_FIELDS = {
     key: 'answers',
     fields: { id: { type: 'string' }, answer: { enum: ['fixed', 'rejected'] }, reason: { type: 'string' } },
   },
-  triage: {
-    key: 'proposals',
-    fields: {
-      bullet: { type: 'integer' },
-      choice: { type: 'string' },
-      target: { type: ['string', 'null'] },
-      reason: { type: 'string' },
-    },
-  },
-  triage_resolution: {
-    key: 'resolutions',
-    fields: {
-      bullet: { type: 'integer' },
-      choice: { type: 'string' },
-      // The order of a type list does not count.
-      target: { type: ['null', 'string'] },
-      reason: { type: 'string' },
-    },
-  },
+  triage: { key: 'proposals', fields: TRIAGE_FIELDS },
+  // The order of a type list does not count.
+  triage_resolution: { key: 'resolutions', fields: { ...TRIAGE_FIELDS, target: { type: ['null', 'string'] } } },
 };
 
 /** An outcome schema that requires the array `key`, whose items require each of `fields`. */

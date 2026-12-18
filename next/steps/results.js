@@ -511,13 +511,18 @@ function unitOf(/** @type {StepContext} */ ctx) {
   return unit;
 }
 
+/** The fields of a triage proposal and of a resolution, each with the type that `bl` reads. */
+const TRIAGE_ENTRY = Object.freeze({ bullet: 'integer', choice: 'string', target: STRING_OR_NULL, reason: 'string' });
+
+/** @typedef {{ bullet: number, choice: string, target: string|null, reason: string }} TriageEntry */
+
 /** @type {ResultKind} */
 const triage = Object.freeze({
-  needs: arrayOf('proposals', { bullet: 'integer', choice: 'string', target: STRING_OR_NULL, reason: 'string' }),
+  needs: arrayOf('proposals', TRIAGE_ENTRY),
   schemaFaults: () => [],
   faults: triageFaults('triage'),
   apply: (ctx, args, result) => {
-    /** @type {Array<{ bullet: number, choice: string, target: string|null, reason: string }>} */
+    /** @type {TriageEntry[]} */
     const proposals = result.proposals ?? [];
     const texts = openBullets(ctx, args, proposals);
     // triage proposes a choice for every open bullet.
@@ -561,16 +566,11 @@ function createdItem(ctx, bullet, type, target) {
 
 /** @type {ResultKind} */
 const triageResolution = Object.freeze({
-  needs: arrayOf('resolutions', {
-    bullet: 'integer',
-    choice: 'string',
-    target: STRING_OR_NULL,
-    reason: 'string',
-  }),
+  needs: arrayOf('resolutions', TRIAGE_ENTRY),
   schemaFaults: () => [],
   faults: triageFaults('triage_resolution'),
   apply: (ctx, args, result) => {
-    /** @type {Array<{ bullet: number, choice: string, target: string|null, reason: string }>} */
+    /** @type {TriageEntry[]} */
     const resolutions = result.resolutions ?? [];
     const texts = openBullets(ctx, args, resolutions);
     const unit = resolutions.length === 0 ? null : unitOf(ctx);

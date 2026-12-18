@@ -220,14 +220,10 @@ const TRIAGE_FIELDS = /** @type {Record<string, unknown>} */ ({
   reason: { type: 'string' },
 });
 
-/** An outcome schema whose `key` items have the properties `names`. */
-const triageSchema = (/** @type {string} */ key, /** @type {string[]} */ names) =>
-  resultSchema(key, Object.fromEntries(names.map((name) => [name, TRIAGE_FIELDS[name]])));
-
 test('checkAgentBoxes names a triage or triage_resolution box with no section or choices, an undefined create type, or a schema that lacks what the kind needs', () => {
   const files = {
-    'config/schemas/triage.json': triageSchema('proposals', ['bullet', 'choice', 'target', 'reason']),
-    'config/schemas/resolution.json': triageSchema('resolutions', ['bullet', 'choice', 'target', 'reason']),
+    'config/schemas/triage.json': resultSchema('proposals', TRIAGE_FIELDS),
+    'config/schemas/resolution.json': resultSchema('resolutions', TRIAGE_FIELDS),
   };
   /** The result-kind faults of the story box `work` with the `with:` text `args`. */
   const faults = (/** @type {string} */ args) => {
