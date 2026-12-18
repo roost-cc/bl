@@ -411,17 +411,25 @@ function inside(dir, rel, fn) {
  * (`atomicWriteFile(..., { exclusive: true })`): a regular file (or a symlink to one) at `path`
  * keeps its text, and anything else there (a directory, a symlink to one, a dangling symlink) is an
  * error. Without it, the file replaces what is at `path`. With `mode`, the file gets that mode.
+ *
+ * With `unchanged`, the bytes that the caller read at `path`, it replaces only that file, and only
+ * while it holds those bytes (`atomicWriteFile(..., { unchanged })`): a file that is no longer a
+ * regular file, or whose bytes changed after the caller read them, keeps its change, and the write
+ * is an error (`changedError`). The new file takes the mode, owner and group of the file it replaces.
  * @param {string} dir
  * @param {string} path  relative to `dir`
  * @param {Buffer|string} bytes
- * @param {{ exclusive?: boolean, mode?: number }} [options]
+ * @param {{ exclusive?: boolean, mode?: number, unchanged?: Buffer }} [options]
  * @returns {boolean} whether it wrote the file
  */
-export function writeInside(dir, path, bytes, { exclusive = false, mode } = {}) {
+export function writeInside(dir, path, bytes, { exclusive = false, mode, unchanged } = {}) {
   return inside(dir, dirname(path), (real) => {
     try {
-      atomicWriteFile(real, basename(path), bytes, { exclusive });
+      const like = unchanged === undefined ? undefined : lstatSync(basename(path), { throwIfNoEntry: false });
+      if (unchanged !== undefined && !like?.isFile()) throw changedError(dir, path);
+      atomicWriteFile(real, basename(path), bytes, { exclusive, unchanged, like });
     } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ECHANGED') throw changedError(dir, path);
       if (!exclusive || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
       if (statSync(basename(path), { throwIfNoEntry: false })?.isFile()) return false;
       throw new Error(`${path} exists in ${dir} and is not a regular file`);
@@ -429,6 +437,33 @@ export function writeInside(dir, path, bytes, { exclusive = false, mode } = {}) 
     if (mode !== undefined) chmodSync(basename(path), mode);
     return true;
   });
+}
+
+/**
+ * Remove the file at `path` in `dir`, inside `dir` as `writeInside` writes, only while it holds
+ * `unchanged`, the bytes that the caller read there: a file that is no longer a regular file, or
+ * whose bytes changed after the caller read them, keeps its change, and the removal is an error
+ * (`changedError`). A file that is gone already needs no removal.
+ * @param {string} dir
+ * @param {string} path  relative to `dir`
+ * @param {Buffer} unchanged
+ */
+export function removeInside(dir, path, unchanged) {
+  inside(dir, dirname(path), () => {
+    const stat = lstatSync(basename(path), { throwIfNoEntry: false });
+    if (stat === undefined) return;
+    if (!stat.isFile() || !readFileSync(basename(path)).equals(unchanged)) throw changedError(dir, path);
+    unlinkSync(basename(path));
+  });
+}
+
+/**
+ * The error of a write or a removal at `path` in `dir` whose file changed after the caller read it.
+ * @param {string} dir
+ * @param {string} path
+ */
+export function changedError(dir, path) {
+  return new Error(`${path} in ${dir} changed after bl read it, and keeps the change: run the command again`);
 }
 
 /**

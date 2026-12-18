@@ -1,17 +1,26 @@
 /**
  * Fixture seeds for the tests of `commands/seed-files.js`, `commands/init.js` and
  * `commands/reseed.js`: a seed directory on the disk, a local HTTP server over a seed root, the
- * files of a directory tree, the mode of a file, a run of a program with its output captured, and
- * the names of the files that a call writes.
+ * files of a directory tree and of a backlog, the mode of a file, the manifest of an installed bl,
+ * a run of a program with its output captured, and the steps of a call that change a file, with a
+ * stop at any one of them.
  */
 
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
+import fs, { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { createServer } from 'http';
-import { basename, dirname, join, relative } from 'path';
+import { syncBuiltinESMExports } from 'module';
+import { basename, dirname, join, relative, sep } from 'path';
+import { pathToFileURL } from 'url';
 import { stringify } from 'yaml';
 import { checkValue } from '../../config/check.js';
+import { SEED_BASE } from '../../config/files.js';
 import { _hooks } from '../../lib/atomic-write.js';
+import { STAGING_DIR } from '../../lib/staging.js';
+
+/** The commit of the installed bl in the tests (`manifest`), and of an older one that wrote a backlog. */
+export const GIT_HEAD = '0123456789abcdef0123456789abcdef01234567';
+export const OLD_GIT_HEAD = 'fedcba9876543210fedcba9876543210fedcba98';
 
 /**
  * Write a seed at `dir`: each file of `files` (path → text), and a `seed.yaml` that lists them,
@@ -76,6 +85,24 @@ export function tree(dir, skip = []) {
 }
 
 /**
+ * The files of a backlog as `tree` gives them, without bl's own `.bl/` and `.seed-base/`.
+ * @param {string} dir
+ */
+export const backlogTree = (dir) => tree(dir, ['.bl', SEED_BASE]);
+
+/**
+ * Write the manifest `package.json` of a bl at `path`: with `gitHead`, as `npm run reinstall`
+ * installs it, or without one, as a checkout has it.
+ * @param {string} path
+ * @param {string} [gitHead]
+ * @returns {URL} its URL
+ */
+export function manifest(path, gitHead) {
+  writeFileSync(path, JSON.stringify({ name: 'bl', ...(gitHead === undefined ? {} : { gitHead }) }));
+  return pathToFileURL(path);
+}
+
+/**
  * The mode bits of the file at `path`.
  * @param {string} path
  */
@@ -119,20 +146,52 @@ export async function runProgram(fn, schema) {
   return { code, stderr: err.join(''), records };
 }
 
+/** How `stepsOf` names a write, before the file's base name. */
+const WRITE = 'write ';
+
 /**
- * Run `fn`, and give what it returns and the base name of each file that `atomicWriteFile` renames
- * or links into place meanwhile, in order. The staging file is `<name>.<pid>.<random>.tmp`.
+ * Run `fn`, and give what it returns and each step of it that changes a file, in order: `write
+ * <name>` for each file that `atomicWriteFile` renames or links into place, by its base name (the
+ * staging file is `<name>.<pid>.<random>.tmp`), and `remove <path>` for each `unlinkSync` of a
+ * file outside the staging directory, by the path it was given. With `stop`, the step with that
+ * number (from 1) throws `stopped` before it acts, as a run that is killed there or whose write or
+ * removal fails there.
+ * @template T
+ * @param {() => T | Promise<T>} fn
+ * @param {number} [stop]
+ * @returns {Promise<{ result: T, steps: string[] }>}
+ */
+export async function stepsOf(fn, stop) {
+  /** @type {string[]} */
+  const steps = [];
+  const step = (/** @type {string} */ name) => {
+    steps.push(name);
+    if (steps.length === stop) throw new Error('stopped');
+  };
+  const { unlinkSync } = fs;
+  _hooks.beforeRename = (tmp) => step(`${WRITE}${basename(tmp).replace(/\.\d+\.\w+\.tmp$/, '')}`);
+  fs.unlinkSync = (path) => {
+    if (!String(path).includes(`${sep}${STAGING_DIR}${sep}`)) step(`remove ${path}`);
+    unlinkSync(path);
+  };
+  syncBuiltinESMExports();
+  try {
+    return { result: await fn(), steps };
+  } finally {
+    _hooks.beforeRename = null;
+    fs.unlinkSync = unlinkSync;
+    syncBuiltinESMExports();
+  }
+}
+
+/**
+ * Run `fn`, and give what it returns and the base name of each file that it writes, in order
+ * (`stepsOf`).
  * @template T
  * @param {() => T | Promise<T>} fn
  * @returns {Promise<{ result: T, written: string[] }>}
  */
 export async function writtenBy(fn) {
-  /** @type {string[]} */
-  const written = [];
-  _hooks.beforeRename = (tmp) => written.push(basename(tmp).replace(/\.\d+\.\w+\.tmp$/, ''));
-  try {
-    return { result: await fn(), written };
-  } finally {
-    _hooks.beforeRename = null;
-  }
+  const { result, steps } = await stepsOf(fn);
+  return { result, written: steps.filter((step) => step.startsWith(WRITE)).map((step) => step.slice(WRITE.length)) };
 }

@@ -73,10 +73,10 @@ function missingTarget(path) {
   }
 }
 
-/** The text of `path`, or null when it is not there. */
-function textOrNull(path) {
+/** The text of `path` (its bytes with `encoding` null), or null when it is not there. */
+function textOrNull(path, encoding = 'utf8') {
   try {
-    return readFileSync(path, 'utf8');
+    return readFileSync(path, encoding);
   } catch (e) {
     if (e.code === 'ENOENT') return null;
     throw e;
@@ -121,20 +121,26 @@ function textOrNull(path) {
  * With `{ unchanged: <text> }` the target is read again just before the
  * rename: when it no longer holds `<text>` (another caller edited or removed
  * it after this caller read it), the write fails with code `ECHANGED` and the target
- * keeps that edit. The caller reads the file again and retries.
+ * keeps that edit. The caller reads the file again and retries. A Buffer
+ * `<text>` is compared byte for byte.
+ *
+ * With `{ like: <stats> }` the staging file takes the mode, owner and group of
+ * `<stats>` before the rename, as with `preserve`, but `path` itself is
+ * not resolved: the caller took `<stats>` from the file it replaces.
  *
  * @param {string} backlogRoot
  * @param {string} path
  * @param {string | Buffer} text
- * @param {{ preserve?: boolean, exclusive?: boolean, unchanged?: string }} [options]
+ * @param {{ preserve?: boolean, exclusive?: boolean, unchanged?: string | Buffer,
+ *   like?: import('fs').Stats }} [options]
  */
 export function atomicWriteFile(
   backlogRoot,
   path,
   text,
-  { preserve = false, exclusive = false, unchanged = undefined } = {},
+  { preserve = false, exclusive = false, unchanged = undefined, like = undefined } = {},
 ) {
-  let st = null;
+  let st = like ?? null;
   if (preserve) {
     try {
       path = realpathSync(path);
@@ -179,8 +185,10 @@ export function atomicWriteFile(
       }
     }
     _hooks.beforeRename?.(tmp);
-    if (unchanged !== undefined && textOrNull(path) !== unchanged) {
-      throw Object.assign(new Error(`${path} changed while bl wrote it`), { code: 'ECHANGED' });
+    if (unchanged !== undefined) {
+      const now = textOrNull(path, typeof unchanged === 'string' ? 'utf8' : null);
+      const same = typeof unchanged === 'string' ? now === unchanged : now !== null && unchanged.equals(now);
+      if (!same) throw Object.assign(new Error(`${path} changed while bl wrote it`), { code: 'ECHANGED' });
     }
     try {
       if (exclusive) linkSync(tmp, path);

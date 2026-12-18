@@ -7,12 +7,24 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { parse } from 'yaml';
 import { _hooks } from '../lib/atomic-write.js';
 import { git, initRepo } from '../test/helpers/git.js';
-import { runProgram, serve, tree, writeSeed, writtenBy } from '../test/helpers/seed-fixture.js';
+import {
+  backlogTree as files,
+  GIT_HEAD,
+  manifest,
+  modeOf,
+  OLD_GIT_HEAD,
+  runProgram,
+  serve,
+  stepsOf,
+  tree,
+  writeSeed,
+} from '../test/helpers/seed-fixture.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { INIT_RECORD_SCHEMA, init } from './init.js';
@@ -21,9 +33,6 @@ import { SEED_BASE } from './seed-files.js';
 
 /** The program itself, with the real registry. */
 const BL_RESEED = fileURLToPath(new URL('../bin/bl-reseed', import.meta.url));
-
-/** The commit in the manifest of the bl that runs `bl-reseed` in these tests. */
-const GIT_HEAD = '0123456789abcdef0123456789abcdef01234567';
 
 /** The `message` of a conflict with markers, and of a dropped file that the shop edited. */
 const MARKERS = 'the file has conflict markers: resolve them, then run bl-validate';
@@ -40,23 +49,26 @@ const conflict = (shop, old, next) => `<<<<<<< shop\n${shop}||||||| old seed\n${
 /**
  * A backlog that `bl-init` made from the seed `s` with `old`, then edited as `shop` says (path →
  * text, or null to delete the file), and a seed `s` that now has `next`. Each map is path → text,
- * by seed path for the seeds and by backlog path for `shop`.
+ * by seed path for the seeds and by backlog path for `shop`. An older bl, whose commit is
+ * `initHead` (none: a checkout), runs `bl-init`, and the installed bl with `GIT_HEAD` runs
+ * `bl-reseed`.
  * @param {Record<string, string>} old
  * @param {Record<string, string|null>} shop
  * @param {Record<string, string>} next
+ * @param {{ initHead?: string }} [options]
  */
-async function prepare(old, shop, next) {
+async function prepare(old, shop, next, { initHead = OLD_GIT_HEAD } = {}) {
   const base = mkTempDir('bl-reseed-');
   process.env.GIT_CEILING_DIRECTORIES = base;
   const seedRoot = join(base, 'seed');
   writeSeed(join(seedRoot, 's'), old);
   const registry = pathToFileURL(join(seedRoot, 'seeds.yaml'));
   writeFileSync(registry, 's: s/\n');
-  const manifest = pathToFileURL(join(base, 'installed.json'));
-  writeFileSync(manifest, JSON.stringify({ name: 'bl', gitHead: GIT_HEAD }));
   const dir = join(base, 'backlog');
-  const made = await runProgram(() => init(['s', dir], { registry, manifest }), INIT_RECORD_SCHEMA);
+  const older = manifest(join(base, 'older.json'), initHead);
+  const made = await runProgram(() => init(['s', dir], { registry, manifest: older }), INIT_RECORD_SCHEMA);
   assert.equal(made.code, 0, made.stderr);
+  assert.deepEqual(record(dir), { seed: 's', ...(initHead === undefined ? {} : { commit: initHead }) });
   for (const [path, text] of Object.entries(shop)) {
     if (text === null) unlinkSync(join(dir, path));
     else {
@@ -67,13 +79,13 @@ async function prepare(old, shop, next) {
   rmSync(join(seedRoot, 's'), { recursive: true });
   writeSeed(join(seedRoot, 's'), next);
   /** Run `reseed` on the backlog (`runProgram`). */
-  const options = { registry, manifest };
+  const options = { registry, manifest: manifest(join(base, 'installed.json'), GIT_HEAD) };
   const run = (argv = [dir]) => runProgram(() => reseed(argv, options), RESEED_RECORD_SCHEMA);
   return { base, seedRoot, dir, run, options };
 }
 
-/** The files of a backlog without `.bl/` and `.seed-base/`. */
-const files = (/** @type {string} */ dir) => tree(dir, ['.bl', SEED_BASE]);
+/** The value of `.seed-base/seed.yaml` in the backlog `dir`. */
+const record = (/** @type {string} */ dir) => parse(readFileSync(join(dir, SEED_BASE, 'seed.yaml'), 'utf8'));
 
 /** `files` as `tree` gives them: sorted [path, text] pairs. */
 const sorted = (/** @type {Record<string, string>} */ map) => Object.entries(map).sort(([a], [b]) => (a < b ? -1 : 1));
@@ -204,6 +216,28 @@ for (const c of CASES) {
 }
 
 /**
+ * Check that a run that stopped at any step that changes a file (`stepsOf`: a write, or a removal
+ * that fails) has printed every record, and that a second run then prints the same records, exits
+ * as one run does, and leaves the same files, `.seed-base/` with the new commit among them.
+ * @param {() => ReturnType<typeof prepare>} make  a fresh backlog of the case
+ */
+async function stoppedRuns(make) {
+  const done = await make();
+  const { steps, result: all } = await stepsOf(() => done.run());
+  const expected = tree(done.dir, ['.bl']);
+  assert.equal(record(done.dir).commit, GIT_HEAD);
+  for (let stop = 1; stop <= steps.length; stop += 1) {
+    const { dir, run } = await make();
+    const at = `stop at ${stop}: ${steps[stop - 1]}`;
+    const { result: first } = await stepsOf(run, stop);
+    assert.deepEqual([first.code, first.stderr, first.records], [1, 'bl-reseed: stopped\n', all.records], at);
+    const second = await run();
+    assert.deepEqual(second, all, at);
+    assert.deepEqual(tree(dir, ['.bl']), expected, at);
+  }
+}
+
+/**
  * The cases of a reshape: the new seed turns the old seed's file `a` into a directory, or its
  * directory `a` into a file. A case gives the records and the files after a run, or the paths of
  * the error that ends the run with nothing written: the path of the new seed and the path in its way.
@@ -277,25 +311,7 @@ for (const c of RESHAPES) {
     );
     const again = await reshape.run();
     assert.deepEqual([again.code, again.records, again.stderr], [0, [], '']);
-    // A run that stopped at any write is finished by a second run.
-    const counted = await prepare({ ...KEEP, ...c.old }, c.shop, { ...KEEP, ...c.next });
-    const { written } = await writtenBy(() => counted.run());
-    for (let stop = 1; stop <= written.length; stop += 1) {
-      const { dir, run } = await prepare({ ...KEEP, ...c.old }, c.shop, { ...KEEP, ...c.next });
-      let count = 0;
-      _hooks.beforeRename = () => {
-        count += 1;
-        if (count === stop) throw new Error('stopped');
-      };
-      try {
-        await run();
-      } finally {
-        _hooks.beforeRename = null;
-      }
-      const second = await run();
-      assert.deepEqual([second.code, second.stderr], [0, ''], `stop at ${stop}`);
-      assert.deepEqual(files(dir), sorted({ ...KEEP, ...c.after }), `stop at ${stop}`);
-    }
+    await stoppedRuns(() => prepare({ ...KEEP, ...c.old }, c.shop, { ...KEEP, ...c.next }));
   });
 }
 
@@ -324,11 +340,6 @@ test('planFile gives the plan of each combination of the three versions', () => 
   for (const [old, shop, next, plan] of rows) {
     assert.deepEqual(planFile(old, shop, next), plan, [old, shop, next].map(String).join(' | '));
   }
-  // After a run that stopped, a file with markers is a conflict also where .seed-base/ has the new seed.
-  for (const old of [a, b, undefined]) {
-    assert.deepEqual(planFile(old, marked, b, true), { result: 'conflict', message: MARKERS }, String(old));
-  }
-  assert.deepEqual(planFile(a, s, a, true), undefined);
 });
 
 test('mergeFile merges cleanly, leaves labelled markers on a conflict, takes an empty old file, and fails on a binary file', () => {
@@ -478,6 +489,61 @@ test('of two runs that overlap in one process, the second waits for the first an
   assert.deepEqual(files(dir), sorted({ ...KEEP, 'f.md': REPEATED.merged }));
 });
 
+test('a file that changes after the run read it keeps the change, whatever the run would do with it, and the run stops with an error', async () => {
+  /** Each case: the file f.md in the old seed, the shop and the new seed, as `CASES` gives it. */
+  const cases = [
+    { name: 'replaced', old: 'a\n', next: 'b\n' },
+    { name: 'merged', old: '1\n2\n3\n4\n5\n', shop: '1\n2\n3\n4\n5\n6\n', next: '0\n1\n2\n3\n4\n5\n' },
+    { name: 'a conflict', old: 'x\n', shop: 'z\n', next: 'y\n' },
+    { name: 'deleted', old: 'a\n' },
+    { name: 'added', next: 'n\n' },
+    { name: 'deleted for a reshape', old: 'a\n', next: undefined, reshape: true },
+  ];
+  for (const c of cases) {
+    const side = (/** @type {string|undefined} */ text) => ({
+      ...KEEP,
+      ...(text === undefined ? {} : { 'f.md': text }),
+    });
+    const next = c.reshape ? { ...KEEP, 'f.md/b': 'b\n' } : side(c.next);
+    const { dir, run } = await prepare(side(c.old), c.shop === undefined ? {} : { 'f.md': c.shop }, next);
+    // The edit comes after the run read every file and before its first write to the backlog.
+    _hooks.beforeRename = (tmp) => {
+      if (tmp.includes('reseed.pending')) writeFileSync(join(dir, 'f.md'), 'operator edit\n');
+    };
+    let result;
+    try {
+      result = await run();
+    } finally {
+      _hooks.beforeRename = null;
+    }
+    const line = `bl-reseed: f.md in ${dir} changed after bl read it, and keeps the change: run the command again\n`;
+    assert.deepEqual([result.code, result.stderr], [1, line], c.name);
+    assert.equal(readFileSync(join(dir, 'f.md'), 'utf8'), 'operator edit\n', c.name);
+  }
+});
+
+test('a file that the run replaces keeps its mode', async () => {
+  /** Each case: the file f.md in the old seed, the shop and the new seed, the shop's mode, and the record. */
+  const cases = [
+    { old: 'a\n', next: 'b\n', mode: 0o755, result: 'replaced' },
+    { old: '1\n2\n3\n4\n5\n', shop: '1\n2\n3\n4\n5\n6\n', next: '0\n1\n2\n3\n4\n5\n', mode: 0o600, result: 'merged' },
+    { old: 'x\n', shop: 'z\n', next: 'y\n', mode: 0o600, result: 'conflict' },
+  ];
+  for (const c of cases) {
+    const { dir, run } = await prepare({ ...KEEP, 'f.md': c.old }, c.shop === undefined ? {} : { 'f.md': c.shop }, {
+      ...KEEP,
+      'f.md': c.next,
+    });
+    chmodSync(join(dir, 'f.md'), c.mode);
+    const { records } = await run();
+    assert.deepEqual(
+      records.map(({ result }) => result),
+      [c.result],
+    );
+    assert.equal(modeOf(join(dir, 'f.md')), c.mode, c.result);
+  }
+});
+
 test('without a conflict, a run exits 0; without a directory, it takes the current one', async () => {
   const { dir, run } = await prepare({ 'a.md': 'a\n' }, {}, { 'a.md': 'b\n' });
   const cwd = process.cwd();
@@ -501,37 +567,21 @@ test('bl-reseed runs on a backlog whose backlog.yaml does not parse, and makes n
   assert.match(git(dir, 'status', '--porcelain'), /^ M unedited\.md$/m);
 });
 
-test('a run that stopped at any write has printed its records, and a second run reports every conflict and finishes it: the files are as after one run', async () => {
-  const done = await prepare(OLD, SHOP, NEXT);
-  const { written, result: all } = await writtenBy(() => done.run());
-  const expected = tree(done.dir, ['.bl']);
-  const conflicts = all.records.filter(({ result }) => result === 'conflict');
-  assert.equal(conflicts.length, 3);
-  assert.ok(written.length > 10, written.join(' '));
-  for (let stop = 1; stop <= written.length; stop += 1) {
-    const { dir, run } = await prepare(OLD, SHOP, NEXT);
-    let count = 0;
-    _hooks.beforeRename = () => {
-      count += 1;
-      if (count === stop) throw new Error('stopped');
-    };
-    let first;
-    try {
-      first = await run();
-    } finally {
-      _hooks.beforeRename = null;
-    }
-    const at = `stop at ${stop}: ${written[stop - 1]}`;
-    assert.deepEqual([first.code, first.stderr, first.records], [1, 'bl-reseed: stopped\n', all.records], at);
-    const second = await run();
-    assert.deepEqual([second.code, second.stderr], [1, ''], at);
-    assert.deepEqual(
-      second.records.filter(({ result }) => result === 'conflict'),
-      conflicts,
-      at,
-    );
-    assert.deepEqual(tree(dir, ['.bl']), expected, at);
-  }
+test('a run that stopped at any write or failed removal has printed its records, and a second run prints them again, exits as one run and leaves its files', async () => {
+  await stoppedRuns(() => prepare(OLD, SHOP, NEXT));
+  // A clean merge that a second merge over the same old seed would turn into a conflict.
+  await stoppedRuns(() =>
+    prepare({ ...KEEP, 'f.md': REPEATED.old }, { 'f.md': REPEATED.shop }, { ...KEEP, 'f.md': REPEATED.next }),
+  );
+  // Two dropped files that the shop edited, which .seed-base/ loses at different steps.
+  await stoppedRuns(() => prepare({ ...KEEP, 'a/f': 'a\n', z: 'z\n' }, { 'a/f': 'mine\n', z: 'mine\n' }, KEEP));
+  // The seed's gitignore becomes a directory, and the reverse, where the shop edited the dropped file.
+  await stoppedRuns(() =>
+    prepare({ ...KEEP, gitignore: 'x\n' }, { '.gitignore': 'mine\n' }, { ...KEEP, 'gitignore/b': 'b\n' }),
+  );
+  await stoppedRuns(() =>
+    prepare({ ...KEEP, 'gitignore/b': 'b\n' }, { 'gitignore/b': 'mine\n' }, { ...KEEP, gitignore: 'x\n' }),
+  );
 });
 
 test('each error of contract 8 prints one line, exits 1 and writes nothing', async (t) => {

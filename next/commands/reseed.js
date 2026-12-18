@@ -20,19 +20,26 @@
  * 3. Before the first write, it prints one JSON line `{ path, result, message? }`
  *    (`RESEED_RECORD_SCHEMA`) per file that it changes or that needs the shop, in sorted order of
  *    the backlog path. So a run that stops at a write has printed its records already.
- * 4. It deletes the dropped files, then writes the backlog's files in that order, each in place of
- *    the empty directories at its path (`clearDirectory`). Then it makes
+ * 4. It writes `PENDING`, then deletes the dropped files, then writes the backlog's files in that
+ *    order, each in place of the empty directories at its path (`clearDirectory`). A write or a
+ *    delete acts only on the file that the run read: a file that is new to the backlog is created
+ *    only where no file is, and a file is replaced or deleted only while it holds the bytes that the
+ *    run read (`writeInside`, `removeInside`). A file that changed after the run read it keeps
+ *    its change, and the run stops there with an error. A replaced file keeps its mode, owner and
+ *    group. Then it makes
  *    `.seed-base/` the new seed, with the seed as it was and the commit of this bl
  *    (`writeSeedBase`), whose `seed.yaml` it writes before it removes the dropped files from
  *    `.seed-base/` (F-226, Decision 12). It exits 1 when a record is a `conflict`, else 0.
  *
- * A run that stopped between two writes is finished by the next run, which reports every conflict
- * that the backlog then holds. A run writes `.bl/lock/reseed.pending` (`PENDING`) before its first
- * write and removes it after its last one. A file that the stopped run wrote already equals the new
- * seed or the merge. While `PENDING` is there, a file with conflict markers is a conflict whatever
- * `.seed-base/` holds (`planFile`), and a dropped file stays in `.seed-base/` until the end of
- * `writeSeedBase`. A file that the stopped run merged cleanly gets no record again, as the rerun
- * does not change it. After a run that finished, a second run prints nothing and exits 0.
+ * A run that stopped between two writes, or at a removal, is finished by the next run, which prints
+ * the same records and leaves the same files as one run. A run writes `.bl/lock/reseed.pending`
+ * (`PENDING`) before its first write and removes it after its last one: it holds every record of
+ * the run, each with the `digest` of the file that the backlog has at its path when the run is
+ * done with it. The next run takes the record of each file that has that digest, and writes it
+ * no more: a merge is never made twice, and a conflict of a dropped file is reported again also
+ * when `.seed-base/` no longer has the file. It plans every other file again, from a
+ * `.seed-base/` that the stopped run had not begun to write. After a run that finished, a second
+ * run prints nothing and exits 0.
  *
  * It loads no configuration, so it runs while the config holds conflict markers or does not parse
  * (F-226, Decision 4). It makes no commit and does not look at uncommitted changes (Decisions 6
@@ -40,8 +47,8 @@
  * the message escaped (`oneLine`), and exit 1.
  */
 
+import { createHash } from 'crypto';
 import {
-  existsSync,
   lstatSync,
   mkdtempSync,
   readdirSync,
@@ -54,17 +61,21 @@ import {
 } from 'fs';
 import { tmpdir } from 'os';
 import { join, relative, resolve, sep } from 'path';
+import { checkValue, lineOf } from '../config/check.js';
 import { describeExit, git } from '../lib/child.js';
 import { MARKER_LINE } from '../lib/conflict-marker.js';
 import { LOCK_DIR } from '../lib/lock.js';
 import { oneLine } from '../lib/stderr.js';
 import {
+  backlogPath,
   backlogPaths,
   blCommit,
+  changedError,
   namedSeed,
   readChecked,
   readSeed,
   readSeedBase,
+  removeInside,
   requireSeedBase,
   SEED_RECORD,
   SEEDS_SCHEMA,
@@ -80,8 +91,10 @@ const PROG = 'bl-reseed';
 const USAGE = `usage: ${PROG} [<dir>]`;
 
 /**
- * The empty file in the backlog that a run writes before its first write and removes after its
- * last one, so the next run knows that this one stopped (`planFile`'s `unfinished`).
+ * The file in the backlog that a run writes before its first write and removes after its last one,
+ * so the next run knows that this one stopped, and which of its files it wrote: a JSON array of the
+ * run's records, each with the `target` that the backlog's file has when its write is done
+ * (`PENDING_SCHEMA`, `readPending`).
  */
 const PENDING = join(LOCK_DIR, 'reseed.pending');
 
@@ -113,12 +126,69 @@ export const RESEED_RECORD_SCHEMA = Object.freeze({
   additionalProperties: false,
 });
 
+/** The JSON Schema of `PENDING`: the records of the run, each with its `target` (`digest`). */
+const PENDING_SCHEMA = Object.freeze({
+  type: 'array',
+  items: {
+    type: 'object',
+    required: ['path', 'result', 'target'],
+    properties: { ...RESEED_RECORD_SCHEMA.properties, target: { type: ['string', 'null'] } },
+    additionalProperties: false,
+  },
+});
+
 /**
  * @typedef {object} Plan  what `bl-reseed` does with one file
  * @property {'replaced'|'merged'|'added'|'deleted'|'conflict'} result
  * @property {string} [message]  why the shop must look at a `conflict`
  * @property {Buffer|null} [bytes]  the file's new bytes, null to delete it, or none to leave it
  */
+
+/**
+ * @typedef {{ path: string, shop?: Buffer, target: string|null } & Plan} Step  a plan of the run for the
+ *   file at `path`, with the bytes that the run read there (`shop`), and the `digest` of the file
+ *   that the backlog has there when the run is done with it (`target`)
+ */
+
+/**
+ * The SHA-256 of `bytes` in hex, or null for no file: the `target` of a step.
+ * @param {Buffer|null|undefined} bytes
+ * @returns {string|null}
+ */
+function digest(bytes) {
+  return bytes instanceof Buffer ? createHash('sha256').update(bytes).digest('hex') : null;
+}
+
+/**
+ * One line of the report (`RESEED_RECORD_SCHEMA`).
+ * @param {string} path
+ * @param {Plan['result']} result
+ * @param {string|undefined} message
+ */
+function reportLine(path, result, message) {
+  return { path, result, ...(message === undefined ? {} : { message }) };
+}
+
+/**
+ * The steps that a run before this one wrote to `PENDING` in the backlog `real`, by path: none
+ * when there is no `PENDING`, so the run before this one finished. A `PENDING` that is not JSON or
+ * fails `PENDING_SCHEMA` is an error.
+ * @param {string} real  the real path of the backlog
+ * @returns {Map<string, Step>}
+ */
+function readPending(real) {
+  const name = `${PENDING} in ${real}`;
+  let value;
+  try {
+    value = JSON.parse(readFileSync(join(real, PENDING), 'utf8'));
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return new Map();
+    throw new Error(`${name}: ${/** @type {Error} */ (error).message}`);
+  }
+  const faults = checkValue(PENDING_SCHEMA, value);
+  if (faults.length > 0) throw new Error(faults.map((fault) => lineOf({ ...fault, file: name })).join('; '));
+  return new Map(value.map((/** @type {Step} */ step) => [step.path, step]));
+}
 
 /**
  * The plan for one file from its three versions (F-226, Decision 5): the old seed (`.seed-base/`),
@@ -130,19 +200,16 @@ export const RESEED_RECORD_SCHEMA = Object.freeze({
  * - The shop did not edit it: `replaced`, or `deleted` when the new seed dropped it.
  * - Only the shop edited it, or the seed never had it: nothing, the shop's file stays.
  * - The new seed dropped a file that the shop edited: a `conflict`, and the file stays.
- * - The shop's file has conflict markers, and the new seed changed it or the run before this one
- *   did not finish (`unfinished`): a `conflict` that is not merged. So a second run never nests
- *   markers in markers, and it reports the conflict also when the run before it stopped after it
- *   wrote the new seed's file to `.seed-base/`.
+ * - The shop's file has conflict markers, and the new seed changed it: a `conflict` that is not
+ *   merged. So a second run never nests markers in markers.
  * - The new seed did not change it: nothing.
  * - Both edited it, or it is new in the seed and the shop has its own: `'merge'`.
  * @param {Buffer|undefined} old
  * @param {Buffer|undefined} shop
  * @param {Buffer|undefined} next
- * @param {boolean} [unfinished]  whether a run before this one stopped before its end
  * @returns {Plan|'merge'|undefined}
  */
-export function planFile(old, shop, next, unfinished = false) {
+export function planFile(old, shop, next) {
   const same = (/** @type {Buffer|undefined} */ a, /** @type {Buffer|undefined} */ b) =>
     a !== undefined && b !== undefined && a.equals(b);
   if (shop === undefined) return next === undefined ? undefined : { result: 'added', bytes: next };
@@ -151,7 +218,7 @@ export function planFile(old, shop, next, unfinished = false) {
     return next === undefined ? { result: 'deleted', bytes: null } : { result: 'replaced', bytes: next };
   if (old === undefined && next === undefined) return undefined;
   if (next === undefined) return { result: 'conflict', message: DROPPED };
-  if (MARKER_LINE.test(shop.toString('utf8')) && (unfinished || !same(old, next))) {
+  if (MARKER_LINE.test(shop.toString('utf8')) && !same(old, next)) {
     return { result: 'conflict', message: MARKERS };
   }
   if (same(old, next)) return undefined;
@@ -316,35 +383,54 @@ export async function reseed(argv, { registry, manifest }) {
       }
       const next = await readSeed(url);
       const real = realpathSync(dir);
-      const unfinished = existsSync(join(real, PENDING));
-      /** @type {({ path: string } & Plan)[]} */
+      const pending = readPending(real);
+      /** @type {Step[]} */
       const plans = [];
-      const pairs = backlogPaths(new Set([...old.keys(), ...next.keys()]));
+      // Each path of either seed, and each path of the stopped run that neither seed has any more.
+      const seedPaths = new Set([...old.keys(), ...next.keys()]);
+      const known = new Set([...seedPaths].map(backlogPath));
+      const pairs = backlogPaths(new Set([...seedPaths, ...[...pending.keys()].filter((path) => !known.has(path))]));
       for (const [path, seedPath] of pairs) {
         const shop = readShop(real, path);
+        // A file that the stopped run before this one has written already keeps its record.
+        const done = pending.get(path);
+        if (done?.target === digest(shop)) {
+          plans.push(done);
+          continue;
+        }
         const [before, after] = [old.get(seedPath), next.get(seedPath)];
-        const plan = planFile(before, shop ?? undefined, after, unfinished);
+        const plan = planFile(before, shop ?? undefined, after);
         // A directory may be at the path of a file only when a seed has a file under it.
         if (shop === null && !pairs.some(([other]) => other.startsWith(`${path}/`))) {
           throw new Error(`${path} is not a regular file in ${real}`);
         }
         if (plan === undefined) continue;
-        if (plan !== 'merge') plans.push({ path, ...plan });
-        else {
-          const merged = mergeFile(path, before, /** @type {Buffer} */ (shop), /** @type {Buffer} */ (after));
-          if (!merged.bytes?.equals(/** @type {Buffer} */ (shop))) plans.push({ path, ...merged });
-        }
+        const made =
+          plan === 'merge'
+            ? mergeFile(path, before, /** @type {Buffer} */ (shop), /** @type {Buffer} */ (after))
+            : plan;
+        if (plan === 'merge' && made.bytes?.equals(/** @type {Buffer} */ (shop))) continue;
+        const target = digest(made.bytes === undefined ? shop : made.bytes);
+        plans.push({ path, ...made, shop: shop ?? undefined, target });
       }
       requireRoom(real, plans);
       for (const { path, result, message } of plans) {
-        process.stdout.write(`${JSON.stringify({ path, result, ...(message === undefined ? {} : { message }) })}\n`);
+        process.stdout.write(`${JSON.stringify(reportLine(path, result, message))}\n`);
       }
-      writeInside(dir, PENDING, '');
-      for (const { path, bytes } of plans) if (bytes === null) unlinkSync(join(real, path));
-      for (const { path, bytes } of plans) {
+      const steps = plans.map(({ path, result, message, target }) => ({
+        ...reportLine(path, result, message),
+        target,
+      }));
+      writeInside(dir, PENDING, JSON.stringify(steps));
+      for (const { path, bytes, shop } of plans) {
+        if (bytes === null) removeInside(dir, path, /** @type {Buffer} */ (shop));
+      }
+      for (const { path, bytes, shop } of plans) {
         if (!(bytes instanceof Buffer)) continue;
         clearDirectory(real, path);
-        writeInside(dir, path, bytes);
+        if (!writeInside(dir, path, bytes, shop === undefined ? { exclusive: true } : { unchanged: shop })) {
+          throw changedError(dir, path);
+        }
       }
       writeSeedBase(dir, next, { seed: record.seed, commit });
       unlinkSync(join(real, PENDING));

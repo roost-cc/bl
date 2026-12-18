@@ -444,6 +444,28 @@ test('atomicWriteFile with unchanged fails with ECHANGED when the target changed
   }
 });
 
+test('atomicWriteFile with unchanged bytes compares them byte for byte, and like gives the staged file its mode', () => {
+  const { root, target } = backlog();
+  try {
+    // Two byte strings that read as the same text in UTF-8: neither is valid UTF-8.
+    writeFileSync(target, Buffer.from([0xff]));
+    assert.throws(() => atomicWriteFile(root, target, 'x\n', { unchanged: Buffer.from([0xfe]) }), { code: 'ECHANGED' });
+    assert.deepEqual(readFileSync(target), Buffer.from([0xff]));
+    assert.throws(() => atomicWriteFile(root, join(root, 'gone'), 'x\n', { unchanged: Buffer.alloc(0) }), {
+      code: 'ECHANGED',
+    });
+    chmodSync(target, 0o600);
+    const like = statSync(target);
+    _hooks.beforeRename = (tmp) => assert.equal(statSync(tmp).mode & 0o7777, 0o600, 'before the rename');
+    atomicWriteFile(root, target, 'x\n', { unchanged: Buffer.from([0xff]), like });
+    assert.equal(readFileSync(target, 'utf8'), 'x\n');
+    assert.equal(statSync(target).mode & 0o7777, 0o600);
+  } finally {
+    _hooks.beforeRename = null;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // The option paths over every target state (F-135 review r1): an existing
 // file, a live symlink, a dangling symlink (one hop and two) and a missing
 // file, each with `preserve`; and `unchanged` with the target as read, edited
