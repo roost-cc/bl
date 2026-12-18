@@ -14,6 +14,7 @@ import { dirname, join } from 'path';
 import { setTimeout as delay } from 'timers/promises';
 import { BL_PUSH_PATH } from '../lib/child.js';
 import { LOCK_FILE } from '../lib/lock.js';
+import { LOCK_WAIT_MS } from '../lib/lock-wait.js';
 import { mainSyncLockPath } from '../lib/main-sync.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeSsh } from '../test/helpers/fake-ssh.js';
@@ -34,6 +35,7 @@ import {
   pushIfAhead,
   reportPull,
   SSH_COMMAND,
+  startPush,
 } from './sync.js';
 
 const STORY = 'stories/S1-a/index.md';
@@ -386,6 +388,55 @@ test('pushIfAhead waits for the push lock that another process holds, then pushe
   assert.deepEqual(value, { pushed: true });
   assert.equal(git(origin, 'rev-parse', 'main'), git(alice, 'rev-parse', 'main'));
   assert.match(chunks.join(''), /Waiting for lock \(.*push\.lock\) held by pid \d+/);
+});
+
+test('a wait for the push lock that passes LOCK_WAIT_MS is a failed push: one warning, and the commit stays for the next push (F-227 D4)', async (t) => {
+  const { origin, alice } = clones({ [STORY]: 'a\n' });
+  const before = git(origin, 'rev-parse', 'main');
+  commits(alice, { [STORY]: 'alice\n' });
+  const other = holdLock(join(alice, PUSH_LOCK_FILE));
+  t.after(() => other.release());
+  // Once the wait is announced, the clock jumps past the deadline, so the next try times out.
+  let skew = 0;
+  const now = Date.now;
+  t.mock.method(Date, 'now', () => now() + skew);
+  /** @type {string[]} */
+  const chunks = [];
+  t.mock.method(process.stderr, 'write', (/** @type {unknown} */ chunk) => {
+    chunks.push(String(chunk));
+    if (/Waiting for lock/.test(String(chunk))) skew = LOCK_WAIT_MS;
+    return true;
+  });
+  const res = await pushIfAhead(alice);
+  t.mock.restoreAll();
+  const lock = join(alice, PUSH_LOCK_FILE);
+  assert.deepEqual(res, { pushed: false, error: `timed out waiting for ${lock} (PID ${process.pid})` });
+  const warnings = chunks
+    .join('')
+    .split('\n')
+    .filter((l) => /not pushed/.test(l));
+  assert.equal(warnings.length, 1, chunks.join(''));
+  assert.ok(warnings[0].includes(`backlog commit not pushed (timed out waiting for ${lock} (PID ${process.pid}))`));
+  assert.equal(git(origin, 'rev-parse', 'main'), before, 'nothing pushed');
+  assert.equal(git(alice, 'log', '-1', '--format=%s', 'main'), 'alice', 'the commit stays');
+});
+
+test('a bl-push that cannot start gives the warning of a failed push, and startPush does not throw (F-227 D4)', async (t) => {
+  const { tmp, origin, alice } = clones({ [STORY]: 'a\n' });
+  const before = git(origin, 'rev-parse', 'main');
+  commits(alice, { [STORY]: 'alice\n' });
+  t.mock.property(process, 'execPath', join(tmp, 'no-such-node'));
+  const { value, chunks } = await stderrOfAsync(() => startPush(alice));
+  t.mock.restoreAll();
+  assert.equal(value, undefined);
+  const warnings = chunks
+    .join('')
+    .split('\n')
+    .filter((l) => /not pushed/.test(l));
+  assert.equal(warnings.length, 1, chunks.join(''));
+  assert.match(warnings[0], /backlog commit not pushed \(bl-push did not start: spawn .*no-such-node ENOENT\)/);
+  assert.equal(git(origin, 'rev-parse', 'main'), before, 'nothing pushed');
+  assert.equal(git(alice, 'log', '-1', '--format=%s', 'main'), 'alice', 'the commit stays');
 });
 
 test('bl-push processes of one clone push one at a time: commits made while a push runs reach origin in the next push, with none refused (F-227 A1)', async () => {
