@@ -6,7 +6,6 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from '
 import { hostname } from 'os';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
-import { outcome as outcomeOp } from '../commands/ops/outcome.js';
 import { runChild } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
 import { itemLockPath } from '../lib/lock.js';
@@ -30,7 +29,8 @@ import { mkTempDir } from '../test/helpers/tempdir.js';
 import { waitUntil } from '../test/helpers/wait-until.js';
 import { assertWoke } from '../test/helpers/woke.js';
 import { readRunState } from './run-state.js';
-import { FlowCrash, runFlow } from './runner.js';
+import { recordOutcome } from './outcome.js';
+import { FlowCrash, flowWrite, runFlow } from './runner.js';
 import { BURST_MS, waitForWake } from './wake.js';
 
 /** uTop's `story.yaml` after `edit` changes the story flow. */
@@ -2566,8 +2566,11 @@ test('an outcome that bl outcome commits after the step with no outcome returned
       implement: (/** @type {any} */ step) => {
         // A failure arrow leads back to implement, which then succeeds.
         if (written !== undefined) return 'success';
-        // The write takes the backlog lock now, and the runner reads the log before it commits.
-        written = outcomeOp.run({ id: step.id, outcome: name, note: 'operator done' }, ctx);
+        // The store write of `bl outcome` takes the backlog lock now, and the runner reads the log
+        // before it commits.
+        written = flowWrite(ctx, 'story', `${step.id}: implement ${name} (bl outcome)`, 'implement', (w) =>
+          recordOutcome(w, step.id, 'implement', name, 'operator done'),
+        );
         return NO_OUTCOME;
       },
     });
