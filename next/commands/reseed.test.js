@@ -186,6 +186,102 @@ for (const c of CASES) {
   });
 }
 
+/**
+ * The cases of a reshape: the new seed turns the old seed's file `a` into a directory, or its
+ * directory `a` into a file. A case gives the records and the files after a run, or the paths of
+ * the error that ends the run with nothing written: the path of the new seed and the path in its way.
+ * @type {{ name: string, old: Record<string, string>, shop: Record<string, string>,
+ *   next: Record<string, string>, records?: object[], after?: Record<string, string>, error?: [string, string] }[]}
+ */
+const RESHAPES = [
+  {
+    name: 'a file that the shop did not edit becomes a directory: the file is deleted and the new one added',
+    old: { a: 'a\n' },
+    shop: {},
+    next: { 'a/b': 'b\n' },
+    records: [
+      { path: 'a', result: 'deleted' },
+      { path: 'a/b', result: 'added' },
+    ],
+    after: { 'a/b': 'b\n' },
+  },
+  {
+    name: 'a file that the shop edited becomes a directory: an error that names both paths',
+    old: { a: 'a\n' },
+    shop: { a: 'mine\n' },
+    next: { 'a/b': 'b\n' },
+    error: ['a/b', 'a'],
+  },
+  {
+    name: 'a directory whose files the shop did not edit becomes a file: its files are deleted and the file added',
+    old: { 'a/b': 'b\n', 'a/c/d': 'd\n' },
+    shop: {},
+    next: { a: 'a\n' },
+    records: [
+      { path: 'a', result: 'added' },
+      { path: 'a/b', result: 'deleted' },
+      { path: 'a/c/d', result: 'deleted' },
+    ],
+    after: { a: 'a\n' },
+  },
+  {
+    name: 'a directory with a file that the shop edited becomes a file: an error that names both paths',
+    old: { 'a/b': 'b\n' },
+    shop: { 'a/b': 'mine\n' },
+    next: { a: 'a\n' },
+    error: ['a', 'a/b'],
+  },
+  {
+    name: 'a directory with a file of the shop becomes a file: an error that names both paths',
+    old: { 'a/b': 'b\n' },
+    shop: { 'a/own': 'own\n' },
+    next: { a: 'a\n' },
+    error: ['a', 'a/own'],
+  },
+];
+
+for (const c of RESHAPES) {
+  test(`F-226, Decision 5, a reshape: ${c.name}`, async () => {
+    const reshape = await prepare({ ...KEEP, ...c.old }, c.shop, { ...KEEP, ...c.next });
+    const before = tree(reshape.dir, ['.bl']);
+    const { code, records, stderr } = await reshape.run();
+    if (c.error !== undefined) {
+      const [path, by] = c.error;
+      const line = `the new seed has ${path}, and ${by} in ${reshape.dir} is in the way: move ${by}, then run bl-reseed again`;
+      assert.deepEqual([code, records, stderr], [1, [], `bl-reseed: ${line}\n`]);
+      assert.deepEqual(tree(reshape.dir, ['.bl']), before);
+      return;
+    }
+    assert.deepEqual([code, records, stderr], [0, c.records, '']);
+    assert.deepEqual(files(reshape.dir), sorted({ ...KEEP, ...c.after }));
+    assert.deepEqual(
+      tree(join(reshape.dir, SEED_BASE)).filter(([path]) => path !== 'seed.yaml'),
+      sorted({ ...KEEP, ...c.next }),
+    );
+    const again = await reshape.run();
+    assert.deepEqual([again.code, again.records, again.stderr], [0, [], '']);
+    // A run that stopped at any write is finished by a second run.
+    const counted = await prepare({ ...KEEP, ...c.old }, c.shop, { ...KEEP, ...c.next });
+    const { written } = await writtenBy(() => counted.run());
+    for (let stop = 1; stop <= written.length; stop += 1) {
+      const { dir, run } = await prepare({ ...KEEP, ...c.old }, c.shop, { ...KEEP, ...c.next });
+      let count = 0;
+      _hooks.beforeRename = () => {
+        count += 1;
+        if (count === stop) throw new Error('stopped');
+      };
+      try {
+        await run();
+      } finally {
+        _hooks.beforeRename = null;
+      }
+      const second = await run();
+      assert.deepEqual([second.code, second.stderr], [0, ''], `stop at ${stop}`);
+      assert.deepEqual(files(dir), sorted({ ...KEEP, ...c.after }), `stop at ${stop}`);
+    }
+  });
+}
+
 test('planFile gives the plan of each combination of the three versions', () => {
   const [a, b, s] = ['a\n', 'b\n', 's\n'].map((text) => Buffer.from(text));
   const marked = Buffer.from(conflict('s\n', 'a\n', 'b\n'));

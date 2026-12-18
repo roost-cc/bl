@@ -8,14 +8,20 @@
  * 1. Under the lock of `.seed-base/` (`withSeedBaseLock`), it reads the old seed from `.seed-base/`
  *    (`readSeedBase`), then the new seed that `.seed-base/seed.yaml` names, from this bl's
  *    registry (`readSeed`), and then the backlog's file at each path of either seed. A path that
- *    is not a regular file in the backlog, also through a symlink, is an error.
+ *    is not a regular file in the backlog, also through a symlink, is an error. The one exception is
+ *    a reshape: the new seed turns a file of the old seed into a directory, or the reverse. There a
+ *    path under a file has no file, and a directory at a path that a seed has files under has none;
+ *    the new seed's file takes that directory's path when the run deletes every file in it.
  * 2. It plans each path from its three versions (`planFile`, F-226, Decision 5), and merges a file
  *    that both sides changed with `git merge-file` (`mergeFile`). Every plan and merge is made
- *    before the first write, so an error leaves the backlog as it was.
+ *    before the first write, so an error leaves the backlog as it was. A file that the run writes
+ *    must have room after the run's deletes (`requireRoom`): a file of the shop in the way of a
+ *    reshape is an error that names both paths.
  * 3. Before the first write, it prints one JSON line `{ path, result, message? }`
  *    (`RESEED_RECORD_SCHEMA`) per file that it changes or that needs the shop, in sorted order of
  *    the backlog path. So a run that stops at a write has printed its records already.
- * 4. It writes the backlog's files in that order, and deletes the dropped ones. Then it makes
+ * 4. It deletes the dropped files, then writes the backlog's files in that order, each in place of
+ *    the empty directories at its path (`clearDirectory`). Then it makes
  *    `.seed-base/` the new seed, with the seed as it was and the commit of this bl
  *    (`writeSeedBase`), whose `seed.yaml` it writes before it removes the dropped files from
  *    `.seed-base/` (F-226, Decision 12). It exits 1 when a record is a `conflict`, else 0.
@@ -33,9 +39,20 @@
  * and 12). Any other error is one line `bl-reseed: <message>` on stderr and exit 1.
  */
 
-import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'fs';
 import { tmpdir } from 'os';
-import { join, resolve } from 'path';
+import { join, relative, resolve, sep } from 'path';
 import { describeExit, git } from '../lib/child.js';
 import { MARKER_LINE } from '../lib/conflict-marker.js';
 import { LOCK_DIR } from '../lib/lock.js';
@@ -175,18 +192,71 @@ export function mergeFile(path, old, shop, next) {
 }
 
 /**
- * The bytes of the backlog's file at `path`, or undefined when there is none. A path that is not a
- * regular file, or that leads through a symlink, is an error.
+ * The bytes of the backlog's file at `path`, undefined when there is none (also when a directory of
+ * its path is a file), or null when it is a directory. Any other path that is not a regular file, or
+ * that leads through a symlink, is an error.
  * @param {string} real  the real path of the backlog
  * @param {string} path  a backlog path
- * @returns {Buffer|undefined}
+ * @returns {Buffer|null|undefined}
  */
 function readShop(real, path) {
   const full = join(real, path);
-  const stat = lstatSync(full, { throwIfNoEntry: false });
+  let stat;
+  try {
+    stat = lstatSync(full, { throwIfNoEntry: false });
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOTDIR') return undefined;
+    throw error;
+  }
   if (stat === undefined) return undefined;
+  if (stat.isDirectory() && realpathSync(full) === full) return null;
   if (!stat.isFile() || realpathSync(full) !== full) throw new Error(`${path} is not a regular file in ${real}`);
   return readFileSync(full);
+}
+
+/**
+ * Throw when a file that the run writes (`plans` with bytes) cannot take its path after the run
+ * deleted its files (`plans` with null bytes): a directory of the path is a file that stays, or the
+ * path is a directory that holds a file that stays. This happens when the new seed turns a file of
+ * the old seed into a directory, or the reverse, and the shop edited the file in the way or has a
+ * file of its own there. The error names both paths.
+ * @param {string} real  the real path of the backlog
+ * @param {({ path: string } & Plan)[]} plans
+ */
+function requireRoom(real, plans) {
+  const deleted = new Set(plans.filter(({ bytes }) => bytes === null).map(({ path }) => path));
+  const blocked = (/** @type {string} */ path, /** @type {string} */ by) =>
+    new Error(`the new seed has ${path}, and ${by} in ${real} is in the way: move ${by}, then run ${PROG} again`);
+  for (const { path, bytes } of plans) {
+    if (!(bytes instanceof Buffer)) continue;
+    let parents = true;
+    for (let at = path.indexOf('/'); parents && at !== -1; at = path.indexOf('/', at + 1)) {
+      const dir = path.slice(0, at);
+      const stat = lstatSync(join(real, dir), { throwIfNoEntry: false });
+      if (stat?.isDirectory()) continue;
+      if (stat !== undefined && !deleted.has(dir)) throw blocked(path, dir);
+      parents = false;
+    }
+    if (parents && lstatSync(join(real, path), { throwIfNoEntry: false })?.isDirectory()) {
+      for (const entry of readdirSync(join(real, path), { recursive: true, withFileTypes: true })) {
+        const inner = relative(real, join(entry.parentPath, entry.name)).split(sep).join('/');
+        if (!entry.isDirectory() && !deleted.has(inner)) throw blocked(path, inner);
+      }
+    }
+  }
+}
+
+/**
+ * Remove the directory at `path` in the backlog `real`, and every directory under it, deepest
+ * first, when there is one. `requireRoom` and the deletes of the run left it with no file.
+ * @param {string} real
+ * @param {string} path
+ */
+function clearDirectory(real, path) {
+  const full = join(real, path);
+  if (!lstatSync(full, { throwIfNoEntry: false })?.isDirectory()) return;
+  const dirs = readdirSync(full, { recursive: true, withFileTypes: true }).map((e) => join(e.parentPath, e.name));
+  for (const dir of [...dirs.sort().reverse(), full]) rmdirSync(dir);
 }
 
 /**
@@ -219,10 +289,15 @@ export async function reseed(argv, { registry, manifest }) {
       const unfinished = existsSync(join(real, PENDING));
       /** @type {({ path: string } & Plan)[]} */
       const plans = [];
-      for (const [path, seedPath] of backlogPaths(new Set([...old.keys(), ...next.keys()]))) {
+      const pairs = backlogPaths(new Set([...old.keys(), ...next.keys()]));
+      for (const [path, seedPath] of pairs) {
         const shop = readShop(real, path);
         const [before, after] = [old.get(seedPath), next.get(seedPath)];
-        const plan = planFile(before, shop, after, unfinished);
+        const plan = planFile(before, shop ?? undefined, after, unfinished);
+        // A directory may be at the path of a file only when a seed has a file under it.
+        if (shop === null && !pairs.some(([other]) => other.startsWith(`${path}/`))) {
+          throw new Error(`${path} is not a regular file in ${real}`);
+        }
         if (plan === undefined) continue;
         if (plan !== 'merge') plans.push({ path, ...plan });
         else {
@@ -230,13 +305,16 @@ export async function reseed(argv, { registry, manifest }) {
           if (!merged.bytes?.equals(/** @type {Buffer} */ (shop))) plans.push({ path, ...merged });
         }
       }
+      requireRoom(real, plans);
       for (const { path, result, message } of plans) {
         process.stdout.write(`${JSON.stringify({ path, result, ...(message === undefined ? {} : { message }) })}\n`);
       }
       writeInside(dir, PENDING, '');
+      for (const { path, bytes } of plans) if (bytes === null) unlinkSync(join(real, path));
       for (const { path, bytes } of plans) {
-        if (bytes === null) unlinkSync(join(real, path));
-        else if (bytes !== undefined) writeInside(dir, path, bytes);
+        if (!(bytes instanceof Buffer)) continue;
+        clearDirectory(real, path);
+        writeInside(dir, path, bytes);
       }
       writeSeedBase(dir, next, { seed: record.seed, commit });
       unlinkSync(join(real, PENDING));
