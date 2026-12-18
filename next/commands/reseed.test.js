@@ -149,6 +149,22 @@ const CASES = [
     after: conflict('own\n', '', 'seed\n'),
   },
   {
+    name: 'a file new in the seed where the shop has its own empty file is a conflict',
+    shop: '',
+    next: 'seed\n',
+    records: [{ path: 'f.md', result: 'conflict', message: MARKERS }],
+    code: 1,
+    after: conflict('', '', 'seed\n'),
+  },
+  {
+    name: 'an empty file new in the seed where the shop has its own file is a conflict',
+    shop: 'own\n',
+    next: '',
+    records: [{ path: 'f.md', result: 'conflict', message: MARKERS }],
+    code: 1,
+    after: conflict('own\n', '', ''),
+  },
+  {
     name: 'a file that the seed dropped and the shop did not edit is deleted',
     old: 'a\n',
     records: [{ path: 'f.md', result: 'deleted' }],
@@ -335,6 +351,17 @@ test('mergeFile merges cleanly, leaves labelled markers on a conflict, takes an 
     message: MARKERS,
     bytes: buf(conflict('own\n', '', 'seed\n')),
   });
+  // With no old file, an empty side is a side of its own, also without a final line break.
+  for (const [shop, next] of [
+    ['', 'seed\n'],
+    ['own', ''],
+  ]) {
+    assert.deepEqual(mergeFile('f.md', undefined, buf(shop), buf(next)), {
+      result: 'conflict',
+      message: MARKERS,
+      bytes: buf(conflict(shop === '' ? '' : `${shop}\n`, '', next)),
+    });
+  }
   assert.throws(() => mergeFile('f.bin', buf('a\0b'), buf('a\0c'), buf('a\0d')), {
     message: /^cannot merge f\.bin: .*Cannot merge binary files/,
   });

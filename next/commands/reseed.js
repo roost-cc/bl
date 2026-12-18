@@ -164,6 +164,10 @@ export function planFile(old, shop, next, unfinished = false) {
  * merge (exit 0) is `merged`. A merge with conflicts (exit 1 to 127) is a `conflict` whose bytes
  * have the markers, labelled `shop`, `old seed` and `new seed`. A git that cannot start, or that
  * exits over 127 (a binary file), is an error that names `path`.
+ *
+ * With no old file, git reads an empty side as a side that did not change, and takes the other
+ * side. So a file new in the seed that differs from the shop's file, where one of the two is empty,
+ * is a conflict without git (`emptySideConflict`), as a difference of two text files is.
  * @param {string} path  the backlog path, which an error names
  * @param {Buffer|undefined} old
  * @param {Buffer} shop
@@ -171,6 +175,9 @@ export function planFile(old, shop, next, unfinished = false) {
  * @returns {Plan}
  */
 export function mergeFile(path, old, shop, next) {
+  if (old === undefined && (shop.length === 0 || next.length === 0) && !shop.includes(0) && !next.includes(0)) {
+    return { result: 'conflict', message: MARKERS, bytes: emptySideConflict(shop, next) };
+  }
   const tmp = mkdtempSync(join(tmpdir(), `${PROG}-`));
   try {
     const sides = /** @type {const} */ ([
@@ -191,6 +198,27 @@ export function mergeFile(path, old, shop, next) {
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+/**
+ * The conflict of two different text files over no old file, one of them empty, as
+ * `git merge-file --diff3` writes the conflict of two non-empty ones: the shop's lines, an empty
+ * old seed and the new seed's lines, each side ended by a line break, between the labelled markers.
+ * @param {Buffer} shop
+ * @param {Buffer} next
+ * @returns {Buffer}
+ */
+function emptySideConflict(shop, next) {
+  const side = (/** @type {Buffer} */ bytes) =>
+    bytes.length === 0 || bytes.at(-1) === 0x0a ? bytes : Buffer.concat([bytes, Buffer.from('\n')]);
+  const [ours, base, theirs] = LABELS;
+  return Buffer.concat([
+    Buffer.from(`<<<<<<< ${ours}\n`),
+    side(shop),
+    Buffer.from(`||||||| ${base}\n=======\n`),
+    side(next),
+    Buffer.from(`>>>>>>> ${theirs}\n`),
+  ]);
 }
 
 /**
