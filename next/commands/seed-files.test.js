@@ -1,11 +1,12 @@
 /**
  * `commands/seed-files.js` (F-226, contract 5) without a run of `bl-init`: the path rule of the
- * ignore file, the schemas, `readUrl`, the bundled seeds of `next/seed/`, and `writeSeedBase`.
+ * ignore file, the schemas, `readUrl`, the bundled seeds of `next/seed/`, `writeSeedBase` and
+ * `readSeedBase`.
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
+import { mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { parse } from 'yaml';
@@ -15,6 +16,7 @@ import { modeOf, serve, tree, writtenBy } from '../test/helpers/seed-fixture.js'
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
   backlogPath,
+  readSeedBase,
   readUrl,
   SEED_BASE,
   SEED_BASE_SCHEMA,
@@ -108,6 +110,32 @@ test('writeSeedBase writes each file with mode 0444, replaces an older .seed-bas
   assert.deepEqual(readdirSync(seedBase).sort(), ['a', 'c', 'gitignore', 'seed.yaml']);
   for (const [path] of tree(seedBase)) assert.equal(modeOf(join(seedBase, path)), 0o444, path);
   assert.deepEqual(written, ['a', 'd', 'gitignore', 'seed.yaml']);
+});
+
+test('readSeedBase gives the checked seed.yaml and every other file of .seed-base/ that writeSeedBase wrote', async () => {
+  const dir = mkTempDir('bl-seed-base-');
+  const files = asFiles({ gitignore: '.bl/\n', 'config/a/b.md': 'b\n', 'seed.yaml.md': 's\n' });
+  writeSeedBase(dir, files, { seed: 'roost', commit: 'abc' });
+  const read = await readSeedBase(dir);
+  assert.deepEqual(read.record, { seed: 'roost', commit: 'abc' });
+  assert.deepEqual(read.files, files);
+});
+
+test('readSeedBase fails on a missing seed.yaml, a faulty one, and an entry that is not a regular file', async () => {
+  const dir = mkTempDir('bl-seed-base-');
+  await assert.rejects(readSeedBase(dir), { message: `${dir} has no .seed-base/seed.yaml: run bl-init first` });
+  writeSeedBase(dir, asFiles({ a: 'a\n' }), { seed: 'roost' });
+  const record = join(dir, SEED_BASE, 'seed.yaml');
+  unlinkSync(record);
+  writeFileSync(record, 'seed: roost\nextra: 1\n');
+  await assert.rejects(readSeedBase(dir), { message: /seed\.yaml: .*extra/ });
+  unlinkSync(record);
+  writeFileSync(record, 'seed: [\n');
+  await assert.rejects(readSeedBase(dir), { message: /seed\.yaml: / });
+  unlinkSync(record);
+  writeFileSync(record, 'seed: roost\n');
+  symlinkSync('a', join(dir, SEED_BASE, 'link'));
+  await assert.rejects(readSeedBase(dir), { message: `.seed-base/link in ${dir} is not a regular file` });
 });
 
 test('writeSeedBase records the commit when it is given, and makes no file outside .seed-base/ but .bl/tmp', () => {

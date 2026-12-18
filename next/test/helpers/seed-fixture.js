@@ -1,13 +1,16 @@
 /**
- * Fixture seeds for the tests of `commands/seed-files.js` and `commands/init.js`: a seed directory
- * on the disk, a local HTTP server over a seed root, the files of a directory tree, the mode of a
- * file, and the names of the files that a call writes.
+ * Fixture seeds for the tests of `commands/seed-files.js`, `commands/init.js` and
+ * `commands/reseed.js`: a seed directory on the disk, a local HTTP server over a seed root, the
+ * files of a directory tree, the mode of a file, a run of a program with its output captured, and
+ * the names of the files that a call writes.
  */
 
+import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { createServer } from 'http';
 import { basename, dirname, join, relative } from 'path';
 import { stringify } from 'yaml';
+import { checkValue } from '../../config/check.js';
 import { _hooks } from '../../lib/atomic-write.js';
 
 /**
@@ -77,6 +80,44 @@ export function tree(dir, skip = []) {
  * @param {string} path
  */
 export const modeOf = (path) => statSync(path).mode & 0o7777;
+
+/**
+ * Run the program `fn` (`init` or `reseed`) in this process and give its exit code, its stderr and
+ * stdout's JSON lines, each checked against `schema`. The program writes strings; while it awaits a
+ * read, the test runner writes its own report to stdout as bytes, and those pass through.
+ * @param {() => Promise<number>} fn
+ * @param {Record<string, unknown>} schema  the JSON Schema of one line of the program's output
+ * @returns {Promise<{ code: number, stderr: string, records: any[] }>}
+ */
+export async function runProgram(fn, schema) {
+  /** @type {string[]} */
+  const out = [];
+  /** @type {string[]} */
+  const err = [];
+  const { write: stdout } = process.stdout;
+  const { write: stderr } = process.stderr;
+  /** A write that keeps a string in `into` and passes anything else to `write`. */
+  const capture =
+    (/** @type {string[]} */ into, /** @type {Function} */ write, /** @type {NodeJS.WriteStream} */ stream) =>
+    (/** @type {unknown} */ chunk, /** @type {unknown[]} */ ...rest) =>
+      typeof chunk === 'string' ? into.push(chunk) > 0 : write.call(stream, chunk, ...rest);
+  process.stdout.write = /** @type {any} */ (capture(out, stdout, process.stdout));
+  process.stderr.write = /** @type {any} */ (capture(err, stderr, process.stderr));
+  let code;
+  try {
+    code = await fn();
+  } finally {
+    process.stdout.write = stdout;
+    process.stderr.write = stderr;
+  }
+  const records = out
+    .join('')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  for (const record of records) assert.deepEqual(checkValue(schema, record), [], JSON.stringify(record));
+  return { code, stderr: err.join(''), records };
+}
 
 /**
  * Run `fn`, and give what it returns and the base name of each file that `atomicWriteFile` renames

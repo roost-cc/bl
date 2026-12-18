@@ -28,8 +28,9 @@
  *    backlog. Node has no call that opens a path relative to an open directory.
  * 5. `.seed-base/` (F-226, contracts 2 and 3) holds every file of the seed chain under its seed
  *    path, with mode 0444, and `seed.yaml` (`SEED_BASE_SCHEMA`), which `writeSeedBase` writes last:
- *    its presence means that `.seed-base/` is complete. A command that checks `.seed-base/` and
- *    then writes the backlog holds `withSeedBaseLock` from the check to the write of `seed.yaml`.
+ *    its presence means that `.seed-base/` is complete, and `readSeedBase` reads it back. A command
+ *    that checks `.seed-base/` and then writes the backlog holds `withSeedBaseLock` from the check
+ *    to the write of `seed.yaml`.
  */
 
 import {
@@ -47,8 +48,8 @@ import {
   statSync,
   unlinkSync,
 } from 'fs';
-import { basename, dirname, join, sep } from 'path';
-import { fileURLToPath } from 'url';
+import { basename, dirname, join, relative, sep } from 'path';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { parse, stringify } from 'yaml';
 import { checkValue, lineOf } from '../config/check.js';
 import { SEED_BASE } from '../config/files.js';
@@ -402,17 +403,60 @@ export function hasSeedBase(dir) {
 }
 
 /**
+ * Throw when `dir` has no `.seed-base/seed.yaml` (`hasSeedBase`): no seed was applied there whole.
+ * @param {string} dir
+ */
+export function requireSeedBase(dir) {
+  if (!hasSeedBase(dir)) throw new Error(`${dir} has no ${SEED_BASE}/${SEED_FILE}: run bl-init first`);
+}
+
+/**
+ * The commit of the bl whose `package.json` is at `manifest`: its `gitHead`, which `npm run
+ * reinstall` writes (F-226, contract 1), or undefined for a bl that runs from a checkout.
+ * @param {URL|string} manifest
+ * @returns {string|undefined}
+ */
+export function blCommit(manifest) {
+  return JSON.parse(readFileSync(new URL(manifest), 'utf8')).gitHead;
+}
+
+/**
  * Run `fn` under the lock of `<dir>/.seed-base/` (`withFileLock`), so two commands that check
  * `.seed-base/seed.yaml` and then write the backlog never interleave. The lock file is in
  * `<dir>/.bl/lock/`, which it makes inside `dir` (`enter`).
  * @template T
  * @param {string} dir
- * @param {() => T} fn
+ * @param {() => T | Promise<T>} fn
  * @returns {Promise<T>}
  */
 export async function withSeedBaseLock(dir, fn) {
   const lock = inside(dir, LOCK_DIR, (real) => join(real, LOCK_DIR, SEED_BASE_LOCK));
   return await withFileLock(lock, `the seed applied to ${dir}`, fn);
+}
+
+/**
+ * The seed that `<dir>/.seed-base/` holds (F-226, contracts 2 and 3): its `seed.yaml`, checked
+ * against `SEED_BASE_SCHEMA`, and every other file under its seed path. No `seed.yaml`, a faulty
+ * one, a `.seed-base` that is a symlink, and an entry that is not a regular file or a directory
+ * are each an error. Each file must resolve inside `.seed-base/` (`readUrl`).
+ * @param {string} dir
+ * @returns {Promise<{ record: { seed: string, commit?: string }, files: Map<string, Buffer> }>}
+ */
+export async function readSeedBase(dir) {
+  requireSeedBase(dir);
+  const root = realpathSync(join(dir, SEED_BASE));
+  if (root !== join(realpathSync(dir), SEED_BASE)) throw new Error(`${SEED_BASE} in ${dir} leads to ${root}`);
+  const url = (/** @type {string} */ path) => pathToFileURL(join(root, path));
+  const record = await readChecked(url(SEED_FILE), SEED_BASE_SCHEMA, root);
+  /** @type {Map<string, Buffer>} */
+  const files = new Map();
+  for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    const path = relative(root, join(entry.parentPath, entry.name)).split(sep).join('/');
+    if (entry.isDirectory() || path === SEED_FILE) continue;
+    if (!entry.isFile()) throw new Error(`${SEED_BASE}/${path} in ${dir} is not a regular file`);
+    files.set(path, await readUrl(url(path), root));
+  }
+  return { record, files };
 }
 
 /**

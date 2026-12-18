@@ -36,11 +36,12 @@
  * and exit 1.
  */
 
-import { mkdirSync, readFileSync } from 'fs';
+import { mkdirSync } from 'fs';
 import { resolve } from 'path';
 import { gitTry } from '../lib/child.js';
 import {
   backlogPath,
+  blCommit,
   hasSeedBase,
   namedSeed,
   readChecked,
@@ -99,8 +100,7 @@ export async function init(argv, { registry, manifest }) {
       return true;
     };
     if (applied()) return 1;
-    /** @type {{ gitHead?: string }} */
-    const { gitHead } = JSON.parse(readFileSync(new URL(manifest), 'utf8'));
+    const gitHead = blCommit(manifest);
     const files = await readSeed(url);
     mkdirSync(dir, { recursive: true });
     const refused = await withSeedBaseLock(dir, () => {

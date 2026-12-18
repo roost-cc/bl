@@ -25,7 +25,7 @@ import { parse } from 'yaml';
 import { checkValue } from '../config/check.js';
 import { _hooks } from '../lib/atomic-write.js';
 import { initRepo } from '../test/helpers/git.js';
-import { modeOf, serve, tree as treeOf, writeSeed, writtenBy } from '../test/helpers/seed-fixture.js';
+import { modeOf, runProgram, serve, tree as treeOf, writeSeed, writtenBy } from '../test/helpers/seed-fixture.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { INIT_RECORD_SCHEMA, init } from './init.js';
@@ -75,41 +75,14 @@ function setup() {
 const tree = (/** @type {string} */ dir) => treeOf(dir, ['.bl', SEED_BASE]);
 
 /**
- * Run `init(argv)` in this process and give its exit code, its stderr and stdout's records, each
- * line checked against `INIT_RECORD_SCHEMA`. `init` writes strings; while it awaits a read, the
- * test runner writes its own report to stdout as bytes, and those pass through.
+ * Run `init(argv)` in this process (`runProgram`).
  * @param {string[]} argv
  * @param {URL} registry
  * @param {URL} [manifest]  bl's `package.json`: by default `checkout.json` beside the registry's
  *   seed root
  */
-async function run(argv, registry, manifest = new URL('../checkout.json', registry)) {
-  const out = [];
-  const err = [];
-  const { write: stdout } = process.stdout;
-  const { write: stderr } = process.stderr;
-  /** A write that keeps a string in `into` and passes anything else to `write`. */
-  const capture =
-    (into, write, stream) =>
-    (chunk, ...rest) =>
-      typeof chunk === 'string' ? into.push(chunk) > 0 : write.call(stream, chunk, ...rest);
-  process.stdout.write = capture(out, stdout, process.stdout);
-  process.stderr.write = capture(err, stderr, process.stderr);
-  let code;
-  try {
-    code = await init(argv, { registry, manifest });
-  } finally {
-    process.stdout.write = stdout;
-    process.stderr.write = stderr;
-  }
-  const records = out
-    .join('')
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-  for (const record of records) assert.deepEqual(checkValue(INIT_RECORD_SCHEMA, record), [], JSON.stringify(record));
-  return { code, stderr: err.join(''), records };
-}
+const run = (argv, registry, manifest = new URL('../checkout.json', registry)) =>
+  runProgram(() => init(argv, { registry, manifest }), INIT_RECORD_SCHEMA);
 
 const WARNING = (dir) =>
   `bl-init: ${dir} is not in a git repository; bl commits every backlog change, so run git init there\n`;
