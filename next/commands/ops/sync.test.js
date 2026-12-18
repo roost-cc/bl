@@ -129,6 +129,26 @@ test('bl-next sync --commit formats the changed Markdown, commits only the named
   assert.deepEqual(pushes(), ['free'], 'one push, with the backlog lock free');
 });
 
+test('bl-next sync --commit returns before its push ends, and bl-push then pushes the commit (F-227 L3)', async () => {
+  const { ctx, ids, origin } = await backlog();
+  const before = head(origin, 'main');
+  // origin's pre-receive hook waits until the test lets it go on.
+  const go = join(mkTempDir('sync-hook-'), 'go');
+  writeFileSync(
+    join(origin, 'hooks', 'pre-receive'),
+    `#!/bin/sh\nwhile [ ! -e ${JSON.stringify(go)} ]; do sleep 0.05; done\n`,
+    {
+      mode: 0o755,
+    },
+  );
+  edit(ctx, documentOf(ctx, ids[0]));
+  const { result } = await run(ctx, 'sync', '--commit', '-m', 'm', '--item', ids[0]);
+  assert.equal(result.commit, head(ctx.backlogDir));
+  assert.equal(head(origin, 'main'), before, 'the push has not ended');
+  writeFileSync(go, '');
+  assert.equal(await pushedToOrigin(ctx.backlogDir), result.commit);
+});
+
 test('the commit carries Bl-Flow and Bl-Step for each item whose run state is active or waiting at a box', async () => {
   const { ctx, ids } = await backlog({
     states: [
