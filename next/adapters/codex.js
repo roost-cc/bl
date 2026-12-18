@@ -123,6 +123,16 @@ const APPROVAL_FLAGS = Object.freeze({
 });
 
 /**
+ * The sandbox and approval options of a headless session (S-2144). A headless session has no
+ * human to ask, so `bl` sets codex's `approval_policy` to `never`: codex runs each command in the
+ * sandbox and gives a failure back to the model. Without the option, `codex exec` uses
+ * `on-request` since codex-cli 0.178.0. It then saves that value in the thread, and each session,
+ * new or resumed, warns that it rejects every approval request. `codex exec` has no flag for
+ * `approval_policy`, so it goes as `-c`, whose value codex reads as TOML.
+ */
+const HEADLESS_FLAGS = Object.freeze([...SANDBOX, '-c', 'approval_policy="never"']);
+
+/**
  * The command line of a session of `run` (carried from `buildCodexArgs`):
  * `-C <cwd>`; `-m <model>` and `-c model_reasoning_effort=<level>` when the
  * run has them; one `--add-dir` for each write directory but `cwd` and for
@@ -130,7 +140,8 @@ const APPROVAL_FLAGS = Object.freeze({
  * workspace-write`. Headless, `exec` comes first, because codex takes only
  * `-c` from before the subcommand, and `--skip-git-repo-check --json` follow
  * the options. A headless session keeps `--sandbox workspace-write`, whatever
- * the profile says. Interactive, the flags of the profile's
+ * the profile says, and `-c approval_policy="never"` follows it
+ * (`HEADLESS_FLAGS`): it has no human to ask. Interactive, the flags of the profile's
  * `interactive_tool_approval` (`APPROVAL_FLAGS`) replace `--sandbox
  * workspace-write`; without one, codex's own settings decide when it asks. An
  * interactive resume starts with `resume`. The session id (with `resume` when
@@ -147,8 +158,9 @@ export function codexArgs(run) {
   if (run.effort != null) options.push('-c', `model_reasoning_effort=${run.effort}`);
   for (const dir of write) if (dir !== run.cwd) options.push('--add-dir', dir);
   for (const dir of codexGitDirs(write)) options.push('--add-dir', dir);
-  const approval = headless ? undefined : run.profile.interactive_tool_approval;
-  options.push(...(approval === undefined ? SANDBOX : APPROVAL_FLAGS[approval]));
+  const approval = run.profile.interactive_tool_approval;
+  if (headless) options.push(...HEADLESS_FLAGS);
+  else options.push(...(approval === undefined ? SANDBOX : APPROVAL_FLAGS[approval]));
   const id = run.session === null ? [] : [run.session];
   if (headless) {
     return {
