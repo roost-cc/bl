@@ -146,16 +146,21 @@ export function catFile(ctx, names) {
 
 /**
  * The stdout of `git …args` in the backlog, as text, or as a `Buffer` when
- * `input` is given as its stdin (a reply's size is in bytes). A child that
- * fails is an error that names `git <subcommand>`.
+ * `input` is given as its stdin (a reply's size is in bytes). `env`, when
+ * given, is the child's environment. A child that fails is an error that
+ * names `git <subcommand>`.
  * @param {StoreContext} ctx
  * @param {string[]} args
  * @param {string} [input]
+ * @param {NodeJS.ProcessEnv} [env]
  * @returns {string | Buffer}
  */
-export function gitOutput(ctx, args, input) {
+export function gitOutput(ctx, args, input, env) {
   const what = `git ${args[0]}`;
-  const opts = input === undefined ? {} : { input, stdio: ['pipe', 'pipe', 'pipe'], encoding: 'buffer' };
+  const opts = {
+    ...(input !== undefined && { input, stdio: ['pipe', 'pipe', 'pipe'], encoding: 'buffer' }),
+    ...(env !== undefined && { env }),
+  };
   const r = git(ctx.backlogDir, args, /** @type {import('../lib/child.js').ChildOptions} */ (opts));
   if (r.error || r.status !== 0) throw new Error(`${what}: ${describeExit(r, what)}`);
   return r.stdout;

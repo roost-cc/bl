@@ -395,6 +395,43 @@ test('a commit with Bl-Item, Bl-Flow and Bl-Step gives items, flow and step; a p
   );
 });
 
+test("the git settings of the repository do not change a commit's subject or trailers, from the commit cache or from git (F-229 Decision 16)", async () => {
+  // Each setting changes what a plain `git log` prints for a subject or a trailer.
+  const settings = {
+    'trailer.separators': '',
+    'i18n.logOutputEncoding': 'ISO-8859-1',
+    'core.commentString': 'Bl',
+    'trailer.bl-step.key': 'Other',
+    'color.ui': 'always',
+    'diff.relative': 'true',
+    'log.showRoot': 'false',
+  };
+  for (const [key, value] of Object.entries(settings)) {
+    const ctx = engineBacklog();
+    await draftStory(ctx, '2026-03-01T00:00:01Z');
+    await at('2026-03-01T00:00:02Z', () =>
+      storeWrite(ctx, { message: 'refine: café', trailers: [`Bl-Step: ${BOX}`] }, (w) =>
+        w.state('S-1', { status: 'in_review', run: 'idle' }),
+      ),
+    );
+    const [item] = items(ctx, ['S-1']);
+    const read = () =>
+      itemCommits(ctx, [item])
+        .get('S-1')
+        ?.map(({ subject, items: ids, step }) => ({ subject, items: ids, step }));
+    const want = [
+      { subject: 'chore: items', items: ['S-1'], step: undefined },
+      { subject: 'refine: café', items: ['S-1'], step: BOX },
+    ];
+    // The cache is filled before the setting, and built again after it.
+    assert.deepEqual(read(), want, key);
+    git(ctx.backlogDir, 'config', key, value);
+    assert.deepEqual(read(), want, `${key}: from the commit cache`);
+    rmSync(cacheFile(ctx));
+    assert.deepEqual(read(), want, `${key}: from git`);
+  }
+});
+
 test('a legacy commit from before state.json gives no status; the later commits give theirs', async () => {
   const ctx = engineBacklog();
   const dir = join(ctx.backlogDir, 'stories', 'S1-legacy');

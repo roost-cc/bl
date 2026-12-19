@@ -124,6 +124,43 @@ const FIELDS = [
 const FORMAT = `--format=%x00${FIELDS.join('%x00')}`;
 
 /**
+ * The options of every `git log` of the history reader that fix how it prints a commit, whatever
+ * the settings of the person who runs it (F-229 Decision 16): the subject in UTF-8, whatever
+ * `i18n.logOutputEncoding` says; no signature (`log.showSignature`) or color (`color.ui`) in the
+ * output; the files of a root commit (`log.showRoot`); and every path from the backlog's root
+ * (`diff.relative`).
+ */
+const LOG_OPTIONS = ['--encoding=UTF-8', '--no-show-signature', '--no-color', '--root', '--no-relative'];
+
+/**
+ * The settings of every `git log` of the history reader that fix how it reads a trailer, each set
+ * to git's own default (F-229 Decision 16), so that the same commit gives the same trailers with
+ * every setting: `trailer.separators`; the comment character, whose lines are no trailers
+ * (`core.commentChar`, which git reads after `core.commentString`); and the key of each trailer
+ * that the reader reads, which `trailer.<key>.key` would rename. They go in the child's
+ * environment (`GIT_CONFIG_COUNT`), after the settings that it holds, which git reads after
+ * every configuration file. A setting of another trailer whose name or key begins with the key
+ * of one of these trailers can still rename it: git has no way to unset it.
+ */
+const LOG_SETTINGS = Object.freeze([
+  ['trailer.separators', ':'],
+  ['core.commentChar', '#'],
+  ...TRAILERS.map(({ key }) => [`trailer.${key}.key`, key]),
+]);
+
+/** The environment of a `git log` of the history reader: this process's, with `LOG_SETTINGS` after its own settings. */
+function logEnv() {
+  const first = Number(process.env.GIT_CONFIG_COUNT ?? 0);
+  /** @type {NodeJS.ProcessEnv} */
+  const env = { ...process.env, GIT_CONFIG_COUNT: String(first + LOG_SETTINGS.length) };
+  LOG_SETTINGS.forEach(([key, value], i) => {
+    env[`GIT_CONFIG_KEY_${first + i}`] = key;
+    env[`GIT_CONFIG_VALUE_${first + i}`] = value;
+  });
+  return env;
+}
+
+/**
  * Each item's log entries, in file order (`readJsonl`).
  * @param {StoreContext} ctx
  * @param {Item[]} items
@@ -356,7 +393,12 @@ const isAncestor = (/** @type {StoreContext} */ ctx, /** @type {string} */ ances
 function logCommits(ctx, range) {
   const itemDirs = itemDirsOf(ctx);
   const fields = String(
-    gitOutput(ctx, ['log', '--reverse', '-z', '--name-only', '--no-renames', FORMAT, range, '--']),
+    gitOutput(
+      ctx,
+      ['log', ...LOG_OPTIONS, '--reverse', '-z', '--name-only', '--no-renames', FORMAT, range, '--'],
+      undefined,
+      logEnv(),
+    ),
   ).split('\0');
   /** @type {import('./commit-cache.js').Fresh[]} */
   const fresh = [];
