@@ -59,22 +59,43 @@ import { atOf } from './write.js';
  * may hold them in an older shape. The commit cache keeps what this gives, so
  * a change here MUST raise `VERSION` in `commit-cache.js` (F-229, Decision 13).
  */
-const COMMITTED_STATE = Object.freeze({
+export const COMMITTED_STATE = Object.freeze({
   type: 'object',
   required: ['status'],
   properties: { status: { $ref: 'state.schema.json#/properties/status' } },
 });
 
 /**
- * Each trailer field of a commit entry and its trailer key (history.md, "Commit trailers").
- * The commit cache keeps what this gives, so a change here MUST raise `VERSION` in
- * `commit-cache.js` (F-229, Decision 13).
+ * Each trailer field of a commit entry, its trailer key (history.md, "Commit trailers"), and
+ * `list` for a field that holds each value of the trailer. The commit cache keeps what this gives,
+ * so a change here MUST raise `VERSION` in `commit-cache.js` (F-229, Decision 13).
  */
 const TRAILERS = Object.freeze([
-  ['items', TRAILER.item],
-  ['flow', TRAILER.flow],
-  ['step', TRAILER.step],
+  { field: 'items', key: TRAILER.item, list: true },
+  { field: 'flow', key: TRAILER.flow, list: false },
+  { field: 'step', key: TRAILER.step, list: false },
 ]);
+
+/**
+ * The schema of a commit entry as `logCommits` makes it: a `Commit` without its `status` and
+ * `fault`. The commit cache checks each entry that it gives back against it (`commit-cache.js`).
+ */
+export const COMMIT_ENTRY = Object.freeze({
+  type: 'object',
+  required: ['sha', 'at', 'subject'],
+  additionalProperties: false,
+  properties: {
+    sha: { type: 'string' },
+    at: { type: 'string' },
+    subject: { type: 'string' },
+    ...Object.fromEntries(
+      TRAILERS.map(({ field, list }) => [
+        field,
+        list ? { type: 'array', items: { type: 'string' } } : { type: 'string' },
+      ]),
+    ),
+  },
+});
 
 /**
  * `git log -z`'s format. A NUL separates every field, and no field holds one:
@@ -92,7 +113,7 @@ const FIELDS = [
   '%P',
   '%cI',
   '%s',
-  ...TRAILERS.map(([, key]) => `%(trailers:key=${key},valueonly,unfold,separator=%x0a)`),
+  ...TRAILERS.map(({ key }) => `%(trailers:key=${key},valueonly,unfold,separator=%x0a)`),
 ];
 const FORMAT = `--format=%x00${FIELDS.join('%x00')}`;
 
@@ -332,8 +353,8 @@ function logCommits(ctx, range) {
     }
     /** @type {Commit} */
     const commit = { sha, at: atOf(new Date(time)), subject };
-    TRAILERS.forEach(([field], k) => {
-      if (values[k] !== '') commit[field] = field === 'items' ? values[k].split('\n') : values[k];
+    TRAILERS.forEach(({ field, list }, k) => {
+      if (values[k] !== '') commit[field] = list ? values[k].split('\n') : values[k];
     });
     const dirs = new Set(names.flatMap(itemDirs));
     if (dirs.size > 0) fresh.push({ commit, owners: [...dirs].map((path) => ({ path })) });

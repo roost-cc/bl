@@ -44,6 +44,8 @@ import { lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { checkValue } from '../config/check.js';
+// `history.js` imports this module too: its definitions are read only inside the functions here.
+import { COMMIT_ENTRY, COMMITTED_STATE } from './history.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -58,7 +60,7 @@ export const CACHE_FILE = join('.bl', 'commits.sqlite');
 
 /**
  * The version of everything that the cache holds: `SCHEMA`, the fields of a
- * commit entry (`Commit` and `TRAILERS` in `history.js`) and how a status is
+ * commit entry (`COMMIT_ENTRY` and `TRAILERS` in `history.js`) and how a status is
  * read (`COMMITTED_STATE` there). A change of any of them MUST raise it
  * (F-229, Decision 13): the rows that an older bl wrote are then discarded.
  */
@@ -90,26 +92,6 @@ const SCHEMA = `
  * that it no longer makes here.
  */
 const TABLES = Object.freeze(['item_commits', 'commits', 'kept']);
-
-/**
- * The schema of a commit as `readCache` gives it: `Commit` in `history.js`. A row that does not
- * parse or does not match it is damaged, and the cache gives no commit (`readCache`).
- */
-const COMMIT = Object.freeze({
-  type: 'object',
-  required: ['sha', 'at', 'subject'],
-  additionalProperties: false,
-  properties: {
-    sha: { type: 'string' },
-    at: { type: 'string' },
-    subject: { type: 'string' },
-    items: { type: 'array', items: { type: 'string' } },
-    flow: { type: 'string' },
-    step: { type: 'string' },
-    status: { type: 'string' },
-    fault: { type: 'string' },
-  },
-});
 
 /** SQLite's primary result codes that the cache acts on (https://sqlite.org/rescode.html). */
 const CORRUPT = 11;
@@ -311,26 +293,32 @@ export function readCache(ctx, paths) {
 }
 
 /**
- * The commit of a row of `item_commits` and its entry, or `null` for a damaged row: one whose JSON
- * does not parse or whose commit does not match `COMMIT`.
+ * The commit of a row of `item_commits` and its entry, or `null` for a damaged row. The history
+ * reader defines each part (`history.js`), and each column is checked on its own: `entry` by
+ * `COMMIT_ENTRY`, `status` by `COMMITTED_STATE`, and `fault`, the text of an error.
  * @param {unknown} entry
  * @param {unknown} status
  * @param {unknown} fault
  * @returns {Commit | null}
  */
 function commitOf(entry, status, fault) {
-  let commit;
-  try {
-    commit = {
-      ...JSON.parse(/** @type {string} */ (entry)),
-      ...(status !== null && { status: JSON.parse(/** @type {string} */ (status)) }),
-      ...(fault !== null && { fault: JSON.parse(/** @type {string} */ (fault)) }),
-    };
-  } catch {
-    return null;
-  }
-  // A spread of `null`, of an array or of a string gives no `sha`, or keys that `COMMIT` refuses.
-  return checkValue(COMMIT, commit).length === 0 ? commit : null;
+  /** Each column as JSON, or `undefined` when it does not parse. */
+  const parsed = [entry, status, fault].map((text) => {
+    try {
+      return text === null ? null : JSON.parse(/** @type {string} */ (text));
+    } catch {
+      return undefined;
+    }
+  });
+  const [commit, state, error] = parsed;
+  if (parsed.includes(undefined) || checkValue(COMMIT_ENTRY, commit).length > 0) return null;
+  if (state !== null && checkValue(COMMITTED_STATE, { status: state }).length > 0) return null;
+  if (error !== null && typeof error !== 'string') return null;
+  return {
+    ...commit,
+    ...(state !== null && { status: state }),
+    ...(error !== null && { fault: error }),
+  };
 }
 
 /**
