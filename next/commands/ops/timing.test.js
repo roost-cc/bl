@@ -14,7 +14,7 @@ import { VERSION } from '../../store/commit-cache.js';
 import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { cacheFile, raiseVersion } from '../../test/helpers/commit-cache.js';
-import { gitChildren, typeDirReads } from '../../test/helpers/dir-reads.js';
+import { gitChildren, reportChildren, typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile } from '../../test/helpers/git.js';
@@ -182,18 +182,10 @@ test('bl-next timing reads no dir of a type on disk and starts the same git chil
     assert.equal(records.length, made);
     assert.equal(records[made - 1].started, date, `${made} stories`);
     assert.deepEqual(dirReads(), [], `${made} stories`);
-    const view = [
-      ['rev-parse', true],
-      ['ls-tree', false],
-      ['cat-file', false],
-      // The git rev-parse of `historyMayChange`, before the history reader takes from the commit cache.
-      ['rev-parse', false],
-    ];
     // The commit cache is empty for the 4 stories, and behind HEAD for the 16.
-    const behind = made === 4 ? [] : [['merge-base', false]];
-    assert.deepEqual(children(), [...view, ...behind, ['log', false], ['cat-file', false]], `${made} stories`);
+    assert.deepEqual(children(), reportChildren(made === 4 ? 'empty' : 'behind'), `${made} stories`);
     assert.equal((await timing(ctx, ['--type', 'story'])).length, made);
-    assert.deepEqual(children(), [...view, ['cat-file', false]], `${made} stories, HEAD has not moved`);
+    assert.deepEqual(children(), reportChildren('held'), `${made} stories, HEAD has not moved`);
     assert.deepEqual(dirReads(), [], `${made} stories, HEAD has not moved`);
   }
 });

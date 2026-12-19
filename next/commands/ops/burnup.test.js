@@ -13,7 +13,7 @@ import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { cacheFile } from '../../test/helpers/commit-cache.js';
 import { itemStatusLines } from '../../test/helpers/config-fixture.js';
-import { gitChildren, typeDirReads } from '../../test/helpers/dir-reads.js';
+import { gitChildren, reportChildren, typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile, git } from '../../test/helpers/git.js';
@@ -241,15 +241,8 @@ test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only
   const ctx = await backlog();
   const children = gitChildren(t, ctx);
   const dirReads = typeDirReads(t, ctx);
-  const VIEW = [
-    ['rev-parse', true],
-    ['ls-tree', false],
-    ['cat-file', false],
-    // The git rev-parse of `historyMayChange`, before the history reader takes from the commit cache.
-    ['rev-parse', false],
-  ];
   assert.deepEqual(await burnup(ctx, STORIES), DAYS);
-  assert.deepEqual(children(), [...VIEW, ['log', false], ['cat-file', false]], '3 stories, an empty commit cache');
+  assert.deepEqual(children(), reportChildren('empty'), '3 stories, an empty commit cache');
   assert.deepEqual(dirReads(), [], '3 stories, an empty commit cache');
   await createItems(
     ctx,
@@ -259,14 +252,10 @@ test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only
   children();
   dirReads();
   await burnup(ctx, STORIES);
-  assert.deepEqual(
-    children(),
-    [...VIEW, ['merge-base', false], ['log', false], ['cat-file', false]],
-    '12 stories, after new commits',
-  );
+  assert.deepEqual(children(), reportChildren('behind'), '12 stories, after new commits');
   assert.deepEqual(dirReads(), [], '12 stories, after new commits');
   await burnup(ctx, STORIES);
-  assert.deepEqual(children(), [...VIEW, ['cat-file', false]], '12 stories, HEAD has not moved');
+  assert.deepEqual(children(), reportChildren('held'), '12 stories, HEAD has not moved');
   assert.deepEqual(dirReads(), [], '12 stories, HEAD has not moved');
 });
 

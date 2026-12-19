@@ -663,18 +663,23 @@ test('a state.json in a commit that is not JSON is an error that names the commi
   });
 });
 
+/**
+ * Each committed `state.json` that has no valid status, with the fault that names why, for every
+ * test of a committed state that the reader rejects.
+ */
+const NO_STATUS = [
+  { state: '{ "run": "idle" }\n', rule: /required.*status/ },
+  { state: '{ "status": null, "run": "idle" }\n', rule: /type at \/status/ },
+  { state: '{ "status": 1, "run": "idle" }\n', rule: /type at \/status/ },
+  { state: '{ "status": { "name": "done" }, "run": "idle" }\n', rule: /type at \/status/ },
+  { state: '["done"]\n', rule: /type/ },
+  { state: 'null\n', rule: /type/ },
+  { state: '"done"\n', rule: /type/ },
+];
+
 test('itemCommits rejects a present state without a valid status', async (t) => {
   // An older state.json with a status and no other field is valid: only the status is read.
-  const cases = [
-    { state: '{ "run": "idle" }\n', rule: /required.*status/ },
-    { state: '{ "status": null, "run": "idle" }\n', rule: /type at \/status/ },
-    { state: '{ "status": 1, "run": "idle" }\n', rule: /type at \/status/ },
-    { state: '{ "status": { "name": "done" }, "run": "idle" }\n', rule: /type at \/status/ },
-    { state: '["done"]\n', rule: /type/ },
-    { state: 'null\n', rule: /type/ },
-    { state: '"done"\n', rule: /type/ },
-    { state: '{ "status": "done" }\n', rule: null },
-  ];
+  const cases = [...NO_STATUS, { state: '{ "status": "done" }\n', rule: null }];
   for (const { state, rule } of cases) {
     const ctx = engineBacklog();
     const dir = join(ctx.backlogDir, 'stories', 'S1-old');
@@ -697,17 +702,8 @@ test('itemCommits rejects a present state without a valid status', async (t) => 
 });
 
 test('a committed state.json of T-1 that is not JSON or has no valid status fails a read of T-1, from git and from the commit cache, and leaves a read of S-1 as it was', async (t) => {
-  // Each shape of `itemCommits rejects a present state without a valid status`, and one that does not parse.
-  const shapes = [
-    '{',
-    '{ "run": "idle" }\n',
-    '{ "status": null, "run": "idle" }\n',
-    '{ "status": 1, "run": "idle" }\n',
-    '{ "status": { "name": "done" }, "run": "idle" }\n',
-    '["done"]\n',
-    'null\n',
-    '"done"\n',
-  ];
+  // Each state with no valid status, and one that does not parse.
+  const shapes = ['{', ...NO_STATUS.map(({ state }) => state)];
   for (const bad of shapes) {
     const ctx = engineBacklog();
     await createItems(ctx, [

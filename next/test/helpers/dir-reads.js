@@ -168,3 +168,32 @@ export function gitChildren(t, ctx) {
   const calls = gitCalls(t, ctx);
   return () => calls().map(({ args, locked }) => [args[0], locked]);
 }
+
+/**
+ * The git children of one run of a report that reads the git history from a commit view
+ * (`bl timing`, `bl burnup`), as `gitChildren` gives them: the commit view's (`git rev-parse` of
+ * `HEAD` under the backlog lock, `git ls-tree`, and `git cat-file` at the first read of a text),
+ * the `git rev-parse` of `historyMayChange`, the history reader's `git log`, which depends on the
+ * commit cache (`empty`: every commit; `behind`: the commits after the kept one, which
+ * `git merge-base` finds in the history of `HEAD`; `held`: none), and its `git cat-file`.
+ * @param {'empty' | 'behind' | 'held'} cache
+ * @returns {Array<[string, boolean]>}
+ */
+export function reportChildren(cache) {
+  const log = {
+    empty: [['log', false]],
+    behind: [
+      ['merge-base', false],
+      ['log', false],
+    ],
+    held: [],
+  }[cache];
+  return [
+    ['rev-parse', true],
+    ['ls-tree', false],
+    ['cat-file', false],
+    ['rev-parse', false],
+    .../** @type {Array<[string, boolean]>} */ (log),
+    ['cat-file', false],
+  ];
+}
