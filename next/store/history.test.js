@@ -961,6 +961,24 @@ test('an error of SQLite at the rollback or the close after the error of a highe
   }
 });
 
+test('a write that read another kept commit leaves the cache, its schema version and its rows as they are, also when the cache is now of a lower version (S-2171 criterion 9)', async () => {
+  for (const version of [VERSION, VERSION - 1]) {
+    const ctx = await threeItems();
+    const read = headOf(ctx.backlogDir);
+    readThree(ctx);
+    await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
+    const other = headOf(ctx.backlogDir);
+    // Another process kept another commit, and an older bl wrote the file with its own version.
+    withConnection(ctx, (db) => {
+      db.prepare('UPDATE kept SET sha = ?').run(other);
+      db.exec(`PRAGMA user_version = ${version}`);
+    });
+    const bytes = readFileSync(cacheFile(ctx));
+    for (const base of [read, null]) writeCache(ctx, read, base, other, []);
+    assert.deepEqual(readFileSync(cacheFile(ctx)), bytes, String(version));
+  }
+});
+
 test('a commit cache of a lower schema version is emptied and built again with this schema', async () => {
   const ctx = await threeItems();
   mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });

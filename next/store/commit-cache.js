@@ -313,7 +313,8 @@ function commitOf(entry, status, fault) {
  * when `fresh` is every commit up to `head`, and the cache is then emptied
  * first. `was` is the `kept` that the caller read (`readCache`): when the
  * cache holds another one now, another process wrote it, and this write does
- * nothing. It does nothing either when the cache cannot be written (`withCache`)
+ * nothing and changes no schema. A cache of a lower version holds none for
+ * this check, as `readCache` gives it. It does nothing either when the cache cannot be written (`withCache`)
  * or the file is not the cache (`schemaOf`).
  * @param {StoreContext} ctx
  * @param {string | null} was
@@ -326,8 +327,9 @@ export function writeCache(ctx, was, base, head, fresh) {
     transaction(db, 'BEGIN IMMEDIATE', () => {
       const schema = schemaOf(db);
       if (schema === 'foreign') return;
+      // `readCache` gives a cache of a lower version as empty: a `was` of another cache is stale.
+      if ((schema === 'lower' ? null : keptOf(db)) !== was) return;
       if (schema === 'lower') resetSchema(db);
-      if (keptOf(db) !== was) return;
       if (base === null) db.exec('DELETE FROM item_commits; DELETE FROM commits;');
       db.exec('DELETE FROM kept');
       const commit = db.prepare('INSERT INTO commits (entry) VALUES (?)');
