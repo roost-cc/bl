@@ -952,6 +952,46 @@ test('a commit cache file that is not a database is removed and built again', as
   assert.equal(keptIn(ctx), headIn(ctx));
 });
 
+test('a damaged row of the commit cache gives no commit: the read lists every commit from git and builds the cache again, and the next read takes the commits from it', async (t) => {
+  const damage = {
+    'an entry of null': "UPDATE commits SET entry = 'null'",
+    'an entry that is an array': "UPDATE commits SET entry = '[]'",
+    'an entry with only a subject': `UPDATE commits SET entry = '{"subject":"x"}'`,
+    'an entry that does not parse': "UPDATE commits SET entry = '{'",
+    'a status that is not a string': "UPDATE item_commits SET status = '5' WHERE status IS NOT NULL",
+    'a status that does not parse': "UPDATE item_commits SET status = 'draft' WHERE status IS NOT NULL",
+  };
+  for (const [name, sql] of Object.entries(damage)) {
+    const ctx = await threeItems();
+    const want = readThree(ctx);
+    withConnection(ctx, (db) => db.exec(sql));
+    const run = gitRuns(t, ctx);
+    const { value, args } = run(() => readThree(ctx));
+    assert.deepEqual(value, want, name);
+    assert.deepEqual(subcommands(args), ['rev-parse', 'log', 'cat-file'], name);
+    assert.deepEqual(args[1].slice(-2), [headIn(ctx), '--'], `${name}: git log lists every commit`);
+    const { value: again, args: cachedArgs } = run(() => readThree(ctx));
+    assert.deepEqual(again, want, name);
+    assert.deepEqual(subcommands(cachedArgs), ['rev-parse', 'cat-file'], `${name}: no git log`);
+  }
+});
+
+test('a committed status that is not valid UTF-16 stays as it is in the commit cache', () => {
+  const ctx = engineBacklog();
+  const dir = join(ctx.backlogDir, 'stories', 'S1-old');
+  mkdirSync(dir, { recursive: true });
+  // An unpaired surrogate, which JSON allows as an escape.
+  writeFileSync(join(dir, 'state.json'), '{ "status": "\\ud800" }\n');
+  git(ctx.backlogDir, 'add', '.');
+  git(ctx.backlogDir, 'commit', '-q', '-m', 'feat: an old story');
+  assert.deepEqual(
+    itemCommits(ctx, items(ctx, ['S-1']))
+      .get('S-1')
+      ?.map(({ status }) => status),
+    ['\ud800'],
+  );
+});
+
 test('a commit cache that another process is writing: the read does not wait, gives the right commits and leaves the cache as it is', async (t) => {
   const ctx = await threeItems();
   readThree(ctx);

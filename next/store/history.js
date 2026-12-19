@@ -187,7 +187,8 @@ export function itemCommands(ctx, items) {
  * 2. When `kept` is the commit that is read, no `git log` runs. When `kept`
  *    is in that commit's history (`git merge-base --is-ancestor`), one
  *    `git log` lists only the commits after it. Else (an empty cache, a
- *    rewritten history, a cache that cannot be read, a cache that is ahead)
+ *    rewritten history, a cache that cannot be read or holds a damaged row of
+ *    `items`, a cache that is ahead)
  *    one `git log` lists every commit, and the cache is emptied before it is
  *    filled.
  * 3. The listed commits go in the cache, each with the status of each item
@@ -234,7 +235,9 @@ export function itemHistory(ctx, items) {
   if (items.length === 0) return history;
   const head = ctx.commit ?? headOf(ctx.backlogDir);
   const was = cached?.kept ?? null;
-  const kept = was !== null && (was === head || isAncestor(ctx, was, head)) ? was : null;
+  // A damaged row gives no commits: the cache is built again.
+  const held = cached?.commits ?? null;
+  const kept = held !== null && was !== null && (was === head || isAncestor(ctx, was, head)) ? was : null;
   const fresh = kept === head ? [] : logCommits(ctx, kept === null ? head : `${kept}..${head}`);
   const pairs = fresh.flatMap(({ commit, owners: found }) => found.map((owner) => ({ commit, owner })));
   const logs = items.map((item) => objectName({ sha: head }, item, LOG));
@@ -245,7 +248,7 @@ export function itemHistory(ctx, items) {
     if (faults.length > 0) owner.fault = faultsText(objectName(commit, owner, STATE), faults);
     else owner.status = /** @type {{ status: string }} */ (value).status;
   });
-  const ahead = was !== null && kept === null && isAncestor(ctx, head, was);
+  const ahead = held !== null && was !== null && kept === null && isAncestor(ctx, head, was);
   if (cached !== null && kept !== head && !ahead) writeCache(ctx, was, kept, head, fresh);
   /** @type {Map<string, Commit[]>}  item directory → its listed commits */
   const listed = new Map(items.map(({ path }) => [path, []]));
@@ -258,7 +261,7 @@ export function itemHistory(ctx, items) {
   }
   items.forEach((item, i) => {
     const entry = /** @type {{ log: Entry[], commits: Commit[] }} */ (history.get(item.id));
-    const before = kept === null ? [] : (cached?.commits.get(item.path) ?? []);
+    const before = kept === null ? [] : (held?.get(item.path) ?? []);
     entry.commits = [...before, .../** @type {Commit[]} */ (listed.get(item.path))];
     const bad = entry.commits.find((commit) => commit.fault !== undefined);
     if (bad !== undefined) throw new Error(bad.fault);

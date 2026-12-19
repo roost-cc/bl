@@ -16,9 +16,9 @@
  *   it, without a status, as JSON.
  * - `item_commits` holds one row for each pair of an item directory and a
  *   commit that changes a file under it, with the status in the item's
- *   `state.json` of that commit, or NULL when the commit holds none. When
- *   that `state.json` is not JSON or has no valid status, `fault` holds the
- *   error that a read of the item gives, and `status` is NULL.
+ *   `state.json` of that commit, as JSON, or NULL when the commit holds none.
+ *   When that `state.json` is not JSON or has no valid status, `fault` holds
+ *   the error that a read of the item gives, as JSON, and `status` is NULL.
  *
  * The schema has a version, in SQLite's `user_version`. Each transaction
  * checks it before it uses a table (`schemaOf`). A cache of a lower version,
@@ -40,6 +40,7 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { checkValue } from '../config/check.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -58,8 +59,9 @@ export const CACHE_FILE = join('.bl', 'commits.sqlite');
  * read (`COMMITTED_STATE` there). A change of any of them MUST raise it
  * (F-229, Decision 13): the rows that an older bl wrote are then discarded.
  */
-export const VERSION = 2;
+export const VERSION = 3;
 
+/** `status` and `fault` hold JSON text, as `entry` does, so that a string that is not valid UTF-16 stays as it is. */
 const SCHEMA = `
   CREATE TABLE kept (sha TEXT NOT NULL);
   CREATE TABLE commits (seq INTEGER PRIMARY KEY, entry TEXT NOT NULL);
@@ -78,6 +80,26 @@ const SCHEMA = `
  * that it no longer makes here.
  */
 const TABLES = Object.freeze(['item_commits', 'commits', 'kept']);
+
+/**
+ * The schema of a commit as `readCache` gives it: `Commit` in `history.js`. A row that does not
+ * parse or does not match it is damaged, and the cache gives no commit (`readCache`).
+ */
+const COMMIT = Object.freeze({
+  type: 'object',
+  required: ['sha', 'at', 'subject'],
+  additionalProperties: false,
+  properties: {
+    sha: { type: 'string' },
+    at: { type: 'string' },
+    subject: { type: 'string' },
+    items: { type: 'array', items: { type: 'string' } },
+    flow: { type: 'string' },
+    step: { type: 'string' },
+    status: { type: 'string' },
+    fault: { type: 'string' },
+  },
+});
 
 /** SQLite's primary result codes that the cache acts on (https://sqlite.org/rescode.html). */
 const CORRUPT = 11;
@@ -197,6 +219,9 @@ function withCache(ctx, use) {
   }
 }
 
+/** `text` as JSON, or `null` for none. */
+const jsonOrNull = (/** @type {string | undefined} */ text) => (text === undefined ? null : JSON.stringify(text));
+
 /** The commit of the `kept` row, or `null` for an empty cache. */
 const keptOf = (/** @type {DatabaseSync} */ db) =>
   /** @type {{ sha: string } | undefined} */ (db.prepare('SELECT sha FROM kept').get())?.sha ?? null;
@@ -206,11 +231,13 @@ const keptOf = (/** @type {DatabaseSync} */ db) =>
  * holds every commit up to, or `null` when it is empty, and for each
  * directory of `paths` its commits, oldest first, each with its status when
  * the commit holds one, or with `fault`, the error of its `state.json`.
- * `null` when the cache cannot be read (`withCache`) or the file is not the
- * cache (`schemaOf`).
+ * `commits` is `null` when a row of `paths` is damaged (`commitOf`): the
+ * caller then reads every commit from git and builds the cache again. `null`
+ * when the cache cannot be read (`withCache`) or the file is not the cache
+ * (`schemaOf`).
  * @param {StoreContext} ctx
  * @param {string[]} paths  item directories, from the backlog's root
- * @returns {{ kept: string | null, commits: Map<string, Commit[]> } | null}
+ * @returns {{ kept: string | null, commits: Map<string, Commit[]> | null } | null}
  */
 export function readCache(ctx, paths) {
   return withCache(ctx, (db) =>
@@ -222,21 +249,39 @@ export function readCache(ctx, paths) {
       const rows = db.prepare(
         'SELECT entry, status, fault FROM item_commits JOIN commits USING (seq) WHERE path = ? ORDER BY seq',
       );
-      return {
-        kept: keptOf(db),
-        commits: new Map(
-          paths.map((path) => [
-            path,
-            rows.all(path).map(({ entry, status, fault }) => ({
-              ...JSON.parse(/** @type {string} */ (entry)),
-              ...(status !== null && { status }),
-              ...(fault !== null && { fault }),
-            })),
-          ]),
-        ),
-      };
+      /** @type {Map<string, Commit[]>} */
+      const commits = new Map();
+      for (const path of paths) {
+        const read = rows.all(path).map(({ entry, status, fault }) => commitOf(entry, status, fault));
+        if (read.includes(null)) return { kept: keptOf(db), commits: null };
+        commits.set(path, /** @type {Commit[]} */ (read));
+      }
+      return { kept: keptOf(db), commits };
     }),
   );
+}
+
+/**
+ * The commit of a row of `item_commits` and its entry, or `null` for a damaged row: one whose JSON
+ * does not parse or whose commit does not match `COMMIT`.
+ * @param {unknown} entry
+ * @param {unknown} status
+ * @param {unknown} fault
+ * @returns {Commit | null}
+ */
+function commitOf(entry, status, fault) {
+  let commit;
+  try {
+    commit = {
+      ...JSON.parse(/** @type {string} */ (entry)),
+      ...(status !== null && { status: JSON.parse(/** @type {string} */ (status)) }),
+      ...(fault !== null && { fault: JSON.parse(/** @type {string} */ (fault)) }),
+    };
+  } catch {
+    return null;
+  }
+  // A spread of `null`, of an array or of a string gives no `sha`, or keys that `COMMIT` refuses.
+  return checkValue(COMMIT, commit).length === 0 ? commit : null;
 }
 
 /**
@@ -266,7 +311,7 @@ export function writeCache(ctx, was, base, head, fresh) {
       const owner = db.prepare('INSERT INTO item_commits (path, seq, status, fault) VALUES (?, ?, ?, ?)');
       for (const { commit: entry, owners } of fresh) {
         const { lastInsertRowid: seq } = commit.run(JSON.stringify(entry));
-        for (const { path, status, fault } of owners) owner.run(path, seq, status ?? null, fault ?? null);
+        for (const { path, status, fault } of owners) owner.run(path, seq, jsonOrNull(status), jsonOrNull(fault));
       }
       db.prepare('INSERT INTO kept (sha) VALUES (?)').run(head);
     }),
