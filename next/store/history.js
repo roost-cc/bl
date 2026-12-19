@@ -80,7 +80,8 @@ const TRAILERS = Object.freeze([
  * `git log -z`'s format. A NUL separates every field, and no field holds one:
  * git refuses a NUL in a commit message, and `-z` gives each path as it is,
  * not quoted, each ended by a NUL. Each commit starts with an empty field,
- * then its hash, committer time, subject and trailer values; `-z` ends the
+ * then its hash, its parents' hashes (separated by a space), committer time,
+ * subject and trailer values; `-z` ends the
  * format with a NUL, and `--name-only` adds a newline and the paths. A path is
  * never empty, so the empty field marks the next commit. A trailer's values
  * are joined by a newline, which `unfold` keeps out of each value; without
@@ -88,6 +89,7 @@ const TRAILERS = Object.freeze([
  */
 const FIELDS = [
   '%H',
+  '%P',
   '%cI',
   '%s',
   ...TRAILERS.map(([, key]) => `%(trailers:key=${key},valueonly,unfold,separator=%x0a)`),
@@ -189,7 +191,11 @@ export function itemCommands(ctx, items) {
  *    to it.
  * 2. When `kept` is the commit that is read, no `git log` runs. When `kept`
  *    is in that commit's history (`git merge-base --is-ancestor`), one
- *    `git log` lists only the commits after it. Else (an empty cache, a
+ *    `git log` lists only the commits after it. When those commits hold a
+ *    merge commit, a second `git log` lists every commit, and the cache is
+ *    built again (F-229 Decision 14): after a merge, git's order of an item's
+ *    commits can differ from the kept ones and the new ones put together, also
+ *    within one second, where `statusTimeline` keeps that order. Else (an empty cache, a
  *    rewritten history, a cache that cannot be read or holds a damaged row of
  *    `items`, a cache that is ahead)
  *    one `git log` lists every commit, and the cache is emptied before it is
@@ -245,7 +251,11 @@ export function itemHistory(ctx, items) {
   // A damaged row gives no commits: the cache is built again.
   const held = cache?.commits ?? null;
   const kept = held !== null && was !== null && (was === head || isAncestor(ctx, was, head)) ? was : null;
-  const fresh = kept === head ? [] : logCommits(ctx, kept === null ? head : `${kept}..${head}`);
+  const logged = kept === head ? null : logCommits(ctx, kept === null ? head : `${kept}..${head}`);
+  // After a merge commit, git's order of an item's commits can differ from the order of the kept
+  // commits and the listed ones, also within one second: the run reads every commit (Decision 14).
+  const base = logged?.merged ? null : kept;
+  const fresh = logged === null ? [] : base === kept ? logged.fresh : logCommits(ctx, head).fresh;
   const pairs = fresh.flatMap(({ commit, owners: found }) => found.map((owner) => ({ commit, owner })));
   const logs = items.map((item) => objectName({ sha: head }, item, LOG));
   const texts = catFile(ctx, [...pairs.map(({ commit, owner }) => objectName(commit, owner, STATE)), ...logs]);
@@ -256,7 +266,7 @@ export function itemHistory(ctx, items) {
     else owner.status = /** @type {{ status: string }} */ (value).status;
   });
   const ahead = held !== null && was !== null && kept === null && isAncestor(ctx, head, was);
-  if (cache !== null && kept !== head && !ahead) writeCache(ctx, was, kept, head, fresh);
+  if (cache !== null && kept !== head && !ahead) writeCache(ctx, was, base, head, fresh);
   /** @type {Map<string, Commit[]>}  item directory → its listed commits */
   const listed = new Map(items.map(({ path }) => [path, []]));
   for (const { commit, owner } of pairs) {
@@ -268,7 +278,7 @@ export function itemHistory(ctx, items) {
   }
   items.forEach((item, i) => {
     const entry = /** @type {{ log: Entry[], commits: Commit[] }} */ (history.get(item.id));
-    const before = kept === null ? [] : (held?.get(item.path) ?? []);
+    const before = base === null ? [] : (held?.get(item.path) ?? []);
     entry.commits = [...before, .../** @type {Commit[]} */ (listed.get(item.path))];
     const bad = entry.commits.find((commit) => commit.fault !== undefined);
     if (bad !== undefined) throw new Error(bad.fault);
@@ -294,10 +304,11 @@ const isAncestor = (/** @type {StoreContext} */ ctx, /** @type {string} */ ances
  * commits, as `git log` with its path gives them. Two directories for one id
  * are two item directories here, as `git log` with their paths read both.
  * Each has the commit without a status, and `owners`, the directory of each
- * item that it changes.
+ * item that it changes. `merged` says whether `range` holds a merge commit, one
+ * with two parents or more, whether or not it changes an item.
  * @param {StoreContext} ctx
  * @param {string} range  a commit, for its whole history, or `<commit>..<commit>`
- * @returns {import('./commit-cache.js').Fresh[]}
+ * @returns {{ fresh: import('./commit-cache.js').Fresh[], merged: boolean }}
  */
 function logCommits(ctx, range) {
   const itemDir = itemDirOf(ctx);
@@ -306,9 +317,11 @@ function logCommits(ctx, range) {
   ).split('\0');
   /** @type {import('./commit-cache.js').Fresh[]} */
   const fresh = [];
+  let merged = false;
   // `fields[i]` is the empty field that starts a commit (FORMAT).
   for (let i = 0; i + FIELDS.length < fields.length;) {
-    const [sha, time, subject, ...values] = fields.slice(i + 1, i + 1 + FIELDS.length);
+    const [sha, parents, time, subject, ...values] = fields.slice(i + 1, i + 1 + FIELDS.length);
+    if (parents.includes(' ')) merged = true;
     i += 1 + FIELDS.length;
     // The first path comes after the newline that `--name-only` adds.
     const names = [];
@@ -324,7 +337,7 @@ function logCommits(ctx, range) {
     if (dirs.size > 0)
       fresh.push({ commit, owners: [...dirs].map((path) => ({ path: /** @type {string} */ (path) })) });
   }
-  return fresh;
+  return { fresh, merged };
 }
 
 /**

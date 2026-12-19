@@ -6,15 +6,17 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'fs';
+import { readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { itemHistory } from '../../store/history.js';
 import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
+import { cacheFile } from '../../test/helpers/commit-cache.js';
 import { itemStatusLines } from '../../test/helpers/config-fixture.js';
 import { gitChildren, typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
-import { commitFile } from '../../test/helpers/git.js';
+import { commitFile, git } from '../../test/helpers/git.js';
 import { dispatch } from '../dispatch.js';
 import { writeOutput } from '../output.js';
 import { engineRecords } from '../select.js';
@@ -263,6 +265,38 @@ test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only
   await burnup(ctx, STORIES);
   assert.deepEqual(children(), [...VIEW, ['cat-file', false]], '12 stories, HEAD has not moved');
   assert.deepEqual(dirReads(), []);
+});
+
+test('bl-next burnup and the commits of an item after a merge of two statuses in one second give the same daily totals and the same order from the commit cache as after its removal (F-229, Decision 14)', async () => {
+  const ctx = engineBacklog({}, undefined, undefined, FILES);
+  await at('2030-01-31T10:00:00Z', () => createItems(ctx, [{ type: 'story', state: DRAFT }]));
+  const path = `${existingItem(ctx, 'S-1').path}/state.json`;
+  const state = (/** @type {string} */ status) => `${JSON.stringify({ status, run: 'idle' })}\n`;
+  // Two branches set S-1 to two statuses in one second.
+  const tie = '2030-02-01T10:00:00Z';
+  git(ctx.backlogDir, 'checkout', '-q', '-b', 'side');
+  at(tie, () => commitFile(ctx.backlogDir, path, state('done'), 'docs: done, on a side branch'));
+  git(ctx.backlogDir, 'checkout', '-q', 'main');
+  at(tie, () => commitFile(ctx.backlogDir, path, state('in_review'), 'docs: in review'));
+  const args = ['--type', 'story', '--measure', '1'];
+  // The commit cache keeps main before the merge.
+  await burnup(ctx, args);
+  // The merge takes neither side's status: it sets a third one.
+  at('2030-02-02T10:00:00Z', () => {
+    git(ctx.backlogDir, 'merge', '-q', '-s', 'ours', '--no-commit', 'side');
+    writeFileSync(join(ctx.backlogDir, path), state('refined'));
+    git(ctx.backlogDir, 'add', '--', path);
+    git(ctx.backlogDir, 'commit', '-q', '-m', 'docs: merge the side branch');
+  });
+  const read = async () => ({
+    days: await burnup(ctx, args),
+    subjects: itemHistory(ctx, [existingItem(ctx, 'S-1')])
+      .get('S-1')
+      ?.commits.map(({ subject }) => subject),
+  });
+  const extended = await read();
+  rmSync(cacheFile(ctx));
+  assert.deepEqual(await read(), extended);
 });
 
 test('bl-next burnup reads the commit: a status written to state.json on disk and not committed leaves its records as they were (S-2110)', async () => {
