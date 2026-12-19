@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
   appendFileSync,
   chmodSync,
+  existsSync,
   linkSync,
   mkdirSync,
   readFileSync,
@@ -37,10 +38,14 @@ const at = (/** @type {string} */ date, /** @type {() => any} */ fn) => withEnv(
 
 /**
  * Each item's log and commits, from `itemHistory`. It reads them twice, and the reads must agree,
- * also when they fail: the second one takes the commits from the commit cache that the first one
- * filled. A failed read throws the error of the first read.
+ * also when they fail. When the first read used the commit cache, it either wrote the commit that
+ * is read in it or took the commits from it with no `git log`. The second read then takes the
+ * commits from the cache: it starts no `git log` (`gitCalls` of the test `t`). A shallow clone, or
+ * a cache that cannot be used, leaves the cache as it was, and both reads list the commits from
+ * git. A failed read throws the error of the first read.
  */
-const historyTwice = (ctx, list) => {
+const historyTwice = (t, ctx, list) => {
+  const calls = gitCalls(t, ctx);
   const read = () => {
     try {
       return { value: itemHistory(ctx, list) };
@@ -48,8 +53,17 @@ const historyTwice = (ctx, list) => {
       return { error };
     }
   };
+  const logs = () => calls().filter(({ args }) => args[0] === 'log');
+  const before = cachedCommit(ctx);
+  calls();
   const first = read();
+  const after = cachedCommit(ctx);
+  const listed = logs().length > 0;
+  const used = after !== before || !listed;
+  const filled = list.length > 0 && used && after === (ctx.commit ?? headOf(ctx.backlogDir));
   const second = read();
+  const again = logs();
+  if (filled) assert.deepEqual(again, [], 'the second read takes the commits from the commit cache');
   assert.deepEqual(second.error?.message, first.error?.message, 'the two reads fail alike');
   if (first.error !== undefined) throw first.error;
   assert.deepEqual(second.value, first.value);
@@ -57,7 +71,18 @@ const historyTwice = (ctx, list) => {
 };
 
 /** Each item's commits, from `historyTwice`. */
-const itemCommits = (ctx, list) => new Map([...historyTwice(ctx, list)].map(([id, { commits }]) => [id, commits]));
+const itemCommits = (t, ctx, list) =>
+  new Map([...historyTwice(t, ctx, list)].map(([id, { commits }]) => [id, commits]));
+
+/** The commit that the commit cache of `ctx` holds every commit up to, or `undefined` for none or no cache file. */
+const cachedCommit = (ctx) => {
+  if (!existsSync(cacheFile(ctx))) return undefined;
+  try {
+    return keptIn(ctx);
+  } catch {
+    return undefined;
+  }
+};
 
 /**
  * Watch the git children through `gitCalls` until the test `t` ends: `run(fn)` gives the value
@@ -360,7 +385,7 @@ test('itemCommands leaves out the records with a kind', async () => {
   assert.deepEqual(itemCommands(ctx, items(ctx, ['S-1'])).get('S-1'), [end]);
 });
 
-test('a commit that changes two items is listed for each, with the status in each own state.json and its at in UTC', async () => {
+test('a commit that changes two items is listed for each, with the status in each own state.json and its at in UTC', async (t) => {
   const ctx = engineBacklog();
   await at('2026-03-01T10:00:05+02:00', () =>
     createItems(ctx, [
@@ -369,13 +394,13 @@ test('a commit that changes two items is listed for each, with the status in eac
     ]),
   );
   const sha = git(ctx.backlogDir, 'rev-parse', 'HEAD');
-  const commits = itemCommits(ctx, items(ctx, ['S-1', 'S-2']));
+  const commits = itemCommits(t, ctx, items(ctx, ['S-1', 'S-2']));
   const entry = { sha, at: '2026-03-01T08:00:05Z', subject: 'chore: items', items: ['S-1', 'S-2'] };
   assert.deepEqual(commits.get('S-1'), [{ ...entry, status: 'draft' }]);
   assert.deepEqual(commits.get('S-2'), [{ ...entry, status: 'refined' }]);
 });
 
-test('a commit with Bl-Item, Bl-Flow and Bl-Step gives items, flow and step; a plain commit gives none and is listed', async () => {
+test('a commit with Bl-Item, Bl-Flow and Bl-Step gives items, flow and step; a plain commit gives none and is listed', async (t) => {
   const ctx = engineBacklog();
   await draftStory(ctx, '2026-03-01T00:00:01Z');
   await at('2026-03-01T00:00:02Z', () =>
@@ -387,7 +412,7 @@ test('a commit with Bl-Item, Bl-Flow and Bl-Step gives items, flow and step; a p
   writeFileSync(join(ctx.backlogDir, item.path, 'notes.txt'), 'by hand\n');
   git(ctx.backlogDir, 'add', '.');
   await at('2026-03-01T00:00:03Z', () => git(ctx.backlogDir, 'commit', '-q', '-m', 'docs: a note by hand'));
-  const commits = itemCommits(ctx, [item]).get('S-1') ?? [];
+  const commits = itemCommits(t, ctx, [item]).get('S-1') ?? [];
   assert.deepEqual(
     commits.map(({ sha: _sha, ...rest }) => rest),
     [
@@ -405,7 +430,7 @@ test('a commit with Bl-Item, Bl-Flow and Bl-Step gives items, flow and step; a p
   );
 });
 
-test("the git settings of the repository do not change a commit's subject or trailers, from the commit cache or from git (F-229 Decision 16)", async () => {
+test("the git settings of the repository do not change a commit's subject or trailers, from the commit cache or from git (F-229 Decision 16)", async (t) => {
   // Each setting changes what a plain `git log` prints for a subject or a trailer.
   const settings = {
     'trailer.separators': '',
@@ -426,7 +451,7 @@ test("the git settings of the repository do not change a commit's subject or tra
     );
     const [item] = items(ctx, ['S-1']);
     const read = () =>
-      itemCommits(ctx, [item])
+      itemCommits(t, ctx, [item])
         .get('S-1')
         ?.map(({ subject, items: ids, step }) => ({ subject, items: ids, step }));
     const want = [
@@ -442,7 +467,7 @@ test("the git settings of the repository do not change a commit's subject or tra
   }
 });
 
-test('a legacy commit from before state.json gives no status; the later commits give theirs', async () => {
+test('a legacy commit from before state.json gives no status; the later commits give theirs', async (t) => {
   const ctx = engineBacklog();
   const dir = join(ctx.backlogDir, 'stories', 'S1-legacy');
   mkdirSync(dir, { recursive: true });
@@ -456,7 +481,7 @@ test('a legacy commit from before state.json gives no status; the later commits 
   writeFileSync(join(dir, 'state.json'), '{ "status": "done", "run": "idle" }\n');
   git(ctx.backlogDir, 'add', '.');
   await at('2026-01-02T00:00:00Z', () => git(ctx.backlogDir, 'commit', '-q', '-m', 'chore: migrate'));
-  const commits = itemCommits(ctx, items(ctx, ['S-1'])).get('S-1') ?? [];
+  const commits = itemCommits(t, ctx, items(ctx, ['S-1'])).get('S-1') ?? [];
   assert.deepEqual(
     commits.map(({ sha: _sha, ...rest }) => rest),
     [
@@ -500,7 +525,7 @@ test('a state.json whose object the repository lacks for a while: the commit cac
     renameSync(aside, loose);
   }
   assert.deepEqual(
-    historyTwice(ctx, [s1])
+    historyTwice(t, ctx, [s1])
       .get('S-1')
       ?.commits.map(({ status }) => status),
     ['draft', 'done'],
@@ -531,7 +556,7 @@ test('a commit view fails at the first read of a text when the repository lacks 
   }
 });
 
-test('a state.json with multi-byte characters does not shift the next reply of git cat-file', async () => {
+test('a state.json with multi-byte characters does not shift the next reply of git cat-file', async (t) => {
   const ctx = engineBacklog();
   for (const [name, status] of [
     ['S1-first', 'brouillon é ✓'],
@@ -543,12 +568,12 @@ test('a state.json with multi-byte characters does not shift the next reply of g
   }
   git(ctx.backlogDir, 'add', '.');
   git(ctx.backlogDir, 'commit', '-q', '-m', 'feat: two stories');
-  const commits = itemCommits(ctx, items(ctx, ['S-1', 'S-2']));
+  const commits = itemCommits(t, ctx, items(ctx, ['S-1', 'S-2']));
   assert.equal(commits.get('S-1')?.[0].status, 'brouillon é ✓');
   assert.equal(commits.get('S-2')?.[0].status, 'done');
 });
 
-test('itemCommits decodes quoted paths and preserves subject separators', async () => {
+test('itemCommits decodes quoted paths and preserves subject separators', async (t) => {
   const ctx = engineBacklog();
   await draftStory(ctx, '2026-03-01T00:00:00Z');
   const [item] = items(ctx, ['S-1']);
@@ -577,7 +602,7 @@ test('itemCommits decodes quoted paths and preserves subject separators', async 
     git(ctx.backlogDir, 'add', '.');
     git(ctx.backlogDir, 'commit', '-q', '-m', subject, ...trailers.flatMap((trailer) => ['--trailer', trailer]));
   }
-  const commits = itemCommits(ctx, [item]).get('S-1') ?? [];
+  const commits = itemCommits(t, ctx, [item]).get('S-1') ?? [];
   assert.deepEqual(
     commits.map(({ sha: _sha, at: _at, ...rest }) => rest),
     [
@@ -587,7 +612,7 @@ test('itemCommits decodes quoted paths and preserves subject separators', async 
   );
 });
 
-test('itemHistory keeps status and log for a type directory with a newline', async () => {
+test('itemHistory keeps status and log for a type directory with a newline', async (t) => {
   // Each type directory holds a character that a framing of git's input or output could take for
   // its own: the item's commits keep their status and its log is read, for each.
   const dirs = [
@@ -610,7 +635,7 @@ test('itemHistory keeps status and log for a type directory with a newline', asy
     );
     const [item] = items(ctx, ['S-1']);
     assert.ok(item.path.startsWith(`${dir}/`), JSON.stringify(dir));
-    const history = historyTwice(ctx, [item]).get('S-1');
+    const history = historyTwice(t, ctx, [item]).get('S-1');
     assert.deepEqual(
       history?.commits.map(({ status }) => status),
       ['draft', 'refined'],
@@ -625,7 +650,7 @@ test('itemHistory keeps status and log for a type directory with a newline', asy
   }
 });
 
-test('a state.json in a commit that is not JSON is an error that names the commit and the file', async () => {
+test('a state.json in a commit that is not JSON is an error that names the commit and the file', async (t) => {
   const ctx = engineBacklog();
   const dir = join(ctx.backlogDir, 'stories', 'S1-legacy');
   mkdirSync(dir, { recursive: true });
@@ -633,12 +658,12 @@ test('a state.json in a commit that is not JSON is an error that names the commi
   git(ctx.backlogDir, 'add', '.');
   git(ctx.backlogDir, 'commit', '-q', '-m', 'feat: a broken story');
   const sha = git(ctx.backlogDir, 'rev-parse', 'HEAD');
-  assert.throws(() => itemCommits(ctx, items(ctx, ['S-1'])), {
+  assert.throws(() => itemCommits(t, ctx, items(ctx, ['S-1'])), {
     message: new RegExp(`^${sha}:stories/S1-legacy/state\\.json`),
   });
 });
 
-test('itemCommits rejects a present state without a valid status', async () => {
+test('itemCommits rejects a present state without a valid status', async (t) => {
   // An older state.json with a status and no other field is valid: only the status is read.
   const cases = [
     { state: '{ "run": "idle" }\n', rule: /required.*status/ },
@@ -658,7 +683,7 @@ test('itemCommits rejects a present state without a valid status', async () => {
     git(ctx.backlogDir, 'add', '.');
     git(ctx.backlogDir, 'commit', '-q', '-m', 'feat: an old story');
     const sha = git(ctx.backlogDir, 'rev-parse', 'HEAD');
-    const read = () => itemCommits(ctx, items(ctx, ['S-1']));
+    const read = () => itemCommits(t, ctx, items(ctx, ['S-1']));
     if (rule === null) {
       assert.equal(read().get('S-1')?.[0].status, 'done', state);
       continue;
@@ -671,7 +696,7 @@ test('itemCommits rejects a present state without a valid status', async () => {
   }
 });
 
-test('a committed state.json of T-1 that is not JSON or has no valid status fails a read of T-1, from git and from the commit cache, and leaves a read of S-1 as it was', async () => {
+test('a committed state.json of T-1 that is not JSON or has no valid status fails a read of T-1, from git and from the commit cache, and leaves a read of S-1 as it was', async (t) => {
   // Each shape of `itemCommits rejects a present state without a valid status`, and one that does not parse.
   const shapes = [
     '{',
@@ -696,10 +721,10 @@ test('a committed state.json of T-1 that is not JSON or has no valid status fail
     commitFile(ctx.backlogDir, path, state, 'docs: the state back, by hand');
     const fault = { message: new RegExp(`^${sha}:${RegExp.escape(path)}: `) };
     const readS1 = () =>
-      historyTwice(ctx, items(ctx, ['S-1']))
+      historyTwice(t, ctx, items(ctx, ['S-1']))
         .get('S-1')
         ?.commits.map(({ status }) => status);
-    const readT1 = () => historyTwice(ctx, items(ctx, ['T-1']));
+    const readT1 = () => historyTwice(t, ctx, items(ctx, ['T-1']));
     // The read of S-1 fills the commit cache, and the read of T-1 takes T-1's fault from it.
     assert.deepEqual(readS1(), ['draft'], bad);
     assert.equal(keptIn(ctx), headOf(ctx.backlogDir), bad);
@@ -713,7 +738,7 @@ test('a committed state.json of T-1 that is not JSON or has no valid status fail
   }
 });
 
-test('two directories for T-1 leave a read of S-1 as it was, on disk and in a commit view', async () => {
+test('two directories for T-1 leave a read of S-1 as it was, on disk and in a commit view', async (t) => {
   const ctx = engineBacklog();
   await createItems(ctx, [
     { type: 'story', state: { status: 'draft', run: 'idle' } },
@@ -725,7 +750,7 @@ test('two directories for T-1 leave a read of S-1 as it was, on disk and in a co
   for (const view of [ctx, await commitView(ctx)]) {
     rmSync(cacheFile(ctx), { force: true });
     assert.deepEqual(
-      historyTwice(view, items(view, ['S-1']))
+      historyTwice(t, view, items(view, ['S-1']))
         .get('S-1')
         ?.commits.map(({ status }) => status),
       ['draft'],
@@ -733,7 +758,7 @@ test('two directories for T-1 leave a read of S-1 as it was, on disk and in a co
   }
 });
 
-test('an item that a commit deletes and a revert restores at its path gets the same commits from the commit cache as after its removal, whatever the cache held before the deletion (F-229, Decision 15)', async () => {
+test('an item that a commit deletes and a revert restores at its path gets the same commits from the commit cache as after its removal, whatever the cache held before the deletion (F-229, Decision 15)', async (t) => {
   for (const before of ['no cache', 'a cache filled before the deletion']) {
     const ctx = engineBacklog();
     await createItems(ctx, [
@@ -748,7 +773,7 @@ test('an item that a commit deletes and a revert restores at its path gets the s
     itemHistory(ctx, items(ctx, ['T-1']));
     git(ctx.backlogDir, 'revert', '--no-edit', 'HEAD');
     const subjects = () =>
-      historyTwice(ctx, [s1])
+      historyTwice(t, ctx, [s1])
         .get('S-1')
         ?.commits.map(({ subject }) => subject);
     const cached = subjects();
@@ -758,7 +783,7 @@ test('an item that a commit deletes and a revert restores at its path gets the s
   }
 });
 
-test('a type directory inside an item directory of another type: a commit of a file under both is a commit of each item, from git and from the commit cache (S-2110 criterion 2)', async () => {
+test('a type directory inside an item directory of another type: a commit of a file under both is a commit of each item, from git and from the commit cache (S-2110 criterion 2)', async (t) => {
   for (const dir of ['stories/S1-story-1/tasks', 'stories/S1-story-1', 'stories', 'sub/tasks']) {
     const ctx = engineBacklog({}, undefined, undefined, {
       'config/items/task.yaml':
@@ -774,7 +799,7 @@ test('a type directory inside an item directory of another type: a commit of a f
     assert.equal(s1.path, 'stories/S1-story-1', dir);
     assert.ok(t1.path.startsWith(`${dir}/`), dir);
     const read = () => {
-      const history = historyTwice(ctx, [s1, t1]);
+      const history = historyTwice(t, ctx, [s1, t1]);
       return ['S-1', 'T-1'].map((id) => history.get(id)?.commits.map(({ status }) => status));
     };
     const cached = read();
@@ -785,7 +810,7 @@ test('a type directory inside an item directory of another type: a commit of a f
   }
 });
 
-test('a shallow clone that gains its earlier commits with no new HEAD gets the same commits as after the removal of the commit cache (F-229, Decision 15)', async () => {
+test('a shallow clone that gains its earlier commits with no new HEAD gets the same commits as after the removal of the commit cache (F-229, Decision 15)', async (t) => {
   const origin = engineBacklog();
   await draftStory(origin, '2026-03-01T00:00:00Z');
   await at('2026-03-02T00:00:00Z', () =>
@@ -795,7 +820,7 @@ test('a shallow clone that gains its earlier commits with no new HEAD gets the s
   git(dir, 'clone', '-q', '--depth', '1', `file://${origin.backlogDir}`, 'backlog');
   const ctx = { ...origin, backlogDir: join(dir, 'backlog') };
   const read = () =>
-    historyTwice(ctx, items(ctx, ['S-1']))
+    historyTwice(t, ctx, items(ctx, ['S-1']))
       .get('S-1')
       ?.commits.map(({ status }) => status);
   assert.deepEqual(read(), ['done'], 'the shallow clone holds one commit');
@@ -806,7 +831,7 @@ test('a shallow clone that gains its earlier commits with no new HEAD gets the s
   assert.deepEqual(read(), after);
 });
 
-test('a replace ref or a grafts file that gives HEAD no parent, made or removed with no new HEAD: each read gets the commits that git shows, as after the removal of the commit cache (F-229, Decision 15)', async () => {
+test('a replace ref or a grafts file that gives HEAD no parent, made or removed with no new HEAD: each read gets the commits that git shows, as after the removal of the commit cache (F-229, Decision 15)', async (t) => {
   const graft = {
     'a replace ref': {
       add: (/** @type {any} */ ctx) => git(ctx.backlogDir, 'replace', '--graft', 'HEAD'),
@@ -829,7 +854,7 @@ test('a replace ref or a grafts file that gives HEAD no parent, made or removed 
       storeWrite(ctx, { message: 'chore: done' }, (w) => w.state('S-1', { status: 'done', run: 'idle' })),
     );
     const read = () =>
-      historyTwice(ctx, items(ctx, ['S-1']))
+      historyTwice(t, ctx, items(ctx, ['S-1']))
         .get('S-1')
         ?.commits.map(({ status }) => status);
     /** A read, and the read after the removal of the cache, which must agree. */
@@ -899,18 +924,18 @@ test("itemHistory gives each item's log as the backlog holds it after a merge", 
   }
 });
 
-test("itemCommits throws git's error when the backlog is not a git repo", () => {
+test("itemCommits throws git's error when the backlog is not a git repo", (t) => {
   const ctx = { ...engineBacklog(), backlogDir: mkTempDir('bl-history-no-repo-') };
   const item = { id: 'S-1', prefix: 'S', number: 1, type: 'story', path: 'stories/S1-x' };
   assert.throws(
-    () => withEnv({ GIT_CEILING_DIRECTORIES: ctx.backlogDir }, () => itemCommits(ctx, [item])),
+    () => withEnv({ GIT_CEILING_DIRECTORIES: ctx.backlogDir }, () => itemCommits(t, ctx, [item])),
     /not a git repository/,
   );
 });
 
-test('itemCommits of no items runs no git and gives an empty map', () => {
+test('itemCommits of no items runs no git and gives an empty map', (t) => {
   const ctx = { ...engineBacklog(), backlogDir: mkTempDir('bl-history-no-repo-') };
-  assert.deepEqual(itemCommits(ctx, []), new Map());
+  assert.deepEqual(itemCommits(t, ctx, []), new Map());
 });
 
 test('itemHistory gives git log no path, and lists a commit that moves a file out of an item directory for that item (S-2110); a read of three items after a read of one runs no git log', async (t) => {
@@ -1151,14 +1176,14 @@ test('a write that read another kept commit leaves the cache, its schema version
   }
 });
 
-test('a commit cache of a lower schema version is emptied and built again with this schema', async () => {
+test('a commit cache of a lower schema version is emptied and built again with this schema', async (t) => {
   const ctx = await threeItems();
   mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
   // Version 1, of a bl from before the cache's mark.
   withConnection(ctx, (db) =>
     db.exec('CREATE TABLE kept (other TEXT); INSERT INTO kept VALUES (1); PRAGMA user_version = 1;'),
   );
-  assert.deepEqual(statuses(historyTwice(ctx, items(ctx, ['S-1', 'S-2', 'T-1']))), THREE);
+  assert.deepEqual(statuses(historyTwice(t, ctx, items(ctx, ['S-1', 'S-2', 'T-1']))), THREE);
   assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
   assert.equal(
     withConnection(ctx, (db) => db.prepare('PRAGMA user_version').get().user_version),
@@ -1275,11 +1300,11 @@ test('a newer bl that raises the schema version after the commit cache is opened
   }
 });
 
-test('a commit cache file that is not a database is removed and built again', async () => {
+test('a commit cache file that is not a database is removed and built again', async (t) => {
   const ctx = await threeItems();
   mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
   writeFileSync(cacheFile(ctx), 'a text file, as a hand edit leaves it\n'.repeat(200));
-  assert.deepEqual(statuses(historyTwice(ctx, items(ctx, ['S-1', 'S-2', 'T-1']))), THREE);
+  assert.deepEqual(statuses(historyTwice(t, ctx, items(ctx, ['S-1', 'S-2', 'T-1']))), THREE);
   assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
 });
 
@@ -1334,7 +1359,7 @@ test('a damaged row or kept commit of the commit cache gives no commit: the read
   }
 });
 
-test('a committed status that is not valid UTF-16 stays as it is in the commit cache', () => {
+test('a committed status that is not valid UTF-16 stays as it is in the commit cache', (t) => {
   const ctx = engineBacklog();
   const dir = join(ctx.backlogDir, 'stories', 'S1-old');
   mkdirSync(dir, { recursive: true });
@@ -1343,7 +1368,7 @@ test('a committed status that is not valid UTF-16 stays as it is in the commit c
   git(ctx.backlogDir, 'add', '.');
   git(ctx.backlogDir, 'commit', '-q', '-m', 'feat: an old story');
   assert.deepEqual(
-    itemCommits(ctx, items(ctx, ['S-1']))
+    itemCommits(t, ctx, items(ctx, ['S-1']))
       .get('S-1')
       ?.map(({ status }) => status),
     ['\ud800'],
@@ -1377,12 +1402,20 @@ test('a commit cache that another process is writing: the read does not wait, gi
   assert.equal(keptIn(ctx), before);
   assert.deepEqual(statuses(readThree(ctx)), want);
   assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
+  assert.deepEqual(statuses(readFromCache(t, ctx)), want);
 });
+
+/** `readThree`, which must take the commits from the commit cache: it starts no `git log`. */
+function readFromCache(t, ctx) {
+  const { value, args } = gitRuns(t, ctx)(() => readThree(ctx));
+  assert.ok(!subcommands(args).includes('log'), 'the read takes the commits from the commit cache');
+  return value;
+}
 
 test(
   'a .bl that this user cannot make, or in which this user cannot remove a cache file that is not a database: the read gives the right commits and does not fail, and the next read with the rights back builds the cache',
   { skip: process.getuid?.() === 0 },
-  async () => {
+  async (t) => {
     for (const where of ['the backlog', '.bl']) {
       const ctx = await threeItems();
       const dotBl = join(ctx.backlogDir, '.bl');
@@ -1404,6 +1437,7 @@ test(
       }
       assert.deepEqual(statuses(readThree(ctx)), THREE, where);
       assert.equal(keptIn(ctx), headOf(ctx.backlogDir), where);
+      assert.deepEqual(statuses(readFromCache(t, ctx)), THREE, where);
     }
   },
 );
@@ -1411,7 +1445,7 @@ test(
 test(
   'a commit cache that this user cannot write or cannot open: the read gives the right commits and does not fail',
   { skip: process.getuid?.() === 0 },
-  async () => {
+  async (t) => {
     const ctx = await threeItems();
     readThree(ctx);
     const before = keptIn(ctx);
@@ -1433,6 +1467,10 @@ test(
       chmodSync(cacheFile(ctx), 0o644);
     }
     assert.equal(keptIn(ctx), before);
+    // With the rights back, the read extends the cache, and the next one takes the commits from it.
+    assert.deepEqual(statuses(readThree(ctx)), want);
+    assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
+    assert.deepEqual(statuses(readFromCache(t, ctx)), want);
   },
 );
 
@@ -1568,7 +1606,7 @@ test('statusTimeline keeps distinct statuses within one second', () => {
   for (const { name, log, commits, want } of cases) assert.deepEqual(statusTimeline(log, commits), want, name);
 });
 
-test('a status that a flow sets between its flow_start and its flow_end, with no log entry, is in the timeline', async () => {
+test('a status that a flow sets between its flow_start and its flow_end, with no log entry, is in the timeline', async (t) => {
   const ctx = engineBacklog();
   await draftStory(ctx, '2026-03-01T00:00:00Z');
   const flow = { trailers: ['Bl-Flow: story', `Bl-Step: ${BOX}`] };
@@ -1591,7 +1629,7 @@ test('a status that a flow sets between its flow_start and its flow_end, with no
     }),
   );
   const list = items(ctx, ['S-1']);
-  const timeline = statusTimeline(itemLogs(ctx, list).get('S-1') ?? [], itemCommits(ctx, list).get('S-1') ?? []);
+  const timeline = statusTimeline(itemLogs(ctx, list).get('S-1') ?? [], itemCommits(t, ctx, list).get('S-1') ?? []);
   assert.deepEqual(timeline, [
     { at: '2026-03-01T00:00:00Z', status: 'draft' },
     { at: '2026-03-01T00:02:00Z', status: 'in_review' },
@@ -1599,7 +1637,7 @@ test('a status that a flow sets between its flow_start and its flow_end, with no
   ]);
 });
 
-test('flow writes of two statuses in one second, with no log entry, both stay in the timeline', async () => {
+test('flow writes of two statuses in one second, with no log entry, both stay in the timeline', async (t) => {
   const ctx = engineBacklog();
   await draftStory(ctx, '2026-03-01T00:00:00Z');
   const T = '2026-03-02T00:00:00Z';
@@ -1610,7 +1648,7 @@ test('flow writes of two statuses in one second, with no log entry, both stay in
       ),
     );
   }
-  const { log, commits } = historyTwice(ctx, items(ctx, ['S-1'])).get('S-1') ?? { log: [], commits: [] };
+  const { log, commits } = historyTwice(t, ctx, items(ctx, ['S-1'])).get('S-1') ?? { log: [], commits: [] };
   assert.deepEqual(statusTimeline(log, commits), [
     { at: '2026-03-01T00:00:00Z', status: 'draft' },
     { at: T, status: 'in_review' },
