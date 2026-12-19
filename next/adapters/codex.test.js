@@ -115,6 +115,19 @@ const optionsOf = (/** @type {ReturnType<typeof setup>} */ s) => [
   'workspace-write',
 ];
 
+/**
+ * The arguments that `codexArgs` gives every headless session of `setup()`, before the profile's
+ * `args`: `-c approval_policy="never"` comes once, with the options of `exec` (S-2144).
+ */
+const headlessOf = (/** @type {ReturnType<typeof setup>} */ s) => [
+  'exec',
+  ...optionsOf(s),
+  '-c',
+  'approval_policy="never"',
+  '--skip-git-repo-check',
+  '--json',
+];
+
 test('ADAPTERS holds codex', () => {
   assert.equal(ADAPTERS.codex, codex);
 });
@@ -122,7 +135,7 @@ test('ADAPTERS holds codex', () => {
 test("codexArgs: a headless start and resume, and an interactive start and resume; the worktree's git common dir is a write directory", () => {
   const s = setup();
   const all = (/** @type {{ args: string[], tail: string[] }} */ { args, tail }) => [...args, ...tail];
-  const headless = ['exec', ...optionsOf(s), '--skip-git-repo-check', '--json'];
+  const headless = headlessOf(s);
   assert.deepEqual(all(codexArgs(s.run)), [...headless, 'implement S-1']);
   assert.deepEqual(all(codexArgs({ ...s.run, session: 'kept' })), [...headless, 'resume', 'kept', 'implement S-1']);
   const interactive = optionsOf(s);
@@ -165,6 +178,8 @@ test("codexArgs: a headless start and resume, and an interactive start and resum
     s.main,
     '--sandbox',
     'workspace-write',
+    '-c',
+    'approval_policy="never"',
     '--skip-git-repo-check',
     '--json',
     'implement S-1',
@@ -427,7 +442,7 @@ test("a headless start gives onSession the thread id while codex runs, and reads
   const events = readFileSync(s.events, 'utf8');
   assert.equal(events, `${STARTED}${TURN(1)}not json\n${TURN(2)}`);
   const [call] = fake.calls();
-  assert.deepEqual(call.argv, ['exec', ...optionsOf(s), '--skip-git-repo-check', '--json', 'implement S-1']);
+  assert.deepEqual(call.argv, [...headlessOf(s), 'implement S-1']);
   assert.equal(call.cwd, s.cwd);
   assert.equal(call.env.BL_HEADLESS, '1');
 });
@@ -439,7 +454,7 @@ test("resume passes exec … resume <id> <prompt>, after the profile's args, and
   assert.equal(ended.error, null);
   assert.deepEqual(ended.usage, { input: 6, output: 3, cache_creation: 0, cache_read: 4 });
   assert.deepEqual(s.ids, []);
-  const headless = ['exec', ...optionsOf(s), '--skip-git-repo-check', '--json'];
+  const headless = headlessOf(s);
   assert.deepEqual(s.fake.calls()[0].argv, [...headless, '-c', 'x=1', 'resume', 'kept', 'implement S-1']);
 });
 
