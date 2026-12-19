@@ -28,10 +28,13 @@ import { itemDefinition, itemTypes, keptRead, namedListing } from './items.js';
  * 2. It lists every file of the commit with one `git ls-tree -r -z`.
  * 3. It gives each type's item directories from that list, under the `dir` of the type's definition,
  *    through the rule of a read of the directory on disk (`namedListing`). It checks nothing on disk,
- *    so a `dir` that is a link on disk does not change the view.
+ *    so a `dir` that is a link on disk does not change the view. A file of the commit at the `dir`
+ *    or above it is an error, as on disk.
  * 4. At the first read of a text, it reads every file of the commit with one
  *    `git cat-file --batch`. `backlogText` then answers each read from those texts. A caller that
- *    reads no text, such as `bl history --commits`, does not start this child.
+ *    reads no text, such as `bl history --commits`, does not start this child. A read of a path
+ *    that is a directory in the commit, or that is below a file of the commit, is an error, as on
+ *    disk.
  *
  * A commit view is a listing view: it has `listings`. So `listingView` gives it back as it is,
  * `onListingView` runs a selection on it with no check of `HEAD`, and `storeWrite` refuses it. It
@@ -62,12 +65,21 @@ export async function commitView(ctx) {
       const tab = entry.indexOf('\t');
       return { oid: entry.slice(0, tab).split(' ')[2], path: entry.slice(tab + 1) };
     });
+  const blobs = new Set(files.map(({ path }) => path));
+  // Each directory of the commit: every path above a file.
+  const trees = new Set(files.flatMap(({ path }) => pathsAbove(path)));
+  /** The path above `path` that is a file in the commit, or `null`. */
+  const fileAbove = (/** @type {string} */ path) => pathsAbove(path).find((above) => blobs.has(above)) ?? null;
   const listings = new Map(
     itemTypes(ctx).map((type) => [
       type,
       keptRead(() => {
         // The `dir` of the type's definition: a path in the commit, which no link on disk changes.
         const dir = /** @type {string} */ (itemDefinition(ctx, type).dir);
+        // As a read of the `dir` on disk (`dirListing`): a file at the `dir` or above it is an error.
+        if (blobs.has(dir) || fileAbove(dir) !== null) {
+          throw new Error(`the dir of type ${type}, ${dir}, is not a directory`);
+        }
         const inDir = files
           .filter(({ path }) => path.startsWith(`${dir}/`))
           .map(({ path }) => path.slice(dir.length + 1));
@@ -79,20 +91,31 @@ export async function commitView(ctx) {
   );
   /** @type {Map<string, string> | undefined} */
   let texts;
-  const committed = () => {
+  // As a read of the file on disk (`backlogText`): a directory at the path, or a file above it, is an error.
+  const committed = (/** @type {string} */ path) => {
+    if (trees.has(path)) throw new Error(`${path} is a directory in commit ${commit}, not a file`);
+    const above = fileAbove(path);
+    if (above !== null) throw new Error(`${above} is a file in commit ${commit}, not a directory`);
     if (texts === undefined) {
       const read = catFile(
         ctx,
         files.map(({ oid }) => oid),
       );
-      texts = new Map(files.map(({ path }, i) => [path, /** @type {string} */ (read[i])]));
+      texts = new Map(files.map(({ path: file }, i) => [file, /** @type {string} */ (read[i])]));
     }
-    return texts;
+    return texts.get(path) ?? null;
   };
   // The graph texts of a listing view are of an older state: the view reads the commit's.
   const { graphTexts: _older, ...rest } = ctx;
   return /** @type {C} */ ({ ...rest, commit, listings, committed });
 }
+
+/** Each path above the backlog path `path`, the top one first: `a` and `a/b` for `a/b/c`. */
+const pathsAbove = (/** @type {string} */ path) =>
+  path
+    .split('/')
+    .slice(0, -1)
+    .map((_, i, parts) => parts.slice(0, i + 1).join('/'));
 
 /**
  * The text of each object of `names` (`<rev>:<path>` or an object id), in their order, or `null`
