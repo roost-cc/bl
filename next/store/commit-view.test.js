@@ -2,11 +2,12 @@
 // is made, with the backlog lock held only while `git rev-parse` reads it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { gitChildren, typeDirReads } from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { git } from '../test/helpers/git.js';
+import { mkTempDir } from '../test/helpers/tempdir.js';
 import { commitView } from './commit-view.js';
 import { graph, listingView, readGraph } from './graphs.js';
 import { itemHistory } from './history.js';
@@ -77,6 +78,35 @@ test('a commit view holds the backlog lock only for git rev-parse, reads no dir 
   for (const id of ['S-1', 'S-2', 'F-1']) read(id);
   assert.deepEqual(children(), [['cat-file', false]]);
   assert.deepEqual(dirReads(), []);
+});
+
+test('a type directory that is a link out of the backlog on disk, not committed, leaves a commit view and its history as they were, with the commit cache empty and filled', async () => {
+  for (const id of ['S-1', 'F-1']) {
+    const ctx = await backlog();
+    const dir = existingItem(ctx, id).path.split('/')[0];
+    renameSync(join(ctx.backlogDir, dir), join(mkTempDir('bl-commit-view-aside-'), dir));
+    symlinkSync(mkTempDir('bl-commit-view-outside-'), join(ctx.backlogDir, dir));
+    for (const cache of ['empty', 'filled']) {
+      const view = await commitView(ctx);
+      assert.deepEqual(
+        listItems(view)
+          .map((item) => item.id)
+          .sort(),
+        ['F-1', 'S-1', 'S-2'],
+        `${dir}, ${cache}`,
+      );
+      assert.equal(recordReader(view)('S-1').unit, 'F-1', `${dir}, ${cache}`);
+      for (let read = 0; read < 2; read += 1) {
+        assert.deepEqual(
+          itemHistory(view, [existingItem(view, 'S-1')])
+            .get('S-1')
+            ?.commits.map(({ status }) => status),
+          ['draft'],
+          `${dir}, ${cache}`,
+        );
+      }
+    }
+  }
 });
 
 test('itemHistory on a commit view gives the log and the commits of its commit, not of a later one', async () => {

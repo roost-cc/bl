@@ -217,7 +217,7 @@ function itemsOf(ctx, type) {
 
 /**
  * The one read of a type's `dir`, for every reader of it: every directory
- * whose name reads as an id of the type, in number order (`readItemDirs`),
+ * whose name reads as an id of the type, in number order (`namedListing`),
  * and `twice`, each one whose id an earlier one has (`duplicateDirs`). So
  * the directories of one read are searched for two of one id once: a lookup
  * throws the first (`itemsOf`), and `bl-validate` reports each one
@@ -232,8 +232,8 @@ function itemsOf(ctx, type) {
 export function dirListing(ctx, type) {
   const kept = ctx.listings?.get(type);
   if (kept !== undefined) return kept();
-  const items = readItemDirs(ctx, type);
-  return { items, twice: duplicateDirs(items) };
+  const dir = typeDir(ctx, type);
+  return namedListing(ctx, type, dir, readItemDirs(ctx, type, dir));
 }
 
 /**
@@ -287,15 +287,14 @@ function duplicateDirs(items) {
 }
 
 /**
- * The item directories of a type, two for one id included, as one `readdir`
- * of the type's `dir` gives them.
+ * The names of the directories in a type's `dir` on disk, as one `readdir` gives them.
  *
  * @param {StoreContext} ctx
  * @param {string} type
- * @returns {Item[]}
+ * @param {string} dir  the type's `dir`, checked (`typeDir`)
+ * @returns {string[]}
  */
-function readItemDirs(ctx, type) {
-  const dir = typeDir(ctx, type);
+function readItemDirs(ctx, type, dir) {
   let entries;
   try {
     entries = readdirSync(join(ctx.backlogDir, dir), { withFileTypes: true });
@@ -305,50 +304,35 @@ function readItemDirs(ctx, type) {
     if (code === 'ENOTDIR') throw new Error(`the dir of type ${type}, ${dir}, is not a directory`);
     throw error;
   }
-  return itemsNamed(
-    ctx,
-    type,
-    entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
-  );
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 }
 
 /**
- * The items of a type among `names`, the names of the directories in its `dir`, in number order:
- * the name rule of a read of the `dir` on disk (`readItemDirs`) and in a commit (`namedListing`).
+ * The listing of a type's `dir` that holds the directories `names`: each one whose name reads as an
+ * id of the type, in number order, and `twice` (`duplicateDirs`). The one rule of a listing, for a
+ * `dir` on disk (`dirListing`) and in a commit (`commitView` in `commit-view.js`), which takes `dir`
+ * from the type's definition and checks nothing on disk.
  *
  * @param {StoreContext} ctx
  * @param {string} type
+ * @param {string} dir  the type's `dir`
  * @param {string[]} names
- * @returns {Item[]}
+ * @returns {DirListing}
  */
-function itemsNamed(ctx, type, names) {
+export function namedListing(ctx, type, dir, names) {
   const prefixes = idPrefixes(ctx);
-  const dir = typeDir(ctx, type);
-  return names
+  const items = names
     .flatMap((name) => {
       const id = idOfName(prefixes, type, name);
       return id === null ? [] : [{ ...id, path: `${dir}/${name}` }];
     })
     .sort((a, b) => a.number - b.number);
-}
-
-/**
- * The listing of a type's `dir` that holds the directories `names`: what `dirListing` gives for a
- * `dir` on disk. A commit view (`commitView` in `commit-view.js`) makes its listings so.
- *
- * @param {StoreContext} ctx
- * @param {string} type
- * @param {string[]} names
- * @returns {DirListing}
- */
-export function namedListing(ctx, type, names) {
-  const items = itemsNamed(ctx, type, names);
   return { items, twice: duplicateDirs(items) };
 }
 
 /**
  * Throw unless the path of the listed item `item` is still what a read of
- * its type's `dir` takes for an item (`readItemDirs`): the `dir` is inside
+ * its type's `dir` takes for an item (`dirListing`): the `dir` is inside
  * the backlog (`typeDir`) and can be read, and the path is a directory, not a
  * link, a file or nothing. For a caller that keeps an `Item` of `listItems`
  * and acts on it without a new read of the `dir` (the sweep of `bl gc`,

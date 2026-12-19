@@ -11,7 +11,7 @@
 import { describeExit, git } from '../lib/child.js';
 import { withLock } from '../lib/lock.js';
 import { headOf } from './commit.js';
-import { itemTypes, keptRead, namedListing, typeDir } from './items.js';
+import { itemDefinition, itemTypes, keptRead, namedListing } from './items.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -26,8 +26,9 @@ import { itemTypes, keptRead, namedListing, typeDir } from './items.js';
  *    store write and a rebase of the backlog move `HEAD` under that lock, so the commit is never one
  *    that a rebase is passing through.
  * 2. It lists every file of the commit with one `git ls-tree -r -z`.
- * 3. It gives each type's item directories from that list, through the name rule of a read of the
- *    directory on disk (`namedListing`).
+ * 3. It gives each type's item directories from that list, under the `dir` of the type's definition,
+ *    through the rule of a read of the directory on disk (`namedListing`). It checks nothing on disk,
+ *    so a `dir` that is a link on disk does not change the view.
  * 4. At the first read of a text, it reads every file of the commit with one
  *    `git cat-file --batch`. `backlogText` then answers each read from those texts. A caller that
  *    reads no text, such as `bl history --commits`, does not start this child.
@@ -64,11 +65,14 @@ export async function commitView(ctx) {
     itemTypes(ctx).map((type) => [
       type,
       keptRead(() => {
-        const dir = `${typeDir(ctx, type)}/`;
-        const inDir = files.filter(({ path }) => path.startsWith(dir)).map(({ path }) => path.slice(dir.length));
+        // The `dir` of the type's definition: a path in the commit, which no link on disk changes.
+        const dir = /** @type {string} */ (itemDefinition(ctx, type).dir);
+        const inDir = files
+          .filter(({ path }) => path.startsWith(`${dir}/`))
+          .map(({ path }) => path.slice(dir.length + 1));
         // A directory of the `dir` is the first part of the path of a file below it.
         const names = inDir.filter((rest) => rest.includes('/')).map((rest) => rest.slice(0, rest.indexOf('/')));
-        return namedListing(ctx, type, [...new Set(names)]);
+        return namedListing(ctx, type, dir, [...new Set(names)]);
       }),
     ]),
   );
