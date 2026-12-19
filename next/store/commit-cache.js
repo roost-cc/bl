@@ -16,7 +16,9 @@
  *   it, without a status, as JSON.
  * - `item_commits` holds one row for each pair of an item directory and a
  *   commit that changes a file under it, with the status in the item's
- *   `state.json` of that commit, or NULL when the commit holds none.
+ *   `state.json` of that commit, or NULL when the commit holds none. When
+ *   that `state.json` is not JSON or has no valid status, `fault` holds the
+ *   error that a read of the item gives, and `status` is NULL.
  *
  * The schema has a version, in SQLite's `user_version`. A cache of a lower
  * version, also a new file, is emptied and gets this schema. A cache of a
@@ -38,9 +40,9 @@ import { DatabaseSync } from 'node:sqlite';
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
  * @typedef {import('./history.js').Commit} Commit
- * @typedef {{ commit: Commit, owners: Array<{ path: string, status?: string }> }} Fresh
+ * @typedef {{ commit: Commit, owners: Array<{ path: string, status?: string, fault?: string }> }} Fresh
  *   a commit without a status, and each item directory that it changes with
- *   the status in that item's `state.json`
+ *   the status in that item's `state.json`, or the fault of that file
  */
 
 /** The cache's file, from the backlog's root. */
@@ -52,7 +54,7 @@ export const CACHE_FILE = join('.bl', 'commits.sqlite');
  * read (`COMMITTED_STATE` there). A change of any of them MUST raise it
  * (F-229, Decision 13): the rows that an older bl wrote are then discarded.
  */
-export const VERSION = 1;
+export const VERSION = 2;
 
 const SCHEMA = `
   CREATE TABLE kept (sha TEXT NOT NULL);
@@ -61,6 +63,7 @@ const SCHEMA = `
     path TEXT NOT NULL,
     seq INTEGER NOT NULL REFERENCES commits,
     status TEXT,
+    fault TEXT,
     PRIMARY KEY (path, seq)
   ) WITHOUT ROWID;
 `;
@@ -180,7 +183,8 @@ const keptOf = (/** @type {DatabaseSync} */ db) =>
  * What the cache holds, as of one state of it: `kept`, the commit that it
  * holds every commit up to, or `null` when it is empty, and for each
  * directory of `paths` its commits, oldest first, each with its status when
- * the commit holds one. `null` when the cache cannot be read (`withCache`).
+ * the commit holds one, or with `fault`, the error of its `state.json`.
+ * `null` when the cache cannot be read (`withCache`).
  * @param {StoreContext} ctx
  * @param {string[]} paths  item directories, from the backlog's root
  * @returns {{ kept: string | null, commits: Map<string, Commit[]> } | null}
@@ -189,16 +193,17 @@ export function readCache(ctx, paths) {
   return withCache(ctx, (db) =>
     transaction(db, 'BEGIN', () => {
       const rows = db.prepare(
-        'SELECT entry, status FROM item_commits JOIN commits USING (seq) WHERE path = ? ORDER BY seq',
+        'SELECT entry, status, fault FROM item_commits JOIN commits USING (seq) WHERE path = ? ORDER BY seq',
       );
       return {
         kept: keptOf(db),
         commits: new Map(
           paths.map((path) => [
             path,
-            rows.all(path).map(({ entry, status }) => ({
+            rows.all(path).map(({ entry, status, fault }) => ({
               ...JSON.parse(/** @type {string} */ (entry)),
               ...(status !== null && { status }),
+              ...(fault !== null && { fault }),
             })),
           ]),
         ),
@@ -227,10 +232,10 @@ export function writeCache(ctx, was, base, head, fresh) {
       if (base === null) db.exec('DELETE FROM item_commits; DELETE FROM commits;');
       db.exec('DELETE FROM kept');
       const commit = db.prepare('INSERT INTO commits (entry) VALUES (?)');
-      const owner = db.prepare('INSERT INTO item_commits (path, seq, status) VALUES (?, ?, ?)');
+      const owner = db.prepare('INSERT INTO item_commits (path, seq, status, fault) VALUES (?, ?, ?, ?)');
       for (const { commit: entry, owners } of fresh) {
         const { lastInsertRowid: seq } = commit.run(JSON.stringify(entry));
-        for (const { path, status } of owners) owner.run(path, seq, status ?? null);
+        for (const { path, status, fault } of owners) owner.run(path, seq, status ?? null, fault ?? null);
       }
       db.prepare('INSERT INTO kept (sha) VALUES (?)').run(head);
     }),

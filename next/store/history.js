@@ -32,8 +32,8 @@ import { git } from '../lib/child.js';
 import { headOf, TRAILER } from './commit.js';
 import { readCache, writeCache } from './commit-cache.js';
 import { catFile, gitOutput } from './commit-view.js';
-import { listItems } from './items.js';
-import { jsonFile, STATE, throwFaults } from './item-json.js';
+import { dirListing, itemTypes } from './items.js';
+import { faultsText, jsonFile, STATE, throwFaults } from './item-json.js';
 import { jsonlEntries, LOG, parseJsonl, readJsonl, STATE_EVENTS } from './jsonl.js';
 import HISTORY_LINE_SCHEMA from './schemas/history-line.schema.json' with { type: 'json' };
 import { atOf } from './write.js';
@@ -45,10 +45,11 @@ import { atOf } from './write.js';
  * @typedef {import('../lib/command-history.js').HistoryLine} HistoryLine
  * @typedef {import('../lib/command-history.js').HistoryRecord} HistoryRecord
  * @typedef {{ sha: string, at: string, subject: string, items?: string[], flow?: string,
- *   step?: string, status?: string }} Commit
+ *   step?: string, status?: string, fault?: string }} Commit
  *   `at` in UTC ISO 8601, as the log's `at`; `items` the `Bl-Item` values;
  *   `flow` and `step` the `Bl-Flow` and `Bl-Step` values; `status` the status
- *   in the commit's `state.json` of the item
+ *   in the commit's `state.json` of the item; `fault`, inside `itemHistory`
+ *   only, the error of that `state.json` when it is not JSON or has no valid status
  * @typedef {{ at: string, status: string }} TimelineEntry
  */
 
@@ -189,8 +190,9 @@ export function itemCommands(ctx, items) {
  *    rewritten history, a cache that cannot be read, a cache that is ahead)
  *    one `git log` lists every commit, and the cache is emptied before it is
  *    filled.
- * 3. The listed commits go in the cache, for every item of the backlog and
- *    not only for `items`, so the cache holds every commit of every item up
+ * 3. The listed commits go in the cache, each with the status of each item
+ *    that it changes, or the fault of that item's `state.json`, for every
+ *    item of the backlog and not only for `items`, so the cache holds every commit of every item up
  *    to `kept` whatever a run selects. When the commit that is read is in the
  *    history of `kept` (a second `git merge-base --is-ancestor`), the cache is
  *    ahead: another process kept a newer commit after this run took its
@@ -202,6 +204,10 @@ export function itemCommands(ctx, items) {
  * directories as paths its time grew with the square of their number.
  * `--no-renames` lists a file that a commit moves under both its names, as
  * the log with paths did for a file that left an item's directory.
+ *
+ * A `state.json` of a commit that is not JSON or has no valid status fails
+ * the read only when it is the file of an item of `items`, from git or from
+ * the cache alike: the fault of another item does not fail it.
  *
  * The cached commits of an item come first, in the order that they were put
  * in, then the listed ones: every `git log` lists its commits oldest first.
@@ -235,20 +241,26 @@ export function itemHistory(ctx, items) {
   pairs.forEach(({ commit, owner }, i) => {
     if (texts[i] === null) return;
     const { faults, value } = jsonFile(texts[i], (state) => checkValue(COMMITTED_STATE, state));
-    throwFaults(objectName(commit, owner, STATE), faults);
-    owner.status = /** @type {{ status: string }} */ (value).status;
+    if (faults.length > 0) owner.fault = faultsText(objectName(commit, owner, STATE), faults);
+    else owner.status = /** @type {{ status: string }} */ (value).status;
   });
   const ahead = was !== null && kept === null && isAncestor(ctx, head, was);
   if (cached !== null && kept !== head && !ahead) writeCache(ctx, was, kept, head, fresh);
   /** @type {Map<string, Commit[]>}  item directory → its listed commits */
   const listed = new Map(items.map(({ path }) => [path, []]));
   for (const { commit, owner } of pairs) {
-    listed.get(owner.path)?.push({ ...commit, ...(owner.status !== undefined && { status: owner.status }) });
+    listed.get(owner.path)?.push({
+      ...commit,
+      ...(owner.status !== undefined && { status: owner.status }),
+      ...(owner.fault !== undefined && { fault: owner.fault }),
+    });
   }
   items.forEach((item, i) => {
     const entry = /** @type {{ log: Entry[], commits: Commit[] }} */ (history.get(item.id));
     const before = kept === null ? [] : (cached?.commits.get(item.path) ?? []);
     entry.commits = [...before, .../** @type {Commit[]} */ (listed.get(item.path))];
+    const bad = entry.commits.find((commit) => commit.fault !== undefined);
+    if (bad !== undefined) throw new Error(bad.fault);
     const text = texts[pairs.length + i];
     if (text !== null) entry.log = jsonlEntries(logs[i], LOG, text);
   });
@@ -260,15 +272,19 @@ const isAncestor = (/** @type {StoreContext} */ ctx, /** @type {string} */ ances
   git(ctx.backlogDir, ['merge-base', '--is-ancestor', ancestor, head]).status === 0;
 
 /**
- * The commits of `range` that change a file of an item of `ctx`, oldest
- * first: one `git log` with no path. Each has the commit without a status,
- * and `owners`, the directory of each item that it changes.
+ * The commits of `range` that change a file of an item directory of `ctx`,
+ * oldest first: one `git log` with no path. Two directories for one id are
+ * two item directories here, as `git log` with their paths read both. Each
+ * has the commit without a status, and `owners`, the directory of each item
+ * that it changes.
  * @param {StoreContext} ctx
  * @param {string} range  a commit, for its whole history, or `<commit>..<commit>`
  * @returns {import('./commit-cache.js').Fresh[]}
  */
 function logCommits(ctx, range) {
-  const byPath = new Map(listItems(ctx).map((item) => [item.path, item]));
+  const byPath = new Map(
+    itemTypes(ctx).flatMap((type) => dirListing(ctx, type).items.map((item) => [item.path, item])),
+  );
   const fields = String(
     gitOutput(ctx, ['log', '--reverse', '-z', '--name-only', '--no-renames', FORMAT, range, '--']),
   ).split('\0');

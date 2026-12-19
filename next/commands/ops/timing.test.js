@@ -7,15 +7,17 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { VERSION } from '../../store/commit-cache.js';
+import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { cacheFile, raiseVersion } from '../../test/helpers/commit-cache.js';
 import { gitChildren, typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
+import { commitFile } from '../../test/helpers/git.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
@@ -96,6 +98,20 @@ test('bl-next timing --type story gives one record per story, closed ones includ
     assert.deepEqual(checkValue(OPS.timing.schema, record), [], record.item_id);
     assert.equal(record.title.length > 0, true, 'the list record');
   }
+});
+
+test('bl-next timing --type story gives the same records twice, with the commit cache filled, after a committed state.json of T-1 that is not JSON', async () => {
+  const ctx = await backlog();
+  const expected = times(await timing(ctx, ['--type', 'story']));
+  rmSync(cacheFile(ctx));
+  await createItems(ctx, [{ type: 'task', state: DRAFT }]);
+  const path = `${existingItem(ctx, 'T-1').path}/state.json`;
+  const state = readFileSync(join(ctx.backlogDir, path), 'utf8');
+  commitFile(ctx.backlogDir, path, '{', 'docs: a state.json that is not JSON, by hand');
+  commitFile(ctx.backlogDir, path, state, 'docs: the state back, by hand');
+  assert.deepEqual(times(await timing(ctx, ['--type', 'story'])), expected);
+  assert.equal(existsSync(cacheFile(ctx)), true);
+  assert.deepEqual(times(await timing(ctx, ['--type', 'story'])), expected);
 });
 
 test('bl-next timing gives started at the commit of a status that a flow sets with no log entry', async () => {

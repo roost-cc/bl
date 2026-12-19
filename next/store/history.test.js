@@ -10,9 +10,10 @@ import { itemStatusLines } from '../test/helpers/config-fixture.js';
 import { gitCalls } from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
-import { git } from '../test/helpers/git.js';
+import { commitFile, git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { VERSION } from './commit-cache.js';
+import { commitView } from './commit-view.js';
 import { historyLineFaults, itemCommands, itemHistory, itemLogs, readHistory, statusTimeline } from './history.js';
 import { existingItem } from './items.js';
 import { storeWrite } from './write.js';
@@ -541,6 +542,57 @@ test('itemCommits rejects a present state without a valid status', async () => {
       assert.match(e.message, rule, state);
       return true;
     });
+  }
+});
+
+test('a committed state.json of T-1 that is not JSON or has no valid status fails a read of T-1, from git and from the commit cache, and leaves a read of S-1 as it was', async () => {
+  for (const bad of ['{', '{ "run": "idle" }\n']) {
+    const ctx = engineBacklog();
+    await createItems(ctx, [
+      { type: 'story', state: { status: 'draft', run: 'idle' } },
+      { type: 'task', state: { status: 'draft', run: 'idle' } },
+    ]);
+    const path = `${existingItem(ctx, 'T-1').path}/state.json`;
+    const state = readFileSync(join(ctx.backlogDir, path), 'utf8');
+    commitFile(ctx.backlogDir, path, bad, 'docs: a state.json with a fault, by hand');
+    const sha = headIn(ctx);
+    commitFile(ctx.backlogDir, path, state, 'docs: the state back, by hand');
+    const fault = { message: new RegExp(`^${sha}:${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: `) };
+    const readS1 = () =>
+      historyTwice(ctx, items(ctx, ['S-1']))
+        .get('S-1')
+        ?.commits.map(({ status }) => status);
+    const readT1 = () => itemHistory(ctx, items(ctx, ['T-1']));
+    // The read of S-1 fills the commit cache, and the read of T-1 takes T-1's fault from it.
+    assert.deepEqual(readS1(), ['draft'], bad);
+    assert.equal(keptIn(ctx), headIn(ctx), bad);
+    assert.throws(readT1, fault, bad);
+    // The read of T-1 lists the commits from git, fails, and fills the commit cache all the same.
+    rmSync(cacheFile(ctx));
+    assert.throws(readT1, fault, bad);
+    assert.equal(keptIn(ctx), headIn(ctx), bad);
+    assert.throws(readT1, fault, bad);
+    assert.deepEqual(readS1(), ['draft'], bad);
+  }
+});
+
+test('two directories for T-1 leave a read of S-1 as it was, on disk and in a commit view', async () => {
+  const ctx = engineBacklog();
+  await createItems(ctx, [
+    { type: 'story', state: { status: 'draft', run: 'idle' } },
+    { type: 'task', state: { status: 'draft', run: 'idle' } },
+  ]);
+  const tasks = existingItem(ctx, 'T-1').path.split('/')[0];
+  mkdirSync(join(ctx.backlogDir, tasks, 'T1-copy'));
+  commitFile(ctx.backlogDir, `${tasks}/T1-copy/index.md`, '# copy\n', 'docs: a second directory of T-1, by hand');
+  for (const view of [ctx, await commitView(ctx)]) {
+    rmSync(cacheFile(ctx), { force: true });
+    assert.deepEqual(
+      historyTwice(view, items(view, ['S-1']))
+        .get('S-1')
+        ?.commits.map(({ status }) => status),
+      ['draft'],
+    );
   }
 });
 
