@@ -32,7 +32,8 @@ import { itemDefinition, itemTypes, keptRead, namedListing } from './items.js';
  *    or above it is an error, as on disk.
  * 4. At the first read of a text, it reads every file of the commit with one
  *    `git cat-file --batch`. `backlogText` then answers each read from those texts. A caller that
- *    reads no text, such as `bl history --commits`, does not start this child. A read of a path
+ *    reads no text, such as `bl history --commits`, does not start this child. An object that git
+ *    cannot give, in a repository that lacks it, is an error at that read. A read of a path
  *    that is a directory in the commit, or that is below a file of the commit, is an error, as on
  *    disk.
  *
@@ -101,6 +102,13 @@ export async function commitView(ctx) {
         ctx,
         files.map(({ oid }) => oid),
       );
+      // `git ls-tree` listed each object: one that git cannot give is missing, not an empty file.
+      const missing = files.findIndex((_, i) => read[i] === null);
+      if (missing !== -1) {
+        throw new Error(
+          `git cat-file: ${files[missing].path} in commit ${commit}: object ${files[missing].oid} is missing`,
+        );
+      }
       texts = new Map(files.map(({ path: file }, i) => [file, /** @type {string} */ (read[i])]));
     }
     return texts.get(path) ?? null;
@@ -120,7 +128,9 @@ const pathsAbove = (/** @type {string} */ path) =>
 /**
  * The text of each object of `names` (`<rev>:<path>` or an object id), in their order, or `null`
  * for one that is not there: one `git cat-file --batch -Z`. A NUL ends each request and each reply
- * line, because a path may hold a newline and never holds a NUL.
+ * line, because a path may hold a newline and never holds a NUL. git gives the same reply for a
+ * path that the commit does not hold and for an object that the repository lacks, so `null` is
+ * either (`itemHistory` tells them apart).
  * @param {StoreContext} ctx
  * @param {string[]} names
  * @returns {Array<string | null>}

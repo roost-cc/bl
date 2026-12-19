@@ -2,7 +2,17 @@
 // status timeline, over a backlog repo that store writes and plain git commits build.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import {
+  appendFileSync,
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'fs';
 import { join } from 'path';
 import { DatabaseSync } from 'node:sqlite';
 import { recorded, recordingFor, withRecorder } from '../lib/command-history.js';
@@ -17,7 +27,7 @@ import { VERSION, writeCache } from './commit-cache.js';
 import { headOf } from './commit.js';
 import { commitView } from './commit-view.js';
 import { historyLineFaults, itemCommands, itemHistory, itemLogs, readHistory, statusTimeline } from './history.js';
-import { existingItem } from './items.js';
+import { backlogText, existingItem } from './items.js';
 import { storeWrite } from './write.js';
 
 const BOX = 'deliver/self_check/test_unit';
@@ -454,6 +464,71 @@ test('a legacy commit from before state.json gives no status; the later commits 
       { at: '2026-01-02T00:00:00Z', subject: 'chore: migrate', status: 'done' },
     ],
   );
+});
+
+test('a state.json whose object the repository lacks for a while: the commit cache keeps nothing of it, and the read with the object back gives its status; a commit view fails on such an object (R2-4)', async (t) => {
+  const ctx = engineBacklog();
+  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  await at('2026-03-02T00:00:00Z', () =>
+    storeWrite(ctx, { message: 'chore: done' }, (w) => w.state('S-1', { status: 'done', run: 'idle' })),
+  );
+  const [s1] = items(ctx, ['S-1']);
+  const first = git(ctx.backlogDir, 'rev-parse', `HEAD~1:${s1.path}/state.json`);
+  const loose = join(
+    ctx.backlogDir,
+    git(ctx.backlogDir, 'rev-parse', '--git-path', `objects/${first.slice(0, 2)}/${first.slice(2)}`),
+  );
+  const aside = join(mkTempDir('bl-history-object-'), 'object');
+  const read = () =>
+    itemHistory(ctx, [s1])
+      .get('S-1')
+      ?.commits.map(({ status }) => status);
+  renameSync(loose, aside);
+  const run = gitRuns(t, ctx);
+  try {
+    // git cannot give the first state.json: the read gives no status for it, as git shows it.
+    const { value, args } = run(read);
+    assert.deepEqual(value, [undefined, 'done']);
+    assert.ok(subcommands(args).includes('rev-list'), 'the read looks for the objects that git lacks');
+    assert.deepEqual(read(), [undefined, 'done']);
+    assert.equal(
+      withConnection(ctx, (db) => db.prepare('SELECT count(*) AS n FROM sqlite_master').get().n),
+      0,
+      'the cache keeps nothing',
+    );
+  } finally {
+    renameSync(aside, loose);
+  }
+  assert.deepEqual(
+    historyTwice(ctx, [s1])
+      .get('S-1')
+      ?.commits.map(({ status }) => status),
+    ['draft', 'done'],
+  );
+  assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
+});
+
+test('a commit view fails at the first read of a text when the repository lacks an object of its commit (R2-4)', async () => {
+  const ctx = engineBacklog();
+  await draftStory(ctx, '2026-03-01T00:00:00Z');
+  const [s1] = items(ctx, ['S-1']);
+  const oid = git(ctx.backlogDir, 'rev-parse', `HEAD:${s1.path}/log.jsonl`);
+  const loose = join(
+    ctx.backlogDir,
+    git(ctx.backlogDir, 'rev-parse', '--git-path', `objects/${oid.slice(0, 2)}/${oid.slice(2)}`),
+  );
+  const aside = join(mkTempDir('bl-history-object-'), 'object');
+  const view = await commitView(ctx);
+  renameSync(loose, aside);
+  try {
+    assert.throws(() => backlogText(view, `${s1.path}/index.md`), {
+      message: new RegExp(
+        `${RegExp.escape(`${s1.path}/log.jsonl`)} in commit ${view.commit}: object ${oid} is missing`,
+      ),
+    });
+  } finally {
+    renameSync(aside, loose);
+  }
 });
 
 test('a state.json with multi-byte characters does not shift the next reply of git cat-file', async () => {

@@ -271,7 +271,9 @@ export function itemCommands(ctx, items) {
  *    an item that `kept` does not hold. When the commit that is read is in the
  *    history of `kept` (a second `git merge-base --is-ancestor`), the cache is
  *    ahead: another process kept a newer commit after this run took its
- *    commit view. The cache then stays as it is.
+ *    commit view. The cache then stays as it is. It stays as it is too when
+ *    git lacks an object of an item directory whose `state.json` it did not
+ *    give (`lacksObjects`): that file may be there, and a later read reads it.
  *
  * `git log` gets no path (S-2110): it lists each commit with the files that
  * it changes, and `logCommits` keeps the commits of each item. git checks each
@@ -331,7 +333,12 @@ export function itemHistory(ctx, items) {
   });
   // Also when a damaged row gave no commits: an older read does not replace a newer cache.
   const ahead = kept === null && was !== null && was !== head && isAncestor(ctx, head, was);
-  if (cache !== null && kept !== head && !ahead) writeCache(ctx, was, base, head, fresh);
+  // A `state.json` that git did not give may be an object that the repository lacks now: the cache
+  // does not keep it as no file, so a later read, with the object back, reads it again.
+  const unread = pairs.filter((_, i) => texts[i] === null).map(({ commit, owner }) => `${commit.sha}:${owner.path}`);
+  if (cache !== null && kept !== head && !ahead && !(unread.length > 0 && lacksObjects(ctx, [...new Set(unread)]))) {
+    writeCache(ctx, was, base, head, fresh);
+  }
   /** @type {Map<string, Commit[]>}  item directory → its listed commits */
   const listed = new Map(items.map(({ path }) => [path, []]));
   for (const { commit, owner } of pairs) {
@@ -368,6 +375,24 @@ function historyMayChange(ctx) {
     .split('\n')
     .filter((line) => line !== '');
   return shallow === 'true' || replacements.length > 0 || existsSync(resolve(ctx.backlogDir, grafts));
+}
+
+/**
+ * Whether the repository lacks an object of a tree of `trees` (`<commit>:<item directory>`), by
+ * one `git rev-list --objects --missing=print`, which prints `?` and the id of each object that it
+ * lacks. A tree that the commit does not hold is left out (`--ignore-missing`). `git log` read
+ * each such tree to list the commit's files, so an object that it lacks is a file of it. A name
+ * goes on stdin, a line each, or on the command line when it holds a line break.
+ * @param {StoreContext} ctx
+ * @param {string[]} trees
+ */
+function lacksObjects(ctx, trees) {
+  const broken = trees.filter((name) => /[\n\r]/.test(name));
+  const lines = trees.filter((name) => !broken.includes(name)).map((name) => `${name}\n`);
+  const args = ['rev-list', '--objects', '--no-walk', '--no-object-names', '--ignore-missing', '--missing=print'];
+  return String(gitOutput(ctx, [...args, ...broken, '--stdin'], lines.join('')))
+    .split('\n')
+    .some((line) => line.startsWith('?'));
 }
 
 /** Whether the commit `ancestor` is in the history of the commit `head`. A commit that git no longer has is not. */
