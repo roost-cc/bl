@@ -982,7 +982,10 @@ test('a write that read another kept commit leaves the cache, its schema version
 test('a commit cache of a lower schema version is emptied and built again with this schema', async () => {
   const ctx = await threeItems();
   mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
-  withConnection(ctx, (db) => db.exec('CREATE TABLE kept (other TEXT); INSERT INTO kept VALUES (1);'));
+  // Version 1, of a bl from before the cache's mark.
+  withConnection(ctx, (db) =>
+    db.exec('CREATE TABLE kept (other TEXT); INSERT INTO kept VALUES (1); PRAGMA user_version = 1;'),
+  );
   assert.deepEqual(statuses(historyTwice(ctx, items(ctx, ['S-1', 'S-2', 'T-1']))), THREE);
   assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
   assert.equal(
@@ -1023,43 +1026,40 @@ test('a commit cache of a lower schema version with the rows of version 1, or wi
   }
 });
 
-test('another database at .bl/commits.sqlite, through a symbolic link, a hard link or a link of .bl: the read gives the right commits, and the database keeps its tables and rows', async () => {
-  for (const how of ['symbolic link', 'hard link', 'link of .bl']) {
-    const ctx = await threeItems();
-    const other = mkTempDir('bl-history-other-db-');
-    const file = join(other, 'commits.sqlite');
-    const db = new DatabaseSync(file);
-    db.exec("CREATE TABLE notes (text TEXT); INSERT INTO notes VALUES ('keep me');");
-    db.close();
-    const dotBl = join(ctx.backlogDir, '.bl');
-    if (how === 'link of .bl') {
-      rmSync(dotBl, { recursive: true, force: true });
-      symlinkSync(other, dotBl);
-    } else {
-      mkdirSync(dotBl, { recursive: true });
-      (how === 'symbolic link' ? symlinkSync : linkSync)(file, cacheFile(ctx));
-    }
-    for (let run = 0; run < 2; run += 1) assert.deepEqual(statuses(readThree(ctx)), THREE, how);
-    const kept = new DatabaseSync(file);
-    try {
-      assert.deepEqual(
-        kept
-          .prepare('SELECT name FROM sqlite_master')
-          .all()
-          .map(({ name }) => name),
-        ['notes'],
-        how,
-      );
-      assert.deepEqual(
-        kept
-          .prepare('SELECT text FROM notes')
-          .all()
-          .map(({ text }) => text),
-        ['keep me'],
-        how,
-      );
-    } finally {
-      kept.close();
+test('another file at .bl/commits.sqlite, through a symbolic link, a hard link or a link of .bl, or another database there: the read gives the right commits, and the file stays as it is', async () => {
+  // Another database whose table has a name of the cache's, one with a table of its own, and a text file.
+  const others = {
+    'a table commits': "CREATE TABLE commits (message TEXT); INSERT INTO commits VALUES ('keep me');",
+    'a table notes': "CREATE TABLE notes (text TEXT); INSERT INTO notes VALUES ('keep me');",
+    'a text file': null,
+  };
+  for (const how of ['symbolic link', 'hard link', 'link of .bl', 'no link']) {
+    for (const [what, sql] of Object.entries(others)) {
+      // The cache's own file is the cache: a text file there is removed and built again.
+      if (how === 'no link' && sql === null) continue;
+      const ctx = await threeItems();
+      const other = mkTempDir('bl-history-other-db-');
+      const file = join(other, 'commits.sqlite');
+      if (sql === null) writeFileSync(file, 'a text file\n'.repeat(400));
+      else {
+        const db = new DatabaseSync(file);
+        db.exec(sql);
+        db.close();
+      }
+      const bytes = readFileSync(file);
+      const dotBl = join(ctx.backlogDir, '.bl');
+      if (how === 'link of .bl') {
+        rmSync(dotBl, { recursive: true, force: true });
+        symlinkSync(other, dotBl);
+      } else if (how === 'no link') {
+        mkdirSync(dotBl, { recursive: true });
+        writeFileSync(cacheFile(ctx), bytes);
+      } else {
+        mkdirSync(dotBl, { recursive: true });
+        (how === 'symbolic link' ? symlinkSync : linkSync)(file, cacheFile(ctx));
+      }
+      for (let run = 0; run < 2; run += 1) assert.deepEqual(statuses(readThree(ctx)), THREE, `${how}, ${what}`);
+      assert.deepEqual(readFileSync(how === 'no link' ? cacheFile(ctx) : file), bytes, `${how}, ${what}`);
     }
   }
 });
@@ -1084,7 +1084,8 @@ test('a newer bl that raises the schema version after the commit cache is opened
     const patched = t.mock.method(DatabaseSync.prototype, 'exec', function (/** @type {string} */ sql) {
       if (!raised && sql === begin) {
         raised = true;
-        withConnection(ctx, (other) => other.exec(`CREATE TABLE newer (x); PRAGMA user_version = ${VERSION + 1};`));
+        withConnection(ctx, (other) => other.exec('CREATE TABLE newer (x)'));
+        raiseVersion(ctx);
       }
       return exec.call(this, sql);
     });

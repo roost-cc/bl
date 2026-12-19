@@ -2,7 +2,7 @@
 // sees it: its file, a connection of its own, and a raise of its schema version.
 import { join } from 'path';
 import { DatabaseSync } from 'node:sqlite';
-import { CACHE_FILE, VERSION } from '../../store/commit-cache.js';
+import { APPLICATION_ID, CACHE_FILE, VERSION } from '../../store/commit-cache.js';
 
 /**
  * The path of the commit cache of `ctx`.
@@ -27,7 +27,11 @@ export function withConnection(ctx, use) {
 }
 
 /**
- * Give the commit cache of `ctx` a schema version higher than this bl reads, as a newer bl leaves it.
+ * Give the commit cache of `ctx` a schema version higher than this bl reads, and the cache's mark,
+ * as a newer bl leaves it, also in a new file.
  * @param {import('../../store/items.js').StoreContext} ctx
  */
-export const raiseVersion = (ctx) => withConnection(ctx, (db) => db.exec(`PRAGMA user_version = ${VERSION + 1}`));
+export const raiseVersion = (ctx) =>
+  withConnection(ctx, (db) =>
+    db.exec(`PRAGMA user_version = ${VERSION + 1}; PRAGMA application_id = ${APPLICATION_ID};`),
+  );
