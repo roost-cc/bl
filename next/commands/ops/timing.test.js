@@ -195,22 +195,31 @@ test('bl-next timing reads no dir of a type on disk and starts the same git chil
   }
 });
 
-test('bl-next timing with a commit cache of a higher schema version prints the error after the bl-next prefix, exits 1 and leaves the file as it is (F-229, Decision 9)', async () => {
-  const ctx = utopBacklog({ commands: FILES['config/commands.yaml'] });
+test('bl-next timing and burnup with a commit cache of a higher schema version print the error after the bl-next prefix, exit 1 and leave the file as it is, also for a selection of no item (F-229, Decision 9)', async () => {
+  const ctx = utopBacklog({
+    commands: `${FILES['config/commands.yaml']}burnup: { op: burnup, help: Show a measure per status over time }\n`,
+  });
   await createItems(ctx, [{ type: 'story', state: DRAFT }]);
   assert.equal((await timing(ctx, ['--type', 'story'])).length, 1);
   const file = cacheFile(ctx);
   raiseVersion(ctx);
   const bytes = readFileSync(file);
-  const { status, stdout, stderr } = await blNext(ctx, ['timing', '--type', 'story']);
-  assert.equal(
-    stderr,
-    `bl-next: .bl/commits.sqlite has schema version ${VERSION + 1}, and this bl reads version ${VERSION}.\n` +
-      'A newer bl wrote it. Update bl: run `npm run reinstall` in the bl checkout.\n',
-  );
-  assert.equal(status, 1);
-  assert.equal(stdout, '');
-  assert.deepEqual(readFileSync(file), bytes);
+  for (const args of [
+    ['timing', '--type', 'story'],
+    ['timing', '--where', 'false'],
+    ['burnup', '--where', 'false', '--measure', '1'],
+  ]) {
+    const { status, stdout, stderr } = await blNext(ctx, args);
+    assert.equal(
+      stderr,
+      `bl-next: .bl/commits.sqlite has schema version ${VERSION + 1}, and this bl reads version ${VERSION}.\n` +
+        'A newer bl wrote it. Update bl: run `npm run reinstall` in the bl checkout.\n',
+      args.join(' '),
+    );
+    assert.equal(status, 1, args.join(' '));
+    assert.equal(stdout, '', args.join(' '));
+    assert.deepEqual(readFileSync(file), bytes, args.join(' '));
+  }
 });
 
 test("timing's code names no item type, attribute or status", () => {

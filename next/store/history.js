@@ -225,13 +225,14 @@ export function itemCommands(ctx, items) {
 export function itemHistory(ctx, items) {
   /** @type {Map<string, { log: Entry[], commits: Commit[] }>} */
   const history = new Map(items.map((item) => [item.id, { log: [], commits: [] }]));
-  // No item has no commit to find: no git child runs.
-  if (items.length === 0) return history;
-  const head = ctx.commit ?? headOf(ctx.backlogDir);
+  // The read of the cache checks its schema version also for no item: a higher one fails it (Decision 9).
   const cached = readCache(
     ctx,
     items.map(({ path }) => path),
   );
+  // No item has no commit to find: no git child runs.
+  if (items.length === 0) return history;
+  const head = ctx.commit ?? headOf(ctx.backlogDir);
   const was = cached?.kept ?? null;
   const kept = was !== null && (was === head || isAncestor(ctx, was, head)) ? was : null;
   const fresh = kept === head ? [] : logCommits(ctx, kept === null ? head : `${kept}..${head}`);
