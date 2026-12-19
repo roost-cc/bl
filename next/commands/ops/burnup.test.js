@@ -250,10 +250,12 @@ test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only
   ];
   assert.deepEqual(await burnup(ctx, STORIES), DAYS);
   assert.deepEqual(children(), [...VIEW, ['log', false], ['cat-file', false]], '3 stories, an empty commit cache');
+  assert.deepEqual(dirReads(), [], '3 stories, an empty commit cache');
   await createItems(
     ctx,
     Array.from({ length: 9 }, () => ({ type: 'story', state: DRAFT })),
   );
+  // The reads and the git children of the setup.
   children();
   dirReads();
   await burnup(ctx, STORIES);
@@ -262,9 +264,10 @@ test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only
     [...VIEW, ['merge-base', false], ['log', false], ['cat-file', false]],
     '12 stories, after new commits',
   );
+  assert.deepEqual(dirReads(), [], '12 stories, after new commits');
   await burnup(ctx, STORIES);
   assert.deepEqual(children(), [...VIEW, ['cat-file', false]], '12 stories, HEAD has not moved');
-  assert.deepEqual(dirReads(), []);
+  assert.deepEqual(dirReads(), [], '12 stories, HEAD has not moved');
 });
 
 test('bl-next burnup and the commits of an item after a merge of two statuses in one second give the same daily totals and the same order from the commit cache as after its removal (F-229, Decision 14)', async () => {

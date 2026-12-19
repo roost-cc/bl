@@ -194,6 +194,7 @@ test('bl-next timing reads no dir of a type on disk and starts the same git chil
     assert.deepEqual(children(), [...view, ...behind, ['log', false], ['cat-file', false]], `${made} stories`);
     assert.equal((await timing(ctx, ['--type', 'story'])).length, made);
     assert.deepEqual(children(), [...view, ['cat-file', false]], `${made} stories, HEAD has not moved`);
+    assert.deepEqual(dirReads(), [], `${made} stories, HEAD has not moved`);
   }
 });
 
