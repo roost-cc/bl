@@ -111,7 +111,8 @@ const codeOf = (/** @type {any} */ error) => (error?.code === 'ERR_SQLITE_ERROR'
 
 /**
  * Run `body` in a transaction that `begin` starts, and commit it. An error,
- * also one of the commit, rolls it back and is thrown.
+ * also one of the commit, rolls it back and is thrown. When the rollback
+ * fails too, the first error is thrown, and the close of `db` rolls back.
  * @template T
  * @param {DatabaseSync} db
  * @param {string} begin
@@ -126,8 +127,22 @@ function transaction(db, begin, body) {
     return value;
   } catch (error) {
     // SQLite has already rolled back after some errors (https://sqlite.org/lang_transaction.html).
-    if (db.isTransaction) db.exec('ROLLBACK');
+    afterError(() => db.isTransaction && db.exec('ROLLBACK'));
     throw error;
+  }
+}
+
+/**
+ * Run `cleanup` after an error that the caller throws next: an error of `cleanup` is dropped, so
+ * that it does not take the place of the first one, such as the error of a higher schema version
+ * (Decision 9), which `withCache` would take for a cache that cannot be used.
+ * @param {() => unknown} cleanup
+ */
+function afterError(cleanup) {
+  try {
+    cleanup();
+  } catch {
+    // The first error stands.
   }
 }
 
@@ -198,11 +213,15 @@ function resetSchema(db) {
 function withCache(ctx, use) {
   const once = () => {
     const db = openCache(ctx);
+    let value;
     try {
-      return use(db);
-    } finally {
-      db.close();
+      value = use(db);
+    } catch (error) {
+      afterError(() => db.close());
+      throw error;
     }
+    db.close();
+    return value;
   };
   try {
     try {

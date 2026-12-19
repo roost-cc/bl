@@ -13,7 +13,7 @@ import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { commitFile, git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
-import { VERSION } from './commit-cache.js';
+import { VERSION, writeCache } from './commit-cache.js';
 import { headOf } from './commit.js';
 import { commitView } from './commit-view.js';
 import { historyLineFaults, itemCommands, itemHistory, itemLogs, readHistory, statusTimeline } from './history.js';
@@ -922,6 +922,43 @@ test('a commit cache of a higher schema version fails the read: the error names 
     },
   );
   assert.deepEqual(readFileSync(cacheFile(ctx)), bytes);
+});
+
+test('an error of SQLite at the rollback or the close after the error of a higher schema version: the read and the write fail with the error of the version, and the file stays as it is (Decision 9)', async (t) => {
+  for (const at of ['ROLLBACK', 'close']) {
+    // SQLite's IOERR, and CORRUPT, which `withCache` takes for a file to remove.
+    for (const errcode of [10, 11]) {
+      const ctx = await threeItems();
+      readThree(ctx);
+      raiseVersion(ctx);
+      const bytes = readFileSync(cacheFile(ctx));
+      const injected = () => Object.assign(new Error(`injected at ${at}`), { code: 'ERR_SQLITE_ERROR', errcode });
+      const exec = DatabaseSync.prototype.exec;
+      const close = DatabaseSync.prototype.close;
+      const patched = [
+        t.mock.method(DatabaseSync.prototype, 'exec', function (/** @type {string} */ sql) {
+          if (at === 'ROLLBACK' && sql === 'ROLLBACK') throw injected();
+          return exec.call(this, sql);
+        }),
+        t.mock.method(DatabaseSync.prototype, 'close', function () {
+          close.call(this);
+          if (at === 'close') throw injected();
+        }),
+      ];
+      const version = { message: new RegExp(`schema version ${VERSION + 1}, and this bl`) };
+      try {
+        assert.throws(() => readThree(ctx), version, `${at}, ${errcode}: the read`);
+        assert.throws(
+          () => writeCache(ctx, null, null, headOf(ctx.backlogDir), []),
+          version,
+          `${at}, ${errcode}: the write`,
+        );
+      } finally {
+        for (const mock of patched) mock.mock.restore();
+      }
+      assert.deepEqual(readFileSync(cacheFile(ctx)), bytes, `${at}, ${errcode}`);
+    }
+  }
 });
 
 test('a commit cache of a lower schema version is emptied and built again with this schema', async () => {
