@@ -20,11 +20,15 @@
  *   that `state.json` is not JSON or has no valid status, `fault` holds the
  *   error that a read of the item gives, and `status` is NULL.
  *
- * The schema has a version, in SQLite's `user_version`. A cache of a lower
- * version, also a new file, is emptied and gets this schema. A cache of a
- * higher version is from a newer bl: it is not changed, and the read fails
- * with a message that says how to update bl. A file that SQLite cannot read
- * as a database is removed and built again.
+ * The schema has a version, in SQLite's `user_version`. Each transaction
+ * checks it before it uses a table (`schemaOf`). A cache of a lower version,
+ * also a new file, reads as empty, and the write empties it and gives it this
+ * schema. A file of a lower version that holds a table that the cache never
+ * made is not the cache, for example another database that a link names:
+ * nothing changes it, and the read goes to git. A cache of a higher version
+ * is from a newer bl: it is not changed, and the read fails with a message
+ * that says how to update bl. A file that SQLite cannot read as a database is
+ * removed and built again.
  *
  * No call waits for the file (Decision 7): SQLite's wait for a locked
  * database is off. When another process holds the lock, a read gives `null`
@@ -68,6 +72,13 @@ const SCHEMA = `
   ) WITHOUT ROWID;
 `;
 
+/**
+ * Every table that a version of the cache has made, each before a table that it references, so
+ * that `resetSchema` can drop them in this order. A later version keeps the name of each table
+ * that it no longer makes here.
+ */
+const TABLES = Object.freeze(['item_commits', 'commits', 'kept']);
+
 /** SQLite's primary result codes that the cache acts on (https://sqlite.org/rescode.html). */
 const CORRUPT = 11;
 const NOTADB = 26;
@@ -102,39 +113,50 @@ const versionOf = (/** @type {DatabaseSync} */ db) =>
   /** @type {{ user_version: number }} */ (db.prepare('PRAGMA user_version').get()).user_version;
 
 /**
- * Open the cache of `ctx` with this schema. A cache of a lower version is
- * emptied: every table goes, and the schema is made. A cache of a higher
- * version is an error, and the file stays as it is.
+ * Open the cache of `ctx`, as it is: `schemaOf` checks it inside each transaction.
  * @param {StoreContext} ctx
  * @returns {DatabaseSync}
  */
 function openCache(ctx) {
   const file = join(ctx.backlogDir, CACHE_FILE);
   mkdirSync(dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
-  try {
-    const version = versionOf(db);
-    if (version > VERSION) {
-      throw new Error(
-        `${CACHE_FILE} has schema version ${version}, and this bl reads version ${VERSION}.\n` +
-          'A newer bl wrote it. Update bl: run `npm run reinstall` in the bl checkout.',
-      );
-    }
-    if (version < VERSION) {
-      transaction(db, 'BEGIN IMMEDIATE', () => {
-        // Another process may have made the schema since the read above.
-        if (versionOf(db) === VERSION) return;
-        const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
-        for (const { name } of tables) db.exec(`DROP TABLE "${name}"`);
-        db.exec(SCHEMA);
-        db.exec(`PRAGMA user_version = ${VERSION}`);
-      });
-    }
-    return db;
-  } catch (error) {
-    db.close();
-    throw error;
+  return new DatabaseSync(file);
+}
+
+/**
+ * The state of the schema of `db`, read inside the transaction that uses it,
+ * so that no other process changes it between the check and the use:
+ * `current` for this version; `lower` for a lower version, also a new file,
+ * that holds no table but the cache's own (`TABLES`); `foreign` for a lower
+ * version that holds another table, such as another database that a link
+ * names: it is not the cache, and nothing changes it. A higher version is an
+ * error, and the file stays as it is (Decision 9).
+ * @param {DatabaseSync} db
+ * @returns {'current' | 'lower' | 'foreign'}
+ */
+function schemaOf(db) {
+  const version = versionOf(db);
+  if (version > VERSION) {
+    throw new Error(
+      `${CACHE_FILE} has schema version ${version}, and this bl reads version ${VERSION}.\n` +
+        'A newer bl wrote it. Update bl: run `npm run reinstall` in the bl checkout.',
+    );
   }
+  if (version === VERSION) return 'current';
+  // SQLite's own tables, such as `sqlite_sequence`, start with `sqlite_` (https://sqlite.org/fileformat2.html).
+  const names = db.prepare("SELECT tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'").all();
+  return names.every(({ tbl_name }) => TABLES.includes(/** @type {string} */ (tbl_name))) ? 'lower' : 'foreign';
+}
+
+/**
+ * Give the cache `db` of a lower version this schema, empty: drop each table of `TABLES`, make
+ * `SCHEMA` and set the version. Inside a write transaction.
+ * @param {DatabaseSync} db
+ */
+function resetSchema(db) {
+  for (const name of TABLES) db.exec(`DROP TABLE IF EXISTS ${name}`);
+  db.exec(SCHEMA);
+  db.exec(`PRAGMA user_version = ${VERSION}`);
 }
 
 /**
@@ -184,7 +206,8 @@ const keptOf = (/** @type {DatabaseSync} */ db) =>
  * holds every commit up to, or `null` when it is empty, and for each
  * directory of `paths` its commits, oldest first, each with its status when
  * the commit holds one, or with `fault`, the error of its `state.json`.
- * `null` when the cache cannot be read (`withCache`).
+ * `null` when the cache cannot be read (`withCache`) or the file is not the
+ * cache (`schemaOf`).
  * @param {StoreContext} ctx
  * @param {string[]} paths  item directories, from the backlog's root
  * @returns {{ kept: string | null, commits: Map<string, Commit[]> } | null}
@@ -192,6 +215,10 @@ const keptOf = (/** @type {DatabaseSync} */ db) =>
 export function readCache(ctx, paths) {
   return withCache(ctx, (db) =>
     transaction(db, 'BEGIN', () => {
+      const schema = schemaOf(db);
+      if (schema === 'foreign') return null;
+      // A cache of a lower version is empty: the write gives it this schema.
+      if (schema === 'lower') return { kept: null, commits: new Map(paths.map((path) => [path, []])) };
       const rows = db.prepare(
         'SELECT entry, status, fault FROM item_commits JOIN commits USING (seq) WHERE path = ? ORDER BY seq',
       );
@@ -218,7 +245,8 @@ export function readCache(ctx, paths) {
  * when `fresh` is every commit up to `head`, and the cache is then emptied
  * first. `was` is the `kept` that the caller read (`readCache`): when the
  * cache holds another one now, another process wrote it, and this write does
- * nothing. It does nothing either when the cache cannot be written (`withCache`).
+ * nothing. It does nothing either when the cache cannot be written (`withCache`)
+ * or the file is not the cache (`schemaOf`).
  * @param {StoreContext} ctx
  * @param {string | null} was
  * @param {string | null} base
@@ -228,6 +256,9 @@ export function readCache(ctx, paths) {
 export function writeCache(ctx, was, base, head, fresh) {
   withCache(ctx, (db) =>
     transaction(db, 'BEGIN IMMEDIATE', () => {
+      const schema = schemaOf(db);
+      if (schema === 'foreign') return;
+      if (schema === 'lower') resetSchema(db);
       if (keptOf(db) !== was) return;
       if (base === null) db.exec('DELETE FROM item_commits; DELETE FROM commits;');
       db.exec('DELETE FROM kept');

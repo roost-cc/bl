@@ -2,8 +2,9 @@
 // status timeline, over a backlog repo that store writes and plain git commits build.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { appendFileSync, chmodSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { DatabaseSync } from 'node:sqlite';
 import { recorded, recordingFor, withRecorder } from '../lib/command-history.js';
 import { cacheFile, raiseVersion, withConnection } from '../test/helpers/commit-cache.js';
 import { itemStatusLines } from '../test/helpers/config-fixture.js';
@@ -830,6 +831,117 @@ test('a commit cache of a lower schema version is emptied and built again with t
     withConnection(ctx, (db) => db.prepare('PRAGMA user_version').get().user_version),
     VERSION,
   );
+});
+
+test('a commit cache of a lower schema version with the rows of version 1, or with a table of AUTOINCREMENT, is built again with this schema, and the next read takes the commits from it', async (t) => {
+  const schemas = {
+    // The schema of version 1 (S-2171), filled: item_commits references commits.
+    'version 1':
+      'CREATE TABLE kept (sha TEXT NOT NULL);' +
+      'CREATE TABLE commits (seq INTEGER PRIMARY KEY, entry TEXT NOT NULL);' +
+      'CREATE TABLE item_commits (path TEXT NOT NULL, seq INTEGER NOT NULL REFERENCES commits, status TEXT,' +
+      ' PRIMARY KEY (path, seq)) WITHOUT ROWID;' +
+      `INSERT INTO kept VALUES ('${'0'.repeat(40)}'); INSERT INTO commits VALUES (1, '{}');` +
+      "INSERT INTO item_commits VALUES ('stories/S1-x', 1, 'draft'); PRAGMA user_version = 1;",
+    // SQLite keeps the numbers of an AUTOINCREMENT table in its own table, sqlite_sequence.
+    autoincrement:
+      'CREATE TABLE commits (seq INTEGER PRIMARY KEY AUTOINCREMENT, entry TEXT NOT NULL);' +
+      "INSERT INTO commits (entry) VALUES ('{}'); PRAGMA user_version = 1;",
+  };
+  for (const [name, schema] of Object.entries(schemas)) {
+    const ctx = await threeItems();
+    mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
+    withConnection(ctx, (db) => db.exec(schema));
+    assert.deepEqual(statuses(readThree(ctx)), THREE, name);
+    assert.equal(
+      withConnection(ctx, (db) => db.prepare('PRAGMA user_version').get().user_version),
+      VERSION,
+      name,
+    );
+    assert.equal(keptIn(ctx), headIn(ctx), name);
+    const { value, args } = gitRuns(t, ctx)(() => readThree(ctx));
+    assert.deepEqual(subcommands(args), ['rev-parse', 'cat-file'], `${name}: no git log`);
+    assert.deepEqual(statuses(value), THREE, name);
+  }
+});
+
+test('another database at .bl/commits.sqlite, through a symbolic link, a hard link or a link of .bl: the read gives the right commits, and the database keeps its tables and rows', async () => {
+  for (const how of ['symbolic link', 'hard link', 'link of .bl']) {
+    const ctx = await threeItems();
+    const other = mkTempDir('bl-history-other-db-');
+    const file = join(other, 'commits.sqlite');
+    const db = new DatabaseSync(file);
+    db.exec("CREATE TABLE notes (text TEXT); INSERT INTO notes VALUES ('keep me');");
+    db.close();
+    const dotBl = join(ctx.backlogDir, '.bl');
+    if (how === 'link of .bl') {
+      rmSync(dotBl, { recursive: true, force: true });
+      symlinkSync(other, dotBl);
+    } else {
+      mkdirSync(dotBl, { recursive: true });
+      (how === 'symbolic link' ? symlinkSync : linkSync)(file, cacheFile(ctx));
+    }
+    for (let run = 0; run < 2; run += 1) assert.deepEqual(statuses(readThree(ctx)), THREE, how);
+    const kept = new DatabaseSync(file);
+    try {
+      assert.deepEqual(
+        kept
+          .prepare('SELECT name FROM sqlite_master')
+          .all()
+          .map(({ name }) => name),
+        ['notes'],
+        how,
+      );
+      assert.deepEqual(
+        kept
+          .prepare('SELECT text FROM notes')
+          .all()
+          .map(({ text }) => text),
+        ['keep me'],
+        how,
+      );
+    } finally {
+      kept.close();
+    }
+  }
+});
+
+test('a newer bl that raises the schema version after the commit cache is opened and before a transaction starts: the read fails with the error of a higher version, and the file keeps the newer schema', async (t) => {
+  // `begin` is the statement that starts the transaction in which the newer bl comes first.
+  const cases = [
+    { name: 'the write of a new file, which gives it the schema', fill: false, begin: 'BEGIN IMMEDIATE' },
+    { name: 'the read of a filled cache', fill: true, begin: 'BEGIN' },
+    { name: 'the write of a filled cache', fill: true, begin: 'BEGIN IMMEDIATE' },
+  ];
+  const exec = DatabaseSync.prototype.exec;
+  for (const { name, fill, begin } of cases) {
+    const ctx = await threeItems();
+    mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
+    if (fill) readThree(ctx);
+    else withConnection(ctx, () => {});
+    // A new commit, so that the read writes the cache.
+    await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
+    const before = fill ? keptIn(ctx) : undefined;
+    let raised = false;
+    const patched = t.mock.method(DatabaseSync.prototype, 'exec', function (/** @type {string} */ sql) {
+      if (!raised && sql === begin) {
+        raised = true;
+        withConnection(ctx, (other) => other.exec(`CREATE TABLE newer (x); PRAGMA user_version = ${VERSION + 1};`));
+      }
+      return exec.call(this, sql);
+    });
+    try {
+      assert.throws(() => readThree(ctx), { message: new RegExp(`schema version ${VERSION + 1}, and this bl`) }, name);
+    } finally {
+      patched.mock.restore();
+    }
+    assert.ok(raised, name);
+    withConnection(ctx, (db) => {
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version, VERSION + 1, name);
+      assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'newer'").get(), name);
+    });
+    if (fill) assert.equal(keptIn(ctx), before, name);
+  }
 });
 
 test('a commit cache file that is not a database is removed and built again', async () => {
