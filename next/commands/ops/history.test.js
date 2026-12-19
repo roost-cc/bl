@@ -216,7 +216,7 @@ test('bl-next history reads the files on disk under the backlog lock with no git
   assert.deepEqual(children(), [
     ['rev-parse', true],
     ['ls-tree', false],
-    // git rev-parse --is-shallow-repository, before the history reader takes from the commit cache.
+    // The git rev-parse of `historyMayChange`, before the history reader takes from the commit cache.
     ['rev-parse', false],
     ['log', false],
     ['cat-file', false],

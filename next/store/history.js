@@ -26,6 +26,8 @@
  * commits that change a file under its one directory (`Item.path`).
  */
 
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { checkValue } from '../config/check.js';
 import { historyFiles } from '../lib/command-history.js';
 import { git } from '../lib/child.js';
@@ -210,10 +212,10 @@ export function itemCommands(ctx, items) {
  * The commits come from the commit cache (`commit-cache.js`) and from git:
  *
  * 1. The cache gives the commits that it holds, and `kept`, the commit that
- *    it holds every commit up to. In a shallow clone (`git rev-parse
- *    --is-shallow-repository`), whose history can gain earlier commits with
- *    no new `HEAD`, the read takes nothing from the cache and writes nothing
- *    to it.
+ *    it holds every commit up to. In a shallow clone, or with a replace ref
+ *    or a grafts file (`historyMayChange`), git can show other commits of a
+ *    history with no new `HEAD`: the read then takes nothing from the cache
+ *    and writes nothing to it.
  * 2. When `kept` is the commit that is read, no `git log` runs. When `kept`
  *    is in that commit's history (`git merge-base --is-ancestor`), one
  *    `git log` lists only the commits after it. When those commits hold a
@@ -269,9 +271,9 @@ export function itemHistory(ctx, items) {
   // No item has no commit to find: no git child runs.
   if (items.length === 0) return history;
   const head = ctx.commit ?? headOf(ctx.backlogDir);
-  // A shallow clone can gain earlier commits with no new HEAD (`git fetch --unshallow`): its read
-  // takes nothing from the cache and writes nothing to it (Decision 15).
-  const cache = cached !== null && !isShallow(ctx) ? cached : null;
+  // A history that can change with no new HEAD takes nothing from the cache and writes nothing to
+  // it (Decision 15).
+  const cache = cached !== null && !historyMayChange(ctx) ? cached : null;
   const was = cache?.kept ?? null;
   // A damaged row gives no commits: the cache is built again.
   const held = cache?.commits ?? null;
@@ -314,9 +316,22 @@ export function itemHistory(ctx, items) {
   return history;
 }
 
-/** Whether the backlog's repository is a shallow clone (`git rev-parse --is-shallow-repository`). */
-const isShallow = (/** @type {StoreContext} */ ctx) =>
-  String(gitOutput(ctx, ['rev-parse', '--is-shallow-repository'])).trim() === 'true';
+/**
+ * Whether git may later show another history of a commit with the same id, so that the commit
+ * cache cannot stand for it (Decision 15), by one `git rev-parse`: a shallow clone, which
+ * `git fetch --unshallow` deepens; a replace ref (`git replace`) or a grafts file
+ * (`info/grafts`), which give a commit other parents while it exists, and its own when it goes.
+ * @param {StoreContext} ctx
+ */
+function historyMayChange(ctx) {
+  const replaced = `--glob=${process.env.GIT_REPLACE_REF_BASE ?? 'refs/replace/'}*`;
+  const [shallow, grafts, ...replacements] = String(
+    gitOutput(ctx, ['rev-parse', '--is-shallow-repository', '--git-path', 'info/grafts', replaced]),
+  )
+    .split('\n')
+    .filter((line) => line !== '');
+  return shallow === 'true' || replacements.length > 0 || existsSync(resolve(ctx.backlogDir, grafts));
+}
 
 /** Whether the commit `ancestor` is in the history of the commit `head`. A commit that git no longer has is not. */
 const isAncestor = (/** @type {StoreContext} */ ctx, /** @type {string} */ ancestor, /** @type {string} */ head) =>

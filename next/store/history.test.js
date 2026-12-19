@@ -62,7 +62,10 @@ function gitRuns(t, ctx) {
   };
 }
 
-/** The subcommand of each git child of `gitRuns`, and `is-shallow` for `git rev-parse --is-shallow-repository`. */
+/**
+ * The subcommand of each git child of `gitRuns`, and `is-shallow` for the `git rev-parse
+ * --is-shallow-repository` that checks whether the history may change (`historyMayChange`).
+ */
 const subcommands = (/** @type {string[][]} */ args) =>
   args.map(([subcommand, option]) => (option === '--is-shallow-repository' ? 'is-shallow' : subcommand));
 
@@ -689,6 +692,54 @@ test('a shallow clone that gains its earlier commits with no new HEAD gets the s
   assert.deepEqual(after, ['draft', 'done']);
   rmSync(cacheFile(ctx), { force: true });
   assert.deepEqual(read(), after);
+});
+
+test('a replace ref or a grafts file that gives HEAD no parent, made or removed with no new HEAD: each read gets the commits that git shows, as after the removal of the commit cache (F-229, Decision 15)', async () => {
+  const graft = {
+    'a replace ref': {
+      add: (/** @type {any} */ ctx) => git(ctx.backlogDir, 'replace', '--graft', 'HEAD'),
+      remove: (/** @type {any} */ ctx) => git(ctx.backlogDir, 'replace', '-d', headOf(ctx.backlogDir)),
+    },
+    'a grafts file': {
+      add: (/** @type {any} */ ctx) =>
+        writeFileSync(
+          join(ctx.backlogDir, git(ctx.backlogDir, 'rev-parse', '--git-path', 'info/grafts')),
+          `${headOf(ctx.backlogDir)}\n`,
+        ),
+      remove: (/** @type {any} */ ctx) =>
+        rmSync(join(ctx.backlogDir, git(ctx.backlogDir, 'rev-parse', '--git-path', 'info/grafts'))),
+    },
+  };
+  for (const [name, { add, remove }] of Object.entries(graft)) {
+    const ctx = engineBacklog();
+    await draftStory(ctx, '2026-03-01T00:00:00Z');
+    await at('2026-03-02T00:00:00Z', () =>
+      storeWrite(ctx, { message: 'chore: done' }, (w) => w.state('S-1', { status: 'done', run: 'idle' })),
+    );
+    const read = () =>
+      historyTwice(ctx, items(ctx, ['S-1']))
+        .get('S-1')
+        ?.commits.map(({ status }) => status);
+    /** A read, and the read after the removal of the cache, which must agree. */
+    const both = () => {
+      const cached = read();
+      rmSync(cacheFile(ctx), { force: true });
+      assert.deepEqual(read(), cached, name);
+      return cached;
+    };
+    // The graft comes after the cache is filled, and goes after a read with it.
+    assert.deepEqual(read(), ['draft', 'done'], name);
+    add(ctx);
+    assert.deepEqual(read(), ['done'], `${name}: git shows HEAD with no parent`);
+    remove(ctx);
+    assert.deepEqual(read(), ['draft', 'done'], `${name}: removed`);
+    assert.deepEqual(both(), ['draft', 'done'], name);
+    // The graft is there when the cache is filled.
+    add(ctx);
+    assert.deepEqual(both(), ['done'], name);
+    remove(ctx);
+    assert.deepEqual(read(), ['draft', 'done'], `${name}: removed after a fill`);
+  }
 });
 
 test("itemHistory gives each item's log as the backlog holds it after a merge", async () => {

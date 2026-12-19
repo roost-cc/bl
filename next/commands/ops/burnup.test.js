@@ -245,7 +245,7 @@ test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only
     ['rev-parse', true],
     ['ls-tree', false],
     ['cat-file', false],
-    // git rev-parse --is-shallow-repository, before the history reader takes from the commit cache.
+    // The git rev-parse of `historyMayChange`, before the history reader takes from the commit cache.
     ['rev-parse', false],
   ];
   assert.deepEqual(await burnup(ctx, STORIES), DAYS);
