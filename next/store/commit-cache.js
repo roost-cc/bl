@@ -45,7 +45,7 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { checkValue } from '../config/check.js';
 // `history.js` imports this module too: its definitions are read only inside the functions here.
-import { COMMIT_ENTRY, COMMITTED_STATE } from './history.js';
+import { COMMIT_ENTRY, COMMIT_ID, COMMITTED_STATE } from './history.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -253,9 +253,16 @@ function withCache(ctx, use) {
 /** `text` as JSON, or `null` for none. */
 const jsonOrNull = (/** @type {string | undefined} */ text) => (text === undefined ? null : JSON.stringify(text));
 
-/** The commit of the `kept` row, or `null` for an empty cache. */
-const keptOf = (/** @type {DatabaseSync} */ db) =>
-  /** @type {{ sha: string } | undefined} */ (db.prepare('SELECT sha FROM kept').get())?.sha ?? null;
+/**
+ * The commit of the `kept` row, or `null` for an empty cache. A damaged `kept`, one with another
+ * number of rows than one or with a text that is not a commit's id (`COMMIT_ID`), such as `HEAD`,
+ * holds no commit either: it never reaches git, and the next write builds the cache again.
+ */
+const keptOf = (/** @type {DatabaseSync} */ db) => {
+  const rows = db.prepare('SELECT sha FROM kept').all();
+  const sha = rows.length === 1 ? rows[0].sha : null;
+  return typeof sha === 'string' && COMMIT_ID.test(sha) ? sha : null;
+};
 
 /**
  * What the cache holds, as of one state of it: `kept`, the commit that it
@@ -277,8 +284,9 @@ export function readCache(ctx, paths) {
       if (schema === 'foreign') return null;
       // A cache of a lower version is empty: the write gives it this schema.
       if (schema === 'lower') return { kept: null, commits: new Map(paths.map((path) => [path, []])) };
+      // A row of `item_commits` with no row of `commits` gives an `entry` of NULL: a damaged row.
       const rows = db.prepare(
-        'SELECT entry, status, fault FROM item_commits JOIN commits USING (seq) WHERE path = ? ORDER BY seq',
+        'SELECT entry, status, fault FROM item_commits LEFT JOIN commits USING (seq) WHERE path = ? ORDER BY seq',
       );
       /** @type {Map<string, Commit[]>} */
       const commits = new Map();
@@ -295,7 +303,8 @@ export function readCache(ctx, paths) {
 /**
  * The commit of a row of `item_commits` and its entry, or `null` for a damaged row. The history
  * reader defines each part (`history.js`), and each column is checked on its own: `entry` by
- * `COMMIT_ENTRY`, `status` by `COMMITTED_STATE`, and `fault`, the text of an error.
+ * `COMMIT_ENTRY`, `status` by `COMMITTED_STATE`, and `fault`, the text of an error. A row has a
+ * status or a fault, or neither, never both, and an entry.
  * @param {unknown} entry
  * @param {unknown} status
  * @param {unknown} fault
@@ -311,7 +320,8 @@ function commitOf(entry, status, fault) {
     }
   });
   const [commit, state, error] = parsed;
-  if (parsed.includes(undefined) || checkValue(COMMIT_ENTRY, commit).length > 0) return null;
+  if (parsed.includes(undefined) || (state !== null && error !== null)) return null;
+  if (checkValue(COMMIT_ENTRY, commit).length > 0) return null;
   if (state !== null && checkValue(COMMITTED_STATE, { status: state }).length > 0) return null;
   if (error !== null && typeof error !== 'string') return null;
   return {

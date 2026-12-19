@@ -76,6 +76,9 @@ const TRAILERS = Object.freeze([
   { field: 'step', key: TRAILER.step, list: false },
 ]);
 
+/** A commit's id as `%H` gives it: SHA-1 or SHA-256, in full, in lower case. */
+export const COMMIT_ID = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
+
 /**
  * The schema of a commit entry as `logCommits` makes it: a `Commit` without its `status` and
  * `fault`. The commit cache checks each entry that it gives back against it (`commit-cache.js`).
@@ -85,8 +88,9 @@ export const COMMIT_ENTRY = Object.freeze({
   required: ['sha', 'at', 'subject'],
   additionalProperties: false,
   properties: {
-    sha: { type: 'string' },
-    at: { type: 'string' },
+    sha: { type: 'string', pattern: COMMIT_ID.source },
+    // `atOf`: UTC, to the second.
+    at: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$' },
     subject: { type: 'string' },
     ...Object.fromEntries(
       TRAILERS.map(({ field, list }) => [

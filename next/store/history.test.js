@@ -1111,27 +1111,54 @@ test('a commit cache file that is not a database is removed and built again', as
   assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
 });
 
-test('a damaged row of the commit cache gives no commit: the read lists every commit from git and builds the cache again, and the next read takes the commits from it', async (t) => {
+test('a damaged row or kept commit of the commit cache gives no commit: the read lists every commit from git and builds the cache again, and the next read takes the commits from it', async (t) => {
   const damage = {
     'an entry of null': "UPDATE commits SET entry = 'null'",
     'an entry that is an array': "UPDATE commits SET entry = '[]'",
     'an entry with only a subject': `UPDATE commits SET entry = '{"subject":"x"}'`,
     'an entry that does not parse': "UPDATE commits SET entry = '{'",
+    'an entry with an empty sha': "UPDATE commits SET entry = json_set(entry, '$.sha', '')",
+    'an entry with an at that is not a time': "UPDATE commits SET entry = json_set(entry, '$.at', 'yesterday')",
+    'an entry with a fault': "UPDATE commits SET entry = json_set(entry, '$.fault', 'fake')",
+    'an entry with a status': "UPDATE commits SET entry = json_set(entry, '$.status', 'done')",
     'a status that is not a string': "UPDATE item_commits SET status = '5' WHERE status IS NOT NULL",
     'a status that does not parse': "UPDATE item_commits SET status = 'draft' WHERE status IS NOT NULL",
+    'a status and a fault': `UPDATE item_commits SET fault = '"fake"' WHERE status IS NOT NULL`,
+    'a row of item_commits with no commit': 'PRAGMA foreign_keys = OFF; DELETE FROM commits WHERE seq = 1',
+    'a kept commit that is a name, HEAD': "UPDATE kept SET sha = 'HEAD'",
+    'a kept commit that is a name, main': "UPDATE kept SET sha = 'main'",
+    'a kept commit with a NUL': 'UPDATE kept SET sha = sha || char(0)',
+    'two kept commits': 'INSERT INTO kept SELECT sha FROM kept',
   };
   for (const [name, sql] of Object.entries(damage)) {
     const ctx = await threeItems();
-    const want = readThree(ctx);
+    readThree(ctx);
     withConnection(ctx, (db) => db.exec(sql));
+    // A new commit, which a damaged kept commit could hide.
+    await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
     const run = gitRuns(t, ctx);
     const { value, args } = run(() => readThree(ctx));
-    assert.deepEqual(value, want, name);
-    assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'log', 'cat-file'], name);
-    assert.deepEqual(args[2].slice(-2), [headOf(ctx.backlogDir), '--'], `${name}: git log lists every commit`);
+    const logs = args.filter(([subcommand]) => subcommand === 'log');
+    assert.deepEqual(
+      logs.map((log) => log.slice(-2)),
+      [[headOf(ctx.backlogDir), '--']],
+      `${name}: git log lists every commit`,
+    );
     const { value: again, args: cachedArgs } = run(() => readThree(ctx));
-    assert.deepEqual(again, want, name);
     assert.deepEqual(subcommands(cachedArgs), ['rev-parse', 'is-shallow', 'cat-file'], `${name}: no git log`);
+    rmSync(cacheFile(ctx));
+    const want = readThree(ctx);
+    assert.deepEqual(
+      statuses(want),
+      [
+        ['draft', 'in_review'],
+        ['draft', 'refined'],
+        ['draft', 'done'],
+      ],
+      name,
+    );
+    assert.deepEqual(value, want, name);
+    assert.deepEqual(again, want, name);
   }
 });
 
