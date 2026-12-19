@@ -643,6 +643,33 @@ test('an item that a commit deletes and a revert restores at its path gets the s
   }
 });
 
+test('a type directory inside an item directory of another type: a commit of a file under both is a commit of each item, from git and from the commit cache (S-2110 criterion 2)', async () => {
+  for (const dir of ['stories/S1-story-1/tasks', 'stories/S1-story-1', 'stories', 'sub/tasks']) {
+    const ctx = engineBacklog({}, undefined, undefined, {
+      'config/items/task.yaml':
+        `dir: ${dir}\n${itemStatusLines('task')}` +
+        'parents:\n  - { name: parent, types: [feature, story], min: 0, max: 1 }\n',
+    });
+    await createItems(ctx, [
+      { type: 'story', state: { status: 'draft', run: 'idle' } },
+      { type: 'task', state: { status: 'draft', run: 'idle' } },
+    ]);
+    await storeWrite(ctx, { message: 'chore: done' }, (w) => w.state('T-1', { status: 'done', run: 'idle' }));
+    const [s1, t1] = items(ctx, ['S-1', 'T-1']);
+    assert.equal(s1.path, 'stories/S1-story-1', dir);
+    assert.ok(t1.path.startsWith(`${dir}/`), dir);
+    const read = () => {
+      const history = historyTwice(ctx, [s1, t1]);
+      return ['S-1', 'T-1'].map((id) => history.get(id)?.commits.map(({ status }) => status));
+    };
+    const cached = read();
+    const nested = dir.startsWith(`${s1.path}`);
+    assert.deepEqual(cached, [nested ? ['draft', 'draft'] : ['draft'], ['draft', 'done']], dir);
+    rmSync(cacheFile(ctx));
+    assert.deepEqual(read(), cached, dir);
+  }
+});
+
 test('a shallow clone that gains its earlier commits with no new HEAD gets the same commits as after the removal of the commit cache (F-229, Decision 15)', async () => {
   const origin = engineBacklog();
   await draftStory(origin, '2026-03-01T00:00:00Z');

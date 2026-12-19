@@ -331,28 +331,28 @@ export function namedListing(ctx, type, dir, names) {
 }
 
 /**
- * The item directory that holds the backlog path `path`, by its name alone, or `null`:
- * `<dir>/<name>` for the `dir` of a type's definition and a `name` that reads as an id of that
- * type, by the rule of `namedListing`. A directory that the disk or a commit no longer holds is one
- * too. For the history reader (`history.js`), whose commits name directories that may be gone.
+ * Every item directory that holds the backlog path `path`, by its name alone: `<dir>/<name>` for
+ * the `dir` of a type's definition and a `name` that reads as an id of that type, by the rule of
+ * `namedListing`. One type's `dir` may be inside an item directory of another type, so a path can
+ * be under two item directories, and it is under each. A directory that the disk or a commit no
+ * longer holds is one too. For the history reader (`history.js`), whose commits name directories
+ * that may be gone.
  *
  * @param {StoreContext} ctx
- * @returns {(path: string) => string | null}
+ * @returns {(path: string) => string[]}
  */
-export function itemDirOf(ctx) {
+export function itemDirsOf(ctx) {
   const prefixes = idPrefixes(ctx);
   const dirs = itemTypes(ctx).map((type) => ({ type, dir: /** @type {string} */ (itemDefinition(ctx, type).dir) }));
-  return (path) => {
-    for (const { type, dir } of dirs) {
-      if (!path.startsWith(`${dir}/`)) continue;
+  return (path) =>
+    dirs.flatMap(({ type, dir }) => {
+      if (!path.startsWith(`${dir}/`)) return [];
       const rest = path.slice(dir.length + 1);
       // A file under the item directory: a name, a slash and more.
       const slash = rest.indexOf('/');
       const name = rest.slice(0, slash);
-      if (slash > 0 && idOfName(prefixes, type, name) !== null) return `${dir}/${name}`;
-    }
-    return null;
-  };
+      return slash > 0 && idOfName(prefixes, type, name) !== null ? [`${dir}/${name}`] : [];
+    });
 }
 
 /**

@@ -32,7 +32,7 @@ import { git } from '../lib/child.js';
 import { headOf, TRAILER } from './commit.js';
 import { readCache, writeCache } from './commit-cache.js';
 import { catFile, gitOutput } from './commit-view.js';
-import { itemDirOf } from './items.js';
+import { itemDirsOf } from './items.js';
 import { faultsText, jsonFile, STATE, throwFaults } from './item-json.js';
 import { jsonlEntries, LOG, parseJsonl, readJsonl, STATE_EVENTS } from './jsonl.js';
 import HISTORY_LINE_SCHEMA from './schemas/history-line.schema.json' with { type: 'json' };
@@ -299,10 +299,12 @@ const isAncestor = (/** @type {StoreContext} */ ctx, /** @type {string} */ ances
 /**
  * The commits of `range` that change a file of an item directory of `ctx`,
  * oldest first: one `git log` with no path. An item directory is one by its
- * name (`itemDirOf`), so a directory that the end of `range` no longer holds,
+ * name (`itemDirsOf`), so a directory that the end of `range` no longer holds,
  * such as one that a later commit deletes and a revert restores, keeps its
  * commits, as `git log` with its path gives them. Two directories for one id
- * are two item directories here, as `git log` with their paths read both.
+ * are two item directories here, as `git log` with their paths read both. A
+ * file under two item directories, such as a task's inside a story's, is a
+ * change of each.
  * Each has the commit without a status, and `owners`, the directory of each
  * item that it changes. `merged` says whether `range` holds a merge commit, one
  * with two parents or more, whether or not it changes an item.
@@ -311,7 +313,7 @@ const isAncestor = (/** @type {StoreContext} */ ctx, /** @type {string} */ ances
  * @returns {{ fresh: import('./commit-cache.js').Fresh[], merged: boolean }}
  */
 function logCommits(ctx, range) {
-  const itemDir = itemDirOf(ctx);
+  const itemDirs = itemDirsOf(ctx);
   const fields = String(
     gitOutput(ctx, ['log', '--reverse', '-z', '--name-only', '--no-renames', FORMAT, range, '--']),
   ).split('\0');
@@ -333,9 +335,8 @@ function logCommits(ctx, range) {
     TRAILERS.forEach(([field], k) => {
       if (values[k] !== '') commit[field] = field === 'items' ? values[k].split('\n') : values[k];
     });
-    const dirs = new Set(names.map(itemDir).filter((dir) => dir !== null));
-    if (dirs.size > 0)
-      fresh.push({ commit, owners: [...dirs].map((path) => ({ path: /** @type {string} */ (path) })) });
+    const dirs = new Set(names.flatMap(itemDirs));
+    if (dirs.size > 0) fresh.push({ commit, owners: [...dirs].map((path) => ({ path })) });
   }
   return { fresh, merged };
 }
