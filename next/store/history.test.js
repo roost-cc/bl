@@ -887,22 +887,31 @@ test('a commit cache whose kept commit is not in the history of HEAD, or that gi
   rewritten();
 });
 
-test('a read of a commit older than the one that the commit cache holds lists every commit and leaves the cache as it is', async (t) => {
-  const ctx = await threeItems();
-  const older = headOf(ctx.backlogDir);
-  await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
-  readThree(ctx);
-  const newer = keptIn(ctx);
-  assert.notEqual(newer, older);
-  const rows = () => withConnection(ctx, (db) => db.prepare('SELECT count(*) AS n FROM commits').get().n);
-  const before = rows();
-  // This run took its commit view at the older commit, and another process kept the newer one since.
-  const { value, args } = gitRuns(t, ctx)(() => readThree({ ...ctx, commit: older }));
-  assert.deepEqual(statuses(value), THREE);
-  assert.deepEqual(subcommands(args), ['is-shallow', 'merge-base', 'log', 'cat-file', 'merge-base']);
-  assert.deepEqual(args[2].slice(-2), [older, '--'], 'git log lists every commit');
-  assert.equal(keptIn(ctx), newer);
-  assert.equal(rows(), before);
+test('a read of a commit older than the one that the commit cache holds lists every commit and leaves the cache as it is, also when a row that it reads is damaged', async (t) => {
+  const damage = {
+    'no damage': null,
+    'an entry of {}': "UPDATE commits SET entry = '{}'",
+    'a status that does not parse': "UPDATE item_commits SET status = 'draft' WHERE status IS NOT NULL",
+    'a fault that is not a string': "UPDATE item_commits SET status = NULL, fault = '5' WHERE status IS NOT NULL",
+  };
+  for (const [name, sql] of Object.entries(damage)) {
+    const ctx = await threeItems();
+    const older = headOf(ctx.backlogDir);
+    await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
+    readThree(ctx);
+    const newer = keptIn(ctx);
+    assert.notEqual(newer, older);
+    if (sql !== null) withConnection(ctx, (db) => db.exec(sql));
+    const bytes = readFileSync(cacheFile(ctx));
+    // This run took its commit view at the older commit, and another process kept the newer one since.
+    const { value, args } = gitRuns(t, ctx)(() => readThree({ ...ctx, commit: older }));
+    assert.deepEqual(statuses(value), THREE, name);
+    const expected = sql === null ? ['merge-base', 'log', 'cat-file', 'merge-base'] : ['log', 'cat-file', 'merge-base'];
+    assert.deepEqual(subcommands(args), ['is-shallow', ...expected], name);
+    assert.deepEqual(args.find(([subcommand]) => subcommand === 'log')?.slice(-2), [older, '--'], name);
+    assert.equal(keptIn(ctx), newer, name);
+    assert.deepEqual(readFileSync(cacheFile(ctx)), bytes, name);
+  }
 });
 
 test('a commit cache of a higher schema version fails the read: the error names the file and both versions and says how to update bl, and the file stays as it is', async () => {

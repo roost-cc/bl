@@ -290,7 +290,8 @@ export function itemHistory(ctx, items) {
     if (faults.length > 0) owner.fault = faultsText(objectName(commit, owner, STATE), faults);
     else owner.status = /** @type {{ status: string }} */ (value).status;
   });
-  const ahead = held !== null && was !== null && kept === null && isAncestor(ctx, head, was);
+  // Also when a damaged row gave no commits: an older read does not replace a newer cache.
+  const ahead = kept === null && was !== null && was !== head && isAncestor(ctx, head, was);
   if (cache !== null && kept !== head && !ahead) writeCache(ctx, was, base, head, fresh);
   /** @type {Map<string, Commit[]>}  item directory → its listed commits */
   const listed = new Map(items.map(({ path }) => [path, []]));
