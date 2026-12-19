@@ -35,7 +35,8 @@ import { itemDefinition, itemTypes, keptRead, namedListing } from './items.js';
  *
  * A commit view is a listing view: it has `listings`. So `listingView` gives it back as it is,
  * `onListingView` runs a selection on it with no check of `HEAD`, and `storeWrite` refuses it. It
- * has no `graphTexts`, so `graphFileText` takes a graph's text from `backlogText`. Its `commit` is
+ * has no `graphTexts`, also when `ctx` is a listing view that has them, so `graphFileText` takes a
+ * graph's text from `backlogText`. Its `commit` is
  * the commit from which `itemHistory` starts its `git log`. A commit view of a commit view is that
  * view.
  *
@@ -88,7 +89,9 @@ export async function commitView(ctx) {
     }
     return texts;
   };
-  return { ...ctx, commit, listings, committed };
+  // The graph texts of a listing view are of an older state: the view reads the commit's.
+  const { graphTexts: _older, ...rest } = ctx;
+  return /** @type {C} */ ({ ...rest, commit, listings, committed });
 }
 
 /**

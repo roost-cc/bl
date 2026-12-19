@@ -109,6 +109,19 @@ test('a type directory that is a link out of the backlog on disk, not committed,
   }
 });
 
+test('a commit view of a listing view reads the graph files of its commit, not the texts that the listing view read', async () => {
+  const ctx = await backlog();
+  const listing = await listingView(ctx);
+  // An item with no unit is its own unit.
+  assert.equal(recordReader(listing)('S-2').unit, 'S-2');
+  await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-1' } });
+  for (const from of [listing, ctx]) {
+    const view = await commitView(from);
+    assert.equal(view.commit, git(ctx.backlogDir, 'rev-parse', 'HEAD'));
+    assert.equal(recordReader(view)('S-2').unit, 'F-1', from === ctx ? 'the context' : 'the listing view');
+  }
+});
+
 test('itemHistory on a commit view gives the log and the commits of its commit, not of a later one', async () => {
   const ctx = await backlog();
   const view = await commitView(ctx);
