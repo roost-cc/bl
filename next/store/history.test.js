@@ -14,6 +14,7 @@ import { withEnv } from '../test/helpers/env.js';
 import { commitFile, git } from '../test/helpers/git.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { VERSION } from './commit-cache.js';
+import { headOf } from './commit.js';
 import { commitView } from './commit-view.js';
 import { historyLineFaults, itemCommands, itemHistory, itemLogs, readHistory, statusTimeline } from './history.js';
 import { existingItem } from './items.js';
@@ -56,9 +57,6 @@ const subcommands = (/** @type {string[][]} */ args) =>
 
 /** The commit that the commit cache of `ctx` holds every commit up to. */
 const keptIn = (ctx) => withConnection(ctx, (db) => db.prepare('SELECT sha FROM kept').get()?.sha);
-
-/** The commit that `HEAD` names in the backlog of `ctx`. */
-const headIn = (ctx) => git(ctx.backlogDir, 'rev-parse', 'HEAD').trim();
 
 /** The items of `ids` in `ctx`. */
 const items = (ctx, ids) => ids.map((id) => existingItem(ctx, id));
@@ -557,9 +555,9 @@ test('a committed state.json of T-1 that is not JSON or has no valid status fail
     const path = `${existingItem(ctx, 'T-1').path}/state.json`;
     const state = readFileSync(join(ctx.backlogDir, path), 'utf8');
     commitFile(ctx.backlogDir, path, bad, 'docs: a state.json with a fault, by hand');
-    const sha = headIn(ctx);
+    const sha = headOf(ctx.backlogDir);
     commitFile(ctx.backlogDir, path, state, 'docs: the state back, by hand');
-    const fault = { message: new RegExp(`^${sha}:${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}: `) };
+    const fault = { message: new RegExp(`^${sha}:${RegExp.escape(path)}: `) };
     const readS1 = () =>
       historyTwice(ctx, items(ctx, ['S-1']))
         .get('S-1')
@@ -567,12 +565,12 @@ test('a committed state.json of T-1 that is not JSON or has no valid status fail
     const readT1 = () => itemHistory(ctx, items(ctx, ['T-1']));
     // The read of S-1 fills the commit cache, and the read of T-1 takes T-1's fault from it.
     assert.deepEqual(readS1(), ['draft'], bad);
-    assert.equal(keptIn(ctx), headIn(ctx), bad);
+    assert.equal(keptIn(ctx), headOf(ctx.backlogDir), bad);
     assert.throws(readT1, fault, bad);
     // The read of T-1 lists the commits from git, fails, and fills the commit cache all the same.
     rmSync(cacheFile(ctx));
     assert.throws(readT1, fault, bad);
-    assert.equal(keptIn(ctx), headIn(ctx), bad);
+    assert.equal(keptIn(ctx), headOf(ctx.backlogDir), bad);
     assert.throws(readT1, fault, bad);
     assert.deepEqual(readS1(), ['draft'], bad);
   }
@@ -723,7 +721,7 @@ test('itemHistory gives git log no path, and lists a commit that moves a file ou
   const { value: one, args } = run(() => itemHistory(ctx, [s1]));
   const logs = args.filter(([subcommand]) => subcommand === 'log');
   assert.equal(logs.length, 1);
-  assert.deepEqual(logs[0].slice(-2), [headIn(ctx), '--'], 'the commit that is read, and no path after --');
+  assert.deepEqual(logs[0].slice(-2), [headOf(ctx.backlogDir), '--'], 'the commit that is read, and no path after --');
   // The first read put the commits of every item in the commit cache, not only those of S-1.
   const { value: three, args: again } = run(() => itemHistory(ctx, items(ctx, ['S-1', 'S-2', 'T-1'])));
   assert.deepEqual(subcommands(again), ['rev-parse', 'is-shallow', 'cat-file']);
@@ -769,7 +767,7 @@ test('itemHistory starts one git log and one git cat-file --batch for three item
   const run = gitRuns(t, ctx);
   const { value: cold, args } = run(() => readThree(ctx));
   assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'log', 'cat-file']);
-  assert.equal(keptIn(ctx), headIn(ctx));
+  assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
   const { value: warm, args: again } = run(() => readThree(ctx));
   assert.deepEqual(subcommands(again), ['rev-parse', 'is-shallow', 'cat-file']);
   assert.deepEqual(statuses(cold), THREE);
@@ -779,13 +777,13 @@ test('itemHistory starts one git log and one git cat-file --batch for three item
 test('after new commits, git log lists only the commits after the one that the commit cache holds, and an item that is created after it gets its commits', async (t) => {
   const ctx = await threeItems();
   readThree(ctx);
-  const before = headIn(ctx);
+  const before = headOf(ctx.backlogDir);
   await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
   await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   const all = () => itemHistory(ctx, items(ctx, ['S-1', 'S-2', 'T-1', 'S-3']));
   const { value: extended, args } = gitRuns(t, ctx)(all);
   assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'merge-base', 'log', 'cat-file']);
-  assert.deepEqual(args[3].slice(-2), [`${before}..${headIn(ctx)}`, '--']);
+  assert.deepEqual(args[3].slice(-2), [`${before}..${headOf(ctx.backlogDir)}`, '--']);
   assert.deepEqual(statuses(extended), [
     ['draft', 'in_review'],
     ['draft', 'refined'],
@@ -795,7 +793,7 @@ test('after new commits, git log lists only the commits after the one that the c
     extended.get('S-3')?.commits.map(({ status }) => status),
     ['draft'],
   );
-  assert.equal(keptIn(ctx), headIn(ctx));
+  assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
   // The same answer as a read of every commit.
   rmSync(cacheFile(ctx));
   assert.deepEqual(all(), extended);
@@ -812,20 +810,20 @@ test('a commit cache whose kept commit is not in the history of HEAD, or that gi
     const { value: history, args } = run(() => readThree(ctx));
     // The second git merge-base finds that the cache is not ahead of HEAD.
     assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'merge-base', 'log', 'cat-file', 'merge-base']);
-    assert.deepEqual(args[3].slice(-2), [headIn(ctx), '--'], 'git log lists every commit');
+    assert.deepEqual(args[3].slice(-2), [headOf(ctx.backlogDir), '--'], 'git log lists every commit');
     assert.deepEqual(statuses(history), THREE);
     assert.deepEqual(
       history.get('S-1')?.commits.map(({ subject }) => subject),
       ['chore: items', 'chore: refine, rewritten'],
     );
-    assert.equal(keptIn(ctx), headIn(ctx));
+    assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
     assert.equal(
       withConnection(ctx, (db) => db.prepare('SELECT count(*) AS n FROM commits').get().n),
       2,
       'the commits of the old history are gone',
     );
   };
-  assert.notEqual(old, headIn(ctx));
+  assert.notEqual(old, headOf(ctx.backlogDir));
   rewritten();
   withConnection(ctx, (db) => db.prepare('UPDATE kept SET sha = ?').run('0'.repeat(40)));
   rewritten();
@@ -833,7 +831,7 @@ test('a commit cache whose kept commit is not in the history of HEAD, or that gi
 
 test('a read of a commit older than the one that the commit cache holds lists every commit and leaves the cache as it is', async (t) => {
   const ctx = await threeItems();
-  const older = headIn(ctx);
+  const older = headOf(ctx.backlogDir);
   await storeWrite(ctx, { message: 'chore: approve' }, (w) => w.state('S-2', { status: 'refined', run: 'idle' }));
   readThree(ctx);
   const newer = keptIn(ctx);
@@ -873,7 +871,7 @@ test('a commit cache of a lower schema version is emptied and built again with t
   mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
   withConnection(ctx, (db) => db.exec('CREATE TABLE kept (other TEXT); INSERT INTO kept VALUES (1);'));
   assert.deepEqual(statuses(readThree(ctx)), THREE);
-  assert.equal(keptIn(ctx), headIn(ctx));
+  assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
   assert.equal(
     withConnection(ctx, (db) => db.prepare('PRAGMA user_version').get().user_version),
     VERSION,
@@ -905,7 +903,7 @@ test('a commit cache of a lower schema version with the rows of version 1, or wi
       VERSION,
       name,
     );
-    assert.equal(keptIn(ctx), headIn(ctx), name);
+    assert.equal(keptIn(ctx), headOf(ctx.backlogDir), name);
     const { value, args } = gitRuns(t, ctx)(() => readThree(ctx));
     assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'cat-file'], `${name}: no git log`);
     assert.deepEqual(statuses(value), THREE, name);
@@ -996,7 +994,7 @@ test('a commit cache file that is not a database is removed and built again', as
   mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
   writeFileSync(cacheFile(ctx), 'a text file, as a hand edit leaves it\n'.repeat(200));
   assert.deepEqual(statuses(readThree(ctx)), THREE);
-  assert.equal(keptIn(ctx), headIn(ctx));
+  assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
 });
 
 test('a damaged row of the commit cache gives no commit: the read lists every commit from git and builds the cache again, and the next read takes the commits from it', async (t) => {
@@ -1016,7 +1014,7 @@ test('a damaged row of the commit cache gives no commit: the read lists every co
     const { value, args } = run(() => readThree(ctx));
     assert.deepEqual(value, want, name);
     assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'log', 'cat-file'], name);
-    assert.deepEqual(args[2].slice(-2), [headIn(ctx), '--'], `${name}: git log lists every commit`);
+    assert.deepEqual(args[2].slice(-2), [headOf(ctx.backlogDir), '--'], `${name}: git log lists every commit`);
     const { value: again, args: cachedArgs } = run(() => readThree(ctx));
     assert.deepEqual(again, want, name);
     assert.deepEqual(subcommands(cachedArgs), ['rev-parse', 'is-shallow', 'cat-file'], `${name}: no git log`);
@@ -1060,12 +1058,12 @@ test('a commit cache that another process is writing: the read does not wait, gi
     const { value, args } = gitRuns(t, ctx)(() => readThree(ctx));
     assert.deepEqual(statuses(value), want);
     assert.deepEqual(subcommands(args), ['rev-parse', 'log', 'cat-file']);
-    assert.deepEqual(args[1].slice(-2), [headIn(ctx), '--'], 'git log lists every commit');
+    assert.deepEqual(args[1].slice(-2), [headOf(ctx.backlogDir), '--'], 'git log lists every commit');
     other.exec('ROLLBACK');
   });
   assert.equal(keptIn(ctx), before);
   assert.deepEqual(statuses(readThree(ctx)), want);
-  assert.equal(keptIn(ctx), headIn(ctx));
+  assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
 });
 
 test(
@@ -1092,7 +1090,7 @@ test(
         chmodSync(locked, 0o755);
       }
       assert.deepEqual(statuses(readThree(ctx)), THREE, where);
-      assert.equal(keptIn(ctx), headIn(ctx), where);
+      assert.equal(keptIn(ctx), headOf(ctx.backlogDir), where);
     }
   },
 );
