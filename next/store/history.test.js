@@ -597,6 +597,31 @@ test('two directories for T-1 leave a read of S-1 as it was, on disk and in a co
   }
 });
 
+test('an item that a commit deletes and a revert restores at its path gets the same commits from the commit cache as after its removal, whatever the cache held before the deletion (F-229, Decision 15)', async () => {
+  for (const before of ['no cache', 'a cache filled before the deletion']) {
+    const ctx = engineBacklog();
+    await createItems(ctx, [
+      { type: 'story', state: { status: 'draft', run: 'idle' } },
+      { type: 'task', state: { status: 'draft', run: 'idle' } },
+    ]);
+    const [s1] = items(ctx, ['S-1']);
+    if (before !== 'no cache') itemHistory(ctx, [s1]);
+    git(ctx.backlogDir, 'rm', '-q', '-r', s1.path);
+    git(ctx.backlogDir, 'commit', '-q', '-m', 'docs: S-1 goes, by hand');
+    // A read while S-1 is gone keeps the commits of every item up to the deletion.
+    itemHistory(ctx, items(ctx, ['T-1']));
+    git(ctx.backlogDir, 'revert', '--no-edit', 'HEAD');
+    const subjects = () =>
+      historyTwice(ctx, [s1])
+        .get('S-1')
+        ?.commits.map(({ subject }) => subject);
+    const cached = subjects();
+    rmSync(cacheFile(ctx));
+    assert.deepEqual(subjects(), cached, before);
+    assert.deepEqual(cached, ['chore: items', 'docs: S-1 goes, by hand', 'Revert "docs: S-1 goes, by hand"'], before);
+  }
+});
+
 test("itemHistory gives each item's log as the backlog holds it after a merge", async () => {
   // One side of a merge adds a log entry to S-1, the other changes S-1's state, so the merge
   // commit, which lists no path, is the only commit whose tree holds both. Each case adds commits

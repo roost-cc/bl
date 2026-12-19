@@ -32,7 +32,7 @@ import { git } from '../lib/child.js';
 import { headOf, TRAILER } from './commit.js';
 import { readCache, writeCache } from './commit-cache.js';
 import { catFile, gitOutput } from './commit-view.js';
-import { dirListing, itemTypes } from './items.js';
+import { itemDirOf } from './items.js';
 import { faultsText, jsonFile, STATE, throwFaults } from './item-json.js';
 import { jsonlEntries, LOG, parseJsonl, readJsonl, STATE_EVENTS } from './jsonl.js';
 import HISTORY_LINE_SCHEMA from './schemas/history-line.schema.json' with { type: 'json' };
@@ -193,14 +193,15 @@ export function itemCommands(ctx, items) {
  *    filled.
  * 3. The listed commits go in the cache, each with the status of each item
  *    that it changes, or the fault of that item's `state.json`, for every
- *    item of the backlog and not only for `items`, so the cache holds every commit of every item up
- *    to `kept` whatever a run selects. When the commit that is read is in the
+ *    item directory by its name and not only for `items`, so the cache holds
+ *    every commit of every item up to `kept` whatever a run selects, also of
+ *    an item that `kept` does not hold. When the commit that is read is in the
  *    history of `kept` (a second `git merge-base --is-ancestor`), the cache is
  *    ahead: another process kept a newer commit after this run took its
  *    commit view. The cache then stays as it is.
  *
  * `git log` gets no path (S-2110): it lists each commit with the files that
- * it changes, and `owners` keeps the commits of each item. git checks each
+ * it changes, and `logCommits` keeps the commits of each item. git checks each
  * changed tree entry against each path that it is given, so with the items'
  * directories as paths its time grew with the square of their number.
  * `--no-renames` lists a file that a commit moves under both its names, as
@@ -277,18 +278,19 @@ const isAncestor = (/** @type {StoreContext} */ ctx, /** @type {string} */ ances
 
 /**
  * The commits of `range` that change a file of an item directory of `ctx`,
- * oldest first: one `git log` with no path. Two directories for one id are
- * two item directories here, as `git log` with their paths read both. Each
- * has the commit without a status, and `owners`, the directory of each item
- * that it changes.
+ * oldest first: one `git log` with no path. An item directory is one by its
+ * name (`itemDirOf`), so a directory that the end of `range` no longer holds,
+ * such as one that a later commit deletes and a revert restores, keeps its
+ * commits, as `git log` with its path gives them. Two directories for one id
+ * are two item directories here, as `git log` with their paths read both.
+ * Each has the commit without a status, and `owners`, the directory of each
+ * item that it changes.
  * @param {StoreContext} ctx
  * @param {string} range  a commit, for its whole history, or `<commit>..<commit>`
  * @returns {import('./commit-cache.js').Fresh[]}
  */
 function logCommits(ctx, range) {
-  const byPath = new Map(
-    itemTypes(ctx).flatMap((type) => dirListing(ctx, type).items.map((item) => [item.path, item])),
-  );
+  const itemDir = itemDirOf(ctx);
   const fields = String(
     gitOutput(ctx, ['log', '--reverse', '-z', '--name-only', '--no-renames', FORMAT, range, '--']),
   ).split('\0');
@@ -308,8 +310,9 @@ function logCommits(ctx, range) {
     TRAILERS.forEach(([field], k) => {
       if (values[k] !== '') commit[field] = field === 'items' ? values[k].split('\n') : values[k];
     });
-    const found = [...owners(byPath, names)].map(({ path }) => ({ path }));
-    if (found.length > 0) fresh.push({ commit, owners: found });
+    const dirs = new Set(names.map(itemDir).filter((dir) => dir !== null));
+    if (dirs.size > 0)
+      fresh.push({ commit, owners: [...dirs].map((path) => ({ path: /** @type {string} */ (path) })) });
   }
   return fresh;
 }
@@ -347,24 +350,6 @@ export function statusTimeline(log, commits) {
   return entries
     .filter((entry, i) => i === 0 || entry.status !== entries[i - 1].status)
     .map(({ at, status }) => ({ at, status }));
-}
-
-/**
- * The items of `byPath` whose directory holds one of the paths `names`.
- * @param {Map<string, Item>} byPath  item directory → item
- * @param {string[]} names  paths relative to the backlog's root
- * @returns {Set<Item>}
- */
-function owners(byPath, names) {
-  /** @type {Set<Item>} */
-  const found = new Set();
-  for (const name of names) {
-    for (let slash = name.indexOf('/'); slash > 0; slash = name.indexOf('/', slash + 1)) {
-      const item = byPath.get(name.slice(0, slash));
-      if (item !== undefined) found.add(item);
-    }
-  }
-  return found;
 }
 
 /** The object name of the item's file `file` in the commit: `<sha>:<path>/<file>`. */
