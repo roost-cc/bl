@@ -186,6 +186,8 @@ test('bl-next timing reads no dir of a type on disk and starts the same git chil
       ['rev-parse', true],
       ['ls-tree', false],
       ['cat-file', false],
+      // git rev-parse --is-shallow-repository, before the history reader takes from the commit cache.
+      ['rev-parse', false],
     ];
     // The commit cache is empty for the 4 stories, and behind HEAD for the 16.
     const behind = made === 4 ? [] : [['merge-base', false]];

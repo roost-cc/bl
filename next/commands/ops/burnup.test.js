@@ -235,7 +235,7 @@ test('bl-next burnup with a measure that does not compile fails before any recor
   await assert.rejects(burnup(ctx, ['--measure', '1']), (e) => !/^--measure/.test(/** @type {Error} */ (e).message));
 });
 
-test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only for git rev-parse, and starts the same git children for 3 stories and for 12: five with an empty commit cache, six after new commits and four when HEAD has not moved (S-2110)', async (t) => {
+test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only for the git rev-parse of HEAD, and starts the same git children for 3 stories and for 12: six with an empty commit cache, seven after new commits and five when HEAD has not moved (S-2110)', async (t) => {
   const ctx = await backlog();
   const children = gitChildren(t, ctx);
   const dirReads = typeDirReads(t, ctx);
@@ -243,6 +243,8 @@ test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only
     ['rev-parse', true],
     ['ls-tree', false],
     ['cat-file', false],
+    // git rev-parse --is-shallow-repository, before the history reader takes from the commit cache.
+    ['rev-parse', false],
   ];
   assert.deepEqual(await burnup(ctx, STORIES), DAYS);
   assert.deepEqual(children(), [...VIEW, ['log', false], ['cat-file', false]], '3 stories, an empty commit cache');

@@ -50,8 +50,9 @@ function gitRuns(t, ctx) {
   };
 }
 
-/** The subcommand of each git child of `gitRuns`. */
-const subcommands = (/** @type {string[][]} */ args) => args.map(([subcommand]) => subcommand);
+/** The subcommand of each git child of `gitRuns`, and `is-shallow` for `git rev-parse --is-shallow-repository`. */
+const subcommands = (/** @type {string[][]} */ args) =>
+  args.map(([subcommand, option]) => (option === '--is-shallow-repository' ? 'is-shallow' : subcommand));
 
 /** The commit that the commit cache of `ctx` holds every commit up to. */
 const keptIn = (ctx) => withConnection(ctx, (db) => db.prepare('SELECT sha FROM kept').get()?.sha);
@@ -622,6 +623,27 @@ test('an item that a commit deletes and a revert restores at its path gets the s
   }
 });
 
+test('a shallow clone that gains its earlier commits with no new HEAD gets the same commits as after the removal of the commit cache (F-229, Decision 15)', async () => {
+  const origin = engineBacklog();
+  await draftStory(origin, '2026-03-01T00:00:00Z');
+  await at('2026-03-02T00:00:00Z', () =>
+    storeWrite(origin, { message: 'chore: done' }, (w) => w.state('S-1', { status: 'done', run: 'idle' })),
+  );
+  const dir = mkTempDir('bl-history-shallow-');
+  git(dir, 'clone', '-q', '--depth', '1', `file://${origin.backlogDir}`, 'backlog');
+  const ctx = { ...origin, backlogDir: join(dir, 'backlog') };
+  const read = () =>
+    historyTwice(ctx, items(ctx, ['S-1']))
+      .get('S-1')
+      ?.commits.map(({ status }) => status);
+  assert.deepEqual(read(), ['done'], 'the shallow clone holds one commit');
+  git(ctx.backlogDir, 'fetch', '-q', '--unshallow');
+  const after = read();
+  assert.deepEqual(after, ['draft', 'done']);
+  rmSync(cacheFile(ctx), { force: true });
+  assert.deepEqual(read(), after);
+});
+
 test("itemHistory gives each item's log as the backlog holds it after a merge", async () => {
   // One side of a merge adds a log entry to S-1, the other changes S-1's state, so the merge
   // commit, which lists no path, is the only commit whose tree holds both. Each case adds commits
@@ -704,7 +726,7 @@ test('itemHistory gives git log no path, and lists a commit that moves a file ou
   assert.deepEqual(logs[0].slice(-2), [headIn(ctx), '--'], 'the commit that is read, and no path after --');
   // The first read put the commits of every item in the commit cache, not only those of S-1.
   const { value: three, args: again } = run(() => itemHistory(ctx, items(ctx, ['S-1', 'S-2', 'T-1'])));
-  assert.deepEqual(subcommands(again), ['rev-parse', 'cat-file']);
+  assert.deepEqual(subcommands(again), ['rev-parse', 'is-shallow', 'cat-file']);
   for (const found of [one, three]) {
     assert.deepEqual(
       found.get('S-1')?.commits.map(({ subject }) => subject),
@@ -746,10 +768,10 @@ test('itemHistory starts one git log and one git cat-file --batch for three item
   const ctx = await threeItems();
   const run = gitRuns(t, ctx);
   const { value: cold, args } = run(() => readThree(ctx));
-  assert.deepEqual(subcommands(args), ['rev-parse', 'log', 'cat-file']);
+  assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'log', 'cat-file']);
   assert.equal(keptIn(ctx), headIn(ctx));
   const { value: warm, args: again } = run(() => readThree(ctx));
-  assert.deepEqual(subcommands(again), ['rev-parse', 'cat-file']);
+  assert.deepEqual(subcommands(again), ['rev-parse', 'is-shallow', 'cat-file']);
   assert.deepEqual(statuses(cold), THREE);
   assert.deepEqual(warm, cold);
 });
@@ -762,8 +784,8 @@ test('after new commits, git log lists only the commits after the one that the c
   await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   const all = () => itemHistory(ctx, items(ctx, ['S-1', 'S-2', 'T-1', 'S-3']));
   const { value: extended, args } = gitRuns(t, ctx)(all);
-  assert.deepEqual(subcommands(args), ['rev-parse', 'merge-base', 'log', 'cat-file']);
-  assert.deepEqual(args[2].slice(-2), [`${before}..${headIn(ctx)}`, '--']);
+  assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'merge-base', 'log', 'cat-file']);
+  assert.deepEqual(args[3].slice(-2), [`${before}..${headIn(ctx)}`, '--']);
   assert.deepEqual(statuses(extended), [
     ['draft', 'in_review'],
     ['draft', 'refined'],
@@ -789,8 +811,8 @@ test('a commit cache whose kept commit is not in the history of HEAD, or that gi
   const rewritten = () => {
     const { value: history, args } = run(() => readThree(ctx));
     // The second git merge-base finds that the cache is not ahead of HEAD.
-    assert.deepEqual(subcommands(args), ['rev-parse', 'merge-base', 'log', 'cat-file', 'merge-base']);
-    assert.deepEqual(args[2].slice(-2), [headIn(ctx), '--'], 'git log lists every commit');
+    assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'merge-base', 'log', 'cat-file', 'merge-base']);
+    assert.deepEqual(args[3].slice(-2), [headIn(ctx), '--'], 'git log lists every commit');
     assert.deepEqual(statuses(history), THREE);
     assert.deepEqual(
       history.get('S-1')?.commits.map(({ subject }) => subject),
@@ -821,8 +843,8 @@ test('a read of a commit older than the one that the commit cache holds lists ev
   // This run took its commit view at the older commit, and another process kept the newer one since.
   const { value, args } = gitRuns(t, ctx)(() => readThree({ ...ctx, commit: older }));
   assert.deepEqual(statuses(value), THREE);
-  assert.deepEqual(subcommands(args), ['merge-base', 'log', 'cat-file', 'merge-base']);
-  assert.deepEqual(args[1].slice(-2), [older, '--'], 'git log lists every commit');
+  assert.deepEqual(subcommands(args), ['is-shallow', 'merge-base', 'log', 'cat-file', 'merge-base']);
+  assert.deepEqual(args[2].slice(-2), [older, '--'], 'git log lists every commit');
   assert.equal(keptIn(ctx), newer);
   assert.equal(rows(), before);
 });
@@ -885,7 +907,7 @@ test('a commit cache of a lower schema version with the rows of version 1, or wi
     );
     assert.equal(keptIn(ctx), headIn(ctx), name);
     const { value, args } = gitRuns(t, ctx)(() => readThree(ctx));
-    assert.deepEqual(subcommands(args), ['rev-parse', 'cat-file'], `${name}: no git log`);
+    assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'cat-file'], `${name}: no git log`);
     assert.deepEqual(statuses(value), THREE, name);
   }
 });
@@ -993,11 +1015,11 @@ test('a damaged row of the commit cache gives no commit: the read lists every co
     const run = gitRuns(t, ctx);
     const { value, args } = run(() => readThree(ctx));
     assert.deepEqual(value, want, name);
-    assert.deepEqual(subcommands(args), ['rev-parse', 'log', 'cat-file'], name);
-    assert.deepEqual(args[1].slice(-2), [headIn(ctx), '--'], `${name}: git log lists every commit`);
+    assert.deepEqual(subcommands(args), ['rev-parse', 'is-shallow', 'log', 'cat-file'], name);
+    assert.deepEqual(args[2].slice(-2), [headIn(ctx), '--'], `${name}: git log lists every commit`);
     const { value: again, args: cachedArgs } = run(() => readThree(ctx));
     assert.deepEqual(again, want, name);
-    assert.deepEqual(subcommands(cachedArgs), ['rev-parse', 'cat-file'], `${name}: no git log`);
+    assert.deepEqual(subcommands(cachedArgs), ['rev-parse', 'is-shallow', 'cat-file'], `${name}: no git log`);
   }
 });
 

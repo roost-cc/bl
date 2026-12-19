@@ -183,7 +183,10 @@ export function itemCommands(ctx, items) {
  * The commits come from the commit cache (`commit-cache.js`) and from git:
  *
  * 1. The cache gives the commits that it holds, and `kept`, the commit that
- *    it holds every commit up to.
+ *    it holds every commit up to. In a shallow clone (`git rev-parse
+ *    --is-shallow-repository`), whose history can gain earlier commits with
+ *    no new `HEAD`, the read takes nothing from the cache and writes nothing
+ *    to it.
  * 2. When `kept` is the commit that is read, no `git log` runs. When `kept`
  *    is in that commit's history (`git merge-base --is-ancestor`), one
  *    `git log` lists only the commits after it. Else (an empty cache, a
@@ -235,9 +238,12 @@ export function itemHistory(ctx, items) {
   // No item has no commit to find: no git child runs.
   if (items.length === 0) return history;
   const head = ctx.commit ?? headOf(ctx.backlogDir);
-  const was = cached?.kept ?? null;
+  // A shallow clone can gain earlier commits with no new HEAD (`git fetch --unshallow`): its read
+  // takes nothing from the cache and writes nothing to it (Decision 15).
+  const cache = cached !== null && !isShallow(ctx) ? cached : null;
+  const was = cache?.kept ?? null;
   // A damaged row gives no commits: the cache is built again.
-  const held = cached?.commits ?? null;
+  const held = cache?.commits ?? null;
   const kept = held !== null && was !== null && (was === head || isAncestor(ctx, was, head)) ? was : null;
   const fresh = kept === head ? [] : logCommits(ctx, kept === null ? head : `${kept}..${head}`);
   const pairs = fresh.flatMap(({ commit, owners: found }) => found.map((owner) => ({ commit, owner })));
@@ -250,7 +256,7 @@ export function itemHistory(ctx, items) {
     else owner.status = /** @type {{ status: string }} */ (value).status;
   });
   const ahead = held !== null && was !== null && kept === null && isAncestor(ctx, head, was);
-  if (cached !== null && kept !== head && !ahead) writeCache(ctx, was, kept, head, fresh);
+  if (cache !== null && kept !== head && !ahead) writeCache(ctx, was, kept, head, fresh);
   /** @type {Map<string, Commit[]>}  item directory → its listed commits */
   const listed = new Map(items.map(({ path }) => [path, []]));
   for (const { commit, owner } of pairs) {
@@ -271,6 +277,10 @@ export function itemHistory(ctx, items) {
   });
   return history;
 }
+
+/** Whether the backlog's repository is a shallow clone (`git rev-parse --is-shallow-repository`). */
+const isShallow = (/** @type {StoreContext} */ ctx) =>
+  String(gitOutput(ctx, ['rev-parse', '--is-shallow-repository'])).trim() === 'true';
 
 /** Whether the commit `ancestor` is in the history of the commit `head`. A commit that git no longer has is not. */
 const isAncestor = (/** @type {StoreContext} */ ctx, /** @type {string} */ ancestor, /** @type {string} */ head) =>
