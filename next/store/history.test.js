@@ -26,13 +26,24 @@ const BOX = 'deliver/self_check/test_unit';
 const at = (/** @type {string} */ date, /** @type {() => any} */ fn) => withEnv({ GIT_COMMITTER_DATE: date }, fn);
 
 /**
- * Each item's log and commits, from `itemHistory`. It reads them twice, and the reads must agree:
- * the second one takes the commits from the commit cache that the first one filled.
+ * Each item's log and commits, from `itemHistory`. It reads them twice, and the reads must agree,
+ * also when they fail: the second one takes the commits from the commit cache that the first one
+ * filled. A failed read throws the error of the first read.
  */
 const historyTwice = (ctx, list) => {
-  const first = itemHistory(ctx, list);
-  assert.deepEqual(itemHistory(ctx, list), first);
-  return first;
+  const read = () => {
+    try {
+      return { value: itemHistory(ctx, list) };
+    } catch (error) {
+      return { error };
+    }
+  };
+  const first = read();
+  const second = read();
+  assert.deepEqual(second.error?.message, first.error?.message, 'the two reads fail alike');
+  if (first.error !== undefined) throw first.error;
+  assert.deepEqual(second.value, first.value);
+  return first.value;
 };
 
 /** Each item's commits, from `historyTwice`. */
@@ -546,7 +557,18 @@ test('itemCommits rejects a present state without a valid status', async () => {
 });
 
 test('a committed state.json of T-1 that is not JSON or has no valid status fails a read of T-1, from git and from the commit cache, and leaves a read of S-1 as it was', async () => {
-  for (const bad of ['{', '{ "run": "idle" }\n']) {
+  // Each shape of `itemCommits rejects a present state without a valid status`, and one that does not parse.
+  const shapes = [
+    '{',
+    '{ "run": "idle" }\n',
+    '{ "status": null, "run": "idle" }\n',
+    '{ "status": 1, "run": "idle" }\n',
+    '{ "status": { "name": "done" }, "run": "idle" }\n',
+    '["done"]\n',
+    'null\n',
+    '"done"\n',
+  ];
+  for (const bad of shapes) {
     const ctx = engineBacklog();
     await createItems(ctx, [
       { type: 'story', state: { status: 'draft', run: 'idle' } },
@@ -562,7 +584,7 @@ test('a committed state.json of T-1 that is not JSON or has no valid status fail
       historyTwice(ctx, items(ctx, ['S-1']))
         .get('S-1')
         ?.commits.map(({ status }) => status);
-    const readT1 = () => itemHistory(ctx, items(ctx, ['T-1']));
+    const readT1 = () => historyTwice(ctx, items(ctx, ['T-1']));
     // The read of S-1 fills the commit cache, and the read of T-1 takes T-1's fault from it.
     assert.deepEqual(readS1(), ['draft'], bad);
     assert.equal(keptIn(ctx), headOf(ctx.backlogDir), bad);
@@ -731,11 +753,17 @@ test('itemHistory gives git log no path, and lists a commit that moves a file ou
       ['chore: items', 'docs: a note', 'docs: the note moves out'],
     );
   }
-  assert.deepEqual(
-    three.get('S-2')?.commits.map(({ subject }) => subject),
-    ['chore: items'],
-  );
+  for (const id of ['S-2', 'T-1']) {
+    assert.deepEqual(
+      three.get(id)?.commits.map(({ subject }) => subject),
+      ['chore: items'],
+      id,
+    );
+  }
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '', 'git ignores the commit cache');
+  // The commits of the three items from the cache are the commits from git.
+  rmSync(cacheFile(ctx));
+  assert.deepEqual(itemHistory(ctx, items(ctx, ['S-1', 'S-2', 'T-1'])), three);
 });
 
 /** Three items, and a store write that sets the status of two of them. */
@@ -794,7 +822,8 @@ test('after new commits, git log lists only the commits after the one that the c
     ['draft'],
   );
   assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
-  // The same answer as a read of every commit.
+  // The same answer from the extended cache, and from a read of every commit.
+  assert.deepEqual(all(), extended);
   rmSync(cacheFile(ctx));
   assert.deepEqual(all(), extended);
 });
@@ -822,6 +851,8 @@ test('a commit cache whose kept commit is not in the history of HEAD, or that gi
       2,
       'the commits of the old history are gone',
     );
+    // The rebuilt cache gives the same commits.
+    assert.deepEqual(readThree(ctx), history);
   };
   assert.notEqual(old, headOf(ctx.backlogDir));
   rewritten();
@@ -870,7 +901,7 @@ test('a commit cache of a lower schema version is emptied and built again with t
   const ctx = await threeItems();
   mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
   withConnection(ctx, (db) => db.exec('CREATE TABLE kept (other TEXT); INSERT INTO kept VALUES (1);'));
-  assert.deepEqual(statuses(readThree(ctx)), THREE);
+  assert.deepEqual(statuses(historyTwice(ctx, items(ctx, ['S-1', 'S-2', 'T-1']))), THREE);
   assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
   assert.equal(
     withConnection(ctx, (db) => db.prepare('PRAGMA user_version').get().user_version),
@@ -993,7 +1024,7 @@ test('a commit cache file that is not a database is removed and built again', as
   const ctx = await threeItems();
   mkdirSync(join(ctx.backlogDir, '.bl'), { recursive: true });
   writeFileSync(cacheFile(ctx), 'a text file, as a hand edit leaves it\n'.repeat(200));
-  assert.deepEqual(statuses(readThree(ctx)), THREE);
+  assert.deepEqual(statuses(historyTwice(ctx, items(ctx, ['S-1', 'S-2', 'T-1']))), THREE);
   assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
 });
 
