@@ -24,7 +24,8 @@ import { IdError, parseId, printedId } from './ids.js';
  *   taskLists: Record<string, string[]>,
  *   staged?: ReadonlyMap<string, { base: string|null, text: string }>,
  *   listings?: ReadonlyMap<string, () => DirListing>,
- *   graphTexts?: ReadonlyMap<string, () => string|null> }} StoreContext
+ *   graphTexts?: ReadonlyMap<string, () => string|null>,
+ *   commit?: string, committed?: () => ReadonlyMap<string, string> }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
  *   sections that its flow's `run_task_list` nodes name (F-144 Decision A1, `taskListSections`);
  *   `staged`, in a staged view only (`stagedView`, F-182): backlog path → the text that a box's
@@ -35,7 +36,10 @@ import { IdError, parseId, printedId } from './ids.js';
  *   error of that read (`dirListings`); and `graphTexts`, in a
  *   listing view only: the path of each graph file → a function that gives its text when the view
  *   was made, null for no file, or throws the error of that read; every graph read of the view
- *   calls it (`graphFileText`)
+ *   calls it (`graphFileText`);
+ *   `commit` and `committed`, in a commit view only (`commitView` in `commit-view.js`, S-2110):
+ *   the commit that the view reads, and a function that gives the text of every file of that
+ *   commit by backlog path, which `backlogText` reads in place of the files on disk
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
  * @typedef {{ items: Item[], twice: Array<{ item: Item, message: string }> }} DirListing
@@ -291,7 +295,6 @@ function duplicateDirs(items) {
  * @returns {Item[]}
  */
 function readItemDirs(ctx, type) {
-  const prefixes = idPrefixes(ctx);
   const dir = typeDir(ctx, type);
   let entries;
   try {
@@ -302,12 +305,45 @@ function readItemDirs(ctx, type) {
     if (code === 'ENOTDIR') throw new Error(`the dir of type ${type}, ${dir}, is not a directory`);
     throw error;
   }
-  return entries
-    .flatMap((entry) => {
-      const id = entry.isDirectory() ? idOfName(prefixes, type, entry.name) : null;
-      return id === null ? [] : [{ ...id, path: `${dir}/${entry.name}` }];
+  return itemsNamed(
+    ctx,
+    type,
+    entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name),
+  );
+}
+
+/**
+ * The items of a type among `names`, the names of the directories in its `dir`, in number order:
+ * the name rule of a read of the `dir` on disk (`readItemDirs`) and in a commit (`namedListing`).
+ *
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @param {string[]} names
+ * @returns {Item[]}
+ */
+function itemsNamed(ctx, type, names) {
+  const prefixes = idPrefixes(ctx);
+  const dir = typeDir(ctx, type);
+  return names
+    .flatMap((name) => {
+      const id = idOfName(prefixes, type, name);
+      return id === null ? [] : [{ ...id, path: `${dir}/${name}` }];
     })
     .sort((a, b) => a.number - b.number);
+}
+
+/**
+ * The listing of a type's `dir` that holds the directories `names`: what `dirListing` gives for a
+ * `dir` on disk. A commit view (`commitView` in `commit-view.js`) makes its listings so.
+ *
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @param {string[]} names
+ * @returns {DirListing}
+ */
+export function namedListing(ctx, type, names) {
+  const items = itemsNamed(ctx, type, names);
+  return { items, twice: duplicateDirs(items) };
 }
 
 /**
@@ -429,15 +465,18 @@ export function nextNumber(ctx, type) {
 
 /**
  * The text of the backlog file `path` (relative to the backlog's root), or
- * `null` when it is not there. In a staged view (`ctx.staged`), a path that
- * the view holds gives its staged text. A path that leaves the backlog
- * through a link is an error.
+ * `null` when it is not there. In a commit view (`ctx.committed`), the path's
+ * text in the view's commit, or `null` when the commit holds no such file: the
+ * view reads no file on disk, so no link on disk is followed. In a staged
+ * view (`ctx.staged`), a path that the view holds gives its staged text. A
+ * path that leaves the backlog through a link is an error.
  *
  * @param {StoreContext} ctx
  * @param {string} path
  * @returns {string|null}
  */
 export function backlogText(ctx, path) {
+  if (ctx.committed !== undefined) return ctx.committed().get(path) ?? null;
   checkInside(ctx, path);
   const staged = ctx.staged?.get(path);
   if (staged !== undefined) return staged.text;

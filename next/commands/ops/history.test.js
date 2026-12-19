@@ -6,9 +6,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import childProcess from 'node:child_process';
 import fs, { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { flowWrite } from '../../engine/runner.js';
 import { findOnPath } from '../../lib/child.js';
@@ -18,6 +16,7 @@ import { LOCK_FILE } from '../../lib/lock.js';
 import { commandLines, historyLineFaults, itemCommands, itemHistory, itemLogs } from '../../store/history.js';
 import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
+import { gitChildren, replaceBuiltin } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { commitFile } from '../../test/helpers/git.js';
@@ -147,13 +146,16 @@ test('bl-next history <id> --commands gives the same records on a history with a
   assert.ok(without[0].commands.length > 0);
 });
 
-test('history concurrent write keeps log and commits together', async () => {
+test('history --commits gives a write that another process commits while it runs in every read or in none: in both before git rev-parse, in neither before git ls-tree, git log or git cat-file (S-2110)', async () => {
   const S2 = { item_id: 'S-2', events: ['created', 'force'], statuses: ['refined', 'done'] };
   // Each case: the git child before which a write by hand, outside the backlog lock, forces S-1 to
   // done in a commit of its own, and the S-1 that the reads give: all before the write or all after.
+  const before = { item_id: 'S-1', events: ['created'], statuses: ['draft'] };
   const cases = [
-    { child: 'log', S1: { item_id: 'S-1', events: ['created', 'force'], statuses: ['draft', 'done'] } },
-    { child: 'cat-file', S1: { item_id: 'S-1', events: ['created'], statuses: ['draft'] } },
+    { child: 'rev-parse', S1: { item_id: 'S-1', events: ['created', 'force'], statuses: ['draft', 'done'] } },
+    { child: 'ls-tree', S1: before },
+    { child: 'log', S1: before },
+    { child: 'cat-file', S1: before },
   ];
   for (const { child, S1 } of cases) {
     const ctx = await backlog();
@@ -191,33 +193,32 @@ test('history concurrent write keeps log and commits together', async () => {
   }
 });
 
-test('bl-next history reads under the backlog lock, with and without --commits and --commands', async (t) => {
+test('bl-next history reads the files on disk under the backlog lock with no git child, with and without --commands; with --commits it holds the lock only for git rev-parse and reads no log.jsonl on disk (S-2110)', async (t) => {
   const ctx = await backlog();
+  const lock = join(ctx.backlogDir, LOCK_FILE);
   /** @type {boolean[]} */
-  const held = [];
-  const readFileSync = fs.readFileSync;
+  let held = [];
   const log = join(ctx.backlogDir, existingItem(ctx, 'S-1').path, 'log.jsonl');
   const days = join(ctx.backlogDir, '.bl', 'history');
-  t.mock.method(fs, 'readFileSync', (/** @type {any} */ path, ...rest) => {
-    if (path === log || String(path).startsWith(days)) held.push(holds(join(ctx.backlogDir, LOCK_FILE)));
-    return readFileSync(path, ...rest);
+  replaceBuiltin(t, fs, 'readFileSync', (original, path, ...rest) => {
+    if (path === log || String(path).startsWith(days)) held.push(holds(lock));
+    return original(path, ...rest);
   });
-  const spawnSync = childProcess.spawnSync;
-  t.mock.method(childProcess, 'spawnSync', (/** @type {string} */ command, /** @type {any} */ args, ...rest) => {
-    if (command === 'git') held.push(holds(join(ctx.backlogDir, LOCK_FILE)));
-    return spawnSync(command, args, ...rest);
-  });
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-  });
+  const children = gitChildren(t, ctx);
   await history(ctx, ['S-1']);
-  await history(ctx, ['S-1', '--commits']);
   await history(ctx, ['S-1', '--commands']);
-  // The log; `git log` and `git cat-file`; the log and each day file (two if the backlog was made
-  // across a UTC midnight).
-  assert.ok(held.length >= 5 && held.every(Boolean), JSON.stringify(held));
+  // The log twice, and each day file (two if the backlog was made across a UTC midnight).
+  assert.ok(held.length >= 3 && held.every(Boolean), JSON.stringify(held));
+  assert.deepEqual(children(), []);
+  held = [];
+  await history(ctx, ['S-1', '--commits']);
+  assert.deepEqual(held, [], 'no log.jsonl on disk');
+  assert.deepEqual(children(), [
+    ['rev-parse', true],
+    ['ls-tree', false],
+    ['log', false],
+    ['cat-file', false],
+  ]);
 });
 
 test("bl-next history --commits gives the trailers that the store write and the flow runner's write commit", async () => {

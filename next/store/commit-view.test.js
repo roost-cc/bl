@@ -1,0 +1,105 @@
+// The commit view (S-2110): every read of the backlog from the commit that `HEAD` names when the view
+// is made, with the backlog lock held only while `git rev-parse` reads it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, rmSync, writeFileSync } from 'fs';
+import { join } from 'path';
+import { gitChildren, typeDirReads } from '../test/helpers/dir-reads.js';
+import { createItems, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
+import { git } from '../test/helpers/git.js';
+import { commitView } from './commit-view.js';
+import { graph, listingView, readGraph } from './graphs.js';
+import { itemHistory } from './history.js';
+import { backlogText, existingItem, itemDir, listItems } from './items.js';
+import { recordReader } from './record.js';
+import { storeWrite } from './write.js';
+
+const DRAFT = { status: 'draft', run: 'idle' };
+
+/** A backlog with the stories S-1 and S-2 and the feature F-1, S-1 under F-1, all committed. */
+async function backlog() {
+  const ctx = engineBacklog();
+  await createItems(ctx, [
+    { type: 'story', state: DRAFT },
+    { type: 'story', state: DRAFT },
+    { type: 'feature', state: DRAFT },
+  ]);
+  await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
+  return ctx;
+}
+
+test('a commit view gives the items, the records and the graphs of the commit, whatever the disk holds', async () => {
+  const ctx = await backlog();
+  const containment = graph(ctx, 'containment');
+  const committedGraph = readGraph(ctx, 'containment');
+  // None of these changes is committed.
+  writeFileSync(
+    join(ctx.backlogDir, existingItem(ctx, 'S-1').path, 'state.json'),
+    '{ "status": "done", "run": "idle" }\n',
+  );
+  rmSync(join(ctx.backlogDir, existingItem(ctx, 'S-2').path), { recursive: true });
+  mkdirSync(join(ctx.backlogDir, 'stories', 'S9-on-disk'));
+  writeFileSync(join(ctx.backlogDir, 'stories', 'S9-on-disk', 'index.md'), '# on disk\n');
+  rmSync(join(ctx.backlogDir, containment.path));
+  const view = await commitView(ctx);
+  assert.equal(view.commit, git(ctx.backlogDir, 'rev-parse', 'HEAD'));
+  assert.deepEqual(
+    listItems(view)
+      .map(({ id }) => id)
+      .sort(),
+    ['F-1', 'S-1', 'S-2'],
+  );
+  assert.equal(itemDir(view, 'S-9'), null);
+  const s1 = recordReader(view)('S-1');
+  assert.equal(s1.status, 'draft');
+  assert.equal(s1.unit, 'F-1');
+  assert.deepEqual(readGraph(view, 'containment'), committedGraph);
+  assert.equal(backlogText(view, 'stories/S9-on-disk/index.md'), null);
+  assert.equal(await commitView(view), view);
+  assert.equal(await listingView(view), view);
+  await assert.rejects(
+    storeWrite(view, { message: 'chore: refused' }, (w) => w.state('S-1', DRAFT)),
+    { message: 'a store write cannot run on a listing view' },
+  );
+});
+
+test('a commit view holds the backlog lock only for git rev-parse, reads no dir of a type on disk, and reads the texts of the commit at the first read of a text', async (t) => {
+  const ctx = await backlog();
+  const children = gitChildren(t, ctx);
+  const dirReads = typeDirReads(t, ctx);
+  const view = await commitView(ctx);
+  assert.equal(listItems(view).length, 3);
+  assert.deepEqual(children(), [
+    ['rev-parse', true],
+    ['ls-tree', false],
+  ]);
+  const read = recordReader(view);
+  for (const id of ['S-1', 'S-2', 'F-1']) read(id);
+  assert.deepEqual(children(), [['cat-file', false]]);
+  assert.deepEqual(dirReads(), []);
+});
+
+test('itemHistory on a commit view gives the log and the commits of its commit, not of a later one', async () => {
+  const ctx = await backlog();
+  const view = await commitView(ctx);
+  await storeWrite(ctx, { message: 'chore: force' }, (w) => {
+    w.state('S-1', { status: 'done', run: 'idle' });
+    w.log('S-1', {
+      at: '2026-03-01T00:00:00Z',
+      event: 'force',
+      path: '/status',
+      to: 'done',
+      status: 'done',
+      by: 'operator',
+      note: 'n',
+    });
+  });
+  const of = (/** @type {any} */ context) => {
+    const { log, commits } = /** @type {{ log: any[], commits: any[] }} */ (
+      itemHistory(context, [existingItem(context, 'S-1')]).get('S-1')
+    );
+    return { events: log.map(({ event }) => event), statuses: commits.map(({ status }) => status) };
+  };
+  assert.deepEqual(of(view), { events: ['created'], statuses: ['draft'] });
+  assert.deepEqual(of(ctx), { events: ['created', 'force'], statuses: ['draft', 'done'] });
+});

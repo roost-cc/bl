@@ -8,11 +8,14 @@
  * reads the logs with one `itemLogs` or, with `--commits`, the logs and the commits with one
  * `itemHistory`, so the commits of all the items cost one `git log` and one `git cat-file
  * --batch`, and each log comes from the same commit as the item's commits. With `--commands` it
- * reads the local machine's command history once, with `itemCommands`. It reads under the
- * backlog lock, so no store write lands between the reads.
+ * reads the local machine's command history once, with `itemCommands`. Without `--commits` it
+ * reads the files on disk under the backlog lock, so no store write lands between the reads. With
+ * `--commits` it reads from a commit view (`commitView`, S-2110) and holds the backlog lock only
+ * while `git rev-parse` reads `HEAD`.
  */
 
 import { withLock } from '../../lib/lock.js';
+import { commitView } from '../../store/commit-view.js';
 import { itemCommands, itemHistory, itemLogs } from '../../store/history.js';
 import { existingItem } from '../../store/items.js';
 
@@ -36,8 +39,9 @@ export const history = {
     '--commands': { action: 'store_true', help: "add each item's commands from the command history" },
   },
   schema: SCHEMA,
-  run: async ({ ids, commits: withCommits, commands: withCommands }, ctx) =>
-    await withLock(ctx.backlogDir, () => {
+  run: async ({ ids, commits: withCommits, commands: withCommands }, store) => {
+    /** The records, from `ctx`: a commit view with `--commits`, else the backlog on disk. */
+    const records = (/** @type {import('../../store/items.js').StoreContext} */ ctx) => {
       const items = /** @type {string[]} */ (ids).map((id) => existingItem(ctx, id));
       const history = withCommits ? itemHistory(ctx, items) : null;
       const logs = history ? null : itemLogs(ctx, items);
@@ -47,5 +51,7 @@ export const history = {
         ...(history ? history.get(id) : { log: logs?.get(id) }),
         ...(commands && { commands: commands.get(id) }),
       }));
-    }),
+    };
+    return withCommits ? records(await commitView(store)) : await withLock(store.backlogDir, () => records(store));
+  },
 };
