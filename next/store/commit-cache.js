@@ -33,8 +33,9 @@
  * No call waits for the file (Decision 7): SQLite's wait for a locked
  * database is off. When another process holds the lock, a read gives `null`
  * and a write does nothing; the caller then reads git. Any other error of
- * SQLite, such as a read-only file or a full disk, does the same: the cache
- * is optional, and a read-only command does not fail because of it.
+ * SQLite, such as a read-only file or a full disk, and an error of the file
+ * system, such as a `.bl` that this user cannot write, does the same: the
+ * cache is optional, and a read-only command does not fail because of it.
  */
 
 import { mkdirSync, rmSync } from 'node:fs';
@@ -185,8 +186,9 @@ function resetSchema(db) {
  * Run `use` on the open cache of `ctx`, and close it. It gives `null` when
  * another process holds the file's lock, and for any other error of SQLite,
  * such as a file that is read-only, a full disk or a file that this user
- * cannot open. A file that is not a database is removed, with its journal,
- * and `use` runs on a new one (Decisions 8 and 12). A cache of a higher
+ * cannot open, and for an error of the file system, such as a backlog where
+ * this user cannot make `.bl`. A file that is not a database is removed, with
+ * its journal, and `use` runs on a new one (Decisions 8 and 12). A cache of a higher
  * schema version is the one error that it throws (Decision 9).
  * @template T
  * @param {StoreContext} ctx
@@ -213,8 +215,10 @@ function withCache(ctx, use) {
       return once();
     }
   } catch (error) {
-    // The cache is optional: a locked, read-only, full or unopenable file leaves the read to git.
-    if (codeOf(error) !== null) return null;
+    // The cache is optional: a locked, read-only, full or unopenable file leaves the read to git, and
+    // so does an error of the file system (a Node system error has `syscall`) in making `.bl` or in
+    // removing a file that is not a database.
+    if (codeOf(error) !== null || /** @type {any} */ (error)?.syscall !== undefined) return null;
     throw error;
   }
 }

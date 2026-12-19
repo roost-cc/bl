@@ -1022,6 +1022,35 @@ test('a commit cache that another process is writing: the read does not wait, gi
 });
 
 test(
+  'a .bl that this user cannot make, or in which this user cannot remove a cache file that is not a database: the read gives the right commits and does not fail, and the next read with the rights back builds the cache',
+  { skip: process.getuid?.() === 0 },
+  async () => {
+    for (const where of ['the backlog', '.bl']) {
+      const ctx = await threeItems();
+      const dotBl = join(ctx.backlogDir, '.bl');
+      let locked;
+      if (where === 'the backlog') {
+        rmSync(dotBl, { recursive: true, force: true });
+        locked = ctx.backlogDir;
+      } else {
+        readThree(ctx);
+        writeFileSync(cacheFile(ctx), 'a text file, as a hand edit leaves it\n'.repeat(200));
+        locked = dotBl;
+      }
+      try {
+        chmodSync(locked, 0o555);
+        assert.deepEqual(statuses(readThree(ctx)), THREE, where);
+        assert.deepEqual(statuses(readThree(ctx)), THREE, where);
+      } finally {
+        chmodSync(locked, 0o755);
+      }
+      assert.deepEqual(statuses(readThree(ctx)), THREE, where);
+      assert.equal(keptIn(ctx), headIn(ctx), where);
+    }
+  },
+);
+
+test(
   'a commit cache that this user cannot write or cannot open: the read gives the right commits and does not fail',
   { skip: process.getuid?.() === 0 },
   async () => {
