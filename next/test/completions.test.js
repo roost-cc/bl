@@ -3,7 +3,9 @@
  * stub `bl-complete` on PATH. The stub writes each argument it got on a line of its own, in
  * brackets, and prints the candidates the test gives it. The test checks those arguments and
  * the candidates that reach the shell: `COMPREPLY` in bash, the array given to a stub
- * `_describe` in zsh. The zsh tests are skipped when `zsh` is not installed.
+ * `_describe` in zsh. The stub gives `--shell` to the real `bl-complete`, so two tests install
+ * the script with the `eval` line of the rc file (S-2178). The zsh tests are skipped when `zsh`
+ * is not installed.
  */
 
 import { test } from 'node:test';
@@ -16,7 +18,11 @@ import { mkTempDir } from './helpers/tempdir.js';
 
 const COMPLETIONS = fileURLToPath(new URL('../completions/', import.meta.url));
 
+const BL_COMPLETE = fileURLToPath(new URL('../bin/bl-complete', import.meta.url));
+
+// `--shell` goes to the real `bl-complete`, so a test can install the script as a user does.
 const STUB = `#!/bin/sh
+[ "$1" = --shell ] && exec '${process.execPath}' '${BL_COMPLETE}' "$@"
 for arg in "$@"; do printf '[%s]\\n' "$arg" >> "$STUB_ARGS"; done
 cat "$STUB_OUT"
 `;
@@ -40,6 +46,8 @@ async function runWithStub(shell, script, output) {
     PATH: `${dir}:${process.env.PATH}`,
     STUB_ARGS: join(dir, 'args'),
     STUB_OUT: join(dir, 'out'),
+    // zsh reads no `.zshenv` of the person who runs the test.
+    ZDOTDIR: dir,
   };
   const { stdout, stderr, status, error } = await spawnToFiles(shell, ['-c', script], { env }).closed;
   assert.equal(error, null);
@@ -195,5 +203,32 @@ test(
     const { args, lines } = await runWithStub('zsh', zshLine(`bl ''`, 2), '');
     assert.deepEqual(args, ['[--describe]', '[--]', '[]']);
     assert.deepEqual(lines, ['compdef _bl_complete bl', 'describe bl']);
+  },
+);
+
+test('the bash install line registers _bl_complete for bl, and bl then completes from bl-complete', async () => {
+  const script = `eval "$(bl-complete --shell bash)"
+COMP_WORDS=(bl list --t); COMP_CWORD=2; COMP_LINE='bl list --t'
+_bl_complete
+for c in "\${COMPREPLY[@]}"; do printf '<%s>\\n' "$c"; done
+complete -p bl`;
+  const { args, lines } = await runWithStub('bash', script, '--type\n--tree\n');
+  assert.deepEqual(args, ['[--]', '[list]', '[--t]']);
+  assert.deepEqual(lines, ['<--type>', '<--tree>', 'complete -F _bl_complete bl']);
+});
+
+test(
+  'the zsh install line after compinit registers _bl_complete for bl, and bl then completes from bl-complete',
+  { skip: zshMissing && 'zsh is not installed' },
+  async () => {
+    const script = `autoload -Uz compinit && compinit -D -u
+eval "$(bl-complete --shell zsh)"
+print -r -- "bl is completed by $_comps[bl]"
+_describe() { print -r -- "describe $1"; for c in "\${(@P)2}"; do print -r -- "<$c>"; done }
+words=(bl state S); CURRENT=3
+$_comps[bl]`;
+    const { args, lines } = await runWithStub('zsh', script, 'S-1:story one\n');
+    assert.deepEqual(args, ['[--describe]', '[--]', '[state]', '[S]']);
+    assert.deepEqual(lines, ['bl is completed by _bl_complete', 'describe bl', '<S-1:story one>']);
   },
 );

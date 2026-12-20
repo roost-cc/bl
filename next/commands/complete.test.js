@@ -1,13 +1,16 @@
 /**
  * `bl-complete` (F-171 D4, Decision A1): the walk over the declarations on the uTop flow set
  * with fixture `commands.yaml` lines, the output form, and `next/bin/bl-complete` run as a
- * process from a subdirectory of a backlog and on a configuration that does not load.
+ * process from a subdirectory of a backlog and on a configuration that does not load. Also
+ * `bl-complete --shell <shell>` (S-2178): the script it prints with no backlog, its usage
+ * errors, and the files of `next/` that the call loads.
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { fixture, TEMPLATES, TEMPLATES_PATH } from '../test/helpers/config-fixture.js';
 import { perType } from '../test/helpers/configured-op.js';
 import { createItems } from '../test/helpers/engine-backlog.js';
@@ -237,4 +240,57 @@ test('bl-complete prints nothing on stdout or stderr and exits 1 when the config
   const home = mkTempDir('bl-complete-');
   const nowhere = await blComplete({ home }, home, ['--', '']);
   assert.deepEqual([nowhere.status, nowhere.stdout, nowhere.stderr], [1, '', '']);
+});
+
+test('bl-complete --shell prints the completion script of the shell, with no backlog at or above the directory', async () => {
+  const home = mkTempDir('bl-complete-');
+  for (const shell of ['bash', 'zsh']) {
+    const run = await blComplete({ home }, home, ['--shell', shell]);
+    const script = readFileSync(new URL(`../completions/bl.${shell}`, import.meta.url), 'utf8');
+    assert.deepEqual([run.status, run.stdout, run.stderr], [0, script, ''], shell);
+  }
+});
+
+test('bl-complete says a usage error on stderr and exits 2: --shell with a shell that has no script names the shells', async () => {
+  const home = mkTempDir('bl-complete-');
+  const fish = await blComplete({ home }, home, ['--shell', 'fish']);
+  assert.deepEqual([fish.status, fish.stdout], [2, '']);
+  assert.match(fish.stderr, /^usage: bl-complete /);
+  assert.match(fish.stderr, /argument --shell: invalid choice: 'fish' \(choose from 'bash', 'zsh'\)/);
+  const none = await blComplete({ home }, home, ['--shell']);
+  assert.deepEqual([none.status, none.stdout], [2, '']);
+  assert.match(none.stderr, /argument --shell: expected one argument/);
+  const help = await blComplete({ home }, home, ['--help']);
+  assert.deepEqual([help.status, help.stderr], [0, '']);
+  assert.match(help.stdout, /--shell \{bash,zsh\}/);
+});
+
+test('bl-complete --shell loads three files of next/: the program, its start and the parser', async () => {
+  const home = mkTempDir('bl-complete-');
+  const loaded = join(home, 'loaded');
+  // A load hook that writes the URL of each file that the process loads.
+  writeFileSync(
+    join(home, 'hook.mjs'),
+    `import { appendFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+registerHooks({
+  load(url, context, nextLoad) {
+    appendFileSync(${JSON.stringify(loaded)}, url + '\\n');
+    return nextLoad(url, context);
+  },
+});
+`,
+  );
+  const run = await spawnToFiles(
+    process.execPath,
+    ['--import', pathToFileURL(join(home, 'hook.mjs')).href, BL_COMPLETE, '--shell', 'zsh'],
+    { cwd: home, env: blNextEnv(home, { BL_BACKLOG_DIR: undefined }) },
+  ).closed;
+  assert.equal(run.status, 0, run.stderr);
+  const next = new URL('../', import.meta.url).href;
+  const own = readFileSync(loaded, 'utf8')
+    .split('\n')
+    .filter((url) => url.startsWith(next))
+    .map((url) => url.slice(next.length));
+  assert.deepEqual(own, ['bin/bl-complete', 'commands/complete-main.js', 'commands/parser.js']);
 });
