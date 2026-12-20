@@ -2,12 +2,13 @@
  * complete.js — `bl-complete`, the candidates of the shell's completion (F-171 D4, Decision A1).
  *
  * The shell calls `bl-complete [--describe] -- <words before the cursor> <current word>`, and
- * `complete-main.js` parses the call. `candidates` walks the argument declarations (D-424) over the words before the cursor, as
- * `dispatch` builds its parser from them, and gives the candidates at the cursor: the commands,
- * the options, the `choices`, the actions of an op, and the item ids of an argument with
- * `complete: 'item'`. `complete` starts as `bl-next` does (`start.js`) and prints them, one
- * per line, or as `word:description` pairs in zsh's `_describe` form. On any error it prints
- * nothing and exits 1, because a message on the terminal would break the line being typed.
+ * `complete-main.js` parses the call. `candidates` walks the argument declarations (D-424) over
+ * the words before the cursor, as `dispatch` builds its parser from them, and gives the
+ * candidates at the cursor: the commands, the options, the `choices`, the actions of an op, and
+ * the item ids of an argument with `complete: 'item'`. `complete` starts as `bl-next` does
+ * (`start.js`) and prints them, one per line, or as `word:description` pairs in zsh's
+ * `_describe` form. On any error it prints nothing and exits 1, because a message on the
+ * terminal would break the line being typed.
  */
 
 import { DOCUMENT, parseDocument } from '../store/document.js';
