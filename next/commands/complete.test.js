@@ -299,30 +299,32 @@ test('bl-complete says a usage error on stderr and exits 2: --shell with a shell
 
 test('bl-complete --shell loads three files of next/: the program, its start and the parser', async () => {
   const home = mkTempDir('bl-complete-');
-  const loaded = join(home, 'loaded');
-  // A load hook that writes the URL of each file that the process loads.
+  // A load hook that writes the URL of each file that the process loads to the file $LOADED.
   writeFileSync(
     join(home, 'hook.mjs'),
     `import { appendFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 registerHooks({
   load(url, context, nextLoad) {
-    appendFileSync(${JSON.stringify(loaded)}, url + '\\n');
+    appendFileSync(process.env.LOADED, url + '\\n');
     return nextLoad(url, context);
   },
 });
 `,
   );
-  const run = await spawnToFiles(
-    process.execPath,
-    ['--import', pathToFileURL(join(home, 'hook.mjs')).href, BL_COMPLETE, '--shell', 'zsh'],
-    { cwd: home, env: blNextEnv(home, { BL_BACKLOG_DIR: undefined }) },
-  ).closed;
-  assert.equal(run.status, 0, run.stderr);
   const next = new URL('../', import.meta.url).href;
-  const own = readFileSync(loaded, 'utf8')
-    .split('\n')
-    .filter((url) => url.startsWith(next))
-    .map((url) => url.slice(next.length));
-  assert.deepEqual(own, ['bin/bl-complete', 'commands/complete-main.js', 'commands/parser.js']);
+  for (const shell of ['bash', 'zsh']) {
+    const loaded = join(home, `loaded-${shell}`);
+    const run = await spawnToFiles(
+      process.execPath,
+      ['--import', pathToFileURL(join(home, 'hook.mjs')).href, BL_COMPLETE, '--shell', shell],
+      { cwd: home, env: blNextEnv(home, { BL_BACKLOG_DIR: undefined, LOADED: loaded }) },
+    ).closed;
+    assert.equal(run.status, 0, run.stderr);
+    const own = readFileSync(loaded, 'utf8')
+      .split('\n')
+      .filter((url) => url.startsWith(next))
+      .map((url) => url.slice(next.length));
+    assert.deepEqual(own, ['bin/bl-complete', 'commands/complete-main.js', 'commands/parser.js'], shell);
+  }
 });
