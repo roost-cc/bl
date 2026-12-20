@@ -345,15 +345,22 @@ const PACKAGES_CHANGED =
  * Assert that `PARSER_PACKAGES` holds each package that the Markdown parse of document.js runs, at
  * its version in the `packages` of a `package-lock.json`. Each installation of a package (a key of
  * `lock`) is walked, so that two copies of one version that resolve other dependencies are both seen.
- * @param {Record<string, { version: string, dependencies?: Record<string, string> }>} lock
+ * A package's dependencies are its `dependencies`, its `peerDependencies`, and its optional ones,
+ * `optionalDependencies` and the optional peers of `peerDependenciesMeta`, when they are installed.
+ * @param {Record<string, any>} lock
  */
 function assertParserPackages(lock) {
-  /** The lockfile key of the package `name` as the package at `from` loads it: the nearest `node_modules` up from it. */
-  const resolved = (from, name) => {
+  /**
+   * The lockfile key of the package `name` as the package at `from` loads it: the nearest
+   * `node_modules` up from it. `null` for no such key, which is a fault unless `optional`.
+   */
+  const resolved = (/** @type {string} */ from, /** @type {string} */ name, optional = false) => {
     for (let dir = from; ; dir = dir.slice(0, dir.lastIndexOf('node_modules/')).replace(/\/$/, '')) {
       const key = `${dir === '' ? '' : `${dir}/`}node_modules/${name}`;
       if (Object.hasOwn(lock, key)) return key;
-      if (dir === '') throw new Error(`package-lock.json has no ${name} for ${from}`);
+      if (dir !== '') continue;
+      if (optional) return null;
+      assert.fail(`package-lock.json has no ${name} for ${from === '' ? 'document.js' : from}: ${PACKAGES_CHANGED}`);
     }
   };
   const source = readFileSync(new URL('./document.js', import.meta.url), 'utf8');
@@ -372,7 +379,20 @@ function assertParserPackages(lock) {
       assert.fail(`two versions of ${name}, ${versions[name]} and ${version}: ${PACKAGES_CHANGED}`);
     }
     versions[name] = version;
-    for (const dep of Object.keys(lock[key].dependencies ?? {})) visit(resolved(key, dep));
+    const {
+      dependencies = {},
+      peerDependencies = {},
+      optionalDependencies = {},
+      peerDependenciesMeta = {},
+    } = lock[key];
+    const optional = new Set([
+      ...Object.keys(optionalDependencies),
+      ...Object.keys(peerDependenciesMeta).filter((dep) => peerDependenciesMeta[dep].optional === true),
+    ]);
+    for (const dep of new Set([...Object.keys(dependencies), ...Object.keys(peerDependencies), ...optional])) {
+      const found = resolved(key, dep, optional.has(dep));
+      if (found !== null) visit(found);
+    }
   };
   for (const name of imported) visit(resolved('', name));
   assert.deepEqual({ ...PARSER_PACKAGES }, versions, PACKAGES_CHANGED);
@@ -405,4 +425,61 @@ test('the check of PARSER_PACKAGES walks each installation of a package, and say
   assert.throws(changed({ [`${nested}micromark-util-decode-string`]: { ...decode, version: '2.0.0' } }), {
     message: instructed('micromark-util-decode-string'),
   });
+});
+
+test('the check of PARSER_PACKAGES walks the optional and peer dependencies that are installed, and says to raise VERSION for a package that it cannot find', () => {
+  const lock = lockPackages();
+  const debug = lock['node_modules/debug'];
+  const nested = 'node_modules/debug/node_modules/';
+  /** The error of the check on the lock with `edit`, or `null` when it passes. */
+  const fault = (/** @type {(lock: Record<string, any>) => void} */ edit) => {
+    const changed = structuredClone(lock);
+    edit(changed);
+    try {
+      assertParserPackages(changed);
+      return null;
+    } catch (error) {
+      return /** @type {Error} */ (error).message;
+    }
+  };
+  const extra = { version: '1.0.0' };
+  const cases = {
+    'an installed optional dependency': (l) => {
+      l['node_modules/debug'] = { ...debug, optionalDependencies: { extra: '1' } };
+      l['node_modules/extra'] = extra;
+    },
+    'an installed optional dependency in its own node_modules': (l) => {
+      l['node_modules/debug'] = { ...debug, optionalDependencies: { extra: '1' } };
+      l[`${nested}extra`] = extra;
+    },
+    'an installed peer dependency': (l) => {
+      l['node_modules/debug'] = { ...debug, peerDependencies: { extra: '1' } };
+      l['node_modules/extra'] = extra;
+    },
+    'an installed optional peer dependency': (l) => {
+      l['node_modules/supports-color'] = extra;
+    },
+    'a missing dependency': (l) => {
+      l['node_modules/debug'] = { ...debug, dependencies: { ...debug.dependencies, extra: '1' } };
+    },
+    'a missing peer dependency': (l) => {
+      l['node_modules/debug'] = { ...debug, peerDependencies: { extra: '1' } };
+    },
+    'a missing package that document.js imports': (l) => {
+      delete l['node_modules/mdast-util-from-markdown'];
+    },
+    'a missing package that one of them imports': (l) => {
+      delete l['node_modules/micromark'];
+    },
+  };
+  for (const [name, edit] of Object.entries(cases)) {
+    assert.ok(String(fault(edit)).includes(PACKAGES_CHANGED), name);
+  }
+  // An optional dependency that is not installed is not run.
+  assert.equal(
+    fault((l) => {
+      l['node_modules/debug'] = { ...debug, optionalDependencies: { extra: '1' } };
+    }),
+    null,
+  );
 });
