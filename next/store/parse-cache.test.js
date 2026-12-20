@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { replaceBuiltin } from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { cacheFile, markRow, raiseVersion, withConnection } from '../test/helpers/parse-cache.js';
+import { signatureEntry } from '../test/helpers/signatures.js';
 import { parseSource } from '../test/helpers/source-ast.js';
 import { commitView } from './commit-view.js';
 import { documentPath, outlineOf, parseDocument } from './document.js';
@@ -85,14 +86,12 @@ test("the record's signatures read the sections of the row: a signed document is
   const ctx = await backlog();
   const text = '# signed\n\n## Summary\n\nOne.\n\n## Plan\n\nTwo.\n';
   writeFileSync(join(ctx.backlogDir, documentOf(ctx, 'S-1')), text);
-  const entry = {
-    at: '2026-11-02T00:00:00Z',
-    event: 'signature',
-    section: 'Plan',
-    principal: 'ann',
-    sha256: digest(/** @type {string} */ (signedText(text, 'Plan'))),
-    sig: '-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQ==\n-----END SSH SIGNATURE-----\n',
-  };
+  const entry = signatureEntry(
+    'Plan',
+    'ann',
+    '2026-11-02T00:00:00Z',
+    digest(/** @type {string} */ (signedText(text, 'Plan'))),
+  );
   appendFileSync(join(ctx.backlogDir, existingItem(ctx, 'S-1').path, LOG), `${JSON.stringify(entry)}\n`);
   const current = async () => (await selected(ctx, ['S-1']))[0].signatures.map((s) => s.current);
   assert.deepEqual(await current(), [true]);

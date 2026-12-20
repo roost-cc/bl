@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { signatureEntry as signature } from '../test/helpers/signatures.js';
 import { parseDocument } from './document.js';
 import { digest, newestSignatures, signatureFacts, signedText } from './signatures.js';
 
@@ -50,16 +51,6 @@ test("digest of the signed text is the SHA-256 that printf | tr -d '[:space:]' |
   const signed = /** @type {string} */ (signedText(DOCUMENT, 'Plan'));
   assert.equal(digest(signed), shell.stdout.split(' ')[0]);
   assert.match(digest(signed), /^[0-9a-f]{64}$/);
-});
-
-/** A `signature` entry of `section` by `principal` at `at`, of the digest `sha256`. */
-const signature = (section, principal, at, sha256 = '0'.repeat(64)) => ({
-  at,
-  event: 'signature',
-  section,
-  principal,
-  sha256,
-  sig: '-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQ==\n-----END SSH SIGNATURE-----\n',
 });
 
 test('newestSignatures gives the newest entry of each pair of section and principal and ignores every other event', () => {
