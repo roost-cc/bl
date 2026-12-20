@@ -1,7 +1,7 @@
 // The parse cache of a test backlog (`next/store/parse-cache.js`, S-2172), as another process
 // sees it (`cache-file.js`).
 import * as cache from '../../store/parse-cache.js';
-import { DOCUMENT } from '../../store/document.js';
+import { documentPath } from '../../store/document.js';
 import { existingItem } from '../../store/items.js';
 import { cacheHelpers } from './cache-file.js';
 
@@ -15,7 +15,7 @@ export const { cacheFile, withConnection, raiseVersion } = cacheHelpers(cache);
  * @param {string} title
  */
 export function markRow(ctx, id, title) {
-  const path = `${existingItem(ctx, id).path}/${DOCUMENT}`;
+  const path = documentPath(existingItem(ctx, id));
   withConnection(ctx, (db) => {
     const { outline } = /** @type {{ outline: string }} */ (
       db.prepare('SELECT outline FROM documents WHERE path = ?').get(path)

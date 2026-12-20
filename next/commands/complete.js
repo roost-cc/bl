@@ -12,7 +12,7 @@
  * exits 1, because a message on the terminal would break the line being typed.
  */
 
-import { DOCUMENT } from '../store/document.js';
+import { documentPath } from '../store/document.js';
 import { backlogText, listItems } from '../store/items.js';
 import { keptParses, parsedDocument, writeParses } from '../store/parse-cache.js';
 import { COMMAND_ARGS } from './args.js';
@@ -87,7 +87,7 @@ function itemCandidates(ctx, prefix) {
   const candidates = listItems(view)
     .filter(({ id }) => id.startsWith(prefix))
     .map((item) => {
-      const path = `${item.path}/${DOCUMENT}`;
+      const path = documentPath(item);
       return { word: item.id, description: parsedDocument(view, path, backlogText(view, path) ?? '').title ?? '' };
     });
   writeParses(view);

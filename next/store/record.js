@@ -21,7 +21,7 @@
  */
 
 import { join } from 'path';
-import { DOCUMENT } from './document.js';
+import { documentPath } from './document.js';
 import { readFindings } from './findings.js';
 import { childrenOf, graphValues, workUnit } from './graphs.js';
 import { ATTRIBUTES, STATE, readAttributes, readState } from './item-json.js';
@@ -62,12 +62,6 @@ function present(value, path) {
  */
 export const itemState = (ctx, item) =>
   /** @type {Record<string, any>} */ (present(readState(ctx, item), `${item.path}/${STATE}`));
-
-/**
- * The path of the item's `index.md`: the record's `path`, and the file of its `body`.
- * @param {Item} item
- */
-const documentPath = (item) => `${item.path}/${DOCUMENT}`;
 
 /**
  * The text of the item's `index.md`, which every item directory holds: the record's `body`.

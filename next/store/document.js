@@ -23,6 +23,12 @@ import { gfmTaskListItem } from 'micromark-extension-gfm-task-list-item';
 export const DOCUMENT = 'index.md';
 
 /**
+ * The backlog path of the item's `index.md`: the record's `path`, and the file of its `body`.
+ * @param {import('./items.js').Item} item
+ */
+export const documentPath = (item) => `${item.path}/${DOCUMENT}`;
+
+/**
  * @typedef {{ start: number, end: number }} Range  offsets into the text; `end` is exclusive
  *
  * @typedef {object} Checkbox

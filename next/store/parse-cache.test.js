@@ -12,9 +12,10 @@ import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { cacheFile, markRow, raiseVersion, withConnection } from '../test/helpers/parse-cache.js';
 import { parseSource } from '../test/helpers/source-ast.js';
 import { commitView } from './commit-view.js';
-import { DOCUMENT, outlineOf, parseDocument } from './document.js';
+import { documentPath, outlineOf, parseDocument } from './document.js';
 import { listingView, onListingView } from './graphs.js';
 import { existingItem } from './items.js';
+import { LOG } from './jsonl.js';
 import { APPLICATION_ID, PARSER_PACKAGES, VERSION } from './parse-cache.js';
 import { record, recordReader } from './record.js';
 import { digest, signedText } from './signatures.js';
@@ -32,7 +33,7 @@ async function backlog() {
 }
 
 /** The backlog path of the document of the item `id`. */
-const documentOf = (ctx, id) => `${existingItem(ctx, id).path}/${DOCUMENT}`;
+const documentOf = (ctx, id) => documentPath(existingItem(ctx, id));
 
 /** The text of the document of the item `id`, on disk. */
 const textOf = (ctx, id) => readFileSync(join(ctx.backlogDir, documentOf(ctx, id)), 'utf8');
@@ -92,7 +93,7 @@ test("the record's signatures read the sections of the row: a signed document is
     sha256: digest(/** @type {string} */ (signedText(text, 'Plan'))),
     sig: '-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQ==\n-----END SSH SIGNATURE-----\n',
   };
-  appendFileSync(join(ctx.backlogDir, existingItem(ctx, 'S-1').path, 'log.jsonl'), `${JSON.stringify(entry)}\n`);
+  appendFileSync(join(ctx.backlogDir, existingItem(ctx, 'S-1').path, LOG), `${JSON.stringify(entry)}\n`);
   const current = async () => (await selected(ctx, ['S-1']))[0].signatures.map((s) => s.current);
   assert.deepEqual(await current(), [true]);
   assert.deepEqual(await current(), [true]);
