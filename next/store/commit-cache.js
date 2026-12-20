@@ -20,25 +20,10 @@
  *   When that `state.json` is not JSON or has no valid status, `fault` holds
  *   the error that a read of the item gives, as JSON, and `status` is NULL.
  *
- * It is a cache file (`cache-file.js`), which holds these rules for every cache.
- * The schema has a version, in SQLite's `user_version`, and the file is marked
- * as the cache by SQLite's `application_id`. Each transaction checks both
- * before it uses a table (`schemaOf`). A cache of a lower version, also a new
- * file, reads as empty, and the write empties it and gives it this schema. A
- * file that the cache did not make is not the cache, for example another
- * database that a link names: nothing changes it, and the read goes to git.
- * So is a `.bl` or a file that is a link, and a file with a second name (a hard
- * link): `withCache` does not open it. A cache of a higher version is from a
- * newer bl: it is not changed, and the read fails with a message that says how
- * to update bl. A file that SQLite cannot read as a database is removed and
- * built again.
- *
- * No call waits for the file (Decision 7): SQLite's wait for a locked
- * database is off. When another process holds the lock, a read gives `null`
- * and a write does nothing; the caller then reads git. Any other error of
- * SQLite, such as a read-only file or a full disk, and an error of the file
- * system, such as a `.bl` that this user cannot write, does the same: the
- * cache is optional, and a read-only command does not fail because of it.
+ * It is a cache file (`cache-file.js`), which holds the rules for every cache:
+ * its version and mark, links, a file that is not a database, and no wait.
+ * When the cache cannot be used, the read goes to git. A cache of a higher
+ * version fails the read (`newer: 'fail'`).
  */
 
 import { join } from 'node:path';

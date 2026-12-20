@@ -77,7 +77,8 @@ export function transaction(db, begin, body) {
 /**
  * Run `cleanup` after an error that the caller throws next: an error of `cleanup` is dropped, so
  * that it does not take the place of the first one, such as the error of a higher schema version
- * (Decision 9), which `withCache` would take for a cache that cannot be used.
+ * when the cache's `newer` is `fail` (Decision 9), which `withCache` would take for a cache that
+ * cannot be used.
  * @param {() => unknown} cleanup
  */
 function afterError(cleanup) {
@@ -168,7 +169,7 @@ export function resetSchema(cache, db) {
  * this user cannot make `.bl`. It gives `null` for a file that `openCache` does
  * not open, which may be another's. A file that is not a database is removed, with
  * its journal, and `use` runs on a new one (Decisions 8 and 12). A cache of a higher
- * schema version is the one error that it throws (Decision 9).
+ * schema version whose `newer` is `fail` is the one error that it throws (Decision 9).
  * @template T
  * @param {CacheFile} cache
  * @param {StoreContext} ctx
