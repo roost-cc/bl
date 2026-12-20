@@ -129,15 +129,19 @@ function openCache(cache, ctx) {
  */
 export function schemaOf(cache, db) {
   const version = pragmaOf(db, 'user_version');
-  // SQLite's own tables, such as `sqlite_sequence`, start with `sqlite_` (https://sqlite.org/fileformat2.html).
-  const names = db
-    .prepare("SELECT tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")
-    .all()
-    .map(({ tbl_name }) => /** @type {string} */ (tbl_name));
+  // The table names come from the schema, which the SQLite of a newer bl may write in a form that
+  // this SQLite cannot read. So they are read only when the mark and the version leave the owner
+  // open; the pragmas read the file's header.
+  const names = () =>
+    db
+      // SQLite's own tables, such as `sqlite_sequence`, start with `sqlite_` (https://sqlite.org/fileformat2.html).
+      .prepare("SELECT tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")
+      .all()
+      .map(({ tbl_name }) => /** @type {string} */ (tbl_name));
   const ours =
     pragmaOf(db, 'application_id') === cache.applicationId ||
-    (version === 0 && names.length === 0) ||
-    (version >= 1 && version <= cache.unmarked && names.every((name) => cache.tables.includes(name)));
+    (version === 0 && names().length === 0) ||
+    (version >= 1 && version <= cache.unmarked && names().every((name) => cache.tables.includes(name)));
   if (!ours) return 'foreign';
   if (version > cache.version) {
     if (cache.newer === 'leave') return 'foreign';
