@@ -119,10 +119,10 @@ function openCache(cache, ctx) {
  * file that is not this bl's cache, which nothing uses and nothing changes: a
  * file that the cache did not make, such as another database that a link
  * names, and a file of a higher version when the cache's `newer` is `leave`. The cache made a file
- * that has its `applicationId`; a new file, with no table and no version;
- * and a file of a version up to `unmarked`, before the mark, that holds no
- * table but the cache's own (`tables`). A higher version is an error when the cache's `newer` is
- * `fail`, and the file stays as it is (Decision 9).
+ * that has its `applicationId`. Of the files with no mark, it made a new file, with no table and
+ * no version, and a file of a version up to `unmarked`, before the mark, that holds no table but
+ * the cache's own (`tables`). A file with another mark is another application's. A higher version
+ * is an error when the cache's `newer` is `fail`, and the file stays as it is (Decision 9).
  * @param {CacheFile} cache
  * @param {DatabaseSync} db
  * @returns {'current' | 'lower' | 'foreign'}
@@ -138,10 +138,13 @@ export function schemaOf(cache, db) {
       .prepare("SELECT tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")
       .all()
       .map(({ tbl_name }) => /** @type {string} */ (tbl_name));
+  const mark = pragmaOf(db, 'application_id');
+  // A file with the mark of another application is that application's, whatever its tables.
   const ours =
-    pragmaOf(db, 'application_id') === cache.applicationId ||
-    (version === 0 && names().length === 0) ||
-    (version >= 1 && version <= cache.unmarked && names().every((name) => cache.tables.includes(name)));
+    mark === cache.applicationId ||
+    (mark === 0 &&
+      ((version === 0 && names().length === 0) ||
+        (version >= 1 && version <= cache.unmarked && names().every((name) => cache.tables.includes(name)))));
   if (!ours) return 'foreign';
   if (version > cache.version) {
     if (cache.newer === 'leave') return 'foreign';

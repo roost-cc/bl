@@ -35,6 +35,27 @@ const CACHES = [
   },
 ];
 
+/** Each cache with a table of its own name, and a read and a write of it, which find no cache in a foreign file. */
+const FOREIGN = [
+  {
+    cacheName: 'the parse cache',
+    module: parseCache,
+    helpers: parseCaches,
+    table: 'documents',
+    readWrite: CACHES[0].use,
+  },
+  {
+    cacheName: 'the commit cache',
+    module: commitCache,
+    helpers: commitCaches,
+    table: 'commits',
+    readWrite: (/** @type {any} */ ctx) => {
+      assert.equal(commitCache.readCache(ctx, []), null);
+      commitCache.writeCache(ctx, null, null, 'b'.repeat(40), []);
+    },
+  },
+];
+
 /** Two damages of the schema that a newer SQLite may write: the pragmas still read the file's header. */
 const DAMAGES = {
   'a schema statement that this SQLite cannot read': (/** @type {Buffer} */ bytes) =>
@@ -58,4 +79,35 @@ for (const { name, module, helpers, use } of CACHES) {
       assert.deepEqual(readFileSync(helpers.cacheFile(ctx)), bytes);
     });
   }
+}
+
+/** The mark of another application's database: no cache of bl has it. */
+const OTHER_MARK = 777;
+
+for (const { cacheName, module, helpers, table, readWrite } of FOREIGN) {
+  test(`a database with the mark of another application is not ${cacheName}: a read and a write leave it as it is at every version, with no table, with a table of the cache's name, and with a schema that this SQLite cannot read`, () => {
+    const files = {
+      'no table': () => {},
+      [`a table ${table} of its own`]: (/** @type {any} */ db) => {
+        db.exec(`CREATE TABLE ${table} (message TEXT); INSERT INTO ${table} VALUES ('save')`);
+      },
+      'a schema that this SQLite cannot read': (/** @type {any} */ db) => db.exec('CREATE TABLE other (value TEXT)'),
+    };
+    for (let version = 0; version <= module.VERSION + 1; version += 1) {
+      for (const [kind, make] of Object.entries(files)) {
+        const ctx = engineBacklog();
+        mkdirSync(dirname(helpers.cacheFile(ctx)), { recursive: true });
+        helpers.withConnection(ctx, (db) => {
+          make(db);
+          db.exec(`PRAGMA application_id = ${OTHER_MARK}; PRAGMA user_version = ${version};`);
+        });
+        const bytes = readFileSync(helpers.cacheFile(ctx));
+        if (kind === 'a schema that this SQLite cannot read')
+          DAMAGES['a schema statement that this SQLite cannot read'](bytes);
+        writeFileSync(helpers.cacheFile(ctx), bytes);
+        readWrite(ctx);
+        assert.deepEqual(readFileSync(helpers.cacheFile(ctx)), bytes, `${kind}, version ${version}`);
+      }
+    }
+  });
 }
