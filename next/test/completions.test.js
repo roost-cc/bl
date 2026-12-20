@@ -129,7 +129,8 @@ _describe() { print -r -- "describe $1"; for c in "\${(@P)2}"; do print -r -- "<
 words=(${words}); CURRENT=${current}
 ${completer}`;
 
-const zshMissing = (await spawnToFiles('zsh', ['-c', 'true']).closed).status !== 0;
+/** zsh does not start. `-f` reads no startup file of the person who runs the test. */
+const zshMissing = (await spawnToFiles('zsh', ['-f', '-c', 'true']).closed).error !== null;
 
 /**
  * Complete `bl list --t` in bash after `install`, and check the stub's arguments and COMPREPLY.
