@@ -4,9 +4,10 @@
 // holds another title: the record then has the row's title.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'fs';
+import fs, { appendFileSync, existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { DatabaseSync } from 'node:sqlite';
+import { replaceBuiltin } from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { cacheFile, markRow, raiseVersion, withConnection } from '../test/helpers/parse-cache.js';
 import { parseSource } from '../test/helpers/source-ast.js';
@@ -159,24 +160,29 @@ test('a commit view and a listing view take their parses from the one cache, eac
   assert.deepEqual(rowsOf(ctx)[documentOf(ctx, 'S-1')], rowOf(committed));
 });
 
-test('a view parses a document once, also for two readers, and a selection that parsed nothing does not write the cache', async () => {
+test('a view parses a document once, also for two readers, and a selection that parsed nothing does not write the cache', async (t) => {
   const ctx = await backlog();
   await selected(ctx, ['S-1']);
   const view = await listingView(ctx);
-  recordReader(view)('S-2');
-  recordReader(view)('S-2');
-  assert.deepEqual([...view.parses.fresh.keys()], [documentOf(ctx, 'S-2')]);
-  // Another process has started a write, which a second write would end with an error of SQLite:
-  // a selection that made no row starts no write, so the other write commits.
-  const other = new DatabaseSync(cacheFile(ctx));
-  try {
-    other.exec('BEGIN IMMEDIATE');
-    other.prepare('UPDATE documents SET sha = sha').run();
-    assert.equal((await selected(ctx, ['S-1']))[0].title, 'story 1');
-    other.exec('COMMIT');
-  } finally {
-    other.close();
-  }
+  const path = documentOf(ctx, 'S-2');
+  assert.equal(recordReader(view)('S-2').title, 'story 2');
+  // The view's own row of the parse, with another title: the second reader takes the row and does not parse.
+  const made = view.parses.rows.get(path);
+  view.parses.rows.set(path, {
+    ...made,
+    outline: JSON.stringify({ ...JSON.parse(made.outline), title: 'from the view' }),
+  });
+  assert.equal(recordReader(view)('S-2').title, 'from the view');
+  // Each opening of the cache checks its file first (`openCache`): one check is the read of the
+  // rows, and a second would be a write.
+  const file = cacheFile(ctx);
+  let opened = 0;
+  replaceBuiltin(t, fs, 'lstatSync', (original, path, ...rest) => {
+    if (String(path) === file) opened += 1;
+    return original(path, ...rest);
+  });
+  assert.equal((await selected(ctx, ['S-1']))[0].title, 'story 1');
+  assert.equal(opened, 1, 'the selection reads the cache and does not write it');
 });
 
 test('a parse cache of a higher schema version is not used and not changed: the selection parses each document and gives the right records, and the file stays as it is', async () => {
