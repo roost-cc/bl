@@ -284,16 +284,17 @@ test('bl-complete says a usage error on stderr and exits 2: --shell with a shell
   assert.deepEqual([fish.status, fish.stdout], [2, '']);
   // The usage block runs to the first blank line or the error. argparse wraps it at $COLUMNS, so
   // a line break may follow `bl-complete`.
-  const usage = /^usage: bl-complete\s[^]*?--shell \{bash,zsh\}[^]*?(\n\n|\nbl-complete: error: )/;
-  assert.match(fish.stderr, usage);
+  const usage = (/** @type {string} */ text) => text.split(/\n\n|\nbl-complete: error: /)[0];
+  const showsShell = /^usage: bl-complete\s[^]*--shell \{bash,zsh\}/;
+  assert.match(usage(fish.stderr), showsShell);
   assert.match(fish.stderr, /argument --shell: invalid choice: 'fish' \(choose from 'bash', 'zsh'\)/);
   const none = await blComplete({ home }, home, ['--shell']);
   assert.deepEqual([none.status, none.stdout], [2, '']);
-  assert.match(none.stderr, usage);
+  assert.match(usage(none.stderr), showsShell);
   assert.match(none.stderr, /argument --shell: expected one argument/);
   const help = await blComplete({ home }, home, ['--help']);
   assert.deepEqual([help.status, help.stderr], [0, '']);
-  assert.match(help.stdout, usage);
+  assert.match(usage(help.stdout), showsShell);
 });
 
 test('bl-complete --shell loads three files of next/: the program, its start and the parser', async () => {
