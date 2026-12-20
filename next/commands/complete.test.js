@@ -10,7 +10,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { fileURLToPath, pathToFileURL } from 'url';
+import { pathToFileURL } from 'url';
+import { BL_COMPLETE } from '../test/helpers/bl-complete.js';
 import { fixture, TEMPLATES, TEMPLATES_PATH } from '../test/helpers/config-fixture.js';
 import { perType } from '../test/helpers/configured-op.js';
 import { createItems } from '../test/helpers/engine-backlog.js';
@@ -194,8 +195,6 @@ test("bl-complete offers no candidate after a shell command's name: its words go
     assert.deepEqual(wordsAt(ctx, line), [], line.join(' '));
   }
 });
-
-const BL_COMPLETE = fileURLToPath(new URL('../bin/bl-complete', import.meta.url));
 
 /** A backlog that `bl-next` starts on with its own steps, with two entry lines and `files`. */
 const minimalBacklog = (/** @type {Record<string, string>} */ files = {}) =>
