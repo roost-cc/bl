@@ -26,7 +26,9 @@
  *    `ids` it stays, because the caller named it.
  * 4. Records, only of the items that passed: one `recordReader` for the whole
  *    run, each record through `engineRecord`, so `closed` and the read run
- *    state are the engine's (F-139 Decision A5). The build reads the item's
+ *    state are the engine's (F-139 Decision A5). The view's parse cache gives
+ *    the parse of each `index.md` whose text it holds, so the run parses only
+ *    the documents that changed (S-2172). The build reads the item's
  *    files again, and another session can change them after step 3. So the
  *    closed filter and `grep` run again on the record, and each record that
  *    the run gives passes them with the `status` and the `body` that it holds.

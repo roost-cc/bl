@@ -12,6 +12,7 @@ import { describeExit, git } from '../lib/child.js';
 import { withLock } from '../lib/lock.js';
 import { headOf } from './commit.js';
 import { itemDefinition, itemTypes, keptRead, namedListing } from './items.js';
+import { keptParses } from './parse-cache.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
@@ -37,7 +38,8 @@ import { itemDefinition, itemTypes, keptRead, namedListing } from './items.js';
  *    that is a directory in the commit, or that is below a file of the commit, is an error, as on
  *    disk.
  *
- * A commit view is a listing view: it has `listings`. So `listingView` gives it back as it is,
+ * A commit view is a listing view: it has `listings` and a parse cache, `parses` (the one of `ctx`
+ * when `ctx` is a listing view). So `listingView` gives it back as it is,
  * `onListingView` runs a selection on it with no check of `HEAD`, and `storeWrite` refuses it. It
  * has no `graphTexts`, also when `ctx` is a listing view that has them, so `graphFileText` takes a
  * graph's text from `backlogText`. Its `commit` is
@@ -115,7 +117,7 @@ export async function commitView(ctx) {
   };
   // The graph texts of a listing view are of an older state: the view reads the commit's.
   const { graphTexts: _older, ...rest } = ctx;
-  return /** @type {C} */ ({ ...rest, commit, listings, committed });
+  return /** @type {C} */ ({ ...rest, commit, listings, committed, parses: rest.parses ?? keptParses() });
 }
 
 /** Each path above the backlog path `path`, the top one first: `a` and `a/b` for `a/b/c`. */

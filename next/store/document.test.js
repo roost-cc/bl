@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkDocument, parseDocument } from './document.js';
+import { checkDocument, fromOutline, outlineOf, parseDocument } from './document.js';
 
 const DOC = [
   '# S-1 · A *title*',
@@ -163,4 +163,29 @@ test('checkDocument reports sections out of the definition order', () => {
   assert.deepEqual(check('# T\n\n## Acceptance Criteria\n\n## Summary\n'), [
     { rule: 'section-order', section: 'Summary' },
   ]);
+});
+
+test('fromOutline of the outline of a parse gives the title, the sections and the checkboxes of the parse, and the outline is plain JSON', () => {
+  const texts = [
+    DOC,
+    '',
+    'No title.\n',
+    '# Only a title\n',
+    'Title\n=====\n\n## Empty\n\n## Next\n\n\n  \nText.  \n\n',
+    '# T\r\n\r\n## Tasks\r\n\r\n- [ ]   spaced\r\n- [x]\ttab\r\n',
+    '# T\n\n## Tasks\n\n- [ ] one\n  two lines\n\n  A second paragraph.\n  - [x] nested **bold**\n    1. [ ] deeper\n- plain\n\n```md\n- [ ] in code\n## not a section\n```\n\n## After\n\n* [X] star\n',
+    '\uFEFF# With a mark\n\n## S\n\n- [ ] a\n',
+  ];
+  for (const text of texts) {
+    const parsed = parseDocument(text);
+    const outline = outlineOf(parsed);
+    assert.deepEqual(JSON.parse(JSON.stringify(outline)), outline, text);
+    assert.deepEqual(
+      fromOutline(text, outline),
+      { title: parsed.title, sections: parsed.sections.map(({ nodes: _nodes, ...section }) => section) },
+      text,
+    );
+  }
+  const [box] = parseDocument('# T\n\n## S\n\n- [ ]   one\n  more\n').sections[0].checkboxes;
+  assert.deepEqual(box, { checked: false, text: 'one\n  more', start: 13, end: 16, textEnd: 29 });
 });

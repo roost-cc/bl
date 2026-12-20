@@ -25,7 +25,8 @@ import { IdError, parseId, printedId } from './ids.js';
  *   staged?: ReadonlyMap<string, { base: string|null, text: string }>,
  *   listings?: ReadonlyMap<string, () => DirListing>,
  *   graphTexts?: ReadonlyMap<string, () => string|null>,
- *   commit?: string, committed?: (path: string) => string|null }} StoreContext
+ *   commit?: string, committed?: (path: string) => string|null,
+ *   parses?: import('./parse-cache.js').Parses }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
  *   sections that its flow's `run_task_list` nodes name (F-144 Decision A1, `taskListSections`);
  *   `staged`, in a staged view only (`stagedView`, F-182): backlog path → the text that a box's
@@ -39,7 +40,9 @@ import { IdError, parseId, printedId } from './ids.js';
  *   calls it (`graphFileText`);
  *   `commit` and `committed`, in a commit view only (`commitView` in `commit-view.js`, S-2110):
  *   the commit that the view reads, and a function that gives the text of a file of that commit
- *   by backlog path, or null for none, which `backlogText` reads in place of the files on disk
+ *   by backlog path, or null for none, which `backlogText` reads in place of the files on disk;
+ *   `parses`, in a listing view and in the context of shell completion only: the parse cache of the
+ *   view (`parse-cache.js`, S-2172), from which `parsedDocument` takes the parse of an item document
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
  * @typedef {{ items: Item[], twice: Array<{ item: Item, message: string }> }} DirListing

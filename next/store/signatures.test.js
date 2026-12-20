@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { parseDocument } from './document.js';
 import { digest, newestSignatures, signatureFacts, signedText } from './signatures.js';
 
 /** A document whose Plan section has every white space character, a `#` line in a code block and non-ASCII text. */
@@ -120,4 +121,17 @@ test('signatureFacts: current while the newest signature matches the text, never
   const changed = DOCUMENT.replace('café', 'tea');
   assert.equal(signatureFacts(entries, changed)[0].current, false);
   assert.deepEqual(signatureFacts([], DOCUMENT), []);
+});
+
+test('signedText, and signatureFacts through it, read the sections that the caller gives and parse nothing', () => {
+  const sha = digest(/** @type {string} */ (signedText(DOCUMENT, 'Plan')));
+  const entries = [signature('Plan', 'ann', '2026-11-02T00:00:00Z', sha)];
+  const { sections } = parseDocument(DOCUMENT);
+  assert.equal(signedText(DOCUMENT, 'Plan', sections), signedText(DOCUMENT, 'Plan'));
+  assert.equal(signatureFacts(entries, DOCUMENT, sections)[0].current, true);
+  // The given sections name another range: the signed text is of that range, so the text was not parsed.
+  const summary = sections.filter(({ name }) => name === 'Summary').map((section) => ({ ...section, name: 'Plan' }));
+  assert.equal(signedText(DOCUMENT, 'Plan', summary), '##SummaryThesummary.');
+  assert.equal(signatureFacts(entries, DOCUMENT, summary)[0].current, false);
+  assert.equal(signedText(DOCUMENT, 'Plan', []), null);
 });

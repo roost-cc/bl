@@ -32,8 +32,8 @@ const WHITE_SPACE = /[ \t\n\v\f\r]/g;
  * @param {string} section  the section's name
  * @returns {string|null}
  */
-export function signedText(text, section) {
-  const found = parseDocument(text).sections.find(({ name }) => name === section);
+export function signedText(text, section, sections = parseDocument(text).sections) {
+  const found = sections.find(({ name }) => name === section);
   if (found === undefined) return null;
   return text.slice(found.heading.start, found.content.end).replace(WHITE_SPACE, '');
 }
@@ -70,8 +70,8 @@ export function newestSignatures(entries) {
  * @param {string} text  the document's text
  * @returns {string|null}
  */
-export function currentText({ section, sha256 }, text) {
-  const signed = signedText(text, section);
+export function currentText({ section, sha256 }, text, sections) {
+  const signed = signedText(text, section, sections);
   return signed !== null && digest(signed) === sha256 ? signed : null;
 }
 
@@ -83,9 +83,9 @@ export function currentText({ section, sha256 }, text) {
  * @param {string} text  the document's text
  * @returns {SignatureFact[]}
  */
-export function signatureFacts(entries, text) {
+export function signatureFacts(entries, text, sections) {
   return newestSignatures(entries).map((entry) => {
     const { section, principal, at } = entry;
-    return { section, principal, at, current: currentText(entry, text) !== null };
+    return { section, principal, at, current: currentText(entry, text, sections) !== null };
   });
 }
