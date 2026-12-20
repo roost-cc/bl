@@ -11,8 +11,8 @@
  * - `documents` holds one row for each document: `path`, its backlog path; `sha`, the SHA-256 of
  *   its text (`digest`); and `outline`, the outline of that text, as JSON.
  * - A row answers only for the text that it was made from: a document whose text has another
- *   SHA-256 is parsed, and the write replaces its row. A row whose `outline` is not an outline
- *   (`OUTLINE`) is damaged: the document is parsed, and the write replaces the row.
+ *   SHA-256 is parsed, and the write replaces its row. A row whose `outline` is not UTF-8 or not an
+ *   outline (`OUTLINE`) is damaged: the document is parsed, and the write replaces the row.
  * - A cache of a higher version is from a newer bl. This bl does not use it and does not change
  *   it: it parses every document, and no command fails because of the cache (S-2172, Decision 5).
  *
@@ -30,7 +30,8 @@ import { digest } from './signatures.js';
 
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
- * @typedef {{ sha: string, outline: string }} Row  a row of `documents` without its path
+ * @typedef {{ sha: string, outline: string | null }} Row  a row of `documents` without its path;
+ *   `outline` is `null` when its bytes are not UTF-8
  * @typedef {{ kept: { rows?: Map<string, Row> }, fresh: Map<string, Row> }} Parses  the parse
  *   cache of a view: `kept.rows`, the cache's rows by path when the view has read them, with each
  *   row that the view made; `fresh`, the rows that one selection on the view made and has not
@@ -183,18 +184,34 @@ function readRows(ctx) {
       const schema = schemaOf(CACHE, db);
       if (schema === 'foreign') return null;
       if (schema === 'lower') return new Map();
+      // The outline's bytes, so that bytes that are not UTF-8 are not read as U+FFFD (`utf8`).
       return new Map(
         db
-          .prepare('SELECT path, sha, outline FROM documents')
+          .prepare('SELECT path, sha, CAST(outline AS BLOB) AS outline FROM documents')
           .all()
-          .map(({ path, sha, outline }) => [/** @type {string} */ (path), /** @type {Row} */ ({ sha, outline })]),
+          .map(({ path, sha, outline }) => [
+            /** @type {string} */ (path),
+            /** @type {Row} */ ({ sha, outline: utf8(/** @type {Uint8Array} */ (outline)) }),
+          ]),
       );
     }),
   );
 }
 
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+/** The text of `bytes`, or `null` when they are not UTF-8: the outline of a damaged row. */
+function utf8(/** @type {Uint8Array} */ bytes) {
+  try {
+    return UTF8.decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 /** The outline of a row's `outline` text, or `null` for a damaged row. */
-function outlineIn(/** @type {string} */ text) {
+function outlineIn(/** @type {string | null} */ text) {
+  if (text === null) return null;
   try {
     const outline = JSON.parse(text);
     return checkValue(OUTLINE, outline).length === 0 ? outline : null;

@@ -123,13 +123,31 @@ test('a document whose text changed is parsed, and the selection replaces its ro
 test('a row whose outline is not JSON, or is not an outline, is not used: the document is parsed, and the selection replaces the row', async () => {
   const ctx = await backlog();
   const path = documentOf(ctx, 'S-1');
+  writeFileSync(join(ctx.backlogDir, path), '# story 1\n\n## Summary\n\n- [ ] box\n');
   const good = rowOf(textOf(ctx, 'S-1'));
-  for (const damaged of ['{', '{"title":"x"}', JSON.stringify({ title: 'x', sections: [{ name: 'Summary' }] }), '7']) {
+  const set = (/** @type {string} */ outline) => (db) =>
+    db.prepare(`UPDATE documents SET outline = ${outline} WHERE path = ?`).run(path);
+  const damages = {
+    ...Object.fromEntries(
+      ['{', '{"title":"x"}', JSON.stringify({ title: 'x', sections: [{ name: 'Summary' }] }), '7'].map((text) => [
+        text,
+        (db) => db.prepare('UPDATE documents SET outline = ? WHERE path = ?').run(text, path),
+      ]),
+    ),
+    // Bytes that are not UTF-8, which a read as text gives as U+FFFD, in the title and in a section's name.
+    'a title that is not UTF-8': set(`CAST(replace(outline, 'story', x'ff') AS TEXT)`),
+    'a section name that is not UTF-8': set(`CAST(replace(outline, 'Summary', x'ff') AS TEXT)`),
+  };
+  for (const [name, damage] of Object.entries(damages)) {
     await selected(ctx, ['S-1']);
-    withConnection(ctx, (db) => db.prepare('UPDATE documents SET outline = ? WHERE path = ?').run(damaged, path));
-    assert.equal((await selected(ctx, ['S-1']))[0].title, 'story 1', damaged);
-    assert.deepEqual(rowsOf(ctx)[path], good, damaged);
+    withConnection(ctx, damage);
+    assert.notDeepEqual(rowsOf(ctx)[path], good, name);
+    assert.equal((await selected(ctx, ['S-1']))[0].title, 'story 1', name);
+    assert.deepEqual(rowsOf(ctx)[path], good, name);
   }
+  // A U+FFFD that is UTF-8 is a character of the outline.
+  markRow(ctx, 'S-1', '\uFFFD from the cache');
+  assert.equal((await selected(ctx, ['S-1']))[0].title, '\uFFFD from the cache');
 });
 
 test('a record on a context that is no listing view is parsed, and makes and reads no cache file', async () => {
