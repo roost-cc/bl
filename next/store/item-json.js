@@ -72,13 +72,21 @@ export const faultText = (fault) =>
   `${fault.message === undefined ? '' : `: ${fault.message}`}`;
 
 /**
+ * The text of the error of `throwFaults`: the backlog file `path` and each of
+ * `faults` on a line of its own.
+ * @param {string} path
+ * @param {Array<Fault & { line?: number }>} faults
+ */
+export const faultsText = (path, faults) => faults.map((fault) => `${path}${faultText(fault)}`).join('\n');
+
+/**
  * Throw an error that names the backlog file `path` and gives each of
  * `faults` on a line of its own, when there is any.
  * @param {string} path
  * @param {Array<Fault & { line?: number }>} faults
  */
 export function throwFaults(path, faults) {
-  if (faults.length > 0) throw new Error(faults.map((fault) => `${path}${faultText(fault)}`).join('\n'));
+  if (faults.length > 0) throw new Error(faultsText(path, faults));
 }
 
 /**

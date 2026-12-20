@@ -24,7 +24,8 @@ import { IdError, parseId, printedId } from './ids.js';
  *   taskLists: Record<string, string[]>,
  *   staged?: ReadonlyMap<string, { base: string|null, text: string }>,
  *   listings?: ReadonlyMap<string, () => DirListing>,
- *   graphTexts?: ReadonlyMap<string, () => string|null> }} StoreContext
+ *   graphTexts?: ReadonlyMap<string, () => string|null>,
+ *   commit?: string, committed?: (path: string) => string|null }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
  *   sections that its flow's `run_task_list` nodes name (F-144 Decision A1, `taskListSections`);
  *   `staged`, in a staged view only (`stagedView`, F-182): backlog path → the text that a box's
@@ -35,7 +36,10 @@ import { IdError, parseId, printedId } from './ids.js';
  *   error of that read (`dirListings`); and `graphTexts`, in a
  *   listing view only: the path of each graph file → a function that gives its text when the view
  *   was made, null for no file, or throws the error of that read; every graph read of the view
- *   calls it (`graphFileText`)
+ *   calls it (`graphFileText`);
+ *   `commit` and `committed`, in a commit view only (`commitView` in `commit-view.js`, S-2110):
+ *   the commit that the view reads, and a function that gives the text of a file of that commit
+ *   by backlog path, or null for none, which `backlogText` reads in place of the files on disk
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
  * @typedef {{ items: Item[], twice: Array<{ item: Item, message: string }> }} DirListing
@@ -213,7 +217,7 @@ function itemsOf(ctx, type) {
 
 /**
  * The one read of a type's `dir`, for every reader of it: every directory
- * whose name reads as an id of the type, in number order (`readItemDirs`),
+ * whose name reads as an id of the type, in number order (`namedListing`),
  * and `twice`, each one whose id an earlier one has (`duplicateDirs`). So
  * the directories of one read are searched for two of one id once: a lookup
  * throws the first (`itemsOf`), and `bl-validate` reports each one
@@ -228,8 +232,8 @@ function itemsOf(ctx, type) {
 export function dirListing(ctx, type) {
   const kept = ctx.listings?.get(type);
   if (kept !== undefined) return kept();
-  const items = readItemDirs(ctx, type);
-  return { items, twice: duplicateDirs(items) };
+  const dir = typeDir(ctx, type);
+  return namedListing(ctx, type, dir, readItemDirs(ctx, type, dir));
 }
 
 /**
@@ -283,16 +287,14 @@ function duplicateDirs(items) {
 }
 
 /**
- * The item directories of a type, two for one id included, as one `readdir`
- * of the type's `dir` gives them.
+ * The names of the directories in a type's `dir` on disk, as one `readdir` gives them.
  *
  * @param {StoreContext} ctx
  * @param {string} type
- * @returns {Item[]}
+ * @param {string} dir  the type's `dir`, checked (`typeDir`)
+ * @returns {string[]}
  */
-function readItemDirs(ctx, type) {
-  const prefixes = idPrefixes(ctx);
-  const dir = typeDir(ctx, type);
+function readItemDirs(ctx, type, dir) {
   let entries;
   try {
     entries = readdirSync(join(ctx.backlogDir, dir), { withFileTypes: true });
@@ -302,17 +304,60 @@ function readItemDirs(ctx, type) {
     if (code === 'ENOTDIR') throw new Error(`the dir of type ${type}, ${dir}, is not a directory`);
     throw error;
   }
-  return entries
-    .flatMap((entry) => {
-      const id = entry.isDirectory() ? idOfName(prefixes, type, entry.name) : null;
-      return id === null ? [] : [{ ...id, path: `${dir}/${entry.name}` }];
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+}
+
+/**
+ * The listing of a type's `dir` that holds the directories `names`: each one whose name reads as an
+ * id of the type, in number order, and `twice` (`duplicateDirs`). The one rule of a listing, for a
+ * `dir` on disk (`dirListing`) and in a commit (`commitView` in `commit-view.js`), which takes `dir`
+ * from the type's definition and checks nothing on disk.
+ *
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @param {string} dir  the type's `dir`
+ * @param {string[]} names
+ * @returns {DirListing}
+ */
+export function namedListing(ctx, type, dir, names) {
+  const prefixes = idPrefixes(ctx);
+  const items = names
+    .flatMap((name) => {
+      const id = idOfName(prefixes, type, name);
+      return id === null ? [] : [{ ...id, path: `${dir}/${name}` }];
     })
     .sort((a, b) => a.number - b.number);
+  return { items, twice: duplicateDirs(items) };
+}
+
+/**
+ * Every item directory that holds the backlog path `path`, by its name alone: `<dir>/<name>` for
+ * the `dir` of a type's definition and a `name` that reads as an id of that type, by the rule of
+ * `namedListing`. One type's `dir` may be inside an item directory of another type, so a path can
+ * be under two item directories, and it is under each. A directory that the disk or a commit no
+ * longer holds is one too. For the history reader (`history.js`), whose commits name directories
+ * that may be gone.
+ *
+ * @param {StoreContext} ctx
+ * @returns {(path: string) => string[]}
+ */
+export function itemDirsOf(ctx) {
+  const prefixes = idPrefixes(ctx);
+  const dirs = itemTypes(ctx).map((type) => ({ type, dir: /** @type {string} */ (itemDefinition(ctx, type).dir) }));
+  return (path) =>
+    dirs.flatMap(({ type, dir }) => {
+      if (!path.startsWith(`${dir}/`)) return [];
+      const rest = path.slice(dir.length + 1);
+      // A file under the item directory: a name, a slash and more.
+      const slash = rest.indexOf('/');
+      const name = rest.slice(0, slash);
+      return slash > 0 && idOfName(prefixes, type, name) !== null ? [`${dir}/${name}`] : [];
+    });
 }
 
 /**
  * Throw unless the path of the listed item `item` is still what a read of
- * its type's `dir` takes for an item (`readItemDirs`): the `dir` is inside
+ * its type's `dir` takes for an item (`dirListing`): the `dir` is inside
  * the backlog (`typeDir`) and can be read, and the path is a directory, not a
  * link, a file or nothing. For a caller that keeps an `Item` of `listItems`
  * and acts on it without a new read of the `dir` (the sweep of `bl gc`,
@@ -429,15 +474,19 @@ export function nextNumber(ctx, type) {
 
 /**
  * The text of the backlog file `path` (relative to the backlog's root), or
- * `null` when it is not there. In a staged view (`ctx.staged`), a path that
- * the view holds gives its staged text. A path that leaves the backlog
- * through a link is an error.
+ * `null` when it is not there. In a commit view (`ctx.committed`), the path's
+ * text in the view's commit, or `null` when the commit holds no such file: the
+ * view reads no file on disk, so no link on disk is followed. A directory of
+ * the commit at the path, or a file above it, is an error. In a staged
+ * view (`ctx.staged`), a path that the view holds gives its staged text. A
+ * path that leaves the backlog through a link is an error.
  *
  * @param {StoreContext} ctx
  * @param {string} path
  * @returns {string|null}
  */
 export function backlogText(ctx, path) {
+  if (ctx.committed !== undefined) return ctx.committed(path);
   checkInside(ctx, path);
   const staged = ctx.staged?.get(path);
   if (staged !== undefined) return staged.text;

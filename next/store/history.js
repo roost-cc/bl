@@ -10,10 +10,11 @@
  *   `bl history --commands` gives what it gave before they existed.
  * - `itemHistory(ctx, items)` gives each item's commits, oldest first, with
  *   their trailers and the status in each commit's `state.json` (Decision
- *   A1), and its log from the same backlog state. It starts two git children
- *   for any number of items: one `git log` over the items' directories, and
- *   one `git cat-file --batch` for every pair of a commit and an item it
- *   changed and for each item's log. A legacy commit (one from before
+ *   A1), and its log from the same backlog state. The commit cache
+ *   (`commit-cache.js`) keeps the commits between runs, so `git log` lists
+ *   only the commits that the cache does not hold, with no path (S-2110), and
+ *   one `git cat-file --batch` reads the `state.json` of each listed commit
+ *   and each item's log. A legacy commit (one from before
  *   the trailers, D-618) has no trailer fields, and a commit whose tree holds
  *   no `state.json` for the item has no `status`. A `state.json` that a
  *   commit holds must have a `status` by the state schema (`COMMITTED_STATE`).
@@ -25,11 +26,16 @@
  * commits that change a file under its one directory (`Item.path`).
  */
 
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { checkValue } from '../config/check.js';
-import { describeExit, git } from '../lib/child.js';
 import { historyFiles } from '../lib/command-history.js';
-import { TRAILER } from './commit.js';
-import { jsonFile, STATE, throwFaults } from './item-json.js';
+import { git } from '../lib/child.js';
+import { headOf, TRAILER } from './commit.js';
+import { readCache, writeCache } from './commit-cache.js';
+import { catFile, gitOutput } from './commit-view.js';
+import { itemDirsOf } from './items.js';
+import { faultsText, jsonFile, STATE, throwFaults } from './item-json.js';
 import { jsonlEntries, LOG, parseJsonl, readJsonl, STATE_EVENTS } from './jsonl.js';
 import HISTORY_LINE_SCHEMA from './schemas/history-line.schema.json' with { type: 'json' };
 import { atOf } from './write.js';
@@ -41,36 +47,68 @@ import { atOf } from './write.js';
  * @typedef {import('../lib/command-history.js').HistoryLine} HistoryLine
  * @typedef {import('../lib/command-history.js').HistoryRecord} HistoryRecord
  * @typedef {{ sha: string, at: string, subject: string, items?: string[], flow?: string,
- *   step?: string, status?: string }} Commit
+ *   step?: string, status?: string, fault?: string }} Commit
  *   `at` in UTC ISO 8601, as the log's `at`; `items` the `Bl-Item` values;
  *   `flow` and `step` the `Bl-Flow` and `Bl-Step` values; `status` the status
- *   in the commit's `state.json` of the item
+ *   in the commit's `state.json` of the item; `fault`, inside `itemHistory`
+ *   only, the error of that `state.json` when it is not JSON or has no valid status
  * @typedef {{ at: string, status: string }} TimelineEntry
  */
 
 /**
  * The schema of a `state.json` in a commit: an object with a `status` as the
  * state schema defines it. Its other fields are not checked: an older commit
- * may hold them in an older shape.
+ * may hold them in an older shape. The commit cache keeps what this gives, so
+ * a change here MUST raise `VERSION` in `commit-cache.js` (F-229, Decision 13).
  */
-const COMMITTED_STATE = Object.freeze({
+export const COMMITTED_STATE = Object.freeze({
   type: 'object',
   required: ['status'],
   properties: { status: { $ref: 'state.schema.json#/properties/status' } },
 });
 
-/** Each trailer field of a commit entry and its trailer key (history.md, "Commit trailers"). */
+/**
+ * Each trailer field of a commit entry, its trailer key (history.md, "Commit trailers"), and
+ * `list` for a field that holds each value of the trailer. The commit cache keeps what this gives,
+ * so a change here MUST raise `VERSION` in `commit-cache.js` (F-229, Decision 13).
+ */
 const TRAILERS = Object.freeze([
-  ['items', TRAILER.item],
-  ['flow', TRAILER.flow],
-  ['step', TRAILER.step],
+  { field: 'items', key: TRAILER.item, list: true },
+  { field: 'flow', key: TRAILER.flow, list: false },
+  { field: 'step', key: TRAILER.step, list: false },
 ]);
+
+/** A commit's id as `%H` gives it: SHA-1 or SHA-256, in full, in lower case. */
+export const COMMIT_ID = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
+ * The schema of a commit entry as `logCommits` makes it: a `Commit` without its `status` and
+ * `fault`. The commit cache checks each entry that it gives back against it (`commit-cache.js`).
+ */
+export const COMMIT_ENTRY = Object.freeze({
+  type: 'object',
+  required: ['sha', 'at', 'subject'],
+  additionalProperties: false,
+  properties: {
+    sha: { type: 'string', pattern: COMMIT_ID.source },
+    // `atOf`: UTC, to the second.
+    at: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$' },
+    subject: { type: 'string' },
+    ...Object.fromEntries(
+      TRAILERS.map(({ field, list }) => [
+        field,
+        list ? { type: 'array', items: { type: 'string' } } : { type: 'string' },
+      ]),
+    ),
+  },
+});
 
 /**
  * `git log -z`'s format. A NUL separates every field, and no field holds one:
  * git refuses a NUL in a commit message, and `-z` gives each path as it is,
  * not quoted, each ended by a NUL. Each commit starts with an empty field,
- * then its hash, committer time, subject and trailer values; `-z` ends the
+ * then its hash, its parents' hashes (separated by a space), committer time,
+ * subject and trailer values; `-z` ends the
  * format with a NUL, and `--name-only` adds a newline and the paths. A path is
  * never empty, so the empty field marks the next commit. A trailer's values
  * are joined by a newline, which `unfold` keeps out of each value; without
@@ -78,11 +116,49 @@ const TRAILERS = Object.freeze([
  */
 const FIELDS = [
   '%H',
+  '%P',
   '%cI',
   '%s',
-  ...TRAILERS.map(([, key]) => `%(trailers:key=${key},valueonly,unfold,separator=%x0a)`),
+  ...TRAILERS.map(({ key }) => `%(trailers:key=${key},valueonly,unfold,separator=%x0a)`),
 ];
 const FORMAT = `--format=%x00${FIELDS.join('%x00')}`;
+
+/**
+ * The options of every `git log` of the history reader that fix how it prints a commit, whatever
+ * the settings of the person who runs it (F-229 Decision 16): the subject in UTF-8, whatever
+ * `i18n.logOutputEncoding` says; no signature (`log.showSignature`) or color (`color.ui`) in the
+ * output; the files of a root commit (`log.showRoot`); and every path from the backlog's root
+ * (`diff.relative`).
+ */
+const LOG_OPTIONS = ['--encoding=UTF-8', '--no-show-signature', '--no-color', '--root', '--no-relative'];
+
+/**
+ * The settings of every `git log` of the history reader that fix how it reads a trailer, each set
+ * to git's own default (F-229 Decision 16), so that the same commit gives the same trailers with
+ * every setting: `trailer.separators`; the comment character, whose lines are no trailers
+ * (`core.commentChar`, which git reads after `core.commentString`); and the key of each trailer
+ * that the reader reads, which `trailer.<key>.key` would rename. They go in the child's
+ * environment (`GIT_CONFIG_COUNT`), after the settings that it holds, which git reads after
+ * every configuration file. A setting of another trailer whose name or key begins with the key
+ * of one of these trailers can still rename it: git has no way to unset it.
+ */
+const LOG_SETTINGS = Object.freeze([
+  ['trailer.separators', ':'],
+  ['core.commentChar', '#'],
+  ...TRAILERS.map(({ key }) => [`trailer.${key}.key`, key]),
+]);
+
+/** The environment of a `git log` of the history reader: this process's, with `LOG_SETTINGS` after its own settings. */
+function logEnv() {
+  const first = Number(process.env.GIT_CONFIG_COUNT ?? 0);
+  /** @type {NodeJS.ProcessEnv} */
+  const env = { ...process.env, GIT_CONFIG_COUNT: String(first + LOG_SETTINGS.length) };
+  LOG_SETTINGS.forEach(([key, value], i) => {
+    env[`GIT_CONFIG_KEY_${first + i}`] = key;
+    env[`GIT_CONFIG_VALUE_${first + i}`] = value;
+  });
+  return env;
+}
 
 /**
  * Each item's log entries, in file order (`readJsonl`).
@@ -165,18 +241,60 @@ export function itemCommands(ctx, items) {
 }
 
 /**
- * Each item's commits, oldest first, and its log, both from the one backlog
- * state that `git log` saw: one `git log` and one `git cat-file --batch` for
- * all the items (F-151 D1). A commit that changes several of the items is
- * listed for each, with the status in each item's own `state.json`. The log
- * is the item's `log.jsonl` in the newest commit that `git log` lists,
- * checked as `readJsonl` checks it, so a write after `git log` changes
- * neither. That commit may change only another item, or be a merge that
- * lists no path, but on the items' directories its tree is the tree that
- * `git log` started from: each commit that `git log` passes over before it
- * has the same tree there as its one followed parent. So a merge that brings
- * in log entries from both sides gives all of them. An item that this commit
- * does not hold has no log. Either child's failure is an error that names it.
+ * Each item's commits, oldest first, and its log, both from one backlog
+ * state: the commit of a commit view (`commitView`), else the commit that
+ * `HEAD` names now (F-151 D1). A commit that changes several of the items is
+ * listed for each, with the status in each item's own `state.json`.
+ *
+ * The commits come from the commit cache (`commit-cache.js`) and from git:
+ *
+ * 1. The cache gives the commits that it holds, and `kept`, the commit that
+ *    it holds every commit up to. In a shallow clone, or with a replace ref
+ *    or a grafts file (`historyMayChange`), git can show other commits of a
+ *    history with no new `HEAD`: the read then takes nothing from the cache
+ *    and writes nothing to it.
+ * 2. When `kept` is the commit that is read, no `git log` runs. When `kept`
+ *    is in that commit's history (`git merge-base --is-ancestor`), one
+ *    `git log` lists only the commits after it. When those commits hold a
+ *    merge commit, a second `git log` lists every commit, and the cache is
+ *    built again (F-229 Decision 14): after a merge, git's order of an item's
+ *    commits can differ from the kept ones and the new ones put together, also
+ *    within one second, where `statusTimeline` keeps that order. Else (an empty cache, a
+ *    rewritten history, a cache that cannot be read or holds a damaged row of
+ *    `items`, a cache that is ahead)
+ *    one `git log` lists every commit, and the cache is emptied before it is
+ *    filled.
+ * 3. The listed commits go in the cache, each with the status of each item
+ *    that it changes, or the fault of that item's `state.json`, for every
+ *    item directory by its name and not only for `items`, so the cache holds
+ *    every commit of every item up to `kept` whatever a run selects, also of
+ *    an item that `kept` does not hold. When the commit that is read is in the
+ *    history of `kept` (a second `git merge-base --is-ancestor`), the cache is
+ *    ahead: another process kept a newer commit after this run took its
+ *    commit view. The cache then stays as it is. It stays as it is too when
+ *    git lacks an object of an item directory whose `state.json` it did not
+ *    give (`lacksObjects`): that file may be there, and a later read reads it.
+ *
+ * `git log` gets no path (S-2110): it lists each commit with the files that
+ * it changes, and `logCommits` keeps the commits of each item. git checks each
+ * changed tree entry against each path that it is given, so with the items'
+ * directories as paths its time grew with the square of their number.
+ * `--no-renames` lists a file that a commit moves under both its names, as
+ * the log with paths did for a file that left an item's directory.
+ *
+ * A `state.json` of a commit that is not JSON or has no valid status fails
+ * the read only when it is the file of an item of `items`, from git or from
+ * the cache alike: the fault of another item does not fail it.
+ *
+ * The cached commits of an item come first, in the order that they were put
+ * in, then the listed ones: every `git log` lists its commits oldest first.
+ *
+ * The log is the item's `log.jsonl` in the commit that is read, checked as
+ * `readJsonl` checks it, so a later write changes neither. So a merge that
+ * brings in log entries from both sides gives all of them. An item that this
+ * commit does not hold has no log. One `git cat-file --batch` reads the logs
+ * and the `state.json` of each listed commit. A git child's failure is an
+ * error that names it.
  * @param {StoreContext} ctx
  * @param {Item[]} items
  * @returns {Map<string, { log: Entry[], commits: Commit[] }>}  item id → its log and its commits
@@ -184,21 +302,137 @@ export function itemCommands(ctx, items) {
 export function itemHistory(ctx, items) {
   /** @type {Map<string, { log: Entry[], commits: Commit[] }>} */
   const history = new Map(items.map((item) => [item.id, { log: [], commits: [] }]));
-  // With no path, `git log` would list every commit of the backlog.
+  // The read of the cache checks its schema version also for no item: a higher one fails it (Decision 9).
+  const cached = readCache(
+    ctx,
+    items.map(({ path }) => path),
+  );
+  // No item has no commit to find: no git child runs.
   if (items.length === 0) return history;
-  const byPath = new Map(items.map((item) => [item.path, item]));
+  const head = ctx.commit ?? headOf(ctx.backlogDir);
+  // A history that can change with no new HEAD takes nothing from the cache and writes nothing to
+  // it (Decision 15).
+  const cache = cached !== null && !historyMayChange(ctx) ? cached : null;
+  const was = cache?.kept ?? null;
+  // A damaged row gives no commits: the cache is built again.
+  const held = cache?.commits ?? null;
+  const kept = held !== null && was !== null && (was === head || isAncestor(ctx, was, head)) ? was : null;
+  const logged = kept === head ? null : logCommits(ctx, kept === null ? head : `${kept}..${head}`);
+  // After a merge commit, git's order of an item's commits can differ from the order of the kept
+  // commits and the listed ones, also within one second: the run reads every commit (Decision 14).
+  const base = logged?.merged ? null : kept;
+  const fresh = logged === null ? [] : base === kept ? logged.fresh : logCommits(ctx, head).fresh;
+  const pairs = fresh.flatMap(({ commit, owners: found }) => found.map((owner) => ({ commit, owner })));
+  const logs = items.map((item) => objectName({ sha: head }, item, LOG));
+  const texts = catFile(ctx, [...pairs.map(({ commit, owner }) => objectName(commit, owner, STATE)), ...logs]);
+  pairs.forEach(({ commit, owner }, i) => {
+    if (texts[i] === null) return;
+    const { faults, value } = jsonFile(texts[i], (state) => checkValue(COMMITTED_STATE, state));
+    if (faults.length > 0) owner.fault = faultsText(objectName(commit, owner, STATE), faults);
+    else owner.status = /** @type {{ status: string }} */ (value).status;
+  });
+  // Also when a damaged row gave no commits: an older read does not replace a newer cache.
+  const ahead = kept === null && was !== null && was !== head && isAncestor(ctx, head, was);
+  // A `state.json` that git did not give may be an object that the repository lacks now: the cache
+  // does not keep it as no file, so a later read, with the object back, reads it again.
+  const unread = pairs.filter((_, i) => texts[i] === null).map(({ commit, owner }) => `${commit.sha}:${owner.path}`);
+  if (cache !== null && kept !== head && !ahead && !(unread.length > 0 && lacksObjects(ctx, [...new Set(unread)]))) {
+    writeCache(ctx, was, base, head, fresh);
+  }
+  /** @type {Map<string, Commit[]>}  item directory → its listed commits */
+  const listed = new Map(items.map(({ path }) => [path, []]));
+  for (const { commit, owner } of pairs) {
+    listed.get(owner.path)?.push({
+      ...commit,
+      ...(owner.status !== undefined && { status: owner.status }),
+      ...(owner.fault !== undefined && { fault: owner.fault }),
+    });
+  }
+  items.forEach((item, i) => {
+    const entry = /** @type {{ log: Entry[], commits: Commit[] }} */ (history.get(item.id));
+    const before = base === null ? [] : (held?.get(item.path) ?? []);
+    entry.commits = [...before, .../** @type {Commit[]} */ (listed.get(item.path))];
+    const bad = entry.commits.find((commit) => commit.fault !== undefined);
+    if (bad !== undefined) throw new Error(bad.fault);
+    const text = texts[pairs.length + i];
+    if (text !== null) entry.log = jsonlEntries(logs[i], LOG, text);
+  });
+  return history;
+}
+
+/**
+ * Whether git may later show another history of a commit with the same id, so that the commit
+ * cache cannot stand for it (Decision 15), by one `git rev-parse`: a shallow clone, which
+ * `git fetch --unshallow` deepens; a replace ref (`git replace`) or a grafts file
+ * (`info/grafts`), which give a commit other parents while it exists, and its own when it goes.
+ * @param {StoreContext} ctx
+ */
+function historyMayChange(ctx) {
+  const replaced = `--glob=${process.env.GIT_REPLACE_REF_BASE ?? 'refs/replace/'}*`;
+  const [shallow, grafts, ...replacements] = String(
+    gitOutput(ctx, ['rev-parse', '--is-shallow-repository', '--git-path', 'info/grafts', replaced]),
+  )
+    .split('\n')
+    .filter((line) => line !== '');
+  return shallow === 'true' || replacements.length > 0 || existsSync(resolve(ctx.backlogDir, grafts));
+}
+
+/**
+ * Whether the repository lacks an object of a tree of `trees` (`<commit>:<item directory>`), by
+ * one `git rev-list --objects --missing=print`, which prints `?` and the id of each object that it
+ * lacks. A tree that the commit does not hold is left out (`--ignore-missing`). `git log` read
+ * each such tree to list the commit's files, so an object that it lacks is a file of it. A name
+ * goes on stdin, a line each, or on the command line when it holds a line break.
+ * @param {StoreContext} ctx
+ * @param {string[]} trees
+ */
+function lacksObjects(ctx, trees) {
+  const broken = trees.filter((name) => /[\n\r]/.test(name));
+  const lines = trees.filter((name) => !broken.includes(name)).map((name) => `${name}\n`);
+  const args = ['rev-list', '--objects', '--no-walk', '--no-object-names', '--ignore-missing', '--missing=print'];
+  return String(gitOutput(ctx, [...args, ...broken, '--stdin'], lines.join('')))
+    .split('\n')
+    .some((line) => line.startsWith('?'));
+}
+
+/** Whether the commit `ancestor` is in the history of the commit `head`. A commit that git no longer has is not. */
+const isAncestor = (/** @type {StoreContext} */ ctx, /** @type {string} */ ancestor, /** @type {string} */ head) =>
+  git(ctx.backlogDir, ['merge-base', '--is-ancestor', ancestor, head]).status === 0;
+
+/**
+ * The commits of `range` that change a file of an item directory of `ctx`,
+ * oldest first: one `git log` with no path. An item directory is one by its
+ * name (`itemDirsOf`), so a directory that the end of `range` no longer holds,
+ * such as one that a later commit deletes and a revert restores, keeps its
+ * commits, as `git log` with its path gives them. Two directories for one id
+ * are two item directories here, as `git log` with their paths read both. A
+ * file under two item directories, such as a task's inside a story's, is a
+ * change of each.
+ * Each has the commit without a status, and `owners`, the directory of each
+ * item that it changes. `merged` says whether `range` holds a merge commit, one
+ * with two parents or more, whether or not it changes an item.
+ * @param {StoreContext} ctx
+ * @param {string} range  a commit, for its whole history, or `<commit>..<commit>`
+ * @returns {{ fresh: import('./commit-cache.js').Fresh[], merged: boolean }}
+ */
+function logCommits(ctx, range) {
+  const itemDirs = itemDirsOf(ctx);
   const fields = String(
-    gitOutput(ctx, ['log', '--reverse', '-z', '--name-only', FORMAT, '--', ...byPath.keys()]),
+    gitOutput(
+      ctx,
+      ['log', ...LOG_OPTIONS, '--reverse', '-z', '--name-only', '--no-renames', FORMAT, range, '--'],
+      undefined,
+      logEnv(),
+    ),
   ).split('\0');
-  /** @type {Array<{ commit: Commit, item: Item }>} */
-  const pairs = [];
-  /** @type {{ sha: string } | null}  the newest commit that `git log` lists, a merge with no path too */
-  let tip = null;
+  /** @type {import('./commit-cache.js').Fresh[]} */
+  const fresh = [];
+  let merged = false;
   // `fields[i]` is the empty field that starts a commit (FORMAT).
   for (let i = 0; i + FIELDS.length < fields.length;) {
-    const [sha, time, subject, ...values] = fields.slice(i + 1, i + 1 + FIELDS.length);
+    const [sha, parents, time, subject, ...values] = fields.slice(i + 1, i + 1 + FIELDS.length);
+    if (parents.includes(' ')) merged = true;
     i += 1 + FIELDS.length;
-    tip = { sha };
     // The first path comes after the newline that `--name-only` adds.
     const names = [];
     for (; i < fields.length && fields[i] !== ''; i += 1) {
@@ -206,61 +440,13 @@ export function itemHistory(ctx, items) {
     }
     /** @type {Commit} */
     const commit = { sha, at: atOf(new Date(time)), subject };
-    TRAILERS.forEach(([field], k) => {
-      if (values[k] !== '') commit[field] = field === 'items' ? values[k].split('\n') : values[k];
+    TRAILERS.forEach(({ field, list }, k) => {
+      if (values[k] !== '') commit[field] = list ? values[k].split('\n') : values[k];
     });
-    for (const item of owners(byPath, names)) {
-      const own = { ...commit };
-      history.get(item.id)?.commits.push(own);
-      pairs.push({ commit: own, item });
-    }
+    const dirs = new Set(names.flatMap(itemDirs));
+    if (dirs.size > 0) fresh.push({ commit, owners: [...dirs].map((path) => ({ path })) });
   }
-  const newest = tip;
-  const logs = newest === null ? [] : items.map((item) => ({ item, name: objectName(newest, item, LOG) }));
-  const texts = catFile(ctx, [
-    ...pairs.map(({ commit, item }) => objectName(commit, item, STATE)),
-    ...logs.map(({ name }) => name),
-  ]);
-  pairs.forEach(({ commit, item }, i) => {
-    if (texts[i] === null) return;
-    const { faults, value } = jsonFile(texts[i], (state) => checkValue(COMMITTED_STATE, state));
-    throwFaults(objectName(commit, item, STATE), faults);
-    commit.status = /** @type {{ status: string }} */ (value).status;
-  });
-  logs.forEach(({ item, name }, i) => {
-    const text = texts[pairs.length + i];
-    const entry = /** @type {{ log: Entry[] }} */ (history.get(item.id));
-    if (text !== null) entry.log = jsonlEntries(name, LOG, text);
-  });
-  return history;
-}
-
-/**
- * The text of each object of `names` (`<rev>:<path>`), in their order, or
- * `null` for one that is not there: one `git cat-file --batch -Z`. A NUL ends
- * each request and each reply line, because a path may hold a newline and
- * never holds a NUL.
- * @param {StoreContext} ctx
- * @param {string[]} names
- * @returns {Array<string | null>}
- */
-function catFile(ctx, names) {
-  const out = /** @type {Buffer} */ (
-    gitOutput(ctx, ['cat-file', '--batch', '-Z'], names.map((name) => `${name}\0`).join(''))
-  );
-  // Each reply is `<oid> <type> <size>`, a NUL, `size` bytes and a NUL, or
-  // `<object> missing` and a NUL (`git help cat-file`, `-Z`).
-  let at = 0;
-  return names.map(() => {
-    const end = out.indexOf(0x00, at);
-    const header = out.toString('utf8', at, end);
-    at = end + 1;
-    if (header.endsWith(' missing')) return null;
-    const size = Number(header.split(' ')[2]);
-    const text = out.toString('utf8', at, at + size);
-    at += size + 1;
-    return text;
-  });
+  return { fresh, merged };
 }
 
 /**
@@ -298,41 +484,9 @@ export function statusTimeline(log, commits) {
     .map(({ at, status }) => ({ at, status }));
 }
 
-/**
- * The items of `byPath` whose directory holds one of the paths `names`.
- * @param {Map<string, Item>} byPath  item directory → item
- * @param {string[]} names  paths relative to the backlog's root
- * @returns {Set<Item>}
- */
-function owners(byPath, names) {
-  /** @type {Set<Item>} */
-  const found = new Set();
-  for (const name of names) {
-    for (let slash = name.indexOf('/'); slash > 0; slash = name.indexOf('/', slash + 1)) {
-      const item = byPath.get(name.slice(0, slash));
-      if (item !== undefined) found.add(item);
-    }
-  }
-  return found;
-}
-
 /** The object name of the item's file `file` in the commit: `<sha>:<path>/<file>`. */
-const objectName = (/** @type {{ sha: string }} */ commit, /** @type {Item} */ item, /** @type {string} */ file) =>
-  `${commit.sha}:${item.path}/${file}`;
-
-/**
- * The stdout of `git …args` in the backlog, as text, or as a `Buffer` when
- * `input` is given as its stdin (a reply's size is in bytes). A child that
- * fails is an error that names `git <subcommand>`.
- * @param {StoreContext} ctx
- * @param {string[]} args
- * @param {string} [input]
- * @returns {string | Buffer}
- */
-function gitOutput(ctx, args, input) {
-  const what = `git ${args[0]}`;
-  const opts = input === undefined ? {} : { input, stdio: ['pipe', 'pipe', 'pipe'], encoding: 'buffer' };
-  const r = git(ctx.backlogDir, args, /** @type {import('../lib/child.js').ChildOptions} */ (opts));
-  if (r.error || r.status !== 0) throw new Error(`${what}: ${describeExit(r, what)}`);
-  return r.stdout;
-}
+const objectName = (
+  /** @type {{ sha: string }} */ commit,
+  /** @type {{ path: string }} */ item,
+  /** @type {string} */ file,
+) => `${commit.sha}:${item.path}/${file}`;

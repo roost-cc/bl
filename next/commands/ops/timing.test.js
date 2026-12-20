@@ -7,12 +7,18 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
+import { VERSION } from '../../store/commit-cache.js';
+import { existingItem } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
+import { cacheFile, raiseVersion } from '../../test/helpers/commit-cache.js';
+import { gitChildren, reportChildren, typeDirReads } from '../../test/helpers/dir-reads.js';
 import { createItems, engineBacklog, setGraph, withItemDefinition } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
+import { commitFile } from '../../test/helpers/git.js';
+import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
 
@@ -94,6 +100,20 @@ test('bl-next timing --type story gives one record per story, closed ones includ
   }
 });
 
+test('bl-next timing --type story gives the same records twice, with the commit cache filled, after a committed state.json of T-1 that is not JSON', async () => {
+  const ctx = await backlog();
+  const expected = times(await timing(ctx, ['--type', 'story']));
+  rmSync(cacheFile(ctx));
+  await createItems(ctx, [{ type: 'task', state: DRAFT }]);
+  const path = `${existingItem(ctx, 'T-1').path}/state.json`;
+  const state = readFileSync(join(ctx.backlogDir, path), 'utf8');
+  commitFile(ctx.backlogDir, path, '{', 'docs: a state.json that is not JSON, by hand');
+  commitFile(ctx.backlogDir, path, state, 'docs: the state back, by hand');
+  assert.deepEqual(times(await timing(ctx, ['--type', 'story'])), expected);
+  assert.equal(existsSync(cacheFile(ctx)), true);
+  assert.deepEqual(times(await timing(ctx, ['--type', 'story'])), expected);
+});
+
 test('bl-next timing gives started at the commit of a status that a flow sets with no log entry', async () => {
   const ctx = await backlog();
   const [s1] = await timing(ctx, ['--type', 'story']);
@@ -137,6 +157,64 @@ test('timing names the item whose status property fails to evaluate', async () =
     properties: { ...story.properties, started: 'attributes.points > 0' },
   }));
   await assert.rejects(timing(ctx, ['--type', 'story']), /^Error: S-1: attributes\.points > 0: /);
+});
+
+test('bl-next timing reads no dir of a type on disk and starts the same git children for 4 stories and for 16, with no git log when HEAD has not moved, for a type with a started property (S-2110)', async (t) => {
+  const ctx = engineBacklog({}, undefined, undefined, FILES);
+  const children = gitChildren(t, ctx);
+  const dirReads = typeDirReads(t, ctx);
+  let made = 0;
+  for (const [count, date] of [
+    [4, '2026-03-02T10:00:00Z'],
+    [16, '2026-03-03T10:00:00Z'],
+  ]) {
+    await at('2026-03-01T09:00:00Z', () =>
+      createItems(
+        ctx,
+        Array.from({ length: Number(count) - made }, () => ({ type: 'story', state: DRAFT })),
+      ),
+    );
+    made = Number(count);
+    await setStatus(ctx, `S-${made}`, 'in_progress', String(date), true);
+    children();
+    dirReads();
+    const records = await timing(ctx, ['--type', 'story']);
+    assert.equal(records.length, made);
+    assert.equal(records[made - 1].started, date, `${made} stories`);
+    assert.deepEqual(dirReads(), [], `${made} stories`);
+    // The commit cache is empty for the 4 stories, and behind HEAD for the 16.
+    assert.deepEqual(children(), reportChildren(made === 4 ? 'empty' : 'behind'), `${made} stories`);
+    assert.equal((await timing(ctx, ['--type', 'story'])).length, made);
+    assert.deepEqual(children(), reportChildren('held'), `${made} stories, HEAD has not moved`);
+    assert.deepEqual(dirReads(), [], `${made} stories, HEAD has not moved`);
+  }
+});
+
+test('bl-next timing and burnup with a commit cache of a higher schema version print the error after the bl-next prefix, exit 1 and leave the file as it is, also for a selection of no item (F-229, Decision 9)', async () => {
+  const ctx = utopBacklog({
+    commands: `${FILES['config/commands.yaml']}burnup: { op: burnup, help: Show a measure per status over time }\n`,
+  });
+  await createItems(ctx, [{ type: 'story', state: DRAFT }]);
+  assert.equal((await timing(ctx, ['--type', 'story'])).length, 1);
+  const file = cacheFile(ctx);
+  raiseVersion(ctx);
+  const bytes = readFileSync(file);
+  for (const args of [
+    ['timing', '--type', 'story'],
+    ['timing', '--where', 'false'],
+    ['burnup', '--where', 'false', '--measure', '1'],
+  ]) {
+    const { status, stdout, stderr } = await blNext(ctx, args);
+    assert.equal(
+      stderr,
+      `bl-next: .bl/commits.sqlite has schema version ${VERSION + 1}, and this bl reads version ${VERSION}.\n` +
+        'A newer bl wrote it. Update bl: run `npm run reinstall` in the bl checkout.\n',
+      args.join(' '),
+    );
+    assert.equal(status, 1, args.join(' '));
+    assert.equal(stdout, '', args.join(' '));
+    assert.deepEqual(readFileSync(file), bytes, args.join(' '));
+  }
 });
 
 test("timing's code names no item type, attribute or status", () => {

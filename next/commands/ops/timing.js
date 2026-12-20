@@ -9,6 +9,9 @@
  * 1. Selection and timelines: `selectTimelines` with `--type`, `--under` and `--where`, as
  *    `burnup` (F-174 D4): closed items kept, no gates, each item's log and status timeline, so a
  *    status that a flow sets between its `flow_start` and its `flow_end` counts from its commit.
+ *    It runs on one commit view (`commitView`, S-2110), which step 2 reads too: the records and
+ *    the history are of the commit that `HEAD` names, and the run holds the backlog lock only
+ *    while `git rev-parse` reads it.
  * 2. Times: each item's record plus three fields, each a UTC ISO 8601 time or `null`:
  *    - `created`: the earlier of the log's `created` entry and the first timeline entry;
  *    - `started`: the first timeline entry whose status has the property `started`;
@@ -20,6 +23,7 @@
  */
 
 import { statusHas } from '../../engine/conditions.js';
+import { commitView } from '../../store/commit-view.js';
 import { newest } from '../../store/jsonl.js';
 import { recordSchemaWith, selectTimelines, SELECTION_ARGS } from '../select.js';
 
@@ -55,7 +59,9 @@ async function firstWith(ctx, record, timeline, property) {
 export const timing = {
   args: SELECTION_ARGS,
   schema: SCHEMA,
-  run: async ({ type: types, under, where }, ctx) => {
+  run: async ({ type: types, under, where }, store) => {
+    // One view for the selection and for each `statusHas`: no read of this run is of a directory on disk.
+    const ctx = await commitView(store);
     const selected = await selectTimelines(ctx, /** @type {any} */ ({ types, under, where }));
     const out = [];
     for (const { record, log, timeline } of selected) {
