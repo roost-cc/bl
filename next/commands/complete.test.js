@@ -259,6 +259,7 @@ test('bl-complete says a usage error on stderr and exits 2: --shell with a shell
   assert.match(fish.stderr, /argument --shell: invalid choice: 'fish' \(choose from 'bash', 'zsh'\)/);
   const none = await blComplete({ home }, home, ['--shell']);
   assert.deepEqual([none.status, none.stdout], [2, '']);
+  assert.match(none.stderr, /^usage: bl-complete /);
   assert.match(none.stderr, /argument --shell: expected one argument/);
   const help = await blComplete({ home }, home, ['--help']);
   assert.deepEqual([help.status, help.stderr], [0, '']);
