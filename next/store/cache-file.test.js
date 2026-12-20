@@ -27,13 +27,11 @@ const commitReadWrite = (/** @type {any} */ ctx, /** @type {string} */ head) =>
 const CACHES = [
   {
     name: 'the parse cache leaves it',
-    module: parseCache,
     helpers: parseCaches,
     use: parseReadWrite,
   },
   {
     name: 'the commit cache fails with the error of the version',
-    module: commitCache,
     helpers: commitCaches,
     use: (/** @type {any} */ ctx) =>
       assert.throws(() => commitCache.readCache(ctx, []), {
@@ -70,15 +68,13 @@ const DAMAGES = {
   'a first page of another type': (/** @type {Buffer} */ bytes) => (bytes[100] = 0),
 };
 
-for (const { name, module, helpers, use } of CACHES) {
+for (const { name, helpers, use } of CACHES) {
   for (const [damage, apply] of Object.entries(DAMAGES)) {
     test(`a marked cache of a higher schema version whose schema this SQLite cannot read, with ${damage}: ${name}, and the file stays as it is`, () => {
       const ctx = engineBacklog();
       mkdirSync(dirname(helpers.cacheFile(ctx)), { recursive: true });
-      helpers.withConnection(ctx, (db) => {
-        db.exec('CREATE TABLE newer (value TEXT)');
-        db.exec(`PRAGMA application_id = ${module.APPLICATION_ID}; PRAGMA user_version = ${module.VERSION + 1};`);
-      });
+      helpers.withConnection(ctx, (db) => db.exec('CREATE TABLE newer (value TEXT)'));
+      helpers.raiseVersion(ctx);
       const bytes = readFileSync(helpers.cacheFile(ctx));
       apply(bytes);
       writeFileSync(helpers.cacheFile(ctx), bytes);
