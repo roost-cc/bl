@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import Mustache from 'mustache';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { addOpArgs, regexArg } from '../commands/args.js';
-import { Parser } from '../commands/dispatch.js';
+import { Parser } from '../commands/parser.js';
 import { newItem } from '../commands/ops/new.js';
 import { render } from '../config/template.js';
 import { RULES, runHook } from '../hooks/bash-guard.js';

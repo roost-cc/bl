@@ -13,7 +13,6 @@
  * All three take the ops map as an argument, so the tests pass fixture ops.
  */
 
-import { ArgumentParser } from 'argparse';
 import { parse } from 'shell-quote';
 import { attribute, compileCel } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
@@ -23,6 +22,7 @@ import { prefixFaults } from '../store/items.js';
 import { COMMAND_ARGS, addArgs, addOpArgs } from './args.js';
 import { ENTRY_RECORD_SCHEMA, entryArgs, entryOp } from './entry.js';
 import { commandView, markdownForm, matchOf } from './output.js';
+import { Parser, ParserExit } from './parser.js';
 import { colorScheme, refusedFormats } from './style.js';
 import { didYouMean, suggest } from '../lib/suggest.js';
 import { viewEnvironment } from './view-cel.js';
@@ -39,12 +39,7 @@ import { viewEnvironment } from './view-cel.js';
 /** The program name in every message and in the help. */
 export const PROG = 'bl-next';
 
-/**
- * @typedef {object} Exit  a command that ends without a run: help, or an error
- * @property {number} status  the exit code
- * @property {string} stdout  the text for stdout
- * @property {string} stderr  the text for stderr
- */
+/** @typedef {import('./parser.js').Exit} Exit */
 
 /**
  * @typedef {object} Run  a command whose op ran
@@ -53,48 +48,6 @@ export const PROG = 'bl-next';
  * @property {Record<string, unknown>} args  the parsed arguments
  * @property {unknown} result  what the op's `run` gave, awaited
  */
-
-/** How `Parser` ends a parse in place of `process.exit`. */
-class ParserExit extends Error {
-  /** @param {Exit} exit */
-  constructor(exit) {
-    super('argparse exit');
-    this.exit = exit;
-  }
-}
-
-/**
- * `ArgumentParser` that throws `ParserExit` where `argparse` writes and exits,
- * so that the caller writes the text and gives the exit code. The op schema
- * gate test parses each mock's `argv` with it.
- */
-export class Parser extends ArgumentParser {
-  /**
-   * The words that the last parse left over. `argparse` gives a parser's own
-   * words first, then those of its subparser, so `dispatch` reads which parser
-   * left each one.
-   * @type {string[]}
-   */
-  leftOver = [];
-
-  parse_known_args(args, namespace) {
-    const [parsed, extras] = super.parse_known_args(args, namespace);
-    this.leftOver = extras;
-    return [parsed, extras];
-  }
-
-  print_help() {
-    throw new ParserExit({ status: 0, stdout: this.format_help(), stderr: '' });
-  }
-
-  exit(status = 0, message = '') {
-    throw new ParserExit({ status, stdout: '', stderr: message });
-  }
-
-  error(message) {
-    throw new ParserExit({ status: 2, stdout: '', stderr: `${this.format_usage()}${this.prog}: error: ${message}\n` });
-  }
-}
 
 /**
  * The lines of `commands.yaml`: command name → line. `bl-complete` reads them too (F-171 D4).

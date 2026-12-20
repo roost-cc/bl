@@ -1,19 +1,20 @@
 /**
  * complete.js — `bl-complete`, the candidates of the shell's completion (F-171 D4, Decision A1).
  *
- * The shell calls `bl-complete [--describe] -- <words before the cursor> <current word>`.
- * `candidates` walks the argument declarations (D-424) over the words before the cursor, as
- * `dispatch` builds its parser from them, and gives the candidates at the cursor: the commands,
- * the options, the `choices`, the actions of an op, and the item ids of an argument with
- * `complete: 'item'`. `complete` starts as `bl-next` does (`start.js`) and prints them, one
- * per line, or as `word:description` pairs in zsh's `_describe` form. On any error it prints
- * nothing and exits 1, because a message on the terminal would break the line being typed.
+ * The shell calls `bl-complete [--describe] -- <words before the cursor> <current word>`, and
+ * `complete-main.js` parses the call. `candidates` walks the argument declarations (D-424) over
+ * the words before the cursor, as `dispatch` builds its parser from them, and gives the
+ * candidates at the cursor: the commands, the options, the `choices`, the actions of an op, and
+ * the item ids of an argument with `complete: 'item'`. `complete` starts as `bl-next` does
+ * (`start.js`) and prints them, one per line, or as `word:description` pairs in zsh's
+ * `_describe` form. On any error it prints nothing and exits 1, because a message on the
+ * terminal would break the line being typed.
  */
 
 import { DOCUMENT, parseDocument } from '../store/document.js';
 import { backlogText, listItems } from '../store/items.js';
 import { COMMAND_ARGS } from './args.js';
-import { commandsOf, opOf, Parser } from './dispatch.js';
+import { commandsOf, opOf } from './dispatch.js';
 import { OPS } from './ops/index.js';
 import { start } from './start.js';
 
@@ -229,19 +230,16 @@ export function candidateLine({ word, description }, describe) {
 }
 
 /**
- * Run `bl-complete`: `[--describe] -- <words before the cursor> <current word>`.
- * @param {string[]} argv  the arguments after the program name
+ * Print the candidates of a call of `bl-complete`, which `complete-main.js` has parsed.
+ * @param {{ describe: boolean, words: string[] }} call  `words` are the words before the
+ *   cursor, then the current word
  * @param {{ ops?: Readonly<Record<string, Op>>, steps?: Readonly<Record<string, import('../engine/flow-set.js').Step>> }} [options]
  *   as `main`'s; a test passes fixture ops and steps
  * @returns {number} the exit code: 0, or 1 on any error, with nothing printed
  */
-export function complete(argv, { ops = OPS, steps } = {}) {
+export function complete({ describe, words }, { ops = OPS, steps } = {}) {
   let out;
   try {
-    const parser = new Parser({ prog: 'bl-complete' });
-    parser.add_argument('--describe', { action: 'store_true', help: 'print word:description pairs' });
-    parser.add_argument('words', { nargs: '*', help: 'the words before the cursor, then the current word' });
-    const { describe, words } = parser.parse_args(argv);
     const found = candidates(words.slice(0, -1), words.at(-1) ?? '', { ...start({ ops, steps }), ops });
     out = found.map((candidate) => `${candidateLine(candidate, describe)}\n`).join('');
   } catch {

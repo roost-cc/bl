@@ -1,19 +1,24 @@
 /**
  * `bl-complete` (F-171 D4, Decision A1): the walk over the declarations on the uTop flow set
  * with fixture `commands.yaml` lines, the output form, and `next/bin/bl-complete` run as a
- * process from a subdirectory of a backlog and on a configuration that does not load.
+ * process from a subdirectory of a backlog and on a configuration that does not load. Also
+ * `bl-complete --shell <shell>` (S-2178): the script it prints with no backlog, its usage
+ * errors, and the files of `next/` that the call loads.
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { fileURLToPath } from 'url';
+import { pathToFileURL } from 'url';
+import { BL_COMPLETE } from '../test/helpers/bl-complete.js';
 import { fixture, TEMPLATES, TEMPLATES_PATH } from '../test/helpers/config-fixture.js';
 import { perType } from '../test/helpers/configured-op.js';
 import { createItems } from '../test/helpers/engine-backlog.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { blNextEnv, MOCHA, utopBacklog } from '../test/helpers/utop-backlog.js';
+import { SHELLS } from './complete-main.js';
 import { candidateLine, candidates } from './complete.js';
 import { OPS } from './ops/index.js';
 
@@ -192,8 +197,6 @@ test("bl-complete offers no candidate after a shell command's name: its words go
   }
 });
 
-const BL_COMPLETE = fileURLToPath(new URL('../bin/bl-complete', import.meta.url));
-
 /** A backlog that `bl-next` starts on with its own steps, with two entry lines and `files`. */
 const minimalBacklog = (/** @type {Record<string, string>} */ files = {}) =>
   fixture({
@@ -237,4 +240,84 @@ test('bl-complete prints nothing on stdout or stderr and exits 1 when the config
   const home = mkTempDir('bl-complete-');
   const nowhere = await blComplete({ home }, home, ['--', '']);
   assert.deepEqual([nowhere.status, nowhere.stdout, nowhere.stderr], [1, '', '']);
+});
+
+test('bl-complete --shell prints the completion script of the shell, with no backlog at or above the directory, also when an option stands between two words', async () => {
+  const home = mkTempDir('bl-complete-');
+  for (const shell of SHELLS) {
+    const script = readFileSync(new URL(`../completions/bl.${shell}`, import.meta.url), 'utf8');
+    for (const argv of [
+      ['--shell', shell],
+      ['--shell', shell, 'x', '--describe', 'y'],
+      ['x', '--shell', shell, 'y'],
+      ['x', `--shell=${shell}`, 'y'],
+      ['x', '--shell', shell, '--', 'y'],
+    ]) {
+      const run = await blComplete({ home }, home, argv);
+      assert.deepEqual([run.status, run.stdout, run.stderr], [0, script, ''], argv.join(' '));
+    }
+  }
+});
+
+test('bl-complete reads the words after -- as words, also when they look like its options', async () => {
+  const dirs = minimalBacklog();
+  for (const [argv, stdout] of [
+    [['--', 'list', '--j'], '--json\n'],
+    [['--', '--shell', 'zsh'], ''],
+    [['--', 'list', '--', '--describe'], ''],
+  ]) {
+    const run = await blComplete(dirs, dirs.backlogDir, argv);
+    assert.deepEqual([run.status, run.stdout, run.stderr], [0, stdout, ''], argv.join(' '));
+  }
+});
+
+test('bl-complete says a usage error on stderr and exits 2: --shell with a shell that has no script names the shells', async () => {
+  const home = mkTempDir('bl-complete-');
+  const fish = await blComplete({ home }, home, ['--shell', 'fish']);
+  assert.deepEqual([fish.status, fish.stdout], [2, '']);
+  // The usage block runs to the first blank line or the error. argparse wraps it at $COLUMNS, so
+  // a line break may follow `bl-complete`.
+  const usage = (/** @type {string} */ text) => text.split(/\n\n|\nbl-complete: error: /)[0];
+  const showsShell = /^usage: bl-complete\s[^]*--shell \{bash,zsh\}/;
+  assert.match(usage(fish.stderr), showsShell);
+  assert.match(fish.stderr, /argument --shell: invalid choice: 'fish' \(choose from 'bash', 'zsh'\)/);
+  const none = await blComplete({ home }, home, ['--shell']);
+  assert.deepEqual([none.status, none.stdout], [2, '']);
+  assert.match(usage(none.stderr), showsShell);
+  assert.match(none.stderr, /argument --shell: expected one argument/);
+  const help = await blComplete({ home }, home, ['--help']);
+  assert.deepEqual([help.status, help.stderr], [0, '']);
+  assert.match(usage(help.stdout), showsShell);
+});
+
+test('bl-complete --shell loads three files of next/: the program, its start and the parser', async () => {
+  const home = mkTempDir('bl-complete-');
+  // A load hook that writes the URL of each file that the process loads to the file $LOADED.
+  writeFileSync(
+    join(home, 'hook.mjs'),
+    `import { appendFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+registerHooks({
+  load(url, context, nextLoad) {
+    appendFileSync(process.env.LOADED, url + '\\n');
+    return nextLoad(url, context);
+  },
+});
+`,
+  );
+  const next = new URL('../', import.meta.url).href;
+  for (const shell of SHELLS) {
+    const loaded = join(home, `loaded-${shell}`);
+    const run = await spawnToFiles(
+      process.execPath,
+      ['--import', pathToFileURL(join(home, 'hook.mjs')).href, BL_COMPLETE, '--shell', shell],
+      { cwd: home, env: blNextEnv(home, { BL_BACKLOG_DIR: undefined, LOADED: loaded }) },
+    ).closed;
+    assert.equal(run.status, 0, run.stderr);
+    const own = readFileSync(loaded, 'utf8')
+      .split('\n')
+      .filter((url) => url.startsWith(next))
+      .map((url) => url.slice(next.length));
+    assert.deepEqual(own, ['bin/bl-complete', 'commands/complete-main.js', 'commands/parser.js'], shell);
+  }
 });
