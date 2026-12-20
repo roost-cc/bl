@@ -8,7 +8,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { DatabaseSync } from 'node:sqlite';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
-import { cacheFile, raiseVersion, withConnection } from '../test/helpers/parse-cache.js';
+import { cacheFile, markRow, raiseVersion, withConnection } from '../test/helpers/parse-cache.js';
 import { parseSource } from '../test/helpers/source-ast.js';
 import { commitView } from './commit-view.js';
 import { DOCUMENT, outlineOf, parseDocument } from './document.js';
@@ -52,18 +52,6 @@ const rowsOf = (ctx) =>
 
 /** The row that the cache keeps for `text`. */
 const rowOf = (text) => ({ sha: digest(text), outline: JSON.stringify(outlineOf(parseDocument(text))) });
-
-/** Give the row of the item `id` the title `title`, and keep its SHA-256: the mark of a record that was not parsed. */
-function markRow(ctx, id, title) {
-  const path = documentOf(ctx, id);
-  withConnection(ctx, (db) => {
-    const { outline } = db.prepare('SELECT outline FROM documents WHERE path = ?').get(path);
-    db.prepare('UPDATE documents SET outline = ? WHERE path = ?').run(
-      JSON.stringify({ ...JSON.parse(String(outline)), title }),
-      path,
-    );
-  });
-}
 
 test('a selection keeps the outline of each document that it parsed, one row for each, with the SHA-256 of its text', async () => {
   const ctx = await backlog();
