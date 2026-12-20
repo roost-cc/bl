@@ -30,6 +30,8 @@ const WHITE_SPACE = /[ \t\n\v\f\r]/g;
  * the section.
  * @param {string} text  the document's text
  * @param {string} section  the section's name
+ * @param {Array<Omit<import('./document.js').Section, 'nodes'>>} [sections]  the sections of `text`, as
+ *   `parseDocument` or `parsedDocument` gives them; a parse of `text` when not given
  * @returns {string|null}
  */
 export function signedText(text, section, sections = parseDocument(text).sections) {
@@ -68,6 +70,8 @@ export function newestSignatures(entries) {
  * current. The record's `current` and `signed()` both read it.
  * @param {Entry} entry  a `signature` entry
  * @param {string} text  the document's text
+ * @param {Array<Omit<import('./document.js').Section, 'nodes'>>} [sections]  the sections of `text`, as
+ *   `parseDocument` or `parsedDocument` gives them; a parse of `text` when not given
  * @returns {string|null}
  */
 export function currentText({ section, sha256 }, text, sections) {
@@ -81,6 +85,8 @@ export function currentText({ section, sha256 }, text, sections) {
  * `current`, true when the signature is current in `text` (`currentText`).
  * @param {Entry[]} entries  the log's entries, in file order
  * @param {string} text  the document's text
+ * @param {Array<Omit<import('./document.js').Section, 'nodes'>>} [sections]  the sections of `text`, as
+ *   `parseDocument` or `parsedDocument` gives them; a parse of `text` when not given
  * @returns {SignatureFact[]}
  */
 export function signatureFacts(entries, text, sections) {
