@@ -17,7 +17,7 @@ import { Parser, ParserExit, writeExit } from './parser.js';
 
 /** `next/completions/`: the completion script of each shell of `SHELLS`, as `bl.<shell>`. */
 const COMPLETIONS = new URL('../completions/', import.meta.url);
-const SHELLS = ['bash', 'zsh'];
+export const SHELLS = ['bash', 'zsh'];
 
 /**
  * Run `bl-complete`: `[--describe] -- <words before the cursor> <current word>`, or

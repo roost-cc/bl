@@ -144,6 +144,38 @@ async function bashCompletesList(install, paths) {
   assert.deepEqual(lines, ['<--type>', '<--tree>', 'complete -F _bl_complete bl']);
 }
 
+/**
+ * Complete `bl state S` in zsh after `install` with `completer`, and check the stub's arguments
+ * and the candidates given to _describe.
+ * @param {string} install
+ * @param {string} completer
+ * @param {string} registered  the line that the install prints first
+ */
+async function zshCompletesState(install, completer, registered) {
+  const out = 'S-1:story one\nS-2:a title: with a colon\nlist\\:all:a word with a colon\nnone\n';
+  const { args, lines } = await runWithStub('zsh', zshLine(`bl state S`, 3, install, completer), out);
+  assert.deepEqual(args, ['[--describe]', '[--]', '[state]', '[S]']);
+  assert.deepEqual(lines, [
+    registered,
+    'describe bl',
+    '<S-1:story one>',
+    '<S-2:a title: with a colon>',
+    '<list\\:all:a word with a colon>',
+    '<none>',
+  ]);
+}
+
+/**
+ * Complete `bl ` in zsh after `zshSource(paths)` while bl-complete prints nothing, and check
+ * that _describe gets no candidate.
+ * @param {Paths} [paths]  where the stub finds node and `bl-complete`
+ */
+async function zshCompletesNothing(paths) {
+  const { args, lines } = await runWithStub('zsh', zshLine(`bl ''`, 2, zshSource(paths)), '', paths);
+  assert.deepEqual(args, ['[--describe]', '[--]', '[]']);
+  assert.deepEqual(lines, ['compdef _bl_complete bl', 'describe bl']);
+}
+
 test('the bash script gives bl-complete the words up to the current word, and fills COMPREPLY with its lines', () =>
   bashCompletesList(bashSource()));
 
@@ -222,19 +254,7 @@ test('the bash script joins the words that COMP_WORDBREAKS split at =, and gives
 test(
   'the zsh script gives bl-complete --describe the words up to the current word, and passes its lines to _describe',
   { skip: zshMissing && 'zsh is not installed' },
-  async () => {
-    const out = 'S-1:story one\nS-2:a title: with a colon\nlist\\:all:a word with a colon\nnone\n';
-    const { args, lines } = await runWithStub('zsh', zshLine(`bl state S`, 3), out);
-    assert.deepEqual(args, ['[--describe]', '[--]', '[state]', '[S]']);
-    assert.deepEqual(lines, [
-      'compdef _bl_complete bl',
-      'describe bl',
-      '<S-1:story one>',
-      '<S-2:a title: with a colon>',
-      '<list\\:all:a word with a colon>',
-      '<none>',
-    ]);
-  },
+  () => zshCompletesState(zshSource(), '_bl_complete', 'compdef _bl_complete bl'),
 );
 
 test(
@@ -260,11 +280,7 @@ test(
 test(
   'the zsh script gives _describe no candidate when bl-complete prints nothing',
   { skip: zshMissing && 'zsh is not installed' },
-  async () => {
-    const { args, lines } = await runWithStub('zsh', zshLine(`bl ''`, 2), '');
-    assert.deepEqual(args, ['[--describe]', '[--]', '[]']);
-    assert.deepEqual(lines, ['compdef _bl_complete bl', 'describe bl']);
-  },
+  () => zshCompletesNothing(),
 );
 
 test('the bash install line registers _bl_complete for bl, and bl then completes from bl-complete', () =>
@@ -273,23 +289,17 @@ test('the bash install line registers _bl_complete for bl, and bl then completes
 test(
   'the zsh install line after compinit registers _bl_complete for bl, and bl then completes from bl-complete',
   { skip: zshMissing && 'zsh is not installed' },
-  async () => {
-    const install = `${EVAL.zsh}\nprint -r -- "bl is completed by $_comps[bl]"`;
-    const { args, lines } = await runWithStub(
-      'zsh',
-      zshLine(`bl state S`, 3, install, '$_comps[bl]'),
-      'S-1:story one\n',
-    );
-    assert.deepEqual(args, ['[--describe]', '[--]', '[state]', '[S]']);
-    assert.deepEqual(lines, ['bl is completed by _bl_complete', 'describe bl', '<S-1:story one>']);
-  },
+  () =>
+    zshCompletesState(
+      `${EVAL.zsh}\nprint -r -- "bl is completed by $_comps[bl]"`,
+      '$_comps[bl]',
+      'bl is completed by _bl_complete',
+    ),
 );
 
 test('the stub and the source lines give the shell each path as one word, also when a path has a quote', async () => {
   const paths = quotedPaths();
   await bashCompletesList(bashSource(paths), paths);
   await bashCompletesList(EVAL.bash, paths);
-  if (zshMissing) return;
-  const zsh = await runWithStub('zsh', zshLine(`bl ''`, 2, zshSource(paths)), '', paths);
-  assert.deepEqual(zsh.lines, ['compdef _bl_complete bl', 'describe bl']);
+  if (!zshMissing) await zshCompletesNothing(paths);
 });

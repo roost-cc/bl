@@ -18,6 +18,7 @@ import { createItems } from '../test/helpers/engine-backlog.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { blNextEnv, MOCHA, utopBacklog } from '../test/helpers/utop-backlog.js';
+import { SHELLS } from './complete-main.js';
 import { candidateLine, candidates } from './complete.js';
 import { OPS } from './ops/index.js';
 
@@ -241,20 +242,12 @@ test('bl-complete prints nothing on stdout or stderr and exits 1 when the config
   assert.deepEqual([nowhere.status, nowhere.stdout, nowhere.stderr], [1, '', '']);
 });
 
-test('bl-complete --shell prints the completion script of the shell, with no backlog at or above the directory', async () => {
+test('bl-complete --shell prints the completion script of the shell, with no backlog at or above the directory, also when an option stands between two words', async () => {
   const home = mkTempDir('bl-complete-');
-  for (const shell of ['bash', 'zsh']) {
-    const run = await blComplete({ home }, home, ['--shell', shell]);
-    const script = readFileSync(new URL(`../completions/bl.${shell}`, import.meta.url), 'utf8');
-    assert.deepEqual([run.status, run.stdout, run.stderr], [0, script, ''], shell);
-  }
-});
-
-test('bl-complete --shell prints the script also when an option stands between two words', async () => {
-  const home = mkTempDir('bl-complete-');
-  for (const shell of ['bash', 'zsh']) {
+  for (const shell of SHELLS) {
     const script = readFileSync(new URL(`../completions/bl.${shell}`, import.meta.url), 'utf8');
     for (const argv of [
+      ['--shell', shell],
       ['--shell', shell, 'x', '--describe', 'y'],
       ['x', '--shell', shell, 'y'],
       ['x', `--shell=${shell}`, 'y'],
@@ -313,7 +306,7 @@ registerHooks({
 `,
   );
   const next = new URL('../', import.meta.url).href;
-  for (const shell of ['bash', 'zsh']) {
+  for (const shell of SHELLS) {
     const loaded = join(home, `loaded-${shell}`);
     const run = await spawnToFiles(
       process.execPath,
