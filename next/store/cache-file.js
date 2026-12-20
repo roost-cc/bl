@@ -9,8 +9,9 @@
  * The schema has a version, in SQLite's `user_version`, and the file is marked as its cache by
  * SQLite's `application_id`. Each transaction checks both before it uses a table (`schemaOf`). A
  * cache of a lower version, also a new file, reads as empty, and the write empties it and gives it
- * this schema (`resetSchema`). A file that the cache did not make is not the cache, for example
- * another database that a link names: nothing changes it. So is a `.bl` or a file that is a link,
+ * this schema (`resetSchema`). So does a cache of this version whose tables are not its schema. A
+ * file that the cache did not make is not the cache, for example another database that a link
+ * names: nothing changes it. So is a `.bl` or a file that is a link,
  * and a file with a second name (a hard link): `withCache` does not open it. A cache of a higher
  * version is from a newer bl: it is not changed. What the command then does is the cache's `newer`:
  * `fail`, the command fails with a message that says how to update bl (Decision 9); `leave`, the
@@ -115,7 +116,8 @@ function openCache(cache, ctx) {
 /**
  * The state of the schema of `db`, read inside the transaction that uses it,
  * so that no other process changes it between the check and the use:
- * `current` for this version; `lower` for a lower version; `foreign` for a
+ * `current` for this version; `lower` for a lower version, and for this version when the cache's
+ * tables are not those of its `schema` (`tablesOf`), a damaged cache; `foreign` for a
  * file that is not this bl's cache, which nothing uses and nothing changes: a
  * file that the cache did not make, such as another database that a link
  * names, and a file of a higher version when the cache's `newer` is `leave`. The cache made a file
@@ -153,7 +155,36 @@ export function schemaOf(cache, db) {
         'A newer bl wrote it. Update bl: run `npm run reinstall` in the bl checkout.',
     );
   }
-  return version === cache.version ? 'current' : 'lower';
+  return version === cache.version && tablesOf(cache, db) === schemaTables(cache) ? 'current' : 'lower';
+}
+
+/**
+ * The entries of SQLite's schema (`sqlite_master`) of the tables of `cache` in `db`, their
+ * indexes included, as one text: a damaged cache of this version, such as one with a table
+ * dropped or a column renamed, gives another text than `schema`.
+ * @param {CacheFile} cache
+ * @param {DatabaseSync} db
+ */
+const tablesOf = (cache, db) =>
+  JSON.stringify(
+    db
+      .prepare('SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name')
+      .all()
+      .filter(({ tbl_name }) => cache.tables.includes(/** @type {string} */ (tbl_name))),
+  );
+
+/** Each cache → `tablesOf` a new database that holds its `schema`. */
+const SCHEMA_TABLES = new WeakMap();
+
+/** `tablesOf` a new database that holds the `schema` of `cache`. */
+function schemaTables(/** @type {CacheFile} */ cache) {
+  if (!SCHEMA_TABLES.has(cache)) {
+    const db = new DatabaseSync(':memory:');
+    db.exec(cache.schema);
+    SCHEMA_TABLES.set(cache, tablesOf(cache, db));
+    db.close();
+  }
+  return SCHEMA_TABLES.get(cache);
 }
 
 /**
