@@ -411,7 +411,7 @@ test('the check of PARSER_PACKAGES walks each installation of a package, and say
   const changed = (/** @type {Record<string, any>} */ edit) => () =>
     assertParserPackages({ ...lockPackages(), ...edit });
   const instructed = (/** @type {string} */ name) =>
-    new RegExp(`^two versions of ${name}, .*: ${PACKAGES_CHANGED.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+    new RegExp(`^two versions of ${RegExp.escape(name)}, .*: ${RegExp.escape(PACKAGES_CHANGED)}$`);
   const decode = lockPackages()['node_modules/micromark-util-decode-string'];
   // A second copy of the same version of micromark-util-decode-string, which loads another micromark-util-symbol.
   assert.throws(
