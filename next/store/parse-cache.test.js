@@ -277,8 +277,16 @@ test('a parse cache that another process is writing: the selection does not wait
   assert.deepEqual(rowsOf(ctx), before);
 });
 
-test('PARSER_PACKAGES holds each package that the Markdown parse of document.js runs, at the version of package-lock.json', () => {
-  const lock = JSON.parse(readFileSync(new URL('../../package-lock.json', import.meta.url), 'utf8')).packages;
+const PACKAGES_CHANGED =
+  'the packages of the Markdown parse changed: raise VERSION in next/store/parse-cache.js, and set PARSER_PACKAGES to these versions';
+
+/**
+ * Assert that `PARSER_PACKAGES` holds each package that the Markdown parse of document.js runs, at
+ * its version in the `packages` of a `package-lock.json`. Each installation of a package (a key of
+ * `lock`) is walked, so that two copies of one version that resolve other dependencies are both seen.
+ * @param {Record<string, { version: string, dependencies?: Record<string, string> }>} lock
+ */
+function assertParserPackages(lock) {
   /** The lockfile key of the package `name` as the package at `from` loads it: the nearest `node_modules` up from it. */
   const resolved = (from, name) => {
     for (let dir = from; ; dir = dir.slice(0, dir.lastIndexOf('node_modules/')).replace(/\/$/, '')) {
@@ -293,19 +301,47 @@ test('PARSER_PACKAGES holds each package that the Markdown parse of document.js 
     .map((node) => node.source.value);
   /** @type {Record<string, string>} */
   const versions = {};
+  const visited = new Set();
   const visit = (key) => {
+    if (visited.has(key)) return;
+    visited.add(key);
     const name = key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length);
-    if (Object.hasOwn(versions, name)) {
-      assert.equal(versions[name], lock[key].version, `two versions of ${name}`);
-      return;
+    const { version } = lock[key];
+    if (Object.hasOwn(versions, name) && versions[name] !== version) {
+      assert.fail(`two versions of ${name}, ${versions[name]} and ${version}: ${PACKAGES_CHANGED}`);
     }
-    versions[name] = lock[key].version;
+    versions[name] = version;
     for (const dep of Object.keys(lock[key].dependencies ?? {})) visit(resolved(key, dep));
   };
   for (const name of imported) visit(resolved('', name));
-  assert.deepEqual(
-    { ...PARSER_PACKAGES },
-    versions,
-    'the packages of the Markdown parse changed: raise VERSION in next/store/parse-cache.js, and set PARSER_PACKAGES to these versions',
+  assert.deepEqual({ ...PARSER_PACKAGES }, versions, PACKAGES_CHANGED);
+}
+
+/** The `packages` of bl's `package-lock.json`. */
+const lockPackages = () =>
+  JSON.parse(readFileSync(new URL('../../package-lock.json', import.meta.url), 'utf8')).packages;
+
+test('PARSER_PACKAGES holds each package that the Markdown parse of document.js runs, at the version of package-lock.json', () => {
+  assertParserPackages(lockPackages());
+});
+
+test('the check of PARSER_PACKAGES walks each installation of a package, and says to raise VERSION when two installations differ', () => {
+  const nested = 'node_modules/mdast-util-to-markdown/node_modules/';
+  const changed = (/** @type {Record<string, any>} */ edit) => () =>
+    assertParserPackages({ ...lockPackages(), ...edit });
+  const instructed = (/** @type {string} */ name) =>
+    new RegExp(`^two versions of ${name}, .*: ${PACKAGES_CHANGED.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+  const decode = lockPackages()['node_modules/micromark-util-decode-string'];
+  // A second copy of the same version of micromark-util-decode-string, which loads another micromark-util-symbol.
+  assert.throws(
+    changed({
+      [`${nested}micromark-util-decode-string`]: decode,
+      [`${nested}micromark-util-symbol`]: { version: '2.0.0' },
+    }),
+    { message: instructed('micromark-util-symbol') },
   );
+  // A second copy of another version.
+  assert.throws(changed({ [`${nested}micromark-util-decode-string`]: { ...decode, version: '2.0.0' } }), {
+    message: instructed('micromark-util-decode-string'),
+  });
 });
