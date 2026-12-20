@@ -163,14 +163,37 @@ export const OUTLINE = Object.freeze({
 export const keptParses = () => /** @type {Parses} */ ({ kept: {}, fresh: new Map() });
 
 /**
- * The parse cache of one selection on a view whose parse cache is `parses`: it shares the view's
- * rows, so that the view parses a document once, and keeps the rows that the selection makes for
- * its own write. So a selection that throws writes none, also when another selection on the view
- * writes.
+ * The parse cache of each selection (`selectionParses`) → the one that it got: of its view, or of
+ * the selection that it runs in.
+ * @type {WeakMap<Parses, Parses>}
+ */
+const OUTER = new WeakMap();
+
+/**
+ * The parse cache of one selection on a view whose parse cache is `parses`, which may be the parse
+ * cache of a selection that the new one runs in: it shares the view's rows, so that the view parses
+ * a document once, and keeps the rows that the selection makes for its own end (`endSelection`).
+ * So a selection that throws writes none, also when another selection on the view writes.
  * @param {Parses} parses
  * @returns {Parses}
  */
-export const selectionParses = (parses) => ({ kept: parses.kept, fresh: new Map() });
+export function selectionParses(parses) {
+  const own = { kept: parses.kept, fresh: new Map() };
+  OUTER.set(own, parses);
+  return own;
+}
+
+/**
+ * End the selection on `ctx`, which did not throw, with the rows that it made (`selectionParses`).
+ * A selection that runs inside another selection gives them to that one, which writes them only
+ * when it ends too. Any other selection writes them (`writeParses`).
+ * @param {StoreContext} ctx
+ */
+export function endSelection(ctx) {
+  const outer = OUTER.get(/** @type {Parses} */ (ctx.parses));
+  if (!OUTER.has(outer)) return writeParses(ctx);
+  for (const [path, row] of /** @type {Parses} */ (ctx.parses).fresh) outer.fresh.set(path, row);
+}
 
 /**
  * Every row of the cache by path, or `null` when the cache cannot be read (`withCache`) or the
