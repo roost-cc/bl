@@ -259,7 +259,7 @@ test('a parse cache file that is not a database is removed and built again', asy
   assert.deepEqual(rowsOf(ctx), { [documentOf(ctx, 'S-1')]: rowOf(textOf(ctx, 'S-1')) });
 });
 
-test('a parse cache that another process is writing: the selection does not wait, gives the right records and leaves the cache as it is', async () => {
+test('a parse cache that another process is writing: the selection does not wait, gives the right records and leaves the cache as it is', async (t) => {
   const ctx = await backlog();
   await selected(ctx, ['S-1']);
   markRow(ctx, 'S-1', 'from the cache');
@@ -268,8 +268,25 @@ test('a parse cache that another process is writing: the selection does not wait
   try {
     // The other process is at the end of its write: this selection gets nothing from the cache, and writes nothing.
     other.exec('BEGIN EXCLUSIVE');
+    // SQLite's wait for a locked file (`busy_timeout`) of each connection of the cache, at the start
+    // of its read and of its write. `replaceBuiltin` does not keep `this`, so the method is replaced here.
+    const exec = DatabaseSync.prototype.exec;
+    /** @type {Array<[string, number]>} */
+    const waits = [];
+    DatabaseSync.prototype.exec = function (/** @type {string} */ sql) {
+      if (sql.startsWith('BEGIN')) waits.push([sql, this.prepare('PRAGMA busy_timeout').get().timeout]);
+      return exec.call(this, sql);
+    };
+    t.after(() => {
+      DatabaseSync.prototype.exec = exec;
+    });
     const [one, two] = await selected(ctx, ['S-1', 'S-2']);
+    DatabaseSync.prototype.exec = exec;
     assert.deepEqual([one.title, two.title], ['story 1', 'story 2']);
+    assert.deepEqual(waits, [
+      ['BEGIN', 0],
+      ['BEGIN IMMEDIATE', 0],
+    ]);
     other.exec('ROLLBACK');
   } finally {
     other.close();
