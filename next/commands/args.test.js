@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ArgumentParser } from 'argparse';
 import { addArgs, addOpArgs, ITEM_ID, yamlValue } from './args.js';
-import { Parser } from './dispatch.js';
+import { Parser } from './parser.js';
 import { entryArgs } from './entry.js';
 import { OPS } from './ops/index.js';
 

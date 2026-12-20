@@ -27,6 +27,7 @@ import { STEPS } from '../engine/flow-set.js';
 import { blIn, CommandFailed, dispatch, PROG } from './dispatch.js';
 import { OPS } from './ops/index.js';
 import { writeOutput } from './output.js';
+import { writeExit } from './parser.js';
 import { startProcess } from './start.js';
 import { captureTmuxWindowId, updateTabTitle } from './tab-title.js';
 
@@ -62,14 +63,9 @@ export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
     // command that runs is in the chain, so an op that renders a line (`report`) cannot run itself.
     const [first] = argv;
     context.bl = blIn(context, first === undefined || first.startsWith('-') ? [] : [first]);
-    const exit = ({ status, stdout, stderr }) => {
-      process.stdout.write(stdout);
-      process.stderr.write(stderr);
-      return status;
-    };
     try {
       const outcome = await dispatch(argv, context);
-      if ('status' in outcome) return exit(outcome);
+      if ('status' in outcome) return writeExit(outcome);
       const { name, op, args, result } = outcome;
       // A pass-through op's program has printed what it prints; the command exits with its status.
       if (op.passthrough) return /** @type {number} */ (result);
@@ -87,7 +83,7 @@ export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
       return status === 0 && op.status !== undefined ? op.status(/** @type {any[]} */ (result)) : status;
     } catch (error) {
       // A `{{#bl}}` command that failed fails this one, with its message (D7).
-      if (error instanceof CommandFailed) return exit(error.exit);
+      if (error instanceof CommandFailed) return writeExit(error.exit);
       // An op that refused (an entry's checks, D-48) or a flow that crashed: one line that says why.
       process.stderr.write(`${PROG}: ${/** @type {Error} */ (error).message}\n`);
       return 1;
