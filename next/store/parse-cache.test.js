@@ -167,8 +167,8 @@ test('a view parses a document once, also for two readers, and a selection that 
   const path = documentOf(ctx, 'S-2');
   assert.equal(recordReader(view)('S-2').title, 'story 2');
   // The view's own row of the parse, with another title: the second reader takes the row and does not parse.
-  const made = view.parses.rows.get(path);
-  view.parses.rows.set(path, {
+  const made = view.parses.kept.rows.get(path);
+  view.parses.kept.rows.set(path, {
     ...made,
     outline: JSON.stringify({ ...JSON.parse(made.outline), title: 'from the view' }),
   });
@@ -183,6 +183,49 @@ test('a view parses a document once, also for two readers, and a selection that 
   });
   assert.equal((await selected(ctx, ['S-1']))[0].title, 'story 1');
   assert.equal(opened, 1, 'the selection reads the cache and does not write it');
+});
+
+test('a selection that throws writes no rows, also when a call that it makes, or a call beside it on the view, writes after it parsed', async () => {
+  /** A selection on `view` that parses S-1, then runs `then` and throws. */
+  const failing = (view, then) =>
+    assert.rejects(
+      onListingView(view, async (v) => {
+        recordReader(v)('S-1');
+        await then(v);
+        throw new Error('the selection fails');
+      }),
+      { message: 'the selection fails' },
+    );
+  const empty = (view) => onListingView(view, () => []);
+  const cases = {
+    'a later call on the listing view': async (view) => {
+      await failing(view, async () => {});
+      await empty(view);
+    },
+    'a later call on the commit view': async (view) => {
+      const committed = await commitView(view);
+      await failing(committed, async () => {});
+      await empty(committed);
+    },
+    'a call that the selection makes': (view) => failing(view, empty),
+    'a call beside it that ends first': async (view) => {
+      let go;
+      const wait = new Promise((resolve) => (go = resolve));
+      const running = failing(view, () => wait);
+      await empty(view);
+      go();
+      await running;
+    },
+  };
+  for (const [name, run] of Object.entries(cases)) {
+    const ctx = await backlog();
+    await run(await listingView(ctx));
+    // The read of the rows makes the file; only a write makes the table.
+    const table = withConnection(ctx, (db) =>
+      db.prepare("SELECT name FROM sqlite_master WHERE name = 'documents'").get(),
+    );
+    assert.deepEqual(table === undefined ? {} : rowsOf(ctx), {}, name);
+  }
 });
 
 test('a parse cache of a higher schema version is not used and not changed: the selection parses each document and gives the right records, and the file stays as it is', async () => {

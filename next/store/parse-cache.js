@@ -31,9 +31,10 @@ import { digest } from './signatures.js';
 /**
  * @typedef {import('./items.js').StoreContext} StoreContext
  * @typedef {{ sha: string, outline: string }} Row  a row of `documents` without its path
- * @typedef {{ rows?: Map<string, Row>, fresh: Map<string, Row> }} Parses  the parse cache of a
- *   view: `rows`, the cache's rows by path when the view has read them, with each row that the
- *   view made; `fresh`, the rows that the view made and has not written
+ * @typedef {{ kept: { rows?: Map<string, Row> }, fresh: Map<string, Row> }} Parses  the parse
+ *   cache of a view: `kept.rows`, the cache's rows by path when the view has read them, with each
+ *   row that the view made; `fresh`, the rows that one selection on the view made and has not
+ *   written (`selectionParses`)
  */
 
 /** The cache's file, from the backlog's root. */
@@ -158,7 +159,17 @@ export const OUTLINE = Object.freeze({
 });
 
 /** The parse cache of a new view: nothing read, nothing made. */
-export const keptParses = () => /** @type {Parses} */ ({ fresh: new Map() });
+export const keptParses = () => /** @type {Parses} */ ({ kept: {}, fresh: new Map() });
+
+/**
+ * The parse cache of one selection on a view whose parse cache is `parses`: it shares the view's
+ * rows, so that the view parses a document once, and keeps the rows that the selection makes for
+ * its own write. So a selection that throws writes none, also when another selection on the view
+ * writes.
+ * @param {Parses} parses
+ * @returns {Parses}
+ */
+export const selectionParses = (parses) => ({ kept: parses.kept, fresh: new Map() });
 
 /**
  * Every row of the cache by path, or `null` when the cache cannot be read (`withCache`) or the
@@ -206,14 +217,14 @@ function outlineIn(/** @type {string} */ text) {
 export function parsedDocument(ctx, path, text) {
   const parses = ctx.parses;
   if (parses === undefined) return parseDocument(text);
-  parses.rows ??= readRows(ctx) ?? new Map();
+  const rows = (parses.kept.rows ??= readRows(ctx) ?? new Map());
   const sha = digest(text);
-  const row = parses.rows.get(path);
+  const row = rows.get(path);
   const outline = row?.sha === sha ? outlineIn(row.outline) : null;
   if (outline !== null) return fromOutline(text, outline);
   const parsed = parseDocument(text);
   const made = { sha, outline: JSON.stringify(outlineOf(parsed)) };
-  parses.rows.set(path, made);
+  rows.set(path, made);
   parses.fresh.set(path, made);
   return parsed;
 }

@@ -41,7 +41,7 @@ import * as dependency from './engines/dependency.js';
 import * as rank from './engines/rank.js';
 import { jsonFile, jsonText, parseJson, throwFaults } from './item-json.js';
 import { backlogText, dirListings, itemTypes, keptRead, printedType } from './items.js';
-import { keptParses, writeParses } from './parse-cache.js';
+import { keptParses, selectionParses, writeParses } from './parse-cache.js';
 import { pendingWrite } from './write-queue.js';
 
 /**
@@ -395,9 +395,10 @@ function headCommit(ctx) {
  * On a listing view, `selection` runs on that view with no check: the
  * selection that made the view makes the check.
  *
- * After each run of `selection`, the outlines of the documents that the view parsed go to the parse
- * cache (`writeParses`, S-2172), also on a view that the caller gave. A selection that throws
- * writes none.
+ * After each run of `selection`, the outlines of the documents that the run parsed go to the parse
+ * cache (`writeParses`, S-2172), also on a view that the caller gave. Each run keeps its own
+ * (`selectionParses`), so a selection that throws writes none, also when a call that it makes or
+ * that runs beside it on the view writes.
  * @template {StoreContext} C
  * @template R
  * @param {C} store
@@ -406,8 +407,9 @@ function headCommit(ctx) {
  */
 export async function onListingView(store, selection) {
   const selected = async (/** @type {C} */ view) => {
-    const result = await selection(view);
-    writeParses(view);
+    const own = view.parses === undefined ? view : { ...view, parses: selectionParses(view.parses) };
+    const result = await selection(own);
+    writeParses(own);
     return result;
   };
   if (store.listings !== undefined) return await selected(store);
