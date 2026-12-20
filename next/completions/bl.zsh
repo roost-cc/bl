@@ -4,7 +4,10 @@
 # The candidates come from `bl-complete`, which must be on PATH. zsh shows each one with its
 # description through `_describe`.
 #
-# Install, either way:
+# Install: add this line to ~/.zshrc, after compinit:
+#   eval "$(bl-complete --shell zsh)"
+#
+# Or install this file by hand, either way:
 #   - Link it as `_bl` into a directory on fpath, before compinit runs in ~/.zshrc:
 #       ln -s /path/to/bl/next/completions/bl.zsh ~/.zsh/completions/_bl
 #       fpath=(~/.zsh/completions $fpath)
@@ -21,7 +24,7 @@ _bl_complete() {
 }
 
 # Loaded from fpath, the file is the body of the function `_bl`: complete now.
-# Sourced, it registers `_bl_complete` for bl.
+# Sourced or given to `eval`, it registers `_bl_complete` for bl.
 if [[ $zsh_eval_context[-1] == loadautofunc ]]; then
   _bl_complete "$@"
 else

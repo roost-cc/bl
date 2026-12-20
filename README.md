@@ -32,9 +32,17 @@ the package as `npm-shrinkwrap.json`, and runs `npm install -g` on the result. S
 `bl` is not installed with `npm link`. A link runs the checkout itself, so an edit, a branch
 switch or a merge in the checkout changes the running `bl`.
 
-Shell completions for `bl` are in `next/completions/`: `bl.bash` for bash and `bl.zsh` for zsh.
-The head of each file says how to install it. In the installed copy they are under
-`$(npm root -g)/bl/next/completions/`.
+To install the shell completion of `bl`, add one line to the shell's rc file. For bash, the line
+goes in `~/.bashrc`. For zsh, it goes in `~/.zshrc`, after `compinit`:
+
+```sh
+eval "$(bl-complete --shell bash)"   # ~/.bashrc
+eval "$(bl-complete --shell zsh)"    # ~/.zshrc, after compinit
+```
+
+The scripts are also files, `next/completions/bl.bash` and `next/completions/bl.zsh`. In the
+installed copy they are under `$(npm root -g)/bl/`. The head of each file says how to install it
+by hand.
 
 ## Pick up a newer seed
 
