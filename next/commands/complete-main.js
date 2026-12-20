@@ -32,13 +32,18 @@ export async function main(argv, options) {
   parser.add_argument('--describe', { action: 'store_true', help: 'print word:description pairs' });
   parser.add_argument('--shell', { choices: SHELLS, help: 'print the completion script of this shell' });
   parser.add_argument('words', { nargs: '*', help: 'the words before the cursor, then the current word' });
+  // An option may stand between two words, so the words before `--` are parsed intermixed. The
+  // intermixed parse reads options after `--` too, so the words after it join unparsed.
+  const end = argv.indexOf('--');
+  const [before, after] = end < 0 ? [argv, []] : [argv.slice(0, end), argv.slice(end + 1)];
   let describe, shell, words;
   try {
-    ({ describe, shell, words } = parser.parse_args(argv));
+    ({ describe, shell, words } = parser.parse_intermixed_args(before));
   } catch (error) {
     if (error instanceof ParserExit) return writeExit(error.exit);
     throw error;
   }
+  words = [...words, ...after];
   if (shell !== undefined) {
     process.stdout.write(readFileSync(new URL(`bl.${shell}`, COMPLETIONS), 'utf8'));
     return 0;

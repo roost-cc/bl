@@ -251,6 +251,34 @@ test('bl-complete --shell prints the completion script of the shell, with no bac
   }
 });
 
+test('bl-complete --shell prints the script also when an option stands between two words', async () => {
+  const home = mkTempDir('bl-complete-');
+  for (const shell of ['bash', 'zsh']) {
+    const script = readFileSync(new URL(`../completions/bl.${shell}`, import.meta.url), 'utf8');
+    for (const argv of [
+      ['--shell', shell, 'x', '--describe', 'y'],
+      ['x', '--shell', shell, 'y'],
+      ['x', `--shell=${shell}`, 'y'],
+      ['x', '--shell', shell, '--', 'y'],
+    ]) {
+      const run = await blComplete({ home }, home, argv);
+      assert.deepEqual([run.status, run.stdout, run.stderr], [0, script, ''], argv.join(' '));
+    }
+  }
+});
+
+test('bl-complete reads the words after -- as words, also when they look like its options', async () => {
+  const dirs = minimalBacklog();
+  for (const [argv, stdout] of [
+    [['--', 'list', '--j'], '--json\n'],
+    [['--', '--shell', 'zsh'], ''],
+    [['--', 'list', '--', '--describe'], ''],
+  ]) {
+    const run = await blComplete(dirs, dirs.backlogDir, argv);
+    assert.deepEqual([run.status, run.stdout, run.stderr], [0, stdout, ''], argv.join(' '));
+  }
+});
+
 test('bl-complete says a usage error on stderr and exits 2: --shell with a shell that has no script names the shells', async () => {
   const home = mkTempDir('bl-complete-');
   const fish = await blComplete({ home }, home, ['--shell', 'fish']);
