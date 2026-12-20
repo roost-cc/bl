@@ -10,19 +10,41 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, readFileSync, writeFileSync } from 'fs';
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
+import { shellWord } from '../lib/shell-word.js';
 import { spawnToFiles } from './helpers/spawn-files.js';
 import { mkTempDir } from './helpers/tempdir.js';
 
-const COMPLETIONS = fileURLToPath(new URL('../completions/', import.meta.url));
+/**
+ * @typedef {object} Paths  where the shell lines of a test find node and bl's `next/`
+ * @property {string} node
+ * @property {string} next
+ */
 
-const BL_COMPLETE = fileURLToPath(new URL('../bin/bl-complete', import.meta.url));
+/** @type {Paths} */
+const REAL = { node: process.execPath, next: fileURLToPath(new URL('..', import.meta.url)) };
 
-// `--shell` goes to the real `bl-complete`, so a test can install the script as a user does.
-const STUB = `#!/bin/sh
-[ "$1" = --shell ] && exec '${process.execPath}' '${BL_COMPLETE}' "$@"
+/**
+ * Links to the paths of `REAL` in a new directory whose name has a quote.
+ * @returns {Paths}
+ */
+function quotedPaths() {
+  const dir = join(mkTempDir('bl-completions-'), "it's");
+  mkdirSync(dir);
+  symlinkSync(REAL.node, join(dir, 'node'));
+  symlinkSync(REAL.next, join(dir, 'next'));
+  return { node: join(dir, 'node'), next: join(dir, 'next') };
+}
+
+/**
+ * The stub `bl-complete`. `--shell` goes to the real `bl-complete`, so a test can install the
+ * script as a user does.
+ * @param {Paths} paths
+ */
+const stub = ({ node, next }) => `#!/bin/sh
+[ "$1" = --shell ] && exec ${shellWord(node)} ${shellWord(join(next, 'bin', 'bl-complete'))} "$@"
 for arg in "$@"; do printf '[%s]\\n' "$arg" >> "$STUB_ARGS"; done
 cat "$STUB_OUT"
 `;
@@ -32,12 +54,13 @@ cat "$STUB_OUT"
  * @param {'bash' | 'zsh'} shell
  * @param {string} script
  * @param {string} output  what the stub prints
+ * @param {Paths} [paths]  where the stub finds node and `next/`
  * @returns {Promise<{ args: string[], lines: string[] }>}  the stub's arguments, and the
  *   lines the script printed
  */
-async function runWithStub(shell, script, output) {
+async function runWithStub(shell, script, output, paths = REAL) {
   const dir = mkTempDir('bl-completions-');
-  writeFileSync(join(dir, 'bl-complete'), STUB);
+  writeFileSync(join(dir, 'bl-complete'), stub(paths));
   chmodSync(join(dir, 'bl-complete'), 0o755);
   writeFileSync(join(dir, 'out'), output);
   writeFileSync(join(dir, 'args'), '');
@@ -62,19 +85,20 @@ async function runWithStub(shell, script, output) {
  * @param {string} words  COMP_WORDS as shell words
  * @param {number} cword
  * @param {string} line  COMP_LINE, with no single quote
+ * @param {Paths} [paths]  where the script is
  */
-const bashLine = (words, cword, line) =>
-  `source '${join(COMPLETIONS, 'bl.bash')}'
+const bashLine = (words, cword, line, { next } = REAL) =>
+  `source ${shellWord(join(next, 'completions', 'bl.bash'))}
 COMP_WORDS=(${words}); COMP_CWORD=${cword}; COMP_LINE='${line}'
 _bl_complete
 for c in "\${COMPREPLY[@]}"; do printf '<%s>\\n' "$c"; done
 complete -p bl`;
 
 /** A zsh line with stubs of compdef and _describe that sources the script and completes. */
-const zshLine = (/** @type {string} */ words, /** @type {number} */ current) =>
+const zshLine = (/** @type {string} */ words, /** @type {number} */ current, /** @type {Paths} */ { next } = REAL) =>
   `compdef() { print -r -- "compdef $*" }
 _describe() { print -r -- "describe $1"; for c in "\${(@P)2}"; do print -r -- "<$c>"; done }
-source '${join(COMPLETIONS, 'bl.zsh')}'
+source ${shellWord(join(next, 'completions', 'bl.zsh'))}
 words=(${words}); CURRENT=${current}
 _bl_complete`;
 
@@ -232,3 +256,14 @@ $_comps[bl]`;
     assert.deepEqual(lines, ['bl is completed by _bl_complete', 'describe bl', '<S-1:story one>']);
   },
 );
+
+test('the stub and the source lines give the shell node and next/ as one word each, also when a path has a quote', async () => {
+  const paths = quotedPaths();
+  const bash = await runWithStub('bash', bashLine(`bl list --t`, 2, 'bl list --t', paths), '--type\n', paths);
+  assert.deepEqual(bash.lines, ['<--type>', 'complete -F _bl_complete bl']);
+  const install = await runWithStub('bash', `eval "$(bl-complete --shell bash)"\ncomplete -p bl`, '', paths);
+  assert.deepEqual(install.lines, ['complete -F _bl_complete bl']);
+  if (zshMissing) return;
+  const zsh = await runWithStub('zsh', zshLine(`bl ''`, 2, paths), '', paths);
+  assert.deepEqual(zsh.lines, ['compdef _bl_complete bl', 'describe bl']);
+});
