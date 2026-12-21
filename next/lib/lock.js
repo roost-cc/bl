@@ -73,7 +73,7 @@ export function canonical(path) {
  * @param {string} kind  `session`, `unit` or `report`
  * @param {string} dir
  */
-export function dirLockPath(backlogRoot, kind, dir) {
+function dirLockPath(backlogRoot, kind, dir) {
   const abs = canonical(dir);
   const hash = createHash('sha256').update(abs).digest('hex').slice(0, 12);
   return join(backlogRoot, LOCK_DIR, `${kind}-${basename(abs)}-${hash}.lock`);

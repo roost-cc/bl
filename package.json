@@ -17,9 +17,7 @@
     "bin/",
     "next/",
     "!next/**/*.test.js",
-    "!next/test/",
-    "!next/migrate/",
-    "!next/bin/bl-migrate"
+    "!next/test/"
   ],
   "scripts": {
     "test": "bash test/helpers/run-parallel.sh test 'npm run' test:top test:next",

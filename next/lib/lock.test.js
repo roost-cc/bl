@@ -173,8 +173,8 @@ test('a waiter that polls a held lock writes nothing in the backlog root', async
   writeFileSync(join(dir, '.git', 'info', 'exclude'), '.bl/\n');
   const holder = holdLock(lockPath);
   // A file the waiter writes in the backlog root, even for a moment, is one
-  // that the holder's `git status` (migration-txn.js) lists or its `git clean`
-  // removes under the waiter.
+  // that the holder's `git status` lists or its `git clean` removes under the
+  // waiter.
   const write = fs.writeFileSync;
   const writes = [];
   fs.writeFileSync = (path, ...rest) => {

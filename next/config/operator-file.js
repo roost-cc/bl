@@ -9,14 +9,12 @@
  * never change the file at the same time and both additions stay. The write
  * replaces the file in one step (`atomicWriteFile`), so a failed write keeps
  * the file as it was, and a file that another program (an editor) changed
- * after the read is read again, so its change stays. `bl-migrate` makes the
- * operator's `permissions.yaml` from today's `allowed-tools.local.json` with
- * `createOperatorFile` (F-146 D4).
+ * after the read is read again, so its change stays.
  */
 
-import { existsSync, mkdirSync, readFileSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { basename, join } from 'path';
-import { Document, isMap, parse, parseDocument } from 'yaml';
+import { Document, isMap, parseDocument } from 'yaml';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { LOCK_DIR } from '../lib/lock.js';
 import { withFileLock } from '../lib/lock-wait.js';
@@ -81,33 +79,13 @@ export async function addOperatorEntries(operatorDir, kind, key, names) {
 }
 
 /**
- * Make the operator file of the kind `kind` with `text`, which must hold to
- * the kind's schema as a layer of its own. The file must not exist: a file
- * that exists, also one made meanwhile, stays as it is, and the call fails
- * with EEXIST (`atomicWriteFile`'s `exclusive`). It makes `operatorDir` when
- * it is missing.
- * @param {string} operatorDir
- * @param {string} kind  the name of a kind with an operator file, for example `permissions`
- * @param {string} text  YAML
- * @returns {string} the path of the file
- * @throws {Error} one line per fault of `text`, or the error of a failed write
- */
-export function createOperatorFile(operatorDir, kind, text) {
-  const { path, check } = operatorFile(operatorDir, kind);
-  check(parse(text));
-  mkdirSync(operatorDir, { recursive: true });
-  atomicWriteFile(operatorDir, path, text, { exclusive: true });
-  return path;
-}
-
-/**
  * The operator file of the kind `kind` in `operatorDir`: its name, its path, the error
  * of a list of faults, and `check`, which throws that error when a value does
  * not hold to the kind's schema as a layer of its own.
  * @param {string} operatorDir
  * @param {string} kind
  */
-export function operatorFile(operatorDir, kind) {
+function operatorFile(operatorDir, kind) {
   const found = KINDS.find((k) => k.name === kind && k.operator !== undefined && !k.operator.endsWith('/'));
   if (found === undefined) throw new Error(`no configuration kind with an operator file: ${kind}`);
   const path = join(operatorDir, /** @type {string} */ (found.operator));
