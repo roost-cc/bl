@@ -7,10 +7,9 @@ import assert from 'node:assert/strict';
 import fs, { appendFileSync, existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { DatabaseSync } from 'node:sqlite';
-import { OPS } from '../commands/ops/index.js';
 import { replaceBuiltin } from '../test/helpers/dir-reads.js';
 import { createItems, engineBacklog } from '../test/helpers/engine-backlog.js';
-import { cacheFile, markRow, raiseVersion, withConnection } from '../test/helpers/parse-cache.js';
+import { cacheFile, markRow, raiseVersion, rowsOf, withConnection, writtenRows } from '../test/helpers/parse-cache.js';
 import { signatureEntry } from '../test/helpers/signatures.js';
 import { parseSource } from '../test/helpers/source-ast.js';
 import { commitView } from './commit-view.js';
@@ -42,24 +41,6 @@ const textOf = (ctx, id) => readFileSync(join(ctx.backlogDir, documentOf(ctx, id
 
 /** The records of `ids`, built in one selection on a listing view of `ctx`. */
 const selected = (ctx, ids) => onListingView(ctx, (view) => ids.map(recordReader(view)));
-
-/** Each row of the cache, by path. */
-const rowsOf = (ctx) =>
-  withConnection(ctx, (db) =>
-    Object.fromEntries(
-      db
-        .prepare('SELECT path, sha, outline FROM documents ORDER BY path')
-        .all()
-        .map(({ path, sha, outline }) => [path, { sha, outline }]),
-    ),
-  );
-
-/** `rowsOf` the cache, or none before the first write: the read of the rows makes the file, only a write makes the table. */
-const writtenRows = (ctx) =>
-  existsSync(cacheFile(ctx)) &&
-  withConnection(ctx, (db) => db.prepare("SELECT name FROM sqlite_master WHERE name = 'documents'").get()) !== undefined
-    ? rowsOf(ctx)
-    : {};
 
 /** The row that the cache keeps for `text`. */
 const rowOf = (text) => ({ sha: digest(text), outline: JSON.stringify(outlineOf(parseDocument(text))) });
@@ -238,15 +219,6 @@ test('a selection that throws writes no rows, also when a call that it makes, or
       failing(view, (v) => onListingView(v, (inner) => recordReader(inner)('S-2'))),
     'a call on a commit view that the selection makes, which parses': (view) =>
       failing(view, async (v) => onListingView(await commitView(v), (inner) => recordReader(inner)('S-2'))),
-    'bl next, and the bl list that it runs, in a selection': (view) => failing(view, (v) => OPS.next.run({}, v)),
-    'bl list, which sorts after its selection parsed': (view) =>
-      assert.rejects(
-        OPS.list.run(
-          { all: true, no_gate_check: true, sort: ['item_id == "S-1" ? 0.0 / 0.0 : double(id_number)'] },
-          view,
-        ),
-        { message: /cannot order a number that is NaN/ },
-      ),
     'a call beside it that ends first': async (view) => {
       let go;
       const wait = new Promise((resolve) => (go = resolve));

@@ -1,6 +1,8 @@
-// How often bl parses an item document (S-2172, criteria 1 and 4 to 7): the count of the calls of
-// the Markdown parse (`countParses`), and of the openings of the parse cache's file. The modules
-// that reach `document.js` are imported after `countParses`, so that their parse is counted.
+// The parse cache (`store/parse-cache.js`, S-2172) in the reads of the commands. How often bl
+// parses an item document (criteria 1 and 4 to 7): the count of the calls of the Markdown parse
+// (`countParses`), and of the openings of the parse cache's file. The modules that reach
+// `document.js` are imported after `countParses`, so that their parse is counted. And a command
+// whose selection throws after a selection inside it parsed writes no rows (`bl list`, `bl next`).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs, { appendFileSync, writeFileSync } from 'fs';
@@ -8,19 +10,19 @@ import { join } from 'path';
 import { countParses, parses } from '../test/helpers/counted-parse.js';
 
 countParses();
-const { candidates } = await import('../commands/complete.js');
-const { OPS } = await import('../commands/ops/index.js');
+const { candidates } = await import('./complete.js');
+const { OPS } = await import('./ops/index.js');
 const { replaceBuiltin } = await import('../test/helpers/dir-reads.js');
 const { createItems } = await import('../test/helpers/engine-backlog.js');
-const { cacheFile } = await import('../test/helpers/parse-cache.js');
+const { cacheFile, writtenRows } = await import('../test/helpers/parse-cache.js');
 const { signatureEntry } = await import('../test/helpers/signatures.js');
 const { utopBacklog } = await import('../test/helpers/utop-backlog.js');
-const { documentPath } = await import('./document.js');
-const { listingView, onListingView } = await import('./graphs.js');
-const { existingItem } = await import('./items.js');
-const { LOG } = await import('./jsonl.js');
-const { record, recordReader } = await import('./record.js');
-const { digest, signedText } = await import('./signatures.js');
+const { documentPath } = await import('../store/document.js');
+const { listingView, onListingView } = await import('../store/graphs.js');
+const { existingItem } = await import('../store/items.js');
+const { LOG } = await import('../store/jsonl.js');
+const { record, recordReader } = await import('../store/record.js');
+const { digest, signedText } = await import('../store/signatures.js');
 
 /** A backlog with the stories S-1 and S-2, whose commands complete an item. */
 async function backlog() {
@@ -80,4 +82,30 @@ test('a record on a context that is no listing view parses its document, and doe
   });
   assert.equal(await parsesOf(() => [record(ctx, 'S-1'), recordReader(ctx)('S-1')]), 2);
   assert.equal(opened, 0);
+});
+
+test('a command whose selection throws after a selection inside it parsed writes no rows', async () => {
+  const cases = {
+    'bl next, and the bl list that it runs, in a selection that throws': (view) =>
+      assert.rejects(
+        onListingView(view, async (v) => {
+          await OPS.next.run({}, v);
+          throw new Error('the selection fails');
+        }),
+        { message: 'the selection fails' },
+      ),
+    'bl list, whose sort fails after its selection parsed': (view) =>
+      assert.rejects(
+        OPS.list.run(
+          { all: true, no_gate_check: true, sort: ['item_id == "S-1" ? 0.0 / 0.0 : double(id_number)'] },
+          view,
+        ),
+        { message: /cannot order a number that is NaN/ },
+      ),
+  };
+  for (const [name, run] of Object.entries(cases)) {
+    const ctx = await backlog();
+    assert.ok((await parsesOf(async () => run(await listingView(ctx)))) > 0, `${name}: it parses`);
+    assert.deepEqual(writtenRows(ctx), {}, name);
+  }
 });
