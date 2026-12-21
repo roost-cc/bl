@@ -11,17 +11,23 @@
  * of the item's work unit (F-142 D1). `recordReader` reads each graph file once for all the records it
  * builds.
  *
+ * The title, the sections, the checkboxes and the signatures come from one parse of `index.md`
+ * (`parsedDocument` in `parse-cache.js`, S-2172). On a listing view, that parse comes from the
+ * parse cache when the cache holds the document's text; on any other context, the document is
+ * parsed.
+ *
  * `itemRepos` gives the repos that an item works in, from the `repos`
  * attribute of the item and of its children (F-143 D2).
  */
 
 import { join } from 'path';
-import { DOCUMENT, parseDocument } from './document.js';
+import { documentPath } from './document.js';
 import { readFindings } from './findings.js';
 import { childrenOf, graphValues, workUnit } from './graphs.js';
 import { ATTRIBUTES, STATE, readAttributes, readState } from './item-json.js';
 import { attributesOf, backlogText, existingItem, itemDir } from './items.js';
 import { LOG, USAGE, readJsonl } from './jsonl.js';
+import { parsedDocument } from './parse-cache.js';
 import { signatureFacts } from './signatures.js';
 import USAGE_ENTRY_SCHEMA from './schemas/usage-entry.schema.json' with { type: 'json' };
 
@@ -56,12 +62,6 @@ function present(value, path) {
  */
 export const itemState = (ctx, item) =>
   /** @type {Record<string, any>} */ (present(readState(ctx, item), `${item.path}/${STATE}`));
-
-/**
- * The path of the item's `index.md`: the record's `path`, and the file of its `body`.
- * @param {Item} item
- */
-const documentPath = (item) => `${item.path}/${DOCUMENT}`;
 
 /**
  * The text of the item's `index.md`, which every item directory holds: the record's `body`.
@@ -116,7 +116,7 @@ export function recordReader(ctx) {
   return (id) => {
     const item = existingItem(ctx, id);
     const body = itemBody(ctx, item);
-    const { title, sections } = parseDocument(body);
+    const { title, sections } = parsedDocument(ctx, documentPath(item), body);
     const state = itemState(ctx, item);
     const attributes = /** @type {Record<string, unknown>} */ (
       present(readAttributes(ctx, item), `${item.path}/${ATTRIBUTES}`)
@@ -144,7 +144,7 @@ export function recordReader(ctx) {
       checkboxes: Object.fromEntries(
         sections.map((section) => [section.name, section.checkboxes.map(({ checked, text }) => ({ checked, text }))]),
       ),
-      signatures: signatureFacts(readJsonl(ctx, item, LOG), body),
+      signatures: signatureFacts(readJsonl(ctx, item, LOG), body, sections),
       path: join(ctx.backlogDir, documentPath(item)),
       dir: join(ctx.backlogDir, item.path),
       parents: Object.hasOwn(containment, item.id) ? containment[item.id] : {},

@@ -17,6 +17,7 @@ import { perType } from '../test/helpers/configured-op.js';
 import { createItems } from '../test/helpers/engine-backlog.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
+import { markRow, withConnection } from '../test/helpers/parse-cache.js';
 import { blNextEnv, MOCHA, utopBacklog } from '../test/helpers/utop-backlog.js';
 import { SHELLS } from './complete-main.js';
 import { candidateLine, candidates } from './complete.js';
@@ -320,4 +321,20 @@ registerHooks({
       .map((url) => url.slice(next.length));
     assert.deepEqual(own, ['bin/bl-complete', 'commands/complete-main.js', 'commands/parser.js'], shell);
   }
+});
+
+test("bl-complete takes each item's title through the parse cache: it keeps the outline of each document that it parsed, and does not parse a document whose row the cache holds (S-2172)", async () => {
+  const ctx = await backlog();
+  const titles = () => candidates(['state'], 'S-', ctx).map(({ description }) => description);
+  assert.deepEqual(titles(), ['story 1', 'story 2']);
+  // A row with the SHA-256 of the document's text and another title: the title of a document that was not parsed.
+  withConnection(ctx, (db) =>
+    assert.equal(
+      db.prepare('SELECT count(*) AS n FROM documents').get().n,
+      2,
+      'one row for each candidate, and none for F-1',
+    ),
+  );
+  markRow(ctx, 'S-1', 'from the cache');
+  assert.deepEqual(titles(), ['from the cache', 'story 2']);
 });

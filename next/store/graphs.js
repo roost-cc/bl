@@ -41,6 +41,7 @@ import * as dependency from './engines/dependency.js';
 import * as rank from './engines/rank.js';
 import { jsonFile, jsonText, parseJson, throwFaults } from './item-json.js';
 import { backlogText, dirListings, itemTypes, keptRead, printedType } from './items.js';
+import { endSelection, keptParses, selectionParses } from './parse-cache.js';
 import { pendingWrite } from './write-queue.js';
 
 /**
@@ -334,6 +335,9 @@ function keptGraphTexts(ctx) {
  *   needs it, not of the making of the view (`keptRead`).
  * - A selection takes its view through `onListingView`, which sees a store
  *   write that commits after the view freed the lock.
+ * - It has a parse cache, its `parses` (`parse-cache.js`, S-2172): a record of the view takes
+ *   the parse of an item document from the cache when the cache holds the document's text, and
+ *   `onListingView` puts the outlines that the view made in the cache.
  *
  * A commit view (`commitView` in `commit-view.js`) is a listing view whose reads come from a commit.
  * A listing view of a listing view is that view. Code that lives longer than
@@ -351,7 +355,7 @@ export async function listingView(ctx) {
     // A store write of this process can start while the view waits for the lock: then no read, and one more wait.
     const view = await withLock(ctx.backlogDir, () =>
       pendingWrite(ctx.backlogDir) === undefined
-        ? { ...ctx, listings: dirListings(ctx), graphTexts: keptGraphTexts(ctx) }
+        ? { ...ctx, listings: dirListings(ctx), graphTexts: keptGraphTexts(ctx), parses: keptParses() }
         : null,
     );
     if (view !== null) return view;
@@ -390,6 +394,12 @@ function headCommit(ctx) {
  *
  * On a listing view, `selection` runs on that view with no check: the
  * selection that made the view makes the check.
+ *
+ * After each run of `selection`, the outlines of the documents that the run parsed go to the parse
+ * cache (`endSelection`, S-2172), also on a view that the caller gave. Each run keeps its own
+ * (`selectionParses`). A run inside another selection, on the view that this one got, gives them to
+ * that selection, which writes them when it ends. So a selection that throws writes none, also
+ * when a call that it makes or that runs beside it on the view ends first.
  * @template {StoreContext} C
  * @template R
  * @param {C} store
@@ -397,10 +407,16 @@ function headCommit(ctx) {
  * @returns {Promise<R>}
  */
 export async function onListingView(store, selection) {
-  if (store.listings !== undefined) return await selection(store);
+  const selected = async (/** @type {C} */ view) => {
+    const own = view.parses === undefined ? view : { ...view, parses: selectionParses(view.parses) };
+    const result = await selection(own);
+    endSelection(own);
+    return result;
+  };
+  if (store.listings !== undefined) return await selected(store);
   const head = headCommit(store);
-  const result = await selection(await listingView(store));
-  return head === headCommit(store) ? result : await selection(await listingView(store));
+  const result = await selected(await listingView(store));
+  return head === headCommit(store) ? result : await selected(await listingView(store));
 }
 
 /**

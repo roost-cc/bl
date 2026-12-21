@@ -30,10 +30,12 @@ const WHITE_SPACE = /[ \t\n\v\f\r]/g;
  * the section.
  * @param {string} text  the document's text
  * @param {string} section  the section's name
+ * @param {Array<Omit<import('./document.js').Section, 'nodes'>>} [sections]  the sections of `text`, as
+ *   `parseDocument` or `parsedDocument` gives them; a parse of `text` when not given
  * @returns {string|null}
  */
-export function signedText(text, section) {
-  const found = parseDocument(text).sections.find(({ name }) => name === section);
+export function signedText(text, section, sections = parseDocument(text).sections) {
+  const found = sections.find(({ name }) => name === section);
   if (found === undefined) return null;
   return text.slice(found.heading.start, found.content.end).replace(WHITE_SPACE, '');
 }
@@ -68,10 +70,12 @@ export function newestSignatures(entries) {
  * current. The record's `current` and `signed()` both read it.
  * @param {Entry} entry  a `signature` entry
  * @param {string} text  the document's text
+ * @param {Array<Omit<import('./document.js').Section, 'nodes'>>} [sections]  the sections of `text`, as
+ *   `parseDocument` or `parsedDocument` gives them; a parse of `text` when not given
  * @returns {string|null}
  */
-export function currentText({ section, sha256 }, text) {
-  const signed = signedText(text, section);
+export function currentText({ section, sha256 }, text, sections) {
+  const signed = signedText(text, section, sections);
   return signed !== null && digest(signed) === sha256 ? signed : null;
 }
 
@@ -81,11 +85,13 @@ export function currentText({ section, sha256 }, text) {
  * `current`, true when the signature is current in `text` (`currentText`).
  * @param {Entry[]} entries  the log's entries, in file order
  * @param {string} text  the document's text
+ * @param {Array<Omit<import('./document.js').Section, 'nodes'>>} [sections]  the sections of `text`, as
+ *   `parseDocument` or `parsedDocument` gives them; a parse of `text` when not given
  * @returns {SignatureFact[]}
  */
-export function signatureFacts(entries, text) {
+export function signatureFacts(entries, text, sections) {
   return newestSignatures(entries).map((entry) => {
     const { section, principal, at } = entry;
-    return { section, principal, at, current: currentText(entry, text) !== null };
+    return { section, principal, at, current: currentText(entry, text, sections) !== null };
   });
 }

@@ -7,6 +7,11 @@
  * write's checks and the record all read its result. Every range is a pair of
  * offsets into the text as given, so a write can replace one range and keep
  * every other character.
+ *
+ * The outline of a parse (`outlineOf`) is the part of it that is plain JSON: the title and the
+ * ranges, without the mdast nodes and without the texts. `fromOutline` gives the parse back from
+ * the document's text and its outline. The parse cache (`parse-cache.js`, S-2172) keeps outlines,
+ * so a read over many items parses only the documents whose text changed.
  */
 
 import { fromMarkdown } from 'mdast-util-from-markdown';
@@ -18,6 +23,12 @@ import { gfmTaskListItem } from 'micromark-extension-gfm-task-list-item';
 export const DOCUMENT = 'index.md';
 
 /**
+ * The backlog path of the item's `index.md`: the record's `path`, and the file of its `body`.
+ * @param {import('./items.js').Item} item
+ */
+export const documentPath = (item) => `${item.path}/${DOCUMENT}`;
+
+/**
  * @typedef {{ start: number, end: number }} Range  offsets into the text; `end` is exclusive
  *
  * @typedef {object} Checkbox
@@ -25,6 +36,7 @@ export const DOCUMENT = 'index.md';
  * @property {string} text  the source text of the item's first paragraph, after the `[ ]` or `[x]`
  * @property {number} start  the offset of the `[` of the box
  * @property {number} end    the offset after its `]`
+ * @property {number} textEnd  the offset after the item's first paragraph, where `text` ends
  *
  * @typedef {object} Section
  * @property {string} name     the level-2 heading's text, as `mdast-util-to-string` reads it
@@ -89,6 +101,15 @@ const sourceForms = {
  */
 export const contentText = (content) => content.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
 
+/**
+ * A checkbox's text as `Checkbox.text` holds it: from the box's end to `textEnd`, without its
+ * leading spaces and tabs.
+ *
+ * @param {string} text  the document's text
+ * @param {{ end: number, textEnd: number }} box
+ */
+const checkboxText = (text, { end, textEnd }) => text.slice(end, textEnd).replace(/^[ \t]+/, '');
+
 /** @param {any} node @param {(node: any) => void} visit */
 function walk(node, visit) {
   visit(node);
@@ -120,13 +141,8 @@ export function parseDocument(text) {
       walk(node, (n) => {
         if (n.type !== 'listItem' || typeof n.checked !== 'boolean') return;
         const box = n.checkRange;
-        const paragraphEnd = n.children[0].position.end.offset;
-        checkboxes.push({
-          checked: n.checked,
-          text: text.slice(box.end, paragraphEnd).replace(/^[ \t]+/, ''),
-          start: box.start,
-          end: box.end,
-        });
+        const range = { start: box.start, end: box.end, textEnd: n.children[0].position.end.offset };
+        checkboxes.push({ checked: n.checked, text: checkboxText(text, range), ...range });
       });
     }
     return {
@@ -141,6 +157,47 @@ export function parseDocument(text) {
 
   return { title: titleNode ? toString(titleNode) : null, sections, nodes: top };
 }
+
+/**
+ * @typedef {object} Outline  a parse without its mdast nodes and without the texts that are parts
+ *   of the document's text: plain JSON, which the parse cache keeps (`parse-cache.js`)
+ * @property {string|null} title
+ * @property {Array<{ name: string, heading: Range, content: Range,
+ *   checkboxes: Array<{ checked: boolean, start: number, end: number, textEnd: number }> }>} sections
+ */
+
+/**
+ * The outline of a parsed document.
+ *
+ * @param {Pick<ParsedDocument, 'title' | 'sections'>} parsed
+ * @returns {Outline}
+ */
+export const outlineOf = ({ title, sections }) => ({
+  title,
+  sections: sections.map(({ name, heading, content, checkboxes }) => ({
+    name,
+    heading,
+    content,
+    checkboxes: checkboxes.map(({ checked, start, end, textEnd }) => ({ checked, start, end, textEnd })),
+  })),
+});
+
+/**
+ * The parse of `text` from its outline, without the mdast nodes: the title, and each section with
+ * its `text` and each checkbox with its `text`, as `parseDocument` gives them.
+ *
+ * @param {string} text  the document's text, the one that the outline is of
+ * @param {Outline} outline
+ * @returns {{ title: string|null, sections: Array<Omit<Section, 'nodes'>> }}
+ */
+export const fromOutline = (text, { title, sections }) => ({
+  title,
+  sections: sections.map((section) => ({
+    ...section,
+    text: contentText(text.slice(section.content.start, section.content.end)),
+    checkboxes: section.checkboxes.map((box) => ({ ...box, text: checkboxText(text, box) })),
+  })),
+});
 
 /**
  * @typedef {'no-title'|'unknown-section'|'missing-section'|'duplicate-section'|'section-order'} DocumentRule

@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { checkValue } from '../config/check.js';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
+import { signatureEntry } from '../test/helpers/signatures.js';
 import { itemRepos, record, recordReader } from './record.js';
 import { digest, signedText } from './signatures.js';
 import USAGE_ENTRY_SCHEMA from './schemas/usage-entry.schema.json' with { type: 'json' };
@@ -205,14 +206,7 @@ test("a work unit's findings.json that fails its schema is an error that names i
 
 /** A `signature` entry of `section` by `principal` at `at`, of the signed text `signed`. */
 const signature = (section, principal, at, signed) =>
-  JSON.stringify({
-    at,
-    event: 'signature',
-    section,
-    principal,
-    sha256: digest(signed),
-    sig: '-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQ==\n-----END SSH SIGNATURE-----\n',
-  });
+  JSON.stringify(signatureEntry(section, principal, at, digest(signed)));
 
 test('signatures holds the newer of two signatures of one section by one principal, current until a word changes (F-155 A3)', () => {
   const path = 'stories/S1-in-the-feature';

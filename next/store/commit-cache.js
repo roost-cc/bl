@@ -20,30 +20,15 @@
  *   When that `state.json` is not JSON or has no valid status, `fault` holds
  *   the error that a read of the item gives, as JSON, and `status` is NULL.
  *
- * The schema has a version, in SQLite's `user_version`, and the file is marked
- * as the cache by SQLite's `application_id`. Each transaction checks both
- * before it uses a table (`schemaOf`). A cache of a lower version, also a new
- * file, reads as empty, and the write empties it and gives it this schema. A
- * file that the cache did not make is not the cache, for example another
- * database that a link names: nothing changes it, and the read goes to git.
- * So is a `.bl` or a file that is a link, and a file with a second name (a hard
- * link): `withCache` does not open it. A cache of a higher version is from a
- * newer bl: it is not changed, and the read fails with a message that says how
- * to update bl. A file that SQLite cannot read as a database is removed and
- * built again.
- *
- * No call waits for the file (Decision 7): SQLite's wait for a locked
- * database is off. When another process holds the lock, a read gives `null`
- * and a write does nothing; the caller then reads git. Any other error of
- * SQLite, such as a read-only file or a full disk, and an error of the file
- * system, such as a `.bl` that this user cannot write, does the same: the
- * cache is optional, and a read-only command does not fail because of it.
+ * It is a cache file (`cache-file.js`), which holds the rules for every cache:
+ * its version and mark, links, a file that is not a database, and no wait.
+ * When the cache cannot be used, the read goes to git. A cache of a higher
+ * version fails the read (`newer: 'fail'`).
  */
 
-import { lstatSync, mkdirSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
 import { checkValue } from '../config/check.js';
+import { resetSchema, schemaOf, transaction, withCache } from './cache-file.js';
 // `history.js` imports this module too: its definitions are read only inside the functions here.
 import { COMMIT_ENTRY, COMMIT_ID, COMMITTED_STATE } from './history.js';
 
@@ -94,162 +79,16 @@ const SCHEMA = `
  */
 const TABLES = Object.freeze(['item_commits', 'commits', 'kept']);
 
-/** SQLite's primary result codes that the cache acts on (https://sqlite.org/rescode.html). */
-const CORRUPT = 11;
-const NOTADB = 26;
-
-/** The primary result code of an error of `node:sqlite`, or `null` for any other error. */
-const codeOf = (/** @type {any} */ error) => (error?.code === 'ERR_SQLITE_ERROR' ? error.errcode & 0xff : null);
-
-/**
- * Run `body` in a transaction that `begin` starts, and commit it. An error,
- * also one of the commit, rolls it back and is thrown. When the rollback
- * fails too, the first error is thrown, and the close of `db` rolls back.
- * @template T
- * @param {DatabaseSync} db
- * @param {string} begin
- * @param {() => T} body
- * @returns {T}
- */
-function transaction(db, begin, body) {
-  db.exec(begin);
-  try {
-    const value = body();
-    db.exec('COMMIT');
-    return value;
-  } catch (error) {
-    // SQLite has already rolled back after some errors (https://sqlite.org/lang_transaction.html).
-    afterError(() => db.isTransaction && db.exec('ROLLBACK'));
-    throw error;
-  }
-}
-
-/**
- * Run `cleanup` after an error that the caller throws next: an error of `cleanup` is dropped, so
- * that it does not take the place of the first one, such as the error of a higher schema version
- * (Decision 9), which `withCache` would take for a cache that cannot be used.
- * @param {() => unknown} cleanup
- */
-function afterError(cleanup) {
-  try {
-    cleanup();
-  } catch {
-    // The first error stands.
-  }
-}
-
-/** The value of SQLite's pragma `name` in `db`, a number. */
-const pragmaOf = (/** @type {DatabaseSync} */ db, /** @type {string} */ name) =>
-  /** @type {Record<string, number>} */ (db.prepare(`PRAGMA ${name}`).get())[name];
-
-/**
- * Open the cache of `ctx`, as it is: `schemaOf` checks it inside each transaction. `null` when
- * `.bl` or the file is a link, or the file has another name: such a file may be another's, and
- * neither a write nor the removal of a file that is not a database may change it.
- * @param {StoreContext} ctx
- * @returns {DatabaseSync | null}
- */
-function openCache(ctx) {
-  const file = join(ctx.backlogDir, CACHE_FILE);
-  mkdirSync(dirname(file), { recursive: true });
-  const stat = lstatSync(file, { throwIfNoEntry: false });
-  if (!lstatSync(dirname(file)).isDirectory() || (stat !== undefined && (!stat.isFile() || stat.nlink > 1))) {
-    return null;
-  }
-  return new DatabaseSync(file);
-}
-
-/**
- * The state of the schema of `db`, read inside the transaction that uses it,
- * so that no other process changes it between the check and the use:
- * `current` for this version; `lower` for a lower version; `foreign` for a
- * file that the cache did not make, such as another database that a link
- * names: it is not the cache, and nothing changes it. The cache made a file
- * that has its `APPLICATION_ID`; a new file, with no table and no version;
- * and a file of a version up to `UNMARKED`, before the mark, that holds no
- * table but the cache's own (`TABLES`). A higher version is an error, and the
- * file stays as it is (Decision 9).
- * @param {DatabaseSync} db
- * @returns {'current' | 'lower' | 'foreign'}
- */
-function schemaOf(db) {
-  const version = pragmaOf(db, 'user_version');
-  // SQLite's own tables, such as `sqlite_sequence`, start with `sqlite_` (https://sqlite.org/fileformat2.html).
-  const names = db
-    .prepare("SELECT tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")
-    .all()
-    .map(({ tbl_name }) => /** @type {string} */ (tbl_name));
-  const ours =
-    pragmaOf(db, 'application_id') === APPLICATION_ID ||
-    (version === 0 && names.length === 0) ||
-    (version >= 1 && version <= UNMARKED && names.every((name) => TABLES.includes(name)));
-  if (!ours) return 'foreign';
-  if (version > VERSION) {
-    throw new Error(
-      `${CACHE_FILE} has schema version ${version}, and this bl reads version ${VERSION}.\n` +
-        'A newer bl wrote it. Update bl: run `npm run reinstall` in the bl checkout.',
-    );
-  }
-  return version === VERSION ? 'current' : 'lower';
-}
-
-/**
- * Give the cache `db` of a lower version this schema, empty: drop each table of `TABLES`, make
- * `SCHEMA`, and set the version and the mark. Inside a write transaction.
- * @param {DatabaseSync} db
- */
-function resetSchema(db) {
-  for (const name of TABLES) db.exec(`DROP TABLE IF EXISTS ${name}`);
-  db.exec(SCHEMA);
-  db.exec(`PRAGMA user_version = ${VERSION}; PRAGMA application_id = ${APPLICATION_ID};`);
-}
-
-/**
- * Run `use` on the open cache of `ctx`, and close it. It gives `null` when
- * another process holds the file's lock, and for any other error of SQLite,
- * such as a file that is read-only, a full disk or a file that this user
- * cannot open, and for an error of the file system, such as a backlog where
- * this user cannot make `.bl`. It gives `null` for a file that `openCache` does
- * not open, which may be another's. A file that is not a database is removed, with
- * its journal, and `use` runs on a new one (Decisions 8 and 12). A cache of a higher
- * schema version is the one error that it throws (Decision 9).
- * @template T
- * @param {StoreContext} ctx
- * @param {(db: DatabaseSync) => T} use
- * @returns {T | null}
- */
-function withCache(ctx, use) {
-  const once = () => {
-    const db = openCache(ctx);
-    if (db === null) return null;
-    let value;
-    try {
-      value = use(db);
-    } catch (error) {
-      afterError(() => db.close());
-      throw error;
-    }
-    db.close();
-    return value;
-  };
-  try {
-    try {
-      return once();
-    } catch (error) {
-      if (codeOf(error) !== NOTADB && codeOf(error) !== CORRUPT) throw error;
-      const file = join(ctx.backlogDir, CACHE_FILE);
-      rmSync(file, { force: true });
-      rmSync(`${file}-journal`, { force: true });
-      return once();
-    }
-  } catch (error) {
-    // The cache is optional: a locked, read-only, full or unopenable file leaves the read to git, and
-    // so does an error of the file system (a Node system error has `syscall`) in making `.bl` or in
-    // removing a file that is not a database.
-    if (codeOf(error) !== null || /** @type {any} */ (error)?.syscall !== undefined) return null;
-    throw error;
-  }
-}
+/** The commit cache as a cache file (`cache-file.js`). */
+const CACHE = Object.freeze({
+  file: CACHE_FILE,
+  version: VERSION,
+  applicationId: APPLICATION_ID,
+  unmarked: UNMARKED,
+  tables: TABLES,
+  schema: SCHEMA,
+  newer: 'fail',
+});
 
 /** `text` as JSON, or `null` for none. */
 const jsonOrNull = (/** @type {string | undefined} */ text) => (text === undefined ? null : JSON.stringify(text));
@@ -259,7 +98,7 @@ const jsonOrNull = (/** @type {string | undefined} */ text) => (text === undefin
  * number of rows than one or with a text that is not a commit's id (`COMMIT_ID`), such as `HEAD`,
  * holds no commit either: it never reaches git, and the next write builds the cache again.
  */
-const keptOf = (/** @type {DatabaseSync} */ db) => {
+const keptOf = (/** @type {import('node:sqlite').DatabaseSync} */ db) => {
   const rows = db.prepare('SELECT sha FROM kept').all();
   const sha = rows.length === 1 ? rows[0].sha : null;
   return typeof sha === 'string' && COMMIT_ID.test(sha) ? sha : null;
@@ -279,9 +118,9 @@ const keptOf = (/** @type {DatabaseSync} */ db) => {
  * @returns {{ kept: string | null, commits: Map<string, Commit[]> | null } | null}
  */
 export function readCache(ctx, paths) {
-  return withCache(ctx, (db) =>
+  return withCache(CACHE, ctx, (db) =>
     transaction(db, 'BEGIN', () => {
-      const schema = schemaOf(db);
+      const schema = schemaOf(CACHE, db);
       if (schema === 'foreign') return null;
       // A cache of a lower version is empty: the write gives it this schema.
       if (schema === 'lower') return { kept: null, commits: new Map(paths.map((path) => [path, []])) };
@@ -348,13 +187,13 @@ function commitOf(entry, status, fault) {
  * @param {Fresh[]} fresh  oldest first
  */
 export function writeCache(ctx, was, base, head, fresh) {
-  withCache(ctx, (db) =>
+  withCache(CACHE, ctx, (db) =>
     transaction(db, 'BEGIN IMMEDIATE', () => {
-      const schema = schemaOf(db);
+      const schema = schemaOf(CACHE, db);
       if (schema === 'foreign') return;
       // `readCache` gives a cache of a lower version as empty: a `was` of another cache is stale.
       if ((schema === 'lower' ? null : keptOf(db)) !== was) return;
-      if (schema === 'lower') resetSchema(db);
+      if (schema === 'lower') resetSchema(CACHE, db);
       if (base === null) db.exec('DELETE FROM item_commits; DELETE FROM commits;');
       db.exec('DELETE FROM kept');
       const commit = db.prepare('INSERT INTO commits (entry) VALUES (?)');

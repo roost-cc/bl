@@ -5,14 +5,16 @@
  * `complete-main.js` parses the call. `candidates` walks the argument declarations (D-424) over
  * the words before the cursor, as `dispatch` builds its parser from them, and gives the
  * candidates at the cursor: the commands, the options, the `choices`, the actions of an op, and
- * the item ids of an argument with `complete: 'item'`. `complete` starts as `bl-next` does
- * (`start.js`) and prints them, one per line, or as `word:description` pairs in zsh's
- * `_describe` form. On any error it prints nothing and exits 1, because a message on the
- * terminal would break the line being typed.
+ * the item ids of an argument with `complete: 'item'`. An item's description is its title, which
+ * comes through the parse cache (`parse-cache.js`, S-2172): a document whose text the cache holds
+ * is not parsed. `complete` starts as `bl-next` does (`start.js`) and prints them, one per line,
+ * or as `word:description` pairs in zsh's `_describe` form. On any error it prints nothing and
+ * exits 1, because a message on the terminal would break the line being typed.
  */
 
-import { DOCUMENT, parseDocument } from '../store/document.js';
+import { documentPath } from '../store/document.js';
 import { backlogText, listItems } from '../store/items.js';
+import { keptParses, parsedDocument, writeParses } from '../store/parse-cache.js';
 import { COMMAND_ARGS } from './args.js';
 import { commandsOf, opOf } from './dispatch.js';
 import { OPS } from './ops/index.js';
@@ -74,18 +76,22 @@ const positionalsOf = (/** @type {Declarations} */ declarations) =>
 
 /**
  * Every item id, closed items too, in `listItems` order, that starts with `prefix`, each
- * described by its title.
+ * described by its title. The titles come through a parse cache of the call's own
+ * (`parsedDocument`), and the call puts the outlines that it made in the cache (`writeParses`).
  * @param {import('../store/items.js').StoreContext} ctx
  * @param {string} prefix
  * @returns {Candidate[]}
  */
 function itemCandidates(ctx, prefix) {
-  return listItems(ctx)
+  const view = { ...ctx, parses: keptParses() };
+  const candidates = listItems(view)
     .filter(({ id }) => id.startsWith(prefix))
-    .map((item) => ({
-      word: item.id,
-      description: parseDocument(backlogText(ctx, `${item.path}/${DOCUMENT}`) ?? '').title ?? '',
-    }));
+    .map((item) => {
+      const path = documentPath(item);
+      return { word: item.id, description: parsedDocument(view, path, backlogText(view, path) ?? '').title ?? '' };
+    });
+  writeParses(view);
+  return candidates;
 }
 
 /** The candidates of `list` whose word starts with `prefix`. */

@@ -30,6 +30,7 @@ const EXCEPTIONS = new Map([
   ['store/write.js run', "a different function named run: AsyncLocalStorage's run, inside a then callback"],
   ['lib/command-history.js run', "a different function named run: AsyncLocalStorage's run, which returns fn's value"],
   ['store/commit-cache.js run', "a different function named run: the synchronous run of node:sqlite's StatementSync"],
+  ['store/parse-cache.js run', "a different function named run: the synchronous run of node:sqlite's StatementSync"],
   // bindConditions' evaluate is async, because has_capacity() calls an adapter (F-141 D7).
   ['commands/table.js evaluate', "a different function named evaluate: view-cel.js's sync evaluate of a view"],
   ['config/cel.js evaluate', "the self-test's bindCel evaluate, whose stub handlers are all sync"],
