@@ -27,7 +27,6 @@ import {
   git,
   gitOut,
   gitTry,
-  runBl,
   runChild,
   runCommandLine,
   runLongChild,
@@ -50,7 +49,7 @@ const SIGNAL_EXIT = fileURLToPath(new URL('./signal-exit.js', import.meta.url));
  */
 function runScript(body, { env = process.env, listen = true } = {}) {
   const script = [
-    `import { git, gitOut, raiseAfter, runBl, runChild, runCommandLine, runLongChild } from ${JSON.stringify(CHILD)};`,
+    `import { git, gitOut, raiseAfter, runChild, runCommandLine, runLongChild } from ${JSON.stringify(CHILD)};`,
     `import { exitOnSignal } from ${JSON.stringify(SIGNAL_EXIT)};`,
     listen ? 'exitOnSignal();' : '',
     `process.on('exit', (code) => process.stderr.write('exit listener ' + code + '\\n'));`,
@@ -321,21 +320,11 @@ test('runCommandLine runs the line through a shell', () => {
   assert.equal(r.stdout, 'a\nb\n');
 });
 
-test('runBl runs a bl entry under this Node with its arguments', () => {
-  const dir = mkTempDir('bl-child-bl-');
-  const entry = join(dir, 'bl.js');
-  writeFileSync(entry, `process.stdout.write(process.argv.slice(2).join(','));\n`);
-  const r = runBl(entry, ['sync', '--commit'], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, 'sync,--commit');
-});
-
-test('runChild, runBl and git run no shell, whatever opts.shell says', () => {
+test('runChild and git run no shell, whatever opts.shell says', () => {
   const dir = mkTempDir('bl-child-noshell-');
   for (const shell of [undefined, false, true, '/bin/sh']) {
     const rows = [
       ['runChild', runChild('nonexistent; printf SHELL', [], { shell, encoding: 'utf8' })],
-      ['runBl', runBl('nonexistent; printf SHELL', [], { shell, encoding: 'utf8' })],
       ['git', git(dir, ['--version; printf SHELL'], { shell })],
     ];
     for (const [name, r] of rows) {
@@ -387,7 +376,7 @@ test('git raises the SIGTERM that ends it: bl exits 143', () => {
   assertRaised(r, 143, 'git status --short', 'SIGTERM');
 });
 
-// (d) runCommandLine and runBl read exit 130 and 143 as SIGINT and SIGTERM.
+// (d) runCommandLine reads exit 130 and 143 as SIGINT and SIGTERM.
 test('runCommandLine reads exit 130 as SIGINT: bl exits 130', () => {
   assertRaised(runScript(`runCommandLine('exit 130');`), 130, 'exit 130', 'SIGINT');
 });
@@ -402,18 +391,7 @@ test('runCommandLine returns any other exit to the caller', () => {
   assert.equal(r.stdout, '131\nafter\n');
 });
 
-test('runBl reads a bl child exit 143 as SIGTERM: bl exits 143', () => {
-  const dir = mkTempDir('bl-child-bl-');
-  const entry = join(dir, 'bl.js');
-  writeFileSync(entry, 'process.exit(143);\n');
-  const r = runScript(`runBl(${JSON.stringify(entry)}, ['sync']);`);
-  assertRaised(r, 143, `${process.execPath} ${entry} sync`, 'SIGTERM');
-});
-
 test('the D2 line is one line when the child name holds a control character', () => {
-  const blDir = mkTempDir('bl-child-bl-');
-  const entry = join(blDir, 'bl.js');
-  writeFileSync(entry, 'process.exit(130);\n');
   const { dir } = killingGit('INT');
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
   const rows = [
@@ -424,7 +402,6 @@ test('the D2 line is one line when the child name holds a control character', ()
       `runChild('sh', ['-c', 'kill -INT $$', 'a\\u007fb\\u0085c\\u009bd\\u2028e\\u2029f']);`,
       'sh -c kill -INT $$ a\\u007fb\\u0085c\\u009bd\\u2028e\\u2029f',
     ],
-    ['runBl', `runBl(${JSON.stringify(entry)}, ['a\\nb']);`, `${process.execPath} ${entry} a\\nb`],
     ['git', `git(process.cwd(), ['log', '--grep=a\\nb\\u001b']);`, 'git log --grep=a\\nb\\u001b'],
   ];
   for (const [name, body, child] of rows) {
@@ -520,15 +497,11 @@ test('a D2 line that cannot be written still raises or keeps the interrupt, and 
     `  return write(s, ...a);`,
     `};`,
   ].join('\n');
-  const blDir = mkTempDir('bl-child-bl-');
-  const entry = join(blDir, 'bl.js');
-  writeFileSync(entry, 'process.exit(143);\n');
   const { dir } = killingGit('TERM');
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
   const rows = [
     ['runChild', `runChild('sh', ['-c', 'kill -TERM $$']);`],
     ['runCommandLine', `runCommandLine('exit 143');`],
-    ['runBl', `runBl(${JSON.stringify(entry)}, ['sync']);`],
     ['git', `git(process.cwd(), ['status']);`],
     ['a kept interrupt', `raiseAfter(() => runChild('sh', ['-c', 'kill -TERM $$']));`],
     [
@@ -790,13 +763,9 @@ test('exitStatus: 127 on a launch error, 128 + n on a signal, else the status', 
 
 test('each entry point records its child, with its argv, cwd and kept output; a command line is sh -c <line>', async () => {
   const dir = mkTempDir('bl-child-rec-');
-  // A `bl` entry that does nothing.
-  const bl = join(dir, 'bl.js');
-  writeFileSync(bl, '');
   const { result, lines } = await recording(async () => [
     runChild('sh', ['-c', 'echo out; echo err >&2'], { encoding: 'utf8', cwd: dir }),
     runCommandLine('echo line; exit 3', { encoding: 'utf8' }),
-    runBl(bl, ['a', 'b'], { encoding: 'utf8' }),
     await runLongChild('sh', ['-c', 'echo long'], { encoding: 'utf8' }),
   ]);
   // The callers still get the output.
@@ -805,7 +774,6 @@ test('each entry point records its child, with its argv, cwd and kept output; a 
     [
       [0, 'out\n'],
       [3, 'line\n'],
-      [0, ''],
       [0, 'long\n'],
     ],
   );
@@ -814,7 +782,6 @@ test('each entry point records its child, with its argv, cwd and kept output; a 
     [
       [['sh', '-c', 'echo out; echo err >&2'], dir, 0, null],
       [['sh', '-c', 'echo line; exit 3'], process.cwd(), 3, null],
-      [[process.execPath, bl, 'a', 'b'], process.cwd(), 0, null],
       [['sh', '-c', 'echo long'], process.cwd(), 0, null],
     ],
   );
@@ -841,14 +808,13 @@ test('record: false records nothing at any entry point, and the option never rea
   const { result, lines } = await recording(async () => [
     runChild('sh', ['-c', 'echo a'], { encoding: 'utf8', record: false }),
     runCommandLine('echo b', { encoding: 'utf8', record: false }),
-    runBl(BL_PATH, ['--version'], { encoding: 'utf8', record: false }).status !== null,
     (await runLongChild('sh', ['-c', 'echo c'], { encoding: 'utf8', record: false })).stdout,
     git(mkTempDir('bl-child-rec-git-'), ['init', '-q'], { record: false }).status,
   ]);
-  assert.equal(result[4], 0);
+  assert.equal(result[3], 0);
   assert.equal(result[0].stdout, 'a\n');
   assert.equal(result[1].stdout, 'b\n');
-  assert.equal(result[3], 'c\n');
+  assert.equal(result[2], 'c\n');
   assert.deepEqual(lines, []);
 });
 

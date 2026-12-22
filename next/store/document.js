@@ -51,7 +51,6 @@ export const documentPath = (item) => `${item.path}/${DOCUMENT}`;
  * @typedef {object} ParsedDocument
  * @property {string|null} title
  * @property {Section[]} sections
- * @property {any[]} nodes  the document's top-level mdast nodes, in file order
  */
 
 /**
@@ -155,7 +154,7 @@ export function parseDocument(text) {
     };
   });
 
-  return { title: titleNode ? toString(titleNode) : null, sections, nodes: top };
+  return { title: titleNode ? toString(titleNode) : null, sections };
 }
 
 /**

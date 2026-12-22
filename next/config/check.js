@@ -99,8 +99,7 @@ const STAGE_NAMES = Object.keys(BACKLOG_SCHEMA.$defs.Stages.properties);
 
 /**
  * The repo stages: each named stage of the schema under `repo.`, which every
- * repo resolves (F-205 D3). It lives here, not in `steps/stage.js`, so that
- * the migration (`migrate/`), which may not import the steps, reads it too.
+ * repo resolves (F-205 D3).
  */
 export const REPO_STAGES = Object.freeze(STAGE_NAMES.filter((stage) => stage.startsWith('repo.')));
 

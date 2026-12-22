@@ -23,8 +23,7 @@ export const LAYERS = Object.freeze({
   steps: Object.freeze(['store', 'adapters', 'config', 'lib']),
   engine: Object.freeze(['steps', 'store', 'config', 'lib']),
   commands: Object.freeze(['engine', 'store', 'config', 'lib']),
-  migrate: Object.freeze(['store', 'config', 'lib']),
-  bin: Object.freeze(['commands', 'migrate']),
+  bin: Object.freeze(['commands']),
   test: null,
 });
 

@@ -31,9 +31,8 @@
  * the detached push, `bl-push` (`startPush`, F-227 L3), and do not wait for it.
  * `bl-push` and `bl sync` push through `pushIfAhead`, under the push lock
  * (`PUSH_LOCK_FILE`, F-227 A1), so one clone runs one backlog push at a time.
- * `bl-migrate` pushes through `pushBacklog` and waits for it. The `sync` op
- * and the flow runner pull. No other module runs `git push` or `git rebase` in
- * the backlog. The lock order is the item lock, then the push lock, then the
+ * The `sync` op and the flow runner pull. No other module runs `git push` or
+ * `git rebase` in the backlog. The lock order is the item lock, then the push lock, then the
  * backlog lock, then the main sync lock: a process never takes the push lock
  * while it holds the backlog lock or the main sync lock.
  */

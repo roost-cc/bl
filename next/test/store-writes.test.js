@@ -8,10 +8,7 @@
 // and not backlog data; commands/seed-files.js (F-193, "`bl-init`"; F-226,
 // contract 5) copies a seed pattern into a directory that is not a backlog yet,
 // or one whose configuration may not load, with no configuration to start a
-// store write on; migrate/txn.js (F-146 D1) is the one-off migration's
-// transaction, which writes a backlog that is in neither the old nor the new
-// format until its last step, so the store write's checks cannot run on it, and
-// F-223 deletes it after the real run. An import counts in every form the layer rule reads
+// store write on. An import counts in every form the layer rule reads
 // (`fileImports`), and a symlink counts as the file it points to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -32,7 +29,6 @@ const ALLOWED = [
   join('config', 'operator-file.js'),
   join('commands', 'ops', 'report.js'),
   join('commands', 'seed-files.js'),
-  join('migrate', 'txn.js'),
 ];
 
 /**

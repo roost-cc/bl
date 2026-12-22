@@ -290,19 +290,6 @@ export function assertHeld(path, lockName, context) {
 }
 
 /**
- * Who else holds the lock on `path`: null when it is free, missing, or held
- * by this process (`holds`); else the PID in the file, or 'unknown'. A
- * foreign holder whose file names this process still counts as another
- * holder. Every check that excludes this process's own lock uses this.
- *
- * @param {string} path
- * @returns {number | 'unknown' | null}
- */
-export function otherHolder(path) {
-  return holds(path) ? null : holderOf(path);
-}
-
-/**
  * Register a descriptor this process inherited from its parent (D5) as its
  * handle for `path`, when `fd` is open on that file (the same device and
  * inode) and holds its lock. Else return null and register nothing. A

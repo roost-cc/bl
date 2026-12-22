@@ -1,15 +1,12 @@
 /**
  * child.js — the one module that runs a child of `bl` (F-114 D1).
  *
- * Four entry points start a synchronous child, each through `spawnSyncFiles`
+ * Three entry points start a synchronous child, each through `spawnSyncFiles`
  * (`child-stdio.js`, F-70 D1), and return the `spawnSync` result shape:
  *
  * - `runChild(command, args, opts)`: an argv command, no shell.
  * - `runCommandLine(line, opts)`: a command line from configuration (a plugin,
  *   a test gate, a forge operation), through a shell for its shell syntax.
- * - `runBl(entry, args, opts)`: a `bl` child, `process.execPath entry …args`,
- *   no shell. `entry` is the `bl` entry point to run (the just-merged one of
- *   the bl checkout, or this process's own, `BL_PATH`).
  * - `git(cwd, args, opts)`: `runChild('git', args)` in `cwd`, with
  *   `encoding: 'utf8'` and stdio `['ignore', 'pipe', 'pipe']` unless `opts`
  *   says otherwise. It sets `cwd`, not `git -C`, so the argv stays what the
@@ -18,7 +15,7 @@
  *   repository stops where bl's walk for a backlog stops. When `cwd` is given,
  *   it drops the git repository variables that `bl` inherited (F-221 D2).
  *
- * The fifth entry point, `runLongChild(command, args, opts)`, starts a long
+ * The fourth entry point, `runLongChild(command, args, opts)`, starts a long
  * child (a headless agent session, a test-gate command: F-128 D3). It runs
  * an argv with no shell through `spawnFiles`, the asynchronous counterpart of
  * `spawnSyncFiles`, and resolves to the same result shape. It never raises an
@@ -36,11 +33,10 @@
  * (F-124 D2): it returns the trimmed stdout, and throws `describeExit`'s
  * message when the child failed. `gitTry(cwd, args)` is `git()` for a git
  * command whose failure is an outcome: its exit status, stdout and stderr
- * (F-183). `BL_PATH` is this `bl`'s own entry point,
- * `next/bin/bl-next` (F-124 D5, F-135 D2), the `entry` for a `runBl` of this
- * `bl`. `BL_CHILD_PATH` is `next/bin/bl-child`, which `run_children` starts
- * for each child (F-184 D1). `BL_PUSH_PATH` is `next/bin/bl-push`, the
- * detached push of the backlog (F-227 D4).
+ * (F-183). `BL_PATH` is this `bl`'s own entry point, `next/bin/bl-next`
+ * (F-124 D5, F-135 D2). `BL_CHILD_PATH` is `next/bin/bl-child`, which
+ * `run_children` starts for each child (F-184 D1). `BL_PUSH_PATH` is
+ * `next/bin/bl-push`, the detached push of the backlog (F-227 D4).
  *
  * `startDetached(command, args, cwd)` starts a detached child, which `bl`
  * does not wait for and does not end (F-227 D4). `startPush` starts `bl-push`
@@ -51,9 +47,9 @@
  * `bl: <child> was ended by <signal>` on stderr and raises the signal
  * (`raiseSignal`): the `exit` listeners run and `bl` exits 130 or 143. If a
  * listener lets the process go on, the module exits 130 or 143 itself. The
- * caller never sees the result. `runCommandLine` and `runBl` read exit 130 as
- * SIGINT and exit 143 as SIGTERM too: a shell turns a signal that ends its
- * child into 128 + n, and a `bl` child exits 130 or 143 on its own interrupt.
+ * caller never sees the result. `runCommandLine` reads exit 130 as SIGINT and
+ * exit 143 as SIGTERM too: a shell turns a signal that ends its child into
+ * 128 + n.
  * A child that Node itself killed (`ETIMEDOUT` past `timeout`, `r.error` set)
  * is a failed child, not an interrupt (`interruptOf`). While `bl` exits, an
  * interrupt that ends a child of an `exit` listener is printed, not raised:
@@ -247,20 +243,6 @@ export function runCommandLine(line, opts = {}) {
     spawnSyncFiles(line, { ...rest, shell: true, keep }),
   );
   return settle(r, line, { codes: true });
-}
-
-/**
- * Run the `bl` program `entry` with `args`, as `process.execPath entry …args`.
- * @param {string} entry  the path of a `bl` entry point
- * @param {readonly string[]} [args]
- * @param {ChildOptions} [opts]
- * @returns {ChildResult}
- */
-export function runBl(entry, args = [], opts = {}) {
-  const argv = [entry, ...args];
-  return settle(spawnArgv(process.execPath, argv, opts), [process.execPath, ...argv].join(' '), {
-    codes: true,
-  });
 }
 
 /**
