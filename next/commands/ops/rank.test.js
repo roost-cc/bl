@@ -1,5 +1,5 @@
 /**
- * The rank op (F-171 D2, Decision A2): one store write per move, one commit of the rank graph
+ * The rank op (F-171 D2, Decision A2): one store write per call, one commit of the rank graph
  * file, which the store write pushes (F-153 Decision A1).
  */
 import { test } from 'node:test';
@@ -34,11 +34,18 @@ async function backlog(withRank = true) {
   return { ctx, origin };
 }
 
-/** Run `bl-next rank <argv>` through `dispatch`, and give its record. */
-const rank = async (/** @type {any} */ ctx, /** @type {string[]} */ ...argv) =>
-  /** @type {any} */ (
+/** Run `bl-next rank <argv>` through `dispatch`, and give its records, one for each id. */
+const ranks = async (/** @type {any} */ ctx, /** @type {string[]} */ ...argv) =>
+  /** @type {any[]} */ (
     /** @type {import('../dispatch.js').Run} */ (await dispatch(['rank', ...argv], { ...ctx, ops: OPS })).result
   );
+
+/** Run `bl-next rank <argv>` with one id, and give its one record. */
+const rank = async (/** @type {any} */ ctx, /** @type {string[]} */ ...argv) => {
+  const records = await ranks(ctx, ...argv);
+  assert.equal(records.length, 1);
+  return records[0];
+};
 
 const head = (/** @type {any} */ ctx) => git(ctx.backlogDir, 'rev-parse', 'HEAD');
 const chainOf = (/** @type {any} */ ctx) =>
@@ -73,6 +80,51 @@ test('bl-next rank --top, --bottom, --after and --remove move the unit, and the 
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), 'S-1: rank --top (bl rank)');
 });
 
+for (const [ids, place, chain, places] of /** @type {const} */ ([
+  [['F-3', 'S-1', 'F-1'], ['--top'], ['F-3', 'S-1', 'F-1', 'F-2'], [1, 2, 3]],
+  [['F-2', 'S-1', 'F-1'], ['--bottom'], ['F-3', 'F-2', 'S-1', 'F-1'], [2, 3, 4]],
+  [
+    ['F-3', 'S-1', 'F-2'],
+    ['--before', 'F-1'],
+    ['F-3', 'S-1', 'F-2', 'F-1'],
+    [1, 2, 3],
+  ],
+  [
+    ['F-3', 'S-1', 'F-2'],
+    ['--after', 'F-1'],
+    ['F-1', 'F-3', 'S-1', 'F-2'],
+    [2, 3, 4],
+  ],
+  [['F-1', 'F-3'], ['--remove'], ['F-2'], [null, null]],
+])) {
+  test(`bl-next rank ${ids.join(' ')} ${place.join(' ')} moves the units together, in the order given, in one commit of the rank graph file`, async () => {
+    const { ctx, origin } = await backlog();
+    const base = head(ctx);
+    const records = await ranks(ctx, ...ids, ...place);
+    assert.deepEqual(
+      records,
+      ids.map((id, i) => ({ item_id: id, rank: places[i] })),
+    );
+    for (const record of records) assert.deepEqual(checkValue(OPS.rank.schema, record), []);
+    assert.deepEqual(chainOf(ctx), chain);
+    assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
+    assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), `${ids.join(', ')}: rank ${place[0]} (bl rank)`);
+    const path = /** @type {any} */ (graphOfEngine(ctx, 'rank')).path;
+    assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n'), [path]);
+    await pushedToOrigin(ctx.backlogDir);
+    assert.equal(git(origin, 'rev-parse', 'main'), head(ctx));
+  });
+}
+
+test('bl-next rank takes the ids after the option and its value too', async () => {
+  const { ctx } = await backlog();
+  assert.deepEqual(await ranks(ctx, '--after', 'F-1', 'F-3', 'S-1'), [
+    { item_id: 'F-3', rank: 2 },
+    { item_id: 'S-1', rank: 3 },
+  ]);
+  assert.deepEqual(chainOf(ctx), ['F-1', 'F-3', 'S-1', 'F-2']);
+});
+
 const FIVE = /^give exactly one of --top, --bottom, --before, --after, --remove$/;
 
 for (const [what, argv, message] of /** @type {const} */ ([
@@ -83,6 +135,18 @@ for (const [what, argv, message] of /** @type {const} */ ([
   ['an anchor equal to the id', ['F-1', '--after', 'F-1'], /^F-1 cannot be ranked before or after itself$/],
   ['an anchor that the chain does not hold', ['F-1', '--before', 'S-1'], /^S-1 is not in the rank chain/],
   ['a remove of a unit that the chain does not hold', ['S-1', '--remove'], /^S-1 is not in the rank chain/],
+  ['an unknown id among several', ['F-1', 'F-9', '--top'], /^there is no item F-9 in the backlog$/],
+  ['an id given twice', ['F-1', 'F-2', 'f-1', '--top'], /^F-1 is given twice$/],
+  [
+    'an anchor that is one of several ids',
+    ['F-2', 'F-1', '--after', 'F-1'],
+    /^F-1 cannot be ranked before or after itself$/,
+  ],
+  [
+    'a remove of several units, one of which the chain does not hold',
+    ['F-1', 'S-1', '--remove'],
+    /^S-1 is not in the rank chain, so it cannot be removed$/,
+  ],
 ])) {
   test(`bl-next rank refuses ${what}, and commits nothing`, async () => {
     const { ctx } = await backlog();
@@ -106,6 +170,24 @@ test('bl-next rank of an item that is no work unit is refused by the not-work-un
   await assert.rejects(rank(ctx, 'S-1', '--top'), /not-work-unit[\s\S]*S-1 is no work unit: it belongs to F-1/);
   assert.equal(head(ctx), base);
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
+});
+
+test('bl-next rank of several units, one of which is no work unit, is refused whole, and nothing is committed', async () => {
+  const { ctx } = await backlog();
+  await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
+  const base = head(ctx);
+  await assert.rejects(ranks(ctx, 'F-3', 'S-1', '--top'), /not-work-unit[\s\S]*S-1 is no work unit: it belongs to F-1/);
+  assert.equal(head(ctx), base);
+  assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
+});
+
+test('bl-next rank with an id after the value of --after is a usage error, and commits nothing', async () => {
+  const { ctx } = await backlog();
+  const base = head(ctx);
+  const exit = await dispatch(['rank', 'F-3', '--after', 'F-1', 'S-1'], { ...ctx, ops: OPS });
+  assert.deepEqual(exit, { status: 2, stdout: '', stderr: 'bl-next rank: error: unrecognized arguments: S-1\n' });
+  assert.equal(head(ctx), base);
+  assert.deepEqual(chainOf(ctx), ['F-1', 'F-2', 'F-3']);
 });
 
 test('bl-next rank in a backlog with no graph of the engine rank says so', async () => {

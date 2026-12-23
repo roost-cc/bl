@@ -1,16 +1,17 @@
 /**
- * rank.js — `bl rank <unit> --top|--bottom|--before <unit>|--after <unit>|--remove`:
- * one move of a work unit in the rank chain (F-171 D2, Decision A2;
- * commands.md, D-446).
+ * rank.js — `bl rank <unit>… --top|--bottom|--before <unit>|--after <unit>|--remove`:
+ * one move of one or more work units in the rank chain (F-171 D2, Decision A2;
+ * commands.md, D-446; S-2126).
  *
- * The op checks both ids with `existingItem`, then makes one store write: it
+ * The op checks every id with `existingItem`, then makes one store write: it
  * applies `moveInRank` to the graph whose engine is `rank` (`graphOfEngine`),
- * under the backlog lock, as the `rank` step writes it, and commits. The store
- * write starts the detached push of its commit (F-227 L3). A unit that is no work unit
- * is refused by the rank engine's own check (`not-work-unit`) in the write.
- * It does not check `BL_HEADLESS`, so a headless agent may change the ranking
- * (D2, operator 2026-12-01). The record is `{ item_id, rank }`: the unit's
- * new place from 1, or `null` after `--remove`.
+ * under the backlog lock, as the `rank` step writes it, and commits. The work
+ * units move together, in the order given. The store write starts the detached
+ * push of its commit (F-227 L3). A unit that is no work unit is refused by the
+ * rank engine's own check (`not-work-unit`) in the write. It does not check
+ * `BL_HEADLESS`, so a headless agent may change the ranking (D2, operator
+ * 2026-12-01). The result is one record for each id, in the order given,
+ * `{ item_id, rank }`: the unit's new place from 1, or `null` after `--remove`.
  */
 
 import { moveInRank } from '../../store/engines/rank.js';
@@ -34,14 +35,14 @@ const SCHEMA = Object.freeze({
   },
 });
 
-/** The arguments: the unit, and the five options. */
+/** The arguments: the work units, and the five options. */
 const ARGS = Object.freeze({
-  id: { help: 'the work unit to move', complete: 'item' },
-  '--top': { action: 'store_true', help: 'put the unit first' },
-  '--bottom': { action: 'store_true', help: 'put the unit last' },
-  '--before': { help: 'put the unit right before this unit', complete: 'item' },
-  '--after': { help: 'put the unit right after this unit', complete: 'item' },
-  '--remove': { action: 'store_true', help: 'take the unit out of the rank chain' },
+  ids: { nargs: '+', help: 'the work units to move, in the order to give them', complete: 'item' },
+  '--top': { action: 'store_true', help: 'put the units first' },
+  '--bottom': { action: 'store_true', help: 'put the units last' },
+  '--before': { help: 'put the units right before this unit', complete: 'item' },
+  '--after': { help: 'put the units right after this unit', complete: 'item' },
+  '--remove': { action: 'store_true', help: 'take the units out of the rank chain' },
 });
 
 /** The five options of `ARGS`, without `--`, of which a call gives exactly one. */
@@ -60,7 +61,7 @@ export const rank = {
       throw new Error(`give exactly one of ${OPTIONS.map((name) => `--${name}`).join(', ')}`);
     }
     const [option] = given;
-    const id = existingItem(ctx, /** @type {string} */ (args.id)).id;
+    const ids = /** @type {string[]} */ (args.ids).map((id) => existingItem(ctx, id).id);
     /** @type {import('../../store/engines/rank.js').Place} */
     let place;
     if (option === 'top' || option === 'bottom') place = { at: option };
@@ -71,11 +72,11 @@ export const rank = {
     }
     const g = graphOfEngine(ctx, RANK);
     if (g === null) throw new Error(`bl rank needs the graph of the engine ${RANK}, and backlog.yaml gives none`);
-    return await storeWrite(ctx, { message: `${id}: rank --${option} (bl rank)` }, (w) => {
+    return await storeWrite(ctx, { message: `${ids.join(', ')}: rank --${option} (bl rank)` }, (w) => {
       /** @type {string[]} */
       let chain = [];
-      w.graph(g.name, (/** @type {string[]} */ value) => (chain = moveInRank(value, id, place)));
-      return { item_id: id, rank: option === 'remove' ? null : chain.indexOf(id) + 1 };
+      w.graph(g.name, (/** @type {string[]} */ value) => (chain = moveInRank(value, ids, place)));
+      return ids.map((id) => ({ item_id: id, rank: option === 'remove' ? null : chain.indexOf(id) + 1 }));
     });
   },
 };

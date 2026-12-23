@@ -77,7 +77,7 @@ test("every op argument whose value is an item id declares complete: 'item' (F-1
     assert.deepEqual(marked(OPS[name].args), ['id'], name);
   }
   assert.deepEqual(marked(OPS.list.args), ['--id', '--under', '--tree']);
-  assert.deepEqual(marked(OPS.rank.args), ['id', '--before', '--after']);
+  assert.deepEqual(marked(OPS.rank.args), ['ids', '--before', '--after']);
   assert.deepEqual(marked(OPS.next.args), ['--after']);
   const itemActions = Object.entries(OPS.item.actions ?? {}).filter(([, action]) => marked(action.args).length > 0);
   assert.deepEqual(
