@@ -204,11 +204,12 @@ test('toCelValue makes BigInts, Dates and class instances', () => {
   assert.equal(record.constructor.name, 'Record');
   assert.equal(record.id_number, 1n);
   assert.equal(record.rank, 3n);
-  assert.equal(record.attributes.priority, 2n);
-  assert.equal(record.counters.a.constructor.name, 'Counter');
+  // A map is a `Map`, which a key named constructor cannot hide from the library (S-2191, R2-2).
+  assert.equal(record.attributes.get('priority'), 2n);
+  assert.equal(record.counters.get('a').constructor.name, 'Counter');
   assert.equal(record.findings[0].constructor.name, 'Finding');
   assert.equal(record.findings[0].round, 1n);
-  assert.equal(record.checkboxes['Acceptance Criteria'][0].constructor.name, 'Checkbox');
+  assert.equal(record.checkboxes.get('Acceptance Criteria')[0].constructor.name, 'Checkbox');
   assert.equal(record.attribute_list[0].value, 2n);
 });
 

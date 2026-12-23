@@ -361,6 +361,28 @@ test('checkboxes["Deferred"].all(c, c.checked) is true for a story whose documen
   assert.equal(await check(), false, 'an open bullet');
 });
 
+test('a defined section named constructor, absent from the document, hides no checkboxes from a condition (S-2191, R2-2)', async () => {
+  const base = await backlog();
+  const ctx = withItemDefinition(base, 'story', (story) => ({
+    ...story,
+    sections: [...story.sections, { name: 'constructor' }],
+  }));
+  const read = () => recordReader(ctx)('S-3');
+  assert.deepEqual(read().checkboxes.constructor, []);
+  const exprs = [
+    'checkboxes["Deferred"].all(c, c.checked)',
+    'record.checkboxes["Deferred"].all(c, c.checked)',
+    'item("S-3").checkboxes["Deferred"].all(c, c.checked)',
+    'checkboxes["constructor"].size() == 0',
+  ];
+  const values = () => Promise.all(exprs.map((e) => bindConditions(ctx, 'S-3').evaluate(e, engineRecord(ctx, read()))));
+  assert.deepEqual(await values(), [true, true, true, true], 'an empty Deferred section');
+  editDocument(ctx, 'S-3', (text) => text.replace(/^## Deferred\n(?:(?!## ).*\n)*/m, ''));
+  assert.deepEqual(await values(), [true, true, true, true], 'no Deferred section');
+  editDocument(ctx, 'S-3', (text) => `${text}\n## Deferred\n\n- [ ] open\n`);
+  assert.deepEqual(await values(), [false, false, false, true], 'an open bullet');
+});
+
 // ---- signed() (F-155 D6) ----
 
 const keys = mkTempDir('bl-signed-keys-');

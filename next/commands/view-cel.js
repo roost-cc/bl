@@ -41,8 +41,9 @@ export function viewEnvironment(schema) {
  * `record`. A field named `records` is read as `record.records` only.
  */
 export function recordVars(record) {
-  const value = /** @type {Record<string, unknown>} */ (toCelValue(UNTYPED, record));
-  const { records: _records, ...fields } = value;
+  // A map as CEL takes it: a `Map` (`toCelValue`).
+  const value = /** @type {Map<string, unknown>} */ (toCelValue(UNTYPED, record));
+  const { records: _records, ...fields } = Object.fromEntries(value);
   return { ...fields, record: value };
 }
 

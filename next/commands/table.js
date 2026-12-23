@@ -39,8 +39,9 @@ const INDENT = '  ';
 
 const isScalar = (v) => ['string', 'number', 'bigint', 'boolean'].includes(typeof v);
 
-/** JSON text, with a CEL integer (`BigInt`) as its digits. */
-const json = (value) => JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? Number(v) : v));
+/** JSON text, with a CEL integer (`BigInt`) as its digits and a CEL map (`Map`) as an object. */
+const json = (value) =>
+  JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? Number(v) : v instanceof Map ? Object.fromEntries(v) : v));
 
 /**
  * A value as a view prints it (views.md): a string as it is, a number or a

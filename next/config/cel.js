@@ -55,6 +55,12 @@ const TIMESTAMP_FORMATS = ['date-time', 'utc-timestamp'];
 /** A map's values, each through `f`. */
 const mapValues = (object, f) => Object.fromEntries(Object.entries(object).map(([k, v]) => [k, f(v)]));
 
+/**
+ * A JSON object as a CEL map, its values each through `f`: a `Map`, because the library tells a map
+ * by its `constructor`, which a key such as a section named `constructor` hides (S-2191, R2-2).
+ */
+const celMap = (object, f) => new Map(Object.entries(object).map(([k, v]) => [k, f(v)]));
+
 /** The base of the registered classes: an instance holds the fields it is given. */
 class CelObject {
   /** @param {Record<string, unknown>} fields */
@@ -127,14 +133,14 @@ export function celTypeOf(node) {
 }
 
 /**
- * A `dyn` value as CEL takes it: each integer a `BigInt`, lists and objects
- * walked.
+ * A `dyn` value as CEL takes it: each integer a `BigInt`, lists walked, and
+ * objects walked as maps (`celMap`).
  * @param {unknown} value
  */
 function dynValue(value) {
   if (Number.isInteger(value)) return BigInt(/** @type {number} */ (value));
   if (Array.isArray(value)) return value.map(dynValue);
-  if (value !== null && typeof value === 'object') return mapValues(value, dynValue);
+  if (value !== null && typeof value === 'object') return celMap(value, dynValue);
   return value;
 }
 
@@ -160,7 +166,7 @@ export function toCelValue(node, value) {
     case 'list':
       return /** @type {unknown[]} */ (value).map((v) => toCelValue(shape.of, v));
     case 'map':
-      return mapValues(value, (v) => toCelValue(shape.of, v));
+      return celMap(value, (v) => toCelValue(shape.of, v));
     case 'timestamp':
       return new Date(/** @type {string} */ (value));
     case 'int':
@@ -184,6 +190,7 @@ export function fromCelValue(value) {
   if (typeof value === 'bigint') return JSON.rawJSON(String(value));
   if (value instanceof Date) return value.toISOString();
   if (Array.isArray(value)) return value.map(fromCelValue);
+  if (value instanceof Map) return Object.fromEntries([...value].map(([k, v]) => [k, fromCelValue(v)]));
   if (value !== null && typeof value === 'object') return mapValues(value, fromCelValue);
   return value;
 }

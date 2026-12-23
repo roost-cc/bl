@@ -58,10 +58,31 @@ test('view_environment_accepts_reserved_record_fields: a field named record or r
       assert.equal(env.check(expr).valid, true, `${name}: ${expr}`);
     assert.equal(evaluate(env, `record.${name}`, vars), 'x', name);
     assert.equal(evaluate(env, 'id', vars), 'S-1', name);
-    assert.deepEqual(evaluate(env, 'record', vars), { [name]: 'x', id: 'S-1' }, name);
+    // A CEL map is a `Map` (S-2191, R2-2).
+    assert.deepEqual(
+      evaluate(env, 'record', vars),
+      new Map([
+        [name, 'x'],
+        ['id', 'S-1'],
+      ]),
+      name,
+    );
     assert.equal(env.check('size(records)').type, 'int', name);
     assert.equal(evaluate(env, 'size(records)', recordsVars([{ [name]: 'x' }, { [name]: 'y' }])), 2n, name);
   }
+});
+
+test('a checkboxes key named constructor hides no checkboxes from list --where (S-2191, R2-2)', () => {
+  const env = viewEnvironment(RECORD_SCHEMA);
+  const exprs = [
+    'checkboxes["Deferred"].all(c, c.checked)',
+    'record.checkboxes["Deferred"].all(c, c.checked)',
+    'checkboxes["constructor"].size() == 0',
+  ];
+  const values = (/** @type {unknown[]} */ deferred) =>
+    exprs.map((e) => evaluateStrict(env, e, recordVars({ checkboxes: { constructor: [], Deferred: deferred } })));
+  assert.deepEqual(values([]), [true, true, true], 'an empty Deferred section');
+  assert.deepEqual(values([{ checked: false, text: 'open' }]), [false, false, true], 'an open bullet');
 });
 
 test('evaluateStrict gives the value, and throws for an absent key and for a parse error', () => {
