@@ -170,7 +170,11 @@ export const list = {
     '--all': { action: 'store_true', help: 'keep closed items too' },
     '--grep': { help: 'only the items whose index.md matches this JavaScript regex' },
     '--no-gate-check': { action: 'store_true', help: 'evaluate no gate; the records have no gates' },
-    '--sort': { action: 'append', help: 'order by this CEL expression, null last; repeat for more keys' },
+    '--sort': {
+      action: 'append',
+      help: 'order by this CEL expression, null last; repeat for more keys',
+      complete: 'variable',
+    },
     '--tree': {
       nargs: '?',
       const: true,

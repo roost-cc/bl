@@ -54,11 +54,18 @@ import { descendantsOf, graphValues, onListingView } from '../store/graphs.js';
 import { existingItem, idOf, itemDir, itemType, listItems } from '../store/items.js';
 import { itemBody, recordReader } from '../store/record.js';
 import { regexArg } from './args.js';
-import { evaluateStrict, kindOf, recordVars, viewEnvironment } from './view-cel.js';
+import { evaluateStrict, kindOf, recordVars, variableNames, viewEnvironment } from './view-cel.js';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
 
 /** The view environment of the selected records (F-150 D4): the one that views use. */
 const ENV = viewEnvironment(RECORD_SCHEMA);
+
+/**
+ * The names that an expression over a selected record can read (`--where`, `--sort`, `--measure`):
+ * the variables of `ENV` over one record. `bl-complete` offers them at an argument with
+ * `complete: 'variable'` (S-2193).
+ */
+export const VARIABLES = Object.freeze(variableNames(RECORD_SCHEMA));
 
 /**
  * The environment of `--where`: the view environment and `item(<id>)`, the record of that item, as a
@@ -265,7 +272,7 @@ export function recordSchemaWith($id, properties, required = []) {
 export const SELECTION_ARGS = Object.freeze({
   '--type': { nargs: '+', help: 'only the items of these types' },
   '--under': { nargs: '+', help: 'only the items below one of these items, at any depth', complete: 'item' },
-  '--where': { help: 'only the records for which this CEL expression is true' },
+  '--where': { help: 'only the records for which this CEL expression is true', complete: 'variable' },
 });
 
 /**
