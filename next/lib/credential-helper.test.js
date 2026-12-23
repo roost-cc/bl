@@ -85,5 +85,6 @@ test('formatGhCredentialHelperAdvisory names matching keys and migration recipe'
 
   assert.match(advisory, /credential\.helper/);
   assert.match(advisory, /Removing `gh` will break `git push`/);
-  assert.match(advisory, /Migration recipe/);
+  assert.match(advisory, /`README\.md` > "Caveat: `gh auth git-credential`" > "Migration recipe"/);
+  assert.doesNotMatch(advisory, /AGENTS\.md/);
 });
