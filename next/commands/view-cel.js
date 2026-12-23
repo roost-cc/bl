@@ -17,6 +17,25 @@ import { tokensOf } from '../config/check.js';
 /** An untyped schema node: `toCelValue` makes each integer a `BigInt` and walks lists and objects. */
 const UNTYPED = {};
 
+/** The environment before an op's fields: CEL's own names, `record` and `records`. */
+const baseEnvironment = () =>
+  new Environment({ enableOptionalTypes: true })
+    .registerVariable('record', 'dyn')
+    .registerVariable('records', 'list<dyn>');
+
+/**
+ * The top-level properties of `schema` that are variables, in the schema's order. A property
+ * whose name `env` declares already (`type`, `record`, `records`) is none: it is read as
+ * `record.<name>`.
+ * @param {Parameters<typeof viewEnvironment>[0]} schema
+ * @param {Environment} env  a `baseEnvironment`
+ * @returns {string[]}
+ */
+function fieldVariables(schema, env) {
+  const root = schema.$ref?.startsWith('#') ? tokensOf(schema.$ref.slice(1)).reduce((n, t) => n[t], schema) : schema;
+  return Object.keys(root.properties ?? {}).filter((name) => !env.hasVariable(name));
+}
+
 /**
  * The view environment of an op's output schema.
  * @param {{ properties?: Record<string, unknown>, $ref?: string }} schema  the JSON Schema of one
@@ -25,16 +44,18 @@ const UNTYPED = {};
  * @returns {Environment}
  */
 export function viewEnvironment(schema) {
-  const env = new Environment({ enableOptionalTypes: true })
-    .registerVariable('record', 'dyn')
-    .registerVariable('records', 'list<dyn>');
-  const root = schema.$ref?.startsWith('#') ? tokensOf(schema.$ref.slice(1)).reduce((n, t) => n[t], schema) : schema;
-  // A property whose name is declared already (`type`, `record`, `records`) is read as `record.<name>`.
-  for (const name of Object.keys(root.properties ?? {})) {
-    if (!env.hasVariable(name)) env.registerVariable(name, 'dyn');
-  }
+  const env = baseEnvironment();
+  for (const name of fieldVariables(schema, env)) env.registerVariable(name, 'dyn');
   return env;
 }
+
+/**
+ * The names of the variables of an expression over one record of `schema` (`recordVars`): the
+ * fields that `viewEnvironment` declares, then `record`. `bl-complete` offers them (S-2193).
+ * @param {Parameters<typeof viewEnvironment>[0]} schema
+ * @returns {string[]}
+ */
+export const variableNames = (schema) => [...fieldVariables(schema, baseEnvironment()), 'record'];
 
 /**
  * The variables of an expression over one record: its top-level fields and

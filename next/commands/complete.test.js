@@ -22,6 +22,8 @@ import { blNextEnv, MOCHA, utopBacklog } from '../test/helpers/utop-backlog.js';
 import { SHELLS } from './complete-main.js';
 import { candidateLine, candidates } from './complete.js';
 import { OPS } from './ops/index.js';
+import { VARIABLES } from './select.js';
+import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
 
 const COMMANDS = `
 list: { op: list, help: list the items }
@@ -90,6 +92,38 @@ test("bl-complete gives every item id, closed items too, at an argument with com
   assert.deepEqual(wordsAt(ctx, ['list', '--tree', 'F']), ['F-1']);
   assert.deepEqual(wordsAt(ctx, ['run', 'S']), ['S-1', 'S-2']);
   assert.deepEqual(wordsAt(ctx, ['run', 'S-1', '']), []);
+});
+
+test("bl-complete gives the variable names of a selected record at an argument with complete: 'variable' (S-2193)", async () => {
+  const lines = 'timing: { op: timing, help: the timing }\nburnup: { op: burnup, help: the burnup }\n';
+  const ctx = { ...utopBacklog({ commands: COMMANDS + lines }), ops: OPS };
+  const fields = Object.keys(RECORD_SCHEMA.$defs.Record.properties);
+  // `type` is CEL's own name, so the field is read as `record.type`; `records` has no value over one record.
+  assert.deepEqual(wordsAt(ctx, ['list', '--sort', '']), [...fields.filter((name) => name !== 'type'), 'record']);
+  assert.deepEqual(wordsAt(ctx, ['list', '--sort', '']), VARIABLES);
+  const cases = [
+    // [what, the line (the last word is the current word), the words of the candidates]
+    ['--sort, by prefix', ['list', '--sort', 'id'], ['id_prefix', 'id_number']],
+    ['--where, by prefix', ['list', '--where', 'st'], ['status']],
+    ['--sort again: it appends', ['list', '--sort', 'rank', '--sort', 'ra'], ['rank']],
+    ['as --option=prefix', ['list', '--sort=id'], ['--sort=id_prefix', '--sort=id_number']],
+    ['record', ['list', '--where', 'rec'], ['record']],
+    ['type is no variable', ['list', '--where', 'ty'], []],
+    ['records has no value over one record', ['list', '--where', 'records'], []],
+    ['inside an expression: nothing', ['list', '--where', 'status == "draft" && ra'], []],
+    ['after a dot: nothing', ['list', '--sort', 'attributes.'], []],
+    ['a line of the list op with its own args', ['state', 'S-1', '--where', 'ran'], ['rank']],
+    ['timing --where', ['timing', '--where', 'ran'], ['rank']],
+    ['burnup --where', ['burnup', '--where', 'ran'], ['rank']],
+    ['burnup --measure', ['burnup', '--measure', 'attr'], ['attributes', 'attribute_list']],
+  ];
+  for (const [what, line, words] of cases) {
+    assert.deepEqual(wordsAt(ctx, /** @type {string[]} */ (line)), words, String(what));
+  }
+  // A variable has no description, so `--describe` prints the word alone.
+  const [rank] = candidates(['list', '--sort'], 'ran', ctx);
+  assert.deepEqual(rank, { word: 'rank', description: '' });
+  assert.equal(candidateLine(rank, true), 'rank');
 });
 
 test('bl-complete gives the choices of a positional, the actions of an op, and nothing at an argument with neither', async () => {

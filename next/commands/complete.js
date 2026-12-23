@@ -5,9 +5,10 @@
  * `complete-main.js` parses the call. `candidates` walks the argument declarations (D-424) over
  * the words before the cursor, as `dispatch` builds its parser from them, and gives the
  * candidates at the cursor: the commands, the options, the `choices`, the actions of an op, and
- * the item ids of an argument with `complete: 'item'`. An item's description is its title, which
- * comes through the parse cache (`parse-cache.js`, S-2172): a document whose text the cache holds
- * is not parsed. `complete` starts as `bl-next` does (`start.js`) and prints them, one per line,
+ * the item ids of an argument with `complete: 'item'`, and the variable names of a selected record
+ * (`VARIABLES` in `select.js`) at the start of an argument with `complete: 'variable'`. An item's
+ * description is its title, which comes through the parse cache (`parse-cache.js`, S-2172): a
+ * document whose text the cache holds is not parsed. A variable has no description. `complete` starts as `bl-next` does (`start.js`) and prints them, one per line,
  * or as `word:description` pairs in zsh's `_describe` form. On any error it prints nothing and
  * exits 1, because a message on the terminal would break the line being typed.
  */
@@ -18,6 +19,7 @@ import { keptParses, parsedDocument, writeParses } from '../store/parse-cache.js
 import { COMMAND_ARGS } from './args.js';
 import { commandsOf, opOf } from './dispatch.js';
 import { OPS } from './ops/index.js';
+import { VARIABLES } from './select.js';
 import { start } from './start.js';
 
 /** @typedef {import('./ops/index.js').Op} Op */
@@ -100,7 +102,8 @@ const startingWith = (/** @type {Candidate[]} */ list, /** @type {string} */ pre
 
 /**
  * The values of an argument whose word starts with `prefix`: its `choices`, or the item ids of
- * `complete: 'item'`, or none.
+ * `complete: 'item'`, or the variable names of a selected record (`VARIABLES` in `select.js`) of
+ * `complete: 'variable'`, or none.
  * @param {Record<string, any>} declaration
  * @param {string} prefix
  * @param {import('../store/items.js').StoreContext} ctx
@@ -114,6 +117,12 @@ function valueCandidates({ choices, complete }, prefix, ctx) {
     );
   }
   if (complete === 'item') return itemCandidates(ctx, prefix);
+  if (complete === 'variable') {
+    return startingWith(
+      VARIABLES.map((word) => ({ word, description: '' })),
+      prefix,
+    );
+  }
   return [];
 }
 

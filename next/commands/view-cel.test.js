@@ -14,6 +14,7 @@ import {
   evaluateStrict,
   recordsVars,
   recordVars,
+  variableNames,
   viewEnvironment,
 } from './view-cel.js';
 
@@ -31,6 +32,22 @@ test("a schema whose root is a $ref into itself gives the properties of the node
   const env = viewEnvironment(RECORD_SCHEMA);
   for (const expr of ['status', 'rank', 'gates', 'attributes.owner']) assert.equal(env.check(expr).valid, true, expr);
   assert.equal(env.check('nope').valid, false);
+});
+
+test('variableNames gives the fields that viewEnvironment declares, in schema order, then record (S-2193)', () => {
+  // `type` is CEL's own name, and `record` and `records` are the environment's: none is a field variable.
+  assert.deepEqual(variableNames(SCHEMA), ['id', 'depth', 'record']);
+  assert.deepEqual(variableNames({ properties: { records: {}, id: {}, record: {} } }), ['id', 'record']);
+  assert.deepEqual(variableNames({}), ['record']);
+  // A schema whose root is a $ref into itself: each name is a variable of its view environment.
+  const names = variableNames(RECORD_SCHEMA);
+  const env = viewEnvironment(RECORD_SCHEMA);
+  for (const name of names) assert.deepEqual([name, env.check(name).type], [name, 'dyn']);
+  assert.ok(
+    ['rank', 'id_number', 'status', 'attributes'].every((name) => names.includes(name)),
+    names.join(' '),
+  );
+  assert.ok(!names.includes('type') && !names.includes('records'), names.join(' '));
 });
 
 test('an unknown name and a syntax error do not compile', () => {
