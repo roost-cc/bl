@@ -754,10 +754,11 @@ const CLAIMS = [
     ],
   },
   { name: 'refine-feature.md', has: ['make it with `--found-by F-1` and no `--parent`. It stays in `draft`'] },
-  // Several new features take one `bl rank` call (S-2126).
+  // One new feature, and several new features, take one `bl rank` call (S-2126).
   {
     name: 'refine-feature.md',
     has: [
+      'directly after the feature it came from: `bl rank <new feature> --after F-1`.',
       'rank them in one call, in the order they build on each other: `bl rank <new feature> <new feature> … --after F-1`',
     ],
   },
