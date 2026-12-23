@@ -7,26 +7,15 @@
   "quarantine": "ci/quarantine.json",
   "stages": {
     "setup": {
-      "required_tools": ["npm", "go"],
-      "commands": ["npm ci", "go -C top mod download"],
-      "lockfiles": ["package-lock.json", "package.json", "top/go.mod", "top/go.sum"]
+      "required_tools": ["npm"],
+      "commands": ["npm ci"],
+      "lockfiles": ["package-lock.json", "package.json"]
     },
     "lint": {
-      "required_tools": ["gofmt"],
-      "commands": ["test -z \"$(gofmt -l top)\""]
+      "skip": "no linter; format and secret checks run in the pre-commit hooks, and the repo's own checks wait for the roadmap's public-project design"
     },
-    "typecheck": {
-      "required_tools": ["go"],
-      "commands": ["go -C top vet ./..."]
-    },
-    "unit": {
-      "required_tools": ["npm", "go"],
-      "commands": ["npm run test:top"],
-      "reports": {
-        "junit": ["reports/top.xml"],
-        "coverage": ["reports/top.lcov"]
-      }
-    },
+    "typecheck": { "skip": "no type checker: bl is plain JavaScript" },
+    "unit": { "skip": "every test of bl is in the script test:next, which runs in integration" },
     "integration": {
       "required_tools": ["npm", "node", "bash", "git", "setsid", "ssh-keygen"],
       "commands": ["npm run test:next"],
