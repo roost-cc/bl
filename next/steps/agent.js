@@ -63,6 +63,7 @@ import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { record as readRecord } from '../store/record.js';
 import { now } from '../store/write.js';
+import { sectionProblems } from './box-faults.js';
 import { firstWithCapacity, profileFaults, profileOf, SESSION_STEPS } from './capacity.js';
 import { DENIALS_FILE, permissionsOf } from './permissions.js';
 import { categoriesOf, categoryFaults, lacks, RESULT_KINDS } from './results.js';
@@ -512,6 +513,10 @@ export const agent = Object.freeze({
     });
   },
   interactive: (/** @type {AgentArgs} */ { mode }) => mode === 'interactive',
+  // A with.section that an override sets must be a section of the type, as `sectionFaults`
+  // (flow-set.js) checks the configured one: `boxesOf` (results.js) reads it from the record (S-2191).
+  problems: (ctx, type, _flow, /** @type {AgentArgs} */ { section }) =>
+    section === undefined ? [] : sectionProblems(ctx, type, 'with.section', [section]),
 });
 
 /**

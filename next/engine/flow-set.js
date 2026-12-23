@@ -44,8 +44,9 @@ import { celEnvironment, sectionLiterals } from '../config/cel.js';
 import { attribute, checkMarked, checkValue, compileCel, ConfigurationFaults } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
 import { KINDS } from '../config/kinds.js';
+import { sectionProblems } from '../steps/box-faults.js';
 import { STEPS as CODE_STEPS } from '../steps/index.js';
-import { sectionsOf, statusesOf } from '../store/items.js';
+import { statusesOf } from '../store/items.js';
 import { checkFlow, deriveStatuses, STOP } from './derive.js';
 import { takesKey } from './overrides.js';
 import { run_children } from './run-children.js';
@@ -668,14 +669,11 @@ export function buildFlowSet(config, catalogue, backlogDir) {
    * @returns {Fault[]}
    */
   const sectionFaults = (type, flow) => {
-    const known = new Set(sectionsOf({ backlogDir, config }, type).map((s) => s.name));
     /** @type {Map<string, Fault>} */
     const found = new Map();
     /** @type {(source: Source, what: string, names: Iterable<string>) => void} */
     const check = (source, what, names) => {
-      for (const name of names) {
-        if (known.has(name)) continue;
-        const message = `${what} names the section '${name}', which the type '${type}' does not define`;
+      for (const message of sectionProblems({ backlogDir, config }, type, what, names)) {
         found.set(`${source.file}\0${source.path}\0${message}`, { ...source, rule: 'section', message });
       }
     };

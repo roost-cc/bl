@@ -18,6 +18,7 @@ import { withEnv } from '../test/helpers/env.js';
 import { failSessionRemoval } from '../test/helpers/fail-session-removal.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { git, tempRepo } from '../test/helpers/git.js';
+import { editDocument } from '../test/helpers/signing.js';
 import { noReplayPath, REPLAY_BIN, replayEnv, replaySessions, scriptOf } from '../test/helpers/replay.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { flowChildUnderPty } from '../test/helpers/flow-child-run.js';
@@ -625,6 +626,30 @@ test('a result: triage box commits a Triage proposals block and changes no secti
       'drop, carry:Acceptance Criteria, create:story\n',
   ]);
   assert.ok(!existsSync(join(refused.backlogDir, itemDir(refused, 'F-1').path, 'change.md')));
+});
+
+test('an override of with.section that the type does not define is refused before the first commit; a defined section that the document lacks has no bullet to triage (S-2191, R1-2)', async () => {
+  const at = 'config/flows/feature.yaml: /flows/feature/steps/first: override: the override of with.section';
+  for (const [kind, key] of [
+    ['triage', 'proposals'],
+    ['triage_resolution', 'resolutions'],
+  ]) {
+    const none = script('^Triage F-1\\n$', triageResult(key, []));
+    const refused = await triageFeature(/** @type {'triage'|'triage_resolution'} */ (kind));
+    const head = git(refused.backlogDir, 'rev-parse', 'HEAD');
+    const error = await run(refused, 'F-1', none, { overrides: [{ sets: 'section', value: 'Missing' }] });
+    assert.ok(error instanceof ConfigurationFaults, kind);
+    assert.equal(
+      error.message,
+      `${at}: with.section names the section 'Missing', which the type 'feature' does not define`,
+    );
+    assert.equal(git(refused.backlogDir, 'rev-parse', 'HEAD'), head, `${kind}: no commit`);
+    // Deferred is a section of the type: the override is taken, and a document without it has no bullet.
+    const ctx = await triageFeature(/** @type {'triage'|'triage_resolution'} */ (kind));
+    editDocument(ctx, 'F-1', (text) => text.replace(/^## Deferred\n(?:(?!## ).*\n)*/m, ''));
+    const result = await run(ctx, 'F-1', none, { overrides: [{ sets: 'section', value: 'Deferred' }] });
+    assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' }, kind);
+  }
 });
 
 test('a result: triage_resolution box applies drop, carry and create in one commit, ticks every bullet, and passes its post-condition', async () => {
