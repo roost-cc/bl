@@ -470,10 +470,10 @@ const triageFaults =
       ),
   ];
 
-/** The checkboxes of the section `section` of the item's record, or none. */
+/** The checkboxes of the section `section` of the item's record: a section that the item's type defines. */
 function boxesOf(/** @type {StepContext} */ ctx, /** @type {string} */ section) {
   const boxes = /** @type {Record<string, Array<{ checked: boolean, text: string }>>} */ (ctx.record.checkboxes);
-  return boxes[section] ?? [];
+  return boxes[section];
 }
 
 /**

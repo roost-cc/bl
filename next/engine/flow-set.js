@@ -45,7 +45,7 @@ import { attribute, checkMarked, checkValue, compileCel, ConfigurationFaults } f
 import { pointerToken } from '../config/files.js';
 import { KINDS } from '../config/kinds.js';
 import { STEPS as CODE_STEPS } from '../steps/index.js';
-import { statusesOf } from '../store/items.js';
+import { sectionsOf, statusesOf } from '../store/items.js';
 import { checkFlow, deriveStatuses, STOP } from './derive.js';
 import { takesKey } from './overrides.js';
 import { run_children } from './run-children.js';
@@ -668,9 +668,7 @@ export function buildFlowSet(config, catalogue, backlogDir) {
    * @returns {Fault[]}
    */
   const sectionFaults = (type, flow) => {
-    const known = new Set(
-      /** @type {Array<{ name: string }>} */ (config.file('items', `${type}.yaml`).sections ?? []).map((s) => s.name),
-    );
+    const known = new Set(sectionsOf({ backlogDir, config }, type).map((s) => s.name));
     /** @type {Map<string, Fault>} */
     const found = new Map();
     /** @type {(source: Source, what: string, names: Iterable<string>) => void} */
