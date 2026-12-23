@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { graphOfEngine } from '../../store/graphs.js';
@@ -180,6 +180,33 @@ test('bl-next rank of several units, one of which is no work unit, is refused wh
   assert.equal(head(ctx), base);
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
 });
+
+// R1-2: an id whose entry does not change, or that --remove takes out, gets the rule too.
+for (const place of [
+  ['--top'],
+  ['--bottom'],
+  ['--before', 'F-1'],
+  ['--after', 'F-3'],
+  ['--after', 'F-1'],
+  ['--remove'],
+]) {
+  test(`bl-next rank F-2 S-1 ${place.join(' ')}, where S-1 keeps its place after F-2 and is no work unit, is refused whole`, async () => {
+    const { ctx } = await backlog();
+    await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
+    // The store write refuses this chain, so the test commits the file with git, as a hand edit would.
+    const path = /** @type {any} */ (graphOfEngine(ctx, 'rank')).path;
+    writeFileSync(join(ctx.backlogDir, path), `${JSON.stringify(['F-1', 'F-2', 'S-1', 'F-3'])}\n`);
+    git(ctx.backlogDir, 'commit', '-qm', 'chore: rank', '--', path);
+    const base = head(ctx);
+    await assert.rejects(
+      ranks(ctx, 'F-2', 'S-1', ...place),
+      /not-work-unit[\s\S]*S-1 is no work unit: it belongs to F-1/,
+    );
+    assert.equal(head(ctx), base);
+    assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
+    assert.deepEqual(chainOf(ctx), ['F-1', 'F-2', 'S-1', 'F-3']);
+  });
+}
 
 test('bl-next rank with an id after the value of --after is a usage error, and commits nothing', async () => {
   const { ctx } = await backlog();
