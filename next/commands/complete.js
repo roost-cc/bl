@@ -4,13 +4,14 @@
  * The shell calls `bl-complete [--describe] -- <words before the cursor> <current word>`, and
  * `complete-main.js` parses the call. `candidates` walks the argument declarations (D-424) over
  * the words before the cursor, as `dispatch` builds its parser from them, and gives the
- * candidates at the cursor: the commands, the options, the `choices`, the actions of an op, and
- * the item ids of an argument with `complete: 'item'`, and the variable names of a selected record
+ * candidates at the cursor: the commands, the options, the `choices`, the actions of an op, the
+ * item ids of an argument with `complete: 'item'`, and the variable names of a selected record
  * (`VARIABLES` in `select.js`) at the start of an argument with `complete: 'variable'`. An item's
  * description is its title, which comes through the parse cache (`parse-cache.js`, S-2172): a
- * document whose text the cache holds is not parsed. A variable has no description. `complete` starts as `bl-next` does (`start.js`) and prints them, one per line,
- * or as `word:description` pairs in zsh's `_describe` form. On any error it prints nothing and
- * exits 1, because a message on the terminal would break the line being typed.
+ * document whose text the cache holds is not parsed. A variable has no description. `complete`
+ * starts as `bl-next` does (`start.js`) and prints them, one per line, or as `word:description`
+ * pairs in zsh's `_describe` form. On any error it prints nothing and exits 1, because a message
+ * on the terminal would break the line being typed.
  */
 
 import { documentPath } from '../store/document.js';
