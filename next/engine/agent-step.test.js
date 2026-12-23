@@ -540,10 +540,15 @@ const DEFERRED_BULLETS = ['cache the list', 'split the module', 'add a dark them
  * with the result kind `kind` and the post-condition that every Deferred bullet is ticked.
  * @param {'triage'|'triage_resolution'} kind
  * @param {string} [choices]  the box's choices, as YAML
+ * @param {string} [kindArgs]  the box's result and section, as YAML; an override may set them
  */
-async function triageFeature(kind, choices = "[drop, 'carry:Acceptance Criteria', 'create:story']") {
+async function triageFeature(
+  kind,
+  choices = "[drop, 'carry:Acceptance Criteria', 'create:story']",
+  kindArgs = `result: ${kind}, section: Deferred, `,
+) {
   const schema = kind === 'triage' ? 'triage.json' : 'triage-resolution.json';
-  const box = `{ agents: [replay], prompt: triage.md, schema: ${schema}, mode: headless, result: ${kind}, section: Deferred, choices: ${choices} }`;
+  const box = `{ agents: [replay], prompt: triage.md, schema: ${schema}, mode: headless, ${kindArgs}choices: ${choices} }`;
   const after = kind === 'triage' ? '' : `, after: ['checkboxes["Deferred"].all(c, c.checked)']`;
   const flow = taskFlow(`${box}${after}`).replace('  task:', '  feature:');
   const base = engineBacklog({ 'feature.yaml': flow }, 'repos: {}\n', CATALOGUE, {
@@ -649,6 +654,40 @@ test('an override of with.section that the type does not define is refused befor
     editDocument(ctx, 'F-1', (text) => text.replace(/^## Deferred\n(?:(?!## ).*\n)*/m, ''));
     const result = await run(ctx, 'F-1', none, { overrides: [{ sets: 'section', value: 'Deferred' }] });
     assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' }, kind);
+  }
+});
+
+test('an override that sets result: triage or triage_resolution on a box with no section is refused before the first commit; a section that another override sets is taken (S-2191, R2-1)', async () => {
+  const at = 'config/flows/feature.yaml: /flows/feature/steps/first: override: the override of with.result';
+  for (const [kind, key] of [
+    ['triage', 'proposals'],
+    ['triage_resolution', 'resolutions'],
+  ]) {
+    const typed = /** @type {'triage'|'triage_resolution'} */ (kind);
+    // The configured box has neither result nor section; its schema and choices fit the kind.
+    const bare = () => triageFeature(typed, undefined, '');
+    const result = { sets: 'result', value: kind };
+    for (const entries of [[], [[1, 'drop', null, 'the list is short']]]) {
+      const refused = await bare();
+      const head = git(refused.backlogDir, 'rev-parse', 'HEAD');
+      const script_ = script('^Triage F-1\\n$', triageResult(key, entries));
+      const error = await run(refused, 'F-1', script_, { overrides: [result] });
+      assert.ok(error instanceof ConfigurationFaults, `${kind}, ${entries.length} entries`);
+      assert.equal(error.message, `${at}: result: ${kind} needs section, the section of the bullets it triages`);
+      assert.equal(git(refused.backlogDir, 'rev-parse', 'HEAD'), head, `${kind}, ${entries.length} entries: no commit`);
+    }
+    // Another override sets a defined section, here absent from the document: the box runs the kind.
+    const ctx = await bare();
+    editDocument(ctx, 'F-1', (text) => text.replace(/^## Deferred\n(?:(?!## ).*\n)*/m, ''));
+    const none = script('^Triage F-1\\n$', triageResult(key, []));
+    const ran = await run(ctx, 'F-1', none, { overrides: [result, { sets: 'section', value: 'Deferred' }] });
+    assert.deepEqual(ran, { ended: 'stop', status: 'done', outcome: 'success' }, kind);
+    // An override of an undefined section is refused as well, whatever sets the kind.
+    const missing = await bare();
+    const head = git(missing.backlogDir, 'rev-parse', 'HEAD');
+    const error = await run(missing, 'F-1', none, { overrides: [result, { sets: 'section', value: 'Missing' }] });
+    assert.ok(error instanceof ConfigurationFaults, `${kind}: Missing`);
+    assert.equal(git(missing.backlogDir, 'rev-parse', 'HEAD'), head, `${kind}, Missing: no commit`);
   }
 });
 
@@ -1324,11 +1363,12 @@ test('an override with steps: [fix] runs each fix box with its list, which has_c
   const files = {
     ...PROFILES,
     'config/prompts/fix.md': 'Fix {{item_id}}\n',
-    'config/schemas/fix.json': fixtureText('schemas/implement.json'),
+    // The schema of result: answers, which an override's start check reads (S-2191, R2-1).
+    'config/schemas/fix.json': fixtureText('schemas/fix.json'),
   };
   const both = () =>
     scriptOf([
-      ['^Fix', [SUCCESS]],
+      ['^Fix', ['result: { outcome: success, answers: [] }']],
       ['^Work', [SUCCESS]],
     ]);
   // Without replay on the PATH, replay has no capacity; replay-b and replay-c carry their own PATH.
