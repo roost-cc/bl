@@ -143,6 +143,33 @@ test("a story in a feature: its unit is the feature, it has no rank, and change 
   });
 });
 
+test('checkboxes has a key for every section that the type defines, an empty list for one that the document lacks; sections holds only the sections of the document (S-2191)', () => {
+  const ctx = context({
+    'config/items/story.yaml': `${FILES['config/items/story.yaml']}sections:\n  - { name: Summary }\n  - { name: Acceptance Criteria }\n  - { name: Deferred }\n`,
+    'stories/S1-in-the-feature/index.md': `${FILES['stories/S1-in-the-feature/index.md']}\n## Extra\n\n- [ ] three\n`,
+  });
+  const read = recordReader(ctx);
+  const r = read('S-1');
+  assert.deepEqual(r.checkboxes, {
+    Summary: [],
+    'Acceptance Criteria': [
+      { checked: true, text: 'one' },
+      { checked: false, text: 'two **bold**' },
+    ],
+    // Defined, and not in the document.
+    Deferred: [],
+    // In the document, and not defined.
+    Extra: [{ checked: false, text: 'three' }],
+  });
+  assert.deepEqual(Object.keys(r.sections), ['Summary', 'Acceptance Criteria', 'Extra']);
+  assert.deepEqual(checkValue(RECORD_SCHEMA, r), []);
+  // A document with no section: every defined section, each with no checkbox.
+  assert.deepEqual(read('S-2').checkboxes, { Summary: [], 'Acceptance Criteria': [], Deferred: [] });
+  assert.deepEqual(read('S-2').sections, {});
+  // A type that defines no section: no key.
+  assert.deepEqual(read('E-1').checkboxes, {});
+});
+
 test('a feature is its own work unit, with its place in the rank chain and a list slot in parents', () => {
   const r = record(context(), 'F-1');
   assert.deepEqual(

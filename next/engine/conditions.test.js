@@ -348,6 +348,19 @@ test('an absent key, a function outside its context, and an unknown item throw a
   assert.equal(await conditions.evaluate('signed("Design", "operator")', story), false, 'signed() is bound');
 });
 
+test('checkboxes["Deferred"].all(c, c.checked) is true for a story whose document has no Deferred section (S-2191)', async () => {
+  const ctx = await backlog();
+  const deferred = 'checkboxes["Deferred"].all(c, c.checked)';
+  const check = () => bindConditions(ctx, 'S-3').evaluate(deferred, engineRecord(ctx, recordReader(ctx)('S-3')));
+  // The story type defines the section, and bl made the document with it.
+  assert.equal(await check(), true, 'a Deferred section with no bullet');
+  editDocument(ctx, 'S-3', (text) => text.replace(/^## Deferred\n(?:(?!## ).*\n)*/m, ''));
+  assert.equal(recordReader(ctx)('S-3').body.includes('## Deferred'), false);
+  assert.equal(await check(), true, 'no Deferred section');
+  editDocument(ctx, 'S-3', (text) => `${text}\n## Deferred\n\n- [x] one\n- [ ] two\n`);
+  assert.equal(await check(), false, 'an open bullet');
+});
+
 // ---- signed() (F-155 D6) ----
 
 const keys = mkTempDir('bl-signed-keys-');
