@@ -110,20 +110,12 @@ const startingWith = (/** @type {Candidate[]} */ list, /** @type {string} */ pre
  * @returns {Candidate[]}
  */
 function valueCandidates({ choices, complete }, prefix, ctx) {
-  if (choices !== undefined) {
-    return startingWith(
-      choices.map((word) => ({ word: String(word), description: '' })),
-      prefix,
-    );
-  }
-  if (complete === 'item') return itemCandidates(ctx, prefix);
-  if (complete === 'variable') {
-    return startingWith(
-      VARIABLES.map((word) => ({ word, description: '' })),
-      prefix,
-    );
-  }
-  return [];
+  if (choices === undefined && complete === 'item') return itemCandidates(ctx, prefix);
+  const words = choices ?? (complete === 'variable' ? VARIABLES : []);
+  return startingWith(
+    words.map((/** @type {unknown} */ word) => ({ word: String(word), description: '' })),
+    prefix,
+  );
 }
 
 /**

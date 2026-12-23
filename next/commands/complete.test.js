@@ -177,6 +177,9 @@ test('complete offers choices and item ids after an option equals sign', async (
       '--one': { nargs: 1, choices: ['x', 'y'], help: 'one' },
       '--flag': { action: 'store_true', help: 'flag' },
       '--free': { help: 'any value' },
+      '--var': { complete: 'variable', help: 'a variable' },
+      '--both': { choices: ['tie', 'tag'], complete: 'variable', help: 'choices win' },
+      '--num': { choices: [1, 12], help: 'numbers' },
     },
     run: () => ({}),
   };
@@ -193,6 +196,9 @@ test('complete offers choices and item ids after an option equals sign', async (
     ['nargs 2: argparse refuses --option=value', ['demo', '--pair='], []],
     ['an option that takes no value', ['demo', '--flag='], []],
     ['an option with no choices and no complete', ['demo', '--free='], []],
+    ["complete: 'variable', as --option=prefix", ['demo', '--var=ti'], ['--var=title']],
+    ["choices win over complete: 'variable'", ['demo', '--both', 't'], ['tie', 'tag']],
+    ['number choices, as words', ['demo', '--num', '1'], ['1', '12']],
     ['an option the command does not have', ['demo', '--nope='], []],
     ['after --, a word with = is no option', ['demo', '--', '--mode='], []],
   ];
