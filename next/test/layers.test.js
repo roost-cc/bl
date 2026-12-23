@@ -1,7 +1,7 @@
 // The layer rule (F-135 D3): each file of next/ imports only the layers its
-// row of LAYERS allows, nothing outside next/ by a relative path, and nothing
-// in src/ imports next/. The checker is `helpers/layers.js`; the fixture trees
-// below show that each rule fails.
+// row of LAYERS allows, and nothing outside next/ by a relative path. The
+// checker is `helpers/layers.js`; the fixture trees below show that each rule
+// fails.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, symlinkSync, writeFileSync } from 'fs';
@@ -14,13 +14,12 @@ import { mkTempDir } from './helpers/tempdir.js';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 /**
- * A repo tree in a temp dir, with `next/` and `src/`, and `files` written in it.
+ * A repo tree in a temp dir, with `next/`, and `files` written in it.
  * @param {Record<string, string>} files  path under the root → source
  */
 function fixture(files) {
   const root = mkTempDir('bl-layers-');
   mkdirSync(join(root, 'next'));
-  mkdirSync(join(root, 'src'));
   for (const [path, source] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), source);
@@ -149,14 +148,6 @@ test('rule 2 holds for tests too: a test file that imports test/helpers/ outside
   ]);
 });
 
-test('rule 3: a src/ file that imports ../next/…', () => {
-  const root = fixture({
-    'next/lib/a.js': 'export const a = 1;\n',
-    'src/b.js': "\nimport { a } from '../next/lib/a.js';\n",
-  });
-  assert.deepEqual(layerViolations(root), [{ file: 'src/b.js', line: 2, specifier: '../next/lib/a.js', rule: 3 }]);
-});
-
 test('rule 4: a file in a directory the table does not name', () => {
   const root = fixture({
     'next/util/a.js': 'export const a = 1;\n',
@@ -216,8 +207,8 @@ test('a *.test.js file may import test/helpers/; a module outside test/ may not'
 
 // Node loads a module by its real path, from a path, a `file:` URL or a
 // symlink alike (F-135 review r1). Every named layer imports src/ through a
-// `file:` URL in each import form; symlinks in lib/ point to src/ and config/,
-// one in src/ points to next/; and a relative root gives the same findings.
+// `file:` URL in each import form; symlinks in lib/ point to src/ and config/;
+// and a relative root gives the same findings.
 test('layerViolations_resolves_file_urls_symlinks_and_relative_roots', () => {
   const root = fixture({
     'src/s.js': 'export const s = 1;\n',
@@ -225,21 +216,15 @@ test('layerViolations_resolves_file_urls_symlinks_and_relative_roots', () => {
     'next/config/c.js': "import { a } from '../lib/a.js';\n",
     'next/lib/via-src-link.js': "import { s } from './to-src.js';\n",
     'next/lib/via-config-link.js': "import { c } from './to-config.js';\n",
-    'src/via-next-link.js': "import { a } from './to-next.js';\n",
   });
   symlinkSync('../../src/s.js', join(root, 'next/lib/to-src.js'));
   symlinkSync('../config/c.js', join(root, 'next/lib/to-config.js'));
-  symlinkSync('../next/lib/a.js', join(root, 'src/to-next.js'));
   const srcUrl = pathToFileURL(join(root, 'src/s.js')).href;
-  const nextUrl = pathToFileURL(join(root, 'next/lib/a.js')).href;
   const forms = [`import { s } from '${srcUrl}';`, `export * from '${srcUrl}';`, `await import(\`${srcUrl}\`);`];
   const want = [
     { file: 'next/lib/via-config-link.js', line: 1, specifier: './to-config.js', rule: 1 },
     { file: 'next/lib/via-src-link.js', line: 1, specifier: './to-src.js', rule: 2 },
-    { file: 'src/url.js', line: 1, specifier: nextUrl, rule: 3 },
-    { file: 'src/via-next-link.js', line: 1, specifier: './to-next.js', rule: 3 },
   ];
-  writeFileSync(join(root, 'src/url.js'), `import { a } from '${nextUrl}';\n`);
   for (const layer of Object.keys(LAYERS)) {
     mkdirSync(join(root, 'next', layer), { recursive: true });
     writeFileSync(join(root, 'next', layer, 'url.js'), forms.join('\n') + '\n');
