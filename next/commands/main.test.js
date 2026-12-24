@@ -79,20 +79,25 @@ async function blNextIn(home, { backlog = true, argv = [], env: extra = {}, bin 
 }
 
 /**
- * Run `bl-next` as `runBlNext` does, under a fake tmux with window `@7`;
- * resolve with its exit status and the titles it set.
+ * Run `spawn` with the environment of a fake tmux with window `@7` (`fakeTmux().env(path)`);
+ * resolve with its exit status, the tmux calls and the titles they set.
+ * @param {string | undefined} path  the `PATH` after the fake's directory
+ * @param {(env: Record<string, string>) => Promise<{ status: number | null }>} spawn
+ */
+async function underFakeTmux(path, spawn) {
+  const fake = fakeTmux();
+  const { status } = await spawn(fake.env(path));
+  const calls = fake.calls();
+  return { status, calls, titles: renamedTitles(calls) };
+}
+
+/**
+ * Run `bl-next` as `runBlNext` does, under a fake tmux (`underFakeTmux`).
  * @param {Record<string, string>} files
  * @param {{ backlog?: boolean, argv?: string[], env?: Record<string, string|undefined> }} [opts]
  */
-async function runUnderFakeTmux(files, { env = {}, ...opts } = {}) {
-  const fake = fakeTmux();
-  const tmuxEnv = {
-    PATH: `${fake.dir}${delimiter}${process.env.PATH}`,
-    TMUX: '/tmp/tmux-fake,1,0',
-    BL_TMUX_WINDOW_ID: '@7',
-  };
-  const { status } = await runBlNext(files, { ...opts, env: { ...tmuxEnv, ...env } });
-  return { status, calls: fake.calls(), titles: renamedTitles(fake.calls()) };
+function runUnderFakeTmux(files, { env = {}, ...opts } = {}) {
+  return underFakeTmux(process.env.PATH, (tmux) => runBlNext(files, { ...opts, env: { ...tmux, ...env } }));
 }
 
 const ADDITIONAL = 'additionalProperties: must NOT have additional properties';
@@ -1157,25 +1162,16 @@ list: { op: list, help: list the items }
 `;
 
 /**
- * Run `bl-next <argv>` with the uTop steps on the uTop backlog `ctx`, under a fake tmux with window
- * `@7`; resolve with its exit status and the tmux calls.
+ * Run `bl-next <argv>` with the uTop steps on the uTop backlog `ctx`, under a fake tmux
+ * (`underFakeTmux`).
  * @param {{ backlogDir: string }} ctx
  * @param {string[]} argv
  * @param {Record<string, string>} [env]
  */
-async function utopUnderFakeTmux(ctx, argv, env = {}) {
-  const fake = fakeTmux();
-  const { status } = await blNextIn(dirname(ctx.backlogDir), {
-    bin: WITH_UTOP_STEPS,
-    argv,
-    env: {
-      PATH: `${fake.dir}${delimiter}${UTOP_AGENTS.PATH}`,
-      TMUX: '/tmp/tmux-fake,1,0',
-      BL_TMUX_WINDOW_ID: '@7',
-      ...env,
-    },
-  });
-  return { status, calls: fake.calls(), titles: renamedTitles(fake.calls()) };
+function utopUnderFakeTmux(ctx, argv, env = {}) {
+  return underFakeTmux(UTOP_AGENTS.PATH, (tmux) =>
+    blNextIn(dirname(ctx.backlogDir), { bin: WITH_UTOP_STEPS, argv, env: { ...tmux, ...env } }),
+  );
 }
 
 test('a command whose line has no title renames no window', async () => {

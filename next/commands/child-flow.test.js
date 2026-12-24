@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'fs';
-import { delimiter, dirname, join } from 'path';
+import { dirname, join } from 'path';
 import { BL_CHILD_PATH } from '../lib/child.js';
 import { itemHolder } from '../lib/lock.js';
 import { itemDir } from '../store/items.js';
@@ -120,11 +120,12 @@ test('bl-child sets no tab title, also when the line of its entry has one (S-220
   const { ctx, parent } = await backlog('{{status}} {{id}}');
   const id = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
   const fake = fakeTmux();
-  const { status } = await blChild(ctx, [parent, 'pass', id], WITH_UTOP_STEPS, {
-    PATH: `${fake.dir}${delimiter}${fakeAgentPath('claude', 'codex')}`,
-    TMUX: '/tmp/tmux-fake,1,0',
-    BL_TMUX_WINDOW_ID: '@7',
-  }).closed;
+  const { status } = await blChild(
+    ctx,
+    [parent, 'pass', id],
+    WITH_UTOP_STEPS,
+    fake.env(fakeAgentPath('claude', 'codex')),
+  ).closed;
   assert.equal(status, 0);
   assert.deepEqual(fake.calls(), []);
 });

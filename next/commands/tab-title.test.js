@@ -37,18 +37,10 @@ const FIELDS = '{{feature}} : {{story}} : {{status}} {{next}}';
 /** Run `fn` under a fake tmux: `TMUX` set, a captured window id, titles in the `FIELDS` format. */
 function underFakeTmux(fn) {
   const fake = fakeTmux();
-  return withEnv(
-    {
-      PATH: `${fake.dir}${delimiter}${process.env.PATH}`,
-      TMUX: '/tmp/tmux-fake,1,0',
-      BL_TMUX_WINDOW_ID: '@7',
-      BL_TAB_TITLE: undefined,
-    },
-    () => {
-      setTabTitleFormat(FIELDS);
-      return fn(fake);
-    },
-  );
+  return withEnv({ ...fake.env(), BL_TAB_TITLE: undefined }, () => {
+    setTabTitleFormat(FIELDS);
+    return fn(fake);
+  });
 }
 
 /** Drop the fields, the end state owed, the final mark and the format, without reaching a real tmux. */
@@ -71,22 +63,14 @@ test.after(() => {
 
 test('no format, no title', () => {
   const fake = fakeTmux();
-  withEnv(
-    {
-      PATH: `${fake.dir}${delimiter}${process.env.PATH}`,
-      TMUX: '/tmp/tmux-fake,1,0',
-      BL_TMUX_WINDOW_ID: '@7',
-      BL_TAB_TITLE: undefined,
-    },
-    () => {
-      updateTabTitle({ status: 'x' });
-      reassertTabTitle();
-      endTabTitle(0);
-      assert.deepEqual(fake.calls(), []);
-      assert.equal(currentTabTitle(), null);
-      assert.deepEqual(tabTitleFields(), { status: 'x' });
-    },
-  );
+  withEnv({ ...fake.env(), BL_TAB_TITLE: undefined }, () => {
+    updateTabTitle({ status: 'x' });
+    reassertTabTitle();
+    endTabTitle(0);
+    assert.deepEqual(fake.calls(), []);
+    assert.equal(currentTabTitle(), null);
+    assert.deepEqual(tabTitleFields(), { status: 'x' });
+  });
 });
 
 test('no format, no OSC 2 sequence on a terminal', () => {
@@ -199,19 +183,11 @@ test('the history records no tmux call (F-175 D3)', async () => {
 
 test('without a captured id the current window is renamed', () => {
   const fake = fakeTmux();
-  withEnv(
-    {
-      PATH: `${fake.dir}${delimiter}${process.env.PATH}`,
-      TMUX: '/tmp/tmux-fake,1,0',
-      BL_TMUX_WINDOW_ID: undefined,
-      BL_TAB_TITLE: undefined,
-    },
-    () => {
-      setTabTitleFormat('{{status}}');
-      updateTabTitle('status', 'agent');
-      assert.deepEqual(fake.calls(), ['rename-window\n--\nagent\n']);
-    },
-  );
+  withEnv({ ...fake.env(), BL_TMUX_WINDOW_ID: undefined, BL_TAB_TITLE: undefined }, () => {
+    setTabTitleFormat('{{status}}');
+    updateTabTitle('status', 'agent');
+    assert.deepEqual(fake.calls(), ['rename-window\n--\nagent\n']);
+  });
 });
 
 test('reassertTabTitle sends the current title again, and nothing before the first update', () => {
@@ -230,20 +206,12 @@ test('reassertTabTitle sends the current title again, and nothing before the fir
 test('an empty BL_TAB_TITLE turns titles off: fields are kept, tmux is never called', () => {
   const fake = fakeTmux();
   setTabTitleFormat(FIELDS);
-  withEnv(
-    {
-      PATH: `${fake.dir}${delimiter}${process.env.PATH}`,
-      TMUX: '/tmp/tmux-fake,1,0',
-      BL_TMUX_WINDOW_ID: '@7',
-      BL_TAB_TITLE: '',
-    },
-    () => {
-      updateTabTitle({ story: 'S-1', status: 'merge' });
-      reassertTabTitle();
-      assert.deepEqual(fake.calls(), []);
-      assert.deepEqual(tabTitleFields(), { story: 'S-1', status: 'merge' });
-    },
-  );
+  withEnv({ ...fake.env(), BL_TAB_TITLE: '' }, () => {
+    updateTabTitle({ story: 'S-1', status: 'merge' });
+    reassertTabTitle();
+    assert.deepEqual(fake.calls(), []);
+    assert.deepEqual(tabTitleFields(), { story: 'S-1', status: 'merge' });
+  });
 });
 
 test('outside tmux with no terminal, updates do nothing and do not throw', () => {
@@ -534,12 +502,7 @@ async function signalChild(body, signal) {
   const fake = fakeTmux();
   const url = (path) => JSON.stringify(new URL(path, import.meta.url).href);
   const code = `${body.replace(/mod\(([\w./-]+)\)/g, (_, p) => url(p))}\nprocess.stdout.write('ready\\n');\n`;
-  const env = {
-    ...process.env,
-    PATH: `${fake.dir}${delimiter}${process.env.PATH}`,
-    TMUX: '/tmp/tmux-fake,1,0',
-    BL_TMUX_WINDOW_ID: '@7',
-  };
+  const env = { ...process.env, ...fake.env() };
   delete env.BL_TAB_TITLE;
   const run = spawnToFiles(process.execPath, ['--input-type=module', '-e', code], { env });
   const { child } = run;
@@ -646,14 +609,11 @@ test('captureTmuxWindowId is a no-op when not under tmux', () => {
 
 test('captureTmuxWindowId does not overwrite an already-captured id', () => {
   const fake = fakeTmux();
-  withEnv(
-    { PATH: `${fake.dir}${delimiter}${process.env.PATH}`, TMUX: '/tmp/tmux-fake,1,0', BL_TMUX_WINDOW_ID: '@7' },
-    () => {
-      captureTmuxWindowId();
-      assert.equal(process.env.BL_TMUX_WINDOW_ID, '@7');
-      assert.deepEqual(fake.calls(), []); // tmux is never consulted
-    },
-  );
+  withEnv(fake.env(), () => {
+    captureTmuxWindowId();
+    assert.equal(process.env.BL_TMUX_WINDOW_ID, '@7');
+    assert.deepEqual(fake.calls(), []); // tmux is never consulted
+  });
 });
 
 test('captureTmuxWindowId asks tmux for the window id once', () => {
