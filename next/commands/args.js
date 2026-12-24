@@ -5,8 +5,9 @@
  * (`addOpArgs`, F-150 D2), and for a flow entry's `args:` (D-424, F-152 D6),
  * whose `sets` and `steps` are `bl`'s and not `add_argument`'s, so they are
  * removed first (F-152 D4). `complete` is `bl-complete`'s (F-171 D4):
- * `complete: 'item'` marks an argument whose value is an item id, and it is
- * removed too.
+ * `complete: 'item'` marks an argument whose value is an item id, and
+ * `complete: 'variable'` one whose value is a CEL expression over a selected
+ * record (S-2193). `addArgs` removes both.
  */
 
 import { isDeepStrictEqual } from 'util';

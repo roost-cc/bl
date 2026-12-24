@@ -63,6 +63,7 @@ import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { record as readRecord } from '../store/record.js';
 import { now } from '../store/write.js';
+import { sectionProblems } from './box-faults.js';
 import { firstWithCapacity, profileFaults, profileOf, SESSION_STEPS } from './capacity.js';
 import { DENIALS_FILE, permissionsOf } from './permissions.js';
 import { categoriesOf, categoryFaults, lacks, RESULT_KINDS } from './results.js';
@@ -512,6 +513,13 @@ export const agent = Object.freeze({
     });
   },
   interactive: (/** @type {AgentArgs} */ { mode }) => mode === 'interactive',
+  // The `with` after an invocation's overrides gets the start checks of the configured one: those of
+  // `checkAgentBoxes` (`argsFaults`), and the check of `sectionFaults` (flow-set.js) that the type
+  // defines with.section, which `boxesOf` (results.js) reads from the record (S-2191, R1-2, R2-1).
+  problems: (ctx, type, _flow, /** @type {AgentArgs} */ args) => [
+    ...argsFaults(ctx.config, ctx.flowSet, args),
+    ...(args.section === undefined ? [] : sectionProblems(ctx, type, 'with.section', [args.section])),
+  ],
 });
 
 /**
@@ -814,26 +822,48 @@ export function checkAgentBoxes(config, flowSet) {
         faults.set(`${file}\0${path}\0${message}`, { file, path, rule: step, message });
       const args = /** @type {AgentArgs} */ (node.with);
       for (const name of args.agents) for (const fault of profileFaults(config, name)) add(fault);
-      for (const name of filesOf(args.prompt)) {
-        const fault = promptFault(config, name);
-        if (fault !== null) add(fault);
-      }
-      const kind = args.result === undefined ? undefined : RESULT_KINDS[args.result];
+      for (const fault of argsFaults(config, flowSet, args)) add(fault);
+      if (args.result !== 'findings') continue;
       for (const name of filesOf(args.schema)) {
         const outcome = config.schema(name);
-        if (outcome === undefined) add(`the schema file config/schemas/${name} does not exist`);
-        else if (kind !== undefined) {
-          for (const fault of lacks(outcome.schema, kind.needs)) {
-            add(`the schema file config/schemas/${name} ${fault}, which result: ${args.result} needs`);
-          }
-          for (const fault of kind.schemaFaults(outcome.schema)) add(`the schema file config/schemas/${name} ${fault}`);
-          if (args.result === 'findings') {
-            categories.set(type, new Set([...(categories.get(type) ?? []), ...categoriesOf(outcome.schema)]));
-          }
-        }
+        if (outcome === undefined) continue;
+        categories.set(type, new Set([...(categories.get(type) ?? []), ...categoriesOf(outcome.schema)]));
       }
-      if (kind !== undefined) for (const fault of kind.faults(args, flowSet)) add(fault);
     }
   }
   return [...faults.values(), ...categoryFaults(config, categories, flowSet)];
+}
+
+/**
+ * The faults of the prompt, schema and result arguments of a session box's `with` `args`: each
+ * prompt or schema file that does not exist, and for a `result` kind, each property of the outcome
+ * schema that the kind lacks, each schema fault that the kind refuses, and each fault of the
+ * kind's other arguments. `checkAgentBoxes` gives them for the configured `with`, and the `agent`
+ * step's `problems` for the `with` after an invocation's overrides (S-2191, R2-1).
+ * @param {Configuration} config
+ * @param {import('../engine/flow-set.js').FlowSet} flowSet
+ * @param {AgentArgs} args
+ * @returns {string[]}
+ */
+function argsFaults(config, flowSet, args) {
+  /** @type {string[]} */
+  const faults = [];
+  for (const name of filesOf(args.prompt)) {
+    const fault = promptFault(config, name);
+    if (fault !== null) faults.push(fault);
+  }
+  const kind = args.result === undefined ? undefined : RESULT_KINDS[args.result];
+  for (const name of filesOf(args.schema)) {
+    const outcome = config.schema(name);
+    if (outcome === undefined) faults.push(`the schema file config/schemas/${name} does not exist`);
+    else if (kind !== undefined) {
+      for (const fault of lacks(outcome.schema, kind.needs)) {
+        faults.push(`the schema file config/schemas/${name} ${fault}, which result: ${args.result} needs`);
+      }
+      for (const fault of kind.schemaFaults(outcome.schema))
+        faults.push(`the schema file config/schemas/${name} ${fault}`);
+    }
+  }
+  if (kind !== undefined) faults.push(...kind.faults(args, flowSet));
+  return faults;
 }

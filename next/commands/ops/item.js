@@ -16,7 +16,7 @@
 import { text as streamText } from 'stream/consumers';
 import { DOCUMENT, contentText, parseDocument } from '../../store/document.js';
 import { readState } from '../../store/item-json.js';
-import { backlogText, existingItem, itemDefinition, itemType, listItems } from '../../store/items.js';
+import { backlogText, existingItem, itemDefinition, itemType, listItems, sectionsOf } from '../../store/items.js';
 import { checkbox, defined } from '../../store/sections.js';
 import { storeWrite } from '../../store/write.js';
 import { ITEM_ID as ID, regexArg } from '../args.js';
@@ -156,16 +156,14 @@ export const item = {
         return writeSection(action, args, ctx);
       case 'describe': {
         const type = itemType(ctx, /** @type {string} */ (args.type));
-        return (itemDefinition(ctx, type).sections ?? []).map(
-          (/** @type {Record<string, any>} */ { name, purpose, required, initial }) => ({
-            type,
-            name,
-            ...(purpose === undefined ? {} : { purpose }),
-            ...(required === undefined ? {} : { required }),
-            ...(initial === undefined ? {} : { initial }),
-            text: name,
-          }),
-        );
+        return sectionsOf(ctx, type).map((/** @type {Record<string, any>} */ { name, purpose, required, initial }) => ({
+          type,
+          name,
+          ...(purpose === undefined ? {} : { purpose }),
+          ...(required === undefined ? {} : { required }),
+          ...(initial === undefined ? {} : { initial }),
+          text: name,
+        }));
       }
       case 'sections': {
         const { item: found, parsed } = readItem(ctx, /** @type {string} */ (args.id));

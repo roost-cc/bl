@@ -1,5 +1,5 @@
 // The layer rule of next/ (F-135 D3), as a function over a repo's import graph.
-// It reads each JavaScript file of `next/` and `src/` with acorn, collects its
+// It reads each JavaScript file of `next/` with acorn, collects its
 // imports (`import … from`, `export … from`, `import('<literal>')`), and
 // resolves each one that names a file (a path or a `file:` URL) to its real
 // path, as Node loads it (`fileImports`). A bare specifier (`node:fs`,
@@ -37,13 +37,13 @@ const isInside = (path, dir) => path.startsWith(dir + sep);
  * @property {string} file       the file, relative to the repo root
  * @property {number|null} line  the line of the import; null for rule 4
  * @property {string|null} specifier  the import as written; null for rule 4
- * @property {1|2|3|4} rule      F-135 D3's rule: 1 a layer the row does not allow,
- *   2 an import of a file out of next/, 3 a src/ file that imports next/,
- *   4 a file in a directory the table does not name
+ * @property {1|2|4} rule      F-135 D3's rule: 1 a layer the row does not allow,
+ *   2 an import of a file out of next/, 4 a file in a directory the table does
+ *   not name. Rule 3 was for `src/`, which is deleted.
  */
 
 /**
- * Every violation of the layer rule in `<repoRoot>/next` and `<repoRoot>/src`.
+ * Every violation of the layer rule in `<repoRoot>/next`.
  * A file's layer is the directory it is listed in; its imports resolve from
  * its real path to their targets' real paths, as Node loads a module, so a
  * symlink counts as the file it points to.
@@ -53,7 +53,6 @@ const isInside = (path, dir) => path.startsWith(dir + sep);
 export function layerViolations(repoRoot) {
   const root = realOrResolved(repoRoot);
   const next = realOrResolved(join(root, 'next'));
-  const src = realOrResolved(join(root, 'src'));
   const violations = [];
   const report = (path, line, specifier, rule) =>
     violations.push({ file: relative(root, path), line, specifier, rule });
@@ -75,10 +74,6 @@ export function layerViolations(repoRoot) {
       if (!allowed && !(isTest && inNext.startsWith(TEST_HELPERS))) report(path, line, specifier, 1);
     }
   }
-
-  for (const path of jsFiles(src))
-    for (const { line, specifier, target } of fileImports(path))
-      if (isInside(target, next)) report(path, line, specifier, 3);
 
   return violations;
 }

@@ -4,10 +4,11 @@
  * A start check of a step walks the boxes of the flow set that run the step, and gives each problem
  * of a box as a fault at the box's file and path. `boxFaults` does the walk and the dedupe, and
  * `typeStatusProblems` the check that a box's item type has a definition with the statuses that the
- * box names. It lives in `steps/`, so that both `steps/` and `engine/` may use it (the layer rule).
+ * box names, and `sectionProblems` the check that a type defines the sections that a box names. It
+ * lives in `steps/`, so that both `steps/` and `engine/` may use it (the layer rule).
  */
 
-import { statusesOf } from '../store/items.js';
+import { sectionsOf, statusesOf } from '../store/items.js';
 
 /**
  * @typedef {import('../config/files.js').Fault} Fault
@@ -40,6 +41,24 @@ export function boxFaults(storeCtx, flowSet, step, problems) {
     }
   }
   return [...faults.values()];
+}
+
+/**
+ * The problems of the sections `names` that `what` names and the item definition of `type` does
+ * not define (items.md, "Sections named in configuration"), one for each such name. `sectionFaults`
+ * (`flow-set.js`) gives them for the configured flow, and the `agent` step's `problems` for the
+ * `with.section` after an invocation's overrides (S-2191, R1-2).
+ * @param {import('../store/items.js').StoreContext} storeCtx
+ * @param {string} type
+ * @param {string} what
+ * @param {Iterable<string>} names
+ * @returns {string[]}
+ */
+export function sectionProblems(storeCtx, type, what, names) {
+  const known = new Set(sectionsOf(storeCtx, type).map((s) => s.name));
+  return [...names]
+    .filter((name) => !known.has(name))
+    .map((name) => `${what} names the section '${name}', which the type '${type}' does not define`);
 }
 
 /**

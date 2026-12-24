@@ -22,6 +22,8 @@ import { blNextEnv, MOCHA, utopBacklog } from '../test/helpers/utop-backlog.js';
 import { SHELLS } from './complete-main.js';
 import { candidateLine, candidates } from './complete.js';
 import { OPS } from './ops/index.js';
+import { VARIABLES } from './select.js';
+import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
 
 const COMMANDS = `
 list: { op: list, help: list the items }
@@ -47,6 +49,16 @@ async function backlog() {
 /** The words of the candidates of `line`: its last word is the current word. */
 const wordsAt = (/** @type {any} */ ctx, /** @type {string[]} */ line) =>
   candidates(line.slice(0, -1), /** @type {string} */ (line.at(-1)), ctx).map(({ word }) => word);
+
+/**
+ * Check each row of `rows`: what it shows, the line (its last word is the current word), and
+ * the words of the candidates.
+ * @param {any} ctx
+ * @param {[what: string, line: string[], words: string[]][]} rows
+ */
+const assertWords = (ctx, rows) => {
+  for (const [what, line, words] of rows) assert.deepEqual(wordsAt(ctx, line), words, what);
+};
 
 test('bl-complete gives every command at the first word, each with its help', async () => {
   const ctx = await backlog();
@@ -90,6 +102,34 @@ test("bl-complete gives every item id, closed items too, at an argument with com
   assert.deepEqual(wordsAt(ctx, ['list', '--tree', 'F']), ['F-1']);
   assert.deepEqual(wordsAt(ctx, ['run', 'S']), ['S-1', 'S-2']);
   assert.deepEqual(wordsAt(ctx, ['run', 'S-1', '']), []);
+});
+
+test("bl-complete gives the variable names of a selected record at an argument with complete: 'variable' (S-2193)", async () => {
+  const lines = 'timing: { op: timing, help: the timing }\nburnup: { op: burnup, help: the burnup }\n';
+  const ctx = { ...utopBacklog({ commands: COMMANDS + lines }), ops: OPS };
+  const fields = Object.keys(RECORD_SCHEMA.$defs.Record.properties);
+  // `type` is CEL's own name, so the field is read as `record.type`; `records` has no value over one record.
+  assert.deepEqual(wordsAt(ctx, ['list', '--sort', '']), [...fields.filter((name) => name !== 'type'), 'record']);
+  assert.deepEqual(wordsAt(ctx, ['list', '--sort', '']), VARIABLES);
+  assertWords(ctx, [
+    ['--sort, by prefix', ['list', '--sort', 'id'], ['id_prefix', 'id_number']],
+    ['--where, by prefix', ['list', '--where', 'st'], ['status']],
+    ['--sort again: it appends', ['list', '--sort', 'rank', '--sort', 'ra'], ['rank']],
+    ['as --option=prefix', ['list', '--sort=id'], ['--sort=id_prefix', '--sort=id_number']],
+    ['record', ['list', '--where', 'rec'], ['record']],
+    ['type is no variable', ['list', '--where', 'ty'], []],
+    ['records has no value over one record', ['list', '--where', 'records'], []],
+    ['inside an expression: nothing', ['list', '--where', 'status == "draft" && ra'], []],
+    ['after a dot: nothing', ['list', '--sort', 'attributes.'], []],
+    ['a line of the list op with its own args', ['state', 'S-1', '--where', 'ran'], ['rank']],
+    ['timing --where', ['timing', '--where', 'ran'], ['rank']],
+    ['burnup --where', ['burnup', '--where', 'ran'], ['rank']],
+    ['burnup --measure', ['burnup', '--measure', 'attr'], ['attributes', 'attribute_list']],
+  ]);
+  // A variable has no description, so `--describe` prints the word alone.
+  const [rank] = candidates(['list', '--sort'], 'ran', ctx);
+  assert.deepEqual(rank, { word: 'rank', description: '' });
+  assert.equal(candidateLine(rank, true), 'rank');
 });
 
 test('bl-complete gives the choices of a positional, the actions of an op, and nothing at an argument with neither', async () => {
@@ -144,12 +184,14 @@ test('complete offers choices and item ids after an option equals sign', async (
       '--one': { nargs: 1, choices: ['x', 'y'], help: 'one' },
       '--flag': { action: 'store_true', help: 'flag' },
       '--free': { help: 'any value' },
+      '--var': { complete: 'variable', help: 'a variable' },
+      '--both': { choices: ['tie', 'tag'], complete: 'variable', help: 'choices win' },
+      '--num': { choices: [1, 12], help: 'numbers' },
     },
     run: () => ({}),
   };
   const withOps = { ...ctx, ops: { ...OPS, demo } };
-  const cases = [
-    // [what, the line (the last word is the current word), the words of the candidates]
+  assertWords(withOps, [
     ['choices, as --option value', ['demo', '--mode', 'b'], ['beta']],
     ['choices, as --option=prefix', ['demo', '--mode=b'], ['--mode=beta']],
     ['choices, as --option=', ['demo', '--flag', '--mode='], ['--mode=alpha', '--mode=beta']],
@@ -160,12 +202,12 @@ test('complete offers choices and item ids after an option equals sign', async (
     ['nargs 2: argparse refuses --option=value', ['demo', '--pair='], []],
     ['an option that takes no value', ['demo', '--flag='], []],
     ['an option with no choices and no complete', ['demo', '--free='], []],
+    ["complete: 'variable', as --option=prefix", ['demo', '--var=ti'], ['--var=title']],
+    ["choices win over complete: 'variable'", ['demo', '--both', 't'], ['tie', 'tag']],
+    ['number choices, as words', ['demo', '--num', '1'], ['1', '12']],
     ['an option the command does not have', ['demo', '--nope='], []],
     ['after --, a word with = is no option', ['demo', '--', '--mode='], []],
-  ];
-  for (const [what, line, words] of cases) {
-    assert.deepEqual(wordsAt(withOps, /** @type {string[]} */ (line)), words, String(what));
-  }
+  ]);
   assert.deepEqual(candidates(['next'], '--after=S-1', withOps), [{ word: '--after=S-1', description: 'story 1' }]);
 });
 

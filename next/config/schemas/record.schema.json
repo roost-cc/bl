@@ -56,7 +56,7 @@
         "checkboxes": {
           "type": "object",
           "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/Checkbox" } },
-          "description": "Section name to its checkboxes."
+          "description": "Section name to its checkboxes. It has a key for every section that the item's type defines, with an empty list for one that the document does not have, and for every other section of the document (S-2191)."
         },
         "gates": {
           "type": "array",

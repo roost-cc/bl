@@ -41,7 +41,7 @@ export function formatGhCredentialHelperAdvisory(detection) {
     'GitHub CLI credential helper detected:\n' +
     `${keys}\n\n` +
     'Removing `gh` will break `git push` and other authenticated git operations until this helper is replaced.\n' +
-    'See `bl/src/AGENTS.md` > "Caveat: `gh auth git-credential`" > "Migration recipe".'
+    'See bl\'s `README.md` > "Caveat: `gh auth git-credential`" > "Migration recipe".'
   );
 }
 

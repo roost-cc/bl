@@ -86,7 +86,11 @@ function measureOf(expr, record) {
 export const burnup = {
   args: {
     ...SELECTION_ARGS,
-    '--measure': { required: true, help: "the CEL expression over each item's record to sum per status" },
+    '--measure': {
+      required: true,
+      help: "the CEL expression over each item's record to sum per status",
+      complete: 'variable',
+    },
     '--since': { help: "only the days from this date (YYYY-MM-DD, in the backlog's time zone) on" },
     '--last': { action: 'store_true', help: 'only the last record: the sums as of now' },
   },

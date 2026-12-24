@@ -14,7 +14,10 @@
  * The title, the sections, the checkboxes and the signatures come from one parse of `index.md`
  * (`parsedDocument` in `parse-cache.js`, S-2172). On a listing view, that parse comes from the
  * parse cache when the cache holds the document's text; on any other context, the document is
- * parsed.
+ * parsed. `checkboxes` also has a key for every section that the item's type defines
+ * (`sectionsOf`), with no checkbox for one that the document lacks: a condition can read the
+ * checkboxes of an optional section of any item (S-2191). `sections` holds only the sections of
+ * the document.
  *
  * `itemRepos` gives the repos that an item works in, from the `repos`
  * attribute of the item and of its children (F-143 D2).
@@ -25,7 +28,7 @@ import { documentPath } from './document.js';
 import { readFindings } from './findings.js';
 import { childrenOf, graphValues, workUnit } from './graphs.js';
 import { ATTRIBUTES, STATE, readAttributes, readState } from './item-json.js';
-import { attributesOf, backlogText, existingItem, itemDir } from './items.js';
+import { attributesOf, backlogText, existingItem, itemDir, sectionsOf } from './items.js';
 import { LOG, USAGE, readJsonl } from './jsonl.js';
 import { parsedDocument } from './parse-cache.js';
 import { signatureFacts } from './signatures.js';
@@ -141,9 +144,14 @@ export function recordReader(ctx) {
         .map(({ name }) => ({ name, value: attributes[name] })),
       sections: Object.fromEntries(sections.map((section) => [section.name, section.text])),
       body,
-      checkboxes: Object.fromEntries(
-        sections.map((section) => [section.name, section.checkboxes.map(({ checked, text }) => ({ checked, text }))]),
-      ),
+      // The defined sections first, each with no checkbox; a section of the document then takes its key.
+      checkboxes: Object.fromEntries([
+        ...sectionsOf(ctx, item.type).map(({ name }) => [name, []]),
+        ...sections.map((section) => [
+          section.name,
+          section.checkboxes.map(({ checked, text }) => ({ checked, text })),
+        ]),
+      ]),
       signatures: signatureFacts(readJsonl(ctx, item, LOG), body, sections),
       path: join(ctx.backlogDir, documentPath(item)),
       dir: join(ctx.backlogDir, item.path),

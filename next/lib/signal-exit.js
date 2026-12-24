@@ -20,7 +20,7 @@
  *
  * `INTERRUPT_SIGNALS` names the signals that interrupt `bl`, and
  * `raiseSignal` raises one of them again after a synchronous child ended on
- * it. `src/child.js` (F-114 D2) is the one place that calls it for a child:
+ * it. `child.js` (F-114 D2) is the one place that calls it for a child:
  * at once, or when the outermost `raiseAfter` ends (D2a). It reads the
  * child's signal through `interruptOf(r)`, which is null when Node itself
  * killed the child (`r.error` set, such as `ETIMEDOUT`), so that kill is not
@@ -51,7 +51,7 @@ export function signalExitCode(signal) {
 
 /**
  * The exit code of each interrupt (`signalExitCode`: 130 for SIGINT, 143 for
- * SIGTERM). `exitOnSignal` exits with it, and `src/child.js` reads it back
+ * SIGTERM). `exitOnSignal` exits with it, and `child.js` reads it back
  * from a shell or a `bl` child.
  */
 export const EXIT_CODES = Object.freeze(

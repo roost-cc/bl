@@ -209,33 +209,82 @@ list of features and loose stories: `bl rank F-1 --top` stages an edit, `bl rank
 commits the staged edits, `bl next`
 prints the most important unit whose dependencies are met, and nothing automated ever writes it.
 
+## Caveat: `gh auth git-credential`
+
+Removing `gh` can break a setup that uses `gh auth git-credential` as git's credential helper:
+`git push` and other authenticated git operations then fail until the helper is replaced. git
+runs the helper itself, so a `git push` from an agent session authenticates through it too.
+Before its first push, `bl` prints an advisory that names this section when it finds such a
+helper in git's configuration.
+
+### Migration recipe
+
+Detect current credential helpers:
+
+```bash
+git config --get-regexp '^credential(\..*)?\.helper$'
+```
+
+Inspect both the global helper and any URL-scoped GitHub helper:
+
+```bash
+git config --global --get credential.helper
+git config --global --get credential.https://github.com.helper
+```
+
+If either key resolves to `gh auth git-credential`, unset the `gh`-backed
+helper before removing `gh`:
+
+```bash
+git config --global --unset credential.helper
+git config --global --unset credential.https://github.com.helper
+```
+
+Install a replacement helper appropriate for the host:
+
+```bash
+# Portable plaintext store in ~/.git-credentials.
+git config --global credential.helper store
+
+# Linux desktop secret service, when git-credential-libsecret is installed.
+git config --global credential.helper libsecret
+
+# macOS keychain.
+git config --global credential.helper osxkeychain
+```
+
+Verify from a repository you already have cloned and can push to:
+
+```bash
+git push --dry-run origin HEAD
+```
+
+If the dry run still reaches for the wrong helper, repeat the detection
+command with `GIT_TRACE=1` to see which credential helper `git` invokes.
+
 ## Tests
 
 The tests need these public tools:
 
 - Node.js 26 or later, with npm.
-- Go 1.26 or later, with `gofmt`, for `bl top`'s module in `top/`. `go -C top mod download`
-  fetches the module's report tools (`go-junit-report`, `gcov2lcov`).
 - git and bash.
-- `setsid` (util-linux), for `next/`.
-- `ssh-keygen` (OpenSSH), for the signature tests in `next/`.
+- `setsid` (util-linux).
+- `ssh-keygen` (OpenSSH), for the signature tests.
 - GNU `env` (coreutils 8.31 or later): the test wrapper uses `env --default-signal`. BSD and
   macOS `env` lack it.
 
 ```sh
 npm ci
-go -C top mod download
 npm test
 ```
 
-`npm test` runs the test scripts `test:top` and `test:next` at the same time. Each script writes a
-JUnit report and an LCOV coverage report under `reports/`. `test:next` includes the test of
-`npm run reinstall`, which installs into a temporary prefix and needs npm's cache or the network.
+`npm test` runs the test script `test:next`, which writes a JUnit report and an LCOV coverage
+report under `reports/`. It includes the test of `npm run reinstall`, which installs into a
+temporary prefix and needs npm's cache or the network.
 
-`.ci-cd.json` declares the same scripts as the stages of a gate: `lint` (gofmt), `typecheck`
-(`go vet`), `unit` (`test:top`) and `integration` (`test:next`). Every command in it is a plain
-shell command, so you can run each stage by hand. Roost's `ci` can run the file, but bl does not
-need it.
+`.ci-cd.json` declares the script as the `integration` stage of a gate. Every command in it is a
+plain shell command, so you can run each stage by hand. Roost's `ci` can run the file, but bl
+does not need it.
 
 ## License
 

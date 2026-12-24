@@ -13,13 +13,11 @@
  * write `git config <name> <value>` with any name; `next/` reads config with
  * `--get` and `--default`.
  *
- * The lists come from today's guard, `test/unit/backlog-write-guard.test.js`
- * (`gitCall`), with read forms added: `config --default` (`ssh-signature.js`
- * reads `user.signingKey` with it), the bare and option read forms of
- * `branch`, `tag`, `remote`, `symbolic-ref`, `config` and `stash`, and the
- * listing options (F-175 review). That test keeps its
- * own copy, because `src/` and its tests are frozen and `next/` imports
- * nothing from `src/`; the cutover (F-146) deletes that copy with `src/`.
+ * The lists come from the guard of the bl before the rewrite,
+ * `test/unit/backlog-write-guard.test.js` (`gitCall`), with read forms added:
+ * `config --default` (`ssh-signature.js` reads `user.signingKey` with it), the
+ * bare and option read forms of `branch`, `tag`, `remote`, `symbolic-ref`,
+ * `config` and `stash`, and the listing options (F-175 review).
  */
 
 /** The git subcommands that can change a repository's index, working tree, refs or config. */
