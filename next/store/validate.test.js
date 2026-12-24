@@ -11,6 +11,7 @@ import { join } from 'path';
 import { createItems, engineBacklog, setGraph, WITH_RANK, withItemDefinition } from '../test/helpers/engine-backlog.js';
 import { listingView } from './graphs.js';
 import { itemDir } from './items.js';
+import { appendLine, LOG } from './jsonl.js';
 import { backlogFindings, graphFindings, itemFindings, listing } from './validate.js';
 import { storeWrite } from './write.js';
 
@@ -92,18 +93,19 @@ test('a log line that names an item that does not exist is no finding of a pass 
   // S-3's `created` entry names S-2, which is deleted. A hand edit adds a line that names S-9,
   // which never was an item, and Q-1, which is no id.
   rmSync(join(ctx.backlogDir, itemDir(ctx, 'S-2').path), { recursive: true });
-  const log = `${itemDir(ctx, 'S-3').path}/log.jsonl`;
+  const log = `${itemDir(ctx, 'S-3').path}/${LOG}`;
   const line = {
     at: '2026-12-09T10:00:00Z',
     event: 'created',
     by: 'operator',
     items: { found_by: 'S-9', other: 'Q-1' },
   };
-  edit(ctx, log, `${readFileSync(join(ctx.backlogDir, log), 'utf8')}${JSON.stringify(line)}\n`);
+  const append = (entry) => edit(ctx, log, appendLine(readFileSync(join(ctx.backlogDir, log), 'utf8'), entry));
+  append(line);
   assert.deepEqual(backlogFindings(ctx), []);
   assert.deepEqual(itemFindings(ctx, ['S-3']), []);
   // A line that fails the log entry's schema is still a finding.
-  edit(ctx, log, `${readFileSync(join(ctx.backlogDir, log), 'utf8')}${JSON.stringify({ ...line, by: undefined })}\n`);
+  append({ ...line, by: undefined });
   assert.deepEqual(brief(itemFindings(ctx, ['S-3'])), [['S-3', 'log.jsonl', 'required']]);
 });
 
