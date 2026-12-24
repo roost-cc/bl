@@ -6,11 +6,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { createItems, engineBacklog, setGraph, WITH_RANK, withItemDefinition } from '../test/helpers/engine-backlog.js';
 import { listingView } from './graphs.js';
 import { itemDir } from './items.js';
+import { appendLine, LOG } from './jsonl.js';
 import { backlogFindings, graphFindings, itemFindings, listing } from './validate.js';
 import { storeWrite } from './write.js';
 
@@ -77,25 +78,42 @@ test("a pass takes the second directories of an id from the one read of each typ
   assert.throws(() => itemDir(marked, 'S-1'), { message: 'from the one read' });
 });
 
-test('backlogFindings gives one finding for a broken item file, a log line that names a deleted item, an untouched graph entry and an open child of a closed parent', async () => {
+test('backlogFindings gives one finding for a broken item file, an untouched graph entry and an open child of a closed parent, and none for a log line that names a deleted item (D-625)', async () => {
   const ctx = await backlog();
   breakBacklog(ctx);
   assert.deepEqual(brief(backlogFindings(ctx)), [
     ['S-1', 'attributes.json', 'additionalProperties'],
-    ['S-3', 'log.jsonl', 'no-item'],
     ['S-9', 'graphs/containment.json', 'no-item'],
     ['S-3', 'graphs/containment.json', 'closed-parent'],
   ]);
+});
+
+test('a log line that names an item that does not exist is no finding of a pass (D-625)', async () => {
+  const ctx = await backlog();
+  // S-3's `created` entry names S-2, which is deleted. A hand edit adds a line that names S-9,
+  // which never was an item, and Q-1, which is no id.
+  rmSync(join(ctx.backlogDir, itemDir(ctx, 'S-2').path), { recursive: true });
+  const log = `${itemDir(ctx, 'S-3').path}/${LOG}`;
+  const line = {
+    at: '2026-12-09T10:00:00Z',
+    event: 'created',
+    by: 'operator',
+    items: { found_by: 'S-9', other: 'Q-1' },
+  };
+  const append = (entry) => edit(ctx, log, appendLine(readFileSync(join(ctx.backlogDir, log), 'utf8'), entry));
+  append(line);
+  assert.deepEqual(backlogFindings(ctx), []);
+  assert.deepEqual(itemFindings(ctx, ['S-3']), []);
+  // A line that fails the log entry's schema is still a finding.
+  append({ ...line, by: undefined });
+  assert.deepEqual(brief(itemFindings(ctx, ['S-3'])), [['S-3', 'log.jsonl', 'required']]);
 });
 
 test('itemFindings gives only the findings of the named items and of their graph entries', async () => {
   const ctx = await backlog();
   breakBacklog(ctx);
   assert.deepEqual(brief(itemFindings(ctx, ['S-1'])), [['S-1', 'attributes.json', 'additionalProperties']]);
-  assert.deepEqual(brief(itemFindings(ctx, ['s3'])), [
-    ['S-3', 'log.jsonl', 'no-item'],
-    ['S-3', 'graphs/containment.json', 'closed-parent'],
-  ]);
+  assert.deepEqual(brief(itemFindings(ctx, ['s3'])), [['S-3', 'graphs/containment.json', 'closed-parent']]);
   // The closed parent takes part in the same edge, which the whole run gives under the child's id.
   assert.deepEqual(brief(itemFindings(ctx, ['F-2'])), [['S-3', 'graphs/containment.json', 'closed-parent']]);
   // S-9's entry, which names no item, names F-1.
@@ -246,10 +264,9 @@ test('a closed item under a closed parent is no finding of a pass: the rule on a
 test('itemFindings checks an item that two ids name once, and gives one no-item for an id named twice', async () => {
   const ctx = await backlog();
   breakBacklog(ctx);
-  assert.deepEqual(brief(itemFindings(ctx, ['S-3', 's3', 'S-7', 'S-7'])), [
+  assert.deepEqual(brief(itemFindings(ctx, ['S-1', 's1', 'S-7', 'S-7'])), [
     ['S-7', 'stories', 'no-item'],
-    ['S-3', 'log.jsonl', 'no-item'],
-    ['S-3', 'graphs/containment.json', 'closed-parent'],
+    ['S-1', 'attributes.json', 'additionalProperties'],
   ]);
 });
 
