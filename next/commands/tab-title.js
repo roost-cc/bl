@@ -55,10 +55,10 @@
  * at most `TMUX_TIMEOUT_MS` in all (`tmux`).
  *
  * When `bl` exits, the last title stays on the tab (S-1393, operator decision
- * 2026-11-09). The tab shows how the work ended until the next `bl` in that
- * window or the operator replaces it. A code path that reaches an end state
- * sets it with `finalTabTitle`, for example `clean → bl merge`: the
- * `next` field holds the step that the operator does next. When no final
+ * 2026-11-09). The tab shows how the work ended until the next command with a
+ * title in that window or the operator replaces it. A code path that reaches
+ * an end state sets it with `finalTabTitle`, for example `clean → bl merge`:
+ * the `next` field holds the step that the operator does next. When no final
  * title is in force at exit, `endTabTitle` sets the status from the exit code
  * (`ended` for 0, `interrupted` for 130 or 143, `failed (exit N)` otherwise)
  * and keeps every other field, so a tab never keeps a working status after
@@ -290,7 +290,8 @@ function windowTarget() {
 
 /**
  * How long bl waits for a hung tmux, in milliseconds, in all for one
- * process. Every command calls tmux at start and at exit, so a hung tmux
+ * process. Every command under tmux may ask tmux for its window id at start,
+ * and a command with a title calls tmux at start and at exit, so a hung tmux
  * server must not hold it back.
  */
 export const TMUX_TIMEOUT_MS = 1000;
