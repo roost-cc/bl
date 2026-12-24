@@ -11,8 +11,8 @@
  *    of every repo whose `repos` entry sets `deployable: true`, touched or
  *    not, in `repos` order, before it tags anything;
  * 2. tags the merge commit of each repo of `merged` in the item's
- *    `state.json` with the item's id (`tagRepos`), with the message
- *    `<id>: <title>`, a blank line and `Change: <change.md path>`;
+ *    `state.json` with the item's id (`tagRepos`), with the one-line
+ *    message `<id>: <title>`;
  * 3. stages the release manifest `releases/<id>.json` in the box's store
  *    write (`w.release`): `{ release, title, date, change, repos }`, where
  *    `date` is the UTC day and `repos` maps each deployable repo to the
@@ -72,15 +72,12 @@ function originHead(repo_path) {
  *
  * @param {Array<{ repo: string, repo_path: string, commit: string }>} repos
  * @param {string} tag
- * @param {string} message  its first line, then the rest after a blank line
+ * @param {string} message  one line
  * @returns {{ ok: true } | { ok: false, error: string }}
  */
 export function tagRepos(repos, tag, message) {
-  const lines = message.split('\n');
-  const rest = lines.slice(1).join('\n').trim();
-  const msgArgs = ['-m', lines[0], ...(lines.length > 1 ? ['-m', rest] : [])];
-  // What `for-each-ref` prints for the tag that `msgArgs` makes: its object type, then its text.
-  const annotated = ['tag', lines[0], ...(lines.length > 1 ? ['', rest] : [])].join('\n');
+  // What `for-each-ref` prints for the tag that `git tag -m <message>` makes: its object type, then its text.
+  const annotated = `tag\n${message}`;
   /** @type {Map<string, string>} repo → the tag object this run made */
   const made = new Map();
   /** @type {Array<{ repo: string, repo_path: string, object: string }>} */
@@ -116,7 +113,7 @@ export function tagRepos(repos, tag, message) {
       }
       continue;
     }
-    const t = gitTry(r.repo_path, ['tag', '-a', tag, want.stdout.trim(), ...msgArgs]);
+    const t = gitTry(r.repo_path, ['tag', '-a', tag, want.stdout.trim(), '-m', message]);
     if (t.code !== 0) return fail(`${r.repo}: git tag ${tag} failed: ${t.stderr.trim()}`);
     const o = gitTry(r.repo_path, ['rev-parse', '-q', '--verify', `refs/tags/${tag}`]);
     if (o.code !== 0) return fail(`${r.repo}: tag ${tag} is gone after git tag`);
@@ -168,7 +165,7 @@ export const release = Object.freeze({
     const tagged = tagRepos(
       Object.entries(merged).map(([repo, commit]) => ({ repo, repo_path: repoPaths(ctx, repo).repo_path, commit })),
       ctx.id,
-      `${ctx.id}: ${title}\n\nChange: ${change}`,
+      `${ctx.id}: ${title}`,
     );
     if (!tagged.ok) return { outcome: 'failure', note: tagged.error };
     // After every push: a failed push takes back the tags of the repos before it.

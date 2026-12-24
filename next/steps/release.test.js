@@ -103,7 +103,7 @@ test('release tags each merged repo on its merge commit, local and on origin, an
   const web = checkout(b, 'web');
   assert.equal(git(web, 'cat-file', '-t', b.id), 'tag');
   assert.equal(git(web, 'rev-parse', `${b.id}^{commit}`), merged.web);
-  assert.equal(git(web, 'tag', '-l', '--format=%(contents)', b.id), `${b.id}: story 1\n\nChange: ${change}`);
+  assert.equal(git(web, 'tag', '-l', '--format=%(contents)', b.id), `${b.id}: story 1`);
   assert.equal(tagObject(originOf(web), b.id), tagObject(web, b.id));
   for (const repo of ['api', 'tools']) assert.equal(tagObject(checkout(b, repo), b.id), null, repo);
 
@@ -141,18 +141,7 @@ test('a tag push that fails gives failure with the error and takes back the tags
 
   // An earlier run left api's tag, local and on origin; the second run keeps it.
   hook(joinPath(originOf(web), 'hooks'), 'pre-receive', 'exit 0');
-  const change = `${existingItem(b.ctx, b.id).path}/change.md`;
-  git(
-    api,
-    'tag',
-    '-a',
-    b.id,
-    git(api, 'rev-parse', 'origin/main'),
-    '-m',
-    `${b.id}: story 1`,
-    '-m',
-    `Change: ${change}`,
-  );
+  git(api, 'tag', '-a', b.id, git(api, 'rev-parse', 'origin/main'), '-m', `${b.id}: story 1`);
   git(api, 'push', '-q', 'origin', `refs/tags/${b.id}`);
   const left = tagObject(api, b.id);
   assert.deepEqual(await runRelease(b), { result: 'success', staged: 1 });
@@ -205,7 +194,7 @@ test('tagRepos tags every repo before pushing any, keeps a tag on the same commi
     `git -C ${b.repo_path} rev-parse -q --verify refs/tags/F-9 >/dev/null && w=tagged || w=none; echo $w >> ${seen}`,
   );
   const short = { ...a, commit: a.commit.slice(0, 12) };
-  const message = 'F-9: Title\n\nChange: features/F9-x/change.md';
+  const message = 'F-9: Title';
   assert.deepEqual(tagRepos([short, b], 'F-9', message), { ok: true });
   assert.equal(readFileSync(seen, 'utf8'), 'tagged\n', 'every tag is made before the first push');
   for (const r of repos) {
@@ -236,13 +225,13 @@ test('tagRepos tags every repo before pushing any, keeps a tag on the same commi
 });
 
 test('tag_lightweight_or_other_message_is_rejected: a tag on the same commit is kept only when it is this release', () => {
-  const message = 'F-9: Title\n\nChange: features/F9-x/change.md';
+  const message = 'F-9: Title';
   /** @type {Array<[string, string[], boolean]>} the existing local tag: its name, `git tag` arguments, kept */
   const cases = [
     ['lightweight', ['F-9', 'HEAD'], false],
-    ['another message', ['-a', 'F-9', 'HEAD', '-m', 'F-9: Title', '-m', 'Change: elsewhere'], false],
-    ['a one-line message', ['-a', 'F-9', 'HEAD', '-m', 'F-9: Title'], false],
-    ['this release', ['-a', 'F-9', 'HEAD', '-m', 'F-9: Title', '-m', 'Change: features/F9-x/change.md'], true],
+    ['another message', ['-a', 'F-9', 'HEAD', '-m', 'F-9: Other'], false],
+    ['a second paragraph', ['-a', 'F-9', 'HEAD', '-m', 'F-9: Title', '-m', 'Change: features/F9-x/change.md'], false],
+    ['this release', ['-a', 'F-9', 'HEAD', '-m', 'F-9: Title'], true],
   ];
   for (const [name, args, kept] of cases) {
     const [a] = tagFixture(['a']);
