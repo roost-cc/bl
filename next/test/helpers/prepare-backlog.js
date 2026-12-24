@@ -44,8 +44,9 @@ function originRepo(root, name) {
  * repo. The entries of the names of `deployable` set `deployable: true`, and
  * the others `false`. The entries of the names of `publicRepos` set
  * `public: true`, and the others `false`. `repo.pre-checkout` and
- * `repo.post-checkout` append `pre <repo> files|empty` and `post <repo> files|empty` to `log`, by whether
- * the worktree holds the file `a`; `repo.post-checkout` fails with the note
+ * `repo.post-checkout` append `pre <repo> files|empty` and
+ * `post <repo> files|empty` to `log`, by whether the worktree holds the file
+ * `a`; `repo.post-checkout` fails with the note
  * `post-checkout failed` while the file `<root>/fail` exists. The backlog
  * has `stories` stories (one by default) whose `repos` attribute is `story`
  * (`repos` by default). They are loose, or, when `feature` is given, the

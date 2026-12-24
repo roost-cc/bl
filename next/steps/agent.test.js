@@ -456,9 +456,9 @@ test('renderPrompt with no paths gives the view no session key', async () => {
   );
 });
 
-// F-192 Decision A4: a prompt sees the step's repo contexts, each with the
-// ref of its base (`baseRef`), and F-205 D6: each with its test, format and
-// lint commands (`repoCommands`).
+// A prompt sees the step's repo contexts, each with the ref of its base
+// (`baseRef`), its test, format and lint commands (`repoCommands`) and the
+// `public` key of its repo entry.
 test('renderPrompt gives the view repos, the repo contexts of the step with base_ref, commands and public, and an empty list with none', async () => {
   const dirs = fixture({
     'backlog/backlog.yaml': [
