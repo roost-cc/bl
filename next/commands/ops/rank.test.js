@@ -116,6 +116,36 @@ for (const [ids, place, chain, places] of /** @type {const} */ ([
   });
 }
 
+// Decision 8 (R1-3): the store write's two rules of F-148 D4 hold for bl rank too.
+test('bl-next rank of several units in a backlog whose .gitattributes lacks the graph entries makes one commit of the rank graph file and .gitattributes', async () => {
+  const { ctx } = await backlog();
+  git(ctx.backlogDir, 'rm', '-q', '.gitattributes');
+  git(ctx.backlogDir, 'commit', '-qm', 'chore: no merge driver entries');
+  const base = head(ctx);
+  assert.deepEqual(await ranks(ctx, 'F-3', 'S-1', 'F-2', '--after', 'F-1'), [
+    { item_id: 'F-3', rank: 2 },
+    { item_id: 'S-1', rank: 3 },
+    { item_id: 'F-2', rank: 4 },
+  ]);
+  assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
+  const path = /** @type {any} */ (graphOfEngine(ctx, 'rank')).path;
+  assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort(), [
+    '.gitattributes',
+    path,
+  ]);
+});
+
+test('bl-next rank of several units that leaves the chain as it was prints the records and makes no commit', async () => {
+  const { ctx } = await backlog();
+  const argv = ['F-3', 'S-1', 'F-2', '--after', 'F-1'];
+  const first = await ranks(ctx, ...argv);
+  const base = head(ctx);
+  assert.deepEqual(await ranks(ctx, ...argv), first);
+  assert.equal(head(ctx), base);
+  assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
+  assert.deepEqual(chainOf(ctx), ['F-1', 'F-3', 'S-1', 'F-2']);
+});
+
 test('bl-next rank takes the ids after the option and its value too', async () => {
   const { ctx } = await backlog();
   assert.deepEqual(await ranks(ctx, '--after', 'F-1', 'F-3', 'S-1'), [
