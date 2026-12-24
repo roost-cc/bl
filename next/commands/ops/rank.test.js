@@ -211,16 +211,21 @@ test('bl-next rank of several units, one of which is no work unit, is refused wh
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
 });
 
-// R1-2: an id whose entry does not change, or that --remove takes out, gets the rule too.
-for (const place of [
-  ['--top'],
-  ['--bottom'],
-  ['--before', 'F-1'],
-  ['--after', 'F-3'],
-  ['--after', 'F-1'],
-  ['--remove'],
+// R1-2, R2-1: an id whose entry does not change, an id that --remove takes out, and the anchor of
+// --before or --after get the rule too.
+for (const argv of [
+  ['F-2', 'S-1', '--top'],
+  ['F-2', 'S-1', '--bottom'],
+  ['F-2', 'S-1', '--before', 'F-1'],
+  ['F-2', 'S-1', '--after', 'F-3'],
+  ['F-2', 'S-1', '--after', 'F-1'],
+  ['F-2', 'S-1', '--remove'],
+  ['F-3', 'F-2', '--before', 'S-1'],
+  ['F-1', 'F-3', '--after', 'S-1'],
+  ['F-1', 'F-2', '--before', 'S-1'],
+  ['F-3', '--after', 'S-1'],
 ]) {
-  test(`bl-next rank F-2 S-1 ${place.join(' ')}, where S-1 keeps its place after F-2 and is no work unit, is refused whole`, async () => {
+  test(`bl-next rank ${argv.join(' ')}, where S-1 keeps its place after F-2 and is no work unit, is refused whole`, async () => {
     const { ctx } = await backlog();
     await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
     // The store write refuses this chain, so the test commits the file with git, as a hand edit would.
@@ -228,10 +233,7 @@ for (const place of [
     writeFileSync(join(ctx.backlogDir, path), `${JSON.stringify(['F-1', 'F-2', 'S-1', 'F-3'])}\n`);
     git(ctx.backlogDir, 'commit', '-qm', 'chore: rank', '--', path);
     const base = head(ctx);
-    await assert.rejects(
-      ranks(ctx, 'F-2', 'S-1', ...place),
-      /not-work-unit[\s\S]*S-1 is no work unit: it belongs to F-1/,
-    );
+    await assert.rejects(ranks(ctx, ...argv), /not-work-unit[\s\S]*S-1 is no work unit: it belongs to F-1/);
     assert.equal(head(ctx), base);
     assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
     assert.deepEqual(chainOf(ctx), ['F-1', 'F-2', 'S-1', 'F-3']);

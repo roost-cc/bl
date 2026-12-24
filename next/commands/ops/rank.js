@@ -9,7 +9,8 @@
  * units move together, in the order given. The store write starts the detached
  * push of its commit (F-227 L3). The op gives every id the rank engine's own
  * check (`not-work-unit`) under the lock, also an id whose entry does not
- * change, and refuses the whole call if one id is no work unit. It does not check
+ * change and the anchor of `--before` or `--after`, and refuses the whole call
+ * if one of them is no work unit. It does not check
  * `BL_HEADLESS`, so a headless agent may change the ranking (D2, operator
  * 2026-12-01). The result is one record for each id, in the order given,
  * `{ item_id, rank }`: the unit's new place from 1, or `null` after `--remove`.
@@ -65,11 +66,14 @@ export const rank = {
     const ids = /** @type {string[]} */ (args.ids).map((id) => existingItem(ctx, id).id);
     /** @type {import('../../store/engines/rank.js').Place} */
     let place;
+    // The ids that the call names: the work units to move and the anchor of --before or --after.
+    let named = ids;
     if (option === 'top' || option === 'bottom') place = { at: option };
     else if (option === 'remove') place = { remove: true };
     else {
       const anchor = existingItem(ctx, /** @type {string} */ (args[option])).id;
       place = option === 'before' ? { before: anchor } : { after: anchor };
+      named = [...ids, anchor];
     }
     const g = graphOfEngine(ctx, RANK);
     if (g === null) throw new Error(`bl rank needs the graph of the engine ${RANK}, and backlog.yaml gives none`);
@@ -79,9 +83,10 @@ export const rank = {
       w.graph(g.name, (/** @type {string[]} */ value) => {
         chain = moveInRank(value, ids, place);
         // The store write checks only the entries that change, so it would pass an id that keeps its
-        // predecessor or that --remove takes out: the op gives every id the engine's rule itself.
+        // predecessor, an anchor, or an id that --remove takes out: the op gives every named id the
+        // engine's rule itself.
         const valueOf = graphValues(ctx);
-        const faults = check(option === 'remove' ? value : chain, ids, ctx, (id) => workUnit(ctx, valueOf, id));
+        const faults = check(option === 'remove' ? value : chain, named, ctx, (id) => workUnit(ctx, valueOf, id));
         if (faults.length > 0) throw new StoreCheckError(faults.map((fault) => ({ ...fault, file: g.path })));
         return chain;
       });
