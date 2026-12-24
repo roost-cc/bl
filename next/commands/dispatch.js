@@ -347,7 +347,9 @@ export async function dispatch(argv, context, { title = false } = {}) {
  * The fields of the tab title of the command `name` (S-2202): each parsed argument under the
  * name the parser stores it, and `status`, the command's name. The value of an argument that
  * the op, or the action that `args.action` names, declares with `complete: 'item'` is the id in
- * the form the backlog writes; a text that is no id stays as typed, and the op reports it.
+ * the form the backlog writes; a text that is no id stays as typed, and the op reports it. A
+ * list, also a list of lists (`action: append` with `nargs`), is read item by item; a value
+ * that is no text (an `int`, a `store_const`) stays as it is. `args` is not changed.
  * @param {string} name
  * @param {Op} op
  * @param {Record<string, unknown>} args  the parsed arguments
@@ -356,11 +358,14 @@ export async function dispatch(argv, context, { title = false } = {}) {
  * @returns {Record<string, unknown>}
  */
 function titleFields(name, op, args, ctx, { dests, actions }) {
-  const written = (/** @type {unknown} */ text) => {
+  /** @type {(value: unknown) => unknown} */
+  const written = (value) => {
+    if (Array.isArray(value)) return value.map(written);
+    if (typeof value !== 'string') return value;
     try {
-      return idOf(ctx, /** @type {string} */ (text)).id;
+      return idOf(ctx, value).id;
     } catch (error) {
-      if (error instanceof IdError) return text;
+      if (error instanceof IdError) return value;
       throw error;
     }
   };
@@ -375,7 +380,7 @@ function titleFields(name, op, args, ctx, { dests, actions }) {
     for (const [arg, { complete }] of Object.entries(specs)) {
       const value = args[destOf[arg]];
       if (complete !== 'item' || value == null) continue;
-      fields[destOf[arg]] = Array.isArray(value) ? value.map(written) : written(value);
+      fields[destOf[arg]] = written(value);
     }
   }
   return { ...fields, status: name };

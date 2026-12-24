@@ -156,7 +156,21 @@ const acting = {
   schema: { type: 'object' },
   run: async (args) => args,
 };
+/** The fixture op whose item arguments the parser stores as no plain text. */
+const many = {
+  args: {
+    '--more': { action: 'append', nargs: '+', complete: 'item', help: 'ids, in groups' },
+    '--number': { type: 'int', complete: 'item', help: 'a number' },
+    '--flag': { action: 'store_const', const: true, complete: 'item', help: 'a flag' },
+  },
+  schema: { type: 'object' },
+  run: async (args) => args,
+};
 const TITLE_COMMANDS = `${COMMANDS}
+many:
+  op: many
+  help: take ids in groups
+  title: '{{status}} {{more}}'
 show:
   op: show
   help: show an item
@@ -182,7 +196,7 @@ async function titleRun(argv, options) {
     setTabTitleFormat(null);
     clearTabTitle();
     const at = fixture(TITLE_COMMANDS, { registry: 'id_prefixes: { S: story }\n', items: TITLE_STORY });
-    const outcome = await dispatch(argv, { ...at, ops: Object.freeze({ ...OPS, show, acting }) }, options);
+    const outcome = await dispatch(argv, { ...at, ops: Object.freeze({ ...OPS, show, acting, many }) }, options);
     return { outcome, fields: tabTitleFields() };
   });
 }
@@ -197,6 +211,20 @@ test('dispatch of the command of the process sets the fields of a line with a ti
 test('dispatch writes the id of an item argument that an action declares as the backlog writes it', async () => {
   const { fields } = await titleRun(['acting', 'get', 's12'], { title: true });
   assert.deepEqual(fields, { status: 'acting', action: 'get', id: 'S-12', json: 'false' });
+});
+
+test('dispatch writes each id in a list of lists, keeps a value that is no text, and leaves the arguments as parsed', async () => {
+  const argv = ['many', '--more', 's12', 'bad', '--more', 's13', '--number', '42', '--flag'];
+  const { outcome, fields } = await titleRun(argv, { title: true });
+  assert.equal(fields.more, 'S-12,bad,S-13');
+  assert.equal(fields.number, '42');
+  assert.equal(fields.flag, 'true');
+  const { result } = /** @type {import('./dispatch.js').Run} */ (outcome);
+  assert.deepEqual(
+    { more: result.more, number: result.number, flag: result.flag },
+    { more: [['s12', 'bad'], ['s13']], number: 42, flag: true },
+    'the op gets the arguments as the parser stored them',
+  );
 });
 
 test('dispatch sets no title for a {{#bl}} line, a line with no title, --help or a usage error', async () => {
