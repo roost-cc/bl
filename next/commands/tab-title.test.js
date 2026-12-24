@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, writeFileSync } from 'fs';
 import { delimiter, join } from 'path';
 import { withEnv } from '../test/helpers/env.js';
-import { fakeTmux } from '../test/helpers/fake-tmux.js';
+import { fakeTmux, renamedTitles } from '../test/helpers/fake-tmux.js';
 import { recording } from '../test/helpers/recording.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
@@ -116,6 +116,21 @@ test('a missing field renders as nothing and the title is trimmed', () => {
 test('any field name works in the format, unknown ones render as nothing', () => {
   assert.equal(renderTabTitle({ foo: 'bar', status: 'x' }, '[{{foo}}] {{status}} {{ nope }}'), '[bar] x');
   assert.equal(renderTabTitle({ feature: 'F-2', status: 'list' }, '{{status}}'), 'list');
+});
+
+test('each name under which the parser stores an argument works, and a name that only Object.prototype has is unset, at the start and at the exit', () => {
+  const format =
+    '{{status}} {{attribute:points}} {{label.text}} {{some_name}} {{absent}}|{{toString}}{{constructor}}{{__proto__}}{{hasOwnProperty}}';
+  assert.equal(
+    renderTabTitle({ status: 'new', 'attribute:points': '5', 'label.text': 'dotted', some_name: 'x' }, format),
+    'new 5 dotted x |',
+  );
+  underFakeTmux((fake) => {
+    setTabTitleFormat(format);
+    updateTabTitle({ status: 'new', 'attribute:points': '5', 'label.text': 'dotted' });
+    endTabTitle(0);
+    assert.deepEqual(renamedTitles(fake.calls()), ['new 5 dotted  |', 'ended 5 dotted  |']);
+  });
 });
 
 test("a value of BL_TAB_TITLE other than '' changes nothing", () => {

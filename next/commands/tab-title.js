@@ -106,14 +106,20 @@ export function tabTitleOff() {
 
 /**
  * `format` with each `{{name}}` replaced by `values[name]`, or by nothing
- * when it is null or undefined, trimmed.
+ * when `values` has no such key of its own or it is null or undefined,
+ * trimmed. A name is any text without spaces or braces, so each name under
+ * which the parser stores an argument works (`attribute:points`,
+ * `label.text`); a name that only `Object.prototype` has (`toString`) is
+ * unset.
  *
  * @param {Record<string, unknown>} values
  * @param {string} text  the format
  */
 export function renderTabTitle(values, text) {
   return text
-    .replace(/\{\{\s*([\w-]+)\s*\}\}/g, (_, name) => (values[name] == null ? '' : String(values[name])))
+    .replace(/\{\{\s*([^\s{}]+)\s*\}\}/g, (_, name) =>
+      !Object.hasOwn(values, name) || values[name] == null ? '' : String(values[name]),
+    )
     .trim();
 }
 
