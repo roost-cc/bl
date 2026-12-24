@@ -608,6 +608,18 @@ test('a real conflict, resolved as the prompts say or with a new message, is the
   }
 });
 
+// The tab title names the item for each entry, `resume` and `watch`, and for no other line; the
+// file writes the title once and the other lines reuse it through a YAML alias (S-2202).
+test("the seed's commands.yaml titles each entry line, resume and watch with {{status}} {{id}}, and no other line", () => {
+  const text = SEED_FILES['commands.yaml'];
+  const commands = parseYaml(text);
+  const titled = Object.keys(commands).filter((name) => Object.hasOwn(commands[name], 'title'));
+  const expected = [...Object.keys(commands).filter((name) => commands[name].entry !== undefined), 'resume', 'watch'];
+  assert.deepEqual(titled.sort(), expected.sort());
+  for (const name of titled) assert.equal(commands[name].title, '{{status}} {{id}}', name);
+  assert.equal(text.split('{{status}} {{id}}').length, 2, 'the file writes the title once');
+});
+
 /** Each `bl new` command of the seed's prompts and partials, with the path of its file. */
 const NEW_LINES = Object.entries(SEED_FILES)
   .filter(([path]) => !path.startsWith('schemas/'))

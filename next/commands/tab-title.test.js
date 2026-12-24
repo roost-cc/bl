@@ -89,6 +89,16 @@ test('no format, no title', () => {
   );
 });
 
+test('no format, no OSC 2 sequence on a terminal', () => {
+  const out = underFakeTerminal(() => {
+    setTabTitleFormat(null);
+    updateTabTitle({ status: 'x' });
+    reassertTabTitle();
+    endTabTitle(0);
+  });
+  assert.deepEqual(out, []);
+});
+
 test('the format can move the next field or leave it out', () => {
   const values = { story: 'S-1', status: 'clean', next: '→ bl merge' };
   assert.equal(renderTabTitle(values, '{{next}} | {{story}}'), '→ bl merge | S-1');
