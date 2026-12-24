@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { GITATTRIBUTES, graphOfEngine } from '../../store/graphs.js';
@@ -144,6 +144,37 @@ test('bl-next rank of several work units that leaves the chain as it was prints 
   assert.equal(head(ctx), base);
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
   assert.deepEqual(chainOf(ctx), ['F-1', 'F-3', 'S-1', 'F-2']);
+});
+
+// Decision 9 (R2-2): the store write compares file text, with the file on disk and with HEAD.
+test('bl-next rank of several work units that leaves the chain as it was commits a reformat of a one-line rank graph file', async () => {
+  const { ctx } = await backlog();
+  const path = /** @type {any} */ (graphOfEngine(ctx, 'rank')).path;
+  const stored = readFileSync(join(ctx.backlogDir, path), 'utf8');
+  commitFile(ctx.backlogDir, path, '["F-1","F-2","F-3"]', 'chore: the rank graph file on one line');
+  const base = head(ctx);
+  assert.deepEqual(await ranks(ctx, 'F-1', 'F-2', '--top'), [
+    { item_id: 'F-1', rank: 1 },
+    { item_id: 'F-2', rank: 2 },
+  ]);
+  assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
+  assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n'), [path]);
+  assert.equal(readFileSync(join(ctx.backlogDir, path), 'utf8'), stored, 'the store format');
+  assert.deepEqual(chainOf(ctx), ['F-1', 'F-2', 'F-3']);
+});
+
+test('bl-next rank of several work units that undoes an uncommitted edit of the chain makes no commit and leaves a clean tree', async () => {
+  const { ctx } = await backlog();
+  const path = /** @type {any} */ (graphOfEngine(ctx, 'rank')).path;
+  writeFileSync(join(ctx.backlogDir, path), JSON.stringify(['F-3', 'F-2', 'F-1']));
+  const base = head(ctx);
+  assert.deepEqual(await ranks(ctx, 'F-1', 'F-2', '--top'), [
+    { item_id: 'F-1', rank: 1 },
+    { item_id: 'F-2', rank: 2 },
+  ]);
+  assert.equal(head(ctx), base);
+  assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
+  assert.deepEqual(chainOf(ctx), ['F-1', 'F-2', 'F-3']);
 });
 
 test('bl-next rank takes the ids after the option and its value too', async () => {
