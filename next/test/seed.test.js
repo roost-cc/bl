@@ -1257,8 +1257,9 @@ test("each seed prompt includes the sub-prompts that the Design's table gives it
 });
 
 // The rule for code names each repo of the work as public or private, by the `public` key of its
-// entry, and with no repo context still says which key tells it.
-test('a seed prompt names each repo of its work as public or private, and with no repo names none', async () => {
+// entry, and with no repo context still says which key tells it. Each statement of the rule is in
+// the prompt.
+test('a seed prompt states the rule for code, names each repo of its work as public or private, and with no repo names none', async () => {
   const { config } = seedBacklog([], 'repos:\n  web: { public: true }\n  api: { public: false }\n');
   const context = (/** @type {string} */ repo) => ({
     repo,
@@ -1291,6 +1292,22 @@ test('a seed prompt names each repo of its work as public or private, and with n
   const none = await rendered([]);
   assert.ok(none.includes('## Code stands on its own') && none.includes(KEY));
   assert.ok(!none.includes('The repos of this work'), 'no repo context names no repo');
+  // Each statement of the rule, in the prompt with repos and with none.
+  const RULE = [
+    'Code never cites a backlog item (`S-42`), a decision (`D-5`, "Decision A2"), a review finding ' +
+      '(`R1-3`), a design document or a private repo.',
+    'An id that is data is not a citation',
+    'Apply the rule to the lines that you write or change.',
+    'Documentation in a private repo MAY cite private things. Documentation in a public repo MUST NOT.',
+    "In a public repo, a commit message cites nothing private, apart from the item's id at the end of its subject.",
+    'So the title of an item that changes a public repo cites nothing private.',
+    'A review pass reports each private citation in a line that the change added or changed as a ' +
+      '`Must fix` finding.',
+  ];
+  for (const part of RULE) {
+    assert.ok(two.includes(part), `with two repos: ${part}`);
+    assert.ok(none.includes(part), `with no repo: ${part}`);
+  }
 });
 
 /**
