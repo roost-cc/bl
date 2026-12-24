@@ -6,8 +6,8 @@
  * (`listingView`, S-2108), the work unit of an item (`workUnit`), and
  * the reads that conditions make: an item's children (`childrenOf`) and its
  * dependency entries under one status (`dependencyEntries`), the items
- * below an item at any depth (`descendantsOf`), and the items that an item
- * waits for (`waitsFor`).
+ * below an item at any depth (`descendantsOf`), the items under an item
+ * (`itemsUnder`), and the items that an item waits for (`waitsFor`).
  *
  * `backlog.yaml` lists the graphs, each with its `name`, its `engine` and the
  * item types of its `nodes`. A graph's file is `graphs/<name>.json` at the
@@ -777,6 +777,30 @@ export function descendantsOf(graphs, id) {
     }
   };
   return [...depthFirst(id, unseen)].map((step) => step.id);
+}
+
+/**
+ * The items under the item `id` (`list --under`, D-433; S-2209): the items below it
+ * (`descendantsOf`), then each item of a work type (`containment.ofWorkType`) that has a child
+ * under `id`, through any slot. So a work unit that holds an item below `id` is under `id` too,
+ * though the containment graph does not put it below `id`. The item is not under itself. A
+ * containment cycle is an error (`descendantsOf`). Each id once.
+ * @param {StoreContext} ctx
+ * @param {GraphValues} graphs
+ * @param {string} id  an id in its printed form
+ * @returns {string[]}
+ */
+export function itemsUnder(ctx, graphs, id) {
+  const found = new Set(descendantsOf(graphs, id));
+  const value = graphs('containment');
+  const isWork = containment.ofWorkType(ctx);
+  // A set gives its loop each id that the loop adds, so the walk also goes up from a parent that joined.
+  for (const item of found) {
+    for (const parent of containment.names(value, item).slice(1)) {
+      if (parent !== id && isWork(parent)) found.add(parent);
+    }
+  }
+  return [...found];
 }
 
 /**

@@ -175,14 +175,37 @@ test("the seed's commands.yaml has every command of commands.md, and every view 
   }
 });
 
-test('on a seed backlog, bl-next creates and shows items, and an epic page lists its features with their themes', async () => {
-  const { run } = await seedBacklog('roost');
-  /** Runs `bl-next`, asserts exit 0, and gives stdout. */
-  const bl = async (/** @type {string[]} */ ...argv) => {
+/**
+ * A function that runs `bl-next <argv>` in the seed backlog of `run`, asserts exit 0, and gives
+ * stdout.
+ * @param {Awaited<ReturnType<typeof seedBacklog>>['run']} run
+ */
+const blNext =
+  (run) =>
+  async (/** @type {string[]} */ ...argv) => {
     const { status, stdout, stderr } = await run('bl-next', argv);
     assert.equal(status, 0, `bl-next ${argv.join(' ')}: ${stderr}`);
     return stdout;
   };
+
+/**
+ * Creates one task with `bl`, in the given order, for each pair of a unit and an owner of `tasks`.
+ * Each task's body is a step after the merge, written to `<home>/task.md`.
+ * @param {(...argv: string[]) => Promise<string>} bl
+ * @param {string} home
+ * @param {Array<[string, string]>} tasks
+ */
+async function newTasks(bl, home, tasks) {
+  const body = join(home, 'task.md');
+  writeFileSync(body, '## Why\n\nA step after the merge.\n\n## Task List\n\n- [ ] `true`\n');
+  for (const [unit, owner] of tasks) {
+    await bl('new', 'task', '--title', 't', '--parent', unit, '--owner', owner, '--body-file', body);
+  }
+}
+
+test('on a seed backlog, bl-next creates and shows items, and an epic page lists its features with their themes', async () => {
+  const { run } = await seedBacklog('roost');
+  const bl = blNext(run);
   assert.equal(await bl('new', 'story', '--title', 't', '--points', '1'), 'S-1\n');
   assert.equal(await bl('state', 'S-1'), 'S-1: draft, idle\n');
   const page = await bl('view', 'S-1');
@@ -209,6 +232,56 @@ test('on a seed backlog, bl-next creates and shows items, and an epic page lists
   assert.match(await bl('flow-chart', 'story'), /^flowchart TD\n/);
 });
 
+test('on a seed backlog, --under a component lists the work units that hold its stories, and --under a work unit lists only what is below it (S-2209)', async () => {
+  const { run, home } = await seedBacklog('roost');
+  const bl = blNext(run);
+  /** The records of `bl-next <argv> --json`. */
+  const records = async (/** @type {string[]} */ ...argv) =>
+    (await bl(...argv, '--json'))
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+  /** The ids that `bl-next list --under <id>` gives, in its order. */
+  const under = async (/** @type {string} */ id) => (await records('list', '--under', id)).map((r) => r.item_id);
+
+  await bl('new', 'component', '--title', 'c');
+  await bl('new', 'feature', '--title', 'f');
+  await bl('new', 'batch', '--title', 'b');
+  // S-1 is in the batch and S-2 in the feature, both of the component. S-3 is of no component, and S-4 is loose.
+  await bl('new', 'story', '--title', 's1', '--points', '1', '--parent', 'C-1', '--parent', 'B-1');
+  await bl('new', 'story', '--title', 's2', '--points', '2', '--parent', 'C-1', '--parent', 'F-1');
+  await bl('new', 'story', '--title', 's3', '--points', '4', '--parent', 'F-1');
+  await bl('new', 'story', '--title', 's4', '--points', '8', '--parent', 'C-1');
+  // T-1 is a task of S-2, T-2 of the batch and T-3 of the feature.
+  await newTasks(bl, home, [
+    ['S-2', 'bl'],
+    ['B-1', 'bl'],
+    ['F-1', 'bl'],
+  ]);
+
+  // The component: what is below it, and the batch and the feature that hold a story of it.
+  assert.deepEqual(await under('C-1'), ['B-1', 'F-1', 'S-1', 'S-2', 'S-4', 'T-1']);
+  // A work unit: what is below it, as before. The component of its stories does not join.
+  assert.deepEqual(await under('F-1'), ['S-2', 'S-3', 'T-1', 'T-3']);
+  assert.deepEqual(await under('B-1'), ['S-1', 'T-2']);
+  assert.deepEqual(await under('S-2'), ['T-1']);
+  assert.deepEqual(await under('T-1'), []);
+  // progress sums stories only, so the work units that join change no sum.
+  const [{ by_status: ofComponent }] = await records('progress', '--under', 'C-1');
+  assert.equal(ofComponent.draft, 11);
+  const [{ by_status: ofFeature }] = await records('progress', '--under', 'F-1');
+  assert.equal(ofFeature.draft, 6);
+  // The --under help of each op that takes the selection gives the new meaning.
+  for (const command of ['list', 'burnup', 'timing']) {
+    const help = (await bl(command, '--help')).replace(/\s+/g, ' ');
+    assert.match(
+      help,
+      / --under UNDER \[UNDER \.\.\.\] only the items under one of these items: those below it at any depth, and each item of a work type that has a child under it /,
+      command,
+    );
+  }
+});
+
 /** The report page's sections (F-193, Design, "The report page"), in the page's order. */
 const REPORT_SECTIONS = Object.freeze([
   '## Summary',
@@ -226,11 +299,7 @@ const vegaLiteBlocks = (/** @type {string} */ text) =>
 
 test('on a seed backlog, bl-next report writes each section, with a Vega-Lite chart per chart line', async () => {
   const { run, yaml, backlogDir } = await seedBacklog('roost');
-  const bl = async (/** @type {string[]} */ ...argv) => {
-    const { status, stdout, stderr } = await run('bl-next', argv);
-    assert.equal(status, 0, `bl-next ${argv.join(' ')}: ${stderr}`);
-    return stdout;
-  };
+  const bl = blNext(run);
   for (const points of ['1', '2', '3', '5']) await bl('new', 'story', '--title', `s${points}`, '--points', points);
   await bl('new', 'feature', '--title', 'f');
   await bl('force', 'S-2', '/status', 'in_progress');
@@ -289,26 +358,17 @@ test('on a seed backlog, bl-next report writes each section, with a Vega-Lite ch
 
 test('on a seed backlog, bl-next inbox lists gated items and the bl-owned tasks of a merged unit that no process runs, each with its next command (S-2157)', async () => {
   const { run, backlogDir, home } = await seedBacklog('roost');
-  const bl = async (/** @type {string[]} */ ...argv) => {
-    const { status, stdout, stderr } = await run('bl-next', argv);
-    assert.equal(status, 0, `bl-next ${argv.join(' ')}: ${stderr}`);
-    return stdout;
-  };
+  const bl = blNext(run);
   for (const title of ['s1', 's2', 's3']) await bl('new', 'story', '--title', title, '--points', '1');
-  /** @type {Array<[string, string]>} each task's unit and owner, T-1 to T-6 */
-  const tasks = [
+  // Each task's unit and owner, T-1 to T-6.
+  await newTasks(bl, home, [
     ['S-1', 'bl'],
     ['S-1', 'bl'],
     ['S-2', 'bl'],
     ['S-1', 'operator'],
     ['S-1', 'bl'],
     ['S-1', 'bl'],
-  ];
-  const body = join(home, 'task.md');
-  writeFileSync(body, '## Why\n\nA step after the merge.\n\n## Task List\n\n- [ ] `true`\n');
-  for (const [unit, owner] of tasks) {
-    await bl('new', 'task', '--title', 't', '--parent', unit, '--owner', owner, '--body-file', body);
-  }
+  ]);
 
   /** Merge `fields` into the item's committed `state.json`, in a commit of its own. */
   const setState = (/** @type {string} */ id, /** @type {Record<string, unknown>} */ fields) => {

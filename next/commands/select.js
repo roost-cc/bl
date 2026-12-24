@@ -19,8 +19,9 @@
  *    through `existingItem`, so an unknown id is an error that names it;
  *    otherwise every item (`listItems`).
  * 3. Filters, on the item, before any record is built (S-2108): every filter
- *    given must match. `types` keeps those types, `under` the items below one
- *    of those items at any depth (`descendantsOf`), `grep` the items whose
+ *    given must match. `types` keeps those types, `under` the items under one
+ *    of those items (`itemsUnder`: the items below it at any depth, and each
+ *    item of a work type that has a child under it), `grep` the items whose
  *    `index.md` matches (`itemBody`, the record's `body`). Without `all`, a
  *    closed item is left out (`itemClosed`, the record's `closed`); with
  *    `ids` it stays, because the caller named it.
@@ -50,7 +51,7 @@ import { compileCel } from '../config/check.js';
 import { commitView } from '../store/commit-view.js';
 import { itemHistory, statusTimeline } from '../store/history.js';
 import { readState } from '../store/item-json.js';
-import { descendantsOf, graphValues, onListingView } from '../store/graphs.js';
+import { graphValues, itemsUnder, onListingView } from '../store/graphs.js';
 import { existingItem, idOf, itemDir, itemType, listItems } from '../store/items.js';
 import { itemBody, recordReader } from '../store/record.js';
 import { regexArg } from './args.js';
@@ -168,7 +169,7 @@ export function engineRecords(ctx) {
  * @typedef {object} Selection
  * @property {string[] | null} [ids]  only these items, closed or not
  * @property {string[] | null} [types]  only the items of these types
- * @property {string[] | null} [under]  only the items below one of these items, at any depth
+ * @property {string[] | null} [under]  only the items under one of these items (`itemsUnder`)
  * @property {boolean} [all]  keep closed items too
  * @property {string | null} [grep]  only the items whose index.md matches this JavaScript regex
  * @property {string | null} [where]  only the records for which this CEL expression is true
@@ -211,7 +212,8 @@ export async function selectRecords(
   const { regex, kept } = checked;
   return await onListingView(store, async (ctx) => {
     const graphs = graphValues(ctx);
-    const below = under == null ? null : new Set(under.flatMap((u) => descendantsOf(graphs, existingItem(ctx, u).id)));
+    const inside =
+      under == null ? null : new Set(under.flatMap((u) => itemsUnder(ctx, graphs, existingItem(ctx, u).id)));
     const named = ids != null;
     const candidates = named
       ? [...new Map(ids.map((i) => existingItem(ctx, i)).map((item) => [item.id, item])).values()]
@@ -224,7 +226,7 @@ export async function selectRecords(
       .filter(
         (item) =>
           (kept === null || kept.has(item.type)) &&
-          (below === null || below.has(item.id)) &&
+          (inside === null || inside.has(item.id)) &&
           passes(
             () => itemClosed(ctx, item),
             () => itemBody(ctx, item),
@@ -271,7 +273,11 @@ export function recordSchemaWith($id, properties, required = []) {
 /** The options of the selection that `list`, `burnup` and `timing` share, as an op's `args` declares them. */
 export const SELECTION_ARGS = Object.freeze({
   '--type': { nargs: '+', help: 'only the items of these types' },
-  '--under': { nargs: '+', help: 'only the items below one of these items, at any depth', complete: 'item' },
+  '--under': {
+    nargs: '+',
+    help: 'only the items under one of these items: those below it at any depth, and each item of a work type that has a child under it',
+    complete: 'item',
+  },
   '--where': { help: 'only the records for which this CEL expression is true', complete: 'variable' },
 });
 

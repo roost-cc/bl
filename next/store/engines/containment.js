@@ -225,6 +225,18 @@ export function merge(base, ours, theirs) {
 }
 
 /**
+ * Whether an item is of a work type (`work_types` of `backlog.yaml`; items.md, "Work types and
+ * work units"), by its id in its printed form. An id of no item type is of none.
+ * @param {StoreContext} ctx
+ * @returns {(id: string) => boolean}
+ */
+export function ofWorkType(ctx) {
+  /** @type {string[]} */
+  const workTypes = ctx.config.scope(null).work_types ?? [];
+  return (id) => workTypes.includes(printedType(ctx, id) ?? '');
+}
+
+/**
  * The work unit of the item `id` (items.md, "Work types and work units";
  * F-148 D7): `null` for an item whose type is not in `work_types`; the item's
  * own id when no parent is of a work type; else the work unit of its first
@@ -237,9 +249,7 @@ export function merge(base, ours, theirs) {
  * @returns {string|null}
  */
 export function workUnit(value, id, ctx) {
-  /** @type {string[]} */
-  const workTypes = ctx.config.scope(null).work_types ?? [];
-  const isWork = (/** @type {string} */ item) => workTypes.includes(printedType(ctx, item) ?? '');
+  const isWork = ofWorkType(ctx);
   if (!isWork(id)) return null;
   /** @type {Set<string>} */
   const seen = new Set();
