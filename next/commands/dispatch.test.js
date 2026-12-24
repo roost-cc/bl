@@ -188,15 +188,19 @@ const TITLE_STORY = { 'story.yaml': `dir: stories\n${itemStatusLines('story')}` 
 /**
  * Run `argv` on a backlog of `TITLE_COMMANDS` with titles off, and give the fields it set. Each
  * run starts with no format and no field.
+ * `inner`, when given, is a `{{#bl}}` line that runs after it in the same context.
  * @param {string[]} argv
  * @param {{ title?: boolean }} [options]
+ * @param {string} [inner]
  */
-async function titleRun(argv, options) {
+async function titleRun(argv, options, inner) {
   return withEnv({ BL_TAB_TITLE: '' }, async () => {
     setTabTitleFormat(null);
     clearTabTitle();
     const at = fixture(TITLE_COMMANDS, { registry: 'id_prefixes: { S: story }\n', items: TITLE_STORY });
-    const outcome = await dispatch(argv, { ...at, ops: Object.freeze({ ...OPS, show, acting, many }) }, options);
+    const context = { ...at, ops: Object.freeze({ ...OPS, show, acting, many }) };
+    const outcome = await dispatch(argv, context, options);
+    if (inner !== undefined) await runInProcess(inner, context);
     return { outcome, fields: tabTitleFields() };
   });
 }
@@ -224,6 +228,15 @@ test('dispatch writes each id in a list of lists, keeps a value that is no text,
     { more: result.more, number: result.number, flag: result.flag },
     { more: [['s12', 'bad'], ['s13']], number: 42, flag: true },
     'the op gets the arguments as the parser stored them',
+  );
+});
+
+test('a {{#bl}} line of a command with a title, run through runInProcess, keeps the title of the command of the process', async () => {
+  const { fields } = await titleRun(['show', 's12'], { title: true }, 'acting get s13');
+  assert.deepEqual(fields, { status: 'show', id: 'S-12', json: 'false' });
+  assert.equal(
+    withEnv({ BL_TAB_TITLE: undefined }, () => currentTabTitle()),
+    'show S-12',
   );
 });
 

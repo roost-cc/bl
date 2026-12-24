@@ -51,12 +51,15 @@ const TASK_FLOW = [
 
 /**
  * A uTop backlog with `TASK_FLOW`, a `run` line and an `outcome` line, and a feature, the parent
- * of each run. `runLine` is the rest of the `run` line.
+ * of each run. With a `title`, the `run` line has it, and a `pass` line with it is added.
+ * @param {string} [title]
  */
-async function backlog(runLine = '') {
+async function backlog(title) {
+  const titled = title === undefined ? '' : `, title: '${title}'`;
+  const pass = title === undefined ? '' : `pass: { entry: pass, help: pass an item${titled} }\n`;
   const ctx = utopBacklog({
     flows: { 'task.yaml': TASK_FLOW },
-    commands: `run: { entry: run, help: run an item${runLine} }\noutcome: { op: outcome, help: record an outcome }\n`,
+    commands: `run: { entry: run, help: run an item${titled} }\n${pass}outcome: { op: outcome, help: record an outcome }\n`,
     catalogue: BL_CHILD_STEPS,
   });
   const [parent] = await createItems(ctx, [{ type: 'feature', state: { status: 'in_progress', run: 'idle' } }]);
@@ -114,7 +117,7 @@ test('bl-child <parent> <entry> <child> runs the entry: the flow_start names the
 });
 
 test('bl-child sets no tab title, also when the line of its entry has one (S-2202)', async () => {
-  const { ctx, parent } = await backlog(", title: '{{status}} {{id}}'");
+  const { ctx, parent } = await backlog('{{status}} {{id}}');
   const id = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
   const fake = fakeTmux();
   const { status } = await blChild(ctx, [parent, 'pass', id], WITH_UTOP_STEPS, {
