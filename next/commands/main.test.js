@@ -168,17 +168,33 @@ test('bl-next exits 1 on an op that the registry does not hold, naming config/co
   assert.equal(stdout, '');
 });
 
-test('bl-next exits 1 on a commands.yaml line whose title is not a string, naming /<name>/title (S-2202)', async () => {
-  const { status, stdout, stderr } = await runBlNext(
-    {
-      'backlog/backlog.yaml': BACKLOG,
-      'backlog/config/commands.yaml': 'list:\n  op: list\n  help: list the items\n  title: 5\n',
-    },
-    { argv: ['--help'] },
-  );
-  assert.equal(stderr, `config/commands.yaml: /list/title: type: must be string\n${DOES_NOT_LOAD}`);
-  assert.equal(status, 1);
-  assert.equal(stdout, '');
+test('bl-next exits 1 on a commands.yaml line whose title is not a string, a null too, naming /<name>/title (S-2202)', async () => {
+  for (const value of ['5', 'null', '~', '', 'false', '[]', '{}']) {
+    const { status, stdout, stderr } = await runBlNext(
+      {
+        'backlog/backlog.yaml': BACKLOG,
+        'backlog/config/commands.yaml': `list:\n  op: list\n  help: list the items\n  title: ${value}\n`,
+      },
+      { argv: ['--help'] },
+    );
+    assert.equal(stderr, `config/commands.yaml: /list/title: type: must be string\n${DOES_NOT_LOAD}`, value);
+    assert.equal(status, 1, value);
+    assert.equal(stdout, '', value);
+  }
+});
+
+test("bl-next loads a commands.yaml line with no title, and one whose title is ''", async () => {
+  for (const title of ['', "  title: ''\n"]) {
+    const { status, stderr } = await runBlNext(
+      {
+        'backlog/backlog.yaml': BACKLOG,
+        'backlog/config/commands.yaml': `list:\n  op: list\n  help: list the items\n${title}`,
+      },
+      { argv: ['--help'] },
+    );
+    assert.equal(stderr, '', title);
+    assert.equal(status, 0, title);
+  }
 });
 
 test('bl-next exits 1 on a plugin command that fills a name raw, naming backlog.yaml and its path', async () => {
