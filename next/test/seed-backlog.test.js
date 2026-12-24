@@ -252,6 +252,15 @@ test('on a seed backlog, --under a component lists the work units that hold its 
   assert.equal(ofComponent.draft, 11);
   const [{ by_status: ofFeature }] = await records('progress', '--under', 'F-1');
   assert.equal(ofFeature.draft, 6);
+  // The --under help of each op that takes the selection gives the new meaning.
+  for (const command of ['list', 'burnup', 'timing']) {
+    const help = (await bl(command, '--help')).replace(/\s+/g, ' ');
+    assert.match(
+      help,
+      / --under UNDER \[UNDER \.\.\.\] only the items under one of these items: those below it at any depth, and each item of a work type that has a child under it /,
+      command,
+    );
+  }
 });
 
 /** The report page's sections (F-193, Design, "The report page"), in the page's order. */
