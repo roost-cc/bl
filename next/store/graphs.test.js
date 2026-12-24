@@ -637,15 +637,16 @@ test('checkGraphs with the statuses on disk gives closed-parent to an open item 
  * epic. A story has a `unit` slot of a feature, then a `batch` slot of a batch
  * and an `epics` slot; a feature has a `within` slot of a batch or a feature.
  * @param {Record<string, string>} [files]
+ * @param {string} [workTypes]  the `work_types` list, in place of the three above
  */
-const unitContext = (files = {}) =>
+const unitContext = (files = {}, workTypes = 'batch, feature, story') =>
   context('', {
     'backlog.yaml': [
       'color_scheme: mocha',
       'language: en',
       'repos: {}',
       'id_prefixes: { S: story, F: feature, B: batch, E: epic }',
-      'work_types: [batch, feature, story]',
+      `work_types: [${workTypes}]`,
       'graphs:',
       '  - { name: containment, engine: containment, nodes: [story, feature, batch, epic] }',
       '  - { name: rank, engine: rank, nodes: [story, feature, batch] }',
@@ -910,6 +911,10 @@ test('itemsUnder gives the items below an item, then each item of a work type th
   // An item with two parents of a work type: under one of them, the other joins.
   assert.deepEqual(under('F-2'), ['S-4', 'B-3']);
   assert.deepEqual(under('S-3'), []);
+  // The work types come from work_types: with only the epic, E-1 joins under F-1, and B-1, F-1 and B-2 no longer join under E-1.
+  const epicOnly = unitContext({ 'graphs/containment.json': JSON.stringify(value) }, 'epic');
+  assert.deepEqual(itemsUnder(epicOnly, graphValues(epicOnly), 'F-1'), ['S-2', 'S-3', 'E-1']);
+  assert.deepEqual(itemsUnder(epicOnly, graphValues(epicOnly), 'E-1'), ['S-1', 'S-2']);
   // A cycle is the error of descendantsOf.
   const cyclic = unitContext({
     'graphs/containment.json': '{ "F-3": { "within": "F-4" }, "F-4": { "within": "F-3" } }',
