@@ -412,7 +412,7 @@ test('exit after a final title sends nothing, and never turns automatic-rename o
   });
 });
 
-test('exit without a final title shows ended / interrupted / failed (exit N), unpadded, and drops next', () => {
+test('exit without a final title shows ended / interrupted / failed (exit N), unpadded, and keeps next', () => {
   for (const [code, status] of [
     [0, 'ended'],
     [130, 'interrupted'],
@@ -424,25 +424,26 @@ test('exit without a final title shows ended / interrupted / failed (exit N), un
       endTabTitle(code);
       const calls = fake.calls();
       assert.equal(calls.length, 2, `code ${code}`);
-      assert.equal(calls[1], `rename-window\n-t\n@7\n--\n: S-1 : ${status}\n`, `code ${code}`);
+      assert.equal(calls[1], `rename-window\n-t\n@7\n--\n: S-1 : ${status} → x\n`, `code ${code}`);
       assert.ok(!calls.some((c) => c.includes('automatic-rename')));
     });
   }
 });
 
-test('the exit keeps the other fields', () => {
+test('the exit keeps the other fields, also a command argument named next', () => {
   for (const [code, title] of [
-    [0, 'ended F-224'],
-    [130, 'interrupted F-224'],
-    [143, 'interrupted F-224'],
-    [2, 'failed (exit 2) F-224'],
+    [0, 'ended F-224 later'],
+    [1, 'failed (exit 1) F-224 later'],
+    [130, 'interrupted F-224 later'],
+    [143, 'interrupted F-224 later'],
+    [2, 'failed (exit 2) F-224 later'],
   ]) {
     underFakeTmux((fake) => {
-      setTabTitleFormat('{{status}} {{id}}');
-      updateTabTitle({ status: 'run', id: 'F-224' });
+      setTabTitleFormat('{{status}} {{id}} {{next}}');
+      updateTabTitle({ status: 'run', id: 'F-224', next: 'later' });
       endTabTitle(code);
       assert.deepEqual(fake.calls(), [
-        'rename-window\n-t\n@7\n--\nrun F-224\n',
+        'rename-window\n-t\n@7\n--\nrun F-224 later\n',
         `rename-window\n-t\n@7\n--\n${title}\n`,
       ]);
     });

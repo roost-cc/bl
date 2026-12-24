@@ -61,7 +61,8 @@
  * `next` field holds the step that the operator does next. When no final
  * title is in force at exit, `endTabTitle` sets the status from the exit code
  * (`ended` for 0, `interrupted` for 130 or 143, `failed (exit N)` otherwise)
- * and unsets `next`, so a tab never keeps a working status after `bl` stops.
+ * and keeps every other field, so a tab never keeps a working status after
+ * `bl` stops. A field `next` stays too: it may be an argument of the command.
  * Under tmux, `rename-window` turns the window's `automatic-rename` off and
  * bl leaves it off: `tmux set -w automatic-rename on` gives tmux's own name
  * back.
@@ -254,9 +255,10 @@ function sendTabTitle(title) {
 /**
  * The exit hook, registered on the first title shown. When no final title is
  * in force, it sets the status from the exit `code` (`ended` for 0,
- * `interrupted` for 130 or 143, `failed (exit N)` otherwise), unsets `next`
- * and sends the title unpadded. A final title stays as it is, so nothing is
- * sent. A no-op before the first title, or with titles off. Never throws.
+ * `interrupted` for 130 or 143, `failed (exit N)` otherwise), keeps every
+ * other field and sends the title unpadded. A final title stays as it is, so
+ * nothing is sent. A no-op before the first title, or with titles off. Never
+ * throws.
  *
  * @param {number} code  the process exit code, which Node passes to `exit` listeners; required
  */
@@ -264,7 +266,6 @@ export function endTabTitle(code) {
   if (!shown || tabTitleOff()) return;
   if (!final && format !== null) {
     fields.set('status', exitStatus(code));
-    fields.delete('next');
     sendTabTitle(renderTabTitle(tabTitleFields(), format));
   }
   shown = false;
