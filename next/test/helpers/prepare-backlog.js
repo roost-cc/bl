@@ -42,8 +42,9 @@ function originRepo(root, name) {
  * a repo entry for each name of `repos`: a repo of `originRepo` at
  * `<root>/<name>`, and for each name of `plain` a directory that is no git
  * repo. The entries of the names of `deployable` set `deployable: true`, and
- * the others `false`. `repo.pre-checkout` and `repo.post-checkout` append
- * `pre <repo> files|empty` and `post <repo> files|empty` to `log`, by whether
+ * the others `false`. The entries of the names of `publicRepos` set
+ * `public: true`, and the others `false`. `repo.pre-checkout` and
+ * `repo.post-checkout` append `pre <repo> files|empty` and `post <repo> files|empty` to `log`, by whether
  * the worktree holds the file `a`; `repo.post-checkout` fails with the note
  * `post-checkout failed` while the file `<root>/fail` exists. The backlog
  * has `stories` stories (one by default) whose `repos` attribute is `story`
@@ -60,9 +61,9 @@ function originRepo(root, name) {
  * `commit`; every story's id in `ids`; the feature's id, or `null`, in
  * `feature`; `itemOf(id)`, which gives those three for any item; and
  * `stepOf(id, box, over)`, a step context of any item.
- * @param {{ repos?: string[], plain?: string[], deployable?: string[], story?: string[], stories?: number,
- *   feature?: string[] | null, stages?: string[], repoStages?: Record<string, string[]>, sections?: string[],
- *   flows?: Record<string, string>, catalogue?: Readonly<Record<string, any>>,
+ * @param {{ repos?: string[], plain?: string[], deployable?: string[], publicRepos?: string[], story?: string[],
+ *   stories?: number, feature?: string[] | null, stages?: string[], repoStages?: Record<string, string[]>,
+ *   sections?: string[], flows?: Record<string, string>, catalogue?: Readonly<Record<string, any>>,
  *   files?: Record<string, string> }} [options]
  *   `flows`, `catalogue` and `files` (for example an agent box's prompt) as `engineBacklog` takes them
  */
@@ -70,6 +71,7 @@ export async function prepareBacklog({
   repos = ['web'],
   plain = [],
   deployable = [],
+  publicRepos = [],
   story = repos,
   stories = 1,
   feature = null,
@@ -91,7 +93,7 @@ export async function prepareBacklog({
     'repos:',
     ...[...repos, ...plain].map((name) => {
       const own = repoStages[name] ? `, plugin_registry: { stages: { ${repoStages[name].join(', ')} } }` : '';
-      return `  ${name}: { path: ${join(root, name)}, deployable: ${deployable.includes(name)}${own} }`;
+      return `  ${name}: { path: ${join(root, name)}, deployable: ${deployable.includes(name)}, public: ${publicRepos.includes(name)}${own} }`;
     }),
     'plugin_registry:',
     '  stages:',

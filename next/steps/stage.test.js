@@ -338,7 +338,7 @@ const missing = (/** @type {string} */ where, /** @type {string} */ repo, /** @t
 test('every_repo_resolves_every_repo_stage: a repo with no definition of one is a fault at its entry (F-205 D3)', () => {
   const TOP = 'color_scheme: mocha\nlanguage: en\nworktrees: worktrees\ntime_zone: UTC\n';
   const entry = (/** @type {string} */ name, /** @type {string[]} */ stages) =>
-    `  ${name}: { path: ${name}, deployable: false, plugin_registry: { stages: { ${stages.join(', ')} } } }`;
+    `  ${name}: { path: ${name}, deployable: false, public: false, plugin_registry: { stages: { ${stages.join(', ')} } } }`;
   // The repo app defines every repo stage but repo.lint, and no layer defines it.
   assert.deepEqual(
     faultLinesOf(rawFixture([TOP, 'repos:', entry('app', noneBut('repo.lint')), ...rawStages([]), ''].join('\n'))),
@@ -347,14 +347,19 @@ test('every_repo_resolves_every_repo_stage: a repo with no definition of one is 
   // An entry with no plugin_registry: one fault per repo stage, each at the entry's path (the report sorts them).
   assert.deepEqual(
     faultLinesOf(
-      rawFixture([TOP, 'repos: { bare: { path: bare, deployable: false } }', ...rawStages([]), ''].join('\n')),
+      rawFixture(
+        [TOP, 'repos: { bare: { path: bare, deployable: false, public: false } }', ...rawStages([]), ''].join('\n'),
+      ),
     ),
     REPO_STAGES.map((stage) => missing('backlog.yaml', 'bare', stage)).sort(),
   );
   // A repo that only the operator's file names: the fault is in that file.
   const operator = rawFixture([TOP, 'repos: {}', ...rawStages(noneBut('repo.lint')), ''].join('\n'));
   mkdirSync(operator.operatorDir, { recursive: true });
-  writeFileSync(join(operator.operatorDir, 'config.yaml'), 'repos: { mine: { path: mine, deployable: false } }\n');
+  writeFileSync(
+    join(operator.operatorDir, 'config.yaml'),
+    'repos: { mine: { path: mine, deployable: false, public: false } }\n',
+  );
   assert.deepEqual(faultLinesOf(operator), [missing('~/.config/bl/config.yaml', 'mine', 'repo.lint')]);
   // A top-level repo.lint: none covers every repo; a repo entry's command overrides it for that repo.
   const covered = rawFixture(
@@ -362,7 +367,7 @@ test('every_repo_resolves_every_repo_stage: a repo with no definition of one is 
       TOP,
       'repos:',
       entry('app', ["repo.lint: 'npm run lint'"]),
-      '  web: { path: web, deployable: false }',
+      '  web: { path: web, deployable: false, public: false }',
       ...rawStages([...noneBut('repo.lint'), 'repo.lint: none']),
       '',
     ].join('\n'),

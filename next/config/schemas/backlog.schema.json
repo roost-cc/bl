@@ -20,6 +20,10 @@
       "type": "boolean",
       "description": "A key of a repo entry, with no default, which its layer brings into the scope of that repo: whether the repo is deployable (D-491). The `release` step lists only the deployable repos in the release manifest (F-183, \"`release`\")."
     },
+    "public": {
+      "type": "boolean",
+      "description": "A key of a repo entry, with no default, which its layer brings into the scope of that repo: whether the repo's code is written as public code. `true` does not say what the forge shows today: a repo that is meant to become public sets it before its visibility changes. `open_pr` reads it to choose the pull request body (the item's title in a public repo, the change document in a private one), and each repo of an agent prompt's `repos` carries it as `public`."
+    },
     "color_scheme": {
       "type": "string",
       "description": "The name of the color scheme: `bl` uses `config/color-schemes/<color_scheme>.yaml` (views.md, D-473; F-138 D2)."
@@ -51,10 +55,11 @@
       },
       "additionalProperties": {
         "type": "object",
-        "required": ["path", "deployable"],
+        "required": ["path", "deployable", "public"],
         "properties": {
           "path": { "$ref": "#/properties/path" },
           "deployable": { "$ref": "#/properties/deployable" },
+          "public": { "$ref": "#/properties/public" },
           "plugin_registry": { "$ref": "#/$defs/RepoPluginRegistry" }
         }
       }

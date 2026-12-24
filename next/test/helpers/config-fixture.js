@@ -64,8 +64,8 @@ const mappingOrMissing = (/** @type {any} */ node, /** @type {string[]} */ path)
  * `text`, a `backlog.yaml`, with the required keys that it does not set: each
  * stage of `BACKLOG_STAGES` that its `plugin_registry.stages` does not set,
  * each key of `TOP_LEVEL_KEYS`, and in each repo entry that is a mapping, its
- * `path`, which is the repo's name (F-143 Decision A2), its `deployable`, which
- * is `false` (D-491), and `none` for each stage of `REPO_STAGES` that neither
+ * `path`, which is the repo's name, its `deployable` and its `public`, which
+ * are `false`, and `none` for each stage of `REPO_STAGES` that neither
  * the top level nor the entry sets (F-205 D3). A test of a repo that does not
  * resolve a stage writes its `backlog.yaml` with `rawFixture`. A text that does
  * not parse, is not a mapping, or has a `plugin_registry` or a `stages` that is
@@ -88,6 +88,7 @@ export function withRequiredKeys(text) {
     if (!isMap(value)) continue;
     if (!value.has('path')) value.set('path', String(isScalar(key) ? key.value : key));
     if (!value.has('deployable')) value.set('deployable', false);
+    if (!value.has('public')) value.set('public', false);
     if (!REGISTRY_PATHS.every((path) => mappingOrMissing(value, path))) continue;
     for (const stage of REPO_STAGES) {
       const path = ['plugin_registry', 'stages', stage];
@@ -103,12 +104,13 @@ export function withRequiredKeys(text) {
 
 /**
  * The repo entry `name` as `withRequiredKeys` fills an empty one: its `path`,
- * its `deployable` and `none` for each stage of `REPO_STAGES`.
+ * its `deployable`, its `public` and `none` for each stage of `REPO_STAGES`.
  * @param {string} name
  */
 export const filledEntry = (name) => ({
   path: name,
   deployable: false,
+  public: false,
   plugin_registry: { stages: Object.fromEntries(REPO_STAGES.map((stage) => [stage, 'none'])) },
 });
 

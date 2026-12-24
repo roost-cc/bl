@@ -51,10 +51,15 @@ history:
 # (D-491), and the stages that work in it runs (steps.md, "The stages `bl` calls"). The entry
 # defines every stage that a step of the flows calls (F-145 S-1901), `none` where uTop runs
 # nothing. The shared definition go-sum sits in the entry, so the top level stays roost's.
+#
+# Each entry also sets `public: true` or `public: false`, with no default. `public: true` means that
+# the repo's code is written as public code. It does not say what the forge shows today: a repo
+# that is meant to become public sets it before its visibility changes.
 repos:
   utop:
     path: ../utop
     deployable: false
+    public: false
     plugin_registry:
       stages:
         go-sum:

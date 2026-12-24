@@ -56,6 +56,7 @@ history:
 #     app:
 #       path: ../app
 #       deployable: true
+#       public: false
 #       plugin_registry:
 #         stages:
 #           repo.pre-checkout: none
@@ -69,6 +70,10 @@ history:
 #           repo.cleanup: none
 #           repo.format: npm run format
 #           repo.lint: npm run lint
+#
+# Each entry sets `public: true` or `public: false`, with no default. `public: true` means that the
+# repo's code is written as public code. It does not say what the forge shows today: a repo that is
+# meant to become public sets it before its visibility changes.
 repos: {}
 
 plugin_registry:

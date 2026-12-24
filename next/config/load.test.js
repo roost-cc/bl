@@ -237,7 +237,7 @@ test('a missing operator file is no layer, not a fault', () => {
   );
 });
 
-test('backlog.yaml without worktrees, or with a repo entry without path or deployable, is a fault that names the key (F-143 Decision A2, D-491)', () => {
+test('backlog.yaml without worktrees, or with a repo entry without path, deployable or public, is a fault that names the key', () => {
   const required = (at, key) => `backlog.yaml: ${at}/${key}: required: must have required property '${key}'`;
   const stages = `plugin_registry: { stages: ${JSON.stringify(BACKLOG_STAGES)} }\n`;
   const TOP = `color_scheme: mocha\nlanguage: en\ntime_zone: ${TOP_LEVEL_KEYS.time_zone}\n${stages}`;
@@ -245,15 +245,26 @@ test('backlog.yaml without worktrees, or with a repo entry without path or deplo
     [`${TOP}repos: {}\n`, [required('', 'worktrees')]],
     [
       `${TOP}worktrees: ../worktrees\nrepos: { utop: {} }\n`,
-      [required('/repos/utop', 'deployable'), required('/repos/utop', 'path')],
+      [required('/repos/utop', 'deployable'), required('/repos/utop', 'path'), required('/repos/utop', 'public')],
     ],
-    [`${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop } }\n`, [required('/repos/utop', 'deployable')]],
     [
-      `${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop, deployable: 'yes' } }\n`,
+      `${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop, public: false } }\n`,
+      [required('/repos/utop', 'deployable')],
+    ],
+    [
+      `${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop, deployable: false } }\n`,
+      [required('/repos/utop', 'public')],
+    ],
+    [
+      `${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop, deployable: 'yes', public: false } }\n`,
       ['backlog.yaml: /repos/utop/deployable: type: must be boolean'],
     ],
     [
-      `${TOP}worktrees: ''\nrepos: { utop: { path: '', deployable: false } }\n`,
+      `${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop, deployable: false, public: 'yes' } }\n`,
+      ['backlog.yaml: /repos/utop/public: type: must be boolean'],
+    ],
+    [
+      `${TOP}worktrees: ''\nrepos: { utop: { path: '', deployable: false, public: false } }\n`,
       [
         'backlog.yaml: /repos/utop/path: minLength: must NOT have fewer than 1 characters',
         'backlog.yaml: /worktrees: minLength: must NOT have fewer than 1 characters',
@@ -264,7 +275,7 @@ test('backlog.yaml without worktrees, or with a repo entry without path or deplo
   // Both are paths relative to the backlog root: the top-level scope has `worktrees`, and the merged
   // `repos` map has each repo's `path`.
   const top = load(
-    rawFixture(`${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop, deployable: false } }\n`),
+    rawFixture(`${TOP}worktrees: ../worktrees\nrepos: { utop: { path: ../utop, deployable: false, public: false } }\n`),
   ).scope(null);
   assert.deepEqual([top.worktrees, top.repos.utop.path], ['../worktrees', '../utop']);
 });
@@ -274,7 +285,9 @@ test('a repo name that is not one path segment is a fault (F-143 D3)', () => {
   const zone = `time_zone: ${TOP_LEVEL_KEYS.time_zone}\n`;
   const TOP = `color_scheme: mocha\nlanguage: en\n${zone}worktrees: ../worktrees\n${stages}`;
   for (const name of ['.', '..', 'a/b', '../other', '../../outside', '/abs']) {
-    const lines = faultLines(rawFixture(`${TOP}repos: { '${name}': { path: ../x, deployable: false } }\n`));
+    const lines = faultLines(
+      rawFixture(`${TOP}repos: { '${name}': { path: ../x, deployable: false, public: false } }\n`),
+    );
     assert.ok(
       lines.some((line) => line.includes('pattern: must match pattern')),
       `${name}: ${lines.join('\n')}`,
@@ -283,7 +296,8 @@ test('a repo name that is not one path segment is a fault (F-143 D3)', () => {
   for (const name of ['web', '.hidden', 'a..b', 'utop-2']) {
     assert.deepEqual(
       Object.keys(
-        load(rawFixture(`${TOP}repos: { '${name}': { path: ../x, deployable: false } }\n`)).scope(null).repos,
+        load(rawFixture(`${TOP}repos: { '${name}': { path: ../x, deployable: false, public: false } }\n`)).scope(null)
+          .repos,
       ),
       [name],
     );
@@ -303,7 +317,7 @@ test('repoNames gives the names of the merged repos map in its order, and none f
       name: 'an operator null deletes a repo, an operator repo comes last',
       files: {
         'backlog/backlog.yaml': `${TOP}repos: { web: {}, utop: {} }\n`,
-        '.config/bl/config.yaml': 'repos: { web: null, api: { path: ../api, deployable: false } }\n',
+        '.config/bl/config.yaml': 'repos: { web: null, api: { path: ../api, deployable: false, public: false } }\n',
       },
       names: ['utop', 'api'],
     },
