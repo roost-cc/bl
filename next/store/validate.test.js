@@ -262,9 +262,9 @@ test('a closed item under a closed parent is no finding of a pass: the rule on a
 test('itemFindings checks an item that two ids name once, and gives one no-item for an id named twice', async () => {
   const ctx = await backlog();
   breakBacklog(ctx);
-  assert.deepEqual(brief(itemFindings(ctx, ['S-3', 's3', 'S-7', 'S-7'])), [
+  assert.deepEqual(brief(itemFindings(ctx, ['S-1', 's1', 'S-7', 'S-7'])), [
     ['S-7', 'stories', 'no-item'],
-    ['S-3', 'graphs/containment.json', 'closed-parent'],
+    ['S-1', 'attributes.json', 'additionalProperties'],
   ]);
 });
 
