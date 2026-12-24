@@ -459,13 +459,18 @@ test('renderPrompt with no paths gives the view no session key', async () => {
 // F-192 Decision A4: a prompt sees the step's repo contexts, each with the
 // ref of its base (`baseRef`), and F-205 D6: each with its test, format and
 // lint commands (`repoCommands`).
-test('renderPrompt gives the view repos, the repo contexts of the step with base_ref and commands, and an empty list with none', async () => {
+test('renderPrompt gives the view repos, the repo contexts of the step with base_ref, commands and public, and an empty list with none', async () => {
   const dirs = fixture({
     'backlog/backlog.yaml': [
       'color_scheme: mocha',
       'language: en',
       'repos:',
       '  app:',
+      '    public: true',
+      '    plugin_registry:',
+      '      stages: { repo.test: { test: { unit: npm test, e2e: none } }, repo.lint: npm run lint }',
+      '  lib:',
+      '    public: false',
       '    plugin_registry:',
       '      stages: { repo.test: { test: { unit: npm test, e2e: none } }, repo.lint: npm run lint }',
       '',
@@ -473,7 +478,8 @@ test('renderPrompt gives the view repos, the repo contexts of the step with base
     'backlog/config/prompts/p.md':
       '[{{#repos}}{{repo}} {{worktree_path}} {{branch}} {{base}} {{base_ref}}' +
       ' {{#tests}}{{scope}}={{#lines}}{{.}}{{/lines}},{{/tests}} f:{{#format}}{{#lines}}{{.}}{{/lines}}{{/format}}' +
-      '{{^format}}none{{/format}} l:{{#lint}}{{#lines}}{{.}}{{/lines}}{{/lint}};{{/repos}}{{^repos}}no repo{{/repos}}]',
+      '{{^format}}none{{/format}} l:{{#lint}}{{#lines}}{{.}}{{/lines}}{{/lint}}' +
+      ' {{#public}}public{{/public}}{{^public}}private{{/public}};{{/repos}}{{^repos}}no repo{{/repos}}]',
   });
   const ctx = (/** @type {unknown[]} */ repos, /** @type {string} */ unit = 'S-1') =>
     /** @type {any} */ ({
@@ -488,19 +494,25 @@ test('renderPrompt gives the view repos, the repo contexts of the step with base
       repos,
     });
   // `prepare` records a base as a branch name, not a commit.
-  const repo = (/** @type {string} */ base) => ({
-    repo: 'app',
-    repo_path: '/w/app',
-    worktree_path: '/w/units/s1-x/app',
+  const repo = (/** @type {string} */ base, name = 'app') => ({
+    repo: name,
+    repo_path: `/w/${name}`,
+    worktree_path: `/w/units/s1-x/${name}`,
     branch: 's1-x',
     base,
   });
   const rendered = (/** @type {unknown[]} */ repos, /** @type {string} */ unit = 'S-1') =>
     renderPrompt(ctx(repos, unit), { prompt: 'p.md' }, {}, { paths: null, profile: { adapter: 'claude' } });
   // A loose item's base lives on origin; a child's is its parent's local branch.
-  const commands = ' unit=npm test,e2e=none, f:none l:npm run lint;';
-  assert.equal(await rendered([repo('main')]), `[app /w/units/s1-x/app s1-x main origin/main${commands}]`);
-  assert.equal(await rendered([repo('f1-y')], 'F-1'), `[app /w/units/s1-x/app s1-x f1-y f1-y${commands}]`);
+  const commands = ' unit=npm test,e2e=none, f:none l:npm run lint';
+  assert.equal(await rendered([repo('main')]), `[app /w/units/s1-x/app s1-x main origin/main${commands} public;]`);
+  assert.equal(await rendered([repo('f1-y')], 'F-1'), `[app /w/units/s1-x/app s1-x f1-y f1-y${commands} public;]`);
+  // Each repo carries the `public` of its own entry.
+  assert.equal(
+    await rendered([repo('main'), repo('main', 'lib')]),
+    `[app /w/units/s1-x/app s1-x main origin/main${commands} public;` +
+      `lib /w/units/s1-x/lib s1-x main origin/main${commands} private;]`,
+  );
   assert.equal(await rendered([]), '[no repo]');
 });
 
