@@ -2,7 +2,7 @@
 // backlog with the uTop flow set.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 import { checkValue } from '../config/check.js';
@@ -289,6 +289,20 @@ test("item_valid() is true for a valid item and false after a hand edit breaks i
   writeFileSync(attributes, '{ "bogus": true }\n');
   assert.equal(await valid('S-1'), false, 'a key its type does not declare');
   assert.equal(await valid('S-3'), true, 'another item');
+});
+
+test('item_valid() is true for an item whose log names an item that was deleted since (D-625)', async () => {
+  const ctx = await backlog();
+  const state = { status: 'draft', run: 'idle' };
+  const [found] = await createItems(ctx, [{ type: 'story', state }]);
+  const id = await storeWrite(ctx, { message: 'chore: found' }, (w) =>
+    w.create('story', 'found', { state, by: 'operator', items: { found_by: found } }),
+  );
+  const story = engineRecord(ctx, recordReader(ctx)(id));
+  const valid = () => bindConditions(ctx, id).evaluate('item_valid()', story);
+  assert.equal(await valid(), true);
+  rmSync(join(ctx.backlogDir, itemDir(ctx, found).path), { recursive: true });
+  assert.equal(await valid(), true, 'the log names a deleted item');
 });
 
 test("item_valid() is false, and does not throw, after a hand edit breaks a graph file or adds a cycle through the item under another item's key (F-145)", async () => {
