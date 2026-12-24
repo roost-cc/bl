@@ -1,0 +1,33 @@
+## Code stands on its own
+
+Code states its reason itself, or cites only a public thing, such as a public repo, a public
+issue or an RFC. This rule holds in every repo, public or private.
+
+- Code never cites a backlog item (`S-42`), a decision (`D-5`, "Decision A2"), a review finding
+  (`R1-3`), a design document or a private repo. Code is every file of a repo that is not
+  documentation: source, comments, tests and their names, configuration, and the messages that
+  the code prints.
+- In place of a citation, write what the code does and why, so that a reader who has only the
+  repo understands it.
+- An id that is data is not a citation: an example of a command's output, or a value in a test.
+- Documentation in a private repo MAY cite private things. Documentation in a public repo MUST
+  NOT.
+- In a public repo, a commit message cites nothing private, apart from the item's id at the end
+  of its subject.
+- `bl` copies an item's title into the branch name, the merge commit, the tag and the pull
+  request of each repo that the item changes. So the title of an item that changes a public
+  repo cites nothing private.
+- Apply the rule to the lines that you write or change. Leave the other lines as they are.
+- A review pass reports each private citation in a line that the change added or changed as a
+  `Must fix` finding. The line is its repro.
+
+A repo is public when its entry in `backlog.yaml` sets `public: true`: its code is written as
+public code, also before the forge shows the repo to everyone.
+{{#repos.length}}
+
+The repos of this work:
+
+{{#repos}}
+- `{{repo}}`: {{#public}}public{{/public}}{{^public}}private{{/public}}
+{{/repos}}
+{{/repos.length}}

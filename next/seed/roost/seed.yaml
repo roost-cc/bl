@@ -60,6 +60,7 @@ files:
   - config/partials/self-consistency.mustache
   - config/partials/side-changes.mustache
   - config/partials/simplicity.mustache
+  - config/partials/standalone-code.mustache
   - config/partials/task-filing.mustache
   - config/partials/task-list.mustache
   - config/partials/tool-guide.mustache

@@ -85,12 +85,13 @@ const SEED_REPOS = [
 
 /**
  * A backlog of the uTop flow set whose `config/` holds the seed's files, but
- * those of `omit` (paths under `config/`) and those of the seed's flow set.
+ * those of `omit` (paths under `config/`) and those of the seed's flow set,
+ * and whose `repos` map is `repos`.
  */
-const seedBacklog = (/** @type {string[]} */ omit = []) =>
+const seedBacklog = (/** @type {string[]} */ omit = [], repos = SEED_REPOS) =>
   engineBacklog(
     {},
-    SEED_REPOS,
+    repos,
     { ...UTOP_STEPS, agent },
     Object.fromEntries(
       Object.entries(SEED_FILES)
@@ -1226,6 +1227,7 @@ test("each seed prompt includes the sub-prompts that the Design's table gives it
     collaboration: interactive,
     'plain-writing': PROMPTS,
     dictionaries: PROMPTS,
+    'standalone-code': PROMPTS,
     'working-dir': [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', ...WAIT_PROMPTS],
     'tool-guide': changesCode,
     'item-writer': [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', ...WAIT_PROMPTS, 'retro.md'],
@@ -1252,6 +1254,43 @@ test("each seed prompt includes the sub-prompts that the Design's table gives it
     [],
     'each recorded difference is still one',
   );
+});
+
+// The rule for code names each repo of the work as public or private, by the `public` key of its
+// entry, and with no repo context still says which key tells it.
+test('a seed prompt names each repo of its work as public or private, and with no repo names none', async () => {
+  const { config } = seedBacklog([], 'repos:\n  web: { public: true }\n  api: { public: false }\n');
+  const context = (/** @type {string} */ repo) => ({
+    repo,
+    repo_path: `/w/${repo}`,
+    worktree_path: `/w/units/s1-x/${repo}`,
+    branch: 's1-x',
+    base: 'main',
+  });
+  const paths = { dir: '/s', schemaPath: '/s/outcome.json', resultPath: '/s/result.json' };
+  const rendered = async (/** @type {unknown[]} */ repos) => {
+    const record = { item_id: 'S-1', type: 'story', title: 'A story', unit: 'S-1', findings: [], change: CHANGE };
+    const ctx = /** @type {any} */ ({ config, type: 'story', box: 'implement', id: 'S-1', record, repos });
+    ctx.bl = async () => '';
+    const text = await renderPrompt(
+      ctx,
+      { prompt: 'implement.md' },
+      {},
+      {
+        paths,
+        profile: /** @type {any} */ ({ adapter: 'claude' }),
+      },
+    );
+    return text.replace(/\s+/g, ' ');
+  };
+  const KEY = 'A repo is public when its entry in `backlog.yaml` sets `public: true`';
+  const two = await rendered([context('web'), context('api')]);
+  for (const part of ['## Code stands on its own', KEY, '- `web`: public', '- `api`: private']) {
+    assert.ok(two.includes(part), `with two repos: ${part}`);
+  }
+  const none = await rendered([]);
+  assert.ok(none.includes('## Code stands on its own') && none.includes(KEY));
+  assert.ok(!none.includes('The repos of this work'), 'no repo context names no repo');
 });
 
 /**
