@@ -54,12 +54,15 @@ const OPEN = [
  * `hook <remote> <url>` and its stdin to `<root>/calls`, writes 100 lines,
  * and exits 1 with an `Error:` line while `<root>/refuse` exists. Each repo
  * of `none` sets its own `repo.change` to `none` (F-205 Decision A8).
+ * Each repo of `publicRepos` sets `public: true`.
  * @param {string[]} [repos]
  * @param {string[]} [none]
+ * @param {string[]} [publicRepos]
  */
-async function forgeBacklog(repos = ['web'], none = []) {
+async function forgeBacklog(repos = ['web'], none = [], publicRepos = []) {
   const b = await prepareBacklog({
     repos,
+    publicRepos,
     stages: [
       "repo.change: { change.open: 'sh ../../../open.sh {{repo}} {{title}} {{body}}', change.find: 'sh ../../../find.sh {{repo}}', change.describe: 'true', change.close: 'true' }",
     ],
@@ -194,6 +197,15 @@ test('open_pr runs the hook with the ref line, pushes with --no-verify, opens th
     'find web',
   ]);
   assert.equal(remoteSha(b, 'web'), localSha(b, 'web'));
+});
+
+test("the body of a public repo's change is the item's title, and of a private repo's the change document", async () => {
+  const b = await forgeBacklog(['api', 'web'], [], ['web']);
+  commitFile(b.worktree('api'), 'b', 'b\n', 'b');
+  commitFile(b.worktree('web'), 'b', 'b\n', 'b');
+  assert.equal((await runOpenPr(b)).result, 'success');
+  assert.equal(readFileSync(join(b.root, 'body-web'), 'utf8'), 'story 1');
+  assert.equal(readFileSync(join(b.root, 'body-api'), 'utf8'), 'the change\n');
 });
 
 test('a repo with no commits ahead of its base gets no hook, no push and no change', async () => {
