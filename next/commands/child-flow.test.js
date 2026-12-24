@@ -13,6 +13,7 @@ import { itemDir } from '../store/items.js';
 import { storeWrite } from '../store/write.js';
 import { createItems } from '../test/helpers/engine-backlog.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
+import { fakeTmux } from '../test/helpers/fake-tmux.js';
 import { git } from '../test/helpers/git.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { BL_CHILD_STEPS } from '../test/helpers/utop-process-steps.js';
@@ -48,11 +49,17 @@ const TASK_FLOW = [
   '',
 ].join('\n');
 
-/** A uTop backlog with `TASK_FLOW` and an `outcome` line, and a feature, the parent of each run. */
-async function backlog() {
+/**
+ * A uTop backlog with `TASK_FLOW`, a `run` line and an `outcome` line, and a feature, the parent
+ * of each run. With a `title`, the `run` line has it, and a `pass` line with it is added.
+ * @param {string} [title]
+ */
+async function backlog(title) {
+  const titled = title === undefined ? '' : `, title: '${title}'`;
+  const pass = title === undefined ? '' : `pass: { entry: pass, help: pass an item${titled} }\n`;
   const ctx = utopBacklog({
     flows: { 'task.yaml': TASK_FLOW },
-    commands: 'run: { entry: run, help: run an item }\noutcome: { op: outcome, help: record an outcome }\n',
+    commands: `run: { entry: run, help: run an item${titled} }\n${pass}outcome: { op: outcome, help: record an outcome }\n`,
     catalogue: BL_CHILD_STEPS,
   });
   const [parent] = await createItems(ctx, [{ type: 'feature', state: { status: 'in_progress', run: 'idle' } }]);
@@ -71,10 +78,13 @@ const item = async (ctx, type, state, parent) => {
   return id;
 };
 
-/** Start `bl-child <argv>` on the backlog of `ctx` from its fixture home; `bin` is the program. */
-const blChild = (ctx, argv, bin = WITH_UTOP_STEPS) => {
+/**
+ * Start `bl-child <argv>` on the backlog of `ctx` from its fixture home; `bin` is the program, and
+ * `extra` adds to the environment.
+ */
+const blChild = (ctx, argv, bin = WITH_UTOP_STEPS, extra = {}) => {
   const home = dirname(ctx.backlogDir);
-  const env = blNextEnv(home, { BL_BACKLOG_DIR: ctx.backlogDir, PATH: fakeAgentPath('claude', 'codex') });
+  const env = blNextEnv(home, { BL_BACKLOG_DIR: ctx.backlogDir, PATH: fakeAgentPath('claude', 'codex'), ...extra });
   return spawnToFiles(process.execPath, [bin, ...argv], { cwd: home, env });
 };
 
@@ -104,6 +114,20 @@ test('bl-child <parent> <entry> <child> runs the entry: the flow_start names the
     [{ entry: 'pass', by: parent }],
   );
   assert.deepEqual(state, { status: 'done', run: 'idle' });
+});
+
+test('bl-child sets no tab title, also when the line of its entry has one (S-2202)', async () => {
+  const { ctx, parent } = await backlog('{{status}} {{id}}');
+  const id = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
+  const fake = fakeTmux();
+  const { status } = await blChild(
+    ctx,
+    [parent, 'pass', id],
+    WITH_UTOP_STEPS,
+    fake.env(fakeAgentPath('claude', 'codex')),
+  ).closed;
+  assert.equal(status, 0);
+  assert.deepEqual(fake.calls(), []);
 });
 
 test('bl-child suspends at a wait box and holds the item lock; after bl outcome for the box it goes on and exits 0 at the end of the flow', async (t) => {

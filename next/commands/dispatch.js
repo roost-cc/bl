@@ -18,12 +18,14 @@ import { attribute, compileCel } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
 import { itemStatusFaults } from '../config/item-statuses.js';
 import { checkNotifications, pluginFaults, stageFaults } from '../engine/flow-set.js';
-import { prefixFaults } from '../store/items.js';
+import { IdError } from '../store/ids.js';
+import { idOf, prefixFaults } from '../store/items.js';
 import { COMMAND_ARGS, addArgs, addOpArgs } from './args.js';
 import { ENTRY_RECORD_SCHEMA, entryArgs, entryOp } from './entry.js';
 import { commandView, markdownForm, matchOf } from './output.js';
 import { Parser, ParserExit } from './parser.js';
 import { colorScheme, refusedFormats } from './style.js';
+import { setTabTitleFormat, updateTabTitle } from './tab-title.js';
 import { didYouMean, suggest } from '../lib/suggest.js';
 import { viewEnvironment } from './view-cel.js';
 
@@ -196,7 +198,7 @@ export function opOf(line, { ops, flowSet, config }) {
  * entry's options (F-152 D6).
  * @param {Record<string, any>} commands
  * @param {Pick<Context, 'ops' | 'flowSet' | 'config'>} ctx
- * @returns {{ root: Parser, parsers: Map<string, { parser: Parser, actions: Map<string, Parser> }> }}
+ * @returns {{ root: Parser, parsers: Map<string, { parser: Parser } & ReturnType<typeof addOpArgs>> }}
  */
 function buildParser(commands, ctx) {
   const root = new Parser({ prog: PROG });
@@ -204,7 +206,7 @@ function buildParser(commands, ctx) {
   const parsers = new Map();
   for (const [name, line] of Object.entries(commands)) {
     const parser = sub.add_parser(name, { help: line.help, description: line.description });
-    parsers.set(name, { parser, actions: addOpArgs(parser, opOf(line, ctx)) });
+    parsers.set(name, { parser, ...addOpArgs(parser, opOf(line, ctx)) });
   }
   return { root, parsers };
 }
@@ -265,13 +267,17 @@ export function entryArgFaults(config, flowSet) {
  * before the caller's arguments, as a git alias does. A search pattern that
  * is not a valid RegExp (`matchOf`), or one given to a command whose view is
  * not a `columns` view, is a usage error, before the op runs. A `UsageError`
- * that the op throws is a usage error too.
+ * that the op throws is a usage error too. For the command of the process,
+ * a line with a `title` sets the tab title before the op runs (S-2202).
  * @param {string[]} argv  the arguments after the program name
- * @param {Context} options
+ * @param {Context} context
  *   `config` has passed `startFaults` with `ops`
+ * @param {{ title?: boolean }} [options]  `title`: whether this call runs the command of the
+ *   process, which sets the tab title; `main` passes `true`, and `runInProcess` leaves it out, so a
+ *   `{{#bl}}` line sets none
  * @returns {Promise<Exit|Run>}
  */
-export async function dispatch(argv, context) {
+export async function dispatch(argv, context, { title = false } = {}) {
   const { ops, ...ctx } = context;
   const { config } = ctx;
   const commands = commandsOf(config);
@@ -302,7 +308,7 @@ export async function dispatch(argv, context) {
   if (unknownOptions.length > 0 || others.length > 0) {
     // The action's parser left the last words over; the command's parser the others (F-150 D2).
     const { parser, actions } = parsers.get(name);
-    const actionParser = actions.get(/** @type {string} */ (args.action));
+    const actionParser = actions.get(/** @type {string} */ (args.action))?.parser;
     const ownCount = extras.length - (actionParser?.leftOver.length ?? 0);
     const lines = [
       ...extras.flatMap((arg, i) => {
@@ -325,12 +331,59 @@ export async function dispatch(argv, context) {
   if (match !== undefined && commandView(name, config)?.columns === undefined) {
     return usageError(`${PROG} ${name}: error: a search pattern needs a columns view, and '${name}' has none\n`);
   }
+  if (title && line.title !== undefined) {
+    setTabTitleFormat(line.title);
+    updateTabTitle(titleFields(name, op, args, ctx, parsers.get(name)));
+  }
   try {
     return { name, op, args, result: await op.run(args, { ...ctx, command: name }) };
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     return usageError(`${PROG} ${name}: error: ${error.message}\n`);
   }
+}
+
+/**
+ * The fields of the tab title of the command `name` (S-2202): each parsed argument under the
+ * name the parser stores it, and `status`, the command's name. The value of an argument that
+ * the op, or the action that `args.action` names, declares with `complete: 'item'` is the id in
+ * the form the backlog writes; a text that is no id stays as typed, and the op reports it. A
+ * list, also a list of lists (`action: append` with `nargs`), is read item by item; a value
+ * that is no text (an `int`, a `store_const`) stays as it is. `args` is not changed.
+ * @param {string} name
+ * @param {Op} op
+ * @param {Record<string, unknown>} args  the parsed arguments
+ * @param {import('../store/items.js').StoreContext} ctx
+ * @param {ReturnType<typeof addOpArgs>} added  the `dest` of each argument, as `addOpArgs` gave it
+ * @returns {Record<string, unknown>}
+ */
+function titleFields(name, op, args, ctx, { dests, actions }) {
+  /** @type {(value: unknown) => unknown} */
+  const written = (value) => {
+    if (Array.isArray(value)) return value.map(written);
+    if (typeof value !== 'string') return value;
+    try {
+      return idOf(ctx, value).id;
+    } catch (error) {
+      if (error instanceof IdError) return value;
+      throw error;
+    }
+  };
+  // The value of each argument is under its `dest`, the name that `argparse` gives it.
+  const action = /** @type {string} */ (args.action);
+  const declared = [
+    { specs: op.args, destOf: dests },
+    { specs: op.actions?.[action]?.args ?? {}, destOf: actions.get(action)?.dests ?? {} },
+  ];
+  const fields = { ...args };
+  for (const { specs, destOf } of declared) {
+    for (const [arg, { complete }] of Object.entries(specs)) {
+      const value = args[destOf[arg]];
+      if (complete !== 'item' || value == null) continue;
+      fields[destOf[arg]] = written(value);
+    }
+  }
+  return { ...fields, status: name };
 }
 
 /** A command inside a `{{#bl}}` lambda that ended with an error: the outer command ends with its exit. */

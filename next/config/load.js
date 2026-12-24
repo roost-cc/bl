@@ -391,7 +391,9 @@ export function loadConfiguration({ backlogDir, operatorDir, kinds }) {
     const check = checker.compile(kind.schema);
     const kindResults = new Map();
     for (const [key, layers] of unitsOf(kind, backlogDir, operatorDir, faults)) {
-      const result = applyLayers(layers);
+      // A `none` kind is one file and no patch (D4): a null in it is a value for the shape check,
+      // not a deletion, so `title: null` in `commands.yaml` is a fault (S-2202).
+      const result = kind.order === 'none' ? structuredClone(layers[0].patch) : applyLayers(layers);
       const checked = check(result, layers);
       faults.push(...checked.faults);
       const cel = checked.faults.length > 0 ? null : checked.cel;

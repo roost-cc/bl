@@ -7,14 +7,16 @@
  */
 
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { delimiter, join } from 'path';
 import { mkTempDir } from './tempdir.js';
 
 /**
  * A temp dir to put first on PATH, holding a fake `tmux` that appends its
  * arguments, one per line, to `record`, and ends each call with a `\x1e`
  * line. `calls()` returns the calls, each as its arguments joined by `\n`
- * with a trailing `\n`.
+ * with a trailing `\n`. `env(path)` is the environment of a process under it:
+ * the fake's directory first on `path` (the caller's `PATH` when not given),
+ * `TMUX` set, and the captured window id `@7`.
  */
 export function fakeTmux() {
   const dir = mkTempDir('bl-tmux-');
@@ -28,6 +30,12 @@ export function fakeTmux() {
     dir,
     record,
     calls: () => (existsSync(record) ? readFileSync(record, 'utf8').split('\x1e\n').filter(Boolean) : []),
+    /** @param {string} [path] */
+    env: (path = process.env.PATH) => ({
+      PATH: `${dir}${delimiter}${path}`,
+      TMUX: '/tmp/tmux-fake,1,0',
+      BL_TMUX_WINDOW_ID: '@7',
+    }),
   };
 }
 

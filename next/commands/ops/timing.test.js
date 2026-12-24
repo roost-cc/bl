@@ -24,7 +24,7 @@ import { OPS } from './index.js';
 
 /** The `timing` line. */
 const FILES = {
-  'config/commands.yaml': 'timing: { op: timing, help: Show when each item was created, started and closed }\n',
+  'config/commands.yaml': "timing: { op: timing, help: 'Show when each item was created, started and closed' }\n",
 };
 const DRAFT = { status: 'draft', run: 'idle' };
 

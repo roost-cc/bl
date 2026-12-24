@@ -19,6 +19,10 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "Arguments that go before the caller's arguments."
+        },
+        "title": {
+          "type": "string",
+          "description": "The tab title while the command runs: a text in which each {{name}} is status (the command's name, then how the command ended) or an argument of the command, by the name under which the parser stores it. A line without it sets no title (S-2202)."
         }
       },
       "oneOf": [

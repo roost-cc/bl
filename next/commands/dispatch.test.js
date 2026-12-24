@@ -18,6 +18,8 @@ import { ESCAPE, recorder } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { blIn, CommandFailed, dispatch, entryArgFaults, runInProcess, startFaults } from './dispatch.js';
 import { writeOutput } from './output.js';
+import { ITEM_ID } from './args.js';
+import { clearTabTitle, currentTabTitle, setTabTitleFormat, tabTitleFields } from './tab-title.js';
 
 /** The fixture op: it gives back its arguments and its context. */
 const echo = {
@@ -139,6 +141,122 @@ test('dispatch runs the named op with the parsed arguments and the context, whic
   });
   // Two lines of one op: each run's context names its own command (F-206 D4).
   assert.equal((await run(['open'], at)).result.ctx.command, 'open');
+});
+
+// ---------------------------------------------------------------------------
+// the tab title (S-2202)
+// ---------------------------------------------------------------------------
+
+/** The fixture op of the title tests: it takes one item id. */
+const show = { args: { ...ITEM_ID }, schema: { type: 'object' }, run: async (args) => args };
+/** The fixture op with actions: its action `get` takes one item id. */
+const acting = {
+  args: {},
+  actions: { get: { help: 'get an item', args: { ...ITEM_ID } } },
+  schema: { type: 'object' },
+  run: async (args) => args,
+};
+/** The fixture op whose item arguments the parser stores as no plain text. */
+const many = {
+  args: {
+    '--more': { action: 'append', nargs: '+', complete: 'item', help: 'ids, in groups' },
+    '--number': { type: 'int', complete: 'item', help: 'a number' },
+    '--flag': { action: 'store_const', const: true, complete: 'item', help: 'a flag' },
+  },
+  schema: { type: 'object' },
+  run: async (args) => args,
+};
+const TITLE_COMMANDS = `${COMMANDS}
+many:
+  op: many
+  help: take ids in groups
+  title: '{{status}} {{more}}'
+show:
+  op: show
+  help: show an item
+  title: '{{status}} {{id}}'
+acting:
+  op: acting
+  help: act on an item
+  title: '{{status}} {{id}}'
+plain:
+  op: show
+  help: show an item, with no title
+`;
+const TITLE_STORY = { 'story.yaml': `dir: stories\n${itemStatusLines('story')}` };
+
+/**
+ * Run `argv` on a backlog of `TITLE_COMMANDS` with titles off, and give the fields it set. Each
+ * run starts with no format and no field.
+ * `inner`, when given, is a `{{#bl}}` line that runs after it in the same context.
+ * @param {string[]} argv
+ * @param {{ title?: boolean }} [options]
+ * @param {string} [inner]
+ */
+async function titleRun(argv, options, inner) {
+  return withEnv({ BL_TAB_TITLE: '' }, async () => {
+    setTabTitleFormat(null);
+    clearTabTitle();
+    const at = fixture(TITLE_COMMANDS, { registry: 'id_prefixes: { S: story }\n', items: TITLE_STORY });
+    const context = { ...at, ops: Object.freeze({ ...OPS, show, acting, many }) };
+    const outcome = await dispatch(argv, context, options);
+    if (inner !== undefined) await runInProcess(inner, context);
+    return { outcome, fields: tabTitleFields() };
+  });
+}
+
+test('dispatch of the command of the process sets the fields of a line with a title: status and the written id', async () => {
+  const { fields } = await titleRun(['show', 's12'], { title: true });
+  assert.deepEqual(fields, { status: 'show', id: 'S-12', json: 'false' });
+  const typed = await titleRun(['show', 'no-id'], { title: true });
+  assert.equal(typed.fields.id, 'no-id', 'a text that is no id stays as typed');
+});
+
+test('dispatch writes the id of an item argument that an action declares as the backlog writes it', async () => {
+  const { fields } = await titleRun(['acting', 'get', 's12'], { title: true });
+  assert.deepEqual(fields, { status: 'acting', action: 'get', id: 'S-12', json: 'false' });
+});
+
+test('dispatch writes each id in a list of lists, keeps a value that is no text, and leaves the arguments as parsed', async () => {
+  const argv = ['many', '--more', 's12', 'bad', '--more', 's13', '--number', '42', '--flag'];
+  const { outcome, fields } = await titleRun(argv, { title: true });
+  assert.equal(fields.more, 'S-12,bad,S-13');
+  assert.equal(fields.number, '42');
+  assert.equal(fields.flag, 'true');
+  const { result } = /** @type {import('./dispatch.js').Run} */ (outcome);
+  assert.deepEqual(
+    { more: result.more, number: result.number, flag: result.flag },
+    { more: [['s12', 'bad'], ['s13']], number: 42, flag: true },
+    'the op gets the arguments as the parser stored them',
+  );
+});
+
+test('a {{#bl}} line of a command with a title, run through runInProcess, keeps the title of the command of the process', async () => {
+  const { fields } = await titleRun(['show', 's12'], { title: true }, 'acting get s13');
+  assert.deepEqual(fields, { status: 'show', id: 'S-12', json: 'false' });
+  assert.equal(
+    withEnv({ BL_TAB_TITLE: undefined }, () => currentTabTitle()),
+    'show S-12',
+  );
+});
+
+test('dispatch sets no title for a {{#bl}} line, a line with no title, --help or a usage error', async () => {
+  const cases = [
+    [['show', 'S-1'], undefined],
+    [['plain', 'S-1'], { title: true }],
+    [['show', '--help'], { title: true }],
+    [['show'], { title: true }],
+    [['show', 'S-1', '--nope'], { title: true }],
+  ];
+  for (const [argv, options] of cases) {
+    const { fields } = await titleRun(argv, options);
+    assert.deepEqual(fields, {}, argv.join(' '));
+    assert.equal(
+      withEnv({ BL_TAB_TITLE: undefined }, () => currentTabTitle()),
+      null,
+      argv.join(' '),
+    );
+  }
 });
 
 test("a line's args go before the caller's arguments, so the caller's win", async () => {

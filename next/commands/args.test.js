@@ -99,9 +99,9 @@ test('addArgs leaves a frozen args map as it is', () => {
 function parseOp(op, argv) {
   // `Parser` throws in place of an exit, also in the action parsers, which take its class.
   const parser = new Parser({ prog: 'test' });
-  const actions = addOpArgs(parser, op);
+  const { dests, actions } = addOpArgs(parser, op);
   try {
-    return { actions, args: { ...parser.parse_args(argv) } };
+    return { dests, actions, args: { ...parser.parse_args(argv) } };
   } catch (error) {
     throw new Error(error.exit?.stderr ?? error.message);
   }
@@ -131,9 +131,11 @@ test('addOpArgs adds a required action with its own args and --json for an op wi
       check: { help: 'check a box', args: { id: {}, n: { type: 'int' } } },
     },
   };
-  const { actions, args } = parseOp(op, ['get', 'S-1', '--raw', '--json']);
+  const { dests, actions, args } = parseOp(op, ['get', 'S-1', '--raw', '--json']);
   assert.deepEqual(args, { dry: false, action: 'get', id: 'S-1', raw: true, json: true });
   assert.deepEqual([...actions.keys()], ['get', 'check']);
+  assert.deepEqual(dests, { '--dry': 'dry' });
+  assert.deepEqual(actions.get('get').dests, { id: 'id', '--raw': 'raw' });
   assert.deepEqual(parseOp(op, ['--dry', 'check', 'S-1', '3']).args, {
     dry: true,
     action: 'check',
@@ -141,8 +143,8 @@ test('addOpArgs adds a required action with its own args and --json for an op wi
     n: 3,
     json: false,
   });
-  assert.ok(Object.hasOwn(actions.get('get')._option_string_actions, '--raw'));
-  assert.ok(!Object.hasOwn(actions.get('check')._option_string_actions, '--raw'));
+  assert.ok(Object.hasOwn(actions.get('get').parser._option_string_actions, '--raw'));
+  assert.ok(!Object.hasOwn(actions.get('check').parser._option_string_actions, '--raw'));
   assert.throws(() => parseOp(op, []), /the following arguments are required: action/);
   assert.throws(() => parseOp(op, ['put']), /invalid choice: 'put'/);
 });
