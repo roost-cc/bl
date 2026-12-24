@@ -34,6 +34,7 @@ import {
   graphOfEngine,
   graphText,
   graphValues,
+  itemsUnder,
   graphs,
   listingView,
   mergeGraph,
@@ -887,6 +888,35 @@ test('descendantsOf gives the items below an item at any depth, through any slot
   assert.deepEqual(descendantsOf(values, 'E-1'), ['F-1', 'S-1', 'T-1']);
   assert.deepEqual(descendantsOf(values, 'F-1'), ['S-1', 'T-1']);
   assert.deepEqual(descendantsOf(values, 'T-1'), []);
+});
+
+test('itemsUnder gives the items below an item, then each item of a work type that has a child under it, without the item (S-2209)', () => {
+  /** E-1 holds S-1 of the batch B-1 and S-2 of the feature F-1, which is within B-2. S-3 is in F-1 only. */
+  const value = {
+    'S-1': { batch: 'B-1', epics: ['E-1'] },
+    'S-2': { epics: ['E-1'], unit: 'F-1' },
+    'S-3': { unit: 'F-1' },
+    'S-4': { batch: 'B-3', unit: 'F-2' },
+    'F-1': { within: 'B-2' },
+  };
+  const ctx = unitContext({ 'graphs/containment.json': JSON.stringify(value) });
+  const under = (/** @type {string} */ id) => itemsUnder(ctx, graphValues(ctx), id);
+  // B-1 and F-1 join through their stories, and B-2 through F-1. S-3 is a child of F-1, and that puts it under nothing.
+  assert.deepEqual(under('E-1'), ['S-1', 'S-2', 'B-1', 'F-1', 'B-2']);
+  // An epic is not of a work type, so E-1 does not join. F-1 is not under itself, so B-2 does not join through it.
+  assert.deepEqual(under('F-1'), ['S-2', 'S-3']);
+  assert.deepEqual(under('B-2'), ['F-1', 'S-2', 'S-3']);
+  assert.deepEqual(under('B-1'), ['S-1']);
+  // An item with two parents of a work type: under one of them, the other joins.
+  assert.deepEqual(under('F-2'), ['S-4', 'B-3']);
+  assert.deepEqual(under('S-3'), []);
+  // A cycle is the error of descendantsOf.
+  const cyclic = unitContext({
+    'graphs/containment.json': '{ "F-3": { "within": "F-4" }, "F-4": { "within": "F-3" } }',
+  });
+  assert.throws(() => itemsUnder(cyclic, graphValues(cyclic), 'E-1'), {
+    message: /^the containment graph has a cycle:/,
+  });
 });
 
 test('descendantsOf_rejects_containment_cycle: a cycle anywhere in the containment graph is an error that gives it', () => {

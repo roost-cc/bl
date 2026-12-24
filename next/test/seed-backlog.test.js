@@ -209,6 +209,51 @@ test('on a seed backlog, bl-next creates and shows items, and an epic page lists
   assert.match(await bl('flow-chart', 'story'), /^flowchart TD\n/);
 });
 
+test('on a seed backlog, --under a component lists the work units that hold its stories, and --under a work unit lists only what is below it (S-2209)', async () => {
+  const { run, home } = await seedBacklog('roost');
+  const bl = async (/** @type {string[]} */ ...argv) => {
+    const { status, stdout, stderr } = await run('bl-next', argv);
+    assert.equal(status, 0, `bl-next ${argv.join(' ')}: ${stderr}`);
+    return stdout;
+  };
+  /** The records of `bl-next <argv> --json`. */
+  const records = async (/** @type {string[]} */ ...argv) =>
+    (await bl(...argv, '--json'))
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+  /** The ids that `bl-next list --under <id>` gives, in its order. */
+  const under = async (/** @type {string} */ id) => (await records('list', '--under', id)).map((r) => r.item_id);
+
+  await bl('new', 'component', '--title', 'c');
+  await bl('new', 'feature', '--title', 'f');
+  await bl('new', 'batch', '--title', 'b');
+  // S-1 is in the batch and S-2 in the feature, both of the component. S-3 is of no component, and S-4 is loose.
+  await bl('new', 'story', '--title', 's1', '--points', '1', '--parent', 'C-1', '--parent', 'B-1');
+  await bl('new', 'story', '--title', 's2', '--points', '2', '--parent', 'C-1', '--parent', 'F-1');
+  await bl('new', 'story', '--title', 's3', '--points', '4', '--parent', 'F-1');
+  await bl('new', 'story', '--title', 's4', '--points', '8', '--parent', 'C-1');
+  const body = join(home, 'task.md');
+  writeFileSync(body, '## Why\n\nA step after the merge.\n\n## Task List\n\n- [ ] `true`\n');
+  // T-1 is a task of S-2, T-2 of the batch and T-3 of the feature.
+  for (const unit of ['S-2', 'B-1', 'F-1']) {
+    await bl('new', 'task', '--title', 't', '--parent', unit, '--owner', 'bl', '--body-file', body);
+  }
+
+  // The component: what is below it, and the batch and the feature that hold a story of it.
+  assert.deepEqual(await under('C-1'), ['B-1', 'F-1', 'S-1', 'S-2', 'S-4', 'T-1']);
+  // A work unit: what is below it, as before. The component of its stories does not join.
+  assert.deepEqual(await under('F-1'), ['S-2', 'S-3', 'T-1', 'T-3']);
+  assert.deepEqual(await under('B-1'), ['S-1', 'T-2']);
+  assert.deepEqual(await under('S-2'), ['T-1']);
+  assert.deepEqual(await under('T-1'), []);
+  // progress sums stories only, so the work units that join change no sum.
+  const [{ by_status: ofComponent }] = await records('progress', '--under', 'C-1');
+  assert.equal(ofComponent.draft, 11);
+  const [{ by_status: ofFeature }] = await records('progress', '--under', 'F-1');
+  assert.equal(ofFeature.draft, 6);
+});
+
 /** The report page's sections (F-193, Design, "The report page"), in the page's order. */
 const REPORT_SECTIONS = Object.freeze([
   '## Summary',
