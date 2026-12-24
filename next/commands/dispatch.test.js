@@ -149,10 +149,21 @@ test('dispatch runs the named op with the parsed arguments and the context, whic
 
 /** The fixture op of the title tests: it takes one item id. */
 const show = { args: { ...ITEM_ID }, schema: { type: 'object' }, run: async (args) => args };
+/** The fixture op with actions: its action `get` takes one item id. */
+const acting = {
+  args: {},
+  actions: { get: { help: 'get an item', args: { ...ITEM_ID } } },
+  schema: { type: 'object' },
+  run: async (args) => args,
+};
 const TITLE_COMMANDS = `${COMMANDS}
 show:
   op: show
   help: show an item
+  title: '{{status}} {{id}}'
+acting:
+  op: acting
+  help: act on an item
   title: '{{status}} {{id}}'
 plain:
   op: show
@@ -171,7 +182,7 @@ async function titleRun(argv, options) {
     setTabTitleFormat(null);
     clearTabTitle();
     const at = fixture(TITLE_COMMANDS, { registry: 'id_prefixes: { S: story }\n', items: TITLE_STORY });
-    const outcome = await dispatch(argv, { ...at, ops: Object.freeze({ ...OPS, show }) }, options);
+    const outcome = await dispatch(argv, { ...at, ops: Object.freeze({ ...OPS, show, acting }) }, options);
     return { outcome, fields: tabTitleFields() };
   });
 }
@@ -181,6 +192,11 @@ test('dispatch of the command of the process sets the fields of a line with a ti
   assert.deepEqual(fields, { status: 'show', id: 'S-12', json: 'false' });
   const typed = await titleRun(['show', 'no-id'], { title: true });
   assert.equal(typed.fields.id, 'no-id', 'a text that is no id stays as typed');
+});
+
+test('dispatch writes the id of an item argument that an action declares as the backlog writes it', async () => {
+  const { fields } = await titleRun(['acting', 'get', 's12'], { title: true });
+  assert.deepEqual(fields, { status: 'acting', action: 'get', id: 'S-12', json: 'false' });
 });
 
 test('dispatch sets no title for a {{#bl}} line, a line with no title, --help or a usage error', async () => {

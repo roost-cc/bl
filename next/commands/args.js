@@ -92,22 +92,23 @@ export function addArgs(parser, args) {
  * `<command> <action> --help` gives that action's help.
  * @param {import('argparse').ArgumentParser} parser
  * @param {import('./ops/index.js').Op} op
- * @returns {Map<string, import('argparse').ArgumentParser>} each action's name → its parser; empty
- *   for an op without `actions`
+ * @returns {{ dests: Record<string, string>, actions: Map<string, { parser: import('argparse').ArgumentParser, dests: Record<string, string> }> }}
+ *   `dests`: the `dest` of each argument of `op.args` (`addArgs`); `actions`: each action's
+ *   name → its parser and the `dest` of each of its `args`, empty for an op without `actions`
  */
 export function addOpArgs(parser, op) {
-  addArgs(parser, op.args);
+  const dests = addArgs(parser, op.args);
   const actions = new Map();
   if (op.actions === undefined) {
     if (!op.passthrough) addArgs(parser, COMMAND_ARGS);
-    return actions;
+    return { dests, actions };
   }
   const sub = parser.add_subparsers({ dest: 'action', metavar: 'action', required: true });
   for (const [name, action] of Object.entries(op.actions)) {
     const actionParser = sub.add_parser(name, { help: action.help, description: action.help });
-    addArgs(actionParser, action.args);
+    const actionDests = addArgs(actionParser, action.args);
     addArgs(actionParser, COMMAND_ARGS);
-    actions.set(name, actionParser);
+    actions.set(name, { parser: actionParser, dests: actionDests });
   }
-  return actions;
+  return { dests, actions };
 }

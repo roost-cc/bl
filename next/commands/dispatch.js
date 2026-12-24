@@ -198,7 +198,7 @@ export function opOf(line, { ops, flowSet, config }) {
  * entry's options (F-152 D6).
  * @param {Record<string, any>} commands
  * @param {Pick<Context, 'ops' | 'flowSet' | 'config'>} ctx
- * @returns {{ root: Parser, parsers: Map<string, { parser: Parser, actions: Map<string, Parser> }> }}
+ * @returns {{ root: Parser, parsers: Map<string, { parser: Parser } & ReturnType<typeof addOpArgs>> }}
  */
 function buildParser(commands, ctx) {
   const root = new Parser({ prog: PROG });
@@ -206,7 +206,7 @@ function buildParser(commands, ctx) {
   const parsers = new Map();
   for (const [name, line] of Object.entries(commands)) {
     const parser = sub.add_parser(name, { help: line.help, description: line.description });
-    parsers.set(name, { parser, actions: addOpArgs(parser, opOf(line, ctx)) });
+    parsers.set(name, { parser, ...addOpArgs(parser, opOf(line, ctx)) });
   }
   return { root, parsers };
 }
@@ -308,7 +308,7 @@ export async function dispatch(argv, context, { title = false } = {}) {
   if (unknownOptions.length > 0 || others.length > 0) {
     // The action's parser left the last words over; the command's parser the others (F-150 D2).
     const { parser, actions } = parsers.get(name);
-    const actionParser = actions.get(/** @type {string} */ (args.action));
+    const actionParser = actions.get(/** @type {string} */ (args.action))?.parser;
     const ownCount = extras.length - (actionParser?.leftOver.length ?? 0);
     const lines = [
       ...extras.flatMap((arg, i) => {
@@ -333,7 +333,7 @@ export async function dispatch(argv, context, { title = false } = {}) {
   }
   if (title && line.title !== undefined) {
     setTabTitleFormat(line.title);
-    updateTabTitle(titleFields(name, op, args, ctx));
+    updateTabTitle(titleFields(name, op, args, ctx, parsers.get(name)));
   }
   try {
     return { name, op, args, result: await op.run(args, { ...ctx, command: name }) };
@@ -346,15 +346,16 @@ export async function dispatch(argv, context, { title = false } = {}) {
 /**
  * The fields of the tab title of the command `name` (S-2202): each parsed argument under the
  * name the parser stores it, and `status`, the command's name. The value of an argument that
- * the op declares with `complete: 'item'` is the id in the form the backlog writes; a text
- * that is no id stays as typed, and the op reports it.
+ * the op, or the action that `args.action` names, declares with `complete: 'item'` is the id in
+ * the form the backlog writes; a text that is no id stays as typed, and the op reports it.
  * @param {string} name
  * @param {Op} op
  * @param {Record<string, unknown>} args  the parsed arguments
  * @param {import('../store/items.js').StoreContext} ctx
+ * @param {ReturnType<typeof addOpArgs>} added  the `dest` of each argument, as `addOpArgs` gave it
  * @returns {Record<string, unknown>}
  */
-function titleFields(name, op, args, ctx) {
+function titleFields(name, op, args, ctx, { dests, actions }) {
   const written = (/** @type {unknown} */ text) => {
     try {
       return idOf(ctx, /** @type {string} */ (text)).id;
@@ -364,12 +365,18 @@ function titleFields(name, op, args, ctx) {
     }
   };
   // The value of each argument is under its `dest`, the name that `argparse` gives it.
-  const dests = addArgs(new Parser({ prog: PROG }), op.args);
+  const action = /** @type {string} */ (args.action);
+  const declared = [
+    { specs: op.args, destOf: dests },
+    { specs: op.actions?.[action]?.args ?? {}, destOf: actions.get(action)?.dests ?? {} },
+  ];
   const fields = { ...args };
-  for (const [arg, { complete }] of Object.entries(op.args)) {
-    const value = args[dests[arg]];
-    if (complete !== 'item' || value == null) continue;
-    fields[dests[arg]] = Array.isArray(value) ? value.map(written) : written(value);
+  for (const { specs, destOf } of declared) {
+    for (const [arg, { complete }] of Object.entries(specs)) {
+      const value = args[destOf[arg]];
+      if (complete !== 'item' || value == null) continue;
+      fields[destOf[arg]] = Array.isArray(value) ? value.map(written) : written(value);
+    }
   }
   return { ...fields, status: name };
 }
