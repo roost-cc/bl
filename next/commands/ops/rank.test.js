@@ -4,12 +4,12 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'fs';
+import { readFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
-import { graphOfEngine } from '../../store/graphs.js';
+import { GITATTRIBUTES, graphOfEngine } from '../../store/graphs.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
-import { git, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
+import { commitFile, git, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
 
@@ -119,7 +119,7 @@ for (const [ids, place, chain, places] of /** @type {const} */ ([
 // Decision 8 (R1-3): the store write's two rules of F-148 D4 hold for bl rank too.
 test('bl-next rank of several units in a backlog whose .gitattributes lacks the graph entries makes one commit of the rank graph file and .gitattributes', async () => {
   const { ctx } = await backlog();
-  git(ctx.backlogDir, 'rm', '-q', '.gitattributes');
+  git(ctx.backlogDir, 'rm', '-q', GITATTRIBUTES);
   git(ctx.backlogDir, 'commit', '-qm', 'chore: no merge driver entries');
   const base = head(ctx);
   assert.deepEqual(await ranks(ctx, 'F-3', 'S-1', 'F-2', '--after', 'F-1'), [
@@ -130,7 +130,7 @@ test('bl-next rank of several units in a backlog whose .gitattributes lacks the 
   assert.equal(git(ctx.backlogDir, 'rev-list', '--count', `${base}..HEAD`), '1');
   const path = /** @type {any} */ (graphOfEngine(ctx, 'rank')).path;
   assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort(), [
-    '.gitattributes',
+    GITATTRIBUTES,
     path,
   ]);
 });
@@ -230,8 +230,7 @@ for (const argv of [
     await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
     // The store write refuses this chain, so the test commits the file with git, as a hand edit would.
     const path = /** @type {any} */ (graphOfEngine(ctx, 'rank')).path;
-    writeFileSync(join(ctx.backlogDir, path), `${JSON.stringify(['F-1', 'F-2', 'S-1', 'F-3'])}\n`);
-    git(ctx.backlogDir, 'commit', '-qm', 'chore: rank', '--', path);
+    commitFile(ctx.backlogDir, path, `${JSON.stringify(['F-1', 'F-2', 'S-1', 'F-3'])}\n`, 'chore: rank');
     const base = head(ctx);
     await assert.rejects(ranks(ctx, ...argv), /not-work-unit[\s\S]*S-1 is no work unit: it belongs to F-1/);
     assert.equal(head(ctx), base);
