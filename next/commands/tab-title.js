@@ -31,13 +31,13 @@
  * because the tab belongs to the `bl` that the operator started. A `bl` that
  * has shown a title owes the tab an end state and registers `exitOnSignal`.
  *
- * An empty `BL_TAB_TITLE` turns titles off; any other value changes nothing. `bl` sets it so for every agent
- * session (`agentEnv`, S-1388), for the child processes that `bl review`
- * starts in parallel for several targets, and for every `bl` it starts for
- * data: the `bl sync` of a merge (`runBacklogSync`), the `bl new` of
- * `bl side`, the view of `bl top`, and the `bl inbox --json` that the shell
- * completions run. The tab belongs to the `bl` the operator started, so
- * nothing below it renames the window.
+ * An empty `BL_TAB_TITLE` turns titles off; any other value changes
+ * nothing. `bl` sets it so for every agent session (`agentEnv`, S-1388), for
+ * the child processes that `bl review` starts in parallel for several
+ * targets, and for every `bl` it starts for data: the `bl sync` of a merge
+ * (`runBacklogSync`), the `bl new` of `bl side`, the view of `bl top`, and
+ * the `bl inbox --json` that the shell completions run. The tab belongs to
+ * the `bl` the operator started, so nothing below it renames the window.
  *
  * The title's width only grows while the process runs (S-1389): a shorter
  * title is sent with trailing spaces up to the widest title shown so far, so
