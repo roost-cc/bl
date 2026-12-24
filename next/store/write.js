@@ -363,10 +363,11 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  * checks. The `items` ids of a `log.jsonl` line are checked (`exists`) only on
  * the lines that `base` does not hold (`addedLines`, D-623): a store write
  * passes the staged base, `sync --commit` the text at `HEAD`, at the item's
- * old directory when it was renamed, and `bl-validate` `() => null`, so that
- * every line is checked. A file that the item does not have gets no other
- * check. `sync --commit` checks the items it commits with it, their files read
- * from disk (F-153 Decision A4). A context with no `taskLists` is an error.
+ * old directory when it was renamed, and `bl-validate` the files themselves,
+ * so that no line is checked (D-625). A file that the item does not have gets
+ * no other check. `sync --commit` checks the items it commits with it, their
+ * files read from disk (F-153 Decision A4). A context with no `taskLists` is
+ * an error.
  *
  * @param {StoreContext} ctx
  * @param {Item} item

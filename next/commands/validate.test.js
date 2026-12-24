@@ -83,11 +83,6 @@ const BROKEN = {
     rule: 'additionalProperties',
     message: 'attributes.json: additionalProperties at /bogus: must NOT have additional properties',
   },
-  'S-3 log': {
-    where: 'S-3',
-    rule: 'no-item',
-    message: 'log.jsonl line 1: no-item at /items/found_by: no item S-2 in the backlog',
-  },
   'S-9': { where: 'S-9', rule: 'no-item', message: 'graphs/containment.json: no-item: S-9 is no item in the backlog' },
   'S-3 parent': {
     where: 'S-3',
@@ -102,13 +97,22 @@ test('bl-validate on a backlog that passes every check prints nothing and exits 
   assert.deepEqual(await blValidate(ctx), { status: 0, stderr: '', records: [], stdout: '' });
 });
 
-test('bl-validate prints one record per finding of a broken item file, a log line that names a deleted item and an untouched graph entry, and exits 1', async () => {
+test('bl-validate prints one record per finding of a broken item file and an untouched graph entry, none for a log line that names a deleted item (D-625), and exits 1', async () => {
   const ctx = await backlog();
   breakBacklog(ctx);
   const { status, stderr, records } = await blValidate(ctx);
   assert.equal(stderr, '');
-  assert.deepEqual(records, [BROKEN['S-1'], BROKEN['S-3 log'], BROKEN['S-9'], BROKEN['S-3 parent']]);
+  assert.deepEqual(records, [BROKEN['S-1'], BROKEN['S-9'], BROKEN['S-3 parent']]);
   assert.equal(status, 1);
+});
+
+test('bl-validate and bl-validate <id> print nothing and exit 0 when a log line names a deleted item (D-625)', async () => {
+  const ctx = await backlog();
+  // S-3's `created` entry names S-2.
+  rmSync(join(ctx.backlogDir, itemDir(ctx, 'S-2').path), { recursive: true });
+  const nothing = { status: 0, stderr: '', records: [], stdout: '' };
+  assert.deepEqual(await blValidate(ctx), nothing);
+  assert.deepEqual(await blValidate(ctx, ['S-3']), nothing);
 });
 
 test('bl-validate <id>... reports only the named items and their edges, and no-item for an id that names no item', async () => {
@@ -118,7 +122,6 @@ test('bl-validate <id>... reports only the named items and their edges, and no-i
   assert.equal(named.stderr, '');
   assert.deepEqual(named.records, [
     { where: 'S-7', rule: 'no-item', message: 'stories: no-item: there is no item S-7 in the backlog' },
-    BROKEN['S-3 log'],
     BROKEN['S-3 parent'],
   ]);
   assert.equal(named.status, 1);

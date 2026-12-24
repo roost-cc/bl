@@ -4,12 +4,14 @@
  * callers"; D-621, D-622).
  *
  * Each pass calls the checks that a store write makes, and adds no rule of
- * its own: `checkItem` with `base` `() => null`, so every log line's `items`
- * ids are checked (D-623), and `checkGraphs` with the status of each item on
- * disk (D-624). A write checks only what it changes; these passes find what
- * direct edits broke. A pass collects every finding: a read that fails is a
- * `read` finding, and two directories for one id a `duplicate` finding, and
- * the pass goes on with the rest.
+ * its own: `checkItem`, and `checkGraphs` with the status of each item on
+ * disk (D-624). A pass checks the files as they are, so no rule on a change
+ * applies: the base of each item's files is the files themselves, so a pass
+ * adds no log line and checks the `items` ids of none (D-625). A write checks
+ * only what it changes; these passes find what direct edits broke. A pass
+ * collects every finding: a read that fails is a `read` finding, and two
+ * directories for one id a `duplicate` finding, and the pass goes on with the
+ * rest.
  *
  *   - `itemFindings(ctx, ids)`: the named items, an id that names no item a
  *     `no-item` finding, and each finding of the whole graph pass that an
@@ -83,9 +85,10 @@ export function listing(ctx) {
 }
 
 /**
- * The item checks of `items`, their files read from disk. An item whose file
- * cannot be read (a directory, a link out of the backlog) is one `read`
- * finding of that file.
+ * The item checks of `items`, their files read from disk, which are their own
+ * base: a log line that names an item that does not exist is no finding
+ * (D-625). An item whose file cannot be read (a directory, a link out of the
+ * backlog) is one `read` finding of that file.
  * @param {StoreContext} ctx
  * @param {Item[]} items
  * @param {Listing} list
@@ -99,13 +102,7 @@ const itemChecks = (ctx, items, list) =>
       return backlogText(ctx, path);
     };
     try {
-      return checkItem(
-        ctx,
-        item,
-        read,
-        () => null,
-        (id) => list.byId.has(id),
-      );
+      return checkItem(ctx, item, read, read, (id) => list.byId.has(id));
     } catch (error) {
       return [unreadable(item.id, reading, error)];
     }
