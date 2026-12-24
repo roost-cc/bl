@@ -13,7 +13,7 @@
  * if one of them is no work unit. It does not check
  * `BL_HEADLESS`, so a headless agent may change the ranking (D2, operator
  * 2026-12-01). The result is one record for each id, in the order given,
- * `{ item_id, rank }`: the unit's new place from 1, or `null` after `--remove`.
+ * `{ item_id, rank }`: the work unit's new place from 1, or `null` after `--remove`.
  */
 
 import { check, moveInRank } from '../../store/engines/rank.js';
@@ -40,11 +40,11 @@ const SCHEMA = Object.freeze({
 /** The arguments: the work units, and the five options. */
 const ARGS = Object.freeze({
   ids: { nargs: '+', help: 'the work units to move, in the order to give them', complete: 'item' },
-  '--top': { action: 'store_true', help: 'put the units first' },
-  '--bottom': { action: 'store_true', help: 'put the units last' },
-  '--before': { help: 'put the units right before this unit', complete: 'item' },
-  '--after': { help: 'put the units right after this unit', complete: 'item' },
-  '--remove': { action: 'store_true', help: 'take the units out of the rank chain' },
+  '--top': { action: 'store_true', help: 'put the work units first' },
+  '--bottom': { action: 'store_true', help: 'put the work units last' },
+  '--before': { help: 'put the work units right before this work unit', complete: 'item' },
+  '--after': { help: 'put the work units right after this work unit', complete: 'item' },
+  '--remove': { action: 'store_true', help: 'take the work units out of the rank chain' },
 });
 
 /** The five options of `ARGS`, without `--`, of which a call gives exactly one. */

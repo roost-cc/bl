@@ -97,7 +97,7 @@ for (const [ids, place, chain, places] of /** @type {const} */ ([
   ],
   [['F-1', 'F-3'], ['--remove'], ['F-2'], [null, null]],
 ])) {
-  test(`bl-next rank ${ids.join(' ')} ${place.join(' ')} moves the units together, in the order given, in one commit of the rank graph file`, async () => {
+  test(`bl-next rank ${ids.join(' ')} ${place.join(' ')} moves the work units together, in the order given, in one commit of the rank graph file`, async () => {
     const { ctx, origin } = await backlog();
     const base = head(ctx);
     const records = await ranks(ctx, ...ids, ...place);
@@ -117,7 +117,7 @@ for (const [ids, place, chain, places] of /** @type {const} */ ([
 }
 
 // Decision 8 (R1-3): the store write's two rules of F-148 D4 hold for bl rank too.
-test('bl-next rank of several units in a backlog whose .gitattributes lacks the graph entries makes one commit of the rank graph file and .gitattributes', async () => {
+test('bl-next rank of several work units in a backlog whose .gitattributes lacks the graph entries makes one commit of the rank graph file and .gitattributes', async () => {
   const { ctx } = await backlog();
   git(ctx.backlogDir, 'rm', '-q', GITATTRIBUTES);
   git(ctx.backlogDir, 'commit', '-qm', 'chore: no merge driver entries');
@@ -135,7 +135,7 @@ test('bl-next rank of several units in a backlog whose .gitattributes lacks the 
   ]);
 });
 
-test('bl-next rank of several units that leaves the chain as it was prints the records and makes no commit', async () => {
+test('bl-next rank of several work units that leaves the chain as it was prints the records and makes no commit', async () => {
   const { ctx } = await backlog();
   const argv = ['F-3', 'S-1', 'F-2', '--after', 'F-1'];
   const first = await ranks(ctx, ...argv);
@@ -173,7 +173,7 @@ for (const [what, argv, message] of /** @type {const} */ ([
     /^F-1 cannot be ranked before or after itself$/,
   ],
   [
-    'a remove of several units, one of which the chain does not hold',
+    'a remove of several work units, one of which the chain does not hold',
     ['F-1', 'S-1', '--remove'],
     /^S-1 is not in the rank chain, so it cannot be removed$/,
   ],
@@ -202,7 +202,7 @@ test('bl-next rank of an item that is no work unit is refused by the not-work-un
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
 });
 
-test('bl-next rank of several units, one of which is no work unit, is refused whole, and nothing is committed', async () => {
+test('bl-next rank of several work units, one of which is no work unit, is refused whole, and nothing is committed', async () => {
   const { ctx } = await backlog();
   await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
   const base = head(ctx);
