@@ -216,8 +216,8 @@ export function captureTmuxWindowId() {
  * With titles off, or with no format set, nothing happens.
  */
 function showTabTitle() {
-  if (tabTitleOff() || format === null) return;
-  const rendered = renderTabTitle(tabTitleFields(), format);
+  const rendered = currentTabTitle();
+  if (rendered === null) return;
   width = Math.max(width, rendered.length);
   if (!shown) {
     process.once('exit', endTabTitle);
@@ -264,9 +264,10 @@ function sendTabTitle(title) {
  */
 export function endTabTitle(code) {
   if (!shown || tabTitleOff()) return;
-  if (!final && format !== null) {
+  if (!final) {
     fields.set('status', exitStatus(code));
-    sendTabTitle(renderTabTitle(tabTitleFields(), format));
+    const rendered = currentTabTitle();
+    if (rendered !== null) sendTabTitle(rendered);
   }
   shown = false;
   width = 0;
