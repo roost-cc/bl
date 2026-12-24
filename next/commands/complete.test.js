@@ -162,6 +162,7 @@ test("bl-complete gives item ids at rank's and next's id arguments, and counts -
   await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   const withOps = { ...ctx, ops: OPS };
   assert.deepEqual(wordsAt(withOps, ['rank', '']), ['S-1']);
+  assert.deepEqual(wordsAt(withOps, ['rank', 'S-1', '']), ['S-1'], 'rank takes several ids (S-2126)');
   assert.deepEqual(wordsAt(withOps, ['rank', 'S-1', '--before', '']), ['S-1']);
   assert.deepEqual(wordsAt(withOps, ['rank', 'S-1', '--after=S-1', '']), []);
   assert.deepEqual(wordsAt(withOps, ['next', '--after', 'S']), ['S-1']);

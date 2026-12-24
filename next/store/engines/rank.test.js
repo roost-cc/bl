@@ -12,26 +12,49 @@ test('placeInRank puts a node that the chain does not hold first or last, and ke
 
 test('moveInRank puts a node first, last, before or after an anchor, moves a node the chain holds, and removes one', () => {
   const chain = ['A', 'B', 'C'];
-  assert.deepEqual(moveInRank(chain, 'X', { at: 'top' }), ['X', 'A', 'B', 'C']);
-  assert.deepEqual(moveInRank(chain, 'X', { at: 'bottom' }), ['A', 'B', 'C', 'X']);
-  assert.deepEqual(moveInRank(chain, 'X', { before: 'B' }), ['A', 'X', 'B', 'C']);
-  assert.deepEqual(moveInRank(chain, 'X', { after: 'C' }), ['A', 'B', 'C', 'X']);
-  assert.deepEqual(moveInRank(chain, 'C', { at: 'top' }), ['C', 'A', 'B']);
-  assert.deepEqual(moveInRank(chain, 'A', { at: 'bottom' }), ['B', 'C', 'A']);
-  assert.deepEqual(moveInRank(chain, 'C', { before: 'A' }), ['C', 'A', 'B']);
-  assert.deepEqual(moveInRank(chain, 'A', { after: 'B' }), ['B', 'A', 'C']);
-  assert.deepEqual(moveInRank(chain, 'B', { remove: true }), ['A', 'C']);
+  assert.deepEqual(moveInRank(chain, ['X'], { at: 'top' }), ['X', 'A', 'B', 'C']);
+  assert.deepEqual(moveInRank(chain, ['X'], { at: 'bottom' }), ['A', 'B', 'C', 'X']);
+  assert.deepEqual(moveInRank(chain, ['X'], { before: 'B' }), ['A', 'X', 'B', 'C']);
+  assert.deepEqual(moveInRank(chain, ['X'], { after: 'C' }), ['A', 'B', 'C', 'X']);
+  assert.deepEqual(moveInRank(chain, ['C'], { at: 'top' }), ['C', 'A', 'B']);
+  assert.deepEqual(moveInRank(chain, ['A'], { at: 'bottom' }), ['B', 'C', 'A']);
+  assert.deepEqual(moveInRank(chain, ['C'], { before: 'A' }), ['C', 'A', 'B']);
+  assert.deepEqual(moveInRank(chain, ['A'], { after: 'B' }), ['B', 'A', 'C']);
+  assert.deepEqual(moveInRank(chain, ['B'], { remove: true }), ['A', 'C']);
   assert.deepEqual(chain, ['A', 'B', 'C'], 'the chain given stays as it was');
 });
 
 test('moveInRank refuses an anchor not in the chain, an anchor equal to the id, and a remove of an id not in the chain', () => {
-  assert.throws(() => moveInRank(['A', 'B'], 'X', { before: 'Z' }), {
+  assert.throws(() => moveInRank(['A', 'B'], ['X'], { before: 'Z' }), {
     message: 'Z is not in the rank chain, so X cannot be ranked next to it',
   });
-  assert.throws(() => moveInRank(['A', 'B'], 'A', { after: 'A' }), {
+  assert.throws(() => moveInRank(['A', 'B'], ['A'], { after: 'A' }), {
     message: 'A cannot be ranked before or after itself',
   });
-  assert.throws(() => moveInRank(['A', 'B'], 'X', { remove: true }), {
+  assert.throws(() => moveInRank(['A', 'B'], ['X'], { remove: true }), {
+    message: 'X is not in the rank chain, so it cannot be removed',
+  });
+});
+
+test('moveInRank moves several ids together, in the order given', () => {
+  const chain = ['A', 'B', 'C', 'D'];
+  assert.deepEqual(moveInRank(chain, ['D', 'X', 'B'], { at: 'top' }), ['D', 'X', 'B', 'A', 'C']);
+  assert.deepEqual(moveInRank(chain, ['B', 'X', 'A'], { at: 'bottom' }), ['C', 'D', 'B', 'X', 'A']);
+  assert.deepEqual(moveInRank(chain, ['D', 'X', 'A'], { before: 'B' }), ['D', 'X', 'A', 'B', 'C']);
+  assert.deepEqual(moveInRank(chain, ['D', 'X', 'A'], { after: 'B' }), ['B', 'D', 'X', 'A', 'C']);
+  assert.deepEqual(moveInRank(chain, ['D', 'A'], { remove: true }), ['B', 'C']);
+  assert.deepEqual(chain, ['A', 'B', 'C', 'D'], 'the chain given stays as it was');
+});
+
+test('moveInRank refuses an id given twice, an anchor among several ids, and a remove of several ids of which the chain does not hold one', () => {
+  assert.throws(() => moveInRank(['A', 'B'], ['A', 'X', 'A'], { at: 'top' }), { message: 'A is given twice' });
+  assert.throws(() => moveInRank(['A', 'B'], ['X', 'A'], { after: 'A' }), {
+    message: 'A cannot be ranked before or after itself',
+  });
+  assert.throws(() => moveInRank(['A', 'B'], ['X', 'Y'], { before: 'Z' }), {
+    message: 'Z is not in the rank chain, so X, Y cannot be ranked next to it',
+  });
+  assert.throws(() => moveInRank(['A', 'B'], ['A', 'X'], { remove: true }), {
     message: 'X is not in the rank chain, so it cannot be removed',
   });
 });

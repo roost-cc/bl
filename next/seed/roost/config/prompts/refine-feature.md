@@ -70,9 +70,10 @@ The feature's stories now:
    **Tasks**), so that `bl approve` sees the real task.
 10. If you split work out of this feature into a new feature, search for that feature first (see
     **Reading and writing an item**), and make it only if no item covers the work. Rank each new
-    feature directly after the feature it came from: `bl rank <new feature> --after {{item_id}}`. With several new
-    features, rank them in the order they build on each other, each after the one before it. Tell
-    the operator in your summary; the operator may move them.
+    feature directly after the feature it came from: `bl rank <new feature> --after {{item_id}}`.
+    With several new features, rank them in one call, in the order they build on each other:
+    `bl rank <new feature> <new feature> … --after {{item_id}}`. Tell the operator in your
+    summary; the operator may move them.
 11. Record each decision that the operator makes in this session where it belongs: a dated bullet
     in the Design, or in the Premise when it answers the challenge, for example
     `**Decision A1 (operator, YYYY-MM-DD):** …`. Keep each open question in the Design, with
