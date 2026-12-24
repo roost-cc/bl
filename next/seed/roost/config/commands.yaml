@@ -79,7 +79,7 @@ item: { op: item, help: "Change an item's sections and attributes" }
 attach: { op: attach, help: Put a child into a parent }
 detach: { op: detach, help: Take a child out of a parent }
 depend: { op: depend, help: Add or remove a dependency entry }
-rank: { op: rank, help: Move a unit in the ranking }
+rank: { op: rank, help: Move one or more work units in the ranking }
 defer: { op: defer, args: [--section, Deferred], help: Defer a review finding }
 force: { op: force, help: "Set a value in an item's state by hand" }
 sync: { op: sync, help: 'Rebase the backlog onto origin/main and push, or commit items' }

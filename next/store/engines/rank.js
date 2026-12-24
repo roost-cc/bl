@@ -113,28 +113,34 @@ export function placeInRank(chain, id, at) {
  */
 
 /**
- * The move of `bl rank` (F-171 D2): `id` comes out of the chain, then goes in
- * first, last, or right before or after the anchor; with `remove`, it stays
- * out. An anchor that the chain does not hold, an anchor equal to `id`, and a
- * remove of an id that the chain does not hold are errors that name the id.
+ * The move of `bl rank` (F-171 D2, S-2126): the `ids` come out of the chain,
+ * then go in together, in the order given: first, last, or right before or
+ * after the anchor; with `remove`, they stay out. An id given twice, an anchor
+ * that the chain does not hold, an anchor that is one of the ids, and a remove
+ * of an id that the chain does not hold are errors that name the id.
  * @param {Rank} chain
- * @param {string} id
+ * @param {string[]} ids  one id or more
  * @param {Place} place
  * @returns {Rank}
  */
-export function moveInRank(chain, id, place) {
-  const rest = chain.filter((node) => node !== id);
+export function moveInRank(chain, ids, place) {
+  const twice = ids.find((id, i) => ids.indexOf(id) !== i);
+  if (twice !== undefined) throw new Error(`${twice} is given twice`);
+  const rest = chain.filter((node) => !ids.includes(node));
   if ('remove' in place) {
-    if (rest.length === chain.length) throw new Error(`${id} is not in the rank chain, so it cannot be removed`);
+    const missing = ids.find((id) => !chain.includes(id));
+    if (missing !== undefined) throw new Error(`${missing} is not in the rank chain, so it cannot be removed`);
     return rest;
   }
-  if ('at' in place) return place.at === 'top' ? [id, ...rest] : [...rest, id];
+  if ('at' in place) return place.at === 'top' ? [...ids, ...rest] : [...rest, ...ids];
   const anchor = 'before' in place ? place.before : place.after;
-  if (anchor === id) throw new Error(`${id} cannot be ranked before or after itself`);
+  if (ids.includes(anchor)) throw new Error(`${anchor} cannot be ranked before or after itself`);
   const at = rest.indexOf(anchor);
-  if (at === -1) throw new Error(`${anchor} is not in the rank chain, so ${id} cannot be ranked next to it`);
+  if (at === -1) {
+    throw new Error(`${anchor} is not in the rank chain, so ${ids.join(', ')} cannot be ranked next to it`);
+  }
   const i = 'before' in place ? at : at + 1;
-  return [...rest.slice(0, i), id, ...rest.slice(i)];
+  return [...rest.slice(0, i), ...ids, ...rest.slice(i)];
 }
 
 /**
