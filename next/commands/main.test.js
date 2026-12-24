@@ -168,6 +168,19 @@ test('bl-next exits 1 on an op that the registry does not hold, naming config/co
   assert.equal(stdout, '');
 });
 
+test('bl-next exits 1 on a commands.yaml line whose title is not a string, naming /<name>/title (S-2202)', async () => {
+  const { status, stdout, stderr } = await runBlNext(
+    {
+      'backlog/backlog.yaml': BACKLOG,
+      'backlog/config/commands.yaml': 'list:\n  op: list\n  help: list the items\n  title: 5\n',
+    },
+    { argv: ['--help'] },
+  );
+  assert.equal(stderr, `config/commands.yaml: /list/title: type: must be string\n${DOES_NOT_LOAD}`);
+  assert.equal(status, 1);
+  assert.equal(stdout, '');
+});
+
 test('bl-next exits 1 on a plugin command that fills a name raw, naming backlog.yaml and its path', async () => {
   const { status, stdout, stderr } = await runBlNext({
     'backlog/backlog.yaml': `${BACKLOG}plugin_registry: { steps: { tag: "tag {{{with.a}}}", fine: "tag {{with.a}}" } }\n`,
