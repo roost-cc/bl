@@ -20,9 +20,8 @@
     "!next/test/"
   ],
   "scripts": {
-    "test": "bash test/helpers/run-parallel.sh test 'npm run' test:top test:next",
+    "test": "npm run test:next",
     "reinstall": "node install/reinstall.js",
-    "test:top": "mkdir -p reports && rm -f reports/top.cover && go -C top test -v -coverprofile=../reports/top.cover ./... > reports/top.out 2>&1; s=$?; go -C top tool go-junit-report -in ../reports/top.out -iocopy -set-exit-code -out ../reports/top.xml && test $s -eq 0 && go -C top tool gcov2lcov -use-absolute-source-path -infile ../reports/top.cover -outfile ../reports/top.lcov",
     "test:next": "bash test/helpers/node-test.sh next 'next/**/*.test.js'"
   },
   "private": true,
@@ -40,10 +39,8 @@
     "fs-ext": "2.1.1",
     "json-merge-patch": "1.0.2",
     "mdast-util-from-markdown": "2.1.0",
-    "mdast-util-gfm-table": "2.0.1",
     "mdast-util-gfm-task-list-item": "2.0.1",
     "mdast-util-to-string": "4.0.0",
-    "micromark-extension-gfm-table": "2.1.2",
     "micromark-extension-gfm-task-list-item": "2.1.0",
     "mustache": "4.2.0",
     "shell-quote": "1.12.0",

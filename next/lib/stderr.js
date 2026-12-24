@@ -1,11 +1,16 @@
 /**
  * stderr.js — the progress and warning lines of `lib/` (F-135 D4).
  *
- * Copied from `info` and `warn` in `src/config.js`. Status, progress and
- * explanatory output goes to stderr; stdout is reserved for the answer to the
- * user's question (paths, IDs, tables, JSON). See `src/AGENTS.md`, "Stream
- * policy". Every `lib/` module that writes a progress or warning line imports
- * these two helpers.
+ * Copied from `info` and `warn` in `src/config.js`. `bl` follows the standard
+ * Unix split, its stream policy:
+ *
+ * - **stdout** carries the answer to the caller's question: paths, IDs, tables,
+ *   JSON. A caller can pipe it.
+ * - **stderr** carries progress, status, warnings and explanatory output.
+ * - **The exit code** is non-zero on error, and the error message goes to stderr.
+ *
+ * Every `lib/` module that writes a progress or warning line imports these two
+ * helpers.
  */
 
 /**

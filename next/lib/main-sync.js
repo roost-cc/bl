@@ -71,7 +71,7 @@ const LOCK_TIMEOUT_MS = 120_000;
  */
 
 // SIGINT or SIGTERM that ends one of these git children ends `bl`
-// (`src/child.js`, F-114 D2): it is not a failed fetch to go on from. A raise
+// (`child.js`, F-114 D2): it is not a failed fetch to go on from. A raise
 // inside `withMainSyncLock` ends this process, and the kernel frees its lock.
 
 /** The lock file for `repoPath`, in its git common dir. */
@@ -141,7 +141,7 @@ function syncLocked(repoPath, { checkAhead, prune }) {
  * it, under the per-repo lock. The checkout must be on `main`; callers guard
  * that. Never throws for git failures: they come back as states. A git
  * command ended by SIGINT or SIGTERM is not a state: it ends `bl`
- * (`src/child.js`). Throws when
+ * (`child.js`). Throws when
  * `repoPath` is not a git repository or the lock file cannot be written.
  *
  * @param {string} repoPath
