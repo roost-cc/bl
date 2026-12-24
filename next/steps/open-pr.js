@@ -9,8 +9,9 @@
  *    pre-push hook on its stdin, from a file under `.bl/tmp/`;
  * 2. pushes the branch with `--no-verify`, since the hook already ran;
  * 3. runs `repo.change`'s `change.find`, and when it lists no open change,
- *    `change.open` with the item's `title` and the unit's `change.md` as
- *    `body`, then `change.find` again;
+ *    `change.open` with the item's `title`, and as `body` the title again in
+ *    a repo whose entry sets `public: true`, else the unit's `change.md`,
+ *    then `change.find` again;
  * 4. commits `changes.<repo>`, the `number` and `url` of the first change
  *    that `change.find` lists, in the item's `state.json` at once
  *    (`commitState`), so a crash in a later repo keeps it.
@@ -201,7 +202,9 @@ export const open_pr = Object.freeze({
       if (group === null) continue;
       let changes = await findChanges(ctx, context, group);
       if (changes.length === 0) {
-        await changeCommand(ctx, context, group, 'change.open', { body: ctx.record.change });
+        const isPublic = ctx.config.scope(null).repos[repo].public;
+        const body = isPublic ? ctx.record.title : ctx.record.change;
+        await changeCommand(ctx, context, group, 'change.open', { body });
         changes = await findChanges(ctx, context, group);
         if (changes.length === 0) {
           throw new Error(`${repo}: change.find \`${group['change.find']}\` listed no open change after change.open`);

@@ -278,6 +278,8 @@ export async function inSessionDir(ctx, schemaName, sessions) {
  * `{{> name}}` takes the variant of the partial for the profile's adapter and
  * the locale (F-154, Decision A4). The `agent` step, the session at a `wait`
  * box and `bl session` render through it (F-156 D3).
+ * Each repo of `repos` also carries `public`, the key of its entry in the
+ * merged `repos` map: whether the repo's code is written as public code.
  * @param {StepContext} ctx
  * @param {{ prompt: string|Record<string, string>, choices?: string[] }} args  the box's `with`
  * @param {Record<string, unknown>} view  more names for the prompt
@@ -297,6 +299,7 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
         ...context,
         base_ref: baseRef(ctx, context),
         ...repoCommands(ctx.config, context.repo),
+        public: scope.repos[context.repo].public,
       })),
       ...view,
       ...(paths === null ? {} : { session: { result_path: paths.resultPath, schema_path: paths.schemaPath } }),

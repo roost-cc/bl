@@ -85,12 +85,13 @@ const SEED_REPOS = [
 
 /**
  * A backlog of the uTop flow set whose `config/` holds the seed's files, but
- * those of `omit` (paths under `config/`) and those of the seed's flow set.
+ * those of `omit` (paths under `config/`) and those of the seed's flow set,
+ * and whose `repos` map is `repos`.
  */
-const seedBacklog = (/** @type {string[]} */ omit = []) =>
+const seedBacklog = (/** @type {string[]} */ omit = [], repos = SEED_REPOS) =>
   engineBacklog(
     {},
-    SEED_REPOS,
+    repos,
     { ...UTOP_STEPS, agent },
     Object.fromEntries(
       Object.entries(SEED_FILES)
@@ -816,13 +817,17 @@ test("the seed prompts' claims about the flow hold for the uTop flow set", async
 /**
  * Check that each seed prompt of `claims`, rendered for claude with the `with`
  * of its box over the fixture record of check 3, holds each text of `has` and
- * none of `lacks`, with its blanks made one space.
+ * none of `lacks`, with its blanks made one space. `config` and `repos` give
+ * the configuration and the repo contexts of the render; by default, the seed's
+ * configuration and no repo.
  * @param {Array<{ name: string, view?: Record<string, unknown>, has?: string[], lacks?: string[] }>} claims
+ * @param {{ config?: any, repos?: unknown[] }} [render]
  */
-async function assertSays(claims) {
-  const { config, flowSet } = seedBacklog();
+async function assertSays(claims, render = {}) {
+  const { config: seedConfig, flowSet } = seedBacklog();
+  const { config = seedConfig, repos = [] } = render;
   const record = { item_id: 'F-1', type: 'feature', title: 'A feature', unit: 'F-1', findings: [], change: CHANGE };
-  const ctx = /** @type {any} */ ({ config, type: 'feature', box: 'work', id: 'F-1', record, repos: [] });
+  const ctx = /** @type {any} */ ({ config, type: 'feature', box: 'work', id: 'F-1', record, repos });
   ctx.bl = async () => '';
   const paths = { dir: '/s', schemaPath: '/s/outcome.json', resultPath: '/s/result.json' };
   for (const { name, view = {}, has = [], lacks = [] } of claims) {
@@ -1226,6 +1231,7 @@ test("each seed prompt includes the sub-prompts that the Design's table gives it
     collaboration: interactive,
     'plain-writing': PROMPTS,
     dictionaries: PROMPTS,
+    'standalone-code': PROMPTS,
     'working-dir': [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', ...WAIT_PROMPTS],
     'tool-guide': changesCode,
     'item-writer': [...WORK, 'fix-test-failure.md', 'resolve-conflict.md', ...WAIT_PROMPTS, 'retro.md'],
@@ -1252,6 +1258,46 @@ test("each seed prompt includes the sub-prompts that the Design's table gives it
     [],
     'each recorded difference is still one',
   );
+});
+
+// The rule for code names each repo of the work as public or private, by the `public` key of its
+// entry, and with no repo context still says which key tells it. Each statement of the rule is in
+// the prompt.
+test('a seed prompt states the rule for code, names each repo of its work as public or private, and with no repo names none', async () => {
+  const { config } = seedBacklog([], 'repos:\n  web: { public: true }\n  api: { public: false }\n');
+  const context = (/** @type {string} */ repo) => ({
+    repo,
+    repo_path: `/w/${repo}`,
+    worktree_path: `/w/units/s1-x/${repo}`,
+    branch: 's1-x',
+    base: 'main',
+  });
+  // Each statement of the rule, in the prompt with repos and with none.
+  const RULE = [
+    '## Code stands on its own',
+    'A repo is public when its entry in `backlog.yaml` sets `public: true`',
+    'Code states its reason itself, or cites only a public thing, such as a public repo, a public ' +
+      'issue or an RFC. This rule holds in every repo, public or private.',
+    'Code is every file of a repo that is not documentation: source, comments, tests and their ' +
+      'names, configuration, and the messages that the code prints.',
+    'Code never cites a backlog item (`S-42`), a decision (`D-5`, "Decision A2"), a review finding ' +
+      '(`R1-3`), a design document or a private repo.',
+    'An id that is data is not a citation',
+    'Apply the rule to the lines that you write or change.',
+    'Documentation in a private repo MAY cite private things. Documentation in a public repo MUST NOT.',
+    "In a public repo, a commit message cites nothing private, apart from the item's id at the end of its subject.",
+    "`bl` copies an item's title into the branch name, the merge commit, the tag and the pull " +
+      'request of each repo that the item changes.',
+    'So the title of an item that changes a public repo cites nothing private.',
+    'A review pass reports each private citation in a line that the change added or changed as a ' +
+      '`Must fix` finding. The line is its repro.',
+  ];
+  const name = 'implement.md';
+  await assertSays([{ name, has: [...RULE, '- `web`: public', '- `api`: private'] }], {
+    config,
+    repos: [context('web'), context('api')],
+  });
+  await assertSays([{ name, has: RULE, lacks: ['The repos of this work'] }], { config });
 });
 
 /**
