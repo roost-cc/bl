@@ -3,22 +3,25 @@
 # the flow entry of that name in the item's flow. `args:` go before the caller's own arguments,
 # as a git alias does (D-434). An operation declares its arguments in bl's code; an entry declares
 # them under `args:` in its flow file. `bl --help` and completion read both (D-424).
+# `title:` names the terminal tab while the command runs: `{{status}}` is the command's name and
+# then how it ended, and each other `{{name}}` is an argument of the command. A line without it
+# leaves the tab as it is (S-2202).
 #
 # bl-init and bl-validate are separate programs; this file MUST NOT define `validate` (D-421).
 
 # ---- flow entries: run is the whole path; implement, review, fix and merge each do one step ----
 # (D-428 to D-431)
-refine: { entry: refine, help: "Write or improve an item's spec with an agent" }
-approve: { entry: approve, help: Approve a refined feature }
-run: { entry: run, help: Take a unit or task down its whole path }
-implement: { entry: implement, help: Implement a refined story with you in the session }
-review: { entry: review, help: "Review a unit's change once and stop" }
-fix: { entry: fix, help: Fix the findings of a review and run the unit tests }
-merge: { entry: merge, help: Merge a unit that is ready for merge }
-close: { entry: close, help: Close an item }
-supersede: { entry: supersede, help: Supersede an item and its open children }
-start: { entry: start, help: Make a branch and a worktree for a draft story and stop }
-deliver: { entry: deliver, help: 'Test, review and deliver a story you worked on' }
+refine: { entry: refine, help: "Write or improve an item's spec with an agent", title: &item-title '{{status}} {{id}}' }
+approve: { entry: approve, help: Approve a refined feature, title: *item-title }
+run: { entry: run, help: Take a unit or task down its whole path, title: *item-title }
+implement: { entry: implement, help: Implement a refined story with you in the session, title: *item-title }
+review: { entry: review, help: "Review a unit's change once and stop", title: *item-title }
+fix: { entry: fix, help: Fix the findings of a review and run the unit tests, title: *item-title }
+merge: { entry: merge, help: Merge a unit that is ready for merge, title: *item-title }
+close: { entry: close, help: Close an item, title: *item-title }
+supersede: { entry: supersede, help: Supersede an item and its open children, title: *item-title }
+start: { entry: start, help: Make a branch and a worktree for a draft story and stop, title: *item-title }
+deliver: { entry: deliver, help: 'Test, review and deliver a story you worked on', title: *item-title }
 
 # ---- reading: one `list` operation, with a view per command (D-433 to D-449) ----
 list: { op: list, help: List items }
@@ -87,10 +90,10 @@ format: { op: backlog_plugin, args: [backlog.format], help: "Format items' Markd
 lint: { op: backlog_plugin, args: [backlog.lint], help: "Check items' writing" }
 
 # ---- runs and agents ----
-resume: { op: resume, help: "Continue an item's flow where it stopped" }
+resume: { op: resume, help: "Continue an item's flow where it stopped", title: *item-title }
 outcome: { op: outcome, help: "Record a box's outcome by hand" }
 sign: { op: sign, help: "Sign an item's current text" }
-watch: { op: watch, help: "Follow the agent sessions of an item's run" }
+watch: { op: watch, help: "Follow the agent sessions of an item's run", title: *item-title }
 stop: { op: stop, help: Stop the process that holds an item }
 capacity: { op: capacity, help: "Show each agent's quota" }
 session: { op: session, help: Start an agent session with a named prompt }
