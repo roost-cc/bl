@@ -18,6 +18,8 @@ import { ESCAPE, recorder } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { blIn, CommandFailed, dispatch, entryArgFaults, runInProcess, startFaults } from './dispatch.js';
 import { writeOutput } from './output.js';
+import { ITEM_ID } from './args.js';
+import { clearTabTitle, currentTabTitle, setTabTitleFormat, tabTitleFields } from './tab-title.js';
 
 /** The fixture op: it gives back its arguments and its context. */
 const echo = {
@@ -139,6 +141,65 @@ test('dispatch runs the named op with the parsed arguments and the context, whic
   });
   // Two lines of one op: each run's context names its own command (F-206 D4).
   assert.equal((await run(['open'], at)).result.ctx.command, 'open');
+});
+
+// ---------------------------------------------------------------------------
+// the tab title (S-2202)
+// ---------------------------------------------------------------------------
+
+/** The fixture op of the title tests: it takes one item id. */
+const show = { args: { ...ITEM_ID }, schema: { type: 'object' }, run: async (args) => args };
+const TITLE_COMMANDS = `${COMMANDS}
+show:
+  op: show
+  help: show an item
+  title: '{{status}} {{id}}'
+plain:
+  op: show
+  help: show an item, with no title
+`;
+const TITLE_STORY = { 'story.yaml': `dir: stories\n${itemStatusLines('story')}` };
+
+/**
+ * Run `argv` on a backlog of `TITLE_COMMANDS` with titles off, and give the fields it set. Each
+ * run starts with no format and no field.
+ * @param {string[]} argv
+ * @param {{ title?: boolean }} [options]
+ */
+async function titleRun(argv, options) {
+  return withEnv({ BL_TAB_TITLE: '' }, async () => {
+    setTabTitleFormat(null);
+    clearTabTitle();
+    const at = fixture(TITLE_COMMANDS, { registry: 'id_prefixes: { S: story }\n', items: TITLE_STORY });
+    const outcome = await dispatch(argv, { ...at, ops: Object.freeze({ ...OPS, show }) }, options);
+    return { outcome, fields: tabTitleFields() };
+  });
+}
+
+test('dispatch of the command of the process sets the fields of a line with a title: status and the written id', async () => {
+  const { fields } = await titleRun(['show', 's12'], { title: true });
+  assert.deepEqual(fields, { status: 'show', id: 'S-12', json: 'false' });
+  const typed = await titleRun(['show', 'no-id'], { title: true });
+  assert.equal(typed.fields.id, 'no-id', 'a text that is no id stays as typed');
+});
+
+test('dispatch sets no title for a {{#bl}} line, a line with no title, --help or a usage error', async () => {
+  const cases = [
+    [['show', 'S-1'], undefined],
+    [['plain', 'S-1'], { title: true }],
+    [['show', '--help'], { title: true }],
+    [['show'], { title: true }],
+    [['show', 'S-1', '--nope'], { title: true }],
+  ];
+  for (const [argv, options] of cases) {
+    const { fields } = await titleRun(argv, options);
+    assert.deepEqual(fields, {}, argv.join(' '));
+    assert.equal(
+      withEnv({ BL_TAB_TITLE: undefined }, () => currentTabTitle()),
+      null,
+      argv.join(' '),
+    );
+  }
 });
 
 test("a line's args go before the caller's arguments, so the caller's win", async () => {

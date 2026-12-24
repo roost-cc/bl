@@ -2,9 +2,10 @@
  * tab-title.js: one code path for the terminal tab's title (F-138 D9).
  *
  * Carried from `test/unit/tab-title.test.js`: the `unitTitleFields` cases are
- * gone, and the default-format cases name `{{status}}` (Decision A7). The
- * cases that set several fields run under `FIELDS`, a format that names them
- * all. The cases that run `bl-next` itself are in `main.test.js`.
+ * gone. The tests set their format with `setTabTitleFormat`, as `dispatch`
+ * does (S-2202). The cases that set several fields run under `FIELDS`, a
+ * format that names them all. The cases that run `bl-next` itself are in
+ * `main.test.js`.
  */
 
 import { test } from 'node:test';
@@ -17,7 +18,6 @@ import { recording } from '../test/helpers/recording.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import {
-  DEFAULT_TAB_TITLE_FORMAT,
   TMUX_TIMEOUT_MS,
   captureTmuxWindowId,
   clearTabTitle,
@@ -26,6 +26,7 @@ import {
   finalTabTitle,
   reassertTabTitle,
   renderTabTitle,
+  setTabTitleFormat,
   tabTitleFields,
   updateTabTitle,
 } from './tab-title.js';
@@ -41,16 +42,20 @@ function underFakeTmux(fn) {
       PATH: `${fake.dir}${delimiter}${process.env.PATH}`,
       TMUX: '/tmp/tmux-fake,1,0',
       BL_TMUX_WINDOW_ID: '@7',
-      BL_TAB_TITLE: FIELDS,
+      BL_TAB_TITLE: undefined,
     },
-    () => fn(fake),
+    () => {
+      setTabTitleFormat(FIELDS);
+      return fn(fake);
+    },
   );
 }
 
-/** Drop the fields, the end state owed and the final mark, without reaching a real tmux. */
+/** Drop the fields, the end state owed, the final mark and the format, without reaching a real tmux. */
 function resetTitles() {
   underFakeTmux(() => endTabTitle(0));
   withEnv({ BL_TAB_TITLE: '' }, () => clearTabTitle());
+  setTabTitleFormat(null);
 }
 
 // The module keeps its fields, the end state it owes and the final mark for the process; every test starts with none.
@@ -64,19 +69,30 @@ test.after(() => {
 // rendering
 // ---------------------------------------------------------------------------
 
-test('the default format is the status', () => {
-  assert.equal(DEFAULT_TAB_TITLE_FORMAT, '{{status}}');
-  assert.equal(
-    renderTabTitle({ feature: 'F-56', story: 'S-210', status: 'testing' }, DEFAULT_TAB_TITLE_FORMAT),
-    'testing',
+test('no format, no title', () => {
+  const fake = fakeTmux();
+  withEnv(
+    {
+      PATH: `${fake.dir}${delimiter}${process.env.PATH}`,
+      TMUX: '/tmp/tmux-fake,1,0',
+      BL_TMUX_WINDOW_ID: '@7',
+      BL_TAB_TITLE: undefined,
+    },
+    () => {
+      updateTabTitle({ status: 'x' });
+      reassertTabTitle();
+      endTabTitle(0);
+      assert.deepEqual(fake.calls(), []);
+      assert.equal(currentTabTitle(), null);
+      assert.deepEqual(tabTitleFields(), { status: 'x' });
+    },
   );
-  assert.equal(renderTabTitle({ status: 'clean', next: '→ bl merge' }, DEFAULT_TAB_TITLE_FORMAT), 'clean');
 });
 
-test('BL_TAB_TITLE can move the next field or leave it out', () => {
+test('the format can move the next field or leave it out', () => {
   const values = { story: 'S-1', status: 'clean', next: '→ bl merge' };
-  withEnv({ BL_TAB_TITLE: '{{next}} | {{story}}' }, () => assert.equal(renderTabTitle(values), '→ bl merge | S-1'));
-  withEnv({ BL_TAB_TITLE: '{{story}} {{status}}' }, () => assert.equal(renderTabTitle(values), 'S-1 clean'));
+  assert.equal(renderTabTitle(values, '{{next}} | {{story}}'), '→ bl merge | S-1');
+  assert.equal(renderTabTitle(values, '{{story}} {{status}}'), 'S-1 clean');
 });
 
 test('a missing field renders as nothing and the title is trimmed', () => {
@@ -84,15 +100,19 @@ test('a missing field renders as nothing and the title is trimmed', () => {
   assert.equal(renderTabTitle({ feature: 'F-123', status: 'refining' }, FIELDS), 'F-123 :  : refining');
   assert.equal(renderTabTitle({ feature: 'F-1', story: null, status: undefined }, FIELDS), 'F-1 :  :');
   assert.equal(renderTabTitle({}, FIELDS), ':  :');
-  assert.equal(renderTabTitle({ feature: 'F-1' }, DEFAULT_TAB_TITLE_FORMAT), '');
+  assert.equal(renderTabTitle({ feature: 'F-1' }, '{{status}}'), '');
 });
 
-test('BL_TAB_TITLE is the format; any field name works, unknown ones render as nothing', () => {
-  withEnv({ BL_TAB_TITLE: '[{{foo}}] {{status}} {{ nope }}' }, () => {
-    assert.equal(renderTabTitle({ foo: 'bar', status: 'x' }), '[bar] x');
-  });
-  withEnv({ BL_TAB_TITLE: undefined }, () => {
-    assert.equal(renderTabTitle({ feature: 'F-2', status: 'list' }), 'list');
+test('any field name works in the format, unknown ones render as nothing', () => {
+  assert.equal(renderTabTitle({ foo: 'bar', status: 'x' }, '[{{foo}}] {{status}} {{ nope }}'), '[bar] x');
+  assert.equal(renderTabTitle({ feature: 'F-2', status: 'list' }, '{{status}}'), 'list');
+});
+
+test("a value of BL_TAB_TITLE other than '' changes nothing", () => {
+  underFakeTmux((fake) => {
+    setTabTitleFormat('{{status}} {{id}}');
+    withEnv({ BL_TAB_TITLE: 'x {{status}}' }, () => updateTabTitle({ status: 'run', id: 'F-224' }));
+    assert.deepEqual(fake.calls(), ['rename-window\n-t\n@7\n--\nrun F-224\n']);
   });
 });
 
@@ -122,6 +142,7 @@ test('currentTabTitle is the rendered fields, or null when titles are off', () =
     assert.equal(currentTabTitle(), null);
   });
   withEnv({ BL_TAB_TITLE: undefined, TMUX: undefined }, () => {
+    setTabTitleFormat('{{status}}');
     assert.equal(currentTabTitle(), 'review');
   });
 });
@@ -161,6 +182,7 @@ test('without a captured id the current window is renamed', () => {
       BL_TAB_TITLE: undefined,
     },
     () => {
+      setTabTitleFormat('{{status}}');
       updateTabTitle('status', 'agent');
       assert.deepEqual(fake.calls(), ['rename-window\n--\nagent\n']);
     },
@@ -182,6 +204,7 @@ test('reassertTabTitle sends the current title again, and nothing before the fir
 
 test('an empty BL_TAB_TITLE turns titles off: fields are kept, tmux is never called', () => {
   const fake = fakeTmux();
+  setTabTitleFormat(FIELDS);
   withEnv(
     {
       PATH: `${fake.dir}${delimiter}${process.env.PATH}`,
@@ -201,6 +224,7 @@ test('an empty BL_TAB_TITLE turns titles off: fields are kept, tmux is never cal
 test('outside tmux with no terminal, updates do nothing and do not throw', () => {
   // node --test runs this file in a child whose stderr is a pipe, so the OSC path is skipped.
   withEnv({ TMUX: undefined, BL_TAB_TITLE: undefined }, () => {
+    setTabTitleFormat(FIELDS);
     assert.doesNotThrow(() => updateTabTitle({ story: 'S-123', status: 'refine' }));
     assert.doesNotThrow(() => reassertTabTitle());
   });
@@ -208,7 +232,8 @@ test('outside tmux with no terminal, updates do nothing and do not throw', () =>
 
 test('a title starting with - is still a name, never a tmux option', () => {
   underFakeTmux((fake) => {
-    withEnv({ BL_TAB_TITLE: '-{{status}}' }, () => updateTabTitle('status', 'x'));
+    setTabTitleFormat('-{{status}}');
+    updateTabTitle('status', 'x');
     assert.deepEqual(fake.calls(), ['rename-window\n-t\n@7\n--\n-x\n']);
   });
 });
@@ -256,10 +281,7 @@ test('a control character in a title never reaches the terminal', () => {
       assert.doesNotMatch(inner, /\p{Cc}/u, `${c.name}: ${JSON.stringify(s)}`);
     }
     // OSC 2 does not expand #, so it is sent as typed.
-    assert.equal(
-      out[0],
-      `\x1b]2;${renderTabTitle({ status: c.status }, DEFAULT_TAB_TITLE_FORMAT).replace(/\p{Cc}/gu, '')}\x07`,
-    );
+    assert.equal(out[0], `\x1b]2;${renderTabTitle({ status: c.status }, '{{status}}').replace(/\p{Cc}/gu, '')}\x07`);
   }
 });
 
@@ -278,12 +300,13 @@ test('a shorter title is padded to the widest title shown; a longer one raises t
   });
 });
 
-/** Run `fn` outside tmux with stderr as a fake terminal, in the default format; returns what was written to it. */
+/** Run `fn` outside tmux with stderr as a fake terminal, in the format `{{status}}`; returns what was written to it. */
 function underFakeTerminal(fn) {
   const tty = Object.getOwnPropertyDescriptor(process.stderr, 'isTTY');
   const write = process.stderr.write;
   const out = [];
   withEnv({ TMUX: undefined, BL_TAB_TITLE: undefined }, () => {
+    setTabTitleFormat('{{status}}');
     process.stderr.isTTY = true;
     process.stderr.write = (s) => (out.push(s), true);
     try {
@@ -382,6 +405,25 @@ test('exit without a final title shows ended / interrupted / failed (exit N), un
   }
 });
 
+test('the exit keeps the other fields', () => {
+  for (const [code, title] of [
+    [0, 'ended F-224'],
+    [130, 'interrupted F-224'],
+    [143, 'interrupted F-224'],
+    [2, 'failed (exit 2) F-224'],
+  ]) {
+    underFakeTmux((fake) => {
+      setTabTitleFormat('{{status}} {{id}}');
+      updateTabTitle({ status: 'run', id: 'F-224' });
+      endTabTitle(code);
+      assert.deepEqual(fake.calls(), [
+        'rename-window\n-t\n@7\n--\nrun F-224\n',
+        `rename-window\n-t\n@7\n--\n${title}\n`,
+      ]);
+    });
+  }
+});
+
 test('a later update clears the final mark, so the exit shows ended', () => {
   underFakeTmux((fake) => {
     finalTabTitle({ story: 'S-1', status: 'done' });
@@ -457,8 +499,8 @@ test('after the exit hook the next title is not padded', () => {
 // ---------------------------------------------------------------------------
 
 /**
- * Run `body` as an ES module in a child `node` under a fake tmux, in the
- * default format, send it `signal` once it prints `ready`, and resolve with
+ * Run `body` as an ES module in a child `node` under a fake tmux, which sets
+ * its own format, send it `signal` once it prints `ready`, and resolve with
  * its exit code, signal and the fake tmux's calls. `mod(path)` in `body` is
  * the URL of `path`, relative to this file.
  */
@@ -503,6 +545,7 @@ for (const [signal, number] of [
   test(`a signalled process ends its title as interrupted (${signal})`, async () => {
     const r = await signalChild(
       `const t = await import(mod(./tab-title.js));
+       t.setTabTitleFormat('{{status}}');
        t.updateTabTitle({ status: 'implement', next: '→ x' });
        setInterval(() => {}, 1000);`,
       signal,
@@ -514,6 +557,7 @@ for (const [signal, number] of [
   test(`a signal after finalTabTitle keeps the final title (${signal})`, async () => {
     const r = await signalChild(
       `const t = await import(mod(./tab-title.js));
+       t.setTabTitleFormat('{{status}}');
        t.updateTabTitle({ status: 'review' });
        t.finalTabTitle({ status: 'clean', next: '→ bl merge' });
        setInterval(() => {}, 1000);`,
@@ -544,6 +588,7 @@ test('a hung tmux costs one timeout in all, however many titles follow', () => {
   writeFileSync(join(dir, 'tmux'), '#!/bin/sh\nexec sleep 20\n');
   chmodSync(join(dir, 'tmux'), 0o755);
   const env = { PATH: `${dir}${delimiter}${process.env.PATH}`, TMUX: '/tmp/tmux-fake,1,0', BL_TAB_TITLE: undefined };
+  setTabTitleFormat('{{status}}');
   const started = Date.now();
   withEnv({ ...env, BL_TMUX_WINDOW_ID: undefined }, () => captureTmuxWindowId());
   withEnv({ ...env, BL_TMUX_WINDOW_ID: '@7' }, () => {

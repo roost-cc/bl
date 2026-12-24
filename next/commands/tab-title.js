@@ -1,10 +1,9 @@
 /**
  * tab-title.js — the terminal tab's title, through one code path (F-138 D9).
  *
- * Carried from `src/tab-title.js` (D-486) with three changes: imports name
- * `lib/child.js` and `lib/signal-exit.js`, `unitTitleFields` is gone, and the
- * default format is `{{status}}` (Decision A7). F-139 adds the item field
- * when the flow engine starts work on an item.
+ * Carried from `src/tab-title.js` (D-486) with these changes: imports name
+ * `lib/child.js` and `lib/signal-exit.js`, `unitTitleFields` is gone, and
+ * the module has no default format (S-2202).
  *
  * `bl` tells the operator what a tab is doing through the tab's title: the
  * tmux window name under tmux, the terminal's window title (OSC 2) outside
@@ -17,22 +16,22 @@
  * not checked: `updateTabTitle('foo', 'bar')` is valid; a field the format
  * does not name is kept but not shown.
  *
- * The format is the `BL_TAB_TITLE` environment variable, read before any
- * backlog is found, so it also applies to `bl` commands that run outside a
- * backlog. Its default is `DEFAULT_TAB_TITLE_FORMAT`. Each `{{name}}` is
+ * The format is the `title` of the command's line in `commands.yaml`.
+ * `dispatch` sets it with `setTabTitleFormat`, together with the fields: the
+ * command's name as `status`, and the parsed arguments. Each `{{name}}` is
  * replaced by that field, or by nothing when the field is unset, and the
  * result is trimmed: with the format `{{feature}} : {{status}}`, a status
  * with no feature shows as `: implement`. `{{name}}` is the placeholder bl
  * already uses in its prompts and plugin commands (F-63 row 2), not a new
  * format.
  *
- * Every command sets a title (S-1412): `main.js` sets the start status, the
- * command name (`help` for `--help`), before it loads the configuration, so
- * a new command needs no title code of its own. A command that knows more
- * sets its own fields later. So every `bl` owes the tab an end state and
- * registers `exitOnSignal`.
+ * A command whose line has a `title` sets a title (S-2202). Any other
+ * command sets none and leaves the tab as it found it: `main.js` only reads
+ * the window id. A `{{#bl}}` line and a `bl-child` process set none either,
+ * because the tab belongs to the `bl` that the operator started. A `bl` that
+ * has shown a title owes the tab an end state and registers `exitOnSignal`.
  *
- * An empty `BL_TAB_TITLE` turns titles off. `bl` sets it so for every agent
+ * An empty `BL_TAB_TITLE` turns titles off; any other value changes nothing. `bl` sets it so for every agent
  * session (`agentEnv`, S-1388), for the child processes that `bl review`
  * starts in parallel for several targets, and for every `bl` it starts for
  * data: the `bl sync` of a merge (`runBacklogSync`), the `bl new` of
@@ -71,9 +70,7 @@
 import { runChild } from '../lib/child.js';
 import { EXIT_CODES, exitOnSignal } from '../lib/signal-exit.js';
 
-export const DEFAULT_TAB_TITLE_FORMAT = '{{status}}';
-
-/** The variable that holds the title format; empty turns titles off. */
+/** The variable that turns titles off when it is empty. */
 export const TAB_TITLE_ENV = 'BL_TAB_TITLE';
 
 /** The fields set so far in this process. ESM modules load once per process, so this is the one copy. */
@@ -88,9 +85,18 @@ let final = false;
 /** The widest title this process has shown; shorter titles are padded to it. */
 let width = 0;
 
-/** The format in force: `BL_TAB_TITLE`, or the default when it is unset. */
-export function tabTitleFormat() {
-  return process.env[TAB_TITLE_ENV] ?? DEFAULT_TAB_TITLE_FORMAT;
+/** The format in force: the `title` of the command's line; `null` until a command sets one. */
+let format = null;
+
+/**
+ * Set the format of this process's title: the `title` of the command's line in
+ * `commands.yaml`, in which each `{{name}}` is a field. `dispatch` calls it for the command of
+ * the process. `null` means that no command set one: then nothing is shown.
+ *
+ * @param {string | null} text
+ */
+export function setTabTitleFormat(text) {
+  format = text;
 }
 
 /** Whether titles are off: an empty `BL_TAB_TITLE`. */
@@ -103,10 +109,10 @@ export function tabTitleOff() {
  * when it is null or undefined, trimmed.
  *
  * @param {Record<string, unknown>} values
- * @param {string} [format]  default: `tabTitleFormat()`
+ * @param {string} text  the format
  */
-export function renderTabTitle(values, format = tabTitleFormat()) {
-  return format
+export function renderTabTitle(values, text) {
+  return text
     .replace(/\{\{\s*([\w-]+)\s*\}\}/g, (_, name) => (values[name] == null ? '' : String(values[name])))
     .trim();
 }
@@ -116,9 +122,9 @@ export function tabTitleFields() {
   return Object.fromEntries(fields);
 }
 
-/** The title as currently rendered, or `null` when titles are off. */
+/** The title as currently rendered, or `null` when titles are off or no format is set. */
 export function currentTabTitle() {
-  return tabTitleOff() ? null : renderTabTitle(tabTitleFields());
+  return tabTitleOff() || format === null ? null : renderTabTitle(tabTitleFields(), format);
 }
 
 /**
@@ -200,11 +206,11 @@ export function captureTmuxWindowId() {
  * Show the rendered title, padded to the widest title so far unless it is
  * final. The first title registers the exit hook `endTabTitle`, and
  * `exitOnSignal` so that SIGINT and SIGTERM reach it as exit 130 and 143.
- * With titles off, nothing happens.
+ * With titles off, or with no format set, nothing happens.
  */
 function showTabTitle() {
-  if (tabTitleOff()) return;
-  const rendered = renderTabTitle(tabTitleFields());
+  if (tabTitleOff() || format === null) return;
+  const rendered = renderTabTitle(tabTitleFields(), format);
   width = Math.max(width, rendered.length);
   if (!shown) {
     process.once('exit', endTabTitle);
@@ -250,10 +256,10 @@ function sendTabTitle(title) {
  */
 export function endTabTitle(code) {
   if (!shown || tabTitleOff()) return;
-  if (!final) {
+  if (!final && format !== null) {
     fields.set('status', exitStatus(code));
     fields.delete('next');
-    sendTabTitle(renderTabTitle(tabTitleFields()));
+    sendTabTitle(renderTabTitle(tabTitleFields(), format));
   }
   shown = false;
   width = 0;

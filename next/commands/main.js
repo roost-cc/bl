@@ -18,9 +18,10 @@
  * `history.keep_days`, the first recorded child stops the command with
  * `backlog.yaml: history.keep_days is not set` and exit 1.
  *
- * Before the load, it names the terminal tab (F-138 D9): the status is the
- * command name, or `help` when the arguments are empty or hold `-h` or
- * `--help`. The exit sets the end state (`endTabTitle` in `tab-title.js`).
+ * Before the load, it reads the id of the tmux window it started in
+ * (`captureTmuxWindowId`). It sets no title itself: `dispatch` sets the title
+ * of a command whose `commands.yaml` line has a `title` (S-2202), and the exit
+ * sets the end state (`endTabTitle` in `tab-title.js`).
  */
 
 import { STEPS } from '../engine/flow-set.js';
@@ -29,16 +30,7 @@ import { OPS } from './ops/index.js';
 import { writeOutput } from './output.js';
 import { writeExit } from './parser.js';
 import { startProcess } from './start.js';
-import { captureTmuxWindowId, updateTabTitle } from './tab-title.js';
-
-/**
- * The start status of the tab title: `help` when `argv` is empty or holds
- * `-h` or `--help`, else its first argument, the command name.
- * @param {string[]} argv
- */
-function startStatus(argv) {
-  return argv.length === 0 || argv.includes('-h') || argv.includes('--help') ? 'help' : argv[0];
-}
+import { captureTmuxWindowId } from './tab-title.js';
 
 /**
  * Run `bl-next`.
@@ -54,7 +46,6 @@ export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
   // The window id first, before any async work, so every title targets the
   // window bl-next started in even if the operator has switched since.
   captureTmuxWindowId();
-  updateTabTitle({ status: startStatus(argv) });
   // The command and its output run with the command history recorder on (F-175 D4).
   return startProcess({ prog: PROG, bl: ['bl', ...argv], ops, steps }, async (started) => {
     const { config } = started;
@@ -64,7 +55,7 @@ export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
     const [first] = argv;
     context.bl = blIn(context, first === undefined || first.startsWith('-') ? [] : [first]);
     try {
-      const outcome = await dispatch(argv, context);
+      const outcome = await dispatch(argv, context, { title: true });
       if ('status' in outcome) return writeExit(outcome);
       const { name, op, args, result } = outcome;
       // A pass-through op's program has printed what it prints; the command exits with its status.

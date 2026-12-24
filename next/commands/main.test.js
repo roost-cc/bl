@@ -1135,41 +1135,91 @@ test('bl-next with no backlog to find exits 1 with bl-next: and the error', asyn
 
 const VALID = { 'backlog/backlog.yaml': BACKLOG, 'backlog/config/commands.yaml': ENTRIES };
 
-test('bl-next list --help and bl-next --help rename the window to help, then ended', async () => {
-  for (const argv of [['list', '--help'], ['--help'], ['list', '-h']]) {
-    const { status, calls, titles } = await runUnderFakeTmux(VALID, { argv });
-    assert.equal(status, 0, argv.join(' '));
-    assert.ok(
-      calls.every((c) => c.startsWith('rename-window\n-t\n@7\n--\n')),
-      argv.join(' '),
-    );
-    assert.deepEqual(titles, ['help', 'ended'], argv.join(' '));
-  }
-});
+/** A `run` line with a title and a `list` line without one (S-2202). */
+const TITLED = `run: { entry: run, help: run a story, title: '{{status}} {{id}}' }
+list: { op: list, help: list the items }
+`;
 
-test('bl-next <command> renames the window to the command name, also before a load fault', async () => {
-  const { status, titles } = await runUnderFakeTmux(VALID, { argv: ['start'] });
-  assert.equal(status, 2);
-  assert.deepEqual(titles, ['start', 'failed (exit 2)']);
+/**
+ * Run `bl-next <argv>` with the uTop steps on the uTop backlog `ctx`, under a fake tmux with window
+ * `@7`; resolve with its exit status and the tmux calls.
+ * @param {{ backlogDir: string }} ctx
+ * @param {string[]} argv
+ * @param {Record<string, string>} [env]
+ */
+async function utopUnderFakeTmux(ctx, argv, env = {}) {
+  const fake = fakeTmux();
+  const { status } = await blNextIn(dirname(ctx.backlogDir), {
+    bin: WITH_UTOP_STEPS,
+    argv,
+    env: {
+      PATH: `${fake.dir}${delimiter}${UTOP_AGENTS.PATH}`,
+      TMUX: '/tmp/tmux-fake,1,0',
+      BL_TMUX_WINDOW_ID: '@7',
+      ...env,
+    },
+  });
+  return { status, calls: fake.calls(), titles: renamedTitles(fake.calls()) };
+}
+
+test('a command whose line has no title renames no window', async () => {
+  const ctx = utopBacklog({ commands: TITLED });
+  for (const [argv, exit] of [
+    [['list', '--json'], 0],
+    [['--help'], 0],
+    [[], 2],
+    [['run', '--help'], 0],
+    [['run'], 2],
+  ]) {
+    const { status, calls } = await utopUnderFakeTmux(ctx, argv);
+    assert.equal(status, exit, argv.join(' '));
+    assert.deepEqual(calls, [], argv.join(' '));
+  }
   const noBacklog = await runUnderFakeTmux({}, { backlog: false, argv: ['list'] });
   assert.equal(noBacklog.status, 1);
-  assert.deepEqual(noBacklog.titles, ['list', 'failed (exit 1)']);
+  assert.deepEqual(noBacklog.calls, []);
 });
 
-test('bl-next with no arguments renames the window to help', async () => {
-  const { titles } = await runUnderFakeTmux(VALID);
-  assert.equal(titles[0], 'help');
+test('bl-next run <id> names the window run <id>, then ended <id>', async () => {
+  const ctx = utopBacklog({ commands: TITLED });
+  const [id, second] = await createItems(ctx, [
+    { type: 'story', state: { status: 'refined', run: 'idle' } },
+    { type: 'story', state: { status: 'refined', run: 'idle' } },
+  ]);
+  const run = await utopUnderFakeTmux(ctx, ['run', id]);
+  assert.equal(run.status, 0);
+  assert.deepEqual(run.titles, [`run ${id}`, `ended ${id}`]);
+  // The id in lower case and without its dash shows as the backlog writes it.
+  const typed = await utopUnderFakeTmux(ctx, ['run', second.toLowerCase().replace('-', '')]);
+  assert.equal(typed.status, 0);
+  assert.deepEqual(typed.titles, [`run ${second}`, `ended ${second}`]);
 });
 
-test("with BL_TAB_TITLE='', bl-next sends no title", async () => {
-  const { status, calls } = await runUnderFakeTmux(VALID, { argv: ['list', '--help'], env: { BL_TAB_TITLE: '' } });
-  assert.equal(status, 0);
-  assert.deepEqual(calls, []);
+test('a refused entry ends the title as failed (exit 1) <id>', async () => {
+  const ctx = utopBacklog({ commands: TITLED });
+  const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
+  const { status, titles } = await utopUnderFakeTmux(ctx, ['run', id]);
+  assert.equal(status, 1);
+  assert.deepEqual(titles, [`run ${id}`, `failed (exit 1) ${id}`]);
+});
+
+test("BL_TAB_TITLE='' turns the title off; any other value changes nothing", async () => {
+  const ctx = utopBacklog({ commands: TITLED });
+  const [off, other] = await createItems(ctx, [
+    { type: 'story', state: { status: 'refined', run: 'idle' } },
+    { type: 'story', state: { status: 'refined', run: 'idle' } },
+  ]);
+  const none = await utopUnderFakeTmux(ctx, ['run', off], { BL_TAB_TITLE: '' });
+  assert.equal(none.status, 0);
+  assert.deepEqual(none.calls, []);
+  const kept = await utopUnderFakeTmux(ctx, ['run', other], { BL_TAB_TITLE: 'x {{status}}' });
+  assert.equal(kept.status, 0);
+  assert.deepEqual(kept.titles, [`run ${other}`, `ended ${other}`]);
 });
 
 test('a hung tmux does not hold bl-next back', async () => {
-  // Each tmux call hangs for 20 s. Without BL_TMUX_WINDOW_ID, bl-next calls
-  // tmux three times: display-message, the start title and the exit title.
+  // Each tmux call hangs for 20 s. Without BL_TMUX_WINDOW_ID, bl-next list
+  // --help calls tmux once, for display-message.
   const dir = mkTempDir('bl-tmux-hung-');
   writeFileSync(join(dir, 'tmux'), '#!/bin/sh\nexec sleep 20\n');
   chmodSync(join(dir, 'tmux'), 0o755);
