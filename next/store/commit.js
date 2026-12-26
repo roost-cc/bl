@@ -1,23 +1,23 @@
 /**
- * commit.js — commit exactly a list of backlog paths (F-137 D7, F-221 D1).
+ * commit.js — commit exactly a list of backlog paths.
  *
  * `commitPaths` builds the commit of `<paths>` in a temporary index, checks
  * its tree against the texts the caller wrote, and only then moves `main`, in
  * one compare-and-swap (`git update-ref HEAD <new> <parent>`), under the main
- * sync lock (`lib/main-sync.js` `withMainSyncLock`, F-126 D1) and git's own
+ * sync lock (`lib/main-sync.js` `withMainSyncLock`) and git's own
  * index lock (`lib/git-lock.js`), as `git commit` holds it. The commit
  * holds, for each file under `<paths>`, what is on disk, and for every other
  * path what `HEAD` holds, as `git commit -- <paths>` does: what the operator
  * staged for another path stays staged and out of the commit. A commit that
  * fails its check never reaches `main`, so nothing is ever undone, and a kill
- * at any point leaves no rejected commit on `main` (Decision A1). No git commit
+ * at any point leaves no rejected commit on `main`. No git commit
  * hook runs. Paths that hold what `HEAD` holds make no commit. `commitPaths`
  * leaves the push to its callers, which start the detached push after they
- * release their locks (`sync.js` `startPush`, F-227 L3).
+ * release their locks (`sync.js` `startPush`).
  *
  * A backlog that is not a git repo of its own is an error; today's no-repo
  * mode is not carried. The store write (`write.js`) and `sync --commit`
- * (`commands/ops/sync.js`, F-153 D6) call it.
+ * (`commands/ops/sync.js`) call it.
  */
 
 import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from 'fs';
@@ -31,7 +31,7 @@ import { tryWarn } from '../lib/stderr.js';
 import { gitList, literal } from './paths.js';
 
 /**
- * The keys of bl's commit trailers (history.md, "Commit trailers"): the item,
+ * The keys of bl's commit trailers: the item,
  * the flow and the step. The store write, the flow runner and the history
  * reader name them only through here.
  */
@@ -39,7 +39,7 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
 
 /**
  * Commit `paths` in one commit with `message` and one trailer for each of
- * `trailers`, in their order (F-221 D1). Throws, and leaves `main`, the index
+ * `trailers`, in their order. Throws, and leaves `main`, the index
  * and the files as they were, when the backlog is not a git repo of its own,
  * when another process holds the main sync lock past its wait, when
  * `refusals` refuses a file under `paths`, when a git command that builds the
@@ -78,8 +78,8 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
  * bl holds the index lock from its first read of the real index to the reset
  * of the entries of `paths` (step 7). So no other git command changes the
  * index in between: a `git add` of another writer fails and says so, as it
- * does while `git commit` runs, and the reset never overwrites what it staged
- * (F-221 review 2026-12-10). A held lock is an error, and nothing changes.
+ * does while `git commit` runs, and the reset never overwrites what it staged.
+ * A held lock is an error, and nothing changes.
  *
  * @param {string} root
  * @param {readonly string[]} paths
@@ -103,7 +103,9 @@ function commitLocked(root, paths, message, trailers, checked) {
 }
 
 /**
- * The commit, under both locks: Design D1, steps 1 to 7. The
+ * The commit, under both locks, in seven steps: step 1, the refusals
+ * (`refusals`); steps 2 to 6, the tree of `paths`, its check, the commit and
+ * the move of `main` (`commitTree`); step 7, the index entries (`resetEntries`). The
  * temporary index is a file in a new directory, which the `finally` removes.
  * Every failure before `update-ref` leaves `main` and the real index as they
  * were. A `git read-tree` that did not start (the command history could not
@@ -270,7 +272,7 @@ function gitAnswer(root, args, opts) {
 
 /**
  * Why `commitPaths` cannot commit `paths`, one reason for each file, before
- * it changes anything (D1 step 1). Each file is on disk under `paths`, and
+ * it changes anything (step 1). Each file is on disk under `paths`, and
  * git ignores it and the index does not track it:
  *
  * - `HEAD` holds it (`git rm --cached`): its deletion is staged, but the

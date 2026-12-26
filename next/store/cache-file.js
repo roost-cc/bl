@@ -1,7 +1,6 @@
 /**
  * cache-file.js — a cache of a backlog as one SQLite file in `.bl/`, through `node:sqlite`: what
- * the commit cache (`commit-cache.js`) and the parse cache (`parse-cache.js`) share (F-229,
- * Decisions 5 to 9 and 12).
+ * the commit cache (`commit-cache.js`) and the parse cache (`parse-cache.js`) share.
  *
  * A cache holds nothing that its source does not say, so a cache that cannot be used is discarded
  * and built again. `.bl/` is ignored by git, so each clone has its own.
@@ -14,11 +13,11 @@
  * names: nothing changes it. So is a `.bl` or a file that is a link,
  * and a file with a second name (a hard link): `withCache` does not open it. A cache of a higher
  * version is from a newer bl: it is not changed. What the command then does is the cache's `newer`:
- * `fail`, the command fails with a message that says how to update bl (Decision 9); `leave`, the
- * command does not use the file and reads its source (S-2172, Decision 5). A file that SQLite
+ * `fail`, the command fails with a message that says how to update bl; `leave`, the
+ * command does not use the file and reads its source. A file that SQLite
  * cannot read as a database is removed and built again.
  *
- * No call waits for the file (Decision 7): SQLite's wait for a locked database is off. When
+ * No call waits for the file: SQLite's wait for a locked database is off. When
  * another process holds the lock, `withCache` gives `null`; the caller then reads its source. Any
  * other error of SQLite, such as a read-only file or a full disk, and an error of the file system,
  * such as a `.bl` that this user cannot write, does the same: a cache is optional, and a read-only
@@ -78,7 +77,7 @@ export function transaction(db, begin, body) {
 /**
  * Run `cleanup` after an error that the caller throws next: an error of `cleanup` is dropped, so
  * that it does not take the place of the first one, such as the error of a higher schema version
- * when the cache's `newer` is `fail` (Decision 9), which `withCache` would take for a cache that
+ * when the cache's `newer` is `fail`, which `withCache` would take for a cache that
  * cannot be used.
  * @param {() => unknown} cleanup
  */
@@ -124,7 +123,7 @@ function openCache(cache, ctx) {
  * that has its `applicationId`. Of the files with no mark, it made a new file, with no table and
  * no version, and a file of a version up to `unmarked`, before the mark, that holds no table but
  * the cache's own (`tables`). A file with another mark is another application's. A higher version
- * is an error when the cache's `newer` is `fail`, and the file stays as it is (Decision 9).
+ * is an error when the cache's `newer` is `fail`, and the file stays as it is.
  * @param {CacheFile} cache
  * @param {DatabaseSync} db
  * @returns {'current' | 'lower' | 'foreign'}
@@ -206,8 +205,8 @@ export function resetSchema(cache, db) {
  * cannot open, and for an error of the file system, such as a backlog where
  * this user cannot make `.bl`. It gives `null` for a file that `openCache` does
  * not open, which may be another's. A file that is not a database is removed, with
- * its journal, and `use` runs on a new one (Decisions 8 and 12). A cache of a higher
- * schema version whose `newer` is `fail` is the one error that it throws (Decision 9).
+ * its journal, and `use` runs on a new one. A cache of a higher
+ * schema version whose `newer` is `fail` is the one error that it throws.
  * @template T
  * @param {CacheFile} cache
  * @param {StoreContext} ctx

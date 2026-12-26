@@ -1,9 +1,9 @@
 /**
- * commit-view.js — the commit view (S-2110; F-229 Decisions 1 and 2), and the git reads of the
+ * commit-view.js — the commit view, and the git reads of the
  * store's history (`gitOutput`, `catFile`).
  *
  * A read command that reads the git history (`bl burnup`, `bl timing`, `bl history --commits`)
- * holds no backlog lock across `git log` (Decision 1). It reads the item records and the history as
+ * holds no backlog lock across `git log`. It reads the item records and the history as
  * of one commit, and holds the backlog lock only to read which commit that is. A commit never
  * changes, so the records and the history of one commit are one state of the backlog.
  */
@@ -19,7 +19,7 @@ import { keptParses } from './parse-cache.js';
  */
 
 /**
- * A commit view of `ctx` (Decision 2): a store context that answers every read of the backlog from
+ * A commit view of `ctx`: a store context that answers every read of the backlog from
  * the commit that `HEAD` names when the view is made, the item directories, the item files and the
  * graph files. So a file that is changed on disk and not committed does not show in it.
  *
