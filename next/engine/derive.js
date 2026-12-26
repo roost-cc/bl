@@ -1,15 +1,14 @@
 /**
  * derive.js — the checks of one item type's flat flow, and the statuses
- * derived from it (F-139 D5; F-191 D2).
+ * derived from it.
  *
  *   - `checkFlow(type, flow, statuses)` gives the faults of the flat graph: a
- *     missing arrow (D-26, D-27), a status that the item definition does not
- *     give as a `statuses` key, on an arrow or in an entry's `from` (D-45,
- *     D-54, D-767), an entry `start` that is no box, an entry `from` that
- *     names a closed status, and an arrow that sets a closed status and does
- *     not end the invocation (D-768).
- *   - `deriveStatuses(flow, order)` writes each arrow's derived `from` (D-45)
- *     on the flow.
+ *     missing arrow, a status that the item definition does not give as a
+ *     `statuses` key, on an arrow or in an entry's `from`, an entry `start`
+ *     that is no box, an entry `from` that names a closed status, and an arrow
+ *     that sets a closed status and does not end the invocation.
+ *   - `deriveStatuses(flow, order)` writes each arrow's derived `from` on the
+ *     flow.
  *
  * `buildFlowSet` (`flow-set.js`) calls both for each item type, with the
  * statuses of its item definition (`statusesOf`, `store/items.js`). The arrow
@@ -27,7 +26,7 @@ import { notStatus as notStatusOf } from '../config/item-statuses.js';
 import { pointerToken } from '../config/files.js';
 
 /**
- * The arrow target that ends a flow invocation (D-26); no name may be it. It lives here, not in
+ * The arrow target that ends a flow invocation; no name may be it. It lives here, not in
  * `flow-set.js`, which imports this module and gives it on, so the two modules form no import cycle.
  */
 export const STOP = 'stop';
@@ -37,11 +36,11 @@ export const STOP = 'stop';
 /** @typedef {ReturnType<typeof import('../store/items.js').statusesOf>} Statuses */
 
 /**
- * The faults of the item type `type`'s flat flow (D5 steps 1 and 2). A
- * fault names the file and the JSON pointer of what the configuration
- * writes. A subflow's box or arrow is checked in each item type whose flow
- * calls it; its fault names the item type, so the same fault from two copies
- * of one subflow in one flow is one line.
+ * The faults of the item type `type`'s flat flow. A fault names the file and
+ * the JSON pointer of what the configuration writes. A subflow's box or arrow
+ * is checked in each item type whose flow calls it; its fault names the item
+ * type, so the same fault from two copies of one subflow in one flow is one
+ * line.
  * @param {string} type  the item type
  * @param {Flow} flow
  * @param {Statuses} statuses  the statuses of the type's item definition
@@ -57,12 +56,12 @@ export function checkFlow(type, flow, statuses) {
   const isClosed = (status) => statuses.closed.includes(status);
   const notStatus = (status) => notStatusOf(type, status);
 
-  // 1. the statuses with a status gate (D-38).
+  // 1. the statuses with a status gate.
   for (const status of Object.keys(flow.statuses)) {
     if (!hasStatus(status)) fault(flow.source, `/statuses/${pointerToken(status)}`, 'status', notStatus(status));
   }
 
-  // 2. arrows (D-26, D-27), and the statuses they set (D-45, D-768).
+  // 2. arrows, and the statuses they set.
   for (const node of Object.values(flow.nodes)) {
     for (const outcome of node.outcomes) {
       if (!Object.hasOwn(node.arrows, outcome)) {
@@ -77,24 +76,19 @@ export function checkFlow(type, flow, statuses) {
           arrow.source,
           '/status',
           'status',
-          `the arrow sets the closed status '${arrow.status}' and goes on to '${arrow.next}': a flow ends when the item closes (D-768)`,
+          `the arrow sets the closed status '${arrow.status}' and goes on to '${arrow.next}': a flow ends when the item closes`,
         );
       }
     }
   }
 
-  // 3. the entries (D-45, D-54, D-768).
+  // 3. the entries.
   for (const [name, entry] of Object.entries(flow.entries)) {
     const path = `/entries/${pointerToken(name)}`;
     entry.from.forEach((status, i) => {
       if (!hasStatus(status)) fault(flow.source, `${path}/from/${i}`, 'status', notStatus(status));
       else if (isClosed(status)) {
-        fault(
-          flow.source,
-          `${path}/from/${i}`,
-          'status',
-          `'${status}' is closed: no entry starts on a closed item (D-768)`,
-        );
+        fault(flow.source, `${path}/from/${i}`, 'status', `'${status}' is closed: no entry starts on a closed item`);
       }
     });
     if (!Object.hasOwn(flow.nodes, entry.start))
@@ -104,12 +98,12 @@ export function checkFlow(type, flow, statuses) {
 }
 
 /**
- * Writes each arrow's `from` (D5 step 3; D-45): a walk of the flat graph from
- * each entry's start node carries the set of statuses the item can hold,
- * starting with the entry's `from`. An arrow with a `status` passes on only
- * that status; one without passes on its node's set. The walk repeats until
- * no set grows. An arrow's `from` is the set at its source node, in the order
- * `order`; an arrow that no entry reaches has an empty `from`.
+ * Writes each arrow's `from`: a walk of the flat graph from each entry's start
+ * node carries the set of statuses the item can hold, starting with the
+ * entry's `from`. An arrow with a `status` passes on only that status; one
+ * without passes on its node's set. The walk repeats until no set grows. An
+ * arrow's `from` is the set at its source node, in the order `order`; an arrow
+ * that no entry reaches has an empty `from`.
  * @param {Flow} flow
  * @param {readonly string[]} order  the statuses of the type's item definition, `open` then `closed`
  */

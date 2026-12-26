@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * bash-guard.js — the Bash guard hook (F-154 D7, Decision A5; carried from
- * `src/hooks/bash-guard.js`, D-486). Claude Code runs it before each Bash call
- * of a headless `claude` or `local` session, which the adapter starts with
+ * bash-guard.js — the Bash guard hook (carried from
+ * `src/hooks/bash-guard.js`). Claude Code runs it before each Bash call of a
+ * headless `claude` or `local` session, which the adapter starts with
  * `--settings` naming this script (`next/adapters/claude.js`). Nothing is
  * written to `~/.claude/`, and an interactive session runs no guard.
  *
@@ -34,7 +34,7 @@
  * `env -S` splits its string into the command's words.
  *
  * Three rules rewrite a hit, not deny it, when they can do so with
- * confidence. The hook tries them in this order (`REWRITES`, S-1896):
+ * confidence. The hook tries them in this order (`REWRITES`):
  *
  *   1. `shell-construct`: a variable that a segment of its own assigns a
  *      literal value (`W=/abs/path;`) and later segments read is written in
@@ -57,14 +57,14 @@
  * did not mean, so each rewrite errs towards the deny: it gives null for every
  * shape that it cannot rewrite with confidence, and its rule then denies.
  *
- * Known risks, accepted (S-1896): `env cmd` runs the program `cmd`, never a
+ * Known risks, accepted: `env cmd` runs the program `cmd`, never a
  * shell function or alias of that name. The hook's environment can differ
  * from the session shell's when a shell profile exports a variable;
  * `inlineVariables` checks the hook's environment. A shell function that the
  * session defined and the command calls can change an inlined variable
  * unseen.
  *
- * Known risk, accepted (S-1880): the rewrite and the `cd` tracking resolve a
+ * Known risk, accepted: the rewrite and the `cd` tracking resolve a
  * relative `<dir>` against the session's directory. If the shell sets
  * `CDPATH`, `cd sub` can go to `<CDPATH entry>/sub` instead, and the rewrite
  * then names another directory. The hook cannot read `CDPATH` reliably,
@@ -95,7 +95,7 @@ import { shellWord } from '../lib/shell-word.js';
 import { warn } from '../lib/stderr.js';
 import { SHELL_BUILTINS, SHELL_RESERVED_WORDS, SHELL_VARIABLES } from './shell-names.js';
 
-/** The rules, in the order their messages are given (D7). */
+/** The rules, in the order their messages are given. */
 export const RULES = Object.freeze(['cd', 'cd-git', 'env-prefix', 'shell-construct', 'backlog-commit', 'docker']);
 
 /**
@@ -1218,7 +1218,7 @@ const REWRITES = Object.freeze([
 ]);
 
 /**
- * The hook (A5): Claude Code's `PreToolUse` input in, a deny decision, a
+ * The hook: Claude Code's `PreToolUse` input in, a deny decision, a
  * rewritten command or `''` (allow) out. The backlog is
  * `env.BL_BACKLOG_DIR`, which the launch sets for every agent (`agentEnv`,
  * `next/adapters/launch.js`); the operator's directory is `operatorDir()`.

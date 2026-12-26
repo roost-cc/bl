@@ -1,4 +1,4 @@
-// The arrows an outcome follows (F-156 D4), on the uTop flow set's story flow.
+// The arrows an outcome follows, on the uTop flow set's story flow.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { build, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';

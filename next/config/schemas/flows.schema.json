@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "flows.schema.json",
   "title": "A file of the flow set, config/flows/<name>.yaml",
-  "description": "One file of the flow set (flow-config.md, \"Flow files\", D-25; F-139 D3). Each file holds flows, subflows, defined steps, step gates and the flow set's settings; `bl` checks the files together as one set after this shape check (F-139 D4, D5). Only the shop writes the flow set (D-85). Each name matches `^[^_/][^/]*$`: a name that starts with `_` is reserved (D-44), and `/` joins box paths (D-37). The `cel` keyword marks each gate condition and each `after` entry, so the load compiles them.",
+  "description": "One file of the flow set. Each file holds flows, subflows, defined steps, step gates and the flow set's settings; `bl` checks the files together as one set after this shape check. Only the shop writes the flow set. Each name matches `^[^_/][^/]*$`: a name that starts with `_` is reserved, and `/` joins box paths. The `cel` keyword marks each gate condition and each `after` entry, so the load compiles them.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -14,47 +14,47 @@
     },
     "subflows": {
       "type": "object",
-      "description": "Subflow name → its subflow (flow-config.md, \"Subflows are flattened\").",
+      "description": "Subflow name → its subflow.",
       "propertyNames": { "$ref": "#/$defs/Name" },
       "additionalProperties": { "$ref": "#/$defs/Subflow" }
     },
     "defined_steps": {
       "type": "object",
-      "description": "Defined step name → a code step with its arguments and post-conditions (D-33 to D-35).",
+      "description": "Defined step name → a code step with its arguments and post-conditions.",
       "propertyNames": { "$ref": "#/$defs/Name" },
       "additionalProperties": { "$ref": "#/$defs/DefinedStep" }
     },
     "step_gates": {
       "type": "object",
-      "description": "A code step, defined step or subflow name → the gate that holds before it starts (D-38; F-139 Decision A4).",
+      "description": "A code step, defined step or subflow name → the gate that holds before it starts.",
       "propertyNames": { "$ref": "#/$defs/Name" },
       "additionalProperties": { "$ref": "#/$defs/Gate" }
     },
     "max_box_visits": {
       "type": "integer",
       "minimum": 1,
-      "description": "The most starts of one box in one flow invocation (steps.md, \"Box visit limit\", D-115)."
+      "description": "The most starts of one box in one flow invocation."
     },
     "gate_recheck_minutes": {
       "type": "integer",
       "minimum": 1,
-      "description": "How often a suspended process checks its gate again (flows.md, \"Waking a suspended process\", D-21)."
+      "description": "How often a suspended process checks its gate again."
     }
   },
   "$defs": {
     "Name": {
       "type": "string",
       "pattern": "^[^_/][^/]*$",
-      "description": "A flow, subflow, status, box, entry or defined step name: no reserved `_` start (D-44), no `/` (D-37)."
+      "description": "A flow, subflow, status, box, entry or defined step name: no reserved `_` start, and no `/`, which joins box paths."
     },
     "Flow": {
       "type": "object",
       "additionalProperties": false,
-      "description": "How an item of the type moves between the statuses that its item definition gives (config/items/<type>.yaml; items.md, \"Statuses of an item type\", D-767, D-768). The item definition gives `initial`, the statuses and the status properties.",
+      "description": "How an item of the type moves between the statuses that its item definition gives (config/items/<type>.yaml).The item definition gives `initial`, the statuses and the status properties.",
       "properties": {
         "statuses": {
           "type": "object",
-          "description": "Status name → its status gate. A status with no gate is not written (flow-config.md, \"Where gates are written\").",
+          "description": "Status name → its status gate. A status with no gate is not written.",
           "propertyNames": { "$ref": "#/$defs/Name" },
           "additionalProperties": {
             "type": "object",
@@ -62,14 +62,14 @@
             "properties": {
               "gate": {
                 "$ref": "#/$defs/Gate",
-                "description": "The status gate: each entry holds before the item enters the status (D-38)."
+                "description": "The status gate: each entry holds before the item enters the status."
               }
             }
           }
         },
         "entries": {
           "type": "object",
-          "description": "Entry name → where an invocation may start (flows.md, \"Entry points\", D-48, D-54).",
+          "description": "Entry name → where an invocation may start.",
           "propertyNames": { "$ref": "#/$defs/Name" },
           "additionalProperties": { "$ref": "#/$defs/Entry" }
         },
@@ -100,11 +100,11 @@
         "run_states": {
           "type": "array",
           "items": { "enum": ["idle", "waiting", "gated", "interrupted"] },
-          "description": "The run states the entry starts from besides `idle` (D-48)."
+          "description": "The run states the entry starts from besides `idle`."
         },
         "args": {
           "type": "object",
-          "description": "The option as it is typed → the options of `argparse`'s `add_argument`, with `sets` and `steps` (D-424; F-152 D4), and `complete` (F-171 D4).",
+          "description": "The option as it is typed → the options of `argparse`'s `add_argument`, with `sets`, `steps` and `complete`.",
           "additionalProperties": {
             "type": "object",
             "properties": {
@@ -134,7 +134,7 @@
     },
     "Boxes": {
       "type": "object",
-      "description": "Box name → box (flow-config.md, \"Boxes\", D-36).",
+      "description": "Box name → box.",
       "propertyNames": { "$ref": "#/$defs/Name" },
       "additionalProperties": { "$ref": "#/$defs/Box" }
     },
@@ -164,12 +164,12 @@
     },
     "After": {
       "type": "array",
-      "description": "The post-conditions: each holds after the step returns `success`, or the outcome becomes `failure` (D-35).",
+      "description": "The post-conditions: each holds after the step returns `success`, or the outcome becomes `failure`.",
       "items": { "$ref": "#/$defs/Condition" }
     },
     "Arrow": {
       "type": ["string", "object"],
-      "description": "A box name or `stop`, short for `{ next: <name> }`; or an object with exactly one of `next` and `return`, and an optional `status` (D-26, D-43; F-139 Decision A1).",
+      "description": "A box name or `stop`, short for `{ next: <name> }`; or an object with exactly one of `next` and `return`, and an optional `status`.",
       "additionalProperties": false,
       "properties": {
         "next": { "type": "string" },
@@ -184,7 +184,7 @@
     },
     "Gate": {
       "type": "array",
-      "description": "A gate: each entry must give `true` (core.md, \"Conditions are CEL\").",
+      "description": "A gate: each entry must give `true`: each entry is a CEL condition.",
       "items": { "$ref": "#/$defs/GateEntry" }
     },
     "GateEntry": {

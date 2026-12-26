@@ -1,5 +1,5 @@
 /**
- * The one load of `next/config/load.js` (F-136 D8), on fixture backlogs and
+ * The one load of `next/config/load.js` on fixture backlogs and
  * fixture kinds of each layer order.
  */
 
@@ -111,7 +111,7 @@ test('an unknown top-level key in backlog.yaml is a fault that names backlog.yam
   ]);
 });
 
-test("signing_key (F-155 D4) in the operator's config.yaml loads, and a value that is no string is a fault", () => {
+test("signing_key in the operator's config.yaml loads, and a value that is no string is a fault", () => {
   const shop = 'color_scheme: mocha\nlanguage: en\nrepos: {}\n';
   const dirs = fixture({ 'backlog/backlog.yaml': shop, '.config/bl/config.yaml': 'signing_key: git\n' });
   assert.equal(load(dirs).scope(null).signing_key, 'git');
@@ -119,7 +119,7 @@ test("signing_key (F-155 D4) in the operator's config.yaml loads, and a value th
   assert.deepEqual(faultLines(bad), ['~/.config/bl/config.yaml: /signing_key: type: must be string']);
 });
 
-test('locale and surface (F-154 A4) come through scope(null), and a value that is no string is a fault', () => {
+test('locale and surface come through scope(null), and a value that is no string is a fault', () => {
   const shop = 'color_scheme: mocha\nlanguage: en\nrepos: {}\n';
   const dirs = fixture({ 'backlog/backlog.yaml': `${shop}locale: de_CH\nsurface: claude-code\n` });
   const scope = load(dirs).scope(null);
@@ -131,7 +131,7 @@ test('locale and surface (F-154 A4) come through scope(null), and a value that i
   ]);
 });
 
-test('history.keep_days (F-175 D4) comes through scope(null); 0 and an unknown key under history are faults', () => {
+test('history.keep_days comes through scope(null); 0 and an unknown key under history are faults', () => {
   const shop = 'color_scheme: mocha\nlanguage: en\nrepos: {}\n';
   const dirs = fixture({ 'backlog/backlog.yaml': `${shop}history: { keep_days: 14 }\n` });
   assert.deepEqual(load(dirs).scope(null).history, { keep_days: 14 });
@@ -143,7 +143,7 @@ test('history.keep_days (F-175 D4) comes through scope(null); 0 and an unknown k
   ]);
 });
 
-test('work_types and graphs (F-148 D1) come through scope(null)', () => {
+test('work_types and graphs come through scope(null)', () => {
   const dirs = fixture({
     'backlog/backlog.yaml': `color_scheme: mocha
 language: en
@@ -280,7 +280,7 @@ test('backlog.yaml without worktrees, or with a repo entry without path, deploya
   assert.deepEqual([top.worktrees, top.repos.utop.path], ['../worktrees', '../utop']);
 });
 
-test('a repo name that is not one path segment is a fault (F-143 D3)', () => {
+test('a repo name that is not one path segment is a fault', () => {
   const stages = `plugin_registry: { stages: ${JSON.stringify(BACKLOG_STAGES)} }\n`;
   const zone = `time_zone: ${TOP_LEVEL_KEYS.time_zone}\n`;
   const TOP = `color_scheme: mocha\nlanguage: en\n${zone}worktrees: ../worktrees\n${stages}`;
@@ -579,7 +579,7 @@ test('a none kind: a CEL string that does not compile, or types to string, is a 
   });
 });
 
-test('each refused plugin_registry or language is one fault with its file and path (F-140 D2)', () => {
+test('each refused plugin_registry or language is one fault with its file and path', () => {
   const TOP = 'color_scheme: mocha\nlanguage: en\n';
   const OLD = 'bl.';
   const additional = (at) => `${at}: additionalProperties: must NOT have additional properties`;
@@ -587,7 +587,7 @@ test('each refused plugin_registry or language is one fault with its file and pa
     `${additional(at)}: '${name}' is not a stage that bl calls.${close === '' ? '' : ` Did you mean ${close}?`}`;
   const rows = [
     // An unknown name under a reserved prefix, at the top level and in a repo entry, names the closest
-    // stages (D-79, F-145 S-1901). An old bl. name finds its new name by its command key (F-205 D1).
+    // stages. An old bl. name finds its new name by its command key.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { bl.precheckout: none } }\n`,
       [unknownStage('backlog.yaml: /plugin_registry/stages/bl.precheckout', 'bl.precheckout', "'repo.pre-checkout'")],
@@ -596,7 +596,7 @@ test('each refused plugin_registry or language is one fault with its file and pa
       `${TOP}repos: { utop: { plugin_registry: { stages: { bl.tests: none } } } }\n`,
       [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/bl.tests', 'bl.tests', "'repo.test'")],
     ],
-    // The old name itself; OLD keeps it out of the rename check `rg 'bl\.test\b' next` (S-2068).
+    // The old name itself; OLD keeps it out of the rename check `rg 'bl\.test\b' next`.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { ${OLD}test: none } }\n`,
       [unknownStage(`backlog.yaml: /plugin_registry/stages/${OLD}test`, `${OLD}test`, "'repo.test'")],
@@ -621,17 +621,17 @@ test('each refused plugin_registry or language is one fault with its file and pa
       `${TOP}repos: {}\nplugin_registry: { stages: { repo.deploy: none } }\n`,
       [unknownStage('backlog.yaml: /plugin_registry/stages/repo.deploy', 'repo.deploy', '')],
     ],
-    // A key under a reserved prefix is never a shared definition, even when it is an object (F-205 D1).
+    // A key under a reserved prefix is never a shared definition, even when it is an object.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { bl.x: { x: y } } }\n`,
       [unknownStage('backlog.yaml: /plugin_registry/stages/bl.x', 'bl.x', '')],
     ],
-    // A repo entry defines no backlog. stage (F-153 Decision A2).
+    // A repo entry defines no backlog. stage.
     [
       `${TOP}repos: { utop: { plugin_registry: { stages: { backlog.lint: none } } } }\n`,
       ['backlog.yaml: /repos/utop/plugin_registry/stages/backlog.lint: false schema: boolean schema is false'],
     ],
-    // An unknown backlog. name in a repo entry is one fault, the unknown name's (F-205 round 1).
+    // An unknown backlog. name in a repo entry is one fault, the unknown name's.
     [
       `${TOP}repos: { utop: { plugin_registry: { stages: { backlog.lnit: none } } } }\n`,
       [unknownStage('backlog.yaml: /repos/utop/plugin_registry/stages/backlog.lnit', 'backlog.lnit', "'backlog.lint'")],
@@ -641,7 +641,7 @@ test('each refused plugin_registry or language is one fault with its file and pa
       `${TOP}repos: {}\nplugin_registry: { stages: {}, hooks: {} }\n`,
       [additional('backlog.yaml: /plugin_registry/hooks')],
     ],
-    // A repo entry defines only stages, and no notify.<channel> (Decision A1; F-205 D2).
+    // A repo entry defines only stages, and no notify.<channel>.
     [
       `${TOP}repos: { utop: { plugin_registry: { steps: { tick: date } } } }\n`,
       [additional('backlog.yaml: /repos/utop/plugin_registry/steps')],
@@ -654,7 +654,7 @@ test('each refused plugin_registry or language is one fault with its file and pa
       `${TOP}repos: { utop: { plugin_registry: { stages: { notify.bell: x } } } }\n`,
       ['backlog.yaml: /repos/utop/plugin_registry/stages/notify.bell: false schema: boolean schema is false'],
     ],
-    // A channel is a command (F-205 D2).
+    // A channel is a command.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { notify.bell: { bell: x } } }\n`,
       ['backlog.yaml: /plugin_registry/stages/notify.bell: type: must be string'],
@@ -679,7 +679,7 @@ test('each refused plugin_registry or language is one fault with its file and pa
         "backlog.yaml: /plugin_registry/stages/repo.change/change.close: required: must have required property 'change.close'",
       ],
     ],
-    // repo.change is the group or none, and no other string or a list (F-205 D5).
+    // repo.change is the group or none, and no other string or a list.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { repo.change: gh } }\n`,
       ['backlog.yaml: /plugin_registry/stages/repo.change: pattern: must match pattern "^none$"'],
@@ -702,7 +702,7 @@ test('each refused plugin_registry or language is one fault with its file and pa
     }),
   ).scope(null);
   assert.equal(Object.keys(top.plugin_registry.steps.tag.exit_codes).length, 125);
-  // repo.change: none loads, at the top level and in a repo entry (F-205 Decision A4).
+  // repo.change: none loads, at the top level and in a repo entry.
   const none = load(
     fixture({
       'backlog/backlog.yaml': `${TOP}repos: { utop: { plugin_registry: { stages: { repo.change: none } } } }\nplugin_registry: { stages: { repo.change: none } }\n`,
@@ -712,7 +712,7 @@ test('each refused plugin_registry or language is one fault with its file and pa
   assert.equal(none.scope('utop').plugin_registry.stages['repo.change'], 'none');
 });
 
-test('time_zone (F-193 A5) is required and an IANA zone, and the operator config.yaml overrides it', () => {
+test('time_zone is required and an IANA zone, and the operator config.yaml overrides it', () => {
   const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ${WORKTREES}\nrepos: {}\n`;
   const stages = `plugin_registry: { stages: ${JSON.stringify(BACKLOG_STAGES)} }\n`;
   assert.deepEqual(faultLines(rawFixture(`${TOP}${stages}`)), [
@@ -753,7 +753,7 @@ test('time_zone rejects numeric offset identifiers in both configuration layers'
   }
 });
 
-test('backlog.format and backlog.lint are required at the top level, and refused in a repo entry (F-153 Decision A2)', () => {
+test('backlog.format and backlog.lint are required at the top level, and refused in a repo entry', () => {
   const TOP = `color_scheme: mocha\nlanguage: en\nworktrees: ${WORKTREES}\ntime_zone: ${TOP_LEVEL_KEYS.time_zone}\n`;
   const required = (at, key) => `backlog.yaml: ${at}/${key}: required: must have required property '${key}'`;
   const rows = [
@@ -773,7 +773,7 @@ test('backlog.format and backlog.lint are required at the top level, and refused
     ]),
   ];
   for (const [text, lines] of rows) assert.deepEqual(faultLines(rawFixture(text)), lines, text);
-  // Each stage is `none` or a command (steps.md, "Backlog Markdown", D-80).
+  // Each stage is `none` or a command.
   for (const stages of [
     BACKLOG_STAGES,
     { 'backlog.format': 'prettier --write {{path}}', 'backlog.lint': 'markdownlint {{path}}' },
@@ -802,7 +802,7 @@ test('withRequiredKeys_preserves_invalid_nested_shapes', () => {
   }
 });
 
-/** A top-level backlog.yaml with the shop predicate `readme_mentions` of steps.md, "Plugins". */
+/** A top-level backlog.yaml with the shop predicate `readme_mentions`. */
 const WITH_PREDICATE = (predicate) =>
   `color_scheme: mocha\nlanguage: en\nrepos: {}\nplugin_registry:\n  predicates:\n    readme_mentions: ${predicate}\n`;
 
@@ -925,7 +925,7 @@ test('with no partials directory, partial(name) is undefined', () => {
   assert.equal(load(fixture(SHOP_ONLY)).partial('p'), undefined);
 });
 
-// readPartial reads one partial outside a load, for the Bash guard hook (F-154 D7).
+// readPartial reads one partial outside a load, for the Bash guard hook.
 test("readPartial gives the operator's partial over the shop's, or undefined, as partial(name) does", () => {
   const dirs = fixture({
     ...SHOP_ONLY,
@@ -960,7 +960,7 @@ test('a partial with an unclosed section is a fault that names its file', () => 
   assert.deepEqual(faultLines(dirs), ['~/.config/bl/partials/broken.mustache: : mustache: Unclosed section "a" at 7']);
 });
 
-test('a prompt, a shop partial and an operator partial with a conflict marker line are faults with the first such line (F-226 D9)', () => {
+test('a prompt, a shop partial and an operator partial with a conflict marker line are faults with the first such line', () => {
   const dirs = fixture({
     ...SHOP_ONLY,
     'backlog/config/prompts/implement.md': 'one\n<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> theirs\n',
@@ -975,7 +975,7 @@ test('a prompt, a shop partial and an operator partial with a conflict marker li
   ]);
 });
 
-test('a conflict marker inside a line, a line of equals signs, or eight brackets is no fault (F-226 D9)', () => {
+test('a conflict marker inside a line, a line of equals signs, or eight brackets is no fault', () => {
   const text = 'Resolve each `<<<<<<< ` and `>>>>>>> ` block.\nHeading\n=======\n<<<<<<<< eight\n>>>>>>>x\n';
   const config = load(
     fixture({
@@ -1023,10 +1023,10 @@ test('a none kind with no file: the result is {}, and a required key names the s
   ]);
 });
 
-/** The shipped backlog and agents kinds (F-141 D2). */
+/** The shipped backlog and agents kinds. */
 const AGENT_KINDS = KINDS.filter((kind) => kind.name === 'backlog' || kind.name === 'agents');
 
-test("an operator agents.yaml layers a profile's args over the shop's, and adds a profile (F-141 D2)", () => {
+test("an operator agents.yaml layers a profile's args over the shop's, and adds a profile", () => {
   const config = load(
     fixture({
       ...SHOP_ONLY,
@@ -1044,7 +1044,7 @@ test("an operator agents.yaml layers a profile's args over the shop's, and adds 
   });
 });
 
-test("a profile's args hold no '--', because bl's own options and the prompt come after them (S-2138)", () => {
+test("a profile's args hold no '--', because bl's own options and the prompt come after them", () => {
   const faults = faultLines(
     fixture({ ...SHOP_ONLY, 'backlog/config/agents.yaml': "claude: { adapter: claude, args: ['-v', '--'] }\n" }),
     AGENT_KINDS,
@@ -1073,7 +1073,7 @@ test("an operator agents.yaml replaces a profile's interactive_tool_approval, re
   }
 });
 
-test('an operator permissions.yaml adds an entry with true and removes one with null (F-154 D3)', () => {
+test('an operator permissions.yaml adds an entry with true and removes one with null', () => {
   const config = load(
     fixture({
       ...SHOP_ONLY,
@@ -1089,7 +1089,7 @@ test('an operator permissions.yaml adds an entry with true and removes one with 
   });
 });
 
-test("prompt(name) gives a shop prompt's text, and undefined for an unknown name or an operator's file (F-141 D2)", () => {
+test("prompt(name) gives a shop prompt's text, and undefined for an unknown name or an operator's file", () => {
   const config = load(
     fixture({
       ...SHOP_ONLY,
@@ -1105,7 +1105,7 @@ test("prompt(name) gives a shop prompt's text, and undefined for an unknown name
   assert.equal(config.schema('refine.json'), undefined);
 });
 
-test('schema(name) gives the parsed schema and its validate, compiled at load (F-141 D2)', () => {
+test('schema(name) gives the parsed schema and its validate, compiled at load', () => {
   const { schema, validate } = load(fixture(SHOP_ONLY)).schema('implement.json') ?? assert.fail('no schema');
   assert.deepEqual(schema, JSON.parse(fixtureText('schemas/implement.json')));
   assert.ok(Object.isFrozen(schema.properties));
@@ -1115,7 +1115,7 @@ test('schema(name) gives the parsed schema and its validate, compiled at load (F
   assert.deepEqual(shown({ outcome: 'failure' }), ['/summary: required']);
 });
 
-test("the fixture backlog has each wait box session's prompt, with its gate section, and schema (F-156 D2)", () => {
+test("the fixture backlog has each wait box session's prompt, with its gate section, and schema", () => {
   const config = load(fixture(SHOP_ONLY));
   // The wait steps of the uTop flows, which the fixture's flow tests run: each prompt they name.
   const waits = Object.values(parse(utopText('config/flows/defined-steps.yaml')).defined_steps).filter(
@@ -1138,7 +1138,7 @@ test("the fixture backlog has each wait box session's prompt, with its gate sect
   assert.deepEqual(shown({}), ['/outcome: required']);
 });
 
-test('a schema that is not JSON, does not compile, or does not limit a required outcome is a fault that names its file (F-141 D2)', () => {
+test('a schema that is not JSON, does not compile, or does not limit a required outcome is a fault that names its file', () => {
   const at = (name, text) => ({ ...SHOP_ONLY, [`backlog/config/schemas/${name}`]: text });
   const outcome = (properties, required = ['outcome']) => JSON.stringify({ type: 'object', required, properties });
   const rows = [

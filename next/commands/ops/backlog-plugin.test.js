@@ -1,5 +1,5 @@
 /**
- * The backlog_plugin op (F-153 D5): `bl format` and `bl lint` run their stage once per Markdown
+ * The backlog_plugin op: `bl format` and `bl lint` run their stage once per Markdown
  * file of the named items and paths, give one record per file, and exit with the worst status.
  */
 import { test } from 'node:test';

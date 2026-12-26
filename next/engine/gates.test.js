@@ -1,4 +1,4 @@
-// The failing entries of status gates, step gates and post-conditions (F-139 D7, Decision A4), on a
+// The failing entries of status gates, step gates and post-conditions, on a
 // backlog with the uTop flow set, its items made through storeWrite.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -91,7 +91,7 @@ test('a dependency entry under the target status fails while its expression is f
     },
   });
   const before = snapshot(ctx);
-  // The store writes the entries in canonical order, sorted by item (F-148 D2).
+  // The store writes the entries in canonical order, sorted by item.
   assert.deepEqual(await statusGate(ctx, recordOf(ctx, 'S-1'), 'merged'), [
     { entry: { item: 'S-1', expression: 'status == "merged"' }, text: 'S-1: status == "merged"' },
     { entry: { item: 'S-2', expression: 'status == "done"' }, text: 'S-2: status == "done"' },
@@ -164,7 +164,7 @@ step_gates:
   test_unit: ['status == "test_unit"']
 `;
 
-test('stepGate checks the entry gates of the subflows that the flow enters, outermost first, then the node gate (Decision A4)', async () => {
+test('stepGate checks the entry gates of the subflows that the flow enters, outermost first, then the node gate', async () => {
   const ctx = engineBacklog({ 'entry-gates.yaml': ENTRY_GATES });
   await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', ...IDLE } }]);
   const node = ctx.flowSet.flows.story.nodes['deliver/self_check/test_unit'];

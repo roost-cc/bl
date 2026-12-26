@@ -1,15 +1,15 @@
 /**
  * timing.js — `bl timing`: when each selected item was created, started and closed, the data of the
- * flow metrics (F-174 Decision A6, D5; commands.md, the `timing` line).
+ * flow metrics.
  *
  * The op names no item type, attribute or status: the shop's `commands.yaml` line gives `--type`
- * and `--where`, and the item definition's status properties (D-64, D-769) say which statuses
+ * and `--where`, and the item definition's status properties say which statuses
  * count. It runs these steps:
  *
  * 1. Selection and timelines: `selectTimelines` with `--type`, `--under` and `--where`, as
- *    `burnup` (F-174 D4): closed items kept, no gates, each item's log and status timeline, so a
+ *    `burnup`: closed items kept, no gates, each item's log and status timeline, so a
  *    status that a flow sets between its `flow_start` and its `flow_end` counts from its commit.
- *    It runs on one commit view (`commitView`, S-2110), which step 2 reads too: the records and
+ *    It runs on one commit view (`commitView`), which step 2 reads too: the records and
  *    the history are of the commit that `HEAD` names, and the run holds the backlog lock only
  *    while `git rev-parse` reads it.
  * 2. Times: each item's record plus three fields, each a UTC ISO 8601 time or `null`:
@@ -19,7 +19,7 @@
  *    `statusHas` reads each property, over the record with its `status` replaced by the entry's.
  *    `closed` replaces the record's boolean of that name, so a `--where` reads the boolean.
  *
- * Records are in selection order. The shop's views aggregate them (Decision A3).
+ * Records are in selection order. The shop's views aggregate them.
  */
 
 import { statusHas } from '../../engine/conditions.js';
@@ -30,7 +30,7 @@ import { recordSchemaWith, selectTimelines, SELECTION_ARGS } from '../select.js'
 /** A UTC ISO 8601 time, or null. */
 const TIME = { type: ['string', 'null'] };
 
-/** The `list` record with `created`, `started` and `closed` (D5). */
+/** The `list` record with `created`, `started` and `closed`. */
 const SCHEMA = recordSchemaWith(
   'timing-record.schema.json',
   {

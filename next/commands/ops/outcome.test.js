@@ -97,7 +97,7 @@ test('bl-next outcome with no note writes an entry with no note', async () => {
   assert.deepEqual(entry, { event: 'outcome', box: 'wait_implement', outcome: 'failure', by: 'operator' });
 });
 
-test('bl-next outcome starts bl-push, which pushes its commit with neither the backlog lock nor the main sync lock held (F-227 L3)', async () => {
+test('bl-next outcome starts bl-push, which pushes its commit with neither the backlog lock nor the main sync lock held', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'in_progress', run: 'waiting: wait_implement' });
   const { origin } = withOrigin(ctx.backlogDir);
@@ -130,7 +130,7 @@ for (const [run, state] of [
   });
 }
 
-test("bl-next outcome on a closed item that waits at a box refuses with closedRefusal's message and no commit (D-768)", async () => {
+test("bl-next outcome on a closed item that waits at a box refuses with closedRefusal's message and no commit", async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'done', run: 'waiting: wait_implement' });
   const base = head(ctx);

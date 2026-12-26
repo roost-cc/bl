@@ -1,5 +1,5 @@
 /**
- * The backlog's pull and push (F-153 D2, Decisions A1 and A5): a bare origin
+ * The backlog's pull and push: a bare origin
  * and two clones of it, Alice's and Bob's. Carried from
  * `test/unit/backlog-commit-pull-recovery.test.js`,
  * `backlog-commit-push-retry.test.js` and `backlog-commit-index-state-*.test.js`,
@@ -288,7 +288,7 @@ test('a pull that finds nothing new on origin/main takes neither lock, and gives
   }
 });
 
-test("a pull that counts while another process's rebase has HEAD detached gives current only once main holds origin/main, in a pull and in the retry of a push (F-227 D2)", async () => {
+test("a pull that counts while another process's rebase has HEAD detached gives current only once main holds origin/main, in a pull and in the retry of a push", async () => {
   for (const how of ['pullBacklog', 'pushBacklog']) {
     const { alice, bob } = clones({ [STORY]: 'a\n' });
     commits(alice, { 'alice.md': 'alice\n' });
@@ -407,7 +407,7 @@ test('a push that origin refused because it moved rebases onto it and pushes aga
   assert.equal(readFileSync(join(alice, 'scratch.md'), 'utf8'), 'operator, uncommitted\n');
 });
 
-test('pushIfAhead waits for the push lock that another process holds, then pushes (F-227 A1)', async () => {
+test('pushIfAhead waits for the push lock that another process holds, then pushes', async () => {
   const { origin, alice } = clones({ [STORY]: 'a\n' });
   const before = git(origin, 'rev-parse', 'main');
   commits(alice, { [STORY]: 'alice\n' });
@@ -422,7 +422,7 @@ test('pushIfAhead waits for the push lock that another process holds, then pushe
   assert.match(chunks.join(''), /Waiting for lock \(.*push\.lock\) held by pid \d+/);
 });
 
-test('a push that waited for the push lock counts under it, and runs no git push when the push before it carried its commits (F-227 A1)', async () => {
+test('a push that waited for the push lock counts under it, and runs no git push when the push before it carried its commits', async () => {
   const { tmp, origin, alice } = clones({ [STORY]: 'a\n' });
   commits(alice, { [STORY]: 'alice\n' });
   const lock = join(alice, PUSH_LOCK_FILE);
@@ -453,7 +453,7 @@ test('a push that waited for the push lock counts under it, and runs no git push
   assert.doesNotMatch(chunks.join(''), /not pushed/);
 });
 
-test('a wait for the push lock that passes LOCK_WAIT_MS is a failed push: one warning, and the commit stays for the next push (F-227 D4)', async (t) => {
+test('a wait for the push lock that passes LOCK_WAIT_MS is a failed push: one warning, and the commit stays for the next push', async (t) => {
   const { origin, alice } = clones({ [STORY]: 'a\n' });
   const before = git(origin, 'rev-parse', 'main');
   commits(alice, { [STORY]: 'alice\n' });
@@ -484,7 +484,7 @@ test('a wait for the push lock that passes LOCK_WAIT_MS is a failed push: one wa
   assert.equal(git(alice, 'log', '-1', '--format=%s', 'main'), 'alice', 'the commit stays');
 });
 
-test('a bl-push that cannot start gives the warning of a failed push, and startPush does not throw (F-227 D4)', async (t) => {
+test('a bl-push that cannot start gives the warning of a failed push, and startPush does not throw', async (t) => {
   const { tmp, origin, alice } = clones({ [STORY]: 'a\n' });
   const before = git(origin, 'rev-parse', 'main');
   commits(alice, { [STORY]: 'alice\n' });
@@ -502,7 +502,7 @@ test('a bl-push that cannot start gives the warning of a failed push, and startP
   assert.equal(git(alice, 'log', '-1', '--format=%s', 'main'), 'alice', 'the commit stays');
 });
 
-test('bl-push processes of one clone push one at a time: commits made while a push runs reach origin in the next push, with none refused (F-227 A1)', async () => {
+test('bl-push processes of one clone push one at a time: commits made while a push runs reach origin in the next push, with none refused', async () => {
   const { tmp, origin, alice } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
   // origin's pre-receive hook logs the start and the end of each push, 300 ms apart.
   const log = join(tmp, 'pushes');
@@ -533,7 +533,7 @@ test('bl-push processes of one clone push one at a time: commits made while a pu
   assert.equal(git(origin, 'log', '-1', '--format=%s'), 'three');
 });
 
-test('the push lock lasts as long as git push runs, on the first push and on the retry, also after bl-push is killed (F-227 A1)', async () => {
+test('the push lock lasts as long as git push runs, on the first push and on the retry, also after bl-push is killed', async () => {
   for (const retry of [false, true]) {
     const how = retry ? 'the retry' : 'the first push';
     const { origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
@@ -554,7 +554,7 @@ test('the push lock lasts as long as git push runs, on the first push and on the
   }
 });
 
-test("the rebase of a push's retry keeps the push lock, the backlog lock and the main sync lock while git runs, also after bl-push is killed (F-227 A1)", async () => {
+test("the rebase of a push's retry keeps the push lock, the backlog lock and the main sync lock while git runs, also after bl-push is killed", async () => {
   const { tmp, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
   pushes(bob, { 'other.md': 'bob\n' });
   commits(alice, { [STORY]: 'alice\n' });
@@ -583,7 +583,7 @@ test("the rebase of a push's retry keeps the push lock, the backlog lock and the
   assert.equal(git(alice, 'log', '-1', '--format=%s'), 'alice');
 });
 
-test('bl-push rebases onto an origin that moved and pushes again (F-227 L3)', async () => {
+test('bl-push rebases onto an origin that moved and pushes again', async () => {
   const { origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
   pushes(bob, { 'other.md': 'bob\n' });
   commits(alice, { [STORY]: 'alice\n' });
@@ -626,7 +626,7 @@ test('push_retry_after_concurrent_pull_retries_current', async () => {
   }
 });
 
-test('through pushIfAhead, each push and the fetch of the retry hold only the push lock, and the rebase holds all three locks (F-227 A1, L2)', async () => {
+test('through pushIfAhead, each push and the fetch of the retry hold only the push lock, and the rebase holds all three locks', async () => {
   const { tmp, origin, alice, bob } = clones({ [STORY]: 'a\n', 'other.md': 'o\n' });
   const seen = join(tmp, 'lock-seen');
   // The backlog lock, the main sync lock and the push lock, each probed from a process of its own.
@@ -868,7 +868,7 @@ test('pushIfAhead pushes a main that is ahead, gives null when it is not, and wa
   assert.deepEqual(await pushIfAhead(lone), { pushed: false, skipped: true });
 });
 
-test('a clone that has not fetched origin/main yet pushes its main, to an origin with commits and to an empty one (F-227 L3)', async () => {
+test('a clone that has not fetched origin/main yet pushes its main, to an origin with commits and to an empty one', async () => {
   for (const empty of [false, true]) {
     const how = empty ? 'an empty origin' : 'an origin with commits';
     const { tmp, origin, alice } = clones({ [STORY]: 'a\n' });

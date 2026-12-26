@@ -1,8 +1,9 @@
-// The uTop merge_unit subflow end to end (F-183, "The flow test", Decision A1): the runner runs the
+// The uTop merge_unit subflow end to end: the runner runs the
 // fixture flow set's `merge` entry with the real steps (join, conflict_free(), test, agent, merge,
 // release, cleanup), the `replay` agent and repos with a bare `origin` (`prepareBacklog`). The fakes of
 // `UTOP_STEPS` are left only for steps that `next/` does not have yet (run_children). It is in
-// engine/ because only engine/ may import the runner (the layer rule, F-135 D3).
+// engine/ because only engine/ may import the runner (the layer rule that
+// `next/test/layers.test.js` checks).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'fs';
@@ -86,7 +87,7 @@ test('a feature whose join conflicts is resolved, tested, reviewed, merged on th
   // The story is the feature's: the feature takes the repos of its stories.
   await setGraph(b.ctx, 'containment', { [b.id]: { unit: F } });
   // close_stories is a fake here, so the story is closed before the run: a feature with an open
-  // story does not close (D-624).
+  // story does not close.
   await b
     .itemOf(b.id)
     .commit('done', (/** @type {any} */ w) =>
@@ -173,7 +174,7 @@ test('a loose story merges clean with no tag and no release manifest, and its tr
   assertCleaned(b, b.id);
 });
 
-test("in a merge, the steps' own commands name their box, and bl's backlog commits and scope stops name none (F-225 Decision A2)", async () => {
+test("in a merge, the steps' own commands name their box, and bl's backlog commits and scope stops name none", async () => {
   const b = await prepareBacklog({ stages: stages(), deployable: ['web'], sections: [DEFERRED] });
   const { worktree_path: wt } = await readyForMerge(b, b.id);
   commitFile(wt, 'b', 'b\n', 'branch work');

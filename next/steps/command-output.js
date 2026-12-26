@@ -1,9 +1,9 @@
 /**
- * command-output.js — the evidence of a failed command in `change.md`
- * (F-143 D5; history.md, "Evidence goes in `change.md` as a summary").
+ * command-output.js — the evidence of a failed command in `change.md`, as a
+ * summary.
  *
  * `tail` and the body of `outputParts` are carried from `src/command-output.js`, and the
- * fence helpers `fenced` and `codeSpan` from `src/escalation.js` (D-489).
+ * fence helpers `fenced` and `codeSpan` from `src/escalation.js`.
  * `failureSummary` is the one writer of a failed command's block: the `test`
  * step's failing test command and the `open_pr` step's refusing pre-push hook
  * call it. The full output is not in the block: it stays on `bl`'s stderr and

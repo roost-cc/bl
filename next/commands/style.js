@@ -1,11 +1,10 @@
 /**
- * style.js — the color scheme, row and cell styles, and match highlighting
- * (F-138 D8; views.md D-468 to D-474).
+ * style.js — the color scheme, row and cell styles, and match highlighting.
  *
  * A color scheme maps a style name to `util.styleText` formats. `util.styleText`
  * decides from the stream and the environment (`NO_COLOR`, `FORCE_COLOR`)
- * whether color is on (D-474): `bl` has no color check of its own, and with
- * color off each function here gives the text plain.
+ * whether color is on: `bl` has no color check of its own, and with color
+ * off each function here gives the text plain.
  */
 
 import { styleText } from 'util';
@@ -13,11 +12,11 @@ import { pointerToken } from '../config/files.js';
 
 /** @typedef {Readonly<Record<string, readonly string[]>>} ColorScheme */
 
-/** The style that marks each match of an op's search pattern (D-469). */
+/** The style that marks each match of an op's search pattern. */
 const MATCH = 'match';
 
 /**
- * The color scheme that the top-level `color_scheme` names (D-473), from
+ * The color scheme that the top-level `color_scheme` names, from
  * `config/color-schemes/<name>.yaml` and the operator's file of that name.
  * @param {import('../config/load.js').Configuration} config
  * @returns {{ name: string, file: string, scheme: ColorScheme|undefined }}
@@ -31,7 +30,7 @@ export function colorScheme(config) {
 
 /**
  * The formats of the style `name`: none when the scheme does not hold it, or
- * when `name` is not a string (a `style` expression that failed, D-468).
+ * when `name` is not a string (a `style` expression that failed).
  * @param {ColorScheme} scheme
  * @param {unknown} name
  * @returns {readonly string[]}
@@ -56,7 +55,7 @@ export function styleCell(text, cellFormats, rowFormats, stream) {
 }
 
 /**
- * The parts `spans` of `text` in the scheme's `match` style (D-469): each
+ * The parts `spans` of `text` in the scheme's `match` style: each
  * span `[start, end)`, in order and apart, the part of a match of the op's
  * search pattern (`matchSpans` in `table.js`).
  * @param {string} text

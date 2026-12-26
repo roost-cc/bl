@@ -1,6 +1,6 @@
 /**
  * force.js — `bl force <id> <path> <value> [<note>]`: one value of the item's
- * `state.json` set by hand (F-152 D7; graphs.md, "`bl force`", D-613). It is
+ * `state.json` set by hand. It is
  * the one way to change a status, a run state or a counter outside a flow.
  *
  * `<path>` is a JSON Pointer (RFC 6901). `<value>` is read as one YAML 1.2
@@ -12,16 +12,16 @@
  * `state.json` against the state schema (`checkState`), and writes nothing
  * when the check fails. Then it writes the state and `{ at, event: 'force',
  * path, from, to, status, by: 'operator', note }`, and gives that entry as
- * its record (D-462). `from` is absent when the path did not exist. The log
+ * its record. `from` is absent when the path did not exist. The log
  * entry schema requires `note`: with no `<note>`, it is empty. The store
  * write's check (`checkItem`) refuses a status that the item definition does
- * not give, for a type with a flow and for one without (F-191 D3).
+ * not give, for a type with a flow and for one without.
  *
  * It refuses while the stored run state is `active: <box>` and a process
  * holds the item lock (`itemHolder`): a step runs, and its next commit would
  * replace the change. A suspended process (`gated`, `gated before`, `waiting`)
  * holds the lock too, and the op changes its item: the process reads the
- * change at its next wake (`runner.js`, F-152 D3).
+ * change at its next wake (`runner.js`).
  */
 
 import jsonPatch from 'fast-json-patch';

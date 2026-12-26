@@ -1,11 +1,10 @@
 /**
- * worktree.js — the git primitives of worktrees (F-135 D4, "Worktrees: the
- * git primitives only").
+ * worktree.js — the git primitives of worktrees.
  *
  * Carried from `src/story.js` (`listWorktrees`, `worktreeChanges`,
  * `findExistingWorktree`) and `src/session.js` (`prepareWorktreeOnce`).
  * `ensureWorktree` and `newWorktreeGuards` stay out: they mix git work with
- * the policy of the `prepare` step (F-143). These four call only git and the
+ * the policy of the `prepare` step. These four call only git and the
  * prepare lock.
  */
 
@@ -78,20 +77,18 @@ export function findExistingWorktree(repoPath, branchName) {
 }
 
 /**
- * Run `fn` (making a worktree and running its bootstrap and `workon` plugins)
- * as the only preparer of `branchName`'s worktree in `repoPath` (S-862): a
+ * Run `fn` (making a worktree and running its checkout stages, as the `prepare`
+ * step does) as the only preparer of `branchName`'s worktree in `repoPath`: a
  * concurrent `bl run` or `bl implement` waits here, then finds the worktree
- * made and its `workon` debt paid, or still owed if this one failed. The lock
+ * made, or finds what this one left if it failed. The lock
  * sits in the repo's common git dir, since the worktree may not exist yet. It
- * is a kernel lock (`kernel-lock.js`, F-104): a preparer that ends holding it
- * leaves no lock, and its file stays (D3).
+ * is a kernel lock (`kernel-lock.js`): a preparer that ends holding it
+ * leaves no lock, and its file stays.
  *
- * The wait goes through `awaitLock` (`lock-wait.js`, F-105 W1) with no
- * deadline (F-105 A3): the lock is held while bootstrap and `workon` plugins
- * run. Ctrl+C during the wait ends `bl` at once. `fn` is async and awaited
- * (F-105 W4): `ensureWorktree` in it waits for the main-sync lock, so the
- * lock order is prepare, then main-sync. Because `fn` awaits, the take is not
- * re-entrant (`tryLockOnce`): another task of this process waits too.
+ * The wait goes through `awaitLock` (`lock-wait.js`) with no deadline: the
+ * lock is held while the checkout stages run. Ctrl+C during the wait ends
+ * `bl` at once. `fn` is async and awaited, so the take is not re-entrant
+ * (`tryLockOnce`): another task of this process waits too.
  *
  * @template T
  * @param {string} repoPath

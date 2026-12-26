@@ -1,5 +1,5 @@
 /**
- * The flow op (F-171 D3, Decision A3): `bl-next flow story --json` and `bl-next flow` on the uTop
+ * The flow op: `bl-next flow story --json` and `bl-next flow` on the uTop
  * flow set, the unknown-type error, and a fixture `flow-chart` line whose `records_template` view
  * draws a Mermaid flowchart.
  */

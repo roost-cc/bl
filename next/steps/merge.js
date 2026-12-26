@@ -1,6 +1,5 @@
 /**
- * merge.js — the `merge` step (F-183, "`merge`", Decision A2; children.md,
- * "Merging a work unit", D-60).
+ * merge.js — the `merge` step.
  *
  * It takes no `with:`. The flow is the proof of the test: `test_merge`
  * success goes straight to `merge`, so the branch tip T is the tested tip.
@@ -21,7 +20,7 @@
  *    commits `merged[repo] = M` in the item's `state.json` at once
  *    (`commitState`), for `release`, and adds M to the invocation's commits.
  *    When git refuses it, the step reads the base on `origin`, fetches it, and
- *    looks at every commit after B on it (Decision A8). A commit whose parents
+ *    looks at every commit after B on it. A commit whose parents
  *    are B and T and whose tree is T's tree is this unit's merge commit, pushed
  *    by an earlier run whose `merged` commit failed, or taken by `origin` while
  *    git reported a failure, even when other commits came after it: the step
@@ -30,8 +29,8 @@
  *    commit, a tip other than B means that the base moved, and gives
  *    `failure`.
  *
- * Each repo that the step pushes or skips gives a progress message (F-225
- * D12): `<repo>: pushed <sha> to <base>` after its `merged` commit, or
+ * Each repo that the step pushes or skips gives a progress message:
+ * `<repo>: pushed <sha> to <base>` after its `merged` commit, or
  * `<repo>: nothing to merge`.
  *
  * - `success`: every repo was pushed or skipped.
@@ -92,7 +91,7 @@ export const merge = Object.freeze({
         }
         // A merge of B and T with T's tree is this unit's own push: an earlier run's whose `merged` commit failed,
         // or this one's when git reported a push failed that `origin` took. Later commits can sit on top of it, so
-        // the step fetches the base and looks at every commit after B (Decision A8). The search ends at what the
+        // the step fetches the base and looks at every commit after B. The search ends at what the
         // fetch got, not at the `ls-remote` tip, which can be rewritten before the fetch. The fetch writes it to
         // `FETCHED`, a ref of this worktree alone: any other fetch in the worktree replaces `FETCH_HEAD`.
         if (remote) gitIn(repo, cwd, ['fetch', 'origin', `+refs/heads/${base}:${FETCHED}`]);

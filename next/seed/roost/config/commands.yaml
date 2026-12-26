@@ -1,16 +1,15 @@
-# The seed's commands (commands.md, "Command-line tools", D-421 to D-460). bl has no built-in
-# commands: every `bl <name>` is a line here. `op:` runs an operation in bl's code, `entry:` runs
-# the flow entry of that name in the item's flow. `args:` go before the caller's own arguments,
-# as a git alias does (D-434). An operation declares its arguments in bl's code; an entry declares
-# them under `args:` in its flow file. `bl --help` and completion read both (D-424).
+# The seed's commands. bl has no built-in commands: every `bl <name>` is a line here. `op:` runs
+# an operation in bl's code, `entry:` runs the flow entry of that name in the item's flow. `args:`
+# go before the caller's own arguments, as a git alias does. An operation declares its arguments
+# in bl's code; an entry declares them under `args:` in its flow file. `bl --help` and completion
+# read both.
 # `title:` names the terminal tab while the command runs: `{{status}}` is the command's name and
 # then how it ended, and each other `{{name}}` is an argument of the command. A line without it
-# leaves the tab as it is (S-2202).
+# leaves the tab as it is.
 #
-# bl-init and bl-validate are separate programs; this file MUST NOT define `validate` (D-421).
+# bl-init and bl-validate are separate programs; this file MUST NOT define `validate`.
 
 # ---- flow entries: run is the whole path; implement, review, fix and merge each do one step ----
-# (D-428 to D-431)
 refine: { entry: refine, help: "Write or improve an item's spec with an agent", title: &item-title '{{status}} {{id}}' }
 approve: { entry: approve, help: Approve a refined feature, title: *item-title }
 run: { entry: run, help: Take a unit or task down its whole path, title: *item-title }
@@ -23,7 +22,7 @@ supersede: { entry: supersede, help: Supersede an item and its open children, ti
 start: { entry: start, help: Make a branch and a worktree for a draft story and stop, title: *item-title }
 deliver: { entry: deliver, help: 'Test, review and deliver a story you worked on', title: *item-title }
 
-# ---- reading: one `list` operation, with a view per command (D-433 to D-449) ----
+# ---- reading: one `list` operation, with a view per command ----
 list: { op: list, help: List items }
 state: { op: list, args: [--id], help: "Show an item's status and run state" }
 view: { op: list, args: [--id], help: "Show an item's page" }
@@ -58,7 +57,7 @@ history: { op: history, help: "Show an item's history" }
 timing: { op: timing, help: 'Show when each item was created, started and closed' }
 report: { op: report, help: Write the report page and print its path }
 
-# ---- the report page's figures (F-174, Decision A8; config/partials/report.mustache) ----
+# ---- the report page's figures (config/partials/report.mustache) ----
 # Each line's view in config/views.yaml draws it: a Vega-Lite chart or a table.
 burnup-chart: { op: burnup, args: *story-points, help: Chart the scope and done points per day }
 cfd: { op: burnup, args: *story-points, help: Chart the points per status per day }
@@ -102,7 +101,7 @@ retro: { op: session, args: [retro.md, Start the retrospective.], help: Hold a r
 allow: { op: allow, help: Turn denied agent tool calls into allowed patterns }
 gc: { op: gc, help: Remove what closed items left behind }
 
-# ---- other programs (shell: sh -c in the backlog root, the caller's arguments as "$@", D-456) ----
+# ---- other programs (shell: sh -c in the backlog root, the caller's arguments as "$@") ----
 top:
   op: shell
   args: ['echo "bl top is coming soon. Until then: bl inbox, bl list, bl state."']

@@ -1,9 +1,9 @@
 /**
- * `bl-complete` (F-171 D4, Decision A1): the walk over the declarations on the uTop flow set
- * with fixture `commands.yaml` lines, the output form, and `next/bin/bl-complete` run as a
- * process from a subdirectory of a backlog and on a configuration that does not load. Also
- * `bl-complete --shell <shell>` (S-2178): the script it prints with no backlog, its usage
- * errors, and the files of `next/` that the call loads.
+ * `bl-complete`: the walk over the declarations on the uTop flow set with fixture
+ * `commands.yaml` lines, the output form, and `next/bin/bl-complete` run as a process from a
+ * subdirectory of a backlog and on a configuration that does not load. Also
+ * `bl-complete --shell <shell>`: the script it prints with no backlog, its usage errors, and
+ * the files of `next/` that the call loads.
  */
 
 import { test } from 'node:test';
@@ -92,7 +92,7 @@ test('bl-complete gives the options that start with the current word, each given
 
 test("bl-complete gives every item id, closed items too, at an argument with complete: 'item', each with its title", async () => {
   const ctx = await backlog();
-  // The line `state` puts --id before the typed words (D4 step 2).
+  // The line `state` puts --id before the typed words.
   assert.deepEqual(candidates(['state'], 'S-', ctx), [
     { word: 'S-1', description: 'story 1' },
     { word: 'S-2', description: 'story 2' },
@@ -104,7 +104,7 @@ test("bl-complete gives every item id, closed items too, at an argument with com
   assert.deepEqual(wordsAt(ctx, ['run', 'S-1', '']), []);
 });
 
-test("bl-complete gives the variable names of a selected record at an argument with complete: 'variable' (S-2193)", async () => {
+test("bl-complete gives the variable names of a selected record at an argument with complete: 'variable'", async () => {
   const lines = 'timing: { op: timing, help: the timing }\nburnup: { op: burnup, help: the burnup }\n';
   const ctx = { ...utopBacklog({ commands: COMMANDS + lines }), ops: OPS };
   const fields = Object.keys(RECORD_SCHEMA.$defs.Record.properties);
@@ -147,7 +147,7 @@ test('bl-complete gives the choices of a positional, the actions of an op, and n
   assert.deepEqual(wordsAt(ctx, ['list', '']), []);
 });
 
-test("bl-complete reads the op as its configured gives it: the item types as actions, and an action's options (F-190 D2)", () => {
+test("bl-complete reads the op as its configured gives it: the item types as actions, and an action's options", () => {
   const ctx = { ...utopBacklog({ commands: 'make: { op: perType, help: make an item }\n' }), ops: { ...OPS, perType } };
   const types = wordsAt(ctx, ['make', '']);
   assert.ok(types.includes('story') && types.includes('feature'), types.join(' '));
@@ -162,7 +162,7 @@ test("bl-complete gives item ids at rank's and next's id arguments, and counts -
   await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   const withOps = { ...ctx, ops: OPS };
   assert.deepEqual(wordsAt(withOps, ['rank', '']), ['S-1']);
-  assert.deepEqual(wordsAt(withOps, ['rank', 'S-1', '']), ['S-1'], 'rank takes several ids (S-2126)');
+  assert.deepEqual(wordsAt(withOps, ['rank', 'S-1', '']), ['S-1'], 'rank takes several ids');
   assert.deepEqual(wordsAt(withOps, ['rank', 'S-1', '--before', '']), ['S-1']);
   assert.deepEqual(wordsAt(withOps, ['rank', 'S-1', '--after=S-1', '']), []);
   assert.deepEqual(wordsAt(withOps, ['next', '--after', 'S']), ['S-1']);
@@ -226,7 +226,7 @@ test("candidateLine writes a word alone, or with --describe in zsh's _describe f
   assert.equal(candidateLine({ word: 'success', description: '' }, true), 'success');
 });
 
-test("bl-complete offers no candidate after a shell command's name: its words go to the program (F-206 D4)", () => {
+test("bl-complete offers no candidate after a shell command's name: its words go to the program", () => {
   const top = `top: { op: shell, args: ['echo "$0" "$@"'], help: show the top }\n`;
   const ctx = { ...utopBacklog({ commands: top }), ops: OPS };
   for (const line of [
@@ -366,7 +366,7 @@ registerHooks({
   }
 });
 
-test("bl-complete takes each item's title through the parse cache: it keeps the outline of each document that it parsed, and does not parse a document whose row the cache holds (S-2172)", async () => {
+test("bl-complete takes each item's title through the parse cache: it keeps the outline of each document that it parsed, and does not parse a document whose row the cache holds", async () => {
   const ctx = await backlog();
   const titles = () => candidates(['state'], 'S-', ctx).map(({ description }) => description);
   assert.deepEqual(titles(), ['story 1', 'story 2']);

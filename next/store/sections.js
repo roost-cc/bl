@@ -1,7 +1,6 @@
 /**
- * sections.js — the section writes of an item document (F-137 D5; items.md
- * "Operations"): `set`, `append`, `reset`, `check` and `uncheck`, and
- * `checkboxText` (F-142 D1).
+ * sections.js — the section writes of an item document: `set`, `append`,
+ * `reset`, `check` and `uncheck`, and `checkboxText`.
  *
  * Each write is a function from the document's text to its new text, on the
  * ranges of `parseDocument`. It replaces only the section's content range, so
@@ -71,8 +70,8 @@ function locate(text, definition, name) {
 }
 
 /**
- * The text with the section's content range replaced by `content` in D5's
- * layout: one blank line after the heading, the content with one trailing
+ * The text with the section's content range replaced by `content` in the
+ * store's layout: one blank line after the heading, the content with one trailing
  * newline, and one blank line before the next heading. The last section ends
  * with one newline.
  *
@@ -182,7 +181,7 @@ export function check(text, definition, name, n) {
  * Set the text of the Nth checkbox of a section (from 1): the source text of
  * its first paragraph after the mark and its spaces (`Checkbox.text`) becomes
  * `content`. The mark, the spaces and every other character stay as they were.
- * Triage records there what it did with a Deferred bullet (F-142 D4). With
+ * Triage records there what it did with a Deferred bullet. With
  * `was`, a box that is ticked, or whose text is not `was`, is an error: the
  * section changed after the caller read the box.
  *

@@ -1,8 +1,8 @@
-// The uTop task flow end to end with the real run_task_list, notify and wait steps (F-144 D3,
-// Acceptance; tasks.md, "Running it: `bl run T-<n>`"): a task whose unit is merged runs its
-// items, a failed item waits at wait_run_task until `bl outcome`, `bl close` ends a waiting
-// task after `bl stop`, and the run entry refuses the three cases of D-718. The items run real `sh` children
-// and report to files in a temporary directory.
+// The uTop task flow end to end with the real run_task_list, notify and wait steps: a task whose
+// unit is merged runs its items, a failed item waits at wait_run_task until `bl outcome`, `bl close`
+// ends a waiting task after `bl stop`, and the run entry refuses an operator task, a done task and
+// a task whose work unit is not merged. The items run real `sh` children and report to files in
+// a temporary directory.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
@@ -31,7 +31,7 @@ import { runFlow } from './runner.js';
 /** The uTop test catalogue with the real code steps, `run_task_list`, `notify` and `wait` among them. */
 const CATALOGUE = Object.freeze({ ...UTOP_STEPS, ...STEPS });
 
-/** The task definition of the seed (F-145): an owner, and the sections of a task. */
+/** The task definition of the seed: an owner, and the sections of a task. */
 const TASK = [
   'dir: tasks',
   itemStatusLines('task').trimEnd(),
@@ -47,8 +47,8 @@ const TASK = [
 ].join('\n');
 
 /**
- * The fixture's `backlog.yaml` with task a work type, as in the default configuration (items.md,
- * "Work types and work units"), so a task's `unit` is the work unit that contains it.
+ * The fixture's `backlog.yaml` with task a work type, as in the default configuration, so a
+ * task's `unit` is the work unit that contains it.
  */
 const WORK_TASKS = stringify({ ...parse(BACKLOG_YAML), work_types: ['feature', 'story', 'task'] });
 
@@ -173,7 +173,7 @@ test('task_flow_waiting_flow_end_keeps_failed_item_note', async () => {
 
 test('task_flow_closes_while_run_is_suspended: bl close refuses while bl run waits at wait_run_task and names bl stop; after bl stop, bl close sets done and its flow_start has replaced: waiting: wait_run_task', async (t) => {
   const { ctx, id, out } = await taskBacklog({});
-  // `bl run` waits in a process of its own, which holds the item lock (F-144 Decision A4).
+  // `bl run` waits in a process of its own, which holds the item lock.
   const run = startFlowChild(t, ctx.backlogDir, id, 'run', ['wake']);
   await waiting(ctx, id);
   assert.equal(itemHolder(ctx.backlogDir, id), run.child.pid);

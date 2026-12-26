@@ -1,10 +1,10 @@
-// A feature's stories end to end (F-184 D6, Decisions A1, A2 and A5): the runner runs the fixture
-// flow set's `run` entry of a feature with three stories. Its `deliver_stories` box runs the real
-// `run_children`, which starts each story in a `bl-child` process (`bl-child-utop-steps.js`). Each
-// story runs its `run` entry with the real prepare, agent (on `replay`), test, join, fast_forward
-// and cleanup, on repos with a bare `origin` (`prepareBacklog`). The feature's own `deliver` then
-// runs its review boxes on `replay` and the fake `open_pr`. It is in engine/ because only engine/
-// may import the runner (the layer rule, F-135 D3).
+// A feature's stories end to end: the runner runs the fixture flow set's `run` entry of a feature
+// with three stories. Its `deliver_stories` box runs the real `run_children`, which starts each
+// story in a `bl-child` process (`bl-child-utop-steps.js`). Each story runs its `run` entry with
+// the real prepare, agent (on `replay`), test, join, fast_forward and cleanup, on repos with a bare
+// `origin` (`prepareBacklog`). The feature's own `deliver` then runs its review boxes on `replay`
+// and the fake `open_pr`. It is in engine/ because only engine/ may import the runner (the layer
+// rule).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dirname, join } from 'path';
@@ -114,7 +114,7 @@ test(
         [{ entry: 'run', by: F }],
         id,
       );
-      // After join_child the story sets implemented and runs cleanup (Decision A5).
+      // After join_child the story sets implemented and runs cleanup.
       assert.deepEqual(boxes(b.ctx, id).slice(-2), [
         'deliver_child/join_child/fast_forward success',
         'deliver_child/cleanup success',

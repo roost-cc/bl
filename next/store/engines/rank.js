@@ -1,7 +1,7 @@
 /**
- * rank.js — the rank engine (graphs.md, "Rank"; F-148 D2, D3, D5, Decision
- * A3): the schema, the empty value, the canonical form, the rules and the
- * merge of its file, a list of item ids, the first most wanted.
+ * rank.js — the rank engine: the schema, the empty value, the canonical form,
+ * the rules and the merge of its file, a list of item ids, the first most
+ * wanted.
  */
 
 import SCHEMA from '../schemas/graph-rank.schema.json' with { type: 'json' };
@@ -15,7 +15,7 @@ export const schema = SCHEMA;
 export const empty = Object.freeze([]);
 
 /**
- * The canonical form (D2): the list as it is, because its order is the rank.
+ * The canonical form: the list as it is, because its order is the rank.
  * A repeat stays, for the engine's check to refuse.
  * @param {Rank} value  a value that passes `schema`
  * @returns {Rank}
@@ -23,7 +23,7 @@ export const empty = Object.freeze([]);
 export const canonical = (value) => [...value];
 
 /**
- * The nodes that changed (D4, "Trailers"): each node that one value holds and
+ * The nodes that changed, for the commit's trailers: each node that one value holds and
  * the other does not, and each node whose predecessor differs.
  * @param {Rank} before  a value that passes `schema`
  * @param {Rank} after  a value that passes `schema`
@@ -39,7 +39,7 @@ export function changed(before, after) {
 }
 
 /**
- * The ids that the entry of `id` names (D5, "Per item"): the node itself
+ * The ids that the entry of `id` names: the node itself
  * when the chain holds it, else none.
  * @param {Rank} value  a value that passes `schema`
  * @param {string} id
@@ -47,7 +47,7 @@ export function changed(before, after) {
 export const names = (value, id) => (value.includes(id) ? [id] : []);
 
 /**
- * The faults of the whole file by the kind rule (D5): the chain holds each
+ * The faults of the whole file by the kind rule: the chain holds each
  * node once. Each node that it holds more than once is one `repeat` fault,
  * at the place of its second entry, and its message gives every place
  * (1-based, as the record's `rank`).
@@ -71,7 +71,7 @@ export function kind(value) {
 }
 
 /**
- * The faults of the entries of `ids` by the per-item rule (D5): each node of
+ * The faults of the entries of `ids` by the per-item rule: each node of
  * the chain is a work unit, its own work unit by `unitOf`
  * (`not-work-unit`). An id that the chain does not hold gets no rule.
  * @param {Rank} value  a value that passes `schema`
@@ -92,8 +92,8 @@ export function check(value, ids, _ctx, unitOf) {
 }
 
 /**
- * The placement rule of the `rank` step and of `bl rank` (F-140 D8; steps.md,
- * "The `rank` step", D-92): a chain that holds `id` stays as it is, and
+ * The placement rule of the `rank` step and of `bl rank`: a chain that holds
+ * `id` stays as it is, and
  * `placed` is false; else `id` goes in at the `first` or the `last` place, and
  * `placed` is true.
  * @param {Rank} chain
@@ -107,13 +107,13 @@ export function placeInRank(chain, id, at) {
 }
 
 /**
- * A place in the chain for `moveInRank` (F-171 D2): first or last, right
+ * A place in the chain for `moveInRank`: first or last, right
  * before or after an anchor, or out of the chain.
  * @typedef {{ at: 'top'|'bottom' } | { before: string } | { after: string } | { remove: true }} Place
  */
 
 /**
- * The move of `bl rank` (F-171 D2, S-2126): the `ids` come out of the chain,
+ * The move of `bl rank`: the `ids` come out of the chain,
  * then go in together, in the order given: first, last, or right before or
  * after the anchor; with `remove`, they stay out. An id given twice, an anchor
  * that the chain does not hold, an anchor that is one of the ids, and a remove
@@ -191,7 +191,7 @@ function longestChain(nodes, orders, prefer) {
 }
 
 /**
- * The three-way merge of the chain (Decision A3). Each side is compared with
+ * The three-way merge of the chain. Each side is compared with
  * the base, never with the other side:
  *
  * 1. The nodes of a side that are in a longest common subsequence of the base

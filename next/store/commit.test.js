@@ -144,7 +144,7 @@ test('failed_commit_keeps_staged_deletion', async () => {
         git(r, 'add', '-N', '-f', 'd/ig/new.md')
       ),
     ],
-    // Item #13 of F-221: an undo once put this entry back as a staged, emptied file.
+    // An undo once put this entry back as a staged, emptied file.
     [
       'an intent-to-add entry over a file of HEAD',
       (/** @type {string} */ r) => (git(r, 'rm', '-q', '--cached', 'd/a.md'), git(r, 'add', '-N', 'd/a.md')),
@@ -409,7 +409,7 @@ test('commit_outcome_after_main_may_have_moved_is_never_a_failure', async (t) =>
   }
 });
 
-// F-221 review round 2: when update-ref fails and HEAD cannot be read, bl cannot know whether `main` moved.
+// When update-ref fails and HEAD cannot be read, bl cannot know whether `main` moved.
 // It reports neither a commit nor a failure (`EUNCERTAIN`), sets no index entry, and changes no file.
 test('commit_unknown_update_result_is_never_a_completed_commit', async (t) => {
   /** [name, whether the update-ref moved `main` before it failed] */

@@ -1,7 +1,7 @@
 /**
  * codex-capacity.js — read Codex's quota over `codex app-server`, carried from
- * `src/agents/codex-capacity.js` (F-64 D5; F-154 D6), and the quota windows
- * of its answer (`codexWindows`).
+ * `src/agents/codex-capacity.js`, and the quota windows of its answer
+ * (`codexWindows`).
  *
  * `codex app-server` speaks newline-delimited JSON-RPC on stdio. The read is
  * three messages: `initialize` (id 1), `initialized` (a notification) and
@@ -15,7 +15,7 @@
  * that still waits on the network (checked 2026-10-28, 0.164.0: given all
  * three messages and EOF, it answers `initialize` and exits without the rate
  * limits). So it must be held open until the answer comes, and files cannot
- * carry the conversation (F-128 D6). The read kills app-server on every exit
+ * carry the conversation. The read kills app-server on every exit
  * path. `test/child-stdio-guard.test.js` lists this file in `ALLOWED`.
  */
 
@@ -25,7 +25,7 @@ import { remainingPercent } from './quota.js';
 /** @typedef {import('./index.js').Capacity} Capacity */
 /** @typedef {Capacity['windows'][number]} Window */
 
-/** How long the whole read may take before it is abandoned (F-64 D5: 20 s). */
+/** How long the whole read may take before it is abandoned: 20 s. */
 export const CODEX_CAPACITY_TIMEOUT_MS = 20_000;
 
 /** Between SIGTERM and SIGKILL when app-server is stopped. */
@@ -127,7 +127,7 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /**
  * The quota windows of an `account/rateLimits/read` result (carried from
- * `codexCapacity`, F-64 D5), or why there are none. The buckets are
+ * `codexCapacity`), or why there are none. The buckets are
  * `rateLimitsByLimitId`, else `rateLimits` as one. Each bucket's `primary`
  * and `secondary` windows become windows named `<bucket> <length>`
  * (`codex 5h`), with `remaining_percent` 100 minus `usedPercent`, from 0 to

@@ -1,5 +1,5 @@
 /**
- * The records of `bl flow` (F-171 D3, Decision A3): entry records, box records with `use`,
+ * The records of `bl flow`: entry records, box records with `use`,
  * `code_step`, `gate` and `arrows`, and the subflows each type reaches, depth-first and once.
  */
 import { test } from 'node:test';

@@ -1,4 +1,4 @@
-// Which children of a parent run, and which start next (F-184 D2): `childStates` and `pickOrder`, on a
+// Which children of a parent run, and which start next: `childStates` and `pickOrder`, on a
 // backlog with the uTop flow set.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -145,12 +145,12 @@ test('childStates: an entry that the child type flow does not have is an error t
   });
 });
 
-test("pickOrder: children.md's example puts the head of the longest chain first with critical_path, the lowest id with id", async () => {
-  // children.md's S-1574, S-1575, S-1577, S-1579 and S-1580 are S-1 to S-5 here, in the same id order.
+test('pickOrder: puts the head of the longest chain first with critical_path, the lowest id with id', async () => {
+  // Three ready children; S-5 waits on S-4, which waits on S-3.
   const ctx = await backlog(Array.from({ length: 5 }, () => story({ status: 'refined' })));
   await setGraph(ctx, 'dependency', {
-    'S-4': { in_progress: [{ 'S-3': 'status == "implemented"' }] }, // S-1579 waits on S-1577
-    'S-5': { in_progress: [{ 'S-4': 'status == "implemented"' }] }, // S-1580 waits on S-1579
+    'S-4': { in_progress: [{ 'S-3': 'status == "implemented"' }] },
+    'S-5': { in_progress: [{ 'S-4': 'status == "implemented"' }] },
   });
   const ready = ['S-1', 'S-2', 'S-3'];
   const others = ['S-4', 'S-5'];

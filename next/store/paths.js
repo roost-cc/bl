@@ -1,6 +1,6 @@
 /**
- * paths.js — the backlog paths that a command names, and their Markdown files
- * (F-153 D4). `bl format`, `bl lint` and `sync --commit` share them.
+ * paths.js — the backlog paths that a command names, and their Markdown files.
+ * `bl format`, `bl lint` and `sync --commit` share them.
  *
  * - `namedPaths` gives the directory of each `--item` and each `--path`,
  *   checked. A `--path` reaches `git` as a pathspec, so anything wider than
@@ -8,8 +8,8 @@
  *   is not normalized, a type's whole directory. A path inside an item's
  *   directory is refused too: a directory of a type's directory whose name
  *   reads as an item (`itemIdOfName`), on disk or gone from it, so item data
- *   never reaches a commit without its check and its `Bl-Item` trailer
- *   (Decision A4). Other files and directories of a type's directory are not
+ *   never reaches a commit without its check and its `Bl-Item` trailer.
+ *   Other files and directories of a type's directory are not
  *   item data.
  * - `markdownFiles` gives the `.md` files under those paths: every file, or
  *   only the changed ones.

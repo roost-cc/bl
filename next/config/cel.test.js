@@ -1,4 +1,4 @@
-// The CEL environment (F-136 D6): the record schema, the schema walker, the
+// The CEL environment: the record schema, the schema walker, the
 // type check, the shop predicates, bound handlers and the self-test.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -73,7 +73,7 @@ const trueHandlers = () =>
 /** The first line of a library message. */
 const firstLine = (s) => String(s).split('\n')[0];
 
-test('record.schema.json holds the fields and $defs of D6, and ajv compiles it in strict mode', () => {
+test('record.schema.json holds the fields and $defs of the record, and ajv compiles it in strict mode', () => {
   const { $defs } = RECORD_SCHEMA;
   assert.deepEqual(Object.keys($defs).sort(), ['Attribute', 'Checkbox', 'Gate', 'Record', 'Signature']);
   const record = $defs.Record;
@@ -104,16 +104,18 @@ test('record.schema.json holds the fields and $defs of D6, and ajv compiles it i
     'depth',
     'closed',
   ]);
-  // F-148 Decision A1: gates is required again in the story that builds it; findings is (F-142 D1).
+  // Every field is required but gates, which `list --no-gate-check` leaves out, and depth and
+  // closed, which are set only where they apply.
   assert.deepEqual(
     Object.keys(record.properties).filter((name) => !record.required.includes(name)),
     ['gates', 'depth', 'closed'],
   );
-  // findings is the findings file's schema (F-142 D1), and the record has no deferred (F-142 A5).
+  // findings is the findings file's schema, and the record has no deferred: a gate reads the
+  // Deferred section's checkboxes.
   assert.equal(record.properties.findings.$ref, 'findings.schema.json');
   assert.equal(celTypeOf(record.properties.findings), 'list<Finding>');
-  // status, run and counters are the state schema's (F-137 D8), so the fields have one list; run
-  // also takes the interrupted that bl reads (F-139 Decision A5).
+  // status, run and counters are the state schema's, so the fields have one list; run also takes
+  // the interrupted that bl reads.
   assert.deepEqual(
     ['status', 'counters'].map((name) => record.properties[name]),
     ['status', 'counters'].map((name) => ({ $ref: `state.schema.json#/properties/${name}` })),
@@ -151,7 +153,7 @@ test('record.schema.json holds the fields and $defs of D6, and ajv compiles it i
   assert.ok(validate(plainRecord({ run: 'interrupted: x' })), JSON.stringify(validate.errors));
   assert.equal(validate(plainRecord({ run: 'interrupted:' })), false);
   assert.equal(validate(plainRecord({ run: 'crashed: x' })), false);
-  // F-174 Decision A7: usage is the four token sums, or null with no usage entry.
+  // usage is the four token sums, or null with no usage entry.
   assert.ok(validate(plainRecord({ usage: null })), JSON.stringify(validate.errors));
   assert.equal(validate(plainRecord({ usage: { input: 1, output: 2, cache_creation: 3 } })), false);
   assert.equal(validate(plainRecord({ usage: { input: -1, output: 2, cache_creation: 3, cache_read: 4 } })), false);
@@ -204,7 +206,7 @@ test('toCelValue makes BigInts, Dates and class instances', () => {
   assert.equal(record.constructor.name, 'Record');
   assert.equal(record.id_number, 1n);
   assert.equal(record.rank, 3n);
-  // A map is a `Map`, which a key named constructor cannot hide from the library (S-2191, R2-2).
+  // A map is a `Map`, which a key named constructor cannot hide from the library.
   assert.equal(record.attributes.get('priority'), 2n);
   assert.equal(record.counters.get('a').constructor.name, 'Counter');
   assert.equal(record.findings[0].constructor.name, 'Finding');
@@ -236,7 +238,7 @@ test('celEnvironment type-checks against the record and refuses unknown names an
   assert.equal(env.check('item(unit).status').type, 'string');
   assert.equal(env.check('children("story")').type, 'list<Record>');
   assert.equal(env.check('attributes.?owner.orValue("")').type, 'dyn');
-  // F-155 Decision A3: a stale signature, without ssh-keygen; `at` is a timestamp.
+  // A stale signature, without ssh-keygen; `at` is a timestamp.
   assert.equal(env.check('signatures.exists(s, s.section == "Implementation Plan" && !s.current)').type, 'bool');
   assert.equal(env.check('signatures[0].at').type, 'google.protobuf.Timestamp');
   assert.throws(() => env.evaluate('has_capacity()', {}), { message: 'not bound: has_capacity' });

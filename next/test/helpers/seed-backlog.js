@@ -1,8 +1,8 @@
 /**
- * seed-backlog.js — a fresh backlog of a seed pattern (F-194, Design, "Shared behaviour"): the
+ * seed-backlog.js — a fresh backlog of a seed pattern: the
  * one maker of a seed backlog for tests. The real `next/bin/bl-init <pattern>` copies the pattern
  * into a temp directory, which becomes a git repo with one commit. `utopRun` adds to a `utop`
- * backlog what an operator's machine gives a run (F-194, Design, "The end-to-end flow tests"), and
+ * backlog what an operator's machine gives a run, and
  * `fakeForge` is the one fake forge of the tests that open a change.
  */
 
@@ -66,7 +66,7 @@ export async function seedBacklog(pattern, { path = [], agents = AGENT_PROGRAMS,
 export const FORGE_CHANGE = Object.freeze({ number: 3, url: 'https://forge/3' });
 
 /**
- * The fake forge: the four commands of `repo.change` (steps.md, "Stage names"). `change.open`
+ * The fake forge: the four commands of `repo.change`. `change.open`
  * writes `FORGE_CHANGE` to `<dir>/change.json`, and `change.find` lists what that file holds, or
  * no change before it exists.
  * @param {string} dir
@@ -86,18 +86,18 @@ export function fakeForge(dir) {
 const FLOWS = fileURLToPath(new URL('../flows/', import.meta.url));
 
 /**
- * A fresh `utop` backlog with what an operator's machine gives a run (F-194, Design, "The
- * harness"), for the replay script `script` of `next/test/flows/`:
+ * A fresh `utop` backlog with what an operator's machine gives a run, for the replay script
+ * `script` of `next/test/flows/`:
  *
  * 1. a repo `<home>/utop` with one commit and a bare `origin`, where the pattern's `path: ../utop`
  *    finds it;
- * 2. the operator's `<home>/.config/bl/config.yaml` (D-87): `repos.utop`'s `repo.test` scopes check
+ * 2. the operator's `<home>/.config/bl/config.yaml`: `repos.utop`'s `repo.test` scopes check
  *    that the worktree holds the file `utop.txt`, `repo.change` is `fakeForge(home)`, and each
  *    channel `notify.<channel>` appends `<channel> <item> <message>` to `<home>/notify.log`;
  * 3. the operator's `<home>/.config/bl/agents.yaml`: the profiles `claude` and `codex` run the
  *    `replay` adapter. This machine has neither program, and the start check refuses a profile
- *    whose program is not on the `PATH` (F-154 D2), so a test with no `claude` and no `codex`
- *    needs it. No session reaches them: `replay` is first in every list (D-479);
+ *    whose program is not on the `PATH`, so a test with no `claude` and no `codex`
+ *    needs it. No session reaches them: `replay` is first in every list;
  * 4. `PATH`: `REPLAY_BIN`, then a directory whose `bl` is a link to `next/bin/bl-next`, then the
  *    test's own `PATH` without `claude` or `codex`; `REPLAY_STATE` is new, and `REPLAY_SCRIPT`
  *    names `script`.

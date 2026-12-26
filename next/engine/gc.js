@@ -1,15 +1,13 @@
 /**
- * gc.js — the sweep of `bl gc [--dry-run]` (F-206 D6; commands.md, "gc"): it
- * removes what closed items left behind, their entries in `.bl/tmp/` and their
- * clean worktrees that `cleanup` did not reach, such as those of a superseded
- * item.
+ * gc.js — the sweep of `bl gc [--dry-run]`: it removes what closed items left
+ * behind, their entries in `.bl/tmp/` and their clean worktrees that `cleanup`
+ * did not reach, such as those of a superseded item.
  *
- * `sweep(ctx, { dryRun })` goes through every closed item (`itemClosed`, D-767).
- * It reads "closed" from the item's `state.json` and builds no record (S-2109):
+ * `sweep(ctx, { dryRun })` goes through every closed item (`itemClosed`).
+ * It reads "closed" from the item's `state.json` and builds no record:
  * no other file of the item is read, so none of them can stop the sweep.
  * The sweep reads the item lock and the session lock of closed items only: an
- * item lock of an open item that cannot be opened does not stop the sweep
- * (S-2109, Decision 2).
+ * item lock of an open item that cannot be opened does not stop the sweep.
  *
  * 1. An item that a live process holds (`liveHolder`: its item lock, or its
  *    session lock that a live `bl resume` holds) gets one `kept` record,
@@ -21,8 +19,8 @@
  *    these second reads throws, the item gets one `failed` record, and the
  *    sweep goes on with the next item. An entry in `.bl/tmp/` made after the
  *    first reads stays until the next sweep.
- * 2. It removes each of the item's entries in `.bl/tmp/` (`itemStagingEntries`,
- *    F-206 D5), with everything in it.
+ * 2. It removes each of the item's entries in `.bl/tmp/` (`itemStagingEntries`),
+ *    with everything in it.
  * 3. For each repo of the top-level `repos`, it takes the item's repo context
  *    (`repoContext`). A path that git does not take for a worktree
  *    (`isWorktree`) is not the sweep's, and gets no record. A worktree with
@@ -30,13 +28,13 @@
  *    `git worktree remove` removes it, with no `--force`.
  * 4. It removes the item's directory under the worktree root,
  *    `<worktrees>/<branch>`, when it is empty (`removeIfEmpty`), as `cleanup`
- *    does. Anything else there stays (F-183, Decision A3).
+ *    does. Anything else there stays.
  * 5. It runs `git worktree prune` once in each repo where it removed a
  *    worktree.
  *
  * With `dryRun`, it removes nothing and runs no git command that changes
  * anything: each path it would remove gets a `would_remove` record. It deletes
- * no branch and writes no backlog file: no flow runs on a closed item (D-768),
+ * no branch and writes no backlog file: no flow runs on a closed item,
  * so its `bases` stay.
  *
  * A removal or a git check that throws is a `failed` record for that path, and
@@ -95,7 +93,7 @@ export function sizeOf(path) {
 }
 
 /**
- * Remove what the closed items of the backlog left behind (F-206 D6), and give one record per path.
+ * Remove what the closed items of the backlog left behind, and give one record per path.
  * @param {import('./conditions.js').EngineContext} ctx
  * @param {{ dryRun: boolean }} options
  * @returns {GcRecord[]}
@@ -107,7 +105,7 @@ export function sweep(ctx, { dryRun }) {
   const pruned = new Map();
   const repos = Object.keys(ctx.config.scope(null).repos).sort();
   // Every read that may throw runs here, before the first removal: an error stops the sweep with
-  // nothing removed, so no removal goes without its record (D6 step 1).
+  // nothing removed, so no removal goes without its record.
   const closed = listItems(ctx)
     .filter((item) => {
       // The read of the type's directory took directories only: check that the item's path is

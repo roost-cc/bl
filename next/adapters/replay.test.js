@@ -1,6 +1,6 @@
 /**
- * The `replay` adapter of `next/adapters/replay.js` (F-141 D4), against the
- * `replay` dev dependency (Decision A3), in a temporary git repo.
+ * The `replay` adapter of `next/adapters/replay.js`, against the
+ * `replay` dev dependency, in a temporary git repo.
  */
 
 import { test } from 'node:test';
@@ -175,7 +175,7 @@ test('start runs a scripted headless session: onSession gets the id first, then 
   });
 });
 
-test('the history records neither replay capacity nor a replay session (F-175 D3)', async () => {
+test('the history records neither replay capacity nor a replay session', async () => {
   const s = setup();
   const { lines } = await recording(() =>
     withEnv(replayEnv(s.script), async () => {
@@ -207,7 +207,7 @@ test('a session with no schema and no result path passes neither --schema nor --
   assert.equal(call.stdin, 'talk');
 });
 
-test("a session ignores the profile's interactive_tool_approval: start and resume, headless and interactive (S-2111)", async () => {
+test("a session ignores the profile's interactive_tool_approval: start and resume, headless and interactive", async () => {
   const s = setup();
   const fake = fakeAgent('replay');
   const env = { PATH: `${fake.dir}${delimiter}${process.env.PATH}` };
@@ -270,7 +270,7 @@ test('failed_replay_launch_does_not_keep_a_resumable_session', async () => {
   assert.equal(ids.length, 1);
 });
 
-// A `bl session` run: interactive, with a terminal, and no schema or result path (R1-5).
+// A `bl session` run: interactive, with a terminal, and no schema or result path.
 test('replay gets the system prompt text on stdin before the prompt, and alone when there is no prompt', async () => {
   const s = setup();
   const fake = fakeAgent('replay');
@@ -471,7 +471,7 @@ test("a session's profile env reaches replay: REPLAY_SCRIPT there names the scri
   });
 });
 
-test('follow gives nothing and ends at once: replay writes no transcript (F-157 D5)', async () => {
+test('follow gives nothing and ends at once: replay writes no transcript', async () => {
   const dir = mkTempDir('bl-replay-');
   const session = {
     profile: { adapter: /** @type {const} */ ('replay') },

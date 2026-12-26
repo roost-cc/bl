@@ -2,8 +2,8 @@
  * staging.js — the backlog's ignored scratch directory, `.bl/tmp/`.
  *
  * `atomic-write.js` stages each file there before its rename, the agent step
- * makes each session's prompt, schema and result directory there (F-141 D5),
- * and `ssh-signature.js` its signature files (F-155 D4). `.bl/` is in every
+ * makes each session's prompt, schema and result directory there,
+ * and `ssh-signature.js` its signature files. `.bl/` is in every
  * backlog's `.gitignore`, so nothing in it shows in `git status`. This module
  * holds only the path and `makeStagingDir`, so a module that needs the
  * directory does not import the atomic write, which only the store and the
@@ -17,7 +17,7 @@ import { join } from 'path';
 export const STAGING_DIR = join('.bl', 'tmp');
 
 /**
- * The kinds of `.bl/tmp/` entry named after an item (F-206 D5): the agent
+ * The kinds of `.bl/tmp/` entry named after an item: the agent
  * step's session directories and the codex events file (`agent`), and the
  * pre-push check's directories (`pre-push`).
  */

@@ -1,7 +1,6 @@
 /**
  * outcome.js — the `outcome` entry that an operator records for a box: `bl
- * outcome` by hand, and the interactive session at a wait box (F-152 D7,
- * F-156 D3; flows.md, "Recording an outcome by hand", D-9).
+ * outcome` by hand, and the interactive session at a wait box.
  *
  * `recordOutcome` builds the entry in one place, so both write the same
  * shape. The caller holds the store write.
@@ -10,7 +9,7 @@
 import { now } from '../store/write.js';
 
 /**
- * @typedef {object} OutcomeEntry  an `outcome` log entry by the operator (history.md, "Log entry shapes")
+ * @typedef {object} OutcomeEntry  an `outcome` log entry by the operator
  * @property {string} at
  * @property {'outcome'} event
  * @property {string} box

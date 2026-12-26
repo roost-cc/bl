@@ -1,7 +1,8 @@
 /**
- * cel.js — the CEL environment of conditions, views and `list --where`
- * (F-136 D6), with `@marcbachmann/cel-js` (D-495) and optional types on
- * (D-496).
+ * cel.js — the CEL environment of conditions, views and `list --where`,
+ * with `@marcbachmann/cel-js` and optional types on. A key that is missing
+ * at evaluation is an error, never false; `has()` and `.?` say on purpose
+ * that a missing key is fine.
  *
  * The record schema (`schemas/record.schema.json`) gives the types, with the
  * state and findings schemas (`schemas/state.schema.json`,
@@ -11,7 +12,7 @@
  * `celTypeOf`, the CEL type of a schema node, and `toCelValue`, a JSON value
  * as CEL takes it. The library does not convert plain objects nested in maps
  * or returned by functions into a registered type, so `toCelValue` makes the
- * class instances itself (the spike's workaround, D-495).
+ * class instances itself.
  *
  * Two kinds of environment share one set of declarations:
  *
@@ -22,7 +23,7 @@
  *     the current item is a closure that the caller makes per item.
  *
  * `inputs` is `{ predicates }`: a map from a shop predicate's name to its
- * command template (steps.md, "Plugins", D-481).
+ * command template.
  */
 
 import { Environment } from '@marcbachmann/cel-js';
@@ -57,7 +58,7 @@ const mapValues = (object, f) => Object.fromEntries(Object.entries(object).map((
 
 /**
  * A JSON object as a CEL map, its values each through `f`: a `Map`, because the library tells a map
- * by its `constructor`, which a key such as a section named `constructor` hides (S-2191, R2-2).
+ * by its `constructor`, which a key such as a section named `constructor` hides.
  */
 const celMap = (object, f) => new Map(Object.entries(object).map(([k, v]) => [k, f(v)]));
 
@@ -117,7 +118,7 @@ function shapeOf(node) {
 const SCALAR_TYPES = { string: 'string', timestamp: TIMESTAMP, int: 'int', double: 'double', bool: 'bool', dyn: 'dyn' };
 
 /**
- * The CEL type of a schema node (D6): `string`, a `date-time` or `utc-timestamp` string as
+ * The CEL type of a schema node: `string`, a `date-time` or `utc-timestamp` string as
  * `google.protobuf.Timestamp`, `int`, `double`, `bool`, `list<T>`, a `$ref`
  * as the `$defs` entry's name, an object with schema-typed
  * `additionalProperties` as `map<string, T>`, and anything else as `dyn`.
@@ -179,8 +180,8 @@ export function toCelValue(node, value) {
 }
 
 /**
- * A CEL value as plain JSON, the inverse of `toCelValue` (F-140 Decision
- * A6): an int becomes a JSON number with its exact digits (`JSON.rawJSON`),
+ * A CEL value as plain JSON, the inverse of `toCelValue`: an int becomes a
+ * JSON number with its exact digits (`JSON.rawJSON`),
  * a timestamp its `toISOString()` text, a list or map value by value, and
  * any other value stays as it is.
  * @param {unknown} value
@@ -196,7 +197,7 @@ export function fromCelValue(value) {
 }
 
 /**
- * The functions of core.md's table ("Records and CEL"). `returns` is a
+ * The functions that a CEL expression may call. `returns` is a
  * schema node, because `bindCel` converts each result by it.
  */
 const FUNCTIONS = [
@@ -239,7 +240,7 @@ export function predicateArity(template) {
 }
 
 /**
- * An environment with every declaration of D6, its handlers from
+ * An environment with every declaration, its handlers from
  * `functionHandler` and `predicateHandler`.
  * @param {CelInputs} inputs
  * @param {(fn: (typeof FUNCTIONS)[number]) => Function} functionHandler
@@ -280,7 +281,7 @@ const notBound = (name) => () => {
  * One handler per name that `bindCel` takes, each throwing
  * `not bound: <name>`; `predicate` throws `not bound: predicates.<name>`. A
  * caller of `bindCel` spreads it under the handlers it binds, so each function
- * that no feature binds yet refuses to run (F-139 D7).
+ * that no feature binds yet refuses to run.
  * @type {Readonly<Record<string, Function>>}
  */
 export const UNBOUND = Object.freeze({
@@ -307,8 +308,8 @@ export function celEnvironment(inputs) {
 
 /**
  * Each node of the parse tree `ast`, the root first, then the nodes in its
- * `args`, depth first. The status literals of a property (D-40) and the
- * `has_capacity()` call of a gate entry (`engine/wake.js`, F-152 D3) are both
+ * `args`, depth first. The status literals of a property and the
+ * `has_capacity()` call of a gate entry (`engine/wake.js`) are both
  * found by this walk.
  * @param {unknown} ast
  * @returns {Generator<CelNode>}
@@ -485,7 +486,7 @@ export function* statusLiterals(ast) {
 }
 
 /**
- * The string literals that `ast` compares the category of a finding with (D-112), each with the
+ * The string literals that `ast` compares the category of a finding with, each with the
  * owner of the findings: the field `category`, in either form (`fieldOf`), of a node that is one
  * finding (`denote`): the variable of a comprehension over a list of findings, a filtered one
  * included, or an index into one, as `findings[0]`. `owner` is null for the item's own `findings`
@@ -505,8 +506,7 @@ export function* categoryLiterals(ast) {
 }
 
 /**
- * The section names that `ast` gives as string literals (items.md, "Sections named in
- * configuration"), anywhere in the expression: a field of a map of the item's own sections
+ * The section names that `ast` gives as string literals, anywhere in the expression: a field of a map of the item's own sections
  * (`isSectionMap`: `sections` or `checkboxes`, or the same of `record`, when no comprehension
  * variable hides it) in either form, `sections["X"]` or `sections.X` (so `has(sections.X)` too),
  * the left side of `"X" in sections`, and the first argument of `signed("X", …)`.
@@ -620,8 +620,8 @@ const SELF_TEST_HANDLERS = {
 };
 
 /**
- * The self-test at load ("Libraries": "A self-test at load covers the type
- * names, nested objects and predicates"): fixed expressions on the fixed
+ * The self-test at load, which covers the type names, nested objects and
+ * predicates: fixed expressions on the fixed
  * record through an environment with stub handlers. Each shop predicate is
  * called once.
  * @param {CelInputs} inputs

@@ -1,13 +1,12 @@
 /**
- * view-cel.js — the view environment, the one place that evaluates view CEL
- * (F-138 D5, Decision A5).
+ * view-cel.js — the view environment, the one place that evaluates view CEL.
  *
  * A view's CEL is checked by name, not by type: each top-level property name
  * of the op's output schema is a variable of type `dyn`, beside `record`
  * (`dyn`) and `records` (`list<dyn>`). The start check passes each view
- * expression to F-136's `compileCel` with this environment; the renderer
- * evaluates in the same environment, and a failed evaluation gives
- * `undefined` (D-466, D-468, D-476).
+ * expression to `compileCel` (`config/check.js`) with this environment; the
+ * renderer evaluates in the same environment, and a failed evaluation gives
+ * `undefined`.
  */
 
 import { Environment } from '@marcbachmann/cel-js';
@@ -51,7 +50,7 @@ export function viewEnvironment(schema) {
 
 /**
  * The names of the variables of an expression over one record of `schema` (`recordVars`): the
- * fields that `viewEnvironment` declares, then `record`. `bl-complete` offers them (S-2193).
+ * fields that `viewEnvironment` declares, then `record`. `bl-complete` offers them.
  * @param {Parameters<typeof viewEnvironment>[0]} schema
  * @returns {string[]}
  */
@@ -76,8 +75,7 @@ const parsed = new WeakMap();
 
 /**
  * `expr` in `env` with `vars` (from `recordVars` or `recordsVars`), for
- * `list --where` and `--sort` (F-150 D4): a failed evaluation never counts as
- * a value (D-496).
+ * `list --where` and `--sort`: a failed evaluation never counts as a value.
  * @param {Environment} env
  * @param {string} expr
  * @param {Record<string, unknown>} vars
@@ -146,7 +144,7 @@ export function checkOrderable(value) {
 }
 
 /**
- * The order of two CEL values for `list --sort` (F-150 D4): `null` after
+ * The order of two CEL values for `list --sort`: `null` after
  * every other value, numbers by value, strings by code unit, booleans
  * `false` first and timestamps by time.
  * @param {unknown} a

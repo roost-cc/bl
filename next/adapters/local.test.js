@@ -1,5 +1,5 @@
 /**
- * The `local` adapter of `next/adapters/local.js` (F-154 D5), against a fake
+ * The `local` adapter of `next/adapters/local.js`, against a fake
  * `claude` on the `PATH` (`fake-agent.js`) and a local `/health` server.
  */
 
@@ -116,7 +116,7 @@ test("a session gets claude's command line and denials, with the adapter's env u
   assert.equal(resumed.env.ANTHROPIC_API_KEY, 'k', "the profile's env wins");
 });
 
-// F-154 D7 and Decision A5: a headless local session runs the Bash guard from --settings, an
+// A headless local session runs the Bash guard from --settings, an
 // interactive one runs none, and nothing is written under ~/.claude/.
 test('a headless session passes the guard hook in --settings; an interactive one passes none', async () => {
   const dir = mkTempDir('bl-local-guard-');
@@ -186,7 +186,7 @@ function noPathsRun(dir, fake, { profile = {}, ...run } = {}) {
   };
 }
 
-// S-2111: a started or resumed local session passes the profile's tool approval on to claude.
+// A started or resumed local session passes the profile's tool approval on to claude.
 test("a session's --permission-mode: acceptEdits when headless; when interactive, the profile's tool approval, or none", async () => {
   const dir = mkTempDir('bl-local-approval-');
   const fake = fakeAgent('claude');
@@ -210,7 +210,7 @@ test("a session's --permission-mode: acceptEdits when headless; when interactive
   });
 });
 
-// S-2138, R1-5: a `bl session` run, interactive with no schema or result path, gives claude the
+// A `bl session` run, interactive with no schema or result path, gives claude the
 // system prompt text, and the first message only when there is one.
 test('a bl session gives claude --append-system-prompt, then the first message after -- when there is one', async () => {
   const dir = mkTempDir('bl-local-system-');

@@ -1,11 +1,11 @@
-// A committed backlog for the tests of `bl findings` and `bl defer` (F-142 D3): feature F-1 with a
+// A committed backlog for the tests of `bl findings` and `bl defer`: feature F-1 with a
 // Deferred section and the findings `FINDINGS` in its findings.json, story S-1 in F-1, loose story
 // S-2, and the `findings` and `defer` lines of `commands.yaml`.
 import { itemStatusLines } from './config-fixture.js';
 import { createItems, engineBacklog, setGraph } from './engine-backlog.js';
 import { storeWrite } from '../../store/write.js';
 
-/** The `commands.yaml` of the backlog: the section of `bl defer` is Deferred (F-142 Decision A5). */
+/** The `commands.yaml` of the backlog: the section of `bl defer` is Deferred. */
 export const COMMANDS = [
   'findings: { op: findings, help: list the findings of a work unit }',
   'defer: { op: defer, args: [--section, Deferred], help: move a finding to the Deferred section }',

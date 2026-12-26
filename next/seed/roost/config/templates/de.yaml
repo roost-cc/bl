@@ -1,5 +1,4 @@
-# Notification texts in German (views.md, "Files for people", D-470, D-472): the keys of
-# config/templates/en.yaml. Set `language: de` to use them.
+# Notification texts in German: the keys of config/templates/en.yaml. Set `language: de` to use them.
 triage_waiting: '{{item_id}} hat zurückgestellte Arbeit zu sichten: {{title}}'
 escalation_waiting: '{{item_id}}{{#parents.unit}} (in {{parents.unit}}){{/parents.unit}} braucht dich nach {{box.name}}: {{title}}'
 tests_failing: '{{item_id}}: Tests schlagen nach den Korrekturrunden noch fehl ({{box.name}})'

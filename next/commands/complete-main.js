@@ -1,5 +1,5 @@
 /**
- * complete-main.js — the process start of `bl-complete` (F-171 Decision A1; S-2178).
+ * complete-main.js — the process start of `bl-complete`.
  *
  * `bl-complete --shell <shell>` prints the completion script of that shell, the file
  * `next/completions/bl.<shell>`. A person installs completion with

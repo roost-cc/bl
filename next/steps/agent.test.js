@@ -1,6 +1,6 @@
 /**
- * The `with` schema of the `agent` step, `checkAgentBoxes` (F-141 D5) and the
- * `AgentRun` of `agentRunOf` (F-154 D2, D3). The step's runs are in
+ * The `with` schema of the `agent` step, `checkAgentBoxes` and the
+ * `AgentRun` of `agentRunOf`. The step's runs are in
  * `engine/agent-step.test.js`, because only `engine/` may import the runner;
  * the start check through `bl-next` is in `commands/main.test.js`.
  */
@@ -98,7 +98,7 @@ test("checkAgentBoxes gives each fault of a profile's adapter", () => {
       ({ message }) => !/^the (prompt|schema) file config\/(prompts|schemas)\/\S+ does not exist$/.test(message),
     );
   assert.deepEqual(withEnv({ PATH: fakeAgentPath('claude', 'codex') }, profileFaults), []);
-  // With no claude or codex on the PATH, each of their profiles is a fault at start (D-479).
+  // With no claude or codex on the PATH, each of their profiles is a fault at start.
   const missing = withEnv({ PATH: mkTempDir('bl-empty-path-') }, profileFaults);
   assert.ok(missing.length > 0);
   assert.deepEqual([...new Set(missing.map(({ message }) => message))].sort(), [
@@ -107,7 +107,7 @@ test("checkAgentBoxes gives each fault of a profile's adapter", () => {
   ]);
 });
 
-test('checkAgentBoxes gives a category literal of a condition that the findings schemas do not give (D-112, F-145 S-1900)', () => {
+test('checkAgentBoxes gives a category literal of a condition that the findings schemas do not give', () => {
   const schema = (/** @type {string[]} */ categories) =>
     fixtureText('schemas/review-findings.json').replace(
       '["Must fix", "Should fix", "Nit"]',
@@ -554,14 +554,14 @@ test('plainSession starts one interactive session in the backlog root, with no s
   assert.ok(argv.includes('Bash(git status:*)'), 'the permission set of permissionsOf');
 });
 
-// F-157 D4, Decision A1: bl logs the denials of its own headless sessions for `bl allow`.
+// bl logs the denials of its own headless sessions for `bl allow`.
 test("runSession appends each denial of a headless claude session to the denial log, with the session's id", async () => {
   const backlogTmp = mkTempDir('bl-denials-');
   const resultPath = join(backlogTmp, 'result.json');
   const denials = [
     { tool_name: 'Bash', tool_input: { command: 'curl x' } },
     { tool_name: 'Write', tool_input: { file_path: '/etc/a' } },
-    // A denial with no tool_name is logged too, with the S-1697 default (F-157 review 2).
+    // A denial with no tool_name is logged too, with the tool `unknown`.
     { tool_input: { command: 'pwd' } },
   ];
   const fake = fakeAgent('claude', {
@@ -650,8 +650,8 @@ test('renderPrompt gives p for an adapter and a locale that no variant names', a
   assert.equal(await renderPrompt(ctx, args, {}, { paths, profile: { adapter: 'replay' } }), 'replay de_CH');
 });
 
-// F-157 D5, Decision A4: `watch` finds an item's session through `sessionCwd` and the item's event file.
-// F-143 Decision A3: the working directory by the number of repo contexts.
+// `watch` finds an item's session through `sessionCwd` and the item's event file.
+// The working directory by the number of repo contexts.
 test('sessionCwd is the backlog root with no repo context, its worktree with one, the unit directory with two', () => {
   const unit = mkTempDir('bl-unit-');
   const [a, b] = [tempRepo('a', unit), tempRepo('b', unit)];

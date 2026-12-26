@@ -1,5 +1,5 @@
 /**
- * The timing op (F-174 D5): each selected item's record plus `created`, `started` and `closed`,
+ * The timing op: each selected item's record plus `created`, `started` and `closed`,
  * from its status timeline and the item definition's status properties, through `dispatch` on a
  * fixture backlog whose commits have known dates. The fixture's story definition gives `started`
  * to `in_progress` and the statuses after it, and `done` is closed.
@@ -159,7 +159,7 @@ test('timing names the item whose status property fails to evaluate', async () =
   await assert.rejects(timing(ctx, ['--type', 'story']), /^Error: S-1: attributes\.points > 0: /);
 });
 
-test('bl-next timing reads no dir of a type on disk and starts the same git children for 4 stories and for 16, with no git log when HEAD has not moved, for a type with a started property (S-2110)', async (t) => {
+test('bl-next timing reads no dir of a type on disk and starts the same git children for 4 stories and for 16, with no git log when HEAD has not moved, for a type with a started property', async (t) => {
   const ctx = engineBacklog({}, undefined, undefined, FILES);
   const children = gitChildren(t, ctx);
   const dirReads = typeDirReads(t, ctx);
@@ -190,7 +190,7 @@ test('bl-next timing reads no dir of a type on disk and starts the same git chil
   }
 });
 
-test('bl-next timing and burnup with a commit cache of a higher schema version print the error after the bl-next prefix, exit 1 and leave the file as it is, also for a selection of no item (F-229, Decision 9)', async () => {
+test('bl-next timing and burnup with a commit cache of a higher schema version print the error after the bl-next prefix, exit 1 and leave the file as it is, also for a selection of no item', async () => {
   const ctx = utopBacklog({
     commands: `${FILES['config/commands.yaml']}burnup: { op: burnup, help: Show a measure per status over time }\n`,
   });

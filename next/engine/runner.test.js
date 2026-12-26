@@ -1,4 +1,4 @@
-// The flow runner (F-139 D8): a story of the uTop flow set from a node to stop or to a failing
+// The flow runner: a story of the uTop flow set from a node to stop or to a failing
 // gate, with fake steps, on a committed backlog repo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -110,7 +110,7 @@ const RUN_BOXES = [
   'deliver_child/join_child/join',
   'deliver_child/join_child/test_unit',
   'deliver_child/join_child/fast_forward',
-  'deliver_child/cleanup', // after join_child sets implemented (F-184, Decision A5)
+  'deliver_child/cleanup', // after join_child sets implemented
 ];
 
 test("runFlow takes a story from the run entry's start box to stop: one commit for the start and one per box, with trailers, and one flow_start and one flow_end", async () => {
@@ -177,7 +177,7 @@ test('the stored run state names each step before it runs: active at its box, on
   });
 });
 
-test('ctx.from is the path of the previous node, and absent at the first node (F-140 D9)', async () => {
+test('ctx.from is the path of the previous node, and absent at the first node', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });
   /** @type {Record<string, unknown>} */
@@ -197,7 +197,7 @@ test('ctx.from is the path of the previous node, and absent at the first node (F
   });
 });
 
-test("ctx.flowSet is the runner's flow set, so a step reads a type's flow (F-142 D4)", async () => {
+test("ctx.flowSet is the runner's flow set, so a step reads a type's flow", async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });
   /** @type {unknown[]} */
@@ -401,13 +401,13 @@ test('runFlow_commits_staged_counter_with_box', async () => {
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle', counters: ATTEMPTS });
 });
 
-test("a box's post-conditions and the status gate of its arrow read the box's staged writes; the staged view leaves the status and the run state as stored (F-182)", async () => {
+test("a box's post-conditions and the status gate of its arrow read the box's staged writes; the staged view leaves the status and the run state as stored", async () => {
   const seen = 'counters.attempts.value == 1';
   // stageState stages `draft` and `active: prepare`; the view keeps what the runner stored.
   const stored = 'status == "implemented" && run == "active: close"';
   /**
    * Resume a story at `implemented` before close (an entry would check the gate of done before the
-   * step, D-48), with close staging the counter, and give the result and the stored state.
+   * step), with close staging the counter, and give the result and the stored state.
    * @param {string} gate  the status gate of done
    */
   const closing = async (gate) => {
@@ -434,7 +434,7 @@ test("a box's post-conditions and the status gate of its arrow read the box's st
   });
 });
 
-test('runner_staged_gate_wake_same_value: a status gate that fails on a staged value fails again at the wake, with the same entry and no new commit, at a box and through a return node (F-182)', async () => {
+test('runner_staged_gate_wake_same_value: a status gate that fails on a staged value fails again at the wake, with the same entry and no new commit, at a box and through a return node', async () => {
   const gate = 'counters.attempts.value == 2';
   /** The uTop catalogue where every step stages the counter (`stageState`); in_unit fails. */
   const staging = Object.fromEntries(
@@ -483,7 +483,7 @@ test('runner_staged_gate_wake_same_value: a status gate that fails on a staged v
   }
 });
 
-test('runFlow_invalid_staged_files_reach_store_check: a staged file that breaks a rule crashes the box with the StoreCheckError of its commit, before the staged view is read (F-182 D3)', async () => {
+test('runFlow_invalid_staged_files_reach_store_check: a staged file that breaks a rule crashes the box with the StoreCheckError of its commit, before the staged view is read', async () => {
   /** @type {Array<[string, (w: any, id: string) => void]>} */
   const cases = [
     ['state.json', (w, id) => w.state(id, { counters: { attempts: { value: 'bad' } } })],
@@ -509,7 +509,7 @@ test('runFlow_invalid_staged_files_reach_store_check: a staged file that breaks 
   }
 });
 
-test('staged_view_gate_rechecked_after_concurrent_graph_write: when another writer changes a staged graph after the status gate read the staged view, the box makes no commit, so it never commits a rank that its gate did not check (F-182)', async () => {
+test('staged_view_gate_rechecked_after_concurrent_graph_write: when another writer changes a staged graph after the status gate read the staged view, the box makes no commit, so it never commits a rank that its gate did not check', async () => {
   const ctx = engineBacklog(
     {
       'defined-steps.yaml': definedSteps(),
@@ -544,7 +544,7 @@ test('staged_view_gate_rechecked_after_concurrent_graph_write: when another writ
   assert.equal(stateOf(ctx, id).status, 'implemented');
 });
 
-test('box_commits_when_another_writer_ranks_another_item: when another writer changes a staged file after the staged view read it, and no condition gives another result on a new view, the box commits from the new view (F-182)', async () => {
+test('box_commits_when_another_writer_ranks_another_item: when another writer changes a staged file after the staged view read it, and no condition gives another result on a new view, the box commits from the new view', async () => {
   const noGate = (/** @type {any} */ flow) => delete flow.statuses.done.gate;
   const ranked = (/** @type {string} */ id) => (/** @type {any} */ w) =>
     w.graph('rank', (/** @type {string[]} */ chain) => (chain.includes(id) ? chain : [...chain, id]));
@@ -600,7 +600,7 @@ test('box_commits_when_another_writer_ranks_another_item: when another writer ch
   }
 });
 
-test('box_commits_when_another_writer_closes_one_failing_child: when another writer changes a staged file and closes one of two open tasks after the gate check, the same entry still fails, and the box commits gated: done (S-2157 D7)', async () => {
+test('box_commits_when_another_writer_closes_one_failing_child: when another writer changes a staged file and closes one of two open tasks after the gate check, the same entry still fails, and the box commits gated: done', async () => {
   const ctx = backlog();
   const [id] = await createItems(ctx, [
     { type: 'story', state: { status: 'implemented', run: 'idle', next: 'close' } },
@@ -634,7 +634,7 @@ test('box_commits_when_another_writer_closes_one_failing_child: when another wri
   assert.ok(readFileSync(change, 'utf8').includes('Staged block.'));
 });
 
-test('box_commit_does_not_retry_after_its_own_write: when the store write fails with ECHANGED after it began to write the files, the box crashes and stages nothing again, so no commit holds a staged write twice (F-182)', async () => {
+test('box_commit_does_not_retry_after_its_own_write: when the store write fails with ECHANGED after it began to write the files, the box crashes and stages nothing again, so no commit holds a staged write twice', async () => {
   const q = JSON.stringify;
   /** @type {Array<[string, (dir: string, flag: string) => string | null, boolean]>} */
   const cases = [
@@ -684,7 +684,7 @@ test('box_commit_does_not_retry_after_its_own_write: when the store write fails 
   }
 });
 
-test('changes, bases and counters survive every later box commit, and a staged state replaces only the fields it gives (F-143 D3)', async () => {
+test('changes, bases and counters survive every later box commit, and a staged state replaces only the fields it gives', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });
   const base = head(ctx);
@@ -798,7 +798,7 @@ const addTask = (/** @type {any} */ step) => {
   return 'success';
 };
 
-test("a subflow's gate is checked when a resume starts at the subflow's first node (Decision A4)", async () => {
+test("a subflow's gate is checked when a resume starts at the subflow's first node", async () => {
   const ctx = backlog(SELF_CHECK_GATE);
   const [id] = await createItems(ctx, [
     { type: 'story', state: { status: 'in_review', run: 'gated before: deliver/self_check/test_unit' } },
@@ -814,7 +814,7 @@ test("a subflow's gate is checked when a resume starts at the subflow's first no
   assert.equal(head(ctx), base, 'no commit');
 });
 
-test("a subflow's gate is checked when deliver's fix arrow enters self_check from outside (Decision A4)", async () => {
+test("a subflow's gate is checked when deliver's fix arrow enters self_check from outside", async () => {
   const ctx = backlog(SELF_CHECK_GATE);
   const id = await story(ctx, { status: 'in_progress', run: 'idle' });
   const { catalogue, ran } = fakeSteps({
@@ -832,7 +832,7 @@ test("a subflow's gate is checked when deliver's fix arrow enters self_check fro
   assert.deepEqual(ran.slice(-3), ['deliver/peer_review/findings_closed', 'deliver/peer_round_cap', 'deliver/fix']);
 });
 
-test("a loop inside self_check back to test_unit does not check self_check's gate (Decision A4)", async () => {
+test("a loop inside self_check back to test_unit does not check self_check's gate", async () => {
   const ctx = backlog(SELF_CHECK_GATE);
   const id = await story(ctx, { status: 'in_progress', run: 'idle' });
   const { catalogue, ran } = fakeSteps({
@@ -869,7 +869,7 @@ test('a failing post-condition turns success into failure, and the commit messag
   assert.match(implement.message, /the post-conditions of implement failed: status == "implemented"\n/);
 });
 
-test("ctx.commit commits at once, before the box's commit, so the box's post-condition reads what it wrote (F-142 Decision A3)", async () => {
+test("ctx.commit commits at once, before the box's commit, so the box's post-condition reads what it wrote", async () => {
   const finding = { id: 'R1-1', round: 1, category: 'Nit', text: 'name the constant', file: '', state: 'open' };
   /**
    * Run a story in the feature F-1 from prepare, with an implement step that writes F-1's findings
@@ -900,12 +900,12 @@ test("ctx.commit commits at once, before the box's commit, so the box's post-con
   assert.equal(wrote.subject, `${written.id}: implement wrote`);
   assert.deepEqual(wrote.trailers, ['Bl-Flow: story', 'Bl-Step: implement', 'Bl-Item: F-1']);
   assert.equal(box.subject, `${written.id}: implement success`);
-  // The same write staged into the box's commit is seen by the post-condition too (F-182).
+  // The same write staged into the box's commit is seen by the post-condition too.
   const staged = await implementWriting((step, fn) => step.stage(fn));
   assert.equal(staged.commits[2].subject, `${staged.id}: implement success`);
 });
 
-// ---- repo contexts and the worktree snapshot (F-141 D6) ----
+// ---- repo contexts and the worktree snapshot ----
 
 /** Two repo contexts of fresh repos, and a `repoContexts` that gives them. */
 function twoRepos() {
@@ -1094,7 +1094,7 @@ test('runFlow_step_note_comes_before_post_condition_notes, and a note of a box t
   assert.equal(logOf(ctx, id).at(-1).note, 'gave up');
 });
 
-test('runFlow_waiting_flow_end_keeps_the_newest_note: a flow_end at a wait box holds the notes of the newest box that had any (F-144 Decision A2)', async () => {
+test('runFlow_waiting_flow_end_keeps_the_newest_note: a flow_end at a wait box holds the notes of the newest box that had any', async () => {
   const rows = [
     // [what, the plan of the boxes before the wait, the flow_end note]
     [
@@ -1235,7 +1235,7 @@ test('the visit limit is a FlowCrash that names the box and the limit, with no f
   assert.equal(readRunState(ctx, id, stateOf(ctx, id)), 'interrupted: self_check/test_unit');
 });
 
-// ---- alerts (F-140 D10, Decision A3) ----
+// ---- alerts ----
 
 /** Routes where a class has a channel of its own, and the ended alerts reach `terminal`. */
 const ROUTES = 'gated: [terminal]\ngated.needs_operator_action: [bell]\nended: [terminal]\nnotify: []\n';
@@ -1426,7 +1426,7 @@ test("the visit limit's ended.crash text holds started 21 times (max_box_visits)
 
 test('an alert whose channels all fail prints one line that names it, after the lines of send, and the invocation ends as it would', async (t) => {
   const gate = `step_gates:\n  close: [{ condition: 'false', class: needs_operator_action }]\n`;
-  // bell exits 127, a crash code of a plugin, which send prints as a line of its own (D-101).
+  // bell exits 127, a crash code of a plugin, which send prints as a line of its own.
   const ctx = alerting({ 'gates.yaml': gate }, BELL_ROUTES, { terminal: 1, bell: 127 });
   const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
   const { catalogue } = fakeSteps();
@@ -1441,7 +1441,7 @@ test('an alert whose channels all fail prints one line that names it, after the 
   assert.deepEqual(lines.slice(1), [`${id}: the gated.needs_operator_action alert reached no channel`]);
 });
 
-/** The story flow with a status on both sides of deliver's return (flow-config.md, case 4). */
+/** The story flow with a status on both sides of deliver's return. */
 const BOTH_SIDES = {
   'story.yaml': storyFlow((flow) => {
     flow.steps.deliver.success = { status: 'merged', next: 'stop' };
@@ -1593,7 +1593,7 @@ test('runFlow_removes_sigusr2_listener_when_lock_open_fails: a refused lock and 
   }
 });
 
-// ---- the agent session in state.json (F-141 D8) ----
+// ---- the agent session in state.json ----
 
 const SESSION = { box: 'implement', profile: 'replay', id: 's-1' };
 
@@ -1647,7 +1647,7 @@ test('a resumed invocation keeps the session in its flow_start commit, and an en
   }
 });
 
-// ---- an interactive step with no terminal (F-141 D9, D-29) ----
+// ---- an interactive step with no terminal ----
 
 test('an interactive step with no terminal does not start: the invocation ends idle with that box next', async (t) => {
   const ctx = backlog();
@@ -1696,7 +1696,7 @@ test('an interactive step with no terminal does not start: the invocation ends i
   assert.ok(runs.includes('implement'));
 });
 
-test('a resumed interactive step with no terminal keeps the box session for the next bl resume (S-2136)', async () => {
+test('a resumed interactive step with no terminal keeps the box session for the next bl resume', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'in_progress', run: 'idle', next: 'implement', session: SESSION });
   const { catalogue, ran } = fakeSteps();
@@ -1752,7 +1752,7 @@ test('a stored state that the flow no longer has is reset first, in its own comm
   assert.deepEqual(stateOf(ctx, id), { status: 'done', run: 'idle', counters: { rounds: { value: 2 } } });
 });
 
-// ---- resume from the stored run state (F-152 D2) ----
+// ---- resume from the stored run state ----
 
 const AT = '2026-11-28T10:00:00Z';
 
@@ -1787,7 +1787,7 @@ test('resume on interrupted: <box> runs the box again', async () => {
   assert.deepEqual({ event, resumed }, { event: 'flow_start', resumed: true });
 });
 
-test('resume on interrupted: <box> with a last outcome entry for the box follows its arrow, and runs no step (D-51)', async () => {
+test('resume on interrupted: <box> with a last outcome entry for the box follows its arrow, and runs no step', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'implemented', run: 'active: close', host: hostname() });
   await appendLog(ctx, id, outcomeEntry('close'));
@@ -1812,7 +1812,7 @@ test('resume on interrupted: <box> with a last outcome entry for the box follows
   assert.deepEqual(stateOf(ctx, id), { status: 'done', run: 'idle' });
 });
 
-/** A `signature` entry, as `bl sign` writes it (F-155 D2): no state entry. */
+/** A `signature` entry, as `bl sign` writes it: no state entry. */
 const SIGNATURE = {
   event: 'signature',
   section: 'Implementation Plan',
@@ -1821,7 +1821,7 @@ const SIGNATURE = {
   sig: '-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQ==\n-----END SSH SIGNATURE-----\n',
 };
 
-test('resume on interrupted: <box> and on waiting: <box> follows an outcome entry for the box that a signature entry comes after, and runs no step there (F-155 A2)', async () => {
+test('resume on interrupted: <box> and on waiting: <box> follows an outcome entry for the box that a signature entry comes after, and runs no step there', async () => {
   const ctx = backlog();
   const interrupted = await story(ctx, { status: 'implemented', run: 'active: close', host: hostname() });
   await appendLog(ctx, interrupted, outcomeEntry('close'), SIGNATURE);
@@ -1874,7 +1874,7 @@ test('resume on gated: <to> held at a return node makes the held transition, and
   assert.deepEqual(storedRuns(ctx, base, itemDir(ctx, id).path), ['idle']);
 });
 
-test('resume on gated: <to> whose status left the arrow from writes idle and a flow_end that says so (D-19)', async () => {
+test('resume on gated: <to> whose status left the arrow from writes idle and a flow_end that says so', async () => {
   const ctx = backlog();
   const [id] = await createItems(ctx, [
     { type: 'story', state: { status: 'draft', run: 'gated: done', held: { box: 'close', outcome: 'success' } } },
@@ -1934,7 +1934,7 @@ test('resume commits nothing while a gate still fails, at waiting: <box> with no
   assert.equal(head(ctx), base, 'no commit');
 });
 
-test('resume on active of another host is refused with no commit, and names that host (D-4)', async () => {
+test('resume on active of another host is refused with no commit, and names that host', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'implemented', run: 'active: close', host: 'elsewhere' });
   const base = head(ctx);
@@ -1946,7 +1946,7 @@ test('resume on active of another host is refused with no commit, and names that
   assert.equal(head(ctx), base);
 });
 
-test('a force entry after an outcome entry makes the outcome unused: resume runs the box again (D-613)', async () => {
+test('a force entry after an outcome entry makes the outcome unused: resume runs the box again', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'implemented', run: 'active: close', host: hostname() });
   const force = { event: 'force', path: '/status', from: 'implemented', to: 'implemented', status: 'implemented' };
@@ -1956,7 +1956,7 @@ test('a force entry after an outcome entry makes the outcome unused: resume runs
   assert.deepEqual(ran, ['close']);
 });
 
-// ---- suspend and wake (F-152 D3, Decision A1) ----
+// ---- suspend and wake ----
 
 /** Wait until `check` is true. */
 const until = (/** @type {string} */ what, /** @type {() => boolean} */ check) =>
@@ -1972,7 +1972,7 @@ const closeTaskUncommitted = (/** @type {any} */ ctx, /** @type {string} */ task
 
 /**
  * A story at implemented with close next and one draft task child, so the status gate of done
- * fails: a resume runs close, where an entry is refused (D-48).
+ * fails: a resume runs close, where an entry is refused.
  */
 async function storyWithTask(/** @type {any} */ ctx) {
   const [id, task] = await createItems(ctx, [
@@ -2135,7 +2135,7 @@ test('a bl force of /run while suspended makes the process print that the run st
   assert.deepEqual(eventsOf(ctx, id), ['flow_start', 'flow_end', 'force']);
 });
 
-test("invoke_on_a_closed_item_commits_no_reset: runFlow with resume on a closed item throws closedRefusal's message, runs no step and commits nothing, not even the flow-change reset (D-768)", async () => {
+test("invoke_on_a_closed_item_commits_no_reset: runFlow with resume on a closed item throws closedRefusal's message, runs no step and commits nothing, not even the flow-change reset", async () => {
   const cases = [
     // [the stored state; a box that the flow no longer has gets the flow-change reset on an open item]
     { status: 'done', run: 'active: close', host: hostname() },
@@ -2254,7 +2254,7 @@ test('SIGTERM to a suspended process ends it; the item keeps gated: <to>, and th
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '', 'nothing is left to write');
 });
 
-// ---- a step gate that waits for a signature (F-155 D6) ----
+// ---- a step gate that waits for a signature ----
 
 const signer = keyPair(mkTempDir('bl-runner-keys-'), 'signer');
 const SIGNED_PLAN = 'signed("Implementation Plan", "senior-eng")';
@@ -2323,7 +2323,7 @@ test('a step gate signed() with a current signature and no config/allowed_signer
   assert.deepEqual(ran, []);
 });
 
-// ---- wait boxes (F-152 D5) ----
+// ---- wait boxes ----
 
 /** `fakeSteps(plan)` with the real `wait` step, which runs no step and so never shows in `ran`. */
 function waitingSteps(/** @type {Record<string, any>} */ plan = {}) {
@@ -2439,7 +2439,7 @@ test('without wake, an invocation that reaches a wait box returns at waiting: <b
   assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null);
 });
 
-// ---- an outcome logged while a step runs (F-152 D7, D-9) ----
+// ---- an outcome logged while a step runs ----
 
 test("an outcome entry for the box that another writer commits while the step runs wins over the step's outcome: the runner follows its arrow, and the box's commit logs a flow_start with resume after it", async () => {
   const ctx = backlog();
@@ -2468,7 +2468,7 @@ test("an outcome entry for the box that another writer commits while the step ru
   assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'idle' });
 });
 
-// ---- a step that ends with no outcome (S-2136) ----
+// ---- a step that ends with no outcome ----
 
 const NO_OUTCOME = { outcome: null, note: 'the claude session ended with no outcome' };
 
@@ -2623,7 +2623,7 @@ test('an outcome that bl outcome commits after the step with no outcome returned
   }
 });
 
-// ---- the checks of an entry (F-152 D6, D-48) ----
+// ---- the checks of an entry ----
 
 test('runFlow refuses an entry, with the reason and no commit, when the flow has no such entry, the run state or the status does not allow it, or a start gate fails', async () => {
   // [what, flows, the story's state, the entry, a task child, the reason]
@@ -2755,7 +2755,7 @@ test('emit gets each log entry and each usage entry of the item that a commit wr
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s', used.head), `${id}: implement success`);
 });
 
-// ---- the pull of each invocation (F-153 D3) ----
+// ---- the pull of each invocation ----
 
 /**
  * Give the backlog of `ctx`, Alice's clone, a bare `origin` with what it holds. Give the origin's
@@ -2786,7 +2786,7 @@ test('an entry pulls the backlog first, so its checks see the status that anothe
   );
 });
 
-test('the first invocation of a resume pulls the backlog first, so its gate sees what another clone pushed (F-227 D3)', async () => {
+test('the first invocation of a resume pulls the backlog first, so its gate sees what another clone pushed', async () => {
   const ctx = backlog();
   const { id, task } = await storyWithTask(ctx);
   const { bobPushes } = withOrigin(ctx);
@@ -2809,7 +2809,7 @@ test('a new invocation after a wake pulls the backlog, so it sees a gate that an
   // the close to the local backlog. A second wake means that the new invocation did not pull.
   const wake = async () => {
     if (++wakes > 1) throw new Error('woke again: the new invocation did not see the close');
-    // bl-push pushes the run's commits after the store writes return (F-227 L3); Bob clones after it.
+    // bl-push pushes the run's commits after the store writes return; Bob clones after it.
     await pushedToOrigin(ctx.backlogDir);
     bobPushes(task, { status: 'done', run: 'idle' });
   };
@@ -2822,7 +2822,7 @@ test('a new invocation after a wake pulls the backlog, so it sees a gate that an
   assert.deepEqual(stateOf(ctx, task), { status: 'done', run: 'idle' });
 });
 
-// Every source of a wake but reflog makes the new invocation pull (F-227 D3).
+// Every source of a wake but reflog makes the new invocation pull.
 for (const source of /** @type {const} */ (['timer', 'signal', 'capacity', 'recheck', 'child'])) {
   test(`a new invocation after a reflog wake does not pull and keeps since; one after a ${source} wake pulls and moves since`, async (t) => {
     const ctx = backlog();
@@ -2899,7 +2899,7 @@ test('a pull whose fetch fails prints its warning, and the invocation goes on fr
   assert.match(chunks.join(''), /backlog fetch of origin\/main failed \(.*\); continuing from the local backlog/);
 });
 
-// ---- the run and box records of the command history (F-225 D9, Decisions A1 and A2) ----
+// ---- the run and box records of the command history ----
 
 /**
  * The `run_start`, `box_start` and `box_end` records of `records`, in their order, without `at` and

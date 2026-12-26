@@ -1,18 +1,16 @@
 /**
- * notify.js — the one module that sends a notification (F-140 D9; alerts.md,
- * "Notifications", D-93, D-94, D-96; "Channels", D-99; "When no notification
- * is defined", D-100; "The seed's notification", D-101).
+ * notify.js — the one module that sends a notification.
  *
  * - `routeChannels` gives the channels that `config/alerts.yaml` routes a
  *   kind and its reasons (a `notify` topic, a `gated` class) to.
  * - `templateText` gives a text of the operator's language file
- *   (`config/templates/<language>.yaml`, views.md, D-472, D-473).
+ *   (`config/templates/<language>.yaml`).
  * - `send` renders the text with the command view and runs each channel of
  *   the top-level `notify.<channel>` stages through the plugin runner, with
  *   the text as `{{message}}`. A channel that does not exit 0 is not
  *   delivered, and is never a crash.
  * - The `notify` step is a flow box's notification. `sendAlert` is the other
- *   caller: the runner's `gated` and `ended` alerts (D10).
+ *   caller: the runner's `gated` and `ended` alerts.
  * - `checkNotifications` is the start check of the routes and the language,
  *   and `alertFaults` the start check that needs the flow set: the
  *   `gated.<class>` keys and the names of every language file.
@@ -33,7 +31,7 @@ import { commandView } from './view.js';
 
 /**
  * The top-level channels: channel name → command, from the stages
- * `notify.<channel>` with the prefix cut off (F-140 Decision A1; F-205 D2).
+ * `notify.<channel>` with the prefix cut off.
  * @param {Configuration} config
  * @returns {Record<string, string>}
  */
@@ -45,7 +43,7 @@ const channelsOf = (config) =>
   );
 
 /**
- * The channels of `kind` for `reasons` (D-97): for each reason the
+ * The channels of `kind` for `reasons`: for each reason the
  * `<kind>.<reason>` key if `alerts` has it, else the `<kind>` key, joined in
  * order with repeats dropped. With no reason, the `<kind>` key. An undefined
  * reason (a gate entry with no class) takes the `<kind>` key.
@@ -62,7 +60,7 @@ export function routeChannels(alerts, kind, reasons = []) {
 }
 
 /**
- * The template file of the top-level `language` (D-473): its name, its texts
+ * The template file of the top-level `language`: its name, its texts
  * (undefined when there is no such file), and the message for a missing file.
  * @param {Configuration} config
  */
@@ -100,7 +98,7 @@ export function templateText(config, kind, reason) {
  * of the top-level `notify.<channel>` stages with `view` plus `message`, in
  * the backlog root. A channel is delivered when it exits 0. Any other exit, a
  * crash code too (127 when the command is not installed), is not delivered:
- * one line on stderr names the channel, and the invocation goes on (D-101).
+ * one line on stderr names the channel, and the invocation goes on.
  * @param {StepContext} ctx
  * @param {string[]} channels  `[]` sends nothing
  * @param {string} text  a Mustache template (`templateText`)
@@ -122,11 +120,11 @@ export async function send(ctx, channels, text, view) {
   return delivered;
 }
 
-/** The longest `condition` an alert text gets; a longer one is cut with `…` (D-97). */
+/** The longest `condition` an alert text gets; a longer one is cut with `…`. */
 const CONDITION_MAX = 120;
 
 /**
- * Send the alert `kind` (D10; alerts.md, "Alerts", D-97): to the channels
+ * Send the alert `kind`: to the channels
  * that `routeChannels` gives for `reasons`, the text of `<kind>.<reasons[0]>`
  * or `<kind>`, rendered with the command view of `extras` plus `reason`, the
  * first reason. `condition` is cut at 120 characters with `…`. A route of
@@ -158,9 +156,9 @@ export async function sendAlert(ctx, kind, reasons, { condition, ...extras } = {
 }
 
 /**
- * The `notify` step (D-94, D-100): `with: { template, topic }`. It sends the
+ * The `notify` step: `with: { template, topic }`. It sends the
  * text `template` to the channels of `notify.<topic>`, with `box` the box the
- * flow came from (D-482). It gives `success` when the route is `[]` or one
+ * flow came from. It gives `success` when the route is `[]` or one
  * channel is delivered, and `failure` when none is.
  * @type {Step}
  */
@@ -182,10 +180,10 @@ export const notify = Object.freeze({
 });
 
 /**
- * The start faults of the notifications (D9): one for each channel that a
- * route of `alerts.yaml` names and no top-level `notify.<channel>` defines
- * (D-99), at the route's entry, and one for a `language` that has no
- * template file (D-473), at `/language`.
+ * The start faults of the notifications: one for each channel that a
+ * route of `alerts.yaml` names and no top-level `notify.<channel>` defines,
+ * at the route's entry, and one for a `language` that has no
+ * template file, at `/language`.
  * @param {Configuration} config
  * @returns {Fault[]}
  */
@@ -221,18 +219,18 @@ export function checkNotifications(config) {
 }
 
 /**
- * The alert kinds (D-97): the kinds whose key `alerts.yaml` requires, but `notify`, which routes
+ * The alert kinds: the kinds whose key `alerts.yaml` requires, but `notify`, which routes
  * the `notify` boxes, whose texts are their `template`s.
  */
 const ALERT_KINDS = ALERTS_SCHEMA.required.filter((key) => key !== 'notify');
 
 /**
- * The start faults of the notifications that need the flow set (F-145 S-1902):
+ * The start faults of the notifications that need the flow set:
  *
  *   - each `gated.<class>` key of `alerts.yaml`, the shop's or the operator's, whose class no
- *     gate entry of the flow set gives (D-97), at the key: it is most likely a typo;
- *   - each name that a language file of `config/templates/` lacks, in every language file
- *     (D-472), at `/<name>` in that file. The names are the alert kinds and the `template` of
+ *     gate entry of the flow set gives, at the key: it is most likely a typo;
+ *   - each name that a language file of `config/templates/` lacks, in every language file,
+ *     at `/<name>` in that file. The names are the alert kinds and the `template` of
  *     each `notify` box.
  * @param {Configuration} config
  * @param {import('../engine/flow-set.js').FlowSet} flowSet

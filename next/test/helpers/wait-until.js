@@ -1,10 +1,10 @@
 /**
  * wait-until.js — wait for a condition that another process makes true, with a
- * time limit (F-128), so that a child that never gets ready fails the test
+ * time limit, so that a child that never gets ready fails the test
  * instead of holding it.
  *
  * Copied from `test/helpers/wait-until.js` for `next/`, whose files import
- * nothing outside `next/` (F-135 D1).
+ * nothing outside `next/`.
  */
 
 import { setTimeout as sleep } from 'timers/promises';

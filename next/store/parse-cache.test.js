@@ -1,4 +1,4 @@
-// The parse cache (`parse-cache.js`, S-2172): a read over many items takes the parse of a document
+// The parse cache (`parse-cache.js`): a read over many items takes the parse of a document
 // from the row of its text, parses only a document with no such row, and keeps what it parsed.
 // A test proves that a document was not parsed with a row of the document's own SHA-256 that
 // holds another title: the record then has the row's title.

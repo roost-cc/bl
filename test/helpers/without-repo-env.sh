@@ -3,30 +3,30 @@
 # GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE, ...). Git exports GIT_DIR to a
 # pre-push hook in a linked worktree, and the pre-push gate runs the suite.
 # With it set, every git call a test makes in its temp repo acts on that
-# worktree's repo instead (S-1330).
+# worktree's repo instead.
 #
-# Also run it without tmux's variables and bl's title variables (S-1388). A
-# test `bl` that inherited TMUX and BL_TMUX_WINDOW_ID renamed the operator's
-# real tmux window and left its title there. BL_TAB_TITLE is
-# unset, not emptied, so tests see the default format.
+# Also run it without tmux's variables and bl's title variables. A test `bl`
+# that inherited TMUX and BL_TMUX_WINDOW_ID renamed the operator's real tmux
+# window and left its title there. BL_TAB_TITLE is unset, not emptied, so tests
+# see the default format.
 #
 # Also run it without BL_BACKLOG_DIR, and refuse a temporary directory inside a
-# git repository (S-1394). A review session ran the suite with TMPDIR inside
-# the backlog's working tree: git in a test's temp dir found the real
-# backlog's .git, and the tests took its main sync lock and pushed to its
-# origin. A test that does not set BL_BACKLOG_DIR itself would act on the
-# backlog it inherited.
+# git repository. A review session ran the suite with TMPDIR inside the
+# backlog's working tree: git in a test's temp dir found the real backlog's
+# .git, and the tests took its main sync lock and pushed to its origin. A test
+# that does not set BL_BACKLOG_DIR itself would act on the backlog it
+# inherited.
 #
-# Also run it without BL_ITEM and BL_BOX (S-2134): `bl new` logs them in the item
+# Also run it without BL_ITEM and BL_BOX: `bl new` logs them in the item
 # that it makes, so a test in an agent session would log the session's item.
 #
-# Also run it in a temp directory of its own (S-1392). TMPDIR names a new
+# Also run it in a temp directory of its own. TMPDIR names a new
 # bl-test-XXXXXX directory, so every mktemp, os.tmpdir() and bl process of the
 # suite writes inside it, and the wrapper removes it when "$@" ends, also on
 # SIGINT, SIGTERM or SIGHUP. A suite run then leaves /tmp as it found it.
 # CLAUDE_CONFIG_DIR, where the claude provider writes its settings, is a
 # directory inside it. BL_CEILING_DIRECTORIES names it too, so bl's walk for
-# a backlog never looks above it (S-1155). "$@" runs as a child, not by exec,
+# a backlog never looks above it. "$@" runs as a child, not by exec,
 # so that the EXIT trap can run. The child runs in the background and the
 # wrapper waits for it, so a signal to the wrapper's pid alone runs its trap
 # at once. The trap sends the signal on to the child and waits for it before
@@ -65,7 +65,7 @@ if git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
 fi
 TMPDIR=$(mktemp -d -t bl-test-XXXXXX) || exit 1
 export TMPDIR
-# bl's walk for a backlog stops below the suite's directory (S-1155), so no test
+# bl's walk for a backlog stops below the suite's directory, so no test
 # finds a backlog outside it, real or another suite's.
 export BL_CEILING_DIRECTORIES="$TMPDIR"
 child=

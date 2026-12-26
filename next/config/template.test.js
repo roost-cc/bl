@@ -1,5 +1,5 @@
 /**
- * The Mustache renderer of `next/config/template.js` (F-136 D7).
+ * The Mustache renderer of `next/config/template.js`.
  */
 
 import { test } from 'node:test';

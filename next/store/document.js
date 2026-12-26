@@ -1,6 +1,6 @@
 /**
  * document.js — an item document (`index.md`) read with mdast, and checked
- * against its type's sections (F-137 D4; items.md "Parser", D-764).
+ * against its type's sections.
  *
  * The parse is `mdast-util-from-markdown` with the GFM task list extension.
  * It is the only Markdown parse of the store: the section writes, the store
@@ -10,7 +10,7 @@
  *
  * The outline of a parse (`outlineOf`) is the part of it that is plain JSON: the title and the
  * ranges, without the mdast nodes and without the texts. `fromOutline` gives the parse back from
- * the document's text and its outline. The parse cache (`parse-cache.js`, S-2172) keeps outlines,
+ * the document's text and its outline. The parse cache (`parse-cache.js`) keeps outlines,
  * so a read over many items parses only the documents whose text changed.
  */
 
@@ -70,7 +70,7 @@ const checkRange = {
 
 /**
  * Records two source forms that mdast drops and the task-list shape rules
- * need (F-144 D1, D-90): the marker of each list item (`-`, `*`, `+`, or `.`
+ * need: the marker of each list item (`-`, `*`, `+`, or `.`
  * or `)` after a number) as `marker` on the list item node, and
  * `fenced: true` on a code node with a fence (a code node without it is an
  * indented code block). The list item and the code node are the top of the
@@ -204,7 +204,7 @@ export const fromOutline = (text, { title, sections }) => ({
  */
 
 /**
- * Check a parsed document against its type's definition (D-764). The
+ * Check a parsed document against its type's definition. The
  * findings are, in this order: `no-title` (section null) when there is no
  * level-1 heading or its text is empty or blank; `unknown-section`
  * for each section the type does not define; `duplicate-section` for each

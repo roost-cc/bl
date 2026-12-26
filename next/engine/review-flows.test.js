@@ -1,9 +1,8 @@
 // The review loops and triage of the uTop fixture flow set, end to end with the result-kind schemas
-// and prompts of next/test/fixtures/ (F-142 D5, Decision A6). The runner runs the uTop feature flow
-// with the real agent, assert, increment, notify and wait steps and replay as the fake adapter; the
-// other code steps are the fakes of `UTOP_STEPS`, which end with `success`. There are no repo
-// contexts (F-142, "Out of Scope"). It is in engine/ because only engine/ may import the runner (the
-// layer rule, F-135 D3).
+// and prompts of next/test/fixtures/. The runner runs the uTop feature flow with the real agent,
+// assert, increment, notify and wait steps and replay as the fake adapter; the other code steps are
+// the fakes of `UTOP_STEPS`, which end with `success`. There are no repo contexts. It is in engine/
+// because only engine/ may import the runner (the layer rule that `next/test/layers.test.js` checks).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'fs';
@@ -252,7 +251,7 @@ test('triage with open Deferred bullets goes to at_terminal; with no terminal it
   assert.deepEqual(state, { status: 'merged', run: 'idle', next: 'triage_resolution' });
 
   // The story that the session makes with `bl new`, with no container, where the proposal named F-1:
-  // F-1 closes after triage, and a feature with an open story does not close (D-624).
+  // F-1 closes after triage, and a feature with an open story does not close.
   await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   // The resume runs in a child under a pseudo-terminal: the interactive session needs one.
   const resolutions =

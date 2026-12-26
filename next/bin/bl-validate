@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 /**
- * bl-validate — check the whole backlog, or the named items and their edges
- * (F-145, D-421, D-621).
+ * bl-validate — check the whole backlog, or the named items and their edges.
  *
  * It calls `validate` of `commands/validate.js`, so `bin/` imports only
- * `commands/` (F-135 D3).
+ * `commands/`.
  */
 
 import { validate } from '../commands/validate.js';

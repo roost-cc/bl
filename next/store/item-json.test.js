@@ -87,10 +87,10 @@ test('state.schema.json takes joined and merged as repo name to a SHA-1 or SHA-2
 
 const SESSION = { box: 'implement', profile: 'replay', id: 'a1b2' };
 
-test('state.schema.json accepts host and session with active, session with waiting, next with idle and held with gated (Decision A2)', () => {
+test('state.schema.json accepts host and session with active, session with waiting, next with idle and held with gated', () => {
   assert.deepEqual(checkState({ status: 'in_progress', run: 'active: deliver/open_pr', host: 'running-man' }), []);
   assert.deepEqual(checkState({ status: 'in_progress', run: 'active: implement', session: SESSION }), []);
-  // The session at a wait box stays beside `waiting: <box>` (F-156 D3).
+  // The session at a wait box stays beside `waiting: <box>`.
   assert.deepEqual(checkState({ status: 'in_progress', run: 'waiting: implement', session: SESSION }), []);
   assert.deepEqual(checkState({ status: 'refined', run: 'idle', next: 'implement' }), []);
   const held = { box: 'deliver/open_pr', outcome: 'success' };
@@ -126,7 +126,7 @@ test('state.schema.json rejects host, next, held and session with any other run 
   ]);
 });
 
-test('state.schema.json accepts idle with next and the session of that box, and rejects a session with no next or another next (S-2136)', () => {
+test('state.schema.json accepts idle with next and the session of that box, and rejects a session with no next or another next', () => {
   assert.deepEqual(checkState({ status: 'in_progress', run: 'idle', next: 'implement', session: SESSION }), []);
   assert.deepEqual(rules(checkState({ status: 'in_progress', run: 'idle', session: SESSION })), [
     'session /session/box',
@@ -169,7 +169,7 @@ test('state_rejects_session_for_a_different_active_box', () => {
   for (const value of [null, 1, 'x', []]) assert.deepEqual(rules(checkState(value)), ['type '], JSON.stringify(value));
 });
 
-test('state.json keeps applied only with active: <box> of its box (F-142 Decision A3)', () => {
+test('state.json keeps applied only with active: <box> of its box', () => {
   const APPLIED = { box: 'review', outcome: 'success' };
   /** Each row: the run state, applied, and the rules of its faults. */
   const rows = [

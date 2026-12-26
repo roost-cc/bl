@@ -1,12 +1,11 @@
 /**
- * local.js — the `local` adapter (agents.md, "Adapters"; F-154 D5): Claude
- * Code against a local model server that speaks the Anthropic Messages API
- * (llama-server).
+ * local.js — the `local` adapter: Claude Code against a local model server that
+ * speaks the Anthropic Messages API (llama-server).
  *
  * - The server comes from the profile's `env`: `ANTHROPIC_BASE_URL` and
  *   `ANTHROPIC_AUTH_TOKEN`. `faults` gives one fault for each of them that the
  *   profile's `env` does not set, one for a missing `model` (the server's
- *   alias), and `claude`'s fault when `claude` is not on the `PATH` (D-479).
+ *   alias), and `claude`'s fault when `claude` is not on the `PATH`.
  * - A session is a `claude` session (`claudeSession`): the same command line
  *   usage, denials, `suggest` and `follow`, with the adapter's own variables under the
  *   profile's `env`.

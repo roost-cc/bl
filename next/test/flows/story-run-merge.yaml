@@ -1,4 +1,4 @@
-# Scenario 1 of next/test/utop-flows.test.js (F-194, Decision A2): the replay answers of a loose
+# Scenario 1 of next/test/utop-flows.test.js: the replay answers of a loose
 # story's `bl run` to ready_for_merge and its `bl merge` to done. Each entry matches the start of
 # the seed prompt that it answers, and does what that prompt asks on its success path.
 entries:

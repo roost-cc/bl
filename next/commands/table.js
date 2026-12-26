@@ -1,6 +1,5 @@
 /**
- * table.js — a record set through a `columns` view (F-138 D6; views.md
- * D-463, D-466 to D-468 and D-476; commands.md D-445).
+ * table.js — a record set through a `columns` view.
  *
  * One header line, then one line per record, the columns joined by two
  * spaces. `justify` aligns the header and the cells. On a terminal narrower
@@ -10,7 +9,7 @@
  * but one.
  * Widths are terminal columns, from `string-width`. With a color scheme, each
  * body cell gets its column's and its row's style, and the matches of the
- * op's search pattern the `match` style, after truncation (D8).
+ * op's search pattern the `match` style, after truncation.
  */
 
 import stringWidth from 'string-width';
@@ -44,7 +43,7 @@ const json = (value) =>
   JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? Number(v) : v instanceof Map ? Object.fromEntries(v) : v));
 
 /**
- * A value as a view prints it (views.md): a string as it is, a number or a
+ * A value as a view prints it: a string as it is, a number or a
  * boolean as its JSON text, `null` (and a failed evaluation) as an empty
  * cell, a list of scalars as its items joined by `, `, and any other list or
  * object as compact JSON.
@@ -97,7 +96,7 @@ function pad(text, width, justify) {
 
 /**
  * The column widths, the `truncate: true` columns shortened until the table
- * fits in `width` or none of them is wider than one column (D-467).
+ * fits in `width` or none of them is wider than one column.
  * @param {Column[]} columns
  * @param {string[][]} rows  the header row first
  * @param {number|null} width  the terminal's columns, or `null` off a terminal
@@ -140,10 +139,10 @@ function rowCells(columns, record, env) {
 }
 
 /**
- * The printed line of a record through a `columns` view (F-150 D6): its row
- * as `renderTable` builds it, before truncation and padding and with no
- * style, the cells joined with the table's gap. The search pattern filters
- * the records over it (D-433).
+ * The printed line of a record through a `columns` view: its row as
+ * `renderTable` builds it, before truncation and padding and with no style,
+ * the cells joined with the table's gap. The search pattern filters the
+ * records over it.
  * @param {{ columns: Column[] }} view
  * @param {unknown} record
  * @param {Environment} env  the view environment of the command's op
@@ -158,7 +157,7 @@ function lineOf(cells) {
 
 /**
  * The parts of each cell that the matches of `match` over the row's printed
- * line cover (F-150 D6), so the highlight marks what the filter matched. Each
+ * line cover, so the highlight marks what the filter matched. Each
  * part is `[start, end)` in the cell's text; a match across a gap gives a part
  * in each cell it reaches, and an empty match none.
  * @param {string[]} cells  one row's cells, as `rowCells` gives them
@@ -182,7 +181,7 @@ function matchSpans(cells, match) {
 }
 
 /**
- * The styles of a record set's cells (D8): for each record, each column's
+ * The styles of a record set's cells: for each record, each column's
  * formats from its `style`, and the row's from the view's `style`.
  * @param {{ columns: Column[], style?: string }} view
  * @param {unknown[]} records
@@ -199,7 +198,7 @@ function recordStyles(view, records, env, scheme) {
 }
 
 /**
- * @typedef {object} Styling  how the cells are styled (D8)
+ * @typedef {object} Styling  how the cells are styled
  * @property {ColorScheme} scheme  the active color scheme
  * @property {NodeJS.WritableStream} stream  the stream the table goes to
  * @property {RegExp} [match]  the op's search pattern, a global RegExp

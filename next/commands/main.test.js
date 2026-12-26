@@ -1,5 +1,5 @@
 /**
- * The process start of `bl-next` (F-136 D8, F-138 D3): `next/bin/bl-next` run
+ * The process start of `bl-next`: `next/bin/bl-next` run
  * on fixture backlogs, with `BL_BACKLOG_DIR`, `HOME` and `XDG_CONFIG_HOME` set
  * to fixture directories.
  */
@@ -49,10 +49,9 @@ const FLOW_SET = 'max_box_visits: 20\ngate_recheck_minutes: 15\n';
  */
 async function runBlNext(files, { backlog = true, argv = [], env: extra = {}, bin = BL_NEXT } = {}) {
   const home = mkTempDir('bl-main-');
-  // Every fixture backlog names the color scheme `mocha`, which the start check needs (D8), and
-  // has a flow set with its two settings, which the flow set needs (F-139 D4), and the alert
-  // routing (F-140 D2), and a template file for its language (F-140 D9), and its backlog.yaml
-  // has the backlog stages it does not set (F-153 Decision A2).
+  // Every fixture backlog names the color scheme `mocha`, which the start check needs, and has a
+  // flow set with its two settings, which the flow set needs, and the alert routing, and a
+  // template file for its language, and its backlog.yaml has the backlog stages it does not set.
   const defaults = {
     [MOCHA_FILE]: MOCHA,
     [FLOW_SET_FILE]: FLOW_SET,
@@ -101,7 +100,7 @@ function runUnderFakeTmux(files, { env = {}, ...opts } = {}) {
 }
 
 const ADDITIONAL = 'additionalProperties: must NOT have additional properties';
-/** The last line of a configuration fault report (D-423). */
+/** The last line of a configuration fault report. */
 const DOES_NOT_LOAD = 'bl-next: the configuration does not load; bl-validate checks it\n';
 const BACKLOG = 'color_scheme: mocha\nlanguage: en\nrepos: {}\n';
 
@@ -173,7 +172,7 @@ test('bl-next exits 1 on an op that the registry does not hold, naming config/co
   assert.equal(stdout, '');
 });
 
-test('bl-next exits 1 on a commands.yaml line whose title is not a string, a null too, naming /<name>/title (S-2202)', async () => {
+test('bl-next exits 1 on a commands.yaml line whose title is not a string, a null too, naming /<name>/title', async () => {
   for (const value of ['5', 'null', '~', '', 'false', '[]', '{}']) {
     const { status, stdout, stderr } = await runBlNext(
       {
@@ -258,7 +257,7 @@ test('bl-next <command> --json prints one record as one JSON document, a record 
   assert.equal(noView.stdout, set.stdout);
 });
 
-test("bl-next <command> whose op has a status prints every record, then exits with the op's status (F-153 D5)", async () => {
+test("bl-next <command> whose op has a status prints every record, then exits with the op's status", async () => {
   const files = {
     'backlog/backlog.yaml': BACKLOG,
     'backlog/config/commands.yaml': 'graded:\n  op: graded\n  help: grade stories\n',
@@ -269,7 +268,7 @@ test("bl-next <command> whose op has a status prints every record, then exits wi
   assert.equal(run.stdout, '{"id":"S-1","title":"Story S-1"}\n{"id":"S-2","title":"Story S-2"}\n');
 });
 
-test('bl-next <command> whose op is a pass-through op prints nothing and exits with the status its run gave (F-206 D4)', async () => {
+test('bl-next <command> whose op is a pass-through op prints nothing and exits with the status its run gave', async () => {
   const files = {
     'backlog/backlog.yaml': BACKLOG,
     'backlog/config/commands.yaml': 'exits:\n  op: exits\n  help: exit with a status\n',
@@ -344,7 +343,7 @@ test('bl-next fails with the inner message when a {{#bl}} command fails', async 
   assert.equal(stdout, '');
 });
 
-/** The story's item definition, which a flow's statuses come from (F-191 D2). */
+/** The story's item definition, which a flow's statuses come from. */
 const STORY_ITEM = { 'backlog/config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}` };
 
 test('bl-next exits 1 on two entry options with one dest, at the second, and runs no command', async () => {
@@ -454,13 +453,13 @@ test('bl-next exits 1 on a flow set with a missing arrow, with the fault on stde
 });
 
 // ---------------------------------------------------------------------------
-// an entry command (F-152 D6)
+// an entry command
 // ---------------------------------------------------------------------------
 
 /** bl-next with the fake steps of the uTop flow set; its agent step stages a usage entry. */
 const WITH_UTOP_STEPS = fileURLToPath(new URL('../test/helpers/bl-next-utop-steps.js', import.meta.url));
 
-/** A fake claude and codex on the PATH, which the start check needs for the uTop profiles claude and codex (D-479). */
+/** A fake claude and codex on the PATH, which the start check needs for the uTop profiles claude and codex. */
 const UTOP_AGENTS = { PATH: fakeAgentPath('claude', 'codex') };
 
 test('bl-next run <id> --json on a refined uTop story with fake steps starts at prepare, streams each log and usage entry with item_id as JSON Lines, and stops', async () => {
@@ -519,7 +518,7 @@ test('bl-next run <id> on a story whose status the entry does not start from exi
 });
 
 // ---------------------------------------------------------------------------
-// the command history (F-175 D3, D4)
+// the command history
 // ---------------------------------------------------------------------------
 
 test('bl-next run <id> records its git add and git update-ref in the command history, and no git read', async () => {
@@ -556,7 +555,7 @@ test('bl-next run <id> on a backlog without history.keep_days exits 1 and names 
     argv: ['run', id],
     env: UTOP_AGENTS,
   });
-  // The run_start record is lost with a warning (F-225 D13); the first recorded command stops the run.
+  // The run_start record is lost with a warning; the first recorded command stops the run.
   assert.equal(
     stderr,
     'bl: the command history has no run_start record: backlog.yaml: history.keep_days is not set\n' +
@@ -568,7 +567,7 @@ test('bl-next run <id> on a backlog without history.keep_days exits 1 and names 
 });
 
 // ---------------------------------------------------------------------------
-// the history op and its view (F-151 D3, F-175 D6)
+// the history op and its view
 // ---------------------------------------------------------------------------
 
 /** The uTop sample's `history` view, from its `config/views.yaml` in the backlog repo. */
@@ -653,7 +652,7 @@ test('bl-next history <id> --commands with the uTop history view prints a line p
 });
 
 // ---------------------------------------------------------------------------
-// the burnup op and its view (F-151 D5)
+// the burnup op and its view
 // ---------------------------------------------------------------------------
 
 /** The uTop sample's `burnup` line and view, from its `config/` in the backlog repo. */
@@ -724,7 +723,7 @@ test('bl-next burnup with the uTop line and view prints a line per day; --json g
 });
 
 // ---------------------------------------------------------------------------
-// the timing op and its view (F-174 D5)
+// the timing op and its view
 // ---------------------------------------------------------------------------
 
 /** The uTop sample's `timing` line and view, from its `config/` in the backlog repo. */
@@ -783,7 +782,7 @@ test('bl-next timing with the uTop line and view prints a line per done story; -
 });
 
 // ---------------------------------------------------------------------------
-// the report op: a page of {{#bl}} figures (F-174 D6)
+// the report op: a page of {{#bl}} figures
 // ---------------------------------------------------------------------------
 
 const POINTS = "'attributes.?points.orValue(0)'";
@@ -920,7 +919,7 @@ test('report refuses a {{#bl}} line that runs report again, directly and through
 });
 
 // ---------------------------------------------------------------------------
-// shop steps in the catalogue (F-140 D6)
+// shop steps in the catalogue
 // ---------------------------------------------------------------------------
 
 const SHOP = `${BACKLOG}plugin_registry: { steps: { tag_release: { command: 'tag {{with.code}} {{with.code}}', exit_codes: { 1: success } }, plain: 'true' } }\n`;
@@ -951,11 +950,11 @@ test("the op context's catalogue holds the code steps and each shop step as step
   );
 });
 
-test("the op context's taskLists gives each type the sections that its run_task_list boxes name (F-144 D2)", async () => {
+test("the op context's taskLists gives each type the sections that its run_task_list boxes name", async () => {
   const files = {
     ...shopFiles(`{ use: run_task_list, with: { section: Task List }, success: again, failure: stop }`),
     'backlog/config/commands.yaml': `${FIXTURE_COMMANDS}task-lists:\n  op: task_lists\n  help: list the task lists\n`,
-    // The story defines the section that its run_task_list boxes name (F-145 S-1900).
+    // The story defines the section that its run_task_list boxes name.
     'backlog/config/items/story.yaml': `${STORY_ITEM['backlog/config/items/story.yaml']}sections:\n  - name: Task List\n`,
   };
   files['backlog/config/flows/story.yaml'] +=
@@ -1000,7 +999,7 @@ test('bl-next exits 1 on a shop step box whose with: lacks or adds a name, or th
 });
 
 // ---------------------------------------------------------------------------
-// the rank graph check (F-140 D8, Decision A4)
+// the rank graph check
 // ---------------------------------------------------------------------------
 
 test('bl-next exits 1 on a rank box when backlog.yaml has no graph of the engine rank, at the box', async () => {
@@ -1028,7 +1027,7 @@ test('bl-next exits 1 on a rank box when backlog.yaml has no graph of the engine
   assert.equal(ranked.status, 0);
 });
 
-test('bl-next exits 1 at start on a second graph of one engine, before any graph read (F-145 S-1900)', async () => {
+test('bl-next exits 1 at start on a second graph of one engine, before any graph read', async () => {
   const graphs =
     'id_prefixes: { S: story }\ngraphs:\n  - { name: order, engine: rank, nodes: [story] }\n' +
     '  - { name: again, engine: rank, nodes: [story] }\n';
@@ -1046,7 +1045,7 @@ test('bl-next exits 1 at start on a second graph of one engine, before any graph
 });
 
 // ---------------------------------------------------------------------------
-// the agent box check (F-141 D5)
+// the agent box check
 // ---------------------------------------------------------------------------
 
 /** The profiles `replay` and `replay-x` of `config/agents.yaml`. */
@@ -1074,7 +1073,7 @@ for (const [step, extra, article] of [
   ['wait', '', 'a'],
 ]) {
   test(`bl-next exits 1 with one fault each on ${article} ${step} box that names no profile, no prompt, no schema, a replay profile with a model, or a claude profile with no claude on its PATH`, async () => {
-    // claude-gone finds no claude on its PATH (D-479); claude-here finds a fake one.
+    // claude-gone finds no claude on its PATH; claude-here finds a fake one.
     const agents = [
       `${REPLAY_AGENTS}claude-gone: { adapter: claude, env: { PATH: '${mkTempDir('bl-empty-path-')}' } }`,
       `claude-here: { adapter: claude, env: { PATH: '${fakeAgent('claude').dir}' } }`,
@@ -1110,7 +1109,7 @@ for (const [step, extra, article] of [
 }
 
 test('bl-next exits 1 with one fault at the box on an agent box with an unknown effort', async () => {
-  // An effort outside EFFORT_LEVELS is one fault at the box's with (F-154 A2).
+  // An effort outside EFFORT_LEVELS is one fault at the box's with.
   const huge = await runBlNext(
     sessionBoxFiles(
       '{ use: agent, with: { agents: [replay], prompt: work.md, schema: work.json, effort: huge, mode: headless }, success: stop, failure: stop }',
@@ -1151,12 +1150,12 @@ test('bl-next with no backlog to find exits 1 with bl-next: and the error', asyn
 });
 
 // ---------------------------------------------------------------------------
-// the tab title (F-138 D9)
+// the tab title
 // ---------------------------------------------------------------------------
 
 const VALID = { 'backlog/backlog.yaml': BACKLOG, 'backlog/config/commands.yaml': ENTRIES };
 
-/** A `run` line with a title and a `list` line without one (S-2202). */
+/** A `run` line with a title and a `list` line without one. */
 const TITLED = `run: { entry: run, help: run a story, title: '{{status}} {{id}}' }
 list: { op: list, help: list the items }
 `;

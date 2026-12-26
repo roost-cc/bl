@@ -1,6 +1,5 @@
 /**
- * The `cleanup` step of `next/steps/cleanup.js` (F-183, "`cleanup`",
- * Decisions A3, A4, A7, A9 and A10), on worktrees that the real `prepare` step cuts, with a
+ * The `cleanup` step of `next/steps/cleanup.js`, on worktrees that the real `prepare` step cuts, with a
  * bare `origin` that holds the branch. Each repo's `repo.cleanup` appends its
  * working directory to `<root>/cleanup.log`, and fails while the file
  * `<root>/fail-<repo>` exists.
@@ -156,7 +155,7 @@ test('a second run after a crash that came after the first repo was removed skip
   assert.equal(Object.hasOwn(stateOf(b), 'bases'), false);
 });
 
-test('cleanup_reruns_stage_while_worktree_exists: after any failure, a second run runs repo.cleanup again in each worktree that is left (Decision A7)', async () => {
+test('cleanup_reruns_stage_while_worktree_exists: after any failure, a second run runs repo.cleanup again in each worktree that is left', async () => {
   // A failed repo.cleanup (and so a stopped one) is the test above: it ran again in the worktree that was left.
   /** @type {Array<[string, (b: any) => () => void, string[]]>} the case, the failure (it gives the undo), the repos whose command runs twice */
   const failures = [
@@ -532,7 +531,7 @@ test('cleanup_preserves_paths_and_branches_changed_during_cleanup: what another 
 });
 
 test('cleanup_keeps_branch_checked_out_in_a_worktree: a branch that a worktree has checked out is a crash, and the branch and bases stay', async () => {
-  // Decision A9: cleanup detects only a checkout; it does not detect a branch that a worktree rebases or bisects.
+  // cleanup detects only a checkout; it does not detect a branch that a worktree rebases or bisects.
   /**
    * The case, and how web's main checkout `main` (or a second worktree of it) comes to check out the branch
    * `branch`, which the story's worktree has checked out too: that needs `--ignore-other-worktrees` or `-f`.

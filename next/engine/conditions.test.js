@@ -1,5 +1,5 @@
-// The record that conditions read, and the CEL environment of one item (F-139 D7, Decision A5), on a
-// backlog with the uTop flow set.
+// The record that conditions read, and the CEL environment of one item, on a backlog with
+// the uTop flow set.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs';
@@ -48,7 +48,7 @@ async function backlog(config) {
     'S-3': { unit: 'F-1' },
     'T-1': { parent: 'F-1' },
   });
-  // A write adds no edge to the closed S-1 (D-624): the edge of the closed T-2 was there before S-1 closed.
+  // A write adds no edge to the closed S-1: the edge of the closed T-2 was there before S-1 closed.
   const containment = join(ctx.backlogDir, 'graphs/containment.json');
   const value = JSON.parse(readFileSync(containment, 'utf8'));
   writeFileSync(containment, `${JSON.stringify({ ...value, 'T-2': { parent: 'S-1' } }, null, 2)}\n`);
@@ -117,7 +117,7 @@ test('engineRecord and statusHas read closed and the properties from the item de
   );
 });
 
-test('closedRefusal gives the one message for a closed status of the type, and undefined for an open one (D-768)', () => {
+test('closedRefusal gives the one message for a closed status of the type, and undefined for an open one', () => {
   const ctx = engineBacklog({});
   assert.equal(
     closedRefusal(ctx, 'S-1', 'story', 'superseded'),
@@ -215,13 +215,13 @@ test('has_terminal() is true when the process can open the terminal, and false w
   assert.equal(await bindConditions(ctx, 'S-1', { tty: `${tty}-gone` }).evaluate('has_terminal()', story), false);
 });
 
-test('has_terminal() is false with tty null, the terminal of a bl-child process (F-184 D1)', async () => {
+test('has_terminal() is false with tty null, the terminal of a bl-child process', async () => {
   const ctx = await backlog();
   const story = engineRecord(ctx, recordReader(ctx)('S-1'));
   assert.equal(await bindConditions(ctx, 'S-1', { tty: null }).evaluate('has_terminal()', story), false);
 });
 
-test('worktree_clean() and worktree_unchanged() read the repo contexts and the snapshot (F-141 D6)', async () => {
+test('worktree_clean() and worktree_unchanged() read the repo contexts and the snapshot', async () => {
   const ctx = await backlog();
   const story = engineRecord(ctx, recordReader(ctx)('S-1'));
   const repos = [tempRepo('a'), tempRepo('b')];
@@ -240,7 +240,7 @@ test('worktree_clean() and worktree_unchanged() read the repo contexts and the s
   });
 });
 
-test("conflict_free() reads joined from the item's state.json and checks the repo contexts (F-183)", async () => {
+test("conflict_free() reads joined from the item's state.json and checks the repo contexts", async () => {
   const ctx = await backlog();
   const { repo, cwd, joined } = conflictedMerge('a');
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'in_progress', run: 'idle', joined } }]);
@@ -262,7 +262,7 @@ test("conflict_free() reads joined from the item's state.json and checks the rep
   });
 });
 
-test("has_capacity() is true when an entry of the box's agents has capacity, through its adapter (F-141 D7)", async () => {
+test("has_capacity() is true when an entry of the box's agents has capacity, through its adapter", async () => {
   const ctx = await backlog();
   const story = engineRecord(ctx, recordReader(ctx)('S-1'));
   const available = join(mkTempDir('bl-capacity-'), 'script.yaml');
@@ -275,11 +275,11 @@ test("has_capacity() is true when an entry of the box's agents has capacity, thr
     );
   assert.equal(await has(available), true);
   assert.equal(await has(none), false);
-  // Without replay on the PATH, replay has no capacity (D-479).
+  // Without replay on the PATH, replay has no capacity.
   assert.equal(await has(available, noReplayPath()), false);
 });
 
-test("item_valid() is true for a valid item and false after a hand edit breaks it; another item's break leaves it true (F-145)", async () => {
+test("item_valid() is true for a valid item and false after a hand edit breaks it; another item's break leaves it true", async () => {
   const ctx = await backlog();
   // The records are read before the edit: the record reader refuses the broken file.
   const records = Object.fromEntries(['S-1', 'S-3'].map((id) => [id, engineRecord(ctx, recordReader(ctx)(id))]));
@@ -291,7 +291,7 @@ test("item_valid() is true for a valid item and false after a hand edit breaks i
   assert.equal(await valid('S-3'), true, 'another item');
 });
 
-test('item_valid() is true for an item whose log names an item that was deleted since (D-625)', async () => {
+test('item_valid() is true for an item whose log names an item that was deleted since', async () => {
   const ctx = await backlog();
   const state = { status: 'draft', run: 'idle' };
   const [found] = await createItems(ctx, [{ type: 'story', state }]);
@@ -305,7 +305,7 @@ test('item_valid() is true for an item whose log names an item that was deleted 
   assert.equal(await valid(), true, 'the log names a deleted item');
 });
 
-test("item_valid() is false, and does not throw, after a hand edit breaks a graph file or adds a cycle through the item under another item's key (F-145)", async () => {
+test("item_valid() is false, and does not throw, after a hand edit breaks a graph file or adds a cycle through the item under another item's key", async () => {
   for (const [what, name, text] of [
     ['a graph file that is not JSON', 'dependency', '<<<<<<< HEAD\n{}\n'],
     ['a graph file that fails its schema', 'dependency', '[]'],
@@ -329,7 +329,7 @@ test("item_valid() is false, and does not throw, after a hand edit breaks a grap
   }
 });
 
-test('graph_valid() is true on a valid backlog and false after a hand edit adds a cycle or breaks a kind rule (F-145)', async () => {
+test('graph_valid() is true on a valid backlog and false after a hand edit adds a cycle or breaks a kind rule', async () => {
   for (const [what, name, value] of [
     [
       'a dependency cycle',
@@ -362,7 +362,7 @@ test('an absent key, a function outside its context, and an unknown item throw a
   assert.equal(await conditions.evaluate('signed("Design", "operator")', story), false, 'signed() is bound');
 });
 
-test('checkboxes["Deferred"].all(c, c.checked) is true for a story whose document has no Deferred section (S-2191)', async () => {
+test('checkboxes["Deferred"].all(c, c.checked) is true for a story whose document has no Deferred section', async () => {
   const ctx = await backlog();
   const deferred = 'checkboxes["Deferred"].all(c, c.checked)';
   const check = () => bindConditions(ctx, 'S-3').evaluate(deferred, engineRecord(ctx, recordReader(ctx)('S-3')));
@@ -375,7 +375,7 @@ test('checkboxes["Deferred"].all(c, c.checked) is true for a story whose documen
   assert.equal(await check(), false, 'an open bullet');
 });
 
-test('a defined section named constructor, absent from the document, hides no checkboxes from a condition (S-2191, R2-2)', async () => {
+test('a defined section named constructor, absent from the document, hides no checkboxes from a condition', async () => {
   const base = await backlog();
   const ctx = withItemDefinition(base, 'story', (story) => ({
     ...story,
@@ -397,7 +397,7 @@ test('a defined section named constructor, absent from the document, hides no ch
   assert.deepEqual(await values(), [false, false, false, true], 'an open bullet');
 });
 
-// ---- signed() (F-155 D6) ----
+// ---- signed() ----
 
 const keys = mkTempDir('bl-signed-keys-');
 const signer = keyPair(keys, 'signer');
@@ -550,7 +550,7 @@ for (const { name, make, file } of ALLOWED_SIGNERS_PATHS) {
   });
 }
 
-test('signed() reads config/allowed_signers at each check: after a commit removes the signer, it is false (Decision A4)', async () => {
+test('signed() reads config/allowed_signers at each check: after a commit removes the signer, it is false', async () => {
   const { ctx, id, check } = await signedStory();
   await blSign(ctx, id, PLAN);
   assert.equal(await check(SIGNED), true);
@@ -559,7 +559,7 @@ test('signed() reads config/allowed_signers at each check: after a commit remove
   assert.equal(await check(SIGNED), false);
 });
 
-// ---- shop predicates (F-140 D7) ----
+// ---- shop predicates ----
 
 const PREDICATES = [
   'repos: {}',

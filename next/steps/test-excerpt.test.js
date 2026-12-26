@@ -1,4 +1,4 @@
-// The failure excerpt of `next/steps/test-excerpt.js`, carried from `test/unit/test-excerpt.test.js` (F-143 D5).
+// The failure excerpt of `next/steps/test-excerpt.js`, carried from `test/unit/test-excerpt.test.js`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { failureExcerpt, FAILURE_MARKERS, NO_MARKERS, EXCERPT_MAX_LINES } from './test-excerpt.js';

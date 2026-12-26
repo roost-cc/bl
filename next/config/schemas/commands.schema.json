@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "config/commands.yaml",
-  "description": "The commands of `bl` (commands.md, D-421 to D-424; F-138 D2). A map from a command name to its line. Each line runs an op (an operation in `bl`'s code) or a flow entry, and gives the options of `argparse`'s `add_parser` by their own names. `args` go before the caller's arguments, as a git alias does. Only the shop's file counts: no layer patches it (D-422).",
+  "description": "The commands of `bl`. A map from a command name to its line. Each line runs an op (an operation in `bl`'s code) or a flow entry, and gives the options of `argparse`'s `add_parser` by their own names. `args` go before the caller's arguments, as a git alias does. Only the shop's file counts: no layer patches it.",
   "type": "object",
   "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
   "additionalProperties": { "$ref": "#/$defs/Line" },
@@ -22,7 +22,7 @@
         },
         "title": {
           "type": "string",
-          "description": "The tab title while the command runs: a text in which each {{name}} is status (the command's name, then how the command ended) or an argument of the command, by the name under which the parser stores it. A line without it sets no title (S-2202)."
+          "description": "The tab title while the command runs: a text in which each {{name}} is status (the command's name, then how the command ended) or an argument of the command, by the name under which the parser stores it. A line without it sets no title."
         }
       },
       "oneOf": [

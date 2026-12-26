@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "usage-entry.schema.json",
   "title": "One line of an item's usage.jsonl",
-  "description": "A usage entry: one step execution and the tokens it used (history.md, \"Usage log\"; F-137 D8). The item is the one whose directory holds the file. F-141 writes the entries and may add a field here.",
+  "description": "A usage entry: one step execution and the tokens it used. The item is the one whose directory holds the file. The store write's `w.usage` appends the entries, for the agent step (`steps/agent.js`) and for a wait session (`engine/wait-session.js`).",
   "type": "object",
   "additionalProperties": false,
   "required": ["at", "step", "agent", "input", "output", "cache_creation", "cache_read"],

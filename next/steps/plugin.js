@@ -1,26 +1,26 @@
 /**
- * plugin.js — the plugin runner (F-140 D3): every plugin command of the
+ * plugin.js — the plugin runner: every plugin command of the
  * rewrite (a stage, a shop step, a shop predicate, a `notify.<channel>`
- * channel) runs through it (steps.md, "Plugins", D-82, D-84).
+ * channel) runs through it.
  *
  * - `pluginCommand` renders a command template so that no value is in the
  *   command text: each filled name becomes a reference to a positional
- *   argument, and the value is that argument (Decision A7). The reference is
+ *   argument, and the value is that argument. The reference is
  *   `${n+"${n}"}`, not the plain `"${n}"`: inside double quotes that the
  *   command opened (`echo "bl: {{message}}"`), the plain form closes them, so
  *   the shell splits the value at spaces and expands `*` as a file pattern.
  *   The `+` form quotes the value inside and outside double quotes, in sh,
- *   dash and bash (S-1630). Inside single quotes, after a backslash and in a
+ *   dash and bash. Inside single quotes, after a backslash and in a
  *   comment nothing expands, so a value there is an error (`checkExpanded`).
  *   A command that fills a value and uses command substitution, arithmetic
  *   expansion, a `${…}` operator or a here-document is an error too.
  * - `runPlugin` runs it as `sh -c <command> sh <args…>`, a long child in a
- *   process scope where user systemd has scopes (D-486), and maps the exit
+ *   process scope where user systemd has scopes, and maps the exit
  *   status to an outcome or a crash (`exitOutcome`). `runPredicate` runs a
  *   predicate the same way, in a scope too, as a synchronous child, because
  *   CEL evaluation is synchronous.
  * - `pluginFaults` finds the commands that fill a name raw, which would put
- *   the value into the command text (Decision A5).
+ *   the value into the command text.
  */
 
 import { parse as parseShell } from 'shell-quote';
@@ -120,14 +120,14 @@ export const pluginParts = (/** @type {Plugin} */ plugin) =>
  * The outcome of a plugin's child `result`: `exitCodes[code]` when it names
  * the code, else `success` at 0 and `failure` otherwise. Exit 126, 127 and
  * 128 or above, a signal and a spawn error are a crash, whatever `exitCodes`
- * says, because the plugin did not really run (D-82).
+ * says, because the plugin did not really run.
  * @param {{ status?: number|null, signal?: string|null, error?: Error, stderr?: unknown }} result
  * @param {Record<string, 'success'|'failure'>} exitCodes
  * @param {string} template  the command as the configuration writes it, for the crash message
  * @returns {'success'|'failure'}
  * @throws {Error & { status: number, note: string|null }} on a crash, naming the command and the code;
  *   `status` is the exit status and `note` the last non-empty line of stderr, for a caller that
- *   keeps a crash as a result (`runBacklogStage`, F-153 D4)
+ *   keeps a crash as a result (`runBacklogStage`)
  */
 export function exitOutcome(result, exitCodes, template) {
   const code = exitStatus(result);
@@ -182,7 +182,7 @@ function settle(result, unit, stop, exitCodes, template) {
 /**
  * Run `plugin` with `view` in `cwd`: `sh -c <command> sh <args…>`, in a
  * process scope named `scopeUnitName(ctx.id, n)` when `scopeAvailable()` says
- * yes, else as a plain long child (D-486). The scope is stopped after the
+ * yes, else as a plain long child. The scope is stopped after the
  * command, so a process it left is killed. stderr is kept and then written
  * to `bl`'s stderr.
  * @param {StepContext} ctx
@@ -206,7 +206,7 @@ export async function runPlugin(ctx, plugin, view, cwd) {
 
 /**
  * Run the predicate `plugin` with `view` in the backlog root, as a
- * synchronous child, in a process scope as `runPlugin` does (D-486): `true`
+ * synchronous child, in a process scope as `runPlugin` does: `true`
  * for `success`, `false` for `failure`, by `exitOutcome`'s rule. stderr is
  * written to `bl`'s stderr.
  * @param {{ backlogDir: string, id: string }} ctx
@@ -220,7 +220,7 @@ export function runPredicate(ctx, plugin, view) {
   const argv = shArgs(pluginCommand(template, view));
   const unit = nextScope(ctx.id);
   const child = unit === null ? { command: 'sh', args: argv } : scopedCommand(unit, 'sh', argv);
-  // A predicate is a check, so it is not recorded (F-175 D3).
+  // A predicate is a check, so it is not recorded.
   const result = runChild(child.command, child.args, {
     cwd: ctx.backlogDir,
     encoding: 'utf8',
@@ -247,7 +247,7 @@ function commandsOf(value, path) {
 
 /**
  * The faults of the plugin commands of the top-level scope and of each repo
- * scope (Decision A5): one `raw-name` fault for each name that a command
+ * scope: one `raw-name` fault for each name that a command
  * fills raw, and one `mustache` fault for a command that Mustache does not
  * parse. Each is at the file and path that write the command, once, though
  * every repo scope holds the top-level commands too.

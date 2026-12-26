@@ -1,7 +1,7 @@
 /**
- * The view environment (F-138 D5, Decision A5): checked by name, evaluated
- * with `undefined` for a failure; `evaluateStrict` and `compareValues` for
- * `list --where` and `--sort` (F-150 D4).
+ * The view environment: checked by name, evaluated with `undefined` for a
+ * failure; `evaluateStrict` and `compareValues` for `list --where` and
+ * `--sort`.
  */
 
 import { test } from 'node:test';
@@ -34,7 +34,7 @@ test("a schema whose root is a $ref into itself gives the properties of the node
   assert.equal(env.check('nope').valid, false);
 });
 
-test('variableNames gives the fields that viewEnvironment declares, in schema order, then record (S-2193)', () => {
+test('variableNames gives the fields that viewEnvironment declares, in schema order, then record', () => {
   // `type` is CEL's own name, and `record` and `records` are the environment's: none is a field variable.
   assert.deepEqual(variableNames(SCHEMA), ['id', 'depth', 'record']);
   assert.deepEqual(variableNames({ properties: { records: {}, id: {}, record: {} } }), ['id', 'record']);
@@ -75,7 +75,7 @@ test('view_environment_accepts_reserved_record_fields: a field named record or r
       assert.equal(env.check(expr).valid, true, `${name}: ${expr}`);
     assert.equal(evaluate(env, `record.${name}`, vars), 'x', name);
     assert.equal(evaluate(env, 'id', vars), 'S-1', name);
-    // A CEL map is a `Map` (S-2191, R2-2).
+    // A CEL map is a `Map`.
     assert.deepEqual(
       evaluate(env, 'record', vars),
       new Map([
@@ -89,7 +89,7 @@ test('view_environment_accepts_reserved_record_fields: a field named record or r
   }
 });
 
-test('a checkboxes key named constructor hides no checkboxes from list --where (S-2191, R2-2)', () => {
+test('a checkboxes key named constructor hides no checkboxes from list --where', () => {
   const env = viewEnvironment(RECORD_SCHEMA);
   const exprs = [
     'checkboxes["Deferred"].all(c, c.checked)',

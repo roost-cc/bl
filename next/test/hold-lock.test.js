@@ -5,7 +5,7 @@
 // before the child retried, about one take in ten failed with "the child
 // never held".
 //
-// Carried from `test/integration/hold-lock.test.js` (F-135 D4).
+// Carried from `test/integration/hold-lock.test.js`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'fs';
@@ -42,7 +42,7 @@ async function prober(path) {
 test('hold_lock_in_child_takes_a_probed_lock: the child holds the lock while another process probes it', async () => {
   const dir = mkTempDir('bl-hold-lock-');
   for (let i = 0; i < 30; i++) {
-    // A lock file stays once made (F-104 D3), so the probe finds it before the take.
+    // A lock file stays once made, so the probe finds it before the take.
     const path = join(dir, `l${i}.lock`);
     writeFileSync(path, '');
     const probe = await prober(path);

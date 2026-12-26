@@ -1,4 +1,4 @@
-/** The closest names for a typo (F-138 D3 step 4). */
+/** The closest names for a typo. */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

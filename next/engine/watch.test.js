@@ -1,5 +1,5 @@
 /**
- * `watchItem` (F-157 D5; F-225 D10, D11, D13, Decisions A5 and A8): the box
+ * `watchItem`: the box
  * record of each session that `state.json` names, the session's events from a
  * fake `claude` transcript or a fake `codex` session's event file, the end
  * when no process holds the item, and a follow that throws. Then the run's
@@ -207,7 +207,7 @@ test('a session that starts and ends between two polls is still given, before th
   assert.deepEqual(watch.seen, [boxOf('refine', 'sess-1'), ...said(['quick']), ended('interrupted: refine')]);
 });
 
-test('watchItem stops the follow when state.json clears the session, and follows a later session from its start (F-157 review 1)', async () => {
+test('watchItem stops the follow when state.json clears the session, and follows a later session from its start', async () => {
   const { ctx, id, say, setState } = await watchBacklog();
   say('sess-1', ['before']);
   await setState('active: refine', 'sess-1');
@@ -243,7 +243,7 @@ test('watchItem stops the follow when state.json clears the session, and follows
   ]);
 });
 
-// F-157 review 1, Must fix 4 (Decision A4): a headless codex session's events outlive its session directory.
+// A headless codex session's events outlive its session directory.
 for (const [name, exit] of /** @type {const} */ ([
   ['succeeds', 0],
   ['fails', 2],
@@ -312,7 +312,7 @@ test('an item the backlog does not have is an error', async () => {
   await assert.rejects(Array.fromAsync(watchItem(ctx, 'S-99')), { message: 'there is no item S-99 in the backlog' });
 });
 
-// ---- the run's records in the command history (F-225 D10, D11, D13, Decisions A5 and A8) ----
+// ---- the run's records in the command history ----
 
 const DAY = '2026-12-16';
 const NEXT_DAY = '2026-12-17';
@@ -561,9 +561,9 @@ test('a watch that starts in the middle of a box gives that box so far, then liv
 
 for (const [name, writeRunStart] of [
   ['wrote its run_start', true],
-  ['could not write its run_start (F-225 D13)', false],
+  ['could not write its run_start', false],
 ]) {
-  test(`the current run is the run of the newest record of the item (Decision A13): for a holder that ${name}, a watch that joins after a command_start gives its box so far, and --from-start gives its run and nothing of an earlier run`, async () => {
+  test(`the current run is the run of the newest record of the item: for a holder that ${name}, a watch that joins after a command_start gives its box so far, and --from-start gives its run and nothing of an earlier run`, async () => {
     const { ctx, id, setState } = await watchBacklog();
     const h = history(ctx.backlogDir, id);
     const make = h.command(['make'], { run: RUN_1, box: 'build' });
@@ -594,7 +594,7 @@ for (const [name, writeRunStart] of [
     assert.deepEqual(fromStart.seen, [...run, ended('interrupted: build')]);
   });
 
-  test(`a --from-start watch that starts after a holder took the item lock and before its first record gives the earlier run first, then the holder's run, for a holder that ${name} (the window that Decision A13 accepts)`, async () => {
+  test(`a --from-start watch that starts after a holder took the item lock and before its first record gives the earlier run first, then the holder's run, for a holder that ${name}`, async () => {
     const { ctx, id, setState } = await watchBacklog();
     const h = history(ctx.backlogDir, id);
     h.append(DAY, h.runStart(EARLIER_RUN), h.boxStart(EARLIER_RUN, 'old'), h.boxEnd(EARLIER_RUN, 'old'));
@@ -721,7 +721,7 @@ for (const [name, held] of [
   });
 }
 
-test('at a step gate, the session that state.json keeps for the resume does not run: the watch gives held, and none of its events (S-2136)', async () => {
+test('at a step gate, the session that state.json keeps for the resume does not run: the watch gives held, and none of its events', async () => {
   const { ctx, id, say, setState } = await watchBacklog();
   say('sess-old', ['old 1', 'old 2']);
   await setState('gated before: merge', 'sess-old');
@@ -907,7 +907,7 @@ test('for a run of the runner with a code step and an agent step, the watch give
   assert.ok(!JSON.stringify(log).includes('prepared the worktree'));
 });
 
-// ---- level 3: a command's output with -v (F-225 D6, D11, Decision A5) ----
+// ---- level 3: a command's output with -v ----
 
 /** The watch record of one line of output of the command `id`. */
 const printed = (/** @type {string} */ id, /** @type {'stdout'|'stderr'} */ stream, /** @type {string} */ text) => ({
@@ -989,7 +989,7 @@ const pushed = withRecorder({ ...recorder, check: historyLineFaults }, () =>
 console.log('exit', pushed.status);
 `;
 
-test('with -v, the output of a git hook shows while the synchronous git push of a box still runs (F-225 Acceptance 3)', async () => {
+test('with -v, the output of a git hook shows while the synchronous git push of a box still runs', async () => {
   const { ctx, id, setState } = await watchBacklog();
   const dir = mkTempDir('bl-watch-push-');
   const [repo, origin, hooks, go] = ['repo', 'origin.git', 'hooks', 'go'].map((name) => join(dir, name));
@@ -1135,7 +1135,7 @@ for (const [name, verbose, shows] of /** @type {const} */ ([
   });
 }
 
-// ---- review F-225 R1-20 to R1-26 ----
+// ---- a box visited again, a lost or late record, a line that the watch leaves out ----
 
 /**
  * Run `fn` once, at the first `readSync` after which the bytes read hold `marker` for the
@@ -1215,7 +1215,7 @@ test("a holder that writes its run_start, a box and a message between the watch'
   ]);
 });
 
-test('a watch that joins a box whose box_start could not be written gives the records of that box so far (F-225 D13)', async () => {
+test('a watch that joins a box whose box_start could not be written gives the records of that box so far', async () => {
   const { ctx, id, setState } = await watchBacklog();
   const h = history(ctx.backlogDir, id);
   const make = h.command(['make'], { run: RUN_1, box: 'close' });
@@ -1241,7 +1241,7 @@ test('a watch that joins a box whose box_start could not be written gives the re
   ]);
 });
 
-test('a box_end that could not be written does not hide the hold: the watch that runs gives held when the holder ends, and a watch that starts later gives held first (F-225 D13, Decision A8)', async () => {
+test('a box_end that could not be written does not hide the hold: the watch that runs gives held when the holder ends, and a watch that starts later gives held first', async () => {
   const { ctx, id, setState } = await watchBacklog();
   const h = history(ctx.backlogDir, id);
   const make = h.command(['make'], { run: RUN_1, box: 'close' });
@@ -1267,7 +1267,7 @@ test('a box_end that could not be written does not hide the hold: the watch that
   }
 });
 
-test('a hold whose box_end comes late, after many polls, is given after the box_end; a hold that the run leaves before its box_end comes is given then (F-225 D11, D13)', async () => {
+test('a hold whose box_end comes late, after many polls, is given after the box_end; a hold that the run leaves before its box_end comes is given then', async () => {
   const { ctx, id, setState } = await watchBacklog();
   const h = history(ctx.backlogDir, id);
   h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'close'));
@@ -1446,7 +1446,7 @@ test('a history line that passes the schema gives a record with no empty key, or
   assert.deepEqual(chunks, [`warning: the command history: the end line of ${far.id} has no valid time; left out\n`]);
 });
 
-// ---- review F-225 R2-1 to R2-6 ----
+// ---- a visit that a command started in, a repeated line, a swept day file ----
 
 test('a flow that goes back to a box gives each command in the visit that started it: --from-start, a plain watch that joins the second visit, and a live read of two visits at once', async () => {
   const { ctx, id, setState } = await watchBacklog();
@@ -1510,7 +1510,7 @@ test('a repeated command start or end line, in one read or a later one, gives on
   ]);
 });
 
-test("a sweep that removes the run_start's day file after the start search does not hide the later records of the run (F-225 D13)", async (t) => {
+test("a sweep that removes the run_start's day file after the start search does not hide the later records of the run", async (t) => {
   const { ctx, id, setState } = await watchBacklog();
   const h = history(ctx.backlogDir, id);
   h.append(DAY, h.runStart(RUN_1), h.boxStart(RUN_1, 'build'));

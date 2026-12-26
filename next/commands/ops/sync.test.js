@@ -1,5 +1,5 @@
 /**
- * The sync op (F-153 D6): `bl sync` pulls and pushes the backlog, and `bl sync --commit` formats,
+ * The sync op: `bl sync` pulls and pushes the backlog, and `bl sync --commit` formats,
  * checks, commits with trailers and pushes the named items and paths. Alice's backlog has a bare
  * origin, and Bob pushes to it from clones of his own (`withOrigin`).
  */
@@ -93,7 +93,7 @@ test('bl-next sync in a clone behind origin/main rebases onto it and pushes the 
   assert.equal(git(ctx.backlogDir, 'log', '-1', '--format=%s'), 'alice: a doc');
 });
 
-test('bl-next sync with no --commit waits for its push, and prints the warning of a push that origin refuses (F-227 Decision A8)', async () => {
+test('bl-next sync with no --commit waits for its push, and prints the warning of a push that origin refuses', async () => {
   const { ctx, origin } = await backlog();
   writeFileSync(join(origin, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   const before = head(origin, 'main');
@@ -129,7 +129,7 @@ test('bl-next sync --commit formats the changed Markdown, commits only the named
   assert.deepEqual(pushes(), ['free'], 'one push, with the backlog lock free');
 });
 
-test('bl-next sync --commit returns before its push ends, and bl-push then pushes the commit (F-227 L3)', async () => {
+test('bl-next sync --commit returns before its push ends, and bl-push then pushes the commit', async () => {
   const { ctx, ids, origin } = await backlog();
   const before = head(origin, 'main');
   const hold = holdPushes(origin);
@@ -207,7 +207,7 @@ test('an item that fails its checks stops sync --commit with exit 1, one line pe
   assert.equal(head(ctx.backlogDir, 'origin/main'), before, 'nothing is pushed');
 });
 
-test('a hand-edited state.json whose status the item definition does not give stops sync --commit with a status finding (F-191 D3)', async () => {
+test('a hand-edited state.json whose status the item definition does not give stops sync --commit with a status finding', async () => {
   const { ctx, ids } = await backlog();
   const [id] = ids;
   writeFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'state.json'), '{ "status": "finished", "run": "idle" }\n');
@@ -224,7 +224,7 @@ test('a hand-edited state.json whose status the item definition does not give st
   assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
 });
 
-test('sync --commit checks the items of only the log lines its commit adds: an old dangling line passes (D-623)', async () => {
+test('sync --commit checks the items of only the log lines its commit adds: an old dangling line passes', async () => {
   const { ctx, ids } = await backlog();
   const [id] = ids;
   const log = `${itemDir(ctx, id).path}/log.jsonl`;
@@ -248,7 +248,7 @@ test('sync --commit checks the items of only the log lines its commit adds: an o
   assert.equal(head(ctx.backlogDir), before, 'nothing is committed');
 });
 
-test('sync --commit of a renamed item accepts the old log lines that name a deleted item (D-623)', async () => {
+test('sync --commit of a renamed item accepts the old log lines that name a deleted item', async () => {
   for (const [how, move] of [
     [
       'mv',
@@ -601,7 +601,7 @@ test('sync_commit_off_main_does_not_claim_a_push', async () => {
     const out = await blNextOn(ctx, ['sync', '--commit', '-m', 'off main', '--item', ids[0]]);
     assert.equal(out.status, 0, out.stderr);
     assert.notEqual(head(ctx.backlogDir), before, `${branch}: the commit is made`);
-    // The command does not wait for its push, so its warning is lost (F-227 Decision A8); a push names it.
+    // The command does not wait for its push, so its warning is lost; a push names it.
     const pushed = await stderrOfAsync(() => pushBacklog(ctx.backlogDir));
     assert.equal(pushed.value.pushed, false, branch);
     assert.equal(git(ctx.backlogDir, 'ls-remote', 'origin', 'refs/heads/main').split('\t')[0], before, branch);

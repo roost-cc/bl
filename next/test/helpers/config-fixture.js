@@ -14,8 +14,7 @@ import { utopText } from './utop-pattern.js';
 
 /**
  * The smallest alert routing, `config/alerts.yaml`: each kind's key is
- * required (alerts.md, D-97; F-140 D2), so every fixture backlog that loads
- * `KINDS` has one.
+ * required, so every fixture backlog that loads `KINDS` has one.
  */
 export const ALERTS = 'gated: []\nended: []\nnotify: []\n';
 
@@ -24,8 +23,8 @@ export const ALERTS_PATH = 'backlog/config/alerts.yaml';
 
 /**
  * The smallest language file, `config/templates/en.yaml`: `bl-next`'s start
- * check needs a template file for the backlog's `language: en` (F-140 D9),
- * with a text for each alert kind (D-472, F-145 S-1902). A flow set with
+ * check needs a template file for the backlog's `language: en`,
+ * with a text for each alert kind. A flow set with
  * `notify` boxes needs their templates too, as uTop's `templates/en.yaml` has.
  */
 export const TEMPLATES = "gated: '{{item_id}} is held'\nended: '{{item_id}}: bl ended'\n";
@@ -35,21 +34,19 @@ export const TEMPLATES_PATH = 'backlog/config/templates/en.yaml';
 
 /**
  * The smallest top-level backlog stages: `backlog.yaml` must define
- * `backlog.format` and `backlog.lint` at the top level (steps.md, "Backlog
- * Markdown", D-80; F-153 Decision A2).
+ * `backlog.format` and `backlog.lint` at the top level.
  */
 export const BACKLOG_STAGES = Object.freeze({ 'backlog.format': 'none', 'backlog.lint': 'none' });
 
 /**
  * The worktree root of a fixture `backlog.yaml` that sets none: `worktrees`
- * is a required top-level key (F-143 Decision A2).
+ * is a required top-level key.
  */
 export const WORKTREES = 'worktrees';
 
 /**
  * The required top-level keys of a fixture `backlog.yaml` that the tests do
- * not vary, with their values: `worktrees` (`WORKTREES`) and `time_zone`
- * (F-193, Decision A5).
+ * not vary, with their values: `worktrees` (`WORKTREES`) and `time_zone`.
  */
 export const TOP_LEVEL_KEYS = Object.freeze({ worktrees: WORKTREES, time_zone: 'UTC' });
 
@@ -66,7 +63,7 @@ const mappingOrMissing = (/** @type {any} */ node, /** @type {string[]} */ path)
  * each key of `TOP_LEVEL_KEYS`, and in each repo entry that is a mapping, its
  * `path`, which is the repo's name, its `deployable` and its `public`, which
  * are `false`, and `none` for each stage of `REPO_STAGES` that neither
- * the top level nor the entry sets (F-205 D3). A test of a repo that does not
+ * the top level nor the entry sets. A test of a repo that does not
  * resolve a stage writes its `backlog.yaml` with `rawFixture`. A text that does
  * not parse, is not a mapping, or has a `plugin_registry` or a `stages` that is
  * not a mapping, comes back unchanged, so a test of that fault reaches the
@@ -137,7 +134,7 @@ export const fixtureText = (/** @type {string} */ name) =>
 
 /**
  * The `initial`, `statuses` and `properties` of the uTop item type `type`, from
- * the pattern `utop` (`utopText`), as YAML lines (F-191 D1). A test's
+ * the pattern `utop` (`utopText`), as YAML lines. A test's
  * item definition that writes only `dir:` and its parents adds them.
  * @param {'story'|'feature'|'batch'|'task'} type
  * @returns {string}
@@ -150,8 +147,8 @@ export function itemStatusLines(type) {
 /**
  * The section names of the uTop item type `type`, from the pattern `utop` (`utopText`),
  * as YAML lines: each section with its `name` alone, so no section is required and none has an
- * initial text, but `TASK_LIST`. The uTop flow set names some of them, which the flow set checks
- * (F-145 S-1900), so a test's item definition for the uTop flows adds them.
+ * initial text, but `TASK_LIST`. The uTop flow set names some of them, which the flow set checks,
+ * so a test's item definition for the uTop flows adds them.
  * @param {'story'|'feature'|'batch'|'task'} type
  * @returns {string}
  */
@@ -165,7 +162,7 @@ export function itemSectionLines(type) {
 }
 
 /**
- * The uTop task's task list section, whose list the store checks (F-144 D2): its initial text is
+ * The uTop task's task list section, whose list the store checks: its initial text is
  * a list of one item, so a test's new task passes that check.
  */
 export const TASK_LIST = Object.freeze({ name: 'Task List', initial: '- [ ] `true`' });
@@ -177,11 +174,10 @@ export const TASK_LIST = Object.freeze({ name: 'Task List', initial: '- [ ] `tru
 export const OPEN_CLOSED_LINES = 'initial: open\nstatuses: { open: [open], closed: [closed] }\n';
 
 /**
- * The agent files of every fixture backlog (F-141 D2): the profiles of the
- * pattern `utop`, and each prompt and outcome schema of `next/test/fixtures/`: those
- * of `implement` and of the session at a wait box (F-156 D2), the five
- * result-kind schemas and the prompts of the review and triage boxes (F-142
- * Decision A6), path under the home → text.
+ * The agent files of every fixture backlog: the profiles of the pattern `utop`, and each prompt
+ * and outcome schema of `next/test/fixtures/`: those of `implement` and of the session at a wait
+ * box, the five result-kind schemas and the prompts of the review and triage boxes, path under
+ * the home → text.
  */
 export const AGENT_FILES = Object.freeze({
   'backlog/config/agents.yaml': utopText('config/agents.yaml'),
@@ -234,7 +230,7 @@ export function load({ home, backlogDir, operatorDir }, kinds = KINDS) {
 
 /**
  * The store context of the fixture (`StoreContext`, `store/items.js`): its backlog, the load on
- * it, and no task-list sections, as a backlog with no flow set has none (F-144 D2).
+ * it, and no task-list sections, as a backlog with no flow set has none.
  * @param {{ home: string, backlogDir: string, operatorDir: string }} dirs
  */
 export const storeContext = (dirs) => ({ backlogDir: dirs.backlogDir, config: load(dirs), taskLists: {} });

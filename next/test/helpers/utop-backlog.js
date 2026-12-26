@@ -1,7 +1,7 @@
 /**
  * utop-backlog.js — a committed backlog of the uTop flow set that `bl-next` starts on, for the
- * tests that run `bl-next` as a process on it (`main.test.js`, F-152 D6; `resume.test.js`,
- * F-156 D5).
+ * tests that run `bl-next` as a process on it (`main.test.js` and
+ * `resume.test.js`).
  */
 
 import { existsSync, writeFileSync } from 'fs';
@@ -68,10 +68,10 @@ export function blNextOn(ctx, argv, extra = {}, { stdin } = {}) {
   return spawnToFiles(process.execPath, [WITH_UTOP_STEPS, ...argv], { cwd: home, env, stdin }).closed;
 }
 
-/** The color scheme `mocha`, which the start check of `bl-next` needs (D8). */
+/** The color scheme `mocha`, which the start check of `bl-next` needs. */
 export const MOCHA = 'match: [bold]\n';
 
-/** A rank graph, which uTop's rank boxes need at start (F-140 D8): it ends the graphs list. */
+/** A rank graph, which uTop's rank boxes need at start: it ends the graphs list. */
 const RANK_GRAPH = '  - { name: order, engine: rank, nodes: [feature, story] }\nrepos: {}\n';
 
 /** The fixture's outcome schema, the text of each missing schema file of an agent or wait box. */
@@ -79,8 +79,8 @@ const OUTCOME_SCHEMA = fixtureText('schemas/implement.json');
 
 /**
  * The files of a backlog, beside its flow set, that the start check of `bl-next` and `bl-child`
- * needs (F-140 D9): the commands `commands`, the color scheme `mocha` and uTop's English templates,
- * which give the text of each alert kind and notify box (F-145 S-1902).
+ * needs: the commands `commands`, the color scheme `mocha` and uTop's English templates,
+ * which give the text of each alert kind and notify box.
  * Path under the backlog → text.
  * @param {string} [commands]  the text of `config/commands.yaml`
  * @returns {Record<string, string>}
@@ -93,7 +93,7 @@ export const startFiles = (commands = 'run:\n  entry: run\n  help: run a story\n
 
 /**
  * Write a prompt and an outcome schema file for each name of an agent or wait box of the flow set
- * of `ctx` that the backlog lacks, which the start check needs (F-141 D5, F-156 D2), and commit
+ * of `ctx` that the backlog lacks, which the start check needs, and commit
  * the backlog.
  * @param {{ backlogDir: string, flowSet: import('../../engine/flow-set.js').FlowSet }} ctx
  */

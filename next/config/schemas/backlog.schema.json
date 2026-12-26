@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "backlog.yaml and the operator's config.yaml",
-  "description": "The layered result of one scope of `backlog.yaml` and `~/.config/bl/config.yaml` (core.md, \"Configuration\", D-87; F-136 D5). Each scope's result holds the keys of its layers and the merged `repos` map. `additionalProperties` is false, so each later feature adds its keys here and a typo is a fault. The loader adds no defaults (tenet 6).",
+  "description": "The layered result of one scope of `backlog.yaml` and `~/.config/bl/config.yaml`. Each scope's result holds the keys of its layers and the merged `repos` map. `additionalProperties` is false, so each later feature adds its keys here and a typo is a fault. The loader adds no defaults.",
   "type": "object",
   "additionalProperties": false,
   "required": ["repos", "worktrees", "color_scheme", "language", "time_zone", "plugin_registry"],
@@ -9,16 +9,16 @@
     "worktrees": {
       "type": "string",
       "minLength": 1,
-      "description": "The worktree root, as a path relative to the backlog root, with no default: an item's unit directory is `<worktrees>/<branch>/`, and each repo's worktree is `<worktrees>/<branch>/<repo>` (F-143 Decision A2, F-60 D1). `bl` reads it from the top-level scope (`repoPaths`)."
+      "description": "The worktree root, as a path relative to the backlog root, with no default: an item's unit directory is `<worktrees>/<branch>/`, and each repo's worktree is `<worktrees>/<branch>/<repo>`. `bl` reads it from the top-level scope (`repoPaths`)."
     },
     "path": {
       "type": "string",
       "minLength": 1,
-      "description": "A key of a repo entry, which its layer brings into the scope of that repo: the repo's main checkout, as a path relative to the backlog root (F-143 Decision A2). `bl` reads it from the merged `repos` map (`repoPaths`)."
+      "description": "A key of a repo entry, which its layer brings into the scope of that repo: the repo's main checkout, as a path relative to the backlog root. `bl` reads it from the merged `repos` map (`repoPaths`)."
     },
     "deployable": {
       "type": "boolean",
-      "description": "A key of a repo entry, with no default, which its layer brings into the scope of that repo: whether the repo is deployable (D-491). The `release` step lists only the deployable repos in the release manifest (F-183, \"`release`\")."
+      "description": "A key of a repo entry, with no default, which its layer brings into the scope of that repo: whether the repo is deployable. The `release` step lists only the deployable repos in the release manifest."
     },
     "public": {
       "type": "boolean",
@@ -26,32 +26,32 @@
     },
     "color_scheme": {
       "type": "string",
-      "description": "The name of the color scheme: `bl` uses `config/color-schemes/<color_scheme>.yaml` (views.md, D-473; F-138 D2)."
+      "description": "The name of the color scheme: `bl` uses `config/color-schemes/<color_scheme>.yaml`."
     },
     "language": {
       "type": "string",
-      "description": "The language of the notification texts: `bl` uses `config/templates/<language>.yaml` (views.md, D-473; F-140 D2)."
+      "description": "The language of the notification texts: `bl` uses `config/templates/<language>.yaml`."
     },
     "time_zone": {
       "type": "string",
       "format": "time-zone",
-      "description": "The backlog's time zone, an IANA zone name such as `Europe/Berlin`, with no default: `burnup` puts each status change into a day in it and reads `--since` as a date in it (commands.md, `burnup`; F-193, Decision A5). The operator's `config.yaml` may override it. `bl` reads it from the top-level scope."
+      "description": "The backlog's time zone, an IANA zone name such as `Europe/Berlin`, with no default: `burnup` puts each status change into a day in it and reads `--since` as a date in it. The operator's `config.yaml` may override it. `bl` reads it from the top-level scope."
     },
     "locale": {
       "type": "string",
-      "description": "The locale of the agent prompts, for example `de_CH`: a prompt's `{{> name}}` takes `<name>.<adapter>.<locale>` and the other variants first (F-154, Decision A4). Without it, `BL_LOCALE`, `LC_ALL` or `LANG` gives the locale."
+      "description": "The locale of the agent prompts, for example `de_CH`: a prompt's `{{> name}}` takes `<name>.<adapter>.<locale>` and the other variants first. Without it, `BL_LOCALE`, `LC_ALL` or `LANG` gives the locale."
     },
     "surface": {
       "type": "string",
-      "description": "The host surface of an agent session, for example `claude-code`: a prompt sees it as `surface` (F-154, Decision A4). Without it, `BL_SURFACE` gives it, else `claude-code` when `CLAUDECODE=1`."
+      "description": "The host surface of an agent session, for example `claude-code`: a prompt sees it as `surface`. Without it, `BL_SURFACE` gives it, else `claude-code` when `CLAUDECODE=1`."
     },
     "repos": {
       "type": "object",
-      "description": "Repo name to the repo's own entry, which the layers apply over the top level for work in that repo. A repo entry's `plugin_registry` defines only stages, and no `notify.` channel: shop steps, shop predicates and channels come from the top-level layers (steps.md, \"Plugins\", D-82; F-140 Decision A1).",
+      "description": "Repo name to the repo's own entry, which the layers apply over the top level for work in that repo. A repo entry's `plugin_registry` defines only stages, and no `notify.` channel: shop steps, shop predicates and channels come from the top-level layers.",
       "propertyNames": {
         "type": "string",
         "pattern": "^(?!\\.\\.?$)[^/]+$",
-        "description": "A repo name is one path segment, not `.` or `..`, since its worktree is `<worktrees>/<branch>/<repo>` (F-143 D3)."
+        "description": "A repo name is one path segment, not `.` or `..`, since its worktree is `<worktrees>/<branch>/<repo>`."
       },
       "additionalProperties": {
         "type": "object",
@@ -68,34 +68,34 @@
     "signing_key": {
       "type": "string",
       "minLength": 1,
-      "description": "The key that `bl sign` signs with (flows.md, \"Where a signature lives\", D-15; F-155 D4): a key path (`~/` is the home directory), or `git`, which reads `git config user.signingKey` in the backlog's repo. `bl sign` reads it from the top-level scope."
+      "description": "The key that `bl sign` signs with: a key path (`~/` is the home directory), or `git`, which reads `git config user.signingKey` in the backlog's repo. `bl sign` reads it from the top-level scope."
     },
     "history": {
       "type": "object",
-      "description": "The command history (history.md, \"Command history\"; F-175 D4). `bl` reads it from the top-level scope. A command that starts a recorded child stops without it.",
+      "description": "The command history. `bl` reads it from the top-level scope. A command that starts a recorded child stops without it.",
       "additionalProperties": false,
       "required": ["keep_days"],
       "properties": {
         "keep_days": {
           "type": "integer",
           "minimum": 1,
-          "description": "How many days the sweep keeps the command history's day files and output files (history.md, \"Sweep\")."
+          "description": "How many days the sweep keeps the command history's day files and output files."
         }
       }
     },
     "id_prefixes": {
       "type": "object",
-      "description": "Id prefix to item type name, for example `S: story` (items.md, \"Ids\", D-601). The store reads an id's prefix and type from it (F-137 D3).",
+      "description": "Id prefix to item type name, for example `S: story`. The store reads an id's prefix and type from it.",
       "additionalProperties": { "type": "string" }
     },
     "work_types": {
       "type": "array",
-      "description": "The item types whose items are work units, or belong to one (items.md, \"Work types and work units\"; graphs.md, \"Graphs\"; F-148 D1).",
+      "description": "The item types whose items are work units, or belong to one.",
       "items": { "type": "string" }
     },
     "graphs": {
       "type": "array",
-      "description": "The backlog's graphs (graphs.md, \"Graphs\"; F-148 D1). Each graph's edges live in `graphs/<name>.json`, and its engine gives the file's shape and rules.",
+      "description": "The backlog's graphs. Each graph's edges live in `graphs/<name>.json`, and its engine gives the file's shape and rules.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -108,7 +108,7 @@
           },
           "engine": {
             "enum": ["containment", "dependency", "rank"],
-            "description": "The engine that gives the graph's file shape, rules and merge (graphs.md, D-603 to D-606)."
+            "description": "The engine that gives the graph's file shape, rules and merge."
           },
           "nodes": {
             "type": "array",
@@ -122,14 +122,14 @@
   "$defs": {
     "PluginRegistry": {
       "type": "object",
-      "description": "The shop's plugins, in three sections and nothing else (steps.md, \"Plugins\", D-82).",
+      "description": "The shop's plugins, in three sections and nothing else.",
       "additionalProperties": false,
       "required": ["stages"],
       "properties": {
         "stages": {
           "type": "object",
           "$ref": "#/$defs/Stages",
-          "description": "The top-level stages: `backlog.format` and `backlog.lint` are defined only here, each a command or `none`, with no default (steps.md, \"Backlog Markdown\", D-80; F-153 Decision A2).",
+          "description": "The top-level stages: `backlog.format` and `backlog.lint` are defined only here, each a command or `none`, with no default.",
           "required": ["backlog.format", "backlog.lint"],
           "properties": { "backlog.format": true, "backlog.lint": true }
         },
@@ -139,19 +139,19 @@
         },
         "predicates": {
           "$ref": "#/$defs/Plugins",
-          "description": "The shop's own predicates: a condition calls one as `predicates.<name>(args…)`, with one argument for each `{{args.<n>}}` name of the command (D-481)."
+          "description": "The shop's own predicates: a condition calls one as `predicates.<name>(args…)`, with one argument for each `{{args.<n>}}` name of the command."
         }
       }
     },
     "RepoPluginRegistry": {
       "type": "object",
-      "description": "A repo entry's plugins: only stages (F-140 Decision A1).",
+      "description": "A repo entry's plugins: only stages.",
       "additionalProperties": false,
       "properties": { "stages": { "$ref": "#/$defs/RepoStages" } }
     },
     "Stages": {
       "type": "object",
-      "description": "The stages that `bl` calls (steps.md, \"The stages `bl` calls\", D-80), named by their target (`repo.`, `backlog.`, `notify.`; F-205 Decision A1), and the shop's shared definitions: every key that does not start with a reserved prefix (`bl.`, `repo.`, `backlog.`, `notify.`). Every name under `notify.` is a channel; any other name under a reserved prefix that `bl` does not call is a fault, and `bl.` holds no name. Every repo resolves every `repo.` stage, from the top level or its own entry: the start check `stageFaults` refuses a repo that does not (F-205 Decision A3, D3).",
+      "description": "The stages that `bl` calls, named by their target (`repo.`, `backlog.`, `notify.`), and the shop's shared definitions: every key that does not start with a reserved prefix (`bl.`, `repo.`, `backlog.`, `notify.`). Every name under `notify.` is a channel; any other name under a reserved prefix that `bl` does not call is a fault, and `bl.` holds no name. Every repo resolves every `repo.` stage, from the top level or its own entry: the start check `stageFaults` refuses a repo that does not.",
       "additionalProperties": false,
       "properties": {
         "repo.pre-checkout": { "$ref": "#/$defs/Stage" },
@@ -162,20 +162,20 @@
         "repo.cleanup": { "$ref": "#/$defs/Stage" },
         "repo.format": {
           "$ref": "#/$defs/Stage",
-          "description": "The repo's format entry point. Only the prompt view names it; no flow step runs it (F-205 Decision A2)."
+          "description": "The repo's format entry point. Only the prompt view names it; no flow step runs it."
         },
         "repo.lint": {
           "$ref": "#/$defs/Stage",
-          "description": "The repo's lint entry point. Only the prompt view names it; no flow step runs it (F-205 Decision A2)."
+          "description": "The repo's lint entry point. Only the prompt view names it; no flow step runs it."
         },
         "backlog.format": {
           "$ref": "#/$defs/Stage",
-          "description": "The command that formats one backlog Markdown file. `bl` holds the backlog lock while it runs, so the command runs no `bl` command that reads or writes the backlog: that command would wait for the lock of its own parent (S-2108)."
+          "description": "The command that formats one backlog Markdown file. `bl` holds the backlog lock while it runs, so the command runs no `bl` command that reads or writes the backlog: that command would wait for the lock of its own parent."
         },
         "backlog.lint": { "$ref": "#/$defs/Stage" },
         "repo.change": {
           "type": ["string", "object"],
-          "description": "The `repo.change` group, defined as a whole (\"Stage names\", D-79), or `none` for a shop with no forge (F-205 Decision A4, D5). A union type, not `oneOf`, so a bad group gives one fault: `pattern` applies only to a string, and the other keywords only to an object.",
+          "description": "The `repo.change` group, defined as a whole, or `none` for a shop with no forge. A union type, not `oneOf`, so a bad group gives one fault: `pattern` applies only to a string, and the other keywords only to an object.",
           "pattern": "^none$",
           "additionalProperties": false,
           "required": ["change.open", "change.find", "change.describe", "change.close"],
@@ -190,7 +190,7 @@
       "patternProperties": {
         "^notify\\..+$": {
           "type": "string",
-          "description": "A channel: `notify.<channel>` to the channel's command (alerts.md, \"Channels\", D-99; F-205 D2). `config/alerts.yaml` routes to the bare `<channel>`."
+          "description": "A channel: `notify.<channel>` to the channel's command. `config/alerts.yaml` routes to the bare `<channel>`."
         },
         "^(?!(bl|repo|backlog|notify)\\.)": {
           "type": "object",
@@ -201,7 +201,7 @@
     "RepoStages": {
       "type": "object",
       "$ref": "#/$defs/Stages",
-      "description": "A repo entry's stages: no `notify.` channel, because the channels come from the top-level layers (F-140 Decision A1), and no `backlog.` stage, because those run on the backlog's own files (F-153 Decision A2).",
+      "description": "A repo entry's stages: no `notify.` channel, because the channels come from the top-level layers, and no `backlog.` stage, because those run on the backlog's own files.",
       "properties": { "backlog.format": false, "backlog.lint": false },
       "patternProperties": { "^notify\\.": false }
     },

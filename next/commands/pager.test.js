@@ -1,7 +1,6 @@
 /**
- * The pager (F-138 D8, Decision A9): `$PAGER`, else `less`, else `more`, else
- * stdout, with fake pager scripts that copy their stdin and their `LESS` to
- * files.
+ * The pager: `$PAGER`, else `less`, else `more`, else stdout, with fake pager
+ * scripts that copy their stdin and their `LESS` to files.
  */
 
 import { test } from 'node:test';
@@ -34,7 +33,7 @@ test('a 10-line text on a 5-row terminal goes to $PAGER on its stdin, with LESS=
   assert.equal(pager.less(), 'FRX');
 });
 
-test('the history records no pager (F-175 D3)', async () => {
+test('the history records no pager', async () => {
   const pager = fakePager('pager');
   const { lines } = await recording(() => withEnv({ PAGER: pager.script }, () => assert.equal(pageOn(TALL, 5), '')));
   assert.equal(pager.input(), TALL);
@@ -120,7 +119,7 @@ test('page_reports_pager_failure_without_losing_text: only less and more that ar
   const notExecutable = join(mkTempDir('bl-pager-noexec-'), 'pager');
   writeFileSync(notExecutable, '#!/bin/sh\n');
   assert.deepEqual(pageTall({ PAGER: undefined, PATH: empty }), { written: TALL, status: 0 });
-  // A broken $PAGER fails the command with the shell's status (Decision A10).
+  // A broken $PAGER fails the command with the shell's status.
   for (const [label, env, status] of [
     ['$PAGER is missing (shell status 127)', { PAGER: 'definitely_missing_f138_pager', PATH: empty }, 127],
     ['$PAGER is not executable (shell status 126)', { PAGER: notExecutable }, 126],

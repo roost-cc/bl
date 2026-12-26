@@ -1,8 +1,7 @@
 /**
  * watch.js — `bl watch <id> [--from-start] [-v]`: follow the run of an item,
  * its boxes, the commands and progress messages of its code steps, and its
- * agent sessions, until no process holds it (F-157 D5; F-225 D2, D8, D10;
- * commands.md, the `watch` line).
+ * agent sessions, until no process holds it.
  *
  * The op gives `watchItem`'s records as they come. Each record has `kind`,
  * `level` (1 for a box, a child run, `held` and `end`, 2 for what happens inside

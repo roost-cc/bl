@@ -1,19 +1,19 @@
 /**
- * replay.js — the `replay` adapter (agents.md, "The replay agent"; F-141 D4).
+ * replay.js — the `replay` adapter.
  *
- * It runs the `replay` program of F-147, a scripted agent that needs no
+ * It runs the `replay` program, a scripted agent that needs no
  * account and uses no tokens, so flow tests run an `agent` box without an
- * agent account. It launches through `launch.js` (F-154 D4), like every
+ * agent account. It launches through `launch.js`, like every
  * adapter.
  *
  * - Every call runs with the arguments and environment of `profileCommand`.
  * - `capacity` gives `replay capacity`'s object, with no quota windows. When
  *   the program is not on the `PATH`, it gives no capacity, so the step goes
- *   on to the next entry of its list (D-479). That holds for `replay` only.
+ *   on to the next entry of its list. That holds for `replay` only.
  * - `start` runs `replay --session-id <id> …` with the prompt on stdin, and
  *   `resume` runs `replay --resume <id> …`.
  * - The result is the JSON of the result file; the usage is zeros.
- * - `follow` gives nothing: `replay` writes no transcript (F-157 D5).
+ * - `follow` gives nothing: `replay` writes no transcript.
  */
 
 import { describeExit, runChild } from '../lib/child.js';
@@ -55,7 +55,7 @@ async function capacity(profile) {
   const program = programOf(PROGRAM, profile);
   if (program === undefined) return { available: false, resets_at: null, message: notOnPath(PROGRAM), windows: [] };
   const { args, env } = profileCommand(['capacity'], profile);
-  // A capacity query is not recorded (F-175 D3).
+  // The history records no capacity query.
   const r = runChild(program, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env, record: false });
   if (r.error || r.status !== 0) throw new Error(`replay capacity failed: ${describeExit(r, 'replay capacity')}`);
   let record;
@@ -79,7 +79,7 @@ async function capacity(profile) {
 /**
  * The runner of one session: `replay <flag> <id> [--schema …] [--result …]
  * [--interactive]` with the prompt on stdin. A path that is `null` is not
- * passed (F-157 D3). `replay` has no system prompt, so `run.system` comes first
+ * passed. `replay` has no system prompt, so `run.system` comes first
  * on stdin, then a blank line and the prompt.
  * @param {AgentRun} run
  * @param {'--session-id'|'--resume'} flag

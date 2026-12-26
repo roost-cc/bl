@@ -1,4 +1,4 @@
-// A committed engine backlog whose notifications reach test channels (F-140 D9, D10): the
+// A committed engine backlog whose notifications reach test channels: the
 // top-level notify.<channel> stages, config/alerts.yaml and config/templates/en.yaml, by default those of the
 // pattern utop, and channels that append their {{message}} to a file under .bl/, which git ignores.
 import { readFileSync } from 'fs';

@@ -1,7 +1,7 @@
 /**
- * The checks of the flat flow and its derived statuses (F-139 D5; F-191 D2),
- * through `buildFlowSet`: missing arrows, statuses and entries against the
- * item definition, the two closed-status faults (D-768), and each arrow's
+ * The checks of the flat flow and its derived statuses, through
+ * `buildFlowSet`: missing arrows, statuses and entries against the item
+ * definition, the two closed-status faults, and each arrow's
  * derived `from`, on the uTop flow set and on small flow sets. The arrow-target
  * faults (a `next` to no box, `stop` in a subflow, `return` in a flow, a
  * `return:` whose caller has no arrow, with and without a status) and a flow
@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { build, faultLines, statusItem, step, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 
-test("on the uTop flow set, deliver's status arrows have the derived from of flow-config.md's table, for the story and the feature", () => {
+test("on the uTop flow set, deliver's status arrows have the statuses before them as their derived from, for the story and the feature", () => {
   const set = build(UTOP, UTOP_STEPS);
   for (const type of ['story', 'feature']) {
     const nodes = set.flows[type].nodes;
@@ -154,7 +154,7 @@ test('each fault of arrows, statuses and entries is one fault with the file and 
   }
 });
 
-test('the closed-status faults name the status, and a subflow arrow that sets one and returns goes on to its return node (D-768)', () => {
+test('the closed-status faults name the status, and a subflow arrow that sets one and returns goes on to its return node', () => {
   const files = {
     ...withStory((flow) => ({ ...flow, entries: { ...flow.entries, reopen: { from: ['dropped'], start: 'work' } } })),
     'check.yaml': {
@@ -164,8 +164,8 @@ test('the closed-status faults name the status, and a subflow arrow that sets on
     },
   };
   assert.deepEqual(faultLines(files, STEPS, ITEMS), [
-    "config/flows/check.yaml: /subflows/check/steps/look/success/status: status: the arrow sets the closed status 'done' and goes on to 'check/_return_success': a flow ends when the item closes (D-768)",
-    "config/flows/story.yaml: /flows/story/entries/reopen/from/0: status: 'dropped' is closed: no entry starts on a closed item (D-768)",
+    "config/flows/check.yaml: /subflows/check/steps/look/success/status: status: the arrow sets the closed status 'done' and goes on to 'check/_return_success': a flow ends when the item closes",
+    "config/flows/story.yaml: /flows/story/entries/reopen/from/0: status: 'dropped' is closed: no entry starts on a closed item",
   ]);
 });
 

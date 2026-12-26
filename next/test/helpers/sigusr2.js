@@ -1,6 +1,6 @@
 /**
  * sigusr2.js — send SIGUSR2 to the test process, the wake of a suspended
- * flow (F-152 D3, D-22).
+ * flow.
  *
  * `node --test` starts each test file with `reportOnSignal` on, and the
  * report signal is SIGUSR2, so each SIGUSR2 would write a diagnostic report

@@ -1,8 +1,8 @@
 /**
- * The seed backlog (F-193, Design, "The seed backlog test"): the real `next/bin/bl-init roost`
+ * The seed backlog: the real `next/bin/bl-init roost`
  * copies the pattern into a temp directory, which becomes a git repo with one commit, and the
  * real `next/bin/bl-validate` and `next/bin/bl-next` run there with a fake `claude` and `codex` on
- * the `PATH`. Each story of F-193 adds its checks to this file.
+ * the `PATH`.
  *
  * This file sits outside the pattern, so `bl-init` never copies it.
  */
@@ -26,7 +26,7 @@ import { utopText } from './helpers/utop-pattern.js';
 test('bl-validate finds nothing on a fresh seed backlog, over its flow set with the real steps', async () => {
   const { run, copied, backlogDir } = await seedBacklog('roost');
   // One record per file that the pattern's seed.yaml lists, in sorted order, each copy holds the
-  // pattern's text, and seed.yaml itself is not copied (F-194, Decision A1).
+  // pattern's text, and seed.yaml itself is not copied.
   const pattern = fileURLToPath(new URL('../seed/roost/', import.meta.url));
   const { files } = parseYaml(readFileSync(join(pattern, 'seed.yaml'), 'utf8'));
   assert.deepEqual(copied, files.map(backlogPath).sort());
@@ -43,7 +43,7 @@ test('bl-validate finds nothing on a fresh seed backlog, over its flow set with 
   assert.equal(status, 0);
 });
 
-test('bl-validate finds nothing on a fresh utop backlog, whose prompts hold no conflict marker line (F-226 D9)', async () => {
+test('bl-validate finds nothing on a fresh utop backlog, whose prompts hold no conflict marker line', async () => {
   const { run } = await seedBacklog('utop');
   const { status, stdout, stderr } = await run('bl-validate');
   assert.equal(stdout, '');
@@ -51,7 +51,7 @@ test('bl-validate finds nothing on a fresh utop backlog, whose prompts hold no c
   assert.equal(status, 0);
 });
 
-test("the seed's flow set names no replay agent, and its profiles and permissions are D-498's and Decision A2's", async () => {
+test("the seed's flow set names no replay agent, its review and verify passes run at effort high, and its permissions deny close, force, merge and push", async () => {
   const { home, backlogDir, yaml } = await seedBacklog('roost');
   const config = load({ home, backlogDir, operatorDir: join(home, '.config', 'bl') });
   const flowSet = buildFlowSet(config, { ...STEPS, ...shopSteps(config) }, backlogDir);
@@ -60,7 +60,7 @@ test("the seed's flow set names no replay agent, and its profiles and permission
     for (const node of Object.values(flow.nodes)) for (const name of node.with?.agents ?? []) named.add(name);
   assert.deepEqual([...named].sort(), ['claude', 'codex']);
 
-  // F-154 Decision A2: refine and every review and verify pass run at effort high; implement and
+  // Refine and every review and verify pass run at effort high; implement and
   // fix at the item's effort.
   const steps = yaml('config/flows/defined-steps.yaml').defined_steps;
   const effort = (/** @type {string} */ name) => steps[name].with.effort;
@@ -76,7 +76,7 @@ test("the seed's flow set names no replay agent, and its profiles and permission
   for (const pattern of ['fs:read', 'fs:edit', 'git:*', 'bl:*']) assert.equal(allow[pattern], true, pattern);
 });
 
-test("the seed's backlog.yaml, item definitions and files for people hold what F-193's Design gives them", async () => {
+test("the seed's backlog.yaml, item definitions and files for people hold the stages, parent slots, templates, alerts and tenets of a new backlog", async () => {
   const { backlogDir, yaml } = await seedBacklog('roost');
   const backlog = yaml('backlog.yaml');
   assert.equal(backlog.time_zone, 'UTC');
@@ -120,14 +120,14 @@ test("the seed's backlog.yaml, item definitions and files for people hold what F
   assert.equal(git(backlogDir, 'check-ignore', '.bl/x'), '.bl/x');
 });
 
-/** The commands of `commands.md`, "Command-line tools" (D-421 to D-460), and the report's lines. */
+/** The commands of bl's command line, and the report page's lines. */
 const COMMANDS = Object.freeze([
   ...['refine', 'approve', 'run', 'implement', 'review', 'fix', 'merge', 'close', 'supersede', 'start', 'deliver'],
   ...['list', 'state', 'view', 'which', 'change', 'tree', 'inbox', 'findings', 'next', 'flow', 'flow-chart'],
   ...['burnup', 'history', 'timing', 'report', 'new', 'edit', 'item', 'attach', 'detach', 'depend', 'rank'],
   ...['defer', 'force', 'sync', 'format', 'lint', 'resume', 'outcome', 'sign', 'watch', 'stop', 'capacity'],
   ...['session', 'agent', 'retro', 'allow', 'gc', 'top'],
-  // The report page's lines (F-193, Design, "The report page").
+  // The report page's lines.
   ...['burnup-chart', 'cfd', 'throughput', 'cycle-time', 'age', 'progress', 'cost'],
 ]);
 
@@ -141,7 +141,7 @@ function styleNames(/** @type {string|undefined} */ expr) {
   return literals.filter((name) => name !== '');
 }
 
-test("the seed's commands.yaml has every command of commands.md, and every view names styles of both schemes", async () => {
+test("the seed's commands.yaml has every command of bl's command line, and every view names styles of both schemes", async () => {
   const { run, yaml } = await seedBacklog('roost');
   const commands = yaml('config/commands.yaml');
   assert.deepEqual(Object.keys(commands).sort(), [...COMMANDS].sort());
@@ -149,7 +149,7 @@ test("the seed's commands.yaml has every command of commands.md, and every view 
   assert.deepEqual(commands.format, { op: 'backlog_plugin', args: ['backlog.format'], help: commands.format.help });
   assert.deepEqual(commands.lint, { op: 'backlog_plugin', args: ['backlog.lint'], help: commands.lint.help });
 
-  // `bl retro` starts by itself: its line has the first message (S-2138).
+  // `bl retro` starts by itself: its line has the first message.
   assert.deepEqual(commands.retro.args, ['retro.md', 'Start the retrospective.']);
 
   const help = await run('bl-next', ['--help']);
@@ -232,7 +232,7 @@ test('on a seed backlog, bl-next creates and shows items, and an epic page lists
   assert.match(await bl('flow-chart', 'story'), /^flowchart TD\n/);
 });
 
-test('on a seed backlog, --under a component lists the work units that hold its stories, and --under a work unit lists only what is below it (S-2209)', async () => {
+test('on a seed backlog, --under a component lists the work units that hold its stories, and --under a work unit lists only what is below it', async () => {
   const { run, home } = await seedBacklog('roost');
   const bl = blNext(run);
   /** The records of `bl-next <argv> --json`. */
@@ -282,7 +282,7 @@ test('on a seed backlog, --under a component lists the work units that hold its 
   }
 });
 
-/** The report page's sections (F-193, Design, "The report page"), in the page's order. */
+/** The report page's sections, in the page's order. */
 const REPORT_SECTIONS = Object.freeze([
   '## Summary',
   '## Backlog',
@@ -356,7 +356,7 @@ test('on a seed backlog, bl-next report writes each section, with a Vega-Lite ch
   assert.deepEqual([...columns].sort(), statuses);
 });
 
-test('on a seed backlog, bl-next inbox lists gated items and the bl-owned tasks of a merged unit that no process runs, each with its next command (S-2157)', async () => {
+test('on a seed backlog, bl-next inbox lists gated items and the bl-owned tasks of a merged unit that no process runs, each with its next command', async () => {
   const { run, backlogDir, home } = await seedBacklog('roost');
   const bl = blNext(run);
   for (const title of ['s1', 's2', 's3']) await bl('new', 'story', '--title', title, '--points', '1');

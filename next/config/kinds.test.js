@@ -1,6 +1,6 @@
 /**
  * The configuration kinds of `next/config/kinds.js` and their schemas, loaded
- * through `loadConfiguration` on fixture backlogs (F-138 D2).
+ * through `loadConfiguration` on fixture backlogs.
  */
 
 import { test } from 'node:test';
@@ -246,7 +246,7 @@ test('each refused alert routing is one fault with its file and path', () => {
   ]);
 });
 
-test("the uTop sample's agents.yaml loads, and file('agents') gives its four profiles (F-141 D2)", () => {
+test("the uTop sample's agents.yaml loads, and file('agents') gives its four profiles", () => {
   assert.deepEqual(
     (({ shop, operator, order }) => ({ shop, operator, order }))(KINDS.find((kind) => kind.name === 'agents') ?? {}),
     { shop: 'config/agents.yaml', operator: 'agents.yaml', order: 'who' },
@@ -260,7 +260,7 @@ test("the uTop sample's agents.yaml loads, and file('agents') gives its four pro
   });
 });
 
-test('each refused agent profile is a fault that names its file and path (F-141 D2)', () => {
+test('each refused agent profile is a fault that names its file and path', () => {
   const rows = [
     ['p: { adapter: gemini }\n', 'config/agents.yaml: /p/adapter: enum: must be equal to one of the allowed values'],
     ['p: { model: opus }\n', "config/agents.yaml: /p/adapter: required: must have required property 'adapter'"],
@@ -290,7 +290,7 @@ test('each refused agent profile is a fault that names its file and path (F-141 
   );
 });
 
-test('permissions.yaml: the who order, and a fault for a stray key or a value other than true (F-154 D3)', () => {
+test('permissions.yaml: the who order, and a fault for a stray key or a value other than true', () => {
   assert.deepEqual(
     (({ shop, operator, order }) => ({ shop, operator, order }))(
       KINDS.find((kind) => kind.name === 'permissions') ?? {},

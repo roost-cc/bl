@@ -1,6 +1,6 @@
 /**
  * keyed.js — what the two engines whose file is keyed by item share
- * (containment and dependency, F-148 D2, D5): the one text order of the
+ * (containment and dependency): the one text order of the
  * canonical form, the sorted object that drops empty values, the keys that
  * changed between two values, the cycles of the edges of a value, and the
  * three-way merge by key (`mergeByKey`).
@@ -56,7 +56,7 @@ export function changedKeys(before, after) {
 }
 
 /**
- * The faults of the kind rule of a keyed engine (D5): its edges have no
+ * The faults of the kind rule of a keyed engine: its edges have no
  * cycle. The walk starts at each key in text order (`byText`) and follows
  * `next`. Each cycle is one `cycle` fault, keyed by the id where the walk
  * closes it, and its message gives the cycle from that id up to it again.
@@ -98,7 +98,7 @@ export function cycles(value, next) {
 }
 
 /**
- * The three-way merge of two maps of key → value that share `base` (D6), by
+ * The three-way merge of two maps of key → value that share `base`, by
  * the rule of today's `mergeEdges` (`src/blockers.js`): each side is compared
  * with the base. A key that one side added, removed or changed is kept as that
  * side left it. A key that both sides left alike is kept as they left it. A

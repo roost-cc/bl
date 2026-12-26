@@ -1,13 +1,12 @@
 /**
- * increment.js — the `increment` step (F-140 D5; steps.md, "Counting",
- * D-114).
+ * increment.js — the `increment` step.
  *
  * `with: { counter, threshold }` names a counter of the item's `state.json`.
  * The step stages, through `ctx.stage`, the counter's `value` one above the
  * stored value (0 when there is none), and its `threshold` from the argument
  * when the stored counter has none. A counter at `Number.MAX_SAFE_INTEGER`, the
  * largest value the state schema allows, is a crash. So the counter goes into the box's commit
- * beside the run state (F-139 D2), and a later `assert` box reads it.
+ * beside the run state, and a later `assert` box reads it.
  */
 
 import { readState } from '../store/item-json.js';

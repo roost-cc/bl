@@ -1,6 +1,6 @@
 /**
- * stop.js — `bl stop <id>`: end the process that holds the item (F-152 D7
- * and Decision A2; commands.md, the `stop` line; carry-over.md, `src/stop.js`).
+ * stop.js — `bl stop <id>`: end the process that holds the item, carried
+ * from `src/stop.js`.
  *
  * When a process holds the item lock (`signalHolder`), the op sends it
  * SIGTERM and prints `<id>: stopped process <pid>` on stderr. The process

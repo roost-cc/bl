@@ -1,20 +1,19 @@
 /**
- * template.js — template views and the Markdown form of a `columns` view
- * (F-138 D7, Decision A6; views.md D-464; commands.md D-442, D-443).
+ * template.js — template views and the Markdown form of a `columns` view.
  *
  *   - `template`: Mustache renders it once per record, with the record's
  *     fields as the view; each rendered record ends with a newline. The
  *     template's own newlines at its end give one; a value's newlines at
- *     the end stay (`item get --raw`, F-150).
+ *     the end stay (`item get --raw`).
  *   - `records_template`: Mustache renders it once, with `{ records }`.
  *   - Both views also get `records_json`, the records that the render gets, as JSON
- *     text, so a view can write a whole chart spec (F-174 D1).
+ *     text, so a view can write a whole chart spec.
  *   - `markdownTable`: a `columns` view as a Markdown table, for a `{{#bl}}`
  *     lambda: no truncation and no styles.
  *
  * The renderer is `renderAsync` (`config/template.js`), with the partials of
  * the configuration: `{{#bl}}` runs a command, which is async, so a template
- * with `bl` renders in two passes, as prompts do (F-141 D5).
+ * with `bl` renders in two passes, as prompts do.
  */
 
 import { renderAsync } from '../config/template.js';
@@ -71,7 +70,7 @@ const markdownCell = (text) => oneLine(text).replace(/(\\*)\|/g, (_all, run) => 
 const markdownRow = (cells) => `| ${cells.map(markdownCell).join(' | ')} |\n`;
 
 /**
- * A record set through a `columns` view as a Markdown table (D-443): the
+ * A record set through a `columns` view as a Markdown table: the
  * headers, an alignment row from `justify` and one row per record.
  * @param {{ columns: Column[] }} view
  * @param {unknown[]} records

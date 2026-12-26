@@ -40,7 +40,7 @@ const TWO_TYPES = {
   'work/TH1-a-theme/index.md': '',
 };
 
-test('statusesOf gives initial, open, closed and all, open then closed, from the item definition (F-191 D1)', () => {
+test('statusesOf gives initial, open, closed and all, open then closed, from the item definition', () => {
   const ctx = backlog({});
   assert.deepEqual(statusesOf(ctx, 'story'), {
     initial: 'draft',
@@ -79,7 +79,7 @@ test('statusesOf gives initial, open, closed and all, open then closed, from the
   });
 });
 
-test('prefixFaults names both id_prefixes keys that are equal when case is ignored, once per later key (D-601)', () => {
+test('prefixFaults names both id_prefixes keys that are equal when case is ignored, once per later key', () => {
   assert.deepEqual(prefixFaults(backlog({}).config), []);
   const ctx = backlog({ 'backlog.yaml': `${BACKLOG}  s: story\n  Th: theme\n` });
   const faults = prefixFaults(ctx.config);
@@ -140,7 +140,7 @@ test('listItems lists every item of every type, the types in id_prefixes order',
   );
 });
 
-test("branchOf is the item's directory name, lowercased (F-143 Decision A2)", () => {
+test("branchOf is the item's directory name, lowercased", () => {
   const ctx = backlog({ ...TWO_TYPES, 'features/F7-Mixed-Case_Name/index.md': '# Mixed\n' });
   assert.equal(branchOf(/** @type {any} */ (itemDir(ctx, 'S-10'))), 's10-tenth');
   assert.equal(branchOf(/** @type {any} */ (itemDir(ctx, 'TH-1'))), 'th1-a-theme');
@@ -154,7 +154,7 @@ test('nextNumber is one more than the highest number in the dir', () => {
   assert.equal(nextNumber(ctx, 'theme'), 2);
 });
 
-test("a listing view reads each type's dir once, when it is made: a lookup does not see a directory made after it (S-2108)", async () => {
+test("a listing view reads each type's dir once, when it is made: a lookup does not see a directory made after it", async () => {
   const ctx = backlog(TWO_TYPES);
   const view = await listingView(ctx);
   assert.equal(await listingView(view), view, 'a listing view of a listing view is that view');

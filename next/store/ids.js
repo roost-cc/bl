@@ -1,6 +1,5 @@
 /**
- * ids.js — read and print item ids, and item directory names (F-137 D3;
- * items.md "Ids", D-601).
+ * ids.js — read and print item ids, and item directory names.
  *
  * An id is its prefix, a dash and its number, `S-1567`. `parseId` reads it in
  * any form the command line allows (`S-123`, `s-123`, `S123`, `s123`): the
@@ -62,7 +61,7 @@ export function formatId(prefix, number) {
 
 /**
  * The id that `text` gives when it is an id in its printed form (`S-123`),
- * the only form a graph file holds (F-148 D2), or `null` for any other text.
+ * the only form a graph file holds, or `null` for any other text.
  *
  * @param {string} text
  * @param {Record<string, string>} idPrefixes  prefix → type

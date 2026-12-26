@@ -1,6 +1,6 @@
 /**
- * results.js — the result kinds of the `agent` step (F-142 D2, Decisions A2
- * and A4): what `bl` does with an agent's valid result beyond its `outcome`.
+ * results.js — the result kinds of the `agent` step: what `bl` does with an
+ * agent's valid result beyond its `outcome`.
  *
  * A box names its kind with the `with:` argument `result`. Each kind has:
  *
@@ -19,29 +19,29 @@
  *
  * `checkAgentBoxes` (`agent.js`) reports `lacks`, `schemaFaults` and `faults`
  * at start, and `categoryFaults`: a category literal in a condition that no
- * findings schema gives (D-112). The `agent` step calls `apply` after a session gives a valid
- * result, and commits its writes at once through `ctx.commit` (Decision A3).
+ * findings schema gives. The `agent` step calls `apply` after a session gives a valid
+ * result, and commits its writes at once through `ctx.commit`.
  *
  * The kind `findings` adds a review pass's findings to the work unit's
- * `findings.json`, each `open`, with the id `R<round>-<n>` (Decision A4), and
+ * `findings.json`, each `open`, with the id `R<round>-<n>`, and
  * a block to its `change.md`. The id rule lives only here.
  *
- * The kind `answers` (F-142 D3) sets the state of each finding that the result
+ * The kind `answers` sets the state of each finding that the result
  * answers to its answer, and adds a block to `change.md`. It applies only the
  * answers to the ids it is given: the findings that were `open` when the step
  * started. An answer applies only while its finding is still `open` in the
  * file as the store write reads it, and a result that answers an id twice is
  * an error. A given id that the result does not answer is unanswered only
  * while its finding is still `open` in the file. Its schema's answers never
- * allow `deferred`, because only the operator defers (D-113).
+ * allow `deferred`, because only the operator defers.
  *
- * The kinds `triage` and `triage_resolution` (F-142 D4, Decision A5) act on
+ * The kinds `triage` and `triage_resolution` act on
  * the bullets of the item's own section that `section` names, each numbered
  * by its place among the section's checkboxes. `triage` adds its proposals to
  * `change.md` and changes no section. `triage_resolution` applies `drop`,
  * `carry:<section>` and `create:<type>` to the bullets, and ticks each one.
  * It creates no item: the session makes the item of a `create:<type>` with
- * `bl new`, and the result names it (S-2137).
+ * `bl new`, and the result names it.
  * Each choice of a result is one of the box's `choices`, and acts once on an
  * open bullet; `triage` gives a choice for every open bullet. The store write
  * of `triage_resolution` refuses a bullet that is no longer the open one the
@@ -134,7 +134,7 @@ function valueAt(schema, at) {
 const typeText = (/** @type {unknown} */ type) => [type].flat().map(String).sort().join('|');
 
 /**
- * The faults of `schema` for `needs` (F-142 D2): for each property, that the
+ * The faults of `schema` for `needs`: for each property, that the
  * schema has no subschema there; or that its object does not list it in
  * `required`; or that it does not give the property the type the kind reads.
  * A local `$ref` on the way is followed.
@@ -192,7 +192,10 @@ const repeats = (values) => [...new Set(values.filter((value, i) => values.index
 /** The place of a finding's properties in a `findings` schema. */
 const FINDING = '/properties/findings/items/properties';
 
-/** The `category` enum of a `findings` schema: its order is the hierarchy (D-112). */
+/**
+ * The `category` enum of a `findings` schema: it defines the categories, and its order is their
+ * hierarchy.
+ */
 const CATEGORY = `${FINDING}/category/enum`;
 
 /**
@@ -207,9 +210,9 @@ export function categoriesOf(schema) {
 }
 
 /**
- * The types whose items can share a work unit with an item of `type` (items.md, "Work types and
- * work units"; `workUnit`): `type`, and, when it is in `work_types`, each work type that a parent
- * slot of one of them names, or whose parent slot names one of them, at any depth. An item's
+ * The types whose items can share a work unit with an item of `type` (`workUnit`): `type`, and,
+ * when it is in `work_types`, each work type that a parent slot of one of them names, or whose
+ * parent slot names one of them, at any depth. An item's
  * `findings` are its work unit's, so the `result: findings` boxes of these types' flows write
  * them.
  * @param {import('../config/load.js').Configuration} config
@@ -232,7 +235,7 @@ function unitTypes(config, type) {
 }
 
 /**
- * The start faults of the category literals (D-112): each string literal that a condition of
+ * The start faults of the category literals: each string literal that a condition of
  * the flow set compares with a finding's category (`categoryLiterals`) and that the findings it
  * reads cannot hold, so a misspelled category cannot make a gate pass. The findings of an item
  * of type `T` can hold the categories of the outcome schemas of the `result: findings` boxes of
@@ -271,7 +274,7 @@ export function categoryFaults(config, categories, flowSet) {
 
 /**
  * The `change.md` block of the findings `added` of the round `round` at the
- * box `box` (F-142 D1, D3): `## Round <round>: <box>`, then one
+ * box `box`: `## Round <round>: <box>`, then one
  * `### <category>` heading per category that has findings, in `order`.
  * @param {number} round
  * @param {string} box
@@ -292,8 +295,8 @@ export function findingsBlock(round, box, added, order) {
 const numberOf = (/** @type {string} */ id) => Number(id.slice(id.indexOf('-') + 1));
 
 /**
- * The findings `given` as new findings of the round `round`, after `all`
- * (Decision A4): each is `open`, and its id is `R<round>-<n>`, where the first
+ * The findings `given` as new findings of the round `round`, after `all`:
+ * each is `open`, and its id is `R<round>-<n>`, where the first
  * `n` is one more than the highest number among the findings of `all` of
  * that round.
  * @param {Finding[]} all  the unit's findings
@@ -361,8 +364,8 @@ const ANSWER = '/properties/answers/items/properties';
 const ANSWER_ENUM = `${ANSWER}/answer/enum`;
 
 /**
- * The `change.md` block of the answers `applied` at the box `box` (F-142 D1,
- * D3): `## <box>: answers`, then one bullet per answer.
+ * The `change.md` block of the answers `applied` at the box `box`:
+ * `## <box>: answers`, then one bullet per answer.
  * @param {string} box
  * @param {Array<{ id: string, answer: string, reason: string }>} applied
  */
@@ -442,19 +445,19 @@ const answers = Object.freeze({
   },
 });
 
-/** The choice that strikes a bullet through and ticks it (D-104, Decision A5). */
+/** The choice that strikes a bullet through and ticks it. */
 const DROP = 'drop';
 
-/** The prefix of a choice for which the session creates an item of a type (D-104, S-2137). */
+/** The prefix of a choice for which the session creates an item of a type. */
 const CREATE = 'create:';
 
-/** The prefix of a choice that carries a bullet to a section of another item (D-104). */
+/** The prefix of a choice that carries a bullet to a section of another item. */
 const CARRY = 'carry:';
 
 /**
- * The start faults of the arguments of a triage kind (F-142 D2): no
+ * The start faults of the arguments of a triage kind: no
  * `section`, no `choices`, and each `create:<type>` choice whose type has no
- * flow in the flow set, so nothing could take the new item to a closed status (D-104, D-123).
+ * flow in the flow set, so nothing could take the new item to a closed status.
  * @param {string} kind
  * @returns {ResultKind['faults']}
  */
@@ -479,7 +482,7 @@ function boxesOf(/** @type {StepContext} */ ctx, /** @type {string} */ section) 
 /**
  * The text of each open bullet that a proposal or a resolution of `entries`
  * numbers, from 1, among the checkboxes of the section `section` of the item's
- * record (D4), after a check that each acts once on an open bullet with one of
+ * record, after a check that each acts once on an open bullet with one of
  * the box's `choices`.
  * @param {StepContext} ctx
  * @param {AgentArgs} args
@@ -547,7 +550,7 @@ const triage = Object.freeze({
 });
 
 /**
- * The id of the item that a bullet with the choice `create:<type>` became (S-2137): the resolution's
+ * The id of the item that a bullet with the choice `create:<type>` became: the resolution's
  * `target`, which the session made with `bl new`, or an item that covered the bullet before.
  * @param {StepContext} ctx
  * @param {number} bullet

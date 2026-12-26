@@ -1,5 +1,5 @@
 /**
- * `allowSuggestions` and `clearDenials` of `next/engine/allow.js` (F-157 D4) on a written denial log.
+ * `allowSuggestions` and `clearDenials` of `next/engine/allow.js` on a written denial log.
  */
 
 import { test } from 'node:test';
@@ -36,7 +36,7 @@ test('allowSuggestions gives one suggestion per new pattern in the order of firs
   ]);
 });
 
-test('allowSuggestions skips malformed denial records with one warning each, and suggests no pattern for them (F-157 review 1)', () => {
+test('allowSuggestions skips malformed denial records with one warning each, and suggests no pattern for them', () => {
   const malformed = [
     JSON.stringify({ profile: 'sonnet', tool: 'Bash', input: { command: '' } }),
     JSON.stringify({ profile: 'sonnet', tool: 'Bash', input: null }),

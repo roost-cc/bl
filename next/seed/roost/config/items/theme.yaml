@@ -1,4 +1,4 @@
-# A theme: a value area that never finishes (items.md, D-767). It has no flow. A feature names its
+# A theme: a value area that never finishes. It has no flow. A feature names its
 # theme through its `theme` slot.
 type: theme
 dir: themes

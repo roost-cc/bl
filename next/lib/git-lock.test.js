@@ -1,5 +1,5 @@
 /**
- * F-221 review round 2: `lockGitFile` (`git-lock.js`) changes only the file
+ * `lockGitFile` (`git-lock.js`) changes only the file
  * that it locks.
  */
 

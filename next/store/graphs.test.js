@@ -201,7 +201,7 @@ test('a graph file reads as its file holds it', () => {
   assert.deepEqual(readGraph(ctx, 'rank'), ['F-1', 'S-2']);
 });
 
-test('a listing view reads each graph file when it is made: a later graph read does not see a later change of a file (S-2108)', async () => {
+test('a listing view reads each graph file when it is made: a later graph read does not see a later change of a file', async () => {
   const ctx = context(GRAPHS, { 'graphs/rank.json': '["F-1"]' });
   const view = await listingView(ctx);
   // After the view was made, one file changes and one appears.
@@ -216,7 +216,7 @@ test('a listing view reads each graph file when it is made: a later graph read d
   assert.deepEqual(graphValues(await listingView(ctx))('rank'), ['F-1', 'S-2']);
 });
 
-test('a listing view gives the read error of a graph file at the read of that graph, not when it is made (S-2108)', async () => {
+test('a listing view gives the read error of a graph file at the read of that graph, not when it is made', async () => {
   const ctx = context(GRAPHS, { 'graphs/rank.json': '["F-1"]' });
   // A directory in the place of the containment graph's file: no read of it succeeds.
   mkdirSync(join(ctx.backlogDir, graph(ctx, 'containment').path));
@@ -235,7 +235,7 @@ test('a listing view gives the read error of a graph file at the read of that gr
   assert.throws(() => readGraph(faulty, 'rank'), { message: /^the graphs of backlog\.yaml have faults:/ });
 });
 
-test("a listing view gives the read error of a type's dir at the first lookup of that type, not when it is made (S-2108)", async () => {
+test("a listing view gives the read error of a type's dir at the first lookup of that type, not when it is made", async () => {
   const ctx = context();
   // A file in the place of the features' dir: no read of it succeeds.
   writeFileSync(join(ctx.backlogDir, typeDir(ctx, 'feature')), '');
@@ -248,7 +248,7 @@ test("a listing view gives the read error of a type's dir at the first lookup of
   assert.equal(itemDir(await listingView(ctx), 'F-1'), null);
 });
 
-test('onListingView runs a selection again, once, on a new listing view, when the HEAD of the backlog moved while the selection ran (S-2108)', async () => {
+test('onListingView runs a selection again, once, on a new listing view, when the HEAD of the backlog moved while the selection ran', async () => {
   const ctx = engineBacklog();
   await createItems(ctx, [{ type: 'story', state: OPEN }]);
   /** @type {any[]} */
@@ -277,7 +277,7 @@ test('onListingView runs a selection again, once, on a new listing view, when th
   assert.equal(await onListingView(plain, (on) => listItems(on).length), 0);
 });
 
-test('listing views that start at the same time while the backlog lock is held wait with FILE_LOCK_POLL_MS, and each gets the lock at its first try after the holder freed it (S-2108)', async (t) => {
+test('listing views that start at the same time while the backlog lock is held wait with FILE_LOCK_POLL_MS, and each gets the lock at its first try after the holder freed it', async (t) => {
   const ctx = engineBacklog();
   await createItems(ctx, [{ type: 'story', state: OPEN }]);
   const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
@@ -297,7 +297,7 @@ test('listing views that start at the same time while the backlog lock is held w
   assert.equal(holderOf(join(ctx.backlogDir, LOCK_FILE)), null);
 });
 
-test('a read process that meets the listing view of another read process waits with FILE_LOCK_POLL_MS, and makes its view when the other one freed the lock (S-2108)', async (t) => {
+test('a read process that meets the listing view of another read process waits with FILE_LOCK_POLL_MS, and makes its view when the other one freed the lock', async (t) => {
   const ctx = engineBacklog();
   await createItems(ctx, [{ type: 'story', state: OPEN }]);
   const dirs = JSON.stringify(ctx.dirs);
@@ -340,7 +340,7 @@ test('a read process that meets the listing view of another read process waits w
 });
 
 for (const outcome of ['commit', 'fail']) {
-  test(`a listing view that is made in the middle of a store write of another session waits for the backlog lock: its graph files and directories are of one state, ${outcome === 'commit' ? 'after the commit' : 'before a write that fails and puts its files back'} (S-2108)`, async (t) => {
+  test(`a listing view that is made in the middle of a store write of another session waits for the backlog lock: its graph files and directories are of one state, ${outcome === 'commit' ? 'after the commit' : 'before a write that fails and puts its files back'}`, async (t) => {
     const ctx = engineBacklog();
     await createItems(ctx, [
       { type: 'feature', state: OPEN },
@@ -449,7 +449,7 @@ async function assertViewAfterWrite(
 }
 
 for (const outcome of ['commit', 'fail']) {
-  test(`a listing view that is made while a store write of its own process waits for its commit waits for the end of that write: its graph files and directories are of one state, ${outcome === 'commit' ? 'after the commit' : 'before a write that fails and puts its files back'} (S-2108)`, async (t) => {
+  test(`a listing view that is made while a store write of its own process waits for its commit waits for the end of that write: its graph files and directories are of one state, ${outcome === 'commit' ? 'after the commit' : 'before a write that fails and puts its files back'}`, async (t) => {
     const stalled = await stalledWrite(t, outcome);
     const before = joined(stalled.ctx);
     const write = stalled.start();
@@ -459,7 +459,7 @@ for (const outcome of ['commit', 'fail']) {
   });
 }
 
-test('a listing view that waits for the backlog lock while a store write of its own process starts waits for the end of that write (S-2108)', async (t) => {
+test('a listing view that waits for the backlog lock while a store write of its own process starts waits for the end of that write', async (t) => {
   const stalled = await stalledWrite(t, 'commit');
   const { ctx } = stalled;
   const before = joined(ctx);
@@ -482,7 +482,7 @@ test('a listing view that waits for the backlog lock while a store write of its 
   await assertViewAfterWrite(stalled, 'commit', making, write, before);
 });
 
-test('a listing view that is made inside the fn of a store write does not wait for that write (S-2108)', async () => {
+test('a listing view that is made inside the fn of a store write does not wait for that write', async () => {
   const ctx = engineBacklog();
   await createItems(ctx, [{ type: 'story', state: OPEN }]);
   const items = await storeWrite(ctx, { message: 'nothing' }, async () => listItems(await listingView(ctx)));
@@ -492,7 +492,7 @@ test('a listing view that is made inside the fn of a store write does not wait f
   );
 });
 
-test('the paused store write of the tests above loads the configuration of the directories that its test gives it (S-2108)', async () => {
+test('the paused store write of the tests above loads the configuration of the directories that its test gives it', async () => {
   const ctx = engineBacklog();
   // An operator directory at another place than the fixture's own, with a config.yaml that is
   // no YAML: only a child that loads the directory it was given fails on that file.
@@ -611,7 +611,7 @@ test("checkGraphs runs the engine's kind rule on a changed file, and its per-ite
   );
 });
 
-test('checkGraphs with the statuses on disk gives closed-parent to an open item of ids under a closed parent (D-624)', () => {
+test('checkGraphs with the statuses on disk gives closed-parent to an open item of ids under a closed parent', () => {
   const state = (/** @type {string} */ status) => `${JSON.stringify({ status, run: 'idle' })}\n`;
   const ctx = context(GRAPHS, {
     'graphs/containment.json': '{ "S-1": { "unit": "F-1" }, "S-2": { "unit": "F-1" } }',
@@ -891,7 +891,7 @@ test('descendantsOf gives the items below an item at any depth, through any slot
   assert.deepEqual(descendantsOf(values, 'T-1'), []);
 });
 
-test('itemsUnder gives the items below an item, then each item of a work type that has a child under it, without the item (S-2209)', () => {
+test('itemsUnder gives the items below an item, then each item of a work type that has a child under it, without the item', () => {
   /** E-1 holds S-1 of the batch B-1 and S-2 of the feature F-1, which is within B-2. S-3 is in F-1 only. */
   const value = {
     'S-1': { batch: 'B-1', epics: ['E-1'] },
@@ -1046,7 +1046,7 @@ test('attachEdge and detachEdge on a backlog with no containment graph throw an 
   );
 });
 
-test('addDependency and removeDependencies stage entries on the dependency graph by any name (F-206 D1)', async () => {
+test('addDependency and removeDependencies stage entries on the dependency graph by any name', async () => {
   const ctx = await edgeBacklog('graphs:\n  - { name: waits, engine: dependency, nodes: [story, feature] }');
   const closed = 'status == "done"';
   await storeWrite(ctx, { message: 'add' }, (w) => addDependency(ctx, w, 'S-1', 'in_progress', 'F-1', closed));

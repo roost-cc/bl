@@ -1,5 +1,5 @@
 /**
- * The shop's steps of `next/steps/shop.js` (F-140 D6): their names, outcomes
+ * The shop's steps of `next/steps/shop.js`: their names, outcomes
  * and `with` schemas. `engine/code-steps.test.js` runs them with the runner,
  * which a `steps/` test may not import (the layer rule).
  */

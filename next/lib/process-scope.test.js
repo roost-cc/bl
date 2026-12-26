@@ -1,11 +1,11 @@
-// Process scopes against the real user systemd (F-70 D4): a scoped command's
+// Process scopes against the real user systemd: a scoped command's
 // exit status passes through, a `setsid` child it leaves stays in the scope,
 // the listing names it, and stopping the scope removes it. A scoped long child
-// that ignores SIGTERM gets SIGKILL after a stop (F-128 A6). The scoped rows
+// that ignores SIGTERM gets SIGKILL after a stop. The scoped rows
 // are skipped, with the probe's reason, where user systemd scopes are
 // unavailable (macOS, a sandbox, a host without a user manager).
 //
-// Carried from `test/integration/process-scope.test.js` (F-135 D4). Today's
+// Carried from `test/integration/process-scope.test.js`. Today's
 // file reaches the scope through the test gate (`defaultRunner`) and a headless
 // session (`runHeadlessSession`, `ClaudeProvider`), which `lib/` does not
 // carry. Here each of those rows calls `scopedSpawn`, the scope's command
@@ -147,7 +147,7 @@ test('a scoped command gets its arguments as given: systemd-run expands no $ in 
   }
 });
 
-// F-128 A6: the real 10 s, so this row takes about 10 s.
+// SIGKILL_AFTER_MS is the real 10 s, so this row takes about 10 s.
 test('a scoped long child that ignores SIGTERM gets SIGKILL 10 s after the stop signal', { skip }, async () => {
   const unit = scopeUnitName(UNIT, 8);
   const child = ignoresSigterm(mkTempDir('bl-scope-kill-'));
@@ -185,7 +185,7 @@ test('stopping a scope that ended on its own after it was listed is a success', 
 });
 
 // A systemctl that fails or answers nonsense is never read as "gone", "no
-// processes" or "stopped" (F-70 review r1). A fake `systemctl` on PATH plays
+// processes" or "stopped". A fake `systemctl` on PATH plays
 // each answer: `is-active` prints FAKE_STATE (nothing when unset) and exits
 // FAKE_ACTIVE_EXIT; `show -p ControlGroup` prints FAKE_CG and exits FAKE_CG_EXIT;
 // `stop` exits FAKE_STOP_EXIT; `show -p Id` exits FAKE_ID_EXIT.
@@ -294,8 +294,8 @@ exit 1
   }
 });
 
-// F-175 D3: a query (`is-active`, `show`) and the probe are not recorded; `systemctl stop` is. The
-// stop is bl's own cleanup, so its start record names no box, also inside one (F-225 Decision A2).
+// A query (`is-active`, `show`) and the probe are not recorded; `systemctl stop` is. The
+// stop is bl's own cleanup, so its start record names no box, also inside one.
 test(
   'the history records systemctl stop, with no box also inside a box, and no systemctl query or probe',
   { skip: process.platform !== 'linux' },
@@ -352,7 +352,7 @@ test("staleScopes finds a dead bl's scope of the unit, not this bl's", { skip },
   assert.deepEqual(staleScopes(UNIT), []);
 });
 
-// runScopedChild (F-141 D4): the scoped long child of plugins and agent sessions.
+// runScopedChild: the scoped long child of plugins and agent sessions.
 test('runScopedChild runs the child in a new scope of the unit, and stops it afterwards', { skip }, async () => {
   const pidFile = join(mkTempDir('bl-scoped-child-'), 'pid');
   const { result, unit, stop } = await runScopedChild(
@@ -374,7 +374,7 @@ test('runScopedChild runs the child in a new scope of the unit, and stops it aft
   assert.notEqual(second.unit, unit, 'each child gets a scope of its own');
 });
 
-// F-144 review 1: the command history records the requested child, not the
+// The command history records the requested child, not the
 // `systemd-run` that execs it, for every caller of the wrapper (a task item's
 // or a plugin's `sh`, open_pr's `git`, bl-child's `node`), and nothing for an
 // agent session (`record: false`).

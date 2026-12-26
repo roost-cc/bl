@@ -1,5 +1,4 @@
-# A component: a code boundary that stories name through their `component` slot (items.md, D-767;
-# graphs.md, "Containment"). It has no flow.
+# A component: a code boundary that stories name through their `component` slot. It has no flow.
 type: component
 dir: components
 initial: open

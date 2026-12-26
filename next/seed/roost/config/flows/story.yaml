@@ -1,7 +1,4 @@
-# The story flow: one flow for a loose story and for a story in a feature
-# (statuses.md, "Statuses in the default configuration", "When a child becomes done",
-# "When a parent is superseded"; flows.md, "Entries"; flow-config.md, "Subflows are flattened";
-# review-and-triage.md, "Triage in two steps").
+# The story flow: one flow for a loose story and for a story in a feature.
 #
 #   loose story:      draft → refined → in_progress → ready_for_review → in_review → ready_for_merge → merged → done
 #                     review entry: ready_for_review/in_review/ready_for_merge → ready_for_merge or changes_requested
@@ -12,20 +9,20 @@
 flows:
   story:
     statuses:
-      # "Work after the merge": done waits for the unit's tasks. A loose story can hold tasks
+      # Work after the merge: done waits for the unit's tasks. A loose story can hold tasks
       # (config/items/task.yaml: parent types feature, story).
       done: { gate: [{ condition: 'children("task").all(c, c.closed)', class: expected }] }
 
     entries:
-      refine: { from: [draft, refined], start: refine } # the "Entries" example
+      refine: { from: [draft, refined], start: refine }
       run: { from: [refined], start: prepare } # bl run, and run_children's `entry: run`
-      # The seed's one-step commands (commands.md, "Commands"): implement, review, fix and merge
+      # The seed's one-step commands: implement, review, fix and merge
       # each do one step; run is the whole path.
       implement:
         from: [refined]
         start: prepare_live
         args:
-          # argparse's add_argument options, plus sets and steps (commands.md, "Commands").
+          # argparse's add_argument options, plus sets and steps.
           --agent:
             metavar: profile
             nargs: 1
@@ -47,12 +44,12 @@ flows:
         start: fix_round
         args:
           --agent: { metavar: profile, nargs: 1, help: the agent profile for the fix, sets: agents, steps: [fix] }
-      # Side stories (children.md, "Side stories"): bl new, then start, then deliver.
+      # Side stories: bl new, then start, then deliver.
       start: { from: [draft], start: prepare_only }
       deliver: { from: [in_progress], start: in_unit }
       merge: { from: [ready_for_merge], start: merge_unit } # loose stories only
       close: { from: [implemented], start: close } # run by the feature's close_stories
-      # "every status that is not closed"
+      # every status that is not closed
       supersede:
         from:
           [
@@ -73,12 +70,12 @@ flows:
     steps:
       refine:
         success: set_refined
-        failure: { status: draft, next: stop } # not ready (bl refactor 757289b27)
-      set_refined: # the defined step (defined-steps.yaml), after refine (S-2134)
+        failure: { status: draft, next: stop } # not ready
+      set_refined: # the defined step (defined-steps.yaml), after refine
         success: { status: refined, next: stop }
 
       prepare:
-        success: { status: in_progress, next: implement } # branch and worktree ("Entries" example)
+        success: { status: in_progress, next: implement } # branch and worktree
       implement:
         success: in_unit
         failure: notify_implement # the agent escalated, or a post-condition failed
@@ -87,7 +84,7 @@ flows:
         with: { template: escalation_waiting, topic: escalation }
         success: wait_implement
         failure: wait_implement
-      wait_implement: # "The `wait` step" (2026-11-19)
+      wait_implement:
         use: unblock_session
         success: implement # the operator resolved it: run implement again
         failure: stop # the operator chose another route, for example the change by hand, then bl deliver
@@ -114,7 +111,7 @@ flows:
         success: join_child
         failure: { status: ready_for_review, next: stop }
       join_child:
-        success: { status: implemented, next: cleanup } # then the child's worktree and branch go (F-184, Decision A5)
+        success: { status: implemented, next: cleanup } # then the child's worktree and branch go
         failure: stop # a wait inside join_child ended with failure
       cleanup:
         success: stop
@@ -133,7 +130,7 @@ flows:
         success: stop # deliver_child sets implemented
         failure: stop # a wait inside deliver_child ended with failure; a child has no changes_requested
 
-      # merge_unit → merged → triage → done ("Merging a work unit", "Triage in two steps").
+      # merge_unit → merged → triage → done.
       merge_unit:
         success: { status: merged, next: set_tasks_refined }
         failure: stop # a wait inside merge_unit ended with failure: the story stays ready_for_merge
@@ -145,7 +142,7 @@ flows:
       deferred_closed: # a defined step: assert no open Deferred bullet (defined-steps.yaml)
         success: { status: done, next: stop } # gated until the story's tasks close
         failure: at_terminal # proposals are open: the operator settles them
-      at_terminal: # "Triage in two steps" (bl refactor 08fceb771)
+      at_terminal:
         use: assert
         with: ['has_terminal()']
         success: triage_resolution # the operator is here

@@ -1,4 +1,4 @@
-// The signed text, its digest and the newest signatures (F-155 D3; flows.md D-16).
+// The signed text, its digest and the newest signatures.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';

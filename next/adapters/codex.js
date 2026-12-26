@@ -1,27 +1,25 @@
 /**
- * codex.js — the `codex` adapter (agents.md, "Adapters"; F-154 D6). It runs
- * the Codex CLI through `launch.js` (D4), like every adapter.
+ * codex.js — the `codex` adapter. It runs the Codex CLI through `launch.js`,
+ * like every adapter.
  *
- * - `faults` gives one fault when `codex` is not on the profile's `PATH`
- *   (D-479).
+ * - `faults` gives one fault when `codex` is not on the profile's `PATH`.
  * - `capacity` reads the account's quota windows over `codex app-server`
- *   (`codex-capacity.js`). A read that fails gives `capacity unknown: …` (D4).
+ *   (`codex-capacity.js`). A read that fails gives `capacity unknown: …`.
  * - Codex makes the session id (its thread id). A headless session writes its
  *   `--json` event stream to the item's event file (`codexEventsPath`), and
  *   `start` follows the file (`lib/follow.js`) to give the id of the
  *   `thread.started` event to `run.onSession` while the session runs. An
- *   interactive session gives no id, so the box keeps no session (D-417).
+ *   interactive session gives no id, so the box keeps no session.
  * - `resume` passes `resume <id>`.
  * - Codex has no deny form, so `deny` does not reach it. The `allow` patterns
  *   that are commands become approved prefix rules in
- *   `<CODEX_HOME or ~/.codex>/rules/default.rules`, which `bl` only adds to
- *   (A1).
- * - The result is the JSON of the result file (A3). The usage is the sum of
+ *   `<CODEX_HOME or ~/.codex>/rules/default.rules`, which `bl` only adds to.
+ * - The result is the JSON of the result file. The usage is the sum of
  *   the `turn.completed` usage in the events of a headless session, and zeros
  *   for an interactive one.
  * - `follow` reads a headless session's messages and tool calls from the
  *   item's event file, and with `results` each command's output, for `watch`
- *   (`codexFollow`, F-157 D5, Decision A4; F-225 Decision A6).
+ *   (`codexFollow`).
  */
 
 import {
@@ -73,7 +71,7 @@ const PROGRAM = 'codex';
 /**
  * The file that a headless session of the item `unit` writes its event stream
  * to: `<backlog>/.bl/tmp/agent-<item id>.events.jsonl`, outside the session
- * directory, so it stays after bl removes that directory (F-157 Decision A4).
+ * directory, so it stays after bl removes that directory.
  * Each session of the item appends to it, so a session's events stay until a
  * follow reads them, and bl never removes it. A session's events start at
  * its `thread.started` record (`codexStreamEvents`).
@@ -113,7 +111,7 @@ export function codexGitDirs(write) {
 const SANDBOX = Object.freeze(['--sandbox', 'workspace-write']);
 
 /**
- * The sandbox and approval flags for each `interactive_tool_approval` of a profile (S-2111).
+ * The sandbox and approval flags for each `interactive_tool_approval` of a profile.
  * `--approve-for-me` uses the workspace-write sandbox itself, and codex refuses it beside
  * `--sandbox` or `--ask-for-approval`.
  */
@@ -123,7 +121,7 @@ const APPROVAL_FLAGS = Object.freeze({
 });
 
 /**
- * The sandbox and approval options of a headless session (S-2144). A headless session has no
+ * The sandbox and approval options of a headless session. A headless session has no
  * human to ask, so `bl` sets codex's `approval_policy` to `never`: codex runs each command in the
  * sandbox and gives a failure back to the model. Without the option, `codex exec` uses
  * `on-request` since codex-cli 0.178.0. It then saves that value in the thread, and each session,
@@ -427,23 +425,23 @@ function codexToolEvent(item) {
 
 /**
  * A reader of the `codex exec --json` event stream (carried from
- * `codexStreamEvents` in `src/agents/codex.js`; F-157 D5): a function that
- * gives the events one stream record holds. A completed `agent_message` item
- * is a `text` event, on one line (`oneLine`); a command, a file change, an MCP
- * tool call or a web search is a `tool` event when it starts, or when it
- * completes if its start was not seen. Reasoning items (thinking), command
- * output without `results` and every other record hold none. It keeps the tool and summary of
- * each item it saw start, by the item's id, so each stream gets a reader of its own. An item
- * whose id is not a text, or is empty, matches no other item. Every session of the
- * item appends to one event file (Decision A4), and each starts with its
+ * `codexStreamEvents` in `src/agents/codex.js`): a function that gives the
+ * events one stream record holds. A completed `agent_message` item is a `text`
+ * event, on one line (`oneLine`); a command, a file change, an MCP tool call or
+ * a web search is a `tool` event when it starts, or when it completes if its
+ * start was not seen. Reasoning items (thinking), command output without
+ * `results` and every other record hold none. It keeps the tool and summary of
+ * each item it saw start, by the item's id, so each stream gets a reader of its
+ * own. An item whose id is not a text, or is empty, matches no other item.
+ * Every session of the item appends to one event file, and each starts with its
  * `thread.started` record (a resumed session too, with the thread it
- * continues). So the reader gives only the records after a `thread.started`
- * of `id`, up to the next `thread.started` of another thread.
+ * continues). So the reader gives only the records after a `thread.started` of
+ * `id`, up to the next `thread.started` of another thread.
  *
- * With `results` (F-225 D10, Decisions A6 and A12), each `tool` event carries
- * its item's id as `call`, and the `aggregated_output` of a completed command
- * is a `result` event, whole, with the id, tool and summary of its call: those of its start when
- * the reader saw it, else those of the completion.
+ * With `results`, each `tool` event carries its item's id as `call`, and the
+ * `aggregated_output` of a completed command is a `result` event, whole, with
+ * the id, tool and summary of its call: those of its start when the reader saw
+ * it, else those of the completion.
  * @param {string} id  the thread id of the session that the reader follows
  * @param {{ results?: boolean }} [opts]
  * @returns {(record: any) => object[]}
@@ -483,12 +481,12 @@ export function codexStreamEvents(id, { results = false } = {}) {
 }
 
 /**
- * The messages and tool calls of a headless session, from the item's event
- * file (`codexEventsPath`; F-157 D5, Decision A4). The file stays after the
- * session ends, and the item's next session appends to it, so a session that
- * ended before the follow gives its events. The events of the item's other
- * sessions in the same file are not the session's (`codexStreamEvents`).
- * With `results`, it gives the output of each command too.
+ * The messages and tool calls of a headless session, from the item's event file
+ * (`codexEventsPath`). The file stays after the session ends, and the item's
+ * next session appends to it, so a session that ended before the follow gives
+ * its events. The events of the item's other sessions in the same file are not
+ * the session's (`codexStreamEvents`). With `results`, it gives the output of
+ * each command too.
  * @param {import('./index.js').FollowedSession} session
  * @param {import('./index.js').FollowOptions} opts
  */
@@ -554,7 +552,7 @@ async function codexStart(run) {
 }
 
 /**
- * One fault when `codex` is not on the profile's `PATH` (D-479).
+ * One fault when `codex` is not on the profile's `PATH`.
  * @param {Profile} profile
  * @returns {string[]}
  */

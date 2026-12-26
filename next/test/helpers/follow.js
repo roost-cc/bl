@@ -1,5 +1,5 @@
 /**
- * follow.js — read an adapter's `follow` in a test (F-157 D5): once, or live
+ * follow.js — read an adapter's `follow` in a test: once, or live
  * while the test appends to the file it follows. It writes what a follow
  * reads: a `claude` transcript, or the event file of a fake `codex` session.
  */

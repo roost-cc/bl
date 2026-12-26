@@ -1,8 +1,8 @@
 /**
- * claude-capacity.js — read the Claude account's quota from Claude Code's
- * OAuth usage endpoint, and map the answer to quota windows (F-154 D5;
- * carried from `src/agents/claude-capacity.js` and `claudeCapacity` of
- * `src/agents/claude.js`, S-1143).
+ * claude-capacity.js — read the Claude account's quota from Claude Code's OAuth
+ * usage endpoint, and map the answer to quota windows (carried from
+ * `src/agents/claude-capacity.js` and `claudeCapacity` of
+ * `src/agents/claude.js`).
  *
  * `readClaudeUsage` reads the OAuth token that Claude Code stores in
  * `<config dir>/.credentials.json`, asks `GET /api/oauth/usage` with the
@@ -114,8 +114,8 @@ const isObject = (/** @type {unknown} */ value) => value !== null && typeof valu
 const isText = (/** @type {unknown} */ v) => typeof v === 'string' && v.trim() !== '';
 
 /**
- * Whether a model-scoped limit's `scope.model` names `model` (S-1143,
- * case-insensitive): its `id` is the model, or its `display_name` is the
+ * Whether a model-scoped limit's `scope.model` names `model`
+ * (case-insensitive): its `id` is the model, or its `display_name` is the
  * model or one dash-separated part of it (`Fable` ↔ `fable`,
  * `claude-fable-5-2`). A profile with no model matches none.
  * @param {{ id?: unknown, display_name?: unknown }} scopeModel
@@ -149,7 +149,7 @@ function windowName({ kind, scope }) {
 
 /**
  * The quota windows of the profile with `model` that a usage-endpoint `body`
- * gives (S-1143), or why there are none. The limits are `body.limits`, else
+ * gives, or why there are none. The limits are `body.limits`, else
  * (when `limits` is `null` or absent) `five_hour` and `seven_day`
  * (`utilization`) as the `session` and `weekly_all` limits. A limit with
  * `scope: null` applies to every model; a model-scoped one only when

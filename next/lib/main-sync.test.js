@@ -1,12 +1,12 @@
 /**
- * Integration tests for `syncMain` (S-865) against real git: a bare `origin`
+ * Integration tests for `syncMain` against real git: a bare `origin`
  * and a clone on `main`. Covers two processes syncing one clone at once (the
  * `bl run` sibling race that used to end in `Cannot fast-forward to multiple
  * branches`), no remote, a failed fetch, a failed fast-forward, an unpushed
  * local main, a held lock, the pruning fetch `cleanupOneRepo` asks for, and
  * the reporting each state gets.
  *
- * Carried from `test/integration/main-sync.test.js` (F-135 D4), with the
+ * Carried from `test/integration/main-sync.test.js`, with the
  * main-sync row of `test/unit/lock-wait.test.js` ("gives up near its
  * deadline"). `reportMainSync` writes through `stderr.js`, so `captureErr`
  * reads `process.stderr.write`.
@@ -146,9 +146,9 @@ test("origin at a missing path → fetch-failed with git's message and local mai
   }
 });
 
-// S-1469: spawnSync's 1 MiB maxBuffer once had Node kill such a fetch with
+// spawnSync's 1 MiB maxBuffer once had Node kill such a fetch with
 // SIGTERM (ENOBUFS). `lib/child.js` captures output in files, with no buffer
-// to overflow (F-114 D2), so the fetch goes through.
+// to overflow, so the fetch goes through.
 for (const prune of [false, true]) {
   test(`a fetch with output over 1 MiB (prune: ${prune}) is not cut off → updated`, async () => {
     const { root, repo } = makeClone();
@@ -163,9 +163,8 @@ for (const prune of [false, true]) {
 }
 
 // Every git command of `syncMain`, ended by SIGINT or SIGTERM, raises that
-// signal again (`lib/child.js`): the child process prints the F-114 D2 line
-// and ends on it (no listener), with no state returned and main where it was
-// (S-1463).
+// signal again (`lib/child.js`): the child process prints the interrupt line
+// and ends on it (no listener), with no state returned and main where it was.
 for (const [command, pattern] of [
   ['git rev-parse --git-common-dir', `'rev-parse --git-common-dir'`],
   ['git remote get-url origin', `'remote get-url origin'`],

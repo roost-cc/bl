@@ -1,5 +1,4 @@
-# The merge_unit subflow: merge a work unit into its recorded base
-# (children.md, "Merging a work unit", "Reviewing a resolution").
+# The merge_unit subflow: merge a work unit into its recorded base.
 # Notify and wait boxes as in deliver.yaml.
 
 subflows:
@@ -21,9 +20,8 @@ subflows:
         use: unblock_session
         success: resolve_conflict
         failure: { return: failure }
-      # Cheap mechanical tests before the review ("Reviewing a resolution", 2026-11-20). The boxes
-      # run test_merge and fix_test_failure under other names ("Boxes"); the two test loops share
-      # the counter merge_test_fixes.
+      # Cheap mechanical tests before the review. The boxes run test_merge and fix_test_failure
+      # under other names; the two test loops share the counter merge_test_fixes.
       test_resolution:
         use: test_merge
         success: resolution_review
@@ -92,12 +90,12 @@ subflows:
       merge:
         success: releasable
         failure: join # the base moved
-      releasable: # a story merged alone gets no tag and no manifest; release knows no types (F-183 A1)
+      releasable: # a story merged alone gets no tag and no manifest; release knows no types
         use: assert
         with: ['record.type == "feature"']
         success: release
         failure: cleanup
-      release: # tags each touched repo, then writes releases/<id>.json (steps.md, "The `release` step")
+      release: # tags each touched repo, then writes releases/<id>.json
         success: cleanup
         failure: notify_release
       notify_release:

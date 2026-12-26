@@ -1,5 +1,5 @@
 /**
- * The tool approval contract of a Claude Code session (S-2111), shared by the
+ * The tool approval contract of a Claude Code session, shared by the
  * `claude` and `local` adapter tests: each launch starts or resumes the
  * requested session, and gets exactly one `--permission-mode` or none.
  */

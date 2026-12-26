@@ -1,5 +1,5 @@
 /**
- * fake-pager.js — a fake pager for the pager tests (F-138 D8).
+ * fake-pager.js — a fake pager for the pager tests.
  */
 
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'fs';

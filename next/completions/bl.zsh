@@ -1,5 +1,5 @@
 #compdef bl
-# zsh completion for bl (F-171 D5, Decision A1; F-223).
+# zsh completion for bl.
 #
 # The candidates come from `bl-complete`, which must be on PATH. zsh shows each one with its
 # description through `_describe`.

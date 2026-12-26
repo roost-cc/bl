@@ -1,4 +1,4 @@
-// Carried from `test/unit/lock-wait.test.js` (F-135 D4). The rows of the spec
+// Carried from `test/unit/lock-wait.test.js`. The rows of the spec
 // lock (`src/spec-file.js`) stay out: it is not `lib/` material. The row of
 // the main-sync lock is in `main-sync.test.js`.
 import { test } from 'node:test';
@@ -282,7 +282,7 @@ test('awaitLock awaits a timer by default, so the event loop runs while it waits
   assert.ok(ticks > 0, 'the interval ran during the wait');
 });
 
-test('inside a box, awaitLock reports the announced line once as a progress message; outside a box it reports none (F-225 D12)', async () => {
+test('inside a box, awaitLock reports the announced line once as a progress message; outside a box it reports none', async () => {
   const BOX = { run: '2026-12-16T10:00:00.000Z-1-00', item: 'S-1', box: 'merge_unit/merge' };
   const wait = (holder) => {
     const { take } = takeAfter([holder, holder]);

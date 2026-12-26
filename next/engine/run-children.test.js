@@ -1,7 +1,7 @@
-// The run_children step (F-184 D3, Decisions A1 and A2): a parent's box starts its ready children
-// in bl-child processes, at most `parallel` at once, and watches them. The parent runs in this
-// process; each child runs in `bl-child-utop-steps.js`, the uTop fake steps with the real steps of
-// a child's path (`BL_CHILD_STEPS`), among them the real wait.
+// The run_children step: a parent's box starts its ready children in bl-child processes, at most
+// `parallel` at once, and watches them. The parent runs in this process; each child runs in
+// `bl-child-utop-steps.js`, the uTop fake steps with the real steps of a child's path
+// (`BL_CHILD_STEPS`), among them the real wait.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'fs';
@@ -62,9 +62,9 @@ const FEATURE_FLOW = JSON.stringify({
 
 /**
  * The task flow: `hold` waits for an outcome; `crash` asserts a condition whose evaluation
- * throws (D-496); `linger` sets marked, then waits for an outcome at `linger`. A flow ends when
- * it sets a closed status (D-768), so `linger`'s child reaches its `until` at an open status.
- * After the outcome, `linger` closes the child, so the parent may close (D-624).
+ * throws; `linger` sets marked, then waits for an outcome at `linger`. A flow ends when it sets
+ * a closed status, so `linger`'s child reaches its `until` at an open status. After the outcome,
+ * `linger` closes the child, so the parent may close.
  */
 const TASK_FLOW = [
   'flows:',
@@ -191,7 +191,7 @@ test("run_children with entry close and until done closes three implemented chil
 });
 
 test('a parent with no child of the type gives success at once and starts no process', async () => {
-  // A closed task: the parent closes, and a parent with an open child does not (D-624).
+  // A closed task: the parent closes, and a parent with an open child does not.
   const { ctx } = await backlog([{ type: 'task', state: { status: 'done', run: 'idle' } }]);
   const dir = mkTempDir('bl-run-children-');
   const starts = join(dir, 'starts');
@@ -510,7 +510,7 @@ test('a run_children box without pick, or with parallel: 0, fails the load of th
   }
 });
 
-// ---- the child records in the command history (F-225 D7, D9, Decision A4) ----
+// ---- the child records in the command history ----
 
 /**
  * The parent's records of its child runs, and the start records of the `bl-child` commands, from
@@ -620,7 +620,7 @@ test('a child whose process the step stops, because the step throws, has a child
       { kind: 'child_end', child: id },
     ],
   );
-  // The child was stopped at its wait box, which a stopped process keeps (D-50).
+  // The child was stopped at its wait box, which a stopped process keeps.
   const { status, run_state, exit, signal } = children[1];
   assert.deepEqual({ status, run_state }, { status: 'draft', run_state: 'waiting: hold' });
   assert.ok(exit !== 0 || signal !== null, `the stopped process did not exit 0: ${exit} ${signal}`);

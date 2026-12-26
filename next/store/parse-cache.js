@@ -1,7 +1,7 @@
 /**
  * parse-cache.js — the parse cache: the outline of each item document (`outlineOf` in
  * `document.js`), kept between runs so that a read over many items parses only the documents whose
- * text changed (S-2172).
+ * text changed.
  *
  * The document's text is the source of truth. The cache holds nothing that `parseDocument` does not
  * give for that text, so a cache that cannot be used is discarded and built again, and nothing is
@@ -14,7 +14,7 @@
  *   SHA-256 is parsed, and the write replaces its row. A row whose `outline` is not UTF-8 or not an
  *   outline (`OUTLINE`) is damaged: the document is parsed, and the write replaces the row.
  * - A cache of a higher version is from a newer bl. This bl does not use it and does not change
- *   it: it parses every document, and no command fails because of the cache (S-2172, Decision 5).
+ *   it: it parses every document, and no command fails because of the cache.
  *
  * Only a listing view (`listingView` in `graphs.js`, and a commit view) and the context of shell
  * completion (`commands/complete.js`) have a parse cache: their `parses`. Such a context reads every
@@ -52,7 +52,7 @@ export const VERSION = 1;
  * Each package that the Markdown parse of `document.js` runs, with its version: the packages that
  * `document.js` imports and every package that they depend on, as `package-lock.json` gives them.
  * A row of the cache is the parse of these versions. So a change here MUST raise `VERSION`, and a
- * test fails while this list and `package-lock.json` differ (S-2172, Decision 4).
+ * test fails while this list and `package-lock.json` differ.
  */
 export const PARSER_PACKAGES = Object.freeze({
   '@types/debug': '4.1.13',

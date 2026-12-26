@@ -1,12 +1,12 @@
 /**
- * Carried from `test/unit/child.test.js` (F-135 D4); `BL_PATH` names
- * `next/bin/bl-next` (D2).
+ * Carried from `test/unit/child.test.js`; `BL_PATH` names
+ * `next/bin/bl-next`.
  *
- * F-114 S-1472: `child.js` runs a synchronous child, raises the SIGINT or
- * SIGTERM that ends one (D2), keeps it inside `raiseAfter` until the undo ran
- * (D2a), and words a failed child (`describeExit`, D1). F-128 S-1536:
+ * `child.js` runs a synchronous child, raises the SIGINT or
+ * SIGTERM that ends one, keeps it inside `raiseAfter` until the undo ran,
+ * and words a failed child (`describeExit`).
  * `runLongChild` returns every result, raises nothing, and its child gets
- * SIGTERM when `bl` exits (D3), and SIGKILL 10 s after its stop signal (A6).
+ * SIGTERM when `bl` exits, and SIGKILL 10 s after its stop signal.
  *
  * An interrupt row runs a Node child that calls `exitOnSignal()` (as `bl.js`
  * does), then the entry point, then prints `after`. The raise ends that child,
@@ -63,7 +63,7 @@ function runScript(body, { env = process.env, listen = true } = {}) {
   });
 }
 
-/** Assert that `r` exited `status` with the D2 line for `child` and `signal`, and never printed `after`. */
+/** Assert that `r` exited `status` with the interrupt line for `child` and `signal`, and never printed `after`. */
 function assertRaised(r, status, child, signal) {
   const why = `status ${r.status} signal ${r.signal}\nstdout: ${r.stdout}\nstderr: ${r.stderr}`;
   assert.equal(r.status, status, why);
@@ -112,7 +112,7 @@ test('git runs in cwd with utf8 output by default', () => {
   assert.match(failed.stderr, /no-such-ref/);
 });
 
-// S-1560: git's search for a repository stops at BL_CEILING_DIRECTORIES too,
+// Git's search for a repository stops at BL_CEILING_DIRECTORIES too,
 // and a GIT_CEILING_DIRECTORIES already set still counts.
 test('git does not search above a BL_CEILING_DIRECTORIES or GIT_CEILING_DIRECTORIES entry', () => {
   const root = mkTempDir('bl-child-ceiling-');
@@ -128,7 +128,7 @@ test('git does not search above a BL_CEILING_DIRECTORIES or GIT_CEILING_DIRECTOR
   assert.equal(found({ GIT_CEILING_DIRECTORIES: other, BL_CEILING_DIRECTORIES: mid }), 128);
 });
 
-// F-221 D2: an inherited repository variable (as git exports GIT_DIR to a
+// An inherited repository variable (as git exports GIT_DIR to a
 // hook) does not select another repository over the cwd that a call names.
 // A variable that the caller sets to another value still reaches git.
 test('git_ignores_inherited_repo_vars_when_cwd_is_given', (t) => {
@@ -243,12 +243,12 @@ function assertLookupRefused(answer, why) {
   }
 }
 
-// F-221 review 2026-12-10: a failed lookup of git's repository variables runs nothing.
+// A failed lookup of git's repository variables runs nothing.
 test('git_repo_variable_lookup_failure_does_not_use_inherited_repository', () => {
   assertLookupRefused('echo injected >&2; exit 128', 'injected');
 });
 
-// F-221 review round 2: a lookup that succeeds with a list that lacks a variable
+// A lookup that succeeds with a list that lacks a variable
 // that selects the repository or its index runs nothing either.
 test('git_repo_variable_lookup_rejects_incomplete_success', async (t) => {
   const ALL = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE'];
@@ -264,7 +264,7 @@ test('git_repo_variable_lookup_rejects_incomplete_success', async (t) => {
   }
 });
 
-// F-124 D2: gitOut, for a git command that must succeed.
+// gitOut, for a git command that must succeed.
 test('gitOut returns the trimmed stdout of a git command that succeeded', () => {
   const dir = mkTempDir('bl-child-gitout-');
   assert.equal(gitOut(dir, ['init', '-q']), '');
@@ -284,7 +284,7 @@ test("gitOut throws describeExit's message when git failed", () => {
   assert.throws(() => gitOut(dir, ['status'], { env }), { message: 'git status exited 4' });
 });
 
-// F-183: gitTry, for a git command whose failure is an outcome.
+// gitTry, for a git command whose failure is an outcome.
 test('gitTry gives the exit status, stdout and stderr of a git command, failed or not', () => {
   const dir = mkTempDir('bl-child-gittry-');
   gitOut(dir, ['init', '-q']);
@@ -391,7 +391,7 @@ test('runCommandLine returns any other exit to the caller', () => {
   assert.equal(r.stdout, '131\nafter\n');
 });
 
-test('the D2 line is one line when the child name holds a control character', () => {
+test('the interrupt line is one line when the child name holds a control character', () => {
   const { dir } = killingGit('INT');
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
   const rows = [
@@ -488,8 +488,8 @@ test('an interrupt that ends a child of an exit listener keeps the exit code and
   assert.ok(r.stderr.includes('later listener 143\n'), r.stderr);
 });
 
-test('a D2 line that cannot be written still raises or keeps the interrupt, and the exit listeners run', () => {
-  // Writing the D2 line throws, as a write to a closed stderr can.
+test('an interrupt line that cannot be written still raises or keeps the interrupt, and the exit listeners run', () => {
+  // Writing the interrupt line throws, as a write to a closed stderr can.
   const failWrite = [
     `const write = process.stderr.write.bind(process.stderr);`,
     `process.stderr.write = (s, ...a) => {`,
@@ -530,7 +530,7 @@ test('a raiseAfter with no interrupt returns what fn returns', () => {
   assert.equal(r.stdout, '2\nafter\n');
 });
 
-// runLongChild, the asynchronous entry for long children (F-128 D3, S-1536).
+// runLongChild, the asynchronous entry for long children.
 test('runLongChild resolves to the status, stdout and stderr of an argv command', async () => {
   const r = await runLongChild('sh', ['-c', 'echo out; echo err >&2; exit 3'], { encoding: 'utf8' });
   assert.equal(r.status, 3);
@@ -579,7 +579,7 @@ test('runLongChild ends its child with SIGTERM when opts.signal fires', async ()
   assert.equal(r.error?.name, 'AbortError');
 });
 
-// F-128 A6: the real 10 s, so this row takes about 10 s.
+// SIGKILL_AFTER_MS is the real 10 s, so this row takes about 10 s.
 test('run_long_child_sigkills_a_child_that_ignores_sigterm', async () => {
   assert.equal(SIGKILL_AFTER_MS, 10_000);
   const child = ignoresSigterm(mkTempDir('bl-child-long-'));
@@ -741,7 +741,7 @@ test('describeExit names the signal that ended a child, with stderr, stdout or n
 });
 
 // ---------------------------------------------------------------------------
-// exitStatus (S-1110, F-70 D3)
+// exitStatus
 // ---------------------------------------------------------------------------
 
 test('exitStatus: 127 on a launch error, 128 + n on a signal, else the status', () => {
@@ -758,7 +758,7 @@ test('exitStatus: 127 on a launch error, 128 + n on a signal, else the status', 
 });
 
 // ---------------------------------------------------------------------------
-// the command history (F-175 D3)
+// the command history
 // ---------------------------------------------------------------------------
 
 test('each entry point records its child, with its argv, cwd and kept output; a command line is sh -c <line>', async () => {
@@ -871,7 +871,7 @@ test('a synchronous child that SIGINT ends still has its history line', () => {
   );
 });
 
-test('startDetached starts a child that outlives its parent, in a session of its own, and records nothing (F-227 D4)', async () => {
+test('startDetached starts a child that outlives its parent, in a session of its own, and records nothing', async () => {
   const dir = mkTempDir('bl-detached-');
   const marker = join(dir, 'marker');
   // The child waits 300 ms, then writes its session id and its parent's pid to the marker.

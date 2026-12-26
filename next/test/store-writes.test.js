@@ -1,12 +1,11 @@
-// Only the store write writes backlog files (F-137 D6): in the code of next/
-// (`test/` and `*.test.js` left out), no module other than store/write.js
-// imports lib/atomic-write.js. The other writers write no backlog file:
-// commands/merge-driver.js (F-148 D6) replaces git's temporary file of ours,
-// `%A`, and git then writes the backlog file; config/operator-file.js (F-157
-// D4) replaces a file of the operator's directory; commands/ops/report.js
-// (F-174 D6) writes the report page under `reports/`, which is gitignored output
-// and not backlog data; commands/seed-files.js (F-193, "`bl-init`"; F-226,
-// contract 5) copies a seed pattern into a directory that is not a backlog yet,
+// Only the store write writes backlog files: in the code of next/ (`test/`
+// and `*.test.js` left out), no module other than store/write.js imports
+// lib/atomic-write.js. The other writers write no backlog file:
+// commands/merge-driver.js replaces git's temporary file of ours, `%A`, and git
+// then writes the backlog file; config/operator-file.js replaces a file of the
+// operator's directory; commands/ops/report.js writes the report page under
+// `reports/`, which is gitignored output and not backlog data;
+// commands/seed-files.js copies a seed pattern into a directory that is not a backlog yet,
 // or one whose configuration may not load, with no configuration to start a
 // store write on. An import counts in every form the layer rule reads
 // (`fileImports`), and a symlink counts as the file it points to.

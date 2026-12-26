@@ -1,15 +1,14 @@
 /**
- * load.js — the one load of the configuration (F-136 D8).
+ * load.js — the one load of the configuration.
  *
- * `loadConfiguration` reads every file of every kind, layers it per scope
- * (D4), and checks each layered result against its kind's schema. Then it
- * takes the shop predicates from the top-level scope (F-140 D2), compiles each
- * CEL string the schemas mark in the environment they give (D5), runs the CEL
- * self-test (D6), reads and parses the partials (D7), and reads the prompts
- * and compiles the outcome schemas of the shop (F-141 D2). It then throws
- * `ConfigurationFaults` with every fault, or returns the frozen configuration.
- * Nothing reads a configuration file after it returns (architecture.md,
- * "Configuration loads once").
+ * `loadConfiguration` reads every file of every kind, layers it per scope,
+ * and checks each layered result against its kind's schema. Then it takes
+ * the shop predicates from the top-level scope, compiles each CEL string the
+ * schemas mark in the environment they give, runs the CEL self-test, reads
+ * and parses the partials, and reads the prompts and compiles the outcome
+ * schemas of the shop. It then throws `ConfigurationFaults` with every fault,
+ * or returns the frozen configuration. Nothing reads a configuration file
+ * after it returns.
  */
 
 import { readFileSync, readdirSync, statSync } from 'fs';
@@ -41,15 +40,15 @@ const NO_CEL_INPUTS = Object.freeze({ predicates: Object.freeze({}) });
  *   `undefined` for a name that neither directory holds
  * @property {(kind: string) => string[]} names  the file names of a directory
  *   kind, sorted: each name that `file` takes (the flow set reads every file
- *   of `config/flows/`, F-139 D4)
+ *   of `config/flows/`)
  * @property {(kind: string, name?: string|null) => readonly Layer[]|undefined} layers
  *   the layers of that same result, lowest first, so that a check after the
- *   load names a fault's file by `attribute` (F-138 D3); for the `both` kind,
+ *   load names a fault's file by `attribute`; for the `both` kind,
  *   of the scope of the repo `name`, the top level with none or `null`
  * @property {(name: string) => string|undefined} partial  the text of a partial,
- *   `undefined` for a name that neither directory holds; `render` takes it (D7)
+ *   `undefined` for a name that neither directory holds; `render` takes it
  * @property {(name: string) => string|undefined} prompt  the text of the file
- *   `config/prompts/<name>`, `undefined` for a name it does not hold (F-141 D2)
+ *   `config/prompts/<name>`, `undefined` for a name it does not hold
  * @property {(name: string) => OutcomeSchema|undefined} schema  the outcome
  *   schema `config/schemas/<name>`, `undefined` for a name it does not hold
  * @property {import('./cel.js').CelInputs} celInputs  the inputs of `bindCel`
@@ -67,7 +66,7 @@ const isFile = (path) => statSync(path, { throwIfNoEntry: false })?.isFile() ?? 
 const isDirectory = (path) => statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
 
 /**
- * One file as a source: `null` when it is not there (no layer, D3) or does
+ * One file as a source: `null` when it is not there (no layer) or does
  * not read, its faults then added to `faults`.
  * @param {string} path
  * @param {Fault[]} faults
@@ -120,7 +119,7 @@ function readDirectory(dir, faults, broken) {
  */
 function unitsOf(kind, backlogDir, operatorDir, faults) {
   const shopPath = join(backlogDir, kind.shop);
-  // A `none` kind is the shop's file alone (D4), whatever operator path it names.
+  // A `none` kind is the shop's file alone, whatever operator path it names.
   const operatorPath = kind.operator === undefined || kind.order === 'none' ? null : join(operatorDir, kind.operator);
   if (kind.shop.endsWith('/')) {
     const broken = new Set();
@@ -144,7 +143,7 @@ function unitsOf(kind, backlogDir, operatorDir, faults) {
 }
 
 /**
- * The fault of a git conflict marker in a prompt or a partial (F-226 D9): of the first line that
+ * The fault of a git conflict marker in a prompt or a partial: of the first line that
  * is a conflict marker (`MARKER_LINE`), or `undefined` with none. Such a file loads as plain
  * text, so an agent would get both sides of the merge.
  * @param {string} file
@@ -182,9 +181,9 @@ const filesOf = (dir, suffix = '') =>
     : [];
 
 /**
- * The directories of the partials (D7), lowest first: the shop's
+ * The directories of the partials, lowest first: the shop's
  * `config/partials/`, then the operator's `<operatorDir>/partials/`, whose
- * file replaces the shop's of the same name (D-441).
+ * file replaces the shop's of the same name.
  * @param {string} backlogDir
  * @param {string} operatorDir
  */
@@ -196,7 +195,7 @@ const partialDirs = (backlogDir, operatorDir) => [
 /**
  * The text of one partial, `<name>.mustache`, the operator's over the shop's,
  * or `undefined` when neither directory holds it. The Bash guard hook reads
- * its messages with it, outside a load (F-154 D7).
+ * its messages with it, outside a load.
  * @param {string} backlogDir
  * @param {string} operatorDir
  * @param {string} name
@@ -210,7 +209,7 @@ export function readPartial(backlogDir, operatorDir, name) {
 }
 
 /**
- * The partials (D7): every partial of `partialDirs`, the operator's over the
+ * The partials: every partial of `partialDirs`, the operator's over the
  * shop's, as `readPartial` gives it. Each file, also one that the operator's
  * replaces, is parsed with `Mustache.parse`, and a parse error is a fault with
  * the file, as is a conflict marker (`markerFault`).
@@ -238,7 +237,7 @@ function readPartials(backlogDir, operatorDir, faults) {
 }
 
 /**
- * The prompts (F-141 D2, D-107): the text of every file of `config/prompts/`,
+ * The prompts: the text of every file of `config/prompts/`,
  * by file name. They are the shop's alone, not layered. A conflict marker is a fault
  * (`markerFault`).
  * @param {string} backlogDir
@@ -258,7 +257,7 @@ function readPrompts(backlogDir, faults) {
 
 /**
  * The values that an outcome schema's `outcome` may take, which are the
- * outcomes of the `agent` step (agents.md, "The agent step").
+ * outcomes of the `agent` step.
  */
 export const AGENT_OUTCOMES = Object.freeze(/** @type {const} */ (['success', 'failure']));
 
@@ -271,7 +270,7 @@ export const AGENT_OUTCOMES = Object.freeze(/** @type {const} */ (['success', 'f
  */
 
 /**
- * The outcome schemas (F-141 D2, D-107): every `.json` file of
+ * The outcome schemas: every `.json` file of
  * `config/schemas/`, by file name, compiled once with the load's ajv instance
  * (`checker`). They are the shop's alone, not layered. A file that is not
  * JSON, that does not compile, whose top level is not of type `object`, or
@@ -322,7 +321,7 @@ function readSchemas(backlogDir, checker, faults) {
 }
 
 /**
- * The CEL inputs (F-140 D2, Decision A1): the shop predicates of the
+ * The CEL inputs: the shop predicates of the
  * top-level scope's `plugin_registry.predicates`, each the command string
  * (`command` for the object form). A command that Mustache does not parse, or
  * whose `args.` names are not `args.0` to `args.<n - 1>` (`predicateArity`), is
@@ -369,13 +368,13 @@ function deepFreeze(value) {
 }
 
 /**
- * The one load (D8).
+ * The one load.
  * @param {{ backlogDir: string, operatorDir: string, kinds: readonly Kind[] }} options
  * @returns {Configuration}
  * @throws {ConfigurationFaults} with every fault of every file
  */
 export function loadConfiguration({ backlogDir, operatorDir, kinds }) {
-  // The item definitions' schema names a status and a property as the flow schema does (F-191 D1).
+  // The item definitions' schema names a status and a property as the flow schema does.
   const checker = shapeChecker([FLOWS_SCHEMA]);
   /** @type {Fault[]} */
   const faults = [];
@@ -386,13 +385,13 @@ export function loadConfiguration({ backlogDir, operatorDir, kinds }) {
    */
   const results = new Map();
   // The first pass checks the shape of every kind, because the CEL environment comes from the
-  // backlog kind's top-level scope (F-140 D2).
+  // backlog kind's top-level scope.
   for (const kind of kinds) {
     const check = checker.compile(kind.schema);
     const kindResults = new Map();
     for (const [key, layers] of unitsOf(kind, backlogDir, operatorDir, faults)) {
-      // A `none` kind is one file and no patch (D4): a null in it is a value for the shape check,
-      // not a deletion, so `title: null` in `commands.yaml` is a fault (S-2202).
+      // A `none` kind is one file and no patch: a null in it is a value for the shape check,
+      // not a deletion, so `title: null` in `commands.yaml` is a fault.
       const result = kind.order === 'none' ? structuredClone(layers[0].patch) : applyLayers(layers);
       const checked = check(result, layers);
       faults.push(...checked.faults);
@@ -403,7 +402,7 @@ export function loadConfiguration({ backlogDir, operatorDir, kinds }) {
   }
   const bothKind = kinds.find((kind) => kind.order === 'both');
   const inputs = bothKind === undefined ? NO_CEL_INPUTS : celInputsOf(results.get(bothKind.name)?.get(null), faults);
-  // The second pass, the cross-check, runs only on a result whose shape holds (D-622), and
+  // The second pass, the cross-check, runs only on a result whose shape holds, and
   // only in a known environment: a predicate call cannot compile while the predicates are
   // not known, and its fault would repeat the backlog's.
   if (inputs !== null) {

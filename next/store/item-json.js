@@ -1,13 +1,12 @@
 /**
- * item-json.js — an item's `state.json` and `attributes.json`: read and check
- * (F-137 D8).
+ * item-json.js — an item's `state.json` and `attributes.json`: read and check.
  *
  * `state.json` is checked against `config/schemas/state.schema.json`.
  * `attributes.json` is checked against a schema made from the attributes of
  * the item's type: each key must be an attribute that the type declares, each
  * value must pass that attribute's `schema`, and each `required` attribute
- * must be there (D-610). Both checks run on `checkValue` of `config/check.js`
- * (D9 item 3), and give its faults, whose `file` the caller names.
+ * must be there. Both checks run on `checkValue` of `config/check.js`, and
+ * give its faults, whose `file` the caller names.
  */
 
 import { checkValue } from '../config/check.js';
@@ -122,7 +121,7 @@ export const readState = (ctx, item) => readJson(ctx, item, STATE, checkState);
  */
 
 /**
- * The status reader of a graph check (`containment.check`, D-624): the
+ * The status reader of a graph check (`containment.check`): the
  * `status` of the item's `state.json`, the item found by `find` and the file's
  * text read by `read`. It gives undefined for an id that `find` gives no item
  * for, and for a `state.json` that is missing, is not JSON or holds no text
@@ -153,9 +152,9 @@ export const readAttributes = (ctx, item) =>
 /**
  * The faults of a `state.json` value by the state schema, and, for a value
  * that passes it, a `session` whose `box` is not the box of `active: <box>`,
- * `waiting: <box>` or `gated before: <box>`, or with `idle` the box `next`
- * (S-2136), and an `applied` whose `box` is not the box of `active: <box>`: a
- * schema cannot compare two fields (F-141 D8, F-156 D3, F-142 Decision A3).
+ * `waiting: <box>` or `gated before: <box>`, or with `idle` the box `next`,
+ * and an `applied` whose `box` is not the box of `active: <box>`: a schema
+ * cannot compare two fields.
  * @param {unknown} state
  * @returns {Fault[]}
  */
@@ -164,7 +163,7 @@ export function checkState(state) {
   if (faults.length > 0) return faults;
   const { run, session, applied, next } =
     /** @type {{ run: string, session?: { box: string }, applied?: { box: string }, next?: string }} */ (state);
-  // With `idle`, the session is the one of the box `next` (S-2136).
+  // With `idle`, the session is the one of the box `next`.
   const ofRun =
     run === 'idle'
       ? next === session?.box

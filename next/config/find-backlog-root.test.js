@@ -1,6 +1,6 @@
 /**
- * `findBacklogRoot` of `next/config/files.js` (F-136 D3): the cases of
- * `test/unit/find-backlog-root.test.js` (S-1155), carried with
+ * `findBacklogRoot` of `next/config/files.js`: the cases of
+ * `test/unit/find-backlog-root.test.js`, carried with
  * `backlog.yaml` as the marker. bl finds the backlog as a subdirectory of the
  * start directory or of any directory above it, whatever its name. The
  * nearest level wins, two at one level are an error, and the walk does not
@@ -70,7 +70,7 @@ test('a backlog.yaml without repos, with a list at the top, or empty does not qu
 });
 
 test('a backlog.yaml that does not parse is the backlog of a level that holds no other, and never hides one or makes two', () => {
-  // The load reports its faults, and bl-validate prints them (D-421).
+  // The load reports its faults, and bl-validate prints them.
   for (const yaml of [
     'repos: [\n',
     '<<<<<<< HEAD\nrepos: {}\n=======\nrepos: {}\n>>>>>>> x\n',
@@ -93,7 +93,7 @@ test('a backlog.yaml that does not parse is the backlog of a level that holds no
 });
 
 test('a backlog.yaml whose repos value is null, false, 0 or empty qualifies, by the walk and by BL_BACKLOG_DIR', () => {
-  // The key, not its value, marks a backlog; the shape check reports the value (D5).
+  // The key, not its value, marks a backlog; the shape check reports the value.
   for (const yaml of ['repos: null\n', 'repos: false\n', 'repos: 0\n', "repos: ''\n", 'repos:\n']) {
     const root = mkTempDir('bl-find-');
     const plans = backlogAt(root, 'plans', yaml);
@@ -104,7 +104,7 @@ test('a backlog.yaml whose repos value is null, false, 0 or empty qualifies, by 
 });
 
 test('BL_BACKLOG_DIR names a backlog whose backlog.yaml does not parse, holds a duplicate key, a list or no repos', () => {
-  // The load reports these faults, and bl-validate prints them (D-421).
+  // The load reports these faults, and bl-validate prints them.
   for (const yaml of ['repos: [\n', 'repos: {}\nrepos: {}\n', '- repos\n', 'other: 1\n']) {
     const named = backlogAt(mkTempDir('bl-find-'), 'named', yaml);
     withEnv({ BL_BACKLOG_DIR: named }, () => assert.equal(findBacklogRoot(mkTempDir('bl-find-')), named, yaml));

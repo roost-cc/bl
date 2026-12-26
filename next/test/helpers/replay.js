@@ -1,9 +1,9 @@
 /**
- * replay.js — the environment of a test that runs the `replay` program (F-141 Decision A3).
+ * replay.js — the environment of a test that runs the `replay` program.
  *
  * bl's `package.json` names `replay` as a dev dependency, pinned to a commit
  * of `roost-cc/replay`, so `npm ci` installs it in `node_modules/.bin`. The
- * adapter finds the program on the `PATH` (D-497), so a test puts that
+ * adapter finds the program on the `PATH`, so a test puts that
  * directory first on the `PATH` of the children it starts. Every checkout
  * then tests against the same `replay`.
  */
@@ -86,7 +86,7 @@ export const pathWithout = (...programs) =>
 
 /**
  * `PATH` without each directory that holds a `replay`, so the adapter finds
- * no program (D-479). `npm run` puts `node_modules/.bin` on the `PATH` of the
+ * no program. `npm run` puts `node_modules/.bin` on the `PATH` of the
  * tests, so the test's own `PATH` may hold one.
  * @returns {{ PATH: string }}
  */

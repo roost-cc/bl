@@ -1,25 +1,23 @@
 /**
- * claude.js — the `claude` adapter (agents.md, "Adapters"; F-154 D5). It runs
- * Claude Code, through `launch.js` (D4) like every adapter. The `local`
- * adapter is `claude` against a local server, on the same command line.
+ * claude.js — the `claude` adapter. It runs Claude Code, through `launch.js`
+ * like every adapter. The `local` adapter is `claude` against a local server,
+ * on the same command line.
  *
- * - `faults` gives one fault when `claude` is not on the profile's `PATH`
- *   (D-479).
+ * - `faults` gives one fault when `claude` is not on the profile's `PATH`.
  * - `capacity` reads the account's quota windows from Claude Code's usage
  *   endpoint (`claude-capacity.js`). A read that fails gives
- *   `capacity unknown: <reason>`, with capacity (D4).
+ *   `capacity unknown: <reason>`, with capacity.
  * - `start` makes the session id, gives it to `run.onSession`, and passes it
  *   as `--session-id`; `resume` passes `--resume <id>`. The prompt, when there
  *   is one, is the last argument, after `--` (`claudeArgs`).
- * - The result is the JSON of the result file (A3). The usage is the `usage`
+ * - The result is the JSON of the result file. The usage is the `usage`
  *   of the JSON that a headless session prints, and the sum over the
  *   transcript of an interactive one. A headless session also gives the
- *   `permission_denials` of that JSON as `Ended.denials` (F-157 D4).
+ *   `permission_denials` of that JSON as `Ended.denials`.
  * - `suggest` gives the CLI-neutral pattern that would allow a logged denial,
- *   for `bl allow` (`claudeSuggest`, F-157 D4).
+ *   for `bl allow` (`claudeSuggest`).
  * - `follow` reads a session's messages and tool calls from its transcript,
- *   and with `results` each call's result, for `watch` (`claudeFollow`,
- *   F-157 D5; F-225 Decision A6).
+ *   and with `results` each call's result, for `watch` (`claudeFollow`).
  */
 
 import { existsSync, readFileSync } from 'fs';
@@ -75,7 +73,7 @@ const SUMMARY_FIELDS = ['description', 'command', 'file_path', 'pattern', 'path'
 /**
  * The text of a `tool_result` block's `content`, whole: a text, or a list of
  * parts whose text parts give their text and every other part its type in
- * brackets, such as `[image]`, each on a line of its own (F-225 Decision A6).
+ * brackets, such as `[image]`, each on a line of its own.
  * A field that is not a text counts as none: `unknown` for a type.
  * @param {unknown} content
  */
@@ -95,20 +93,20 @@ const textOf = (value) => (typeof value === 'string' ? value : '');
 
 /**
  * A reader of a transcript (carried from `claudeTranscriptEvents` in
- * `src/agents/claude.js`; F-157 D5): a function that gives the events one
+ * `src/agents/claude.js`): a function that gives the events one
  * transcript record holds. A text block of an assistant message is a `text`
  * event, a `tool_use` block a `tool` event, each on one line (`oneLine`).
  * Thinking blocks, a subagent's records (`isSidechain`) and every other record
  * type hold none. `at` is the record's `timestamp`.
  *
- * With `results` (F-225 D10, Decisions A6 and A12), each `tool` event carries
- * its call's id as `call`, and each `tool_result` block of a user record is a
- * `result` event with the whole text of the result (`resultText`) and the id,
- * tool and summary of its call. The reader keeps the tool and summary of each
- * call by its id, so each stream gets a reader of its own. A result whose call
- * it did not see, or whose id is empty, has an empty tool and summary. Without `results`, tool
- * results hold none. A call id that is not a text is empty, and an empty
- * `timestamp` counts as none, so the follow gives the time it read the record.
+ * With `results`, each `tool` event carries its call's id as `call`, and each
+ * `tool_result` block of a user record is a `result` event with the whole text
+ * of the result (`resultText`) and the id, tool and summary of its call. The
+ * reader keeps the tool and summary of each call by its id, so each stream gets
+ * a reader of its own. A result whose call it did not see, or whose id is
+ * empty, has an empty tool and summary. Without `results`, tool results hold
+ * none. A call id that is not a text is empty, and an empty `timestamp` counts
+ * as none, so the follow gives the time it read the record.
  * @param {{ results?: boolean }} [opts]
  * @returns {(record: any) => object[]}
  */
@@ -164,7 +162,7 @@ export function claudeFollow({ profile, id, cwd }, { results, ...opts }) {
 }
 
 /**
- * Claude Code's rule for each CLI-neutral pattern (A1): the tool rule of a
+ * Claude Code's rule for each CLI-neutral pattern: the tool rule of a
  * pattern that names a tool (`toolRule`), else `Bash(<pattern>)`, a command.
  * @param {readonly string[]} patterns
  * @returns {string[]}
@@ -173,7 +171,7 @@ export function claudeTools(patterns) {
   return patterns.map((p) => toolRule(p) ?? `Bash(${p})`);
 }
 
-/** The tool of a logged denial whose `tool_name` is missing or not a string (S-1697, as `formatDenial` does). */
+/** The tool of a logged denial whose `tool_name` is missing or not a string. */
 const UNKNOWN_TOOL = 'unknown';
 
 /** Whether `input` is an input object: an object that is not `null` and not an array. */
@@ -182,7 +180,7 @@ const isInput = (/** @type {unknown} */ input) => input !== null && typeof input
 /**
  * The denied tool call `denial` when a pattern can allow it: a tool name
  * (`TOOL_NAME`) that is not `UNKNOWN_TOOL`, and an input object. Else `null`.
- * `claudeSuggest` checks each line of the denial log with it (F-157 D4).
+ * `claudeSuggest` checks each line of the denial log with it.
  * @param {{ tool?: unknown, input?: unknown }} denial
  * @returns {{ tool: string, input: Record<string, unknown> }|null}
  */
@@ -193,8 +191,8 @@ function toolCall({ tool, input }) {
 }
 
 /**
- * The pattern that would allow the denied tool call `denial` (F-157 D4;
- * carried from `suggestPermission` in `src/agents/claude.js`), or `null` when
+ * The pattern that would allow the denied tool call `denial` (carried
+ * from `suggestPermission` in `src/agents/claude.js`), or `null` when
  * the call holds nothing a pattern can allow (`toolCall`):
  *
  *   - a file tool (one whose pattern is `fs:…`) gives `<Tool>(//<dir>/**)` for
@@ -254,11 +252,11 @@ export function claudeScopeRules({ read, write }) {
   return [...new Set(rules)];
 }
 
-/** The Bash guard hook (D7). No layer imports `hooks/`: an adapter names the script by its path. */
+/** The Bash guard hook. No layer imports `hooks/`: an adapter names the script by its path. */
 const GUARD_SCRIPT = new URL('../hooks/bash-guard.js', import.meta.url);
 
 /**
- * The settings of a headless session (D7, Decision A5): a `PreToolUse` hook
+ * The settings of a headless session: a `PreToolUse` hook
  * for `Bash` that runs the Bash guard. Claude Code reads them from
  * `--settings`, so nothing is written under `~/.claude/`.
  */
@@ -273,7 +271,7 @@ export const GUARD_SETTINGS = JSON.stringify({
   },
 });
 
-/** Claude Code's permission mode for each `interactive_tool_approval` of a profile (S-2111). */
+/** Claude Code's permission mode for each `interactive_tool_approval` of a profile. */
 const APPROVAL_MODES = Object.freeze({ ask: 'manual', auto: 'auto' });
 
 /**
@@ -290,7 +288,7 @@ const APPROVAL_MODES = Object.freeze({ ask: 'manual', auto: 'auto' });
  * A headless session gets the mode acceptEdits, whatever the profile says. It
  * approves the file writes inside the write directories without a prompt.
  * Without it, print mode denies every shell redirection (`cmd > file`), even
- * into the worktree (S-642). Writes outside the write directories stay denied.
+ * into the worktree. Writes outside the write directories stay denied.
  * An interactive session gets the mode of the profile's
  * `interactive_tool_approval` (`APPROVAL_MODES`). Without one it gets no flag,
  * so Claude Code uses the user's own settings.
@@ -372,12 +370,12 @@ export function usageOf(stdout) {
 
 /**
  * The denied tool calls in the JSON that `claude -p --output-format json`
- * prints: each `permission_denials` entry of the result object
- * (`resultObject`) as `{ tool, input }`, from its `tool_name` and `tool_input`
- * (F-157 D4). Every entry is a denial and is kept (S-1697): a `tool_name`
- * that is missing or not a string gives `tool: 'unknown'`, and a `tool_input`
- * that is not an input object gives `input: {}`. `claudeSuggest` gives no
- * pattern for such a line (`toolCall`). `[]` when there is none.
+ * prints: each `permission_denials` entry of the result object (`resultObject`)
+ * as `{ tool, input }`, from its `tool_name` and `tool_input`. Every entry is a
+ * denial and is kept: a `tool_name` that is missing or not a string gives
+ * `tool: 'unknown'`, and a `tool_input` that is not an input object gives
+ * `input: {}`. `claudeSuggest` gives no pattern for such a line (`toolCall`).
+ * `[]` when there is none.
  * @param {string} stdout
  * @returns {{ tool: string, input: object }[]}
  */
@@ -448,7 +446,7 @@ export function claudeSession(run, { env = {} } = {}) {
 }
 
 /**
- * One fault when `claude` is not on the profile's `PATH` (D-479).
+ * One fault when `claude` is not on the profile's `PATH`.
  * @param {Profile} profile
  * @returns {string[]}
  */

@@ -1,4 +1,4 @@
-// Carried from `test/unit/credential-helper.test.js` (F-135 D4).
+// Carried from `test/unit/credential-helper.test.js`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

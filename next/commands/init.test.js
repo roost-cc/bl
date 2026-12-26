@@ -1,7 +1,7 @@
 /**
- * `bl-init <seed> [<dir>]` (F-193, Design, "`bl-init`"; F-194, Decision A1; F-226, contract 6) on
- * small fixture seeds in a temp seed root with its own registry, by name, by `file:` URL and by
- * `http:` URL from a local server; and `next/bin/bl-init` itself as a process.
+ * `bl-init <seed> [<dir>]` on small fixture seeds in a temp seed root with its own registry, by
+ * name, by `file:` URL and by `http:` URL from a local server; and `next/bin/bl-init` itself as a
+ * process.
  */
 
 import { test } from 'node:test';
@@ -779,7 +779,7 @@ test('rejectConflictingSeedPathsBeforeWrite', async (t) => {
   writeSeed(join(seedRoot, 'dir-base'), { 'a/b': 'b\n' });
   writeSeed(join(seedRoot, 'file-child'), { a: 'a\n' }, { base: '../dir-base/' });
   writeSeed(join(seedRoot, 'prefix'), { a: 'a\n', 'ab/c': 'c\n', 'a.d/e': 'e\n' });
-  // The seed's gitignore becomes the backlog's .gitignore (F-226, Decision 10).
+  // The seed's gitignore becomes the backlog's .gitignore.
   writeSeed(join(seedRoot, 'ignore'), { gitignore: 'x\n', '.gitignore/x': 'x\n' });
   writeSeed(join(seedRoot, 'ignore-base'), { gitignore: 'x\n' });
   writeSeed(join(seedRoot, 'ignore-child'), { '.gitignore/x': 'x\n' }, { base: '../ignore-base/' });

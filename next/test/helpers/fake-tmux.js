@@ -1,9 +1,9 @@
 /**
  * fake-tmux.js — a fake `tmux` that records its calls, for the tab-title
- * tests of `next/` (F-138 D9).
+ * tests of `next/`.
  *
  * Copied from `test/helpers/fake-tmux.js`, because no file of `next/` imports
- * a file outside `next/` (F-135 D3).
+ * a file outside `next/`.
  */
 
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'fs';

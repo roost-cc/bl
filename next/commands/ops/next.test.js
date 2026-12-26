@@ -1,6 +1,6 @@
 /**
- * The next op (F-171 D1, Decision A4): the unit order, the reasons `held: <run state>` (D-500) and
- * `waits for: <ids>`, the choice, `--after` (D-448) and the records, on items of the uTop flow set;
+ * The next op: the unit order, the reasons `held: <run state>` and
+ * `waits for: <ids>`, the choice, `--after` and the records, on items of the uTop flow set;
  * and a `next` command line run as a `bl-next` process through a fixture template view.
  */
 
@@ -105,7 +105,7 @@ test('bl-next next: an entry inside the unit or naming it, and an unmet entry on
   assert.deepEqual(await picks(ctx), [['F-1', null]]);
 });
 
-test('bl-next next skips a unit that a live process holds, with held: <run state>, and picks an interrupted unit (D-500)', async () => {
+test('bl-next next skips a unit that a live process holds, with held: <run state>, and picks an interrupted unit', async () => {
   const ctx = await backlog([
     { type: 'story', state: { status: 'in_progress', run: 'active: implement', host: 'another-host' } },
     { type: 'story', state: { status: 'in_progress', run: 'active: implement', host: hostname() } },
@@ -187,7 +187,7 @@ test('bl-next next with no answer gives only the skipped units, and with no cand
   assert.deepEqual(await records(ctx, ['--after', 'S-3']), []);
 });
 
-test("bl-next next reads each type's dir once, with and without --after (S-2108)", async (t) => {
+test("bl-next next reads each type's dir once, with and without --after", async (t) => {
   const ctx = await backlog([...withFeatures(stories(6)), { type: 'task', state: OPEN }]);
   await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' }, 'T-1': { parent: 'S-2' } });
   await setGraph(ctx, 'dependency', {
@@ -207,7 +207,7 @@ test("bl-next next reads each type's dir once, with and without --after (S-2108)
   assert.deepEqual(dirReads(), dirs, '--after');
 });
 
-test('bl-next next, to find the open units, builds no record of a closed item or of an item that is no work unit (S-2108)', async () => {
+test('bl-next next, to find the open units, builds no record of a closed item or of an item that is no work unit', async () => {
   const ctx = await backlog([...stories(2), { type: 'story', state: DONE }, { type: 'task', state: OPEN }]);
   await setGraph(ctx, 'rank', ['S-2', 'S-1']);
   // An attributes.json that does not parse makes every build of the record fail: of the closed S-3 and of the task T-1.
@@ -218,7 +218,7 @@ test('bl-next next, to find the open units, builds no record of a closed item or
   await assert.rejects(picks(ctx), { message: /^stories\/[^/]+\/attributes\.json: json/ });
 });
 
-test('bl-next next gives no unit that another session closes between the check of the open units and the build of its record (S-2108)', async (t) => {
+test('bl-next next gives no unit that another session closes between the check of the open units and the build of its record', async (t) => {
   const ctx = await backlog(stories(2));
   await setGraph(ctx, 'rank', ['S-1', 'S-2']);
   // The check reads S-1's state.json as open. Then the file is as the store write of a close leaves it.
@@ -227,7 +227,7 @@ test('bl-next next gives no unit that another session closes between the check o
   assert.deepEqual(await picks(ctx), [['S-2', null]]);
 });
 
-test('bl-next next gives the read error of a graph file that it needs, after the check of the --after id (S-2108)', async () => {
+test('bl-next next gives the read error of a graph file that it needs, after the check of the --after id', async () => {
   const ctx = await backlog(stories(2));
   // A directory in the place of the rank graph's file: no read of it succeeds.
   mkdirSync(join(ctx.backlogDir, graph(ctx, 'rank').path), { recursive: true });
@@ -235,7 +235,7 @@ test('bl-next next gives the read error of a graph file that it needs, after the
   await assert.rejects(picks(ctx, ['--after', 'S-99']), { message: 'there is no item S-99 in the backlog' });
 });
 
-test('bl-next next gives the error of an --after text that is no item id with no wait for the backlog lock, while another process holds it (S-2108)', async () => {
+test('bl-next next gives the error of an --after text that is no item id with no wait for the backlog lock, while another process holds it', async () => {
   const ctx = await backlog(stories(2));
   const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
   try {
@@ -247,7 +247,7 @@ test('bl-next next gives the error of an --after text that is no item id with no
   }
 });
 
-test('bl-next next gives no error for an item that another session creates after it read the directories (S-2108)', async () => {
+test('bl-next next gives no error for an item that another session creates after it read the directories', async () => {
   const ctx = await backlog(stories(2));
   await setGraph(ctx, 'rank', ['S-1', 'S-2']);
   // A listing view, as `bl next` has made it when the store write of another session lands.

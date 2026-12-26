@@ -1,6 +1,5 @@
 /**
- * rank.js — the `rank` step and its start check (F-140 D8, Decision A4;
- * steps.md, "The `rank` step", D-92).
+ * rank.js — the `rank` step and its start check.
  *
  * `with: { at }` places the item's work unit (`ctx.record.unit`, the item
  * itself for a work unit) at the `first` or `last` place of the rank chain,
@@ -8,7 +7,7 @@
  * chain is the graph whose engine is `rank` (`graphOfEngine`), whatever
  * `backlog.yaml` names it. The step stages the change through `ctx.stage`, so
  * the store write commits the chain in the box's commit, under the backlog
- * lock. Its note names the unit and what the step did (Decision A2), and the
+ * lock. Its note names the unit and what the step did, and the
  * write fails when the chain under the lock no longer gives that note.
  */
 
@@ -59,7 +58,7 @@ export const rank = Object.freeze({
 
 /**
  * The start fault of a flow set whose boxes use the `rank` step when
- * `backlog.yaml` has no graph of the engine `rank` (Decision A4): one for
+ * `backlog.yaml` has no graph of the engine `rank`: one for
  * each such box, at the box's file and path. `start.js` calls it right after
  * `buildFlowSet`, because the Step interface has no hook to check the
  * configuration.

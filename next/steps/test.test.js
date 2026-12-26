@@ -1,5 +1,5 @@
 /**
- * The `test` step of `next/steps/test.js` (F-143 D6), on worktrees that the
+ * The `test` step of `next/steps/test.js`, on worktrees that the
  * real `prepare` step cuts.
  */
 
@@ -103,7 +103,7 @@ test('a scope with no command is a crash that names the repo and the scope; a mi
   await assert.rejects(runTest(b, 'gone'), /^Error: plugin `no-such-tool-for-bl-test` exited 127 \(exit 127\)/);
 });
 
-// S-2090 review round 1: the run path over a shared list (namedStageDefinitions) and over repo.test: none.
+// The run path over a shared list (namedStageDefinitions) and over repo.test: none.
 test('test_run_resolves_shared_definitions_and_none', async () => {
   const log = (/** @type {string} */ name) => `'echo ${name} {{repo}} >> ../../../tests'`;
   const b = await prepareBacklog({

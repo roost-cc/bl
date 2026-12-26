@@ -1,9 +1,9 @@
-// Counts the reads of the item types' directories and of the graph files in a test (S-2108): a read
+// Counts the reads of the item types' directories and of the graph files in a test: a read
 // over many items on a listing view (`listingView`) reads each one once. And runs an action after the first read of a
 // file, as another session that changes the backlog while the read over many items runs. Both
 // replace a method of `fs` through `replaceBuiltin`, which a test also uses for a method of another
 // built-in module (`setTimeout` of `timers/promises` in `next/store/graphs.test.js`). And records
-// the git children and whether the backlog lock is held when each starts (`gitCalls`, S-2110),
+// the git children and whether the backlog lock is held when each starts (`gitCalls`),
 // through `replaceBuiltin` on `spawnSync` of `child_process`.
 import childProcess from 'child_process';
 import fs from 'fs';
@@ -140,7 +140,7 @@ export function afterFirstRead(t, file, action) {
 /**
  * Record each git child that this process starts (`spawnSync` of `git`), until the test `t` ends:
  * its arguments, and whether this process holds the backlog lock of `ctx` when the child starts.
- * The one place that watches the git children in a test (S-2110).
+ * The one place that watches the git children in a test.
  * @param {import('node:test').TestContext} t
  * @param {import('../../store/items.js').StoreContext} ctx
  * @returns {() => Array<{ args: string[], locked: boolean }>}  the git children since the last

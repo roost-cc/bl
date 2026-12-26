@@ -1,6 +1,6 @@
 /**
- * `bl-validate` and `bl-validate <id>...` (F-145, "The program"; D-421, D-462, D-621) as a process
- * on a uTop backlog, through `bl-validate-utop-steps.js`, and `next/bin/bl-validate` itself.
+ * `bl-validate` and `bl-validate <id>...` as a process on a uTop backlog, through
+ * `bl-validate-utop-steps.js`, and `next/bin/bl-validate` itself.
  */
 
 import { test } from 'node:test';
@@ -98,7 +98,7 @@ test('bl-validate on a backlog that passes every check prints nothing and exits 
   assert.deepEqual(await blValidate(ctx), { status: 0, stderr: '', records: [], stdout: '' });
 });
 
-test('bl-validate prints one record per finding of a broken item file and an untouched graph entry, none for a log line that names a deleted item (D-625), and exits 1', async () => {
+test('bl-validate prints one record per finding of a broken item file and an untouched graph entry, none for a log line that names a deleted item, and exits 1', async () => {
   const ctx = await backlog();
   breakBacklog(ctx);
   const { status, stderr, records } = await blValidate(ctx);
@@ -107,7 +107,7 @@ test('bl-validate prints one record per finding of a broken item file and an unt
   assert.equal(status, 1);
 });
 
-test('bl-validate and bl-validate <id> print nothing and exit 0 when a log line names a deleted item (D-625), and bl-validate <id> reports a log line that fails its schema', async () => {
+test('bl-validate and bl-validate <id> print nothing and exit 0 when a log line names a deleted item, and bl-validate <id> reports a log line that fails its schema', async () => {
   const ctx = await backlog();
   // S-3's `created` entry names S-2.
   rmSync(join(ctx.backlogDir, itemDir(ctx, 'S-2').path), { recursive: true });
@@ -142,7 +142,7 @@ test('bl-validate <id>... reports only the named items and their edges, and no-i
   assert.deepEqual((await blValidate(ctx, ['F-2'])).records, [BROKEN['S-3 parent']]);
 });
 
-test('bl-validate reports the rule status for a dependency status key that the gated item type does not have (F-206 D1)', async () => {
+test('bl-validate reports the rule status for a dependency status key that the gated item type does not have', async () => {
   const ctx = await backlog();
   edit(
     ctx,
@@ -324,7 +324,7 @@ test('next/bin/bl-validate on a configuration that fails a start check prints on
   assert.equal(status, 1);
 });
 
-test('bl-validate reports a prompt with a conflict marker line and exits 1, and bl list stops with the same fault (F-226 D9)', async () => {
+test('bl-validate reports a prompt with a conflict marker line and exits 1, and bl list stops with the same fault', async () => {
   const ctx = await backlog();
   mkdirSync(join(ctx.backlogDir, 'config/prompts'), { recursive: true });
   edit(ctx, 'config/prompts/mine.md', 'one\n<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> theirs\n');
@@ -338,7 +338,7 @@ test('bl-validate reports a prompt with a conflict marker line and exits 1, and 
   assert.notEqual(list.status, 0);
 });
 
-test('bl-validate reports a box check of the start, a gated.<class> alert key that no gate entry gives, as a configuration fault (F-145 S-1902)', async () => {
+test('bl-validate reports a box check of the start, a gated.<class> alert key that no gate entry gives, as a configuration fault', async () => {
   const ctx = await backlog();
   edit(ctx, 'config/alerts.yaml', 'gated: []\nended: []\nnotify: []\ngated.nope: []\n');
   const { status, stderr, records } = await blValidate(ctx);

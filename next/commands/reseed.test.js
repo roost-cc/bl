@@ -1,8 +1,8 @@
 /**
- * `bl-reseed [<dir>]` (F-226, Decisions 4 to 7 and 12, contracts 7 and 8) on backlogs that
- * `bl-init` made from a fixture seed, which the test then replaces with a newer one: `planFile`
- * case by case, `mergeFile` with git, each case of Decision 5 in a run, the report, the errors, a
- * run that stopped between two writes, and `next/bin/bl-reseed` itself as a process.
+ * `bl-reseed [<dir>]` on backlogs that `bl-init` made from a fixture seed, which the test then
+ * replaces with a newer one: `planFile` case by case, `mergeFile` with git, each case of
+ * `planFile` in a run, the report, the errors, a run that stopped between two writes, and
+ * `next/bin/bl-reseed` itself as a process.
  */
 
 import { test } from 'node:test';
@@ -95,7 +95,7 @@ const sorted = (/** @type {Record<string, string>} */ map) => Object.entries(map
 const KEEP = { 'keep.md': 'k\n' };
 
 /**
- * One case of F-226, Decision 5 for the file `f.md`: its text in the old seed, in the shop after
+ * One case of `planFile` for the file `f.md`: its text in the old seed, in the shop after
  * `bl-init` (`null` deletes it, no key leaves it as `bl-init` wrote it) and in the new seed, and
  * what a run gives: the records, the exit code and the file's text afterwards (undefined: gone).
  * @type {{ name: string, old?: string, shop?: string|null, next?: string, records: object[],
@@ -202,7 +202,7 @@ const CASES = [
 ];
 
 for (const c of CASES) {
-  test(`F-226, Decision 5: ${c.name}`, async () => {
+  test(`a run's plan for a file: ${c.name}`, async () => {
     const side = (/** @type {string|undefined} */ text) => ({
       ...KEEP,
       ...(text === undefined ? {} : { 'f.md': text }),
@@ -293,7 +293,7 @@ const RESHAPES = [
 ];
 
 for (const c of RESHAPES) {
-  test(`F-226, Decision 5, a reshape: ${c.name}`, async () => {
+  test(`a run's plan for a reshape: ${c.name}`, async () => {
     const reshape = await prepare({ ...KEEP, ...c.old }, c.shop, { ...KEEP, ...c.next });
     const before = tree(reshape.dir, ['.bl']);
     const { code, records, stderr } = await reshape.run();
@@ -640,7 +640,7 @@ test('a run never records in .seed-base/ a new seed version that the shop file d
   assert.equal(readFileSync(join(marked.dir, 'f.md'), 'utf8'), 'y\nNEW3\n');
 });
 
-test('each error of contract 8 prints one line, exits 1 and writes nothing', async (t) => {
+test('each error of bl-reseed prints one line, exits 1 and writes nothing', async (t) => {
   /** Each case: how it breaks the prepared backlog or its seed, and the error line it gives. */
   const cases = [
     {

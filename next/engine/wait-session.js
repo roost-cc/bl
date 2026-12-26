@@ -1,12 +1,10 @@
 /**
- * wait-session.js — the interactive session at a `wait` box (F-156 D3,
- * Decision A2; flow-config.md, "Interactive session at a `wait` box", D-28,
- * and "When an interactive session at a `wait` box ends", D-31).
+ * wait-session.js — the interactive session at a `wait` box.
  *
  * `bl resume` on a `waiting: <box>` item runs `openSession` in its own
  * terminal, outside the flow process: a suspended flow process may hold the
  * item lock meanwhile. The session is the box's `wait` step `with`: its
- * `agents`, `prompt` and `schema` (Decision A1), after the overrides
+ * `agents`, `prompt` and `schema`, after the overrides
  * (`applyOverrides`). It runs `repo.pre-agent`, finds the kept session or the
  * first entry with capacity, runs in a session directory (`inSessionDir`),
  * renders the prompt for the profile, and runs the agent as the `agent` step
@@ -14,7 +12,7 @@
  * the directory at the end; a removal that fails is a warning, and the result
  * stands. The run state stays `waiting: <box>` while it runs.
  *
- *   1. On a closed item (`closedRefusal`, D-768), with an override fault
+ *   1. On a closed item (`closedRefusal`), with an override fault
  *      (`overrideFaults`, as `runFlow`), or with no terminal, it refuses and
  *      writes nothing. It checks the closed status again under the session lock.
  *   2. It holds the session lock of the item (`sessionLockPath`) to its end,
@@ -23,34 +21,32 @@
  *      <box>` in a commit of its own, while the item still waits there for
  *      an outcome.
  *   4. After a `success`, while the item still waits, `bl` checks the step
- *      gate of the box that the box's `success` arrow leads to (D-416,
- *      Decision A3). While it fails, the same agent session goes on, with the
- *      prompt rendered again with `gate: { box, failing }`. Its next result
- *      decides; a run with no valid result keeps the earlier `success`, and
- *      the flow then ends at `gated before: <box>`.
+ *      gate of the box that the box's `success` arrow leads to. While it
+ *      fails, the same agent session goes on, with the prompt rendered again
+ *      with `gate: { box, failing }`. Its next result decides; a run with no
+ *      valid result keeps the earlier `success`, and the flow then ends at
+ *      `gated before: <box>`.
  *   5. The end is one store write: the usage entry of each run, and with
  *      an outcome an `outcome` entry for the box by the operator
  *      (`recordOutcome`) and `state.json` without `session`. An outcome is
  *      recorded only while the run state is still `waiting: <box>` and no
  *      state entry since the session opened ended the wait (`endsWait`): an
- *      outcome that `bl outcome` recorded during the session wins (D-9), and
+ *      outcome that `bl outcome` recorded during the session wins, and
  *      while it is the last entry that ended the wait, the end write takes
  *      `session` out of `state.json` beside it too. A later wait at the same
  *      box, after the item went on, is not the session's: it records nothing
  *      there, keeps no session id there, and checks no gate for it.
  *      While the item waits for an outcome, a session with no valid result
- *      keeps `session`, so the next `bl resume` continues it (D-10), and
- *      never moves on to the next entry of `agents` (agents.md, "The agent
- *      step").
- *   6. When a `bl force` closed the item during the session (D-768), the
+ *      keeps `session`, so the next `bl resume` continues it, and never
+ *      moves on to the next entry of `agents`.
+ *   6. When a `bl force` closed the item during the session, the
  *      session commits no `session` id, checks no gate, and its end write
  *      holds only the usage of its runs: no `outcome` entry, and `state.json`
  *      as stored. It prints `closedRefusal`'s message and that it records
  *      nothing.
  *
  * Each commit changes the `HEAD` reflog, so a suspended holder wakes; it
- * suspends again until the `outcome` entry, then follows the box's arrow
- * (F-152 D3, D5).
+ * suspends again until the `outcome` entry, then follows the box's arrow.
  */
 
 import { ConfigurationFaults } from '../config/check.js';
@@ -83,9 +79,9 @@ import { flowOf, flowWrite } from './runner.js';
  */
 
 /**
- * Run the interactive session at the `wait` box where the item `item` waits
- * (F-156 D3), and give its result and the log and usage entries that its end
- * commit wrote, each with `item_id`, for `bl resume`'s stream (D-462).
+ * Run the interactive session at the `wait` box where the item `item` waits,
+ * and give its result and the log and usage entries that its end commit
+ * wrote, each with `item_id`, for `bl resume`'s stream.
  * `outcome` is the session's result, `success` or `failure`, or `null` when
  * the session gave no valid result. A result that the item moved past during
  * the session is given too, though it is not recorded. `ended` is the outcome
@@ -99,12 +95,12 @@ import { flowOf, flowWrite } from './runner.js';
  * @param {EngineContext} ctx
  * @param {Item} item
  * @param {object} options
- * @param {Readonly<Record<string, Step>>} options.catalogue  the step catalogue (D2)
+ * @param {Readonly<Record<string, Step>>} options.catalogue  the step catalogue
  * @param {readonly import('./overrides.js').Override[]} [options.overrides]  the overrides of
- *   `bl resume --agent` (`applyOverrides`, F-152 D4)
+ *   `bl resume --agent` (`applyOverrides`)
  * @param {string} [options.tty]  the terminal the session needs (`hasTerminal`), a test seam
  * @param {typeof itemRepoContexts} [options.repoContexts]  gives the item's repo contexts;
- *   `steps/worktrees.js` by default, a test seam (F-141 D6)
+ *   `steps/worktrees.js` by default, a test seam
  * @returns {Promise<{ outcome: 'success'|'failure'|null, ended: string|null, pending: boolean, run: string,
  *   records: Record<string, unknown>[] }>}
  * @throws {Error} with no write: the item's type has no flow (`flowOf`); the item is closed
@@ -146,7 +142,7 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       return session === undefined ? rest : { ...rest, session };
     };
     const waiting = () => /** @type {State} */ (readState(ctx, item)).run === `waiting: ${box}`;
-    /** `closedRefusal`'s message when a `bl force` closed the item during the session (D-768). */
+    /** `closedRefusal`'s message when a `bl force` closed the item during the session. */
     const closed = () => closedRefusal(ctx, id, type, /** @type {State} */ (readState(ctx, item)).status);
     /** The log entries since the session opened that end the wait: its outcome first, if it has one. */
     const endings = () => readJsonl(ctx, item, LOG).slice(opened).filter(endsWait);
@@ -165,7 +161,7 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       config: ctx.config,
       backlogDir: ctx.backlogDir,
       bl: ctx.bl,
-      // Its own commit, as the runner's (F-141 D8), and only while the item still waits for an outcome.
+      // Its own commit, as the runner's, and only while the item still waits for an outcome.
       session: async ({ profile, id: session, ...chosen }) => {
         sessionId = session;
         await flowWrite(ctx, type, `${id}: ${box} session ${session ?? `of ${profile} did not launch`}`, box, (w) => {
@@ -190,7 +186,7 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
     sessionId = kept?.id ?? null;
     /** @type {import('../adapters/index.js').Usage[]} the usage of each run, in order */
     const usages = [];
-    // The first run and each gate retry share one session directory (F-154, Decision A3).
+    // The first run and each gate retry share one session directory.
     /** @type {'success'|'failure'|null} */
     const outcome = await inSessionDir(step, schema, async (paths) => {
       /** Run the agent session, a new one or the session `sessionId`, with the prompt rendered over `view`. */
@@ -213,7 +209,7 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
           ? await nextGate(ctx, item, flow, box, { catalogue, overrides, repoContexts })
           : null;
       let result = await run({});
-      // D-416 (Decision A3): while the step gate after the success arrow fails, the same session goes
+      // While the step gate after the success arrow fails, the same session goes
       // on with the failing entries in its prompt. A run with no valid result keeps the earlier success.
       for (let gate = await gateAfter(result); gate !== null;) {
         const again = await run({ gate });
@@ -243,7 +239,7 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
       const ends = endings();
       const open = waiting() && ends.length === 0;
       runState = /** @type {State} */ (readState(ctx, item)).run;
-      // On a closed item the session records no outcome and leaves state.json as stored (D-768).
+      // On a closed item the session records no outcome and leaves state.json as stored.
       refused = closed();
       if (refused !== undefined) return;
       // It still waits, and keeps `session` for the next `bl resume`.
@@ -275,7 +271,7 @@ export async function openSession(ctx, item, { catalogue, overrides = [], tty, r
 
 /**
  * The failing step gate of the box that the `success` arrow of the wait box
- * `box` leads to, through any return nodes (`arrowsFrom`; D-416, F-156 D4), or
+ * `box` leads to, through any return nodes (`arrowsFrom`), or
  * `null` when it passes or when that arrow leads to `stop`. A missing arrow is
  * `null` too: the runner crashes on it when it follows the outcome. As the
  * runner evaluates the gate: over the committed record with the status that
@@ -317,7 +313,7 @@ async function nextGate(ctx, item, flow, box, { catalogue, overrides, repoContex
 const endsWait = (entry) => STATE_EVENTS.includes(entry.event) && (entry.event !== 'force' || entry.path === '/run');
 
 /**
- * The wait box where the open item (`closedRefusal`, D-768) waits: its run state as `bl` reads it is
+ * The wait box where the open item (`closedRefusal`) waits: its run state as `bl` reads it is
  * `waiting: <box>` (of `expected`, when given), the box's step `waits`, and
  * the item's newest state entry is no `outcome` for it.
  * @param {EngineContext} ctx

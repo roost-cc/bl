@@ -1,5 +1,5 @@
 /**
- * The `sign` op (F-155 D5) on fixture backlogs with real `ssh-keygen`
+ * The `sign` op on fixture backlogs with real `ssh-keygen`
  * children and key pairs that the tests make. `signing_key` is in the
  * operator's `config.yaml` of the fixture home (`signingBacklog`).
  */
@@ -96,7 +96,7 @@ test('with two principals on the first line of the key, --principal b records b'
  * and the principal that bl sign records, or none for a refusal. A recorded principal is one for
  * which `verify`, the check of signed(), accepts the committed signature; a refusal matches `refusal`.
  *
- * sign_takes_first_key_line_without_principal (Decision A5): without --principal, only the first
+ * sign_takes_first_key_line_without_principal: without --principal, only the first
  * line of the key counts. Two lines that verify accepts sign as the first; a first line that verify
  * refuses makes bl sign refuse and name --principal, also when a later line is valid.
  */
@@ -186,8 +186,8 @@ for (const { name, allowed, argv = [], principal, refusal } of AUTHORIZATION) {
 }
 
 /**
- * Each refusal of D5: the backlog it runs on, the arguments after the id, and its reason. `id` in a
- * reason is the story's id.
+ * Each refusal of bl sign: the backlog it runs on, the arguments after the id, and its reason.
+ * `id` in a reason is the story's id.
  */
 const REFUSALS = [
   {

@@ -1,5 +1,5 @@
 /**
- * The copy of the shells' names in `shell-names.js` (S-1896) holds every name
+ * The copy of the shells' names in `shell-names.js` holds every name
  * that bash and zsh print. The zsh test skips when zsh is not installed; the
  * bash test fails when bash is missing.
  */

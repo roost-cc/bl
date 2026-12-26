@@ -1,17 +1,17 @@
 /**
- * steps/index.js — the step catalogue (F-139 D2).
+ * steps/index.js — the step catalogue.
  *
  * A code step is a step in `bl`'s code that a flow box runs, by name or with
- * `use:` (architecture.md, "Step"; flow-config.md, "Boxes"). The flow engine
+ * `use:`. The flow engine
  * runs it and follows the arrow of the outcome it returns, except for an
- * outcome `null` (below). F-140 and later
- * each add one line here. `buildFlowSet` and the runner take the catalogue as
+ * outcome `null` (below). Each step adds
+ * one line here. `buildFlowSet` and the runner take the catalogue as
  * an argument, so tests pass fake steps.
  *
- * A step gives a bare outcome, or `{ outcome, note }` (F-140 Decision A2):
+ * A step gives a bare outcome, or `{ outcome, note }`:
  * the runner prints `<box path>: <note>` on stderr, and puts the note in the
  * `flow_end` `note` when the outcome ends the invocation. A step that gives
- * `{ outcome: null, note }` ended with no outcome (S-2136): the runner follows
+ * `{ outcome: null, note }` ended with no outcome: the runner follows
  * no arrow, and the invocation ends `idle` with the box `next`.
  */
 
@@ -36,7 +36,7 @@ import { wait } from './wait.js';
 /**
  * @typedef {Outcome | { outcome: Outcome, note?: string } | { outcome: null, note: string }} StepResult
  *   what a step's `run` gives; `outcome: null` says that the step ended with no outcome (an
- *   interactive agent session that the operator ended, S-2136), and the invocation ends at its box
+ *   interactive agent session that the operator ended), and the invocation ends at its box
  */
 
 /**
@@ -45,64 +45,64 @@ import { wait } from './wait.js';
  * @property {string} type  the item's type
  * @property {string} box  the box path, for example `deliver/self_check/test_unit`
  * @property {string} [from]  the path of the previous node of the invocation,
- *   the box the flow came from; absent at its first node (F-140 D9)
+ *   the box the flow came from; absent at its first node
  * @property {Record<string, unknown>} record  the item's record when the step starts
  * @property {import('./worktrees.js').RepoContext[]} repos  the item's repo contexts
- *   (`repoContexts`, F-141 D6, F-143 D3): one for each repo of the `bases` that
+ *   (`repoContexts`): one for each repo of the `bases` that
  *   `prepare` recorded, and `[]` before it
  * @property {import('./worktrees.js').RepoSnapshot[]} snapshot  each repo's `HEAD`
  *   status and uncommitted content when the step starts (`snapshot`); the `agent`
- *   step takes it again after `repo.pre-agent` (F-143 Decision A4), and the
+ *   step takes it again after `repo.pre-agent`, and the
  *   post-conditions compare with the step's last one
  * @property {import('../config/load.js').Configuration} config  the frozen configuration
  * @property {import('../engine/flow-set.js').FlowSet} flowSet  the flow set the runner runs, for
- *   example for the initial status of a type that a step creates an item of (F-142 D4)
+ *   example for the initial status of a type that a step creates an item of
  * @property {string} backlogDir  the backlog's root
  * @property {Record<string, string[]>} taskLists  each type's task-list sections, which the item
- *   checks of a gate's `item_valid()` read (F-144 D2), so the step context is a whole store context
+ *   checks of a gate's `item_valid()` read, so the step context is a whole store context
  * @property {(line: string) => Promise<string>} [bl]  runs a `{{#bl}}` command
- *   line in process (`blIn` of the op context), for a prompt (F-141 D5)
+ *   line in process (`blIn` of the op context), for a prompt
  * @property {string} childProgram  the program that `run_children` starts for each
  *   child, as `<program> <parent> <entry> <child>`: `BL_CHILD_PATH`, or the
- *   invocation's test seam (F-184 D3)
+ *   invocation's test seam
  * @property {(fn: (w: unknown) => void) => void} stage  adds a function that the
  *   runner calls inside the box's store write, so the step's own writes (a
  *   counter, for example) go into the box's commit. The box's post-conditions and
  *   the status gate of its arrow read these writes through a staged view
- *   (`stagedView`, F-182), so each function runs twice and must stage the same
+ *   (`stagedView`), so each function runs twice and must stage the same
  *   writes from the same files
  * @property {readonly string[]} [overridden]  the keys of the box's `with` that the
- *   invocation's overrides replace (`overriddenKeys`, F-152 D4); none when absent
+ *   invocation's overrides replace (`overriddenKeys`); none when absent
  * @property {(session: { profile: string, id: string|null, chosen?: true }) => Promise<void>} session  commits
  *   at once the agent session id of the box, with the profile that runs it, in
- *   `state.json`, so a resumed invocation at the box continues it (F-141 D8); an
+ *   `state.json`, so a resumed invocation at the box continues it; an
  *   `id` of `null` commits `state.json` with no session; `chosen` when an
- *   `--agent` override chose the profile (S-2136 Decision 5)
+ *   `--agent` override chose the profile
  * @property {(message: string, fn: (w: import('../store/write.js').Writer) => void | Promise<void>) => Promise<void>} commit
  *   commits at once one store write of `fn`, with the subject `<id>: <box> <message>`
- *   and the box's trailers, so the box's post-conditions read what it wrote (F-142
- *   Decision A3); the box's own commit comes after it. `fn` runs under the backlog lock, so
- *   no other store write changes what it reads before the commit (`set_status`, S-2134).
- *   The design calls it `ctx.write`: the awaited-calls guard matches async functions by
- *   name, and every stream's `write` would match that one.
+ *   and the box's trailers, so the box's post-conditions read what it wrote; the
+ *   box's own commit comes after it. `fn` runs under the backlog lock, so
+ *   no other store write changes what it reads before the commit (`set_status`).
+ *   It is not named `write`: the awaited-calls guard matches async functions by name, and
+ *   every stream's `write` would match that one.
  * @property {(commit: { repo: string, sha: string }) => void} recordCommit  adds
  *   a repo commit to the invocation's `flow_end` `commits`
  * @property {(expr: string) => Promise<unknown>} evaluate  the CEL expression
- *   over `record`, as the gates evaluate it (F-140 D5); it rejects with an
+ *   over `record`, as the gates evaluate it; it rejects with an
  *   error that names the expression when the evaluation throws
  */
 
 /**
  * @typedef {object} Step
  * @property {readonly Outcome[]} outcomes  the outcomes the step can return:
- *   each needs an arrow in every box that runs it (D-27)
+ *   each needs an arrow in every box that runs it
  * @property {Record<string, unknown>|null} with  the JSON Schema of the step's
  *   `with:` arguments, or `null` for a step that takes none; a string that it
  *   marks `cel` is compiled when the flow set loads
  * @property {(withArgs: any) => boolean} [interactive]  true when the box's step needs
- *   the operator's terminal; with no terminal, the runner does not start it
- *   (D-29, F-141 D9). A step without it is never interactive.
- * @property {true} [waits]  the box waits for an `outcome` entry (`wait`, F-152 D5): the
+ *   the operator's terminal; with no terminal, the runner does not start it.
+ *   A step without it is never interactive.
+ * @property {true} [waits]  the box waits for an `outcome` entry (`wait`): the
  *   runner checks its step gate, then commits `waiting: <box>` and suspends; such a step
  *   has no `run`
  * @property {(ctx: StepContext, withArgs: any) => StepResult | Promise<StepResult>} [run]

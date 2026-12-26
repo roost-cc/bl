@@ -1,5 +1,5 @@
 /**
- * The command view of `next/steps/view.js` (F-140 D3), on items made through
+ * The command view of `next/steps/view.js`, on items made through
  * the store write.
  */
 
@@ -46,7 +46,7 @@ test('commandView has no box when the caller gives no box path, and a box path o
   assert.deepEqual(commandView(ctx, { box: 'start' }).box, { name: 'start', path: 'start' });
 });
 
-test('the view renders a notification text by the names alerts.md gives', async () => {
+test('the view renders a notification text by the names of the command view', async () => {
   const ctx = await storyContext();
   const text =
     '{{item_id}}{{#parents.unit}} (in {{parents.unit}}){{/parents.unit}}: review round {{counters.self_rounds.value}} used at {{box.name}}: {{title}}';

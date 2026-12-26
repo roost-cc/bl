@@ -1,6 +1,6 @@
 /**
  * task-list.js — a section's task list, read from the one parse of the item
- * document (F-144 D1; tasks.md "The `run_task_list` step", D-90).
+ * document.
  *
  * The section holds an optional setup block (a fenced `sh` code block), then
  * exactly one `-` list, and nothing else. Every item of the list has a checkbox and one

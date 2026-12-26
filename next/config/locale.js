@@ -1,7 +1,6 @@
 /**
  * locale.js — the locale and the surface of an agent session, and the
- * partial lookup that picks a partial's variant for an adapter and a locale
- * (F-154, Decision A4; agents.md, "Kept from today's `bl`").
+ * partial lookup that picks a partial's variant for an adapter and a locale.
  *
  * - `localeOf` gives the locale: `backlog.yaml` `locale`, else `BL_LOCALE`,
  *   `LC_ALL` or `LANG`, the first that `normalizeLocale` takes.
@@ -12,7 +11,7 @@
  *   first partial that is defined of `<name>.<adapter>.<locale>`,
  *   `<name>.<adapter>.<language>`, `<name>.<adapter>`, `<name>.<locale>`,
  *   `<name>.<language>` and `<name>` (today's `fragmentCandidates`). The
- *   operator's partial still replaces the shop's by name (D-441), because the
+ *   operator's partial still replaces the shop's by name, because the
  *   lookup reads the loaded partials.
  *
  * Carried from `src/locale.js` and `src/surface.js`, with one change: a locale

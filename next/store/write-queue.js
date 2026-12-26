@@ -2,7 +2,7 @@
  * write-queue.js — the store writes of this process, by backlog: which ones
  * are queued or run (`queues`), and which one the current async call runs
  * inside (`running`). The store write (`write.js`) keeps both. A listing view
- * (`listingView` in `graphs.js`, S-2108) reads them through `pendingWrite`:
+ * (`listingView` in `graphs.js`) reads them through `pendingWrite`:
  * the backlog lock lets a process that holds it take it again, so the lock
  * alone does not keep a view of this process out of the middle of a store
  * write of this process.

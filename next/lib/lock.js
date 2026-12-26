@@ -9,7 +9,7 @@
  * write, so two fixes that land on the same story file serialise. The file
  * is `<backlogRoot>/.bl/lock/backlog.lock` (`LOCK_FILE`).
  *
- * Every lock file bl keeps in a backlog lives under `.bl/` (S-1495), which
+ * Every lock file bl keeps in a backlog lives under `.bl/`, which
  * the backlog's `.gitignore` ignores, so git never sees one: the backlog
  * lock, the push lock (`store/sync.js` `PUSH_LOCK_FILE`), the session locks, the work unit locks
  * and the report locks in `.bl/lock/` (`LOCK_DIR`,
@@ -17,18 +17,18 @@
  * (`itemLockPath`, `sessionLockPath`), and the run
  * locks in `.bl/run/` (`run-lock.js`).
  *
- * It is a kernel lock (`kernel-lock.js`, F-104 K1): the kernel frees it when
- * the holder closes the descriptor or ends, even by SIGKILL. The file stays
- * (D3), so this module registers no exit or signal handler.
+ * It is a kernel lock (`kernel-lock.js`): the kernel frees it when
+ * the holder closes the descriptor or ends, even by SIGKILL. The file stays,
+ * so this module registers no exit or signal handler.
  *
  * The lock is re-entrant within a process: `bl new` acquires it and then calls
  * `syncAndCommit`, which acquires it again. `kernel-lock.js` counts the depth;
  * only the release that brings it back to zero frees the lock.
  *
- * A bl child its holder runs under the lock (`bl side` runs `bl new`, F-48)
- * works under the parent's (D5): the parent passes the locked descriptor to
- * the child and names its number in `BL_LOCK_FD`, and the child's first
- * acquire adopts it. The child holds the lock as long as it lives.
+ * A bl child that its holder runs under the lock works under the parent's
+ * lock: the parent passes the locked descriptor to the child and names its
+ * number in `BL_LOCK_FD`, and the child's first acquire adopts it.
+ * The child holds the lock as long as it lives.
  */
 
 import { createHash } from 'crypto';
@@ -81,9 +81,9 @@ function dirLockPath(backlogRoot, kind, dir) {
 
 /**
  * The item lock of the item `id` (its printed form, `S-123`):
- * `<backlogRoot>/.bl/lock/item-<id>.lock` (F-139 D6). A flow invocation
+ * `<backlogRoot>/.bl/lock/item-<id>.lock`. A flow invocation
  * holds it from start to end (`tryLockOnce`); while no process holds it, a
- * stored `active: <box>` of this host reads as `interrupted: <box>` (D-50).
+ * stored `active: <box>` of this host reads as `interrupted: <box>`.
  *
  * @param {string} backlogRoot
  * @param {string} id
@@ -91,8 +91,8 @@ function dirLockPath(backlogRoot, kind, dir) {
 export const itemLockPath = (backlogRoot, id) => join(backlogRoot, LOCK_DIR, `item-${id}.lock`);
 
 /**
- * The session lock of the item `id`: `<backlogRoot>/.bl/lock/session-<id>.lock`
- * (F-156 D3). `bl resume` holds it (`tryLockOnce`) while the interactive
+ * The session lock of the item `id`: `<backlogRoot>/.bl/lock/session-<id>.lock`.
+ * `bl resume` holds it (`tryLockOnce`) while the interactive
  * session at the item's wait box runs, so a second `bl resume` refuses. It is
  * not the item lock: a suspended flow process holds that one meanwhile.
  *
@@ -102,10 +102,10 @@ export const itemLockPath = (backlogRoot, id) => join(backlogRoot, LOCK_DIR, `it
 export const sessionLockPath = (backlogRoot, id) => join(backlogRoot, LOCK_DIR, `session-${id}.lock`);
 
 /**
- * The process that holds the item lock of `id` (F-152 D7): its PID, or
+ * The process that holds the item lock of `id`: its PID, or
  * 'unknown' for the instant before a new holder writes it to the file, or
  * `null` when no process holds the lock (`holderOf`). The PID is read only
- * while the lock is held (D-22). `bl force`, `bl resume` and `bl stop` use it.
+ * while the lock is held. `bl force`, `bl resume` and `bl stop` use it.
  *
  * @param {string} backlogRoot
  * @param {string} id
@@ -166,10 +166,9 @@ export function ensureLockDir(backlogRoot) {
 
 /**
  * Take the lock of `kind` for the directory `dir` (`dirLockPath`) with one
- * try-lock (`kernel-lock.js`), never waiting. The session lock
- * (`takeSessionLock`) and the work unit lock (`unit-lock.js`, F-122 D6) take
- * through it. A lock this process already holds is reused, one depth deeper.
- * A lock another process holds refuses with that process's PID in `holder`.
+ * try-lock (`kernel-lock.js`), never waiting. A lock this process already
+ * holds is reused, one depth deeper. A lock another process holds refuses
+ * with that process's PID in `holder`.
  * A lock file that cannot be opened refuses too, with `holder` null. `release`
  * gives back what this call took.
  *
@@ -195,7 +194,7 @@ export function takeDirLock(backlogRoot, kind, dir, info) {
   return { refused: null, path, release: () => release(got.taken) };
 }
 
-/** The environment variable that names the descriptor a bl parent passed down locked (D5). */
+/** The environment variable that names the descriptor a bl parent passed down locked. */
 export const LOCK_FD_ENV = 'BL_LOCK_FD';
 
 // The handle each backlog root's lock was last taken with, so `releaseLock`
@@ -204,7 +203,7 @@ export const LOCK_FD_ENV = 'BL_LOCK_FD';
 /** @type {Map<string, import('./kernel-lock.js').LockHandle>} */
 const handles = new Map();
 
-// Whether this process adopted the descriptor its parent passed in `BL_LOCK_FD` (D5).
+// Whether this process adopted the descriptor its parent passed in `BL_LOCK_FD`.
 let adopted = false;
 
 export function releaseLock(backlogRoot) {
@@ -213,7 +212,7 @@ export function releaseLock(backlogRoot) {
 }
 
 /**
- * Adopt the locked descriptor a bl parent passed down for `lockPath` (D5), at
+ * Adopt the locked descriptor a bl parent passed down for `lockPath`, at
  * most once. A descriptor open on another file (the parent locked another
  * backlog root), or one that does not hold the lock while another process
  * does, is not adopted, and this process takes its lock as usual.
@@ -226,10 +225,10 @@ function adoptInherited(lockPath) {
 
 /**
  * Take the backlog lock, waiting through `awaitLock` (`lock-wait.js`) up to
- * `timeoutMs` (60 s, F-104 D2) for a live holder. The wait is announced once
+ * `timeoutMs` (60 s) for a live holder. The wait is announced once
  * on `error`. On a timeout it prints the holder on `error` and calls
  * `exit(1)`. `sleep` is the wait's test seam. Resolves the lock's handle,
- * which `bl side` passes to its `bl new` child (D5).
+ * which a bl parent can pass to a bl child in `BL_LOCK_FD`.
  *
  * @returns {Promise<import('./kernel-lock.js').LockHandle | undefined>}
  */

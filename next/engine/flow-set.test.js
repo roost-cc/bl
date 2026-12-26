@@ -1,7 +1,7 @@
 /**
- * `buildFlowSet` (F-139 D4): names across the flow set, boxes, step gates,
- * flattening with return nodes, and entry gates (Decision A4), on the uTop
- * flow set and on small flow sets.
+ * `buildFlowSet`: names across the flow set, boxes, step gates, flattening
+ * with return nodes, and entry gates, on the uTop flow set and on small flow
+ * sets.
  */
 
 import { test } from 'node:test';
@@ -29,7 +29,7 @@ test('the uTop flow set gives a flat flow per item type, with box paths and retu
   assert.equal(set.gateRecheckMinutes, 15);
 
   const story = set.flows.story;
-  // The item definition gives initial, the statuses and the properties (F-191 D2).
+  // The item definition gives initial, the statuses and the properties.
   assert.deepEqual(Object.keys(story).sort(), ['conditions', 'entries', 'nodes', 'source', 'statuses']);
   const verify = story.nodes['deliver/self_check/self_review/self_verify'];
   assert.equal(verify.kind, 'step');
@@ -117,7 +117,7 @@ test('a box under another name runs that defined step with its gate; a code step
   assert.deepEqual(nodes.ask.with, { prompt: 'ask.md' });
 });
 
-test('a step_gates entry for a subflow is an entry gate on its first node only, outermost first (Decision A4)', () => {
+test('a step_gates entry for a subflow is an entry gate on its first node only, outermost first', () => {
   const files = {
     ...UTOP,
     'defined-steps.yaml': UTOP['defined-steps.yaml'].replace(
@@ -167,7 +167,7 @@ test('a step_gates entry for a subflow is an entry gate on its first node only, 
   assert.deepEqual(arrowsOf(a).success, { next: 'outer/inner/a' });
 });
 
-test('the flow set gives the levels: a flow with its configured entries, a subflow box run with its step_gates as gate (F-171 D3)', () => {
+test('the flow set gives the levels: a flow with its configured entries, a subflow box run with its step_gates as gate', () => {
   const set = build(
     {
       'flow-set.yaml': SETTINGS,
@@ -208,9 +208,9 @@ test('the flow set gives the levels: a flow with its configured entries, a subfl
 });
 
 /**
- * One case of flow-config.md's "How a `return` is flattened": the subflow
- * `build` (boxes `compile` and `test`) as `subflow` gives it, called from the
- * story's box `build` with `caller`'s arrows.
+ * One case of how a `return:` is flattened: the subflow `build` (boxes
+ * `compile` and `test`) as `subflow` gives it, called from the story's box
+ * `build` with `caller`'s arrows.
  */
 function returnCase(subflow, caller, extra = {}) {
   return {
@@ -229,7 +229,7 @@ function returnCase(subflow, caller, extra = {}) {
 const CODE = { compile: step(), test: step(), open_pr: step() };
 const COMPILE = { success: 'test', failure: { return: 'failure' } };
 
-test('the eight cases of "How a `return` is flattened" give the flat graph or the fault the table names', () => {
+test('the eight cases of a return: and its caller give the flat graph or the fault that each case expects', () => {
   const nodesOf = (files) => build(files, CODE).flows.story.nodes;
   const failureToStop = { success: 'open_pr', failure: 'stop' };
 
@@ -695,7 +695,7 @@ test('buildFlowSet_rejects_missing_required_with_in_every_box_form', () => {
   for (const [what, files] of cases) assert.doesNotThrow(() => build(files, any), what);
 });
 
-test('a flow whose type has no item definition is a fault at the flow, and its statuses are not checked (F-191 D2)', () => {
+test('a flow whose type has no item definition is a fault at the flow, and its statuses are not checked', () => {
   const chore = {
     statuses: { shut: { gate: ['1 == 1'] } },
     entries: { run: { from: ['open'], start: 'work' } },
@@ -775,7 +775,7 @@ test('buildFlowSet_rejects_assert_cel_at_load: an assert entry that does not com
   assert.doesNotThrow(() => build(files(['status == "draft"', 'has_terminal()']), steps));
 });
 
-// ---- the options of the entries (D-424, F-152 D4) ----
+// ---- the options of the entries ----
 
 /** A catalogue whose `agent` step's `with` schema has the property `agents`, and whose `succeed` takes no `with`. */
 const OPTION_STEPS = { agent: step({ type: 'object', properties: { agents: {} } }), succeed: step(null, ['success']) };
@@ -850,7 +850,7 @@ test('buildFlowSet takes an entry option with sets and steps, and refuses a wron
   ]);
 });
 
-test('taskListSections gives each type the sections its run_task_list nodes name, once each, in node order (F-144 D2)', () => {
+test('taskListSections gives each type the sections its run_task_list nodes name, once each, in node order', () => {
   assert.deepEqual(taskListSections(build(UTOP, UTOP_STEPS)), { task: ['Task List'] });
   assert.deepEqual(taskListSections(build(BASE, BASE_STEPS)), {});
 
@@ -872,7 +872,7 @@ test('taskListSections gives each type the sections its run_task_list nodes name
   assert.deepEqual(taskListSections(set), { task: ['Steps', 'Checks'] });
 });
 
-test('a section that a with.section, a sections["X"] or a signed("X", …) names, and the type does not define, is a fault at the box or the status gate (F-145 S-1900)', () => {
+test('a section that a with.section, a sections["X"] or a signed("X", …) names, and the type does not define, is a fault at the box or the status gate', () => {
   const SECTION = { type: 'object', properties: { section: { type: 'string' } } };
   const ASSERT = { type: 'array', items: { type: 'string', cel: 'bool' } };
   const files = {

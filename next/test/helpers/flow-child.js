@@ -1,7 +1,7 @@
 // A child process that runs one flow invocation on a backlog of `engineBacklog`, for a test that
-// runs it under a pseudo-terminal (F-141 D9): an interactive agent session needs the process's
+// runs it under a pseudo-terminal: an interactive agent session needs the process's
 // terminal, which the test process may not have; and for a test that signals a suspended flow or
-// a running step (F-152 D3, D7).
+// a running step.
 //
 //   node flow-child.js <backlog dir> <item id> <entry, or resume> <result file> [wake] [hang]
 //     [agents=<profile>,...]

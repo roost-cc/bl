@@ -1,6 +1,6 @@
 /**
- * The history op (F-151 D3): one record per item, in the order given, with its log and, with
- * `--commits`, its commits and, with `--commands`, its lines of the command history (F-175 D6),
+ * The history op: one record per item, in the order given, with its log and, with
+ * `--commits`, its commits and, with `--commands`, its lines of the command history,
  * from the history reader, through `dispatch` on a fixture backlog.
  */
 
@@ -146,7 +146,7 @@ test('bl-next history <id> --commands gives the same records on a history with a
   assert.ok(without[0].commands.length > 0);
 });
 
-test('history --commits gives a write that another process commits while it runs in every read or in none: in both before git rev-parse, in neither before git ls-tree, git log or git cat-file (S-2110)', async () => {
+test('history --commits gives a write that another process commits while it runs in every read or in none: in both before git rev-parse, in neither before git ls-tree, git log or git cat-file', async () => {
   const S2 = { item_id: 'S-2', events: ['created', 'force'], statuses: ['refined', 'done'] };
   // Each case: the git child before which a write by hand, outside the backlog lock, forces S-1 to
   // done in a commit of its own, and the S-1 that the reads give: all before the write or all after.
@@ -193,7 +193,7 @@ test('history --commits gives a write that another process commits while it runs
   }
 });
 
-test('bl-next history reads the files on disk under the backlog lock with no git child, with and without --commands; with --commits it holds the lock only for git rev-parse and reads no log.jsonl on disk (S-2110)', async (t) => {
+test('bl-next history reads the files on disk under the backlog lock with no git child, with and without --commands; with --commits it holds the lock only for git rev-parse and reads no log.jsonl on disk', async (t) => {
   const ctx = await backlog();
   const lock = join(ctx.backlogDir, LOCK_FILE);
   /** @type {boolean[]} */

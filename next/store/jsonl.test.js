@@ -18,7 +18,7 @@ import {
 
 const AT = '2026-11-14T13:08:57Z';
 
-/** One valid entry of each event of D-617, as the design's examples write them. */
+/** One valid entry of each event of `log-entry.schema.json`. */
 const EVENTS = {
   created: { at: AT, event: 'created', by: 'operator', items: { found_by: 'S-1112' } },
   flow_start: { at: AT, event: 'flow_start', entry: 'refine', status: 'draft', by: 'operator' },
@@ -62,7 +62,7 @@ const EVENTS = {
   },
 };
 
-/** The usage entry of `examples/backlog/features/F131-…/usage.jsonl`. */
+/** A usage entry of an `implement` step. */
 const USAGE = {
   at: '2026-11-15T00:29:02Z',
   step: 'implement',
@@ -116,7 +116,7 @@ test('log-entry.schema.json rejects an unknown event, a missing required field, 
   assert.ok(rules(checkLogEntry({ ...EVENTS.flow_start, resume: true })).includes('oneOf '));
 });
 
-test('a signature entry needs each field of F-155 D2, no other field, and a sha256 of 64 lowercase hex digits', () => {
+test('a signature entry needs each field of its schema, no other field, and a sha256 of 64 lowercase hex digits', () => {
   for (const field of ['at', 'section', 'principal', 'sha256', 'sig']) {
     const { [field]: _dropped, ...entry } = EVENTS.signature;
     assert.deepEqual(rules(checkLogEntry(entry)), [`required /${field}`], `without ${field}`);
@@ -282,7 +282,7 @@ test('readJsonl gives the entries in order, [] for a missing file, and an error 
   assert.deepEqual(readJsonl(ctx, item, 'missing.jsonl'), []);
 });
 
-test('readJsonl and jsonlEntries read a log line whose items name no item, and still refuse a schema fault (D-623)', () => {
+test('readJsonl and jsonlEntries read a log line whose items name no item, and still refuse a schema fault', () => {
   const dangling = `${JSON.stringify(CREATED_S1)}\n${JSON.stringify(EVENTS.created)}\n`;
   const dirs = fixture({
     'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n',
@@ -336,7 +336,7 @@ test('the status and log rule passes for a consistent item, and when the last en
   for (const [state, last] of consistent) assert.deepEqual(checkStatusAndLog(state, last), [], JSON.stringify(state));
 });
 
-test('the status and log rule fails for each case of D8', () => {
+test('the status and log rule fails for each of its cases', () => {
   const at = (state, last) => checkStatusAndLog(state, last).map(({ rule, path }) => `${rule} ${path}`);
   const stop = { ...EVENTS.flow_end, ended: 'stop', status: 'done' };
   // flow_end: status, and run idle for stop
@@ -347,7 +347,7 @@ test('the status and log rule fails for each case of D8', () => {
   assert.deepEqual(at({ status: 'in_progress', run: 'waiting: other' }, EVENTS.flow_end), ['status-and-log /run']);
   // force: status
   assert.deepEqual(at({ status: 'review', run: 'idle' }, EVENTS.force), ['status-and-log /status']);
-  // set_status: status (S-2134)
+  // set_status: status
   assert.deepEqual(at({ status: 'draft', run: 'idle' }, EVENTS.set_status), ['status-and-log /status']);
   // flow_start: an active run
   assert.deepEqual(at({ status: 'draft', run: 'idle' }, EVENTS.flow_start), ['status-and-log /run']);
@@ -355,7 +355,7 @@ test('the status and log rule fails for each case of D8', () => {
   // outcome: active or waiting at its box
   assert.deepEqual(at({ status: 'review', run: 'active: deliver/test' }, EVENTS.outcome), ['status-and-log /run']);
   assert.deepEqual(at({ status: 'review', run: 'gated: done' }, EVENTS.outcome), ['status-and-log /run']);
-  // reset: its status, and idle (Decision A3)
+  // reset: its status, and idle
   assert.deepEqual(at({ status: 'checked', run: 'idle' }, EVENTS.reset), ['status-and-log /status']);
   assert.deepEqual(at({ status: 'draft', run: 'gated: review' }, EVENTS.reset), ['status-and-log /run']);
   assert.deepEqual(at({ status: 'checked', run: 'active: x' }, EVENTS.reset), [

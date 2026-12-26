@@ -1,4 +1,4 @@
-/** `bl depend`: dependency entries added and removed in one store write, and its refusals (F-206 D1). */
+/** `bl depend`: dependency entries added and removed in one store write, and its refusals. */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

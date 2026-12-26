@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "The result of triage_resolution: the choice applied to each bullet of the section (result: triage_resolution, F-142 D4)",
+  "title": "The result of triage_resolution: the choice applied to each bullet of the section (result: triage_resolution)",
   "type": "object",
   "additionalProperties": false,
   "required": ["outcome", "resolutions"],

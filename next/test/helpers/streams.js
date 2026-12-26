@@ -1,5 +1,5 @@
 /**
- * streams.js — writable streams for the output tests (F-138 D4, D8), and the
+ * streams.js — writable streams for the output tests, and the
  * capture of what a test's code writes to `process.stderr`.
  */
 

@@ -1,5 +1,5 @@
 /**
- * `agentSession` of `bl session` (F-157 D3, Decision A3): an interactive session with no item and no
+ * `agentSession` of `bl session`: an interactive session with no item and no
  * outcome schema, with a fake `claude` on the `PATH` and a file that stands for the terminal.
  */
 
@@ -35,7 +35,7 @@ test('a session of --agent starts claude once, interactive, in the backlog root,
   ]);
 });
 
-// Empty words and words of spaces alone are no words (S-2138, R1-2).
+// Empty words and words of spaces alone are no words.
 for (const text of [[], [''], ['', ''], ['   '], [' ', '\t']]) {
   test(`with the text ${JSON.stringify(text)}, the session gets the prompt as system prompt text and no first message`, async () => {
     const { ctx, fake, tty } = sessionBacklog();
@@ -46,8 +46,7 @@ for (const text of [[], [''], ['', ''], ['   '], [' ', '\t']]) {
   });
 }
 
-// A lone word that names a subcommand of the agent CLI is a message, never that subcommand
-// (S-2138, criterion 2).
+// A lone word that names a subcommand of the agent CLI is a message, never that subcommand.
 test('the lone word update goes in the first message after the prefix', async () => {
   const { ctx, fake, tty } = sessionBacklog();
   await agentSession(ctx, { prompt: 'agent.md', text: ['update'], agent: 'talk', tty });

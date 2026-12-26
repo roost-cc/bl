@@ -1,9 +1,8 @@
 /**
- * dependency.js — the dependency engine (graphs.md, "Dependency", D-606;
- * F-148 D2, D3, D5, D6): the schema, the empty value, the canonical form, the
- * rules and the merge of its file. The file is keyed by gated item, then by status; each
- * status holds a list of entries, each an object of one item id → one CEL
- * expression.
+ * dependency.js — the dependency engine: the schema, the empty value, the
+ * canonical form, the rules and the merge of its file. The file is keyed by
+ * gated item, then by status; each status holds a list of entries, each an
+ * object of one item id → one CEL expression.
  */
 
 import { celEnvironment } from '../../config/cel.js';
@@ -35,7 +34,7 @@ function canonicalEntries(entries) {
 }
 
 /**
- * The canonical form (D2): gated items and statuses sorted, each status's
+ * The canonical form: gated items and statuses sorted, each status's
  * entries in canonical order (`canonicalEntries`), and each empty status and
  * each gated item with no status left dropped.
  * @param {Dependency} value  a value that passes `schema`
@@ -44,7 +43,7 @@ function canonicalEntries(entries) {
 export const canonical = (value) => sortedObject(value, (statuses) => sortedObject(statuses, canonicalEntries));
 
 /**
- * The keys whose entry changed (D4, "Trailers"): each gated item whose
+ * The keys whose entry changed, for the commit's trailers: each gated item whose
  * statuses or entries differ.
  * @param {Dependency} before  a value that passes `schema`
  * @param {Dependency} after  a value that passes `schema`
@@ -52,7 +51,7 @@ export const canonical = (value) => sortedObject(value, (statuses) => sortedObje
 export const changed = (before, after) => changedKeys(canonical(before), canonical(after));
 
 /**
- * The ids that the entry of `id` names (D5, "Per item"): the gated item and
+ * The ids that the entry of `id` names: the gated item and
  * the item of each of its entries, or none when the file holds no entry for
  * it.
  * @param {Dependency} value  a value that passes `schema`
@@ -62,9 +61,8 @@ export const names = (value, id) =>
   Object.hasOwn(value, id) ? [id, ...Object.values(value[id]).flat().flatMap(Object.keys)] : [];
 
 /**
- * The entries of the gated item `id` under `status` (graphs.md, "Dependency
- * rule"), or under every status when `status` is not given (`bl next`,
- * F-171 D1), each `{ item, expression }`, in the file's order; none when the
+ * The entries of the gated item `id` under `status`, or under every status
+ * when `status` is not given (`bl next`), each `{ item, expression }`, in the file's order; none when the
  * file holds none.
  * @param {Dependency} value  a value that passes `schema`
  * @param {string} id
@@ -84,7 +82,7 @@ export function entriesOf(value, id, status) {
 
 /**
  * The value with the entry `{ [item]: expression }` added under
- * `value[gated][status]` (F-206 D1). An entry that is already there gives the
+ * `value[gated][status]`. An entry that is already there gives the
  * value unchanged, because `canonical` drops a repeat. The value passed in
  * does not change.
  * @param {Dependency} value  a value that passes `schema`
@@ -104,7 +102,7 @@ export function withEntry(value, gated, status, item, expression) {
 
 /**
  * The value without every entry of `item` under `value[gated][status]`, and
- * the removed expressions, in the file's order (F-206 D1). A status left with
+ * the removed expressions, in the file's order. A status left with
  * no entry, and a gated item left with no status, go. When there is no such
  * entry, it throws. The value passed in does not change.
  * @param {Dependency} value  a value that passes `schema`
@@ -125,9 +123,9 @@ export function withoutEntries(value, gated, status, item) {
 }
 
 /**
- * The faults of the whole file by the kind rule (D5): the dependency graph
+ * The faults of the whole file by the kind rule: the dependency graph
  * has no cycle (`cycles`, from gated item to the item of each entry). A
- * self-entry, an entry of the gated item itself (graphs.md, "Self-entries"),
+ * self-entry, an entry of the gated item itself,
  * is no edge.
  * @param {Dependency} value  a value that passes `schema`
  * @returns {Array<{ item: string, rule: string, path: string, message: string }>}
@@ -135,7 +133,7 @@ export function withoutEntries(value, gated, status, item) {
 export const kind = (value) => cycles(value, (id) => names(value, id).filter((item) => item !== id));
 
 /**
- * The keys of a value for the merge (D6): (gated item, status, item,
+ * The keys of a value for the merge: (gated item, status, item,
  * expression) → `true`, each key the JSON text of its four strings.
  * @param {Dependency} value  a value that passes `schema`
  * @returns {Map<string, true>}
@@ -153,7 +151,7 @@ const keysOf = (value) =>
   );
 
 /**
- * The three-way merge of the file (D6): the keys of each value (`keysOf`)
+ * The three-way merge of the file: the keys of each value (`keysOf`)
  * merged by `mergeByKey`, then built back in canonical form. So an entry that
  * either side added or removed is kept as that side left it.
  * @param {Dependency} base  a value that passes `schema`
@@ -176,8 +174,8 @@ export function merge(base, ours, theirs) {
 
 /**
  * The faults of the entries of `ids`, each an existing item of one of the
- * graph's node types, by the per-item rules (D5): each status key of a gated
- * item is a status of its type (`status`, `statusesOf`; F-206 D1), so a typo
+ * graph's node types, by the per-item rules: each status key of a gated
+ * item is a status of its type (`status`, `statusesOf`), so a typo
  * such as `in_progres` gates nothing unseen; and each expression compiles and
  * type-checks as `bool` in the one CEL environment (`celEnvironment`,
  * `compileCel`), a `cel` fault with the compiler's message and the path of the

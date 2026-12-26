@@ -1,9 +1,9 @@
 /**
- * `npm run reinstall` (`install/reinstall.js`, F-223 Decision A5): the script installs a copy of
+ * `npm run reinstall` (`install/reinstall.js`): the script installs a copy of
  * the checkout into a temporary npm prefix. The installed `bl --help` works on a fixture backlog,
- * the installed `bl-init roost` copies every file of the seed (F-226, Decision 10), the installed
- * `package.json` has the checkout's `HEAD` as `gitHead`, which the installed `bl-init` records
- * (F-226, contract 1), the installed `bl-reseed` then changes nothing, the installed `bin/bl` is
+ * the installed `bl-init roost` copies every file of the seed, the installed
+ * `package.json` has the checkout's `HEAD` as `gitHead`, which the installed `bl-init` records,
+ * the installed `bl-reseed` then changes nothing, the installed `bin/bl` is
  * a file under the prefix, a transitive dependency has the version in `package-lock.json` (the
  * shrinkwrap), and the checkout is unchanged. The script refuses an npm prefix that is the
  * checkout or a directory in it.
@@ -53,8 +53,8 @@ test('npm run reinstall installs a copy of the checkout with the lockfile versio
 
 /**
  * Assert that the installed `bl-init roost` copies every file of the installed seed, the ignore
- * file among them (F-226, Decision 10), and prints one record per file in sorted order; and that
- * it records the seed and the installed commit in `.seed-base/seed.yaml` (F-226, contract 2); and
+ * file among them, and prints one record per file in sorted order; and that
+ * it records the seed and the installed commit in `.seed-base/seed.yaml`; and
  * that the installed `bl-reseed` then prints nothing and exits 0, as the seed has not changed, and
  * records its commit where a bl from a checkout recorded none.
  * @param {string} prefix  the npm prefix of the install

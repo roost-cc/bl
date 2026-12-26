@@ -3,7 +3,7 @@
  * that may name one directory through different links; and whether one path
  * is inside another.
  *
- * Carried from `src/real-path.js` (F-135 D4).
+ * Carried from `src/real-path.js`.
  */
 
 import { realpathSync } from 'fs';

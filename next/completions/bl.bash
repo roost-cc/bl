@@ -1,4 +1,4 @@
-# bash completion for bl (F-171 D5, Decision A1; F-223).
+# bash completion for bl.
 #
 # The candidates come from `bl-complete`, which must be on PATH. This script runs in
 # bash 3.2 (macOS), so it uses no `mapfile`.

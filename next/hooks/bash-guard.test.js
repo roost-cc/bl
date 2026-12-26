@@ -1,8 +1,7 @@
 /**
- * The Bash guard hook (F-154 D7, Decision A5), carried from
- * `test/unit/bash-guard.test.js`: the rules of `checkCommand`, and `runHook`
- * with each rule's message from the partial `guard-<rule>`, in process and as
- * the script that Claude Code runs.
+ * The Bash guard hook, carried from `test/unit/bash-guard.test.js`: the rules
+ * of `checkCommand`, and `runHook` with each rule's message from the partial
+ * `guard-<rule>`, in process and as the script that Claude Code runs.
  */
 
 import { test } from 'node:test';
@@ -31,7 +30,7 @@ const W = '/home/alice/work/acme/worktrees/app.acme.com/f8-x';
 
 // [command, expected rules]
 const CASES = [
-  // --- denied: the shapes from the F-8 run ---
+  // --- denied: command shapes that headless agent sessions produced ---
   [`cd ${W}/server/instances/account && npm test`, ['cd']],
   [`cd ${W} && cat client/app/js/roost.js`, ['cd']],
   [`cd ${W}\nnode scripts/x.js`, ['cd']],
@@ -99,7 +98,7 @@ for (const [cmd, expected] of CASES) {
   });
 }
 
-// The backlog-commit rule (S-867): a whole-index commit in the shared
+// The backlog-commit rule: a whole-index commit in the shared
 // backlog takes along what other sessions have staged.
 const BACKLOG = '/r/backlog';
 const AT_BACKLOG = { backlogDir: BACKLOG, cwd: W };
@@ -124,7 +123,7 @@ const BACKLOG_CASES = [
   ['git commit -F /tmp/msg 2>&1', { backlogDir: BACKLOG, cwd: BACKLOG }],
   ['git commit --amend --no-edit', { backlogDir: BACKLOG, cwd: `${BACKLOG}/projects` }],
   ['git -C backlog commit -m x', { backlogDir: BACKLOG, cwd: '/r' }],
-  // --git-dir selects the repository, whatever the cwd (review 2026-10-15)
+  // --git-dir selects the repository, whatever the cwd
   [`git --git-dir ${BACKLOG}/.git --work-tree ${BACKLOG} commit -m x`, { backlogDir: BACKLOG, cwd: '/tmp/other' }],
   [`git --git-dir=${BACKLOG}/.git --work-tree=${BACKLOG} commit -m x`, { backlogDir: BACKLOG, cwd: '/tmp/other' }],
   [`git --git-dir=${BACKLOG}/.git commit -m x`, AT_BACKLOG],
@@ -155,7 +154,7 @@ const BACKLOG_ALLOWED = [
   ['git commit -m x', { backlogDir: BACKLOG }], // no cwd: can't tell
   ['git -C backlog commit -m x', { backlogDir: BACKLOG }], // relative, no cwd
   [`git -C ${BACKLOG} commit -m x`, { cwd: W }], // no backlog root
-  // --git-dir aimed at another repository, from the backlog (review 2026-10-15)
+  // --git-dir aimed at another repository, from the backlog
   ['git --git-dir /tmp/other/.git commit -m x', { backlogDir: BACKLOG, cwd: BACKLOG }],
   ['git --git-dir=/tmp/other/.git commit -m x', { backlogDir: BACKLOG, cwd: BACKLOG }],
   [`git -C ${BACKLOG} --git-dir=/tmp/other/.git commit -m x`, AT_BACKLOG],
@@ -324,7 +323,7 @@ test('checkCommand follows a cd into the backlog: the cd-git rule and the backlo
   assert.deepEqual(checkCommand('cd /r/backlog && git commit -m x', AT_BACKLOG), ['cd-git', 'backlog-commit']);
 });
 
-// S-1870: `cd <dir>` and then only git commands becomes `git -C <abs-dir> …`; any other shape gives null.
+// `cd <dir>` and then only git commands becomes `git -C <abs-dir> …`; any other shape gives null.
 // [command, cwd, expected]
 const REWRITE_CASES = [
   [`cd ${W} && git status`, '/tmp', `git -C ${W} status`],
@@ -498,7 +497,7 @@ test('rewriteCdGit: the rewritten command does on disk what the original does', 
   }
 });
 
-// --- the variable and env rewrites (S-1896) ---
+// --- the variable and env rewrites ---
 
 // [command, the command with its variables inlined, or null], with an empty environment
 const INLINE_CASES = [
@@ -519,7 +518,7 @@ const INLINE_CASES = [
   // the characters around a read that `BEFORE_READ`, `AFTER_READ` and `AFTER_BRACED_READ` allow
   ['W=/a; echo ${W}_x ${W}$HOME_ "$W"x x="$W" $W >f', 'echo /a_x /a$HOME_ "/a"x x="/a" /a >f'],
   ['W=/a\necho $W;ls|cat $W', 'echo /a;ls|cat /a'],
-  // a redirection before a read, and `.`, `-`, `:` or `,` after one (review 2026-12-07, round 2)
+  // a redirection before a read, and `.`, `-`, `:` or `,` after one
   ['W=/a; npm test >$W/log 2>$W/err <$W/in', 'npm test >/a/log 2>/a/err </a/in'],
   ['F=a.md; cp $F $F.bak ${F}.old $F-x ${F}-y', 'cp a.md a.md.bak a.md.old a.md-x a.md-y'],
   ['W=/a; echo ${W}:/b ${W},c', 'echo /a:/b /a,c'],
@@ -560,7 +559,7 @@ const INLINE_CASES = [
   ['A=root; ls ~$A', null], // bash: a tilde expansion first, so no home directory
   ['A=x; $A=1 node', null], // the value and the `=` make an assignment
   ['C=time; $C ls', null], // a reserved word in a command's place
-  // --- null: a character next to a read joins the value to the text around it (review 2026-12-07, (a) to (c)) ---
+  // --- null: a character next to a read joins the value to the text around it ---
   ['N=2; echo $N>f', null], // a redirection of descriptor 2
   ['N=3; echo ${N}>f', null],
   ['N=2; echo x $N>>f', null],
@@ -578,21 +577,21 @@ const INLINE_CASES = [
   ['W=ab; echo "$W\\\nX"', null],
   ['W=/a; echo $W\\\n:h', null],
   ['S=_x; echo $USER\\\n$S', null], // a line continuation before the read
-  // --- null: the assignment runs in a background list (review 2026-12-07, (d)) ---
+  // --- null: the assignment runs in a background list ---
   ['W=/a && true & echo $W', null],
   ['W=/a && true && true & echo $W', null],
   ['W=/a && false || true & echo $W', null],
-  // --- null: an assignment in a function body or a process substitution (review 2026-12-07, (e)) ---
+  // --- null: an assignment in a function body or a process substitution ---
   ['f () {\n  W=/a\n  true\n}\necho $W', null],
   ['f ( ) {\nW=/a\ntrue\n}\nls $W', null],
   ['f () (\ntrue\nW=/a\ntrue\n)\nls $W', null],
   ['cat <(true; W=/a; true); echo $W', null],
   ['diff x >(true; W=/a; true); ls $W', null],
-  // --- null: a heredoc, whose body the dropped text can hold (review 2026-12-07, (f)) ---
+  // --- null: a heredoc, whose body the dropped text can hold ---
   ['cat <<EOF >out; W=/a\nbody\nEOF\necho $W', null],
   ['cat <<EOF; W=/a\nbody\nEOF\necho $W', null],
   ['W=/a; cat <<EOF\nbody\nEOF\necho $W', null],
-  // --- null: shell state that sees the assignment go (review 2026-12-07, (g)) ---
+  // --- null: shell state that sees the assignment go ---
   ['set -a; Q=1; node x.js $Q', null], // `node` gets Q in its environment
   ['setopt allexport; Q=1; node x.js $Q', null],
   ['D=/a; . ./s.sh; echo $D', null],
@@ -614,7 +613,7 @@ const INLINE_CASES = [
   ['false; W=/a; echo ${?} $W', null],
   ['echo x; W=/a; echo $_ $W', null],
   ['W=/a\necho $LINENO $W', null],
-  // --- null: any segment of the whole command that `inlineKeeps` refuses (review 2026-12-07, round 2) ---
+  // --- null: any segment of the whole command that `inlineKeeps` refuses ---
   // (a) a background list that holds a compound command or a substitution
   ['W=/a && { true; true; } & echo $W', null],
   ['W=/a && (true; true) & echo $W', null],
@@ -659,7 +658,7 @@ const INLINE_CASES = [
     'case x in x) IFS=:;; esac',
   ].map((state) => [`P=a:b; ${state}; printf '%s\\n' $P`, null]),
   ['W=/a; W+=b; echo $W', null],
-  // --- null: a shape that the parser or `inlineKeeps` misread (review 2026-12-07, round 3) ---
+  // --- null: a shape that the parser or `inlineKeeps` misread ---
   // (a) a `\'` inside an ANSI-C string does not end it
   ["W=/a; echo $'\\''; . ./s.sh; echo \\'; echo $W", null],
   ["P=a:b; echo $'\\''; IFS=:; echo \\'; printf '[%s]\\n' $P", null],
@@ -758,14 +757,14 @@ const ENV_PREFIX_CASES = [
     'test',
   ].map((builtin) => [`A=1 ${builtin} x`, null]),
   ...['$B', '`x`', '~/x', 'a:~/x', '*.md', 'a?', '[ab]', '{a,b}', '$(x)'].map((value) => [`A=${value} node`, null]),
-  // an assignment that reads an earlier one of the same prefix (review 2026-12-07, (a))
+  // an assignment that reads an earlier one of the same prefix
   ...['"$A"', '"${A}"', '"$((A+1))"', '"${A:-x}"', '"x`echo $A`"', '"$1"'].map((value) => [
     `A=1 B=${value} node`,
     null,
   ]),
   ['B="$A" A=1 node', null],
   ['A=1 B="$E" C="${D}x" node', 'env A=1 B="$E" C="${D}x" node'], // reads of names that the prefix does not assign
-  // a value that the shell reads otherwise as an argument (review 2026-12-07, (b) and (c))
+  // a value that the shell reads otherwise as an argument
   ['A==ls node', null], // zsh: `=ls` is a path
   ['A=(1) node', null], // an array
   ['A=x(1) node', null], // zsh: a glob qualifier
@@ -776,7 +775,7 @@ const ENV_PREFIX_CASES = [
   ['{ A=1 node; }', null],
   ['A=1 node && B=2 read x', null], // only one of two segments can be rewritten
   ['A=1 node "x', null], // an unterminated quote
-  // a `\'` inside an ANSI-C string does not end it (review 2026-12-07, round 3, (a))
+  // a `\'` inside an ANSI-C string does not end it
   ["echo $'\\'; A=1 node ' # '", null],
   ["A=1 B=$'a\\'b'\"$A\"'c' node", null], // a read of A outside the ANSI-C string
   ["A=$'x\\'y' node", "env A=$'x\\'y' node"],
@@ -841,7 +840,7 @@ test('inlineVariables and prefixEnv: the rewritten command prints what the origi
 });
 
 // Repository identity is the index a commit uses, read from disk, not where
-// the selected path sits (review 2026-10-15, round 2).
+// the selected path sits.
 function gitRepos() {
   const root = mkTempDir('bl-s867-repos-');
   // <root>/main: the backlog's main checkout; <root>/backlog: the backlog as
@@ -1102,9 +1101,8 @@ test("runHook: a rule that the rewritten command still breaks denies it, with on
   for (const [command, rule] of denied) assert.equal(reasonOf(b, command), message(rule), command);
 });
 
-// The command of review 2026-12-07 (round 1), whose rewrite the parser could not read. `inlineVariables`
-// now refuses its heredoc, so the test reaches that refusal; no known input reaches `runHook`'s own
-// `parseShell(next)` check (review 2026-12-07, round 2).
+// A command whose rewrite the parser could not read. `inlineVariables` now refuses its heredoc, so
+// the test reaches that refusal; no known input reaches `runHook`'s own `parseShell(next)` check.
 test('runHook denies a heredoc command that inlineVariables refuses, with every rule it breaks', () => {
   const b = guardBacklog();
   const message = (rules) => rules.map((r) => `${r}: in ${b.backlog} under ${b.roost}`).join('\n\n');

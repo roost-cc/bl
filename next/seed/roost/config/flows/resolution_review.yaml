@@ -1,16 +1,15 @@
 # The resolution_review subflow: one review pass and its verify pass over an agent's conflict
-# resolution, in merge_unit only (children.md, "Reviewing a resolution").
+# resolution, in merge_unit only.
 
 subflows:
   resolution_review:
     start: resolution_round
     steps:
-      resolution_round: # numbers this review's findings (F-142, Decision A4)
+      resolution_round: # numbers this review's findings
         success: resolution_correctness
       resolution_correctness:
         success: resolution_verify
-        # The outcomes table does not name resolution_correctness; it is taken to return what the
-        # other review passes return (success, failure).
+        # resolution_correctness returns what the other review passes return (success, failure).
         failure: { return: failure } # worktree_unchanged failed
       resolution_verify:
         success: findings_closed # every finding is judged

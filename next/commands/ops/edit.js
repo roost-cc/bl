@@ -1,10 +1,9 @@
 /**
  * edit.js — `bl edit <id>`: open the item's `index.md` in the operator's
- * editor, then give the findings of `bl-validate <id>` (F-206 D3; commands.md,
- * "edit").
+ * editor, then give the findings of `bl-validate <id>`.
  *
  * The op runs `eval "${VISUAL:-${EDITOR:-vi}}" '"$1"'` (`EDITOR_LINE`) in the
- * backlog's root, with the item's document as `$1` (`runInTerminal`, D2). The
+ * backlog's root, with the item's document as `$1` (`runInTerminal`). The
  * editor value is a command line, which the shell reads with its quotes, so
  * `code --wait` works, and an empty `$VISUAL` falls through to `$EDITOR`. If
  * the editor exits nonzero, the op throws `the editor exited <status>` and
@@ -13,7 +12,7 @@
  * and exits 1 when there is one, else 0.
  *
  * The op writes nothing and commits nothing. The operator commits the edit
- * with `bl sync --commit --item <id>` (D-452).
+ * with `bl sync --commit --item <id>`.
  */
 
 import { join } from 'path';

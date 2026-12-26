@@ -1,5 +1,5 @@
 /**
- * The findings op (F-142 D3): the findings of the item's work unit, in file order, and with
+ * The findings op: the findings of the item's work unit, in file order, and with
  * `--open` only the open ones.
  */
 

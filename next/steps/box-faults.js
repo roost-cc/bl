@@ -1,5 +1,5 @@
 /**
- * box-faults.js — the start faults of the boxes of one step (S-2134, finding R1-2).
+ * box-faults.js — the start faults of the boxes of one step.
  *
  * A start check of a step walks the boxes of the flow set that run the step, and gives each problem
  * of a box as a fault at the box's file and path. `boxFaults` does the walk and the dedupe, and
@@ -45,9 +45,8 @@ export function boxFaults(storeCtx, flowSet, step, problems) {
 
 /**
  * The problems of the sections `names` that `what` names and the item definition of `type` does
- * not define (items.md, "Sections named in configuration"), one for each such name. `sectionFaults`
- * (`flow-set.js`) gives them for the configured flow, and the `agent` step's `problems` for the
- * `with.section` after an invocation's overrides (S-2191, R1-2).
+ * not define, one for each such name. `sectionFaults` (`flow-set.js`) gives them for the configured
+ * flow, and the `agent` step's `problems` for the `with.section` after an invocation's overrides.
  * @param {import('../store/items.js').StoreContext} storeCtx
  * @param {string} type
  * @param {string} what

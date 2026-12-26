@@ -1,7 +1,7 @@
 /**
  * depend.js — `bl depend <item> <status> <other> [<expression>] [--remove]`:
  * the entries of one item under one status of the dependency graph, added or
- * taken out in one store write (F-206 D1; commands.md, "depend", D-450).
+ * taken out in one store write.
  *
  * Without `--remove`, the op adds the entry `{ <other>: <expression> }` under
  * `<status>` of `<item>` (`addDependency`): `<item>` may not take `<status>`

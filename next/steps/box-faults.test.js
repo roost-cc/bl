@@ -1,4 +1,4 @@
-// The shared start check of the boxes of one step (S-2134, finding R1-2): `boxFaults` walks the
+// The shared start check of the boxes of one step: `boxFaults` walks the
 // boxes of the step and gives one fault per problem of a box, and `typeStatusProblems` checks a
 // box's item type and statuses. `run_children` and `set_status` use both.
 import { test } from 'node:test';

@@ -1,4 +1,4 @@
-// The evidence of a failed command, `next/steps/command-output.js` (F-143 D5).
+// The evidence of a failed command, `next/steps/command-output.js`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { codeSpan, failureSummary, fenced, tail } from './command-output.js';

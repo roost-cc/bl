@@ -1,10 +1,10 @@
 /**
- * git.js — run git in a test's temp repo (F-135 D1).
+ * git.js — run git in a test's temp repo.
  *
  * Copied from `test/helpers/git-backlog.js`, cut down to `git` and its
  * identity. The tests of `next/` that build temp repos share it, and
  * `initRepo` for a repo that `bl`'s own git children commit in, and
- * `tempRepo` for a repo context (F-141 D6).
+ * `tempRepo` for a repo context.
  */
 
 import assert from 'node:assert/strict';
@@ -102,7 +102,7 @@ export function withOrigin(dir) {
 /**
  * Wait (`waitUntil`) until the `main` of the clone `dir`'s `origin` is the
  * clone's `main`: a store write and `bl sync --commit` push through the
- * detached `bl-push`, which ends after they return (F-227 L3). It reads `main`,
+ * detached `bl-push`, which ends after they return. It reads `main`,
  * not `HEAD`, at each check: during the rebase of a refused push, `HEAD` is
  * detached on `origin/main`, and `main` moves when the rebase ends.
  * @param {string} dir
@@ -118,7 +118,7 @@ export async function pushedToOrigin(dir) {
 /**
  * Wait (`waitUntil`) until no `bl-push` of the clone `dir` runs: no process in `/proc` has
  * `BL_PUSH_PATH` and `dir` in its argv. It does not read the push lock, whose file can exist
- * before a `bl-push` that started takes the lock (F-227 L3).
+ * before a `bl-push` that started takes the lock.
  * @param {string} dir
  */
 export async function blPushEnded(dir) {
@@ -190,7 +190,7 @@ export function gitBefore(command, before) {
 
 /**
  * A new directory with a `git` whose `update-ref` exits 128, after it moved the ref when `moves` is true,
- * and whose `rev-parse … HEAD` then fails: a commit whose outcome bl cannot know (F-221).
+ * and whose `rev-parse … HEAD` then fails: a commit whose outcome bl cannot know.
  * @param {boolean} moves
  * @returns {string}  the directory
  */
@@ -226,9 +226,9 @@ function configureRepo(dir) {
 }
 
 /**
- * A repo context (F-140 D4) of a fresh repo of `initRepo` with one commit,
+ * A repo context of a fresh repo of `initRepo` with one commit,
  * whose worktree is the repo itself. With `unit`, the repo is `<unit>/<name>`,
- * as a worktree in a unit directory is (F-143 Decision A2).
+ * as a worktree in a unit directory is.
  * @param {string} name  the context's `repo`
  * @param {string} [unit]  a unit directory
  * @returns {{ repo: string, repo_path: string, worktree_path: string, branch: string, base: string }}
@@ -245,7 +245,7 @@ export function tempRepo(name, unit) {
 
 /**
  * A repo context of `tempRepo` whose branch `work` merges `main` and stops with a conflict in the
- * file `a`, and `joined`, which maps the repo to the base tip B that the merge took in (F-183).
+ * file `a`, and `joined`, which maps the repo to the base tip B that the merge took in.
  * `main` already holds the line `<<<<<<< old` in the file `kept`, so the branch did not add it.
  * @param {string} name  the context's `repo`
  */
