@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * reinstall.js — install `bl` from this checkout as a copy (F-223 Decision A5): `npm run
+ * reinstall.js — install `bl` from this checkout as a copy: `npm run
  * reinstall`.
  *
  * `npm install -g` ignores `package-lock.json`, and `npm pack` never puts it in a tarball. An
@@ -11,7 +11,7 @@
  * 2. unpacks the tarball there;
  * 3. writes the checkout's `package-lock.json` into the unpacked package as
  *    `npm-shrinkwrap.json`, and the checkout's `git rev-parse HEAD` into the unpacked
- *    `package.json` as `gitHead`, npm's own field for a package's commit (F-226, contract 1). It
+ *    `package.json` as `gitHead`, npm's own field for a package's commit. It
  *    names `HEAD` also when the checkout has uncommitted changes, and `bl-init` records it;
  * 4. packs the unpacked package;
  * 5. runs `npm install -g` on that tarball, and checks that the installed copy is the packed one

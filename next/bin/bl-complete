@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * bl-complete — the candidates of the shell's completion of `bl` (F-171 D4, Decision A1; F-223),
- * and the completion script of a shell (S-2178).
+ * bl-complete — the candidates of the shell's completion of `bl`, and the
+ * completion script of a shell.
  *
  * It calls `main` of `commands/complete-main.js`, so `bin/` imports only `commands/`
- * (F-135 D3). The shell scripts of `next/completions/` run it as
+ * The shell scripts of `next/completions/` run it as
  * `bl-complete [--describe] -- <words before the cursor> <current word>`. A shell's rc file
  * runs `eval "$(bl-complete --shell <shell>)"`, which prints that shell's script.
  */

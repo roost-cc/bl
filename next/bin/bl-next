@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * bl-next — the entry point of the rewrite (F-135 D2).
+ * bl-next — the entry point of `bl`.
  *
- * It calls `main` of `commands/main.js` (F-136 D8), so `bin/` imports only
- * `commands/` (F-135 D3). `bin/bl` runs it (F-223), and `lib/child.js`'s
+ * It calls `main` of `commands/main.js`, so `bin/` imports only
+ * `commands/`. `bin/bl` runs it, and `lib/child.js`'s
  * `BL_PATH` names it.
  */
 
