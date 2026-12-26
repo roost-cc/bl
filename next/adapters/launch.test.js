@@ -1,5 +1,5 @@
 /**
- * The shared launch of `next/adapters/launch.js` (F-154 D4), against a fake
+ * The shared launch of `next/adapters/launch.js`, against a fake
  * program on the `PATH` that records its environment and writes a result.
  */
 
@@ -101,7 +101,7 @@ test("a session given a stdout file writes its stdout there; without one, the ch
   assert.equal(kept.launched && String(kept.child.stdout), 'printed');
 });
 
-test('the history records no agent session (F-175 D3)', async () => {
+test('the history records no agent session', async () => {
   const s = setup();
   s.run.profile.env = { ...s.run.profile.env, FAKE_ENV_OUT: s.envOut };
   const launch = /** @type {import('./launch.js').Launch} */ (launchOf(NAME, s.run));
@@ -130,7 +130,7 @@ test('a session with no result path reads no result: exit 0 gives no result and 
 });
 
 for (const mode of /** @type {const} */ (['headless', 'interactive'])) {
-  test(`a ${mode} session that writes no result file: exit 0 and exit 3 (S-2136)`, async () => {
+  test(`a ${mode} session that writes no result file: exit 0 and exit 3`, async () => {
     const s = setup({ mode });
     const launch = { program: s.program, tty: null };
     writeFileSync(s.program, '#!/bin/sh\nexit 0\n', { mode: 0o755 });

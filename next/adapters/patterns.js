@@ -1,6 +1,6 @@
 /**
- * patterns.js — the CLI-neutral tool patterns of `config/permissions.yaml`
- * (F-154 A1): which ones name a tool, and which ones are commands. Each
+ * patterns.js — the CLI-neutral tool patterns of `config/permissions.yaml`:
+ * which ones name a tool, and which ones are commands. Each
  * adapter translates them into its CLI's own form: `claude` into tool rules,
  * `codex` into approved command prefixes.
  */
@@ -44,11 +44,11 @@ export function toolRule(p) {
   return null;
 }
 
-/** A Claude Code tool name, for example `Bash`, `Read` or `mcp__my-server__tool` (F-157 D4). */
+/** A Claude Code tool name, for example `Bash`, `Read` or `mcp__my-server__tool`. */
 export const TOOL_NAME = /^[A-Za-z_][\w-]*$/;
 
 /**
- * Why `p` is not a CLI-neutral pattern, or `null` when it is one (F-157 D4).
+ * Why `p` is not a CLI-neutral pattern, or `null` when it is one.
  * A pattern is not empty and has no space at its ends. A tool rule
  * (`toolRule`) is a tool name (`TOOL_NAME`), with or without an argument in
  * parentheses that is not empty. A pattern that starts as a tool rule

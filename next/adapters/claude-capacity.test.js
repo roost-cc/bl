@@ -1,7 +1,7 @@
 /**
  * The Claude capacity reader and its mapping of `next/adapters/claude-capacity.js`
- * (F-154 D5; carried from `test/unit/claude-capacity.test.js` and
- * `test/integration/claude-capacity.test.js`, S-1143). The reader asks a
+ * (carried from `test/unit/claude-capacity.test.js` and
+ * `test/integration/claude-capacity.test.js`). The reader asks a
  * local HTTP server, never the real endpoint.
  */
 

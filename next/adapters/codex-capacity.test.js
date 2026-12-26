@@ -1,5 +1,5 @@
 /**
- * The quota read of `next/adapters/codex-capacity.js` (F-154 D6; carried from
+ * The quota read of `next/adapters/codex-capacity.js` (carried from
  * `test/unit/codex-capacity.test.js` and `test/integration/codex-capacity.test.js`):
  * the mapping of an `account/rateLimits/read` result, and the read over a fake
  * `codex app-server` that never outlives it.

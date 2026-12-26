@@ -1,18 +1,18 @@
 /**
  * launch.js — the launch of an agent session that every adapter shares
- * (F-154 D4; F-141 D4, taken out of `replay.js`).
+ * (taken out of `replay.js`).
  *
  * - The program is found on the profile's `PATH` (`findOnPath`), so the
  *   capacity read and the sessions of one profile agree on which entries can
- *   launch it (D-479, D-497).
+ *   launch it.
  * - The child's environment is `process.env`, then the agent environment
  *   (`agentEnv`) and the adapter's own variables, then the profile's `env`
  *   (`profileCommand`).
  * - Each session is a long child in a process scope where user systemd has
- *   scopes (D-486).
+ *   scopes.
  * - Headless, the child's stdout and stderr are kept, and stderr is written
  *   to `bl`'s stderr. Interactive, they go to `/dev/tty`, never to `bl`'s
- *   stdout (D-30); stdin is the terminal too when no input is given.
+ *   stdout; stdin is the terminal too when no input is given.
  * - A spawn that fails after `run.onSession(id)` drops the id again with
  *   `run.onSession(null)`; a launch that rejects after the spawn keeps it
  *   (`startWith`).
@@ -128,7 +128,7 @@ export function agentEnv(run) {
 
 /**
  * The variables that name the session: `BL_ITEM` and `BL_BOX`, the item and the box that it works
- * for, which `bl new` logs in the items that it makes (S-2134). A session with no item has neither,
+ * for, which `bl new` logs in the items that it makes. A session with no item has neither,
  * also not an inherited one. `runSession` puts them over the profile's `env` too, so that a
  * profile cannot change who made an item.
  * @param {AgentRun} run
@@ -165,7 +165,7 @@ export async function runSession(name, run, { program, tty }, { args, tail = [],
     ran = await runScopedChild(
       program,
       command.args,
-      // An agent session is not recorded (F-175 D3).
+      // The history records no agent session.
       { cwd: run.cwd, env: command.env, encoding: 'utf8', input, stdio: [stdin, stdout ?? out, out], record: false },
       run.unit,
     );
@@ -183,9 +183,9 @@ export async function runSession(name, run, { program, tty }, { args, tail = [],
 /**
  * The `Ended` of a session that launched: the exit code and the last line of
  * stderr, or the JSON of the result file. A session that exits 0 gives no
- * result and no error when it has no result file (`run.resultPath` is `null`,
- * F-157 D3), and when it is interactive and wrote no file: the operator ended
- * it with no outcome (S-2136). A headless session that wrote no file, and a
+ * result and no error when it has no result file (`run.resultPath` is `null`),
+ * and when it is interactive and wrote no file: the operator ended
+ * it with no outcome. A headless session that wrote no file, and a
  * file that holds `null` or no JSON, give an error. The usage is zeros; an
  * adapter that reads its CLI's usage puts it in.
  * @param {string} name

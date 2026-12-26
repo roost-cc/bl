@@ -1,5 +1,5 @@
 /**
- * The CLI-neutral tool patterns of `next/adapters/patterns.js` (F-154 A1):
+ * The CLI-neutral tool patterns of `next/adapters/patterns.js`:
  * which ones name a tool (`toolRule`), and which ones are commands
  * (`commandOf`).
  */
@@ -37,7 +37,7 @@ for (const [pattern, tool, command] of PATTERNS) {
   });
 }
 
-test('patternFault passes every pattern of the table, and names each pattern that is not one (F-157 D4)', () => {
+test('patternFault passes every pattern of the table, and names each pattern that is not one', () => {
   for (const [pattern] of PATTERNS) assert.equal(patternFault(pattern), null, pattern);
   const faults = [
     ['', "'' is empty or has a space at an end"],
@@ -51,7 +51,7 @@ test('patternFault passes every pattern of the table, and names each pattern tha
   for (const [pattern, fault] of faults) assert.equal(patternFault(pattern), fault, pattern);
 });
 
-test('patternFault_rejects_unfinished_tool_rules: a Claude or a CLI-neutral tool rule with no closing parenthesis (F-157 review 2)', () => {
+test('patternFault_rejects_unfinished_tool_rules: a Claude or a CLI-neutral tool rule with no closing parenthesis', () => {
   const unfinished = [
     'Read(//srv/**',
     'Edit(//srv/**',

@@ -1,5 +1,5 @@
 /**
- * The capacity rules of `next/adapters/quota.js` (F-154 D4): the `Capacity`
+ * The capacity rules of `next/adapters/quota.js`: the `Capacity`
  * of quota windows, of a read that failed, and the bound of a window's
  * remaining part.
  */

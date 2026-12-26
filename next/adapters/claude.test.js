@@ -1,5 +1,5 @@
 /**
- * The `claude` adapter of `next/adapters/claude.js` (F-154 D5), against a
+ * The `claude` adapter of `next/adapters/claude.js`, against a
  * fake `claude` on the `PATH` (`fake-agent.js`) and a local usage endpoint.
  */
 
@@ -183,7 +183,7 @@ test('the headless settings hold one PreToolUse hook for Bash, which runs node o
   });
 });
 
-// F-154 D7 and Decision A5: the guard runs per headless session, from --settings, with its
+// The guard runs per headless session, from --settings, with its
 // messages in the backlog's partials guard-<rule>; nothing is written under ~/.claude/.
 test("a headless session's guard hook rewrites cd x && git status to git -C, and denies another cd-git shape with guard-cd-git", async () => {
   const s = setup();
@@ -321,7 +321,7 @@ test('usageOf reads the printed object, the last object of a noisy stdout, or th
   for (const out of ['', 'not json', '{}', 'null', '[]']) assert.deepEqual(usageOf(out), ZERO, out);
 });
 
-test('denialsOf_keeps_every_denial_with_documented_defaults: a missing or bad tool_name is unknown, a missing or bad tool_input is {}, and such a line gives no pattern (F-157 review 2)', () => {
+test('denialsOf_keeps_every_denial_with_documented_defaults: a missing or bad tool_name is unknown, a missing or bad tool_input is {}, and such a line gives no pattern', () => {
   const groups = new Set();
   // [the permission_denials entry, the logged denial, the pattern that suggest gives for it]
   const cases = [
@@ -415,7 +415,7 @@ test('suggest gives the pattern of each kind of denial, with the two-word groups
   assert.equal(ADAPTERS.replay.suggest, undefined);
 });
 
-test('claudeSuggest normalizes shell words before the group lookup: whitespace never changes a suggestion (F-157 review 1)', () => {
+test('claudeSuggest normalizes shell words before the group lookup: whitespace never changes a suggestion', () => {
   const groups = new Set(['git push']);
   // [the command with one space, the pattern]; each command is also tried with other whitespace.
   const cases = [
@@ -443,7 +443,7 @@ test('claudeSuggest normalizes shell words before the group lookup: whitespace n
   }
 });
 
-test('suggest gives null for a denial with no usable tool call, and never a wider pattern (F-157 review 1)', () => {
+test('suggest gives null for a denial with no usable tool call, and never a wider pattern', () => {
   const groups = new Set(['git push']);
   const denials = [
     // no tool name, or one that is not a tool name
@@ -844,7 +844,7 @@ test('follow with results names no tool for a result whose call id is not a text
   );
 });
 
-test('follow, with or without results, reads a field that is not a text as none, and gives the records after it (F-225 D13)', async () => {
+test('follow, with or without results, reads a field that is not a text as none, and gives the records after it', async () => {
   const { path, session } = followSetup();
   // An object whose conversion to a text throws.
   const odd = /** @type {any} */ ({ toString: 0 });

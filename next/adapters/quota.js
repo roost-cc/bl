@@ -1,6 +1,6 @@
 /**
  * quota.js — the `Capacity` that an account's quota windows give, and the
- * `Capacity` of a read that failed (F-154 D4). Each adapter that reads a
+ * `Capacity` of a read that failed. Each adapter that reads a
  * quota (`claude`, `codex`, `local`) uses these two rules.
  */
 
@@ -17,7 +17,7 @@
 export const remainingPercent = (used) => Math.min(100, Math.max(0, 100 - used));
 
 /**
- * The capacity of the quota windows `windows` (D-74): not available when a
+ * The capacity of the quota windows `windows`: not available when a
  * window has no quota left, until the latest reset of those windows (`null`
  * when one of them gives none), with the message `no quota left in <names>`;
  * else available.
@@ -41,7 +41,8 @@ export function windowsCapacity(windows) {
 
 /**
  * The capacity of a read that failed: available, because a broken read costs
- * at most one refused session, and the D-120 rule moves on after it.
+ * at most one refused session, and the `agent` step then starts the next
+ * agent of its list.
  * @param {string} reason
  * @returns {Capacity}
  */

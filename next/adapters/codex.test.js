@@ -1,5 +1,5 @@
 /**
- * The `codex` adapter of `next/adapters/codex.js` (F-154 D6), against a fake
+ * The `codex` adapter of `next/adapters/codex.js`, against a fake
  * `codex` on the `PATH` (`fake-agent.js`, and `fake-codex.js` for
  * `codex app-server`).
  */
@@ -117,7 +117,7 @@ const optionsOf = (/** @type {ReturnType<typeof setup>} */ s) => [
 
 /**
  * The arguments that `codexArgs` gives every headless session of `setup()`, before the profile's
- * `args`: `-c approval_policy="never"` comes once, with the options of `exec` (S-2144).
+ * `args`: `-c approval_policy="never"` comes once, with the options of `exec`.
  */
 const headlessOf = (/** @type {ReturnType<typeof setup>} */ s) => [
   'exec',
@@ -252,7 +252,7 @@ function addInChild(home, word, limitKb) {
   const node = `${shellWord(process.execPath)} --input-type=module -e ${shellWord(code)}`;
   // `ulimit -f` counts blocks of 512 bytes.
   // A child under the size limit writes no coverage: the limit cuts its V8 coverage file, and a
-  // cut file fails the whole coverage run (F-218 Design §2). The shell unsets the variable, because
+  // cut file fails the whole coverage run. The shell unsets the variable, because
   // spawn puts NODE_V8_COVERAGE back into an env that lacks it.
   const line =
     limitKb === undefined ? `exec ${node}` : `unset NODE_V8_COVERAGE; ulimit -f ${limitKb * 2}; exec ${node}`;
@@ -771,7 +771,7 @@ test('follow of an item with no event file yet gives nothing', async () => {
   assert.deepEqual(await followOnce((signal) => codex.follow(session, { signal })), []);
 });
 
-// F-157 review 1, Must fix 4 (Decision A4): the item's event file stays after bl removes the session directory.
+// The item's event file stays after bl removes the session directory.
 for (const [name, behaviour] of [
   ['succeeded', {}],
   ['failed', { exit: 2, result: null }],
@@ -805,7 +805,7 @@ test("follow gives a session's events only: from a thread.started of its thread 
   assert.deepEqual(await followOnce((signal) => codex.follow(session, { fromStart: true, signal })), []);
 });
 
-// F-157 review 2, Must fix 2: the item's next session appends to the event file, so the events of
+// The item's next session appends to the event file, so the events of
 // the session before it stay, and a live follow never gives the next thread's events.
 test('codexFollow_replaced_file_preserves_thread_boundary_and_prior_events', async () => {
   const backlog = mkTempDir('bl-codex-next-');
@@ -844,7 +844,7 @@ test("each headless session gives the usage of its own events, after the item's 
   );
 });
 
-test('follow, with or without results, reads a command id that is not a text as none, and gives the records after it (F-225 D13)', async () => {
+test('follow, with or without results, reads a command id that is not a text as none, and gives the records after it', async () => {
   const { path, session } = followSetup();
   // An object whose conversion to a text throws.
   const odd = { toString: 0 };

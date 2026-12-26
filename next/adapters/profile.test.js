@@ -1,5 +1,5 @@
 /**
- * The profile rule of `next/adapters/profile.js` (F-141 D3, D-498).
+ * The profile rule of `next/adapters/profile.js`.
  */
 
 import { test } from 'node:test';
