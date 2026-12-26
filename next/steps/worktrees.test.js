@@ -1,5 +1,5 @@
 /**
- * The repo contexts and the worktree snapshot of `next/steps/worktrees.js` (F-141 D6, F-143 D3).
+ * The repo contexts and the worktree snapshot of `next/steps/worktrees.js`.
  */
 
 import { test } from 'node:test';
@@ -28,13 +28,13 @@ import {
   snapshot,
 } from './worktrees.js';
 
-test('parentUnit gives the work unit of a child, and null for a loose item and a work unit (F-184 D4)', () => {
+test('parentUnit gives the work unit of a child, and null for a loose item and a work unit', () => {
   assert.equal(parentUnit({ id: 'S-1', record: { unit: 'F-1' } }), 'F-1');
   assert.equal(parentUnit({ id: 'S-1', record: { unit: 'S-1' } }), null);
   assert.equal(parentUnit({ id: 'T-1', record: { unit: null } }), null);
 });
 
-test("baseTip fetches a loose item's base from origin, and reads a child's base as a local branch with no fetch (F-184 D4)", async () => {
+test("baseTip fetches a loose item's base from origin, and reads a child's base as a local branch with no fetch", async () => {
   const b = await prepareBacklog();
   const repo_path = b.origins.web.path;
   const context = (/** @type {string} */ base) => repoContext(b.ctx, 'web', b.branch, base);
@@ -56,7 +56,7 @@ test("baseTip fetches a loose item's base from origin, and reads a child's base 
   });
 });
 
-test('repoContexts gives [] with no bases, and one context per repo of bases, sorted by repo (F-143 D3)', () => {
+test('repoContexts gives [] with no bases, and one context per repo of bases, sorted by repo', () => {
   const state = (/** @type {Record<string, string>|undefined} */ bases) =>
     JSON.stringify({ status: 'draft', run: 'idle', ...(bases === undefined ? {} : { bases }) });
   const dirs = fixture({
@@ -121,7 +121,7 @@ test("snapshot gives each repo's HEAD, status and a hash of its uncommitted cont
   assert.notEqual(taken[0].content, taken[1].content);
 });
 
-test('snapshot gives a repo whose worktree is gone no HEAD, status or content, and does not throw (F-183 Decision A4)', () => {
+test('snapshot gives a repo whose worktree is gone no HEAD, status or content, and does not throw', () => {
   const a = tempRepo('a');
   const gone = tempRepo('gone');
   rmSync(gone.worktree_path, { recursive: true });
@@ -289,7 +289,7 @@ test('clean is false while one repo has an uncommitted change, and true after it
   assert.equal(changed([], []), false, 'no repos');
 });
 
-test('conflictFree is false during a merge, with unmerged entries and with an added marker, and true once resolved (F-183)', () => {
+test('conflictFree is false during a merge, with unmerged entries and with an added marker, and true once resolved', () => {
   const { repo, cwd, joined } = conflictedMerge('a');
   assert.equal(conflictFree([repo], joined), false, 'a conflicted merge in progress');
   // Each case below has one cause only. Unmerged entries, with no marker and no merge in progress
@@ -319,7 +319,7 @@ test('conflictFree is false during a merge, with unmerged entries and with an ad
   assert.equal(conflictFree([], {}), true, 'no repos');
 });
 
-test('git_yes_failure_is_an_error: a git probe answers yes or no only for exit 0 or 1, never for a failure (F-183)', () => {
+test('git_yes_failure_is_an_error: a git probe answers yes or no only for exit 0 or 1, never for a failure', () => {
   const repo = tempRepo('a');
   const cwd = repo.worktree_path;
   assert.equal(gitYes('a', cwd, ['rev-parse', '-q', '--verify', 'refs/heads/main']), true);
@@ -340,7 +340,7 @@ test('git_yes_failure_is_an_error: a git probe answers yes or no only for exit 0
   }
 });
 
-test('local_tip_distinguishes_dangling_ref_from_absence: only a missing ref is no branch (F-221)', () => {
+test('local_tip_distinguishes_dangling_ref_from_absence: only a missing ref is no branch', () => {
   const repo = tempRepo('a');
   const cwd = repo.worktree_path;
   const head = git(cwd, 'rev-parse', 'HEAD');
@@ -374,7 +374,7 @@ test('local_tip_distinguishes_dangling_ref_from_absence: only a missing ref is n
   });
 });
 
-test('branch_recreation_keeps_new_configuration: a branch delete removes no configuration of a later branch (F-221)', () => {
+test('branch_recreation_keeps_new_configuration: a branch delete removes no configuration of a later branch', () => {
   const real = JSON.stringify(REAL_GIT);
   /**
    * The shell line of another writer that makes the branch `name` again, then gives it its own upstream; each
@@ -448,7 +448,7 @@ test('branch_recreation_keeps_new_configuration: a branch delete removes no conf
   assert.equal(existsSync(join(cwd, '.git', 'config.lock')), true);
 });
 
-test('is_worktree_rejects_replacement_with_stale_record: a record of the path is no proof of what is at it now (F-183)', () => {
+test('is_worktree_rejects_replacement_with_stale_record: a record of the path is no proof of what is at it now', () => {
   /**
    * The case, what it does to a linked worktree `wt` of the repo `main`, and what isWorktree gives: true, false, or
    * the error that it throws. snapshot gives a HEAD only for true, and throws the same error.
@@ -518,14 +518,14 @@ test('is_worktree_rejects_replacement_with_stale_record: a record of the path is
   }
 });
 
-test('conflictFree throws for a repo with no joined entry, and names the repo (F-183)', () => {
+test('conflictFree throws for a repo with no joined entry, and names the repo', () => {
   const repo = tempRepo('web');
   assert.throws(() => conflictFree([repo], { api: git(repo.worktree_path, 'rev-parse', 'HEAD') }), {
     message: 'web: no joined base tip; conflict_free() runs after join',
   });
 });
 
-test('conflictFree_reports_missing_joined_in_every_repo: an earlier conflict hides no later missing entry (F-183)', () => {
+test('conflictFree_reports_missing_joined_in_every_repo: an earlier conflict hides no later missing entry', () => {
   /** @type {Record<string, (cwd: string) => void>} the earlier repo's conflict, one cause each */
   const conflicts = {
     'a merge in progress': () => {},

@@ -1,13 +1,11 @@
 /**
- * stage.js — stages (F-140 D4): a stage is a name that `bl` calls, which the
+ * stage.js — stages: a stage is a name that `bl` calls, which the
  * configuration fills with a command: a `repo.<stage>` for each repo, a
- * `backlog.<stage>` for the backlog's files (steps.md, "The stages `bl`
- * calls", D-80; "Plugins", D-82; F-205 Decision A1). `stageDefinitions`
- * resolves a stage for one repo, over the repo's layers
- * (`config.scope(repo)`), and `runStage` runs a single-command stage for each
- * repo of an item. `runBacklogStage` runs a top-level stage once per backlog
- * file (F-153 D4). The steps that call a stage (F-141, F-143) use these, and
- * never read `plugin_registry` themselves.
+ * `backlog.<stage>` for the backlog's files. `stageDefinitions` resolves a
+ * stage for one repo, over the repo's layers (`config.scope(repo)`), and
+ * `runStage` runs a single-command stage for each repo of an item.
+ * `runBacklogStage` runs a top-level stage once per backlog file. The steps
+ * that call a stage use these, and never read `plugin_registry` themselves.
  */
 
 import { attribute, REPO_STAGES, stageKey } from '../config/check.js';
@@ -25,7 +23,7 @@ import { commandView } from './view.js';
  */
 /**
  * @typedef {{ repo: string, repo_path: string, worktree_path: string, branch: string, base: string }} RepoContext
- *   the repo a stage runs in, its worktree for the item, the item's branch and the recorded base (D-84)
+ *   the repo a stage runs in, its worktree for the item, the item's branch and the recorded base
  */
 
 /**
@@ -75,7 +73,7 @@ const asLines = (command) => ({ lines: command.trimEnd().split('\n') });
 
 /**
  * The commands of `repo`'s `repo.test`, `repo.format` and `repo.lint`, from
- * `stageDefinitions` (F-205 D6), for the prompt view, each as the
+ * `stageDefinitions`, for the prompt view, each as the
  * configuration writes it, split into `lines`: `tests` gives one
  * `{ scope, lines }` per scope of each `repo.test` definition, in order;
  * `format` and `lint` give each definition's command. A stage that is `none`
@@ -104,9 +102,9 @@ export function repoCommands(config, repo) {
 
 /**
  * The group stage `stage` for `repo`, over the repo's layers: its map of
- * command name to command, as the schema checked it (`repo.change`, D-79).
+ * command name to command, as the schema checked it (`repo.change`).
  * `stageDefinitions` is the reader of a single-command stage. A group that is
- * `none` gives `null`: for `repo.change`, the shop has no forge (F-205 D5).
+ * `none` gives `null`: for `repo.change`, the shop has no forge.
  * @param {import('../config/load.js').Configuration} config
  * @param {string} repo
  * @param {string} stage  a group's name, for example `repo.change`
@@ -140,7 +138,7 @@ function definedStages(config, repo, stage) {
   return stages;
 }
 
-/** The problem of a repo that has no definition for `stage` (F-205 D3). */
+/** The problem of a repo that has no definition for `stage`. */
 const noDefinition = (/** @type {string|null} */ repo, /** @type {string} */ stage) =>
   `repo '${repo}' has no definition for the stage '${stage}' (a command, a list of shared definitions, or none)`;
 
@@ -154,8 +152,8 @@ const isCommand = (stage, value) =>
 
 /**
  * A shared definition's key: a key under no reserved prefix, by the pattern
- * of the `Stages` schema (F-205 D1): its negative lookahead, beside the
- * `notify.` channel pattern (D2).
+ * of the `Stages` schema: its negative lookahead, beside the `notify.`
+ * channel pattern.
  */
 const SHARED = new RegExp(
   /** @type {string} */ (
@@ -180,7 +178,7 @@ function resolveStage(stages, stage) {
   if (typeof value === 'string') named = [{ definition: { [key]: value }, at: [stage] }];
   else if (!Array.isArray(value)) named = [{ definition: value, at: [stage] }];
   else if (value.length === 0) {
-    // A stage that runs nothing says so with `none` (D-88): an empty list would skip every check.
+    // A stage that runs nothing says so with `none`: an empty list would skip every check.
     return { problem: `stage '${stage}' has an empty list; write none to run nothing`, at: [stage] };
   } else {
     named = [];
@@ -207,8 +205,8 @@ function resolveStage(stages, stage) {
 
 /**
  * The single-command stages: each named stage that the schema defines as a
- * `Stage`. The other, `repo.change`, holds a group, which `open_pr` reads
- * (D4); the `notify.<channel>` channels are a pattern of the schema, not a
+ * `Stage`. The other, `repo.change`, holds a group, which `open_pr` reads;
+ * the `notify.<channel>` channels are a pattern of the schema, not a
  * named stage.
  */
 const SINGLE = new Set(
@@ -220,7 +218,7 @@ const SINGLE = new Set(
 /**
  * The start faults of the stages of the top-level scope and of each repo
  * scope: one `stage` fault for each `repo.` stage that a repo cannot resolve
- * from the top level or its own entry (F-205 D3), at the repo entry's file and
+ * from the top level or its own entry, at the repo entry's file and
  * path, and one for each defined `SINGLE` stage whose list is empty or names no
  * shared definition, or whose definition holds no command under the stage's key.
  * Each is at the file and path that write it, once, though every repo scope
@@ -312,8 +310,8 @@ export async function runStage(ctx, stage, key, repos) {
 }
 
 /**
- * `runStage` for a stage whose failure is a crash: `repo.pre-agent` (F-141) and
- * the checkout stages of `prepare` (F-143 D4).
+ * `runStage` for a stage whose failure is a crash: `repo.pre-agent` of the
+ * `agent` step and the checkout stages of `prepare`.
  * @param {import('./index.js').StepContext} ctx
  * @param {string} stage
  * @param {string} key
@@ -336,11 +334,10 @@ export async function runStageOrCrash(ctx, stage, key, repos) {
 
 /**
  * Run the top-level `stage` (`backlog.format` or `backlog.lint`) once for each backlog
- * file and definition, in the backlog root, with the view `{ path }`
- * (steps.md, "Backlog Markdown", D-80; F-153 D4). Unlike `runStage`, it goes
- * on after a failure and keeps every file's status: a crash (exit 126, 127,
- * 128 or more, or a spawn error) is a result too, not an error. `none` runs
- * nothing.
+ * file and definition, in the backlog root, with the view `{ path }`. Unlike
+ * `runStage`, it goes on after a failure and keeps every file's status: a crash
+ * (exit 126, 127, 128 or more, or a spawn error) is a result too, not an error.
+ * `none` runs nothing.
  * @param {{ backlogDir: string, config: import('../config/load.js').Configuration }} ctx
  * @param {string} stage
  * @param {readonly string[]} files  backlog-relative paths

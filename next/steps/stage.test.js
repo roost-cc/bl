@@ -1,5 +1,5 @@
 /**
- * Stage definitions and the stage runner of `next/steps/stage.js` (F-140 D4).
+ * Stage definitions and the stage runner of `next/steps/stage.js`.
  */
 
 import { test } from 'node:test';
@@ -111,7 +111,7 @@ test("stageGroup gives a group stage's map of commands, a repo's own over the to
   });
 });
 
-test("repoCommands gives the seed pattern utop's test scopes in order, and its format and lint commands (F-205 D6)", () => {
+test("repoCommands gives the seed pattern utop's test scopes in order, and its format and lint commands", () => {
   assert.deepEqual(repoCommands(load(rawFixture(utopText('backlog.yaml'))), 'utop'), {
     tests: [
       { scope: 'unit', lines: ['go test ./...'] },
@@ -123,8 +123,8 @@ test("repoCommands gives the seed pattern utop's test scopes in order, and its f
   });
 });
 
-// F-205 round 1: a multi-line command (a YAML `|` block) gives one entry per line, with no empty
-// last line, and a `{{name}}` stays as the configuration writes it, in each of the three stages.
+// A multi-line command (a YAML `|` block) gives one entry per line, with no empty last line, and a
+// `{{name}}` stays as the configuration writes it, in each of the three stages.
 test('repoCommands gives a multi-line command as its lines and a {{name}} unfilled, for test, format and lint', () => {
   const COMMANDS = { named: 'npm test -- {{worktree_path}}', 'multi-line': 'npm run a\n  --flag\nnpm run b\n' };
   for (const stage of ['repo.test', 'repo.format', 'repo.lint']) {
@@ -238,7 +238,7 @@ test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
   assert.deepEqual(stageFaultLines('repos: {}\nplugin_registry: { stages: { repo.cleanup: [gone] } }\n'), [
     "backlog.yaml: /plugin_registry/stages/repo.cleanup/0: stage: stage 'repo.cleanup' names 'gone', which is not a shared definition",
   ]);
-  // A list that names a stage under a reserved prefix is a fault, though the stage is defined (F-205 D1).
+  // A list that names a stage under a reserved prefix is a fault, though the stage is defined.
   for (const named of ['repo.cleanup', 'backlog.lint']) {
     assert.deepEqual(
       stageFaultLines(
@@ -250,7 +250,7 @@ test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
       named,
     );
   }
-  // backlog.format comes from the schema's Stage entries too (F-153 D1).
+  // backlog.format comes from the schema's Stage entries too.
   assert.deepEqual(
     stageFaultLines('repos: {}\nplugin_registry: { stages: { backlog.format: [gone], backlog.lint: none } }\n'),
     [
@@ -270,7 +270,7 @@ test('stage_definitions_reject_missing_or_non_string_commands_at_load', () => {
   );
 });
 
-// S-2090 review round 1: an empty list ran nothing and skipped every check; `none` says that (D-88).
+// An empty list would run nothing and skip every check; `none` says that a stage runs nothing.
 test('start_rejects_empty_repo_test_list: an empty list is a fault and a crash for every single-command stage', () => {
   const singles = Object.entries(BACKLOG_SCHEMA.$defs.Stages.properties)
     .filter(([, schema]) => schema.$ref === '#/$defs/Stage')
@@ -331,11 +331,11 @@ const rawStages = (/** @type {string[]} */ lines) => [
 const noneBut = (/** @type {string} */ omit) =>
   REPO_STAGES.filter((stage) => stage !== omit).map((stage) => `${stage}: none`);
 
-/** The fault of a repo that cannot resolve `stage` (F-205 D3), at `where`. */
+/** The fault of a repo that cannot resolve `stage`, at `where`. */
 const missing = (/** @type {string} */ where, /** @type {string} */ repo, /** @type {string} */ stage) =>
   `${where}: /repos/${repo}/plugin_registry/stages/${stage}: stage: repo '${repo}' has no definition for the stage '${stage}' (a command, a list of shared definitions, or none)`;
 
-test('every_repo_resolves_every_repo_stage: a repo with no definition of one is a fault at its entry (F-205 D3)', () => {
+test('every_repo_resolves_every_repo_stage: a repo with no definition of one is a fault at its entry', () => {
   const TOP = 'color_scheme: mocha\nlanguage: en\nworktrees: worktrees\ntime_zone: UTC\n';
   const entry = (/** @type {string} */ name, /** @type {string[]} */ stages) =>
     `  ${name}: { path: ${name}, deployable: false, public: false, plugin_registry: { stages: { ${stages.join(', ')} } } }`;

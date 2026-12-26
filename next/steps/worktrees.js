@@ -1,22 +1,21 @@
 /**
- * worktrees.js — the repo contexts of an item, and the worktree snapshot
- * (F-141 D6, F-143 D1 and D3).
+ * worktrees.js — the repo contexts of an item, and the worktree snapshot.
  *
  *   - `repoPaths(ctx, repo)` gives a repo's main checkout and the worktree
  *     root, from `backlog.yaml`'s `repos.<repo>.path` and `worktrees`, each
  *     resolved against the backlog root. Nothing else reads the two keys.
  *   - `repoContext(ctx, repo, branch, base)` gives one repo context
- *     (`RepoContext`, F-140 D4), with the worktree `<worktrees>/<branch>/<repo>`.
+ *     (`RepoContext`), with the worktree `<worktrees>/<branch>/<repo>`.
  *   - `repoContexts(ctx)` gives the item's repo contexts: one for each repo of
  *     the `bases` that `prepare` recorded in its `state.json`, sorted by repo
  *     name, on the item's branch (`branchOf`). An item that has not run
  *     `prepare` has no `bases`, and so no repo contexts.
  *   - `parentUnit(ctx)` gives the parent of a child: the item's work unit when
- *     that is another item (F-184 D4); else null.
+ *     that is another item; else null.
  *   - `baseRef(ctx, context)` gives the ref of a repo context's base: for a
- *     child, its parent's local branch; else `origin/<base>` (F-184 D4).
+ *     child, its parent's local branch; else `origin/<base>`.
  *   - `baseTip(ctx, context)` gives the commit that a repo context's branch
- *     is cut from and joins, and the name of its ref (F-184 D4): a child's
+ *     is cut from and joins, and the name of its ref: a child's
  *     base is its parent's local branch, with no fetch; any other item's is
  *     on `origin`, fetched first.
  *   - `removeIfEmpty(dir)` removes the directory `dir` when it is empty.
@@ -25,13 +24,13 @@
  *     (`isRecorded`), and git in it finds the main checkout's repository.
  *   - `snapshot(repos)` gives each repo's `HEAD`, `git status --porcelain`
  *     and a hash of its uncommitted content; a worktree that is gone, or that
- *     `isWorktree` does not take, has none (F-183 Decision A4).
+ *     `isWorktree` does not take, has none.
  *   - `changed(before, repos)` is true when a repo's `HEAD`, status or content
  *     differs from the snapshot `before`; `clean(repos)` is true when no repo has an
  *     uncommitted change.
  *   - `conflictFree(repos, joined)` is true when no repo has a merge in
  *     progress (`mergeInProgress`), an unmerged index entry or a conflict
- *     marker that the branch added since the base tip `joined[repo]` (F-183).
+ *     marker that the branch added since the base tip `joined[repo]`.
  *   - `gitIn(repo, cwd, args)` runs a git command that must succeed in a repo,
  *     and names the repo when it fails; `gitYes(repo, cwd, args)` runs one that
  *     answers yes (0) or no (1), and any other end is an error;
@@ -39,12 +38,13 @@
  *   - `localTip(repo, cwd, branch)` gives a local branch's tip, or null when
  *     there is none; `deleteLocalBranch(repo, cwd, branch, tip, step)` deletes
  *     it only while it is at that tip, then its configuration while no branch
- *     of that name is there (F-221 D3).
+ *     of that name is there.
  *
  * The runner takes a snapshot before each step, and the `agent` step takes it
- * again after `repo.pre-agent` (F-143 Decision A4). `worktree_unchanged()` and
- * the D-120 rule of the `agent` step compare with the step's snapshot, so
- * both use one comparison.
+ * again after `repo.pre-agent`. `worktree_unchanged()` and the `agent` step's
+ * rule that a session with no valid result moves on to the next agent only
+ * while the worktree is unchanged compare with the step's snapshot, so both
+ * use one comparison.
  */
 
 import { createHash } from 'crypto';
@@ -71,7 +71,7 @@ const REPO_NAME = BACKLOG_SCHEMA.properties.repos.propertyNames;
 
 /**
  * The main checkout of the repo `repo` (`repo_path`) and the worktree root
- * (`worktrees`), each resolved against the backlog root (F-143 D1). A repo
+ * (`worktrees`), each resolved against the backlog root. A repo
  * that the merged `repos` map does not name, or whose name is not one path
  * segment (`REPO_NAME`), is an error that names it.
  * @param {StoreContext} ctx
@@ -89,7 +89,7 @@ export function repoPaths(ctx, repo) {
 
 /**
  * The repo context of `repo` for the item's branch `branch` and the base
- * `base`: its worktree is `<worktrees>/<branch>/<repo>` (F-143 D3).
+ * `base`: its worktree is `<worktrees>/<branch>/<repo>`.
  * `repoContexts` and the `prepare` step, which has no `bases` yet, both make
  * contexts through it.
  * @param {StoreContext} ctx
@@ -104,7 +104,7 @@ export function repoContext(ctx, repo, branch, base) {
 }
 
 /**
- * The repo contexts of the item of `ctx` (F-143 D3): one for each repo of the
+ * The repo contexts of the item of `ctx`: one for each repo of the
  * `bases` of its `state.json`, sorted by repo name. Its branch names the
  * worktree, `<worktrees>/<branch>/<repo>`. With no `bases`, none.
  * @param {StoreContext & { id: string }} ctx  the item's context
@@ -120,7 +120,7 @@ export function repoContexts(ctx) {
 }
 
 /**
- * The commit name `sha` as a progress message shows it: its first 12 characters (F-225 D12).
+ * The commit name `sha` as a progress message shows it: its first 12 characters.
  * @param {string} sha
  */
 export const shortSha = (sha) => sha.slice(0, 12);
@@ -145,8 +145,8 @@ export function gitIn(repo, cwd, args) {
 
 /**
  * The parent of the item of `ctx` when the item is a child: its work unit
- * (`workUnit`, as `ctx.record.unit` holds it) when that is another item
- * (F-184 D4). A loose item and a work unit have none: null.
+ * (`workUnit`, as `ctx.record.unit` holds it) when that is another item.
+ * A loose item and a work unit have none: null.
  * @param {{ id: string, record: { unit: string|null } }} ctx
  * @returns {string|null}
  */
@@ -157,7 +157,7 @@ export function parentUnit(ctx) {
 
 /**
  * The ref of the base of `context` for the item of `ctx`, the one place that
- * says where a base lives (F-184 D4). A child's base is its parent's branch,
+ * says where a base lives. A child's base is its parent's branch,
  * which is local while the children run: the ref is the branch. Any other
  * item's base is on `origin`: the ref is `origin/<base>`. `baseTip` reads it,
  * and the prompts see it as `base_ref` (`renderPrompt`).
@@ -170,7 +170,7 @@ export function baseRef(ctx, { base }) {
 }
 
 /**
- * The base tip of `context` for the item of `ctx` (F-184 D4): `prepare` cuts
+ * The base tip of `context` for the item of `ctx`: `prepare` cuts
  * the branch from it and `join` merges it. `ref` is `baseRef`: a child's is
  * read in the main checkout with no fetch, and any other item's is fetched
  * first. `tip` is the commit of `ref`. A failed fetch or a missing ref is an
@@ -267,7 +267,7 @@ export const gitYes = (/** @type {string} */ repo, /** @type {string} */ cwd, /*
   gitAnswer(repo, cwd, args) !== null;
 
 /**
- * The tip of the local branch `branch` in the repo of `cwd`, or null when it has none (F-221 D3). A lookup
+ * The tip of the local branch `branch` in the repo of `cwd`, or null when it has none. A lookup
  * that git fails is an error that names the repo `repo` and the command (`gitAnswer`), never "no branch".
  * `rev-parse` also says no for a ref that is there and does not resolve, such as a symbolic ref to a
  * missing branch: so only a ref that `git show-ref --exists` finds missing (exit 2) is no branch. A ref
@@ -293,7 +293,7 @@ export function localTip(repo, cwd, branch) {
 
 /**
  * Delete the local branch `branch` in the repo of `cwd` only while it is at `tip`, the tip that its
- * lookup (`localTip`) gave, and then its configuration (F-221 D3). git refuses the delete when the
+ * lookup (`localTip`) gave, and then its configuration. git refuses the delete when the
  * branch moved after the lookup, so a commit that another caller added stays; the refusal is an error.
  * A branch that a worktree has checked out is an error too, and it stays. With `tip` null (no branch),
  * only the configuration goes, so a run again after a crash between the two removes what is left.
@@ -311,7 +311,7 @@ export function localTip(repo, cwd, branch) {
 export function deleteLocalBranch(repo, cwd, branch, tip, step) {
   if (tip !== null) {
     // `git branch -D` refuses a branch that a worktree has checked out; `update-ref -d` does not check it.
-    // Decision A9: this guard sees only a checkout. It does not detect a branch that a worktree rebases or
+    // This guard sees only a checkout. It does not detect a branch that a worktree rebases or
     // bisects (git lists that worktree as detached), and the delete can remove such a branch.
     if (gitIn(repo, cwd, ['worktree', 'list', '--porcelain']).split('\n').includes(`branch refs/heads/${branch}`)) {
       throw new Error(`${repo}: the branch ${branch} is checked out in a worktree of ${cwd}, so ${step} keeps it`);
@@ -368,7 +368,7 @@ function isRecorded({ repo, repo_path, worktree_path }) {
  * lists it (`isRecorded`), and git, run in it, finds the main checkout's repository
  * (`--git-common-dir`) with the directory as the top of its work tree. A worktree removal that failed or
  * stopped partway can leave the directory without git's record of it, or without its `.git` file; then
- * it is not a worktree (F-183 Decision A4). A directory that replaced the worktree while the record
+ * it is not a worktree. A directory that replaced the worktree while the record
  * stayed is not one either: another repository has its own common directory, and an invalid `.git` file
  * makes git fail, which is an error that names the repo.
  * @param {RepoContext} context
@@ -400,7 +400,7 @@ export function removeIfEmpty(dir) {
 /**
  * Each repo's `HEAD`, status and uncommitted content. A repo whose worktree is
  * gone, or is no longer a worktree (`isWorktree`), has the `HEAD` `null` and an
- * empty status and content (F-183 Decision A4): a `cleanup` that crashed during
+ * empty status and content: a `cleanup` that crashed during
  * or after a worktree removal still runs again.
  * @param {readonly RepoContext[]} repos
  * @returns {RepoSnapshot[]}
@@ -441,7 +441,7 @@ export const mergeInProgress = (/** @type {string} */ repo, /** @type {string} *
   gitYes(repo, cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
 
 /**
- * Whether every repo of `repos` is free of conflicts (F-183, "`conflict_free()`"): no merge in
+ * Whether every repo of `repos` is free of conflicts: no merge in
  * progress, no unmerged index entries, and no conflict marker in what the branch changed since
  * the base tip that `join` recorded in `joined`. A repo with no `joined` entry is an error that
  * names it: `conflict_free()` then runs before `join`.
