@@ -1,6 +1,6 @@
 /**
  * git-lock.js — check a file that git guards with a lock file, and change it,
- * while `bl` holds git's lock (F-221 review 2026-12-10).
+ * while `bl` holds git's lock.
  *
  * git writes its index and its config through `<file>.lock`: it makes the lock
  * with `O_EXCL`, writes the new text, and renames it over `<file>`. While the

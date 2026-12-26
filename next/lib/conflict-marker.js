@@ -1,5 +1,5 @@
 /**
- * conflict-marker.js — the one definition of a git conflict marker line (F-183, F-226 D9).
+ * conflict-marker.js — the one definition of a git conflict marker line.
  *
  * A marker line is `<<<<<<<` or `>>>>>>>`, the seven characters followed by a space or the line
  * end. git writes all three markers for every conflict, so the `=======` line, which a Markdown

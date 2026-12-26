@@ -1,8 +1,7 @@
 /**
- * suggest.js — the closest names for a typo (F-138 D3, core.md "Typo
- * correction").
+ * suggest.js — the closest names for a typo.
  *
- * The edit distance is `fastest-levenshtein`'s `distance` (Decision A8). Its
+ * The edit distance is `fastest-levenshtein`'s `distance`. Its
  * `closest` gives only one name, so this module keeps the rule that gives
  * every name at the smallest distance.
  */

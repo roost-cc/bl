@@ -1,8 +1,8 @@
 /**
- * child.js — the one module that runs a child of `bl` (F-114 D1).
+ * child.js — the one module that runs a child of `bl`.
  *
  * Three entry points start a synchronous child, each through `spawnSyncFiles`
- * (`child-stdio.js`, F-70 D1), and return the `spawnSync` result shape:
+ * (`child-stdio.js`), and return the `spawnSync` result shape:
  *
  * - `runChild(command, args, opts)`: an argv command, no shell.
  * - `runCommandLine(line, opts)`: a command line from configuration (a plugin,
@@ -11,38 +11,37 @@
  *   `encoding: 'utf8'` and stdio `['ignore', 'pipe', 'pipe']` unless `opts`
  *   says otherwise. It sets `cwd`, not `git -C`, so the argv stays what the
  *   tests' git shims match. It adds the `BL_CEILING_DIRECTORIES` entries to
- *   the child's `GIT_CEILING_DIRECTORIES` (S-1560), so git's search for a
+ *   the child's `GIT_CEILING_DIRECTORIES`, so git's search for a
  *   repository stops where bl's walk for a backlog stops. When `cwd` is given,
- *   it drops the git repository variables that `bl` inherited (F-221 D2).
+ *   it drops the git repository variables that `bl` inherited.
  *
  * The fourth entry point, `runLongChild(command, args, opts)`, starts a long
- * child (a headless agent session, a test-gate command: F-128 D3). It runs
+ * child (a headless agent session, a test-gate command). It runs
  * an argv with no shell through `spawnFiles`, the asynchronous counterpart of
  * `spawnSyncFiles`, and resolves to the same result shape. It never raises an
  * interrupt: during an asynchronous wait every signal sent to `bl` reaches
- * `bl`'s own listeners, so the reason for D2's raise (no listener runs during
- * a synchronous wait) does not apply. A child that a signal ended is a failed
- * child for its caller. `opts.signal` (an `AbortSignal`) sends SIGTERM to the
- * child, then SIGKILL if it still runs `SIGKILL_AFTER_MS` (10 s) later, and
- * the wait returns when the child exits (F-128 A6). The module's `exit`
- * listener sends SIGTERM to every long child that is still running (F-128
- * A1). `bl` does not wait for it and sends no SIGKILL, so a child that
- * handles or ignores SIGTERM can outlive `bl`.
+ * `bl`'s own listeners, so the reason why a synchronous child's interrupt is
+ * raised (no listener runs during a synchronous wait) does not apply. A child
+ * that a signal ended is a failed child for its caller. `opts.signal` (an
+ * `AbortSignal`) sends SIGTERM to the child, then SIGKILL if it still runs
+ * `SIGKILL_AFTER_MS` (10 s) later, and the wait returns when the child exits.
+ * The module's `exit` listener sends SIGTERM to every long child that is
+ * still running. `bl` does not wait for it and sends no SIGKILL, so a child
+ * that handles or ignores SIGTERM can outlive `bl`.
  *
- * `gitOut(cwd, args, opts)` is `git()` for a git command that must succeed
- * (F-124 D2): it returns the trimmed stdout, and throws `describeExit`'s
- * message when the child failed. `gitTry(cwd, args)` is `git()` for a git
- * command whose failure is an outcome: its exit status, stdout and stderr
- * (F-183). `BL_PATH` is this `bl`'s own entry point, `next/bin/bl-next`
- * (F-124 D5, F-135 D2). `BL_CHILD_PATH` is `next/bin/bl-child`, which
- * `run_children` starts for each child (F-184 D1). `BL_PUSH_PATH` is
- * `next/bin/bl-push`, the detached push of the backlog (F-227 D4).
+ * `gitOut(cwd, args, opts)` is `git()` for a git command that must succeed:
+ * it returns the trimmed stdout, and throws `describeExit`'s message when the
+ * child failed. `gitTry(cwd, args)` is `git()` for a git command whose
+ * failure is an outcome: its exit status, stdout and stderr. `BL_PATH` is
+ * this `bl`'s own entry point, `next/bin/bl-next`. `BL_CHILD_PATH` is
+ * `next/bin/bl-child`, which `run_children` starts for each child.
+ * `BL_PUSH_PATH` is `next/bin/bl-push`, the detached push of the backlog.
  *
  * `startDetached(command, args, cwd)` starts a detached child, which `bl`
- * does not wait for and does not end (F-227 D4). `startPush` starts `bl-push`
+ * does not wait for and does not end. `startPush` starts `bl-push`
  * through it.
  *
- * **An interrupt is raised at once (D2).** If SIGINT or SIGTERM
+ * **An interrupt is raised at once.** If SIGINT or SIGTERM
  * (`INTERRUPT_SIGNALS`) ends a synchronous child, the module prints
  * `bl: <child> was ended by <signal>` on stderr and raises the signal
  * (`raiseSignal`): the `exit` listeners run and `bl` exits 130 or 143. If a
@@ -55,7 +54,7 @@
  * interrupt that ends a child of an `exit` listener is printed, not raised:
  * `bl` keeps its exit code and the other listeners run.
  *
- * **`raiseAfter(fn)` keeps an undo (D2a).** Inside it, an interrupted child
+ * **`raiseAfter(fn)` keeps an undo.** Inside it, an interrupted child
  * returns to its caller as a failed child, so the caller's undo (a rebase
  * abort) runs. The module prints its line when the child ends, keeps the first
  * interrupt, and raises it when the outermost `raiseAfter` ends.
@@ -65,9 +64,9 @@
  * `describeExit(r, what)` words a failed child for every caller.
  * `exitStatus(r)` is the exit status a child result stands for, and
  * `reportExit(cmd, r)` says on stderr why a child could not start or was
- * killed (F-124 D6).
+ * killed.
  *
- * **Every child is recorded (F-175 D3).** Each entry point starts its child
+ * **Every child is recorded.** Each entry point starts its child
  * through `recorded` (`command-history.js`), which writes a start record and
  * an end line to the command history and keeps the child's captured output in
  * the history's files (the `keep` option of `child-stdio.js`). Their `argv`
@@ -84,7 +83,7 @@
  * before Node sees the options. `git()` records only the forms that change
  * state (`recordsGit`, `git-forms.js`). **A call site passes `record: false`
  * only for a pure query (`systemctl is-active`, `ssh-keygen -Y verify`, the
- * pager) or an agent session**: `history.md`, "What is recorded". A child
+ * pager) or an agent session.** A child
  * that changes state, a test gate command and a plugin's stage command are
  * recorded.
  */
@@ -99,23 +98,23 @@ import { recordsGit } from './git-forms.js';
 import { EXIT_CODES, INTERRUPT_SIGNALS, interruptOf, raiseSignal, signalExitCode } from './signal-exit.js';
 import { oneLine } from './stderr.js';
 
-/** The path of this `bl`'s own entry point, `next/bin/bl-next` (F-135 D2). */
+/** The path of this `bl`'s own entry point, `next/bin/bl-next`. */
 export const BL_PATH = fileURLToPath(new URL('../bin/bl-next', import.meta.url));
 
 /**
  * The path of `next/bin/bl-child`, the program that runs one entry of a
- * child's flow for its parent (F-184 D1). `run_children` starts it.
+ * child's flow for its parent. `run_children` starts it.
  */
 export const BL_CHILD_PATH = fileURLToPath(new URL('../bin/bl-child', import.meta.url));
 
 /**
- * The path of `next/bin/bl-push`, the detached push of the backlog (F-227 D4).
+ * The path of `next/bin/bl-push`, the detached push of the backlog.
  * `startPush` (`store/sync.js`) starts it.
  */
 export const BL_PUSH_PATH = fileURLToPath(new URL('../bin/bl-push', import.meta.url));
 
 /**
- * Start `command` with `args` and no shell as a detached child (F-227 D4): in
+ * Start `command` with `args` and no shell as a detached child: in
  * a session of its own, with every stdio stream ignored, in `cwd`, and
  * `unref`, so `bl` neither waits for it nor ends it on exit. Resolves once the
  * child started, and rejects with Node's error when it could not start.
@@ -144,7 +143,7 @@ let kept = null;
 
 /**
  * How long a long child may run after its stop signal sends it SIGTERM, in ms,
- * before `runLongChild` sends it SIGKILL (F-128 A6). A process scope's
+ * before `runLongChild` sends it SIGKILL. A process scope's
  * `TimeoutStopSec` is the same time (`process-scope.js`).
  */
 export const SIGKILL_AFTER_MS = 10_000;
@@ -166,13 +165,13 @@ process.on('exit', () => {
 
 /**
  * @typedef {import('child_process').SpawnSyncOptions & { record?: boolean }} ChildOptions
- *   `record: false` records nothing in the command history (F-175 D3)
+ *   `record: false` records nothing in the command history
  * @typedef {import('child_process').SpawnSyncReturns<string | Buffer>} ChildResult
  */
 
 /**
  * Run the long child `command` with `args` and no shell, and resolve to its
- * result. An interrupt that ends it returns to the caller too (F-128 D3).
+ * result. An interrupt that ends it returns to the caller too.
  * @param {string} command
  * @param {readonly string[]} [args]
  * @param {import('child_process').SpawnOptions & { encoding?: BufferEncoding | 'buffer', record?: boolean,
@@ -201,7 +200,7 @@ export async function runLongChild(command, args = [], opts = {}) {
  * entry counts: a relative or empty entry names a directory relative to a
  * working directory, and the calls of one program can run in different ones.
  * A caller that must know a child can launch before it starts the child, such
- * as an agent adapter that records a session id first (F-141 D3), resolves it
+ * as an agent adapter that records a session id first, resolves it
  * here, and then runs the file it gives.
  * @param {string} command
  * @param {string|undefined} path
@@ -250,7 +249,7 @@ export function runCommandLine(line, opts = {}) {
  * captured, unless `opts` says otherwise. It is recorded only when its form
  * changes state (`recordsGit`) and `opts.record` is not `false`. When `cwd`
  * is given, the git repository variables that `bl` inherited do not reach
- * the child (`withoutRepoVars`, F-221 D2), so git acts on `cwd`'s repository;
+ * the child (`withoutRepoVars`), so git acts on `cwd`'s repository;
  * it throws, and runs nothing, when git cannot list those variables.
  * @param {string | undefined} cwd  undefined runs it in `process.cwd()` with
  *   the inherited repository variables
@@ -285,7 +284,7 @@ const SELECTORS = Object.freeze(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', '
  * An inherited one, such as the `GIT_DIR` that git exports to a hook, selects
  * its repository over the directory that a git command runs in. A variable
  * that the caller set to another value stays: it is the caller's choice, such
- * as a temporary index in `GIT_INDEX_FILE` (F-221 D2). The configuration of
+ * as a temporary index in `GIT_INDEX_FILE`. The configuration of
  * `git -c` (`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`) stays too: it selects
  * no repository, and git keeps it for a child in another repository
  * (`prepare_other_repo_env`). A lookup that fails, or whose list lacks one of
@@ -314,7 +313,7 @@ function withoutRepoVars(env) {
 
 /**
  * `env` with its `BL_CEILING_DIRECTORIES` entries added to
- * `GIT_CEILING_DIRECTORIES` (S-1560): git's search for a repository stops
+ * `GIT_CEILING_DIRECTORIES`: git's search for a repository stops
  * where bl's walk for a backlog stops. A value already set is kept first.
  * The raw `BL_CEILING_DIRECTORIES` string goes to git unchanged, so git reads
  * an empty entry (for example `:/tmp`) by its own rules.
@@ -421,8 +420,8 @@ export const lastLine = (text) =>
     .findLast(Boolean);
 
 /**
- * The exit status a `spawnSync` result stands for, as a shell reports it
- * (F-70 D3): 127 when the child could not be launched (`error`), 128 + the
+ * The exit status a `spawnSync` result stands for, as a shell reports it:
+ * 127 when the child could not be launched (`error`), 128 + the
  * signal's number when a signal killed it (128 for a name this platform does
  * not know), else its `status`. A result with none of the three (a test fake)
  * is 0. Every caller that turns a child's result into bl's exit status or an
@@ -451,7 +450,7 @@ export function reportExit(cmd, result) {
 }
 
 /**
- * Return `r`, unless an interrupt ended the child: then print the D2 line and
+ * Return `r`, unless an interrupt ended the child: then print the interrupt line and
  * raise the interrupt, or keep it inside a `raiseAfter` and return `r`. While
  * `bl` exits (`exiting`), print the line and return `r`.
  * `codes` reads exit 130 and 143 (`EXIT_CODES`) as SIGINT and SIGTERM.
@@ -488,8 +487,8 @@ function spawnArgv(command, args, opts) {
 
 /**
  * Start a child through `spawn(rest, keep)`, recorded in the command history
- * as `opts.recordArgv`, else `argv`, unless `opts.record` is `false`
- * (F-175 D3). `rest` is `opts` without `record` and `recordArgv`; `keep` is
+ * as `opts.recordArgv`, else `argv`, unless `opts.record` is `false`.
+ * `rest` is `opts` without `record` and `recordArgv`; `keep` is
  * the base path of the output files that `recorded` gives, or `undefined`.
  * @template R
  * @param {readonly string[]} argv

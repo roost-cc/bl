@@ -1,5 +1,5 @@
 /**
- * stderr.js — the progress and warning lines of `lib/` (F-135 D4).
+ * stderr.js — the progress and warning lines of `lib/`.
  *
  * Copied from `info` and `warn` in `src/config.js`. `bl` follows the standard
  * Unix split, its stream policy:
@@ -44,7 +44,7 @@ export const warn = (...a) => process.stderr.write('warning: ' + a.map((x) => St
 
 /**
  * `warn`, for a warning about an action that already happened, such as a
- * commit that moved `main` (F-221): a line that cannot be written is lost,
+ * commit that moved `main`: a line that cannot be written is lost,
  * and the caller's result stands.
  *
  * @param {...unknown} a  as `warn` takes them

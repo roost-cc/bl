@@ -1,10 +1,10 @@
 /**
  * follow.js — the file tail of a JSON Lines file that another process
- * appends to, carried from `src/agents/follow.js` (S-1272; F-154 D6). The
+ * appends to, carried from `src/agents/follow.js`. The
  * `codex` adapter follows the event stream that bl writes for a headless
  * session, and each adapter's `follow` a session's transcript or stream for
- * `watch` (F-157 D5). `followLines` follows a text file through the same
- * reader, for the output files of a recorded command (F-225 D6).
+ * `watch`. `followLines` follows a text file through the same
+ * reader, for the output files of a recorded command.
  */
 
 import { closeSync, openSync, readSync, statSync } from 'fs';
@@ -31,7 +31,7 @@ function pause(ms, signal) {
 
 /**
  * The bytes of `path` from `offset` to its end; null when the file does not exist, also when
- * it is deleted between the stat and the open (a history sweep, F-225 D13).
+ * it is deleted between the stat and the open (a history sweep).
  */
 function readFrom(path, offset) {
   let size;
@@ -104,8 +104,7 @@ function lineTail(path, { from = 0 } = {}) {
  * line too, as `readHistory` counts it. It reads
  * through `lineTail`: a line not yet ended waits for its end, and `read()`
  * gives null while the file does not exist. `followJsonl` reads through it,
- * and `bl watch` reads the command history through it, at its own poll
- * (F-225 D11).
+ * and `bl watch` reads the command history through it, at its own poll.
  * @param {string} path
  * @param {{ from?: number }} [opts]
  * @returns {{ read: () => { records: unknown[], skipped: number } | null }}
@@ -171,7 +170,7 @@ export async function* followJsonl(
 }
 
 /**
- * Follow the text file `path` as it grows, from its start (F-225 D6): each
+ * Follow the text file `path` as it grows, from its start: each
  * complete line is given as it is written, without its newline. The first read
  * of a file that already exists yields only its last `last` lines. A file that
  * does not exist yet is waited for, and everything in it is new; a file that
@@ -213,7 +212,7 @@ async function* reads(read, signal, intervalMs) {
 
 /**
  * A follow with nothing to read: it ends at once. An adapter's `follow` gives
- * it for a session it cannot read (F-157 D5).
+ * it for a session it cannot read.
  * @returns {AsyncGenerator<never>}
  */
 export async function* noEvents() {}
@@ -221,9 +220,9 @@ export async function* noEvents() {}
 /**
  * `text` on one line: every run of whitespace (newlines included) is one
  * space, and the ends are trimmed. Each adapter's `follow` gives its `text`
- * and `summary` through it (F-157 D5). The result kinds and `bl defer` pass
+ * and `summary` through it. The result kinds and `bl defer` pass
  * through it each outside text (an agent's or a finding's) that they write
- * into a bullet, a title or a `change.md` line, so it stays one line (F-142).
+ * into a bullet, a title or a `change.md` line, so it stays one line.
  * @param {unknown} text
  */
 export function oneLine(text) {

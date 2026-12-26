@@ -2,7 +2,7 @@
  * credential-helper.js — find a `gh auth git-credential` helper in git's
  * config, and the advisory to print before `gh` is removed.
  *
- * Carried from `src/credential-helper.js` (F-135 D4), unchanged.
+ * Carried from `src/credential-helper.js`, unchanged.
  */
 
 import { git } from './child.js';

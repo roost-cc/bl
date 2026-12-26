@@ -1,6 +1,6 @@
 /**
  * main-sync.js — bring a repo's local `main` up to date with `origin/main`
- * under a per-repo lock (S-865).
+ * under a per-repo lock.
  *
  * Several `bl` processes may sync the same checkout at once: `bl run` with
  * several targets starts one child per target, and two stories on one primary
@@ -17,7 +17,7 @@
  * `{ ok: false }`; a failed fetch (offline, auth) is a loud warning naming the
  * local `main` commit that is used instead; no `origin` remote is a note.
  *
- * Carried from `src/main-sync.js` (F-135 D4): every line it writes goes
+ * Carried from `src/main-sync.js`: every line it writes goes
  * through `info` from `stderr.js`, where the original used `console.error`
  * for its warnings and errors.
  */
@@ -71,7 +71,7 @@ const LOCK_TIMEOUT_MS = 120_000;
  */
 
 // SIGINT or SIGTERM that ends one of these git children ends `bl`
-// (`child.js`, F-114 D2): it is not a failed fetch to go on from. A raise
+// (`child.js`): it is not a failed fetch to go on from. A raise
 // inside `withMainSyncLock` ends this process, and the kernel frees its lock.
 
 /** The lock file for `repoPath`, in its git common dir. */
@@ -86,10 +86,10 @@ export function mainSyncLockPath(repoPath) {
 /**
  * Throw unless this process holds `repoPath`'s main sync lock (`assertHeld`).
  * Every bl git call that changes the backlog's index, working tree or local
- * `main` in a pull makes this check first (F-126 D1): `store/sync.js`
+ * `main` in a pull makes this check first: `store/sync.js`
  * `pullLocked`, under `pullBacklog` and the retry of `pushBacklog`. The
- * network calls of the pull and the push hold no main sync lock (F-227 L2,
- * A1), and change other refs: the fetch of `pullBacklog` moves
+ * network calls of the pull and the push hold no main sync lock,
+ * and change other refs: the fetch of `pullBacklog` moves
  * `refs/remotes/origin/main` and adds the tags that follow the fetched
  * commits, and a push moves `refs/remotes/origin/main`. Git's own ref locks
  * keep those refs right.
@@ -159,15 +159,15 @@ export async function syncMain(repoPath, opts = {}) {
  * not run and the result is `{ state: "lock-timeout", holder, lockPath }`.
  * `bl`'s backlog pull (`store/sync.js` `pullBacklog`) takes it too for its
  * rebase, so the rebase of a pull never interleaves with a `syncMain` of the
- * same checkout. The fetch of a pull holds no lock (F-227 L2), so it can
+ * same checkout. The fetch of a pull holds no lock, so it can
  * meet the fetch of a `syncMain`: git's own ref lock keeps
  * `refs/remotes/origin/main` right, and the fetch that loses fails.
  *
- * The wait goes through `awaitLock` (`lock-wait.js`, F-105 W1): the first try
+ * The wait goes through `awaitLock` (`lock-wait.js`): the first try
  * that finds a live holder says so once on stderr, and Ctrl+C during the wait
- * ends `bl` at once. `fn` stays synchronous (F-105 W4): every caller runs
- * git in it. The lock is a kernel lock (`kernel-lock.js`, F-104): a killed
- * holder leaves none, release closes the descriptor, and the file stays (D3).
+ * ends `bl` at once. `fn` stays synchronous: every caller runs
+ * git in it. The lock is a kernel lock (`kernel-lock.js`): a killed
+ * holder leaves none, release closes the descriptor, and the file stays.
  * It is not re-entrant (`tryLockOnce`): two callers in one process take turns
  * as two processes do, and the second says that it waits.
  *
