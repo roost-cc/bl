@@ -1,26 +1,25 @@
 /**
- * history.js — the history reader (F-151 D1, D2; history.md, "One history
- * reader", "Per-status timing").
+ * history.js — the history reader.
  *
  * - `itemLogs(ctx, items)` gives each item's log, through `readJsonl`.
  * - `itemCommands(ctx, items)` gives each item's command end lines of the
- *   command history (F-175 D6), through `commandLines` and `readHistory`,
- *   which skips a line that is not JSON (D-806) and checks each other line.
- *   The records with a `kind` (F-225 D9) are left out, so
+ *   command history, through `commandLines` and `readHistory`,
+ *   which skips a line that is not JSON and checks each other line.
+ *   The records with a `kind` are left out, so
  *   `bl history --commands` gives what it gave before they existed.
  * - `itemHistory(ctx, items)` gives each item's commits, oldest first, with
- *   their trailers and the status in each commit's `state.json` (Decision
- *   A1), and its log from the same backlog state. The commit cache
+ *   their trailers and the status in each commit's `state.json`, and its log
+ *   from the same backlog state. The commit cache
  *   (`commit-cache.js`) keeps the commits between runs, so `git log` lists
- *   only the commits that the cache does not hold, with no path (S-2110), and
+ *   only the commits that the cache does not hold, with no path, and
  *   one `git cat-file --batch` reads the `state.json` of each listed commit
  *   and each item's log. A legacy commit (one from before
- *   the trailers, D-618) has no trailer fields, and a commit whose tree holds
+ *   the trailers) has no trailer fields, and a commit whose tree holds
  *   no `state.json` for the item has no `status`. A `state.json` that a
  *   commit holds must have a `status` by the state schema (`COMMITTED_STATE`).
  * - `statusTimeline(log, commits)` merges the statuses of the log's state
  *   entries and of the commits in time order. The log holds no status change
- *   inside a flow (D-616); the commits do, so such a status is in it.
+ *   inside a flow; the commits do, so such a status is in it.
  *
  * The store never renames an item directory, so an item's commits are the
  * commits that change a file under its one directory (`Item.path`).
@@ -59,7 +58,7 @@ import { atOf } from './write.js';
  * The schema of a `state.json` in a commit: an object with a `status` as the
  * state schema defines it. Its other fields are not checked: an older commit
  * may hold them in an older shape. The commit cache keeps what this gives, so
- * a change here MUST raise `VERSION` in `commit-cache.js` (F-229, Decision 13).
+ * a change here MUST raise `VERSION` in `commit-cache.js`.
  */
 export const COMMITTED_STATE = Object.freeze({
   type: 'object',
@@ -68,9 +67,9 @@ export const COMMITTED_STATE = Object.freeze({
 });
 
 /**
- * Each trailer field of a commit entry, its trailer key (history.md, "Commit trailers"), and
+ * Each trailer field of a commit entry, its trailer key, and
  * `list` for a field that holds each value of the trailer. The commit cache keeps what this gives,
- * so a change here MUST raise `VERSION` in `commit-cache.js` (F-229, Decision 13).
+ * so a change here MUST raise `VERSION` in `commit-cache.js`.
  */
 const TRAILERS = Object.freeze([
   { field: 'items', key: TRAILER.item, list: true },
@@ -125,7 +124,7 @@ const FORMAT = `--format=%x00${FIELDS.join('%x00')}`;
 
 /**
  * The options of every `git log` of the history reader that fix how it prints a commit, whatever
- * the settings of the person who runs it (F-229 Decision 16): the subject in UTF-8, whatever
+ * the settings of the person who runs it: the subject in UTF-8, whatever
  * `i18n.logOutputEncoding` says; no signature (`log.showSignature`) or color (`color.ui`) in the
  * output; the files of a root commit (`log.showRoot`); and every path from the backlog's root
  * (`diff.relative`).
@@ -134,7 +133,7 @@ const LOG_OPTIONS = ['--encoding=UTF-8', '--no-show-signature', '--no-color', '-
 
 /**
  * The settings of every `git log` of the history reader that fix how it reads a trailer, each set
- * to git's own default (F-229 Decision 16), so that the same commit gives the same trailers with
+ * to git's own default, so that the same commit gives the same trailers with
  * every setting: `trailer.separators`; the comment character, whose lines are no trailers
  * (`core.commentChar`, which git reads after `core.commentString`); and the key of each trailer
  * that the reader reads, which `trailer.<key>.key` would rename. They go in the child's
@@ -171,8 +170,8 @@ export const itemLogs = (ctx, items) => new Map(items.map((item) => [item.id, re
 /**
  * Every line of the command history of `backlogDir`: the day files in date
  * order (`historyFiles`), each file's lines in file order. A line that is
- * not JSON, such as a torn append and the line that joined it, is left out
- * (D-806): for each day file with such lines, one line on stderr names the
+ * not JSON, such as a torn append and the line that joined it, is left out:
+ * for each day file with such lines, one line on stderr names the
  * file and the count. Each other line is checked against
  * `schemas/history-line.schema.json`: by its `kind`, or as a command's end
  * line when it has none. A line that fails the check is an error that names
@@ -195,7 +194,7 @@ export function readHistory(backlogDir) {
 
 /**
  * Say on stderr that a reader of the command history left out `skipped` lines
- * of the day file `path` because they are `why`: by default not JSON (D-806).
+ * of the day file `path` because they are `why`: by default not JSON.
  * Zero says nothing. `readHistory` and `bl watch` say it the same way, and
  * `bl watch` also says it for lines that fail the schema (`historyLineFaults`).
  * @param {string} path
@@ -228,7 +227,7 @@ export const commandLines = (backlogDir) =>
   /** @type {HistoryLine[]} */ (readHistory(backlogDir).filter((line) => !('kind' in line)));
 
 /**
- * Each item's lines of the command history (F-175 D6): the end lines of
+ * Each item's lines of the command history: the end lines of
  * `commandLines` whose `items` holds the item's id, sorted by `id` (start
  * order). Every item is a key, also one with no line.
  * @param {StoreContext} ctx
@@ -243,7 +242,7 @@ export function itemCommands(ctx, items) {
 /**
  * Each item's commits, oldest first, and its log, both from one backlog
  * state: the commit of a commit view (`commitView`), else the commit that
- * `HEAD` names now (F-151 D1). A commit that changes several of the items is
+ * `HEAD` names now. A commit that changes several of the items is
  * listed for each, with the status in each item's own `state.json`.
  *
  * The commits come from the commit cache (`commit-cache.js`) and from git:
@@ -257,7 +256,7 @@ export function itemCommands(ctx, items) {
  *    is in that commit's history (`git merge-base --is-ancestor`), one
  *    `git log` lists only the commits after it. When those commits hold a
  *    merge commit, a second `git log` lists every commit, and the cache is
- *    built again (F-229 Decision 14): after a merge, git's order of an item's
+ *    built again: after a merge, git's order of an item's
  *    commits can differ from the kept ones and the new ones put together, also
  *    within one second, where `statusTimeline` keeps that order. Else (an empty cache, a
  *    rewritten history, a cache that cannot be read or holds a damaged row of
@@ -275,7 +274,7 @@ export function itemCommands(ctx, items) {
  *    git lacks an object of an item directory whose `state.json` it did not
  *    give (`lacksObjects`): that file may be there, and a later read reads it.
  *
- * `git log` gets no path (S-2110): it lists each commit with the files that
+ * `git log` gets no path: it lists each commit with the files that
  * it changes, and `logCommits` keeps the commits of each item. git checks each
  * changed tree entry against each path that it is given, so with the items'
  * directories as paths its time grew with the square of their number.
@@ -302,7 +301,7 @@ export function itemCommands(ctx, items) {
 export function itemHistory(ctx, items) {
   /** @type {Map<string, { log: Entry[], commits: Commit[] }>} */
   const history = new Map(items.map((item) => [item.id, { log: [], commits: [] }]));
-  // The read of the cache checks its schema version also for no item: a higher one fails it (Decision 9).
+  // The read of the cache checks its schema version also for no item: a higher one fails it.
   const cached = readCache(
     ctx,
     items.map(({ path }) => path),
@@ -311,7 +310,7 @@ export function itemHistory(ctx, items) {
   if (items.length === 0) return history;
   const head = ctx.commit ?? headOf(ctx.backlogDir);
   // A history that can change with no new HEAD takes nothing from the cache and writes nothing to
-  // it (Decision 15).
+  // it.
   const cache = cached !== null && !historyMayChange(ctx) ? cached : null;
   const was = cache?.kept ?? null;
   // A damaged row gives no commits: the cache is built again.
@@ -319,7 +318,7 @@ export function itemHistory(ctx, items) {
   const kept = held !== null && was !== null && (was === head || isAncestor(ctx, was, head)) ? was : null;
   const logged = kept === head ? null : logCommits(ctx, kept === null ? head : `${kept}..${head}`);
   // After a merge commit, git's order of an item's commits can differ from the order of the kept
-  // commits and the listed ones, also within one second: the run reads every commit (Decision 14).
+  // commits and the listed ones, also within one second: the run reads every commit.
   const base = logged?.merged ? null : kept;
   const fresh = logged === null ? [] : base === kept ? logged.fresh : logCommits(ctx, head).fresh;
   const pairs = fresh.flatMap(({ commit, owners: found }) => found.map((owner) => ({ commit, owner })));
@@ -362,7 +361,7 @@ export function itemHistory(ctx, items) {
 
 /**
  * Whether git may later show another history of a commit with the same id, so that the commit
- * cache cannot stand for it (Decision 15), by one `git rev-parse`: a shallow clone, which
+ * cache cannot stand for it, by one `git rev-parse`: a shallow clone, which
  * `git fetch --unshallow` deepens; a replace ref (`git replace`) or a grafts file
  * (`info/grafts`), which give a commit other parents while it exists, and its own when it goes.
  * @param {StoreContext} ctx
@@ -450,7 +449,7 @@ function logCommits(ctx, range) {
 }
 
 /**
- * An item's status timeline (F-151 D2): the state entries of its log that
+ * An item's status timeline: the state entries of its log that
  * have a `status`, and its commits that have one, in time order, each as
  * `{ at, status }`. An entry whose status is the same as the one before it is
  * dropped; every other status stays, also within one second.

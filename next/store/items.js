@@ -1,5 +1,5 @@
 /**
- * items.js — find, list and number item directories (F-137 D1, D3).
+ * items.js — find, list and number item directories.
  *
  * An item of a type lives in `<dir>/<directory name>`, `dir` the key of the
  * type's item definition (`config/items/<type>.yaml`), relative to the
@@ -9,7 +9,7 @@
  * directories for one id are an error that names both. `idPrefixes` and
  * `backlogText` (one backlog file) are the reads that the store's other
  * modules share; `prefixFaults` is the start check of `id_prefixes`. An
- * item's branch is its directory name, lowercased (`branchOf`, F-143 D2).
+ * item's branch is its directory name, lowercased (`branchOf`).
  */
 
 import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync } from 'fs';
@@ -28,21 +28,21 @@ import { IdError, parseId, printedId } from './ids.js';
  *   commit?: string, committed?: (path: string) => string|null,
  *   parses?: import('./parse-cache.js').Parses }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
- *   sections that its flow's `run_task_list` nodes name (F-144 Decision A1, `taskListSections`);
- *   `staged`, in a staged view only (`stagedView`, F-182): backlog path → the text that a box's
+ *   sections that its flow's `run_task_list` nodes name (`taskListSections`);
+ *   `staged`, in a staged view only (`stagedView`): backlog path → the text that a box's
  *   commit will give it, which `backlogText` reads in place of the file, and `base`, the file's
  *   text when the view read it (`checkStagedView`);
- *   `listings`, in a listing view only (`listingView` in `graphs.js`, S-2108): type → a function
+ *   `listings`, in a listing view only (`listingView` in `graphs.js`): type → a function
  *   that gives the read of the type's `dir`, as the view made it (`dirListing`), or throws the
  *   error of that read (`dirListings`); and `graphTexts`, in a
  *   listing view only: the path of each graph file → a function that gives its text when the view
  *   was made, null for no file, or throws the error of that read; every graph read of the view
  *   calls it (`graphFileText`);
- *   `commit` and `committed`, in a commit view only (`commitView` in `commit-view.js`, S-2110):
+ *   `commit` and `committed`, in a commit view only (`commitView` in `commit-view.js`):
  *   the commit that the view reads, and a function that gives the text of a file of that commit
  *   by backlog path, or null for none, which `backlogText` reads in place of the files on disk;
  *   `parses`, in a listing view and in the context of shell completion only: the parse cache of the
- *   view (`parse-cache.js`, S-2172), from which `parsedDocument` takes the parse of an item document
+ *   view (`parse-cache.js`), from which `parsedDocument` takes the parse of an item document
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
  * @typedef {{ items: Item[], twice: Array<{ item: Item, message: string }> }} DirListing
@@ -61,7 +61,7 @@ export function idPrefixes(ctx) {
 }
 
 /**
- * The start faults of `id_prefixes` (items.md, D-601), each at the path of its key: a key that
+ * The start faults of `id_prefixes`, each at the path of its key: a key that
  * equals an earlier key when case is ignored, which names both keys, and the first key of a type
  * that has no item definition (`config/items/<type>.yaml`). An id is read with its case ignored,
  * so such keys would read one id two ways; and every read of an item needs its definition.
@@ -106,7 +106,7 @@ export const itemTypes = (ctx) => [...new Set(Object.values(idPrefixes(ctx)))];
 
 /**
  * `type`, checked to be an item type (`itemTypes`). Any other text is an
- * error that lists the item types (F-150 D1, D7).
+ * error that lists the item types.
  *
  * @param {StoreContext} ctx
  * @param {string} type
@@ -161,7 +161,7 @@ export const attributesOf = (ctx, type) => itemDefinition(ctx, type).attributes 
 export const sectionsOf = (ctx, type) => itemDefinition(ctx, type).sections ?? [];
 
 /**
- * A type's statuses, from its item definition (F-191 D1; D-767): `initial`,
+ * A type's statuses, from its item definition: `initial`,
  * the `open` and the `closed` list, and `all`, the `open` statuses then the
  * `closed` ones. It is the one reader of a type's statuses.
  *
@@ -232,7 +232,7 @@ function itemsOf(ctx, type) {
  * and `twice`, each one whose id an earlier one has (`duplicateDirs`). So
  * the directories of one read are searched for two of one id once: a lookup
  * throws the first (`itemsOf`), and `bl-validate` reports each one
- * (`listing` in `validate.js`, F-145). A `dir` that does not exist yet
+ * (`listing` in `validate.js`). A `dir` that does not exist yet
  * holds none. A listing view keeps the read of each type (`dirListings`), so
  * a lookup and a validation pass on one view share it.
  *
@@ -371,8 +371,8 @@ export function itemDirsOf(ctx) {
  * its type's `dir` takes for an item (`dirListing`): the `dir` is inside
  * the backlog (`typeDir`) and can be read, and the path is a directory, not a
  * link, a file or nothing. For a caller that keeps an `Item` of `listItems`
- * and acts on it without a new read of the `dir` (the sweep of `bl gc`,
- * S-2109). It does not look for a second directory of the item's id.
+ * and acts on it without a new read of the `dir` (the sweep of `bl gc`). It
+ * does not look for a second directory of the item's id.
  *
  * @param {StoreContext} ctx
  * @param {Item} item
@@ -415,7 +415,7 @@ function idOfName(
 /**
  * The id that `text` gives, in any form `parseId` reads: the form check of an
  * id. It reads `id_prefixes` of the configuration and no directory, so a
- * caller can run it before it makes a listing view (S-2108). A text that is
+ * caller can run it before it makes a listing view. A text that is
  * no id is an `IdError` that names it.
  *
  * @param {StoreContext} ctx
@@ -453,7 +453,7 @@ export function existingItem(ctx, text) {
 }
 
 /**
- * The item's branch: its directory name, lowercased (F-143 Decision A2). Its
+ * The item's branch: its directory name, lowercased. Its
  * unit directory and the worktree of each of its repos are named by it.
  *
  * @param {Item} item

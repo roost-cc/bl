@@ -1,4 +1,4 @@
-// The file rules that every cache takes from `cache-file.js` (F-229, S-2172), tested on each cache.
+// The file rules that every cache takes from `cache-file.js`, tested on each cache.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';

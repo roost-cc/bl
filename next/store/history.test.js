@@ -1,4 +1,4 @@
-// The history reader (F-151 D1, D2): item logs, commits with their trailers and status, and the
+// The history reader: item logs, commits with their trailers and status, and the
 // status timeline, over a backlog repo that store writes and plain git commits build.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -315,7 +315,7 @@ const RUN = '2026-11-13T00:00:00.000Z-7-00';
 const AT = '2026-11-13T00:00:01.000Z';
 const IN_BOX = { run: RUN, item: 'S-1', box: 'merge_unit/merge' };
 
-/** A good record of each kind of F-225 D9, and a bad one with the rule and path of its first fault. */
+/** A good record of each `kind` of the command history, and a bad one with the rule and path of its first fault. */
 const KINDS = [
   [{ kind: 'run_start', at: AT, run: RUN, item: 'S-1' }, { item: undefined }, 'required', ''],
   [{ kind: 'box_start', at: AT, ...IN_BOX }, { box: '' }, 'minLength', '/box'],
@@ -430,7 +430,7 @@ test('a commit with Bl-Item, Bl-Flow and Bl-Step gives items, flow and step; a p
   );
 });
 
-test("the git settings of the repository do not change a commit's subject or trailers, from the commit cache or from git (F-229 Decision 16)", async (t) => {
+test("the git settings of the repository do not change a commit's subject or trailers, from the commit cache or from git", async (t) => {
   // Each setting changes what a plain `git log` prints for a subject or a trailer.
   const settings = {
     'trailer.separators': '',
@@ -491,7 +491,7 @@ test('a legacy commit from before state.json gives no status; the later commits 
   );
 });
 
-test('a state.json whose object the repository lacks for a while: the commit cache keeps nothing of it, and the read with the object back gives its status; a commit view fails on such an object (R2-4)', async (t) => {
+test('a state.json whose object the repository lacks for a while: the commit cache keeps nothing of it, and the read with the object back gives its status; a commit view fails on such an object', async (t) => {
   const ctx = engineBacklog();
   await draftStory(ctx, '2026-03-01T00:00:00Z');
   await at('2026-03-02T00:00:00Z', () =>
@@ -533,7 +533,7 @@ test('a state.json whose object the repository lacks for a while: the commit cac
   assert.equal(keptIn(ctx), headOf(ctx.backlogDir));
 });
 
-test('a commit view fails at the first read of a text when the repository lacks an object of its commit (R2-4)', async () => {
+test('a commit view fails at the first read of a text when the repository lacks an object of its commit', async () => {
   const ctx = engineBacklog();
   await draftStory(ctx, '2026-03-01T00:00:00Z');
   const [s1] = items(ctx, ['S-1']);
@@ -754,7 +754,7 @@ test('two directories for T-1 leave a read of S-1 as it was, on disk and in a co
   }
 });
 
-test('an item that a commit deletes and a revert restores at its path gets the same commits from the commit cache as after its removal, whatever the cache held before the deletion (F-229, Decision 15)', async (t) => {
+test('an item that a commit deletes and a revert restores at its path gets the same commits from the commit cache as after its removal, whatever the cache held before the deletion', async (t) => {
   for (const before of ['no cache', 'a cache filled before the deletion']) {
     const ctx = engineBacklog();
     await createItems(ctx, [
@@ -779,7 +779,7 @@ test('an item that a commit deletes and a revert restores at its path gets the s
   }
 });
 
-test('a type directory inside an item directory of another type: a commit of a file under both is a commit of each item, from git and from the commit cache (S-2110 criterion 2)', async (t) => {
+test('a type directory inside an item directory of another type: a commit of a file under both is a commit of each item, from git and from the commit cache', async (t) => {
   for (const dir of ['stories/S1-story-1/tasks', 'stories/S1-story-1', 'stories', 'sub/tasks']) {
     const ctx = engineBacklog({}, undefined, undefined, {
       'config/items/task.yaml':
@@ -806,7 +806,7 @@ test('a type directory inside an item directory of another type: a commit of a f
   }
 });
 
-test('a shallow clone that gains its earlier commits with no new HEAD gets the same commits as after the removal of the commit cache (F-229, Decision 15)', async (t) => {
+test('a shallow clone that gains its earlier commits with no new HEAD gets the same commits as after the removal of the commit cache', async (t) => {
   const origin = engineBacklog();
   await draftStory(origin, '2026-03-01T00:00:00Z');
   await at('2026-03-02T00:00:00Z', () =>
@@ -827,7 +827,7 @@ test('a shallow clone that gains its earlier commits with no new HEAD gets the s
   assert.deepEqual(read(), after);
 });
 
-test('a replace ref or a grafts file that gives HEAD no parent, made or removed with no new HEAD: each read gets the commits that git shows, as after the removal of the commit cache (F-229, Decision 15)', async (t) => {
+test('a replace ref or a grafts file that gives HEAD no parent, made or removed with no new HEAD: each read gets the commits that git shows, as after the removal of the commit cache', async (t) => {
   const graft = {
     'a replace ref': {
       add: (/** @type {any} */ ctx) => git(ctx.backlogDir, 'replace', '--graft', 'HEAD'),
@@ -934,7 +934,7 @@ test('itemCommits of no items runs no git and gives an empty map', (t) => {
   assert.deepEqual(itemCommits(t, ctx, []), new Map());
 });
 
-test('itemHistory gives git log no path, and lists a commit that moves a file out of an item directory for that item (S-2110); a read of three items after a read of one runs no git log', async (t) => {
+test('itemHistory gives git log no path, and lists a commit that moves a file out of an item directory for that item; a read of three items after a read of one runs no git log', async (t) => {
   const ctx = engineBacklog();
   await createItems(ctx, [
     { type: 'story', state: { status: 'draft', run: 'idle' } },
@@ -1117,7 +1117,7 @@ test('a commit cache of a higher schema version fails the read: the error names 
   assert.deepEqual(readFileSync(cacheFile(ctx)), bytes);
 });
 
-test('an error of SQLite at the rollback or the close after the error of a higher schema version: the read and the write fail with the error of the version, and the file stays as it is (Decision 9)', async (t) => {
+test('an error of SQLite at the rollback or the close after the error of a higher schema version: the read and the write fail with the error of the version, and the file stays as it is', async (t) => {
   for (const at of ['ROLLBACK', 'close']) {
     // SQLite's IOERR, and CORRUPT, which `withCache` takes for a file to remove.
     for (const errcode of [10, 11]) {
@@ -1154,7 +1154,7 @@ test('an error of SQLite at the rollback or the close after the error of a highe
   }
 });
 
-test('a write that read another kept commit leaves the cache, its schema version and its rows as they are, also when the cache is now of a lower version (S-2171 criterion 9)', async () => {
+test('a write that read another kept commit leaves the cache, its schema version and its rows as they are, also when the cache is now of a lower version', async () => {
   for (const version of [VERSION, VERSION - 1]) {
     const ctx = await threeItems();
     const read = headOf(ctx.backlogDir);
@@ -1189,7 +1189,7 @@ test('a commit cache of a lower schema version is emptied and built again with t
 
 test('a commit cache of a lower schema version with the rows of version 1, or with a table of AUTOINCREMENT, is built again with this schema, and the next read takes the commits from it', async (t) => {
   const schemas = {
-    // The schema of version 1 (S-2171), filled: item_commits references commits.
+    // The schema of version 1, filled: item_commits references commits.
     'version 1':
       'CREATE TABLE kept (sha TEXT NOT NULL);' +
       'CREATE TABLE commits (seq INTEGER PRIMARY KEY, entry TEXT NOT NULL);' +

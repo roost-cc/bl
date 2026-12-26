@@ -1,7 +1,7 @@
 /**
  * commit-cache.js — the commit cache: a copy of what git says about each
  * item's commits, kept between runs so that the history reader (`history.js`)
- * reads only the commits that are new (F-229, Decisions 4 to 9, 12 and 13).
+ * reads only the commits that are new.
  *
  * Git is the source of truth. The cache holds nothing that git does not say,
  * so a cache that cannot be used is discarded and built again from git, and
@@ -47,8 +47,8 @@ export const CACHE_FILE = join('.bl', 'commits.sqlite');
  * The version of everything that the cache holds: `SCHEMA`, the fields of a
  * commit entry (`COMMIT_ENTRY` and `TRAILERS` in `history.js`), how git prints
  * them (`LOG_OPTIONS` and `LOG_SETTINGS` there) and how a status is
- * read (`COMMITTED_STATE` there). A change of any of them MUST raise it
- * (F-229, Decision 13): the rows that an older bl wrote are then discarded.
+ * read (`COMMITTED_STATE` there). A change of any of them MUST raise it:
+ * the rows that an older bl wrote are then discarded.
  */
 export const VERSION = 5;
 

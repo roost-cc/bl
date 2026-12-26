@@ -1,4 +1,4 @@
-// A work unit's findings.json (F-142 Decision A1, D1): its check and its read.
+// A work unit's findings.json: its check and its read.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'fs';

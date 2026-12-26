@@ -1,5 +1,5 @@
 /**
- * Unit tests for the item document parse and check (F-137 D4).
+ * Unit tests for the item document parse and check.
  */
 
 import assert from 'node:assert/strict';

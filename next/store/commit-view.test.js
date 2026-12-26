@@ -1,4 +1,4 @@
-// The commit view (S-2110): every read of the backlog from the commit that `HEAD` names when the view
+// The commit view: every read of the backlog from the commit that `HEAD` names when the view
 // is made, with the backlog lock held only while `git rev-parse` reads it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -110,7 +110,7 @@ test('a type directory that is a link out of the backlog on disk, not committed,
   }
 });
 
-test('a commit view fails as a read on disk does for a committed file where a directory is read, and a committed directory where a file is read (S-2110 criteria 4 and 9)', async () => {
+test('a commit view fails as a read on disk does for a committed file where a directory is read, and a committed directory where a file is read', async () => {
   // Each case commits its layout, so the disk and the commit hold the same files.
   const cases = [
     { name: 'a file at the dir of a type', config: 'tasks', file: 'tasks', read: listItems },

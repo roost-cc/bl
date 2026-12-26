@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "log-entry.schema.json",
   "title": "One line of an item's log.jsonl",
-  "description": "A log entry: one of the seven events of history.md, \"Log entry shapes\" (D-617; `reset`, F-139 Decision A3; `signature`, F-155 D2), with its fields; `event` selects the shape (F-137 D8). Whether each id in `items` names an existing item is the store's check (history.md, \"References in the log\"), not the schema's.",
+  "description": "A log entry: one event, with its fields; `event` selects the shape. Whether each id in `items` names an existing item is the store's check, not the schema's.",
   "type": "object",
   "required": ["event"],
   "properties": {
@@ -63,7 +63,7 @@
     "Items": {
       "type": "object",
       "additionalProperties": { "type": "string", "minLength": 1 },
-      "description": "Related items: a role to an id, for example `{ \"found_by\": \"S-1112\" }` (history.md, \"References in the log\")."
+      "description": "Related items: a role to an id, for example `{ \"found_by\": \"S-1112\" }`."
     },
     "Created": {
       "type": "object",
@@ -117,7 +117,7 @@
         "outcome": {
           "type": "string",
           "minLength": 1,
-          "description": "The outcome of the last step that gave one; absent when an interactive session at a `wait` box ended with no outcome, or when no step of the invocation gave one, as when its first box ended with no outcome (S-2136)."
+          "description": "The outcome of the last step that gave one; absent when an interactive session at a `wait` box ended with no outcome, or when no step of the invocation gave one, as when its first box ended with no outcome."
         },
         "status": { "$ref": "#/$defs/Status", "description": "The status at the end." },
         "commits": {
@@ -147,7 +147,7 @@
         "path": {
           "type": "string",
           "pattern": "^(/.*)?$",
-          "description": "The JSON Pointer into `state.json` that `bl force` set (D-613)."
+          "description": "The JSON Pointer into `state.json` that `bl force` set."
         },
         "from": { "description": "The value before; absent when the path did not exist." },
         "to": { "description": "The value after; `null` when the force deleted it." },
@@ -202,7 +202,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["at", "event", "section", "principal", "sha256", "sig"],
-      "description": "A signature of one section's text by `bl sign` (flows.md, \"Signatures\", D-14; F-155 D2). It has no `by`: `principal` names who signed. It is not a state event (history.md, \"Reading the log\").",
+      "description": "A signature of one section's text by `bl sign`. It has no `by`: `principal` names who signed. It is not a state event.",
       "properties": {
         "at": { "$ref": "#/$defs/At" },
         "event": { "const": "signature" },
@@ -210,12 +210,12 @@
         "principal": {
           "type": "string",
           "minLength": 1,
-          "description": "A principal of a line of the key in `config/allowed_signers`: of the first line, or the one that `--principal` names (F-155 Decision A5)."
+          "description": "A principal of a line of the key in `config/allowed_signers`: of the first line, or the one that `--principal` names."
         },
         "sha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
-          "description": "The SHA-256 of the section's signed text, in lowercase hex (D-16)."
+          "description": "The SHA-256 of the section's signed text, in lowercase hex."
         },
         "sig": {
           "type": "string",

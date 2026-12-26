@@ -1,5 +1,5 @@
 /**
- * Unit tests for the task list reader (F-144 D1).
+ * Unit tests for the task list reader.
  */
 
 import assert from 'node:assert/strict';

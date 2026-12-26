@@ -1,5 +1,5 @@
 /**
- * write.js — the store write, the one way to change backlog files (F-137 D6).
+ * write.js — the store write, the one way to change backlog files.
  *
  * `storeWrite(ctx, { message, trailers }, fn)` takes the backlog lock and
  * calls `fn(w)`. The operations of `w` stage changes in memory, and a later
@@ -11,8 +11,8 @@
  * every written file back, removes each directory it made, and throws. So a
  * store write either commits all of its changes or changes nothing. After it
  * releases the backlog lock, it starts the detached push of its commit
- * (`sync.js` `startPush`, F-227 L3) and returns without waiting for it. Its commands run
- * outside any box (`outsideBox`, F-225 Decision A2): the command history
+ * (`sync.js` `startPush`) and returns without waiting for it. Its commands run
+ * outside any box (`outsideBox`): the command history
  * records them as `bl`'s own bookkeeping, also when a step causes them.
  *
  * `w.create` makes a new item: its directory, `index.md` with the type's
@@ -21,32 +21,32 @@
  * write see the new item.
  *
  * `w.findings(unit, edit)` replaces a work unit's `findings.json`, and
- * `w.change(unit, block)` adds a block to the end of its `change.md`
- * (F-142 D1). Each step that adds or answers findings makes both in one write.
+ * `w.change(unit, block)` adds a block to the end of its `change.md`.
+ * Each step that adds or answers findings makes both in one write.
  *
- * `w.graph(name, edit)` changes the file of a graph (F-148 D4, `graphs.js`).
+ * `w.graph(name, edit)` changes the file of a graph (`graphs.js`).
  * A graph file is a backlog file of no item: its staged entry has `item: null`,
- * the item checks skip it, and the graph checks (`checkGraphs`, F-148 D5) run
+ * the item checks skip it, and the graph checks (`checkGraphs`) run
  * on it and on the entries of every item the write touched. A write that
  * changes a graph file also adds the missing graph lines to `.gitattributes`
  * (`gitattributes`), a backlog file of no item too, in the same commit, and
  * names the merge driver in the clone's git config before it commits
- * (`configureMergeDrivers`, F-148 D4).
+ * (`configureMergeDrivers`).
  *
- * `w.release(name, manifest)` writes the release manifest `releases/<name>.json`
- * (F-183, "`release`", D-491): a backlog file of no item, as a graph file is,
- * so no item check runs on it and the commit gets no `Bl-Item` trailer for it.
+ * `w.release(name, manifest)` writes the release manifest `releases/<name>.json`:
+ * a backlog file of no item, as a graph file is, so no item check runs on it
+ * and the commit gets no `Bl-Item` trailer for it.
  *
  * `stagedView(ctx, fn)` runs `fn` on the same writer, runs the same check,
  * and gives a store context whose reads see what `fn` staged, without a lock
- * or a write (F-182 D1). The flow runner reads a box's post-conditions and status
+ * or a write. The flow runner reads a box's post-conditions and status
  * gates through it.
  *
  * Only this module writes backlog files: `next/test/store-writes.test.js`
  * fails when another module of `next/` imports `lib/atomic-write.js`, except
  * `commands/merge-driver.js`, which replaces git's temporary file `%A`. The
- * backlog lock covers every store write, so it is the item's file lock of
- * items.md; today's covering-lock table is not carried.
+ * backlog lock covers every store write, so it also serves as the file lock
+ * of each item: no item has a lock of its own.
  */
 
 import { lstatSync, mkdirSync, rmdirSync, unlinkSync } from 'fs';
@@ -115,7 +115,7 @@ import { queues, running } from './write-queue.js';
  * @property {string} rule  the rule it breaks, for example `missing-section`
  *   or `task-list` in `index.md`, the schema keyword (`required`) or `json` in an item's
  *   JSON file, or in a graph file `schema` or a graph rule (`cycle`,
- *   `no-item`, `slot`, ...; F-148 D5)
+ *   `no-item`, `slot`, ...)
  * @property {string|null} [section]  in `index.md`, the section the rule names, or null
  * @property {string} [path]  in a JSON file, the JSON pointer of the failing value
  * @property {string} [message]  in a JSON file, a graph file or a task list, what is wrong
@@ -161,9 +161,9 @@ import { queues, running } from './write-queue.js';
  * @property {Record<string, unknown>} state  the new item's `state.json`
  * @property {Record<string, unknown>} [attributes]  its `attributes.json`; `{}` when not given
  * @property {string} by  who made it, for the `created` entry: `operator`, or the item whose agent session did
- * @property {string} [box]  the box of that session, for the `created` entry (S-2134)
+ * @property {string} [box]  the box of that session, for the `created` entry
  * @property {Record<string, string>} [items]  the `created` entry's related items,
- *   for example `{ found_by: 'S-1112' }` (D-617)
+ *   for example `{ found_by: 'S-1112' }`
  *
  * @typedef {{ item: Item|null, graph?: Graph, file: string, base: string|null, text: string }} Staged
  *   a file's new text, and `base`, its text on disk when the write first read
@@ -173,7 +173,7 @@ import { queues, running } from './write-queue.js';
 
 /**
  * A store write whose staged changes break a rule, or a `sync --commit` whose
- * items do (F-153 Decision A4); it lists each finding, one per line.
+ * items do; it lists each finding, one per line.
  */
 export class StoreCheckError extends Error {
   /**
@@ -188,7 +188,7 @@ export class StoreCheckError extends Error {
   }
 }
 
-/** The backlog directory of the release manifests (D-491). */
+/** The backlog directory of the release manifests. */
 const RELEASES = 'releases';
 
 /**
@@ -253,7 +253,7 @@ function writer(ctx, staged, created) {
     stagePath(`${item.path}/${file}`, { item, file }, (text) => edit(text, item));
   };
   /**
-   * Make a new item of `type` (D6): the next number of the type, after any
+   * Make a new item of `type`: the next number of the type, after any
    * that this write already created, and the first prefix that `id_prefixes`
    * gives the type. A title with a line break is an error: the document would
    * hold the rest of it as Markdown of its own. An empty title is a `no-title`
@@ -344,7 +344,7 @@ function appendBlock(text, block) {
 }
 
 /**
- * The files every item directory holds (D3): a missing one is a
+ * The files every item directory holds: a missing one is a
  * `missing-file` finding. `usage.jsonl` is there only after its first entry.
  */
 const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
@@ -354,19 +354,19 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  * leaves them (`read`): a `missing-file` finding for each of
  * `REQUIRED_FILES` that the item does not have; the document check of
  * `index.md`; one `task-list` finding for each fault of each task-list section
- * of the item's type (`ctx.taskLists`, F-144 D2) that the document has; the schema check of `state.json`, of `attributes.json` and of
- * `findings.json` (F-142 D1); a `status` finding when `state.json`'s `status`
- * is not one of the type's statuses (`statusesOf`, F-191 D3); a `repo` finding
+ * of the item's type (`ctx.taskLists`) that the document has; the schema check of `state.json`, of `attributes.json` and of
+ * `findings.json`; a `status` finding when `state.json`'s `status`
+ * is not one of the type's statuses (`statusesOf`); a `repo` finding
  * for each name in the `repos` attribute that `backlog.yaml` has no repo entry
- * for (F-143); the check of each line of `log.jsonl` and of `usage.jsonl`; and
+ * for; the check of each line of `log.jsonl` and of `usage.jsonl`; and
  * the status and log rule, when `state.json` and `log.jsonl` pass their
  * checks. The `items` ids of a `log.jsonl` line are checked (`exists`) only on
- * the lines that `base` does not hold (`addedLines`, D-623): a store write
+ * the lines that `base` does not hold (`addedLines`): a store write
  * passes the staged base, `sync --commit` the text at `HEAD`, at the item's
  * old directory when it was renamed, and `bl-validate` the files themselves,
- * so that no line is checked (D-625). A file that the item does not have gets
+ * so that no line is checked. A file that the item does not have gets
  * no other check. `sync --commit` checks the items it commits with it, their
- * files read from disk (F-153 Decision A4). A context with no `taskLists` is
+ * files read from disk. A context with no `taskLists` is
  * an error.
  *
  * @param {StoreContext} ctx
@@ -378,7 +378,7 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  */
 export function checkItem(ctx, item, read, base, exists) {
   if (typeof ctx.taskLists !== 'object' || ctx.taskLists === null) {
-    throw new Error('the store context has no taskLists, the task-list sections of each type (F-144 D2)');
+    throw new Error('the store context has no taskLists, the task-list sections of each type');
   }
   const definition = itemDefinition(ctx, item.type);
   const missing = REQUIRED_FILES.filter((file) => read(`${item.path}/${file}`) === null).map((file) => ({
@@ -397,7 +397,7 @@ export function checkItem(ctx, item, read, base, exists) {
           rule,
           section,
         }));
-  // The task-list sections of the type, from the flow set (F-144 Decision A1). A missing one is
+  // The task-list sections of the type, from the flow set. A missing one is
   // the document check's `missing-section` when it is required.
   const taskListFindings = (ctx.taskLists[item.type] ?? []).flatMap((name) => {
     const section = parsed?.sections.find((s) => s.name === name);
@@ -469,7 +469,7 @@ export function checkItem(ctx, item, read, base, exists) {
           : [{ file: ATTRIBUTES, path: `/repos/${index}`, rule: 'repo', message: `backlog.yaml has no repo ${name}` }],
     ),
   ]);
-  // A line that the base holds was checked when it was added (D-623).
+  // A line that the base holds was checked when it was added.
   const logPath = `${item.path}/${LOG}`;
   const logText = read(logPath);
   const added = logText === null ? new Set() : addedLines(base(logPath), logText);
@@ -537,7 +537,7 @@ function putBack(ctx, written, made) {
 }
 
 /**
- * Change backlog files in one store write, under the backlog lock (D6):
+ * Change backlog files in one store write, under the backlog lock:
  *
  * 1. call `fn(w)`, whose operations stage changes;
  * 2. check every item whose files changed, and the graph rules of every graph
@@ -548,19 +548,18 @@ function putBack(ctx, written, made) {
  *    file's mode;
  * 4. when a graph file changed, add the missing graph lines to
  *    `.gitattributes` with the other changed files, and name the merge
- *    driver in the clone's git config before the commit (F-148 D4);
+ *    driver in the clone's git config before the commit;
  * 5. commit exactly those paths in one commit: `message` (or, for a function,
  *    what it gives for `fn`'s result: a write that makes an item names the new
  *    id), then `trailers`,
  *    then one `Bl-Item: <id>` trailer for each item whose files changed and
- *    each graph key that changed (F-148 D4), once each, in id order. The
+ *    each graph key that changed, once each, in id order. The
  *    command history lines of its git children (`git add`, `git update-ref`
- *    and the others) name those ids in `items` (`recordingFor`, F-175
- *    Decision A1);
+ *    and the others) name those ids in `items` (`recordingFor`);
  * 6. after the backlog lock is released and the write's entry in the
  *    in-process queue is done, start the detached push of the commit
- *    (`startPush`, F-227 L3, D4), and return without waiting for the push.
- *    A push that fails warns nobody (F-227 Decision A8): the commit stands,
+ *    (`startPush`), and return without waiting for the push.
+ *    A push that fails warns nobody: the commit stands,
  *    and the next push carries it. A write that made no commit starts no
  *    push.
  *
@@ -590,7 +589,7 @@ function putBack(ctx, written, made) {
  * one to the same backlog is an error: it would wait for the outer write
  * forever.
  *
- * A store write on a listing view (`listingView`, S-2108) is an error before
+ * A store write on a listing view (`listingView`) is an error before
  * `fn` runs: the view does not see the directory that a write makes, so a
  * second `w.create` on it would take the number of the first.
  *
@@ -603,7 +602,7 @@ function putBack(ctx, written, made) {
  */
 export async function storeWrite(ctx, commit, fn) {
   // Its commit and its push are bl's own bookkeeping, also when a step causes them: their commands
-  // name no box, so a watch does not show them (F-225 Decision A2).
+  // name no box, so a watch does not show them.
   return await outsideBox(async () => {
     if (ctx.listings !== undefined) throw new Error('a store write cannot run on a listing view');
     const root = canonical(ctx.backlogDir);
@@ -625,7 +624,7 @@ export async function storeWrite(ctx, commit, fn) {
 }
 
 /**
- * The staged view of `fn` (F-182 D1): `ctx` whose reads (`backlogText`) give
+ * The staged view of `fn`: `ctx` whose reads (`backlogText`) give
  * each file that `fn` stages as it stages it, and every other file as the
  * backlog holds it. `fn` runs on the writer of a store write (`writer`), so
  * the view's texts are the ones a store write would commit. It runs the
@@ -656,7 +655,7 @@ export function stagedView(ctx, fn) {
  * Throw an error with code `ECHANGED` when a file that the staged view `view`
  * staged no longer holds the text that the view read from it (its `base`).
  * Then another writer changed the file after the view was made, and the store
- * write could commit other texts than the ones the view gave (F-182). Call it
+ * write could commit other texts than the ones the view gave. Call it
  * in the `fn` of that store write, under the backlog lock. The error fails
  * the store write, which then makes no commit; the caller may make a new view
  * and try again.
@@ -699,7 +698,7 @@ function checkStaged(ctx, staged, created) {
   const exists = (/** @type {string} */ id) => created.has(id) || itemDir(ctx, id) !== null;
   const graphFiles = changed.flatMap(({ graph, base, text }) => (graph === undefined ? [] : [{ graph, base, text }]));
   const ids = items.map((item) => item.id);
-  // The closed-parent rule reads each status as the write leaves it (D-624).
+  // The closed-parent rule reads each status as the write leaves it.
   const statusOf = statusReader((id) => findItem(ctx, created, id), read);
   const { findings: graphFindings, touched } = checkGraphs({ ...ctx, statusOf }, graphFiles, ids, exists);
   const findings = [...items.flatMap((item) => checkItem(ctx, item, read, base, exists)), ...graphFindings];
@@ -765,7 +764,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
     const committed = [...touched].sort(byId);
     const itemTrailers = committed.map((id) => `${TRAILER.item}: ${id}`);
     if (graphChanged) configureMergeDrivers(ctx.backlogDir);
-    // The history lines of the commit's git children name the items they commit (F-175 Decision A1).
+    // The history lines of the commit's git children name the items they commit.
     commitMade = await recordingFor(committed, async () =>
       commitPaths(
         ctx.backlogDir,

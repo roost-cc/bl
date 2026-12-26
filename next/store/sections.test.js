@@ -1,5 +1,5 @@
 /**
- * Unit tests for the section writes (F-137 D5, F-142 D1).
+ * Unit tests for the section writes.
  */
 
 import assert from 'node:assert/strict';
@@ -66,7 +66,7 @@ test('set replaces only the content range of a section', () => {
   }
 });
 
-test('set writes the content in the layout of D5', () => {
+test('set writes the content between one blank line after the heading and one before the next heading', () => {
   assert.equal(
     set('# T\n\n## Summary\nold\n## Notes\n', DEFINITION, 'Summary', '\n\nnew\n\n\n'),
     '# T\n\n## Summary\n\nnew\n\n## Notes\n',

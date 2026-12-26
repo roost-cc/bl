@@ -133,7 +133,7 @@ test("a section write commits only the item's index.md, with the caller's messag
   assert.deepEqual(status(ctx), [' M notes.md', '?? loose.md']);
 });
 
-test('w.checkboxText sets the text of the 2nd checkbox, and w.check of the same write ticks it (F-142 D1)', async () => {
+test('w.checkboxText sets the text of the 2nd checkbox, and w.check of the same write ticks it', async () => {
   const ctx = backlog();
   await storeWrite(ctx, { message: 'chore: triage' }, (w) => {
     w.checkboxText('S-1', 'Acceptance Criteria', 2, '~~b~~ dropped: too small');
@@ -143,7 +143,7 @@ test('w.checkboxText sets the text of the 2nd checkbox, and w.check of the same 
   assert.equal(read(ctx, S1), doc('One').replace('- [ ] b', '- [x] ~~b~~ dropped: too small'));
 });
 
-test('a staged view reads what its operations stage, and every other file as the backlog holds it; it writes nothing (F-182)', () => {
+test('a staged view reads what its operations stage, and every other file as the backlog holds it; it writes nothing', () => {
   const ctx = backlog();
   const before = head(ctx);
   const view = stagedView(ctx, (w) => {
@@ -161,7 +161,7 @@ test('a staged view reads what its operations stage, and every other file as the
   assert.deepEqual(status(ctx), []);
 });
 
-test('checkStagedView fails a store write when another writer changed a file that the staged view staged, for every kind of staged file, and passes it otherwise (F-182)', async () => {
+test('checkStagedView fails a store write when another writer changed a file that the staged view staged, for every kind of staged file, and passes it otherwise', async () => {
   /** @type {Array<[string, (w: any) => void, (w: any) => void]>} */
   const cases = [
     // [what, the view's staged writes, the other writer's write of the same file]
@@ -278,7 +278,7 @@ test('inside the recorder, the git lines of the commit name the items the write 
   ]);
 });
 
-test("inside a box, the commit of a store write is bl's bookkeeping, and bl-push records its push with no box and no item (F-225 Decision A2, F-227 D4)", async () => {
+test("inside a box, the commit of a store write is bl's bookkeeping, and bl-push records its push with no box and no item", async () => {
   const ctx = backlog();
   withOrigin(ctx.backlogDir);
   const box = { run: '2026-12-16T10:00:00.000Z-1-00', item: 'S-1', box: 'merge_unit/merge' };
@@ -309,7 +309,7 @@ test("inside a box, the commit of a store write is bl's bookkeeping, and bl-push
   );
 });
 
-test('inside a box, the wait of a store write for the backlog lock gives no progress message (F-225 D12)', async () => {
+test('inside a box, the wait of a store write for the backlog lock gives no progress message', async () => {
   const ctx = backlog();
   const box = { run: '2026-12-16T10:00:00.000Z-1-00', item: 'S-1', box: 'merge_unit/merge' };
   const other = holdLock(join(ctx.backlogDir, LOCK_FILE));
@@ -324,7 +324,7 @@ test('inside a box, the wait of a store write for the backlog lock gives no prog
   );
 });
 
-test('a store write returns before its push ends, prints nothing, and bl-push then pushes its commit (F-227 L3)', async () => {
+test('a store write returns before its push ends, prints nothing, and bl-push then pushes its commit', async () => {
   const ctx = backlog();
   const { origin } = withOrigin(ctx.backlogDir);
   const before = head(ctx);
@@ -367,7 +367,7 @@ test('when the push of a store write fails, the write prints nothing and the com
   assert.match(warnings[0], /^warning: backlog commit not pushed \(.*\[remote rejected\].*\); .*push it now: git -C /);
 });
 
-test('a store write in a backlog with no origin remote, and one that makes no commit, start no bl-push (F-227 D4)', async () => {
+test('a store write in a backlog with no origin remote, and one that makes no commit, start no bl-push', async () => {
   // A git first on PATH logs the PID of its parent: a git that bl-push runs has a parent other than this process.
   const bin = mkdtempSync(join(tmpdir(), 'bl-git-parent-'));
   const log = join(bin, 'parents');
@@ -405,7 +405,7 @@ test('a store write in a backlog with no origin remote, and one that makes no co
   await pushedToOrigin(ctx.backlogDir);
 });
 
-test('while bl-push pushes, the backlog lock and the main sync lock are free (F-227 L3)', async () => {
+test('while bl-push pushes, the backlog lock and the main sync lock are free', async () => {
   const ctx = backlog();
   const { origin } = withOrigin(ctx.backlogDir);
   await assertPushHoldsNoBacklogLock(ctx.backlogDir, origin, () =>
@@ -656,12 +656,12 @@ test('an attribute schema that ajv does not compile fails each write of the item
   }
 });
 
-/** A finding of `findings.json` with id `id` (F-142 D1). */
+/** A finding of `findings.json` with id `id`. */
 const finding = (id, state = 'open') => ({ id, round: 1, category: 'Nit', text: `text ${id}`, file: 'a.js', state });
 const FINDINGS = 'stories/S1-one/findings.json';
 const CHANGE = 'stories/S1-one/change.md';
 
-test("w.findings gives edit [] with no file, and two calls of one write see each other's change (F-142 D1)", async () => {
+test("w.findings gives edit [] with no file, and two calls of one write see each other's change", async () => {
   const ctx = backlog();
   /** @type {unknown[]} */
   const seen = [];
@@ -751,7 +751,7 @@ test("a section write checks the item's findings.json as it is: one that fails i
   );
 });
 
-test('w.change makes change.md, then adds each block after a blank line and keeps every earlier byte (F-142 D1)', async () => {
+test('w.change makes change.md, then adds each block after a blank line and keeps every earlier byte', async () => {
   const ctx = backlog();
   await storeWrite(ctx, { message: 'm' }, (w) => {
     w.change('S-1', '## Round 1: deliver/self_review\n\n### Nit\n\n- R1-1 `a.js`: text R1-1.\n');
@@ -772,7 +772,7 @@ test('w.change makes change.md, then adds each block after a blank line and keep
   }
 });
 
-test('w.release commits releases/<name>.json as two-space JSON, a file of no item, with no Bl-Item trailer (F-183)', async () => {
+test('w.release commits releases/<name>.json as two-space JSON, a file of no item, with no Bl-Item trailer', async () => {
   const ctx = backlog();
   const manifest = { release: 'F-1', title: 'One', date: '2026-12-05', change: 'f/change.md', repos: { web: 'a' } };
   await storeWrite(ctx, { message: 'm', trailers: ['Bl-Flow: feature'] }, (w) => w.release('F-1', manifest));
@@ -815,7 +815,7 @@ test('w.create makes the item directory with its four files in one commit, and g
   assert.deepEqual(status(ctx), [' M notes.md']);
 });
 
-test('a store write on a listing view is an error before fn runs, whether the view has read a directory or not (S-2108)', async () => {
+test('a store write on a listing view is an error before fn runs, whether the view has read a directory or not', async () => {
   const ctx = backlog();
   const create = (/** @type {any} */ on, /** @type {string} */ title) =>
     storeWrite(on, { message: 'm' }, (w) =>
@@ -972,7 +972,7 @@ test('a w.log that breaks the status and log rule changes no file and makes no c
   assert.deepEqual(status(ctx), []);
 });
 
-test('a signature appended after a flow_end leaves the status and log rule on the flow_end (F-155 A2)', async () => {
+test('a signature appended after a flow_end leaves the status and log rule on the flow_end', async () => {
   const GATED = { status: 'draft', run: 'gated before: implement' };
   const END = { at: AT, event: 'flow_end', ended: 'gated before: implement', status: 'draft', commits: [] };
   const SIGNATURE = {
@@ -1029,7 +1029,7 @@ test('a log line that is not JSON, an entry that fails its schema and an unknown
   assert.deepEqual(status(ctx), []);
 });
 
-test('a write checks the items of only the log lines it appends; checkItem with no base checks every line (D-623)', async () => {
+test('a write checks the items of only the log lines it appends; checkItem with no base checks every line', async () => {
   const DANGLING = { ...CREATED, items: { found_by: 'S-9' } };
   const ctx = backlog({ 'stories/S1-one/log.jsonl': line(CREATED) + line(DANGLING) });
   await storeWrite(ctx, { message: 'm' }, (w) => {
@@ -1058,7 +1058,7 @@ test('a write checks the items of only the log lines it appends; checkItem with 
   assert.deepEqual(checkItem(ctx, item, fromDisk, fromDisk, exists), []);
 });
 
-test('an inserted log line is checked and an old one is not (D-623)', () => {
+test('an inserted log line is checked and an old one is not', () => {
   const ctx = backlog({});
   const item = { id: 'S-1', type: 'story', number: 1, path: 'stories/S1-one' };
   const path = `${item.path}/log.jsonl`;
@@ -1089,7 +1089,7 @@ test('an inserted log line is checked and an old one is not (D-623)', () => {
   }
 });
 
-test('a write that sets a repos attribute with a name backlog.yaml has no repo entry for is refused (F-143)', async () => {
+test('a write that sets a repos attribute with a name backlog.yaml has no repo entry for is refused', async () => {
   const ctx = backlog({
     'backlog.yaml':
       'color_scheme: mocha\nlanguage: en\nrepos: { web: { path: ../web, deployable: false } }\nid_prefixes:\n  S: story\n  T: task\n',
@@ -1365,7 +1365,7 @@ test('putBack_preserves_later_edits_and_unowned_files', async (t) => {
   }
 });
 
-// F-221 review round 2: a commit whose outcome bl cannot know fails the write, and puts no file back.
+// A commit whose outcome bl cannot know fails the write, and puts no file back.
 test('store_write_with_unknown_commit_outcome_keeps_its_files', async (t) => {
   for (const moves of [true, false]) {
     await t.test(moves ? 'update-ref moved main' : 'update-ref did not move main', async () => {
@@ -1468,7 +1468,7 @@ test('storeWrite_rejects_missing_required_item_files', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// the task-list check (F-144 D2)
+// the task-list check
 // ---------------------------------------------------------------------------
 
 const T1 = 'tasks/T1-deploy/index.md';
@@ -1616,7 +1616,7 @@ test('a store write with a context that has no taskLists throws an error that na
 /**
  * The files of a backlog with the types feature and epic, the items F-1, F-2,
  * E-1, E-2 and T-1 (each only its document: no write here changes them), and
- * one graph of each engine (F-148 D1). Features and stories are work types. A
+ * one graph of each engine. Features and stories are work types. A
  * story has a `unit` slot of one feature and an `epics` slot of up to two
  * epics.
  */
@@ -1858,7 +1858,7 @@ test('a graph file that fails its schema, or a graph that backlog.yaml does not 
 });
 
 /**
- * GRAPH_FILES with the containment rules of F-148 D5 to break: a feature has
+ * GRAPH_FILES with the containment rules to break: a feature has
  * an `epic` slot and holds at most one story, and an epic has a `within`
  * slot that needs one feature.
  */
@@ -1998,7 +1998,7 @@ const featureFiles = (dir, status) => ({
 });
 
 /**
- * Files on RULE_FILES for the closed-parent rule (D-624): a feature holds any
+ * Files on RULE_FILES for the closed-parent rule: a feature holds any
  * number of stories; F-1 is open (`in_progress`) and holds the open stories
  * S-1 and S-2; F-2 is closed (`done`).
  */
@@ -2012,7 +2012,7 @@ const CLOSED_PARENT = {
 /** A state.json of `status`, idle. */
 const stateOf = (/** @type {string} */ status) => ({ status, run: 'idle' });
 
-test('a write that closes an item with open children is refused and names each open child (D-624)', async () => {
+test('a write that closes an item with open children is refused and names each open child', async () => {
   const message = await refused(CLOSED_PARENT, (w) => w.state('F-1', stateOf('done')), [
     ['F-1', 'closed-parent'],
     ['F-1', 'closed-parent'],
@@ -2033,7 +2033,7 @@ test('a write that closes an item with open children is refused and names each o
   assert.equal(read(ctx, 'features/F1-one/state.json'), jsonOf(stateOf('done')));
 });
 
-test('a write that opens an item under a closed parent is refused and names the parent (D-624)', async () => {
+test('a write that opens an item under a closed parent is refused and names the parent', async () => {
   const files = {
     ...CLOSED_PARENT,
     'stories/S2-two/state.json': jsonOf(stateOf('done')),
@@ -2046,7 +2046,7 @@ test('a write that opens an item under a closed parent is refused and names the 
   );
 });
 
-test('a write that adds or moves a parent edge of an open item to a closed item is refused and names it (D-624)', async () => {
+test('a write that adds or moves a parent edge of an open item to a closed item is refused and names it', async () => {
   const files = { ...CLOSED_PARENT, [CONTAINMENT]: jsonOf({ 'S-1': { unit: 'F-1' } }) };
   const moved = await refused(files, contain({ 'S-1': { unit: 'F-2' } }), [['S-1', 'closed-parent']]);
   assert.match(moved, /closed-parent at \/S-1\/unit: the open item S-1 \(draft\) has the closed parent F-2 \(done\)/);
@@ -2060,7 +2060,7 @@ test('a write that adds or moves a parent edge of an open item to a closed item 
   await refused(files, create, [['S-3', 'closed-parent']]);
 });
 
-test('a closed item under a closed parent passes, and a write to it succeeds (D-624)', async () => {
+test('a closed item under a closed parent passes, and a write to it succeeds', async () => {
   const FORCE = {
     at: AT,
     event: 'force',
@@ -2083,7 +2083,7 @@ test('a closed item under a closed parent passes, and a write to it succeeds (D-
   assert.deepEqual(status(ctx), []);
 });
 
-test('a write that adds an edge from a closed child to a closed parent is refused (D-624)', async () => {
+test('a write that adds an edge from a closed child to a closed parent is refused', async () => {
   // S-2 is closed. Each case: the containment file on disk, and the write.
   const cases = [
     ['add an edge', { 'S-1': { unit: 'F-1' } }, contain({ 'S-2': { unit: 'F-2' } })],

@@ -1,5 +1,5 @@
 /**
- * The named backlog paths and their Markdown files of `next/store/paths.js` (F-153 D4).
+ * The named backlog paths and their Markdown files of `next/store/paths.js`.
  */
 
 import { test } from 'node:test';

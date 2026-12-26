@@ -1,8 +1,8 @@
 /**
- * Two clones of one backlog that change the same graph files (F-148 D4, D6):
+ * Two clones of one backlog that change the same graph files:
  * each writes through the store write, which adds the graph lines to
  * `.gitattributes`, names `bl-merge-driver` in the clone's git config and
- * starts `bl-push` (F-227 L3). Origin refuses the second clone's push because
+ * starts `bl-push`. Origin refuses the second clone's push because
  * it moved, and the push's rebase (`store/sync.js`) merges each graph file by
  * key and pushes again.
  */
