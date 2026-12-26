@@ -1,6 +1,6 @@
 /**
  * Every shell command that a step's message suggests (`git -C …`, `rm -rf …`) puts each value through
- * `shellWord`, so that a path with a space, a quote or a glob stays one shell word (F-183). The behaviour of
+ * `shellWord`, so that a path with a space, a quote or a glob stays one shell word. The behaviour of
  * the commands of `cleanup` and `join` is in their own tests; this check covers every step, `prepare` too.
  */
 

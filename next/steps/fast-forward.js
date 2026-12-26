@@ -1,6 +1,5 @@
 /**
- * fast-forward.js — the `fast_forward` step (F-184 D5, Decision A3;
- * children.md, "Branches for children", D-58).
+ * fast-forward.js — the `fast_forward` step.
  *
  * It takes no `with:`, and runs on a child after its `join` and its test: it
  * moves the parent's branch to the child's tested tip, as the last part of

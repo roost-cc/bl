@@ -1,6 +1,6 @@
 /**
- * The `run_task_list` step of `next/steps/run-task-list.js` (F-144 D3,
- * Decision A2), on a task of a backlog whose task type has the section
+ * The `run_task_list` step of `next/steps/run-task-list.js`, on a task of a
+ * backlog whose task type has the section
  * `Task List`, with a `ctx.commit` that runs the store write and records each
  * message. The items run real `sh` children; what they report goes to files
  * in a temporary directory. That an item's output reaches bl's stderr and not
@@ -245,7 +245,8 @@ test('run_task_list_records_item_argv_with_scope', async () => {
   const t = await taskWith(`${setup}- [ ] \`true\`\n- [ ] \`exit 4\``);
   const { result, lines } = await recording(() => run_task_list.run(t.step, SECTION));
   assert.deepEqual(result, { outcome: 'failure', note: 'item 2 of 2 failed (exit 4): exit 4' });
-  // Decision A2: the item's own argv and exit, not the `systemd-run` of its process scope.
+  // The command history records the item's own argv and exit, not the `systemd-run` of its
+  // process scope.
   const items = lines.filter((l) => !['git', 'systemctl'].includes(l.argv[0]));
   assert.deepEqual(
     items.map((l) => ({ argv: l.argv, exit: l.exit })),

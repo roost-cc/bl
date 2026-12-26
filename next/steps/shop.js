@@ -1,13 +1,13 @@
 /**
- * shop.js — the shop's own steps (F-140 D6; steps.md, "Plugins", D-82).
+ * shop.js — the shop's own steps.
  *
  * Each entry of the top-level `plugin_registry.steps` is a step of the
  * catalogue, keyed `steps.<name>`, so the engine knows no second kind of step.
  * A box runs one as `use: steps.<name>`. Its `with:` fills the command's
  * `{{with.<key>}}` names, exactly those, and its exit status is the outcome
  * (`runPlugin`). It runs once, in the backlog root, so the repo variables
- * render as nothing (Decision A1). Its note is the last line its plugin wrote
- * to stderr (Decision A2).
+ * render as nothing. Its note is the last line its plugin wrote
+ * to stderr.
  */
 
 import { templateNames } from '../config/template.js';

@@ -1,5 +1,5 @@
 /**
- * `commitState` of `next/steps/state-fields.js` (F-183, "Shared behaviour"),
+ * `commitState` of `next/steps/state-fields.js`,
  * on the story of a `prepareBacklog` backlog.
  */
 

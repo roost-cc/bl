@@ -1,5 +1,5 @@
 /**
- * test.js — the `test` step (F-143 D6; steps.md, "The `test` step", D-88).
+ * test.js — the `test` step.
  *
  * `with: { scope }` names a scope that the shop chooses, such as `unit`;
  * `bl` knows no scope names. For each repo context in order, the step runs
@@ -24,7 +24,7 @@ import { namedStageDefinitions, stageFailureSummary, stageView } from './stage.j
 
 /**
  * The problem of the `repo.test` definition `name` when it declares no command for `scope`, or
- * `null` (D-88): the one rule of the step and of `testScopeFaults`.
+ * `null`: the one rule of the step and of `testScopeFaults`.
  * @param {string} name
  * @param {Record<string, unknown>} definition
  * @param {string} scope
@@ -65,7 +65,7 @@ export const test = Object.freeze({
 });
 
 /**
- * The start faults of the scopes (D-88): one for each scope that a `test` box of `flowSet` uses
+ * The start faults of the scopes: one for each scope that a `test` box of `flowSet` uses
  * and a `repo.test` definition of a repo does not declare, at the definition's file and path, once.
  * `start.js` calls it after `buildFlowSet`, when `stageFaults` found none.
  * @param {import('../config/load.js').Configuration} config

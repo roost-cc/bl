@@ -1,6 +1,5 @@
 /**
- * run-task-list.js — the `run_task_list` step (F-144 D3, Decision A2;
- * tasks.md, "The `run_task_list` step").
+ * run-task-list.js — the `run_task_list` step.
  *
  * `with: { section }` names a task list of the item's document (`taskList`,
  * `store/task-list.js`). The step runs its unchecked items in order. Each
@@ -91,7 +90,7 @@ export const run_task_list = Object.freeze({
     additionalProperties: false,
   },
   // The list is read again before each item, and again under the backlog lock before each tick: an
-  // item MAY edit the list (tasks.md), and the lock is not held while an item runs.
+  // item MAY edit the list, and the lock is not held while an item runs.
   run: async (ctx, /** @type {{ section: string }} */ { section }) => {
     for (;;) {
       const { setup, items, faults } = readList(ctx, section);
