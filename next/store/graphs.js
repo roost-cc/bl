@@ -1,9 +1,9 @@
 /**
- * graphs.js — the graphs of a backlog (F-148 D1, D2, D5, D6, D7): their
+ * graphs.js — the graphs of a backlog: their
  * configuration, their files, the read, the text and the schema check of each
  * file, the check runner of a store write (`checkGraphs`), the three-way
  * merge of a file (`mergeGraph`), the listing view of a read over many items
- * (`listingView`, S-2108), the work unit of an item (`workUnit`), and
+ * (`listingView`), the work unit of an item (`workUnit`), and
  * the reads that conditions make: an item's children (`childrenOf`) and its
  * dependency entries under one status (`dependencyEntries`), the items
  * below an item at any depth (`descendantsOf`), the items under an item
@@ -23,11 +23,11 @@
  * an engine module; it never branches on the engine otherwise. The store
  * write (`write.js`) writes the files.
  *
- * Git merges a graph file through the merge driver of its engine (D6):
+ * Git merges a graph file through the merge driver of its engine:
  * `.gitattributes` maps the file to the driver `bl-graph-<engine>`
  * (`gitattributes`), and the clone's git config names `next/bin/bl-merge-driver`
  * as that driver (`configureMergeDrivers`). The store write sets both when it
- * changes a graph file (D4).
+ * changes a graph file.
  */
 
 import { quote } from 'shell-quote';
@@ -56,11 +56,11 @@ import { pendingWrite } from './write-queue.js';
 const ENGINES = { containment, dependency, rank };
 
 /**
- * The faults of the graph configuration (D1), one line each: a second graph
+ * The faults of the graph configuration, one line each: a second graph
  * of one engine or of one name, which names both graphs, and each type that a
  * graph's `nodes`, `work_types` or a parent slot's `types` names and
  * `id_prefixes` does not give. `start` (`commands/start.js`) refuses them as
- * configuration faults, which `bl-validate` reports (F-145); `graphs` throws them.
+ * configuration faults, which `bl-validate` reports; `graphs` throws them.
  * @param {StoreContext} ctx
  * @returns {string[]}
  */
@@ -106,8 +106,8 @@ export function graphs(ctx) {
 }
 
 /**
- * The configured graph of the engine `engine`, or `null` when no graph has it
- * (F-140 Decision A4). `backlog.yaml` names each graph, and gives each engine
+ * The configured graph of the engine `engine`, or `null` when no graph has it.
+ * `backlog.yaml` names each graph, and gives each engine
  * at most one graph, so a step that needs the rank chain finds it by engine.
  * @param {StoreContext} ctx
  * @param {string} engine
@@ -131,7 +131,7 @@ function graphOf(ctx, engine) {
 
 /**
  * Stage, in the store write `w`, the edge from `child` to `parent` in the
- * containment graph, whatever its name (F-190 D1, `containment.withEdge`),
+ * containment graph, whatever its name (`containment.withEdge`),
  * and give the name of the slot that holds it after the change. The store
  * write's graph checks (`checkGraphs`) still run on the result.
  * @param {StoreContext} ctx
@@ -154,8 +154,8 @@ export function attachEdge(ctx, w, child, parent) {
 
 /**
  * Stage, in the store write `w`, the removal of the edge from `child` to
- * `parent` in the containment graph, whatever its name (F-190 D1,
- * `containment.withoutEdge`), and give the name of the slot that held it.
+ * `parent` in the containment graph, whatever its name
+ * (`containment.withoutEdge`), and give the name of the slot that held it.
  * @param {StoreContext} ctx
  * @param {import('./write.js').Writer} w
  * @param {string} child  an id in its printed form
@@ -175,8 +175,8 @@ export function detachEdge(ctx, w, child, parent) {
 
 /**
  * Stage, in the store write `w`, the entry `{ [item]: expression }` under
- * `status` of `gated` in the dependency graph, whatever its name (F-206 D1,
- * `dependency.withEntry`). The store write's graph checks still run on the
+ * `status` of `gated` in the dependency graph, whatever its name
+ * (`dependency.withEntry`). The store write's graph checks still run on the
  * result.
  * @param {StoreContext} ctx
  * @param {import('./write.js').Writer} w
@@ -191,8 +191,8 @@ export function addDependency(ctx, w, gated, status, item, expression) {
 
 /**
  * Stage, in the store write `w`, the removal of every entry of `item` under
- * `status` of `gated` in the dependency graph, whatever its name (F-206 D1,
- * `dependency.withoutEntries`), and give the removed expressions.
+ * `status` of `gated` in the dependency graph, whatever its name
+ * (`dependency.withoutEntries`), and give the removed expressions.
  * @param {StoreContext} ctx
  * @param {import('./write.js').Writer} w
  * @param {string} gated  an id in its printed form
@@ -296,7 +296,7 @@ function keptGraphTexts(ctx) {
 }
 
 /**
- * A listing view of `ctx` (S-2108): a store context for one read over many
+ * A listing view of `ctx`: a store context for one read over many
  * items (a selection, `bl next`).
  *
  * - It reads each type's `dir` once, when it is made, and answers every
@@ -325,8 +325,7 @@ function keptGraphTexts(ctx) {
  * - A command that holds the backlog lock keeps it while it waits for a
  *   child process, and a view that the child makes waits for that lock. So a
  *   `backlog.format` command, a git hook and a git filter of the backlog run
- *   no `bl` command that reads or writes the backlog (operator decision,
- *   finding R2-9). A write command had this limit before the view took the
+ *   no `bl` command that reads or writes the backlog. A write command had this limit before the view took the
  *   lock.
  * - The lock needs the directory `.bl` of the backlog. In a backlog that the
  *   user cannot write and that has no `.bl`, the making of the view fails with
@@ -335,7 +334,7 @@ function keptGraphTexts(ctx) {
  *   needs it, not of the making of the view (`keptRead`).
  * - A selection takes its view through `onListingView`, which sees a store
  *   write that commits after the view freed the lock.
- * - It has a parse cache, its `parses` (`parse-cache.js`, S-2172): a record of the view takes
+ * - It has a parse cache, its `parses` (`parse-cache.js`): a record of the view takes
  *   the parse of an item document from the cache when the cache holds the document's text, and
  *   `onListingView` puts the outlines that the view made in the cache.
  *
@@ -378,8 +377,8 @@ function headCommit(ctx) {
 }
 
 /**
- * The result of `selection` on a listing view of `store` (S-2108, finding
- * R2-11): the one way that a selection takes its view.
+ * The result of `selection` on a listing view of `store`: the one way that a
+ * selection takes its view.
  *
  * The view frees the backlog lock before a file of an item is read. So a
  * store write of another session can commit while the selection runs, and a
@@ -396,7 +395,7 @@ function headCommit(ctx) {
  * selection that made the view makes the check.
  *
  * After each run of `selection`, the outlines of the documents that the run parsed go to the parse
- * cache (`endSelection`, S-2172), also on a view that the caller gave. Each run keeps its own
+ * cache (`endSelection`), also on a view that the caller gave. Each run keeps its own
  * (`selectionParses`). A run inside another selection, on the view that this one got, gives them to
  * that selection, which writes them when it ends. So a selection that throws writes none, also
  * when a call that it makes or that runs beside it on the view ends first.
@@ -421,7 +420,7 @@ export async function onListingView(store, selection) {
 
 /**
  * The text the store writes for a graph value: `jsonText` of its canonical
- * form (D2). A value that fails the schema has no canonical form, so its text
+ * form. A value that fails the schema has no canonical form, so its text
  * is the value as it is, and the store write's check (`checkGraphText`)
  * refuses it.
  * @param {Graph} graph
@@ -433,7 +432,7 @@ export function graphText(graph, value) {
 }
 
 /**
- * The findings of a graph file's text as a store write leaves it (D5): one
+ * The findings of a graph file's text as a store write leaves it: one
  * for each fault of its schema, the rule `schema`, and `item` the key that the
  * fault's path starts in (for the rank chain, the node at that place), or
  * `null` for a fault of the whole file.
@@ -452,7 +451,7 @@ export function checkGraphText(graph, text) {
 }
 
 /**
- * The ids of the graph keys that a store write changed (D4, "Trailers"):
+ * The ids of the graph keys that a store write changed, for the commit's trailers:
  * the engine's `changed` between the file's text before the write (`null` for
  * no file) and a text that passes the schema.
  * @param {Graph} graph
@@ -464,7 +463,7 @@ export const changedIds = (graph, before, after) =>
   graph.module.changed(parseGraph(graph, before), parseGraph(graph, after));
 
 /**
- * The three-way merge of the texts of one graph file (D6), as git's merge
+ * The three-way merge of the texts of one graph file, as git's merge
  * driver makes it: the base (the text at git's merge base), ours and theirs.
  * It takes the engine's name, not a graph, so it needs no configuration.
  *
@@ -498,7 +497,7 @@ export function mergeGraph(engine, baseText, oursText, theirsText) {
   return valid ? jsonText(module.canonical(merged)) : null;
 }
 
-/** The merge driver's entry point (Decision A2), which the clone's git config names. */
+/** The merge driver's entry point, which the clone's git config names. */
 const MERGE_DRIVER = fileURLToPath(new URL('../bin/bl-merge-driver', import.meta.url));
 
 /** The name of an engine's merge driver, in `.gitattributes` and in the git config. */
@@ -509,7 +508,7 @@ export const GITATTRIBUTES = '.gitattributes';
 
 /**
  * The backlog's `.gitattributes` as a store write that changes a graph file
- * leaves it (D4): `base`, its text now (null for no file), and `text`, with
+ * leaves it: `base`, its text now (null for no file), and `text`, with
  * the line `/graphs/<name>.json merge=bl-graph-<engine>` of each configured
  * graph that it does not hold added at its end, in `backlog.yaml` order. Every
  * other line stays as it is. A line counts as held when it is there with
@@ -534,12 +533,12 @@ export function gitattributes(ctx) {
 
 /**
  * Name `next/bin/bl-merge-driver` as the merge driver of each engine in the
- * git config of the clone at `backlogDir` (D6): `merge.bl-graph-<engine>.name`
+ * git config of the clone at `backlogDir`: `merge.bl-graph-<engine>.name`
  * and `merge.bl-graph-<engine>.driver`, which git runs through a shell as
  * `<node> <driver> <engine> %O %A %B`, the node that runs bl and the driver's
  * path quoted for the shell (`shell-quote`). It is quiet: a repo whose config git
  * cannot set merges its graph files by line. The store write calls it before
- * it commits a graph change (D4), and the backlog pull (F-153) before each
+ * it commits a graph change, and the backlog pull (`sync.js`) before each
  * rebase.
  * @param {string} backlogDir
  */
@@ -561,10 +560,10 @@ export function configureMergeDrivers(backlogDir) {
  */
 
 /**
- * The graph rules of one store write (D5), and `touched`: the ids of the
+ * The graph rules of one store write, and `touched`: the ids of the
  * items whose files the write changed (`items`, the items it created
  * included) and of every key it changed in any graph (`changedIds`). The
- * store write gives the same ids its `Bl-Item` trailers (D4).
+ * store write gives the same ids its `Bl-Item` trailers.
  *
  * 1. Each changed graph file gets the check of its schema (`checkGraphText`).
  *    A file that fails it gets no other check.
@@ -580,7 +579,7 @@ export function configureMergeDrivers(backlogDir) {
  *    and with the status of each item that `ctx.statusOf` gives: the store
  *    write gives each status as the write leaves it, and the whole graph
  *    pass of `bl-validate` (`next/store/validate.js`) the status on disk
- *    (`statusReader`, D-624). It gets the file's
+ *    (`statusReader`). It gets the file's
  *    value before the write too (the `base`; the value itself for a file the
  *    write did not change), for a rule on the change: the containment engine
  *    refuses an edge that the write adds to a closed parent. A check of the
@@ -588,7 +587,7 @@ export function configureMergeDrivers(backlogDir) {
  *    each file's value before is the value itself.
  *
  * An entry that the write did not touch gets no rule, so its fault does not
- * refuse the write; `bl-validate` (F-145) reports it. A graph file that the
+ * refuse the write; `bl-validate` reports it. A graph file that the
  * write did not change is read only when an id of `touched` is of one of its
  * `nodes`, or, for the containment file, when the rank rule needs the work
  * unit of a touched node. A file that then fails its schema is an error
@@ -609,7 +608,7 @@ export function checkGraphs(ctx, files, items, exists) {
   const failed = new Set([...unread, ...schemaFindings.map(({ file }) => file)]);
   const valid = files.filter(({ graph }) => !failed.has(graph.path));
   const keys = new Map(valid.map(({ graph, base, text }) => [graph.path, changedIds(graph, base, text)]));
-  // The value of each changed file before the write, for the rules on a change (D-624).
+  // The value of each changed file before the write, for the rules on a change.
   const befores = new Map(valid.map(({ graph, base }) => [graph.path, parseGraph(graph, base)]));
   // A changed file that cannot be read or fails its schema reads as its engine's empty: it has its finding already.
   const values = new Map(
@@ -682,10 +681,10 @@ export function graphValues(ctx, staged = () => undefined) {
 }
 
 /**
- * The work unit of the item `id` (D7) by the containment graph of `graphs`
+ * The work unit of the item `id` by the containment graph of `graphs`
  * (`containment.workUnit`): `null` for an item whose type is not in
  * `work_types`, the item's own id for a work unit, else the work unit of its
- * first parent of a work type. The rank rule (D5) and the record's `unit`
+ * first parent of a work type. The rank rule and the record's `unit`
  * both use it.
  * @param {StoreContext} ctx
  * @param {GraphValues} graphs
@@ -697,7 +696,7 @@ export const workUnit = (ctx, graphs, id) => containment.workUnit(graphs('contai
 /**
  * The children of the item `id` by the containment graph of `graphs`
  * (`containment.childrenOf`): each item whose containment entry names it, of
- * any type. The CEL function `children(type)` (F-139 D7) reads them.
+ * any type. The CEL function `children(type)` reads them.
  * @param {GraphValues} graphs
  * @param {string} id  an id in its printed form
  * @returns {string[]}
@@ -706,8 +705,8 @@ export const childrenOf = (graphs, id) => containment.childrenOf(graphs('contain
 
 /**
  * The value of the graph of `engine` in `graphs`, for a read that walks its
- * edges (`descendantsOf`, `list --tree`). A cycle (the engine's `kind` rule,
- * D5) is an error that gives each cycle: the store write refuses one, but a
+ * edges (`descendantsOf`, `list --tree`). A cycle (the engine's `kind`
+ * rule) is an error that gives each cycle: the store write refuses one, but a
  * file changed by hand can hold one, and a walk over it gives a false result.
  * @param {GraphValues} graphs
  * @param {'containment'|'dependency'} engine
@@ -748,7 +747,7 @@ export function* depthFirst(start, next) {
 
 /**
  * The items below the item `id` in the containment graph of `graphs`, at any
- * depth and through any slot (F-150 D1, `list --under`): its children
+ * depth and through any slot (`list --under`): its children
  * in the order that `childrenOf` gives them, their children and so on,
  * depth-first (`depthFirst`), each id once. The item is not below itself. A
  * containment cycle is an error (`acyclic`). It reads the file once, so a
@@ -780,7 +779,7 @@ export function descendantsOf(graphs, id) {
 }
 
 /**
- * The items under the item `id` (`list --under`, D-433; S-2209): the items below it
+ * The items under the item `id` (`list --under`): the items below it
  * (`descendantsOf`), then each item of a work type (`containment.ofWorkType`) that has a child
  * under `id`, through any slot. So a work unit that holds an item below `id` is under `id` too,
  * though the containment graph does not put it below `id`. The item is not under itself. A
@@ -806,9 +805,8 @@ export function itemsUnder(ctx, graphs, id) {
 /**
  * The dependency entries of the item `id` under `status` by the dependency
  * graph of `graphs` (`dependency.entriesOf`), each `{ item, expression }`:
- * the item may not take `status` while one of them is false (graphs.md,
- * "Dependency rule"; F-139 D7). Without `status`, the entries under every
- * status (`bl next`, F-171 D1).
+ * the item may not take `status` while one of them is false. Without
+ * `status`, the entries under every status (`bl next`).
  * @param {GraphValues} graphs
  * @param {string} id  an id in its printed form
  * @param {string} [status]
@@ -817,9 +815,9 @@ export const dependencyEntries = (graphs, id, status) => dependency.entriesOf(gr
 
 /**
  * The items that the item `id` waits for by the dependency graph of `graphs`
- * (F-150 D5, `list --tree`): the ids that its dependency entries name under
+ * (`list --tree`): the ids that its dependency entries name under
  * any status (`dependency.names`), each once, in the file's order, without
- * `id` itself, because a self-entry is no edge (graphs.md, "Self-entries").
+ * `id` itself, because a self-entry is no edge.
  * @param {GraphValues} graphs
  * @param {string} id  an id in its printed form
  * @returns {string[]}
