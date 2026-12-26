@@ -84,7 +84,7 @@ test('checkAgainstFlow resets an item whose box is gone to idle, and keeps its s
     delete flow.steps.close;
     delete flow.entries.close;
   });
-  // The fields the runner does not own (F-143 D3); `session` and `applied` go with the run state.
+  // The fields the runner does not own; `session` and `applied` go with the run state.
   const kept = {
     counters: { rounds: { value: 2 } },
     changes: { web: { number: 7, url: 'https://forge.example/web/7' } },
