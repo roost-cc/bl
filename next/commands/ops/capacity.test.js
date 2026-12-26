@@ -1,5 +1,5 @@
 /**
- * The capacity op (F-157 D2): one record per profile of `config/agents.yaml`, in its order, through
+ * The capacity op: one record per profile of `config/agents.yaml`, in its order, through
  * `dispatch` on a fixture backlog, also when a profile has no capacity.
  */
 

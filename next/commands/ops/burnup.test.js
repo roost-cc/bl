@@ -1,6 +1,6 @@
 /**
- * The burnup op (F-151 A2, D5): the selection, the measure, and the sum per status for each day
- * with a change in the backlog's `time_zone` (UTC unless a test sets another, F-193 A5), through
+ * The burnup op: the selection, the measure, and the sum per status for each day
+ * with a change in the backlog's `time_zone` (UTC unless a test sets another), through
  * `dispatch` on a fixture backlog whose commits have known dates.
  */
 
@@ -137,7 +137,7 @@ test('bl-next burnup --since leaves out the earlier days, and the first kept day
   });
 });
 
-test("bl-next burnup's days and its --since are dates in the backlog's time_zone (F-193 A5)", async () => {
+test("bl-next burnup's days and its --since are dates in the backlog's time_zone", async () => {
   /** The records of one story made on 2026-12-06 and set to done at 2026-12-08T03:00:00Z, in `zone`. */
   const records = async (/** @type {string} */ zone, /** @type {string[]} */ argv = []) => {
     const ctx = engineBacklog({}, `repos: {}\ntime_zone: ${zone}\n`, undefined, FILES);
@@ -237,7 +237,7 @@ test('bl-next burnup with a measure that does not compile fails before any recor
   await assert.rejects(burnup(ctx, ['--measure', '1']), (e) => !/^--measure/.test(/** @type {Error} */ (e).message));
 });
 
-test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only for the git rev-parse of HEAD, and starts the same git children for 3 stories and for 12: six with an empty commit cache, seven after new commits and five when HEAD has not moved (S-2110)', async (t) => {
+test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only for the git rev-parse of HEAD, and starts the same git children for 3 stories and for 12: six with an empty commit cache, seven after new commits and five when HEAD has not moved', async (t) => {
   const ctx = await backlog();
   const children = gitChildren(t, ctx);
   const dirReads = typeDirReads(t, ctx);
@@ -259,7 +259,7 @@ test('bl-next burnup reads no dir of a type on disk, holds the backlog lock only
   assert.deepEqual(dirReads(), [], '12 stories, HEAD has not moved');
 });
 
-test('bl-next burnup and the commits of an item after a merge of two statuses in one second give the same daily totals and the same order from the commit cache as after its removal (F-229, Decision 14)', async () => {
+test('bl-next burnup and the commits of an item after a merge of two statuses in one second give the same daily totals and the same order from the commit cache as after its removal', async () => {
   const ctx = engineBacklog({}, undefined, undefined, FILES);
   await at('2030-01-31T10:00:00Z', () => createItems(ctx, [{ type: 'story', state: DRAFT }]));
   const path = `${existingItem(ctx, 'S-1').path}/state.json`;
@@ -291,7 +291,7 @@ test('bl-next burnup and the commits of an item after a merge of two statuses in
   assert.deepEqual(await read(), extended);
 });
 
-test('bl-next burnup reads the commit: a status written to state.json on disk and not committed leaves its records as they were (S-2110)', async () => {
+test('bl-next burnup reads the commit: a status written to state.json on disk and not committed leaves its records as they were', async () => {
   const ctx = await backlog();
   writeFileSync(
     join(ctx.backlogDir, existingItem(ctx, 'S-3').path, 'state.json'),

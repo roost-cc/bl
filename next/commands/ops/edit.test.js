@@ -1,4 +1,4 @@
-/** `bl edit <id>`: the editor on the item's index.md, then the findings of `bl-validate <id>` (F-206 D3). */
+/** `bl edit <id>`: the editor on the item's index.md, then the findings of `bl-validate <id>`. */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

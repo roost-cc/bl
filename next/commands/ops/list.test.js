@@ -1,6 +1,6 @@
 /**
- * The list op (F-150 D1): candidates, records, the filters `--id`, `--type`, `--under`, `--all` and
- * `--grep`, the gates (D3), `--where` and `--sort` (D4), the default order and `--tree` (D5), on
+ * The list op: candidates, records, the filters `--id`, `--type`, `--under`, `--all` and
+ * `--grep`, the gates, `--where` and `--sort`, the default order and `--tree`, on
  * items of the uTop flow set; and the `--id` command lines `view`, `state`, `which` and `change`
  * and the `tree` line run as `bl-next` processes through their views.
  */
@@ -100,7 +100,7 @@ test('bl-next list --type, --under and --grep each select, and given together ev
   assert.deepEqual(await ids(ctx, ['--id', 'S-1', 'S-2', 'T-1', '--type', 'story']), ['S-1', 'S-2']);
 });
 
-test('one run of the list op checks --grep and --type once: the selection takes the checked values (S-2108)', async () => {
+test('one run of the list op checks --grep and --type once: the selection takes the checked values', async () => {
   const ctx = await backlog();
   // Each check reads its argument once: the regex is made from the text of `grep`, the types from `types.map`.
   const reads = { grep: 0, type: 0 };
@@ -133,7 +133,7 @@ test('bl-next list --type with an unknown type lists the item types; --under an 
 });
 
 // ---------------------------------------------------------------------------
-// gates (D3) and --no-gate-check
+// gates and --no-gate-check
 // ---------------------------------------------------------------------------
 
 /** A gated story's held arrow: close's success, which sets done from implemented. */
@@ -199,7 +199,7 @@ test('bl-next list gives every other record gates: [], and with --no-gate-check 
   for (const record of unchecked) assert.deepEqual(checkValue(OPS.list.schema, record), [], record.item_id);
 });
 
-test('bl-next list gives no error for an item that another session creates after the selection read the directories (S-2108)', async () => {
+test('bl-next list gives no error for an item that another session creates after the selection read the directories', async () => {
   const ctx = await gatedBacklog();
   /**
    * A listing view, as a selection has made it when the store write of another session lands:
@@ -228,7 +228,7 @@ test('bl-next list gives no error for an item that another session creates after
 });
 
 // ---------------------------------------------------------------------------
-// --where and --sort (D4)
+// --where and --sort
 // ---------------------------------------------------------------------------
 
 test('bl-next list --where keeps the records for which the value is true, and reads gates', async () => {
@@ -239,7 +239,7 @@ test('bl-next list --where keeps the records for which the value is true, and re
   assert.deepEqual(await ids(gated, ['--where', 'size(gates) > 0']), ['S-1', 'S-2']);
 });
 
-/** Write `usage.jsonl` of item `id` with one entry per output count in `outputs` (F-174 A7). */
+/** Write `usage.jsonl` of item `id` with one entry per output count in `outputs`. */
 const writeUsage = (ctx, id, outputs) =>
   writeFileSync(
     join(ctx.backlogDir, itemDir(ctx, id).path, 'usage.jsonl'),
@@ -258,7 +258,7 @@ const writeUsage = (ctx, id, outputs) =>
       .join('\n'),
   );
 
-test('bl-next list --where and --sort read usage, the token sums of the usage log, null with none (F-174 A7)', async () => {
+test('bl-next list --where and --sort read usage, the token sums of the usage log, null with none', async () => {
   const ctx = await backlog();
   writeUsage(ctx, 'S-3', [100, 50]);
   writeUsage(ctx, 'S-5', [20]);
@@ -360,7 +360,7 @@ test('sort_rejects_nan_with_null_and_singleton: every --sort key is checked, com
 });
 
 // ---------------------------------------------------------------------------
-// --tree (D5)
+// --tree
 // ---------------------------------------------------------------------------
 
 /**
@@ -435,7 +435,7 @@ test('bl-next list --tree <id> gives the tree that holds the item, also when it 
   await assert.rejects(tree(ctx, ['--tree', 'S-99']), { message: 'there is no item S-99 in the backlog' });
 });
 
-test("bl-next list --tree <id> reads each type's dir once, also for the items of the tree that the selection left out (S-2108)", async (t) => {
+test("bl-next list --tree <id> reads each type's dir once, also for the items of the tree that the selection left out", async (t) => {
   const ctx = await treeBacklog();
   const dirReads = typeDirReads(t, ctx);
   // --type feature selects F-1 alone, so the op builds the three records of the tree after the selection.
@@ -443,7 +443,7 @@ test("bl-next list --tree <id> reads each type's dir once, also for the items of
   assert.deepEqual(dirReads(), typeDirs(ctx));
 });
 
-test('bl-next list gives the read error of the dependency graph only with --tree, and after the checks of --sort and of the --tree id (S-2108)', async () => {
+test('bl-next list gives the read error of the dependency graph only with --tree, and after the checks of --sort and of the --tree id', async () => {
   const ctx = await backlog();
   // A directory in the place of the dependency graph's file: no read of it succeeds.
   mkdirSync(join(ctx.backlogDir, graph(ctx, 'dependency').path), { recursive: true });
@@ -517,7 +517,7 @@ test('bl-next view, state, which and change S-1 print the item through each view
   assert.equal(await printed(['change', done]), '# The change\n');
 });
 
-test("bl-next view of an item with no children builds no other item's record, through a page that lists its children (S-2108)", async () => {
+test("bl-next view of an item with no children builds no other item's record, through a page that lists its children", async () => {
   const views = `list:
   columns:
     - { field: item_id, header: ID, justify: left, truncate: false }
@@ -604,7 +604,7 @@ page: { records_template: "{{#bl}}list 'y 2'{{/bl}}" }
   assert.equal(await printed(['page'], plain), '| ID | Title |\n| :-- | :-- |\n| S-2 | story 2 |\n');
 });
 
-test('bl-next list prints usage.output through a columns view, and an empty cell for an item with no usage (F-174 A7)', async () => {
+test('bl-next list prints usage.output through a columns view, and an empty cell for an item with no usage', async () => {
   const views = `list:
   columns:
     - { field: item_id, header: ID, justify: left, truncate: false }
@@ -660,7 +660,7 @@ test('bl-next list --where or --sort that does not compile exits 1 with one line
   }
 });
 
-test('bl-next list gives the error of a wrong --grep, --where, --sort or --type, and of an --id, --under or --tree text that is no item id, with no wait for the backlog lock, while another process holds it (S-2108)', async () => {
+test('bl-next list gives the error of a wrong --grep, --where, --sort or --type, and of an --id, --under or --tree text that is no item id, with no wait for the backlog lock, while another process holds it', async () => {
   const ctx = utopBacklog({ commands: COMMANDS });
   await createItems(ctx, [{ type: 'story', state: OPEN }]);
   const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));

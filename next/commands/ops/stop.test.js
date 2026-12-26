@@ -1,5 +1,5 @@
 /**
- * The stop op (F-152 D7, Decision A2): SIGTERM to the process that holds the item, on stories of the
+ * The stop op: SIGTERM to the process that holds the item, on stories of the
  * uTop flow set, held by `flow-child.js` at a running fake step or at a wait box.
  */
 

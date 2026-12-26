@@ -1,6 +1,6 @@
 /**
- * The resume op (F-152 D7): the SIGUSR2 to the lock holder, and the continuation of an item with no
- * holder, on stories of the uTop flow set with fake steps. The session at a wait box (F-156 D5):
+ * The resume op: the SIGUSR2 to the lock holder, and the continuation of an item with no
+ * holder, on stories of the uTop flow set with fake steps. The session at a wait box:
  * `bl-next` under pseudo-terminals, on a task flow of the uTop flow set with the replay agent.
  */
 
@@ -76,7 +76,7 @@ const stderrLines = (t) => {
 test('bl-next resume of an item that a process suspended at a gate holds sends it SIGUSR2, prints that, gives no records, and the process checks its gate again', async (t) => {
   const { catalogue } = recordingAgents();
   // A step gate of implement that the story's title fails. A holder at a wait box with no
-  // outcome gets a session instead of the signal (F-156 D5).
+  // outcome gets a session instead of the signal.
   const ctx = backlog(catalogue, { 'gates.yaml': `step_gates:\n  implement: ['title == "Ready"']\n` });
   const id = await story(ctx, { status: 'in_progress', run: 'idle', next: 'implement' });
   const { runs, wake } = recordingWake();
@@ -144,7 +144,7 @@ test('bl-next resume --agent <profile> replaces the agents of the defined step o
   const { catalogue, seen } = recordingAgents();
   const ctx = backlog(catalogue);
   const id = await story(ctx, { status: 'in_progress', run: 'active: implement', host: hostname() });
-  // The override's profile is checked at the start: a fake claude is on the PATH (D-479).
+  // The override's profile is checked at the start: a fake claude is on the PATH.
   await withEnv({ PATH: fakeAgentPath('claude') }, () => resume(ctx, id, '--agent', 'claude'));
   const { nodes } = ctx.flowSet.flows.story;
   const implement = seen.filter(([box]) => nodes[box].defined === 'implement');
@@ -175,7 +175,7 @@ for (const [what, state] of /** @type {Array<[string, Record<string, unknown>]>}
   ['idle with a next box', { run: 'idle', next: 'implement' }],
   ['interrupted', { run: 'active: implement', host: hostname() }],
 ])) {
-  test(`bl-next resume of a closed item that is ${what} refuses with closedRefusal's message, runs nothing and commits nothing (D-768)`, async () => {
+  test(`bl-next resume of a closed item that is ${what} refuses with closedRefusal's message, runs nothing and commits nothing`, async () => {
     const { catalogue, seen } = recordingAgents();
     const ctx = backlog(catalogue);
     const id = await story(ctx, { status: 'done', ...state });
@@ -200,7 +200,7 @@ test('bl-next resume of an item that does not exist names it', async () => {
   await assert.rejects(resume(ctx, 'S-99'), { message: 'there is no item S-99 in the backlog' });
 });
 
-// ---- the session at a wait box, bl-next under pseudo-terminals (F-156 D5) ----
+// ---- the session at a wait box, bl-next under pseudo-terminals ----
 
 /** bl-next with the fake steps of the uTop flow set and the real wait step. */
 const WITH_UTOP_STEPS = join(import.meta.dirname, '..', '..', 'test', 'helpers', 'bl-next-utop-steps.js');
@@ -342,7 +342,7 @@ test('bl-next resume with no holder opens the session, records its outcome, and 
   assert.deepEqual(stored(ctx, id).state, { status: 'superseded', run: 'idle' });
 });
 
-test('bl-next resume of a session with no outcome says the item waits, and the next bl-next resume continues the same session, whether it exits 3 or 0 with no result file (S-2136)', async () => {
+test('bl-next resume of a session with no outcome says the item waits, and the next bl-next resume continues the same session, whether it exits 3 or 0 with no result file', async () => {
   for (const exit of [3, 0]) {
     const { ctx, id } = await sessionBacklog({ status: 'draft', run: 'waiting: hold' });
     const log = join(mkTempDir('bl-resume-log-'), 'log');

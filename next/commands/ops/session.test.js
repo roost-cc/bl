@@ -1,5 +1,5 @@
 /**
- * The session op (F-157 D3) through `dispatch`: `bl session <prompt> [text…] --agent <profile>`, and
+ * The session op through `dispatch`: `bl session <prompt> [text…] --agent <profile>`, and
  * `bl agent`, a line that gives it `agent.md`. The words after `--agent` are the op's `text`.
  */
 
@@ -31,7 +31,7 @@ for (const argv of [
   });
 }
 
-// A line's own words come before the caller's, so `bl retro` starts by itself (S-2138).
+// A line's own words come before the caller's, so `bl retro` starts by itself.
 for (const [words, message] of /** @type {const} */ ([
   [[], 'The starting prompt is: Start the work.'],
   [['on', 'F-1'], 'The starting prompt is: Start the work. on F-1'],
@@ -43,7 +43,7 @@ for (const [words, message] of /** @type {const} */ ([
   });
 }
 
-// The help of `text` is true for a line with words of its own and for one without (R1-3).
+// The help of `text` is true for a line with words of its own and for one without.
 for (const name of ['agent', 'opens']) {
   test(`bl-next ${name} --help says that the command's own words come first`, async () => {
     const { ctx, tty } = sessionBacklog({ commands: COMMANDS });

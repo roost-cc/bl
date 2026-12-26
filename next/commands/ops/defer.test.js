@@ -1,5 +1,5 @@
 /**
- * The defer op (F-142 D3, Decision A5): one store write sets an open finding's state to
+ * The defer op: one store write sets an open finding's state to
  * `deferred`, appends it to the unit's Deferred section as a checkbox, and adds a `## bl defer`
  * block to `change.md`. Anything else is an error that names the id and changes nothing.
  */

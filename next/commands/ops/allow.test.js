@@ -1,5 +1,5 @@
 /**
- * The allow op (F-157 D4) through `dispatch`: the answers come from a piped stdin, and the operator's
+ * The allow op through `dispatch`: the answers come from a piped stdin, and the operator's
  * `permissions.yaml` is in a temporary `$XDG_CONFIG_HOME`.
  */
 
@@ -108,7 +108,7 @@ test('bl-next allow skips a typed pattern that is not a pattern, names its fault
   assert.equal(existsSync(join(xdg, 'bl', 'permissions.yaml')), false);
 });
 
-test('bl-next allow reports only committed additions: + lines follow the write, and a failed write reports none (F-157 review 1)', async (t) => {
+test('bl-next allow reports only committed additions: + lines follow the write, and a failed write reports none', async (t) => {
   const xdg = mkTempDir('bl-xdg-');
   const operatorDir = join(xdg, 'bl');
   mkdirSync(operatorDir);
