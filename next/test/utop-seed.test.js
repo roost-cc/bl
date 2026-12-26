@@ -1,6 +1,5 @@
 /**
- * The seed pattern `utop` (F-194, Design, "The pattern `utop`"; Decision A1): its three own files
- * on the base `roost`. The real `next/bin/bl-init utop` gives a backlog that `bl-validate` passes,
+ * The seed pattern `utop`: its three own files on the base `roost`. The real `next/bin/bl-init utop` gives a backlog that `bl-validate` passes,
  * every `agents` list starts with `replay`, and the drift test states `utop`'s three differences
  * from `roost` as code, so a change to `roost` that `utop` does not follow fails here.
  */
@@ -78,8 +77,7 @@ test('every agents list of the utop flow set starts with replay', async () => {
 });
 
 /**
- * `utop`'s three differences from `roost` (Design, "The pattern `utop`"): each takes `utop`'s
- * parsed file and gives it without the difference, which must equal `roost`'s parsed file.
+ * `utop`'s three differences from `roost`: each takes `utop`'s parsed file and gives it without the difference, which must equal `roost`'s parsed file.
  * @type {Record<string, (parsed: any) => any>}
  */
 const DIFFERENCES = {

@@ -1,4 +1,4 @@
-// The layer rule (F-135 D3): each file of next/ imports only the layers its
+// The layer rule: each file of next/ imports only the layers its
 // row of LAYERS allows, and nothing outside next/ by a relative path. The
 // checker is `helpers/layers.js`; the fixture trees below show that each rule
 // fails.
@@ -35,7 +35,7 @@ test('the walk lists next/bin/bl-next, a file with no extension', () => {
   assert.ok(jsFiles(join(ROOT, 'next')).includes(join(ROOT, 'next', 'bin', 'bl-next')));
 });
 
-// The walk that every static guard uses (F-135 review r2) takes a symlink as
+// The walk that every static guard uses takes a symlink as
 // what it points to: each row adds links under next/lib/ (which holds x.js)
 // and names the files that jsFiles, codeFiles and layerViolations then see.
 test('jsFiles_handles_symlinked_directories_and_dangling_links', () => {
@@ -103,7 +103,7 @@ test('rule 1: a layer may import its own files and the layers its row names', ()
   assert.deepEqual(layerViolations(root), [{ file: 'next/bin/d.js', line: 2, specifier: '../lib/a.js', rule: 1 }]);
 });
 
-// hooks/ holds the scripts an agent CLI runs (F-154 D7): they read config/ and
+// hooks/ holds the scripts an agent CLI runs: they read config/ and
 // lib/, and no layer imports them; an adapter names a script by its path.
 test('rule 1: hooks/ imports config/ and lib/, and no other layer imports hooks/', () => {
   const root = fixture({
@@ -206,7 +206,7 @@ test('a *.test.js file may import test/helpers/; a module outside test/ may not'
 });
 
 // Node loads a module by its real path, from a path, a `file:` URL or a
-// symlink alike (F-135 review r1). Every named layer imports src/ through a
+// symlink alike. Every named layer imports src/ through a
 // `file:` URL in each import form; symlinks in lib/ point to src/ and config/;
 // and a relative root gives the same findings.
 test('layerViolations_resolves_file_urls_symlinks_and_relative_roots', () => {

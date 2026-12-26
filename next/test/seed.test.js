@@ -1,10 +1,10 @@
 /**
- * The seed pattern `roost` (F-192, "The seed test"): its prompts, partials and
+ * The seed pattern `roost`: its prompts, partials and
  * outcome schemas in `next/seed/roost/config/`, loaded into a backlog of the
  * uTop flow set (`engineBacklog`). Each check runs over the seed files that
  * exist, so a story that adds prompts and partials keeps them green.
  *
- * This file sits outside the pattern, so `bl-init` (F-193) never copies it.
+ * This file sits outside the pattern, so `bl-init` never copies it.
  */
 
 import { test } from 'node:test';
@@ -38,7 +38,7 @@ import { prepareBacklog } from './helpers/prepare-backlog.js';
 import { mkTempDir } from './helpers/tempdir.js';
 import { utopText } from './helpers/utop-pattern.js';
 
-/** The seed pattern's directory, laid out as a backlog's `config/` (F-192 Decision A2). */
+/** The seed pattern's directory, laid out as a backlog's `config/`. */
 const SEED = fileURLToPath(new URL('../seed/roost/config/', import.meta.url));
 
 /** The extension of a partial's file (`readPartials`, `config/load.js`). */
@@ -72,7 +72,7 @@ const ofSeedFlowSet = (/** @type {string} */ path) => path.startsWith('flows/') 
 
 /**
  * The repos of `seedBacklog`: `app`, which check 3 renders, with one test scope and no format
- * or lint command (F-205 D6), and `web`, the repo of `prepareBacklog`, whose stages are all none.
+ * or lint command, and `web`, the repo of `prepareBacklog`, whose stages are all none.
  */
 const SEED_REPOS = [
   'repos:',
@@ -104,7 +104,7 @@ const seedBacklog = (/** @type {string[]} */ omit = [], repos = SEED_REPOS) =>
 const BANNED = ['$ref', '$defs', 'definitions', 'if', 'then', 'else', 'allOf', 'anyOf', 'oneOf', 'not'];
 
 /**
- * The faults of the schema rules (F-192, "Outcome schemas") in `schema`, at
+ * The faults of the schema rules in `schema`, at
  * the JSON Pointer `at`: each object sets `additionalProperties: false` and
  * requires every property, and no subschema uses a keyword of `BANNED`.
  * @param {any} schema
@@ -139,7 +139,7 @@ const agentBoxes = (flowSet) =>
       .map((/** @type {any} */ node) => node.with),
   );
 
-/** The files of a box's `prompt` or `schema`: one file, or a file per item type (D-73). */
+/** The files of a box's `prompt` or `schema`: one file, or a file per item type. */
 const filesOf = (/** @type {string|Record<string, string>} */ files) =>
   typeof files === 'string' ? [files] : Object.values(files);
 
@@ -217,7 +217,7 @@ test('checkAgentBoxes gives no fault on the uTop flow set over the seed, and eac
   );
 });
 
-/** The prompts that `bl session` renders with an empty record and no session (F-157 D3). */
+/** The prompts that `bl session` renders with an empty record and no session. */
 const SESSION_PROMPTS = ['agent.md', 'retro.md'];
 
 /** Two findings of the fixture record: an open one with a file, and one with none. */
@@ -240,7 +240,7 @@ const WAIT_PROMPTS = Object.values(parseYaml(SEED_FILES['flows/defined-steps.yam
   .filter((/** @type {any} */ step) => step.use === 'wait')
   .flatMap((/** @type {any} */ step) => filesOf(step.with.prompt));
 
-/** The `gate` view of a session whose next step gate fails (F-156 D4): one failing entry. */
+/** The `gate` view of a session whose next step gate fails: one failing entry. */
 const GATE = { box: 'deliver_stories', failing: ['S-140: status == "done"'] };
 
 /** The number of times that `part` occurs in `text`. */
@@ -248,8 +248,8 @@ const count = (/** @type {string} */ text, /** @type {string} */ part) => text.s
 
 // Check 3: every seed prompt renders for each adapter, with the `with` of its box, so a triage
 // prompt lists the box's `choices`. The prompt of a `result: answers` box lists the record's
-// findings, and names the unanswered ids of a resumed session (F-142 D3). The session at a `wait`
-// box shows a failing next step gate only with `gate` (F-156 D4), and `retro.md` runs no `{{#bl}}`.
+// findings, and names the unanswered ids of a resumed session. The session at a `wait` box
+// shows a failing next step gate only with `gate`, and `retro.md` runs no `{{#bl}}`.
 test('every seed prompt renders through renderPrompt for claude and codex, with its session paths', async () => {
   const { backlogDir, config, flowSet } = seedBacklog();
   const repo = {
@@ -286,11 +286,11 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       if (!session) assert.ok(text.includes(paths.resultPath), `${name} for ${adapter} names the result path`);
       for (const choice of args.choices ?? []) assert.ok(text.includes(`\`${choice}\``), `${name} lists ${choice}`);
       if (CHANGE_PROMPTS.includes(name)) assert.ok(text.includes(FAILING_TEST), `${name} shows the change document`);
-      // S-2138 Decision 5: a long `bl timing` report as one argument fails with `spawn E2BIG`.
+      // retro.md runs no `{{#bl}}`: a long `bl timing` report as one argument fails with `spawn E2BIG`.
       if (name === 'retro.md') assert.ok(!text.includes('(bl '), `${name} for ${adapter} runs no {{#bl}} line`);
-      // S-2138: the prompt is system prompt text, and the operator's words are the first message.
+      // The prompt is system prompt text, and the operator's words are the first message.
       if (name === 'agent.md') assert.doesNotMatch(text, /follow this prompt/, `${name} for ${adapter}`);
-      // F-205 D6: a prompt that changes code lists each repo's commands, none for an empty stage.
+      // A prompt that changes code lists each repo's commands, none for an empty stage.
       if (!session && includedBy(name).has('tool-guide')) {
         assert.ok(
           text.includes(
@@ -356,7 +356,7 @@ const toolGuide = (/** @type {unknown[]} */ repos) =>
     { partial: (name) => SEED_FILES[`partials/${name}${PARTIAL}`] },
   );
 
-// F-205 round 1: `tool-guide` lists each command of `repo.test`, `repo.format` and `repo.lint` as the
+// `tool-guide` lists each command of `repo.test`, `repo.format` and `repo.lint` as the
 // configuration writes it, inside its list entry: a `{{name}}` unfilled, which the guide explains, and
 // each line of a multi-line command (a YAML `|` block) indented under the entry.
 test('tool-guide lists a command with a {{name}} and a multi-line command whole, in its entry, for each stage', () => {
@@ -382,7 +382,7 @@ test('tool-guide lists a command with a {{name}} and a multi-line command whole,
   assert.ok(toolGuide([]).includes("replaces each `{{name}}` in it with a value: the repo's"), 'says what a name is');
 });
 
-// F-205 round 1: `tool-guide` points to listed commands only when it lists some, and says where the
+// `tool-guide` points to listed commands only when it lists some, and says where the
 // commands of a repo that it does not list are (a side change's repo), with repos and with none.
 test('tool-guide with no repos lists no commands and points to none, and always says where the others are', () => {
   const OTHERS =
@@ -408,7 +408,7 @@ test('tool-guide with no repos lists no commands and points to none, and always 
   }
 });
 
-// F-205 round 2: the layer order and the merge that tool-guide states for
+// The layer order and the merge that tool-guide states for
 // an unlisted repo are the ones `repoCommands` (and so the `test` step)
 // resolves.
 test("tool-guide's layer order for an unlisted repo is the order bl resolves its commands in", () => {
@@ -610,7 +610,7 @@ test('a real conflict, resolved as the prompts say or with a new message, is the
 });
 
 // The tab title names the item for each entry, `resume` and `watch`, and for no other line; the
-// file writes the title once and the other lines reuse it through a YAML alias (S-2202).
+// file writes the title once and the other lines reuse it through a YAML alias.
 test("the seed's commands.yaml titles each entry line, resume and watch with {{status}} {{id}}, and no other line", () => {
   const text = SEED_FILES['commands.yaml'];
   const commands = parseYaml(text);
@@ -626,7 +626,7 @@ const NEW_LINES = Object.entries(SEED_FILES)
   .filter(([path]) => !path.startsWith('schemas/'))
   .flatMap(([path, text]) => [...text.matchAll(/`(bl new [^`]+)`/g)].map(([, line]) => ({ path, line })));
 
-// An item's repos come only from its `repos` attribute (F-143 Decision A1): a story without it
+// An item's repos come only from its `repos` attribute: a story without it
 // gets no branch and no worktree.
 test('each bl new story line of the seed names --repos, and refine-story sets the attribute', () => {
   const stories = NEW_LINES.filter(({ line }) => line.startsWith('bl new story '));
@@ -648,7 +648,7 @@ const wordsOf = (/** @type {string} */ line) =>
   [...line.matchAll(/'([^']*)'|"([^"]*)"|(\S+)/g)].map(([, single, double, bare]) => single ?? double ?? bare);
 
 // Each `bl new` line of the seed is one that `bl new` takes: over the uTop item types, with the
-// `repos` attribute that a shop declares on its story (F-143 Decision A1; F-193 writes the seed's).
+// `repos` attribute that a shop declares on its story.
 test('each bl new line of the seed parses over the uTop item types, and a commit with no item has a route', () => {
   const types = ['story', 'task'];
   // A line whose type is a placeholder is a synopsis, such as agent.md's `bl new <type> …`.
@@ -722,7 +722,7 @@ const WAITING = {
 /** The agent steps whose `failure` reaches no `wait` box: their prompts (`CLAIMS`) say not to escalate by it. */
 const NOT_WAITING = ['self_review_pass', 'peer_review_pass', 'resolution_correctness', 'triage'];
 
-/** What a rendered seed prompt says about the flow (finding 4 of F-192's review, a to g): text, then has and lacks. */
+/** What a rendered seed prompt says about the flow: text, then has and lacks. */
 const CLAIMS = [
   { name: 'review.md', has: ['`failure`: do not choose it', 'starts with `Operator decision:`'] },
   { name: 'resolution-correctness.md', has: ['`failure`: do not choose it'] },
@@ -767,7 +767,7 @@ const CLAIMS = [
     ],
   },
   { name: 'refine-feature.md', has: ['make it with `--found-by F-1` and no `--parent`. It stays in `draft`'] },
-  // One new feature, and several new features, take one `bl rank` call (S-2126).
+  // One new feature, and several new features, take one `bl rank` call.
   {
     name: 'refine-feature.md',
     has: [
@@ -776,7 +776,7 @@ const CLAIMS = [
     ],
   },
   { name: 'refine-story.md', has: ['gets `--found-by F-1` and no `--parent`: it stays in `draft`'] },
-  // A task under S-1, a story of F-1: its work unit is F-1, not its parent (finding R1-2).
+  // A task under S-1, a story of F-1: its work unit is F-1, not its parent.
   {
     name: 'refine-task.md',
     view: { item_id: 'T-1', type: 'task', parents: { unit: 'S-1' } },
@@ -844,7 +844,7 @@ async function assertSays(claims, render = {}) {
 }
 
 // An interactive first session that exits 0 with no result file ends the step; any other first
-// session with no valid result moves on to the next agent (S-2136).
+// session with no valid result moves on to the next agent.
 test("each seed prompt with the result file tells an interactive session's exit 0 from any other session with no valid result", async () => {
   const prompts = PROMPTS.filter((name) => includedBy(name).has('outcome-file'));
   assert.ok(prompts.length > 0);
@@ -1135,9 +1135,10 @@ test('each bl new line of the seed comes after a search for the item, and a retr
   assert.match(SEED_FILES['prompts/retro.md'], /name this one `retros\/<today>-2\.md`, or the next free number/);
 });
 
-// S-2140: a retrospective covers a period that the operator gives. The prompt embeds no report
-// (S-2138 Decision 5); the agent reads the timing data itself, for the units that closed in the
-// period only, because one record of `bl timing --json` holds an item's whole text.
+// A retrospective covers a period that the operator gives. The prompt embeds no report (a long
+// report as one argument fails with `spawn E2BIG`); the agent reads the timing data itself, for
+// the units that closed in the period only, because one record of `bl timing --json` holds an
+// item's whole text.
 test('retro.md takes the period from the first message or asks for it, waits for approval, and reads bl timing through a filter on the period', () => {
   const text = SEED_FILES['prompts/retro.md'].replace(/\s+/g, ' ');
   assert.match(text, /## The period/);
@@ -1193,23 +1194,23 @@ function includedBy(/** @type {string} */ name) {
   return seen;
 }
 
-/** The review passes and the verify pass: the "review prompts" of the Design's table. */
+/** The review passes and the verify pass. */
 const REVIEW = ['review.md', 'resolution-correctness.md', 'review-verify.md'];
 
-/** The prompts of the refine, implement, fix and review rows of the Design's table. */
+/** The prompts of the refine, implement, fix and review boxes. */
 const WORK = ['refine-story.md', 'refine-feature.md', 'implement.md', 'fix.md', ...REVIEW];
 
 /**
- * A difference from the Design's table that the feature's Notes record:
- * `<partial> <prompt>`. `triage.md` has no `task-list` (S-1962): it proposes,
- * and the `triage_resolution` session makes the tasks (S-2137). `retro.md` has no `commit`: with no new
- * item, the operator commits its file by hand (fix round 1).
+ * A difference from the test's table of partials (`rows`) that a prompt may have:
+ * `<partial> <prompt>`. `triage.md` has no `task-list`: it proposes, and the
+ * `triage_resolution` session makes the tasks. `retro.md` has no `commit`: with no new
+ * item, the operator commits its file by hand.
  */
 const RECORDED = ['task-list triage.md', 'commit retro.md'];
 
-// The F-192 Design's table "Sub-prompts", column "Included by": each prompt includes the
-// partials that its row gives it, at any depth, unless a Note records the difference.
-test("each seed prompt includes the sub-prompts that the Design's table gives it", () => {
+// The table `rows` gives each partial the prompts that include it: each prompt includes the
+// partials that its row gives it, at any depth, unless `RECORDED` holds the difference.
+test('each seed prompt includes the sub-prompts that the table of partials gives it', () => {
   const { flowSet } = seedBacklog();
   const promptsOf = (/** @type {(args: any) => boolean} */ keep) => [
     ...new Set(
@@ -1359,7 +1360,7 @@ function paragraphsOf(path, text) {
 }
 
 /**
- * Each paragraph that two or more of `files` hold (D-410: a text that two
+ * Each paragraph that two or more of `files` hold (a text that two
  * files need is a partial), with the paths that hold it.
  * @param {Record<string, string>} files  path → text
  * @returns {Array<{ paragraph: string, paths: string[] }>}
@@ -1402,7 +1403,7 @@ test('sharedParagraphs finds a paragraph in a partial and a schema string, and i
  */
 const namedCategories = (text) => [...text.matchAll(/^- `([^`]+)`:/gm)].map(([, name]) => name);
 
-// Check 6: the categories are defined once, in the enum of review-findings.json (D-112), and the
+// Check 6: the categories are defined once, in the enum of review-findings.json, and the
 // partial that explains them names exactly those, in the same order.
 test('review-categories names exactly the category enum of review-findings.json', () => {
   const schema = JSON.parse(SEED_FILES['schemas/review-findings.json']);

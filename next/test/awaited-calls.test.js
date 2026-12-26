@@ -1,5 +1,5 @@
-// Every call in next/ to an async function of next/ is awaited (F-135 D5,
-// carried from `test/unit/awaited-calls.test.js`, F-105 W2). A missing `await`
+// Every call in next/ to an async function of next/ is awaited (carried
+// from `test/unit/awaited-calls.test.js`). A missing `await`
 // is silent: `syncMain(repo).state` reads `undefined` from a promise and goes
 // on. So a call to a function that next/ declares async must be the operand of
 // `await`, or the value an async function returns outside a `try` (a
@@ -31,25 +31,25 @@ const EXCEPTIONS = new Map([
   ['lib/command-history.js run', "a different function named run: AsyncLocalStorage's run, which returns fn's value"],
   ['store/commit-cache.js run', "a different function named run: the synchronous run of node:sqlite's StatementSync"],
   ['store/parse-cache.js run', "a different function named run: the synchronous run of node:sqlite's StatementSync"],
-  // bindConditions' evaluate is async, because has_capacity() calls an adapter (F-141 D7).
+  // bindConditions' evaluate is async, because has_capacity() calls an adapter.
   ['commands/table.js evaluate', "a different function named evaluate: view-cel.js's sync evaluate of a view"],
   ['config/cel.js evaluate', "the self-test's bindCel evaluate, whose stub handlers are all sync"],
-  // An entry command streams the records while its flow runs (F-152 D6, D-462).
+  // An entry command streams the records while its flow runs.
   [
     'commands/entry.js run',
     "flowRecords' run: the flow runs while the reader reads its records, and its then callbacks end the stream or give it the error",
   ],
-  // A suspended process wakes at the first source, while its checks may still run (F-152 D3).
+  // A suspended process wakes at the first source, while its checks may still run.
   ['engine/wake.js checks', "waitForWake's checks: Promise.race awaits them with the wake, so the first wake wins"],
-  // A headless codex session's thread id is read from its event stream while it runs (F-154 D6).
+  // A headless codex session's thread id is read from its event stream while it runs.
   ['adapters/codex.js launched', 'Promise.allSettled awaits the session with the follower of its event stream'],
   ['adapters/codex.js recordThread', 'Promise.allSettled awaits the follower of the event stream with the session'],
-  // run_children watches several child processes at once (F-184 D3).
+  // run_children watches several child processes at once.
   [
     'engine/run-children.js runScopedChild',
     "each child's process runs while the step waits: its end is in `alive`, which the wake's child source and a throw await",
   ],
-  // The replay adapter's start (adapters/replay.js) is async; the shared start of the programs is not (F-171 D4).
+  // The replay adapter's start (adapters/replay.js) is async; the shared start of the programs is not.
   ['commands/start.js start', "a different function named start: start.js's sync start, which startProcess calls"],
   ['commands/complete.js start', "a different function named start: start.js's sync start of bl-complete"],
   ['commands/validate.js start', "a different function named start: start.js's sync start of bl-validate"],

@@ -1,17 +1,16 @@
 /**
- * The op schema gate test (F-138 D4, D-461): each op in `OPS` runs on mock
+ * The op schema gate test: each op in `OPS` runs on mock
  * data, and each record it gives must hold to the op's `schema`.
  *
  * An op's mock is `next/test/mocks/<op>.js`, whose default export is
  * `{ argv, ctx }`: the arguments as typed, which the op's parser parses as
- * `dispatch` builds it (`addOpArgs`, F-150 D2), and the context of the run.
+ * `dispatch` builds it (`addOpArgs`), and the context of the run.
  * A mock may add `kinds`, the `kind` of each record that the run must give, in
  * order, so a mock that gives fewer records than it holds fails too.
  * A registered op with no mock file fails. A record is checked by
  * `checkValue`, the shape checker of the store's files, so an op whose record
  * is a log entry gives the log entry schema as it is. A pass-through op gives
- * no records: its run must give an integer, the program's exit status (F-206
- * D4).
+ * no records: its run must give an integer, the program's exit status.
  */
 
 import { test } from 'node:test';
@@ -57,7 +56,7 @@ async function opFaults(ops, mocksDir) {
       continue;
     }
     const result = await op.run(args, ctx);
-    // A pass-through op gives its program's exit status, and no records (F-206 D4).
+    // A pass-through op gives its program's exit status, and no records.
     if (op.passthrough) {
       if (!Number.isInteger(result)) faults.push(`${name}: a pass-through op's run gave ${JSON.stringify(result)}`);
       continue;

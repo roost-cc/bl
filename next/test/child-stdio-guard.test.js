@@ -1,4 +1,4 @@
-// Child stdio through files (F-70 D1), over next/ (F-135 D5, carried from
+// Child stdio through files, over next/ (carried from
 // `test/unit/child-stdio-guard.test.js`). Inside Codex's sandbox a child's
 // `input:` never ends (the sandbox refuses the `shutdown(2)` Node ends it with)
 // and a Node child on a socket gets dummy streams (its stdout vanishes, its
@@ -14,9 +14,9 @@
 //
 // The check parses each file with acorn: an `input` key across lines or as a
 // `{ input }` shorthand needs a JavaScript parser, and acorn is the standard
-// one (F-70 D1).
+// one.
 //
-// The import rule (F-114 D5): in the code of next/ (`test/` and `*.test.js`
+// The import rule: in the code of next/ (`test/` and `*.test.js`
 // left out, as today's rule covers src/ and not test/), only lib/child.js
 // imports `child_process` or `lib/child-stdio.js`, and only lib/child-stdio.js
 // besides it imports `child_process`, so every synchronous child runs through
@@ -272,7 +272,7 @@ function stdinPipes(value, bindings) {
  * The local names a source imports from `node-pty`: its `spawn` starts a
  * child on a pseudo-terminal, so all three of the child's streams are the
  * terminal, never a pipe or a socket, and the sandbox's refusals above do
- * not reach it. A test of an interactive session needs one (F-141 D9).
+ * not reach it. A test of an interactive session needs one.
  */
 function ptyNames(ast) {
   return new Set(
@@ -435,7 +435,7 @@ for (const c of CASES) {
   });
 }
 
-// Options reached through a name, and descriptors after stderr (F-70 review r1).
+// Options reached through a name, and descriptors after stderr.
 const INDIRECT = [
   { name: 'input: in a named options object', src: `const opts = { input: 'x' }; spawnSync('cat', [], opts)`, hits: 1 },
   {
@@ -515,7 +515,7 @@ test('child_stdio_guard_indirect_options_and_extra_descriptors', () => {
 
 // A named options value reads the same in `(command, options)` as in
 // `(command, args, options)`, through conditionals, logicals, spreads and
-// aliases (F-70 review r2). `input`, `node` and `stdin` are the findings each
+// aliases. `input`, `node` and `stdin` are the findings each
 // shape should give: input:, a piped Node child, a piped synchronous stdin
 // (`stdin` only on a synchronous call).
 const RESOLVED = [
@@ -578,7 +578,7 @@ test('guard: a finding names its line', () => {
   );
 });
 
-// The import rule (F-114 D5). The modules it watches, each with the files of
+// The import rule. The modules it watches, each with the files of
 // next/ that may import it.
 const CHILD_STDIO = 'lib/child-stdio.js';
 const IMPORTERS = {
@@ -587,11 +587,11 @@ const IMPORTERS = {
 };
 
 // The files of next/ that still start a child themselves, with the names each
-// imports (F-124 D7). The test fails on an entry the file no longer imports.
+// imports. The test fails on an entry the file no longer imports.
 const ALLOWED = new Map([
   // `codex app-server` is a JSON-RPC conversation: it exits when its stdin closes, before it
   // answers, so it must be held open on pipes until the answer comes, and neither `runChild`
-  // nor `runLongChild` (files) can carry that (F-64 D5, F-128 D6; carried by F-154 D6).
+  // nor `runLongChild` (files) can carry that.
   ['adapters/codex-capacity.js', ['spawn']],
 ]);
 
@@ -765,10 +765,10 @@ for (const c of IMPORT_CASES) {
   });
 }
 
-// Every specifier form of both watched modules, in every import form (F-135
-// review r1): a string literal, a template with no `${…}`, a relative path, an
-// absolute path and a `file:` URL. A file of next/ other than an importer
-// imports each from lib/x.js, and nothing else matches.
+// Every specifier form of both watched modules, in every import form: a
+// string literal, a template with no `${…}`, a relative path, an absolute
+// path and a `file:` URL. A file of next/ other than an importer imports each
+// from lib/x.js, and nothing else matches.
 test('childImports_constant_template_and_file_url', () => {
   const stdioPath = join(NEXT, CHILD_STDIO);
   const specs = {
@@ -801,7 +801,7 @@ test('childImports_constant_template_and_file_url', () => {
   }
 });
 
-// Node loads a symlink as the file it points to (F-135 review r2): a link to
+// Node loads a symlink as the file it points to: a link to
 // lib/child-stdio.js, and the file through a link to lib/, is that module in
 // each specifier form (relative, absolute, `file:` URL) and import form. A link
 // to lib/child.js is not.
