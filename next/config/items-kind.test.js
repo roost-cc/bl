@@ -1,8 +1,7 @@
 /**
- * The `items` configuration kind and `id_prefixes` (F-137 D9 item 1): the
- * item definitions and the prefix-to-type map through the frozen
- * configuration, and the faults of their schemas, with the statuses of
- * F-191 D1.
+ * The `items` configuration kind and `id_prefixes`: the item definitions and
+ * the prefix-to-type map through the frozen configuration, and the faults of
+ * their schemas, with the statuses that each definition declares.
  */
 
 import { test } from 'node:test';
@@ -69,7 +68,7 @@ test('an item definition with no dir is a fault that names its file, /dir and re
   assert.deepEqual(faultLines(dirs), ["config/items/story.yaml: /dir: required: must have required property 'dir'"]);
 });
 
-test('each item definition of the pattern utop loads as it is (F-191 D1)', () => {
+test('each item definition of the pattern utop loads as it is', () => {
   const names = readdirSync(join(utopDir(), 'config', 'items'));
   const text = (/** @type {string} */ name) => utopText(`config/items/${name}`);
   const config = load(
@@ -193,7 +192,7 @@ attributes:
   assert.deepEqual(faultLines(dirs), [extra('/attributes/0/default'), extra('/children'), extra('/sections/0/shape')]);
 });
 
-test('parents and child_limits (F-148 D1) load; a slot without min is a fault that names /parents/<n>/min', () => {
+test('parents and child_limits load; a slot without min is a fault that names /parents/<n>/min', () => {
   const story = `dir: stories
 ${STORY_STATUSES}parents:
   - name: component

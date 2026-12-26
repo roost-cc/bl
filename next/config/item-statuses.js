@@ -1,6 +1,5 @@
 /**
- * item-statuses.js — the start check of the statuses of each item definition
- * (F-191 D1; items.md, "Statuses of an item type", D-767 to D-769).
+ * item-statuses.js — the start check of the statuses of each item definition.
  *
  * The schema (`schemas/items.schema.json`) checks each key of `initial`,
  * `statuses` and `properties` alone. It cannot see across them, so
@@ -10,10 +9,10 @@
  *   - a status in both the `open` and the `closed` list;
  *   - an `initial` that is not in the `open` list;
  *   - a property that compares `status` with a literal that is not a status
- *     of the type (D-40);
+ *     of the type;
  *   - an attribute's `schema` that the value checker does not compile inside
- *     the schema of `attributes.json` (`attributeFaults`; F-145 S-1902;
- *     items.md, D-610), such as a `#/…` `$ref`, or a `$id` that two
+ *     the schema of `attributes.json` (`attributeFaults`), such as a `#/…`
+ *     `$ref`, or a `$id` that two
  *     attributes of the type give. The store would refuse every write of the
  *     type; the start check names it at load.
  *
@@ -59,7 +58,7 @@ export function itemStatusFaults(config) {
       ...(statuses.open.includes(initial)
         ? []
         : [fault('/initial', 'initial', `initial '${initial}' is not an open status of the item type '${type}'`)]),
-      // A property that compares `status` with a literal that is not a status of the type (D-40), once per literal.
+      // A property that compares `status` with a literal that is not a status of the type, once per literal.
       ...Object.entries(/** @type {Record<string, string>} */ (properties)).flatMap(([name, expr]) =>
         [...new Set(statusLiterals(env.parse(expr).ast))]
           .filter((literal) => !all.has(literal))
@@ -99,7 +98,7 @@ function attributeFaults(attributes) {
  */
 
 /**
- * The schema of an `attributes.json` with `attributes` (items.md, D-610): an
+ * The schema of an `attributes.json` with `attributes`: an
  * object whose keys are the attributes, each with its `schema`, and whose
  * `required` attributes must be there. The store checks each item's file by
  * it (`checkAttributes`), and the start check compiles each attribute in it.
