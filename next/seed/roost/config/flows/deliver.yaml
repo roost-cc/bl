@@ -1,16 +1,15 @@
-# The deliver subflow: a loose story (or a feature, a batch) from written code to ready_for_merge
-# (flow-config.md, "Subflows are flattened"; commands.md, "Commands": `implement`, `review`).
+# The deliver subflow: a loose story (or a feature, a batch) from written code to ready_for_merge.
 #
 #   self_check ─► ready_for_review ─► open_pr ─► in_review ─► peer_review ─► ready_for_merge
 #                       ▲                                          │ failure
 #                       └──────── fix ◄── peer_round_cap ◄─────────┘
 #
 # ready_for_review is a fact about the code: the current code passed the tests and the
-# self-review and waits for a peer review; a PR may be open (operator, 2026-11-19). So the second
+# self-review and waits for a peer review; a PR may be open. So the second
 # pass after a fix sets it again, and open_pr then finds the PR and pushes the fixes.
 #
 # Each wait box's failure (the operator chose another route) returns failure; the caller's
-# failure arrow decides ("The `wait` step", 2026-11-19).
+# failure arrow decides.
 
 subflows:
   deliver:
@@ -21,7 +20,7 @@ subflows:
         failure: { return: failure } # a wait inside self_check ended with failure
       open_pr:
         success: { status: in_review, next: peer_review }
-        failure: count_test_fix # the repo's git pre-push hook refused the push (bl refactor 757289b27)
+        failure: count_test_fix # the repo's git pre-push hook refused the push
       count_test_fix:
         success: test_cap
       test_cap:

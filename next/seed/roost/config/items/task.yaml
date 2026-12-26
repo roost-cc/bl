@@ -1,14 +1,14 @@
-# A task: a task list that bl or the operator runs (tasks.md; items.md, D-758).
+# A task: a task list that bl or the operator runs.
 type: task
 dir: tasks
 initial: draft
 statuses:
   open: [draft, refined]
   closed: [done, superseded]
-properties: # statuses.md, "Statuses in the default configuration"; closed is the closed list
+properties: # closed is the closed list
   in_scope: 'status != "superseded"'
   ready: 'status in ["refined"]' # as the run entry of config/flows/task.yaml
-parents: # graphs.md, "Containment"
+parents: # the containment graph
   - name: unit
     types: [feature, story, batch]
     min: 0
@@ -24,9 +24,9 @@ sections:
     required: true
   - name: Task List
     purpose: |
-      One task list item per command (tasks.md, "The `run_task_list` step"). An item is
-      `- [ ] ` and inline code with one command, or `- [ ] <label>` with one fenced code block
-      indented under it. An optional `sh` block before the list runs at the start of every item.
+      One task list item per command. An item is `- [ ] ` and inline code with one command,
+      or `- [ ] <label>` with one fenced code block indented under it. An optional `sh` block
+      before the list runs at the start of every item.
       bl ticks an item when its script exits 0. A plain label is work for the operator, who ticks it.
     required: true
   - name: Notes

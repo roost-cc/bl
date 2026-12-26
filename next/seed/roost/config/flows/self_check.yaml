@@ -1,8 +1,8 @@
 # The self_check subflow: what a developer does before asking for a peer review: the unit tests
-# with their fix loop, then the self-review with its fix rounds (commands.md, "Commands":
-# `implement`, operator 2026-11-19). deliver, deliver_child and the implement entry use it.
+# with their fix loop, then the self-review with its fix rounds. deliver, deliver_child and the
+# implement entry use it.
 #
-# A planned wait is a `wait` box after a notify box ("The `wait` step", 2026-11-19). `stop` MUST
+# A planned wait is a `wait` box after a notify box. `stop` MUST
 # NOT appear inside a subflow, so a wait box's failure (the operator chose another route) returns
 # failure, and the caller's failure arrow decides.
 

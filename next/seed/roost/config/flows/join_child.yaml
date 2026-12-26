@@ -1,5 +1,4 @@
-# The join_child subflow: merge the parent's branch in, test, move the parent's branch
-# (children.md, "Branches for children", "Regenerated files in join").
+# The join_child subflow: merge the parent's branch in, test, move the parent's branch.
 # Notify and wait boxes as in deliver.yaml.
 
 subflows:

@@ -1,5 +1,5 @@
-# The deliver_child subflow: a story in a feature or batch, from written code to implemented
-# (children.md, "Branches for children"). A child has no PR of its own.
+# The deliver_child subflow: a story in a feature or batch, from written code to implemented. A
+# child has no PR of its own: its branch joins its unit's branch.
 
 subflows:
   deliver_child:
@@ -9,8 +9,8 @@ subflows:
         success: join_child
         failure: { return: failure } # a wait inside self_check ended with failure
       join_child:
-        # "In the default configuration, the arrow after join_child sets implemented."
-        # Then cleanup removes the child's worktree and branch (F-184, Decision A5).
+        # The arrow after join_child sets implemented. Then cleanup removes the child's worktree
+        # and branch.
         success: { status: implemented, next: cleanup }
         failure: { return: failure } # a wait inside join_child ended with failure
       cleanup:

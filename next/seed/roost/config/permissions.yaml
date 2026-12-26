@@ -1,6 +1,5 @@
-# The agent permissions of every agent session (agents.md, after D-498; F-154 Decision A1;
-# F-193 Decision A2). `allow` and `deny` are CLI-neutral tool patterns, and deny wins. Each
-# adapter translates them into its CLI's form. The operator's permissions.yaml adds an entry
+# The agent permissions of every agent session. `allow` and `deny` are CLI-neutral tool patterns,
+# and deny wins. Each adapter translates them into its CLI's form. The operator's permissions.yaml adds an entry
 # with `true` and removes one with `null`.
 allow:
   # File tools and sub-agents.

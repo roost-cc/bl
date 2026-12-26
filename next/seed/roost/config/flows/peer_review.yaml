@@ -1,4 +1,4 @@
-# The peer_review subflow (review-and-triage.md, "The review subflows"; steps.md, "Counting").
+# The peer_review subflow.
 # The same boxes as self_review; its passes use a different model's agents.
 
 subflows:

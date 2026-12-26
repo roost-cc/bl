@@ -1,7 +1,6 @@
-# The batch flow (commands.md, "Commands": `batch`, bl refactor e620ed798): the feature's flow
-# without refine and approve. A batch starts at `approved`; its run entry starts at
-# cross_story_pass (step gate: every child story is refined), then goes on as the feature does
-# from deliver_stories.
+# The batch flow: the feature's flow without refine and approve. A batch starts at `approved`;
+# its run entry starts at cross_story_pass (step gate: every child story is refined), then goes on
+# as the feature does from deliver_stories.
 #
 #   approved → in_progress → ready_for_review → in_review → ready_for_merge → merged → done
 #   review entry: ready_for_review/in_review/ready_for_merge → ready_for_merge or changes_requested
@@ -38,7 +37,7 @@ flows:
     steps:
       cross_story_pass:
         success: { status: in_progress, next: deliver_stories }
-        failure: notify_cross_story_pass # graph_valid failed (bl refactor 757289b27)
+        failure: notify_cross_story_pass # graph_valid failed
       notify_cross_story_pass:
         use: notify
         with: { template: escalation_waiting, topic: escalation }
@@ -56,7 +55,7 @@ flows:
         with: { template: children_stuck, topic: children }
         success: wait_deliver_stories
         failure: wait_deliver_stories
-      wait_deliver_stories: # "The `wait` step" (2026-11-19)
+      wait_deliver_stories:
         use: operator_session
         success: deliver_stories # the operator resolved it: run deliver_stories again
         failure: stop # the operator chose another route

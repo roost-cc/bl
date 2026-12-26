@@ -1,5 +1,5 @@
-# Catppuccin Mocha (a dark terminal): style name → Node util.styleText styles
-# (views.md, "Files for people"). The views name these styles.
+# Catppuccin Mocha (a dark terminal): style name → Node util.styleText styles.
+# The views name these styles.
 closed: ['#6c7086'] # overlay0: done and superseded rows
 waiting: ['#fab387'] # peach: a run that waits for the operator
 ok: ['#a6e3a1'] # green ✓
