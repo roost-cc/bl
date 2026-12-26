@@ -1,17 +1,16 @@
 /**
- * sync.js — pull the backlog from `origin` and push it back (F-153 D2,
- * Decisions A1 and A5).
+ * sync.js — pull the backlog from `origin` and push it back.
  *
  * Carried from `src/backlog-commit.js` (`pullBacklog`, `pullLocked`,
  * `pullUndoable`, `pushBacklog`, `pushIfAhead`, `reportBacklogPull`,
  * `pushWarning`), adapted:
  *
- * - The pull calls `configureMergeDrivers` (`graphs.js`, F-148 D6) before its
+ * - The pull calls `configureMergeDrivers` (`graphs.js`) before its
  *   rebase, so the graph files merge by key. Any conflict aborts the rebase:
  *   the rewrite's backlog has no generated file to settle by taking a side.
  * - The fetch and the push hold neither the backlog lock nor the main sync
- *   lock while they wait on the network (F-227 L2). A push through
- *   `pushIfAhead` holds the push lock (F-227 A1). A fetch or a push changes
+ *   lock while they wait on the network. A push through
+ *   `pushIfAhead` holds the push lock. A fetch or a push changes
  *   no index, work tree or local branch: it moves `refs/remotes/origin/main`,
  *   and a fetch adds the tags that follow the fetched commits. No store write
  *   and no view reads those refs. Only a pull that may have something to
@@ -28,9 +27,9 @@
  * `origin` remote is pulled and pushed by nobody, and nothing is printed.
  *
  * After each commit, the store write (`write.js`) and `bl sync --commit` start
- * the detached push, `bl-push` (`startPush`, F-227 L3), and do not wait for it.
+ * the detached push, `bl-push` (`startPush`), and do not wait for it.
  * `bl-push` and `bl sync` push through `pushIfAhead`, under the push lock
- * (`PUSH_LOCK_FILE`, F-227 A1), so one clone runs one backlog push at a time.
+ * (`PUSH_LOCK_FILE`), so one clone runs one backlog push at a time.
  * The `sync` op and the flow runner pull. No other module runs `git push` or
  * `git rebase` in the backlog. The lock order is the item lock, then the push lock, then the
  * backlog lock, then the main sync lock: a process never takes the push lock
@@ -56,14 +55,14 @@ import { info, warn } from '../lib/stderr.js';
 import { configureMergeDrivers } from './graphs.js';
 
 /**
- * How long `ssh` waits to connect to the backlog's remote, in seconds
- * (Decision A5). Without it, `ssh` waits for the TCP connect timeout, about
+ * How long `ssh` waits to connect to the backlog's remote, in seconds.
+ * Without it, `ssh` waits for the TCP connect timeout, about
  * two minutes on Linux, on a network that is half up.
  */
 const CONNECT_TIMEOUT_S = 10;
 
 /**
- * The push lock of a backlog clone, backlog-relative (F-227 A1): a backlog
+ * The push lock of a backlog clone, backlog-relative: a backlog
  * push holds it (`pushIfAhead`), so two pushes of one clone never overlap.
  */
 export const PUSH_LOCK_FILE = join(LOCK_DIR, 'push.lock');
@@ -81,7 +80,7 @@ const gitEnv = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 't
 
 /**
  * `git …args` in the backlog `root`, with `env` (`gitEnv` by default).
- * SIGINT or SIGTERM that ends it ends `bl` (`lib/child.js`, F-114 D2), or,
+ * SIGINT or SIGTERM that ends it ends `bl` (`lib/child.js`), or,
  * inside `raiseAfter`, once the undo has run.
  * @param {string} root
  * @param {readonly string[]} args
@@ -96,8 +95,8 @@ const git = (root, args, env = gitEnv()) => runGit(root, args, { env });
  * lock, the main sync lock; `heldDescriptor`) as its descriptor 3 and up,
  * which its own children inherit. The kernel frees a lock only when every
  * copy of its descriptor is closed, so each lock lasts as long as git runs,
- * also when this process is killed first, for example a `bl-push` (F-227
- * A1). A `bl` process that waits for a lock then waits for git too. Git's
+ * also when this process is killed first, for example a `bl-push`.
+ * A `bl` process that waits for a lock then waits for git too. Git's
  * automatic maintenance is off for it: its `gc` goes on in the background
  * after git ends, and would keep the locks.
  * @param {string} root
@@ -119,7 +118,7 @@ function lockedGit(root, args, env = gitEnv()) {
 }
 
 /**
- * The environment of a fetch or a push in `root` (Decision A5): `gitEnv`, with
+ * The environment of a fetch or a push in `root`: `gitEnv`, with
  * `GIT_SSH_COMMAND` set to `SSH_COMMAND` when the operator set no SSH command
  * of their own. Their own is `GIT_SSH_COMMAND`, `core.sshCommand` or
  * `GIT_SSH`, which git reads in that order; git then gets it unchanged.
@@ -235,7 +234,7 @@ function originBrings(root) {
 
 /**
  * The equivalent of `git pull --rebase --autostash origin main` for the
- * backlog at `root` (F-153 D2, F-227 D2). It fetches `main` by its explicit
+ * backlog at `root`. It fetches `main` by its explicit
  * refspec (`MAIN_REFSPEC`) with no lock held, so another process can commit
  * and read while the fetch waits on the network; two fetches at once leave
  * the ref right, and the one that loses gives `fetch-failed`. When the
@@ -270,7 +269,7 @@ export async function pullBacklog(root) {
  * (`restored`), and is `unsafe` when it differs.
  *
  * SIGINT or SIGTERM that ends one of its git children ends `bl` only once the
- * pull returns (`raiseAfter`, F-114 D2a). First the checkout goes back as the
+ * pull returns (`raiseAfter`). First the checkout goes back as the
  * pull found it. If that undo leaves the checkout `unsafe`, the pull reports
  * it (`reportPull`) before the raise, because no caller sees the result after
  * it. Throws when this process does not hold the main sync lock.
@@ -303,10 +302,10 @@ function pullUndoable(root) {
     putIndexBack(root, { before, stash, indexFile, indexBytes });
     return restored(root, { before, dirty, index, stash }, res);
   };
-  // An interrupt ended a step above (F-114 D2a), so what it read is not to be
+  // An interrupt ended a step above, so what it read is not to be
   // trusted. Nothing has moved yet: stop before the rebase.
   if (interruptKept()) return { state: 'failed', message: 'interrupted before the rebase' };
-  // So the replay merges each graph file by key (F-148 D6).
+  // So the replay merges each graph file by key.
   configureMergeDrivers(root);
   // The rebase moves the checked-out branch: only `main` may move.
   const moved = notOnMain(root);
@@ -324,7 +323,7 @@ function pullUndoable(root) {
   let stashed = stashTip(root) !== stash;
   const head = git(root, ['rev-parse', 'HEAD']).stdout.trim();
   if (!stashed && !interruptKept()) return { state: 'pulled', before, head };
-  // An interrupt ended a step since the rebase went through (F-114 D2a), so
+  // An interrupt ended a step since the rebase went through, so
   // `main` goes back where it was too. The stash is read once more: an
   // interrupted read says nothing.
   if (interruptKept()) stashed = stashTip(root) !== stash;
@@ -537,8 +536,8 @@ export function isNonFastForwardRejection(stderr) {
 
 /**
  * `git push -q origin main` in the backlog at `root`, with neither the
- * backlog lock nor the main sync lock held (Decision A5; `pushIfAhead` holds
- * the push lock around it, F-227 A1), so another `bl` process can take the backlog lock and the
+ * backlog lock nor the main sync lock held (`pushIfAhead` holds
+ * the push lock around it), so another `bl` process can take the backlog lock and the
  * main sync lock while the push waits on the network. If origin refuses the
  * push because its `main` moved (`isNonFastForwardRejection`) and the
  * checkout is on `main`, it pulls (`pullBacklog`): the fetch with neither of those locks,
@@ -585,7 +584,7 @@ export async function pushBacklog(root) {
  * `git push -q origin main` in the backlog at `root`, with `env`, under the
  * locks that this process holds (`lockedGit`): the push lock of `pushIfAhead`
  * lasts as long as the push, also when its `bl-push` is killed while git
- * still runs (F-227 A1).
+ * still runs.
  * @param {string} root
  * @param {NodeJS.ProcessEnv} env
  */
@@ -633,7 +632,7 @@ async function pushAgain(root, env) {
 
 /**
  * Push `main` when it holds commits that `origin/main` lacks: `pushBacklog`,
- * under the push lock `PUSH_LOCK_FILE` (F-227 A1) and no other lock. It
+ * under the push lock `PUSH_LOCK_FILE` and no other lock. It
  * counts the commits under the push lock, so a process that waited for
  * another's push pushes only what that push did not carry. Gives null when
  * `main` holds none, and `skipped` with no `origin` remote. A clone with no
@@ -664,7 +663,7 @@ export async function pushIfAhead(root) {
  */
 async function pushCounted(root) {
   // A clone that has not fetched yet has no `origin/main`, so there is nothing to count against:
-  // the push itself finds out what origin lacks (F-227 L3).
+  // the push itself finds out what origin lacks.
   if (git(root, ['show-ref', '--verify', '-q', ORIGIN_MAIN_REF]).status === 1) {
     return await pushBacklog(root);
   }
@@ -686,7 +685,7 @@ async function pushCounted(root) {
 }
 
 /**
- * Start the detached push of the backlog at `root` (F-227 L3, D4): `bl-push`
+ * Start the detached push of the backlog at `root`: `bl-push`
  * (`BL_PUSH_PATH`) through `startDetached`, which gives it a session of its
  * own and no stdio. It runs `pushIfAhead` and outlives this process. The
  * caller does not wait for the push, only for the start. When this process

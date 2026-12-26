@@ -1,13 +1,12 @@
 /**
  * validate.js — the passes of `bl-validate` over backlog data, which the CEL
- * functions `item_valid()` and `graph_valid()` share (F-145, "One check, three
- * callers"; D-621, D-622).
+ * functions `item_valid()` and `graph_valid()` share.
  *
  * Each pass calls the checks that a store write makes, and adds no rule of
  * its own: `checkItem`, and `checkGraphs` with the status of each item on
- * disk (D-624). A pass checks the files as they are, so no rule on a change
+ * disk. A pass checks the files as they are, so no rule on a change
  * applies: the base of each item's files is the files themselves, so a pass
- * adds no log line and checks the `items` ids of none (D-625). A write checks
+ * adds no log line and checks the `items` ids of none. A write checks
  * only what it changes; these passes find what direct edits broke. A pass
  * collects every finding: a read that fails is a `read` finding, and two
  * directories for one id a `duplicate` finding, and the pass goes on with the
@@ -86,8 +85,8 @@ export function listing(ctx) {
 
 /**
  * The item checks of `items`, their files read from disk, which are their own
- * base: a log line that names an item that does not exist is no finding
- * (D-625). An item whose file cannot be read (a directory, a link out of the
+ * base: a log line that names an item that does not exist is no finding.
+ * An item whose file cannot be read (a directory, a link out of the
  * backlog) is one `read` finding of that file.
  * @param {StoreContext} ctx
  * @param {Item[]} items
@@ -135,7 +134,7 @@ function named(ctx, list, text) {
  * The whole graph pass: `checkGraphs` with every graph file that is there as
  * changed from no file and with every item id, so every key gets the kind
  * rule, `no-item`, `node-type` and the engine's `check`, with the status of
- * each item on disk (D-624). A graph file that cannot be read is a `read`
+ * each item on disk. A graph file that cannot be read is a `read`
  * finding, and, as a file that fails its schema, gets no other rule. It gives
  * each graph's value too, for `ofEdges`: a file that cannot be read or fails
  * its schema has none.
@@ -169,7 +168,7 @@ function graphPass(ctx, list) {
     return [{ graph, base: null, text }];
   });
   const statusOf = statusReader((id) => list.byId.get(id) ?? null, read);
-  // The files as they are: no rule on a change applies (D-624).
+  // The files as they are: no rule on a change applies.
   const checked = checkGraphs({ ...ctx, statusOf, asIs: true }, files, [...list.byId.keys()], (id) =>
     list.byId.has(id),
   );
@@ -199,7 +198,7 @@ function reachable(graph, value, start) {
 
 /**
  * Whether a finding of the whole graph pass is one of an edge that an item
- * of `ids` takes part in (D-621): the finding's key is one of `ids`, its
+ * of `ids` takes part in: the finding's key is one of `ids`, its
  * entry names one of them, or it is a `cycle` through one of them (each
  * reaches the other). A fault of a whole graph file counts when the graph's
  * `nodes` hold the type of one of `ids`, and so does every finding of a
@@ -229,7 +228,7 @@ function ofEdges(ctx, ids, values) {
 }
 
 /**
- * The findings of the items that `ids` name (D-621): each item's checks, and
+ * The findings of the items that `ids` name: each item's checks, and
  * each finding of the whole graph pass that an edge of a named item takes
  * part in (`ofEdges`), as an edge of another item that names it. An id that
  * names no item is a `no-item` finding. An item that two ids name (`S-3 s3`)
@@ -261,7 +260,7 @@ export function itemFindings(ctx, ids) {
 }
 
 /**
- * The findings of the graphs (F-148 D5): one `graphs` finding in
+ * The findings of the graphs: one `graphs` finding in
  * `backlog.yaml` per fault of the graph configuration (`graphFaults`), and,
  * when there is none, the whole graph pass (`graphPass`). A missing graph
  * file is its engine's `empty`, which breaks no rule.
@@ -278,7 +277,7 @@ export function graphFindings(ctx, list = listing(ctx)) {
 }
 
 /**
- * The findings of the whole backlog (D-621): the findings of the listing,
+ * The findings of the whole backlog: the findings of the listing,
  * every item directory's checks, then the graphs' (`graphFindings`).
  * @param {StoreContext} ctx
  * @returns {Finding[]}

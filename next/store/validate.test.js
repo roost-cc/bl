@@ -1,5 +1,5 @@
 /**
- * The passes of `bl-validate` (F-145, "One check, three callers"): `itemFindings`,
+ * The passes of `bl-validate`: `itemFindings`,
  * `graphFindings` and `backlogFindings` on a backlog that store writes made and that hand edits
  * then broke.
  */
@@ -62,7 +62,7 @@ test('a backlog that passes every check has no finding in any pass', async () =>
   assert.deepEqual(itemFindings(ctx, ['F-1', 'F-2', 'S-1', 'S-2', 'S-3']), []);
 });
 
-test("a pass takes the second directories of an id from the one read of each type's dir, and searches for none itself (S-2108)", async () => {
+test("a pass takes the second directories of an id from the one read of each type's dir, and searches for none itself", async () => {
   const ctx = await backlog();
   const view = await listingView(ctx);
   assert.deepEqual(listing(view).findings, []);
@@ -78,7 +78,7 @@ test("a pass takes the second directories of an id from the one read of each typ
   assert.throws(() => itemDir(marked, 'S-1'), { message: 'from the one read' });
 });
 
-test('backlogFindings gives one finding for a broken item file, an untouched graph entry and an open child of a closed parent, and none for a log line that names a deleted item (D-625)', async () => {
+test('backlogFindings gives one finding for a broken item file, an untouched graph entry and an open child of a closed parent, and none for a log line that names a deleted item', async () => {
   const ctx = await backlog();
   breakBacklog(ctx);
   assert.deepEqual(brief(backlogFindings(ctx)), [
@@ -88,7 +88,7 @@ test('backlogFindings gives one finding for a broken item file, an untouched gra
   ]);
 });
 
-test('a log line that names an item that does not exist is no finding of a pass (D-625)', async () => {
+test('a log line that names an item that does not exist is no finding of a pass', async () => {
   const ctx = await backlog();
   // S-3's `created` entry names S-2, which is deleted. A hand edit adds a line that names S-9,
   // which never was an item, and Q-1, which is no id.
@@ -253,7 +253,7 @@ test('an unreadable graph file is one read finding and gives no slot-count findi
   assert.deepEqual(brief(backlogFindings(ctx)), [['F-1', state, 'read']]);
 });
 
-test('a closed item under a closed parent is no finding of a pass: the rule on a new edge is a rule of a write (D-624)', async () => {
+test('a closed item under a closed parent is no finding of a pass: the rule on a new edge is a rule of a write', async () => {
   const ctx = await backlog();
   edit(ctx, `${itemDir(ctx, 'S-2').path}/state.json`, '{ "status": "done", "run": "idle" }\n');
   edit(ctx, 'graphs/containment.json', JSON.stringify({ 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-2' } }));
