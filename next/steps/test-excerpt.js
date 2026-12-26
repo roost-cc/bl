@@ -6,8 +6,8 @@
  * A step runs an arbitrary plugin command, so it cannot parse a runner's
  * structured report. What it can do is find the lines every runner prints
  * when something fails, wherever they are. The tail of an app test run is
- * stack teardown noise (`stack.teardown.js` runs last), and in one such run
- * the error that mattered sat hundreds of lines above it.
+ * the noise of a stack teardown that runs last, and in one such run the
+ * error that mattered sat hundreds of lines above it.
  *
  * Pure: no I/O.
  */
