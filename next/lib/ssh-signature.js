@@ -1,15 +1,14 @@
 /**
- * ssh-signature.js — the one module that runs `ssh-keygen` for signatures
- * (F-155 Decision A1, D4).
+ * ssh-signature.js — the one module that runs `ssh-keygen` for signatures.
  *
  * `bl sign` and `signed()` sign and check a section's text with SSH
- * signatures in the namespace `bl-section` (flows.md, D-13). `bl` runs
+ * signatures in the namespace `bl-section`. `bl` runs
  * `ssh-keygen` itself, through `runChild` (`child.js`), the way it runs git.
  *
  * - Every call runs in the backlog root, so a relative path (a key, the
  *   `allowed_signers` file) is a path in the backlog.
  * - The message goes to the child as its `input`, which `spawnSyncFiles`
- *   writes to a file (F-70 D1).
+ *   writes to a file.
  * - A signature that a call gives to `ssh-keygen` goes in a new directory under
  *   the backlog's `.bl/tmp/` (`makeStagingDir`), which the call removes in
  *   `finally`.
@@ -17,7 +16,7 @@
  *   function does not read throws `describeExit`'s message. No function
  *   returns `false` or `[]` for it.
  *
- * `bl` never reads `config/allowed_signers` or checks its format (Decision A4):
+ * `bl` never reads `config/allowed_signers` or checks its format:
  * each call gives `ssh-keygen` its path, and `ssh-keygen` reads it. `bl` only
  * checks that the path is a file (`isFile`), because `ssh-keygen` exits 255 for
  * a path that is not one, as it does for a signature that does not match.
@@ -29,12 +28,12 @@ import { join, resolve } from 'path';
 import { describeExit, gitOut, runChild } from './child.js';
 import { makeStagingDir } from './staging.js';
 
-/** The namespace of every signature `bl` makes and checks (D-13). */
+/** The namespace of every signature `bl` makes and checks. */
 export const NAMESPACE = 'bl-section';
 
 /**
  * The path in the backlog of SSH's `allowed_signers` file, which `bl sign` and
- * `signed()` give to `ssh-keygen` (Decision A4).
+ * `signed()` give to `ssh-keygen`.
  */
 export const ALLOWED_SIGNERS = 'config/allowed_signers';
 
@@ -55,8 +54,8 @@ function isFile(backlogDir, path) {
 
 /**
  * Whether the backlog `backlogDir` has `ALLOWED_SIGNERS` as a file
- * (`isFile`). `bl sign` refuses without it, and `signed()` throws (Decision
- * A4); neither reads the file.
+ * (`isFile`). `bl sign` refuses without it, and `signed()` throws;
+ * neither reads the file.
  * @param {string} backlogDir
  */
 export const hasAllowedSigners = (backlogDir) => isFile(backlogDir, ALLOWED_SIGNERS);
@@ -66,7 +65,7 @@ const KEY_PREFIX = 'key::';
 
 /**
  * The key file that `ssh-keygen -Y sign -f` takes for the `signing_key`
- * setting `value` (D-15):
+ * setting `value`:
  *
  * - `~/<path>` is `<path>` under the home directory;
  * - `git` is `git config user.signingKey` in the backlog `backlogDir`: a path
@@ -169,7 +168,7 @@ function sshKeygen(backlogDir, args, input) {
   return runChild('ssh-keygen', ['-Y', ...args], {
     cwd: backlogDir,
     encoding: 'utf8',
-    // `-Y` signs to stdout and checks: it changes no file, so it is not recorded (F-175 D3).
+    // `-Y` signs to stdout and checks: it changes no file, so it is not recorded.
     record: false,
     ...(input === undefined ? { stdio: ['ignore', 'pipe', 'pipe'] } : { input }),
   });
@@ -179,8 +178,7 @@ function sshKeygen(backlogDir, args, input) {
  * Whether the `ssh-keygen -Y <verb>` result `r` is exit 255, which `ssh-keygen`
  * gives for a signature that does not match. It also gives 255 when
  * `allowedSigners` is not a file, even when the path changed after a caller
- * checked it. For that case this throws an error that names the file
- * (Decision A4).
+ * checked it. For that case this throws an error that names the file.
  * @param {string} backlogDir
  * @param {import('./child.js').ChildResult} r
  * @param {string} allowedSigners

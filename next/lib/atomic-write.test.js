@@ -1,9 +1,9 @@
 /**
- * Unit tests for `atomicWriteFile` (F-135 D4), carried from
+ * Unit tests for `atomicWriteFile`, carried from
  * `test/unit/atomic-write.test.js`: staging in the backlog's ignored
  * `.bl/tmp/`, the rename, the per-process staging name and its collisions.
- * The covering-lock and spec-lock cases stay out: that check is `store/`'s
- * (F-137). The `preserve`, `exclusive`, `unchanged` and
+ * The covering-lock and spec-lock cases stay out: that check is `store/`'s.
+ * The `preserve`, `exclusive`, `unchanged` and
  * `BL_INTERNAL_TEST_FAIL_ON_RENAME` cases are new here: today they are tested
  * only through the covering-lock check and the commands, which `lib/` does
  * not carry, so they call the module directly.
@@ -100,7 +100,7 @@ test('atomicWriteFile stages in <backlog>/.bl/tmp and replaces the target', () =
   }
 });
 
-// F-135 D4: the covering-lock check is `store/`'s, so the file primitive
+// The covering-lock check is `store/`'s, so the file primitive
 // writes a tracked backlog file with no lock held.
 test('atomicWriteFile writes a tracked file under a backlog root with no lock held', () => {
   const { root, target } = gitBacklog();
@@ -466,7 +466,7 @@ test('atomicWriteFile with unchanged bytes compares them byte for byte, and like
   }
 });
 
-// The option paths over every target state (F-135 review r1): an existing
+// The option paths over every target state: an existing
 // file, a live symlink, a dangling symlink (one hop and two) and a missing
 // file, each with `preserve`; and `unchanged` with the target as read, edited
 // and removed before the rename.

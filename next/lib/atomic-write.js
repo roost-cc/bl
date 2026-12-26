@@ -16,10 +16,10 @@
  * files in `.bl/tmp/` are never swept: they are ignored and harmless, and a
  * sweep could delete a live caller's staging file.
  *
- * Carried from `src/atomic-write.js` (F-135 D4) as the file primitive only.
+ * Carried from `src/atomic-write.js` as the file primitive only.
  * The covering-lock check (a backlog write throws when this process does not
  * hold the target's covering lock) is the backlog's write rule, so it is
- * `store/`'s (F-137): `store/` wraps this write with its check. The backlog's
+ * `store/`'s: `store/` wraps this write with its check. The backlog's
  * other write chokepoints (removal, move, undo) are `store/`'s too.
  */
 

@@ -1,9 +1,9 @@
 /**
- * F-96: `raiseSignal` raises only an interrupt (`INTERRUPT_SIGNALS`), to the
+ * `raiseSignal` raises only an interrupt (`INTERRUPT_SIGNALS`), to the
  * listeners when there are any, and as Node's default action when there are
  * none. `isInterrupt` is the one test of which signals interrupt `bl`.
  *
- * Carried from `test/unit/signal-exit.test.js` (F-135 D4).
+ * Carried from `test/unit/signal-exit.test.js`.
  */
 
 import { test } from 'node:test';
@@ -84,7 +84,7 @@ for (const signal of INTERRUPT_SIGNALS) {
     assert.equal(r.status, EXIT_CODES[signal], `signal ${r.signal}, stdout ${r.stdout}: ${r.stderr}`);
   });
 
-  // F-128 D8: `bl run` takes the first interrupt as a stop.
+  // `bl run` takes the first interrupt as a stop.
   test(`takeInterrupts: a first ${signal} calls the handler and the process goes on; a second exits`, () => {
     const r = runNode([
       `import { takeInterrupts } from ${JSON.stringify(SIGNAL_EXIT)};`,
@@ -132,7 +132,7 @@ for (const signal of INTERRUPT_SIGNALS) {
   });
 }
 
-// S-1182: `bl view` ignores SIGINT, SIGQUIT and SIGTERM while its editor runs.
+// `bl view` ignores SIGINT, SIGQUIT and SIGTERM while its editor runs.
 test('ignoreSignals: SIGINT, SIGQUIT and SIGTERM are ignored until the release; then SIGINT exits 130', () => {
   const r = runNode([
     `import { exitOnSignal, ignoreSignals } from ${JSON.stringify(SIGNAL_EXIT)};`,

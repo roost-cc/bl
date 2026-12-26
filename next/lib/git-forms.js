@@ -1,9 +1,9 @@
 /**
- * git-forms.js — which git commands change state (F-175 D1, Decision A3).
+ * git-forms.js — which git commands change state.
  *
  * The one list of git forms in `next/`. The command history recorder
  * (`command-history.js`) records a git child when `recordsGit` says that its
- * form changes the state of a repository (`history.md`, "What is recorded"):
+ * form changes the state of a repository:
  * its subcommand is in `GIT_STATE`, and, without the options that only shape
  * a listing (`GIT_LIST_OPTIONS`), the subcommand with its next word is not a
  * read form in `GIT_READS` and the whole command is not a read in
@@ -17,7 +17,7 @@
  * `test/unit/backlog-write-guard.test.js` (`gitCall`), with read forms added:
  * `config --default` (`ssh-signature.js` reads `user.signingKey` with it), the
  * bare and option read forms of `branch`, `tag`, `remote`, `symbolic-ref`,
- * `config` and `stash`, and the listing options (F-175 review).
+ * `config` and `stash`, and the listing options.
  */
 
 /** The git subcommands that can change a repository's index, working tree, refs or config. */

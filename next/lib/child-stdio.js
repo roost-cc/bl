@@ -1,20 +1,20 @@
 /**
- * child-stdio.js — a child's stdio through files, never a socket (F-70 D1).
+ * child-stdio.js — a child's stdio through files, never a socket.
  *
  * Node connects a child's `'pipe'` stream, and feeds `input:`, over a
  * socketpair. Inside Codex's sandbox that socket fails two ways:
  *
  * 1. The sandbox refuses `shutdown(2)`, which Node uses to end `input:`, so a
  *    child reading its stdin never sees EOF and `spawnSync` hangs until its
- *    timeout (F-70 Premise 1).
+ *    timeout.
  * 2. A Node child given a socket for any stdio stream gets dummy streams: its
  *    stdout writes vanish and its stdin ends at once, so the parent reads an
- *    empty stdout from a child that exited 0 (F-70 Premise 2).
+ *    empty stdout from a child that exited 0.
  *
  * Files work for every child, in the sandbox and out of it.
  *
  * `spawnSyncFiles` waits for its child synchronously; `spawnFiles` is its
- * asynchronous counterpart for the long children (F-128 D2). Both prepare and
+ * asynchronous counterpart for the long children. Both prepare and
  * read back the files through `stdioFiles`.
  */
 
@@ -47,7 +47,7 @@ import { openOwnerOnly, outputFiles } from './command-history.js';
  *   the directory removed in `finally`: after a normal exit, a failed launch
  *   (`result.error`), a child killed by a signal or a throw.
  * - `options.maxBuffer` is ignored: a file has no buffer to overflow.
- * - `options.keep` (a path without extension, F-175 D2) keeps the output: a
+ * - `options.keep` (a path without extension) keeps the output: a
  *   captured stdout goes to `<keep>.out` and a captured stderr to
  *   `<keep>.err`, each given mode 0600 before the child starts, read back
  *   as above, and left in place. The command history recorder
@@ -69,8 +69,8 @@ export function spawnSyncFiles(command, args, options) {
 }
 
 /**
- * The asynchronous counterpart of `spawnSyncFiles`, for a long child (F-128
- * D2): the same argument forms, the same files for every `'pipe'` stream, and
+ * The asynchronous counterpart of `spawnSyncFiles`, for a long child: the
+ * same argument forms, the same files for every `'pipe'` stream, and
  * a promise of the same result shape.
  *
  * - It resolves on the child's `exit` event, not `close`: a process the child
@@ -191,7 +191,7 @@ function stdioFiles(args, options) {
     opened.push(fd);
     return { path, fd };
   };
-  // A kept output file of a stream, as `outputFiles` names it, owner-only (history.md, "Secrets").
+  // A kept output file of a stream, as `outputFiles` names it, owner-only: it can hold a secret.
   const keptFile = (stream) => {
     const path = outputFiles(keep)[stream];
     const fd = openOwnerOnly(path, 'w');

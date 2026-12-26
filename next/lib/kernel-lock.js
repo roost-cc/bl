@@ -1,24 +1,24 @@
 /**
  * kernel-lock.js — bl's one lock primitive: `flock(2)` on an open file
- * (`fs-ext`, F-104 D1 and K1). Every bl lock takes, releases and checks
+ * (`fs-ext`). Every bl lock takes, releases and checks
  * through this module, and it is the only code that opens a lock file.
  *
  * The kernel holds the lock on the open descriptor and frees it when the
  * descriptor closes or the process ends, so a killed holder leaves no lock.
  * Nothing here decides from a PID whether a lock is held:
  *
- * - A lock file is permanent (D3). Release closes the descriptor; no code
+ * - A lock file is permanent. Release closes the descriptor; no code
  *   deletes a lock file that bl still takes, because a process that locked a
  *   new file at the same path would then hold "the lock" beside the old
- *   holder. The one exception is the one-off S-1495 migration
- *   (`migrate-lock-files.js`): it deletes retired lock files, each while it
+ *   holder. The one exception is the one-off migration
+ *   `migrate-lock-files.js`: it deletes retired lock files, each while it
  *   holds that file's lock. Every lock file
  *   in a backlog lives under `.bl/` (`lock.js`), which the backlog's
  *   `.gitignore` ignores.
- * - The PID in the file is information only (D4). The holder truncates the
+ * - The PID in the file is information only. The holder truncates the
  *   file and writes `${pid}\n${iso}\n[${info}\n]` after it takes the lock, so
  *   a reader can find the file empty for an instant and shows "unknown".
- * - A bl child under its parent's lock inherits the locked descriptor (D5)
+ * - A bl child under its parent's lock inherits the locked descriptor
  *   and registers it with `adopt`; it never takes the lock again, because a
  *   `flock` on a new descriptor would wait for itself.
  *
@@ -76,7 +76,7 @@ function takeExclusive(fd) {
 
 /**
  * The PID on the first line of `path`, or 'unknown' when the file holds none
- * yet (D4), and its info line (the third line, `tryLock`'s `info`), or null.
+ * yet, and its info line (the third line, `tryLock`'s `info`), or null.
  * Both come from one read, so they are always one holder's.
  *
  * @returns {{ pid: number | 'unknown', info: string | null }}
@@ -96,7 +96,7 @@ function fileOf(path) {
  * Open the lock file `key` to read and write, created when missing. A symlink
  * at `key` (also a dangling one: O_NOFOLLOW creates nothing at its target), and
  * an open file that is not a regular file or has more than one link, is an
- * error: the holder truncates the file it locks (D4), so a lock must never
+ * error: the holder truncates the file it locks, so a lock must never
  * reach another file. The check is on the open descriptor, so a swap after it
  * reaches nothing.
  *
@@ -123,7 +123,7 @@ function openLockFile(key) {
  * One try-lock on `path`, created if missing and never truncated before the
  * lock is taken, which must be a regular file with one link (`openLockFile`).
  * Taken: truncate, write `${pid}\n${iso}\n` and `info` as one more line when
- * given (D4), and return `{ taken: handle }`. Held by another
+ * given, and return `{ taken: handle }`. Held by another
  * descriptor: close ours and return `{ holder: pid | 'unknown' }`. A path this
  * process holds: the same handle, one depth deeper (re-entrant). The return
  * shape is the one `awaitLock`'s `take()` expects (`lock-wait.js`).
@@ -179,9 +179,9 @@ export function tryLockOnce(path, info) {
 
 /**
  * One depth less; at zero, close the descriptor, which frees the lock. Never
- * `flock(fd, 'un')`: an inherited descriptor (D5) shares its lock with the
+ * `flock(fd, 'un')`: an inherited descriptor shares its lock with the
  * parent, and an unlock from the child would free the parent's lock too.
- * Never unlinks the file (D3). A handle this process no longer holds is a no-op.
+ * Never unlinks the file. A handle this process no longer holds is a no-op.
  * A close that throws (EBADF: the descriptor was already closed) still ends
  * this handle's ownership, unless the lock is still live for this process:
  * another descriptor holds it and the file names this process (`holderOf`).
@@ -207,7 +207,7 @@ export function release(handle) {
 }
 
 /**
- * Who holds the lock on `path` (D6): null when it is free or the file is
+ * Who holds the lock on `path`: null when it is free or the file is
  * missing (nothing is created); `process.pid` when this process holds it; else
  * the PID in the file, or 'unknown'. A free lock is found with a shared
  * try-lock on a descriptor of its own, closed at once: a take in that instant
@@ -253,7 +253,7 @@ export function holderFileOf(path) {
 /**
  * Whether this process holds the lock on `path`: it took it (`tryLock`) or
  * adopted it, and has not released it. Decided from this process's own
- * handles, never from the PID in the file (D4).
+ * handles, never from the PID in the file.
  *
  * @param {string} path
  * @returns {boolean}
@@ -277,7 +277,7 @@ export function heldDescriptor(path) {
 
 /**
  * Throw unless this process holds the lock on `path` (`holds`). Every "this
- * process must hold this lock" check in bl goes through it (F-126):
+ * process must hold this lock" check in bl goes through it:
  * `${context}: this process does not hold ${lockName} ${path}`.
  *
  * @param {string} path
@@ -290,7 +290,7 @@ export function assertHeld(path, lockName, context) {
 }
 
 /**
- * Register a descriptor this process inherited from its parent (D5) as its
+ * Register a descriptor this process inherited from its parent as its
  * handle for `path`, when `fd` is open on that file (the same device and
  * inode) and holds its lock. Else return null and register nothing. A
  * try-lock on `fd` proves the lock: it succeeds on the descriptor that holds

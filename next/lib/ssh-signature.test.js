@@ -1,5 +1,5 @@
 /**
- * `ssh-signature.js` (F-155 D4) on real `ssh-keygen` children, with key pairs
+ * `ssh-signature.js` on real `ssh-keygen` children, with key pairs
  * that the tests make. No child reaches the developer's SSH agent or git
  * config: the tests remove `SSH_AUTH_SOCK` and point git's global and system
  * config away.
@@ -103,7 +103,7 @@ for (const { name, make, file } of ALLOWED_SIGNERS_PATHS) {
   });
 }
 
-test('the history records no ssh-keygen -Y and no git config read of the signing key (F-175 D3)', async () => {
+test('the history records no ssh-keygen -Y and no git config read of the signing key', async () => {
   const dir = backlog([`senior-eng ${signer.pub}`]);
   initRepo(dir);
   git(dir, 'config', 'user.signingKey', signer.key);

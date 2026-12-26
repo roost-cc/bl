@@ -1,5 +1,5 @@
 /**
- * Unit tests for `realOrResolved` (F-135 D4) and `isWithin` (F-154).
+ * Unit tests for `realOrResolved` and `isWithin`.
  */
 
 import assert from 'node:assert/strict';

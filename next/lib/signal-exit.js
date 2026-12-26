@@ -7,21 +7,21 @@
  * listeners run and see the code. `bl.js` calls it when `bl` starts, so every
  * command exits 130 or 143 and runs its `exit` listeners (the throwaway
  * worktree of `bl merge`, a session's lock file). `tab-title.js` calls it on
- * the first title too (to end the title as `interrupted`, S-1393): a command
- * whose `commands.yaml` line has a `title` sets one (S-2202), so a new
+ * the first title too (to end the title as `interrupted`): a command
+ * whose `commands.yaml` line has a `title` sets one, so a new
  * command needs no code of its own for either. A command with no `title`, and
  * a `bl` started for data with `BL_TAB_TITLE=''`, set no title, so only
  * `bl.js` registers the handlers there. The backlog lock needs none: the kernel frees it when the process
- * ends (F-104). The handlers are registered once per process.
+ * ends. The handlers are registered once per process.
  * `takeInterrupts` lets `bl run`'s loop take the first interrupt as a stop
- * instead (F-128 D8), and `ignoreSignals` lets `bl view` ignore them while
- * its editor runs (S-1182), and `runInTerminal` while the program of
- * `bl edit` or `bl shell` runs (F-206).
+ * instead, and `ignoreSignals` lets `bl view` ignore them while
+ * its editor runs, and `runInTerminal` while the program of
+ * `bl edit` or `bl shell` runs.
  *
  * `INTERRUPT_SIGNALS` names the signals that interrupt `bl`, and
  * `raiseSignal` raises one of them again after a synchronous child ended on
- * it. `child.js` (F-114 D2) is the one place that calls it for a child:
- * at once, or when the outermost `raiseAfter` ends (D2a). It reads the
+ * it. `child.js` is the one place that calls it for a child:
+ * at once, or when the outermost `raiseAfter` ends. It reads the
  * child's signal through `interruptOf(r)`, which is null when Node itself
  * killed the child (`r.error` set, such as `ETIMEDOUT`), so that kill is not
  * raised.
@@ -115,7 +115,7 @@ export function exitOnSignal() {
 let interruptHandler = null;
 
 /**
- * Take the first interrupt as a stop (F-128 D8): while `handler` is set, the
+ * Take the first interrupt as a stop: while `handler` is set, the
  * first SIGINT or SIGTERM calls `handler(signal)` and the process goes on. A
  * second one exits 130 or 143, as `exitOnSignal` does without a handler.
  * Registers `exitOnSignal`'s listeners itself. `bl run`'s loop is the one
@@ -135,14 +135,14 @@ export function takeInterrupts(handler) {
 const ignored = new Set();
 
 /**
- * Ignore `signals` until the returned release function runs (S-1182): a
+ * Ignore `signals` until the returned release function runs: a
  * listener that does nothing replaces Node's default action, and
  * `exitOnSignal`'s listener returns at once for them. `bl view` ignores
  * SIGINT and SIGQUIT while its editor runs, as `system(3)` does, and SIGTERM,
- * as its synchronous wait did before S-1182: a Ctrl-C or Ctrl-\ meant for the
+ * as a synchronous wait for the editor did: a Ctrl-C or Ctrl-\ meant for the
  * editor does not end `bl` and leave its copy behind. `runInTerminal`
  * (`next/commands/terminal.js`) ignores the same three while the program of
- * `bl edit` or `bl shell` runs (F-206). One holder at a time:
+ * `bl edit` or `bl shell` runs. One holder at a time:
  * the set of ignored signals is shared, so the first release of two
  * overlapping calls for one signal would let `exitOnSignal` act on it again.
  * @param {readonly NodeJS.Signals[]} signals

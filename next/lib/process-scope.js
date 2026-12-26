@@ -1,11 +1,11 @@
 /**
  * Process scopes: run a headless step or a test-gate command in a user systemd
- * scope, and afterwards stop whatever is still running in it (F-70 D4).
+ * scope, and afterwards stop whatever is still running in it.
  *
- * Why: processes a step starts outlive it. F-64's review left four hung
+ * Why: processes a step starts outlive it. One review step left four hung
  * `codex-linux-sandbox` process groups with `node --test` children, reparented
- * to `systemd --user` and still running days later, and S-581's review left
- * another (F-70 Premise 3). A process group per step does not catch them: a
+ * to `systemd --user` and still running days later, and another review step
+ * left one more. A process group per step does not catch them: a
  * `setsid` child leaves the group, and those leftovers were exactly that. A
  * cgroup does: `systemd-run --user --scope` execs the command in a new scope
  * unit, every descendant stays in the scope's cgroup whatever it does with
@@ -22,7 +22,7 @@
  *   --expand-environment=no true`, runs once
  *   per bl process (Linux only) and is cached. Without user systemd (macOS, a
  *   host or guest without a user manager, bl inside a sandbox) steps run
- *   unscoped and nothing is killed (decision D4-a): there is no cwd-snapshot
+ *   unscoped and nothing is killed: there is no cwd-snapshot
  *   fallback, which could kill an editor or a dev server the operator runs in
  *   the worktree.
  * - Unit names are `bl-<unit id, lowercased>-<bl pid>-<n>`, sanitized to
@@ -40,13 +40,13 @@ const SCOPE_FLAGS = ['--user', '--scope', '--quiet', '--collect', '--expand-envi
 
 /**
  * How long `systemctl stop` lets a scope's processes exit on SIGTERM before
- * SIGKILL: the time `runLongChild` gives a stopped long child (F-128 A6).
+ * SIGKILL: the time `runLongChild` gives a stopped long child.
  */
 const STOP_TIMEOUT = `TimeoutStopSec=${SIGKILL_AFTER_MS / 1000}s`;
 
 /**
  * Whether `pid` names a live process. Only `staleScopes` asks it, about the
- * bl that started a scope; no lock decides from a PID (F-104).
+ * bl that started a scope; no lock decides from a PID.
  */
 export function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -65,7 +65,7 @@ let probed = null;
 
 /**
  * Run `systemctl --user …args`. Only `stop` changes state; a query
- * (`is-active`, `show`) is not recorded (F-175 D3).
+ * (`is-active`, `show`) is not recorded.
  */
 function systemctl(args, timeout = 30_000) {
   return runChild('systemctl', ['--user', ...args], {
@@ -101,7 +101,7 @@ export function scopeAvailable() {
     probed = { ok: false, why: `user systemd scopes need Linux; this is ${process.platform}` };
     return probed;
   }
-  // The probe changes nothing, so it is not recorded (F-175 D3).
+  // The probe changes nothing, so it is not recorded.
   const r = runChild('systemd-run', [...SCOPE_FLAGS, 'true'], {
     encoding: 'utf8',
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -149,7 +149,7 @@ export function scopedCommand(unit, command, args = []) {
 
 /**
  * An asynchronous function that runs its command inside scope `unit` as a
- * long child (`runLongChild`, F-128 D4): the `run` an agent adapter's
+ * long child (`runLongChild`): the `run` an agent adapter's
  * headless `spawn` takes, and the test gate's scoped command. It resolves
  * when the command exits, though a process the step left still holds its
  * output file, so the cleanup that stops that process runs (seen at
@@ -173,7 +173,7 @@ let scopes = 0;
 /**
  * The name of a new scope for work unit `unitId`, `scopeUnitName(unitId, n)`
  * with the next `n` of this process, when `scopeAvailable()` says yes; else
- * `null`, and the child runs unscoped (D-486).
+ * `null`, and the child runs unscoped.
  * @param {string} unitId
  * @returns {string|null}
  */
@@ -186,7 +186,7 @@ export function nextScope(unitId) {
  * scope (`scopedSpawn`) when `nextScope` gives one, else as a plain long child
  * (`runLongChild`). Afterwards the scope is stopped, so a process the child
  * left is killed. Plugins and agent sessions run their long children through
- * it (F-141 D4).
+ * it.
  * @param {string} command
  * @param {readonly string[]} args
  * @param {Parameters<typeof runLongChild>[2]} opts
@@ -292,8 +292,7 @@ export function scopeProcesses(unit) {
  * and the stop is gone, and `systemctl stop` fails with "not loaded": that is
  * a success, not a reason to escalate. A check after the stop that cannot
  * answer is a failure, whatever the stop returned. The stop is `bl`'s own
- * cleanup, so its command names no box, also in a step (`outsideBox`, F-225
- * Decision A2).
+ * cleanup, so its command names no box, also in a step (`outsideBox`).
  *
  * @returns {{ ok: boolean, output?: string }}
  */

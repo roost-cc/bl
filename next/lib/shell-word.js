@@ -2,7 +2,7 @@
  * shell-word.js — a text as one POSIX shell word (carried from `shellWord` of
  * `src/hooks/bash-guard.js`). The Bash guard hook puts the paths of its
  * messages through it, and the `claude` adapter the script path of the hook's
- * command (F-154 D7).
+ * command.
  */
 
 /**

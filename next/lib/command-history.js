@@ -1,11 +1,10 @@
 /**
- * command-history.js — the command history recorder (F-175 D2, D5;
- * `docs/bl-refactor/history.md`, "Command history" to "Reading the history").
+ * command-history.js — the command history recorder.
  *
  * `bl` records each child process it starts that changes the state of the
  * system: a start record and an end line per child, and the child's output in
  * files of its own. Beside them, the history holds the records of a run, its
- * boxes, their progress messages and their child runs (F-225 D9). Agents, the
+ * boxes, their progress messages and their child runs. Agents, the
  * operator and `bl watch` read them to see what `bl` did and does.
  *
  * **Where it lives.** The history is under the gitignored `.bl/` of the
@@ -27,17 +26,17 @@
  * `2026-11-13T22:41:07.123Z-48211-00`. `nn` counts the commands and runs that
  * this process started in the same millisecond, from `00` (a run id, `runId`,
  * has the same form); at `99` the next id waits for
- * the next millisecond (D-803). The child's output goes to the files of its
+ * the next millisecond. The child's output goes to the files of its
  * id from the moment it starts, so an agent can watch a running command.
  *
  * **The records.** Each line of a day file is one JSON object, written in one
  * append, so several processes can append to one day file at once. An append
- * that fails or writes only part of the line is not repaired (D-806): a torn
+ * that fails or writes only part of the line is not repaired: a torn
  * line joins the line appended after it, and a reader skips the joined line
  * and says on stderr how many it skipped. A line with no `kind` is a
  * command's end line (below). Every other line has a `kind` and `at` (the UTC
  * time of the write), and `history-line.schema.json` defines the fields of
- * each kind (F-225 D9):
+ * each kind:
  *
  * | `kind`          | written by                       | fields beside `kind` and `at`                     |
  * | --------------- | -------------------------------- | ------------------------------------------------- |
@@ -63,8 +62,8 @@
  * `bl` (the top-level `bl` argv), `cwd`, `argv`
  * (a shell line is `["sh", "-c", "<line>"]`), `exit` (the status, `null`
  * when the child could not start or a signal ended it), `signal`, `ms` (the
- * wall time, from the monotonic clock), and `items` (the items the command worked for, F-175 Decision
- * A1) only when there are any. A `spawn` that throws or rejects gets a line
+ * wall time, from the monotonic clock), and `items` (the items the command worked for)
+ * only when there are any. A `spawn` that throws or rejects gets a line
  * with `exit` `null` too. If the line cannot be written, `bl` says so on
  * stderr, with the output files' base path, and the child's result is
  * returned as it is, also when that warning cannot be written. The order of
@@ -107,7 +106,7 @@
  * which has no fallback in the code: without it `recorded` stops the command
  * before the child starts, and `historyRecord` warns and writes nothing.
  *
- * **Reading the history.** There is no verb for the whole history (D-804);
+ * **Reading the history.** There is no verb for the whole history;
  * `historyFiles` serves `bl history <id> --commands`, through `readHistory`
  * of `store/history.js`, which skips a line that is not JSON and checks
  * each other line; `bl history --commands` shows only the end lines. A
@@ -120,7 +119,7 @@
  *   its runs, whose `run` id names the same pid;
  * - `cat .bl/history/2026-11-13/<id>.err` prints one command's stderr.
  *
- * **What to record** (`history.md`, "What is recorded"): a child that changes
+ * **What to record:** a child that changes
  * state, never an agent session or a pure query. The call sites decide; this
  * module records what it is given.
  */
@@ -175,7 +174,7 @@ let countInMs = 0;
 /**
  * The fault of `history.keep_days` as the configuration gives it, or null: a
  * value that is not a whole number of at least 1 is not set. `recorded`
- * throws it, and `bl-validate` reports it (`history.md`, "Sweep").
+ * throws it, and `bl-validate` reports it.
  * @param {unknown} keepDays
  * @returns {string|null}
  */
@@ -205,7 +204,7 @@ export function withRecorder({ backlogDir, keepDays, bl, check }, fn) {
 /**
  * The `keepDays` of the current recorder, as `withRecorder` got it, or
  * undefined outside `withRecorder`. `startPush` gives it to `bl-push`, so the
- * detached push records when its parent records (F-227 D4).
+ * detached push records when its parent records.
  * @returns {unknown}
  */
 export const recorderKeepDays = () => context.getStore()?.recorder.keepDays;
@@ -241,7 +240,7 @@ export function inBox({ run, item, box }, fn) {
 
 /**
  * Run `fn` with no current box, for the commands that `bl` runs for its own
- * bookkeeping (F-225 Decision A2). The items stay.
+ * bookkeeping. The items stay.
  * @template T
  * @param {() => T} fn
  * @returns {T}
@@ -288,7 +287,7 @@ export function boxRecord(record) {
 }
 
 /**
- * Report a progress message of the current box (F-225 D3): a `message`
+ * Report a progress message of the current box: a `message`
  * record (`boxRecord`). It prints nothing on the terminal.
  * @param {string} text
  */
@@ -397,7 +396,7 @@ function prepared(recorder, now) {
  * (`historyLineFaults` in `store/history.js`): a line that fails is not
  * written, so one bad value of a caller cannot stop every reader. If the check
  * or the append fails, say on stderr that the history has no `what`, and go
- * on: the caller's work stands without its record (F-225 D13).
+ * on: the caller's work stands without its record.
  * @param {Recorder} recorder
  * @param {string} file
  * @param {object} record
@@ -452,7 +451,7 @@ export const historyFiles = (backlogDir) =>
 /**
  * The day files of the history of `backlogDir`, in date order: each one's
  * UTC day (`2026-11-13`) and path. No history directory gives `[]`. `bl watch`
- * follows them (F-225 D11).
+ * follows them.
  * @param {string} backlogDir
  * @returns {{ day: string, path: string }[]}
  */
@@ -473,7 +472,7 @@ export function historyDays(backlogDir) {
 }
 
 /**
- * A new run id (F-225 D9): the next id, so a run's id has the form of a
+ * A new run id: the next id, so a run's id has the form of a
  * command id and names this process.
  * @returns {string}
  */
@@ -518,7 +517,7 @@ const dayDir = (backlogDir, day) => join(backlogDir, HISTORY_DIR, day);
 /**
  * The output files of a recorded command whose base path is `base`, by
  * stream: `<base>.out` and `<base>.err`. `child-stdio.js` writes them for its
- * `keep`, and `bl watch -v` follows them (F-225 D6).
+ * `keep`, and `bl watch -v` follows them.
  * @param {string} base
  * @returns {{ stdout: string, stderr: string }}
  */
@@ -565,8 +564,9 @@ function sweep(root, keepDays, now) {
 
 /**
  * Open `path` with `flags` and give it mode 0600, also when it already
- * existed with another mode (history.md, "Secrets"). The kept output files of
- * `child-stdio.js` are opened through it too.
+ * existed with another mode: a history line or an output file can hold a
+ * secret that a child printed, so only the owner reads it. The kept output
+ * files of `child-stdio.js` are opened through it too.
  * @param {string} path
  * @param {string} flags  `openSync`'s flags
  * @returns {number}  the descriptor
@@ -593,7 +593,7 @@ function ownerOnlyDir(path) {
  * existed with another mode: `flags` `'a'` appends, `'w'` replaces.
  *
  * A write that throws or writes only part of `text` throws. The part that it
- * wrote stays (D-806): a second write for the rest, or a cut of the part,
+ * wrote stays: a second write for the rest, or a cut of the part,
  * could hit a line that another process appended in between. A reader skips
  * the torn line.
  * @param {string} path

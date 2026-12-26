@@ -1,12 +1,12 @@
 /**
- * lock-wait.js — the one wait for a held lock (F-105 W1).
+ * lock-wait.js — the one wait for a held lock.
  *
  * Every lock wait in bl goes through `awaitLock`: it tries the lock, and while
  * a live process holds it, awaits a timer and tries again. The wait never
  * blocks the event loop, so the SIGINT and SIGTERM listeners (`signal-exit.js`)
  * run during it, and one Ctrl+C ends `bl` at once. Each caller keeps its own
- * deadline (F-105 A3) and its own outcome on a timeout. The announced line is
- * also the progress message of the current box (F-225 D12), so a watch shows
+ * deadline and its own outcome on a timeout. The announced line is
+ * also the progress message of the current box, so a watch shows
  * a step that waits for a lock; a store write waits outside any box, so its
  * wait gives no message.
  */
@@ -18,7 +18,7 @@ import { progress } from './command-history.js';
 import { release, tryLock, tryLockOnce } from './kernel-lock.js';
 import { warn } from './stderr.js';
 
-/** How long the backlog lock and the spec lock wait for a live holder (F-104 D2). */
+/** How long the backlog lock and the spec lock wait for a live holder. */
 export const LOCK_WAIT_MS = 60_000;
 
 /**
@@ -49,7 +49,7 @@ export class LockWaitTimeout extends Error {
 }
 
 /**
- * How often every lock wait tries again, in ms (F-227 L4). `awaitLock` is the only reader, and no caller
+ * How often every lock wait tries again, in ms. `awaitLock` is the only reader, and no caller
  * chooses another interval, so a waiter takes a released lock within about this time. A try is one
  * non-blocking `flock` call, so a short interval costs little.
  */
@@ -87,7 +87,7 @@ export async function awaitLock(name, take, { deadlineMs, announce, sleep = dela
       announce(line);
       progress(line);
     }
-    // Never sleeps past the deadline (`withMainSyncLock` before F-105 did the same).
+    // Never sleeps past the deadline.
     const left = deadlineMs == null ? FILE_LOCK_POLL_MS : deadlineMs - (Date.now() - start);
     if (left <= 0) throw new LockWaitTimeout(name, got.holder, deadlineMs);
     await sleep(Math.min(FILE_LOCK_POLL_MS, left));
@@ -99,9 +99,9 @@ export async function awaitLock(name, take, { deadlineMs, announce, sleep = dela
  * when missing), and release the lock when `fn` returns or throws, or when
  * the promise that it returns settles. A caller that
  * reads a shared file, changes it and writes it back runs those steps in
- * `fn`, so two callers in two processes never change it at the same time
- * (F-157 review 2). A backlog push runs under the push lock in the same way
- * (`pushIfAhead`, F-227 A1). A wait for another holder prints one line on stderr and
+ * `fn`, so two callers in two processes never change it at the same time.
+ * A backlog push runs under the push lock in the same way
+ * (`pushIfAhead`). A wait for another holder prints one line on stderr and
  * ends after `LOCK_WAIT_MS` with a `LockWaitTimeout`. The lock is re-entrant in one
  * process (`tryLock`); with `reentrant: false` (`tryLockOnce`), a second call
  * in this process waits for the first one as a call in another process does,
