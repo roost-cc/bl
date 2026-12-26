@@ -1,8 +1,7 @@
 /**
- * select.js — the item selection that `list`, `burnup` and `timing` share
- * (F-150 D1, F-151 D4, F-174 D4; commands.md D-433, D-436, D-437).
+ * select.js — the item selection that `list`, `burnup` and `timing` share.
  * `selectTimelines` adds each selected item's status timeline to it, and reads
- * the records and the history from one commit view (`commitView`, S-2110).
+ * the records and the history from one commit view (`commitView`).
  *
  * `selectRecords` runs these steps:
  *
@@ -12,13 +11,13 @@
  *    (`checkedFilters`): they run before the listing view is made, so they do
  *    not wait for the backlog lock. The lookup of an id reads a type's
  *    directory, so it runs on the view.
- * 2. Candidates, as items on a listing view (`onListingView`, S-2108), so the
+ * 2. Candidates, as items on a listing view (`onListingView`), so the
  *    run reads each type's directory once, and runs again, once, when a
  *    store write moved the backlog's `HEAD` before step 5 ended: with `ids`,
  *    those items, each
  *    through `existingItem`, so an unknown id is an error that names it;
  *    otherwise every item (`listItems`).
- * 3. Filters, on the item, before any record is built (S-2108): every filter
+ * 3. Filters, on the item, before any record is built: every filter
  *    given must match. `types` keeps those types, `under` the items under one
  *    of those items (`itemsUnder`: the items below it at any depth, and each
  *    item of a work type that has a child under it), `grep` the items whose
@@ -27,22 +26,21 @@
  *    `ids` it stays, because the caller named it.
  * 4. Records, only of the items that passed: one `recordReader` for the whole
  *    run, each record through `engineRecord`, so `closed` and the read run
- *    state are the engine's (F-139 Decision A5). The view's parse cache gives
- *    the parse of each `index.md` whose text it holds, so the run parses only
- *    the documents that changed (S-2172). The build reads the item's
- *    files again, and another session can change them after step 3. So the
- *    closed filter and `grep` run again on the record, and each record that
- *    the run gives passes them with the `status` and the `body` that it holds.
+ *    state are the engine's. The view's parse cache gives the parse of each
+ *    `index.md` whose text it holds, so the run parses only the documents
+ *    that changed. The build reads the item's files again, and another
+ *    session can change them after step 3. So the closed filter and `grep`
+ *    run again on the record, and each record that the run gives passes them
+ *    with the `status` and the `body` that it holds.
  * 5. Gates: with `gates: true`, each kept record gets `gates`, the failing
- *    entries that hold a `gated` or `gated before` item (`heldBy`, F-150 D3),
- *    and `[]` for every other item. With `gates: false`, no gate is evaluated
- *    and no record has `gates`. An entry whose evaluation throws ends the
- *    command (D-496).
- * 6. `where`: CEL over one record in the view environment (F-150 D4), with
- *    `item(<id>)`, the record of another item (S-2157); it keeps the records
- *    for which the value is `true`. It reads `gates` only when step 5 gave
- *    them: otherwise the expression is an error that names it and the item
- *    (D-496). An `item(<id>)` whose id names no item is such an error too.
+ *    entries that hold a `gated` or `gated before` item (`heldBy`), and `[]`
+ *    for every other item. With `gates: false`, no gate is evaluated and no
+ *    record has `gates`. An entry whose evaluation throws ends the command.
+ * 6. `where`: CEL over one record in the view environment, with `item(<id>)`,
+ *    the record of another item; it keeps the records for which the value is
+ *    `true`. It reads `gates` only when step 5 gave them: otherwise the
+ *    expression is an error that names it and the item. An `item(<id>)` whose
+ *    id names no item is such an error too.
  */
 
 import { engineRecord, itemClosed } from '../engine/conditions.js';
@@ -58,13 +56,13 @@ import { regexArg } from './args.js';
 import { evaluateStrict, kindOf, recordVars, variableNames, viewEnvironment } from './view-cel.js';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
 
-/** The view environment of the selected records (F-150 D4): the one that views use. */
+/** The view environment of the selected records: the one that views use. */
 const ENV = viewEnvironment(RECORD_SCHEMA);
 
 /**
  * The names that an expression over a selected record can read (`--where`, `--sort`, `--measure`):
  * the variables of `ENV` over one record. `bl-complete` offers them at an argument with
- * `complete: 'variable'` (S-2193).
+ * `complete: 'variable'`.
  */
 export const VARIABLES = Object.freeze(variableNames(RECORD_SCHEMA));
 
@@ -99,7 +97,7 @@ export function compiled(option, exprs, env = ENV) {
 
 /**
  * The value of `expr` over `record`. An evaluation that throws is an error
- * that names the option, the expression and the item (D-496).
+ * that names the option, the expression and the item.
  * @param {string} option
  * @param {string} expr
  * @param {Record<string, any>} record
@@ -129,7 +127,7 @@ function where(expr, record, env) {
 }
 
 /**
- * The record's `gates` (F-150 D3): the failing entries that hold the item, by
+ * The record's `gates`: the failing entries that hold the item, by
  * the rule of `heldBy`, with no repos and no overrides; none for an item that
  * is not `gated` or `gated before`.
  * @param {import('../engine/conditions.js').EngineContext} ctx
@@ -180,8 +178,8 @@ export function engineRecords(ctx) {
  * The checks of step 1 that read no directory and no graph file: the `--grep`
  * regex, the `--where` expression, each `--type`, and the form of each id
  * (`idOf`), in that order. A caller runs them before it makes its listing
- * view, so a wrong argument gives its error with no wait for the backlog lock
- * (S-2108). The lookup of an id is not here: it reads a type's directory.
+ * view, so a wrong argument gives its error with no wait for the backlog lock.
+ * The lookup of an id is not here: it reads a type's directory.
  * @param {import('../store/items.js').StoreContext} ctx
  * @param {Pick<Selection, 'grep' | 'where' | 'types'> & { idTexts?: Array<string | null | undefined> }} selection
  *   `idTexts`: each text that the caller looks up as an id later; a `null` or `undefined` entry is skipped
@@ -282,12 +280,12 @@ export const SELECTION_ARGS = Object.freeze({
 });
 
 /**
- * The selected items, closed ones included, each with its log and its status timeline (F-174 D4):
+ * The selected items, closed ones included, each with its log and its status timeline:
  * the step that `burnup` and `timing` share. It reads the records and the history from one commit
  * view (`commitView`), so both are of one state of the backlog, and it holds the backlog lock only
- * for the view's read of `HEAD` (S-2110 Decision 1). It runs `selectRecords` with no gates and one
+ * for the view's read of `HEAD`. It runs `selectRecords` with no gates and one
  * `itemHistory` for all the selected items. `timeline` is `statusTimeline`, so a status that a
- * flow sets between its `flow_start` and its `flow_end` counts from its commit (F-151 Decision A1).
+ * flow sets between its `flow_start` and its `flow_end` counts from its commit.
  * @param {import('../engine/conditions.js').EngineContext} store
  * @param {{ types?: string[] | null, under?: string[] | null, where?: string | null }} selection
  * @returns {Promise<Array<{ record: Record<string, any>, log: import('../store/history.js').Entry[],

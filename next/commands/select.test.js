@@ -1,8 +1,7 @@
-// The shared selection (F-151 D4): `list`'s own tests cover the filters through
+// The shared selection: `list`'s own tests cover the filters through
 // `bl-next list`; these cover the `gates` switch that `burnup` uses, the
-// checks that come before any record is read, `selectTimelines` (F-174 D4),
-// the one read of each type's directory, and the filters that run before a
-// record is built (S-2108).
+// checks that come before any record is read, `selectTimelines`, the one read
+// of each type's directory, and the filters that run before a record is built.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'fs';
@@ -60,7 +59,7 @@ test('selectRecords with gates: false makes a --where that reads gates an error 
   });
 });
 
-test('--where reads the record of another item with item(<id>), and an id that names no item is an error that names the expression and the item (S-2157)', async () => {
+test('--where reads the record of another item with item(<id>), and an id that names no item is an error that names the expression and the item', async () => {
   const ctx = engineBacklog();
   // The work types of this backlog are feature and story: the unit of S-1 is F-1, and of S-2 is F-2.
   await createItems(ctx, [
@@ -142,7 +141,7 @@ test('selectRecords checks --type, --under and --where before it reads any recor
   await assert.rejects(selectRecords(ctx, { where: 'id ==', gates: false }), { message: /^--where: / });
 });
 
-test('selectRecords gives the error of a wrong --grep, --where or --type, and of an id text that is no item id, with no wait for the backlog lock, while another process holds it (S-2108)', async () => {
+test('selectRecords gives the error of a wrong --grep, --where or --type, and of an id text that is no item id, with no wait for the backlog lock, while another process holds it', async () => {
   const ctx = await backlog();
   const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
   try {
@@ -154,7 +153,7 @@ test('selectRecords gives the error of a wrong --grep, --where or --type, and of
     await assert.rejects(selectRecords(ctx, { types: ['epic'], ids: ['S-99'], gates: false }), {
       message: "'epic' is not an item type; the item types are feature, story, task",
     });
-    // The form of an id reads no directory either (finding R5-1).
+    // The form of an id reads no directory either.
     await assert.rejects(selectRecords(ctx, { ids: ['nonsense'], gates: false }), {
       message: 'not an item id: "nonsense" starts with no known prefix',
     });
@@ -166,7 +165,7 @@ test('selectRecords gives the error of a wrong --grep, --where or --type, and of
   }
 });
 
-test('selectRecords gives the read error of a graph file only when it reads that graph, and after the checks of the arguments, and selectTimelines reads the graph file of the commit (S-2108, S-2110)', async () => {
+test('selectRecords gives the read error of a graph file only when it reads that graph, and after the checks of the arguments, and selectTimelines reads the graph file of the commit', async () => {
   const ctx = await backlog();
   const ids = async (/** @type {any} */ selection) =>
     (await selectRecords(ctx, { gates: false, ...selection })).map((record) => record.item_id);
@@ -182,7 +181,7 @@ test('selectRecords gives the read error of a graph file only when it reads that
   // Every record reads the containment graph, for its unit. A selection of no item reads no graph.
   mkdirSync(containment, { recursive: true });
   await assert.rejects(ids({}), { code: 'EISDIR' });
-  // selectTimelines reads the graph file of the commit, not the directory on disk (S-2110).
+  // selectTimelines reads the graph file of the commit, not the directory on disk.
   assert.equal((await selectTimelines(ctx, {})).length, 3);
   assert.deepEqual(await ids({ ids: [] }), []);
   // An argument that is wrong gets its own error.
@@ -194,7 +193,7 @@ test('selectRecords gives the read error of a graph file only when it reads that
   await assert.rejects(selectTimelines(ctx, { types: ['epic'] }), { message: /epic/ });
 });
 
-test("selectRecords reads each type's dir once, however many items it selects, and selectTimelines reads none on disk (S-2108, S-2110)", async (t) => {
+test("selectRecords reads each type's dir once, however many items it selects, and selectTimelines reads none on disk", async (t) => {
   const ctx = await backlog();
   await createItems(
     ctx,
@@ -210,7 +209,7 @@ test("selectRecords reads each type's dir once, however many items it selects, a
 });
 
 for (const condition of ['item_valid()', 'graph_valid()', 'item_valid() && graph_valid()']) {
-  test(`selectRecords reads each type's dir and each graph file once, also when a gate evaluates ${condition} (S-2108)`, async (t) => {
+  test(`selectRecords reads each type's dir and each graph file once, also when a gate evaluates ${condition}`, async (t) => {
     // S-1 waits before a box whose step gate is the condition, so the selection evaluates it.
     const ctx = engineBacklog({ 'gates.yaml': `step_gates:\n  test_unit: ['${condition}']\n` });
     await createItems(ctx, [
@@ -230,7 +229,7 @@ for (const condition of ['item_valid()', 'graph_valid()', 'item_valid() && graph
   });
 }
 
-test('selectRecords builds no record of an item that --type, --under, the closed filter or --grep leaves out (S-2108)', async () => {
+test('selectRecords builds no record of an item that --type, --under, the closed filter or --grep leaves out', async () => {
   const ctx = await backlog();
   await createItems(ctx, [{ type: 'feature', state: OPEN }]);
   await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
@@ -251,7 +250,7 @@ test('selectRecords builds no record of an item that --type, --under, the closed
   await assert.rejects(ids({ ids: ['S-2'] }), { message: /^stories\/[^/]+\/attributes\.json: json/ });
 });
 
-test('selectRecords with gates: false builds no record of an item that the filters leave out, also for a gated item; a gate builds the record of each item that it reads (S-2108)', async () => {
+test('selectRecords with gates: false builds no record of an item that the filters leave out, also for a gated item; a gate builds the record of each item that it reads', async () => {
   // S-1 waits at done: its status gate reads its task T-1 (`children()`) and its dependency entry to S-4.
   // S-2 waits before a box whose step gate reads S-3 (`item()`). T-1, S-3 and S-4 are closed.
   const ctx = engineBacklog({ 'gates.yaml': `step_gates:\n  test_unit: ['item("S-3").closed']\n` });
@@ -278,7 +277,7 @@ test('selectRecords with gates: false builds no record of an item that the filte
     // The selection builds the records of the items that it keeps, and no other.
     assert.deepEqual(await ids({ gates: false }), ['S-1', 'S-2'], read);
     assert.deepEqual(await ids({ ids: [gated], gates: false }), [gated], read);
-    // The exception (operator decision, finding R1-7): the gate of a kept item builds the record of an item that it reads.
+    // The exception: the gate of a kept item builds the record of an item that it reads.
     await assert.rejects(ids({ ids: [gated], gates: true }), {
       message: new RegExp(`${itemDir(ctx, read).path}/${ATTRIBUTES}: json`),
     });
@@ -286,7 +285,7 @@ test('selectRecords with gates: false builds no record of an item that the filte
   }
 });
 
-test('selectRecords gives no record that fails the closed filter or --grep, when another session changes the item between the filter and the build (S-2108)', async (t) => {
+test('selectRecords gives no record that fails the closed filter or --grep, when another session changes the item between the filter and the build', async (t) => {
   const ctx = await backlog();
   const ids = async (/** @type {any} */ selection) =>
     (await selectRecords(ctx, { gates: false, ...selection })).map((record) => record.item_id);
@@ -305,7 +304,7 @@ test('selectRecords gives no record that fails the closed filter or --grep, when
   assert.deepEqual(await ids({ grep: '^# story 1$' }), ['S-1']);
 });
 
-test('selectRecords, list and next give the gates of one state of the backlog when a store write of another session commits while they run: the selection runs again (S-2108)', async (t) => {
+test('selectRecords, list and next give the gates of one state of the backlog when a store write of another session commits while they run: the selection runs again', async (t) => {
   const GATED = { status: 'in_review', run: 'gated before: deliver/self_check/test_unit' };
   const selected = (/** @type {string} */ id) => (/** @type {any} */ ctx) =>
     selectRecords(ctx, { ids: [id], gates: true });
