@@ -1,5 +1,5 @@
 /**
- * The `join` step of `next/steps/join.js` (F-183, "`join`", Decision A2), on
+ * The `join` step of `next/steps/join.js`, on
  * worktrees that the real `prepare` step cuts, with a bare `origin`. Bob
  * pushes to the base `main` to make a conflict. The repos' `repo.regenerate`
  * runs `<root>/gen.sh` for `*.lock`.
@@ -106,7 +106,7 @@ test('a clean merge, and then an already up-to-date one, gives success and recor
   assert.deepEqual(joinedOf(b), tips);
 });
 
-test("a child's join merges its parent's local branch with no fetch, and records its tip (F-184 D4)", async () => {
+test("a child's join merges its parent's local branch with no fetch, and records its tip", async () => {
   const b = await prepareBacklog({ feature: ['web'] });
   const feature = b.itemOf(/** @type {string} */ (b.feature));
   await prepareItem(b, /** @type {string} */ (b.feature));
@@ -228,7 +228,7 @@ test('a merge that fails with no unmerged entries is a crash', async () => {
   assert.equal(joinedOf(b), undefined);
 });
 
-test('join reports each repo that it joined, with the ref and the base tip, and none whose paths are left (F-225 D12)', async () => {
+test('join reports each repo that it joined, with the ref and the base tip, and none whose paths are left', async () => {
   const b = await joinBacklog({ repos: ['api', 'web'] });
   commitFile(b.worktree('web'), 'gen.lock', 'x\n', 'branch lock');
   b.origins.web.bobPushes('gen.lock', 'y\n', 'Bob lock');

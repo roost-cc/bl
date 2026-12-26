@@ -1,12 +1,11 @@
 /**
- * cleanup.js — the `cleanup` step (F-183, "`cleanup`", Decisions A3, A4, A7, A9 and A10;
- * children.md, "Merging a work unit"; steps.md, "The stages `bl` calls").
+ * cleanup.js — the `cleanup` step.
  *
  * It takes no `with:`. For each repo context, in order, the step:
  *
  * 1. when the worktree exists (`isWorktree`), runs the repo's `repo.cleanup` in it
  *    (`runStageOrCrash`). The step keeps no record of the commands that ran,
- *    so every repo's command must be safe to run twice (Decision A7). Then it
+ *    so every repo's command must be safe to run twice. Then it
  *    removes the worktree from the repo's main
  *    checkout: `git worktree remove`, and `--force` when that fails (an
  *    untracked file, for example) and git still takes the directory for a
@@ -25,8 +24,8 @@
  * 5. deletes the local branch when it exists, with `git update-ref -d` on the
  *    tip that `git rev-parse` gave, and then its configuration; a branch that
  *    a worktree has checked out stays. It does not detect a branch that a
- *    worktree rebases or bisects, and it can delete that branch (Decision
- *    A9). The branch need not be merged into the main checkout's own branch:
+ *    worktree rebases or bisects, and it can delete that branch. The
+ *    branch need not be merged into the main checkout's own branch:
  *    its tip is a parent of the pushed merge commit, but that branch may be
  *    behind `origin`.
  *
@@ -44,7 +43,7 @@
  *   worktree has checked out, and a branch that is there again after its
  *   delete. The item stays at the box, and `bl resume` runs it
  *   again after the cause is fixed: each part skips what is already gone, so
- *   a second run is safe (Decision A3).
+ *   a second run is safe.
  */
 
 import { lstatSync, rmSync } from 'fs';
@@ -81,7 +80,7 @@ export const cleanup = Object.freeze({
       let left;
       if (isWorktree(context)) {
         await runStageOrCrash(ctx, 'repo.cleanup', 'cleanup', [context]);
-        // `repo.cleanup` may delete the worktree itself (Decision A10). When the directory is gone, git's removal drops
+        // `repo.cleanup` may delete the worktree itself. When the directory is gone, git's removal drops
         // the record; when only its `.git` file is gone, the removal fails, and the record goes at the prune.
         const before = lstatSync(worktree, { throwIfNoEntry: false });
         const plain = git(main, ['worktree', 'remove', worktree]);

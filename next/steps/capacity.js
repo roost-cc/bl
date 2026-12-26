@@ -1,18 +1,17 @@
 /**
- * capacity.js — the `agents` list of a box, and the capacity of its entries
- * (F-141 D7; agents.md, "Agents and capacity", D-74, D-75).
+ * capacity.js — the `agents` list of a box, and the capacity of its entries.
  *
  *   - `agentList(node, args)` gives the list of an `agent` or `wait` box: `agents` of
  *     its `with` after the invocation's overrides (`applyOverrides`,
- *     `engine/overrides.js`, F-152 D4).
+ *     `engine/overrides.js`).
  *   - `profileFaults(config, name)` gives the faults of a profile in a list,
  *     a box's or an override's.
  *   - `capacityOf(ctx, name)` asks the profile's adapter for its capacity.
  *   - `profileCapacities(ctx)` gives the capacity of each profile, for
- *     `bl capacity` (F-157 D2).
+ *     `bl capacity`.
  *   - `firstWithCapacity(ctx, list, skip)` walks the list in order and stops at
  *     the first entry with capacity, so a later adapter is not called.
- *     `has_capacity()` and the `agent` step's D-120 rule both use it.
+ *     `has_capacity()` and the `agent` step's move to the next entry both use it.
  */
 
 import { ADAPTERS, adapterOf } from '../adapters/index.js';
@@ -27,7 +26,7 @@ const AGENTS = 'agents';
 
 /**
  * The code steps whose boxes configure an agent session: the `agent` step,
- * and `wait`, whose `with` is the session at the box (F-156, Decision A1).
+ * and `wait`, whose `with` is the session at the box.
  */
 export const SESSION_STEPS = Object.freeze([AGENT, 'wait']);
 
@@ -55,7 +54,7 @@ export function profileOf(config, name) {
  * The `agents` list of `node` from `args`, its `with` after the invocation's
  * overrides; `undefined` for a node that configures no agent session. An
  * `agent` box's list runs its step, and a `wait` box's list runs the session
- * at the box (F-156 D3), so `has_capacity()` in either box's step gate reads it.
+ * at the box, so `has_capacity()` in either box's step gate reads it.
  * @param {import('../engine/flow-set.js').Node} node
  * @param {unknown} [args]  the node's `with` as the step gets it; the node's own by default
  * @returns {string[]|undefined}
@@ -93,7 +92,7 @@ export async function capacityOf(ctx, name) {
 }
 
 /**
- * @typedef {object} ProfileCapacity  one record of `bl capacity` (F-157 D2)
+ * @typedef {object} ProfileCapacity  one record of `bl capacity`
  * @property {string} profile  the key of `config/agents.yaml`
  * @property {Profile['adapter']} adapter
  * @property {string|null} model  the profile's model, or `null` without one

@@ -1,5 +1,5 @@
 /**
- * permissions.js — the permission set of an agent session (F-154 A1, D3).
+ * permissions.js — the permission set of an agent session.
  *
  * `permissionsOf(ctx)` reads `config/permissions.yaml`, after the operator's
  * layer, and gives one CLI-neutral set for every adapter: the tool patterns
@@ -7,7 +7,7 @@
  * write. Each adapter translates the set into its CLI's form; the step never
  * reads a CLI's form.
  *
- * For `bl allow` (F-157 D4): `grantedPatterns` and `twoWordGroups` read the
+ * For `bl allow`: `grantedPatterns` and `twoWordGroups` read the
  * same file, and `suggestedPattern` asks a profile's adapter for the pattern
  * of a denial.
  */
@@ -22,7 +22,7 @@ import { profileOf } from './capacity.js';
 const PERMISSIONS = 'permissions';
 
 /**
- * The denial log, under the backlog root (F-157 D4, Decision A1): one JSON
+ * The denial log, under the backlog root: one JSON
  * line per tool call that a headless session's CLI denied. `runSession`
  * appends to it; `bl allow` reads it.
  */
@@ -71,7 +71,7 @@ function keysOf(ctx) {
 /**
  * The tool patterns of the `allow` and `deny` sets of `config/permissions.yaml`,
  * after the operator's layer: the patterns that `bl allow` does not suggest
- * again (F-157 D4).
+ * again.
  * @param {{ config: Configuration }} ctx
  * @returns {Set<string>}
  */
@@ -94,7 +94,7 @@ export const TWO_WORD_GENERIC = Object.freeze([
 ]);
 
 /**
- * The two-word commands of `ctx` (F-157 D4): `TWO_WORD_GENERIC`, and the
+ * The two-word commands of `ctx`: `TWO_WORD_GENERIC`, and the
  * `<a> <b>` of each pattern `<a> <b>:*` of the `allow` and `deny` sets, with
  * one space between the words, as `Adapter.suggest` joins them.
  * @param {{ config: Configuration }} ctx

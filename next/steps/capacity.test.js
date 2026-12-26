@@ -1,7 +1,7 @@
 /**
- * The `agents` list of a box, and the capacity walk (F-141 D7). The override check is in
- * `engine/overrides.test.js`, and the runs of the D-120 rule are in `engine/agent-step.test.js`,
- * because only `engine/` may import the runner.
+ * The `agents` list of a box, and the capacity walk. The override check is in
+ * `engine/overrides.test.js`, and the runs of the move to the next entry after a session with no
+ * result are in `engine/agent-step.test.js`, because only `engine/` may import the runner.
  */
 
 import { test } from 'node:test';
@@ -97,7 +97,7 @@ test("agentList gives the agents of an agent box's with after the overrides, and
   assert.deepEqual(agentList(implement), ['replay', 'claude', 'codex'], "the box's own with");
   assert.deepEqual(agentList(implement, { ...implement.with, agents: ['replay-b'] }), ['replay-b']);
   assert.equal(agentList(nodes.in_unit, { agents: ['replay-b'] }), undefined, 'a box that runs no agent');
-  // A wait box's list runs the session at the box (F-156 D3).
+  // A wait box's list runs the session at the box.
   const wait = /** @type {any} */ ({ ...implement, step: 'wait', with: { agents: ['replay'] } });
   assert.deepEqual(agentList(wait), ['replay'], 'a wait box');
 });

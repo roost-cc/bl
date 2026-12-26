@@ -1,5 +1,5 @@
 /**
- * The `merge` step of `next/steps/merge.js` (F-183, "`merge`", Decisions A2 and A8),
+ * The `merge` step of `next/steps/merge.js`,
  * on worktrees that the real `prepare` step cuts and the real `join` step
  * joins, with a bare `origin`. Bob pushes to the base `main` from another
  * clone of `origin` to move it.
@@ -328,7 +328,7 @@ test('with two repos, when the second base moved, the first merged entry is comm
   assert.equal(git(b.ctx.backlogDir, 'log', '-1', '--format=%s'), `${b.id}: merged`);
 });
 
-test('merge reports each repo that it pushes, with the commit and the base, and each repo with nothing to merge (F-225 D12)', async () => {
+test('merge reports each repo that it pushes, with the commit and the base, and each repo with nothing to merge', async () => {
   const b = await mergeBacklog(['api', 'docs', 'web']);
   commitFile(b.worktree('api'), 'b', 'b\n', 'api work');
   commitFile(b.worktree('web'), 'b', 'b\n', 'web work');

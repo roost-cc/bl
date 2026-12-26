@@ -1,4 +1,4 @@
-// The routing and the texts of notifications (F-140 D9), on the pattern utop's
+// The routing and the texts of notifications, on the pattern utop's
 // config/alerts.yaml and config/templates/en.yaml, and on a routing of the tests' own
 // (`BELL_ROUTES`). The notify step runs with the runner in engine/code-steps.test.js.
 import { test } from 'node:test';
@@ -82,11 +82,11 @@ function alertLines(alerts, files) {
 
 const UTOP_SET = build(UTOP, UTOP_STEPS);
 
-test('alertFaults gives no fault for the uTop flow set, alerts and language file (F-145 S-1902)', () => {
+test('alertFaults gives no fault for the uTop flow set, alerts and language file', () => {
   assert.deepEqual(alertLines([ALERTS], { 'en.yaml': EN }), []);
 });
 
-test("alertFaults gives a fault for a gated.<class> key that no gate entry gives, in the shop's or the operator's alerts (D-97)", () => {
+test("alertFaults gives a fault for a gated.<class> key that no gate entry gives, in the shop's or the operator's alerts", () => {
   const shop = { ...ALERTS, 'gated.expectd': [] };
   const operator = { 'gated.needs_operater_action': ['bell'], 'gated.expected': ['bell'] };
   assert.deepEqual(alertLines([shop, operator], { 'en.yaml': EN }), [
@@ -95,7 +95,7 @@ test("alertFaults gives a fault for a gated.<class> key that no gate entry gives
   ]);
 });
 
-test("alertFaults gives a fault for each alert kind's text and notify box's template that a language file lacks (D-472)", () => {
+test("alertFaults gives a fault for each alert kind's text and notify box's template that a language file lacks", () => {
   const without = (/** @type {string[]} */ ...names) =>
     Object.fromEntries(Object.entries(EN).filter(([name]) => !names.includes(name)));
   const files = { 'en.yaml': without('gated', 'escalation_waiting'), 'de.yaml': without('ended') };
@@ -161,7 +161,7 @@ test('sendAlert with a route of [] runs no channel and reads no text', async (t)
 });
 
 test('sendAlert prints one line that names an alert no channel delivers, after the lines of send', async (t) => {
-  // 127 is a crash code of a plugin, which send prints as a line of its own (D-101).
+  // 127 is a crash code of a plugin, which send prints as a line of its own.
   const ctx = await alertContext(undefined, { terminal: 1, bell: 127 });
   const printed = /** @type {string[]} */ ([]);
   t.mock.method(process.stderr, 'write', (/** @type {string} */ text) => printed.push(text));
@@ -172,7 +172,7 @@ test('sendAlert prints one line that names an alert no channel delivers, after t
   assert.deepEqual(lines.slice(1), [`${ctx.id}: the ended.crash alert reached no channel`]);
 });
 
-test('a top-level notify.desktop delivers an alert and a notify box routed to desktop (F-205 D2)', async () => {
+test('a top-level notify.desktop delivers an alert and a notify box routed to desktop', async () => {
   const routes = 'gated: []\nended: [desktop]\nnotify: []\nnotify.escalation: [desktop]\n';
   const ctx = { ...(await alertContext(routes, { desktop: 0 })), from: 'review/check' };
   await sendAlert(ctx, 'ended', ['normal'], { box: 'review/check' });
@@ -182,7 +182,7 @@ test('a top-level notify.desktop delivers an alert and a notify box routed to de
   assert.equal(delivered(ctx, 'desktop').split('\n').filter(Boolean).length, 2);
 });
 
-test("an operator's notify.<channel> in config.yaml adds a channel or replaces that one channel (F-205 D2)", async () => {
+test("an operator's notify.<channel> in config.yaml adds a channel or replaces that one channel", async () => {
   const shop = ['repos: {}', 'plugin_registry:', '  stages:', `    notify.terminal: ${channel('shop-terminal')}`];
   const shopBell = `    notify.bell: ${channel('shop-bell')}`;
   const operator = ['plugin_registry:', '  stages:', `    notify.bell: ${channel('own-bell')}`];

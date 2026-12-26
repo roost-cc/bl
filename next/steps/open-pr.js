@@ -1,6 +1,5 @@
 /**
- * open-pr.js — the `open_pr` step (F-143 D7, Decision A5; steps.md, "The
- * `open_pr` step", D-89).
+ * open-pr.js — the `open_pr` step.
  *
  * It takes no `with:`. For each repo context whose branch has commits that
  * `origin/<base>` does not have, the step:
@@ -16,12 +15,12 @@
  *    that `change.find` lists, in the item's `state.json` at once
  *    (`commitState`), so a crash in a later repo keeps it.
  *
- * Each repo gives a progress message (F-225 D12): `<repo>: change #<number>
- * <url>` after step 4, or `<repo>: no commits to push`.
+ * Each repo gives a progress message: `<repo>: change #<number> <url>`
+ * after step 4, or `<repo>: no commits to push`.
  *
- * For a repo whose `repo.change` is `none` (the shop has no forge, F-205
- * Decision A8), the step does steps 1 and 2 only: it runs no `change.*`
- * command and records no change for that repo.
+ * For a repo whose `repo.change` is `none` (the shop has no forge), the step
+ * does steps 1 and 2 only: it runs no `change.*` command and records no
+ * change for that repo.
  *
  * Before its first push it prints the `gh` credential helper advisory on
  * stderr, when git's config has that helper.
@@ -113,12 +112,12 @@ async function findChanges(ctx, context, group) {
 }
 
 /**
- * Run the pre-push hook of the worktree of `context` for its branch
- * (Decision A5), with git's own runner of a hook, which passes when the repo
- * has no `pre-push` hook: `git hook run --ignore-missing
+ * Run the pre-push hook of the worktree of `context` for its branch, with
+ * git's own runner of a hook, which passes when the repo has no `pre-push`
+ * hook: `git hook run --ignore-missing
  * --to-stdin=<file> pre-push -- origin <url>`. The ref line goes into a file
  * under `.bl/tmp/`, which the hook reads as its stdin. It runs in a process
- * scope, as a plugin does (D-486), and its stderr goes to `bl`'s stderr.
+ * scope, as a plugin does, and its stderr goes to `bl`'s stderr.
  *
  * Every exit status is the hook's answer: 0 passes, and any other, 126, 127
  * and 128 or more too, is `failure`. A plugin's rule that those are a crash
@@ -198,7 +197,7 @@ export const open_pr = Object.freeze({
         return { outcome: 'failure', note: `${repo}: the pre-push hook exited ${hook.code}` };
       }
       gitIn(repo, cwd, ['push', '--no-verify', '-u', 'origin', branch]);
-      // `repo.change: none`: the shop has no forge, so the push is all (F-205 Decision A8).
+      // `repo.change: none`: the shop has no forge, so the push is all.
       if (group === null) continue;
       let changes = await findChanges(ctx, context, group);
       if (changes.length === 0) {
