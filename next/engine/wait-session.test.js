@@ -1,6 +1,6 @@
-// The interactive session at a wait box (F-156 D3, Decision A2), on a fixture task flow beside the
-// uTop flow set, with the real step catalogue and the replay dev dependency. The session is
-// interactive, so the tests that run one run `session-child.js` under a pseudo-terminal.
+// The interactive session at a wait box, on a fixture task flow beside the uTop flow set, with
+// the real step catalogue and the replay dev dependency. The session is interactive, so the tests
+// that run one run `session-child.js` under a pseudo-terminal.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, writeFileSync } from 'fs';
@@ -71,14 +71,14 @@ const GATED_FLOW = [
 
 /**
  * A backlog with the task flow of `list`, and one task that waits at `hold`. The task's item
- * definition gives the status `ready`, which `GATED_FLOW` sets (F-191 D1).
+ * definition gives the status `ready`, which `GATED_FLOW` sets.
  */
 async function waitingTask(list = 'replay', flow = taskFlow(list)) {
   const base = engineBacklog({ 'task.yaml': flow }, undefined, CATALOGUE, {
     'config/items/task.yaml':
       'dir: tasks\ninitial: draft\nstatuses: { open: [draft, ready], closed: [done, superseded] }\n',
     'config/prompts/work.md': 'Work {{item_id}} at the wait box\n',
-    // A profile with no capacity: its PATH holds no replay (D-479).
+    // A profile with no capacity: its PATH holds no replay.
     // A profile with a fault: replay takes no model.
     'config/agents.yaml':
       `${utopText('config/agents.yaml')}offline: { adapter: replay, env: { PATH: /nonexistent } }\n` +
@@ -293,7 +293,7 @@ test("a session that gives success or failure commits its usage, the box's outco
   }
 });
 
-test('a session with no valid result keeps session beside waiting, tries no other entry, and the next openSession resumes it, whether it exits 3 or 0 with no result file (S-2136)', async () => {
+test('a session with no valid result keeps session beside waiting, tries no other entry, and the next openSession resumes it, whether it exits 3 or 0 with no result file', async () => {
   for (const exit of [3, 0]) {
     const { ctx, id } = await waitingTask('replay, replay-b');
     const log = join(mkTempDir('bl-session-log-'), 'log');
@@ -378,7 +378,7 @@ test('an outcome that bl outcome records during the session wins: the session re
   }
 });
 
-/** `closedRefusal`'s message for the task `id` at the closed status `status` (D-768). */
+/** `closedRefusal`'s message for the task `id` at the closed status `status`. */
 const closedMessage = (/** @type {string} */ id, /** @type {string} */ status) =>
   `${id} is closed (status ${status}); no flow runs on a closed item; bl force ${id} /status <open status> reopens it`;
 
@@ -601,7 +601,7 @@ test("the gate check reads the agents that the overrides give the next box, and 
   assert.equal(linesAt(ctx, id, 'log.jsonl').at(-1).outcome, 'failure');
 });
 
-test('a resumed session with no new result records the earlier success, and the invocation that follows it ends at gated before: <box>, whether it exits 3 or 0 (S-2136)', async () => {
+test('a resumed session with no new result records the earlier success, and the invocation that follows it ends at gated before: <box>, whether it exits 3 or 0', async () => {
   for (const exit of [3, 0]) {
     const { ctx, id } = await waitingTask('replay', GATED_FLOW);
     const log = join(mkTempDir('bl-session-log-'), 'log');
@@ -610,7 +610,7 @@ test('a resumed session with no new result records the earlier success, and the 
     assert.equal(code, 0, `exit ${exit}: ${output}`);
     assert.equal(readFileSync(log, 'utf8'), 'resumed\n', 'the resumed session ran, with the gate in its prompt');
     assert.deepEqual(withoutAt(given), { ...recordedResult('success'), records: twoRunsThen(id, 'success') });
-    // What a holder runs when the outcome commit wakes it (F-152 D3): an invocation with resume.
+    // What a holder runs when the outcome commit wakes it: an invocation with resume.
     const ended = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue: CATALOGUE });
     assert.deepEqual(ended, { ended: 'gated before: check/look', status: 'ready', outcome: 'success' });
     assert.equal(stateAt(ctx, id).run, 'gated before: check/look');

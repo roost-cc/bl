@@ -1,6 +1,5 @@
 /**
- * run-children.js — the `run_children` step (F-184 D3, Decisions A1 and A2;
- * children.md, "Running children", D-57, D-70).
+ * run-children.js — the `run_children` step.
  *
  * A parent's box runs `run_children` with `{ type, entry, until, parallel,
  * pick }`. The step starts each ready child of the type `type` in its own
@@ -27,14 +26,14 @@
  *
  * The command history holds a `child_start` record of the box before each
  * child's process starts, and a `child_end` record once the process has
- * ended, also when it could not start or the step stopped it (F-225 D7,
- * Decision A4). `child_end` holds the child's status and run state as the
- * backlog has them then (`engineRecord`), and how the process ended. The
+ * ended, also when it could not start or the step stopped it. `child_end`
+ * holds the child's status and run state as the backlog has them then
+ * (`engineRecord`), and how the process ended. The
  * `bl-child` command runs outside the box (`outsideBox`), so the parent's
  * watch shows no line of it; `bl watch <child>` shows the child's own run.
  *
  * A child process suspends at a gate or a wait box and keeps its item lock, so
- * the child counts as running, and the parent stays `active` (Decision A2).
+ * the child counts as running, and the parent stays `active`.
  *
  * The step starts a child at most once. A child whose process ended and that
  * is still ready is stuck: a second start would run the entry again, and a
@@ -43,7 +42,7 @@
  *
  * If the step throws, it ends the processes it started (SIGTERM, then
  * SIGKILL), and waits for them before it throws: each child then reads
- * `interrupted` (D-50). When the parent's process ends on a signal,
+ * `interrupted`. When the parent's process ends on a signal,
  * `runLongChild` ends its children too.
  *
  * The step lives in `engine/`, because it reads the runner's entry check
@@ -121,10 +120,9 @@ function stuckNote(step, stuck) {
 }
 
 /**
- * Write the `child_end` record of the child `id`, whose process ended with `result` (F-225
- * Decision A4): its status and run state as the backlog has them now (`engineRecord`), and how the
- * process ended. If the backlog cannot be read, stderr says so and the step goes on without the
- * record (F-225 D13).
+ * Write the `child_end` record of the child `id`, whose process ended with `result`: its
+ * status and run state as the backlog has them now (`engineRecord`), and how the process ended. If
+ * the backlog cannot be read, stderr says so and the step goes on without the record.
  * @param {StepContext} step
  * @param {string} id
  * @param {{ status?: number|null, signal?: string|null, error?: Error }} result
@@ -167,7 +165,7 @@ async function runChildren(step, { type, entry, until, parallel, pick }) {
       childEnd(step, id, result);
     };
     boxRecord({ kind: 'child_start', child: id });
-    // The child's lines are in its own watch: the bl-child command names no box (F-225 Decision A4).
+    // The child's lines are in its own watch: the bl-child command names no box.
     const done = outsideBox(() => runScopedChild(process.execPath, argv, opts, id)).then(
       ({ result, unit, stop: scope }) => {
         if (!scope.ok) info(`${id}: could not stop what bl-child left in ${unit}.scope: ${scope.output}`);
@@ -216,9 +214,8 @@ async function runChildren(step, { type, entry, until, parallel, pick }) {
 }
 
 /**
- * The problems of a `run_children` box's `with` (`problems` of a step; F-184; children.md, "Running
- * children"): its `entry` is not an entry of the flow of its `type`, or its `until` is not a status
- * of that type.
+ * The problems of a `run_children` box's `with` (`problems` of a step): its `entry` is not an entry
+ * of the flow of its `type`, or its `until` is not a status of that type.
  * @type {NonNullable<Step['problems']>}
  */
 function problems(ctx, _name, _flow, /** @type {RunChildren} */ { type, entry, until }) {
