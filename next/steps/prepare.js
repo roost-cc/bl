@@ -1,6 +1,5 @@
 /**
- * prepare.js — the `prepare` step (F-143 D4; steps.md, "The `prepare` step",
- * "Before checkout", D-77, D-78).
+ * prepare.js — the `prepare` step.
  *
  * `with: { base }` is optional. The step holds the prepare lock of the item's
  * branch in every repo of the item (`itemRepos`, `prepareWorktreeOnce`) until
@@ -12,7 +11,7 @@
  *    for a child (`parentUnit`), its parent's branch; else `with.base`, else
  *    the remote's default branch, which `origin/HEAD` names. When a child's
  *    parent has no `bases` entry for the repo, the step first prepares the
- *    repo for the parent, as `parentBranch` says (F-184 Decision A4);
+ *    repo for the parent, as `parentBranch` says;
  * 2. takes the base tip (`baseTip`): a child's is its parent's local branch,
  *    with no fetch; any other item's is `origin/<base>`, after a fetch;
  * 3. uses again the worktree of the branch when it is at
@@ -324,9 +323,9 @@ async function prepareRepos(ctx, repos, baseOf) {
 }
 
 /**
- * The base of a child's repo `repo`: the branch of its parent `parent`
- * (F-184 D4). When the parent's `state.json` has no `bases.<repo>`, the
- * parent's repo is prepared first (Decision A4), under the prepare lock of
+ * The base of a child's repo `repo`: the branch of its parent `parent`.
+ * When the parent's `state.json` has no `bases.<repo>`, the
+ * parent's repo is prepared first, under the prepare lock of
  * the parent's branch: its branch and worktree are cut from the remote's
  * default branch, with the checkout stages, and its `bases.<repo>` is
  * committed in the parent's `state.json`. The child's step context, with the

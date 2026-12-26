@@ -1,6 +1,6 @@
-// The result kinds of the agent step (F-142 D2, D3, Decisions A2 and A4): the schema places a kind
-// needs, the id rule of new findings and the change.md block of a findings pass. The step's runs
-// are in engine/agent-step.test.js, and the start check in steps/agent.test.js.
+// The result kinds of the agent step: the schema places a kind needs, the id rule of new findings
+// and the change.md block of a findings pass. The step's runs are in engine/agent-step.test.js, and
+// the start check in steps/agent.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildLoaded, step, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
@@ -30,7 +30,7 @@ test('categoriesOf gives the category enum of a findings schema, through a local
   assert.deepEqual(categoriesOf(findings({ type: 'string' })), []);
 });
 
-test('categoryFaults: a literal compared with f.category that no findings schema gives is a fault at its box, once (D-112, F-145 S-1900)', () => {
+test('categoryFaults: a literal compared with f.category that no findings schema gives is a fault at its box, once', () => {
   // The uTop flow set compares "Must fix" and "Should fix" in fix's post-condition.
   const { config, flowSet: utop } = buildLoaded(UTOP, UTOP_STEPS);
   const each = (/** @type {string[]} */ categories) =>
@@ -542,7 +542,7 @@ test('the answers block has one bullet per answer: the id, the answer and the re
   );
 });
 
-// ---- the kinds triage and triage_resolution (F-142 D4, Decision A5) ----
+// ---- the kinds triage and triage_resolution ----
 
 test('a triage kind faults a box with no section or no choices, and a create:<type> choice whose type has no flow', () => {
   const flowSet = /** @type {any} */ ({ flows: { story: {}, task: {} } });

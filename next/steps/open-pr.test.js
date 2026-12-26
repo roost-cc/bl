@@ -1,5 +1,5 @@
 /**
- * The `open_pr` step of `next/steps/open-pr.js` (F-143 D7, Decision A5), on
+ * The `open_pr` step of `next/steps/open-pr.js`, on
  * worktrees that the real `prepare` step cuts, with a bare `origin`, a
  * `pre-push` hook and `repo.change` commands that are shell scripts.
  */
@@ -53,7 +53,7 @@ const OPEN = [
  * checkouts use the hooks of `<root>/hooks`: a `pre-push` hook that appends
  * `hook <remote> <url>` and its stdin to `<root>/calls`, writes 100 lines,
  * and exits 1 with an `Error:` line while `<root>/refuse` exists. Each repo
- * of `none` sets its own `repo.change` to `none` (F-205 Decision A8).
+ * of `none` sets its own `repo.change` to `none`.
  * Each repo of `publicRepos` sets `public: true`.
  * @param {string[]} [repos]
  * @param {string[]} [none]
@@ -500,7 +500,7 @@ test('open_pr prints the gh credential helper advisory before its first push', a
   );
 });
 
-test('open_pr reports the change of each repo that it pushed, and each repo with no commits to push (F-225 D12)', async () => {
+test('open_pr reports the change of each repo that it pushed, and each repo with no commits to push', async () => {
   const b = await forgeBacklog(['api', 'web']);
   commitFile(b.worktree('web'), 'b', 'b\n', 'b');
   const opened = await boxMessages(() => runOpenPr(b));

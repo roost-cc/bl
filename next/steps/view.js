@@ -1,7 +1,6 @@
 /**
- * view.js — the command view (F-140 D3): the one view that every plugin
- * command, notification text, channel and alert renders with (alerts.md,
- * "Template variables", D-95, D-482; steps.md, "Command variables", D-84).
+ * view.js — the command view: the one view that every plugin command,
+ * notification text, channel and alert renders with.
  */
 
 import { readState } from '../store/item-json.js';

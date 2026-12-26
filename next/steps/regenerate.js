@@ -1,9 +1,8 @@
 /**
- * regenerate.js — the `repo.regenerate` stage of `join` (F-183, "`join`";
- * children.md, "Regenerated files in `join`", D-59): generated files that a
+ * regenerate.js — the `repo.regenerate` stage of `join`: generated files that a
  * merge of the base left conflicted are regenerated, never merged by hand.
  *
- * Carried from `src/regenerate.js` (carry-over.md: adapt). Each definition
+ * Carried from `src/regenerate.js`. Each definition
  * of `repo.regenerate` holds its command under `regenerate` and its globs under
  * `paths`. Each git step runs `gitTry()` with an argument list, so no path goes
  * through a shell; the command runs through `runPlugin` with the stage view.
@@ -99,7 +98,7 @@ function statusPaths(/** @type {string} */ output) {
  * staging), the failed step goes into `failed`, and its paths go back as
  * conflicted (`git checkout -m`, or the one side left when the other deleted
  * the path). A put-back that fails goes into `failed` after the step, with
- * its one path. A failed step is not a crash (D-59); a plugin crash is
+ * its one path. A failed step is not a crash; a plugin crash is
  * (`runPlugin`). It commits nothing: `join` commits the merge when no path
  * is left.
  * @param {StepContext} ctx

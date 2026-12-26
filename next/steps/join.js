@@ -1,13 +1,12 @@
 /**
- * join.js — the `join` step (F-183, "`join`", Decision A2; children.md,
- * "Regenerated files in `join`", D-58, D-59).
+ * join.js — the `join` step.
  *
  * It takes no `with:`. For each repo context, in order, the step:
  *
  * 1. crashes when a merge is in progress in the worktree, with the command
  *    that aborts it;
  * 2. takes the base tip B (`baseTip`): for a child, its parent's local
- *    branch, with no fetch; else `origin/<base>`, after a fetch (F-184 D4);
+ *    branch, with no fetch; else `origin/<base>`, after a fetch;
  * 3. merges B into the branch; a clean merge or "already up to date" is done;
  * 4. on a conflict, regenerates the conflicted paths that a `repo.regenerate`
  *    definition owns (`regenerateConflicts`), and commits the merge when no
@@ -18,7 +17,7 @@
  *    it would overwrite an untracked file.
  *
  * Each repo whose merge is done gives the progress message
- * `<repo>: joined <ref> at <sha>` (F-225 D12); a repo with paths left gives none.
+ * `<repo>: joined <ref> at <sha>`; a repo with paths left gives none.
  *
  * Then it commits `joined`, repo name → B, for every repo, conflicted repos
  * too, in the item's `state.json` (`commitState`): `conflict_free()` and

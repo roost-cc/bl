@@ -1,7 +1,7 @@
 /**
- * The `fast_forward` step of `next/steps/fast-forward.js` (F-184 D5, Decision
- * A3), on a feature and its stories whose worktrees the real `prepare` step
- * cuts and whose branches the real `join` step joins.
+ * The `fast_forward` step of `next/steps/fast-forward.js`, on a feature and
+ * its stories whose worktrees the real `prepare` step cuts and whose branches
+ * the real `join` step joins.
  */
 
 import { test } from 'node:test';

@@ -1,5 +1,5 @@
 /**
- * The plugin runner of `next/steps/plugin.js` (F-140 D3, Decisions A5 and A7).
+ * The plugin runner of `next/steps/plugin.js`.
  */
 
 import { test } from 'node:test';
@@ -315,7 +315,7 @@ test('runPredicate gives true at exit 0 and false at exit 1, in the backlog root
   assert.throws(() => runPredicate(ctx, 'exit 127', {}), { message: 'plugin `exit 127` exited 127 (exit 127)' });
 });
 
-test('the history records a stage command that runPlugin runs, and no predicate (F-175 D3)', async () => {
+test('the history records a stage command that runPlugin runs, and no predicate', async () => {
   const backlogDir = mkTempDir('bl-predicate-');
   const { lines } = await recording(async () => {
     assert.equal(runPredicate({ backlogDir, id: 'T-1' }, 'test -d .', {}), true);

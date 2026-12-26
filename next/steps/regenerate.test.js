@@ -1,8 +1,8 @@
 /**
- * `regenerateConflicts` of `next/steps/regenerate.js` (F-183, "`join`";
- * D-59), carried with the cases of `test/integration/merge-regenerate.test.js`
- * that still apply. Each case is a repo whose branch `feat` and whose `main`
- * change the same paths, so `git merge main` on `feat` conflicts. The repo
+ * `regenerateConflicts` of `next/steps/regenerate.js`, carried with the
+ * cases of `test/integration/merge-regenerate.test.js` that still apply.
+ * Each case is a repo whose branch `feat` and whose `main` change the same
+ * paths, so `git merge main` on `feat` conflicts. The repo
  * `web` of the backlog has two `repo.regenerate` definitions: `first` runs
  * `.git/first.sh` for `a.lock`, and `locks` runs `.git/gen.sh` for
  * `**\/*.lock`.

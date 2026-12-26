@@ -1,50 +1,48 @@
 /**
  * agent.js — the `agent` step, `runSession` and the start check of agent
- * boxes (F-141 D5; agents.md, "The agent step", "What a prompt sees").
+ * boxes.
  *
  * - The step picks the prompt and the schema file for the item's type
- *   (D-73), makes the session directory with the schema in it
- *   (`prepareSession`, F-154 A3), and runs `repo.pre-agent` once for the item's
- *   repos. Then it runs a session with the first entry of `agents` that has
- *   capacity (`firstWithCapacity`). A session with no valid result moves on to
- *   the next entry with capacity while the worktree is unchanged, and is a
- *   crash when the worktree changed or no entry is left (D-120, F-141 D7).
+ *   (a file name, or a map from an item type to a file name), makes the
+ *   session directory with the schema in it (`prepareSession`), and runs
+ *   `repo.pre-agent` once for the item's repos. Then it runs a session with
+ *   the first entry of `agents` that has capacity (`firstWithCapacity`). A
+ *   session with no valid result moves on to the next entry with capacity
+ *   while the worktree is unchanged, and is a crash when the worktree changed
+ *   or no entry is left.
  *   An interactive session that exits 0 with no result file is the exception:
  *   the operator ended it, so the step ends with no outcome and no other
- *   entry starts (S-2136).
+ *   entry starts.
  *   Every session runs in the one directory, which `inSessionDir` removes at
  *   the step's end; a removal that fails is a warning, not a crash. It stages
- *   one usage entry per session, so the entries go into the box's commit
- *   (history.md, "Usage log").
+ *   one usage entry per session, so the entries go into the box's commit.
  * - Each session gets the prompt rendered for its profile (`renderPrompt`):
  *   over the record, with `{{#bl}}`, the partials for the profile's adapter
- *   and the locale, the configuration as `config` (D-494), the step's repo
- *   contexts as `repos` (F-192 A4) with each repo's test, format and lint
- *   commands (F-205 D6), the session's paths as `session` and the
- *   host surface as `surface` (F-154 A3, A4). Its effort
- *   level is the box's `effort`, else the item's (F-154 A2).
+ *   and the locale, the configuration as `config`, the step's repo
+ *   contexts as `repos` with each repo's test, format and lint
+ *   commands, the session's paths as `session` and the
+ *   host surface as `surface`. Its effort
+ *   level is the box's `effort`, else the item's.
  * - Each new session's id goes into `state.json` through `ctx.session` as
  *   soon as the adapter knows it. A session that `state.json` keeps for the
- *   box is resumed before the list is tried (D-417, F-141 D8): with a profile
+ *   box is resumed before the list is tried: with a profile
  *   that is in the list, or, on a plain resume, one that an `--agent`
- *   override chose and that is still defined (`keptSession`, S-2136
- *   Decision 5).
- * - A box with a `result` kind (`results.js`, F-142 D2) applies the valid
+ *   override chose and that is still defined (`keptSession`).
+ * - A box with a `result` kind (`results.js`) applies the valid
  *   result of its session, and commits the writes at once through
- *   `ctx.commit`, before the box's own commit (Decision A3). When a `success`
+ *   `ctx.commit`, before the box's own commit. When a `success`
  *   leaves an open finding it was given unanswered, the step resumes the same
- *   session once, with `unanswered` in the prompt's view (F-142 D3).
+ *   session once, with `unanswered` in the prompt's view.
  * - The step is interactive in `mode: interactive`, so the runner does not
- *   start it without a terminal (D-29, F-141 D9).
+ *   start it without a terminal.
  * - `runSession` runs one session through the profile's adapter, in the
  *   directory of `prepareSession`, and checks the result with the box's
- *   outcome schema. F-152's session at a `wait` box calls it too (Decision
- *   A2), with `inSessionDir` and `renderPrompt`.
+ *   outcome schema. The session at a `wait` box calls it too, with
+ *   `inSessionDir` and `renderPrompt`.
  * - `plainSession` runs one interactive session with no item, outcome schema
- *   or session directory, for `bl session` (F-157 D3).
+ *   or session directory, for `bl session`.
  * - `followSession` reads an item's session through its adapter's `follow`,
- *   in `sessionCwd` or the item's event file (F-157 Decision A4), for
- *   `watch` (F-157 D5).
+ *   in `sessionCwd` or the item's event file, for `watch`.
  * - `checkAgentBoxes` finds, at start, each name in an `agent` or `wait` box
  *   that the configuration does not have, and the faults of each box's
  *   `result` kind.
@@ -77,7 +75,7 @@ import { baseRef, changed, snapshot } from './worktrees.js';
 /** @typedef {import('../config/files.js').Fault} Fault */
 /** @typedef {import('../config/load.js').Configuration} Configuration */
 
-/** A file name, or a map from an item type to a file name (D-73). */
+/** A file name, or a map from an item type to a file name. */
 const FILE = {
   anyOf: [
     { type: 'string', minLength: 1 },
@@ -86,7 +84,7 @@ const FILE = {
 };
 
 /**
- * The effort levels a session may take (F-154, Decision A2), lowest first;
+ * The effort levels a session may take, lowest first;
  * each adapter passes the level in its CLI's form.
  */
 export const EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
@@ -100,10 +98,10 @@ export const EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'm
  * @property {string[]} [choices]  the choices the agent may give; the prompt sees them
  * @property {string} [effort]  one of `EFFORT_LEVELS`; without it, the item's `effort` attribute
  * @property {string} [result]  a kind of `RESULT_KINDS`: what `bl` does with a valid result beyond
- *   its `outcome` (F-142 Decision A2); without it, the step reads only `outcome`
- * @property {string} [round]  for `result: findings`, the counter of the review rounds (Decision A4)
+ *   its `outcome`; without it, the step reads only `outcome`
+ * @property {string} [round]  for `result: findings`, the counter of the review rounds
  * @property {string} [section]  for `result: triage` and `triage_resolution`, the item's section
- *   whose bullets they triage (Decision A5)
+ *   whose bullets they triage
  */
 
 /**
@@ -119,7 +117,7 @@ export const EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'm
  * @param {string} type
  * @param {'prompt'|'schema'} what
  * @param {string} box
- * @throws {Error} when a map does not name the type (D-73)
+ * @throws {Error} when a map does not name the type
  */
 export function fileFor(value, type, what, box) {
   if (typeof value === 'string') return value;
@@ -130,11 +128,11 @@ export function fileFor(value, type, what, box) {
 }
 
 /**
- * The directory an item's sessions run in (F-143 Decision A3): the backlog
+ * The directory an item's sessions run in: the backlog
  * root when the item has no repo context, the worktree of its one repo
  * context, or the unit directory `<worktrees>/<branch>/` that holds the
  * worktrees of two or more. `agentRunOf` and `followSession` both take it, so
- * `watch` reads the transcript of the directory the session ran in (F-157 D5).
+ * `watch` reads the transcript of the directory the session ran in.
  * @param {StepContext} ctx
  * @returns {string}
  */
@@ -146,10 +144,10 @@ export function sessionCwd(ctx) {
 
 /**
  * The `AgentRun` that `runSession` gives the adapter: the session runs in
- * `sessionCwd`, with the permission set of `permissionsOf` (F-154 D3).
+ * `sessionCwd`, with the permission set of `permissionsOf`.
  * Its effort level is the box's `effort`, else the item's `effort` attribute,
- * else `null` (F-154, Decision A2). A session with no item (`plainSession`)
- * takes `session` as the name of its process scope (F-157 D3).
+ * else `null`. A session with no item (`plainSession`) takes `session` as
+ * the name of its process scope.
  * @param {StepContext} ctx
  * @param {{ entry: Profile, profile: string, prompt: string|null, mode: 'headless'|'interactive',
  *   session: string|null, schemaPath: string|null, resultPath: string|null, effort?: string }} run
@@ -181,16 +179,16 @@ export function agentRunOf(ctx, { entry, profile, prompt, mode, session, schemaP
 
 /**
  * The `mkdtemp` prefix of the session directories of the item `id`:
- * `agent-<id>-` (F-157 Decision A2).
+ * `agent-<id>-`.
  * @param {string} id
  */
 const sessionDirPrefix = (id) => `${itemStagingName('agent', id)}-`;
 
 /**
  * Make a session's directory `<backlog>/.bl/tmp/agent-<item id>-XXXXXX` and
- * write the outcome schema `schemaName` of `config/schemas/` into it (F-154,
- * Decision A3), so that the prompt can name both paths before the session
- * starts. The name carries the item's id (F-157 Decision A2). The caller
+ * write the outcome schema `schemaName` of `config/schemas/` into it, so that
+ * the prompt can name both paths before the session starts. The name carries
+ * the item's id. The caller
  * removes `dir` when it is done; when the schema cannot be written, this
  * function removes `dir` (`removeSessionDir`) before it throws.
  * @param {StepContext} ctx
@@ -213,7 +211,7 @@ export function prepareSession(ctx, schemaName) {
 /**
  * Remove the session directory `dir`. When the removal fails, it prints a
  * warning on stderr and does not throw, so the result of the sessions that
- * ran in `dir`, or the error that ended them, stands (F-156).
+ * ran in `dir`, or the error that ended them, stands.
  * @param {string} dir
  */
 function removeSessionDir(dir) {
@@ -228,8 +226,8 @@ function removeSessionDir(dir) {
  * Follow the session `session` of the item of `ctx`, as `state.json` keeps
  * it: the adapter of its profile reads its messages and tool calls
  * (`Adapter.follow`) in `sessionCwd`, or in the item's event file under the
- * backlog root (F-157 Decision A4), and with `options.results` the result of
- * each tool call (F-225 Decision A6). `watch` calls it (F-157 D5).
+ * backlog root, and with `options.results` the result of each tool call.
+ * `watch` calls it.
  * @param {StepContext} ctx
  * @param {{ profile: string, id: string }} session
  * @param {import('../adapters/index.js').FollowOptions} options
@@ -250,7 +248,7 @@ export function followSession(ctx, { profile, id }, options) {
  * Run `sessions` in a new session directory (`prepareSession`) and give its
  * result. `removeSessionDir` removes the directory at the end, also after a
  * crash. The `agent` step and the session at a `wait` box run
- * their sessions through it (F-154, Decision A3; F-156 D3).
+ * their sessions through it.
  * @template T
  * @param {StepContext} ctx
  * @param {string} schemaName
@@ -267,17 +265,17 @@ export async function inSessionDir(ctx, schemaName, sessions) {
 }
 
 /**
- * The box's prompt file for the item's type (D-73), rendered with `{{#bl}}`
- * and `config` (D-494) over the record, the box's `choices`, the step's repo
+ * The box's prompt file for the item's type, rendered with `{{#bl}}`
+ * and `config` over the record, the box's `choices`, the step's repo
  * contexts as `repos` (`RepoContext`, each with the ref of its base as
  * `base_ref` (`baseRef`) and its `tests`, `format` and `lint` commands
- * (`repoCommands`, F-205 D6), an empty list for an item with no repo context;
- * F-192 Decision A4), `view`, the session's paths as `session` and
+ * (`repoCommands`), an empty list for an item with no repo context),
+ * `view`, the session's paths as `session` and
  * the host surface as `surface`. A session
- * with no paths (`bl session`, F-157 D3) gets no `session` key. Each
+ * with no paths (`bl session`) gets no `session` key. Each
  * `{{> name}}` takes the variant of the partial for the profile's adapter and
- * the locale (F-154, Decision A4). The `agent` step, the session at a `wait`
- * box and `bl session` render through it (F-156 D3).
+ * the locale. The `agent` step, the session at a `wait` box and `bl session`
+ * render through it.
  * Each repo of `repos` also carries `public`, the key of its entry in the
  * merged `repos` map: whether the repo's code is written as public code.
  * @param {StepContext} ctx
@@ -314,13 +312,13 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
 }
 
 /**
- * Run one agent session and check its result (F-141 D5): `start` a new
- * session, whose id the adapter gives to `ctx.session` (D8), or `resume` the
+ * Run one agent session and check its result: `start` a new
+ * session, whose id the adapter gives to `ctx.session`, or `resume` the
  * session `session` when it is given. The session runs in the directory of
  * `paths` (`prepareSession`), with any result of an earlier session there
  * removed first; the caller removes the directory. The adapter gets the
  * `AgentRun` of `agentRunOf`. The session's denials go to the denial log
- * (`logDenials`, F-157 D4).
+ * (`logDenials`).
  * @param {StepContext} ctx
  * @param {{ profile: string, prompt: string, schema: string, mode: 'headless'|'interactive',
  *   session?: string|null, paths: SessionPaths, effort?: string }} run  `profile` names a profile of
@@ -328,8 +326,8 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
  *   that `paths` holds; `effort` is the box's
  * @returns {Promise<{ outcome: 'success'|'failure'|null, result?: Record<string, any>, error: string|null,
  *   usage: Usage }>}  `outcome` is `null` when there is no valid result, and `error` then says why,
- *   except for an interactive session that exited 0 with no result file: its `error` is `null`
- *   (S-2136); `result` is the valid result
+ *   except for an interactive session that exited 0 with no result file: its `error` is `null`;
+ *   `result` is the valid result
  */
 export async function runSession(ctx, { profile, prompt, schema, mode, session = null, paths, effort }) {
   const entry = /** @type {Profile} */ (profileOf(ctx.config, profile));
@@ -371,7 +369,7 @@ const stateOf = (/** @type {StepContext} */ ctx) =>
 /**
  * The step result that `state.json` keeps for the step's box as `applied`:
  * the commit of its result's effects holds it, and the box's own commit drops
- * it (F-142 Decision A3). It is there only when the box ran, applied its
+ * it. It is there only when the box ran, applied its
  * result, and did not commit, for example after a crash; else undefined.
  * @param {StepContext} ctx
  */
@@ -382,7 +380,7 @@ function appliedOf(ctx) {
 
 /**
  * Append one line per denial of a session to the denial log, `DENIALS_FILE`
- * under the backlog root (F-157 D4): `{ at, item, box, profile, session, tool,
+ * under the backlog root: `{ at, item, box, profile, session, tool,
  * input }`, where `session` is the id the session ran under, or `null`. The
  * log is optional, like the usage: a write that fails is a warning, and the
  * session's result stands.
@@ -406,9 +404,9 @@ function logDenials(ctx, { profile, session, denials }) {
 
 /**
  * Run one interactive session of the profile `profile` with no item, outcome
- * schema or result file (`bl session`, F-157 D3). `system`, the rendered
+ * schema or result file (`bl session`). `system`, the rendered
  * prompt file, goes in as system prompt text, and `prompt` is the first
- * message; with `null`, the session waits for the operator (S-2138). The
+ * message; with `null`, the session waits for the operator. The
  * adapter gets the `AgentRun` of `agentRunOf` with both paths `null`, no kept
  * session and no effort, so the session runs in the backlog root when `ctx`
  * has no repo, with the permission set of `permissionsOf`.
@@ -433,9 +431,9 @@ export async function plainSession(ctx, { profile, system, prompt, tty }) {
 }
 
 /**
- * Run `repo.pre-agent` once for the item's repos (steps.md, "The stages `bl`
- * calls"), then take a new worktree snapshot as `ctx.snapshot` (F-143
- * Decision A4). The D-120 rule and the post-conditions compare with it, so
+ * Run `repo.pre-agent` once for the item's repos, then take a new worktree
+ * snapshot as `ctx.snapshot`. The check that a session with no valid result
+ * left the worktree unchanged, and the post-conditions, compare with it, so
  * what `repo.pre-agent` wrote is not a change of the session. The `agent` step
  * and the session at a `wait` box run it.
  * @param {StepContext} ctx
@@ -450,7 +448,7 @@ export async function preAgent(ctx) {
  * Whether an `--agent` override chose the agent `profile` of the step's
  * session: this invocation's overrides replace `agents` (`ctx.overridden`), or
  * the session resumes a kept session of `profile` that such an override
- * chose (S-2136 Decision 5).
+ * chose.
  * @param {StepContext} ctx
  * @param {string} profile
  * @param {string|null} resumed  the id of the session that the run resumes, else `null`
@@ -464,12 +462,12 @@ function chosenBy(ctx, profile, resumed) {
 
 /**
  * The agent session that `state.json` keeps for the step's box; else `null`,
- * and the step starts as for a new box (D-417, F-141 D8). Its profile must be
- * in `agents`. The one exception (S-2136 Decision 5): with no override of
+ * and the step starts as for a new box. Its profile must be
+ * in `agents`. The one exception: with no override of
  * `agents` in this invocation, a session that an `--agent` override chose
  * (`chosen`) continues while its profile is defined, so a plain `bl resume`
  * continues it. The session at a `wait` box finds its kept session through it
- * too (F-156 D3).
+ * too.
  * @param {StepContext} ctx
  * @param {readonly string[]} agents
  * @returns {{ profile: string, id: string, chosen?: true }|null}
@@ -503,14 +501,14 @@ export const agent = Object.freeze({
     additionalProperties: false,
   },
   run: async (ctx, /** @type {AgentArgs} */ args) => {
-    // A retry of a box whose result is applied gives its step result again (F-142 Decision A3).
+    // A retry of a box whose result is applied gives its step result again.
     const done = args.result === undefined ? undefined : appliedOf(ctx);
     if (done !== undefined) return withNotes(done.outcome, done.note === undefined ? [] : [done.note]);
     const schemaFile = fileFor(args.schema, ctx.type, 'schema', ctx.box);
-    // One directory for every try of the box (F-154, Decision A3).
+    // One directory for every try of the box.
     return await inSessionDir(ctx, schemaFile, async (paths) => {
       const ended = await runTries(ctx, args, schemaFile, paths);
-      // An interactive session that the operator ended with no outcome ends the step (S-2136).
+      // An interactive session that the operator ended with no outcome ends the step.
       if (ended.outcome === null) return ended;
       return args.result === undefined ? ended.outcome : await applyResult(ctx, args, schemaFile, paths, ended);
     });
@@ -518,7 +516,7 @@ export const agent = Object.freeze({
   interactive: (/** @type {AgentArgs} */ { mode }) => mode === 'interactive',
   // The `with` after an invocation's overrides gets the start checks of the configured one: those of
   // `checkAgentBoxes` (`argsFaults`), and the check of `sectionFaults` (flow-set.js) that the type
-  // defines with.section, which `boxesOf` (results.js) reads from the record (S-2191, R1-2, R2-1).
+  // defines with.section, which `boxesOf` (results.js) reads from the record.
   problems: (ctx, type, _flow, /** @type {AgentArgs} */ args) => [
     ...argsFaults(ctx.config, ctx.flowSet, args),
     ...(args.section === undefined ? [] : sectionProblems(ctx, type, 'with.section', [args.section])),
@@ -535,19 +533,19 @@ export const agent = Object.freeze({
 const withNotes = (outcome, notes) => (notes.length === 0 ? outcome : { outcome, note: notes.join('; ') });
 
 /**
- * Apply the valid result of a box with a `result` kind (F-142 D2): the kind's
+ * Apply the valid result of a box with a `result` kind: the kind's
  * `apply` gives the writes, and `ctx.commit` commits them at once, before the
- * box's own commit, so the box's post-conditions read them (Decision A3).
+ * box's own commit, so the box's post-conditions read them.
  * When `apply` or the store write throws, nothing more is written, and the
  * outcome is `failure` with the error as its note.
  *
- * The step is given the ids of the findings that are `open` when it starts
- * (D3). When the outcome is `success` and the result leaves some of them
+ * The step is given the ids of the findings that are `open` when it starts.
+ * When the outcome is `success` and the result leaves some of them
  * unanswered, the step resumes the same session once, with the prompt
  * rendered again and `unanswered` (those ids) in its view, and applies that
- * result for those ids (the F-156 note). The prompt says what to do with them
- * (D-410). If ids are still unanswered after it, the resumed session gives
- * no valid result, or the box keeps no session to resume, the outcome is
+ * result for those ids. The prompt says what to do with them. If ids are
+ * still unanswered after it, the resumed session gives no valid result, or
+ * the box keeps no session to resume, the outcome is
  * `failure`, and the note says why.
  *
  * Each commit of a result also keeps a step result in `state.json` as
@@ -639,7 +637,7 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
   if (first === null) return withNotes('failure', notes);
   if (first.ended !== null) return first.ended;
 
-  // The session that ran is the one that `ctx.session` committed for the box (F-141 D8). An
+  // The session that ran is the one that `ctx.session` committed for the box. An
   // adapter that never learnt the session's id (a codex event file it could not follow) kept none.
   const kept = keptSession(ctx, args.agents);
   if (kept === null) {
@@ -657,7 +655,7 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
     view: { ...readRecord(ctx, /** @type {string} */ (ctx.id)), unanswered: first.unanswered },
   });
   if (resumed.outcome === null) {
-    // An interactive resume that the operator ended has no error text (S-2136).
+    // An interactive resume that the operator ended has no error text.
     const why = resumed.error ?? 'the session ended with no outcome';
     return await end(withNotes('failure', [...notes, `the resumed session gave no valid result: ${why}`]));
   }
@@ -676,7 +674,7 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
 
 /**
  * Stage in `w` the item's `state.json` as it is, with `ended` as `applied`
- * for the step's box (F-142 Decision A3): the commit of a result that ends
+ * for the step's box: the commit of a result that ends
  * the step holds it, and the box's own commit drops it.
  * @param {StepContext} ctx
  * @param {import('../store/write.js').Writer} w
@@ -713,10 +711,10 @@ async function boxSession(ctx, args, schemaFile, paths, { profile, session, view
 /**
  * The tries of an `agent` box in the session directory `paths`: `repo.pre-agent`,
  * then the kept session and each entry of `agents` with capacity, until one
- * gives a valid result (D-120, F-141 D7). Each try renders the prompt for its
+ * gives a valid result. Each try renders the prompt for its
  * profile. A session that gives no result and no error, an interactive one
  * that exited 0 with no result file, ends the tries with no outcome: the
- * operator ended it, so no other agent starts (S-2136).
+ * operator ended it, so no other agent starts.
  * @param {StepContext} ctx
  * @param {AgentArgs} args
  * @param {string} schemaFile
@@ -727,7 +725,7 @@ async function boxSession(ctx, args, schemaFile, paths, { profile, session, view
 async function runTries(ctx, args, schemaFile, paths) {
   const { agents } = args;
   await preAgent(ctx);
-  // The rule of D-120 (F-141 D7): each entry tried adds `<profile>: <error>`
+  // Each entry tried adds `<profile>: <error>`
   // to `tried`, and is not tried again. The rule never reads an error.
   /** @type {string[]} */
   const tried = [];
@@ -748,7 +746,7 @@ async function runTries(ctx, args, schemaFile, paths) {
     // A `failure` is a result too: it ends the step and never moves on.
     if (ended.outcome !== null)
       return { outcome: ended.outcome, result: /** @type {Record<string, any>} */ (ended.result) };
-    // No result and no error: the operator ended the session (S-2136), whatever the worktree holds.
+    // No result and no error: the operator ended the session, whatever the worktree holds.
     if (ended.error === null) return { outcome: null, note: `the ${profile} session ended with no outcome` };
     tried.push(`${profile}: ${ended.error}`);
     skip.add(profile);
@@ -758,7 +756,7 @@ async function runTries(ctx, args, schemaFile, paths) {
     }
     return null;
   };
-  // A session that the box kept continues first (D-417, F-141 D8, `keptSession`).
+  // A session that the box kept continues first (`keptSession`).
   const kept = keptSession(ctx, agents);
   if (kept !== null) {
     const ended = await attempt(kept.profile, kept.id);
@@ -778,7 +776,7 @@ async function runTries(ctx, args, schemaFile, paths) {
 
 /**
  * The fault of the prompt file `name` when `config/prompts/` does not have it,
- * else `null`. `checkAgentBoxes` and `bl session` (F-157 D3) both use it.
+ * else `null`. `checkAgentBoxes` and `bl session` both use it.
  * @param {Configuration} config
  * @param {string} name
  * @returns {string|null}
@@ -793,18 +791,17 @@ export const promptFault = (config, name) =>
 const filesOf = (value) => (typeof value === 'string' ? [value] : Object.values(value));
 
 /**
- * The start faults of the `agent` and `wait` boxes of `flowSet` (F-141 D5,
- * F-156 D2): one for each
+ * The start faults of the `agent` and `wait` boxes of `flowSet`: one for each
  * profile that `config/agents.yaml` does not define, each prompt or schema
  * file that does not exist, and each fault that a profile's adapter gives
- * (`faults`), so a missing program is a fault at start (F-154 D2, D-479).
+ * (`faults`), so a missing program is a fault at start.
  * A box with a `result` kind also gets one for each property of its outcome
  * schema that the kind reads and the schema lacks, does not require or does
  * not type as the kind reads it (`lacks`), each fault of the schema
- * that the kind refuses, and each fault of its other arguments (F-142 D2,
- * `results.js`). Then each category literal of a condition that no schema of a
+ * that the kind refuses, and each fault of its other arguments
+ * (`results.js`). Then each category literal of a condition that no schema of a
  * `result: findings` box of the types that share the findings gives
- * (`categoryFaults`, D-112).
+ * (`categoryFaults`).
  * Each is at the box's file and path, once. `start.js` calls it right after
  * `buildFlowSet`.
  * @param {Configuration} config
@@ -842,7 +839,7 @@ export function checkAgentBoxes(config, flowSet) {
  * prompt or schema file that does not exist, and for a `result` kind, each property of the outcome
  * schema that the kind lacks, each schema fault that the kind refuses, and each fault of the
  * kind's other arguments. `checkAgentBoxes` gives them for the configured `with`, and the `agent`
- * step's `problems` for the `with` after an invocation's overrides (S-2191, R2-1).
+ * step's `problems` for the `with` after an invocation's overrides.
  * @param {Configuration} config
  * @param {import('../engine/flow-set.js').FlowSet} flowSet
  * @param {AgentArgs} args

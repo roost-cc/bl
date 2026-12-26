@@ -1,5 +1,5 @@
 /**
- * The `release` step of `next/steps/release.js` (F-183, "`release`", D-491),
+ * The `release` step of `next/steps/release.js`,
  * on repos that the real `prepare`, `join` and `merge` steps cut, join and
  * merge, with a bare `origin`; and `tagRepos`, which it carries from
  * `src/release.js`, with the cases of `test/unit/change-doc.test.js`. A test
@@ -355,7 +355,7 @@ test('tagRepos: the take-back does not delete a tag that another caller publishe
   assert.equal(tagObject(b.repo_path, 'F-9'), null);
 });
 
-test('release reports each read of an origin before it starts, and each tag once every tag is pushed (F-225 D12)', async () => {
+test('release reports each read of an origin before it starts, and each tag once every tag is pushed', async () => {
   const b = await mergedBacklog({ repos: ['api', 'tools', 'web'], work: ['api', 'web'], deployable: ['web'] });
   const released = await boxMessages(() => runRelease(b));
   assert.deepEqual(released.result, { result: 'success', staged: 1 });

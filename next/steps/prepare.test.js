@@ -1,5 +1,5 @@
 /**
- * The `prepare` step of `next/steps/prepare.js` (F-143 D4), on repos with a
+ * The `prepare` step of `next/steps/prepare.js`, on repos with a
  * bare `origin`.
  */
 
@@ -571,7 +571,7 @@ test('prepare crashes with a message on each fault of the repo, its remote or it
   const noBase = await prepareBacklog();
   await assert.rejects(runPrepare(noBase, { base: 'nope' }), /^Error: web: git fetch origin nope: .*nope/s);
 
-  // A write refuses the unknown repo name (F-143), so a hand edit puts it there.
+  // A write refuses the unknown repo name, so a hand edit puts it there.
   const unknown = await prepareBacklog();
   const attributes = join(unknown.ctx.backlogDir, existingItem(unknown.ctx, unknown.id).path, 'attributes.json');
   writeFileSync(attributes, '{ "repos": ["nope"] }\n');
@@ -612,7 +612,7 @@ test('prepare on an item with no repos records empty bases and touches no repo',
   assert.equal(existsSync(join(b.root, 'worktrees')), false);
 });
 
-// ---- a child's branch (F-184 D4, Decision A4) ----
+// ---- a child's branch ----
 
 /** `runPrepare` on the item `id` of `b` (the feature, or a story), with the item's own `commit`. */
 const runPrepareOn = (/** @type {any} */ b, /** @type {string} */ id) =>

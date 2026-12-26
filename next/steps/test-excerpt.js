@@ -1,13 +1,13 @@
 /**
  * test-excerpt.js — the failure excerpt of a failed command, carried from
- * `src/test-excerpt.js` (F-143 D5): the `test` step's tests, and the
- * `open_pr` step's pre-push hook.
+ * `src/test-excerpt.js`: the `test` step's tests, and the `open_pr` step's
+ * pre-push hook.
  *
  * A step runs an arbitrary plugin command, so it cannot parse a runner's
  * structured report. What it can do is find the lines every runner prints
  * when something fails, wherever they are. The tail of an app test run is
- * stack teardown noise (`stack.teardown.js` runs last), and on F-4 the error
- * that mattered sat hundreds of lines above it.
+ * stack teardown noise (`stack.teardown.js` runs last), and in one such run
+ * the error that mattered sat hundreds of lines above it.
  *
  * Pure: no I/O.
  */

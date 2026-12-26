@@ -1,6 +1,5 @@
 /**
- * release.js — the `release` step (F-183, "`release`", Decision A1; D-491;
- * steps.md, catalogue). It carries `src/release.js`.
+ * release.js — the `release` step. It carries `src/release.js`.
  *
  * Repos can be out of step on their default branches for a while; a deploy
  * must never promote an out-of-step set. So a deploy reads an immutable,
@@ -20,11 +19,11 @@
  *
  * Each read of a repo's `origin` gives the progress message `<repo>: reading
  * origin` before it starts, and once every tag is pushed, each repo of
- * `merged` gives `<repo>: tagged <id>` (F-225 D12).
+ * `merged` gives `<repo>: tagged <id>`.
  *
  * A tag is a pointer for finding a unit's commits from git alone; the
- * manifest is the release. The flow decides which items reach `release`
- * (Decision A1): the seed `merge_unit` sends only a feature there.
+ * manifest is the release. The flow decides which items reach `release`:
+ * the seed `merge_unit` sends only a feature there.
  *
  * - `success`: every repo of `merged` has the tag, local and on `origin`.
  * - `failure`: a deployable repo's `origin` cannot be read, and the note names

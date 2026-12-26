@@ -1,4 +1,4 @@
-// The wait step (F-152 D5, F-156 D2): its shape in the catalogue, and the load checks a wait box gets.
+// The wait step: its shape in the catalogue, and the load checks a wait box gets.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { build, faultLines, step, UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';

@@ -1,5 +1,5 @@
 /**
- * `permissionsOf` of `next/steps/permissions.js` on fixture backlogs (F-154 D3).
+ * `permissionsOf` of `next/steps/permissions.js` on fixture backlogs.
  */
 
 import { test } from 'node:test';
