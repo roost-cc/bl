@@ -1,20 +1,20 @@
 /**
- * template.js — the one Mustache renderer (F-136 D7), for pages, views,
- * notification texts and prompts.
+ * template.js — the one Mustache renderer, for pages, views, notification
+ * texts and prompts.
  *
- *   - No HTML escaping: the output is text or Markdown (commands.md). The
+ *   - No HTML escaping: the output is text or Markdown. The
  *     `escape` option of `Mustache.render` does it per call, so the global
  *     `Mustache.escape` stays as it is.
  *   - `{{> name}}` reads the partial from `partial(name)`; a name it does not
- *     know is an error that names it, not an empty text (Decision A3).
+ *     know is an error that names it, not an empty text.
  *   - `{{#bl}}…{{/bl}}`: Mustache renders the inner text, and `bl(text)` takes
- *     its place (D-442). The caller gives `bl`; `config/` runs no command.
- *   - `{{config.<key>}}` reads the configuration the caller gives (D-494).
+ *     its place. The caller gives `bl`; `config/` runs no command.
+ *   - `{{config.<key>}}` reads the configuration the caller gives.
  *   - `escape` gives the text of each filled name; the plugin runner's puts a
- *     reference to a positional argument there (F-140 D3, Decision A7).
+ *     reference to a positional argument there.
  *
  * `templateNames` and `rawNames` read the names a template uses, through one
- * walk of Mustache's tokens, in sections too (F-140 D3, Decision A5).
+ * walk of Mustache's tokens, in sections too.
  */
 
 import Mustache from 'mustache';
@@ -51,7 +51,7 @@ export function render(template, view, { partial, bl, config, escape = String } 
 
 /**
  * `template` rendered with `view`, each `{{#bl}}` line run through the async
- * `bl`, for views and prompts (F-141 D5). Mustache is not async, so a render
+ * `bl`, for views and prompts. Mustache is not async, so a render
  * with `bl` takes two passes: the first collects the rendered command line of
  * each occurrence, `bl` runs each line once, in order, and the second pass
  * puts each text in place.
@@ -110,7 +110,7 @@ export function templateNames(template, prefix) {
 
 /**
  * The names that `template` fills raw, with `{{{name}}}` or `{{& name}}`,
- * which Mustache parses as one token type (Decision A5).
+ * which Mustache parses as one token type.
  * @param {string} template
  * @returns {string[]}
  */
