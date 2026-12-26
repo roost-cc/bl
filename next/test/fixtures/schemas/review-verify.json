@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "The result of a verify pass: an answer per open finding, kept open or rejected (result: answers, F-142 D3)",
+  "title": "The result of a verify pass: an answer per open finding, kept open or rejected (result: answers)",
   "type": "object",
   "additionalProperties": false,
   "required": ["outcome", "answers"],

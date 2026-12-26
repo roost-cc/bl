@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "The result of triage: a proposed choice per open bullet of the section (result: triage, F-142 D4)",
+  "title": "The result of triage: a proposed choice per open bullet of the section (result: triage)",
   "type": "object",
   "additionalProperties": false,
   "required": ["outcome", "proposals"],

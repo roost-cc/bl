@@ -1,4 +1,4 @@
-# Scenario 2 of next/test/utop-flows.test.js (F-194, Decision A2): the replay answers of a loose
+# Scenario 2 of next/test/utop-flows.test.js: the replay answers of a loose
 # story's `bl run` whose first peer review finds one Must fix, which fix answers.
 entries:
   - match: '^You are implementing story (?<id>S-\d+)'

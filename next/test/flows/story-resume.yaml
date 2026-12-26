@@ -1,4 +1,4 @@
-# Scenario 3 of next/test/utop-flows.test.js (F-194, Decision A2): the replay answers of a loose
+# Scenario 3 of next/test/utop-flows.test.js: the replay answers of a loose
 # story's `bl run` whose implement session ends partway, and of the `bl resume` after it.
 entries:
   # The session commits, then ends with exit code 3 before it ticks the criterion; `bl resume`
