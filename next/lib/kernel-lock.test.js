@@ -1,4 +1,4 @@
-// Carried from `test/unit/kernel-lock.test.js` (F-135 D4).
+// Carried from `test/unit/kernel-lock.test.js`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeSync, existsSync, linkSync, openSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -25,10 +25,10 @@ test('tryLock takes a free lock, writes its PID after it, and release frees it b
   assert.equal(holderOf(path), process.pid);
   release(got.taken);
   assert.equal(holderOf(path), null, 'free after release');
-  assert.equal(existsSync(path), true, 'the lock file stays (D3)');
+  assert.equal(existsSync(path), true, 'the lock file stays');
 });
 
-test('tryLock refuses a lock file that is a symlink, a dangling symlink or a file with two links, and changes no file (F-226, R1-17)', () => {
+test('tryLock refuses a lock file that is a symlink, a dangling symlink or a file with two links, and changes no file', () => {
   const dir = mkTempDir('bl-kernel-lock-');
   const notes = join(dir, 'notes.md');
   writeFileSync(notes, "the shop's notes\n");
@@ -89,7 +89,7 @@ test('tryLock names a holder that has not written its PID yet as unknown', () =>
 
 // A check (`holderOf`) of a free lock holds it shared for an instant. A take in
 // that instant tried once and failed, so `bl run` could refuse an item that only
-// `bl stop` polled (F-152 fix-tests round 4). Here a child holds the shared lock
+// `bl stop` polled. Here a child holds the shared lock
 // for 300 ms, as a check that the scheduler stops would.
 test('take_retries_while_a_check_holds_the_lock: a check does not refuse a take or another check', async () => {
   const path = join(mkTempDir('bl-kernel-lock-'), 'x.lock');
@@ -144,7 +144,7 @@ test('a release of a freed handle leaves the lock that a later take holds', asyn
 });
 
 // A release whose close fails leaves the lock live, so this process still
-// holds it (F-135 review r1), at the outermost depth and after a nested take.
+// holds it, at the outermost depth and after a nested take.
 // The handle names a descriptor that is not open, so the close fails with
 // EBADF while the real descriptor keeps the lock.
 test('release-keeps-ownership-after-close-failure', () => {
@@ -173,7 +173,7 @@ test('release-keeps-ownership-after-close-failure', () => {
 });
 
 // Once the descriptor has closed, a release ends this process's ownership even
-// when it meets an error (F-135 review r2). `fail(handle)` sets the error up
+// when it meets an error. `fail(handle)` sets the error up
 // just before the last release, at the outermost depth and after a nested
 // take; then every query agrees that the lock is free, and both takes get it.
 function assertReleaseClearsOwnership(fail) {
@@ -322,7 +322,7 @@ test('adopt_rejects_unlocked_descriptor_while_another_process_holds_lock: adopt 
     ],
     ['a descriptor that is not open', async () => ({ fd: 987654 }), false],
     [
-      'the locked descriptor a parent passes down (bl side, D5)',
+      'the locked descriptor a parent passes down (bl side)',
       async (path) => {
         const fd = openSync(path, 'w');
         fsExt.flockSync(fd, 'exnb');
@@ -356,7 +356,7 @@ test('adopt_rejects_unlocked_descriptor_while_another_process_holds_lock: adopt 
   }
 });
 
-test('tryLock only opens, takes and records the lock: it never asks git to ignore the file (S-1495)', () => {
+test('tryLock only opens, takes and records the lock: it never asks git to ignore the file', () => {
   const repo = mkTempDir('bl-kernel-lock-repo-');
   git(repo, 'init', '-q', '-b', 'main');
   git(repo, 'commit', '-q', '--allow-empty', '-m', 'base');
@@ -376,7 +376,7 @@ test('an adopted descriptor is close-on-exec, so the process’s own children do
   const dir = mkTempDir('bl-kernel-lock-');
   const path = join(dir, 'x.lock');
   writeFileSync(path, '');
-  // A stdio slot reaches the child without close-on-exec, as `bl side` passes the lock (D5).
+  // A stdio slot reaches the child without close-on-exec, as `bl side` passes the lock.
   const fd = openSync(path, 'r');
   const r = spawnSyncFiles(
     process.execPath,

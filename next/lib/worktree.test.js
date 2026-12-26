@@ -1,6 +1,6 @@
-// Tests of the worktree primitives (F-135 D4) on temp git repos. The
+// Tests of the worktree primitives on temp git repos. The
 // `prepareWorktreeOnce` case is carried from
-// `test/integration/prepare-worktree-once.test.js` (S-1394).
+// `test/integration/prepare-worktree-once.test.js`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -94,8 +94,8 @@ test('findExistingWorktree finds a worktree by branch, and returns null for an u
   }
 });
 
-// The main checkout stays out of the list however the repo path names it
-// (F-135 review r1), so findExistingWorktree never returns it.
+// The main checkout stays out of the list however the repo path names it,
+// so findExistingWorktree never returns it.
 test('listWorktrees_excludes_main_for_path_aliases', () => {
   const { root, repo, linked } = makeRepo();
   try {
@@ -111,8 +111,8 @@ test('listWorktrees_excludes_main_for_path_aliases', () => {
   }
 });
 
-// The main checkout stays out of the list whichever checkout the caller names
-// (F-135 review r2): the main, the linked or the detached checkout, each by
+// The main checkout stays out of the list whichever checkout the caller names:
+// the main, the linked or the detached checkout, each by
 // its path, a relative path, a trailing slash and a symlink, with every
 // combination of `detached` and `strict`. Then the main checkout on a detached
 // HEAD stays out too.
@@ -155,7 +155,7 @@ test('prepareWorktreeOnce returns what fn returns and releases its lock', async 
   }
 });
 
-// S-1394: `prepareWorktreeOnce` says once that it waits for another preparer,
+// `prepareWorktreeOnce` says once that it waits for another preparer,
 // however many polls the wait takes. The wait runs in a child node process
 // with stderr on a file.
 test('prepareWorktreeOnce announces once', async () => {

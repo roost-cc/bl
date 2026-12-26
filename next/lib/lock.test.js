@@ -1,4 +1,4 @@
-// Carried from `test/unit/lock.test.js` (F-135 D4).
+// Carried from `test/unit/lock.test.js`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'child_process';
@@ -34,7 +34,7 @@ function mkBacklogRoot() {
 
 const STAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 
-/** The lock file's lines, checked to name this process and a time (D4). */
+/** The lock file's lines, checked to name this process and a time. */
 function assertOurs(lockPath) {
   const [pid, at, end] = readFileSync(lockPath, 'utf8').split('\n');
   assert.equal(Number(pid), process.pid);
@@ -52,7 +52,7 @@ test('acquireLock takes the lock for this process, and releaseLock frees it and 
 
     releaseLock(dir);
     assert.equal(holderOf(lockPath), null);
-    assert.equal(existsSync(lockPath), true, 'the lock file stays (D3)');
+    assert.equal(existsSync(lockPath), true, 'the lock file stays');
   } finally {
     releaseLock(dir);
     cleanup();
@@ -279,7 +279,7 @@ test('the item lock is .bl/lock/item-<id>.lock, and a take with tryLockOnce is r
   }
 });
 
-test('the session lock is .bl/lock/session-<id>.lock, apart from the item lock (F-156 D3)', async () => {
+test('the session lock is .bl/lock/session-<id>.lock, apart from the item lock', async () => {
   const { dir, cleanup } = mkBacklogRoot();
   const path = sessionLockPath(dir, 'S-12');
   assert.equal(path, join(dir, LOCK_DIR, 'session-S-12.lock'));
@@ -314,7 +314,7 @@ test('itemHolder gives the pid of the process that holds the item lock, and null
   }
 });
 
-test('lock.js registers no exit or signal handler (D3)', () => {
+test('lock.js registers no exit or signal handler', () => {
   const r = spawnSyncFiles(
     process.execPath,
     [
@@ -332,7 +332,7 @@ test('lock.js registers no exit or signal handler (D3)', () => {
   assert.deepEqual(after, before);
 });
 
-test(`a bl child given the parent's locked descriptor in ${LOCK_FD_ENV} takes the lock at once (D5)`, async () => {
+test(`a bl child given the parent's locked descriptor in ${LOCK_FD_ENV} takes the lock at once`, async () => {
   const { dir, lockPath, cleanup } = mkBacklogRoot();
   try {
     const parent = await acquireLock(dir);

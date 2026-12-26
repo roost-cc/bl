@@ -1,5 +1,5 @@
 /**
- * The file tail of `next/lib/follow.js` (F-154 D6), carried from the follow
+ * The file tail of `next/lib/follow.js`, carried from the follow
  * tests of `test/unit/watch.test.js`, which reach `src/agents/follow.js`
  * through a provider's `followSession`. Here each line's record is its event.
  */
@@ -138,7 +138,7 @@ test('followLines gives nothing and no error for a file that is missing or empty
   assert.deepEqual(await linesOf(join(dir, 'empty.out')), []);
 });
 
-test('a file that another process deletes between the stat and the open gives nothing and no error, as a missing one does (F-225 D13)', async (t) => {
+test('a file that another process deletes between the stat and the open gives nothing and no error, as a missing one does', async (t) => {
   const dir = mkTempDir('bl-lines-');
   const out = join(dir, 'gone.out');
   const day = join(dir, 'gone.jsonl');

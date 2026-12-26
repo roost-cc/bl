@@ -1,6 +1,5 @@
 /**
- * command-history.test.js — the command history recorder (F-175 D2, D5,
- * S-1765): ids, lines, output files and their modes, the item context, the
+ * command-history.test.js — the command history recorder: ids, lines, output files and their modes, the item context, the
  * sweep and `historyFiles`.
  */
 
@@ -64,7 +63,7 @@ test('outside withRecorder, recorded calls spawn(undefined) and writes nothing',
   assert.deepEqual(readdirSync(backlogDir), []);
 });
 
-test('recorded writes one line per child with the fields of D2 in order, and keeps non-empty output', () => {
+test('recorded writes one line per child with the fields of its end line in order, and keeps non-empty output', () => {
   const { recorder, root } = backlog();
   const r = withRecorder(recorder, () =>
     recorded(['sh', '-c', 'echo out; echo err >&2; exit 3'], '/work', (base) =>
@@ -96,7 +95,7 @@ test('recorded writes one line per child with the fields of D2 in order, and kee
   assert.equal(modeOf(join(root, day)), 0o700);
   assert.equal(modeOf(join(root, `${day}.jsonl`)), 0o600);
   assert.equal(modeOf(join(root, day, `${line.id}.out`)), 0o600);
-  // A reader finds the same files from the id alone (F-225 D6).
+  // A reader finds the same files from the id alone.
   assert.deepEqual(outputFiles(outputBase(recorder.backlogDir, line.id)), {
     stdout: join(root, day, `${line.id}.out`),
     stderr: join(root, day, `${line.id}.err`),
@@ -263,7 +262,7 @@ test('recorded_preserves_child_result_when_history_warning_fails: a sync and an 
   }
 });
 
-test('recorded_short_append_keeps_readable_history: after each failed append, the day file reads and later lines stay (D-806)', async (t) => {
+test('recorded_short_append_keeps_readable_history: after each failed append, the day file reads and later lines stay', async (t) => {
   const ENOSPC = () => Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
   /** Replace `fs[name]` so that its first call for which `when(...args)` holds runs `fail(real, ...args)`. */
   const breakOnce = (name, when, fail) => {
@@ -289,7 +288,7 @@ test('recorded_short_append_keeps_readable_history: after each failed append, th
    * [name, how the first end line's append fails, the end lines that read,
    * whether a torn line stays]. A part of a line stays, and the next record,
    * the second command's start record, joins it: both are lost, and the second
-   * end line reads (F-225 S-2074 Decision A1).
+   * end line reads.
    */
   const CASES = [
     ['a short append', () => breakOnce('writeSync', isLine, half), ['second', 'third'], true],
@@ -877,7 +876,7 @@ test('historyFiles gives [] without a history directory, and each day file path 
   ]);
 });
 
-test('recorderKeepDays gives the keepDays of the current recorder, and undefined outside one (F-227 D4)', async () => {
+test('recorderKeepDays gives the keepDays of the current recorder, and undefined outside one', async () => {
   assert.equal(recorderKeepDays(), undefined);
   const backlogDir = mkTempDir('bl-history-');
   const inside = await withRecorder({ backlogDir, keepDays: 9, bl: BL, check: historyLineFaults }, async () => {

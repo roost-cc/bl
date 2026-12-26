@@ -1,5 +1,5 @@
 /**
- * Unit tests for the names of an item's `.bl/tmp/` entries (F-206 D5).
+ * Unit tests for the names of an item's `.bl/tmp/` entries.
  */
 
 import assert from 'node:assert/strict';

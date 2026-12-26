@@ -1,12 +1,12 @@
 /**
- * child-stdio.test.js — `spawnSyncFiles` (F-70 D1, S-1141) outside the
+ * child-stdio.test.js — `spawnSyncFiles` outside the
  * sandbox: input, captured streams, encodings, pass-through streams, both
  * call forms, and that its temp directory is gone after every outcome.
- * `spawnFiles` (F-128 D2, S-1536), its asynchronous counterpart: the same
+ * `spawnFiles`, its asynchronous counterpart: the same
  * files and result shape, a wait that ends on `exit`, its abort signal, the
- * SIGKILL after it (F-128 A6) and a failed launch.
+ * SIGKILL after it and a failed launch.
  *
- * Carried from `test/integration/child-stdio.test.js` (F-135 D4).
+ * Carried from `test/integration/child-stdio.test.js`.
  */
 
 import { test, beforeEach, afterEach } from 'node:test';
@@ -136,7 +136,7 @@ function onPath(name) {
   });
 }
 
-// The case the helper exists for (F-70 Premise 1 and 2): inside Codex's
+// The case the helper exists for: inside Codex's
 // sandbox, `cat` fed through `input:` never sees EOF and a Node child's piped
 // stdout is empty. Through the helper both come back.
 test("inside Codex's sandbox, cat and a Node child get their stdin and return their stdout", (t) => {
@@ -176,8 +176,7 @@ console.log(JSON.stringify({
 });
 
 // Every 'pipe' descriptor is a file and comes back in `output`, after stderr
-// too (F-70 review r1, spawnSyncFiles_extra_pipe_descriptors_use_files), in
-// both functions.
+// too, in both functions.
 for (const [fn, run] of [
   ['spawnSyncFiles', spawnSyncFiles],
   ['spawnFiles', spawnFiles],
@@ -256,7 +255,7 @@ test('the (command, { shell: true }) form works', () => {
   assert.deepEqual(leftovers(), []);
 });
 
-// spawnFiles (F-128 D2, S-1536).
+// spawnFiles.
 
 test('spawnFiles resolves to the status, stdout and stderr of its child', async () => {
   const r = await spawnFiles('sh', ['-c', 'echo out; echo err >&2; exit 3'], { encoding: 'utf8' });
@@ -365,7 +364,7 @@ test('a spawnFiles whose spawn throws rejects and leaves no directory', async ()
   assert.deepEqual(leftovers(), []);
 });
 
-// The keep option (F-175 D2, S-1765): the captured stdout and stderr stay in
+// The keep option: the captured stdout and stderr stay in
 // <base>.out and <base>.err, owner-only; the temp directory goes as before.
 
 const modeOf = (path) => statSync(path).mode & 0o777;
