@@ -1,7 +1,6 @@
 /**
- * The configuration layers of `next/config/layers.js` (F-136 D4): the
- * both-axes order (core.md, D-87), the who-axis order (views.md, D-471) and
- * JSON Merge Patch (RFC 7396, D-86).
+ * The configuration layers of `next/config/layers.js`: the both-axes order,
+ * the who-axis order and JSON Merge Patch (RFC 7396).
  */
 
 import { test } from 'node:test';

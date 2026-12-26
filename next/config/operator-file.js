@@ -1,6 +1,6 @@
 /**
- * operator-file.js — a write to an operator file of a configuration kind
- * (F-157 D4): `bl allow` adds patterns to the operator's `permissions.yaml`.
+ * operator-file.js — a write to an operator file of a configuration kind:
+ * `bl allow` adds patterns to the operator's `permissions.yaml`.
  *
  * The edit goes through the `yaml` package's document API, so the file keeps
  * its other entries, its comments and its layout. The result is checked
