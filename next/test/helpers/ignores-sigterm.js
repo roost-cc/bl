@@ -1,9 +1,9 @@
 /**
  * ignores-sigterm.js — a long child that ignores SIGTERM, for the tests of the
- * SIGKILL that follows a stop (F-128 A6).
+ * SIGKILL that follows a stop.
  *
  * Copied from `test/helpers/ignores-sigterm.js` for `next/`, whose files
- * import nothing outside `next/` (F-135 D1), and cut down to the argv form:
+ * import nothing outside `next/`, and cut down to the argv form:
  * the carried tests run no test-gate command line.
  */
 

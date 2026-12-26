@@ -1,10 +1,10 @@
 /**
  * bl-child-utop-steps.js — `next/bin/bl-child` with the test catalogue `BL_CHILD_STEPS` in place
- * of `STEPS`, as `bl-next-utop-steps.js` runs `main` (F-184 D1, D6). `BL_CHILD_STEPS` is the uTop
+ * of `STEPS`, as `bl-next-utop-steps.js` runs `main`. `BL_CHILD_STEPS` is the uTop
  * fake steps with the real steps of a child's path: a story's `run` entry in a feature runs its
  * real `prepare`, `agent`, `test`, `join`, `fast_forward` and `cleanup`, and an `assert` box reads
  * the real value. The real `agent` step does not start an interactive box in a `bl-child`
- * process, which has no terminal (D-29).
+ * process, which has no terminal.
  */
 
 import { childFlow } from '../../commands/child-flow.js';

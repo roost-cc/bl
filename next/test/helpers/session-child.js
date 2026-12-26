@@ -1,5 +1,5 @@
 // A child process that runs `openSession` on an item of a backlog of `engineBacklog`, for a test
-// that runs it under a pseudo-terminal (F-156 D3): the session at a wait box is interactive, so it
+// that runs it under a pseudo-terminal: the session at a wait box is interactive, so it
 // needs the process's terminal, which the test process may not have.
 //
 //   node session-child.js <backlog dir> <item id> <result file> [<overrides as JSON>]

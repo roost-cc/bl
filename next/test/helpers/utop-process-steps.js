@@ -1,10 +1,10 @@
 /**
  * utop-process-steps.js — the step catalogue of the test programs that run the uTop flow set as a
- * process: `bl-next-utop-steps.js` (F-152 D6) and `bl-child-utop-steps.js` (F-184 D1, D6).
+ * process: `bl-next-utop-steps.js` and `bl-child-utop-steps.js`.
  *
  * It is `UTOP_STEPS`, the fake code steps, with two changes. The `agent` step stages one usage
  * entry for its box, as the real step does for each session. The `wait` step is the real one, so
- * a flow suspends at a wait box and `bl-next resume` opens its session (F-156 D5).
+ * a flow suspends at a wait box and `bl-next resume` opens its session.
  * `BL_CHILD_STEPS` puts in the real steps of a child's path that `bl-child-utop-steps.js` needs.
  */
 
@@ -25,7 +25,7 @@ export const UTOP_PROCESS_STEPS = Object.freeze({ ...UTOP_STEPS, agent, wait: ST
 
 /**
  * The catalogue of `bl-child-utop-steps.js`: `UTOP_PROCESS_STEPS` with the real steps of a story's
- * `run` entry in a feature (F-184 D6): `prepare`, `agent` (on `replay`), `test`, `assert`,
+ * `run` entry in a feature: `prepare`, `agent` (on `replay`), `test`, `assert`,
  * `increment`, `join`, `fast_forward` and `cleanup`. The other steps, for example `open_pr` and
  * `notify`, stay fakes.
  */

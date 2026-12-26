@@ -1,5 +1,5 @@
-// A backlog with one story whose repos each have a bare `origin`, for the `prepare` step
-// (F-143 D4): `next/steps/prepare.test.js`, the `test` and `open_pr` step tests that cut their
+// A backlog with one story whose repos each have a bare `origin`, for the `prepare` step:
+// `next/steps/prepare.test.js`, the `test` and `open_pr` step tests that cut their
 // worktrees with it, and the engine's runs of it (`code-steps.test.js`, and the flow tests
 // `merge-flows.test.js` and `children-flows.test.js` with their checks of a run).
 import assert from 'node:assert/strict';
@@ -14,7 +14,7 @@ import { engineBacklog } from './engine-backlog.js';
 import { commitFile, git, initRepo, withOrigin } from './git.js';
 import { mkTempDir } from './tempdir.js';
 
-/** The item attribute `repos` (F-143 Decision A1), as a shop declares it. */
+/** The item attribute `repos`, as a shop declares it. */
 const REPOS_ATTRIBUTE = 'attributes:\n  - { name: repos, schema: { type: array, items: { type: string } } }\n';
 
 /**
@@ -50,7 +50,7 @@ function originRepo(root, name) {
  * `post-checkout failed` while the file `<root>/fail` exists. The backlog
  * has `stories` stories (one by default) whose `repos` attribute is `story`
  * (`repos` by default). They are loose, or, when `feature` is given, the
- * children of one feature whose `repos` attribute is `feature` (F-184 D4).
+ * children of one feature whose `repos` attribute is `feature`.
  * Each line of `stages` is one more stage under
  * `plugin_registry.stages`, for example `repo.test: { test: { unit: none } }`.
  * Each entry of `repoStages` gives the repo of its name its own stages, one

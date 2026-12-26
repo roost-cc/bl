@@ -1,5 +1,5 @@
 /**
- * session-backlog.js — a backlog for the tests of `bl session` (F-157 D3): a fake `claude` on the
+ * session-backlog.js — a backlog for the tests of `bl session`: a fake `claude` on the
  * `PATH` of the profile `talk`, the prompt `agent.md`, and a file that stands for the terminal.
  */
 

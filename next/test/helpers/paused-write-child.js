@@ -1,5 +1,5 @@
 // A child process that makes one store write on a backlog of `engineBacklog` and stops in the
-// middle of it, for a test of a read that another session starts meanwhile (S-2108).
+// middle of it, for a test of a read that another session starts meanwhile.
 //
 //   node paused-write-child.js <dirs> <commit|fail> <paused file> <resume file>
 //

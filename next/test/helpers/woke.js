@@ -1,7 +1,7 @@
 /**
  * woke.js — the check of a wake in the wake tests (`wake.test.js`, `runner.test.js`): the
  * expected source won, well before the timer that it races. A wake under the test gate's load
- * can come some hundred ms late, so a fixed limit near `BURST_MS` fails at random (S-1870).
+ * can come some hundred ms late, so a fixed limit near `BURST_MS` fails at random.
  */
 
 import assert from 'node:assert/strict';

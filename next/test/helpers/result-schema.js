@@ -1,5 +1,5 @@
 /**
- * result-schema.js — result schemas for the tests of the result kinds (S-2137).
+ * result-schema.js — result schemas for the tests of the result kinds.
  */
 
 /** The subschema of each field of a triage proposal and of a resolution. */

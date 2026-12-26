@@ -1,4 +1,4 @@
-// `replaceBuiltin` (S-2108, finding R5-3): a test leaves each built-in method as it found it,
+// `replaceBuiltin`: a test leaves each built-in method as it found it,
 // however many times it replaces one method.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,7 +17,7 @@ function assertReal() {
   assert.equal(readdirSync, REAL.readdirSync, 'readdirSync, imported by name');
 }
 
-test('replaceBuiltin puts the real method back after one test replaced it twice, and replaced another method (S-2108)', async (t) => {
+test('replaceBuiltin puts the real method back after one test replaced it twice, and replaced another method', async (t) => {
   /** @type {string[]} */
   const calls = [];
   await t.test('the test that replaces', (inner) => {
@@ -44,7 +44,7 @@ test('replaceBuiltin puts the real method back after one test replaced it twice,
   assert.deepEqual(calls, [], 'no replacement records a call after the test');
 });
 
-test('afterFirstRead twice in one test runs each action once and leaves the real method (S-2108)', async (t) => {
+test('afterFirstRead twice in one test runs each action once and leaves the real method', async (t) => {
   /** @type {string[]} */
   const ran = [];
   await t.test('the test that replaces', (inner) => {

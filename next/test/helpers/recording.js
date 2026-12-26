@@ -1,4 +1,4 @@
-// Run code with the command history recorder on (F-175 D2, D3), for the tests
+// Run code with the command history recorder on, for the tests
 // that check which children a module records.
 import { inBox, withRecorder } from '../../lib/command-history.js';
 import { commandLines, historyLineFaults, readHistory } from '../../store/history.js';
@@ -11,7 +11,7 @@ export { commandLines, historyLineFaults, readHistory };
  * Run `fn` inside `withRecorder` for a fresh backlog directory, with
  * `keep_days` 14 and the store's check of a line, as `startProcess` gives
  * them, and give its result, the command end lines it wrote, and every
- * record with a `kind` in the order of the day file (F-225 D9).
+ * record with a `kind` in the order of the day file.
  * @template T
  * @param {() => T | Promise<T>} fn
  * @returns {Promise<{ result: T, lines: import('../../lib/command-history.js').HistoryLine[],
@@ -28,7 +28,7 @@ export async function recording(fn) {
 
 /**
  * Run `fn` in a box of a run of `S-1` with the recorder on (`recording`), as the runner runs a
- * step, and give its result and the texts of the progress messages that it reported (F-225 D12).
+ * step, and give its result and the texts of the progress messages that it reported.
  * @template T
  * @param {() => T | Promise<T>} fn
  * @returns {Promise<{ result: T, messages: string[] }>}

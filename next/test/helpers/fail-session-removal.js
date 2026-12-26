@@ -1,6 +1,6 @@
 /**
  * fail-session-removal.js — make the removal of a session directory fail, for the tests of a
- * removal that fails after the sessions ran (F-156): `fs.rmSync` throws for each recursive removal
+ * removal that fails after the sessions ran: `fs.rmSync` throws for each recursive removal
  * of an `agent-` directory under `.bl/tmp/` (`prepareSession`), and does every other removal.
  */
 

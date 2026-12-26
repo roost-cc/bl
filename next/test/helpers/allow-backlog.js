@@ -1,4 +1,4 @@
-// A backlog for tests of `bl allow` (F-157 D4): profiles of the claude and codex adapters, a
+// A backlog for tests of `bl allow`: profiles of the claude and codex adapters, a
 // `config/permissions.yaml` that allows `git:*` and denies `rm:*`, and a denial log with `lines`.
 import { mkdirSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';

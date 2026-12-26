@@ -1,7 +1,7 @@
 /**
- * fake-ssh.js — an `ssh` for a test of the backlog's pull and push (F-153
- * D2, Decision A5): it runs the remote command on this host, so a remote
- * `ssh://fakehost/<path>` is the bare repo at `<path>`.
+ * fake-ssh.js — an `ssh` for a test of the backlog's pull and push: it runs
+ * the remote command on this host, so a remote `ssh://fakehost/<path>` is the
+ * bare repo at `<path>`.
  *
  * Each call appends one line to its log: the name it was called by, then its
  * arguments. With `probe` paths, it then appends one more line: a JSON array
@@ -66,8 +66,8 @@ export function fakeSsh(dir, { name = 'ssh', probe = [] } = {}) {
 }
 
 /**
- * Run `command`, which commits in the backlog `dir` and so starts its detached push (`bl-push`,
- * F-227 L3), with `dir`'s `origin`, the bare repo `origin`, reached through a fake `ssh` that probes
+ * Run `command`, which commits in the backlog `dir` and so starts its detached push (`bl-push`),
+ * with `dir`'s `origin`, the bare repo `origin`, reached through a fake `ssh` that probes
  * the backlog lock and the main sync lock. Then wait for the push, and assert that it went to
  * `git-receive-pack` with neither lock held, and that `origin`'s `main` became `dir`'s `HEAD`. Only
  * `bl-push` uses the fake `ssh`, so the wait reads the bare `origin` itself.

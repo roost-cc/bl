@@ -1,5 +1,5 @@
 // A child process that makes one listing view on a backlog of `engineBacklog`, as a read command
-// does, for a test of two read processes that meet at the backlog lock (S-2108).
+// does, for a test of two read processes that meet at the backlog lock.
 //
 //   node listing-view-child.js <dirs> [<paused file> <resume file>]
 //

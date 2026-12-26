@@ -1,5 +1,5 @@
 /**
- * tempdir.js — temp dirs for the tests of `next/` (F-135 D1).
+ * tempdir.js — temp dirs for the tests of `next/`.
  *
  * Copied from `test/helpers/tempdir.js`, cut down to `mkTempDir` and its
  * removal on exit and signals. The backlog fixtures stay out: they import

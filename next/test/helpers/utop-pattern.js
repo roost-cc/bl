@@ -1,6 +1,6 @@
 /**
- * utop-pattern.js — the seed pattern `utop` for the in-process tests (F-194, Design, "The fixture
- * switch"): the one reader of the pattern for them. On first use, the real `next/bin/bl-init utop`
+ * utop-pattern.js — the seed pattern `utop` for the in-process tests: the one
+ * reader of the pattern for them. On first use, the real `next/bin/bl-init utop`
  * copies the pattern into a temp directory, once per test process; the tests read its files there,
  * never `next/seed/utop/` itself, so they cannot drift from the pattern.
  */

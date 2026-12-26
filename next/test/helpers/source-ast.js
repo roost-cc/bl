@@ -1,4 +1,4 @@
-// What the static guards over next/ share (F-135 D3): parse a module with
+// What the static guards over next/ share: parse a module with
 // acorn, list the JavaScript files of a tree and the files each imports, and
 // name a callee or a function.
 // Copied from `test/helpers/source-ast.js`; `jsFiles` also lists an entry point

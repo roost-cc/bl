@@ -11,7 +11,7 @@ import { buildFlowSet } from '../../engine/flow-set.js';
 import { fixture, itemSectionLines, itemStatusLines, load, TASK_LIST } from './config-fixture.js';
 import { utopDir } from './utop-pattern.js';
 
-// The code steps whose boxes need agent files at start (F-156 D2), for tests of
+// The code steps whose boxes need agent files at start, for tests of
 // layers that may not import steps/.
 export { SESSION_STEPS } from '../../steps/capacity.js';
 
@@ -28,7 +28,7 @@ export const UTOP = Object.fromEntries(yamlNames(FLOWS).map((name) => [name, rea
 /**
  * An item definition for each uTop type, with its `initial`, statuses and properties
  * (`itemStatusLines`) and its sections (`itemSectionLines`): file name → text. Each flow names
- * its type's statuses (F-191 D2) and sections (F-145 S-1900).
+ * its type's statuses and sections.
  */
 const UTOP_ITEMS = Object.fromEntries(
   yamlNames(ITEMS).map((name) => {
@@ -50,10 +50,10 @@ export const step = (schema = null, outcomes = ['success', 'failure']) => ({
 
 /**
  * The code steps that the uTop flow set names, as fake steps that take any
- * `with:`, with the outcomes of steps.md's catalogue: `failure` is not used
+ * `with:`, with the outcomes of the real steps: `failure` is not used
  * by `cleanup`, `increment`, `prepare`, `rank`, `set_status` and `succeed`. The schema of
  * `agent` names the property `agents`, which the entries' `--agent` options
- * set (F-152 D4).
+ * set.
  */
 export const UTOP_STEPS = Object.fromEntries([
   ['agent', step({ type: 'object', properties: { agents: {} } })],
@@ -113,7 +113,7 @@ export const build = (files, catalogue, items) => buildLoaded(files, catalogue, 
 /**
  * The `supersede` entry of a test's own task flow, and the box it starts, as YAML lines under
  * `entries:` and `steps:`: the uTop story, feature and batch flows run that entry on their tasks
- * (`run_children`), which the start checks (F-145 S-1900). The box `drop` runs `succeed`.
+ * (`run_children`), which the start checks. The box `drop` runs `succeed`.
  */
 export const TASK_SUPERSEDE = Object.freeze({
   entry: '      supersede: { from: [draft], run_states: [idle, waiting, gated, interrupted], start: drop }',
@@ -126,7 +126,7 @@ let flowSections;
 /**
  * The item definition `text` of the type `type`, given each section that the uTop flow of `type`
  * names and `text` lacks, after its own: by name alone, and the task list with `TASK_LIST`. The
- * flow set checks those names (F-145 S-1900), so a test's own definition of a uTop type needs
+ * flow set checks those names, so a test's own definition of a uTop type needs
  * them. The names come from the uTop flow set: each node's `with.section` and each section
  * literal of its conditions (`sectionLiterals`).
  * @param {string} type

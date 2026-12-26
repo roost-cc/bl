@@ -2,8 +2,8 @@
  * spawn-files.js — start a child asynchronously with its stdout and stderr on
  * files, for a test of `next/` that runs a child alongside its own work.
  *
- * Copied from `test/helpers/spawn-files.js` (F-70 D1) for `next/`, whose files
- * import nothing outside `next/` (F-135 D1).
+ * Copied from `test/helpers/spawn-files.js` for `next/`, whose files
+ * import nothing outside `next/`.
  *
  * Inside Codex's sandbox a Node child whose stdout or stderr is a socket, the
  * `'pipe'` Node gives it, writes into nothing: the parent reads empty output

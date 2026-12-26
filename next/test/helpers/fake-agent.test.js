@@ -1,5 +1,5 @@
 /**
- * The fake agent CLI of `fake-agent.js` (F-154 D1).
+ * The fake agent CLI of `fake-agent.js`.
  */
 
 import { test } from 'node:test';

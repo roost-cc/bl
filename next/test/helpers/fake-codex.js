@@ -1,7 +1,7 @@
 /**
  * fake-codex.js — a fake `codex app-server` on the `PATH`, for the capacity
- * tests of the `codex` adapter (F-154 D6; carried from
- * `test/fixtures/bin/codex`, F-64 D5).
+ * tests of the `codex` adapter (carried from
+ * `test/fixtures/bin/codex`).
  *
  * It answers `initialize`, then `account/rateLimits/read` as
  * `FAKE_CODEX_MODE` says: `open` (both windows have quota), `exhausted` (the
@@ -44,7 +44,7 @@ const results = {
   legacy: { rateLimits: bucket(20) },
   empty: { accountId: 'a' },
 };
-// Raw descriptors, never process.stdin or process.stdout (F-70 D1): inside
+// Raw descriptors, never process.stdin or process.stdout: inside
 // Codex's sandbox a Node child's stream objects on a socket are dummies.
 const retry = (fn) => {
   for (;;) {
