@@ -1,18 +1,15 @@
 /**
- * jsonl.js — an item's `log.jsonl` and `usage.jsonl`: read, append and check
- * (F-137 D8).
+ * jsonl.js — an item's `log.jsonl` and `usage.jsonl`: read, append and check.
  *
  * Both files hold one JSON object per line. A log entry is checked against
- * `schemas/log-entry.schema.json` (the seven events of D-617 and F-155 D2).
+ * `schemas/log-entry.schema.json`, which defines the shape of each event.
  * Each id in the `items` of a line that a write appends must name an existing
- * item (`checkLogLine`); a read checks only the schema (D-623; history.md,
- * "References in the log"). A usage entry is checked against
- * `schemas/usage-entry.schema.json`. A reader of the log finds entries by
- * event type with `newest`, never by the file's last line (history.md,
- * "Reading the log"); the status and log rule (D-612) compares `state.json`
- * with the newest state entry, `lastState`. Every schema check runs on
- * `checkValue` of `config/check.js` (D9 item 3) and gives its faults, whose
- * `file` the caller names.
+ * item (`checkLogLine`); a read checks only the schema. A usage entry is
+ * checked against `schemas/usage-entry.schema.json`. A reader of the log finds
+ * entries by event type with `newest`, never by the file's last line; the
+ * status and log rule compares `state.json` with the newest state entry,
+ * `lastState`. Every schema check runs on `checkValue` of `config/check.js`
+ * and gives its faults, whose `file` the caller names.
  */
 
 import { checkValue } from '../config/check.js';
@@ -35,9 +32,8 @@ export const LOG = 'log.jsonl';
 export const USAGE = 'usage.jsonl';
 
 /**
- * The state events: the events that set or name the status or the run state
- * (history.md, "Reading the log"; F-155 Decision A2). A `signature` is not
- * one.
+ * The state events: the events that set or name the status or the run state.
+ * A `signature` is not one.
  */
 export const STATE_EVENTS = Object.freeze([
   'created',
@@ -52,8 +48,7 @@ export const STATE_EVENTS = Object.freeze([
 /**
  * The newest entry whose `event` is in `events` and that passes `where` when
  * it is given, or `undefined`. Each reader of the log names the events it
- * reads, so a new event type changes no reader (history.md, "Reading the
- * log"; F-155 Decision A2).
+ * reads, so a new event type changes no reader.
  * @param {Entry[]} entries  the log's entries, in file order
  * @param {readonly string[]} events
  * @param {(entry: Entry) => boolean} [where]
@@ -63,8 +58,7 @@ export const newest = (entries, events, where = () => true) =>
   entries.findLast((entry) => events.includes(entry.event) && where(entry));
 
 /**
- * The item's newest state entry: `newest` of the state events (F-155
- * Decision A2).
+ * The item's newest state entry: `newest` of the state events.
  * @param {Entry[]} entries  the log's entries, in file order
  * @returns {Entry|undefined}
  */
@@ -90,10 +84,10 @@ export function parseJsonl(text) {
 const linesOf = (text) => (text === '' ? [] : text.replace(/\n$/, '').split('\n'));
 
 /**
- * The numbers (from 1) of the lines of `after` that `before` does not hold
- * (D-623): each line of `before` matches one equal line of `after`, so a line
- * that a change appended, inserted or replaced is in the set, and a line that
- * it kept is not, wherever it now is. A `before` of null holds no line.
+ * The numbers (from 1) of the lines of `after` that `before` does not hold:
+ * each line of `before` matches one equal line of `after`, so a line that a
+ * change appended, inserted or replaced is in the set, and a line that it
+ * kept is not, wherever it now is. A `before` of null holds no line.
  * @param {string|null} before
  * @param {string} after
  * @returns {Set<number>}
@@ -152,7 +146,7 @@ export function checkLogLine(entry, idPrefixes, exists) {
  * when it is not there. Each line of `log.jsonl` is checked by
  * `checkLogEntry`, and each line of `usage.jsonl` by `checkUsageEntry`. A
  * read does not check the ids of a log line's `items`: an item that a log
- * line names may have been deleted since (D-623). A line that is not JSON or
+ * line names may have been deleted since. A line that is not JSON or
  * fails its check is an error that names the file, the line and each fault.
  * @param {StoreContext} ctx
  * @param {Item} item
@@ -231,9 +225,8 @@ export function checkLogItems(entry, idPrefixes, exists) {
 }
 
 /**
- * The faults of the status and log rule (D-612, F-137 D8): `state.json` must
- * agree with the item's newest state entry (`lastState`, F-155 Decision A2),
- * so an entry of another event, such as a `signature`, changes nothing here.
+ * The faults of the status and log rule: `state.json` must agree with the
+ * item's newest state entry (`lastState`), so an entry of another event, such as a `signature`, changes nothing here.
  *
  * - After a `flow_end`, a `force`, a `reset` or a `set_status`, `status` equals
  *   the entry's `status`.
@@ -241,7 +234,7 @@ export function checkLogItems(entry, idPrefixes, exists) {
  *   otherwise.
  * - After a `flow_start`, `run` is an `active` state.
  * - After an `outcome`, `run` is `active` or `waiting` at the entry's `box`.
- * - After a `reset`, `run` is `idle` (F-139 Decision A3).
+ * - After a `reset`, `run` is `idle`.
  *
  * A `created` entry, or no entry, sets no rule. Each fault has the rule
  * `status-and-log` and the path of the `state.json` value it names.

@@ -1,5 +1,5 @@
-// The record builder (F-148 D7, Decision A1): the record of each item of a fixture backlog, checked
-// against record.schema.json with checkValue (F-136 A2).
+// The record builder: the record of each item of a fixture backlog, checked against
+// record.schema.json with checkValue.
 import assert from 'node:assert/strict';
 import { join } from 'path';
 import { test } from 'node:test';
@@ -69,7 +69,7 @@ function context(files = {}) {
   return storeContext(dirs);
 }
 
-/** The fields of Decision A1, in D7's order. */
+/** The fields of a record, in the order that `recordReader` gives them. */
 const FIELDS = [
   'item_id',
   'type',
@@ -95,7 +95,7 @@ const FIELDS = [
   'usage',
 ];
 
-test('the record of each item passes record.schema.json and holds the fields of Decision A1', () => {
+test('the record of each item passes record.schema.json and holds every field of a record', () => {
   const ctx = context();
   const read = recordReader(ctx);
   for (const id of ['F-1', 'S-1', 'S-2', 'E-1']) {
@@ -143,7 +143,7 @@ test("a story in a feature: its unit is the feature, it has no rank, and change 
   });
 });
 
-test('checkboxes has a key for every section that the type defines, an empty list for one that the document lacks; sections holds only the sections of the document (S-2191)', () => {
+test('checkboxes has a key for every section that the type defines, an empty list for one that the document lacks; sections holds only the sections of the document', () => {
   const ctx = context({
     'config/items/story.yaml': `${FILES['config/items/story.yaml']}sections:\n  - { name: Summary }\n  - { name: Acceptance Criteria }\n  - { name: Deferred }\n`,
     'stories/S1-in-the-feature/index.md': `${FILES['stories/S1-in-the-feature/index.md']}\n## Extra\n\n- [ ] three\n`,
@@ -208,7 +208,7 @@ test('with empty graphs, each item of a work type has no parents, is its own wor
 /** A finding of `findings.json` with id `id`. */
 const finding = (id) => ({ id, round: 1, category: 'Must fix', text: `finding ${id}`, file: 'a.js', state: 'open' });
 
-test("the record of a story in a feature gives the feature's findings.json; no unit, or no file, gives [] (F-142 D1)", () => {
+test("the record of a story in a feature gives the feature's findings.json; no unit, or no file, gives []", () => {
   const ctx = context({
     'features/F1-a-feature/findings.json': `${JSON.stringify([finding('R1-1'), finding('R1-2')])}\n`,
     'stories/S1-in-the-feature/findings.json': `${JSON.stringify([finding('R1-9')])}\n`,
@@ -235,7 +235,7 @@ test("a work unit's findings.json that fails its schema is an error that names i
 const signature = (section, principal, at, signed) =>
   JSON.stringify(signatureEntry(section, principal, at, digest(signed)));
 
-test('signatures holds the newer of two signatures of one section by one principal, current until a word changes (F-155 A3)', () => {
+test('signatures holds the newer of two signatures of one section by one principal, current until a word changes', () => {
   const path = 'stories/S1-in-the-feature';
   const body = FILES[`${path}/index.md`];
   const signed = /** @type {string} */ (signedText(body, 'Acceptance Criteria'));
@@ -266,7 +266,7 @@ test('an item with no signature, or with no log.jsonl, has signatures: []', () =
   assert.deepEqual(record(ctx, 'E-1').signatures, []);
 });
 
-test('usage sums each token kind over the usage entries, and is null with no usage.jsonl (F-174 A7)', () => {
+test('usage sums each token kind over the usage entries, and is null with no usage.jsonl', () => {
   const entry = (at, step, input, output, cacheCreation, cacheRead) =>
     JSON.stringify({
       at,
@@ -351,7 +351,7 @@ function reposBacklog(attributes) {
   return storeContext(backlog);
 }
 
-test("itemRepos is the sorted union of the item's own repos and its children's, each once (F-143 D2)", () => {
+test("itemRepos is the sorted union of the item's own repos and its children's, each once", () => {
   const ctx = reposBacklog({
     'F-1': { repos: ['docs'] },
     'S-1': { repos: ['web'] },

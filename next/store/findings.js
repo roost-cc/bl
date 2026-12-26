@@ -1,6 +1,5 @@
 /**
- * findings.js — a work unit's `findings.json`: its name, check and read
- * (F-142 Decision A1, D1).
+ * findings.js — a work unit's `findings.json`: its name, check and read.
  *
  * The file holds the unit's review findings, checked against
  * `config/schemas/findings.schema.json` with `checkValue`, as `item-json.js`
@@ -31,7 +30,7 @@ import { readJson } from './item-json.js';
 export const FINDINGS = 'findings.json';
 
 /**
- * The two states that `bl` itself sets (F-142 D1): `OPEN` for a new finding,
+ * The two states that `bl` itself sets: `OPEN` for a new finding,
  * and `DEFERRED` for `bl defer`. Every other state is an answer.
  */
 export const OPEN = 'open';

@@ -1,26 +1,25 @@
 /**
- * record.js — the record of an item (F-148 D7, Decision A1; commands.md
- * D-437, D-438; architecture.md "One record"): the one value that conditions,
- * views and prompts read, in the shape of `config/schemas/record.schema.json`.
+ * record.js — the record of an item: the one value that conditions, views and
+ * prompts read, in the shape of `config/schemas/record.schema.json`.
  *
  * A record comes from the item's own files (`index.md`, `state.json`,
- * `attributes.json`, `log.jsonl` for `signatures`, F-155 Decision A3, and
- * `usage.jsonl` for `usage`, F-174 Decision A7),
+ * `attributes.json`, `log.jsonl` for `signatures`, and
+ * `usage.jsonl` for `usage`),
  * the graph files (the containment entry, the work unit
  * and the place in the rank chain), and the `change.md` and `findings.json`
- * of the item's work unit (F-142 D1). `recordReader` reads each graph file once for all the records it
+ * of the item's work unit. `recordReader` reads each graph file once for all the records it
  * builds.
  *
  * The title, the sections, the checkboxes and the signatures come from one parse of `index.md`
- * (`parsedDocument` in `parse-cache.js`, S-2172). On a listing view, that parse comes from the
+ * (`parsedDocument` in `parse-cache.js`). On a listing view, that parse comes from the
  * parse cache when the cache holds the document's text; on any other context, the document is
  * parsed. `checkboxes` also has a key for every section that the item's type defines
  * (`sectionsOf`), with no checkbox for one that the document lacks: a condition can read the
- * checkboxes of an optional section of any item (S-2191). `sections` holds only the sections of
+ * checkboxes of an optional section of any item. `sections` holds only the sections of
  * the document.
  *
  * `itemRepos` gives the repos that an item works in, from the `repos`
- * attribute of the item and of its children (F-143 D2).
+ * attribute of the item and of its children.
  */
 
 import { join } from 'path';
@@ -45,7 +44,7 @@ export const CHANGE = 'change.md';
 
 /**
  * `value`, or an error that names the item file `path` when it is `null`
- * (not there): every item directory holds it (F-137 D3).
+ * (not there): every item directory holds it.
  * @template T
  * @param {T|null} value
  * @param {string} path
@@ -81,7 +80,7 @@ const TOKEN_KINDS = Object.entries(USAGE_ENTRY_SCHEMA.properties)
 
 /**
  * The record's `usage`: each token kind summed over the usage entries, or
- * `null` when there is none (F-174 Decision A7, D3).
+ * `null` when there is none.
  * @param {Array<Record<string, any>>} entries  the item's `usage.jsonl` entries
  * @returns {Record<string, number>|null}
  */
@@ -91,7 +90,7 @@ const usageSums = (entries) =>
     : Object.fromEntries(TOKEN_KINDS.map((kind) => [kind, entries.reduce((sum, entry) => sum + entry[kind], 0)]));
 
 /**
- * A function that gives the record of an item (D7), with any id form that
+ * A function that gives the record of an item, with any id form that
  * `parseId` reads. It reads each graph file at most once, at its first use;
  * so a command that builds many records uses one reader. An id with no item
  * directory, or an item file that is not there or fails its check, is an
@@ -164,11 +163,12 @@ export function recordReader(ctx) {
 }
 
 /**
- * The repos that the item `id` works in (F-143 Decision A1, D2): its own
+ * The repos that the item `id` works in: its own
  * `repos` attribute joined with the `repos` attribute of each of its children
  * in the containment graph (`childrenOf`), each name once, sorted by name. An
  * item without the attribute, such as a task, adds nothing. It is computed at
- * each read and never stored (D-412).
+ * each read and never stored, so a write to a child does not have to change
+ * its parent, and the value cannot drift from the children.
  * @param {StoreContext} ctx
  * @param {string} id  any id form that `parseId` reads
  * @returns {string[]}
