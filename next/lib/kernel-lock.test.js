@@ -322,7 +322,7 @@ test('adopt_rejects_unlocked_descriptor_while_another_process_holds_lock: adopt 
     ],
     ['a descriptor that is not open', async () => ({ fd: 987654 }), false],
     [
-      'the locked descriptor a parent passes down (bl side)',
+      'the locked descriptor a parent passes down',
       async (path) => {
         const fd = openSync(path, 'w');
         fsExt.flockSync(fd, 'exnb');
@@ -376,7 +376,7 @@ test('an adopted descriptor is close-on-exec, so the process’s own children do
   const dir = mkTempDir('bl-kernel-lock-');
   const path = join(dir, 'x.lock');
   writeFileSync(path, '');
-  // A stdio slot reaches the child without close-on-exec, as `bl side` passes the lock.
+  // A stdio slot reaches the child without close-on-exec, as a bl parent passes the lock.
   const fd = openSync(path, 'r');
   const r = spawnSyncFiles(
     process.execPath,

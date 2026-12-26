@@ -25,10 +25,9 @@
  * `syncAndCommit`, which acquires it again. `kernel-lock.js` counts the depth;
  * only the release that brings it back to zero frees the lock.
  *
- * A bl child its holder runs under the lock (`bl side` runs `bl new`)
- * works under the parent's: the parent passes the locked descriptor to
- * the child and names its number in `BL_LOCK_FD`, and the child's first
- * acquire adopts it. The child holds the lock as long as it lives.
+ * A bl child that its holder runs under the lock works under the parent's
+ * lock: the parent passes the locked descriptor to the child and names its
+ * number in `BL_LOCK_FD`, and the child's first acquire adopts it. The child holds the lock as long as it lives.
  */
 
 import { createHash } from 'crypto';
@@ -166,10 +165,9 @@ export function ensureLockDir(backlogRoot) {
 
 /**
  * Take the lock of `kind` for the directory `dir` (`dirLockPath`) with one
- * try-lock (`kernel-lock.js`), never waiting. The session lock
- * (`takeSessionLock`) and the work unit lock (`unit-lock.js`) take
- * through it. A lock this process already holds is reused, one depth deeper.
- * A lock another process holds refuses with that process's PID in `holder`.
+ * try-lock (`kernel-lock.js`), never waiting. A lock this process already
+ * holds is reused, one depth deeper. A lock another process holds refuses
+ * with that process's PID in `holder`.
  * A lock file that cannot be opened refuses too, with `holder` null. `release`
  * gives back what this call took.
  *
@@ -229,7 +227,7 @@ function adoptInherited(lockPath) {
  * `timeoutMs` (60 s) for a live holder. The wait is announced once
  * on `error`. On a timeout it prints the holder on `error` and calls
  * `exit(1)`. `sleep` is the wait's test seam. Resolves the lock's handle,
- * which `bl side` passes to its `bl new` child.
+ * which a bl parent can pass to a bl child in `BL_LOCK_FD`.
  *
  * @returns {Promise<import('./kernel-lock.js').LockHandle | undefined>}
  */
