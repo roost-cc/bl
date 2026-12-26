@@ -1,11 +1,10 @@
 /**
- * containment.js — the containment engine (graphs.md, "Containment", D-603,
- * D-604; F-148 D2, D3, D5, D6): the schema, the empty value, the canonical
- * form, the rules and the merge of its file. One rule reads statuses: an open
- * item names no closed parent (D-624). The file is keyed by child: each child
- * maps slot name → parent id, or → a list of parent ids for a slot whose `max`
- * is above 1. The child's item definition gives its slots (`parents`), and a
- * parent's gives its `child_limits`.
+ * containment.js — the containment engine: the schema, the empty value, the
+ * canonical form, the rules and the merge of its file. One rule reads
+ * statuses: an open item names no closed parent. The file is keyed by child:
+ * each child maps slot name → parent id, or → a list of parent ids for a slot
+ * whose `max` is above 1. The child's item definition gives its slots
+ * (`parents`), and a parent's gives its `child_limits`.
  */
 
 import SCHEMA from '../schemas/graph-containment.schema.json' with { type: 'json' };
@@ -17,7 +16,7 @@ import { byText, changedKeys, cycles, mergeByKey, sortedObject } from './keyed.j
  * @typedef {import('../items.js').StoreContext} StoreContext
  * @typedef {StoreContext & { statusOf: import('../item-json.js').StatusOf, asIs?: boolean }} GraphContext
  *   the context of a graph check: a store context and the status of each item,
- *   which the caller of `checkGraphs` gives (D-624); `asIs` for a check of the
+ *   which the caller of `checkGraphs` gives; `asIs` for a check of the
  *   files as they are, which makes no rule on a change (`bl-validate`)
  * @typedef {{ item: string, rule: string, path: string, message: string }} Fault
  *   one broken rule; the check runner (`graphs.js`) adds the file
@@ -30,7 +29,7 @@ export const schema = SCHEMA;
 export const empty = Object.freeze({});
 
 /**
- * The canonical form (D2): children and slot names sorted, each list slot
+ * The canonical form: children and slot names sorted, each list slot
  * sorted with each repeat dropped, and each empty slot and each child with no
  * slot left dropped.
  * @param {Containment} value  a value that passes `schema`
@@ -42,7 +41,7 @@ export const canonical = (value) =>
   );
 
 /**
- * The keys whose entry changed (D4, "Trailers"): each child whose slots differ.
+ * The keys whose entry changed, for the commit's trailers: each child whose slots differ.
  * @param {Containment} before  a value that passes `schema`
  * @param {Containment} after  a value that passes `schema`
  */
@@ -78,7 +77,7 @@ export const childrenOf = (value, parent) =>
   Object.keys(value).filter((child) => parentsOf(value, child).includes(parent));
 
 /**
- * The ids that the entry of `id` names (D5, "Per item"): the child and each
+ * The ids that the entry of `id` names: the child and each
  * of its parents, or none when the file holds no entry for it.
  * @param {Containment} value  a value that passes `schema`
  * @param {string} id
@@ -91,7 +90,7 @@ export const names = (value, id) => (Object.hasOwn(value, id) ? [id, ...parentsO
  */
 
 /**
- * The slot of the child's type that takes the parent (F-190 D1): the first
+ * The slot of the child's type that takes the parent: the first
  * of its type's `parents`, in their order, whose `types` holds the parent's
  * type. An id that is not in its printed form (`printedType`), and a type
  * with no such slot, are errors.
@@ -126,11 +125,11 @@ export function slotHolding(value, child, parent) {
 }
 
 /**
- * The value with `parent` in the child's slot that takes it (`slotFor`;
- * F-190 D1): as an id for a slot whose `max` is 1, and in a list otherwise
- * (D-604). An edge that is already there, in any slot of the child
- * (`slotHolding`), gives the value unchanged. A full slot is an error that
- * names its holders and `bl detach` (D-426). The value passed in does not
+ * The value with `parent` in the child's slot that takes it (`slotFor`): as
+ * an id for a slot whose `max` is 1, and in a list otherwise. An edge that is
+ * already there, in any slot of the child (`slotHolding`), gives the value
+ * unchanged. A full slot is an error that names its holders and
+ * `bl detach`. The value passed in does not
  * change.
  * @param {Containment} value
  * @param {string} child  an id in its printed form
@@ -150,10 +149,9 @@ export function withEdge(value, child, parent, ctx) {
 }
 
 /**
- * The value with `parent` taken out of whichever slot of the child holds it
- * (F-190 D1). A slot left empty, and an entry left with no slot, go. A child
- * whose slots do not hold the parent is an error. The value passed in does
- * not change.
+ * The value with `parent` taken out of whichever slot of the child holds it.
+ * A slot left empty, and an entry left with no slot, go. A child whose slots
+ * do not hold the parent is an error. The value passed in does not change.
  * @param {Containment} value
  * @param {string} child
  * @param {string} parent
@@ -171,7 +169,7 @@ export function withoutEdge(value, child, parent) {
 }
 
 /**
- * The faults of the whole file by the kind rule (D5): containment has no
+ * The faults of the whole file by the kind rule: containment has no
  * cycle, so no item is its own ancestor (`cycles`, from child to parent).
  * @param {Containment} value  a value that passes `schema`
  * @returns {Fault[]}
@@ -179,7 +177,7 @@ export function withoutEdge(value, child, parent) {
 export const kind = (value) => cycles(value, (id) => parentsOf(value, id));
 
 /**
- * The keys of a value for the merge (D6): (child, slot) → parent for a slot
+ * The keys of a value for the merge: (child, slot) → parent for a slot
  * that holds an id, and (child, slot, parent) → `true` for a slot that holds
  * a list, so a list slot merges as a set. Each key is the JSON text of its
  * ids.
@@ -198,7 +196,7 @@ const keysOf = (value) =>
   );
 
 /**
- * The three-way merge of the file (D6): the keys of each value (`keysOf`)
+ * The three-way merge of the file: the keys of each value (`keysOf`)
  * merged by `mergeByKey`, then built back in canonical form. The value of the
  * file tells a list slot from an id slot, so the merge needs no item
  * definition. A conflict of a key, or a slot that the merge leaves holding an
@@ -225,8 +223,8 @@ export function merge(base, ours, theirs) {
 }
 
 /**
- * Whether an item is of a work type (`work_types` of `backlog.yaml`; items.md, "Work types and
- * work units"), by its id in its printed form. An id of no item type is of none.
+ * Whether an item is of a work type (`work_types` of `backlog.yaml`), by its id in its printed
+ * form. An id of no item type is of none.
  * @param {StoreContext} ctx
  * @returns {(id: string) => boolean}
  */
@@ -237,8 +235,8 @@ export function ofWorkType(ctx) {
 }
 
 /**
- * The work unit of the item `id` (items.md, "Work types and work units";
- * F-148 D7): `null` for an item whose type is not in `work_types`; the item's
+ * The work unit of the item `id`: `null` for an item whose type is not in
+ * `work_types`; the item's
  * own id when no parent is of a work type; else the work unit of its first
  * parent of a work type, in the order of its type's slots and then of the
  * slot's parents. An item that the walk meets again (a containment cycle,
@@ -268,9 +266,9 @@ export function workUnit(value, id, ctx) {
 
 /**
  * The faults of the entries of `ids`, each an existing item of one of the
- * graph's node types, by the per-item rules (D5): each slot of the entry is a
+ * graph's node types, by the per-item rules: each slot of the entry is a
  * slot of the child's type (`slot`); a slot holds an id when its `max` is at
- * most 1 and a list when it is above 1 (`slot-shape`, D-604); each parent's
+ * most 1 and a list when it is above 1 (`slot-shape`); each parent's
  * type is in its slot's `types` (`parent-type`); each slot of the child's type holds from `min` to
  * `max` parents (`slot-count`), so a child with no entry holds none; and each
  * parent holds no more children of the types of one of its `child_limits`
@@ -349,8 +347,7 @@ export function check(value, ids, ctx, _unitOf, before = value) {
 }
 
 /**
- * The `closed-parent` faults of the entries of `ids` (graphs.md,
- * "Containment", D-624), by the statuses that `ctx.statusOf` gives and the
+ * The `closed-parent` faults of the entries of `ids`, by the statuses that `ctx.statusOf` gives and the
  * `open` and `closed` lists of each type (`statusesOf`): each edge from an
  * open child to a closed parent, a rule on the state; and each edge to a
  * closed parent that `before` does not hold, whatever the child's status, a
@@ -368,7 +365,7 @@ export function check(value, ids, ctx, _unitOf, before = value) {
  */
 function closedParents(value, ids, ctx, before) {
   if (typeof ctx.statusOf !== 'function') {
-    throw new Error("the graph check's context has no statusOf, the status of each item (D-624)");
+    throw new Error("the graph check's context has no statusOf, the status of each item");
   }
   /** @type {Map<string, { status: string, open: boolean } | null>} */
   const states = new Map();
