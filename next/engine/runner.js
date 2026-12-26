@@ -1,15 +1,15 @@
 /**
- * runner.js — one flow invocation (F-139 D8): an item from a node of its flat
+ * runner.js — one flow invocation: an item from a node of its flat
  * flow to `stop` or to a failing gate.
  *
  * `runFlow(ctx, { id, by, entry | resume, catalogue })` holds the item
- * lock for the whole invocation (D6). The first invocation, and one after any
- * wake but a local commit's (`reflog`, F-227 D3), first pulls the backlog
- * (`pullBacklog`, F-153 D3), so its checks see what other clones pushed: a
+ * lock for the whole invocation. The first invocation, and one after any
+ * wake but a local commit's (`reflog`), first pulls the backlog
+ * (`pullBacklog`), so its checks see what other clones pushed: a
  * pull that fails is a warning and the invocation goes on from the local
  * backlog, and an `unsafe` pull throws with no commit. Then it applies the
- * flow-change reset (D-46). An entry starts at its `start` box, after the checks of D-48
- * (F-152 D6): the run state as `bl` reads it is `idle` or one of the entry's
+ * flow-change reset. An entry starts at its `start` box, after the entry checks
+ * (`entryRefusal`): the run state as `bl` reads it is `idle` or one of the entry's
  * `run_states`, never `active`; the status is in the entry's `from`; the
  * start box's step gate with its entry gates passes; and the status gate of
  * the status that the start box's `success` arrow sets passes. A check that
@@ -18,16 +18,16 @@
  * and `next`, and its `flow_start` names the stored run state in `replaced`.
  * A resumed invocation takes no entry:
  * `wayOn` gives where it goes on from the stored run state and the newest
- * state entry (F-152 D2, F-155 A2), or that the item is still held, or the entries of an item
+ * state entry, or that the item is still held, or the entries of an item
  * with nothing to continue; then `runFlow` gives that and commits nothing.
  * After each commit, `runFlow` gives `emit` each log entry and each usage
- * entry of the item that the commit wrote, with `item_id` (D-462).
+ * entry of the item that the commit wrote, with `item_id`.
  * While it holds the item lock, every child that the command history records
- * names the item in its line's `items` (`recordingFor`, F-175 Decision A1).
+ * names the item in its line's `items` (`recordingFor`).
  * Once it holds the lock, it writes a `run_start` record to the command
- * history, with one run id for the whole call, also across a suspend (F-225
- * D9). A box whose step runs gets a `box_start` record just before the step,
- * and the step runs in that box (`inBox`), so each command that the step
+ * history, with one run id for the whole call, also across a suspend.
+ * A box whose step runs gets a `box_start` record just before the step, and
+ * the step runs in that box (`inBox`), so each command that the step
  * starts names it. The `box_end` record, with the outcome, the time and the
  * note of the box's commit, comes after that commit; a crash after the
  * `box_start` gives one with the outcome `crash` and the crash's message. A
@@ -35,42 +35,42 @@
  * with an outcome, an interactive step with no terminal) gets no box records.
  * Its first commit holds the `flow_start` and `active: <start>`, and refuses with no
  * write when the item's status or run state is no longer the one the checks read (a
- * `set_status` box of another item's flow changes it without the item lock, S-2134); a
- * resumed invocation keeps there the agent `session` of its start box (F-141
- * D8) and the step result `applied` that the box kept (F-142 Decision A3). A
+ * `set_status` box of another item's flow changes it without the item lock); a
+ * resumed invocation keeps there the agent `session` of its start box
+ * and the step result `applied` that the box kept. A
  * resumed start with an outcome (a logged outcome, or a held
  * transition) runs no step there: the `flow_start` goes in the commit of that
  * outcome's arrow, and the node is never `active`. Then, for each node:
  *
- *   1. the visit limit (D-115, Decision A6);
- *   2. the step gate with the entry gates of the subflows the flow enters
- *      (D-11, Decision A4); a failing entry ends the invocation at
+ *   1. the visit limit (`max_box_visits`);
+ *   2. the step gate with the entry gates of the subflows the flow enters;
+ *      a failing entry ends the invocation at
  *      `gated before: <box>`, with the agent `session` of the box that
  *      `state.json` keeps, if it has one, and the process suspends. The gate and the step
  *      see one `with`: the node's, with the invocation's overrides that apply
- *      to it (`applyOverrides`, F-152 D4), so in an `agent` box
+ *      to it (`applyOverrides`), so in an `agent` box
  *      `has_capacity()` reads the list that the step runs (`agentList`);
  *      a box whose step `waits` (`wait`) runs no step: the invocation ends at
  *      `waiting: <box>`, and the process suspends until an `outcome` entry for
- *      the box is the newest state entry (D-32, F-152 D5, F-155 A2);
+ *      the box is the newest state entry;
  *   3. an interactive step with no terminal does not start: the invocation
- *      ends `idle` with that box `next` (D-29, F-141 D9), and `state.json`
+ *      ends `idle` with that box `next`, and `state.json`
  *      keeps the agent `session` of the box, if it has one; a resumed start box
  *      that keeps a step result (`applied`) skips 2 and 3, because its step
- *      gives that result again with no session (F-142 Decision A3);
- *   4. the step from the catalogue (D2), with that `with`, and with
+ *      gives that result again with no session;
+ *   4. the step from the catalogue, with that `with`, and with
  *      `ctx.evaluate`, `ctx.from`,
  *      `ctx.repos` and `ctx.snapshot`, the item's repo contexts and their state
- *      before the step (F-141 D6), which an `agent` step takes again after
- *      `repo.pre-agent` (F-143 Decision A4), `ctx.session`, which commits the agent
- *      session id at once (F-141 D8), and `ctx.commit`, which commits the
- *      effects of an agent's result at once (F-142 Decision A3); a note it
+ *      before the step, which an `agent` step takes again after
+ *      `repo.pre-agent`, `ctx.session`, which commits the agent
+ *      session id at once, and `ctx.commit`, which commits the
+ *      effects of an agent's result at once; a note it
  *      gives is printed as `<box>: <note>` and goes first in the box's notes,
- *      so a `flow_end` at this box holds it (F-140 Decision A2); a `flow_end`
+ *      so a `flow_end` at this box holds it; a `flow_end`
  *      at a later wait box of the invocation holds the notes of the newest
- *      box that had any, whatever that box's outcome (F-144 Decision A2);
+ *      box that had any, whatever that box's outcome;
  *      a step that gives `{ outcome: null, note }` ended with no outcome (an
- *      interactive agent session that the operator ended, S-2136): unless
+ *      interactive agent session that the operator ended): unless
  *      `bl outcome` logged an outcome for the box (5), the invocation ends as
  *      in 3, in one commit with the step's staged writes, and the box's
  *      `box_end` has the outcome `none` and the note; that commit reads the
@@ -78,20 +78,20 @@
  *      commits after the read of 5 still wins;
  *   5. when the item's newest state entry is an `outcome` for the box that
  *      `bl outcome` wrote while the step ran, that outcome wins over the
- *      step's, with no post-conditions (D-9); the box's commit then logs a
+ *      step's, with no post-conditions; the box's commit then logs a
  *      `flow_start` with `resume` after it, as a resume that follows a logged
- *      outcome does (F-152 D2), so the run state may leave the box (D-612).
+ *      outcome does, so the run state may leave the box.
  *      Else, after `success`, the post-conditions, with the step's
- *      `ctx.snapshot`: a failing entry makes the outcome `failure` (D-35).
+ *      `ctx.snapshot`: a failing entry makes the outcome `failure`.
  *      The post-conditions read the staged view of the box's writes
- *      (`stagedView`, F-182): the item as the box's commit will leave it, with
+ *      (`stagedView`): the item as the box's commit will leave it, with
  *      the stored status and run state;
- *   6. the arrow of the outcome, through any return nodes (D-26, D-43): a
+ *   6. the arrow of the outcome, through any return nodes: a
  *      missing arrow commits an `outcome` entry and crashes; an arrow with a
  *      `status` makes the transition, unless the status is not in the arrow's
  *      derived `from` (the invocation stops) or the status gate fails (the
- *      invocation ends at `gated: <to>`, D-18, D-19, and the process suspends).
- *      The status gate reads the same staged view (F-182), so the wake, which
+ *      invocation ends at `gated: <to>`, and the process suspends).
+ *      The status gate reads the same staged view, so the wake, which
  *      reads the committed record, reads what the first check read;
  *   7. one commit for the box: the step's staged writes, the status and the
  *      run state that follows, `active: <next node>` with `host`, or at the end
@@ -101,24 +101,24 @@
  *      `state.json` that the
  *      runner does not own (`counters`, `changes`, `bases`) is kept from the
  *      last commit, and a staged `state.json` of the item replaces only the
- *      ones it gives (`keptFields`, F-143 D3).
+ *      ones it gives (`keptFields`).
  *
  * So the stored run state names each step before the step starts, and a crash
  * leaves `active: <box>` of a box that has not finished; the item then reads
- * `interrupted: <box>` (D-50). A crash writes no `flow_end` (history.md, "Item
- * history"): the runner throws `FlowCrash`, and the command layer prints it.
+ * `interrupted: <box>`. A crash writes no `flow_end`: the runner throws
+ * `FlowCrash`, and the command layer prints it.
  *
- * **Suspend and wake (F-152 D3, Decision A1).** An invocation that ends at a
+ * **Suspend and wake.** An invocation that ends at a
  * gate or a wait box has committed its gated or waiting run state and its
  * `flow_end`. With a `wake` option, `runFlow` then keeps the item lock and
  * suspends: it prints `<id>: suspended at <run state>: <failing entries>`
- * (at a wait box, the `bl resume` and the `bl outcome` that end the wait,
- * F-156 Decision A4), waits for `wake`
+ * (at a wait box, the `bl resume` and the `bl outcome` that end the wait),
+ * waits for `wake`
  * (`waitForWake`), and runs a new invocation with `resume: true` and the
  * first `by`. That invocation pulls unless the wake's source is `reflog`: a
- * local commit brings nothing from `origin` (F-227 D3). The wake gets the
+ * local commit brings nothing from `origin`. The wake gets the
  * time of the last pull as `since`, so its recheck timer counts from that
- * pull and a local wake does not start it again (F-227 Decision A2). The
+ * pull and a local wake does not start it again. The
  * wake checks the item once after its watchers start
  * (`open`), so a change before them wakes the process at once. That
  * invocation goes on where `wayOn` says, or finds the item
@@ -126,15 +126,15 @@
  * only when it changed. When the stored run state is no longer the one the
  * process suspended at (a `bl force`), the process prints so and returns.
  * A resumed invocation on a closed item throws `closedRefusal`'s message and
- * writes nothing (D-768), so a `bl force` that closes the item of a suspended
+ * writes nothing, so a `bl force` that closes the item of a suspended
  * process wakes it (`open`) and ends it with that error.
  * Without `wake`, `runFlow` returns at the first suspend. While it holds the
  * item lock, `runFlow` keeps a SIGUSR2 listener that does nothing, so the
- * signal of `bl resume` (D-22) does not end a running step.
+ * signal of `bl resume` does not end a running step.
  *
  * After the commit of a gated end the runner sends the `gated` alert, after
  * a `flow_end` at `stop` the `ended.normal` alert, and before it throws
- * `FlowCrash` the `ended.crash` alert (F-140 D10, Decision A3). An alert that
+ * `FlowCrash` the `ended.crash` alert. An alert that
  * fails prints one line and changes neither the result nor the crash.
  */
 
@@ -179,7 +179,7 @@ import { checkAgainstFlow, keptFields, lockedRunState, parseRun } from './run-st
  * @property {string} ended  `stop`, `gated: <to status>`, `gated before: <box>` or `waiting: <box>`
  * @property {string} status  the status at the end
  * @property {string} [outcome]  the outcome of the last step that gave one; absent when no step
- *   ran or gave one, as at an end with no outcome at the invocation's first box (S-2136)
+ *   ran or gave one, as at an end with no outcome at the invocation's first box
  */
 
 /**
@@ -209,7 +209,7 @@ const classOf = (/** @type {FailingEntry} */ { entry }) =>
   typeof entry === 'object' && 'class' in entry ? entry.class : undefined;
 
 /**
- * The `gated` alert of the failing entries `failing` (F-140 D10, D-97): its
+ * The `gated` alert of the failing entries `failing`: its
  * reasons are their classes, so an entry with no class routes by `gated`, and
  * its `condition` and `class` are the first entry's. `box` is the gated box of
  * a step gate, and absent for a status gate.
@@ -243,8 +243,8 @@ async function alertOrReport(id, name, send) {
 
 /**
  * One store write of an item of the type `type` with the message `message`
- * and the trailers of the flow and, when given, of the box (history.md,
- * "Commit trailers"); the store write adds `Bl-Item`. The runner,
+ * and the trailers of the flow and, when given, of the box; the store write
+ * adds `Bl-Item`. The runner,
  * `bl outcome` and the session at a wait box (`openSession`) commit through it.
  * @template T
  * @param {import('../store/items.js').StoreContext} ctx
@@ -279,7 +279,7 @@ export function flowOf(ctx, item) {
 
 /**
  * The entry `name` of the item's flow `flow`. `runFlow` and `childStates`
- * (`children.js`, F-184 D2) read it through here, so an entry that the flow
+ * (`children.js`) read it through here, so an entry that the flow
  * does not have gives one error.
  * @param {{ id: string, type: string }} item
  * @param {import('./flow-set.js').Flow} flow
@@ -292,36 +292,35 @@ export function entryOf(item, flow, name) {
 }
 
 /**
- * Run one flow invocation of the item `id` (D8): from the start box of the
- * entry `entry`, or from where `wayOn` says for a resume (F-152 D2); with
- * `wake`, the invocations after each suspend too (F-152 D3). Give how the last one
+ * Run one flow invocation of the item `id`: from the start box of the
+ * entry `entry`, or from where `wayOn` says for a resume; with
+ * `wake`, the invocations after each suspend too. Give how the last one
  * ended, or, for a resume with nothing to run, the failing entries that still
  * hold the item (`held`) or the entries its status allows (`entries`), with no
  * commit but the reset's. Throws `FlowCrash` on a crash, and an error without a
  * commit when another process holds the item lock, when the item's flow has
  * no entry `entry`, when the item is `active` on another host, or when the pull of
- * the backlog is `unsafe` (F-153 D3), or with no
- * commit but the reset's when a check of D-48 refuses the entry (F-152 D6).
+ * the backlog is `unsafe`, or with no
+ * commit but the reset's when a check of `entryRefusal` refuses the entry.
  * @param {EngineContext} ctx  a store context with the flow set (the op context is one)
  * @param {object} invocation
  * @param {string} invocation.id  the item's id
  * @param {string} invocation.by  who started it: `operator`, or the parent item (`flow_start`'s `by`)
  * @param {string} [invocation.entry]  the entry that starts it, an entry of the item's flow
  * @param {boolean} [invocation.resume]  `bl resume` started it; then `entry` is absent
- * @param {Readonly<Record<string, Step>>} invocation.catalogue  the step catalogue (D2)
+ * @param {Readonly<Record<string, Step>>} invocation.catalogue  the step catalogue
  * @param {typeof itemRepoContexts} [invocation.repoContexts]  gives the item's repo contexts
- *   before each step; `steps/worktrees.js` by default, a test seam (F-141 D6)
+ *   before each step; `steps/worktrees.js` by default, a test seam
  * @param {readonly import('./overrides.js').Override[]} [invocation.overrides]  the entry options
- *   with `sets`: each replaces one key of `with` in the boxes it applies to (`applyOverrides`,
- *   F-152 D4)
+ *   with `sets`: each replaces one key of `with` in the boxes it applies to (`applyOverrides`)
  * @param {string|null} [invocation.tty]  the terminal an interactive step needs (`hasTerminal`), a
- *   test seam (F-141 D9); `null` for none, as in a `bl-child` process (F-184 D1)
+ *   test seam; `null` for none, as in a `bl-child` process
  * @param {string} [invocation.childProgram]  the program that `run_children` starts for each child,
- *   `BL_CHILD_PATH` by default; a test seam (F-184 D3)
+ *   `BL_CHILD_PATH` by default; a test seam
  * @param {Wake} [invocation.wake]  gives the next wake of a suspended process (`waitForWake`);
  *   absent, `runFlow` returns at the first suspend
  * @param {Emit} [invocation.emit]  takes each log entry and usage entry of the item that a
- *   commit wrote, with `item_id`, after the commit (D-462)
+ *   commit wrote, with `item_id`, after the commit
  * @returns {Promise<FlowResult | { held: FailingEntry[] } | { entries: string[] }>}
  * @throws {ConfigurationFaults} before any commit, when an override makes a box's `with` fail
  *   its step's `with` schema, or names a profile that is not defined or has a fault
@@ -350,7 +349,7 @@ export async function runFlow(
   if (faults.length > 0) throw new ConfigurationFaults(faults, ctx.backlogDir);
   const path = itemLockPath(ctx.backlogDir, item.id);
   ensureLockDir(ctx.backlogDir);
-  // Node ends a process on SIGUSR2 by default. `bl resume` sends it to the lock holder (D-22): it
+  // Node ends a process on SIGUSR2 by default. `bl resume` sends it to the lock holder: it
   // wakes a suspend (`wake`), and must not end a running step. The listener comes before the
   // lock, so a signal at the instant the lock is taken does not end the process either.
   const nothing = () => {};
@@ -359,7 +358,7 @@ export async function runFlow(
   let lock;
   try {
     lock = tryLockOnce(path, `the flow of ${item.id}`);
-    // An entry never ends the process that holds the lock, running or suspended (F-144 Decision A4).
+    // An entry never ends the process that holds the lock, running or suspended.
     if (!('taken' in lock)) {
       throw new Error(`${item.id}: process ${lock.holder} runs or waits on this item; bl stop ${item.id} ends it`);
     }
@@ -369,20 +368,20 @@ export async function runFlow(
     throw error;
   }
   try {
-    // One run for every invocation of this call, so a run that suspends and goes on keeps it (F-225 D9).
+    // One run for every invocation of this call, so a run that suspends and goes on keeps it.
     const invocation = { by, catalogue, repoContexts, overrides, tty, childProgram, emit, historyRun: runId() };
-    // Every recorded child of the invocations names the item in its history line (F-175 Decision A1).
+    // Every recorded child of the invocations names the item in its history line.
     return await recordingFor([item.id], async () => {
       historyRecord({ kind: 'run_start', run: invocation.historyRun, item: item.id });
-      // The time of the last pull: the recheck timer of a wait counts from it (F-227 D3).
+      // The time of the last pull: the recheck timer of a wait counts from it.
       let lastPull = Date.now();
       let { result, suspend } = await invoke(ctx, item, flow, { ...invocation, entry, resume, pull: true });
       if (wake === undefined) return result;
       let shown = '';
       while (suspend !== undefined) {
         const { run, failing } = suspend;
-        // The failing entries are printed again only when they changed (D3). A wait box has none.
-        // At a wait box, the two ways to end the wait (F-156 Decision A4).
+        // The failing entries are printed again only when they changed. A wait box has none.
+        // At a wait box, the two ways to end the wait.
         const why =
           failing.length > 0
             ? texts(failing)
@@ -392,11 +391,11 @@ export async function runFlow(
         if (report !== shown) info(report);
         shown = report;
         // Whether the item can go on now. The wake checks it after its watchers start, so an
-        // outcome, a commit or a signal before them is not lost (D3).
+        // outcome, a commit or a signal before them is not lost.
         const open = async () => {
           const stored = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
           if (stored.run !== run) return true;
-          // A closed item wakes the process, and the new invocation ends it (D-768).
+          // A closed item wakes the process, and the new invocation ends it.
           if (closedRefusal(ctx, item.id, item.type, stored.status) !== undefined) return true;
           try {
             return !('held' in (await wayNow(ctx, item, stored, invocation)));
@@ -412,10 +411,10 @@ export async function runFlow(
           info(`${item.id}: the run state changed to ${now}; this process ends`);
           return result;
         }
-        // A local commit brings nothing from origin, so the wake that it gives does not pull (F-227 L1).
+        // A local commit brings nothing from origin, so the wake that it gives does not pull.
         const pull = source !== 'reflog';
         if (pull) lastPull = Date.now();
-        // A new invocation (Decision A1): it commits nothing while the item is still held.
+        // A new invocation: it commits nothing while the item is still held.
         ({ result, suspend } = await invoke(ctx, item, flow, { ...invocation, resume: true, pull }));
       }
       return result;
@@ -438,11 +437,11 @@ export async function runFlow(
  *   `open` gives whether the item can go on now: its run state changed, or `wayOn` no longer
  *   finds it held. `since` is the time of the last pull, in ms since the epoch, which the recheck
  *   timer counts from. It gives the source of the wake; after `reflog` the new invocation does
- *   not pull, and after any other source, or none, it does (F-227 D3)
+ *   not pull, and after any other source, or none, it does
  */
 
 /**
- * `wayOn` of the item from its state `stored` and its newest state entry (F-152 D2, F-155 A2).
+ * `wayOn` of the item from its state `stored` and its newest state entry.
  * @param {EngineContext} ctx
  * @param {Item} item
  * @param {import('./run-state.js').State} stored
@@ -458,14 +457,14 @@ const wayNow = async (ctx, item, stored, { repoContexts, overrides, catalogue })
 /** @typedef {(record: Record<string, unknown>) => void} Emit */
 
 /**
- * Why the entry `name` must not start on the item (D-48, F-152 D6), or
+ * Why the entry `name` must not start on the item, or
  * undefined when it may. The caller holds the item lock, so the run state is
  * read as `lockedRunState` gives it; `gated before` counts as `gated`. Gates
  * are evaluated, never written: the start box's step gate with its entry
- * gates, as at an invocation's first node (`previous` is `null`, F-139
- * Decision A4), and the status gate of the status that the start box's
- * `success` arrow sets. The runner and `childStates` (`children.js`, F-184
- * D2) both call it, so "ready" is the check that an entry makes.
+ * gates, as at an invocation's first node (`previous` is `null`), and the
+ * status gate of the status that the start box's `success` arrow sets. The
+ * runner and `childStates` (`children.js`) both call it, so "ready" is the
+ * check that an entry makes.
  * @param {EngineContext} ctx
  * @param {Item} item
  * @param {Flow} flow
@@ -504,8 +503,8 @@ export async function entryRefusal(ctx, item, flow, name, stored, options) {
  * @param {{ by: string, entry?: string, resume: boolean, catalogue: Readonly<Record<string, Step>>,
  *   repoContexts: typeof itemRepoContexts, overrides: readonly import('./overrides.js').Override[],
  *   tty?: string|null, childProgram: string, emit: Emit, historyRun: string, pull: boolean }} invocation
- *   `historyRun` is the run that the command history's records name (F-225 D9); `pull` says
- *   whether the invocation pulls the backlog first (F-227 D3)
+ *   `historyRun` is the run that the command history's records name; `pull` says
+ *   whether the invocation pulls the backlog first
  * @returns {Promise<{ result: FlowResult | { held: FailingEntry[] } | { entries: string[] }, suspend?: Suspend }>}
  */
 async function invoke(
@@ -516,12 +515,12 @@ async function invoke(
 ) {
   const { id, type } = item;
   const host = hostname();
-  /** The `with` of `node` that its step gate and its step see (F-152 D4). */
+  /** The `with` of `node` that its step gate and its step see. */
   const argsOf = (/** @type {import('./flow-set.js').Node} */ node) => applyOverrides(node, overrides, catalogue);
   /**
    * `flowWrite` of this item's flow; then each log entry and usage entry of
    * the item that it wrote, as the file holds it, goes to `emit` with
-   * `item_id` (D-462).
+   * `item_id`.
    * @param {string} message
    * @param {string|null} box
    * @param {(w: Writer) => void | Promise<void>} fn
@@ -540,8 +539,8 @@ async function invoke(
   };
   /**
    * Stage the step's writes `staged` on `w`, and give the fields of the
-   * item's `state.json` that the runner does not own (`keptFields`, F-143
-   * D3): `counters`, `changes`, `bases`. The runner owns the status and the
+   * item's `state.json` that the runner does not own (`keptFields`):
+   * `counters`, `changes`, `bases`. The runner owns the status and the
    * run state, so a step's `w.state` of the item gives only the fields it
    * does not own, and replaces only the ones it gives; every other one is the
    * one the last commit left.
@@ -574,7 +573,7 @@ async function invoke(
   const setState = (w, status, run, extra = {}, staged = []) =>
     w.state(id, { status, run, ...extra, ...stageAll(w, staged) });
   /**
-   * The staged view of the step's writes `staged` (F-182 D1, D2): `ctx` whose
+   * The staged view of the step's writes `staged`: `ctx` whose
    * reads give the files as the box's commit will leave them. Its `state.json`
    * keeps the stored status, run state and `host`, which the runner owns.
    * @param {Array<(w: Writer) => void>} staged
@@ -595,13 +594,13 @@ async function invoke(
    */
   const current = (view = ctx, reached = status) => engineRecord(view, { ...readRecord(view, id), status: reached });
   /**
-   * The outcome that `bl outcome` logged for `box`, when it is the item's newest state entry (D-9).
+   * The outcome that `bl outcome` logged for `box`, when it is the item's newest state entry.
    * @param {string} box
    */
   const loggedFor = (box) => outcomeFor(lastState(readJsonl(ctx, item, LOG)), box);
   /**
    * `{ session }` when `state.json` keeps an agent session of `box`, else `{}`: an end before the
-   * box's step gives a result keeps it, so `bl resume` continues it (S-2136).
+   * box's step gives a result keeps it, so `bl resume` continues it.
    * @param {string} box
    */
   const sessionOf = (box) => {
@@ -609,7 +608,7 @@ async function invoke(
     return session?.box === box ? { session } : {};
   };
 
-  // The checks below decide on what other clones pushed (F-153 D3). The item lock is held, and
+  // The checks below decide on what other clones pushed. The item lock is held, and
   // the pull takes the backlog lock after it.
   if (pull) {
     const pulled = await pullBacklog(ctx.backlogDir);
@@ -621,7 +620,7 @@ async function invoke(
     }
   }
   if (resume) {
-    // No flow goes on on a closed item (D-768): a `bl force` that closed it ends a suspended process.
+    // No flow goes on on a closed item: a `bl force` that closed it ends a suspended process.
     // The check comes before the flow-change reset, so the process writes nothing.
     const closed = closedRefusal(ctx, id, type, /** @type {any} */ (readState(ctx, item)).status);
     if (closed !== undefined) throw new Error(closed);
@@ -635,14 +634,14 @@ async function invoke(
     info(`${id}: reset: ${reset.entry.note}`);
   }
   const stored = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
-  /** @type {string|undefined} the outcome a resumed start follows with no step (F-152 D2) */
+  /** @type {string|undefined} the outcome a resumed start follows with no step */
   let given;
   /** @type {string} */
   let start;
   if (resume) {
     const way = await wayNow(ctx, item, stored, { repoContexts, overrides, catalogue });
     if ('held' in way) {
-      // Still held: the process suspends at the stored run state, with no commit (F-152 D3).
+      // Still held: the process suspends at the stored run state, with no commit.
       const { kind, arg } = parseRun(stored.run);
       const node = flow.nodes[arg];
       const agents = kind === 'gated before' ? agentList(node, argsOf(node)) : undefined;
@@ -662,7 +661,7 @@ async function invoke(
     if (why !== undefined) throw new Error(`${id}: the entry ${name} is refused: ${why}`);
   }
   let { status } = stored;
-  // An entry on a waiting, gated or interrupted item drops that run state (D-48, history.md D-617).
+  // An entry on a waiting, gated or interrupted item drops that run state.
   const replaced = resume || stored.run === 'idle' ? {} : { replaced: stored.run };
   const flowStart = {
     at: now(),
@@ -678,9 +677,8 @@ async function invoke(
    * @type {((w: Writer) => void) | null}
    */
   let logStart = null;
-  // A resumed invocation at the box of a kept session keeps it, so the step continues it (F-141 D8),
-  // and keeps the step result of an applied agent result, so the step does not apply it again
-  // (F-142 Decision A3).
+  // A resumed invocation at the box of a kept session keeps it, so the step continues it,
+  // and keeps the step result of an applied agent result, so the step does not apply it again.
   const kept = {
     ...(resume && stored.session?.box === start ? { session: stored.session } : {}),
     ...(resume && stored.applied?.box === start ? { applied: stored.applied } : {}),
@@ -690,8 +688,8 @@ async function invoke(
   let keptResult = given === undefined && kept.applied !== undefined;
   if (given === undefined) {
     await flowCommit(resume ? `${id}: resumed at ${start}` : `${id}: ${entry} started`, start, (w) => {
-      // A `set_status` box of another item's flow changes this item's status without its item lock
-      // (S-2134). If it did so after the checks above read the state, the start would write back
+      // A `set_status` box of another item's flow changes this item's status without its item lock.
+      // If it did so after the checks above read the state, the start would write back
       // the status they read; under the backlog lock, it refuses instead.
       const latest = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
       if (latest.status !== stored.status || latest.run !== stored.run) {
@@ -721,7 +719,7 @@ async function invoke(
   const flowEnd = (ended, outcome, note) => ({ at: now(), event: 'flow_end', ended, outcome, status, commits, note });
   /**
    * The result of an invocation that ends `ended` before the step of its box
-   * runs, or after it ran and gave no outcome (S-2136): the outcome is the last
+   * runs, or after it ran and gave no outcome: the outcome is the last
    * step's that gave one, absent when no step gave one.
    * @param {string} ended
    * @returns {FlowResult}
@@ -745,7 +743,7 @@ async function invoke(
       id,
       type,
       box,
-      // The box the flow came from, which a notify text names (F-140 D9).
+      // The box the flow came from, which a notify text names.
       ...(previous === null ? {} : { from: previous }),
       record,
       repos,
@@ -758,9 +756,9 @@ async function invoke(
       bl: ctx.bl,
       childProgram,
       stage: (fn) => staged.push(/** @type {(w: Writer) => void} */ (fn)),
-      // Its own commit, so a crash after it leaves the id in the stored state (F-141 D8).
-      // `null`: the session did not launch, so no id stays to resume. The box's kept step result stays
-      // (F-142 Decision A3): a resumed session starts after a result commit.
+      // Its own commit, so a crash after it leaves the id in the stored state.
+      // `null`: the session did not launch, so no id stays to resume. The box's kept step result stays:
+      // a resumed session starts after a result commit.
       session: async ({ profile, id: session, ...chosen }) => {
         const { applied } = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
         await flowCommit(`${id}: ${box} session ${session ?? `of ${profile} did not launch`}`, box, (w) =>
@@ -771,7 +769,7 @@ async function invoke(
           }),
         );
       },
-      // Its own commit too, so the box's post-conditions read what it wrote (F-142 Decision A3).
+      // Its own commit too, so the box's post-conditions read what it wrote.
       commit: async (message, fn) => flowCommit(`${id}: ${box} ${message}`, box, fn),
       recordCommit: ({ repo, sha }) => commits.push({ repo, sha }),
       // The call that the gates make (gates.js), so assert and the gates evaluate in one place.
@@ -787,7 +785,7 @@ async function invoke(
     /** @type {number|undefined} when the box's step started, while the box has no `box_end` */
     let began;
     /**
-     * The box's `box_end` in the command history, once, when its step ran (F-225 D9, Decision A1).
+     * The box's `box_end` in the command history, once, when its step ran.
      * @param {string} outcome
      * @param {string|undefined} note
      */
@@ -798,8 +796,8 @@ async function invoke(
       historyRecord({ kind: 'box_end', run: historyRun, item: id, box, outcome, ms, ...(note && { note }) });
     };
     /**
-     * End the invocation `idle` with this box `next`, so a later `bl resume` runs it (D-29): an
-     * interactive step with no terminal, or a step that ended with no outcome (S-2136). The commit
+     * End the invocation `idle` with this box `next`, so a later `bl resume` runs it: an
+     * interactive step with no terminal, or a step that ended with no outcome. The commit
      * holds the step's staged writes and the agent session that `state.json` keeps for the box, so
      * the resume continues it. A box whose step ran ends with the outcome `none`.
      * @param {string} message  the commit subject after `<id>: <box> `
@@ -838,7 +836,7 @@ async function invoke(
       const repos = repoContexts({ ...ctx, id });
       const before = takeSnapshot(repos);
       step = stepContext(box, record, staged, repos, before);
-      // The staged view, built once, at the first read after the step (F-182 D2).
+      // The staged view, built once, at the first read after the step.
       /** @type {EngineContext|undefined} */
       let staging;
       const view = () => (staging ??= viewOf(staged));
@@ -861,7 +859,7 @@ async function invoke(
       /** @type {string|undefined} */
       let stepNote;
       if (given !== undefined) {
-        // A resumed start with an outcome: no step gate, no step, no post-conditions (F-152 D2).
+        // A resumed start with an outcome: no step gate, no step, no post-conditions.
         outcome = given;
         given = undefined;
       } else {
@@ -877,28 +875,28 @@ async function invoke(
         if (gated.length > 0) {
           const ended = `gated before: ${box}`;
           await flowCommit(`${id}: ${box} gated before`, box, (w) => {
-            // The box's kept session stays, so the resume after the gate continues it (S-2136).
+            // The box's kept session stays, so the resume after the gate continues it.
             setState(w, status, ended, sessionOf(box));
             w.log(id, flowEnd(ended, last, `the step gate of ${box} failed: ${texts(gated)}`));
           });
-          // A gated end suspends, so it sends no ended alert (F-140 Decision A3).
+          // A gated end suspends, so it sends no ended alert.
           await alertOrReport(id, 'gated', async () => gatedAlert(step, gated, box));
           return { result: endedBefore(ended), suspend: { run: ended, failing: gated, agents } };
         }
 
         const code = catalogue[/** @type {string} */ (node.step)];
         if (code.waits) {
-          // A wait box runs no step: the process suspends until an outcome entry for the box (D-32, F-152 D5).
+          // A wait box runs no step: the process suspends until an outcome entry for the box.
           const ended = `waiting: ${box}`;
           await flowCommit(`${id}: ${box} waiting`, box, (w) => {
             setState(w, status, ended);
-            // The note of a failure before the wait, such as a failed task item's (F-144 Decision A2).
+            // The note of a failure before the wait, such as a failed task item's.
             w.log(id, flowEnd(ended, last, lastNote));
           });
           return { result: endedBefore(ended), suspend: { run: ended, failing: [] } };
         }
         if (!again && code.interactive?.(withArgs) && !hasTerminal(tty)) {
-          // The step needs the operator, so it does not start (D-29): a later `bl resume` runs it.
+          // The step needs the operator, so it does not start: a later `bl resume` runs it.
           return /** @type {{ result: FlowResult }} */ (
             await endIdle('no terminal', `no terminal for the interactive step ${box}`)
           );
@@ -909,14 +907,14 @@ async function invoke(
         began = performance.now();
         const run = /** @type {NonNullable<Step['run']>} */ (code.run);
         const result = await inBox(inside, async () => await run(/** @type {StepContext} */ (step), withArgs));
-        // A step gives a bare outcome or { outcome, note } (F-140 Decision A2).
+        // A step gives a bare outcome or { outcome, note }.
         outcome = typeof result === 'string' ? result : result.outcome;
         const noted = typeof result === 'string' ? undefined : result.note;
-        // The note of a step with no outcome belongs only to the no-outcome end (S-2136).
+        // The note of a step with no outcome belongs only to the no-outcome end.
         stepNote = outcome === null ? undefined : noted;
         if (stepNote !== undefined) notes.push(stepNote);
-        // An outcome that `bl outcome` logged for the box while the step ran wins (D-9). A step with
-        // no outcome ends at its box (S-2136), unless `bl outcome` logs one before that end commits.
+        // An outcome that `bl outcome` logged for the box while the step ran wins. A step with
+        // no outcome ends at its box, unless `bl outcome` logs one before that end commits.
         let logged = loggedFor(box);
         if (logged === undefined && outcome === null) {
           const ended = await endIdle('no outcome', /** @type {string} */ (noted), staged, true);
@@ -926,11 +924,11 @@ async function invoke(
         if (logged !== undefined) {
           outcome = logged;
           // The commit of its arrow logs a flow_start after it, as a resume that follows a logged
-          // outcome does, so the outcome is no longer the newest state entry (D-612).
+          // outcome does, so the outcome is no longer the newest state entry.
           const resumed = { at: now(), event: 'flow_start', resume: true, status, by };
           logStart = (w) => w.log(id, resumed);
         } else if (outcome === 'success') {
-          // The step's snapshot: an agent step takes a new one after repo.pre-agent (F-143 Decision A4).
+          // The step's snapshot: an agent step takes a new one after repo.pre-agent.
           const reached = status;
           const failed = await checked(
             async (v) => await postConditions(v, current(v, reached), node, { repos, snapshot: step.snapshot }),
@@ -942,7 +940,7 @@ async function invoke(
         }
       }
       // The note is printed, and the box ends in the history, once the box's writes are committed: a
-      // failed write prints none, and a watch shows no result that the commit refused (F-225 D9).
+      // failed write prints none, and a watch shows no result that the commit refused.
       /** @param {string|undefined} note  the note of the box's commit */
       const committed = (note) => {
         if (stepNote !== undefined) info(`${box}: ${stepNote}`);
@@ -951,8 +949,8 @@ async function invoke(
       /**
        * The box's one commit: its `flow_start` first when it has no commit of its own (`logStart`).
        * When `checkStagedView` refuses the commit because another writer changed a file that the
-       * staged view staged, the box makes a new view and runs its condition checks again on it
-       * (F-182). That refusal comes before the store write writes a file. An `ECHANGED` from the
+       * staged view staged, the box makes a new view and runs its condition checks again on it.
+       * That refusal comes before the store write writes a file. An `ECHANGED` from the
        * store write itself comes after it wrote files that may now hold the box's texts with the
        * other change (`putBack`), so the box crashes and does not stage them again. If each check gives
        * the result it gave before, the box commits from the new view; else it crashes. A staged
@@ -989,7 +987,7 @@ async function invoke(
       };
 
       // Follow the outcome's arrow, and through each return node the arrow of
-      // the caller (D-43): a return node is never `active`.
+      // the caller: a return node is never `active`.
       let from = box;
       /** @type {{ ended: string, held?: { box: string, outcome: string }, gated?: FailingEntry[] } | null} */
       let end = null;
@@ -1044,7 +1042,7 @@ async function invoke(
       });
       committed(note);
       if (end !== null) {
-        // A status gate has no box (D-97); a stop is the normal end (F-140 Decision A3).
+        // A status gate has no box; a stop is the normal end.
         const { ended, gated } = end;
         const result = { ended, status, outcome };
         if (gated === undefined) {
@@ -1055,13 +1053,13 @@ async function invoke(
         return { result, suspend: { run: ended, failing: gated } };
       }
       // The arrow out of a return node is its caller's arrow, so the flow
-      // comes from the subflow box, outside the subflow (Decision A4).
+      // comes from the subflow box, outside the subflow.
       previous = previousOf(flow, from);
       last = outcome;
       lastNote = note ?? lastNote;
       box = next;
     } catch (error) {
-      // Every crash is made here once and sends one ended.crash alert (F-140 D10).
+      // Every crash is made here once and sends one ended.crash alert.
       const crash =
         error instanceof FlowCrash
           ? error

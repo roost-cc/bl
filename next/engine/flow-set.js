@@ -1,36 +1,33 @@
 /**
- * flow-set.js — the flow set: names, boxes, step gates and flattening (F-139 D4).
+ * flow-set.js — the flow set: names, boxes, step gates and flattening.
  *
  * `buildFlowSet(config, catalogue, backlogDir)` reads every file of the
- * `flows` kind as one set (flow-config.md, "Flow files", D-25), and gives one
- * flat graph per item type:
+ * `flows` kind as one set, and gives one flat graph per item type:
  *
- *   1. the names across the set (D-25, D-33, D-38, D-44) and the two settings;
- *   2. each defined step's code step and `with:` (D-33, D-34), the CEL that
- *      a step's `with` schema marks compiled (F-140 D5); then each entry
- *      option's `sets` and `steps`: `steps` only with `sets`, each name in
- *      `steps` a defined step whose code step's `with` schema has the
- *      property `sets`, one declaration of an option across the entries of
- *      one name (D-424, F-152 D4). The parser of the entry commands checks
- *      the rest (`entryArgFaults`, `commands/dispatch.js`);
+ *   1. the names across the set and the two settings;
+ *   2. each defined step's code step and `with:`, the CEL that a step's
+ *      `with` schema marks compiled; then each entry option's `sets` and
+ *      `steps`: `steps` only with `sets`, each name in `steps` a defined step
+ *      whose code step's `with` schema has the property `sets`, one
+ *      declaration of an option across the entries of one name. The parser
+ *      of the entry commands checks the rest (`entryArgFaults`,
+ *      `commands/dispatch.js`);
  *   3. what each box runs: a code step, a defined step or a subflow, by name,
- *      inline or under another name (D-36), with its step gate (D-38);
+ *      inline or under another name, with its step gate;
  *   4. where each arrow goes: a box of the same flow or subflow, `stop` in a
- *      flow, `return:` in a subflow (D-26, D-41);
- *   5. no subflow that calls itself (D-42);
+ *      flow, `return:` in a subflow;
+ *   5. no subflow that calls itself;
  *   6. each flow flattened: each subflow box becomes a copy of the subflow's
- *      boxes, node ids are box paths (D-37), a `return:` becomes a return node
- *      (D-43), and a subflow's step gate becomes an entry gate on its first
- *      node (Decision A4);
+ *      boxes, node ids are box paths, a `return:` becomes a return node, and a
+ *      subflow's step gate becomes an entry gate on its first node;
  *   7. each flat flow checked against its type's item definition, and each
- *      arrow's `from` derived (`derive.js`, D5; F-191 D2). A flow whose type
- *      has no item definition is a fault, and so is a section that the flow
- *      names and the definition does not define: a step's `with.section`, a
- *      `sections["X"]` or a `signed("X", …)` in a gate or a condition
- *      (items.md, "Sections named in configuration").
+ *      arrow's `from` derived (`derive.js`). A flow whose type has no item
+ *      definition is a fault, and so is a section that the flow names and the
+ *      definition does not define: a step's `with.section`, a
+ *      `sections["X"]` or a `signed("X", …)` in a gate or a condition.
  *
  * Beside the flat flows, the flow set gives the levels of step 3: each flow and
- * subflow with its boxes as configured, which `bl flow` reads (F-171 D3).
+ * subflow with its boxes as configured, which `bl flow` reads.
  *
  * Each fault names the file and the JSON pointer, as the load's faults do, and
  * `buildFlowSet` throws `ConfigurationFaults` with every fault. An arrow whose
@@ -53,19 +50,19 @@ import { run_children } from './run-children.js';
 import { set_status } from './set-status.js';
 
 /**
- * The step catalogue that `bl-next` passes to `buildFlowSet` (D2): the
+ * The step catalogue that `bl-next` passes to `buildFlowSet`: the
  * catalogue of `steps/index.js` with `run_children`, which lives in `engine/`
- * because it reads the runner's entry check (F-184 D3), and `set_status`, which
- * evaluates status gates (S-2134). The shop's steps are added to it (F-140 D6).
+ * because it reads the runner's entry check, and `set_status`, which
+ * evaluates status gates. The shop's steps are added to it.
  * @type {Readonly<Record<string, import('../steps/index.js').Step>>}
  */
 export const STEPS = Object.freeze({ ...CODE_STEPS, run_children, set_status });
 
 /**
  * The engine also hands on the start checks of the plugin commands, of
- * the stages and of the notifications that `startFaults` adds (F-140 D3, D9), and the start
- * check of the rank graph that `start.js` runs on the flow set (F-140 D8), and the backlog stage runner
- * that the ops `backlog_plugin` and `sync` call (F-153 D4). The layer rule lets `commands/`
+ * the stages and of the notifications that `startFaults` adds, and the start
+ * check of the rank graph that `start.js` runs on the flow set, and the backlog stage runner
+ * that the ops `backlog_plugin` and `sync` call. The layer rule lets `commands/`
  * import `engine/` but not `steps/`.
  */
 export { checkAgentBoxes } from '../steps/agent.js';
@@ -86,17 +83,17 @@ const FLOWS_KIND = /** @type {import('../config/kinds.js').Kind} */ (KINDS.find(
 
 export { STOP };
 
-/** The outcomes a box has arrows for (D-26): the ones the schema lets `return:` name. */
+/** The outcomes a box has arrows for: the ones the schema lets `return:` name. */
 export const OUTCOMES = /** @type {readonly ('success'|'failure')[]} */ (
   /** @type {any} */ (FLOWS_KIND.schema).$defs.Arrow.properties.return.enum
 );
 
-/** The flow set's settings: each is set in exactly one file (D4 step 1). */
+/** The flow set's settings: each is set in exactly one file (`buildFlowSet`, step 1). */
 const SETTINGS = Object.freeze(['max_box_visits', 'gate_recheck_minutes']);
 
 /**
  * @typedef {string | { condition: string, class: string }} GateEntry  as the
- *   configuration writes it (core.md, "Conditions are CEL")
+ *   configuration writes it
  */
 
 /**
@@ -107,27 +104,27 @@ const SETTINGS = Object.freeze(['max_box_visits', 'gate_recheck_minutes']);
 
 /**
  * @typedef {object} Arrow  one arrow of the flat graph
- * @property {string} [status]  the status the arrow sets (D-18)
+ * @property {string} [status]  the status the arrow sets
  * @property {string} next  a node id, or `stop`
  * @property {Source} source  the arrow as the configuration writes it
  * @property {readonly string[]} from  the statuses the item can hold when it
- *   follows the arrow (D-45), written by `deriveStatuses`
+ *   follows the arrow, written by `deriveStatuses`
  */
 
 /**
- * @typedef {object} Node  one node of the flat graph (D4 step 6)
+ * @typedef {object} Node  one node of the flat graph (`buildFlowSet`, step 6)
  * @property {'step'|'return'} kind  a node that runs a code step, or a return
- *   node that does no work and ends with its one outcome (D-43)
+ *   node that does no work and ends with its one outcome
  * @property {string|null} step  the code step's name; `null` for a return node
  * @property {string|null} defined  the defined step the node runs, which an
- *   option's `steps` names (D-424); `null` for a code step or a return node
+ *   option's `steps` names; `null` for a code step or a return node
  * @property {unknown} with  the step's `with:` arguments, or `null`
- * @property {readonly string[]} after  the post-conditions (D-35)
+ * @property {readonly string[]} after  the post-conditions
  * @property {readonly GateEntry[]} gate  the step gate: the defined step's
- *   `step_gates` entries, then the code step's (D-38)
+ *   `step_gates` entries, then the code step's
  * @property {readonly { subflow: string, gate: readonly GateEntry[] }[]} entryGates
  *   the gates of each subflow whose first node this is, outermost first, each
- *   with the box path of its subflow box (Decision A4)
+ *   with the box path of its subflow box
  * @property {readonly string[]} outcomes  the outcomes the node can end with:
  *   its step's, or a return node's one
  * @property {Partial<Record<'success'|'failure', Arrow|null>>} arrows  outcome →
@@ -138,7 +135,7 @@ const SETTINGS = Object.freeze(['max_box_visits', 'gate_recheck_minutes']);
 
 /**
  * @typedef {object} Flow  one item type's flat flow; its type's item
- *   definition gives the statuses, `initial` and the properties (F-191 D2)
+ *   definition gives the statuses, `initial` and the properties
  * @property {Record<string, { gate?: GateEntry[] }>} statuses  status name →
  *   its status gate, for the statuses that have one
  * @property {Record<string, { from: string[], start: string, run_states?: string[], args?: object }>} entries
@@ -147,7 +144,7 @@ const SETTINGS = Object.freeze(['max_box_visits', 'gate_recheck_minutes']);
  * @property {Record<string, Node>} nodes  node id (the box path) → node
  * @property {Source} source  the flow
  * @property {readonly Condition[]} conditions  each CEL condition of the flow, parsed: the
- *   start checks that read literals in them use it (sections, D-112's categories)
+ *   start checks that read literals in them use it (sections, the review schema's categories)
  */
 
 /**
@@ -163,9 +160,9 @@ const SETTINGS = Object.freeze(['max_box_visits', 'gate_recheck_minutes']);
  * @property {Record<string, Flow>} flows  item type → its flat flow
  * @property {{ flows: Record<string, Level>, subflows: Record<string, Level> }} levels
  *   item type → its flow's level, and subflow name → its level, as step 3 resolves
- *   them, in configuration order; `bl flow` reads them (F-171 D3)
- * @property {number} maxBoxVisits  the most starts of one box in one invocation (D-115)
- * @property {number} gateRecheckMinutes  how often a suspended process checks its gate (D-21)
+ *   them, in configuration order; `bl flow` reads them
+ * @property {number} maxBoxVisits  the most starts of one box in one invocation
+ * @property {number} gateRecheckMinutes  how often a suspended process checks its gate
  */
 
 /**
@@ -186,7 +183,7 @@ const SETTINGS = Object.freeze(['max_box_visits', 'gate_recheck_minutes']);
  * @typedef {{ kind: 'step', step: string, defined?: string, with: unknown, after: readonly string[],
  *   gate: readonly GateEntry[] }
  *   | { kind: 'subflow', subflow: string, gate: readonly GateEntry[] } | { kind: 'none' }} Run
- *   what a box runs, with its step gate: a subflow's `step_gates` entries (D-38); `none` for a box
+ *   what a box runs, with its step gate: a subflow's `step_gates` entries; `none` for a box
  *   that resolves to nothing (a fault)
  */
 
@@ -220,7 +217,7 @@ const pathOf = (prefix, name) => (prefix === '' ? name : `${prefix}/${name}`);
 /**
  * The flow set of `config`, flattened per item type.
  * @param {Configuration} config  the loaded configuration
- * @param {Readonly<Record<string, Step>>} catalogue  code step name → step (D2)
+ * @param {Readonly<Record<string, Step>>} catalogue  code step name → step
  * @param {string} backlogDir  the backlog's root, which the faults' files are named from
  * @returns {FlowSet}
  * @throws {ConfigurationFaults} with every fault of the set
@@ -240,7 +237,7 @@ export function buildFlowSet(config, catalogue, backlogDir) {
   }));
 
   // ---- 1. names across the set ----
-  /** Each section's names: name → its first definition; a second one is a fault (D-25, D-38). */
+  /** Each section's names: name → its first definition; a second one is a fault. */
   const section = (key, what) => {
     /** @type {Map<string, Definition>} */
     const found = new Map();
@@ -267,7 +264,7 @@ export function buildFlowSet(config, catalogue, backlogDir) {
       ...(defined.has(name) ? ['a defined step'] : []),
       ...(subflows.has(name) ? ['a subflow'] : []),
     ];
-    // One fault per name, at the subflow when there is one, then the defined step (D-33).
+    // One fault per name, at the subflow when there is one, then the defined step.
     const def = /** @type {Definition} */ (subflows.get(name) ?? defined.get(name) ?? flows.get(name));
     if (kinds.length > 1)
       fault(def.file, def.path, 'name', `'${name}' names ${kinds.join(' and ')}: a name names one of them`);
@@ -278,7 +275,7 @@ export function buildFlowSet(config, catalogue, backlogDir) {
     }
   }
 
-  /** `stop` as the name of a definition at `path` in `file` (D-26). */
+  /** `stop` as the name of a definition at `path` in `file`. */
   const notStop = (file, path, name) => {
     if (name === STOP) fault(file, path, 'name', `'${STOP}' is reserved: an arrow to it ends the flow invocation`);
   };
@@ -315,9 +312,9 @@ export function buildFlowSet(config, catalogue, backlogDir) {
   const env = celEnvironment(config.celInputs);
   /**
    * The faults of a `with:` at `path` by the schema of the code step `name`,
-   * with each string that the schema marks `cel` compiled to its marked type
-   * (F-140 D5). An omitted `with:` is checked as `null`, the value the runner
-   * passes the step.
+   * with each string that the schema marks `cel` compiled to its marked type.
+   * An omitted `with:` is checked as `null`, the value the runner passes the
+   * step.
    */
   const checkWith = (file, path, name, value) => {
     if (!isCode(name)) return;
@@ -342,7 +339,7 @@ export function buildFlowSet(config, catalogue, backlogDir) {
     checkWith(def.file, def.path, def.value.use, def.value.with);
   }
 
-  // ---- 2b. the options of the entries (D-424, F-152 D4) ----
+  // ---- 2b. the options of the entries ----
   /** @type {Map<string, { file: File, value: unknown }>} `<entry name>\0<option>` → its first declaration */
   const options = new Map();
   for (const [, def] of flows) {
@@ -370,7 +367,7 @@ export function buildFlowSet(config, catalogue, backlogDir) {
 
   // ---- 3. and 4. boxes and their arrows ----
   /**
-   * What the name `name` runs, as a box with no `use:` runs it (D-36), or
+   * What the name `name` runs, as a box with no `use:` runs it, or
    * `undefined` when it names nothing.
    * @returns {Run|undefined}
    */
@@ -386,7 +383,7 @@ export function buildFlowSet(config, catalogue, backlogDir) {
   };
 
   /**
-   * What the box `name` runs (D-36), its faults added.
+   * What the box `name` runs, its faults added.
    * @returns {Run}
    */
   const runOf = (file, path, name, box) => {
@@ -434,7 +431,7 @@ export function buildFlowSet(config, catalogue, backlogDir) {
   /**
    * One arrow as its flow or subflow names it, or `null` when its target is a
    * fault: a box the level does not have, `stop` in a subflow, `return:` in a
-   * flow (D-26, D-41).
+   * flow.
    * @returns {LocalArrow|null}
    */
   const arrowOf = (file, path, level, raw, boxes) => {
@@ -546,7 +543,7 @@ export function buildFlowSet(config, catalogue, backlogDir) {
    * @param {Record<string, Node>} nodes
    */
   const flatten = (level, prefix, caller, firstGates, stack, nodes) => {
-    /** The flat arrow of one local arrow (D-43). */
+    /** The flat arrow of one local arrow. */
     const flat = (/** @type {LocalArrow|null} */ arrow) => {
       if (arrow === null) return null;
       const status = arrow.status === undefined ? {} : { status: arrow.status };
@@ -560,7 +557,8 @@ export function buildFlowSet(config, catalogue, backlogDir) {
       const outcome = arrow.return;
       const out = caller[outcome];
       if (out === undefined) {
-        // Cases 5 and 6: the arrow counts as missing, and is refused here, at the arrow (D-43).
+        // The caller has no arrow for the outcome, whether or not this arrow sets a status: the
+        // arrow counts as missing, and is refused here, at the arrow.
         const sets = arrow.status === undefined ? '' : ' sets a status, but';
         faults.push({
           ...arrow.source,
@@ -661,9 +659,8 @@ export function buildFlowSet(config, catalogue, backlogDir) {
   };
   /**
    * The faults of the sections that the flat flow of `type` names and its item definition does
-   * not define (items.md, "Sections named in configuration"): a step node's `with.section`, and
-   * each section literal of its conditions (`sectionLiterals`). A fault is at the box or at the
-   * status gate, once per section and place.
+   * not define: a step node's `with.section`, and each section literal of its conditions
+   * (`sectionLiterals`). A fault is at the box or at the status gate, once per section and place.
    * @param {string} type
    * @param {Flow} flow
    * @returns {Fault[]}
@@ -721,13 +718,13 @@ export function buildFlowSet(config, catalogue, backlogDir) {
   };
 }
 
-/** The code step that runs a task list (F-144 D3): the section its `with.section` names is one. */
+/** The code step that runs a task list: the section its `with.section` names is one. */
 const RUN_TASK_LIST = 'run_task_list';
 
 /**
- * Each item type's task-list sections (F-144 Decision A1): the `with.section` of every node of
- * its flow whose step is `run_task_list`, each name once, in node order. A type with no such node
- * is not a key. The store write checks the shape of these sections (`checkItem`, D2).
+ * Each item type's task-list sections: the `with.section` of every node of its flow whose step
+ * is `run_task_list`, each name once, in node order. A type with no such node is not a key. The
+ * store write checks the shape of these sections (`checkItem`).
  * @param {FlowSet} flowSet
  * @returns {Record<string, string[]>}
  */

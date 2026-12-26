@@ -1,16 +1,15 @@
 /**
- * run-state.js — reading an item's run state, and the flow-change reset
- * (F-139 D6).
+ * run-state.js — reading an item's run state, and the flow-change reset.
  *
  *   - `readRunState(ctx, id, state)` gives the run state as `bl` reads it: a
  *     stored `active: <box>` of this host whose item lock no process holds is
- *     `interrupted: <box>` (D-3, D-50). The lock is local, so an `active` of
- *     another host reads as stored (D-4).
+ *     `interrupted: <box>`. The lock is local, so an `active` of another host
+ *     reads as stored.
  *   - `checkAgainstFlow(ctx, type, state)` finds what the stored state names
  *     that the type's statuses (`statusesOf`) or its current flow no longer
- *     have, and gives the reset state and its `reset` log entry (D-46,
- *     Decision A3). It writes nothing: the runner writes the reset, under the
- *     item lock, before an invocation starts.
+ *     have, and gives the reset state and its `reset` log entry. It writes
+ *     nothing: the runner writes the reset, under the item lock, before an
+ *     invocation starts.
  */
 
 import { hostname } from 'os';
@@ -27,22 +26,22 @@ import { statusesOf } from '../store/items.js';
  * @property {string} run  `idle`, `active: <box>`, `waiting: <box>`, `gated: <to status>` or `gated before: <box>`
  * @property {Record<string, { value?: number, threshold?: number }>} [counters]
  * @property {Record<string, Record<string, unknown>>} [changes]  repo name → its change on the forge
- * @property {Record<string, string>} [bases]  repo name → the base branch that `prepare` recorded (F-143 D3)
- * @property {Record<string, string>} [joined]  repo name → the base tip that `join` merged in (F-183 Decision A2)
- * @property {Record<string, string>} [merged]  repo name → the merge commit that `merge` pushed (F-183 Decision A2)
+ * @property {Record<string, string>} [bases]  repo name → the base branch that `prepare` recorded
+ * @property {Record<string, string>} [joined]  repo name → the base tip that `join` merged in
+ * @property {Record<string, string>} [merged]  repo name → the merge commit that `merge` pushed
  * @property {string} [host]  with `active` only: the host that runs the box
  * @property {string} [next]  with `idle` only: the box where the next invocation starts
  * @property {{ box: string, outcome: string }} [held]  with `gated` only: the arrow that holds the transition
  * @property {{ box: string, profile: string, id: string, chosen?: true }} [session]  with `active`, `waiting`,
- *   `gated before` or `idle` only: the agent session of the box that runs (F-141 D8), of the session at the
- *   wait box (F-156 D3), or of the box of `gated before` or `next`, kept so that `bl resume` continues it
- *   (S-2136); `chosen` when an `--agent` override chose its profile (S-2136 Decision 5)
+ *   `gated before` or `idle` only: the agent session of the box that runs, of the session at the wait box,
+ *   or of the box of `gated before` or `next`, kept so that `bl resume` continues it; `chosen` when an
+ *   `--agent` override chose its profile
  * @property {{ box: string, outcome: 'success'|'failure', note?: string }} [applied]  with `active` only: the
- *   step result of the box's agent result, whose effects are committed (F-142 Decision A3)
+ *   step result of the box's agent result, whose effects are committed
  */
 
 /**
- * The fields of `state.json` that the runner owns (F-143 D3): `status`, `run`,
+ * The fields of `state.json` that the runner owns: `status`, `run`,
  * and each field that goes only with a run state, which the state schema's
  * `dependentSchemas` lists (`host`, `next`, `held`, `session`, `applied`).
  */
@@ -50,7 +49,7 @@ const RUNNER_FIELDS = new Set(['status', 'run', ...Object.keys(STATE_SCHEMA.depe
 
 /**
  * The fields of a `state.json` value that the runner does not own
- * (`RUNNER_FIELDS`), such as `counters`, `changes` and `bases` (F-143 D3):
+ * (`RUNNER_FIELDS`), such as `counters`, `changes` and `bases`:
  * the runner keeps them from the last commit, and a step's staged state
  * replaces only the ones it gives.
  * @param {Partial<State>} state
@@ -60,7 +59,7 @@ export const keptFields = (state) =>
   Object.fromEntries(Object.entries(state).filter(([field]) => !RUNNER_FIELDS.has(field)));
 
 /**
- * @typedef {object} Reset  a flow-change reset (D-46)
+ * @typedef {object} Reset  a flow-change reset
  * @property {State} state  the state after the reset
  * @property {{ event: 'reset', run: string, status: string, from_status?: string, note: string }} entry
  *   the `reset` log entry without its `at`
@@ -78,14 +77,14 @@ export function parseRun(run) {
 
 /**
  * The kinds of a held run state (`parseRun`): a suspended run, whose unit a live process holds
- * only while it holds the item lock (D-500). `bl next` skips such a unit, and `bl watch` gives a
- * `held` record for it (F-225 Decision A8).
+ * only while it holds the item lock. `bl next` skips such a unit, and `bl watch` gives a `held`
+ * record for it.
  */
 export const HELD_KINDS = new Set(['waiting', 'gated', 'gated before']);
 
 /**
- * The run state of the item `id` as `bl` reads it (D-3, D-4, D-50): the
- * stored run state, except that a stored `active: <box>` of this host whose
+ * The run state of the item `id` as `bl` reads it: the stored run state,
+ * except that a stored `active: <box>` of this host whose
  * item lock no process holds reads `interrupted: <box>`. An `active` whose
  * `host` is another host reads as stored: only `bl` on that host can tell a
  * live invocation from a crashed one, so the caller names `state.host`. An
@@ -104,9 +103,8 @@ export function readRunState(ctx, id, state) {
 /**
  * The run state of an item whose item lock the caller holds, as `bl` reads
  * it: no other process runs a stored `active: <box>` of this host, so it
- * reads `interrupted: <box>` (D-50). An `active` of another host reads as
- * stored (D-4). The runner reads it for an entry's checks (F-152 D6), and
- * `wayOn` for a resume (F-152 D2).
+ * reads `interrupted: <box>`. An `active` of another host reads as stored.
+ * The runner reads it for an entry's checks, and `wayOn` for a resume.
  * @param {State} state  the item's stored state
  * @returns {string}
  */
@@ -116,7 +114,7 @@ export function lockedRunState(state) {
 }
 
 /**
- * The flow-change reset of an item of the type `type` (D-46), or `null` when
+ * The flow-change reset of an item of the type `type`, or `null` when
  * everything its stored state names exists: the status and the `to` status
  * of `gated` among the type's statuses (`statusesOf`); in the type's flat
  * flow, the node of `active`, `waiting` or `gated before`, the arrow that

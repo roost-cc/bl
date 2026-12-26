@@ -1,49 +1,49 @@
 /**
  * conditions.js — the record that conditions read, and the CEL environment
- * bound for one item (F-139 D7, Decision A5).
+ * bound for one item.
  *
- *   - `engineRecord(ctx, record)` adds to F-148's record (`store/record.js`)
+ *   - `engineRecord(ctx, record)` adds to the store's record (`store/record.js`)
  *     the two fields that need the item definition or the item lock:
  *     `closed`, true when the status is in the type's `closed` list
- *     (`statusesOf`, D-767), and `run` as `readRunState` reads it, so a
- *     crashed item reads `interrupted: <box>` (D-50). Every record that a
- *     condition reads comes through it, so the rule is in one place.
+ *     (`statusesOf`), and `run` as `readRunState` reads it, so a crashed item
+ *     reads `interrupted: <box>`. Every record that a condition reads comes
+ *     through it, so the rule is in one place.
  *   - `statusHas(ctx, record, property)` is the one reader of a status
- *     property (D-64; F-174 D4): `closed` as `engineRecord` reads it, any
- *     other property by the item definition's `properties` (D-769).
+ *     property: `closed` as `engineRecord` reads it, any other property by the
+ *     item definition's `properties`.
  *   - `bindConditions(ctx, id)` evaluates CEL for the item `id`: `item(id)`
  *     and `children(type)` give records through `engineRecord`, the item
  *     whose flow runs as its current record (`itemRecord`), and
- *     `has_terminal()` is true when the process can open `/dev/tty` (D-30).
+ *     `has_terminal()` is true when the process can open `/dev/tty`.
  *     `worktree_clean()` is true when no repo context has an uncommitted
  *     change, and `worktree_unchanged()` when no repo changed since the
- *     snapshot before the step (`steps/worktrees.js`, F-141 D6); with no
- *     snapshot, as in a gate, `worktree_unchanged()` throws.
+ *     snapshot before the step (`steps/worktrees.js`); with no snapshot, as in
+ *     a gate, `worktree_unchanged()` throws.
  *     `conflict_free()` is true when no repo context has a merge in progress,
  *     an unmerged entry or a conflict marker added since the base tip that
- *     `join` recorded in the item's `state.json` (`joined`, F-183); a repo
- *     with no `joined` entry throws.
+ *     `join` recorded in the item's `state.json` (`joined`); a repo with no
+ *     `joined` entry throws.
  *     `has_capacity()` is true when an entry of the box's `agents` has
- *     capacity (`firstWithCapacity`, F-141 D7); outside an agent box it throws.
+ *     capacity (`firstWithCapacity`); outside an agent box it throws.
  *     `signed(section, principal)` takes the pair's newest `signature` entry
- *     of the item's log (`newestSignatures`, F-155 D6): with none, or one that
- *     is not current for the document's text now (`currentText`, D-16), it is
- *     false and runs no `ssh-keygen`. Otherwise it throws when the backlog has
- *     no `config/allowed_signers` (Decision A4, D-496), and else is the result
- *     of `ssh-keygen -Y verify` (`verify`), which reads that file anew, while
- *     the entry is still the pair's newest and current when `verify` returns.
+ *     of the item's log (`newestSignatures`): with none, or one that is not
+ *     current for the document's text now (`currentText`), it is false and
+ *     runs no `ssh-keygen`. Otherwise it throws when the backlog has no
+ *     `config/allowed_signers`, and else is the result of `ssh-keygen -Y
+ *     verify` (`verify`), which reads that file anew, while the entry is still
+ *     the pair's newest and current when `verify` returns.
  *     A shop predicate runs its top-level plugin with `runPredicate`, in the
  *     backlog root, with the item's command view plus `args`: `0`, `1`, … to
- *     the call's arguments as plain JSON (`fromCelValue`; F-140 D7, Decision
- *     A6). `item_valid()` is true when `bl-validate`'s pass over the item
- *     finds nothing (`itemFindings`), and `graph_valid()` when its pass over
- *     the graphs finds nothing (`graphFindings`; F-145). A function that no
- *     feature binds yet throws `not bound: <name>` (`UNBOUND`).
+ *     the call's arguments as plain JSON (`fromCelValue`). `item_valid()` is
+ *     true when `bl-validate`'s pass over the item finds nothing
+ *     (`itemFindings`), and `graph_valid()` when its pass over the graphs
+ *     finds nothing (`graphFindings`). A function that nothing binds yet
+ *     throws `not bound: <name>` (`UNBOUND`).
  *
- * An evaluation that throws is an error whose message names the expression
- * (D-496): an absent key or an unbound function never counts as false.
+ * An evaluation that throws is an error whose message names the expression:
+ * an absent key or an unbound function never counts as false.
  * `evaluate` gives a promise, because an adapter's capacity call is
- * asynchronous (F-141 D7).
+ * asynchronous.
  */
 
 import { closeSync, openSync } from 'fs';
@@ -74,8 +74,8 @@ import { readRunState } from './run-state.js';
  */
 
 /**
- * Whether the record's status is in its type's `closed` list (`statusesOf`;
- * D-767): the record's `closed`, for a type with a flow and for one without.
+ * Whether the record's status is in its type's `closed` list (`statusesOf`):
+ * the record's `closed`, for a type with a flow and for one without.
  * @param {import('../store/items.js').StoreContext} ctx
  * @param {{ type: string, status: string }} record
  * @returns {boolean}
@@ -83,7 +83,7 @@ import { readRunState } from './run-state.js';
 const isClosed = (ctx, { type, status }) => statusesOf(ctx, type).closed.includes(status);
 
 /**
- * Whether the item is closed, from its `state.json` alone (S-2108): the `closed` of its engine
+ * Whether the item is closed, from its `state.json` alone: the `closed` of its engine
  * record (`engineRecord`), for a caller that filters items before it builds their records.
  * @param {import('../store/items.js').StoreContext} ctx
  * @param {import('../store/items.js').Item} item
@@ -92,7 +92,7 @@ const isClosed = (ctx, { type, status }) => statusesOf(ctx, type).closed.include
 export const itemClosed = (ctx, item) => isClosed(ctx, { type: item.type, status: itemState(ctx, item).status });
 
 /**
- * Why no flow runs on the item `id` (D-768; F-191 D4): the one message of `bl resume`, `bl outcome`
+ * Why no flow runs on the item `id`: the one message of `bl resume`, `bl outcome`
  * and a resumed invocation for a closed item, or undefined when its status is open. An entry needs
  * no such check: the load keeps closed statuses out of every `from`.
  * @param {import('../store/items.js').StoreContext} ctx
@@ -107,8 +107,8 @@ export function closedRefusal(ctx, id, type, status) {
 }
 
 /**
- * F-148's record of an item with `closed` and the run state as `bl` reads it
- * (Decision A5).
+ * The store's record of an item with `closed` and the run state as `bl` reads
+ * it.
  * @param {import('../store/items.js').StoreContext} ctx
  * @param {ItemRecord} record  a record of `recordReader`
  * @returns {ItemRecord}
@@ -126,14 +126,14 @@ export function engineRecord(ctx, record) {
 }
 
 /**
- * Whether the record's status has the status property `property` (D-64; F-174 D4): the one reader
- * of a status property. `closed` is true when the status is in the type's `closed` list, as
- * `engineRecord` reads it (D-767). Any other property is the item definition's
- * `properties[property]` (D-769) over the record, true only for the value `true`, for a type with
- * a flow and for one without. A property that the definition leaves out matches no status. The
- * expression reads the record through `engineRecord`, so `closed` is read from the given status,
- * and `item(item_id)` reads that record too. A shop predicate's command view is the item's
- * `state.json` (D-95) with only `{{status}}` replaced by the given status. `run` and `counters`
+ * Whether the record's status has the status property `property`: the one reader of a status
+ * property. `closed` is true when the status is in the type's `closed` list, as `engineRecord`
+ * reads it. Any other property is the item definition's `properties[property]` over the record,
+ * true only for the value `true`, for a type with a flow and for one without. A property that the
+ * definition leaves out matches no status. The expression reads the record through
+ * `engineRecord`, so `closed` is read from the given status, and `item(item_id)` reads that record
+ * too. A shop predicate's command view is the item's `state.json` with only `{{status}}` replaced
+ * by the given status. `run` and `counters`
  * stay current, as do the record's fields with no logged history (`attributes`, …). An evaluation
  * that throws is an error that names the item and the expression.
  * @param {EngineContext} ctx
@@ -154,7 +154,7 @@ export async function statusHas(ctx, record, property) {
       )) === true
     );
   } catch (error) {
-    // The caller reads a property over many items: the error names the item (D-496).
+    // The caller reads a property over many items: the error names the item.
     throw new Error(`${record.item_id}: ${/** @type {Error} */ (error).message}`, { cause: error });
   }
 }
@@ -164,7 +164,7 @@ export async function statusHas(ctx, record, property) {
  * `other` is the item of `current`, so that every lookup of the item whose
  * flow runs sees the status the invocation reached; otherwise
  * `engineRecord` of its record in `ctx`: the committed one, or in a box's
- * post-conditions and status gates the staged view (`stagedView`, F-182).
+ * post-conditions and status gates the staged view (`stagedView`).
  * @param {EngineContext} ctx
  * @param {string} other  an item id
  * @param {ItemRecord} [current]  the record of the item whose flow runs
@@ -176,10 +176,10 @@ export function itemRecord(ctx, other, current) {
 }
 
 /**
- * Whether the process has a terminal: it can open `tty` for reading (D-30).
- * `has_terminal()` and the runner's check of an interactive step call it
- * (F-141 D9). `null` is no terminal: a `bl-child` process has none, because
- * the children of a parent share the operator's terminal (F-184 D1).
+ * Whether the process has a terminal: it can open `tty` for reading.
+ * `has_terminal()` and the runner's check of an interactive step call it.
+ * `null` is no terminal: a `bl-child` process has none, because the children
+ * of a parent share the operator's terminal.
  * @param {string|null} [tty]  the terminal, `/dev/tty`; `null` for none; a test seam
  */
 export function hasTerminal(tty = '/dev/tty') {
@@ -193,8 +193,8 @@ export function hasTerminal(tty = '/dev/tty') {
 }
 
 /**
- * The CEL environment of the item `id` (D7), from `bindCel` with the
- * handlers of this feature over `UNBOUND`. Each call of `evaluate` reads the
+ * The CEL environment of the item `id`, from `bindCel` with the handlers of
+ * this module over `UNBOUND`. Each call of `evaluate` reads the
  * records it needs anew.
  * @param {EngineContext} ctx
  * @param {string} id  the item's id in its printed form
@@ -206,8 +206,8 @@ export function hasTerminal(tty = '/dev/tty') {
  *   which `statusHas` gives;
  *   `repos`: the repo contexts that `worktree_clean()` and `conflict_free()` read; `snapshot`:
  *   the snapshot of `repos` before the step, which `worktree_unchanged()` compares with, given only to
- *   post-conditions (F-141 D6); `agents`: the `agents` list of the box, which
- *   `has_capacity()` reads (F-141 D7)
+ *   post-conditions; `agents`: the `agents` list of the box, which
+ *   `has_capacity()` reads
  * @returns {{ evaluate: (expr: string, record: ItemRecord) => Promise<unknown> }}
  */
 export function bindConditions(ctx, id, { tty, current, asOf, repos = [], snapshot, agents } = {}) {
