@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "An item definition, config/items/<type>.yaml",
-  "description": "One item type's definition (items.md, \"What a section definition holds\", \"Item attributes\", \"Statuses of an item type\"; F-137 D1 and D9). `additionalProperties` is false at each level, so a typo is a fault. `parents` and `child_limits` configure the containment graph (graphs.md, \"Containment\", D-603; F-148 D1). `initial`, `statuses` and `properties` describe the statuses of every item of the type, with or without a flow (D-767 to D-769; F-191 D1); the checks across them are `itemStatusFaults` (`config/item-statuses.js`). The `cel` keyword marks each property, so the load compiles it. The loader adds no defaults (tenet 6).",
+  "description": "One item type's definition: its sections, attributes and statuses. `additionalProperties` is false at each level, so a typo is a fault. `parents` and `child_limits` configure the containment graph. `initial`, `statuses` and `properties` describe the statuses of every item of the type, with or without a flow; the checks across them are `itemStatusFaults` (`config/item-statuses.js`). The `cel` keyword marks each property, so the load compiles it. The loader adds no defaults.",
   "type": "object",
   "additionalProperties": false,
   "required": ["dir", "initial", "statuses"],
@@ -12,11 +12,11 @@
     },
     "initial": {
       "type": "string",
-      "description": "The status of a new item: one of the `open` statuses (D-767)."
+      "description": "The status of a new item: one of the `open` statuses."
     },
     "statuses": {
       "type": "object",
-      "description": "Every status an item of the type can hold, each in exactly one list (D-767). `bl` reads `closed` from the `closed` list (D-768).",
+      "description": "Every status an item of the type can hold, each in exactly one list. `bl` reads `closed` from the `closed` list.",
       "additionalProperties": false,
       "required": ["open", "closed"],
       "properties": {
@@ -26,7 +26,7 @@
     },
     "properties": {
       "type": "object",
-      "description": "The status properties as conditions over the record (statuses.md, \"Status properties\", D-64, D-769). A property that the definition leaves out matches no status. `closed` is the `closed` list, so no definition writes it.",
+      "description": "The status properties as conditions over the record.A property that the definition leaves out matches no status. `closed` is the `closed` list, so no definition writes it.",
       "additionalProperties": false,
       "properties": {
         "in_scope": { "$ref": "flows.schema.json#/$defs/Condition" },
@@ -37,11 +37,11 @@
     },
     "dir": {
       "$ref": "#/$defs/RelativePath",
-      "description": "The directory of the type's items, relative to the backlog repo's root, for example `stories` (F-137 D1): one or more names joined by `/`, none of them `.` or `..`, so it is never empty, absolute or outside the backlog. bl has no default."
+      "description": "The directory of the type's items, relative to the backlog repo's root, for example `stories`: one or more names joined by `/`, none of them `.` or `..`, so it is never empty, absolute or outside the backlog. bl has no default."
     },
     "sections": {
       "type": "array",
-      "description": "The type's sections, in their order in the item document (D-756 to D-759).",
+      "description": "The type's sections, in their order in the item document.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -65,7 +65,7 @@
     },
     "attributes": {
       "type": "array",
-      "description": "The type's attributes, stored in the item's `attributes.json` (D-610).",
+      "description": "The type's attributes, stored in the item's `attributes.json`.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -85,7 +85,7 @@
     },
     "parents": {
       "type": "array",
-      "description": "The type's parent slots in the containment graph, declared on the child (graphs.md, \"Containment\", D-603). Each slot holds from `min` to `max` parents.",
+      "description": "The type's parent slots in the containment graph, declared on the child.Each slot holds from `min` to `max` parents.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -101,14 +101,14 @@
           "max": {
             "type": "integer",
             "minimum": 0,
-            "description": "The most parents the slot holds; above 1, the slot holds a list of ids (D-604)."
+            "description": "The most parents the slot holds; above 1, the slot holds a list of ids."
           }
         }
       }
     },
     "child_limits": {
       "type": "array",
-      "description": "The most children of the given types that one item of this type holds in the containment graph (graphs.md, \"Containment\"). A type in no entry has no limit.",
+      "description": "The most children of the given types that one item of this type holds in the containment graph.A type in no entry has no limit.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -128,7 +128,7 @@
     "RelativePath": {
       "type": "string",
       "pattern": "^(?!\\.\\.?(?:/|$))(?![\\s\\S]*/\\.\\.?(?:/|$))[^/\\\\]+(?:/[^/\\\\]+)*$",
-      "description": "A path relative to a directory that it cannot leave: one or more names joined by `/`, none of them empty, `.` or `..`, and no `\\`. An item type's `dir` and a seed's listed files use it (F-194)."
+      "description": "A path relative to a directory that it cannot leave: one or more names joined by `/`, none of them empty, `.` or `..`, and no `\\`. An item type's `dir` and a seed's listed files use it."
     },
     "Statuses": {
       "type": "array",

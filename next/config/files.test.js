@@ -1,5 +1,5 @@
 /**
- * `operatorDir` and `readYaml` of `next/config/files.js` (F-136 D3).
+ * `operatorDir` and `readYaml` of `next/config/files.js`.
  */
 
 import { test } from 'node:test';

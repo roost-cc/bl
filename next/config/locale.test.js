@@ -1,6 +1,6 @@
 /**
  * The locale, the surface and the partial variants of `next/config/locale.js`
- * (F-154, Decision A4), on plain values. The render through the `agent` step
+ * on plain values. The render through the `agent` step
  * is in `steps/agent.test.js` and `engine/agent-step.test.js`.
  */
 

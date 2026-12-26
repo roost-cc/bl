@@ -1,5 +1,5 @@
 /**
- * The start check of the statuses of each item definition (F-191 D1):
+ * The start check of the statuses of each item definition:
  * `itemStatusFaults` gives one fault per case, at the JSON pointer of the
  * value, and none for a definition that is well formed.
  */
@@ -55,7 +55,7 @@ properties:
   ]);
 });
 
-test('an attribute schema that the value checker does not compile is one fault at its schema, at load (F-145 S-1902)', () => {
+test('an attribute schema that the value checker does not compile is one fault at its schema, at load', () => {
   const story = `dir: stories
 ${itemStatusLines('story')}attributes:
   - { name: owner, schema: { type: string } }

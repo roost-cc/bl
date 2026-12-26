@@ -1,18 +1,17 @@
 /**
- * check.js — the shape check, the `cel` keyword and the fault report
- * (F-136 D5).
+ * check.js — the shape check, the `cel` keyword and the fault report.
  *
  *   - `shapeChecker()`: one ajv instance per load (`strict`, `allErrors`, no
  *     defaults). Its `compile(schema)` gives a check of one layered result,
  *     whose faults name the file and the path of the layer that holds the
  *     failing value, and which records each string that the schema marks with
  *     `cel`, in a schema branch that accepts the value.
- *   - `compileCel(recorded, env)`: the cross-check after the shape check
- *     (graphs.md, D-622): each recorded string type-checks in the CEL
- *     environment, to the marked type.
+ *   - `compileCel(recorded, env)`: the cross-check after the shape check,
+ *     which the schema of a file runs before any cross-check in code: each
+ *     recorded string type-checks in the CEL environment, to the marked type.
  *   - `checkValue(schema, value)`: the same check of one value, for the files
- *     that the store writes (F-137 D9 item 3); `checkMarked` also gives the
- *     recorded CEL strings, for a step's `with:` (F-140 D5).
+ *     that the store writes; `checkMarked` also gives the recorded CEL
+ *     strings, for a step's `with:`.
  *   - `ConfigurationFaults`: every fault of a load, sorted, one line each.
  */
 
@@ -49,7 +48,7 @@ export const tokensOf = (pointer) =>
 
 /**
  * The file and the path, as that file writes it, of the value at `path` in
- * the result of `layers` (D5). The layers are followed as JSON Merge Patch
+ * the result of `layers`. The layers are followed as JSON Merge Patch
  * applies them, lowest first: each prefix of the path belongs to the last
  * layer that wrote it, and the layer of the longest prefix that one owns is
  * named. A layer that holds a prefix as a mapping merges beside the values
@@ -94,17 +93,17 @@ function errorPath(error) {
   return property === undefined ? error.instancePath : `${error.instancePath}/${pointerToken(property)}`;
 }
 
-/** The stage names that `bl` calls (steps.md, D-80): the named keys of the `Stages` schema. */
+/** The stage names that `bl` calls: the named keys of the `Stages` schema. */
 const STAGE_NAMES = Object.keys(BACKLOG_SCHEMA.$defs.Stages.properties);
 
 /**
  * The repo stages: each named stage of the schema under `repo.`, which every
- * repo resolves (F-205 D3).
+ * repo resolves.
  */
 export const REPO_STAGES = Object.freeze(STAGE_NAMES.filter((stage) => stage.startsWith('repo.')));
 
 /**
- * A stage's command key: its name after the first `.` (F-205 D1), for example
+ * A stage's command key: its name after the first `.`, for example
  * `test` for `repo.test` and `format` for `backlog.format`. It lives here, not
  * in `steps/stage.js`, so that this module needs no import of the steps.
  * @param {string} stage
@@ -128,8 +127,7 @@ function closestStages(name) {
 /**
  * The message of an ajv error. An unknown key under `plugin_registry.stages` is
  * a name under a reserved prefix, since every other key is a shared definition:
- * its message also names the closest stage names that `bl` calls (steps.md,
- * "Stage names", D-79; F-205 D1).
+ * its message also names the closest stage names that `bl` calls.
  */
 function errorMessage(error) {
   const message = error.message ?? '';
@@ -241,7 +239,7 @@ export function isUtcTimestamp(text) {
 
 /**
  * Whether `name` is an IANA time zone name that `Intl.DateTimeFormat` takes,
- * for example `Europe/Berlin` or `UTC` (F-193, Decision A5). The schemas name
+ * for example `Europe/Berlin` or `UTC`. The schemas name
  * it as `"format": "time-zone"`. `Intl.DateTimeFormat` also takes a numeric
  * offset such as `+03:00`, `-0830` or `−03` (U+2212) and resolves it to the
  * `±HH:MM` form; such a name is not an IANA name, so it is rejected.
@@ -271,7 +269,7 @@ export function shapeChecker(shipped = []) {
   const recorded = [];
   /** How many `propertyNames` subschemas run now: above 0, the data is a key. */
   const keys = { depth: 0 };
-  // `allowUnionTypes`: a flow-set arrow or gate entry is a string or an object (F-139 D3), and a
+  // `allowUnionTypes`: a flow-set arrow or gate entry is a string or an object, and a
   // union type gives one fault for a bad object, where `anyOf` adds a fault per branch.
   const ajv = new Ajv2020({ strict: true, allErrors: true, useDefaults: false, allowUnionTypes: true });
   ajv.addFormat('utc-timestamp', { type: 'string', validate: isUtcTimestamp });
@@ -349,9 +347,9 @@ let valueChecker;
 const compiledValues = new WeakMap();
 
 /**
- * The faults of `value` by `schema` (F-137 D9 item 3): the check of a file
- * that the store writes, with the ajv setup of a load (`shapeChecker`). Each
- * fault has the D5 shape, with `file` empty: the caller names the file. A
+ * The faults of `value` by `schema`: the check of a file that the store
+ * writes, with the ajv setup of a load (`shapeChecker`). Each fault is a
+ * `Fault`, with `file` empty: the caller names the file. A
  * schema is compiled once, at its first check. A schema that ajv does not
  * compile (strict mode refuses an unknown format or keyword, it is no valid
  * JSON Schema, or a `$ref` does not resolve) gives every value one fault with
@@ -359,7 +357,7 @@ const compiledValues = new WeakMap();
  * shop's item definition, and the start check gives the same message
  * (`schemaErrors`, `itemStatusFaults`).
  * The checker knows `state.schema.json` and `findings.schema.json` from the
- * start, so the record schema's `$ref`s to them resolve (F-148 D7, F-142 D1).
+ * start, so the record schema's `$ref`s to them resolve.
  * @param {Record<string, unknown>} schema
  * @param {unknown} value
  * @returns {Fault[]}
@@ -368,7 +366,7 @@ export const checkValue = (schema, value) => checkMarked(schema, value).faults;
 
 /**
  * `checkValue`, with the strings of `value` that `schema` marks `cel`, for
- * `compileCel`: a step's `with:` (F-140 D5). Each has `file` empty and its
+ * `compileCel`: a step's `with:`. Each has `file` empty and its
  * path in `value`, as each fault has.
  * @param {Record<string, unknown>} schema
  * @param {unknown} value
@@ -401,7 +399,7 @@ function compiledValue(schema) {
 /**
  * For each schema of `schemas`, the message of the error when a checker set up as the value
  * checker's (`checkValue`) does not compile it, else undefined: the load's check of each
- * attribute's `schema` (F-145 S-1902). The schemas are compiled in one new checker, so the value
+ * attribute's `schema`. The schemas are compiled in one new checker, so the value
  * checker, which a write uses, compiles none of them.
  * @param {object[]} schemas
  * @returns {Array<string|undefined>}

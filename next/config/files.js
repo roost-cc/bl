@@ -1,9 +1,8 @@
 /**
- * files.js — where the configuration files are, and how one is read (F-136 D3).
+ * files.js — where the configuration files are, and how one is read.
  *
  *   - `findBacklogRoot(start)`: the backlog, by the rule of today's
- *     `findBacklogRoot` (`src/config.js`), with `backlog.yaml` as the marker
- *     (D-755 moves `backlog.json` to YAML).
+ *     `findBacklogRoot` (`src/config.js`), with `backlog.yaml` as the marker.
  *   - `operatorDir()`: the operator's directory, as XDG gives it.
  *   - `readYaml(path)`: one YAML file as a mapping, or its configuration faults.
  */
@@ -16,7 +15,7 @@ import { realOrResolved } from '../lib/real-path.js';
 /** The file that marks a directory as a backlog; the `backlog` kind's shop file. */
 export const MARKER = 'backlog.yaml';
 
-/** The directory at the backlog's root that holds the seed that was applied (F-226, Decision 2). */
+/** The directory at the backlog's root that holds the seed that was applied. */
 export const SEED_BASE = '.seed-base';
 
 /** True when `value` is a mapping: an object that is not a list. */
@@ -31,12 +30,12 @@ export const pointerToken = (name) => name.replaceAll('~', '~0').replaceAll('/',
  *
  *   - `backlog`: the file parses to a mapping with a `repos` key. The key's
  *     value does not count (`repos: null` qualifies): the shape check reports
- *     a bad value with the file and the rule (D5).
+ *     a bad value with the file and the rule.
  *   - `broken`: the file does not parse (a syntax error, merge conflict
  *     markers, a duplicate key). The load reports its faults, and
- *     `bl-validate` prints them (D-421).
+ *     `bl-validate` prints them.
  *   - `file`: any other regular file, such as one that parses with no
- *     `repos` (F-136) or cannot be read: no backlog for the search, but one
+ *     `repos` or cannot be read: no backlog for the search, but one
  *     that `$BL_BACKLOG_DIR` may name.
  * @param {string} dir
  * @returns {'backlog'|'broken'|'file'|null}
@@ -107,7 +106,7 @@ function ceilingDirs() {
  *   2. For `start`, then each directory above it up to the filesystem root:
  *      the one subdirectory that is a backlog. At a level with none, the one
  *      subdirectory whose `backlog.yaml` does not parse, so that the load
- *      reports its faults (D-421). The nearest level wins; two at one level
+ *      reports its faults. The nearest level wins; two at one level
  *      is an error. The walk does not move up into a directory in
  *      `$BL_CEILING_DIRECTORIES`; `start` itself is always searched.
  *
@@ -139,7 +138,7 @@ export function findBacklogRoot(start = process.cwd()) {
 
 /**
  * The operator's directory: `$XDG_CONFIG_HOME/bl` when `$XDG_CONFIG_HOME` is
- * set, else `$HOME/.config/bl` (core.md, "Operator configuration").
+ * set, else `$HOME/.config/bl`.
  * @returns {string}
  */
 export function operatorDir() {
@@ -148,7 +147,7 @@ export function operatorDir() {
 }
 
 /**
- * @typedef {object} Fault  one configuration fault (D5)
+ * @typedef {object} Fault  one configuration fault
  * @property {string} file     the file the fault is in
  * @property {string} path     the JSON pointer of the failing value; '' for the whole file
  * @property {string} rule     what failed: here `yaml`
@@ -158,7 +157,7 @@ export function operatorDir() {
 /**
  * One YAML file as a mapping, or every fault of it. Each YAML error is a
  * fault with the error's line; a top level that is not a mapping is a fault
- * too, because a layer must be an object to merge (D3), and so are a cycle
+ * too, because a layer must be an object to merge, and so are a cycle
  * of aliases and each key that the merge cannot hold (`RESERVED_KEYS`). A
  * file that cannot be read throws: the caller reads only files it found.
  *
@@ -175,7 +174,7 @@ export function readYaml(path) {
   for (const warning of doc.warnings) process.emitWarning(warning);
   if (doc.errors.length > 0) {
     // The library's message ends in " at line N, column M:" and a code frame;
-    // a fault is one line (D5), so it keeps the first line without that tail.
+    // a fault is one line, so it keeps the first line without that tail.
     return faults(
       doc.errors.map((error) => {
         const first = error.message.split('\n')[0].replace(/ at line \d+, column \d+:$/, '');
@@ -198,7 +197,7 @@ export function readYaml(path) {
 }
 
 /**
- * The keys that the merge cannot hold (D4). `json-merge-patch` stops merging
+ * The keys that the merge cannot hold. `json-merge-patch` stops merging
  * a mapping at `__proto__`, `constructor` or `prototype`, so the key and each
  * key after it are lost. It deletes a key after a call to
  * `target.hasOwnProperty(key)`, which throws a TypeError when the target has

@@ -1,5 +1,5 @@
 /**
- * `addOperatorEntries` (F-157 D4) of `next/config/operator-file.js` on a
+ * `addOperatorEntries` of `next/config/operator-file.js` on a
  * temporary operator directory.
  */
 
@@ -58,7 +58,7 @@ test('addOperatorEntries makes a missing file and its directory', async () => {
   assert.deepEqual(parse(readFileSync(join(dir, 'permissions.yaml'), 'utf8')), { allow: { 'x:*': true } });
 });
 
-test('addOperatorEntries preserves the file on a write failure (F-157 review 1)', async (t) => {
+test('addOperatorEntries preserves the file on a write failure', async (t) => {
   t.after(() => {
     _hooks.beforeRename = null;
   });
@@ -104,8 +104,8 @@ const OPERATOR_FILE = new URL('./operator-file.js', import.meta.url).href;
 /**
  * While this process writes, at the moment between its last check of the file and its rename or
  * link, another bl process adds `second:*`: `atomicWriteFile`'s `fs` call `call` starts that
- * process and waits until it has written, or waits for the lock. Before the lock, the probe of
- * F-157 review 2 lost `second:*` here.
+ * process and waits until it has written, or waits for the lock. Without the lock, the write of
+ * this process would lose `second:*` here.
  * @param {string} dir
  * @param {'renameSync'|'linkSync'} call
  */
@@ -143,7 +143,7 @@ console.log('added');`;
   return readFileSync(path, 'utf8');
 }
 
-test('addOperatorEntries_keeps_both_edits_when_change_arrives_at_rename: another bl process waits for the lock (F-157 review 2)', async () => {
+test('addOperatorEntries_keeps_both_edits_when_change_arrives_at_rename: another bl process waits for the lock', async () => {
   // [the file before, or null for none; the fs call that puts the new text in place]
   for (const [before, call] of /** @type {const} */ ([
     [KEPT, 'renameSync'],

@@ -1,14 +1,14 @@
 /**
- * The CEL conformance test (F-136 D6): `docs/bl-refactor/spikes/cel/spike.mjs`
- * in the backlog repo, as a node:test file. Each case of the spike's `PASS`
- * lines and `INFO 9` lines is one assertion here, with the result that
- * `output.txt` records at `@marcbachmann/cel-js` 8.0.0. The design of
- * `next/config/` rests on these features (D-495, D-496).
+ * The CEL conformance test. Each case checks one feature of CEL that
+ * `next/config/` uses, with the result that `@marcbachmann/cel-js` gives at
+ * the pinned version, 8.0.0: typed variables, the type check, custom
+ * functions, macros, `has()`, time, strings, and the errors and optional
+ * types for a key that is missing at evaluation.
  *
  * Run this test before any change of the pinned version of
- * `@marcbachmann/cel-js` (D-495): `npm run test:next`.
+ * `@marcbachmann/cel-js`: `npm run test:next`.
  *
- * The fixture environment, classes and record are the spike's own, not
+ * The fixture environment, classes and record are this test's own, not
  * `cel.js`'s: the test checks the library, not bl's use of it.
  */
 
@@ -93,7 +93,7 @@ const emptyItem = (status) => ({
   checkboxes: {},
 });
 
-// The spike's workaround: `fields`-only types do not convert plain objects nested in maps, nor
+// A workaround: `fields`-only types do not convert plain objects nested in maps, nor
 // plain objects returned by functions. Use classes with a constructor and convert records once.
 class Obj {
   constructor(o) {
@@ -205,8 +205,7 @@ test('3 custom functions', () => {
   evalCase('3 signed', env, 'signed("S-1", "operator")', ctx, true, 'bool');
   evalCase('3 ns aged', env, 'predicates.aged("S-99", 180)', ctx, true, 'bool');
   evalCase('3 ns frozen', env, 'predicates.release_frozen()', ctx, false, 'bool');
-  // The spike's INFO line: a dotted function name is refused, so the predicates use the
-  // receiver workaround above (F-136 D6, "Rejected").
+  // A dotted function name is refused, so the predicates use the receiver workaround above.
   assert.throws(
     () => env.clone().registerFunction('predicates.aged(string, int): bool', () => true),
     {

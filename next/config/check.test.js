@@ -1,6 +1,6 @@
 /**
  * The shape check, the `cel` keyword and the fault report of
- * `next/config/check.js` (F-136 D5).
+ * `next/config/check.js`.
  */
 
 import { test } from 'node:test';
@@ -18,8 +18,8 @@ const SHOP = '/b/backlog.yaml';
 const OPERATOR = '/home/o/.config/bl/config.yaml';
 
 /**
- * The top-level keys that every shop scope needs: `plugin_registry` (F-153
- * Decision A2), `worktrees` (F-143 Decision A2) and `time_zone` (F-193, Decision A5).
+ * The top-level keys that every shop scope needs: `plugin_registry`,
+ * `worktrees` and `time_zone`.
  */
 const REQUIRED = { plugin_registry: { stages: BACKLOG_STAGES }, ...TOP_LEVEL_KEYS };
 

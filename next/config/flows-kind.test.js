@@ -1,5 +1,5 @@
 /**
- * The `flows` configuration kind (F-139 D3): the uTop flow set loads through
+ * The `flows` configuration kind: the uTop flow set loads through
  * `loadConfiguration`, and each shape fault and CEL fault of a flow file names
  * the file and the path.
  */
@@ -34,7 +34,7 @@ test('the uTop flow set loads with no fault, and file(flows, story.yaml) gives t
   const config = load(flowSet());
   const story = config.file('flows', 'story.yaml');
   assert.deepEqual(Object.keys(story), ['flows']);
-  // A flow's statuses hold only the status gates; the item definition gives the statuses (F-191 D2).
+  // A flow's statuses hold only the status gates; the item definition gives the statuses.
   assert.deepEqual(Object.keys(story.flows.story.statuses), ['done']);
   assert.deepEqual(story.flows.story.steps.refine, {
     success: 'set_refined',
