@@ -1,5 +1,5 @@
 /**
- * set-status.js — the `set_status` step and its start check (S-2134).
+ * set-status.js — the `set_status` step and its start check.
  *
  * A box of a flow runs `set_status` with `{ created_in, children, types }`. The step changes the
  * status of other items than the one whose flow runs. It takes each item that
@@ -8,11 +8,11 @@
  *     process that holds its item lock (a flow that starts on it); and
  *   - was created in a session of this item at a box that `created_in` names (the `by` and `box` of
  *     its `created` entry, which `bl new` writes), or, with `children`, is a child of this item, or,
- *     with `unit`, has this item as its work unit (`workUnit`), at any depth (S-2135).
+ *     with `unit`, has this item as its work unit (`workUnit`), at any depth.
  *
  * An item that the session found but did not plan (`found_by` in its `created` entry, from
- * `bl new --found-by`) is not taken, unless it is such a child or an item of the work unit (S-2134, Decision 11), or
- * its type's change has `found_by: true` (S-2135: a task is light, so it moves too).
+ * `bl new --found-by`) is not taken, unless it is such a child or an item of the work unit, or
+ * its type's change has `found_by: true` (a task is light, so it moves too).
  *
  * The status becomes `to`, with a `set_status` entry in the item's log. An item that fails the status
  * gate of `to` (a dependency entry, for example) stays at `from`, and the step's note names it and
@@ -24,7 +24,7 @@
  * decides again. So it commits on what it read (the states, the logs, the containment and the
  * dependencies), and keeps every other change. That commit comes before the box's: a crash between the two
  * leaves the items moved and the box at `active`, and `bl resume` runs the step again, which finds
- * no item at `from` (Decision 10). A flow that starts on an item reads its state under its item lock
+ * no item at `from`. A flow that starts on an item reads its state under its item lock
  * only, so the runner checks the state again in its first commit (`runner.js`).
  *
  * It lives in `engine/`, because it evaluates status gates, and `steps/` may not import `engine/` (the

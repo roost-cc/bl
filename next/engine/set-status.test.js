@@ -1,4 +1,4 @@
-// The set_status step (S-2134): a box changes the status of the items that a session of the flow's item
+// The set_status step: a box changes the status of the items that a session of the flow's item
 // created, and of its own children. The flow runs in this process, and the items are made through the
 // store write that `bl new` uses.
 import { test } from 'node:test';
