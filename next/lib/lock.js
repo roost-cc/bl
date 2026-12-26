@@ -27,7 +27,8 @@
  *
  * A bl child that its holder runs under the lock works under the parent's
  * lock: the parent passes the locked descriptor to the child and names its
- * number in `BL_LOCK_FD`, and the child's first acquire adopts it. The child holds the lock as long as it lives.
+ * number in `BL_LOCK_FD`, and the child's first acquire adopts it.
+ * The child holds the lock as long as it lives.
  */
 
 import { createHash } from 'crypto';
