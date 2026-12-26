@@ -1,4 +1,4 @@
-/** `bl shell`: a command line with `bl`'s stdio, which exits with its status (F-206 D4). */
+/** `bl shell`: a command line with `bl`'s stdio, which exits with its status. */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

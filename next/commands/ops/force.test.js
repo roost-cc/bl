@@ -276,7 +276,7 @@ test('bl-next force changes a suspended item, and its process reads the change a
   assert.deepEqual(stateOf(ctx, id), { status: 'in_progress', run: 'idle' });
 });
 
-test("a process suspended at a gate ends with closedRefusal's message when bl-next force closes its item, and writes nothing (D-768)", async (t) => {
+test("a process suspended at a gate ends with closedRefusal's message when bl-next force closes its item, and writes nothing", async (t) => {
   // A step gate of implement that the story's title fails, and no step gates but that one.
   const flows = {
     'defined-steps.yaml': definedSteps(),

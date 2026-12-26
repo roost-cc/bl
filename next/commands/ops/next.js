@@ -1,9 +1,9 @@
 /**
  * next.js — `bl next`: the next work unit, by the backlog's priority, that
  * the operator can work on now, and each unit skipped on the way with its
- * reason (F-171 D1, Decision A4; commands.md D-447, D-448, D-449, D-500).
+ * reason.
  *
- * 1. Open units, on a listing view (`listingView`, S-2108): the items that
+ * 1. Open units, on a listing view (`listingView`): the items that
  *    are their own work unit (`workUnit`) and are not closed (`itemClosed`).
  *    Both are read before a record is built, and this step builds a record
  *    (`engineRecord`) only for an open unit. It keeps the unit only when the
@@ -17,7 +17,7 @@
  *    work units of the items that wait for `<id>` or an item below it
  *    (`dependencyEdges`), without `<id>`'s own unit.
  * 4. The reason of a candidate U: `held: <run state>` when a live process
- *    holds it (D-500): its run state is `active`, or it is `gated`,
+ *    holds it: its run state is `active`, or it is `gated`,
  *    `gated before` or `waiting` and a process holds its item lock.
  *    Otherwise `waits for: <ids>` when it has blockers: the open work units
  *    named by the unmet entries of U, each once, in entry order. The unmet
@@ -30,7 +30,7 @@
  * The op gives the `list` records of the skipped units and the answer, in
  * that order, each with `skipped` (the reason, or `null` on the answer); with
  * `--after`, the answer also has `after`. It never follows a skipped unit to
- * its blockers: the operator ranks them above it (D-449).
+ * its blockers: the operator ranks them above it.
  */
 
 import { engineRecord, itemClosed } from '../../engine/conditions.js';
@@ -43,7 +43,7 @@ import { recordReader } from '../../store/record.js';
 import { recordSchemaWith } from '../select.js';
 import { byId, dependencyEdges, list } from './list.js';
 
-/** The `list` record with `skipped` and `after` (D1, "The records"). */
+/** The `list` record with `skipped` and `after`. */
 const SCHEMA = recordSchemaWith('next-record.schema.json', {
   skipped: {
     type: ['string', 'null'],
@@ -53,7 +53,7 @@ const SCHEMA = recordSchemaWith('next-record.schema.json', {
 });
 
 /**
- * Whether a live process holds the unit of `record` (D-500): an `active` run
+ * Whether a live process holds the unit of `record`: an `active` run
  * state as `bl` reads it (a stale `active` of this host reads `interrupted`),
  * or a `gated`, `gated before` or `waiting` one whose item lock a process holds.
  * @param {string} backlogDir

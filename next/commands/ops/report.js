@@ -1,13 +1,13 @@
 /**
  * report.js — `bl report`: render the shop's partial `report` and write it as
- * `reports/index.md` (F-174 Decisions A1 and A4, D6; commands.md, the `report` line).
+ * `reports/index.md`.
  *
  * The op knows no figure. Each figure of the page is a `{{#bl}}` line of the
  * partial, which runs a generic command in this process (`ctx.bl`), and each
- * chart is the view of that command (Decision A3). The op runs these steps:
+ * chart is the view of that command. The op runs these steps:
  *
- * 1. Partial: `ctx.config.partial('report')`, the operator's over the shop's
- *    (D-441). If no layer has it, the error names `config/partials/report.mustache`
+ * 1. Partial: `ctx.config.partial('report')`, the operator's over the shop's.
+ *    If no layer has it, the error names `config/partials/report.mustache`
  *    and the op writes nothing.
  * 2. Render: `renderAsync` over an empty view, with the configuration's partials and `ctx.bl`.
  * 3. Write: `reports/.gitignore` (`*`) and `reports/index.md` in the backlog's root, each

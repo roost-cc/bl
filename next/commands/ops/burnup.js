@@ -1,22 +1,22 @@
 /**
  * burnup.js — `bl burnup`: a measure summed per status, for each day with a change in the backlog's
- * `time_zone` (F-151 A2, D5; F-193, Decision A5; commands.md, the `burnup` line).
+ * `time_zone`.
  *
  * The op names no item type and no attribute: the shop's `commands.yaml` line gives `--type` and
  * `--measure`. It runs these steps:
  *
  * 1. Checks: `--measure` compiles and `--since` is a date, before any record is read.
- * 2. Selection: `selectTimelines` (F-174 D4), which runs `selectRecords` with `--type`, `--under`
+ * 2. Selection: `selectTimelines`, which runs `selectRecords` with `--type`, `--under`
  *    and `--where`, closed items always kept and no gates evaluated, so a `--where` that reads
- *    `gates` is an evaluation error (D4).
+ *    `gates` is an evaluation error.
  * 3. Measure: `--measure` over each selected record, with the current values, because attribute
- *    changes are not logged (D-616). A value that is not a CEL number is an error that names the
+ *    changes are not logged. A value that is not a CEL number is an error that names the
  *    expression and the item.
  * 4. Timelines: each item's `statusTimeline` from `selectTimelines`, which reads one
  *    `itemHistory` for all the selected items, so a status that a flow sets between its
- *    `flow_start` and its `flow_end` counts from the day of its commit (Decision A1).
- *    `selectTimelines` reads the records and the history from one commit view (`commitView`,
- *    S-2110), so both are of the commit that `HEAD` names, and it holds the backlog lock only
+ *    `flow_start` and its `flow_end` counts from the day of its commit.
+ *    `selectTimelines` reads the records and the history from one commit view
+ *    (`commitView`), so both are of the commit that `HEAD` names, and it holds the backlog lock only
  *    while `git rev-parse` reads it.
  * 5. Days: for each day on which a timeline entry falls, in date order, `{ date, by_status }`:
  *    each status → the sum of the measure over the items whose last entry on or before that day
@@ -24,7 +24,7 @@
  *    operator's `config.yaml` may override. An item before its first entry is in no status, and a
  *    status with no item is not a key. `--since` is a date in that zone too: it leaves out the
  *    earlier days, and their entries still give each item's status on the first kept day.
- * 6. Last: with `--last`, only the last kept record, the sums per status as of now (F-174 D2); with
+ * 6. Last: with `--last`, only the last kept record, the sums per status as of now; with
  *    no kept record, none.
  */
 
@@ -58,7 +58,7 @@ function sinceArg(since) {
 
 /**
  * The day of a time in `timeZone`, an IANA zone name: a function of an ISO 8601 time that gives
- * its `YYYY-MM-DD` date there (F-193, Decision A5).
+ * its `YYYY-MM-DD` date there.
  * @param {string} timeZone
  * @returns {(at: string) => string}
  */

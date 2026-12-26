@@ -1,5 +1,5 @@
 /**
- * The watch op (F-157 D5; F-225 D10): `bl-next watch <id> --from-start` through `dispatch` gives
+ * The watch op: `bl-next watch <id> --from-start` through `dispatch` gives
  * `watchItem`'s records, the first session from its start, and each kind of record, with its
  * level, fits the op's schema; `engine/watch.test.js` covers the watch itself.
  */

@@ -1,5 +1,5 @@
 /**
- * report.test.js — the `report` op (F-174 D6): the page and its `.gitignore`
+ * report.test.js — the `report` op: the page and its `.gitignore`
  * under `reports/`, the error without the partial, and a second run that
  * replaces the page and leaves `git status` clean.
  */

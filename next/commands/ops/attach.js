@@ -1,13 +1,12 @@
 /**
  * attach.js — `bl attach <child> <parent>` and `bl detach <child> <parent>`:
- * one containment edge added or taken out, in one store write (F-190 D4;
- * commands.md, "`attach` and `detach`", D-425). A move is a detach, then an
- * attach (D-426).
+ * one containment edge added or taken out, in one store write. A move is a
+ * detach, then an attach.
  *
  * Inside the store write, the op reads the child's record and refuses it when
- * its status has the property `started` (`statusHas`, D-769): the child's
+ * its status has the property `started` (`statusHas`): the child's
  * commits are on a branch, so its parent must not change. Then it calls the
- * edge helper (`attachEdge` or `detachEdge`, F-190 D1), whose errors name a
+ * edge helper (`attachEdge` or `detachEdge`), whose errors name a
  * slot that no parent type fits, a full slot and its holder, and a parent that
  * does not hold the child. The store write's graph checks run on the result.
  * An attach of an edge that is already there changes nothing, so the store

@@ -1,4 +1,4 @@
-/** `bl attach` and `bl detach`: one containment edge, and the refusal of a started child (F-190 D4). */
+/** `bl attach` and `bl detach`: one containment edge, and the refusal of a started child. */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

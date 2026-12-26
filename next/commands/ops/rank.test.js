@@ -1,6 +1,6 @@
 /**
- * The rank op (F-171 D2, Decision A2): one store write per call, one commit of the rank graph
- * file, which the store write pushes (F-153 Decision A1).
+ * The rank op: one store write per call, one commit of the rank graph
+ * file, which the store write pushes.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -63,7 +63,7 @@ test('bl-next rank F-3 --before F-1 makes one commit whose only change is the ra
   const path = /** @type {any} */ (graphOfEngine(ctx, 'rank')).path;
   assert.deepEqual(git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').split('\n'), [path]);
   await pushedToOrigin(ctx.backlogDir);
-  assert.equal(git(origin, 'rev-parse', 'main'), head(ctx), 'bl-push pushed the commit (F-227 L3)');
+  assert.equal(git(origin, 'rev-parse', 'main'), head(ctx), 'bl-push pushed the commit');
 });
 
 test('bl-next rank --top, --bottom, --after and --remove move the unit, and the record gives its new place or null', async () => {
@@ -116,7 +116,8 @@ for (const [ids, place, chain, places] of /** @type {const} */ ([
   });
 }
 
-// Decision 8 (R1-3): the store write's two rules of F-148 D4 hold for bl rank too.
+// A store write that changes a graph file adds the missing graph lines to `.gitattributes` in the
+// same commit (`next/store/write.js`); this holds for bl rank too.
 test('bl-next rank of several work units in a backlog whose .gitattributes lacks the graph entries makes one commit of the rank graph file and .gitattributes', async () => {
   const { ctx } = await backlog();
   git(ctx.backlogDir, 'rm', '-q', GITATTRIBUTES);
@@ -146,7 +147,7 @@ test('bl-next rank of several work units that leaves the chain as it was prints 
   assert.deepEqual(chainOf(ctx), ['F-1', 'F-3', 'S-1', 'F-2']);
 });
 
-// Decision 9 (R2-2): the store write compares file text, with the file on disk and with HEAD.
+// The store write compares file text, with the file on disk and with HEAD.
 test('bl-next rank of several work units that leaves the chain as it was commits a reformat of a one-line rank graph file', async () => {
   const { ctx } = await backlog();
   const path = /** @type {any} */ (graphOfEngine(ctx, 'rank')).path;
@@ -242,8 +243,8 @@ test('bl-next rank of several work units, one of which is no work unit, is refus
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
 });
 
-// R1-2, R2-1: an id whose entry does not change, an id that --remove takes out, and the anchor of
-// --before or --after get the rule too.
+// An id whose entry does not change, an id that --remove takes out, and the anchor of --before or
+// --after get the rule too.
 for (const argv of [
   ['F-2', 'S-1', '--top'],
   ['F-2', 'S-1', '--bottom'],
@@ -288,7 +289,7 @@ test('bl-next rank in a backlog with no graph of the engine rank says so', async
   assert.equal(head(ctx), base);
 });
 
-test('bl-next rank with BL_HEADLESS=1 set works as without it (F-171 D2, 2026-12-01)', async (t) => {
+test('bl-next rank with BL_HEADLESS=1 set works as without it', async (t) => {
   const { ctx } = await backlog();
   const before = process.env.BL_HEADLESS;
   process.env.BL_HEADLESS = '1';

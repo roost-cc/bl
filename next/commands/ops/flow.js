@@ -1,7 +1,7 @@
 /**
  * flow.js — `bl flow [<type>]`: one record per entry and per box of an item
- * type's flow and of each subflow it reaches, each with `type` (F-171 D3,
- * Decision A3; commands.md, D-451). With no type, the records of every item
+ * type's flow and of each subflow it reaches, each with `type`. With no
+ * type, the records of every item
  * type of the flow set, in order. A type that has no flow is an error that
  * lists the types that have one. The records come from `flowSetRecords`; a
  * `flow-chart: { op: flow }` line draws them with a `records_template` view.

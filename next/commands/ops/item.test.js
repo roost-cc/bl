@@ -1,5 +1,5 @@
 /**
- * The item op (F-150 D7): the five section writes, each one commit, with the text from stdin when
+ * The item op: the five section writes, each one commit, with the text from stdin when
  * it is not given; the reads `describe`, `sections`, `get` and `search`; and `bl-next item` run as a
  * process through the view `item: { template: "{{text}}" }`, and the help of one action.
  */
@@ -126,7 +126,7 @@ test('bl-next item describe gives one record per section definition; an unknown 
     { type: 'story', name: 'Summary', purpose: 'What the story does.', required: true, text: 'Summary' },
     { type: 'story', name: 'Acceptance Criteria', required: true, text: 'Acceptance Criteria' },
     { type: 'story', name: 'Notes', initial: 'None.', text: 'Notes' },
-    // The sections that the uTop story flow names (`withUtopSections`, F-145 S-1900).
+    // The sections that the uTop story flow names (`withUtopSections`).
     { type: 'story', name: 'Deferred', text: 'Deferred' },
     { type: 'story', name: 'Escalation', text: 'Escalation' },
   ]);

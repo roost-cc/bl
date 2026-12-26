@@ -1,4 +1,4 @@
-/** `bl gc [--dry-run]` through `dispatch`: its `--json` records and its exit status (F-206 D6). */
+/** `bl gc [--dry-run]` through `dispatch`: its `--json` records and its exit status. */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

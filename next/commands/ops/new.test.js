@@ -1,4 +1,4 @@
-/** `bl new <type>`: an item, its attributes, body and parents in one store write (F-190 D3). */
+/** `bl new <type>`: an item, its attributes, body and parents in one store write. */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,18 +1,16 @@
 /**
  * resume.js — `bl resume <id> [--agent <profile>]`: open the session at the
  * wait box where the item waits, wake the process that holds the item, or
- * continue the item from its stored run state (F-152 D7, F-156 D5;
- * flows.md, "Resume", D-49 to D-51, and "Waking a suspended process", D-22;
- * commands.md, D-458).
+ * continue the item from its stored run state.
  *
- *   - First, on a closed item (D-768), the op refuses with `closedRefusal`'s
+ *   - First, on a closed item, the op refuses with `closedRefusal`'s
  *     message, whatever its run state: it opens no session, signals no
  *     process and writes nothing.
  *   - When the run state is `waiting: <box>` and the item's last log entry is
  *     no outcome for the box (`outcomeFor`), the op runs the interactive
- *     session at the box in its own terminal (`openSession`, F-156 Decision
- *     A2), whether or not a process holds the item, and streams the entries
- *     that the session committed. The outcome is the session's, or one that
+ *     session at the box in its own terminal (`openSession`), whether or not
+ *     a process holds the item, and streams the entries that the session
+ *     committed. The outcome is the session's, or one that
  *     `bl outcome` logged during it, as the session's end write reads it
  *     (`ended`). With no outcome, it prints `<id>: no outcome; the item waits
  *     at <box>`, or `<id>: no outcome; the run state is <run>` when another
@@ -28,15 +26,15 @@
  *     no records. A suspended process checks its gate again; a running step
  *     goes on (`runFlow` listens for SIGUSR2 while it holds the lock).
  *   - Otherwise it runs `runFlow` with `resume: true`, which goes on where
- *     `wayOn` says (F-152 D2) and suspends at a gate or a wait box with
+ *     `wayOn` says and suspends at a gate or a wait box with
  *     `waitForWake`. It streams the log and usage entries that the flow
- *     writes, with `item_id`, as an entry command does (`flowRecords`, D-462).
+ *     writes, with `item_id`, as an entry command does (`flowRecords`).
  *     For an `idle` item with no `next`, it prints `<id>: nothing to continue;
  *     entries from <status>: <names>` and gives no records.
  *
  * `--agent <profile>` replaces the `agents` of each box that runs the start
- * box's defined step: an override with `steps` set to that defined step
- * (F-152 D4). At a wait box that is the session's list. A start box
+ * box's defined step: an override with `steps` set to that defined step.
+ * At a wait box that is the session's list. A start box
  * that runs no defined step has nothing for `steps` to name, so the op refuses
  * `--agent` there.
  */
@@ -100,7 +98,7 @@ export const resume = {
       }
       return list;
     };
-    /** Continue the item from its stored run state (F-152 D7). */
+    /** Continue the item from its stored run state. */
     const continueFlow = async (
       /** @type {(record: Record<string, unknown>) => void} */ emit,
       /** @type {Override[]} */ list,
@@ -123,7 +121,7 @@ export const resume = {
     /** The outcome logged for the wait box: the item's last log entry, when it is one (`outcomeFor`). */
     const logged = () => outcomeFor(lastState(readJsonl(ctx, item, LOG)), /** @type {string} */ (box));
     if (kind === 'waiting' && logged() === undefined) {
-      // The interactive session at the wait box (F-156 D5).
+      // The interactive session at the wait box.
       const list = overrides();
       return flowRecords(async (emit) => {
         const session = await openSession(ctx, item, { catalogue: ctx.catalogue, overrides: list });

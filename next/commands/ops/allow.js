@@ -1,7 +1,6 @@
 /**
  * allow.js — `bl allow [--clear]`: add the patterns of the denial log to the
- * operator's `permissions.yaml` (F-157 D4, Decision A1; commands.md, the
- * `allow` line).
+ * operator's `permissions.yaml`.
  *
  * For each suggestion of the log (`allowSuggestions`), the op writes the
  * example and the pattern on stderr and reads one answer line: `a` adds the

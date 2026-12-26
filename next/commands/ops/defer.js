@@ -1,7 +1,6 @@
 /**
  * defer.js — `bl defer <id> <finding id> --section <name>`: move an open
- * finding of the item's work unit to the unit's section `name` (F-142 D3,
- * Decisions A1 and A5).
+ * finding of the item's work unit to the unit's section `name`.
  *
  * The section comes from the `commands.yaml` line, for example
  * `defer: { op: defer, args: [--section, Deferred] }`. One store write, under
@@ -9,12 +8,12 @@
  *
  * 1. sets the finding's state to `deferred` in the unit's `findings.json`;
  * 2. appends `- [ ] <finding id> <file>: <text>` to the unit's section, as a
- *    checkbox, which triage later ticks (A5);
+ *    checkbox, which triage later ticks;
  * 3. adds a `## bl defer` block to the unit's `change.md`.
  *
  * An item with no work unit, an id the unit does not have, a finding that is
  * not `open`, or a section the unit's type does not define is an error, and
- * the write changes nothing. Only the operator defers (D-113). The record is
+ * the write changes nothing. Only the operator defers. The record is
  * the finding with its new state.
  */
 
