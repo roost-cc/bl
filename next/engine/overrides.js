@@ -1,6 +1,5 @@
 /**
- * overrides.js — the overrides of entry options (F-152 D4, Decision A3;
- * commands.md, D-424).
+ * overrides.js — the overrides of entry options.
  *
  * An entry option with `sets: <key>` replaces `with.<key>` of the boxes it
  * applies to, for one invocation. `runFlow` takes them as `overrides`, a list
@@ -16,10 +15,9 @@
  *     of the flow of `type` that an override changes, the faults of its `with`
  *     after all its overrides (`applyOverrides`) by the step's `with` schema
  *     (`checkValue`), then the step's `problems` of that `with` (the names it
- *     gives, as the step's start check reads them; S-2134), and for an
- *     `agent` or `wait` box (F-156 D2) each
- *     profile of the new `agents` that `config/agents.yaml` does not define
- *     or that has a fault (`profileFaults`, F-141 D7). `runFlow` throws them
+ *     gives, as the step's start check reads them), and for an `agent`
+ *     or `wait` box each profile of the new `agents` that `config/agents.yaml`
+ *     does not define or that has a fault (`profileFaults`). `runFlow` throws them
  *     before its first commit.
  *
  * The checks of the options themselves are `buildFlowSet`'s (`flow-set.js`).
@@ -73,7 +71,7 @@ const overridesOf = (node, overrides, catalogue) => overrides.filter((override) 
 
 /**
  * The keys of the `with` of `node` that an override of `overrides` replaces. A
- * step reads them as `ctx.overridden` (S-2136).
+ * step reads them as `ctx.overridden`.
  * @param {Node} node
  * @param {readonly Override[]} overrides
  * @param {Catalogue} catalogue

@@ -1,5 +1,5 @@
 /**
- * The sweep of `bl gc` (`next/engine/gc.js`, F-206 D6), on a backlog of `prepareBacklog` with the
+ * The sweep of `bl gc` (`next/engine/gc.js`), on a backlog of `prepareBacklog` with the
  * repo `web`: two stories, each with a worktree at `<worktrees>/<branch>/web` and two entries in
  * `.bl/tmp/`. The first story is superseded (closed), the second stays a draft (open).
  */
@@ -422,7 +422,7 @@ for (const [what, breakRead, reason] of /** @type {Array<[string, Change, RegExp
   });
 }
 
-test('the sweep builds no record: it sweeps a closed item whose attributes.json does not parse, and leaves an open one (S-2109)', async () => {
+test('the sweep builds no record: it sweeps a closed item whose attributes.json does not parse, and leaves an open one', async () => {
   const b = await sweepBacklog();
   const { closed, open } = b;
   // An attributes.json that does not parse makes every build of the item's record fail.
@@ -437,7 +437,7 @@ test('the sweep builds no record: it sweeps a closed item whose attributes.json 
   assert.deepEqual(left(open), [true, true, true, true]);
 });
 
-test("the sweep reads each type's directory once, however many closed items it sweeps (S-2109)", async (t) => {
+test("the sweep reads each type's directory once, however many closed items it sweeps", async (t) => {
   const b = await sweepBacklog();
   await supersede(b, b.open.id);
   const dirReads = typeDirReads(t, b.ctx);
@@ -527,7 +527,7 @@ for (const [what, take, expected] of /** @type {Array<[string, Change, Array<[st
   });
 }
 
-test('a second directory for the id of a closed item, made during the sweep, goes unseen: the item keeps its removals (S-2109, Decision 3)', async (t) => {
+test('a second directory for the id of a closed item, made during the sweep, goes unseen: the item keeps its removals', async (t) => {
   const b = await sweepBacklog();
   const { closed, open } = b;
   await supersede(b, open.id);
@@ -547,7 +547,7 @@ test('a second directory for the id of a closed item, made during the sweep, goe
   );
 });
 
-test('an item lock that cannot be read, of an open item with an active run, does not stop the sweep (S-2109, Decision 2)', async (t) => {
+test('an item lock that cannot be read, of an open item with an active run, does not stop the sweep', async (t) => {
   const b = await sweepBacklog();
   const { closed, open } = b;
   await storeWrite(b.ctx, { message: 'chore: an active run' }, (w) => {

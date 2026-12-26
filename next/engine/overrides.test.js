@@ -1,5 +1,5 @@
 /**
- * `applyOverrides` and `overrideFaults` (F-152 D4) on the uTop story flow with the real `agent`
+ * `applyOverrides` and `overrideFaults` on the uTop story flow with the real `agent`
  * step. The runs of an invocation with overrides are in `agent-step.test.js` and
  * `code-steps.test.js`.
  */
@@ -40,7 +40,7 @@ test('an override with steps replaces the with key in the boxes of the defined s
   assert.equal(applyOverrides(nodes.refine, only, CATALOGUE), nodes.refine.with, 'another defined step');
 });
 
-test("an override of agents for unblock_session replaces the agents of a wait box's session (F-156 D2)", () => {
+test("an override of agents for unblock_session replaces the agents of a wait box's session", () => {
   const catalogue = { ...CATALOGUE, wait };
   const ctx = engineBacklog({}, undefined, catalogue);
   const flow = ctx.flowSet.flows.story;
@@ -84,7 +84,7 @@ test('overrideFaults refuses a with that fails the step schema, and an undefined
   );
   assert.deepEqual(faultsOf([]), [`${at}: with/agents: minItems: must NOT have fewer than 1 items`]);
   assert.deepEqual(faultsOf('replay'), [`${at}: with/agents: type: must be array`]);
-  // Only an own key names a profile (F-141 D7).
+  // Only an own key names a profile.
   const names = ['nobody', 'constructor', '__proto__'];
   assert.deepEqual(
     faultsOf(names),
@@ -136,7 +136,7 @@ test('overrideFaults checks the combined with of each box', () => {
       name,
     );
   }
-  // The profiles checked are those of the final agents list (F-141 D7).
+  // The profiles checked are those of the final agents list.
   const { ctx } = story();
   const agents = (/** @type {string[]} */ value) => ({ sets: 'agents', value, steps: ['implement'] });
   assert.deepEqual(overrideFaults(ctx, 'story', CATALOGUE, [agents(['nobody']), agents(['replay'])]), []);
