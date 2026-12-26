@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "config/views.yaml and the operator's views.yaml",
-  "description": "The views of the commands (views.md, D-463 to D-468 and D-476; F-138 D2). A map from a command name to its view, which gives exactly one of `columns`, `template` and `records_template` (Decision A6). The strings that are CEL expressions (`field`, `style`, `indent`, `footer`) carry no `cel` keyword: the command layer checks them at start in a view environment of its own, by name (Decision A5).",
+  "description": "The views of the commands. A map from a command name to its view, which gives exactly one of `columns`, `template` and `records_template`. The strings that are CEL expressions (`field`, `style`, `indent`, `footer`) carry no `cel` keyword: the command layer checks them at start in a view environment of its own, by name.",
   "type": "object",
   "additionalProperties": { "$ref": "#/$defs/View" },
   "$defs": {
