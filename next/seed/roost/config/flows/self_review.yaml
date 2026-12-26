@@ -1,11 +1,11 @@
-# The self_review subflow (review-and-triage.md, "The review subflows"; steps.md, "Counting").
+# The self_review subflow.
 # Its passes use the implementing side's agents; peer_review.yaml has the same boxes.
 #
-# Rounds are counted by the self_round increment box ("Counting", operator 2026-11-18).
-# bl-validate requires an arrow for each outcome a step can return ("Arrows", 2026-11-19): a
+# Rounds are counted by the self_round increment box.
+# bl-validate requires an arrow for each outcome a step can return: a
 # review pass's failure (a post-condition failed) ends the subflow with failure, as open findings do.
 # self_verify succeeds when it judged every finding; the assert box findings_closed then decides
-# whether open findings end the subflow with failure (operator, 2026-11-20).
+# whether open findings end the subflow with failure.
 
 subflows:
   self_review:
@@ -27,7 +27,7 @@ subflows:
         with: { template: escalation_waiting, topic: escalation }
         success: wait_self_verify
         failure: wait_self_verify
-      wait_self_verify: # "The `wait` step" (2026-11-19)
+      wait_self_verify:
         use: unblock_session
         success: self_verify # the operator resolved it: run self_verify again
         failure: { return: failure } # the operator chose another route: the caller decides

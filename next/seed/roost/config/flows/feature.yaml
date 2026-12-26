@@ -1,6 +1,4 @@
-# The feature flow (statuses.md, "Statuses in the default configuration", "When a child becomes
-# done", "When a parent is superseded", "Between merged and done"; children.md, "Running
-# children", "Choosing among ready children"; steps.md, "The simple step").
+# The feature flow.
 #
 #   draft → refined → approved → in_progress → ready_for_review → in_review → ready_for_merge → merged → done
 #   review entry: ready_for_review/in_review/ready_for_merge → ready_for_merge or changes_requested
@@ -10,17 +8,15 @@
 flows:
   feature:
     statuses:
-      done: { gate: [{ condition: 'children("task").all(c, c.closed)', class: expected }] } # "Where gates are written" example
+      done: { gate: [{ condition: 'children("task").all(c, c.closed)', class: expected }] } # done waits for the feature's tasks
 
     entries:
       refine: { from: [draft, refined], start: refine }
-      # "The simple step": entry approve, from [refined], start box succeed.
-      # The approve entry runs succeed and sets approved (flows.md, "Every transition
-      # follows a step").
+      # The approve entry runs succeed and sets approved: every transition follows a step.
       approve: { from: [refined], start: succeed }
       run: { from: [approved], start: prepare }
       merge: { from: [ready_for_merge], start: merge_unit }
-      # No implement entry: a feature's children do its work (commands.md, "Commands").
+      # No implement entry: a feature's children do its work.
       review:
         from: [ready_for_review, in_review, ready_for_merge]
         start: open_pr
@@ -54,8 +50,8 @@ flows:
     steps:
       refine:
         success: set_refined
-        failure: { status: draft, next: stop } # not ready (bl refactor 757289b27)
-      set_refined: # the defined step (defined-steps.yaml), after refine (S-2134)
+        failure: { status: draft, next: stop } # not ready
+      set_refined: # the defined step (defined-steps.yaml), after refine
         success: { status: refined, next: stop }
       succeed:
         success: { status: approved, next: stop }
@@ -63,22 +59,21 @@ flows:
       prepare:
         success: { status: in_progress, next: deliver_stories }
       deliver_stories:
-        success: deliver # "The feature after its stories" (bl refactor 33ad68e30)
+        success: deliver # the feature after its stories
         failure: notify_children # no child is running and none is ready
       notify_children:
         use: notify
         with: { template: children_stuck, topic: children }
         success: wait_deliver_stories
         failure: wait_deliver_stories
-      wait_deliver_stories: # "The `wait` step" (2026-11-19)
+      wait_deliver_stories:
         use: operator_session
         success: deliver_stories # the operator resolved it: run deliver_stories again
         failure: stop # the operator chose another route
       deliver:
         success: stop # sets in_review, then ready_for_merge
         failure: { status: changes_requested, next: stop } # a wait inside deliver ended with failure: bl fix
-      # "Between merged and done" writes this box as `merge`; in the default configuration it is
-      # the merge_unit subflow. Triage runs after the merge ("Triage"); then the stories close.
+      # The merge is the merge_unit subflow. Triage runs after the merge; then the stories close.
       merge_unit:
         success: { status: merged, next: set_tasks_refined }
         failure: stop # a wait inside merge_unit ended with failure: it stays ready_for_merge
@@ -90,7 +85,7 @@ flows:
       deferred_closed: # a defined step: assert no open Deferred bullet (defined-steps.yaml)
         success: close_stories
         failure: at_terminal # proposals are open: the operator settles them
-      at_terminal: # "Triage in two steps" (bl refactor 08fceb771)
+      at_terminal:
         use: assert
         with: ['has_terminal()']
         success: triage_resolution # the operator is here
@@ -113,8 +108,7 @@ flows:
       close_stories:
         success: { status: done, next: stop } # gated until the feature's tasks close
         # close_stories can end with failure (a story cannot close, for example because its
-        # own tasks are open). A notify box comes first, as for every run_children wait (operator,
-        # 2026-11-19).
+        # own tasks are open). A notify box comes first, as for every run_children wait.
         failure: notify_close_stories
       notify_close_stories: # a stuck child may have sent nothing
         use: notify
