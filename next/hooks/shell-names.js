@@ -1,6 +1,6 @@
 /**
  * shell-names.js — the builtins and reserved words of bash and zsh, and the
- * variables that the two shells set or read (S-1896). The Bash guard reads
+ * variables that the two shells set or read. The Bash guard reads
  * them before it rewrites a command (`bash-guard.js`): `env` runs only
  * programs, so `prefixEnv` leaves a builtin alone, and `inlineVariables`
  * never drops the assignment of a variable that the shell itself reads, nor
