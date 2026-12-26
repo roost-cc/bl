@@ -3,12 +3,11 @@
  * line.
  *
  * A profile's `args` come after `bl`'s own arguments, and its `env` goes over
- * `bl`'s environment and the adapter's own variables. So a profile
- * adds to what `bl` passes and cannot remove it. The two variables that name
- * the session, `BL_ITEM` and `BL_BOX`, go over the profile's `env` in turn
- * (`sessionEnv` of `launch.js`). Every adapter builds its
- * command line through `profileCommand`, and adds the profile's `model` in its
- * own CLI's form.
+ * `bl`'s environment and the adapter's own variables. So a profile adds to what
+ * `bl` passes and cannot remove it. The two variables that name the session,
+ * `BL_ITEM` and `BL_BOX`, go over the profile's `env` in turn (`sessionEnv` of
+ * `launch.js`). Every adapter builds its command line through `profileCommand`,
+ * and adds the profile's `model` in its own CLI's form.
  */
 
 import { homedir } from 'os';

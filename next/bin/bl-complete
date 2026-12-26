@@ -3,10 +3,11 @@
  * bl-complete — the candidates of the shell's completion of `bl`, and the
  * completion script of a shell.
  *
- * It calls `main` of `commands/complete-main.js`, so `bin/` imports only `commands/`
- * The shell scripts of `next/completions/` run it as
- * `bl-complete [--describe] -- <words before the cursor> <current word>`. A shell's rc file
- * runs `eval "$(bl-complete --shell <shell>)"`, which prints that shell's script.
+ * It calls `main` of `commands/complete-main.js`, so `bin/` imports only
+ * `commands/`. The shell scripts of `next/completions/` run it as
+ * `bl-complete [--describe] -- <words before the cursor> <current word>`. A
+ * shell's rc file runs `eval "$(bl-complete --shell <shell>)"`, which prints
+ * that shell's script.
  */
 
 import { main } from '../commands/complete-main.js';

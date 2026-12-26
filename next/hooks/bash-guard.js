@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * bash-guard.js — the Bash guard hook (carried from
- * `src/hooks/bash-guard.js`). Claude Code runs it before each Bash call
- * of a headless `claude` or `local` session, which the adapter starts with
+ * `src/hooks/bash-guard.js`). Claude Code runs it before each Bash call of a
+ * headless `claude` or `local` session, which the adapter starts with
  * `--settings` naming this script (`next/adapters/claude.js`). Nothing is
  * written to `~/.claude/`, and an interactive session runs no guard.
  *

@@ -183,8 +183,8 @@ test('the headless settings hold one PreToolUse hook for Bash, which runs node o
   });
 });
 
-// The guard runs per headless session, from --settings, with its
-// messages in the backlog's partials guard-<rule>; nothing is written under ~/.claude/.
+// The guard runs per headless session, from --settings, with its messages in the
+// backlog's partials guard-<rule>; nothing is written under ~/.claude/.
 test("a headless session's guard hook rewrites cd x && git status to git -C, and denies another cd-git shape with guard-cd-git", async () => {
   const s = setup();
   const home = mkTempDir('bl-claude-home-');

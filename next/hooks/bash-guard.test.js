@@ -1,8 +1,7 @@
 /**
- * The Bash guard hook, carried from
- * `test/unit/bash-guard.test.js`: the rules of `checkCommand`, and `runHook`
- * with each rule's message from the partial `guard-<rule>`, in process and as
- * the script that Claude Code runs.
+ * The Bash guard hook, carried from `test/unit/bash-guard.test.js`: the rules
+ * of `checkCommand`, and `runHook` with each rule's message from the partial
+ * `guard-<rule>`, in process and as the script that Claude Code runs.
  */
 
 import { test } from 'node:test';
@@ -1102,9 +1101,8 @@ test("runHook: a rule that the rewritten command still breaks denies it, with on
   for (const [command, rule] of denied) assert.equal(reasonOf(b, command), message(rule), command);
 });
 
-// A command whose rewrite the parser could not read. `inlineVariables`
-// now refuses its heredoc, so the test reaches that refusal; no known input reaches `runHook`'s own
-// `parseShell(next)` check.
+// A command whose rewrite the parser could not read. `inlineVariables` now refuses its heredoc, so
+// the test reaches that refusal; no known input reaches `runHook`'s own `parseShell(next)` check.
 test('runHook denies a heredoc command that inlineVariables refuses, with every rule it breaks', () => {
   const b = guardBacklog();
   const message = (rules) => rules.map((r) => `${r}: in ${b.backlog} under ${b.roost}`).join('\n\n');

@@ -3,8 +3,8 @@
  *
  * Every agent CLI is reached through one interface. An adapter imports only
  * `lib/`: it gets the profile, the prompt text and the file paths as
- * arguments, never the configuration. `ADAPTERS` holds `replay`, `claude`,
- * `local` and `codex`.
+ * arguments, never the configuration. `ADAPTERS` maps each adapter name of a
+ * profile to its adapter.
  */
 
 import { claude } from './claude.js';

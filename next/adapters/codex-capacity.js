@@ -1,7 +1,7 @@
 /**
  * codex-capacity.js — read Codex's quota over `codex app-server`, carried from
- * `src/agents/codex-capacity.js`, and the quota windows
- * of its answer (`codexWindows`).
+ * `src/agents/codex-capacity.js`, and the quota windows of its answer
+ * (`codexWindows`).
  *
  * `codex app-server` speaks newline-delimited JSON-RPC on stdio. The read is
  * three messages: `initialize` (id 1), `initialized` (a notification) and

@@ -1,6 +1,6 @@
 /**
- * launch.js — the launch of an agent session that every adapter shares
- * (taken out of `replay.js`).
+ * launch.js — the launch of an agent session that every adapter shares (taken
+ * out of `replay.js`).
  *
  * - The program is found on the profile's `PATH` (`findOnPath`), so the
  *   capacity read and the sessions of one profile agree on which entries can
@@ -184,10 +184,10 @@ export async function runSession(name, run, { program, tty }, { args, tail = [],
  * The `Ended` of a session that launched: the exit code and the last line of
  * stderr, or the JSON of the result file. A session that exits 0 gives no
  * result and no error when it has no result file (`run.resultPath` is `null`),
- * and when it is interactive and wrote no file: the operator ended
- * it with no outcome. A headless session that wrote no file, and a
- * file that holds `null` or no JSON, give an error. The usage is zeros; an
- * adapter that reads its CLI's usage puts it in.
+ * and when it is interactive and wrote no file: the operator ended it with no
+ * outcome. A headless session that wrote no file, and a file that holds `null`
+ * or no JSON, give an error. The usage is zeros; an adapter that reads its
+ * CLI's usage puts it in.
  * @param {string} name
  * @param {AgentRun} run
  * @param {ChildResult} r

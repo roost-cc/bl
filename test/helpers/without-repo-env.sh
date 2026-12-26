@@ -5,17 +5,17 @@
 # With it set, every git call a test makes in its temp repo acts on that
 # worktree's repo instead.
 #
-# Also run it without tmux's variables and bl's title variables. A
-# test `bl` that inherited TMUX and BL_TMUX_WINDOW_ID renamed the operator's
-# real tmux window and left its title there. BL_TAB_TITLE is
-# unset, not emptied, so tests see the default format.
+# Also run it without tmux's variables and bl's title variables. A test `bl`
+# that inherited TMUX and BL_TMUX_WINDOW_ID renamed the operator's real tmux
+# window and left its title there. BL_TAB_TITLE is unset, not emptied, so tests
+# see the default format.
 #
 # Also run it without BL_BACKLOG_DIR, and refuse a temporary directory inside a
-# git repository. A review session ran the suite with TMPDIR inside
-# the backlog's working tree: git in a test's temp dir found the real
-# backlog's .git, and the tests took its main sync lock and pushed to its
-# origin. A test that does not set BL_BACKLOG_DIR itself would act on the
-# backlog it inherited.
+# git repository. A review session ran the suite with TMPDIR inside the
+# backlog's working tree: git in a test's temp dir found the real backlog's
+# .git, and the tests took its main sync lock and pushed to its origin. A test
+# that does not set BL_BACKLOG_DIR itself would act on the backlog it
+# inherited.
 #
 # Also run it without BL_ITEM and BL_BOX: `bl new` logs them in the item
 # that it makes, so a test in an agent session would log the session's item.

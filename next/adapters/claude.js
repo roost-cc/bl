@@ -1,7 +1,7 @@
 /**
- * claude.js — the `claude` adapter. It runs
- * Claude Code, through `launch.js` like every adapter. The `local`
- * adapter is `claude` against a local server, on the same command line.
+ * claude.js — the `claude` adapter. It runs Claude Code, through `launch.js`
+ * like every adapter. The `local` adapter is `claude` against a local server,
+ * on the same command line.
  *
  * - `faults` gives one fault when `claude` is not on the profile's `PATH`.
  * - `capacity` reads the account's quota windows from Claude Code's usage
@@ -99,14 +99,14 @@ const textOf = (value) => (typeof value === 'string' ? value : '');
  * Thinking blocks, a subagent's records (`isSidechain`) and every other record
  * type hold none. `at` is the record's `timestamp`.
  *
- * With `results`, each `tool` event carries
- * its call's id as `call`, and each `tool_result` block of a user record is a
- * `result` event with the whole text of the result (`resultText`) and the id,
- * tool and summary of its call. The reader keeps the tool and summary of each
- * call by its id, so each stream gets a reader of its own. A result whose call
- * it did not see, or whose id is empty, has an empty tool and summary. Without `results`, tool
- * results hold none. A call id that is not a text is empty, and an empty
- * `timestamp` counts as none, so the follow gives the time it read the record.
+ * With `results`, each `tool` event carries its call's id as `call`, and each
+ * `tool_result` block of a user record is a `result` event with the whole text
+ * of the result (`resultText`) and the id, tool and summary of its call. The
+ * reader keeps the tool and summary of each call by its id, so each stream gets
+ * a reader of its own. A result whose call it did not see, or whose id is
+ * empty, has an empty tool and summary. Without `results`, tool results hold
+ * none. A call id that is not a text is empty, and an empty `timestamp` counts
+ * as none, so the follow gives the time it read the record.
  * @param {{ results?: boolean }} [opts]
  * @returns {(record: any) => object[]}
  */
@@ -370,12 +370,12 @@ export function usageOf(stdout) {
 
 /**
  * The denied tool calls in the JSON that `claude -p --output-format json`
- * prints: each `permission_denials` entry of the result object
- * (`resultObject`) as `{ tool, input }`, from its `tool_name` and `tool_input`
- * Every entry is a denial and is kept: a `tool_name`
- * that is missing or not a string gives `tool: 'unknown'`, and a `tool_input`
- * that is not an input object gives `input: {}`. `claudeSuggest` gives no
- * pattern for such a line (`toolCall`). `[]` when there is none.
+ * prints: each `permission_denials` entry of the result object (`resultObject`)
+ * as `{ tool, input }`, from its `tool_name` and `tool_input`. Every entry is a
+ * denial and is kept: a `tool_name` that is missing or not a string gives
+ * `tool: 'unknown'`, and a `tool_input` that is not an input object gives
+ * `input: {}`. `claudeSuggest` gives no pattern for such a line (`toolCall`).
+ * `[]` when there is none.
  * @param {string} stdout
  * @returns {{ tool: string, input: object }[]}
  */

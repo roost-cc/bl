@@ -1,7 +1,6 @@
 /**
- * local.js — the `local` adapter: Claude
- * Code against a local model server that speaks the Anthropic Messages API
- * (llama-server).
+ * local.js — the `local` adapter: Claude Code against a local model server that
+ * speaks the Anthropic Messages API (llama-server).
  *
  * - The server comes from the profile's `env`: `ANTHROPIC_BASE_URL` and
  *   `ANTHROPIC_AUTH_TOKEN`. `faults` gives one fault for each of them that the

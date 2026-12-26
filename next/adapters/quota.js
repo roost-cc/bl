@@ -41,8 +41,8 @@ export function windowsCapacity(windows) {
 
 /**
  * The capacity of a read that failed: available, because a broken read costs
- * at most one refused session, and the `agent` step then starts the next
- * agent of its list.
+ * at most one refused session, and after it the `agent` step can try another
+ * profile of its list that has capacity.
  * @param {string} reason
  * @returns {Capacity}
  */

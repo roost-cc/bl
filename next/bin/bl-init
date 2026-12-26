@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * bl-init — copy a seed into a directory: a pattern name of `next/seed/seeds.yaml`, or a `file:`, `http:` or `https:` URL of a seed.
+ * bl-init — copy a seed into a directory: a pattern name of `next/seed/seeds.yaml`, or a
+ * `file:`, `http:` or `https:` URL of a seed.
  *
  * It calls `init` of `commands/init.js`, so `bin/` imports only `commands/`.
  */

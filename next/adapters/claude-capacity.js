@@ -1,7 +1,7 @@
 /**
- * claude-capacity.js — read the Claude account's quota from Claude Code's
- * OAuth usage endpoint, and map the answer to quota windows (carried
- * from `src/agents/claude-capacity.js` and `claudeCapacity` of
+ * claude-capacity.js — read the Claude account's quota from Claude Code's OAuth
+ * usage endpoint, and map the answer to quota windows (carried from
+ * `src/agents/claude-capacity.js` and `claudeCapacity` of
  * `src/agents/claude.js`).
  *
  * `readClaudeUsage` reads the OAuth token that Claude Code stores in

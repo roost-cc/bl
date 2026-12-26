@@ -3,8 +3,8 @@
  * bl-child — one entry of a child's flow for its parent.
  *
  * It calls `childFlow` of `commands/child-flow.js`, so `bin/` imports only
- * `commands/`. `run_children` runs it as
- * `bl-child <parent> <entry> <child>` (`BL_CHILD_PATH`, `lib/child.js`).
+ * `commands/`. `run_children` runs it as `bl-child <parent> <entry> <child>`
+ * (`BL_CHILD_PATH`, `lib/child.js`).
  */
 
 import { childFlow } from '../commands/child-flow.js';

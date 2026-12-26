@@ -1,6 +1,6 @@
 /**
- * codex.js — the `codex` adapter. It runs
- * the Codex CLI through `launch.js`, like every adapter.
+ * codex.js — the `codex` adapter. It runs the Codex CLI through `launch.js`,
+ * like every adapter.
  *
  * - `faults` gives one fault when `codex` is not on the profile's `PATH`.
  * - `capacity` reads the account's quota windows over `codex app-server`
@@ -425,23 +425,23 @@ function codexToolEvent(item) {
 
 /**
  * A reader of the `codex exec --json` event stream (carried from
- * `codexStreamEvents` in `src/agents/codex.js`): a function that
- * gives the events one stream record holds. A completed `agent_message` item
- * is a `text` event, on one line (`oneLine`); a command, a file change, an MCP
- * tool call or a web search is a `tool` event when it starts, or when it
- * completes if its start was not seen. Reasoning items (thinking), command
- * output without `results` and every other record hold none. It keeps the tool and summary of
- * each item it saw start, by the item's id, so each stream gets a reader of its own. An item
- * whose id is not a text, or is empty, matches no other item. Every session of the
- * item appends to one event file, and each starts with its
+ * `codexStreamEvents` in `src/agents/codex.js`): a function that gives the
+ * events one stream record holds. A completed `agent_message` item is a `text`
+ * event, on one line (`oneLine`); a command, a file change, an MCP tool call or
+ * a web search is a `tool` event when it starts, or when it completes if its
+ * start was not seen. Reasoning items (thinking), command output without
+ * `results` and every other record hold none. It keeps the tool and summary of
+ * each item it saw start, by the item's id, so each stream gets a reader of its
+ * own. An item whose id is not a text, or is empty, matches no other item.
+ * Every session of the item appends to one event file, and each starts with its
  * `thread.started` record (a resumed session too, with the thread it
- * continues). So the reader gives only the records after a `thread.started`
- * of `id`, up to the next `thread.started` of another thread.
+ * continues). So the reader gives only the records after a `thread.started` of
+ * `id`, up to the next `thread.started` of another thread.
  *
- * With `results`, each `tool` event carries
- * its item's id as `call`, and the `aggregated_output` of a completed command
- * is a `result` event, whole, with the id, tool and summary of its call: those of its start when
- * the reader saw it, else those of the completion.
+ * With `results`, each `tool` event carries its item's id as `call`, and the
+ * `aggregated_output` of a completed command is a `result` event, whole, with
+ * the id, tool and summary of its call: those of its start when the reader saw
+ * it, else those of the completion.
  * @param {string} id  the thread id of the session that the reader follows
  * @param {{ results?: boolean }} [opts]
  * @returns {(record: any) => object[]}
@@ -481,12 +481,12 @@ export function codexStreamEvents(id, { results = false } = {}) {
 }
 
 /**
- * The messages and tool calls of a headless session, from the item's event
- * file (`codexEventsPath`). The file stays after the
- * session ends, and the item's next session appends to it, so a session that
- * ended before the follow gives its events. The events of the item's other
- * sessions in the same file are not the session's (`codexStreamEvents`).
- * With `results`, it gives the output of each command too.
+ * The messages and tool calls of a headless session, from the item's event file
+ * (`codexEventsPath`). The file stays after the session ends, and the item's
+ * next session appends to it, so a session that ended before the follow gives
+ * its events. The events of the item's other sessions in the same file are not
+ * the session's (`codexStreamEvents`). With `results`, it gives the output of
+ * each command too.
  * @param {import('./index.js').FollowedSession} session
  * @param {import('./index.js').FollowOptions} opts
  */
