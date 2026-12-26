@@ -1,6 +1,6 @@
 /**
  * fake-agent.js — a fake agent CLI on the `PATH`, for the adapter tests of
- * `next/` (F-154 D1). No test starts a real `claude`, `codex` or `local`.
+ * `next/`. No test starts a real `claude`, `codex` or `local`.
  *
  * The fake is a node script named like the CLI. Each call appends one JSON
  * line to `calls.jsonl` in its directory: its arguments, environment, working

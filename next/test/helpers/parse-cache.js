@@ -1,4 +1,4 @@
-// The parse cache of a test backlog (`next/store/parse-cache.js`, S-2172), as another process
+// The parse cache of a test backlog (`next/store/parse-cache.js`), as another process
 // sees it (`cache-file.js`).
 import { existsSync } from 'fs';
 import * as cache from '../../store/parse-cache.js';

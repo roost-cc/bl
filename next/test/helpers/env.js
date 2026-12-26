@@ -1,8 +1,8 @@
 /**
- * env.js — run a function with some environment variables set (F-136 S-1593).
+ * env.js — run a function with some environment variables set.
  *
  * Copied from `withEnv` in `test/helpers/fake-pagers.js`, because no file of
- * `next/` imports a file outside `next/` (F-135 D3).
+ * `next/` imports a file outside `next/`.
  */
 
 /**

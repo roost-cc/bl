@@ -1,4 +1,4 @@
-// The commit trailer keys are defined once (F-151 review): in the code of next/ (`test/` and
+// The commit trailer keys are defined once: in the code of next/ (`test/` and
 // `*.test.js` left out), only store/commit.js holds `Bl-Item`, `Bl-Flow` or `Bl-Step` in a string
 // or a template. The store write, the flow runner and the history reader name them through its
 // `TRAILER`. Comments do not count.

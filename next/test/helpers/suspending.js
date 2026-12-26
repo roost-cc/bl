@@ -1,6 +1,6 @@
 /**
  * suspending.js — a flow run that suspends, for the tests of the suspend and
- * wake (F-152 D3): `runner.test.js`, and the ops tests whose commit wakes a
+ * wake: `runner.test.js`, and the ops tests whose commit wakes a
  * suspended process (`outcome.test.js`).
  */
 

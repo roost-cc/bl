@@ -1,10 +1,10 @@
 /**
- * The shell scripts of `next/completions/` (F-171 D5): each one runs in its shell against a
+ * The shell scripts of `next/completions/`: each one runs in its shell against a
  * stub `bl-complete` on PATH. The stub writes each argument it got on a line of its own, in
  * brackets, and prints the candidates the test gives it. The test checks those arguments and
  * the candidates that reach the shell: `COMPREPLY` in bash, the array given to a stub
  * `_describe` in zsh. The stub gives `--shell` to the real `bl-complete`, so two tests install
- * the script with the `eval` line of the rc file (S-2178). The zsh tests are skipped when `zsh`
+ * the script with the `eval` line of the rc file. The zsh tests are skipped when `zsh`
  * is not installed.
  */
 

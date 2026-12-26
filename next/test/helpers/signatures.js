@@ -1,4 +1,4 @@
-// A `signature` entry of an item's log for a test (`next/store/signatures.js`, F-155 D2), as
+// A `signature` entry of an item's log for a test (`next/store/signatures.js`), as
 // `bl sign` writes it, with a sample SSH signature.
 
 /**

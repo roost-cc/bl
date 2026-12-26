@@ -1,4 +1,4 @@
-# Scenario 7 of next/test/utop-flows.test.js (S-2137): the replay answer of the triage_resolution
+# Scenario 7 of next/test/utop-flows.test.js: the replay answer of the triage_resolution
 # session of a merged loose story with three open Deferred bullets. As the seed prompt asks, the
 # session makes the story and the task with `bl new`, and its result names them.
 entries:

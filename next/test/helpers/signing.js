@@ -1,4 +1,4 @@
-// SSH key pairs and fixture backlogs for the tests of signatures (F-155): `lib/ssh-signature.js`,
+// SSH key pairs and fixture backlogs for the tests of signatures: `lib/ssh-signature.js`,
 // the `sign` op and its mock, and `signed()`. Importing this module removes `SSH_AUTH_SOCK` from the
 // process, so no `ssh-keygen` child reaches the developer's SSH agent.
 import assert from 'node:assert/strict';
@@ -35,7 +35,7 @@ export function keyPair(dir, name) {
 /**
  * Each class of path at `config/allowed_signers`: its name, `make(dir)`, which turns the file that the
  * backlog `dir` holds into it, and whether it is a file after links. `bl sign` and `signed()` take only
- * a file (Decision A4).
+ * a file.
  * @type {Array<{ name: string, make: (dir: string) => void, file: boolean }>}
  */
 export const ALLOWED_SIGNERS_PATHS = [

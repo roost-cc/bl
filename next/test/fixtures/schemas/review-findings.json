@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "The result of a review pass: its findings (result: findings, F-142 D3)",
+  "title": "The result of a review pass: its findings (result: findings)",
   "type": "object",
   "additionalProperties": false,
   "required": ["outcome", "findings"],

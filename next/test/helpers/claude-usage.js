@@ -1,6 +1,6 @@
 /**
  * claude-usage.js — a Claude credentials file and a local usage endpoint, for
- * the capacity tests of the `claude` adapter (F-154 D1). No test asks the
+ * the capacity tests of the `claude` adapter. No test asks the
  * real endpoint.
  */
 

@@ -10,7 +10,7 @@ import { holdLock } from '../helpers/hold-lock.js';
 const ctx = engineBacklog();
 const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'gated before: merge' } }]);
 const at = '2026-12-16T10:00:00.000Z';
-// The run of the lock holder: the newest record of the item names it (F-225 Decision A13).
+// The run of the lock holder: the newest record of the item names it.
 const run = `${at}-${process.pid}-00`;
 const command = `${at}-4242-01`;
 const box = { run, item: id, box: 'join' };

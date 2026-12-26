@@ -1,5 +1,5 @@
 /**
- * A fixture op whose arguments come from the configuration (F-190 D2): its `configured` gives
+ * A fixture op whose arguments come from the configuration: its `configured` gives
  * one action per item type (`itemTypes`), each with the option `--x`. `run` gives back its
  * arguments. The dispatch and completion tests share it.
  */

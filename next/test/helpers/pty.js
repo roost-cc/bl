@@ -1,6 +1,6 @@
 /**
- * pty.js — a node script run under a pseudo-terminal, for the tests of an interactive session
- * (F-156 D3, D5): the session needs the process's terminal, which the test process may not have.
+ * pty.js — a node script run under a pseudo-terminal, for the tests of an interactive session:
+ * the session needs the process's terminal, which the test process may not have.
  */
 
 import pty from 'node-pty';

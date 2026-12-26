@@ -1,7 +1,7 @@
 /**
  * bl-validate-utop-steps.js — `next/bin/bl-validate` with the fake steps of the uTop flow set
  * (`UTOP_STEPS`) in place of `STEPS`, as `bl-next-utop-steps.js` runs `main`, so that
- * `validate.test.js` checks a uTop backlog whose start passes (F-145).
+ * `validate.test.js` checks a uTop backlog whose start passes.
  */
 
 import { validate } from '../../commands/validate.js';

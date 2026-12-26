@@ -2,7 +2,7 @@
  * shell-paths.js — directory names that a shell would change in an unquoted
  * word, and a run of a command that a step's message suggests. A test makes a
  * path with each name, takes the command from the step's crash, and runs it
- * through `sh`: it must act on that one path (F-183).
+ * through `sh`: it must act on that one path.
  */
 
 import { spawnSync } from 'child_process';

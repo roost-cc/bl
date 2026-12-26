@@ -11,7 +11,7 @@ import { storeWrite } from '../../store/write.js';
 
 /**
  * uTop's `defined-steps.yaml` with no step gates and no post-conditions (their conditions call
- * functions that F-139 does not bind), after `edit` changes its `defined_steps`.
+ * functions that these tests do not bind), after `edit` changes its `defined_steps`.
  */
 export function definedSteps(edit = (/** @type {any} */ _steps) => {}) {
   const value = parse(UTOP['defined-steps.yaml']);
@@ -34,8 +34,8 @@ const FILES = {
     '  - { name: dependency, engine: dependency, nodes: [feature, story, task] }',
     '',
   ].join('\n'),
-  // The uTop flow set has a batch flow, and every flow needs its type's item definition (F-191 D2),
-  // with the sections that the flow names (`withUtopSections`, F-145 S-1900).
+  // The uTop flow set has a batch flow, and every flow needs its type's item definition,
+  // with the sections that the flow names (`withUtopSections`).
   'config/items/batch.yaml': withUtopSections('batch', `dir: batches\n${itemStatusLines('batch')}`),
   'config/items/feature.yaml': withUtopSections('feature', `dir: features\n${itemStatusLines('feature')}`),
   'config/items/story.yaml': withUtopSections(
@@ -130,7 +130,7 @@ export const createItems = (ctx, specs) =>
 
 /**
  * Stage, in the store write `w`, the write of the tests of a listing view that is made in the
- * middle of a store write (S-2108), on a backlog that holds F-1 and S-1: a new story in the unit
+ * middle of a store write, on a backlog that holds F-1 and S-1: a new story in the unit
  * F-1, and a dependency entry of S-1 to it. So the write makes one item directory and changes two
  * graph files.
  * @param {{ backlogDir: string, config: any }} ctx

@@ -1,5 +1,5 @@
 /**
- * The uTop flows end to end (F-194, Design, "The end-to-end flow tests"; Decision A2): the real
+ * The uTop flows end to end: the real
  * `next/bin/bl-next` runs every real step on a `bl-init utop` backlog (`utopRun`), with the seed's
  * prompts and schemas, and `replay` answers each session from a committed script of
  * `next/test/flows/`. Most scenarios start an item at its status by `bl force`, as an operator

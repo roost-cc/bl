@@ -1,6 +1,6 @@
 /**
- * flow-child-run.js — start `flow-child.js` for a test that signals the process that holds an item
- * (F-152 D3, D7), or for a test of an interactive session under a pseudo-terminal (F-141 D9).
+ * flow-child-run.js — start `flow-child.js` for a test that signals the process that holds an item,
+ * or for a test of an interactive session under a pseudo-terminal.
  */
 
 import { spawn } from 'child_process';

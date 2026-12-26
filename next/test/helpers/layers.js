@@ -1,4 +1,4 @@
-// The layer rule of next/ (F-135 D3), as a function over a repo's import graph.
+// The layer rule of next/, as a function over a repo's import graph.
 // It reads each JavaScript file of `next/` with acorn, collects its
 // imports (`import … from`, `export … from`, `import('<literal>')`), and
 // resolves each one that names a file (a path or a `file:` URL) to its real
@@ -10,9 +10,8 @@ import { fileImports, jsFiles } from './source-ast.js';
 
 /**
  * Each layer of next/ → the other layers it may import. A layer may also
- * import its own files. Source: the layer table ("Depends on") of
- * `docs/bl-refactor/architecture.md`, "Modules and rules", in the backlog
- * repo. `test/` may import any layer.
+ * import its own files. This table defines next/'s layers and the imports
+ * between them. `test/` may import any layer.
  */
 export const LAYERS = Object.freeze({
   lib: Object.freeze([]),
@@ -37,9 +36,9 @@ const isInside = (path, dir) => path.startsWith(dir + sep);
  * @property {string} file       the file, relative to the repo root
  * @property {number|null} line  the line of the import; null for rule 4
  * @property {string|null} specifier  the import as written; null for rule 4
- * @property {1|2|4} rule      F-135 D3's rule: 1 a layer the row does not allow,
- *   2 an import of a file out of next/, 4 a file in a directory the table does
- *   not name. Rule 3 was for `src/`, which is deleted.
+ * @property {1|2|4} rule      the part of the layer rule that it breaks: 1 a
+ *   layer the row does not allow, 2 an import of a file out of next/, 4 a file
+ *   in a directory the table does not name. Rule 3 was for `src/`, which is deleted.
  */
 
 /**

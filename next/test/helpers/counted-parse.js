@@ -1,5 +1,5 @@
 // The Markdown parse of `next/store/document.js` with a count of its calls, for a test of how often
-// bl parses an item document (S-2172). `countParses` makes `document.js` import `fromMarkdown` from
+// bl parses an item document. `countParses` makes `document.js` import `fromMarkdown` from
 // this module: a test that calls it first imports every module that reaches `document.js` after it.
 import { registerHooks } from 'node:module';
 import { fromMarkdown as parse } from 'mdast-util-from-markdown';

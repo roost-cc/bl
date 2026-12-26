@@ -1,15 +1,15 @@
 /**
- * hold-lock.js — hold a bl kernel lock (`flock(2)`, F-104) for a test, as
+ * hold-lock.js — hold a bl kernel lock (`flock(2)`) for a test, as
  * another holder would.
  *
  * Copied from `test/helpers/hold-lock.js` for `next/`, whose files import
- * nothing outside `next/` (F-135 D1).
+ * nothing outside `next/`.
  *
  * `holdLock` holds it from the test process, on a descriptor of its own that
  * `kernel-lock.js` does not know, so bl code in this process and in its
  * children sees another holder (named by this process's PID). `holdLockInChild`
  * holds it from a child process that a test can kill, with SIGKILL for one.
- * Both write the file the way a holder does (D4): PID, time, one info line.
+ * Both write the file the way a holder does: PID, time, one info line.
  */
 
 import { closeSync, constants, ftruncateSync, mkdirSync, openSync, writeSync } from 'fs';

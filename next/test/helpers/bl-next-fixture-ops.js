@@ -1,7 +1,6 @@
 /**
  * bl-next-fixture-ops.js — `next/bin/bl-next` with fixture ops in place of
- * `OPS`, which F-138 leaves empty, and a fixture step in place of `STEPS`,
- * which F-139 leaves empty. `main.test.js` runs it with `node` to check a
+ * `OPS`, and a fixture step in place of `STEPS`. `main.test.js` runs it with `node` to check a
  * command's output, and the start check of the flow set, end to end.
  *
  *   - `story`: one record, `{ id, title }`.
@@ -11,8 +10,8 @@
  *   - `task_lists`: one record per type of the op context's `taskLists`, its sections as the title.
  *   - `exits`: a pass-through op whose run gives the status it is given, and prints nothing.
  *   - the step `work`: it can end with `success` or `failure`, and takes no `with:`.
- *   - the step `run_task_list`: as `work`, with the `with:` `{ section }` (F-144 D3).
- *   - the step `test`: the real `test` step, whose boxes the start check of the scopes reads (D-88).
+ *   - the step `run_task_list`: as `work`, with the `with:` `{ section }`.
+ *   - the step `test`: the real `test` step, whose boxes the start check of the scopes reads.
  */
 
 import { main } from '../../commands/main.js';
