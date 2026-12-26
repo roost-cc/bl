@@ -1,7 +1,6 @@
 /**
  * flow-records.js — the records of `bl flow`: one record per entry and per box
- * of an item type's flow and of each subflow it reaches (F-171 D3, Decision A3;
- * commands.md, D-451).
+ * of an item type's flow and of each subflow it reaches.
  *
  * `flowSetRecords(flowSet, type)` reads the flow set's levels (`buildFlowSet`).
  * For each item type (the one given, or each type of the flow set in order):

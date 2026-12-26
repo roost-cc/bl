@@ -1,5 +1,5 @@
-// wayOn (F-152 D2): where an invocation goes on from a stored run state, on the uTop story flow,
-// one test per row of D2's table and one for the refusal of another host's active item.
+// wayOn: where an invocation goes on from a stored run state, on the uTop story flow,
+// one test per kind of run state and one for the refusal of another host's active item.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { hostname } from 'os';
@@ -21,7 +21,7 @@ async function way(ctx, state, last = undefined) {
   return wayOn(ctx, itemDir(ctx, id), state, last);
 }
 
-test('interrupted: <box> starts at the box, and a last outcome entry for the box is followed there (D-51)', async () => {
+test('interrupted: <box> starts at the box, and a last outcome entry for the box is followed there', async () => {
   const ctx = engineBacklog();
   const state = { status: 'implemented', run: 'active: close', host: hostname() };
   assert.deepEqual(await way(ctx, state), { start: 'close' });
@@ -84,7 +84,7 @@ test('gated before: <box> starts the box when its step gate passes, with every e
   const gate = 'status == "merged"';
   assert.deepEqual(await way(gates(gate), state), { held: [{ entry: gate, text: gate }] });
 
-  // A subflow's entry gate counts at its first node: previous is null (F-139 Decision A4).
+  // A subflow's entry gate counts at its first node: previous is null.
   const entry = engineBacklog({ 'gates.yaml': "step_gates:\n  self_check: ['false']\n" });
   assert.deepEqual(await way(entry, { status: 'in_review', run: 'gated before: deliver/self_check/test_unit' }), {
     held: [{ entry: 'false', text: 'false' }],
@@ -100,7 +100,7 @@ test('idle starts at next, and with no next gives the entries whose from holds t
   assert.deepEqual(await way(ctx, { status: 'done', run: 'idle' }), { entries: [] });
 });
 
-test('active on another host is refused, names that host, and writes nothing (D-4)', async () => {
+test('active on another host is refused, names that host, and writes nothing', async () => {
   const ctx = engineBacklog();
   const state = { status: 'implemented', run: 'active: close', host: 'elsewhere' };
   const [id] = await createItems(ctx, [{ type: 'story', state }]);
@@ -111,7 +111,7 @@ test('active on another host is refused, names that host, and writes nothing (D-
   assert.equal(git(ctx.backlogDir, 'rev-parse', 'HEAD'), base);
 });
 
-test('a force entry after an outcome entry makes the outcome unused (D-613)', async () => {
+test('a force entry after an outcome entry makes the outcome unused', async () => {
   const ctx = engineBacklog();
   const state = { status: 'implemented', run: 'active: close', host: hostname() };
   const force = { event: 'force', path: '/counters/rounds/threshold', from: 3, to: 6, status: 'implemented' };
@@ -119,7 +119,7 @@ test('a force entry after an outcome entry makes the outcome unused (D-613)', as
 });
 
 // ---------------------------------------------------------------------------
-// heldBy (F-150 D3): the failing entries that hold a suspended item
+// heldBy: the failing entries that hold a suspended item
 // ---------------------------------------------------------------------------
 
 /** A story with `state`, made in `ctx` with an open task under it when `task`, and heldBy of it. */

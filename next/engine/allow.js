@@ -1,5 +1,5 @@
 /**
- * allow.js — the engine side of the `allow` op (F-157 D4, Decision A1): the
+ * allow.js — the engine side of the `allow` op: the
  * suggestions of the denial log, `DENIALS_FILE`, and its removal. An op in
  * `commands/` reaches the adapters' `suggest` only through this module and
  * `steps/permissions.js`.

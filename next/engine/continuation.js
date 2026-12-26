@@ -1,17 +1,17 @@
 /**
  * continuation.js — where an invocation goes on from an item's stored run
- * state (F-152 D2; flows.md, "Resume", D-49, D-50, D-51).
+ * state.
  *
  * `wayOn(ctx, item, state, last, options)` gives one of four answers, and
  * writes nothing:
  *
  *   1. `{ start }` or `{ start, outcome }`: start at that node. With an
  *      `outcome`, the runner runs no step there and follows the outcome's
- *      arrow (D-51, D-50);
+ *      arrow;
  *   2. `{ held }`: the gate still fails, or a `waiting` box has no outcome;
  *   3. `{ entries }`: `idle` with no `next`, so nothing is to continue; the
  *      entries whose `from` holds the status;
- *   4. a thrown error, for `active` on another host (D-4).
+ *   4. a thrown error, for `active` on another host.
  *
  * The runner (`runFlow` with `resume: true`) calls it under the item lock,
  * after the flow-change reset, and the suspend loop calls it after each wake.
@@ -19,7 +19,7 @@
  *
  * `heldBy(ctx, flow, state, record, options)` gives the failing gate entries
  * of a `gated` or `gated before` item. `wayOn` reads them for its `held`
- * answer, and the `list` op for the record's `gates` (F-150 D3).
+ * answer, and the `list` op for the record's `gates`.
  */
 
 import { agentList } from '../steps/capacity.js';
@@ -44,15 +44,14 @@ import { lockedRunState, parseRun } from './run-state.js';
 
 /**
  * Where the item `item` goes on from its stored state `state` and its newest
- * state entry `newestState` (F-152 D2, F-155 A2). The caller holds the item lock, so a stored
+ * state entry `newestState`. The caller holds the item lock, so a stored
  * `active` of this host is a box that no process runs: it reads as
- * `interrupted` (`lockedRunState`, D-50). A newest state entry that is an `outcome` for the
- * box of `interrupted` or `waiting` is that box's outcome (D-51); a `force` entry after it
- * makes it no longer the newest, so it is not used (D-613). A `signature` entry is no state
+ * `interrupted` (`lockedRunState`). A newest state entry that is an `outcome` for the
+ * box of `interrupted` or `waiting` is that box's outcome; a `force` entry after it
+ * makes it no longer the newest, so it is not used. A `signature` entry is no state
  * entry, so it leaves the outcome usable. Gates are evaluated, never
  * written: the status gate of a `gated` item's `to`, and the step gate of a
- * `gated before` box with every entry gate, as at an invocation's first node
- * (F-139 Decision A4).
+ * `gated before` box with every entry gate, as at an invocation's first node.
  * @param {EngineContext} ctx
  * @param {Item} item
  * @param {State} state  the item's stored state, after the flow-change reset
@@ -62,7 +61,7 @@ import { lockedRunState, parseRun } from './run-state.js';
  *   overrides?: readonly import('./overrides.js').Override[],
  *   catalogue?: import('./overrides.js').Catalogue }} [options]  the repo contexts, and the
  *   invocation's overrides and the step catalogue, so a step gate reads the `agents` list as the
- *   runner's does (`applyOverrides`, F-152 D4)
+ *   runner's does (`applyOverrides`)
  * @returns {Promise<Continuation>}
  * @throws {Error} with no write, for `active` on another host
  */
@@ -101,16 +100,16 @@ export async function wayOn(ctx, item, state, newestState, { repos, overrides = 
 
 /**
  * The failing gate entries that hold the item of `record` in its stored state
- * `state` (F-150 D3); it writes nothing. `wayOn` and the `list` op read this
+ * `state`; it writes nothing. `wayOn` and the `list` op read this
  * one rule.
  *
  *   - `gated: <to>` with `held`: when the held arrow's `from` holds the
  *     status, the status gate of `to`; otherwise none, because a status that
  *     left the arrow's `from` goes on (the runner then drops the held
- *     transition, D-19). With no `held`, none.
+ *     transition). With no `held`, none.
  *   - `gated before: <box>`: the step gate of the box with every entry gate,
- *     as at an invocation's first node (F-139 Decision A4), with the box's
- *     `agents` list after the overrides (`applyOverrides`, F-152 D4).
+ *     as at an invocation's first node, with the box's
+ *     `agents` list after the overrides (`applyOverrides`).
  *   - Any other run state: none.
  * @param {EngineContext} ctx
  * @param {import('./flow-set.js').Flow} flow  the flow of the item's type
@@ -141,8 +140,8 @@ export async function heldBy(ctx, flow, state, record, { repos, overrides = [], 
 
 /**
  * The outcome that the log entry `newestState` records for the box `box`: its
- * `outcome` when it is an `outcome` entry for that box, else undefined
- * (D-9, D-51). `wayOn` reads it at a resume, and the runner after a step.
+ * `outcome` when it is an `outcome` entry for that box, else undefined.
+ * `wayOn` reads it at a resume, and the runner after a step.
  * @param {{ event: string, box?: string, outcome?: string } | undefined} newestState  the item's
  *   newest state entry (`lastState`)
  * @param {string} box

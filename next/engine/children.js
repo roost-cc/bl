@@ -1,7 +1,6 @@
 /**
- * children.js — which children of a parent run, and which start next (F-184
- * D2; children.md, "Running children" and "Choosing among ready children",
- * D-57, D-62). The `run_children` step reads both functions; neither writes.
+ * children.js — which children of a parent run, and which start next. The
+ * `run_children` step reads both functions; neither writes.
  *
  *   - `childStates(ctx, parent, { type, entry, until })` sorts each child of
  *     `parent` of the type `type` into finished, running, ready and stuck.
@@ -35,13 +34,11 @@ import { entryOf, entryRefusal, flowOf } from './runner.js';
  */
 
 /**
- * Sort each child of `parent` in the containment graph whose type is `type`
- * (F-184 D2):
+ * Sort each child of `parent` in the containment graph whose type is `type`:
  *
- *   1. finished: its status is `until`, or it is `closed` (statuses.md,
- *      "Terminal and closed are derived");
+ *   1. finished: its status is `until`, or it is `closed`;
  *   2. running: not finished, and a process holds its item lock, or its run
- *      state is `active` on another host (D-4). It reads the lock before the
+ *      state is `active` on another host. It reads the lock before the
  *      stored run state, and reads that as `lockedRunState` does, so an
  *      `active` of this host counts only through the lock. `locked` lists the
  *      running children whose lock a process held, so a caller can watch for
@@ -93,7 +90,7 @@ export async function childStates(ctx, parent, { type, entry, until }) {
 }
 
 /**
- * The ready children `ready` in the order `run_children` starts them (D-62):
+ * The ready children `ready` in the order `run_children` starts them:
  *
  *   - `id`: by id (`byId`);
  *   - `critical_path`: first the child with the longest chain of unfinished

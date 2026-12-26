@@ -1,6 +1,6 @@
 /**
  * agent-commands.js — the engine side of the agent ops `capacity` and
- * `session` (F-157 D1). An op in `commands/` reaches `steps/` only through
+ * `session`. An op in `commands/` reaches `steps/` only through
  * an `engine/` module, as `resume` reaches `steps/agent.js` through
  * `engine/wait-session.js`.
  */
@@ -13,7 +13,7 @@ import { hasTerminal } from './conditions.js';
 
 /**
  * The records of `bl capacity`: one per profile of `config/agents.yaml`, in
- * the file's order (F-157 D2).
+ * the file's order.
  * @param {{ config: Configuration }} ctx
  * @returns {Promise<import('../steps/capacity.js').ProfileCapacity[]>}
  */
@@ -22,26 +22,26 @@ export const capacities = async (ctx) => await profileCapacities(ctx);
 /**
  * What comes before the words of `bl session` in the first message. Without it,
  * an agent CLI takes a lone word that names one of its subcommands, for example
- * `update`, as that subcommand; `claude` does so even after `--` (S-2138).
+ * `update`, as that subcommand; `claude` does so even after `--`.
  */
 const FIRST_WORDS = 'The starting prompt is: ';
 
 /**
  * Run an interactive agent session with the prompt file `prompt` of
- * `config/prompts/`, and no item and no outcome schema (`bl session`, F-157
- * D3). The checks come first, so a session that cannot run starts nothing:
+ * `config/prompts/`, and no item and no outcome schema (`bl session`).
+ * The checks come first, so a session that cannot run starts nothing:
  *
  *   1. `agent` is refused with its `profileFaults`.
  *   2. Without a terminal (`hasTerminal`), it throws.
  *   3. A prompt file that `config/prompts/` does not have is an error.
  *   4. The profile is `agent`, else the first profile of `config/agents.yaml`
- *      with capacity (`firstWithCapacity`, Decision A3); with none, it throws
+ *      with capacity (`firstWithCapacity`); with none, it throws
  *      each profile's reason.
  *   5. The prompt is rendered over an empty record with no `session` key
  *      (`renderPrompt`) and goes in as system prompt text. `text`, joined by
  *      spaces, goes in after `FIRST_WORDS` as the first message; with no words,
  *      or only empty words and spaces, there is none, and the session waits
- *      for the operator (S-2138). `plainSession` runs it in the backlog root.
+ *      for the operator. `plainSession` runs it in the backlog root.
  *
  * The capacity reads come after the checks that need no network.
  * @param {{ config: Configuration, backlogDir: string, bl?: (line: string) => Promise<string> }} ctx
@@ -68,7 +68,7 @@ export async function agentSession(ctx, { prompt, text, agent, tty }) {
     }
     profile = name;
   }
-  /** @type {import('../steps/index.js').StepContext} A step context with no item (F-157 D3). */
+  /** @type {import('../steps/index.js').StepContext} A step context with no item. */
   const step = /** @type {any} */ ({
     id: null,
     type: null,

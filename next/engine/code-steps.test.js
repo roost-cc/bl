@@ -1,7 +1,7 @@
-// The code steps succeed, assert and increment (F-140 D5), shop steps (D6), rank (D8), notify (D9), and prepare,
-// test and open_pr (F-143 D4, D6, D7), run_task_list (F-144 D3), on a fixture task or story flow beside the uTop
-// flow set, run by F-139's runner with the real step catalogue. They are here, not in steps/,
-// because only engine/ may import the runner (the layer rule, F-135 D3).
+// The code steps succeed, assert and increment, shop steps, rank, notify, and prepare, test and
+// open_pr, run_task_list, on a fixture task or story flow beside the uTop flow set, run by the
+// runner with the real step catalogue. They are here, not in steps/, because only engine/ may
+// import the runner (the layer rule).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, realpathSync, rmSync } from 'fs';
@@ -83,7 +83,7 @@ test('assert_gives_success_when_every_entry_holds_and_failure_when_one_does_not'
 });
 
 test('assert_entry_that_throws_is_a_crash_that_names_the_expression', async () => {
-  // A counter that the item does not have is an absent key, which never counts as false (D-496).
+  // A counter that the item does not have is an absent key, which never counts as false.
   const crash = await runTask(ASSERT);
   assert.equal(crash.name, 'FlowCrash');
   assert.match(crash.message, /^first: counters\.r\.value < counters\.r\.threshold: /);
@@ -167,7 +167,7 @@ test('increment_rejects_or_advances_counters_at_integer_limit', async () => {
   );
 });
 
-// ---- shop steps (F-140 D6) ----
+// ---- shop steps ----
 
 const SHOP = [
   'repos: {}',
@@ -205,7 +205,7 @@ test('a shop step goes to the arrow of its exit status, by its exit_codes', asyn
   }
 });
 
-test('an override on a shop step replaces the with value that its command reads (F-152 D4)', async () => {
+test('an override on a shop step replaces the with value that its command reads', async () => {
   // The box's own code is 2, which exits with failure; the override's 1 exits with success.
   const box = `{ use: steps.tag_release, with: { code: 2 }, ${ARROWS} }`;
   const { result } = await runShopTask(box, [{ sets: 'code', value: 1 }]);
@@ -224,9 +224,9 @@ test('a shop step runs once in the backlog root, {{repo}} renders as nothing, an
   );
 });
 
-// ---- rank (F-140 D8) ----
+// ---- rank ----
 
-/** The rank graph, under a name other than its engine's (Decision A4); it continues the graphs list. */
+/** The rank graph, under a name other than its engine's; it continues the graphs list. */
 const ORDER = '  - { name: order, engine: rank, nodes: [feature, story] }\nrepos: {}\n';
 const RANK_LAST = '{ use: rank, with: { at: last }, success: { status: done, next: stop } }';
 
@@ -235,7 +235,7 @@ const RANK_LAST = '{ use: rank, with: { at: last }, success: { status: done, nex
  * graph `order` holding `chain`, and a feature F, a story S and a task T,
  * each a draft. `chain` names the items by key: `F`, `S` or `X`, an item outside the flows.
  * S is in no feature: the box closes the item it runs on, and a feature
- * with an open story does not close (D-624).
+ * with an open story does not close.
  */
 async function rankBacklog(/** @type {string} */ box, /** @type {string[]} */ chain = []) {
   const flows = Object.fromEntries(['feature', 'story', 'task'].map((type) => [`${type}.yaml`, taskFlow(box, type)]));
@@ -383,7 +383,7 @@ test('increment_with_needs_counter_and_threshold_of_1_or_more', () => {
   }
 });
 
-// ---- notify (F-140 D9) ----
+// ---- notify ----
 
 /**
  * A task flow that comes to `box` from uTop's defined step `self_round_cap` at its cap, as
@@ -437,7 +437,7 @@ test('a notify box succeeds when one channel delivers, and fails, with the invoc
   assert.deepEqual(one.result, { ended: 'stop', status: 'done', outcome: 'success' });
   assert.notEqual(delivered(one.ctx, 'terminal'), null);
 
-  // 127: the command is not installed, which is a crash code of a plugin but not here (D-101).
+  // 127: the command is not installed, which is a crash code of a plugin but not here.
   const none = await runNotifyTask(ESCALATION, {
     terminal: channel('terminal', 1),
     bell: 'no-such-notifier-cmd {{message}}',
@@ -461,7 +461,7 @@ test('a notify box with no template or no topic, or another key, is a fault of t
   }
 });
 
-// ---- prepare (F-143 D4) ----
+// ---- prepare ----
 
 /** A story flow whose `run` entry runs `prepare` as the box `first`, then the box `seen`. */
 const prepareFlow = (/** @type {string} */ box) =>
@@ -542,7 +542,7 @@ test('bl-next run on a loose story goes from prepare through an agent session an
   assert.equal(pushed, git(worktree('web'), 'rev-parse', 'HEAD'));
 });
 
-// ---- merge (F-183, "`merge`") ----
+// ---- merge ----
 
 test('bl-next run on a loose story goes from prepare through join to merge, and flow_end lists the merge commit', async () => {
   const flow = [
@@ -579,7 +579,7 @@ test('bl-next run on a loose story goes from prepare through join to merge, and 
   assert.deepEqual(JSON.parse(/** @type {string} */ (log.at(-1))).commits, [{ repo: 'web', sha: pushed }]);
 });
 
-// ---- cleanup (F-183, "`cleanup`", Decision A4) ----
+// ---- cleanup ----
 
 test('bl-next run starts a cleanup box on a story whose worktree is gone, and the next box runs with no bases', async () => {
   const flow = [
@@ -617,7 +617,7 @@ test('bl-next run starts a cleanup box on a story whose worktree is gone, and th
   assert.equal(Object.hasOwn(state, 'bases'), false);
 });
 
-// ---- run_task_list (F-144 D3) ----
+// ---- run_task_list ----
 
 const RUN_TASK_LIST = `{ use: run_task_list, with: { section: Task List }, ${ARROWS} }`;
 

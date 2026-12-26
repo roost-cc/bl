@@ -1,6 +1,5 @@
 /**
- * wake.js — the wake of a process that a gate or a `wait` box suspended
- * (F-152 D3; flows.md, "Waking a suspended process", D-21, D-22).
+ * wake.js — the wake of a process that a gate or a `wait` box suspended.
  *
  * `waitForWake(ctx, { failing, agents, open, child, since })` resolves at the
  * first of six sources, and removes the watchers of all of them before it resolves:
@@ -9,11 +8,11 @@
  *      `git rev-parse --git-path logs/HEAD` names. Every commit, pull, merge
  *      and reset changes it. The changes of one burst give one wake: it
  *      resolves `BURST_MS` after the last change;
- *   2. `signal`: SIGUSR2, which `bl resume` sends (D-22);
- *   3. `timer`: `gate_recheck_minutes` of the flow set (D-21) after `since`,
+ *   2. `signal`: SIGUSR2, which `bl resume` sends;
+ *   3. `timer`: `gate_recheck_minutes` of the flow set after `since`,
  *      the time that the timer counts from, or after the start of the wait
  *      when `since` is absent. The runner gives the time of its last pull, so
- *      a local wake does not start the timer again (F-227 D3); when that time
+ *      a local wake does not start the timer again; when that time
  *      has passed before the wait starts, the timer wakes the process at once;
  *   4. `capacity`: when a failing entry calls `has_capacity()`, a profile of
  *      `agents` that has capacity after `open` ran and had none before it
@@ -26,7 +25,7 @@
  *      last check and the start of the watchers wakes the process too;
  *   6. `child`: `child`, a promise that settles when a process that
  *      `run_children` started ends, or when a running child's item lock is
- *      released (F-184 D3).
+ *      released.
  *
  * A wake of sources 1 to 3 or 6 while `open` or the capacity calls still run ends
  * the wait at once, and an error of theirs after it does not replace it.

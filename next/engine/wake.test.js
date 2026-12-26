@@ -1,4 +1,4 @@
-// waitForWake (F-152 D3): the reflog, SIGUSR2, the timer and the capacity reset, each removed
+// waitForWake: the reflog, SIGUSR2, the timer and the capacity reset, each removed
 // before it resolves.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -97,7 +97,7 @@ const CAPACITY = [{ entry: { condition: 'has_capacity()', class: 'expected' }, t
 /**
  * A recheck timer far longer than replay agent processes take to start under full-suite load
  * (6 s), and the bound of a wake at once: half of it. A wake at once and a wake by the timer are
- * then seconds apart (S-1841).
+ * then seconds apart.
  */
 const LONG_MINUTES = 0.1;
 const AT_ONCE_MS = 3000;
@@ -242,7 +242,7 @@ test('waitForWake_first_source_wins_during_recheck: a wake while open or the cap
       const ctx = backlog(minutes, [profile]);
       const before = usr2();
       // The wake comes before open returns: an order, not a time, so a slow capacity call before
-      // open (an agent process start under load) cannot fail it (S-1841).
+      // open (an agent process start under load) cannot fail it.
       let returned = false;
       const watched = async () => {
         try {

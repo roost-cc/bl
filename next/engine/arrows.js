@@ -1,7 +1,5 @@
 /**
- * arrows.js — the arrows that an outcome follows in a flat flow (F-156 D4;
- * flow-config.md, "How a subflow ends", D-41, and "How a `return` is
- * flattened", D-43).
+ * arrows.js — the arrows that an outcome follows in a flat flow.
  *
  * An outcome follows the arrow of its box. When that arrow leads to a return
  * node, the outcome goes on along the caller's arrow out of the return node,
@@ -20,7 +18,7 @@ import { STOP } from './flow-set.js';
 
 /**
  * Each arrow that the outcome `outcome` of the box `box` follows, in order:
- * the box's arrow, then through each return node the caller's arrow (D-43).
+ * the box's arrow, then through each return node the caller's arrow.
  * The walk ends after an arrow whose `next` is `stop` or a step node, or at a
  * missing arrow, whose `arrow` is `undefined`.
  * @param {Flow} flow
@@ -44,7 +42,7 @@ export function* arrowsFrom(flow, box, outcome) {
  * The node that a flow comes from after the arrow out of `from`: for a return
  * node `<subflow box>/_return_<outcome>`, its subflow box, so the flow comes
  * from outside the subflow and an arrow back to the subflow's first node
- * enters it again (F-139 Decision A4); else `from`.
+ * enters it again; else `from`.
  * @param {Flow} flow
  * @param {string} from  the node id of the arrow's start (`arrowsFrom`)
  * @returns {string}
