@@ -1,6 +1,6 @@
-# An epic: a large outcome that features deliver together (items.md, D-767). It has no flow.
+# An epic: a large outcome that features deliver together. It has no flow.
 # A feature joins it through its `epic` slot. The epic has no `theme` slot: its themes are the set
-# of its features' themes (F-193, Decision A6).
+# of its features' themes.
 type: epic
 dir: epics
 initial: open

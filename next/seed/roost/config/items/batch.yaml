@@ -1,13 +1,12 @@
-# A batch: a work unit that groups stories which are already refined, with no spec of its own
-# (commands.md, "Commands": `batch`; items.md, D-758). The operator makes the batch, then attaches
-# the stories to it. It has no Summary and no Acceptance: each story carries its own.
+# A batch: a work unit that groups stories which are already refined, with no spec of its own.
+# The operator makes the batch, then attaches the stories to it. It has no Summary and no Acceptance: each story carries its own.
 type: batch
 dir: batches
 initial: approved
 statuses:
   open: [approved, in_progress, ready_for_review, in_review, changes_requested, ready_for_merge, merged]
   closed: [done, superseded]
-properties: # statuses.md, "Statuses in the default configuration"; closed is the closed list
+properties: # closed is the closed list
   in_scope: 'status != "superseded"'
   ready: 'status in ["approved"]'
   approved: 'status in ["approved"]'
@@ -15,7 +14,7 @@ properties: # statuses.md, "Statuses in the default configuration"; closed is th
 parents: []
 attributes: []
 sections:
-  # Deferred is beside D-758's two sections: the batch flow's triage reads it, as the feature's does.
+  # The batch flow's triage reads Deferred, as the feature's does.
   - name: Deferred
     purpose: |
       Follow-up code work found while delivering the stories, one bullet each, with no size.

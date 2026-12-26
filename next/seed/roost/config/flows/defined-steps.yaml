@@ -281,7 +281,8 @@ step_gates:
   run_task:
     - { condition: 'item(unit).status == "merged"', class: expected }
     - { condition: 'attributes.owner == "bl"', class: should_always_be_true }
-  # A batch runs only stories that are refined. "In no other work unit" needs no gate: a story's
-  # `unit` slot holds one parent (config/items/story.yaml max: 1), and attach refuses a full slot.
+  # A batch runs only stories that are refined. That a story is in no other work unit needs no
+  # gate: a story's `unit` slot holds one parent (config/items/story.yaml max: 1), and attach
+  # refuses a full slot.
   # Refining a child is the operator's work, so a failure asks for it.
   cross_story_pass: [{ condition: 'children("story").all(c, c.status == "refined")', class: needs_operator_action }]

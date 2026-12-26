@@ -1,9 +1,9 @@
-# The seed's views (views.md, "The form for people", D-463 to D-469). A view is keyed by command
-# name. A record set uses `columns` or a `records_template`; one record (`list --id`) uses a
-# Mustache `template`, rendered once per record when a command gives several (D-464).
+# The seed's views. A view is keyed by command name. A record set uses `columns` or a
+# `records_template`; one record (`list --id`) uses a Mustache `template`, rendered once per
+# record when a command gives several.
 # `field`, `style`, `indent` and `footer` are CEL expressions; a style names a style in the
-# active color scheme (config/color-schemes/), or "" for none. With --json, bl reads no view
-# (D-466). A command with no view prints its structured form.
+# active color scheme (config/color-schemes/), or "" for none. With --json, bl reads no view.
+# A command with no view prints its structured form.
 
 list:
   style: 'status in ["done", "superseded"] ? "closed" : ""'
@@ -16,7 +16,7 @@ list:
       justify: left
       truncate: true
       style: 'run.startsWith("waiting") ? "waiting" : ""'
-    # A feature's theme slot; an epic's themes are its features' themes (F-193, Decision A6).
+    # A feature's theme slot; an epic's themes are its features' themes.
     - { field: 'parents.?theme.orValue("")', header: Theme, justify: left, truncate: false }
     - { field: title, header: Title, justify: left, truncate: true }
   footer: >-
@@ -63,7 +63,7 @@ findings:
     - { field: text, header: Text, justify: left, truncate: true }
 
 # One record per box (type, flow, box, use, code_step, gate, arrows) and per entry (type, flow,
-# entry, from, start); a subflow's start is an entry record with entry: start and no from (D-451).
+# entry, from, start); a subflow's start is an entry record with entry: start and no from.
 flow:
   columns:
     - { field: record.type, header: Type, justify: left, truncate: false }
@@ -79,7 +79,7 @@ flow:
       truncate: true
     - { field: gate, header: Gate, justify: left, truncate: true }
 
-# The same records drawn as Mermaid (D-464; flow-config.md, "Flow configuration: direction").
+# The same records drawn as Mermaid.
 # The first line changes Mustache's delimiters, because Mermaid's hexagon is {{ }}. A node's id
 # starts with the type, because a shared subflow appears once per type that reaches it. A box's
 # class is its code step, so the classDef lines give each kind of step its colour. An entry
@@ -112,7 +112,7 @@ flow-chart:
     <%/records%>
 
 # One record per day with a change, in the backlog's time_zone: the date and the measure's sum
-# per status (F-151, Decision A2; F-193, Decision A5).
+# per status.
 burnup:
   columns:
     - { field: date, header: Date, justify: left, truncate: false }
@@ -121,8 +121,7 @@ burnup:
       justify: left
       truncate: true
 
-# One record per item: its list record plus created, started and closed, as UTC times
-# (F-174, Decision A6).
+# One record per item: its list record plus created, started and closed, as UTC times.
 timing:
   columns:
     - { field: item_id, header: ID, justify: left, truncate: false }
@@ -132,14 +131,13 @@ timing:
     - { field: 'closed == null ? "" : closed', header: Closed, justify: left, truncate: false }
     - { field: title, header: Title, justify: left, truncate: true }
 
-# ---- the report page's figures (F-174, Decision A8; config/partials/report.mustache) ----
-# A chart is a ```vega-lite block whose data is the command's records, `records_json` (views.md,
-# D-464), reshaped by Vega-Lite's own transforms (F-174, Decision A3). A `burnup` record's
+# ---- the report page's figures (config/partials/report.mustache) ----
+# A chart is a ```vega-lite block whose data is the command's records, `records_json`, reshaped
+# by Vega-Lite's own transforms. A `burnup` record's
 # `by_status` has a key per status, and Vega-Lite folds only named fields, so `burnup-chart`,
 # `cfd` and `progress` name the story's statuses of config/items/story.yaml: a change to them
 # changes these views too. `date` is a day in the backlog's time_zone, so the charts read it as
-# a UTC date; `timing` gives UTC times, and the charts group them in the reader's local time
-# (F-193, Decision A5).
+# a UTC date; `timing` gives UTC times, and the charts group them in the reader's local time.
 
 # Scope (every status but superseded) and done points per day.
 burnup-chart:
@@ -345,7 +343,7 @@ progress:
     - { field: 'by_status.?done.orValue(0)', header: done, justify: right, truncate: false }
     - { field: 'by_status.?superseded.orValue(0)', header: superseded, justify: right, truncate: false }
 
-# The four token kinds of `usage` (F-174, Decision A7) per feature; 0 with no usage.
+# The four token kinds of `usage` per feature; 0 with no usage.
 cost:
   style: 'status in ["done", "superseded"] ? "closed" : ""'
   columns:
@@ -360,7 +358,7 @@ cost:
     - { field: 'usage == null ? 0 : usage.cache_read', header: Cache read, justify: right, truncate: false }
     - { field: title, header: Title, justify: left, truncate: true }
 
-# One record per item: item_id, log (history.md, "Log entry shapes") and, with --commits, commits
+# One record per item: item_id, log and, with --commits, commits
 # and, with --commands, commands. The template runs once per record.
 history:
   template: |-
@@ -375,7 +373,7 @@ history:
       {{id}}  exit {{exit}}  {{#argv}}{{.}} {{/argv}}
     {{/commands}}
 
-# One record per agent profile (F-157, D2).
+# One record per agent profile.
 capacity:
   style: 'available ? "" : "waiting"'
   columns:
@@ -391,13 +389,13 @@ capacity:
     - { field: 'message == null ? "" : message', header: Message, justify: left, truncate: true }
 
 # A box record prints as a header, a message or a tool call as one line, and the end record
-# names the run state (F-157's note for the seed). Each kind has a key that only it has.
+# names the run state. Each kind has a key that only it has.
 watch:
   template: >-
     {{#box}}── {{box}} · {{profile}} · {{session}} ──{{/box}}{{#text}}💬 {{text}}{{/text}}{{#tool}}🔧
     {{tool}}  {{summary}}{{/tool}}{{#run}}── {{run}} ──{{/run}}
 
-# What bl-next gc removed or kept, one record per path (F-206, D6).
+# What bl-next gc removed or kept, one record per path.
 gc:
   columns:
     - { field: item_id, header: ID, justify: left, truncate: false }
@@ -406,7 +404,7 @@ gc:
     - { field: path, header: Path, justify: left, truncate: true }
     - { field: reason, header: Reason, justify: left, truncate: true }
 
-# The findings of bl-validate's checks after the editor closes (F-206, D3).
+# The findings of bl-validate's checks after the editor closes.
 edit:
   style: '"fail"'
   columns:
@@ -427,13 +425,13 @@ change:
   template: '{{change}}'
 new:
   template: "{{item_id}}\n"
-# The path of the report's index.md (F-174, S-1762).
+# The path of the report's index.md.
 report:
   template: "{{path}}\n"
-# The signature log entry that bl sign wrote (F-155).
+# The signature log entry that bl sign wrote.
 sign:
   template: "{{item_id}}: {{section}} signed by {{principal}}, sha256 {{sha256}}\n"
-# Each skipped unit with its reason, then the answer (D-447, D-448).
+# Each skipped unit with its reason, then the answer.
 next:
   template: >-
     {{#skipped}}{{item_id}}: skipped, {{skipped}}{{/skipped}}{{^skipped}}Next: {{item_id}}{{#after}}
