@@ -1,6 +1,5 @@
 /**
- * init.js — the program `bl-init` (F-193, Design, "`bl-init`"; F-194, Decision A1; D-462, D-501,
- * D-504; F-226, contract 6).
+ * init.js — the program `bl-init`.
  *
  * `bl-init <seed> [<dir>]` copies a seed into `<dir>`, the current directory when it is not given:
  *
@@ -25,7 +24,7 @@
  *    (`INIT_RECORD_SCHEMA`).
  * 6. It writes every file of the seed chain to `<dir>/.seed-base/`, also a file that `<dir>` had
  *    in its own version, and `.seed-base/seed.yaml` last (`writeSeedBase`), with `seed` as given
- *    and `commit`, the `gitHead` of bl's `package.json` when it has one (F-226, Decisions 2 and 3).
+ *    and `commit`, the `gitHead` of bl's `package.json` when it has one.
  *    It prints no record for `.seed-base/`. A run that stopped before `seed.yaml` is finished by
  *    the next run. Then it exits 0.
  * 7. When `<dir>` is not inside a git work tree, it prints one warning on stderr, also when it
@@ -60,7 +59,7 @@ const PROG = 'bl-init';
 /** The usage line. */
 const USAGE = `usage: ${PROG} <seed> [<dir>]`;
 
-/** The JSON Schema of one line of `bl-init`'s output (D-461, D-462). */
+/** The JSON Schema of one line of `bl-init`'s output. */
 export const INIT_RECORD_SCHEMA = Object.freeze({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   $id: 'init-record.schema.json',

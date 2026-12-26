@@ -1,5 +1,5 @@
-// The parse cache (`store/parse-cache.js`, S-2172) in the reads of the commands. How often bl
-// parses an item document (criteria 1 and 4 to 7): the count of the calls of the Markdown parse
+// The parse cache (`store/parse-cache.js`) in the reads of the commands. How often bl parses an
+// item document: the count of the calls of the Markdown parse
 // (`countParses`), and of the openings of the parse cache's file. The modules that reach
 // `document.js` are imported after `countParses`, so that their parse is counted. And a command
 // whose selection throws after a selection inside it parsed writes no rows (`bl list`, `bl next`).

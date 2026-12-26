@@ -1,6 +1,6 @@
 /**
- * Tables (F-138 D6, D8): values, layout, justify, indent, truncate, footer,
- * styles and match highlighting.
+ * Tables: values, layout, justify, indent, truncate, footer, styles and match
+ * highlighting.
  */
 
 import { test } from 'node:test';
@@ -112,7 +112,7 @@ test('on a terminal of 40 columns, only the truncate: true columns shorten, each
 });
 
 // ---------------------------------------------------------------------------
-// styles and match highlighting (D8)
+// styles and match highlighting
 // ---------------------------------------------------------------------------
 
 const SCHEME = Object.freeze({ match: ['bold'], big: ['green'], mine: ['red'] });

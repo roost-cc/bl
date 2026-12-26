@@ -1,7 +1,7 @@
 /**
- * `bl-merge-driver` (F-148 Decision A2, D6): `next/bin/bl-merge-driver` run as
- * git runs it, `<node> bl-merge-driver <engine> <base> <ours> <theirs>`, on
- * files in a temp dir.
+ * `bl-merge-driver`: `next/bin/bl-merge-driver` run as git runs it,
+ * `<node> bl-merge-driver <engine> <base> <ours> <theirs>`, on files in a temp
+ * dir.
  */
 
 import { test } from 'node:test';

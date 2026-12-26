@@ -1,6 +1,5 @@
 /**
- * pager.js — long output on a terminal goes to the pager (F-138 D8, D-440,
- * Decision A9).
+ * pager.js — long output on a terminal goes to the pager.
  *
  * When stdout is a terminal and the text has more lines than it has rows,
  * `page` runs `$PAGER` (when set and not blank) through a shell. Else it runs
@@ -8,7 +7,7 @@
  * neither can start (`ENOENT`), it writes the text to stdout with no message.
  * Any other pager that exits nonzero, a `$PAGER` with shell status 126 or 127
  * included, may have shown part of the text, so `page` writes nothing and
- * gives the pager's status, which fails the command (Decision A10). The pager
+ * gives the pager's status, which fails the command. The pager
  * gets the text on its stdin, and stdout and stderr on the terminal. Its
  * environment has `LESS=FRX` when `LESS` is not set, as git does, so `less`
  * passes the colors through and quits on a text that fits.
@@ -46,11 +45,11 @@ export function page(text, stdout) {
     input: text,
     stdio: /** @type {import('child_process').StdioOptions} */ (['pipe', 'inherit', 'inherit']),
     env: { ...process.env, LESS: process.env.LESS ?? LESS },
-    // The pager is not recorded (F-175 D3).
+    // The pager is not recorded: it changes nothing.
     record: false,
   };
   const pager = process.env.PAGER?.trim();
-  /** A pager that ran gives its status, and a failed one writes no text (Decision A10). */
+  /** A pager that ran gives its status, and a failed one writes no text. */
   const settle = (result, cmd) => (exitStatus(result) === 0 ? 0 : reportExit(cmd, result));
   if (pager) return settle(runCommandLine(pager, opts), pager);
   for (const fallback of FALLBACKS) {

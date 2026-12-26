@@ -1,5 +1,5 @@
 /**
- * reseed.js — the program `bl-reseed` (F-226, Decisions 4 to 7, 12 and 13, contracts 7 and 8).
+ * reseed.js — the program `bl-reseed`.
  *
  * `bl-reseed [<dir>]` merges the seed of this bl into the backlog at `<dir>`, the current directory
  * when it is not given. More than one argument is a usage error: the usage line goes to stderr,
@@ -12,7 +12,7 @@
  *    a reshape: the new seed turns a file of the old seed into a directory, or the reverse. There a
  *    path under a file has no file, and a directory at a path that a seed has files under has none;
  *    the new seed's file takes that directory's path when the run deletes every file in it.
- * 2. It plans each path from its three versions (`planFile`, F-226, Decision 5), and merges a file
+ * 2. It plans each path from its three versions (`planFile`), and merges a file
  *    that both sides changed with `git merge-file` (`mergeFile`). Every plan and merge is made
  *    before the first write, so an error leaves the backlog as it was. A file that the run writes
  *    must have room after the run's deletes (`requireRoom`): a file of the shop in the way of a
@@ -30,7 +30,7 @@
  *    group. Then it makes
  *    `.seed-base/` the new seed, with the seed as it was and the commit of this bl
  *    (`writeSeedBase`), whose `seed.yaml` it writes before it removes the dropped files from
- *    `.seed-base/` (F-226, Decision 12). It exits 1 when a record is a `conflict`, else 0.
+ *    `.seed-base/`. It exits 1 when a record is a `conflict`, else 0.
  *
  * A run that stopped between two writes, or at a removal, is finished by the next run, which prints
  * the same records and leaves the same files as one run. A run writes `.bl/lock/reseed.pending`
@@ -44,10 +44,10 @@
  * `.seed-base/` that the stopped run had not begun to write. After a run that finished, a second
  * run prints nothing and exits 0.
  *
- * It loads no configuration, so it runs while the config holds conflict markers or does not parse
- * (F-226, Decision 4). It makes no commit and does not look at uncommitted changes (Decisions 6
- * and 12). Any other error is one line `bl-reseed: <message>` on stderr, with each line break in
- * the message escaped (`oneLine`), and exit 1.
+ * It loads no configuration, so it runs while the config holds conflict markers or does not parse.
+ * It makes no commit and does not look at uncommitted changes. Any other error is one line
+ * `bl-reseed: <message>` on stderr, with each line break in the message escaped (`oneLine`), and
+ * exit 1.
  */
 
 import { createHash } from 'crypto';
@@ -111,7 +111,7 @@ const MARKERS = 'the file has conflict markers: resolve them, then run bl-valida
 /** The `message` of a `conflict` whose file the seed dropped. */
 const DROPPED = 'the seed dropped the file, which the shop edited: keep it or delete it';
 
-/** The JSON Schema of one line of `bl-reseed`'s output (F-226, contract 7). */
+/** The JSON Schema of one line of `bl-reseed`'s output. */
 export const RESEED_RECORD_SCHEMA = Object.freeze({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   $id: 'reseed-record.schema.json',
@@ -226,7 +226,7 @@ function readPending(real, seed) {
 }
 
 /**
- * The plan for one file from its three versions (F-226, Decision 5): the old seed (`.seed-base/`),
+ * The plan for one file from its three versions: the old seed (`.seed-base/`),
  * the shop's file and the new seed, each undefined when that side has no file. It gives undefined
  * when there is nothing to do or to report, `'merge'` when `mergeFile` must merge the three, and
  * `'markers'` when the run must not go on.

@@ -1,7 +1,7 @@
 /**
- * Styles (F-138 D8): a style name to its formats, a cell's column and row
- * styles, and match highlighting, on a fake terminal whose color comes from
- * the environment.
+ * Styles: a style name to its formats, a cell's column and row styles, and
+ * match highlighting, on a fake terminal whose color comes from the
+ * environment.
  */
 
 import { test } from 'node:test';
