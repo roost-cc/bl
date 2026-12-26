@@ -1,10 +1,9 @@
 /**
  * new.js — `bl new <type> --title <t> [--parent <id>]… [--found-by <id>]
  * [--body-file <path>] [--<attribute> <value>]…`: a new item with its
- * attributes, its body and its parent edges, in one store write (F-190 D3;
- * commands.md, "`new`", D-457).
+ * attributes, its body and its parent edges, in one store write.
  *
- * The op's arguments come from the configuration (`configured`, F-190 D2):
+ * The op's arguments come from the configuration (`configured`):
  * one action per item type, each with the fixed options and one option per
  * attribute of the type, `required` when the attribute is. So `bl new --help`
  * lists the types, `bl new <type> --help` lists the type's options, and
@@ -20,17 +19,17 @@
  * section (frontmatter, a title, prose) and a section named twice are errors;
  * an unknown section is the section writer's error, which lists the type's
  * sections. A defined section that the body does not give keeps its
- * `initial` content. The op strips no HTML comments (D-759).
+ * `initial` content. The op strips no HTML comments.
  *
  * The one store write makes the item at its type's `initial` status
- * (`statusesOf`, F-191 D1), with a `created` entry that holds `found_by`
- * (D-118, D-617), then sets the body's sections, then attaches each parent
- * (`attachEdge`, F-190 D1). Any check that fails refuses the whole write, so
- * no id is used and no file is left. Each `--parent` and `--found-by` id must
- * name an item: the edge helpers trust their ids.
+ * (`statusesOf`), with a `created` entry that holds `found_by`, then sets
+ * the body's sections, then attaches each parent (`attachEdge`). Any check
+ * that fails refuses the whole write, so no id is used and no file is left.
+ * Each `--parent` and `--found-by` id must name an item: the edge helpers
+ * trust their ids.
  *
  * The `created` entry's `by` is `operator`, with no `box`. In an agent session
- * of an item, `BL_ITEM` and `BL_BOX` (`agentEnv`, S-2134) give the item's id as
+ * of an item, `BL_ITEM` and `BL_BOX` (`agentEnv`) give the item's id as
  * `by` and the session's box as `box`. The op takes the two only together, and
  * `BL_ITEM` must name an item, so a log never names a session by half or names
  * an id that is not there.
@@ -189,7 +188,7 @@ export const newItem = {
     const foundBy =
       args.found_by === undefined ? undefined : existingItem(ctx, /** @type {string} */ (args.found_by)).id;
     const body = args.body_file === undefined ? [] : bodySections(/** @type {string} */ (args.body_file));
-    // What an agent session made names the item and the box that the session works for (`agentEnv`, S-2134).
+    // What an agent session made names the item and the box that the session works for (`agentEnv`).
     const { BL_ITEM: session, BL_BOX: box } = process.env;
     if ((session === undefined) !== (box === undefined)) {
       const [set, unset] = session === undefined ? ['BL_BOX', 'BL_ITEM'] : ['BL_ITEM', 'BL_BOX'];

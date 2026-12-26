@@ -1,7 +1,6 @@
 /**
- * item.js — `bl item`: read and write the sections of an item document
- * (F-150 D7; items.md, "Operations" and "Calling the writer"; commands.md
- * D-459). Nine actions, each with a parser of its own (D2).
+ * item.js — `bl item`: read and write the sections of an item document.
+ * Nine actions, each with a parser of its own.
  *
  * - The five writes, `set`, `append`, `reset`, `check` and `uncheck`, are one
  *   `storeWrite` each, with the message `<id>: item <action> <section>`, which
@@ -21,7 +20,7 @@ import { checkbox, defined } from '../../store/sections.js';
 import { storeWrite } from '../../store/write.js';
 import { ITEM_ID as ID, regexArg } from '../args.js';
 
-/** The record of every action (D-461): `text` and the fields of the action that gives it. */
+/** The record of every action: `text` and the fields of the action that gives it. */
 const SCHEMA = Object.freeze({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   $id: 'item-record.schema.json',
@@ -85,7 +84,7 @@ function readItem(ctx, id) {
 const lineStart = (text, at) => text.lastIndexOf('\n', at - 1) + 1;
 
 /**
- * The text of `get` (D7, D-760): the section's content with each checkbox
+ * The text of `get`: the section's content with each checkbox
  * line prefixed `[<n>] `, from 1 in file order; with `n`, that checkbox's line
  * only, as the file holds it, with or without `raw`; with `raw` alone, the
  * content as the parser bounds it.

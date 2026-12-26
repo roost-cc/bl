@@ -1,11 +1,11 @@
 /**
- * capacity.js — `bl capacity`: the capacity of each agent profile (F-157 D2;
- * commands.md, the `capacity` line; carry-over.md, `src/capacity.js`).
+ * capacity.js — `bl capacity`: the capacity of each agent profile, carried
+ * from `src/capacity.js`.
  *
  * The op takes no arguments and gives one record per key of
  * `config/agents.yaml`, in the file's order after layering. It exits 0
  * whatever the states: a failed read is already `available: true` with
- * `capacity unknown: …` (F-154 D4), so the op adds no state of its own.
+ * `capacity unknown: …`, so the op adds no state of its own.
  */
 
 import { capacities } from '../../engine/agent-commands.js';

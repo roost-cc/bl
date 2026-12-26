@@ -1,19 +1,18 @@
 /**
  * rank.js — `bl rank <unit>… --top|--bottom|--before <unit>|--after <unit>|--remove`:
- * one move of one or more work units in the rank chain (F-171 D2, Decision A2;
- * commands.md, D-446; S-2126).
+ * one move of one or more work units in the rank chain.
  *
  * The op checks every id with `existingItem`, then makes one store write: it
  * applies `moveInRank` to the graph whose engine is `rank` (`graphOfEngine`),
  * under the backlog lock, as the `rank` step writes it, and commits. The work
  * units move together, in the order given. The store write starts the detached
- * push of its commit (F-227 L3). The op gives every id the rank engine's own
+ * push of its commit. The op gives every id the rank engine's own
  * check (`not-work-unit`) under the lock, also an id whose entry does not
  * change and the anchor of `--before` or `--after`, and refuses the whole call
  * if one of them is no work unit. It does not check
- * `BL_HEADLESS`, so a headless agent may change the ranking (D2, operator
- * 2026-12-01). The result is one record for each id, in the order given,
- * `{ item_id, rank }`: the work unit's new place from 1, or `null` after `--remove`.
+ * `BL_HEADLESS`, so a headless agent may change the ranking. The result is
+ * one record for each id, in the order given, `{ item_id, rank }`: the work
+ * unit's new place from 1, or `null` after `--remove`.
  */
 
 import { check, moveInRank } from '../../store/engines/rank.js';

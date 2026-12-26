@@ -1,7 +1,6 @@
 /**
  * history.js — `bl history <id>…`: each item's log and, with `--commits`, its commits and, with
- * `--commands`, its lines of the command history (F-151 D3, F-175 D6; commands.md, the `history`
- * line; history.md, "One history reader", D-618).
+ * `--commands`, its lines of the command history.
  *
  * The op checks every id with `existingItem` before it reads, then gives one record per item, in
  * the order given: `{ item_id, log, commits?, commands? }`. The two flags are independent. It
@@ -10,7 +9,7 @@
  * --batch`, and each log comes from the same commit as the item's commits. With `--commands` it
  * reads the local machine's command history once, with `itemCommands`. Without `--commits` it
  * reads the files on disk under the backlog lock, so no store write lands between the reads. With
- * `--commits` it reads from a commit view (`commitView`, S-2110) and holds the backlog lock only
+ * `--commits` it reads from a commit view (`commitView`) and holds the backlog lock only
  * while `git rev-parse` reads `HEAD`.
  */
 

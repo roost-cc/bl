@@ -1,7 +1,7 @@
 /**
  * gc.js — `bl gc [--dry-run]`: remove what closed items left behind, their
- * entries in `.bl/tmp/` and their clean worktrees (F-206 D6; commands.md,
- * "gc"). The sweep is `sweep` (`next/engine/gc.js`), because it needs the
+ * entries in `.bl/tmp/` and their clean worktrees. The sweep is `sweep`
+ * (`next/engine/gc.js`), because it needs the
  * worktree helpers of the steps layer.
  *
  * The op gives one record per path, and exits 1 when a record is `failed`,

@@ -1,6 +1,6 @@
 /**
  * findings.js — `bl findings <id> [--open]`: the review findings of the
- * item's work unit (F-142 D3, Decision A1).
+ * item's work unit.
  *
  * The op gives the records of the unit's `findings.json`, in file order, as
  * the record's `findings` holds them (`next/store/record.js`). `--open` keeps

@@ -1,16 +1,15 @@
 /**
- * list.js — `bl list`: select items into records (F-150 D1; commands.md
- * D-433, D-434, D-436, D-437). `commands.yaml` lines such as
- * `state: { op: list, args: [--id] }` make other read commands of it.
+ * list.js — `bl list`: select items into records. `commands.yaml` lines such
+ * as `state: { op: list, args: [--id] }` make other read commands of it.
  *
- * 1. to 5. The shared selection (`selectRecords` in `../select.js`, F-151 D4):
+ * 1. to 5. The shared selection (`selectRecords` in `../select.js`):
  *    the candidates (`--id` or every item), the filters `--type`, `--under`,
  *    `--grep` and `--all`, the records of the items that passed, the gates
  *    (none with `--no-gate-check`) and `--where`, which reads `gates`.
  * 6. Order: by each `--sort` key in turn, `null` last (`compareValues`), then
- *    by `id_prefix`, then `id_number` (D-434). A `--where` or `--sort`
- *    evaluation that throws is an error, never false (D-496).
- * 7. `--tree [<id>]` (D5): whole dependency trees instead of the records,
+ *    by `id_prefix`, then `id_number`. A `--where` or `--sort`
+ *    evaluation that throws is an error, never false.
+ * 7. `--tree [<id>]`: whole dependency trees instead of the records,
  *    depth-first from each root, each record with `depth`. With `<id>`, the
  *    tree that holds it, with or without an edge; alone, every tree with an
  *    edge that holds a record of step 5. A tree item that the filters left
@@ -18,13 +17,13 @@
  *
  * The positional pattern is not the op's: the output layer keeps the records
  * whose printed line through the command's `columns` view matches it, with
- * `--json` too (D6).
+ * `--json` too.
  *
  * The `--grep` regex, the `--where` and `--sort` expressions, each `--type`,
  * each `--under` id and the `--tree` id are checked before any record is read.
  * The checks of `--grep`, `--where`, `--sort` and `--type`, and the form of
  * each id (`--id`, `--under`, `--tree <id>`), come first, before the listing
- * view: they do not wait for the backlog lock (S-2108). They run once: the
+ * view: they do not wait for the backlog lock. They run once: the
  * selection takes what they gave (`checkedFilters`). The lookup of an id
  * reads a type's directory, so it runs on the view. When a store write moved
  * the backlog's `HEAD` while steps 1 to 7 ran, they run again, once, on a new
@@ -46,7 +45,7 @@ import { checkOrderable, compareValues } from '../view-cel.js';
 import RECORD_SCHEMA from '../../config/schemas/record.schema.json' with { type: 'json' };
 
 /**
- * The default order of records (D-434): by `id_prefix` by code unit, then
+ * The default order of records: by `id_prefix` by code unit, then
  * by `id_number`.
  * @param {Record<string, any>} a
  * @param {Record<string, any>} b
@@ -56,7 +55,7 @@ export const byId = (a, b) =>
 
 /**
  * `records` ordered by each `--sort` key in turn, as SQL's `ORDER BY a, b`,
- * then by the default order (D4). Each key is evaluated once per record. A
+ * then by the default order. Each key is evaluated once per record. A
  * key that `checkOrderable` refuses, even one that is never compared, is an
  * error that names the expression and the item; two values that
  * `compareValues` cannot order are an error that names the expression and
@@ -90,10 +89,10 @@ function sorted(records, exprs) {
 }
 
 /**
- * The dependency graph read both ways (D5): each item that has an edge → the
+ * The dependency graph read both ways: each item that has an edge → the
  * items it waits for (`waitsFor`) and the items that wait for it. A
  * self-entry is no edge, so an item with only one has none. A dependency
- * cycle is an error (`acyclic`). `bl next --after` reads it too (F-171 D1).
+ * cycle is an error (`acyclic`). `bl next --after` reads it too.
  * @param {import('../../store/graphs.js').GraphValues} graphs
  * @returns {{ waits: Map<string, string[]>, waitedBy: Map<string, string[]> }}
  */
@@ -111,7 +110,7 @@ export function dependencyEdges(graphs) {
 }
 
 /**
- * The items of the tree that holds `id` (D5 step 1): the connected part of
+ * The items of the tree that holds `id`: the connected part of
  * the dependency graph, its edges read both ways. An item with no edge is a
  * tree of its own.
  * @param {{ waits: Map<string, string[]>, waitedBy: Map<string, string[]> }} edges
@@ -133,10 +132,10 @@ function treeOf({ waits, waitedBy }, id) {
 }
 
 /**
- * The records of `--tree` (D5): each tree whole, depth-first from its roots
+ * The records of `--tree`: each tree whole, depth-first from its roots
  * (the items that nothing waits for), each record a copy with `depth`, 0 for
  * a root. Roots and children follow `order`, the position of each tree item
- * in the order of D4; trees follow the order of their first root. An item
+ * in the order of `sorted`; trees follow the order of their first root. An item
  * that two items wait for appears under each. `dependencyEdges` has refused
  * a cycle, so the walk (`depthFirst`) ends.
  * @param {Set<string>[]} trees
@@ -182,7 +181,7 @@ export const list = {
       complete: 'item',
     },
   },
-  // The output layer filters by the pattern over the printed line, and highlights its matches (D6, D-469).
+  // The output layer filters by the pattern over the printed line, and highlights its matches.
   pattern: 'pattern',
   schema: RECORD_SCHEMA,
   run: async (

@@ -1,7 +1,6 @@
 /**
  * sign.js — `bl sign <id> <section> [--principal <name>]`: a signature of a
- * section's text with the operator's SSH key (F-155 D5; flows.md, "Where a
- * signature lives", D-14, D-15; commands.md, D-458).
+ * section's text with the operator's SSH key.
  *
  * The op checks, in this order, and each failure refuses with its reason and
  * writes nothing:
@@ -9,22 +8,22 @@
  * 1. the item exists, the section is defined for its type (an unknown name
  *    lists the type's sections, `defined`), and the document has it;
  * 2. `signing_key` is set in the top-level scope, and the backlog has
- *    `config/allowed_signers` (Decision A4);
- * 3. `ssh-keygen` signs the section's signed text (`signedText`, D-16) with
+ *    `config/allowed_signers`;
+ * 3. `ssh-keygen` signs the section's signed text (`signedText`) with
  *    the key. Without `--principal`, the principal is one of the first line
  *    of the key in `config/allowed_signers` for which `ssh-keygen -Y verify`
- *    accepts the signature, as `signed()` checks it (Decision A5); with
+ *    accepts the signature, as `signed()` checks it; with
  *    several, `--principal` names one. A `--principal` is checked with
  *    `-Y verify` alone.
  *
  * Then one store write appends `{ at, event: 'signature', section,
- * principal, sha256, sig }` (D2) to the item's log. It reads the section
+ * principal, sha256, sig }` to the item's log. It reads the section
  * again under the backlog lock first, and refuses when its signed text is no
  * longer the text that `ssh-keygen` signed. The commit has the message
  * `sign: <id> "<section>" by <principal>`; the store write adds `Bl-Item`. It
- * writes no `state.json`: a signature sets no status (D-14). The record is the
- * entry with `item_id` (D-462). The commit changes the `HEAD` reflog, so a
- * process suspended at a gate on the item wakes (F-152 D3).
+ * writes no `state.json`: a signature sets no status. The record is the
+ * entry with `item_id`. The commit changes the `HEAD` reflog, so a
+ * process suspended at a gate on the item wakes.
  */
 
 import { rmSync } from 'fs';
@@ -59,8 +58,8 @@ const SCHEMA = Object.freeze({
  * The principal of the signature `signature` of `message`: `wanted` when
  * `verify` accepts the signature for it, or else the one principal of the
  * first line of the key in `config/allowed_signers` for which `verify`
- * accepts it (Decision A5). `-Y find-principals` gives only that first line,
- * and `bl` does not read the file's lines (Decision A4), so a later line of
+ * accepts it. `-Y find-principals` gives only that first line,
+ * and `bl` does not read the file's lines, so a later line of
  * the key counts only through `--principal`. `verify` is the check of
  * `signed()`, so a first line that `-Y verify` refuses (its `namespaces`,
  * `valid-after` or `valid-before`) gives no principal, and the refusal names

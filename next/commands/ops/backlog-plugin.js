@@ -1,8 +1,7 @@
 /**
  * backlog-plugin.js — `bl format` and `bl lint`: the top-level stage
  * `backlog.format` or `backlog.lint` on every Markdown file of the named items
- * and paths (F-153 D5; commands.md, "Command-line tools", D-453; steps.md,
- * "Backlog Markdown", D-80).
+ * and paths.
  *
  * The `commands.yaml` line gives the stage through `args`
  * (`format: { op: backlog_plugin, args: [backlog.format] }`). The op resolves
