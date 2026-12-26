@@ -1,5 +1,5 @@
 # The deliver_child subflow: a story in a feature or batch, from written code to implemented. A
-# child has no PR of its own: its branch joins its unit's branch.
+# child has no PR of its own: its branch joins its work unit's branch.
 
 subflows:
   deliver_child:

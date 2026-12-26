@@ -1,8 +1,8 @@
 // The uTop task flow end to end with the real run_task_list, notify and wait steps: a task whose
 // unit is merged runs its items, a failed item waits at wait_run_task until `bl outcome`, `bl close`
 // ends a waiting task after `bl stop`, and the run entry refuses an operator task, a done task and
-// a task whose unit is not merged. The items run real `sh` children and report to files in a
-// temporary directory.
+// a task whose work unit is not merged. The items run real `sh` children and report to files in
+// a temporary directory.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
