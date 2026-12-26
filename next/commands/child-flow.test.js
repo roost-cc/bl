@@ -1,6 +1,6 @@
 /**
- * `bl-child <parent> <entry> <child>` (F-184 Decision A1, D1): one entry of a child's flow for
- * its parent, as a process on a uTop backlog, through `bl-child-utop-steps.js`.
+ * `bl-child <parent> <entry> <child>`: one entry of a child's flow for its parent, as a process
+ * on a uTop backlog, through `bl-child-utop-steps.js`.
  */
 
 import { test } from 'node:test';
@@ -29,7 +29,7 @@ const WITH_UTOP_STEPS = join(import.meta.dirname, '..', 'test', 'helpers', 'bl-c
 /**
  * The uTop flow set with its task flow replaced. Each entry starts at its own box: `pass`
  * succeeds, `hold` is a wait box, `probe` asserts `has_terminal()`, and `crash` asserts a
- * condition whose evaluation throws, which is a crash (D-496).
+ * condition whose evaluation throws, which is a crash.
  */
 const TASK_FLOW = [
   'flows:',
@@ -116,7 +116,7 @@ test('bl-child <parent> <entry> <child> runs the entry: the flow_start names the
   assert.deepEqual(state, { status: 'done', run: 'idle' });
 });
 
-test('bl-child sets no tab title, also when the line of its entry has one (S-2202)', async () => {
+test('bl-child sets no tab title, also when the line of its entry has one', async () => {
   const { ctx, parent } = await backlog('{{status}} {{id}}');
   const id = await item(ctx, 'task', { status: 'draft', run: 'idle' }, parent);
   const fake = fakeTmux();

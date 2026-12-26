@@ -1,18 +1,17 @@
 /**
- * main.js — the process start of `bl-next` (F-136 D8, F-138 D3).
+ * main.js — the process start of `bl-next`.
  *
  * It finds the backlog and loads the configuration once, before any work,
- * then runs the start checks and builds the flow set (F-139 D5 step 6), all
- * through `startProcess` (`start.js`, F-171 D4, F-184 D1). A
- * configuration fault, or a fault of the flow set, stops it with one line per
- * fault and a line that names `bl-validate` (D-423). It then parses the
- * arguments and runs the command through `dispatch.js`, and prints the op's
- * records through `output.js`. An error of the op or of its records, such as
- * an entry that its checks refuse (F-152 D6), ends it with one line,
- * `bl-next: <message>`, and exit 1.
+ * then runs the start checks and builds the flow set, all through
+ * `startProcess` (`start.js`). A configuration fault, or a fault of the flow
+ * set, stops it with one line per fault and a line that names `bl-validate`.
+ * It then parses the arguments and runs the command through `dispatch.js`,
+ * and prints the op's records through `output.js`. An error of the op or of
+ * its records, such as an entry that its checks refuse, ends it with one
+ * line, `bl-next: <message>`, and exit 1.
  *
  * The command and the output of its op run inside the command history
- * recorder (`withRecorder`, F-175 D4), with `history.keep_days` from the
+ * recorder (`withRecorder`), with `history.keep_days` from the
  * top-level scope: every child they start that changes state is recorded in
  * `<backlog>/.bl/history/`. The load starts no recorded child. Without
  * `history.keep_days`, the first recorded child stops the command with
@@ -20,7 +19,7 @@
  *
  * Before the load, it reads the id of the tmux window it started in
  * (`captureTmuxWindowId`). It sets no title itself: `dispatch` sets the title
- * of a command whose `commands.yaml` line has a `title` (S-2202), and the exit
+ * of a command whose `commands.yaml` line has a `title`, and the exit
  * sets the end state (`endTabTitle` in `tab-title.js`).
  */
 
@@ -40,17 +39,17 @@ import { captureTmuxWindowId } from './tab-title.js';
  *   to which the shop's steps are added; a test passes fixture ops and steps
  * @returns {Promise<number>} the exit code: 1 on a configuration fault or an error of the op, 2 on a
  *   usage error, the status of a pager that started and failed, the status that a pass-through
- *   op's run gave (F-206 D4), else the op's `status` of its records, or 0
+ *   op's run gave, else the op's `status` of its records, or 0
  */
 export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
   // The window id first, before any async work, so every title targets the
   // window bl-next started in even if the operator has switched since.
   captureTmuxWindowId();
-  // The command and its output run with the command history recorder on (F-175 D4).
+  // The command and its output run with the command history recorder on.
   return startProcess({ prog: PROG, bl: ['bl', ...argv], ops, steps }, async (started) => {
     const { config } = started;
     const context = { ...started, ops, bl: undefined };
-    // A step's prompt runs its {{#bl}} lines in this process, as a view does (F-141 D5). The
+    // A step's prompt runs its {{#bl}} lines in this process, as a view does. The
     // command that runs is in the chain, so an op that renders a line (`report`) cannot run itself.
     const [first] = argv;
     context.bl = blIn(context, first === undefined || first.startsWith('-') ? [] : [first]);
@@ -61,7 +60,7 @@ export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
       // A pass-through op's program has printed what it prints; the command exits with its status.
       if (op.passthrough) return /** @type {number} */ (result);
       // A pager that started and failed fails the command with its status. Else an op with a
-      // status of its own gives the exit code from its records, after they are printed (F-153 D5).
+      // status of its own gives the exit code from its records, after they are printed.
       const status = await writeOutput({
         command: name,
         op,
@@ -73,9 +72,9 @@ export async function main(argv, { ops = OPS, steps = STEPS } = {}) {
       });
       return status === 0 && op.status !== undefined ? op.status(/** @type {any[]} */ (result)) : status;
     } catch (error) {
-      // A `{{#bl}}` command that failed fails this one, with its message (D7).
+      // A `{{#bl}}` command that failed fails this one, with its message.
       if (error instanceof CommandFailed) return writeExit(error.exit);
-      // An op that refused (an entry's checks, D-48) or a flow that crashed: one line that says why.
+      // An op that refused (an entry's checks) or a flow that crashed: one line that says why.
       process.stderr.write(`${PROG}: ${/** @type {Error} */ (error).message}\n`);
       return 1;
     }

@@ -1,9 +1,8 @@
 /**
- * parser.js — bl's `argparse` parser, and the exit of a parse that ends without a run
- * (F-138 D3).
+ * parser.js — bl's `argparse` parser, and the exit of a parse that ends without a run.
  *
  * It imports only `argparse`. So a program that parses its arguments before it needs the
- * configuration, as `bl-complete --shell` does (S-2178), loads no other code of bl.
+ * configuration, as `bl-complete --shell` does, loads no other code of bl.
  */
 
 import { ArgumentParser } from 'argparse';

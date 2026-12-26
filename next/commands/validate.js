@@ -1,6 +1,5 @@
 /**
- * validate.js — the program `bl-validate` (F-145, "The program"; D-421,
- * D-621, D-462).
+ * validate.js — the program `bl-validate`.
  *
  * `bl-validate` checks the whole backlog, and `bl-validate <id>...` only the
  * named items and the graph entries of each. It works when the configuration
@@ -15,7 +14,7 @@
  *    the checks that only `bl-validate` makes: a missing `history.keep_days`
  *    (`keepDaysFault`; `bl-next` does not refuse it), and one `flow-reset`
  *    finding per item whose stored state the flow-change reset would change
- *    (`checkAgainstFlow`, D-46; F-145 Decision A5).
+ *    (`checkAgainstFlow`).
  * 3. With ids, it gives `itemFindings` of them.
  *
  * `--help` or `-h` prints its usage line and exits 0.
@@ -58,7 +57,7 @@ const configurationRecord = (fault) => ({
 /**
  * The `flow-reset` finding of each item of a type that has a flow, whose
  * `state.json` passes its schema and names a status or a box that the
- * flow-change reset would reset (D-46). A state that fails its schema or
+ * flow-change reset would reset. A state that fails its schema or
  * cannot be read is the item check's finding.
  * @param {import('./start.js').Started} started
  * @returns {import('../store/write.js').Finding[]}

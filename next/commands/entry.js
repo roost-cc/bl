@@ -1,6 +1,5 @@
 /**
- * entry.js — the entry commands (F-152 D6; flows.md, "Entry points", D-48;
- * commands.md, D-423, D-424; views.md, D-462).
+ * entry.js — the entry commands.
  *
  * A `commands.yaml` line with `entry:` is a command: `bl <name> <id>
  * [options]` starts the entry of that name in the flow of the item's type.
@@ -10,16 +9,18 @@
  *
  *   - `args`: the positional `id`, and the options that the entries of that
  *     name declare across all flows, each once (the flow set refuses two
- *     declarations of one option that differ, D-424). Each help ends with
- *     the item types whose flows accept the argument (D-424);
+ *     declarations of one option that differ). Each help ends with the item
+ *     types whose flows accept the argument;
  *   - `schema`: `ENTRY_RECORD_SCHEMA`, a log entry or a usage entry with
  *     `item_id`;
  *   - `run`: `runEntry`.
  *
  * `runEntry` finds the item and the entry in the flow of its type, builds the
- * overrides from the options with `sets` (F-152 D4), and runs the flow with
- * `runFlow`, which makes the checks of D-48 under the item lock. It suspends at
- * a gate or a wait box with `waitForWake` (F-152 D3). It gives the records
+ * overrides from the options with `sets`, and runs the flow with `runFlow`.
+ * Under the item lock, `runFlow` checks that the entry may start
+ * (`entryRefusal`): the item's run state and status, the start box's step
+ * gate, and the gate on the status that the start box sets. It suspends at a
+ * gate or a wait box with `waitForWake`. It gives the records
  * that the flow writes as an async iterable, as they come (`flowRecords`), and
  * `writeOutput` streams them.
  */
@@ -44,7 +45,7 @@ const ITEM_ID = {
 
 /**
  * The closed object schema `shape` with `item_id` as one more required
- * property: a log entry as a record (D-462), here and in the `sign` op.
+ * property: a log entry as a record, here and in the `sign` op.
  * @param {Record<string, any>} shape
  */
 export const withItemId = (shape) => ({
@@ -75,7 +76,7 @@ const FIELDS = [
 ];
 
 /**
- * The record schema of an entry command (D-462): a log entry when it has
+ * The record schema of an entry command: a log entry when it has
  * `event`, else a usage entry, each with `item_id`. Its `properties` name
  * every field of either, so a view's expressions compile against them
  * (`viewEnvironment`).
@@ -84,7 +85,7 @@ export const ENTRY_RECORD_SCHEMA = Object.freeze({
   $schema: LOG_ENTRY_SCHEMA.$schema,
   $id: 'entry-record.schema.json',
   title: 'One record of an entry command',
-  description: 'A log entry or a usage entry that the flow wrote, as the file holds it, with item_id (views.md D-462).',
+  description: 'A log entry or a usage entry that the flow wrote, as the file holds it, with item_id.',
   type: 'object',
   required: ['item_id'],
   properties: { ...Object.fromEntries(FIELDS.map((name) => [name, true])), item_id: ITEM_ID },
@@ -121,7 +122,7 @@ export function entryArgs(name, flowSet) {
   const entries = Object.entries(flowSet.flows).flatMap(([type, flow]) =>
     Object.hasOwn(flow.entries, name) ? [{ type, args: flow.entries[name].args ?? {} }] : [],
   );
-  /** Each help ends with the item types that accept the argument (D-424). */
+  /** Each help ends with the item types that accept the argument. */
   const help = (/** @type {string|undefined} */ text, /** @type {typeof entries} */ accepting) =>
     `${text === undefined ? '' : `${text} `}(item types: ${accepting.map(({ type }) => type).join(', ')})`;
   const options = Object.fromEntries(
@@ -141,7 +142,7 @@ export function entryArgs(name, flowSet) {
 
 /**
  * Start the entry `name` on the item `args.id`, with the overrides of the
- * options that `args` gives a value (F-152 D4, D6). Refuses, before the flow
+ * options that `args` gives a value. Refuses, before the flow
  * runs, an item that does not exist, and an item whose flow has no entry
  * `name`, naming the item types whose flows have one.
  * @param {string} name

@@ -1,6 +1,5 @@
 /**
- * push.js — the main of `bl-push`, the detached push of the backlog (F-227
- * Decisions L3 and A7, D4).
+ * push.js — the main of `bl-push`, the detached push of the backlog.
  *
  * After a backlog commit, `bl` starts it as
  *
@@ -19,8 +18,9 @@
  * `bl: ["bl-push", …]` and no items: one push can carry the commits of
  * several items. Without it, nothing is recorded. It ends on SIGINT and
  * SIGTERM (`exitOnSignal`). Its stdio is ignored, so its warnings reach
- * nobody (F-227 Decision A8). It exits 0 when `main` is on `origin` or has
- * nothing to push, 1 when the push failed, and 2 on a usage error.
+ * nobody: the command that made the commit does not wait for the push. It
+ * exits 0 when `main` is on `origin` or has nothing to push, 1 when the push
+ * failed, and 2 on a usage error.
  */
 
 import { withRecorder, keepDaysFault } from '../lib/command-history.js';

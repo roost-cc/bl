@@ -1,15 +1,15 @@
 /**
- * output.js — the one renderer of an op's records (F-138 D4).
+ * output.js — the one renderer of an op's records.
  *
  * An op gives one record (a plain object) or a record set (an array or an
  * async iterable). With `--json`, `writeOutput` prints the structured form
- * (D-461) and reads no view: one record is one JSON document and a newline, a
+ * and reads no view: one record is one JSON document and a newline, a
  * record set is JSON Lines, each line written as the set gives it. Without
  * `--json`, a command with no entry in `views.yaml` prints the same structured
- * form (D-466); a command with a view renders it. A `template` view of an
- * async iterable prints each record as it arrives, with no pager (F-157 D6).
+ * form; a command with a view renders it. A `template` view of an
+ * async iterable prints each record as it arrives, with no pager.
  * Before any of these, the op's search pattern keeps the records whose
- * printed line matches, in every form (`matching`, F-150 D6).
+ * printed line matches, in every form (`matching`).
  */
 
 import { once } from 'events';
@@ -49,7 +49,7 @@ const jsonLine = (record) => `${JSON.stringify(record)}\n`;
 
 /**
  * The search pattern of a run as a global RegExp, when the op names a
- * `pattern` argument and the run gave it a value (D-469), the empty string
+ * `pattern` argument and the run gave it a value, the empty string
  * too: it matches every line. `dispatch` calls it before the op runs, so an
  * invalid pattern is a usage error.
  * @param {Op} op
@@ -63,11 +63,10 @@ export function matchOf(op, args) {
 }
 
 /**
- * Render the records through the command's view (D6 to D8), and write the
+ * Render the records through the command's view, and write the
  * text through the pager (`page`): a `columns` view as a table, shortened to
  * the terminal's width when stdout is a terminal, and styled by the color
- * scheme; a `template` or `records_template` view through `renderTemplate`
- * (D7).
+ * scheme; a `template` or `records_template` view through `renderTemplate`.
  * @param {{ op: Op, args: Record<string, unknown>, view: Record<string, any>, result: unknown, config: Configuration, stdout: NodeJS.WritableStream, bl?: Bl }} options
  * @returns {Promise<number>}  the status of `page`
  */
@@ -76,7 +75,7 @@ async function renderView({ op, args, view, result, config, stdout, bl }) {
   if (view.columns === undefined) return page(await renderTemplate(view, records, { config, bl }), stdout);
   const tty = /** @type {import('tty').WriteStream} */ (stdout);
   const width = tty.isTTY ? tty.columns : null;
-  // The start check has found the scheme (D8).
+  // The start check has found the scheme.
   const styling = { scheme: colorScheme(config).scheme, stream: stdout, match: matchOf(op, args) };
   return page(renderTable(view, records, { env: viewEnvironment(op.schema), width, styling }), stdout);
 }
@@ -100,11 +99,11 @@ export const commandView = (command, config) => config.file('views')?.[command];
 const viewOf = (command, args, config) => (args.json ? undefined : commandView(command, config));
 
 /**
- * The records of an op's result that the search pattern keeps (F-150 D6,
- * D-433): those whose printed line (`printedLine`) through the command's
- * `columns` view matches. With `--json` too, so every form of output keeps
- * the same records. With no pattern, the result as it is. `dispatch` has
- * checked that a run with a pattern has a `columns` view.
+ * The records of an op's result that the search pattern keeps: those whose
+ * printed line (`printedLine`) through the command's `columns` view matches.
+ * With `--json` too, so every form of output keeps the same records. With no
+ * pattern, the result as it is. `dispatch` has checked that a run with a
+ * pattern has a `columns` view.
  * @param {OutputOptions} options
  * @returns {unknown}
  */
@@ -132,7 +131,7 @@ function matching({ command, op, args, result, config }) {
  */
 
 /**
- * The Markdown form of an op's result, for a `{{#bl}}` lambda (D7, D-443): a
+ * The Markdown form of an op's result, for a `{{#bl}}` lambda: a
  * `columns` view as a Markdown table, a template view as `renderTemplate`
  * gives it, and with no view the structured form.
  * @param {OutputOptions} options
@@ -157,7 +156,7 @@ export async function writeOutput(options) {
   const result = matching(options);
   const view = viewOf(command, args, config);
   if (view === undefined) return writeEach(recordsOf(result), stdout, async (record) => jsonLine(record));
-  // A template view of a stream renders each record as it arrives, with no pager (F-157 D6).
+  // A template view of a stream renders each record as it arrives, with no pager.
   if (isStream(result) && view.template !== undefined) {
     return writeEach(result, stdout, async (record) => await renderTemplate(view, [record], { config, bl }));
   }

@@ -1,8 +1,8 @@
 /**
- * validate-record.js — the record of one finding of `bl-validate` (D-462),
- * and its JSON Schema (D-461).
+ * validate-record.js — the record of one finding of `bl-validate`, and its
+ * JSON Schema.
  *
- * `bl-validate` (`validate.js`) and `bl edit` (`ops/edit.js`, F-206 D3) give
+ * `bl-validate` (`validate.js`) and `bl edit` (`ops/edit.js`) give
  * the findings of an item in this one shape, from this one function. It lives
  * apart from `validate.js` because `validate.js` imports `start.js`, which
  * imports the op registry: an op that imported `validate.js` would make an
@@ -13,10 +13,10 @@ import { faultText } from '../store/item-json.js';
 
 /**
  * @typedef {{ where: string, rule: string, message: string }} ValidateRecord
- *   one finding of `bl-validate` (D-462)
+ *   one finding of `bl-validate`
  */
 
-/** The JSON Schema of one line of `bl-validate`'s output (D-461, D-462). */
+/** The JSON Schema of one line of `bl-validate`'s output. */
 export const VALIDATE_RECORD_SCHEMA = Object.freeze({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   $id: 'validate-record.schema.json',

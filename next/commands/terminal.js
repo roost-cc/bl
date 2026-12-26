@@ -1,5 +1,5 @@
 /**
- * terminal.js — run a program on the operator's terminal (F-206 D2).
+ * terminal.js — run a program on the operator's terminal.
  *
  * `bl edit` runs the editor, and `bl shell` runs the shop's command line. Both
  * go through `runInTerminal`:
@@ -35,9 +35,8 @@
  * default action in the program, so the program still gets Ctrl+\.
  *
  * The run is not in the command history (`record: false`): the program is an
- * interactive program on the operator's terminal, as an agent session is
- * (`history.md`, "What is recorded"). A `bl` command that the program runs
- * records its own children.
+ * interactive program on the operator's terminal, as an agent session is. A
+ * `bl` command that the program runs records its own children.
  */
 
 import { reportExit, runLongChild } from '../lib/child.js';

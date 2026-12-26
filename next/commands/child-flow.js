@@ -1,16 +1,16 @@
 /**
- * child-flow.js — the process of `bl-child` (F-184 Decision A1, D1).
+ * child-flow.js — the process of `bl-child`.
  *
  * `run_children` starts each child of a parent as `bl-child <parent> <entry>
- * <child>`, one process per item flow (architecture.md, "Processes"), so `bl
- * stop` and `bl resume` reach the child alone. `childFlow` starts as `main`
+ * <child>`, one process per item flow, so `bl stop` and `bl resume` reach the
+ * child alone. `childFlow` starts as `main`
  * does, through `startProcess` (`start.js`), and runs the entry `entry` on the
  * item `child` with `by: <parent>`:
  *
  *   - It suspends at a gate or a wait box with `waitForWake` and holds the
- *     child's item lock, as an entry command does (F-152 D3, F-184 A2).
+ *     child's item lock, as an entry command does.
  *   - It has no terminal (`tty: null`): `has_terminal()` is false and no
- *     interactive step starts (D-29). The children share the operator's
+ *     interactive step starts. The children share the operator's
  *     terminal, so none of them may take it.
  *
  * It refuses a parent or a child that is not in the backlog, and a child that
@@ -48,7 +48,7 @@ export async function childFlow(argv, { steps = STEPS } = {}) {
   }
   const [parent, entry, child] = argv;
   return startProcess({ prog: PROG, bl: [PROG, ...argv], steps }, async (started) => {
-    // A step's prompt runs its {{#bl}} lines in this process, as in `main` (F-141 D5).
+    // A step's prompt runs its {{#bl}} lines in this process, as in `main`.
     const ctx = { ...started, ops: OPS, bl: undefined };
     ctx.bl = blIn(ctx);
     try {

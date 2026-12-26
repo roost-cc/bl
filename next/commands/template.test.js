@@ -1,6 +1,5 @@
 /**
- * Template views and the Markdown form of a `columns` view (F-138 D7,
- * Decision A6).
+ * Template views and the Markdown form of a `columns` view.
  */
 
 import { test } from 'node:test';
@@ -133,7 +132,7 @@ test('an error in bl fails the render with its message', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// the Markdown form (D-443)
+// the Markdown form
 // ---------------------------------------------------------------------------
 
 const env = viewEnvironment({ type: 'object', properties: { id: {}, title: {}, points: {}, depth: {} } });

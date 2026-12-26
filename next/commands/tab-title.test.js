@@ -1,9 +1,9 @@
 /**
- * tab-title.js: one code path for the terminal tab's title (F-138 D9).
+ * tab-title.js: one code path for the terminal tab's title.
  *
  * Carried from `test/unit/tab-title.test.js`: the `unitTitleFields` cases are
  * gone. The tests set their format with `setTabTitleFormat`, as `dispatch`
- * does (S-2202). The cases that set several fields run under `FIELDS`, a
+ * does. The cases that set several fields run under `FIELDS`, a
  * format that names them all. The cases that run `bl-next` itself are in
  * `main.test.js`.
  */
@@ -171,7 +171,7 @@ test('under tmux every update renames the captured window, after --', () => {
   });
 });
 
-test('the history records no tmux call (F-175 D3)', async () => {
+test('the history records no tmux call', async () => {
   const { lines } = await recording(() =>
     underFakeTmux((fake) => {
       updateTabTitle({ feature: 'F-56', status: 'refine' });

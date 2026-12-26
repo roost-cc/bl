@@ -1,4 +1,4 @@
-/** `runInTerminal`: a command line on the operator's terminal, its status, and no history line (F-206 D2). */
+/** `runInTerminal`: a command line on the operator's terminal, its status, and no history line. */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

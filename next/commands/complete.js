@@ -1,13 +1,13 @@
 /**
- * complete.js — `bl-complete`, the candidates of the shell's completion (F-171 D4, Decision A1).
+ * complete.js — `bl-complete`, the candidates of the shell's completion.
  *
  * The shell calls `bl-complete [--describe] -- <words before the cursor> <current word>`, and
- * `complete-main.js` parses the call. `candidates` walks the argument declarations (D-424) over
+ * `complete-main.js` parses the call. `candidates` walks the argument declarations over
  * the words before the cursor, as `dispatch` builds its parser from them, and gives the
  * candidates at the cursor: the commands, the options, the `choices`, the actions of an op, the
  * item ids of an argument with `complete: 'item'`, and the variable names of a selected record
  * (`VARIABLES` in `select.js`) at the start of an argument with `complete: 'variable'`. An item's
- * description is its title, which comes through the parse cache (`parse-cache.js`, S-2172): a
+ * description is its title, which comes through the parse cache (`parse-cache.js`): a
  * document whose text the cache holds is not parsed. A variable has no description. `complete`
  * starts as `bl-next` does (`start.js`) and prints them, one per line, or as `word:description`
  * pairs in zsh's `_describe` form. On any error it prints nothing and exits 1, because a message
@@ -46,10 +46,9 @@ const ACTION = Symbol('action');
  */
 
 /**
- * The slot of the argument `name` by its `nargs` (D4 step 3): a number takes that many words,
- * `'?'` one, `'*'` and `'+'` any number, each of these three up to a word that starts with
- * `-`; `'...'` (`argparse`'s `REMAINDER`) every word, and never stops (F-206 D4); no `nargs` takes
- * one word.
+ * The slot of the argument `name` by its `nargs`: a number takes that many words, `'?'` one,
+ * `'*'` and `'+'` any number, each of these three up to a word that starts with `-`; `'...'`
+ * (`argparse`'s `REMAINDER`) every word, and never stops; no `nargs` takes one word.
  * @param {string|typeof ACTION} name
  * @param {Record<string, any>} declaration
  * @returns {Slot}
@@ -120,7 +119,7 @@ function valueCandidates({ choices, complete }, prefix, ctx) {
 }
 
 /**
- * The candidates at the cursor whose word starts with `current` (F-171 D4, the walk).
+ * The candidates at the cursor whose word starts with `current`.
  * @param {string[]} words  the words before the cursor, the command first
  * @param {string} current  the word at the cursor, maybe empty
  * @param {import('./dispatch.js').Context} ctx
@@ -160,7 +159,7 @@ export function candidates(words, current, ctx) {
   /** Whether a `REMAINDER` positional takes the next word, options too, as `argparse` gives it. */
   const remainderNext = () => (slot === null ? declarations[positionals[0]] : slot.declaration)?.nargs === '...';
 
-  // The line's `args` go before the typed words, as `dispatch` puts them (D4 step 2).
+  // The line's `args` go before the typed words, as `dispatch` puts them.
   for (const word of [...(line.args ?? []), ...typed]) {
     const dash = !optionsEnded && word.startsWith('-') && !remainderNext();
     if (slot !== null && !(slot.stops && dash)) {
@@ -193,7 +192,7 @@ export function candidates(words, current, ctx) {
     }
   }
 
-  // The current word (D4 step 4).
+  // The current word.
   if (!optionsEnded && current.startsWith('-') && !remainderNext()) {
     // `--option=<prefix>` gives the option's values as `--option=<value>`. argparse takes one
     // value after `=`, so an option with a number `nargs` other than 1 gets none.

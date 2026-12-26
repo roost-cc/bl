@@ -1,6 +1,6 @@
 /**
- * The parser and the run of one command (F-138 D3), on a fixture backlog
- * loaded with the shipped kinds and a fixture ops map.
+ * The parser and the run of one command, on a fixture backlog loaded with
+ * the shipped kinds and a fixture ops map.
  */
 
 import { test } from 'node:test';
@@ -47,7 +47,7 @@ start:
   help: start an item
 `;
 
-/** The `--agent` option of the entry `start`, with the `sets` and `steps` of an override (F-152 D4). */
+/** The `--agent` option of the entry `start`, with the `sets` and `steps` of an override. */
 const AGENT = { metavar: 'profile', nargs: 1, help: 'the agent profile', sets: 'agents', steps: ['implement'] };
 
 /**
@@ -139,12 +139,12 @@ test('dispatch runs the named op with the parsed arguments and the context, whic
     args: expected,
     ctx: { config: at.config, backlogDir: at.backlogDir, flowSet: FLOW_SET, command: 'list' },
   });
-  // Two lines of one op: each run's context names its own command (F-206 D4).
+  // Two lines of one op: each run's context names its own command.
   assert.equal((await run(['open'], at)).result.ctx.command, 'open');
 });
 
 // ---------------------------------------------------------------------------
-// the tab title (S-2202)
+// the tab title
 // ---------------------------------------------------------------------------
 
 /** The fixture op of the title tests: it takes one item id. */
@@ -314,7 +314,7 @@ test("an unknown option exits 2 and suggests from the command's options", async 
   assert.equal((await run(['list', '--frobnicate'])).stderr, "bl-next: '--frobnicate' is not an option of 'list'.\n");
 });
 
-/** The fixture op with `rest` (F-157 D3): it takes the words that `argparse` leaves over. */
+/** The fixture op with `rest`: it takes the words that `argparse` leaves over. */
 const words = {
   args: { text: { nargs: '*', help: 'the words' }, '--opt': { help: 'an option' } },
   rest: 'text',
@@ -345,7 +345,7 @@ test('an op without rest refuses the words after an option', async () => {
   assert.equal(outcome.stderr, 'bl-next list: error: unrecognized arguments: S-2\n');
 });
 
-/** The fixture op with two actions (F-150 D2): it gives back its arguments. */
+/** The fixture op with two actions: it gives back its arguments. */
 const acts = {
   args: {},
   actions: {
@@ -383,7 +383,7 @@ test("<name> <action> --help shows that action's help and arguments", async () =
   assert.match((await runActs(['item', '--help'])).stdout, /\n {4}get +read a section\n {4}check +check a box\n/);
 });
 
-test("an op's configured gives the op that help and parsing read: one action per item type (F-190 D2)", async () => {
+test("an op's configured gives the op that help and parsing read: one action per item type", async () => {
   const at = fixture(`${COMMANDS}\nmake:\n  op: perType\n  help: make an item\n`, {
     registry: 'id_prefixes:\n  F: feature\n  S: story\n',
   });
@@ -481,7 +481,7 @@ test('a bad value or no command is an argparse error with the usage, exit 2', as
 });
 
 // ---------------------------------------------------------------------------
-// entry commands (F-152 D6)
+// entry commands
 // ---------------------------------------------------------------------------
 
 test("<entry> --help lists the id and the options of every flow's entry of that name, each once, with the item types that accept each, without sets and steps", async () => {
@@ -609,7 +609,7 @@ test('startFaults names config/commands.yaml and /<name>/op for each op that the
 });
 
 // ---------------------------------------------------------------------------
-// the start check of the views (D3 step 1, D5)
+// the start check of the views
 // ---------------------------------------------------------------------------
 
 /** An op whose records have `id`, `title` and `depth` at top level. */
@@ -702,7 +702,7 @@ stories:
 });
 
 // ---------------------------------------------------------------------------
-// the start check of the color scheme (D8)
+// the start check of the color scheme
 // ---------------------------------------------------------------------------
 
 /** The fault lines of the start check on a fixture with these color schemes. */
@@ -736,7 +736,7 @@ test('a format that util.styleText refuses is a fault in the scheme file that wr
 });
 
 // ---------------------------------------------------------------------------
-// the start check of the plugin commands (F-140 D3, Decision A5)
+// the start check of the plugin commands
 // ---------------------------------------------------------------------------
 
 test('startFaults gives a raw-name fault for {{{with.a}}} in a shop step and {{& message}} in a channel, none for {{with.a}}', () => {
@@ -760,7 +760,7 @@ test('startFaults gives a raw-name fault for {{{with.a}}} in a shop step and {{&
 });
 
 // ---------------------------------------------------------------------------
-// the start check of the notifications (F-140 D9)
+// the start check of the notifications
 // ---------------------------------------------------------------------------
 
 test('startFaults gives one fault for a route to a channel that no notify.<channel> defines, at the route entry', () => {
@@ -784,7 +784,7 @@ test('startFaults gives one fault for a language that has no template file, at /
   );
 });
 
-test('startFaults gives the item-definition fault of an initial that is not open, at /initial (F-191 D1)', () => {
+test('startFaults gives the item-definition fault of an initial that is not open, at /initial', () => {
   const story = 'dir: stories\ninitial: done\nstatuses: { open: [draft], closed: [done] }\n';
   const at = fixture(COMMANDS, { items: { 'story.yaml': story } });
   assert.equal(
@@ -795,7 +795,7 @@ test('startFaults gives the item-definition fault of an initial that is not open
   assert.deepEqual(startFaults(fine.config, OPS), []);
 });
 
-test('startFaults gives the fault of two id_prefixes keys that are equal when case is ignored, at the second (D-601)', () => {
+test('startFaults gives the fault of two id_prefixes keys that are equal when case is ignored, at the second', () => {
   const items = Object.fromEntries(
     ['story', 'feature', 'other'].map((type) => [`${type}.yaml`, `dir: ${type}\n${itemStatusLines('story')}`]),
   );
@@ -807,7 +807,7 @@ test('startFaults gives the fault of two id_prefixes keys that are equal when ca
 });
 
 // ---------------------------------------------------------------------------
-// runInProcess: the {{#bl}} lambda (D7)
+// runInProcess: the {{#bl}} lambda
 // ---------------------------------------------------------------------------
 
 /** An op that gives two records; the first's title is its `--flag`, the second's has `|` and a newline. */
@@ -849,7 +849,7 @@ test('runInProcess renders a template view, whose own {{#bl}} lines run in the s
   );
 });
 
-test('runInProcess refuses a command whose op is a pass-through op, before its op runs (F-206 D4)', async () => {
+test('runInProcess refuses a command whose op is a pass-through op, before its op runs', async () => {
   let ran = false;
   const exits = { passthrough: true, args: { words: { nargs: '...' } }, run: () => ((ran = true), 0) };
   const at = fixture(`${BL_COMMANDS}\ntop:\n  op: exits\n  help: run a program\n`);

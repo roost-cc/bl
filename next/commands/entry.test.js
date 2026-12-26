@@ -1,6 +1,6 @@
 /**
- * The entry commands (F-152 D6): `runEntry` on a story of the uTop flow set with fake steps, the
- * entry record schema, and the record stream `flowRecords`.
+ * The entry commands: `runEntry` on a story of the uTop flow set with fake steps, the entry
+ * record schema, and the record stream `flowRecords`.
  */
 
 import { test } from 'node:test';
@@ -38,7 +38,7 @@ test('--agent <profile> on fix reaches the boxes of the defined step fix as an o
   const { catalogue, seen } = recordingAgents();
   const ctx = backlog(catalogue);
   const [id] = await createItems(ctx, [{ type: 'story', state: { status: 'changes_requested', run: 'idle' } }]);
-  // The override's profile is checked at the start: a fake claude is on the PATH (D-479).
+  // The override's profile is checked at the start: a fake claude is on the PATH.
   const records = await withEnv({ PATH: fakeAgentPath('claude') }, () =>
     Array.fromAsync(runEntry('fix', { id, agent: ['claude'], json: true }, /** @type {any} */ (ctx))),
   );
@@ -87,7 +87,7 @@ test('an entry that the type of the item has no flow entry for is refused, namin
 test("entryOp gives the positional id and the options of every flow's entry of that name, each once, and the entry record schema", () => {
   const ctx = backlog(UTOP_STEPS);
   const op = entryOp('fix', ctx.flowSet);
-  // The story, feature and batch flows each declare fix's --agent alike (D-424).
+  // The story, feature and batch flows each declare fix's --agent alike.
   assert.deepEqual(Object.keys(op.args), ['id', '--agent']);
   assert.equal(op.schema, ENTRY_RECORD_SCHEMA);
   assert.deepEqual(Object.keys(entryOp('run', ctx.flowSet).args), ['id']);

@@ -1,6 +1,6 @@
 /**
- * `bl-push`, the detached push of the backlog (F-227 D4): its exit codes, and
- * its command history, which it writes only when it gets `keep_days`.
+ * `bl-push`, the detached push of the backlog: its exit codes, and its
+ * command history, which it writes only when it gets `keep_days`.
  */
 
 import { test } from 'node:test';

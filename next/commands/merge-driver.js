@@ -1,6 +1,6 @@
 /**
  * merge-driver.js — the main of `bl-merge-driver`, git's merge driver for the
- * graph files (F-148 Decision A2, D6).
+ * graph files.
  *
  * `.gitattributes` maps each graph file to the driver of its engine, and the
  * clone's git config names `next/bin/bl-merge-driver` with that engine

@@ -1,5 +1,5 @@
 /**
- * The structured output of an op's records (F-138 D4), written to a stream
+ * The structured output of an op's records, written to a stream
  * that records each chunk.
  */
 
@@ -119,7 +119,7 @@ test('write_output_settles_when_stream_closes_before_drain: a full stream that c
 });
 
 // ---------------------------------------------------------------------------
-// the pager (D8)
+// the pager
 // ---------------------------------------------------------------------------
 
 const TABLE_VIEW = { list: { columns: [{ field: 'record.id', header: 'ID', justify: 'left', truncate: false }] } };
@@ -170,7 +170,7 @@ test('writeOutput gives 0, or the status of a pager that ran and failed, for a t
   );
 });
 
-test('a template view of an async iterable prints each record as it arrives, with no pager (F-157 D6)', async () => {
+test('a template view of an async iterable prints each record as it arrives, with no pager', async () => {
   const pager = fakePager('pager');
   const { stream, chunks } = recorder({ terminal: { rows: 5, columns: 80 } });
   let release;
@@ -208,7 +208,7 @@ test('a 3-line table, or --json, on a 5-row terminal runs no pager', async () =>
 });
 
 // ---------------------------------------------------------------------------
-// the search pattern (F-150 D6)
+// the search pattern
 // ---------------------------------------------------------------------------
 
 test('the search pattern keeps the records whose printed line matches: in the table, with --json and in the Markdown form', async () => {

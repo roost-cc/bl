@@ -1,4 +1,4 @@
-/** An `args` map to `add_argument` calls (F-138 D3), and an op's args and actions (F-150 D2). */
+/** An `args` map to `add_argument` calls, and an op's args and actions. */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,7 +15,7 @@ function parse(args, argv) {
   return { ...parser.parse_args(argv) };
 }
 
-test('yamlValue reads a value as YAML 1.2, and names a text that is not YAML (F-190 D3)', () => {
+test('yamlValue reads a value as YAML 1.2, and names a text that is not YAML', () => {
   assert.equal(yamlValue('3'), 3);
   assert.deepEqual(yamlValue('[bl, km]'), ['bl', 'km']);
   assert.equal(yamlValue('done'), 'done');
@@ -70,7 +70,7 @@ test("addArgs passes no complete key, nor an entry option's sets and steps, to a
   assert.deepEqual(parse({ ...ITEM_ID }, ['S-1']), { id: 'S-1' });
 });
 
-test("every op argument whose value is an item id declares complete: 'item' (F-171 D4)", () => {
+test("every op argument whose value is an item id declares complete: 'item'", () => {
   const marked = (/** @type {Record<string, Record<string, unknown>>} */ args) =>
     Object.keys(args).filter((name) => args[name].complete === 'item');
   for (const name of ['force', 'outcome', 'resume', 'sign', 'stop', 'watch']) {
@@ -113,7 +113,7 @@ test('addOpArgs adds the args and --json of an op without actions', () => {
   assert.equal(actions.size, 0);
 });
 
-test('addOpArgs adds no --json to a pass-through op, whose REMAINDER takes every word after its line (F-206 D4)', () => {
+test('addOpArgs adds no --json to a pass-through op, whose REMAINDER takes every word after its line', () => {
   const op = { passthrough: true, args: { line: {}, words: { nargs: '...' } } };
   const { actions, args } = parseOp(op, ['echo', 'a', '--json', '--help', '--', 'b']);
   assert.equal(actions.size, 0);

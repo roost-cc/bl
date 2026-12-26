@@ -1,7 +1,6 @@
 /**
- * seed-files.js — what `bl-init` and `bl-reseed` share (F-226, contract 5): the registry and a
- * seed chain, the path rule of the ignore file, the write of one file inside a backlog, and
- * `.seed-base/`.
+ * seed-files.js — what `bl-init` and `bl-reseed` share: the registry and a seed chain, the path
+ * rule of the ignore file, the write of one file inside a backlog, and `.seed-base/`.
  *
  * 1. The registry `seeds.yaml` (`SEEDS_SCHEMA`) maps a pattern name to a seed URL. Every seed has a
  *    file `seed.yaml` (`SEED_SCHEMA`): `files`, the paths to copy relative to the seed directory,
@@ -17,11 +16,11 @@
  *    It reads every file before the caller writes anything (`readUrl`: a file, or a plain GET with
  *    Node's `fetch`, no authentication, cache or retry).
  * 3. A seed lists its ignore file as `gitignore`, because npm leaves a file named `.gitignore` out
- *    of a package, and the backlog gets it as `.gitignore` (`backlogPath`; F-226, Decision 10).
- *    Every other path is the same in the seed and the backlog, and a seed cannot list `.gitignore`.
- *    Nor can it list a path that bl owns, or a path under one (`OWNED`): `seed.yaml`, which is the
- *    record of `.seed-base/`, `.seed-base`, which only `writeSeedBase` writes, and `.bl`, which
- *    holds bl's lock and staging files.
+ *    of a package, and the backlog gets it as `.gitignore` (`backlogPath`). Every other path is the
+ *    same in the seed and the backlog, and a seed cannot list `.gitignore`. Nor can it list a path
+ *    that bl owns, or a path under one (`OWNED`): `seed.yaml`, which is the record of
+ *    `.seed-base/`, `.seed-base`, which only `writeSeedBase` writes, and `.bl`, which holds bl's
+ *    lock and staging files.
  * 4. `writeInside` writes one file whole or not at all (`atomicWriteFile`). Every file and directory
  *    that it makes is inside the backlog: a symlink in the directory path of the file, or in
  *    `.bl/tmp`, is an error (`enter`). With `unchanged`, it replaces a file only while the file
@@ -30,11 +29,11 @@
  *    `.bl` or `.bl/tmp` for a symlink meanwhile, a staging file (which `atomicWriteFile` removes)
  *    or a `tmp` directory can land outside the backlog. Node has no call that opens a path
  *    relative to an open directory.
- * 5. `.seed-base/` (F-226, contracts 2 and 3) holds every file of the seed chain under its seed
- *    path, with mode 0444, and `seed.yaml` (`SEED_BASE_SCHEMA`), which `writeSeedBase` writes after
- *    those files: its presence means that `.seed-base/` is complete, and `readSeedBase` reads it
- *    back. A command that checks `.seed-base/` and then writes the backlog holds `withSeedBaseLock`
- *    from the check to the end of `writeSeedBase`.
+ * 5. `.seed-base/` holds every file of the seed chain under its seed path, with mode 0444, and
+ *    `seed.yaml` (`SEED_BASE_SCHEMA`), which `writeSeedBase` writes after those files: its presence
+ *    means that `.seed-base/` is complete, and `readSeedBase` reads it back. A command that checks
+ *    `.seed-base/` and then writes the backlog holds `withSeedBaseLock` from the check to the end
+ *    of `writeSeedBase`.
  */
 
 import {
@@ -87,7 +86,7 @@ const SEED_BASE_LOCK = 'seed-base.lock';
 const SEED_BASE_MODE = 0o444;
 
 /**
- * The backlog path of the seed path `seedPath` (F-226, contract 4): `.gitignore` for the seed's
+ * The backlog path of the seed path `seedPath`: `.gitignore` for the seed's
  * `gitignore` at the top of the seed, else `seedPath` as it is.
  * @param {string} seedPath
  */
@@ -126,7 +125,7 @@ export function backlogPaths(seedPaths) {
     .sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
-/** The JSON Schema of a seed's `seed.yaml` (F-194, Decision A1). */
+/** The JSON Schema of a seed's `seed.yaml`. */
 export const SEED_SCHEMA = Object.freeze({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   $id: 'seed.schema.json',
@@ -160,7 +159,7 @@ export const SEEDS_SCHEMA = Object.freeze({
   additionalProperties: { type: 'string', minLength: 1 },
 });
 
-/** The JSON Schema of `.seed-base/seed.yaml` (F-226, contract 2). */
+/** The JSON Schema of `.seed-base/seed.yaml`. */
 export const SEED_BASE_SCHEMA = Object.freeze({
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   $id: 'seed-base.schema.json',
@@ -487,7 +486,7 @@ export function requireSeedBase(dir) {
 
 /**
  * The commit of the bl whose `package.json` is at `manifest`: its `gitHead`, which `npm run
- * reinstall` writes (F-226, contract 1), or undefined for a bl that runs from a checkout. A
+ * reinstall` writes, or undefined for a bl that runs from a checkout. A
  * `gitHead` that `commit` of `SEED_BASE_SCHEMA` refuses is an error, so a command never writes a
  * `.seed-base/seed.yaml` that the next `readSeedBase` refuses.
  * @param {URL|string} manifest
@@ -517,7 +516,7 @@ export async function withSeedBaseLock(dir, fn) {
 }
 
 /**
- * The seed that `<dir>/.seed-base/` holds (F-226, contracts 2 and 3): its `seed.yaml`, checked
+ * The seed that `<dir>/.seed-base/` holds: its `seed.yaml`, checked
  * against `SEED_BASE_SCHEMA`, and every other file under its seed path. No `seed.yaml`, a faulty
  * one or one that is not a regular file (also a symlink), a `.seed-base` that is a symlink, an entry that is not a regular file or a directory, and a
  * file whose path a seed cannot list (`SEED_PATH`), such as `.gitignore`, are each an error, as are
@@ -551,7 +550,7 @@ export async function readSeedBase(dir) {
 
 /**
  * Make `<dir>/.seed-base/` hold `files` (seed path → bytes) and nothing else, and record `seed` and
- * `commit` in its `seed.yaml` (F-226, contracts 2 and 3):
+ * `commit` in its `seed.yaml`:
  *
  * 1. It removes each file of `.seed-base/` that `files` does not have and that is in the way of a
  *    file of `files` (one path is a directory of the other), and each directory that is then

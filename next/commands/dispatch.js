@@ -1,14 +1,14 @@
 /**
- * dispatch.js — the parser and the run of one command (F-138 D3).
+ * dispatch.js — the parser and the run of one command.
  *
  *   - `startFaults(config, ops)`: the start checks of the ops and the views.
  *   - `entryArgFaults(config, flowSet)`: the start check of the entry
- *     options, on the parser that `dispatch` builds (F-152 D6).
+ *     options, on the parser that `dispatch` builds.
  *   - `dispatch(argv, { ops, ...ctx })`: one `argparse` parser with
  *     a subparser per `commands.yaml` line, typo suggestions, help, and the
  *     run of the command's op.
  *   - `runInProcess(line, context)`: a `{{#bl}}` command line, run through
- *     `dispatch` in this process, as its Markdown form (D7).
+ *     `dispatch` in this process, as its Markdown form.
  *
  * All three take the ops map as an argument, so the tests pass fixture ops.
  */
@@ -52,7 +52,7 @@ export const PROG = 'bl-next';
  */
 
 /**
- * The lines of `commands.yaml`: command name → line. `bl-complete` reads them too (F-171 D4).
+ * The lines of `commands.yaml`: command name → line. `bl-complete` reads them too.
  * @param {Configuration} config
  * @returns {Record<string, Record<string, any>>}
  */
@@ -61,7 +61,7 @@ export const commandsOf = (config) => config.file('commands') ?? {};
 /**
  * The CEL expressions of a view, each with its JSON pointer in `views.yaml`:
  * each column's `field`, `style` and `indent`, and the view's `style` and
- * `footer` (views.md D-468, D-476; commands.md D-445).
+ * `footer`.
  * @param {string} at  the view's pointer
  * @param {Record<string, any>} view
  * @returns {{ path: string, expr: string }[]}
@@ -78,28 +78,25 @@ function viewExpressions(at, view) {
 }
 
 /**
- * The start checks (D3 step 1), each fault in the file that writes the path:
+ * The start checks, each fault in the file that writes the path:
  *
  *   - each `op` of `commands.yaml` that `ops` does not hold, at `/<name>/op`;
  *   - each view key of `views.yaml` that names no command, at `/<name>`;
  *   - each view expression that does not compile in the view environment of
- *     its command's op (D5, Decision A5), at its path; for an entry command,
- *     in the environment of the entry record schema (F-152 D6);
+ *     its command's op, at its path; for an entry command, in the
+ *     environment of the entry record schema;
  *   - the color scheme and its formats (`colorSchemeFaults`);
- *   - each plugin command that fills a name raw (`pluginFaults`, F-140
- *     Decision A5);
- *   - each `repo.` stage that a repo cannot resolve (F-205 D3), and each
- *     stage whose list names no shared definition, or whose definition holds
- *     no command under the stage's key (`stageFaults`, F-140 D4);
+ *   - each plugin command that fills a name raw (`pluginFaults`);
+ *   - each `repo.` stage that a repo cannot resolve, and each stage whose
+ *     list names no shared definition, or whose definition holds no command
+ *     under the stage's key (`stageFaults`);
  *   - each route to a channel that no `notify.<channel>` stage defines, and
- *     a `language` with no template file (`checkNotifications`, F-140 D9);
+ *     a `language` with no template file (`checkNotifications`);
  *   - each item definition's status in both lists, `initial` that is not
  *     open, and property that names a status the type does not have
- *     (`itemStatusFaults`, F-191 D1), and attribute schema that does not
- *     compile (F-145 S-1902);
+ *     (`itemStatusFaults`), and attribute schema that does not compile;
  *   - each `id_prefixes` key that equals an earlier one when case is ignored,
- *     and each type of `id_prefixes` with no item definition (`prefixFaults`,
- *     D-601).
+ *     and each type of `id_prefixes` with no item definition (`prefixFaults`).
  * @param {Configuration} config
  * @param {Readonly<Record<string, Op>>} ops
  * @returns {Fault[]}
@@ -141,8 +138,8 @@ export function startFaults(config, ops) {
 }
 
 /**
- * The start checks of the color scheme (D8): the scheme that `color_scheme`
- * names must be in a layer (D-473), at `/color_scheme`; each of its formats
+ * The start checks of the color scheme: the scheme that `color_scheme`
+ * names must be in a layer, at `/color_scheme`; each of its formats
  * must be one that `util.styleText` takes, at its path in the scheme.
  * @param {Configuration} config
  * @returns {Fault[]}
@@ -171,17 +168,16 @@ const usageError = (text) => ({ status: 2, stdout: '', stderr: text });
 
 /**
  * An op's refusal of its arguments that `argparse` cannot express, such as a
- * command that needs an id or a `--path` (F-153 D5). `dispatch` ends the
+ * command that needs an id or a `--path`. `dispatch` ends the
  * command with it as a usage error, exit 2.
  */
 export class UsageError extends Error {}
 
 /**
  * The op of a `commands.yaml` line: the op that an `op` line names, or the
- * entry op of an `entry` line (`entryOp`, F-152 D6). An op with `configured`
- * gives the op as the configuration shapes it (F-190 D2). `dispatch` and
- * `bl-complete` read the op here, so help, parsing and completion agree
- * (F-171 D4).
+ * entry op of an `entry` line (`entryOp`). An op with `configured` gives the
+ * op as the configuration shapes it. `dispatch` and `bl-complete` read the op
+ * here, so help, parsing and completion agree.
  * @param {Record<string, any>} line
  * @param {Pick<Context, 'ops' | 'flowSet' | 'config'>} ctx
  * @returns {Op}
@@ -194,8 +190,7 @@ export function opOf(line, { ops, flowSet, config }) {
 
 /**
  * The parser: one subparser per line, with its op's arguments and actions
- * (`addOpArgs`, D3 step 2, F-150 D2); an `entry` line's `args` are its
- * entry's options (F-152 D6).
+ * (`addOpArgs`); an `entry` line's `args` are its entry's options.
  * @param {Record<string, any>} commands
  * @param {Pick<Context, 'ops' | 'flowSet' | 'config'>} ctx
  * @returns {{ root: Parser, parsers: Map<string, { parser: Parser } & ReturnType<typeof addOpArgs>> }}
@@ -212,7 +207,7 @@ function buildParser(commands, ctx) {
 }
 
 /**
- * The faults of the entry options (F-152 D6, D-424), from the parser of each
+ * The faults of the entry options, from the parser of each
  * entry command as `buildParser` builds it: argparse's own `-h` and `--help`,
  * the `id` of `entryArgs`, `COMMAND_ARGS`, then each option of the entries of
  * that name in every flow, one at a time. An option faults when argparse
@@ -263,12 +258,12 @@ export function entryArgFaults(config, flowSet) {
 }
 
 /**
- * Parse `argv` and run its command (D3 steps 2 to 6). A line's `args` go
- * before the caller's arguments, as a git alias does. A search pattern that
- * is not a valid RegExp (`matchOf`), or one given to a command whose view is
- * not a `columns` view, is a usage error, before the op runs. A `UsageError`
- * that the op throws is a usage error too. For the command of the process,
- * a line with a `title` sets the tab title before the op runs (S-2202).
+ * Parse `argv` and run its command. A line's `args` go before the caller's
+ * arguments, as a git alias does. A search pattern that is not a valid RegExp
+ * (`matchOf`), or one given to a command whose view is not a `columns` view,
+ * is a usage error, before the op runs. A `UsageError` that the op throws is
+ * a usage error too. For the command of the process, a line with a `title`
+ * sets the tab title before the op runs.
  * @param {string[]} argv  the arguments after the program name
  * @param {Context} context
  *   `config` has passed `startFaults` with `ops`
@@ -302,11 +297,11 @@ export async function dispatch(argv, context, { title = false } = {}) {
   const unknownOptions = extras.filter((arg) => arg.startsWith('-'));
   const words = extras.filter((arg) => !arg.startsWith('-'));
   const args = { ...parsed };
-  // An op's `rest` takes the words that `argparse` leaves over (F-157 D3).
+  // An op's `rest` takes the words that `argparse` leaves over.
   if (op.rest !== undefined) args[op.rest] = [...(args[op.rest] ?? []), ...words];
   const others = op.rest === undefined ? words : [];
   if (unknownOptions.length > 0 || others.length > 0) {
-    // The action's parser left the last words over; the command's parser the others (F-150 D2).
+    // The action's parser left the last words over; the command's parser the others.
     const { parser, actions } = parsers.get(name);
     const actionParser = actions.get(/** @type {string} */ (args.action))?.parser;
     const ownCount = extras.length - (actionParser?.leftOver.length ?? 0);
@@ -327,7 +322,7 @@ export async function dispatch(argv, context, { title = false } = {}) {
     if (!(error instanceof SyntaxError)) throw error;
     return usageError(`${PROG} ${name}: error: ${error.message}\n`);
   }
-  // The pattern filters over the printed line of a `columns` view (F-150 D6), with `--json` too.
+  // The pattern filters over the printed line of a `columns` view, with `--json` too.
   if (match !== undefined && commandView(name, config)?.columns === undefined) {
     return usageError(`${PROG} ${name}: error: a search pattern needs a columns view, and '${name}' has none\n`);
   }
@@ -344,7 +339,7 @@ export async function dispatch(argv, context, { title = false } = {}) {
 }
 
 /**
- * The fields of the tab title of the command `name` (S-2202): each parsed argument under the
+ * The fields of the tab title of the command `name`: each parsed argument under the
  * name the parser stores it, and `status`, the command's name. The value of an argument that
  * the op, or the action that `args.action` names, declares with `complete: 'item'` is the id in
  * the form the backlog writes; a text that is no id stays as typed, and the op reports it. A
@@ -409,13 +404,13 @@ const END_TEXT = 'ABCDE';
 
 /**
  * Run the command line of a `{{#bl}}` lambda in this process, and give its
- * Markdown form (D7, D-442). `shell-quote` splits the line as a shell does; a
+ * Markdown form. `shell-quote` splits the line as a shell does; a
  * shell operator such as `|` or `>` outside quotes, an unfinished quote and a
  * trailing backslash are errors, before the op runs. The parse and
  * the op are those of `dispatch`; `--help` gives the help text. A command
  * that is in `chain`, the commands whose view, op or step prompt runs this
  * line, is an error before its op runs, so no command runs itself. A command
- * whose op is a pass-through op is an error before its op runs too (F-206 D4).
+ * whose op is a pass-through op is an error before its op runs too.
  * @param {string} line
  * @param {Context} context
  * @param {string[]} [chain]  the commands whose views, ops or step prompts run this line, outermost first
@@ -439,7 +434,7 @@ export async function runInProcess(line, context, chain = []) {
     const cycle = [...chain, command].join(' → ');
     throw new CommandFailed(usageError(`${PROG}: {{#bl}} ${line}: '${command}' runs itself: ${cycle}\n`));
   }
-  // A pass-through op's program would write to bl's stdout, inside the page (F-206 D4).
+  // A pass-through op's program would write to bl's stdout, inside the page.
   const commands = commandsOf(context.config);
   if (Object.hasOwn(commands, command) && opOf(commands[command], context).passthrough) {
     throw new CommandFailed(usageError(`${PROG}: {{#bl}} ${line}: '${command}' runs a program and gives no records\n`));
