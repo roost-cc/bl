@@ -1,22 +1,21 @@
 /**
- * args.js — an `args` map to `add_argument` calls (F-138 D3).
+ * args.js — an `args` map to `add_argument` calls.
  *
  * The one place that does this: for an op's declared arguments and actions
- * (`addOpArgs`, F-150 D2), and for a flow entry's `args:` (D-424, F-152 D6),
- * whose `sets` and `steps` are `bl`'s and not `add_argument`'s, so they are
- * removed first (F-152 D4). `complete` is `bl-complete`'s (F-171 D4):
- * `complete: 'item'` marks an argument whose value is an item id, and
- * `complete: 'variable'` one whose value is a CEL expression over a selected
- * record (S-2193). `addArgs` removes both.
+ * (`addOpArgs`), and for a flow entry's `args:`, whose `sets` and `steps` are
+ * `bl`'s and not `add_argument`'s, so they are removed first. `complete` is
+ * `bl-complete`'s: `complete: 'item'` marks an argument whose value is an item
+ * id, and `complete: 'variable'` one whose value is a CEL expression over a
+ * selected record. `addArgs` removes both.
  */
 
 import { isDeepStrictEqual } from 'util';
 import { parse } from 'yaml';
 
-/** The arguments that every command has after its op's `args` (F-138 D3 step 2). */
+/** The arguments that every command has after its op's `args`. */
 export const COMMAND_ARGS = Object.freeze({ '--json': { action: 'store_true', help: 'print the records as JSON' } });
 
-/** The positional `id` of an op that acts on one item, whose value `bl-complete` completes (F-171 D4). */
+/** The positional `id` of an op that acts on one item, whose value `bl-complete` completes. */
 export const ITEM_ID = Object.freeze({ id: Object.freeze({ help: 'the item', complete: 'item' }) });
 
 /**
@@ -39,7 +38,7 @@ export function regexArg(option, value, flags) {
 /**
  * The value of an argument's `text` read as YAML 1.2 with the `yaml` library,
  * so `3` is a number, `[bl, km]` a list and `done` a string (`bl force`'s
- * value, `bl new`'s attributes; F-190 D3). A text that is not YAML, and a
+ * value, `bl new`'s attributes). A text that is not YAML, and a
  * value that JSON cannot hold (an alias that holds itself, `&a [*a]`, or
  * `.inf` and `.nan`, which JSON writes as `null`), are errors that name the
  * text: the store writes the value as JSON.
@@ -84,9 +83,9 @@ export function addArgs(parser, args) {
 }
 
 /**
- * Add an op's arguments to the parser of its command (F-150 D2): `op.args`,
+ * Add an op's arguments to the parser of its command: `op.args`,
  * then, for an op without `actions`, `COMMAND_ARGS`. A pass-through op prints
- * no records, so it gets no `COMMAND_ARGS` (F-206 D4). For an op with `actions`,
+ * no records, so it gets no `COMMAND_ARGS`. For an op with `actions`,
  * a required nested subparser that stores the action's name under `action`,
  * with one parser per action that holds its `args` and `COMMAND_ARGS`, so
  * `<command> <action> --help` gives that action's help.

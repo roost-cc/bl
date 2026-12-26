@@ -1,7 +1,6 @@
 /**
- * `commands/seed-files.js` (F-226, contract 5) without a run of `bl-init`: the path rule of the
- * ignore file, the schemas, `readUrl`, the bundled seeds of `next/seed/`, `writeSeedBase` and
- * `readSeedBase`.
+ * `commands/seed-files.js` without a run of `bl-init`: the path rule of the ignore file, the
+ * schemas, `readUrl`, the bundled seeds of `next/seed/`, `writeSeedBase` and `readSeedBase`.
  */
 
 import { test } from 'node:test';
@@ -49,7 +48,7 @@ test('backlogPaths gives [backlog path, seed path] pairs in sorted order of the 
 
 test('seed and item directory paths share one relative path rule', () => {
   const rejected = ['', '.', '..', '../b', 'a/../b', 'a/..', './a', 'a/./b', '/a', 'a/', 'a//b', 'a\\b', '\\a'];
-  // A line break before a . or .. segment does not hide it (F-226, R1-16).
+  // A line break before a . or .. segment does not hide it.
   rejected.push('a\n/../b', 'a\r/./b', 'a\u2028/..', 'a\u2029/../b');
   const accepted = ['a', 'a/b', '.a', 'a..b', 'a/.b/c', 'a\nb/c'];
   for (const [path, ok] of [...rejected.map((p) => [p, false]), ...accepted.map((p) => [p, true])]) {

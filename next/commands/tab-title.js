@@ -1,9 +1,9 @@
 /**
- * tab-title.js — the terminal tab's title, through one code path (F-138 D9).
+ * tab-title.js — the terminal tab's title, through one code path.
  *
- * Carried from `src/tab-title.js` (D-486) with these changes: imports name
+ * Carried from `src/tab-title.js` with these changes: imports name
  * `lib/child.js` and `lib/signal-exit.js`, `unitTitleFields` is gone, and
- * the module has no default format (S-2202).
+ * the module has no default format.
  *
  * `bl` tells the operator what a tab is doing through the tab's title: the
  * tmux window name under tmux, the terminal's window title (OSC 2) outside
@@ -22,24 +22,23 @@
  * replaced by that field, or by nothing when the field is unset, and the
  * result is trimmed: with the format `{{feature}} : {{status}}`, a status
  * with no feature shows as `: implement`. `{{name}}` is the placeholder bl
- * already uses in its prompts and plugin commands (F-63 row 2), not a new
- * format.
+ * already uses in its prompts and plugin commands, not a new format.
  *
- * A command whose line has a `title` sets a title (S-2202). Any other
+ * A command whose line has a `title` sets a title. Any other
  * command sets none and leaves the tab as it found it: `main.js` only reads
  * the window id. A `{{#bl}}` line and a `bl-child` process set none either,
  * because the tab belongs to the `bl` that the operator started. A `bl` that
  * has shown a title owes the tab an end state and registers `exitOnSignal`.
  *
  * An empty `BL_TAB_TITLE` turns titles off; any other value changes
- * nothing. `bl` sets it so for every agent session (`agentEnv`, S-1388), for
+ * nothing. `bl` sets it so for every agent session (`agentEnv`), for
  * the child processes that `bl review` starts in parallel for several
  * targets, and for every `bl` it starts for data: the `bl sync` of a merge
  * (`runBacklogSync`), the `bl new` of `bl side`, the view of `bl top`, and
  * the `bl inbox --json` that the shell completions run. The tab belongs to
  * the `bl` the operator started, so nothing below it renames the window.
  *
- * The title's width only grows while the process runs (S-1389): a shorter
+ * The title's width only grows while the process runs: a shorter
  * title is sent with trailing spaces up to the widest title shown so far, so
  * the tmux status bar does not move when a field gets shorter.
  * `currentTabTitle` and `renderTabTitle` stay unpadded. A final title (below)
@@ -54,10 +53,10 @@
  * removed, and tmux gets each `#` as `##`. A process waits for a hung tmux
  * at most `TMUX_TIMEOUT_MS` in all (`tmux`).
  *
- * When `bl` exits, the last title stays on the tab (S-1393, operator decision
- * 2026-11-09). The tab shows how the work ended until the next command with a
- * title in that window or the operator replaces it. A code path that reaches
- * an end state sets it with `finalTabTitle`, for example `clean → bl merge`:
+ * When `bl` exits, the last title stays on the tab. The tab shows how the
+ * work ended until the next command with a title in that window or the
+ * operator replaces it. A code path that reaches an end state sets it with
+ * `finalTabTitle`, for example `clean → bl merge`:
  * the `next` field holds the step that the operator does next. When no final
  * title is in force at exit, `endTabTitle` sets the status from the exit code
  * (`ended` for 0, `interrupted` for 130 or 143, `failed (exit N)` otherwise)
@@ -234,7 +233,7 @@ function showTabTitle() {
  * terminals honour. With neither, nothing happens. Never throws: a title is
  * never worth a failed command.
  *
- * A title holds text from the command line (S-1412), so the title shows the
+ * A title holds text from the command line, so the title shows the
  * words as typed and nothing in it is interpreted: control characters (ESC,
  * BEL, newline) are removed in both branches, and tmux gets each `#` as `##`,
  * because tmux expands `#{…}` and `#(…)` in a window name.
@@ -307,7 +306,7 @@ let timedOut = null;
  */
 function tmux(...args) {
   if (timedOut) return timedOut;
-  // The tab title is not recorded (F-175 D3).
+  // The tab title is not recorded.
   const res = runChild('tmux', args, {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
