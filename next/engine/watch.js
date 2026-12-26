@@ -1,19 +1,18 @@
 /**
  * watch.js — the engine side of `bl watch <id>`: follow the run of an item, its
  * boxes, the commands and progress messages of its code steps, and its agent
- * sessions (F-157 D5, Decisions A2 and A4; F-225 D1, D10, D11, D13, Decisions
- * A5 and A8; commands.md, the `watch` line). Carried from `watchRun` in
+ * sessions. Carried from `watchRun` in
  * `src/watch.js`, which followed a run's state file.
  *
  * `watchItem` reads, every `pollMs` (500 ms), first `state.json` and then the
  * command history, so the history holds each record written before that state:
  *
  * - **The history** (`runHistory`). The current run is the run of the newest
- *   record of the item that names a run, and then of each later such record
- *   (Decision A13): a lost `run_start` loses only itself. The watch reads no
+ *   record of the item that names a run, and then of each later such record:
+ *   a lost `run_start` loses only itself. The watch reads no
  *   lock file. A new run writes its first record a few milliseconds after it
  *   takes the item lock; a watch that starts in that window gives the earlier
- *   run first, which the operator accepts. With no such record, the watch goes
+ *   run first. With no such record, the watch goes
  *   on from where its search read the newest day file. The watch reads on from
  *   where its search read each file, so a file that a sweep removes after the
  *   search does not lose what the search read. A read ends with a pass
@@ -32,8 +31,8 @@
  *   and stderr says how many (`warnSkipped`).
  * - **Agent sessions.** When `state.json` names a session (`box`, `profile`,
  *   `id`) with the run state `active` or `waiting`, the session runs. A
- *   session beside `gated before` or `idle` is only kept for a resume
- *   (S-2136), and the watch takes it as none. When `state.json` names a
+ *   session beside `gated before` or `idle` is only kept for a resume,
+ *   and the watch takes it as none. When `state.json` names a
  *   running session other than the one it follows, or none, the watch ends that follow
  *   once its last events are given. For a new session, it gives a `box` record
  *   and follows the session through `followSession` (`steps/agent.js`). Only
@@ -45,8 +44,8 @@
  *   a later visit to that box, the session is that visit's, and is given after
  *   its start. With `verbose` 1 or more, the follow
  *   gives each tool call's `call` id and a `result` record for each tool
- *   call's result (F-225 Decision A6).
- * - **Output** (`verbose` 1 or more; F-225 D6). For each command start that it
+ *   call's result.
+ * - **Output** (`verbose` 1 or more). For each command start that it
  *   gives, the watch follows the command's `.out` and `.err` files
  *   (`followLines`) and gives an `output` record for each line. A command
  *   whose start the first read gives starts with the last `FOLLOW_LAST` lines
@@ -57,10 +56,10 @@
  * - **Held.** Each time the run state changes to `waiting`, `gated` or
  *   `gated before`, the watch gives one `held` record with it, once no box is
  *   open: after the `box_end` before it. A box that is open has lost its
- *   `box_end` (F-225 D13) when a record of a later box comes, when the run
+ *   `box_end` when a record of a later box comes, when the run
  *   state moves on from the hold, or when the holder ends: the hold is given
  *   then. A watch that starts while the run is held gives the hold first, and
- *   nothing of the open box (Decision A8). A record of a box after the hold,
+ *   nothing of the open box. A record of a box after the hold,
  *   other than a `box_end`, shows that the run went on: it gives the next hold
  *   again, also the same one.
  * - **The end.** When no process holds the item lock or the item's session
@@ -71,7 +70,7 @@
  *
  * Each record has `kind`, `level` (1 for `box_start`, `box_end`, `held`,
  * `child_start`, `child_end` and `end`, 3 for `output` and `result`, 2 for the rest) and
- * one key that only its kind has (F-225 D10). The watch takes no lock and
+ * one key that only its kind has. The watch takes no lock and
  * writes nothing.
  */
 
@@ -87,10 +86,10 @@ import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
 import { HELD_KINDS, parseRun, readRunState } from './run-state.js';
 
-/** How often `watch` reads `state.json` and the command history again, in ms (F-225 D11). */
+/** How often `watch` reads `state.json` and the command history again, in ms. */
 export const WATCH_POLL_MS = 500;
 
-/** The kinds of history record of a box that the watch gives (F-225 D9, D10). */
+/** The kinds of history record of a box that the watch gives. */
 const BOX_KINDS = new Set(['box_start', 'box_end', 'message', 'command_start', 'child_start', 'child_end']);
 
 /**
@@ -146,7 +145,7 @@ const exitText = ({ exit, signal }) =>
 /**
  * The records of a chunk of the day file `path` that pass `history-line.schema.json`
  * (`historyLineFaults`), the check of `readHistory`. Stderr says how many lines of the chunk
- * were left out because they are not JSON or fail the schema (`warnSkipped`, F-225 D13).
+ * were left out because they are not JSON or fail the schema (`warnSkipped`).
  * @param {string} path
  * @param {{ records: unknown[], skipped: number } | null} chunk
  * @returns {any[]}
@@ -160,11 +159,11 @@ function goodRecords(path, chunk) {
 }
 
 /**
- * The records of the item's current run in the command history (F-225 D11, Decision A5): each
+ * The records of the item's current run in the command history: each
  * `read()` gives the watch records of what was appended since the last one. The current run is
  * the run of the newest record of the item that names a run (`namesRun`), and then of each later
- * one: a lost `run_start` loses only itself (Decision A13). The run starts at its `run_start`, or,
- * when that is lost or swept, at its first record that the search found (F-225 D13). With no such
+ * one: a lost `run_start` loses only itself. The run starts at its `run_start`, or,
+ * when that is lost or swept, at its first record that the search found. With no such
  * record, the reader goes on from where the start search read the newest day file to, and takes
  * the run of the next record of the item. `boxOpen()` says whether a box of the run has
  * started and not ended, as far as the reads went; a record of a box opens it, also when its
@@ -248,11 +247,11 @@ function runHistory(backlogDir, item, fromStart) {
     }
     if (!namesRun(r)) return null;
     // The newest record of the item that names a run is of the current run, also when the run's
-    // run_start is lost (Decision A13): only a later process writes a record of another run.
+    // run_start is lost: only a later process writes a record of another run.
     if (r.run !== run) [run, openBox] = [r.run, null];
     if (r.kind === 'run_start') return null;
     if (r.kind === 'command_start' && startIds.has(r.id)) return null;
-    // A record of a box opens it, also when its box_start could not be written (F-225 D13).
+    // A record of a box opens it, also when its box_start could not be written.
     openBox = r.kind === 'box_end' ? null : r.box;
     const own = { ...r, taken: taken++ };
     if (r.kind === 'command_start') {
@@ -266,7 +265,7 @@ function runHistory(backlogDir, item, fromStart) {
    * The run's records `got` of one read, with each command's end line before the first `box_end`
    * that the reader took after the command's start: a command that started on an earlier day
    * writes its end line to that day's file, which the read may reach after the newer file that
-   * holds the `box_end` (F-225 D11). An end line never moves before its own start, so a later
+   * holds the `box_end`. An end line never moves before its own start, so a later
    * visit to the same box keeps its commands.
    * @param {any[]} got
    */
@@ -331,7 +330,7 @@ function runHistory(backlogDir, item, fromStart) {
     },
     /**
      * @param {boolean} held  the run is held: a first read without `fromStart` gives nothing of
-     *   the box that is open, which ended though its `box_end` is not there yet (Decision A8)
+     *   the box that is open, which ended though its `box_end` is not there yet
      * @returns {WatchRecord[]}
      */
     read: (held) => {
@@ -346,7 +345,7 @@ function runHistory(backlogDir, item, fromStart) {
       }
       // Each pass reads every day file; the read ends with a pass that finds nothing new, so
       // every file was read as it was at one instant: no record of an older file is missed
-      // while a later record of a newer file is given (F-225 D11).
+      // while a later record of a newer file is given.
       for (let fresh = true; fresh;) {
         fresh = false;
         for (const { day, path } of historyDays(backlogDir)) {
@@ -415,7 +414,7 @@ const sameSession = (/** @type {Session} */ a, /** @type {Session|undefined} */ 
   b !== undefined && a.box === b.box && a.profile === b.profile && a.id === b.id;
 
 /**
- * Follow the run of the item `id` until no process holds it (F-157 D5; F-225 D11). It gives the
+ * Follow the run of the item `id` until no process holds it. It gives the
  * history records of the run, a `box` record for each session that `state.json` names, the
  * session's `text` and `tool` events, with `verbose` the `output` records of each command and the
  * `result` records of each tool call, a
@@ -491,7 +490,7 @@ export async function* watchItem(ctx, id, { fromStart = false, verbose = 0, poll
 
   /**
    * Follow both output files of the recorded command `command` into the queue, as `output`
-   * records, each file from its last `last` lines (F-225 D6, Decision A5).
+   * records, each file from its last `last` lines.
    * @param {string} command  the command's id
    * @param {number} last
    */
@@ -532,7 +531,7 @@ export async function* watchItem(ctx, id, { fromStart = false, verbose = 0, poll
       const held = HELD_KINDS.has(parseRun(state.run).kind) ? state.run : null;
       // Read after the state, so the history holds each record written before it.
       const records = history.read(held !== null);
-      // Only `active` and `waiting` run a session: `gated before` and `idle` keep one for a resume (S-2136).
+      // Only `active` and `waiting` run a session: `gated before` and `idle` keep one for a resume.
       const runs = LIVE_SESSION_KINDS.has(parseRun(state.run).kind);
       const named =
         runs && state.session && !ended.some((s) => sameSession(s, state.session)) ? state.session : undefined;
@@ -573,14 +572,14 @@ export async function* watchItem(ctx, id, { fromStart = false, verbose = 0, poll
           yield heldRecord(heldNext);
           [heldGiven, heldNext] = [heldNext, null];
         }
-        // A command that the watch joins in its first read starts with its last lines (Decision A5).
+        // A command that the watch joins in its first read starts with its last lines.
         if (record.kind === 'command_start' && verbose > 0) {
           followOutput(record.id, firstRead && !fromStart ? FOLLOW_LAST : Infinity);
         }
       }
       // The box commit writes a held run state before the box_end, and a slow push can keep the
       // box_end out for long. The hold waits for it, unless the run state moves on or the holder
-      // ends: the history read after that state holds the box_end, so the box_end is lost (D13).
+      // ends: the history read after that state holds the box_end, so the box_end is lost.
       if (heldNext !== null && held !== heldNext) {
         yield heldRecord(heldNext);
         history.closeBox();

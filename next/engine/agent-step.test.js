@@ -1,6 +1,6 @@
-// The agent step (F-141 D5, D7, D8, D9), on a fixture task flow beside the uTop flow set,
-// run by F-139's runner with the real step catalogue and the replay dev dependency (Decision A3).
-// It is here, not in steps/, because only engine/ may import the runner (the layer rule, F-135 D3).
+// The agent step, on a fixture task flow beside the uTop flow set, run by the engine's runner
+// with the real step catalogue and the replay dev dependency. It is here, not in steps/, because
+// only engine/ may import the runner (the layer rule, `next/test/helpers/layers.js`).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'fs';
@@ -218,7 +218,7 @@ test("with a test's repo contexts, repo.pre-agent runs once in each worktree bef
   const result = await run(ctx, id, scriptPath, { repoContexts });
   assert.equal(result.outcome, 'success');
   const [a, b] = repos.map((repo) => repo.worktree_path);
-  // With two repo contexts, the session runs in the unit directory (F-143 Decision A3).
+  // With two repo contexts, the session runs in the unit directory.
   assert.deepEqual(readFileSync(log, 'utf8').split('\n'), [`pre a ${a}`, `pre b ${b}`, `session ${unit}`, '']);
 });
 
@@ -250,7 +250,7 @@ test("worktree_clean() and worktree_unchanged() as post-conditions of an agent b
   }
 });
 
-// ---- the result kind findings (F-142 D2, D3, Decisions A3 and A4) ----
+// ---- the result kind findings ----
 // Every fixture backlog has the result-kind schemas of next/test/fixtures/schemas/ (`AGENT_FILES`).
 
 /** The `with:` of a findings box whose round counter is `self_rounds`. */
@@ -328,7 +328,7 @@ test('a result: findings box whose writes cannot be made ends with failure and t
   assert.ok(!existsSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'findings.json')));
 });
 
-// ---- the result kind answers, and one resume for unanswered ids (F-142 D3, the F-156 note) ----
+// ---- the result kind answers, and one resume for unanswered ids ----
 
 /** The findings of the unit when the fix box starts: two open, and one fixed in an earlier round. */
 const HELD_FINDINGS = [
@@ -445,7 +445,7 @@ test('a success that leaves R1-2 unanswered resumes the same session once with u
       assert.deepEqual(statesAt(ctx, 'HEAD', dir), ['R1-1 fixed', 'R1-2 fixed', 'R1-3 fixed']);
       assert.deepEqual(chunks, []);
     } else {
-      // The second result answers nothing, so its commit only keeps the step's end (F-142 Decision A3).
+      // The second result answers nothing, so its commit only keeps the step's end.
       assert.deepEqual(subjects, [
         `${id}: first session ${session}`,
         `${id}: first answers`,
@@ -527,7 +527,7 @@ test('a given finding that the operator deferred while the session ran is not un
   }
 });
 
-// ---- the result kinds triage and triage_resolution (F-142 D4, Decision A5) ----
+// ---- the result kinds triage and triage_resolution ----
 
 /** The Deferred bullets of F-1 when triage starts. */
 const DEFERRED_BULLETS = ['cache the list', 'split the module', 'add a dark theme'];
@@ -633,7 +633,7 @@ test('a result: triage box commits a Triage proposals block and changes no secti
   assert.ok(!existsSync(join(refused.backlogDir, itemDir(refused, 'F-1').path, 'change.md')));
 });
 
-test('an override of with.section that the type does not define is refused before the first commit; a defined section that the document lacks has no bullet to triage (S-2191, R1-2)', async () => {
+test('an override of with.section that the type does not define is refused before the first commit; a defined section that the document lacks has no bullet to triage', async () => {
   const at = 'config/flows/feature.yaml: /flows/feature/steps/first: override: the override of with.section';
   for (const [kind, key] of [
     ['triage', 'proposals'],
@@ -657,7 +657,7 @@ test('an override of with.section that the type does not define is refused befor
   }
 });
 
-test('an override that sets result: triage or triage_resolution on a box with no section is refused before the first commit; a section that another override sets is taken (S-2191, R2-1)', async () => {
+test('an override that sets result: triage or triage_resolution on a box with no section is refused before the first commit; a section that another override sets is taken', async () => {
   const at = 'config/flows/feature.yaml: /flows/feature/steps/first: override: the override of with.result';
   for (const [kind, key] of [
     ['triage', 'proposals'],
@@ -708,7 +708,7 @@ test('a result: triage_resolution box applies drop, carry and create in one comm
     [
       `${itemDir(ctx, 'F-1').path}/change.md`,
       `${itemDir(ctx, 'F-1').path}/index.md`,
-      // The commit of the result keeps the step result as applied (F-142 Decision A3).
+      // The commit of the result keeps the step result as applied.
       `${itemDir(ctx, 'F-1').path}/state.json`,
       `${itemDir(ctx, 'S-2').path}/index.md`,
     ].sort(),
@@ -1123,7 +1123,7 @@ test('every end of a step after a result commit is kept, and a crash in the resu
   }
 });
 
-// ---- capacity, has_capacity() and the next entry (F-141 D7, D-120) ----
+// ---- capacity, has_capacity() and the next entry ----
 
 /**
  * The uTop profiles, and `replay-b` and `replay-c`: replay profiles whose `env` puts
@@ -1139,12 +1139,12 @@ const PROFILES = {
   ].join('\n'),
 };
 
-/** The test's `PATH` without replay (D-479). */
+/** The test's `PATH` without replay. */
 const NO_REPLAY = noReplayPath();
 
 /**
  * The state of a task that a resume starts at `first`: an entry there is refused while its step gate
- * fails (D-48), so the tests of a gated agent box resume at it.
+ * fails, so the tests of a gated agent box resume at it.
  */
 const NEXT_FIRST = { state: { status: 'draft', run: 'idle', next: 'first' } };
 
@@ -1184,7 +1184,7 @@ test("a step gate has_capacity() over a script whose capacity is available: fals
   assert.deepEqual(usageAtHead(ctx, id), [], 'no session ran');
 });
 
-test("a process suspended at a failing has_capacity() step gate wakes at the box's earliest capacity reset (F-152 D3)", async () => {
+test("a process suspended at a failing has_capacity() step gate wakes at the box's earliest capacity reset", async () => {
   const { ctx, id } = await listTask('replay, replay-b', NEXT_FIRST);
   /** The replay script, whose profiles have no capacity, until the reset `resets_at` when it is given. */
   const noCapacity = (/** @type {string} */ resets_at = 'null') =>
@@ -1235,8 +1235,8 @@ test('a session with no result that commits in a repo context is a crash that na
   assert.ok(!existsSync(log), 'no second session ran');
 });
 
-// F-143 Decision A4: the snapshot that the D-120 rule and worktree_unchanged() compare with
-// follows repo.pre-agent.
+// The snapshot that worktree_unchanged() and the move to the next agent after a session with no
+// result compare with follows repo.pre-agent.
 test('an untracked file that repo.pre-agent writes is not a change of the session', async () => {
   const backlogYaml = "repos: { a: {} }\nplugin_registry: { stages: { repo.pre-agent: 'echo x > pre-agent.txt' } }\n";
   // A session with no result moves on to the next entry, which gives one.
@@ -1363,7 +1363,7 @@ test('an override with steps: [fix] runs each fix box with its list, which has_c
   const files = {
     ...PROFILES,
     'config/prompts/fix.md': 'Fix {{item_id}}\n',
-    // The schema of result: answers, which an override's start check reads (S-2191, R2-1).
+    // The schema of result: answers, which an override's start check reads.
     'config/schemas/fix.json': fixtureText('schemas/fix.json'),
   };
   const both = () =>
@@ -1383,7 +1383,7 @@ test('an override with steps: [fix] runs each fix box with its list, which has_c
     assert.deepEqual(agentsAtHead(ctx, id), want, JSON.stringify(overrides));
   }
   // The step gate's has_capacity() reads the override's list: [replay] has no capacity, so the box
-  // is gated, and the suspended process waits on that list. An entry there is refused (D-48), so a
+  // is gated, and the suspended process waits on that list. An entry there is refused, so a
   // resume starts at the box.
   const { ctx, id } = await task(undefined, { files, flows, state: { status: 'draft', run: 'idle', next: 'fix' } });
   /** @type {unknown[]} */
@@ -1403,7 +1403,7 @@ test('an override with steps: [fix] runs each fix box with its list, which has_c
   assert.deepEqual(waited, [['replay'], ['replay']]);
 });
 
-// ---- the session directory, the render per try, and partials by adapter and locale (F-154 A3, A4) ----
+// ---- the session directory, the render per try, and partials by adapter and locale ----
 
 /** The `agent-` directories under the backlog's `.bl/tmp/`. */
 const sessionDirs = (/** @type {any} */ ctx) =>
@@ -1551,7 +1551,7 @@ test('agent_step_keeps_result_when_cleanup_fails: when the session directory can
   }
 });
 
-// ---- sessions and resume (F-141 D8, D-417) ----
+// ---- sessions and resume ----
 
 /** The task's state.json at the commit `rev`. */
 const stateAt = (/** @type {any} */ ctx, /** @type {string} */ id, rev = 'HEAD') =>
@@ -1646,7 +1646,7 @@ test('a resume whose --agent list does not name the kept session profile starts 
   assert.deepEqual(agentsAtHead(ctx, id), ['first: replay-b']);
 });
 
-test("a plain resume starts a new session when the flow removed the kept session's profile from the box's list (F-141 D8)", async () => {
+test("a plain resume starts a new session when the flow removed the kept session's profile from the box's list", async () => {
   const log = join(mkTempDir('bl-agent-log-'), 'log');
   const { ctx, id } = await listTask('replay');
   const scriptPath = scriptOf([
@@ -1678,7 +1678,7 @@ test('a resumed session with no valid result moves on to the other entries, the 
   assert.deepEqual(agentsAtHead(ctx, id), ['first: replay-b', 'first: replay']);
 });
 
-// ---- an interactive step with no terminal (F-141 D9, D-29) ----
+// ---- an interactive step with no terminal ----
 
 const INTERACTIVE = '{ agents: [replay], prompt: work.md, schema: implement.json, mode: interactive }';
 
@@ -1709,7 +1709,7 @@ test('an interactive agent box with no terminal ends the invocation idle with th
   assert.deepEqual(usageAtHead(ctx, id), [], 'no session ran');
 });
 
-// ---- an interactive session under a pseudo-terminal (F-141 D4, F-147 D7) ----
+// ---- an interactive session under a pseudo-terminal ----
 
 test('under a pseudo-terminal, an interactive agent box on replay answers a scripted ask and takes the chosen branch', async () => {
   const { ctx, id } = await task(INTERACTIVE);
@@ -1728,7 +1728,7 @@ test('under a pseudo-terminal, an interactive agent box on replay answers a scri
   assert.deepEqual(agentsAtHead(ctx, id), ['first: replay']);
 });
 
-// ---- an interactive session that exits 0 with no result file (S-2136) ----
+// ---- an interactive session that exits 0 with no result file ----
 
 /** The script of a first session that exits 0 at once, then gives success, and a second that logs. */
 const exitThenSecond = (/** @type {string} */ log, /** @type {string[]} */ before = []) =>
