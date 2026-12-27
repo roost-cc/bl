@@ -1,6 +1,6 @@
 # The fix_round subflow: the fix entry's one step, one round of answering a review. It runs fix,
-# then self_check (the tests and the self-review), so the fixed code meets ready_for_review. It does not run the peer
-# review again: `bl review` does that.
+# then self_check (the tests and the self-review), so the fixed code meets ready_for_review. It does
+# not run the peer review again: `bl review` does that.
 
 subflows:
   fix_round:
