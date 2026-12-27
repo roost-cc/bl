@@ -2426,6 +2426,14 @@ test("a flow that reaches self_check's wait_fix commits waiting: <box> and its f
     [suspended, suspended],
     'the line is printed again after the process went on',
   );
+  assert.deepEqual(
+    run.lines().filter((line) => line.includes(WOKE)),
+    [
+      `${id}: woke (reflog), going on from waiting: ${WAIT_FIX}`,
+      `${id}: woke (reflog), going on from waiting: ${WAIT_FIX}`,
+    ],
+    'the first invocation, from the entry, prints no wake line',
+  );
 });
 
 test('the step gate of a wait box is checked before the box: a failing one ends at gated before: <box>, and once it passes the box waits', async (t) => {
