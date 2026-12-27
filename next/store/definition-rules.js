@@ -1,8 +1,9 @@
 /**
  * definition-rules.js — which findings of a definition rule a check gives.
  *
- * A definition rule compares an item's files with the shop's configuration: its item definition
- * (sections, attributes), the task-list sections of its flow, and the repos of `backlog.yaml`. The
+ * A definition rule compares an item's files or its graph entries with the shop's configuration:
+ * its item definition (sections, attributes, parent slots, statuses), the child limits of its
+ * parents, the task-list sections of its flow, and the repos of `backlog.yaml`. The
  * configuration can change after an item was written, so an item that matched can differ later
  * with no edit of its own. The check that makes the findings says which of them are of a
  * definition rule. This module says which of those stay:
@@ -10,7 +11,8 @@
  * - none, for a closed item: a closed item never needs to match the current definition;
  * - each one, for an open item, in a check of the files as they are (`bl-validate`);
  * - for an open item, in a check of a change (a store write, `bl sync --commit`), only each one
- *   that the same check of the item's files before the change does not give. Each finding before
+ *   that the same check of the item's files or graph entries before the change does not give
+ *   (`checkItem` in `write.js`, `checkGraphs` in `graphs.js`). Each finding before
  *   the change matches one equal finding after it, so a further copy of a fault is added. So a
  *   change is refused only for a fault that it adds, and work goes on with an item that differs. An item
  *   that the change creates has no files before it, so each of its findings stays.

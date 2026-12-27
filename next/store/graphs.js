@@ -36,11 +36,12 @@ import { checkValue, tokensOf } from '../config/check.js';
 import { git } from '../lib/child.js';
 import { withLock } from '../lib/lock.js';
 import { headOf } from './commit.js';
+import { definitionFindings } from './definition-rules.js';
 import * as containment from './engines/containment.js';
 import * as dependency from './engines/dependency.js';
 import * as rank from './engines/rank.js';
 import { jsonFile, jsonText, parseJson, throwFaults } from './item-json.js';
-import { backlogText, dirListings, itemTypes, keptRead, printedType } from './items.js';
+import { backlogText, dirListings, isClosedStatus, itemTypes, keptRead, printedType } from './items.js';
 import { endSelection, keptParses, selectionParses } from './parse-cache.js';
 import { pendingWrite } from './write-queue.js';
 
@@ -585,6 +586,13 @@ export function configureMergeDrivers(backlogDir) {
  *    refuses an edge that the write adds to a closed parent. A check of the
  *    files as they are (`bl-validate`, `ctx.asIs`) makes no rule on a change:
  *    each file's value before is the value itself.
+ * 5. Of the findings of step 4, those of the engine's definition rules
+ *    (`definitionRules`, the rules that compare an entry with an item
+ *    definition) stay only as `keptFindings` says: none for the entry of a
+ *    closed item, and, in a check of a change, none that the entry had
+ *    before the change. So a change to an item definition refuses no write to
+ *    an item whose old entry no longer fits; `bl-validate` reports the entries
+ *    of open items. Every other rule applies to the entry of every item.
  *
  * An entry that the write did not touch gets no rule, so its fault does not
  * refuse the write; `bl-validate` reports it. A graph file that the
@@ -639,19 +647,61 @@ export function checkGraphs(ctx, files, items, exists) {
             : [{ item: key, rule: 'node-type', message: `${id} is a ${type}, not a node type of the graph ${g.name}` }];
         }),
       );
+      const before = ctx.asIs ? value : (befores.get(g.path) ?? value);
+      const check = (/** @type {any} */ of, /** @type {string[]} */ ids) =>
+        g.module.check(of, ids, ctx, unitOf, before);
       return [
         ...(keys.has(g.path) ? g.module.kind(value) : []),
         ...nodeFindings,
-        ...g.module.check(
-          value,
-          ofNodes.filter(exists),
-          ctx,
-          unitOf,
-          ctx.asIs ? value : (befores.get(g.path) ?? value),
+        ...keptFindings(ctx, g.module.definitionRules, check(value, ofNodes.filter(exists)), (ids) =>
+          check(before, ids),
         ),
       ].map((finding) => ({ ...finding, file: g.path }));
     });
   return { findings: [...schemaFindings, ...findings], touched };
+}
+
+/**
+ * The findings of an engine's `check` that stay, in their order: each finding of a rule that is
+ * not one of the engine's `rules`, and, of each item's findings of a definition rule, those that
+ * `definitionFindings` keeps. The item is closed when its type's `closed` list holds the status
+ * that `ctx.statusOf` gives. In a check of a change, the findings before the change are those of
+ * `checkBefore` for the item, or none for an item of `ctx.created`. `checkBefore` runs once, on
+ * the items that need it.
+ * @template {{ item: string, rule: string }} F
+ * @param {import('./engines/containment.js').GraphContext} ctx
+ * @param {ReadonlySet<string>} rules  the engine's definition rules
+ * @param {F[]} after  the findings of `check` as the change leaves the graph, or as it is
+ * @param {(ids: string[]) => F[]} checkBefore  the findings of `check` on the value before the change
+ * @returns {F[]}
+ */
+function keptFindings(ctx, rules, after, checkBefore) {
+  const byItem = Map.groupBy(
+    after.filter(({ rule }) => rules.has(rule)),
+    ({ item }) => item,
+  );
+  if (byItem.size === 0) return after;
+  const asIs = ctx.asIs === true;
+  const closed = (/** @type {string} */ id) =>
+    isClosedStatus(ctx, /** @type {string} */ (printedType(ctx, id)), ctx.statusOf(id));
+  // The items whose findings before the change `definitionFindings` reads: open, and not created by the change.
+  const old = new Set([...byItem.keys()].filter((id) => !asIs && !closed(id) && !ctx.created?.has(id)));
+  /** @type {Map<string, F[]>|undefined} */
+  let earlier;
+  const beforeOf = (/** @type {string} */ id) => {
+    if (!old.has(id)) return [];
+    earlier ??= Map.groupBy(
+      checkBefore([...old]).filter(({ rule }) => rules.has(rule)),
+      ({ item }) => item,
+    );
+    return earlier.get(id) ?? [];
+  };
+  const kept = new Set(
+    [...byItem].flatMap(([id, findings]) =>
+      definitionFindings({ after: findings, closed: closed(id), asIs, before: () => beforeOf(id) }),
+    ),
+  );
+  return after.filter((finding) => !rules.has(finding.rule) || kept.has(finding));
 }
 
 /**

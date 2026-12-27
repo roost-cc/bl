@@ -350,6 +350,19 @@ test('graph_valid() is true on a valid backlog and false after a hand edit adds 
   }
 });
 
+test('graph_valid() is true when only the entry of a closed item breaks a definition rule, and false when the entry of an open item does', async () => {
+  const ctx = await backlog();
+  const story = engineRecord(ctx, recordReader(ctx)('S-1'));
+  const valid = () => bindConditions(ctx, 'S-1').evaluate('graph_valid()', story);
+  const containment = join(ctx.backlogDir, 'graphs/containment.json');
+  const value = JSON.parse(readFileSync(containment, 'utf8'));
+  // A slot that the story type does not give: S-2 is superseded, S-3 in progress.
+  writeFileSync(containment, JSON.stringify({ ...value, 'S-2': { unit: 'F-1', gone: 'F-1' } }));
+  assert.equal(await valid(), true);
+  writeFileSync(containment, JSON.stringify({ ...value, 'S-3': { unit: 'F-1', gone: 'F-1' } }));
+  assert.equal(await valid(), false);
+});
+
 test('an absent key, a function outside its context, and an unknown item throw an error that names the expression', async () => {
   const ctx = await backlog();
   const story = engineRecord(ctx, recordReader(ctx)('S-1'));

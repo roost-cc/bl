@@ -749,9 +749,14 @@ function checkStaged(ctx, staged, created) {
   const exists = (/** @type {string} */ id) => created.has(id) || itemDir(ctx, id) !== null;
   const graphFiles = changed.flatMap(({ graph, base, text }) => (graph === undefined ? [] : [{ graph, base, text }]));
   const ids = items.map((item) => item.id);
-  // The closed-parent rule reads each status as the write leaves it.
+  // The closed-parent rule and the definition rules read each status as the write leaves it.
   const statusOf = statusReader((id) => findItem(ctx, created, id), read);
-  const { findings: graphFindings, touched } = checkGraphs({ ...ctx, statusOf }, graphFiles, ids, exists);
+  const { findings: graphFindings, touched } = checkGraphs(
+    { ...ctx, statusOf, created: new Set(created.keys()) },
+    graphFiles,
+    ids,
+    exists,
+  );
   const findings = [...items.flatMap((item) => checkItem(ctx, item, read, base, exists)), ...graphFindings];
   if (findings.length > 0) throw new StoreCheckError(findings);
   return { changed, touched };

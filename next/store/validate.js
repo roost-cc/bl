@@ -7,9 +7,9 @@
  * disk. A pass checks the files as they are (`asIs`), so no rule on a change
  * applies: the base of each item's files is the files themselves, so a pass
  * adds no log line and checks the `items` ids of none; and an open item gets
- * each finding of a definition rule, the rules that compare an item with its
- * definition, also one that it had before its last write. A closed item gets
- * none of them (`definition-rules.js`). A write checks
+ * each finding of a definition rule, the rules that compare an item's files and
+ * graph entries with the configuration, also one that it had before its last
+ * write. A closed item gets none of them (`definition-rules.js`). A write checks
  * only what it changes; these passes find what direct edits broke. A pass
  * collects every finding: a read that fails is a `read` finding, and two
  * directories for one id a `duplicate` finding, and the pass goes on with the

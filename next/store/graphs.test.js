@@ -606,9 +606,101 @@ test("checkGraphs runs the engine's kind rule on a changed file, and its per-ite
   );
   assert.deepEqual(checkGraphs(ctx, [], ['S-2'], exists).findings, []);
   assert.deepEqual(
-    checkGraphs(ctx, [], ['S-1'], exists).findings.map(({ item, file, rule }) => [item, file, rule]),
+    checkGraphs({ ...ctx, asIs: true }, [], ['S-1'], exists).findings.map(({ item, file, rule }) => [item, file, rule]),
     [['S-1', 'graphs/containment.json', 'slot']],
   );
+  // A check of a change: the unchanged entry had its fault before the change.
+  assert.deepEqual(checkGraphs(ctx, [], ['S-1'], exists).findings, []);
+});
+
+/** A `state.json` text with the status `status`. */
+const stateText = (/** @type {string} */ status) => `${JSON.stringify({ status, run: 'idle' })}\n`;
+
+/**
+ * A store context whose story has the slots `unit` (a feature, 1 to 1) and `epic` (a feature, 0 to
+ * 1), with the open S-1 and S-3, the closed S-2, the open F-1 and F-2, the closed F-3, and the containment file
+ * `containment`.
+ * @param {string} containment
+ */
+const definitionContext = (containment) =>
+  context(GRAPHS, {
+    'config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}parents:\n  - { name: unit, types: [feature], min: 1, max: 1 }\n  - { name: epic, types: [feature], min: 0, max: 1 }\n`,
+    'graphs/containment.json': containment,
+    'stories/S1-one/state.json': stateText('draft'),
+    'stories/S2-two/state.json': stateText('done'),
+    'stories/S3-three/state.json': stateText('draft'),
+    'features/F1-one/state.json': stateText('draft'),
+    'features/F2-two/state.json': stateText('draft'),
+    'features/F3-three/state.json': stateText('done'),
+  });
+
+/** The item, rule and message of each finding. */
+const ruled = (/** @type {Array<{ item: string|null, rule: string, message: string }>} */ findings) =>
+  findings.map(({ item, rule, message }) => [item, rule, message]);
+
+test('checkGraphs gives no definition finding for the entry of a closed item, as it is or in a change, and keeps its other rules', () => {
+  const old = '{ "S-2": { "owner": "F-1" } }';
+  const ctx = definitionContext(old);
+  assert.deepEqual(checkGraphs({ ...ctx, asIs: true }, [], ['S-2'], exists).findings, []);
+  // A change that adds two unknown slots to the closed S-2: one names an item that is not there, the
+  // other the closed F-3.
+  const text = '{ "S-2": { "owner": "F-1", "gone": "F-9", "other": "F-3" } }';
+  const files = [{ graph: graph(ctx, 'containment'), base: old, text }];
+  assert.deepEqual(ruled(checkGraphs(ctx, files, [], exists).findings), [
+    ['S-2', 'no-item', 'F-9 is no item in the backlog'],
+    [
+      'S-2',
+      'closed-parent',
+      'the edge from S-2 to the closed item F-3 (done) is new; no edge may be added to a closed parent',
+    ],
+  ]);
+});
+
+test('checkGraphs gives an open entry each definition finding as it is, and in a change only those that the change adds', () => {
+  const old = '{ "S-1": { "owner": "F-1" }, "S-3": { "unit": "F-1" } }';
+  const ctx = definitionContext(old);
+  assert.deepEqual(ruled(checkGraphs({ ...ctx, asIs: true }, [], ['S-1'], exists).findings), [
+    ['S-1', 'slot', 'the type story has no parent slot owner'],
+    ['S-1', 'slot-count', 'the slot unit holds 0 parents; it takes 1 to 1'],
+  ]);
+  const change = (/** @type {string} */ text) =>
+    ruled(checkGraphs(ctx, [{ graph: graph(ctx, 'containment'), base: old, text }], [], exists).findings);
+  // Old faults only: an epic added beside them.
+  assert.deepEqual(change('{ "S-1": { "owner": "F-1", "epic": "F-2" }, "S-3": { "unit": "F-1" } }'), []);
+  // An added fault: a second unknown slot.
+  assert.deepEqual(change('{ "S-1": { "owner": "F-1", "other": "F-2" }, "S-3": { "unit": "F-1" } }'), [
+    ['S-1', 'slot', 'the type story has no parent slot other'],
+  ]);
+  // A changed fault: the unit slot held no parent, and now holds two where it takes one.
+  assert.deepEqual(change('{ "S-1": { "owner": "F-1", "unit": ["F-1", "F-2"] }, "S-3": { "unit": "F-1" } }'), [
+    ['S-1', 'slot-shape', 'the slot unit takes at most 1 parent, so it holds an id, not a list'],
+    ['S-1', 'slot-count', 'the slot unit holds 2 parents; it takes 1 to 1'],
+  ]);
+  // A fault of an entry that had none.
+  assert.deepEqual(change('{ "S-1": { "owner": "F-1" } }'), [
+    ['S-3', 'slot-count', 'the slot unit holds 0 parents; it takes 1 to 1'],
+  ]);
+});
+
+test('checkGraphs gives each definition finding of an item that the change creates', () => {
+  const ctx = definitionContext('{}');
+  // S-1 has no entry before or after: as an old item it keeps its old fault; as a new one it gets it.
+  assert.deepEqual(checkGraphs(ctx, [], ['S-1'], exists).findings, []);
+  assert.deepEqual(ruled(checkGraphs({ ...ctx, created: new Set(['S-1']) }, [], ['S-1'], exists).findings), [
+    ['S-1', 'slot-count', 'the slot unit holds 0 parents; it takes 1 to 1'],
+  ]);
+});
+
+test('checkGraphs gives the dependency status rule to an open gated item, and not to a closed one', () => {
+  const ctx = context(GRAPHS, {
+    'graphs/dependency.json': '{ "S-1": { "gone": [{ "S-3": "true" }] }, "S-2": { "gone": [{ "S-3": "true" }] } }',
+    'stories/S1-one/state.json': stateText('draft'),
+    'stories/S2-two/state.json': stateText('done'),
+  });
+  assert.deepEqual(ruled(checkGraphs({ ...ctx, asIs: true }, [], ['S-1', 'S-2'], exists).findings), [
+    ['S-1', 'status', 'the type story has no status gone'],
+  ]);
+  assert.deepEqual(checkGraphs(ctx, [], ['S-1', 'S-2'], exists).findings, []);
 });
 
 test('checkGraphs with the statuses on disk gives closed-parent to an open item of ids under a closed parent', () => {

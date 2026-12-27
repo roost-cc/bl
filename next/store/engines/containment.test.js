@@ -6,6 +6,7 @@ import {
   canonical,
   changed,
   check,
+  definitionRules,
   empty,
   kind,
   merge,
@@ -313,4 +314,8 @@ test('withoutEdge throws when no slot of the child holds the parent', () => {
   const value = { 'S-1': { unit: 'F-1' } };
   assert.throws(() => withoutEdge(value, 'S-1', 'F-2'), { message: 'S-1 is not in F-2' });
   assert.throws(() => withoutEdge(value, 'S-2', 'F-1'), { message: 'S-2 is not in F-1' });
+});
+
+test('the definition rules are those that read the child slots and the parent child limits', () => {
+  assert.deepEqual([...definitionRules].sort(), ['child-limit', 'parent-type', 'slot', 'slot-count', 'slot-shape']);
 });

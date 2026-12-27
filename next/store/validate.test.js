@@ -102,6 +102,16 @@ test('a pass reports each definition fault of an open item, also one its last wr
   assert.deepEqual(brief(itemFindings(ctx, ['F-1', 'F-2', 'S-1'])), expected);
 });
 
+test('itemFindings reports a slot that the type does not give in the graph entry of an open item, and not in the entry of a closed one', async () => {
+  const ctx = await backlog();
+  const state = `${itemDir(ctx, 'S-2').path}/state.json`;
+  edit(ctx, state, readFileSync(join(ctx.backlogDir, state), 'utf8').replace('"draft"', '"done"'));
+  // The slot `old`, as a rename of the slot `unit` would leave the entries.
+  edit(ctx, 'graphs/containment.json', JSON.stringify({ 'S-1': { old: 'F-1' }, 'S-2': { old: 'F-1' } }));
+  assert.deepEqual(brief(itemFindings(ctx, ['S-1'])), [['S-1', 'graphs/containment.json', 'slot']]);
+  assert.deepEqual(itemFindings(ctx, ['S-2']), []);
+});
+
 test('a log line that names an item that does not exist is no finding of a pass', async () => {
   const ctx = await backlog();
   // S-3's `created` entry names S-2, which is deleted. A hand edit adds a line that names S-9,
