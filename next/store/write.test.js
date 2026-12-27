@@ -434,14 +434,14 @@ test('a write that undoes an uncommitted edit leaves the file as HEAD holds it, 
   assert.deepEqual(status(ctx), []);
 });
 
-test('a write that fails the document check throws a StoreCheckError, writes no file and makes no commit', async () => {
-  const broken = doc('One').replace('## Notes', '## Extra\n\nx\n\n## Notes');
+test('a write that adds a fault of the document check throws a StoreCheckError that names only that fault, writes no file and makes no commit', async () => {
+  const broken = doc('One').replace('## Notes', '## Old\n\nx\n\n## Notes');
   const ctx = backlog({ [S1]: broken });
   const before = head(ctx);
   await assert.rejects(
     storeWrite(ctx, { message: 'm' }, (w) => {
       w.set('S-2', 'Summary', 'Fine.');
-      w.set('S-1', 'Summary', 'Changed.');
+      w.set('S-1', 'Summary', 'Changed.\n\n## Extra\n\nx');
     }),
     (error) => {
       assert.ok(error instanceof StoreCheckError);
@@ -631,28 +631,96 @@ const findingsOf = (error) => {
   return error.findings.map(({ item, file, line, rule, path }) => [item, file, line, rule, path]);
 };
 
-test('an attribute schema that ajv does not compile fails each write of the item with a schema finding', async () => {
+test('an attribute schema that ajv does not compile fails the write that creates an item with a schema finding, and not a write to an item that had it', async () => {
   const SCHEMAS = [
     ['{ type: string, format: date }', /unknown format "date"/],
     ['{ type: string, colour: red }', /unknown keyword: "colour"/],
   ];
-  const WRITES = [
-    ['S-1', (w) => w.attributes('S-1', { category: 'bug', due: '2026-01-01' })],
-    ['S-1', (w) => w.set('S-1', 'Summary', 'Changed.')],
-    ['S-3', (w) => w.create('story', 'New', { state: DRAFT, attributes: { category: 'bug' }, by: 'operator' })],
-  ];
   for (const [schema, message] of SCHEMAS) {
     const ctx = backlog({ 'config/items/story.yaml': `${STORY}  - name: due\n    schema: ${schema}\n` });
     const before = head(ctx);
-    for (const [id, write] of WRITES) {
-      await assert.rejects(storeWrite(ctx, { message: 'm' }, write), (error) => {
-        assert.deepEqual(findingsOf(error), [[id, 'attributes.json', undefined, 'schema', '']]);
-        assert.match(error.message, new RegExp(`${id} attributes\\.json: schema: .*${message.source}`));
-        return true;
-      });
-    }
+    const create = (w) => w.create('story', 'New', { state: DRAFT, attributes: { category: 'bug' }, by: 'operator' });
+    await assert.rejects(storeWrite(ctx, { message: 'm' }, create), (error) => {
+      assert.deepEqual(findingsOf(error), [['S-3', 'attributes.json', undefined, 'schema', '']]);
+      assert.match(error.message, new RegExp(`S-3 attributes\\.json: schema: .*${message.source}`));
+      return true;
+    });
     assert.equal(head(ctx), before);
     assert.deepEqual(status(ctx), []);
+    // S-1 had the fault before the write, as each item of the type has it.
+    await storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Changed.'));
+    await storeWrite(ctx, { message: 'm' }, (w) => w.attributes('S-1', { category: 'bug', due: '2026-01-01' }));
+  }
+});
+
+/** S-1's document with a section `Old` that the story type does not define. */
+const OLD_SECTION = doc('One').replace('## Notes', '## Old\n\nx\n\n## Notes');
+const S1_STATE = 'stories/S1-one/state.json';
+const DONE = '{ "status": "done", "run": "idle" }\n';
+
+test('a write that creates an item without a required attribute is refused; an item with a section the type does not define has the finding with nothing before it', async () => {
+  const ctx = backlog();
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.create('story', 'New', { state: DRAFT, by: 'operator' })),
+    (error) => {
+      assert.deepEqual(findingsOf(error), [['S-3', 'attributes.json', undefined, 'required', '/category']]);
+      return true;
+    },
+  );
+  // A created item has no files before the write: its base gives null for each one.
+  const item = { id: 'S-1', type: 'story', number: 1, path: 'stories/S1-one' };
+  const read = (/** @type {string} */ path) => (path === S1 ? OLD_SECTION : backlogText(ctx, path));
+  assert.deepEqual(
+    checkItem(
+      ctx,
+      item,
+      read,
+      () => null,
+      () => true,
+    ),
+    [{ item: 'S-1', file: 'index.md', rule: 'unknown-section', section: 'Old' }],
+  );
+});
+
+test('a write to an open item that had a definition fault passes, and one that adds another names only the new one', async () => {
+  const ctx = backlog({ [S1]: OLD_SECTION });
+  await storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Changed.'));
+  await assert.rejects(
+    storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Again.\n\n## Extra\n\ny')),
+    (error) => {
+      assert.deepEqual(error.findings, [{ item: 'S-1', file: 'index.md', rule: 'unknown-section', section: 'Extra' }]);
+      return true;
+    },
+  );
+});
+
+test('a write that closes an open item that differs passes, and so does a write that reopens it', async () => {
+  const ctx = backlog({ [S1]: OLD_SECTION, 'stories/S1-one/attributes.json': '{ "category": "fix" }\n' });
+  await storeWrite(ctx, { message: 'm' }, (w) => w.state('S-1', { status: 'done', run: 'idle' }));
+  // Closed: a write may add a definition fault, which no check reports for a closed item.
+  await storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Closed.\n\n## Extra\n\ny'));
+  await storeWrite(ctx, { message: 'm' }, (w) => w.state('S-1', DRAFT));
+  assert.deepEqual(JSON.parse(read(ctx, S1_STATE)), DRAFT);
+  assert.deepEqual(status(ctx), []);
+});
+
+test('a fault of a rule that is not a definition rule refuses a write to an item that had it, open or closed', async () => {
+  for (const state of [null, DONE]) {
+    const files = state === null ? {} : { [S1_STATE]: state };
+    const CASES = [
+      [{ 'stories/S1-one/log.jsonl': null }, ['S-1', 'log.jsonl', undefined, 'missing-file', undefined]],
+      [{ [S1_STATE]: '{ "status": "done", "run": "later" }\n' }, ['S-1', 'state.json', undefined, 'pattern', '/run']],
+    ];
+    for (const [broken, expected] of CASES) {
+      const ctx = backlog({ ...files, ...broken });
+      await assert.rejects(
+        storeWrite(ctx, { message: 'm' }, (w) => w.set('S-1', 'Summary', 'Changed.')),
+        (error) => {
+          assert.deepEqual(findingsOf(error), [expected]);
+          return true;
+        },
+      );
+    }
   }
 });
 

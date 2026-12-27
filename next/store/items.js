@@ -26,7 +26,7 @@ import { IdError, parseId, printedId } from './ids.js';
  *   listings?: ReadonlyMap<string, () => DirListing>,
  *   graphTexts?: ReadonlyMap<string, () => string|null>,
  *   commit?: string, committed?: (path: string) => string|null,
- *   parses?: import('./parse-cache.js').Parses }} StoreContext
+ *   parses?: import('./parse-cache.js').Parses, asIs?: boolean }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
  *   sections that its flow's `run_task_list` nodes name (`taskListSections`);
  *   `staged`, in a staged view only (`stagedView`): backlog path → the text that a box's
@@ -42,7 +42,9 @@ import { IdError, parseId, printedId } from './ids.js';
  *   the commit that the view reads, and a function that gives the text of a file of that commit
  *   by backlog path, or null for none, which `backlogText` reads in place of the files on disk;
  *   `parses`, in a listing view and in the context of shell completion only: the parse cache of the
- *   view (`parse-cache.js`), from which `parsedDocument` takes the parse of an item document
+ *   view (`parse-cache.js`), from which `parsedDocument` takes the parse of an item document;
+ *   `asIs`, in the checks of `bl-validate` only (`validate.js`): the check is of the files as they
+ *   are, not of a change, so no rule on a change applies (`definition-rules.js`)
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
  * @typedef {{ items: Item[], twice: Array<{ item: Item, message: string }> }} DirListing
@@ -173,6 +175,18 @@ export function statusesOf(ctx, type) {
   const { initial, statuses } = itemDefinition(ctx, type);
   return { initial, open: statuses.open, closed: statuses.closed, all: [...statuses.open, ...statuses.closed] };
 }
+
+/**
+ * Whether `status` is in the `closed` list of the type's statuses (`statusesOf`). A status that is
+ * undefined, or that the type does not give, is not closed.
+ *
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @param {string|undefined} status
+ * @returns {boolean}
+ */
+export const isClosedStatus = (ctx, type, status) =>
+  status !== undefined && statusesOf(ctx, type).closed.includes(status);
 
 /**
  * Throw when the backlog path `path` (relative to its root) leaves the

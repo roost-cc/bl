@@ -14,9 +14,9 @@ import { byText, changedKeys, cycles, mergeByKey, sortedObject } from './keyed.j
 /**
  * @typedef {Record<string, Record<string, string|string[]>>} Containment
  * @typedef {import('../items.js').StoreContext} StoreContext
- * @typedef {StoreContext & { statusOf: import('../item-json.js').StatusOf, asIs?: boolean }} GraphContext
+ * @typedef {StoreContext & { statusOf: import('../item-json.js').StatusOf }} GraphContext
  *   the context of a graph check: a store context and the status of each item,
- *   which the caller of `checkGraphs` gives; `asIs` for a check of the
+ *   which the caller of `checkGraphs` gives; the store context's `asIs` for a check of the
  *   files as they are, which makes no rule on a change (`bl-validate`)
  * @typedef {{ item: string, rule: string, path: string, message: string }} Fault
  *   one broken rule; the check runner (`graphs.js`) adds the file

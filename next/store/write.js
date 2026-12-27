@@ -4,7 +4,9 @@
  * `storeWrite(ctx, { message, trailers }, fn)` takes the backlog lock and
  * calls `fn(w)`. The operations of `w` stage changes in memory, and a later
  * operation of the same write reads what an earlier one staged. Then the
- * store write checks every item whose files the staged changes touch. If a
+ * store write checks every item whose files the staged changes touch. A
+ * fault of a rule that compares an item with its definition refuses the write
+ * only when the write adds it, and only for an open item (`checkItem`). If a
  * check fails, it throws a `StoreCheckError` and writes no file. Else it
  * writes each staged file atomically and commits exactly the written paths in
  * one backlog commit (`commit.js`). If a write or the commit fails, it puts
@@ -81,7 +83,18 @@ import {
   statusReader,
   throwFaults,
 } from './item-json.js';
-import { backlogText, idOf, idPrefixes, itemDefinition, itemDir, nextNumber, statusesOf, typeDir } from './items.js';
+import { definitionFindings } from './definition-rules.js';
+import {
+  backlogText,
+  idOf,
+  idPrefixes,
+  isClosedStatus,
+  itemDefinition,
+  itemDir,
+  nextNumber,
+  statusesOf,
+  typeDir,
+} from './items.js';
 import {
   LOG,
   USAGE,
@@ -369,6 +382,15 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  * files read from disk. A context with no `taskLists` is
  * an error.
  *
+ * The findings of a definition rule, which compares the files with the configuration, are the
+ * document check's findings other than `no-title`, the `task-list` findings, and the findings of
+ * `attributes.json` when it holds a JSON object. Of those, only the ones that
+ * `definitionFindings` keeps are given: none when the `status` of `state.json`, read by `read`,
+ * is closed; each one in a check of the files as they are (`ctx.asIs`); and in a check of a
+ * change, each one that the same check of the files that `base` gives does not give. So a
+ * change to the item definition does not stop work on the items written before it. Every other
+ * finding, the `status` finding included, is given always.
+ *
  * @param {StoreContext} ctx
  * @param {Item} item
  * @param {(path: string) => string|null} read
@@ -386,30 +408,6 @@ export function checkItem(ctx, item, read, base, exists) {
     file,
     rule: 'missing-file',
   }));
-  const text = read(`${item.path}/${DOCUMENT}`);
-  const parsed = text === null ? null : parseDocument(text);
-  const documentFindings =
-    parsed === null
-      ? []
-      : checkDocument(parsed, definition).map(({ rule, section }) => ({
-          item: item.id,
-          file: DOCUMENT,
-          rule,
-          section,
-        }));
-  // The task-list sections of the type, from the flow set. A missing one is
-  // the document check's `missing-section` when it is required.
-  const taskListFindings = (ctx.taskLists[item.type] ?? []).flatMap((name) => {
-    const section = parsed?.sections.find((s) => s.name === name);
-    if (section === undefined) return [];
-    return taskList(section).faults.map(({ message }) => ({
-      item: item.id,
-      file: DOCUMENT,
-      rule: 'task-list',
-      section: name,
-      message,
-    }));
-  });
   /**
    * The findings of faults in the item's file `file`, each with its `line`
    * in a JSON Lines file.
@@ -460,7 +458,7 @@ export function checkItem(ctx, item, read, base, exists) {
   });
   const repos = repoNames(ctx.config);
   // A name of the repos attribute that has no repo entry is a fault, beside any other fault of the file.
-  const attributes = json(ATTRIBUTES, (value) => [
+  const attributeFaults = (/** @type {any} */ value) => [
     ...checkAttributes(value, definition),
     ...(Array.isArray(value?.repos) ? value.repos : []).flatMap(
       (/** @type {unknown} */ name, /** @type {number} */ index) =>
@@ -468,7 +466,60 @@ export function checkItem(ctx, item, read, base, exists) {
           ? []
           : [{ file: ATTRIBUTES, path: `/repos/${index}`, rule: 'repo', message: `backlog.yaml has no repo ${name}` }],
     ),
-  ]);
+  ];
+  /**
+   * The findings of the document, of its task lists and of `attributes.json`, the files read by
+   * `reader`, and `definition`, those of them that a definition rule makes: each one but
+   * `no-title`, and those of `attributes.json` only when it holds a JSON object. A file that
+   * cannot be parsed or holds no object has a fault that no change of the definition causes.
+   * @param {(path: string) => string|null} reader
+   */
+  const files = (reader) => {
+    const text = reader(`${item.path}/${DOCUMENT}`);
+    const parsed = text === null ? null : parseDocument(text);
+    const document = (parsed === null ? [] : checkDocument(parsed, definition)).map(({ rule, section }) => ({
+      item: item.id,
+      file: DOCUMENT,
+      rule,
+      section,
+    }));
+    // The task-list sections of the type, from the flow set. A missing one is
+    // the document check's `missing-section` when it is required.
+    const taskLists = (ctx.taskLists[item.type] ?? []).flatMap((name) => {
+      const section = parsed?.sections.find((s) => s.name === name);
+      if (section === undefined) return [];
+      return taskList(section).faults.map(({ message }) => ({
+        item: item.id,
+        file: DOCUMENT,
+        rule: 'task-list',
+        section: name,
+        message,
+      }));
+    });
+    const content = reader(`${item.path}/${ATTRIBUTES}`);
+    const parsedAttributes = content === null ? null : parseJson(content);
+    const value = parsedAttributes !== null && 'value' in parsedAttributes ? parsedAttributes.value : undefined;
+    const object = typeof value === 'object' && value !== null && !Array.isArray(value);
+    const attributes = content === null ? [] : findingsOf(ATTRIBUTES, jsonFile(content, attributeFaults).faults);
+    return {
+      document,
+      taskLists,
+      attributes,
+      definition: [...document.filter(({ rule }) => rule !== 'no-title'), ...taskLists, ...(object ? attributes : [])],
+    };
+  };
+  const after = files(read);
+  // The definition findings that stay (`definitionFindings`), by the status that `state.json` holds after the change.
+  const status = statusReader(() => item, read)(item.id);
+  const kept = new Set(
+    definitionFindings({
+      after: after.definition,
+      closed: isClosedStatus(ctx, item.type, status),
+      asIs: ctx.asIs === true,
+      before: () => files(base).definition,
+    }),
+  );
+  const dropped = new Set(after.definition.filter((finding) => !kept.has(finding)));
   // A line that the base holds was checked when it was added.
   const logPath = `${item.path}/${LOG}`;
   const logText = read(logPath);
@@ -482,15 +533,15 @@ export function checkItem(ctx, item, read, base, exists) {
       : findingsOf(STATE, checkStatusAndLog(state.value, lastState(log.entries)));
   return [
     ...missing,
-    ...documentFindings,
-    ...taskListFindings,
+    ...after.document,
+    ...after.taskLists,
     ...state.findings,
-    ...attributes.findings,
+    ...after.attributes,
     ...json(FINDINGS, checkFindings).findings,
     ...log.findings,
     ...jsonl(USAGE, checkUsageEntry).findings,
     ...rule,
-  ];
+  ].filter((finding) => !dropped.has(finding));
 }
 
 /**

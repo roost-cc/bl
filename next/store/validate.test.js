@@ -88,6 +88,20 @@ test('backlogFindings gives one finding for a broken item file, an untouched gra
   ]);
 });
 
+test('a pass reports each definition fault of an open item, also one its last write did not add, and none of a closed item', async () => {
+  const ctx = await backlog();
+  // The open F-1 and the closed F-2 hold a key their type does not declare, and the open S-1 held
+  // it before its last write, which a write's check does not refuse.
+  for (const id of ['F-1', 'F-2', 'S-1']) edit(ctx, `${itemDir(ctx, id).path}/attributes.json`, '{ "bogus": true }\n');
+  await storeWrite(ctx, { message: 'm' }, (w) => w.attributes('S-1', { bogus: false }));
+  const expected = [
+    ['F-1', 'attributes.json', 'additionalProperties'],
+    ['S-1', 'attributes.json', 'additionalProperties'],
+  ];
+  assert.deepEqual(brief(backlogFindings(ctx)), expected);
+  assert.deepEqual(brief(itemFindings(ctx, ['F-1', 'F-2', 'S-1'])), expected);
+});
+
 test('a log line that names an item that does not exist is no finding of a pass', async () => {
   const ctx = await backlog();
   // S-3's `created` entry names S-2, which is deleted. A hand edit adds a line that names S-9,
