@@ -21,6 +21,15 @@ parents: # the containment graph
     types: [feature, batch]
     min: 0 # none = a loose story, which is its own work unit
     max: 1
+  # A loose story names its epic or its theme itself.
+  - name: epic
+    types: [epic]
+    min: 0
+    max: 1
+  - name: theme
+    types: [theme]
+    min: 0
+    max: 1
 attributes:
   - name: points
     schema: { type: integer, minimum: 0 }

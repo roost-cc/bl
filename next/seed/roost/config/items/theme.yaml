@@ -1,5 +1,5 @@
 # A theme: a value area that never finishes. It has no flow. A feature names its
-# theme through its `theme` slot.
+# theme through its `theme` slot, and so does a loose story or a task with no parent in `unit`.
 type: theme
 dir: themes
 initial: open

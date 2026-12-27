@@ -1,6 +1,7 @@
 # An epic: a large outcome that features deliver together. It has no flow.
 # A feature joins it through its `epic` slot. The epic has no `theme` slot: its themes are the set
 # of its features' themes.
+# A loose story, or a task with no parent in `unit`, joins the epic through its own `epic` slot.
 type: epic
 dir: epics
 initial: open
