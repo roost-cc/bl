@@ -64,7 +64,7 @@ async function forgeBacklog(repos = ['web'], none = [], publicRepos = []) {
     repos,
     publicRepos,
     stages: [
-      "repo.change: { change.open: 'sh ../../../open.sh {{repo}} {{title}} {{body}}', change.find: 'sh ../../../find.sh {{repo}}', change.describe: 'true', change.close: 'true' }",
+      "repo.change: { change.open: 'sh ../../../open.sh {{repo}} {{title}} {{body}}', change.find: 'sh ../../../find.sh {{repo}}', change.describe: 'true', change.close: 'true', change.body_limit: 20 }",
     ],
     repoStages: Object.fromEntries(none.map((repo) => [repo, ['repo.change: none']])),
   });
@@ -206,6 +206,30 @@ test("the body of a public repo's change is the item's title, and of a private r
   assert.equal((await runOpenPr(b)).result, 'success');
   assert.equal(readFileSync(join(b.root, 'body-web'), 'utf8'), 'story 1');
   assert.equal(readFileSync(join(b.root, 'body-api'), 'utf8'), 'the change\n');
+});
+
+test("a change document over the forge's body limit gives a notice with the document's path as the body", async () => {
+  // The fake forge's `change.body_limit` is 20 characters.
+  for (const [what, change, whole] of /** @type {const} */ ([
+    ['at the limit', 'x'.repeat(20), true],
+    ['one over the limit', 'x'.repeat(21), false],
+    // Each of these characters is two UTF-16 code units: the limit counts characters.
+    ['20 characters of two code units', '\u{1F600}'.repeat(20), true],
+    ['21 characters of two code units', '\u{1F600}'.repeat(21), false],
+  ])) {
+    const b = await forgeBacklog(['api', 'web'], [], ['web']);
+    commitFile(b.worktree('api'), 'b', 'b\n', 'b');
+    commitFile(b.worktree('web'), 'b', 'b\n', 'b');
+    const ran = await runOpenPr(b, change);
+    assert.equal(ran.result, 'success', what);
+    // The step adds nothing to change.md.
+    assert.deepEqual(ran.blocks, [], what);
+    const document = `${existingItem(b.ctx, b.id).path}/change.md`;
+    const notice = `The change document is longer than the limit of 20 characters for the body of a change. It is \`${document}\` in the backlog.\n`;
+    assert.equal(readFileSync(join(b.root, 'body-api'), 'utf8'), whole ? change : notice, what);
+    // A public repo's body is the title, whatever the length of the change document.
+    assert.equal(readFileSync(join(b.root, 'body-web'), 'utf8'), 'story 1', what);
+  }
 });
 
 test('a repo with no commits ahead of its base gets no hook, no push and no change', async () => {

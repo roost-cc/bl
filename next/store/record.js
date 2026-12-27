@@ -43,6 +43,15 @@ import USAGE_ENTRY_SCHEMA from './schemas/usage-entry.schema.json' with { type: 
 export const CHANGE = 'change.md';
 
 /**
+ * The backlog-relative path of the change document of the work unit `unit`.
+ * @param {StoreContext} ctx
+ * @param {string} unit
+ * @returns {string}
+ * @throws {Error} when the unit has no item directory
+ */
+export const changePath = (ctx, unit) => `${existingItem(ctx, unit).path}/${CHANGE}`;
+
+/**
  * `value`, or an error that names the item file `path` when it is `null`
  * (not there): every item directory holds it.
  * @template T

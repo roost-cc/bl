@@ -87,7 +87,10 @@ test("the seed's backlog.yaml, item definitions and files for people hold the st
   assert.match(stages['repo.change']['change.find'], / --state open /);
   // bl refuses a command that fills a value where the shell may not pass it as data
   // (`pluginCommand`), so each channel and change command must pass that check.
-  const commands = [...channels.map((name) => [name, stages[name]]), ...Object.entries(stages['repo.change'])];
+  // The group's commands are its strings: `change.body_limit` is a number.
+  const group = Object.entries(stages['repo.change']).filter(([, value]) => typeof value === 'string');
+  assert.equal(group.length, 4);
+  const commands = [...channels.map((name) => [name, stages[name]]), ...group];
   for (const [name, template] of commands)
     assert.doesNotThrow(() => pluginCommand(template, { item_id: 'S-1', message: 'm' }), name);
 

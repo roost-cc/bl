@@ -184,6 +184,7 @@ plugin_registry:
       regenerate: go mod tidy
       paths: [go.sum]
     repo.change:
+      change.body_limit: 32768
       change.open: gh pr create --repo utop-dev/{{repo}} --head {{branch}} --base {{base}} --title {{title}} --body {{body}}
       change.find: gh pr list --repo utop-dev/{{repo}} --head {{branch}} --state all --json number,url --limit 1
       change.describe: gh pr edit {{change.number}} --repo utop-dev/{{repo}} --body {{body}}

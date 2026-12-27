@@ -94,7 +94,11 @@ plugin_registry:
     # The changes on the forge, here GitHub's `gh`. bl runs them in the item's worktree, where gh
     # finds the repo from its remote. change.find lists only open changes. A shop on another forge
     # replaces them.
+    # change.body_limit is the most characters of a change's {{body}}; it has no default. GitHub
+    # refuses a body over 65536 characters, so the number is at most that. When a private repo's
+    # change document is longer, open_pr passes a notice with the document's path in the backlog.
     repo.change:
+      change.body_limit: 32768
       change.open: gh pr create --head {{branch}} --base {{base}} --title {{title}} --body {{body}}
       change.find: gh pr list --head {{branch}} --state open --json number,url --limit 1
       change.describe: gh pr edit {{change.number}} --body {{body}}

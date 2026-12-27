@@ -674,11 +674,26 @@ test('each refused plugin_registry or language is one fault with its file and pa
     ],
     // repo.change is defined as a whole.
     [
-      `${TOP}repos: {}\nplugin_registry: { stages: { repo.change: { change.open: x, change.find: x, change.describe: x } } }\n`,
+      `${TOP}repos: {}\nplugin_registry: { stages: { repo.change: { change.open: x, change.find: x, change.describe: x, change.body_limit: 1 } } }\n`,
       [
         "backlog.yaml: /plugin_registry/stages/repo.change/change.close: required: must have required property 'change.close'",
       ],
     ],
+    // The group's change.body_limit is an integer of 1 or more, with no default.
+    [
+      `${TOP}repos: {}\nplugin_registry: { stages: { repo.change: { change.open: x, change.find: x, change.describe: x, change.close: x } } }\n`,
+      [
+        "backlog.yaml: /plugin_registry/stages/repo.change/change.body_limit: required: must have required property 'change.body_limit'",
+      ],
+    ],
+    .../** @type {const} */ ([
+      ['0', 'minimum: must be >= 1'],
+      ['1.5', 'type: must be integer'],
+      ['many', 'type: must be integer'],
+    ]).map(([limit, fault]) => [
+      `${TOP}repos: {}\nplugin_registry: { stages: { repo.change: { change.open: x, change.find: x, change.describe: x, change.close: x, change.body_limit: ${limit} } } }\n`,
+      [`backlog.yaml: /plugin_registry/stages/repo.change/change.body_limit: ${fault}`],
+    ]),
     // repo.change is the group or none, and no other string or a list.
     [
       `${TOP}repos: {}\nplugin_registry: { stages: { repo.change: gh } }\n`,

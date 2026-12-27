@@ -108,12 +108,12 @@ export function repoCommands(config, repo) {
  * @param {import('../config/load.js').Configuration} config
  * @param {string} repo
  * @param {string} stage  a group's name, for example `repo.change`
- * @returns {Record<string, string>|null}  for example `change.find` → its command; `null` for `none`
+ * @returns {Record<string, string|number>|null}  each value a command, for example `change.find` → its command, or for `repo.change` the number `change.body_limit`; `null` for `none`
  * @throws {Error} when the repo has no definition for the stage
  */
 export function stageGroup(config, repo, stage) {
   const group = definedStages(config, repo, stage)[stage];
-  return group === 'none' ? null : /** @type {Record<string, string>} */ (group);
+  return group === 'none' ? null : /** @type {Record<string, string|number>} */ (group);
 }
 
 /**
