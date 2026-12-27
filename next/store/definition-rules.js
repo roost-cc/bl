@@ -10,8 +10,9 @@
  * - none, for a closed item: a closed item never needs to match the current definition;
  * - each one, for an open item, in a check of the files as they are (`bl-validate`);
  * - for an open item, in a check of a change (a store write, `bl sync --commit`), only each one
- *   that the same check of the item's files before the change does not give. So a change is
- *   refused only for a fault that it adds, and work goes on with an item that differs. An item
+ *   that the same check of the item's files before the change does not give. Each finding before
+ *   the change matches one equal finding after it, so a further copy of a fault is added. So a
+ *   change is refused only for a fault that it adds, and work goes on with an item that differs. An item
  *   that the change creates has no files before it, so each of its findings stays.
  *
  * A finding of any other rule is not given to this module: it stays always.
@@ -46,6 +47,12 @@ const key = ({ item, file, rule, section, path, message }) =>
 export function definitionFindings({ after, closed, asIs, before }) {
   if (closed) return [];
   if (asIs || after.length === 0) return after;
-  const old = new Set(before().map(key));
-  return after.filter((finding) => !old.has(key(finding)));
+  /** @type {Map<string, number>} each finding before the change → how many times it is still unmatched */
+  const held = new Map();
+  for (const finding of before()) held.set(key(finding), (held.get(key(finding)) ?? 0) + 1);
+  return after.filter((finding) => {
+    const left = held.get(key(finding)) ?? 0;
+    if (left > 0) held.set(key(finding), left - 1);
+    return left === 0;
+  });
 }

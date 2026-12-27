@@ -35,6 +35,21 @@ test('a finding that differs before the change in its section, path or message i
   }
 });
 
+test('each finding before the change matches one equal finding after it, so a further copy of a fault is added', () => {
+  const repeated = [
+    { ...UNKNOWN, section: 'Justification' },
+    { item: 'S-1', file: 'index.md', rule: 'duplicate-section', section: 'Notes' },
+    { item: 'S-1', file: 'index.md', rule: 'task-list', section: 'Task List', message: 'a second list' },
+  ];
+  for (const finding of repeated) {
+    const before = () => [{ ...finding }];
+    const after = [finding, { ...finding }];
+    assert.deepEqual(definitionFindings({ after, closed: false, asIs: false, before }), [{ ...finding }]);
+    const twice = () => [{ ...finding }, { ...finding }];
+    assert.deepEqual(definitionFindings({ after, closed: false, asIs: false, before: twice }), []);
+  }
+});
+
 test('an item that the change creates has no findings before it, so each one stays', () => {
   assert.deepEqual(definitionFindings({ after: [MISSING, ENUM], closed: false, asIs: false, before: () => [] }), [
     MISSING,

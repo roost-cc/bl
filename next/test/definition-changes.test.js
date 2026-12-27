@@ -205,7 +205,7 @@ const documentOf = (/** @type {string} */ backlogDir, /** @type {string} */ id) 
   return join(backlogDir, 'stories', /** @type {string} */ (dir), 'index.md');
 };
 
-test('after a removed section, bl sync --commit refuses a direct edit that adds a second unknown section, names only that one, and commits an edit that adds no fault', async () => {
+test('after a removed section, bl sync --commit refuses a direct edit that adds a second unknown section, names only that one, refuses a second copy of the old unknown section, and commits an edit that adds no fault', async () => {
   const backlog = await changed(DEFINITION_CHANGES[2].change);
   const path = documentOf(backlog.backlogDir, OPEN);
   const text = readFileSync(path, 'utf8');
@@ -216,6 +216,10 @@ test('after a removed section, bl sync --commit refuses a direct edit that adds 
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr, /S-1 index\.md: unknown-section \(Extra\)/);
   assert.doesNotMatch(refused.stderr, /Justification/);
+  writeFileSync(path, text.replace('## Notes', '## Justification\n\nx\n\n## Notes'));
+  const repeated = await backlog.bl(...commit);
+  assert.notEqual(repeated.status, 0);
+  assert.match(repeated.stderr, /S-1 index\.md: unknown-section \(Justification\)/);
   writeFileSync(path, text.replace(/## Summary\n\n[^\n]*\n/, '## Summary\n\nEdited by hand.\n'));
   await backlog.ok(...commit);
   assert.equal(git(backlog.backlogDir, 'status', '--porcelain', '--', path), '');
