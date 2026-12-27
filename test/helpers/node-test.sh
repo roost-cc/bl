@@ -9,6 +9,12 @@
 # node_modules/ are left out, and so are the scripts that tests write to temp directories.
 # The reporter flags come before the files: `node --test` ignores a reporter
 # flag after them.
+#
+# --disable-warning=MaxListenersExceededWarning: with the three reporters, Node
+# adds 11 `end` listeners to its own TestsStream, one more than the default
+# limit of 10, and prints this warning at every run. It is not a leak. Node
+# copies the flag to the process of each test file, so the warning type is
+# off there too. A process that a test starts does not get the flag.
 set -euo pipefail
 name=$1
 shift
@@ -22,6 +28,7 @@ glob=$(printf '%s\n' "$root" | sed 's/[[*?({]/[&]/g; s/,/?/g')
 cd "$root"
 mkdir -p reports
 exec bash test/helpers/without-repo-env.sh node --test \
+  --disable-warning=MaxListenersExceededWarning \
   --test-concurrency="${BL_TEST_CONCURRENCY:-8}" \
   --experimental-test-coverage \
   --test-coverage-include="$glob/**" \
