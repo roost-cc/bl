@@ -102,7 +102,8 @@ export function repoCommands(config, repo) {
 
 /**
  * The group stage `stage` for `repo`, over the repo's layers: its map of
- * command name to command, as the schema checked it (`repo.change`).
+ * command name to command, and for `repo.change` also its number
+ * `change.body_limit`, as the schema checked it.
  * `stageDefinitions` is the reader of a single-command stage. A group that is
  * `none` gives `null`: for `repo.change`, the shop has no forge.
  * @param {import('../config/load.js').Configuration} config
