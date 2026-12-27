@@ -266,7 +266,9 @@ test('readState and readAttributes give the value, null for a missing file, and 
   assert.deepEqual(readState(ctx, item), { status: 'draft', run: 'idle' });
   assert.throws(() => readAttributes(ctx, item), { message: /^stories\/S1-one\/attributes\.json: json: / });
   const bare = backlog();
-  assert.equal(readState(bare, /** @type {import('./items.js').Item} */ (itemDir(bare, 'S-1'))), null);
+  const none = /** @type {import('./items.js').Item} */ (itemDir(bare, 'S-1'));
+  assert.equal(readState(bare, none), null);
+  assert.equal(readAttributes(bare, none), null);
 });
 
 test('readState_rejects_invalid_schema', () => {
