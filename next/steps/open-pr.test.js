@@ -54,15 +54,18 @@ const OPEN = [
  * `hook <remote> <url>` and its stdin to `<root>/calls`, writes 100 lines,
  * and exits 1 with an `Error:` line while `<root>/refuse` exists. Each repo
  * of `none` sets its own `repo.change` to `none`.
- * Each repo of `publicRepos` sets `public: true`.
+ * Each repo of `publicRepos` sets `public: true`. When `feature` is not
+ * `null`, the story is in a feature that works in the repos of `feature`.
  * @param {string[]} [repos]
  * @param {string[]} [none]
  * @param {string[]} [publicRepos]
+ * @param {string[]|null} [feature]
  */
-async function forgeBacklog(repos = ['web'], none = [], publicRepos = []) {
+async function forgeBacklog(repos = ['web'], none = [], publicRepos = [], feature = null) {
   const b = await prepareBacklog({
     repos,
     publicRepos,
+    feature,
     stages: [
       "repo.change: { change.open: 'sh ../../../open.sh {{repo}} {{title}} {{body}}', change.find: 'sh ../../../find.sh {{repo}}', change.describe: 'true', change.close: 'true', change.body_limit: 20 }",
     ],
@@ -236,18 +239,31 @@ test("a change document over the forge's body limit gives a notice with the docu
     ['20 characters of two code units', '\u{1F600}'.repeat(20), true],
     ['21 characters of two code units', '\u{1F600}'.repeat(21), false],
   ])) {
-    const b = await forgeBacklog(['api', 'web'], [], ['web']);
-    commitFile(b.worktree('api'), 'b', 'b\n', 'b');
-    commitFile(b.worktree('web'), 'b', 'b\n', 'b');
-    const ran = await runOpenPr(b, change);
-    assert.equal(ran.result, 'success', what);
-    // The step adds nothing to change.md.
-    assert.deepEqual(ran.blocks, [], what);
-    const document = `${existingItem(b.ctx, b.id).path}/change.md`;
-    const notice = `The change document is longer than the limit of 20 characters for the body of a change. It is \`${document}\` in the backlog.\n`;
-    assert.equal(readFileSync(join(b.root, 'body-api'), 'utf8'), whole ? change : notice, what);
-    // A public repo's body is the title, whatever the length of the change document.
-    assert.equal(readFileSync(join(b.root, 'body-web'), 'utf8'), 'story 1', what);
+    // A loose story is its own work unit; a story in a feature has the feature's change.md, and
+    // its own change.md is not read.
+    for (const feature of [null, ['api', 'web']]) {
+      const where = `${what}, ${feature === null ? 'a loose story' : 'a story in a feature'}`;
+      const b = await forgeBacklog(['api', 'web'], [], ['web'], feature);
+      commitFile(b.worktree('api'), 'b', 'b\n', 'b');
+      commitFile(b.worktree('web'), 'b', 'b\n', 'b');
+      const unit = b.feature ?? b.id;
+      const document = `${existingItem(b.ctx, unit).path}/change.md`;
+      const own = `${existingItem(b.ctx, b.id).path}/change.md`;
+      writeFileSync(join(b.ctx.backlogDir, document), change);
+      if (own !== document) writeFileSync(join(b.ctx.backlogDir, own), 'the story\n');
+      const { change: read } = record(b.ctx, b.id);
+      assert.equal(read, change, where);
+      const ran = await runOpenPr(b, read);
+      assert.equal(ran.result, 'success', where);
+      assert.deepEqual(ran.blocks, [], where);
+      // The step adds nothing to change.md and removes nothing from it, by any write.
+      assert.equal(readFileSync(join(b.ctx.backlogDir, document), 'utf8'), change, where);
+      if (own !== document) assert.equal(readFileSync(join(b.ctx.backlogDir, own), 'utf8'), 'the story\n', where);
+      const notice = `The change document is longer than the limit of 20 characters for the body of a change. It is \`${document}\` in the backlog.\n`;
+      assert.equal(readFileSync(join(b.root, 'body-api'), 'utf8'), whole ? change : notice, where);
+      // A public repo's body is the title, whatever the length of the change document.
+      assert.equal(readFileSync(join(b.root, 'body-web'), 'utf8'), 'story 1', where);
+    }
   }
 });
 
