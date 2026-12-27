@@ -1,5 +1,6 @@
 # A batch: a work unit that groups stories which are already refined, with no spec of its own.
-# The operator makes the batch, then attaches the stories to it. It has no Summary and no Acceptance: each story carries its own.
+# The operator makes the batch, then attaches the stories to it. It has no Summary and no
+# Acceptance: each story carries its own.
 type: batch
 dir: batches
 initial: approved

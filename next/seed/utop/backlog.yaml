@@ -79,7 +79,8 @@ repos:
 
 plugin_registry:
   stages:
-    # The backlog's Markdown: the seed formats and lints nothing. A shop sets its own commands, for example `prettier --write {{path}}`.
+    # The backlog's Markdown: the seed formats and lints nothing. A shop sets its own commands, for
+    # example `prettier --write {{path}}`.
     backlog.format: none
     backlog.lint: none
 
