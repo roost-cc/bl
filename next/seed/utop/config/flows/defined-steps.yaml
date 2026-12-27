@@ -247,7 +247,8 @@ defined_steps:
   close: { use: succeed }
   supersede: { use: succeed }
 
-  # The task flow's box keeps the name run_task; the code step run_task_list runs the items of the task's Task List section.
+  # The task flow's box keeps the name run_task; the code step run_task_list runs the items of the
+  # task's Task List section.
   run_task: { use: run_task_list, with: { section: Task List } }
 
   # Notify boxes are inline in the flows.
