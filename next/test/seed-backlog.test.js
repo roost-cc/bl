@@ -77,29 +77,20 @@ test("the seed's flow set names no replay agent, its review and verify passes ru
   for (const pattern of ['fs:read', 'fs:edit', 'git:*', 'bl:*']) assert.equal(allow[pattern], true, pattern);
 });
 
-test("each seed's repo.change group starts with change.body_limit 32768 under a comment that says it has no default, so a reseed merges it with the shop's lines after the group", () => {
-  for (const name of ['roost', 'utop']) {
-    const text = readFileSync(fileURLToPath(new URL(`../seed/${name}/backlog.yaml`, import.meta.url)), 'utf8');
-    const group = parseYaml(text).plugin_registry.stages['repo.change'];
-    assert.equal(group['change.body_limit'], 32768, name);
-    assert.equal(Object.keys(group)[0], 'change.body_limit', name);
-    const lines = text.split('\n');
-    const at = lines.indexOf('    repo.change:');
-    assert.equal(lines[at + 1], '      change.body_limit: 32768', name);
-    const comment = lines.slice(at - 3, at);
-    assert.ok(
-      comment.every((line) => line.startsWith('    # ')),
-      name,
-    );
-    assert.match(comment.join(' '), /change\.body_limit is .*; it has no default\./, name);
-    // The group is the last block of the seed, and a shop keeps its own definitions after it. A
-    // reseed from a seed without the key merges the key into such a shop's file.
-    const old = lines.filter((_, i) => i < at - 3 || i === at || i > at + 1).join('\n');
-    const own = '    shop.own: echo the shop\n';
-    const merged = mergeFile('backlog.yaml', Buffer.from(old), Buffer.from(`${old}${own}`), Buffer.from(text));
-    assert.equal(merged.result, 'merged', name);
-    assert.equal(merged.bytes.toString(), `${text}${own}`, name);
-  }
+test("a reseed merges a key that a seed adds as the first line of its last group into a shop's file with its own lines after the group, and a key added as the group's last line conflicts", () => {
+  const head = 'plugin_registry:\n  stages:\n    repo.change:\n';
+  const group = '      change.open: open\n      change.close: close\n';
+  const own = '    shop.own: echo the shop\n';
+  const old = `${head}${group}`;
+  const first = `${head}      change.limit: 9\n${group}`;
+  const merged = mergeFile('backlog.yaml', Buffer.from(old), Buffer.from(`${old}${own}`), Buffer.from(first));
+  assert.equal(merged.result, 'merged');
+  assert.equal(merged.bytes.toString(), `${first}${own}`);
+  const last = `${old}      change.limit: 9\n`;
+  assert.equal(
+    mergeFile('backlog.yaml', Buffer.from(old), Buffer.from(`${old}${own}`), Buffer.from(last)).result,
+    'conflict',
+  );
 });
 
 test("the seed's backlog.yaml, item definitions and files for people hold the stages, parent slots, templates, alerts and tenets of a new backlog", async () => {
