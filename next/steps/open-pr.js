@@ -114,6 +114,20 @@ async function findChanges(ctx, context, group) {
 }
 
 /**
+ * Whether `text` holds more than `limit` characters (Unicode code points). It
+ * stops at the character after the limit, so a long text costs no more than
+ * one at the limit, and it builds no array of the characters.
+ * @param {Iterable<string>} text
+ * @param {number} limit
+ * @returns {boolean}
+ */
+export function longerThan(text, limit) {
+  let count = 0;
+  for (const _ of text) if (++count > limit) return true;
+  return false;
+}
+
+/**
  * The `body` of the change that the step opens in `repo`: the item's title in
  * a repo whose entry sets `public: true`, else the unit's change document. A
  * forge refuses a body over its length limit. So a change document of more
@@ -128,7 +142,7 @@ function changeBody(ctx, repo, group) {
   if (ctx.config.scope(null).repos[repo].public) return ctx.record.title;
   const { change, unit } = ctx.record;
   const limit = /** @type {number} */ (group['change.body_limit']);
-  if (Array.from(change).length <= limit) return change;
+  if (!longerThan(change, limit)) return change;
   return `The change document is longer than the limit of ${limit} characters for the body of a change. It is \`${changePath(ctx, unit)}\` in the backlog.\n`;
 }
 

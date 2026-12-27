@@ -19,7 +19,7 @@ import { boxMessages } from '../test/helpers/recording.js';
 import { stderrOfAsync } from '../test/helpers/streams.js';
 import { mkTempDir } from '../test/helpers/tempdir.js';
 import { STEPS } from './index.js';
-import { open_pr } from './open-pr.js';
+import { longerThan, open_pr } from './open-pr.js';
 import { prepare } from './prepare.js';
 import { repoContext } from './worktrees.js';
 
@@ -206,6 +206,25 @@ test("the body of a public repo's change is the item's title, and of a private r
   assert.equal((await runOpenPr(b)).result, 'success');
   assert.equal(readFileSync(join(b.root, 'body-web'), 'utf8'), 'story 1');
   assert.equal(readFileSync(join(b.root, 'body-api'), 'utf8'), 'the change\n');
+});
+
+test('longerThan counts characters and stops at the one after the limit', () => {
+  assert.equal(longerThan('x'.repeat(20), 20), false);
+  assert.equal(longerThan('x'.repeat(21), 20), true);
+  assert.equal(longerThan('\u{1F600}'.repeat(20), 20), false);
+  assert.equal(longerThan('\u{1F600}'.repeat(21), 20), true);
+  // A text with no end: a count of every character, or an array of them, would never return.
+  let read = 0;
+  const endless = {
+    *[Symbol.iterator]() {
+      for (;;) {
+        read += 1;
+        yield 'x';
+      }
+    },
+  };
+  assert.equal(longerThan(endless, 20), true);
+  assert.equal(read, 21);
 });
 
 test("a change document over the forge's body limit gives a notice with the document's path as the body", async () => {
