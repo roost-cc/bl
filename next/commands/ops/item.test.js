@@ -120,6 +120,35 @@ test('bl-next item: an unknown section lists the sections, a number past the las
   assert.deepEqual(head(ctx), before);
 });
 
+test('bl-next item get gives a section that the document has and the type does not define; a write to it is an unknown section', async () => {
+  const ctx = await backlog();
+  const path = join(ctx.backlogDir, itemDir(ctx, 'S-2').path, 'index.md');
+  writeFileSync(path, `${readFileSync(path, 'utf8')}\n## Plan\n\n- [ ] first\n- [x] second\n`);
+  assert.deepEqual(await item(ctx, ['get', 'S-2', 'Plan']), [
+    { item_id: 'S-2', section: 'Plan', text: '[1] - [ ] first\n[2] - [x] second' },
+  ]);
+  assert.equal(await get(ctx, 'S-2', 'Plan', '2'), '- [x] second');
+  const before = head(ctx);
+  const unknown = {
+    message:
+      'unknown section "Plan": the type\'s sections are Summary, Acceptance Criteria, Notes, Deferred, Escalation',
+  };
+  for (const argv of [
+    ['set', 'S-2', 'Plan', 'x'],
+    ['append', 'S-2', 'Plan', 'x'],
+    ['reset', 'S-2', 'Plan'],
+    ['check', 'S-2', 'Plan', '1'],
+    ['uncheck', 'S-2', 'Plan', '2'],
+  ]) {
+    await assert.rejects(item(ctx, argv), unknown, argv.join(' '));
+  }
+  await assert.rejects(item(ctx, ['get', 'S-2', 'Design']), {
+    message:
+      'unknown section "Design": the type\'s sections are Summary, Acceptance Criteria, Notes, Deferred, Escalation',
+  });
+  assert.deepEqual(head(ctx), before);
+});
+
 test('bl-next item describe gives one record per section definition; an unknown type lists the types', async () => {
   const ctx = await backlog();
   assert.deepEqual(await item(ctx, ['describe', 'story']), [

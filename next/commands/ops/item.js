@@ -171,9 +171,10 @@ export const item = {
       case 'get': {
         const { item: found, text, definition, parsed } = readItem(ctx, /** @type {string} */ (args.id));
         const name = /** @type {string} */ (args.section);
-        defined(definition, name);
         const n = /** @type {number|null} */ (args.N ?? null);
+        // A read gives a section that the document has, also one that the type no longer defines.
         const section = parsed.sections.find((s) => s.name === name);
+        if (section === undefined) defined(definition, name);
         // A defined section that the document lacks is empty, with no checkbox.
         if (section === undefined && n !== null) checkbox([], name, n);
         const content = section === undefined ? '' : sectionText(text, section, n, Boolean(args.raw));
