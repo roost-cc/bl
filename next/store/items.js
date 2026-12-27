@@ -43,8 +43,8 @@ import { IdError, parseId, printedId } from './ids.js';
  *   by backlog path, or null for none, which `backlogText` reads in place of the files on disk;
  *   `parses`, in a listing view and in the context of shell completion only: the parse cache of the
  *   view (`parse-cache.js`), from which `parsedDocument` takes the parse of an item document;
- *   `asIs`, in the checks of `bl-validate` only (`validate.js`): the check is of the files as they
- *   are, not of a change, so no rule on a change applies (`definition-rules.js`)
+ *   `asIs`, in the passes of `validate.js` only: the check is of the files as they are, not of a
+ *   change, so no rule on a change applies (`definition-rules.js`)
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
  * @typedef {{ items: Item[], twice: Array<{ item: Item, message: string }> }} DirListing
