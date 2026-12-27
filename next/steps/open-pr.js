@@ -139,8 +139,9 @@ export function longerThan(text, limit) {
  * @returns {string}
  */
 function changeBody(ctx, repo, group) {
-  if (ctx.config.scope(null).repos[repo].public) return ctx.record.title;
-  const { change, unit } = ctx.record;
+  if (ctx.config.scope(null).repos[repo].public) return /** @type {string} */ (ctx.record.title);
+  const change = /** @type {string} */ (ctx.record.change);
+  const unit = /** @type {string} */ (ctx.record.unit);
   const limit = /** @type {number} */ (group['change.body_limit']);
   if (!longerThan(change, limit)) return change;
   return `The change document is longer than the limit of ${limit} characters for the body of a change. It is \`${changePath(ctx, unit)}\` in the backlog.\n`;
