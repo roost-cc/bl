@@ -52,7 +52,8 @@ const changeFile = (unit) => `${unit.path}/${CHANGE}`;
 
 /**
  * The backlog-relative path of the change document of the work unit `unit`.
- * @param {StoreContext} ctx
+ * It reads no `commit`, so a step's context, whose `commit` is a function, is one too.
+ * @param {Omit<StoreContext, 'commit'>} ctx
  * @param {string} unit
  * @returns {string}
  * @throws {Error} when the unit has no item directory
