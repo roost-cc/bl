@@ -2,17 +2,22 @@
  * item-json.js — an item's `state.json` and `attributes.json`: read and check.
  *
  * `state.json` is checked against `config/schemas/state.schema.json`.
- * `attributes.json` is checked against a schema made from the attributes of
- * the item's type: each key must be an attribute that the type declares, each
- * value must pass that attribute's `schema`, and each `required` attribute
- * must be there. Both checks run on `checkValue` of `config/check.js`, and
- * give its faults, whose `file` the caller names.
+ * `checkAttributes` checks `attributes.json` against a schema made from the
+ * attributes of the item's type: each key must be an attribute that the type
+ * declares, each value must pass that attribute's `schema`, and each
+ * `required` attribute must be there. Both checks run on `checkValue` of
+ * `config/check.js`, and give its faults, whose `file` the caller names.
+ *
+ * A read of `attributes.json` (`readAttributes`) checks only that the file
+ * holds a JSON object. An item definition can change after the item was
+ * written, so the read gives what the file holds: only a write and the
+ * validation compare the attributes with the definition.
  */
 
 import { checkValue } from '../config/check.js';
 import { attributesSchema } from '../config/item-statuses.js';
 import STATE_SCHEMA from '../config/schemas/state.schema.json' with { type: 'json' };
-import { backlogText, itemDefinition } from './items.js';
+import { backlogText } from './items.js';
 
 /**
  * @typedef {import('../config/files.js').Fault} Fault
@@ -140,14 +145,19 @@ export function statusReader(find, read) {
   };
 }
 
+/** The schema that a read of `attributes.json` checks: a JSON object. */
+const OBJECT = { type: 'object' };
+
 /**
- * The item's `attributes.json`, checked against its type's attributes, or
- * `null` when it has none.
+ * The item's `attributes.json` as the file holds it, or `null` when it has
+ * none. A file that is not JSON or holds no JSON object is an error that
+ * names it. The read does not compare the value with the attributes of the
+ * item's type (`checkAttributes`): an item may differ from a definition that
+ * changed after it was written.
  * @param {StoreContext} ctx
  * @param {Item} item
  */
-export const readAttributes = (ctx, item) =>
-  readJson(ctx, item, ATTRIBUTES, (value) => checkAttributes(value, itemDefinition(ctx, item.type)));
+export const readAttributes = (ctx, item) => readJson(ctx, item, ATTRIBUTES, (value) => checkValue(OBJECT, value));
 
 /**
  * The faults of a `state.json` value by the state schema, and, for a value

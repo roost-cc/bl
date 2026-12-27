@@ -186,6 +186,13 @@ test('a loose ranked story is its own work unit, with its place as rank and no c
   );
 });
 
+test('attributes holds what attributes.json holds, also an undeclared attribute and a value outside its schema; attribute_list holds only the declared ones', () => {
+  const ctx = context({ 'stories/S1-in-the-feature/attributes.json': '{ "points": "many", "risk": "high" }\n' });
+  const r = record(ctx, 'S-1');
+  assert.deepEqual(r.attributes, { points: 'many', risk: 'high' });
+  assert.deepEqual(r.attribute_list, [{ name: 'points', value: 'many' }]);
+});
+
 test('an epic is of no work type: its unit is null, its rank null and its change empty', () => {
   const r = record(context(), 'E-1');
   assert.deepEqual({ unit: r.unit, rank: r.rank, change: r.change }, { unit: null, rank: null, change: '' });
