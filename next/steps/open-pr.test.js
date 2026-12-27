@@ -216,12 +216,14 @@ test('longerThan counts characters and stops at the one after the limit', () => 
   assert.equal(longerThan('x'.repeat(21), 20), true);
   assert.equal(longerThan('\u{1F600}'.repeat(20), 20), false);
   assert.equal(longerThan('\u{1F600}'.repeat(21), 20), true);
-  // A text with no end: a count of every character, or an array of them, would never return.
+  // A text that throws when a 22nd character is read: a count of every character, or an array of
+  // them, fails at once and does not hang the test.
   let read = 0;
   const endless = {
     *[Symbol.iterator]() {
       for (;;) {
         read += 1;
+        if (read > 21) throw new Error('longerThan read a 22nd character');
         yield 'x';
       }
     },
