@@ -33,10 +33,11 @@ const IN_FEATURE = 'S-3';
  * A `roost` backlog with a component C-1, a feature F-1 and three old stories (`OPEN`, `CLOSED`,
  * `IN_FEATURE`), after `change` edited the story definition. `change` takes the parsed
  * `story.yaml` and changes it in place; the definition is then written back. `prepare`, when
- * given, runs before the change with `bl`. It gives the backlog, with `run(prog, argv)` from
- * `seedBacklog`, `bl(...argv)`, which runs `bl-next`, and `ok(...argv)`, which also asserts exit 0.
+ * given, runs before the change with `bl` and the backlog's directory. It gives the backlog, with
+ * `run(prog, argv)` from `seedBacklog`, `bl(...argv)`, which runs `bl-next`, and `ok(...argv)`,
+ * which also asserts exit 0.
  * @param {(definition: Record<string, any>) => void} change
- * @param {(ok: (...argv: string[]) => Promise<any>) => Promise<void>} [prepare]
+ * @param {(ok: (...argv: string[]) => Promise<any>, backlogDir: string) => Promise<void>} [prepare]
  */
 async function changed(change, prepare) {
   const seeded = await seedBacklog('roost');
@@ -53,12 +54,22 @@ async function changed(change, prepare) {
   await ok(...story, '--title', 'Closed');
   await ok('force', CLOSED, '/status', 'done');
   await ok(...story, '--title', 'In the feature', '--parent', 'F-1');
-  if (prepare !== undefined) await prepare(ok);
-  const path = join(seeded.backlogDir, STORY);
+  if (prepare !== undefined) await prepare(ok, seeded.backlogDir);
+  editDefinition(seeded.backlogDir, change);
+  return { ...seeded, bl, ok };
+}
+
+/**
+ * Change the story definition of the backlog at `backlogDir` with `change`, which takes the parsed
+ * `story.yaml` and changes it in place, and write it back.
+ * @param {string} backlogDir
+ * @param {(definition: Record<string, any>) => void} change
+ */
+function editDefinition(backlogDir, change) {
+  const path = join(backlogDir, STORY);
   const definition = parseYaml(readFileSync(path, 'utf8'));
   change(definition);
   writeFileSync(path, stringifyYaml(definition));
-  return { ...seeded, bl, ok };
 }
 
 /**
@@ -304,4 +315,112 @@ test('for a story whose status the definition no longer gives, bl-validate repor
   assert.notEqual(append.status, 0);
   assert.match(append.stderr, /state\.json: status at \/status/);
   await backlog.ok('force', OPEN, '/status', 'draft');
+});
+
+/**
+ * The status that a dependency entry of the open and of the closed old story has as its key. The
+ * seed's flows name each status of the seed, so the cases add this one to the story definition
+ * before they write the entries.
+ */
+const GATED = 'parked';
+
+/**
+ * The graph entries of the old stories for the cases of the graph rules: the closed story is in
+ * C-1 and in F-1, and the open S-1 and the closed story each have a dependency entry under `GATED`,
+ * an open status of the story definition.
+ * @param {(...argv: string[]) => Promise<any>} ok
+ * @param {string} backlogDir
+ */
+async function inGraphs(ok, backlogDir) {
+  await ok('attach', CLOSED, 'C-1');
+  await ok('attach', CLOSED, 'F-1');
+  editDefinition(backlogDir, (d) => d.statuses.open.push(GATED));
+  for (const id of [OPEN, CLOSED]) await ok('depend', id, GATED, IN_FEATURE, 'status == "done"');
+}
+
+/** The parent slot `name` of a parsed item definition. */
+const slot = (/** @type {Record<string, any>} */ definition, /** @type {string} */ name) =>
+  definition.parents.find((/** @type {{ name: string }} */ s) => s.name === name);
+
+/** The changes to the story's parent slots and statuses, each with the open story that it affects and its rule. */
+const GRAPH_CHANGES = [
+  {
+    what: 'a renamed slot',
+    affected: OPEN,
+    rule: 'slot',
+    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'component').name = 'part'),
+  },
+  {
+    what: 'a raised slot min',
+    affected: OPEN,
+    rule: 'slot-count',
+    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'unit').min = 1),
+  },
+  {
+    what: 'a narrowed slot types',
+    affected: IN_FEATURE,
+    rule: 'parent-type',
+    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'unit').types = ['batch']),
+  },
+  {
+    what: 'a removed status that a dependency entry has as its key',
+    affected: OPEN,
+    rule: 'status',
+    change: (/** @type {Record<string, any>} */ d) => {
+      d.statuses.open = d.statuses.open.filter((/** @type {string} */ s) => s !== GATED);
+    },
+  },
+];
+
+for (const { what, affected, rule, change } of GRAPH_CHANGES) {
+  test(`after ${what}, bl-validate reports the affected open story (${rule}) and not the closed one, and writes to the open story pass`, async () => {
+    const backlog = await changed(change, inGraphs);
+    const { status, records } = await validate(backlog);
+    assert.equal(status, 1);
+    assert.deepEqual([...new Set(records.map(({ where, rule }) => `${where} ${rule}`))], [`${affected} ${rule}`]);
+    await backlog.ok('item', 'append', affected, 'Summary', 'More.');
+    await backlog.ok('force', affected, '/status', 'refined');
+  });
+}
+
+test('after a raised slot min, bl new story with no parent in that slot is refused', async () => {
+  const backlog = await changed(GRAPH_CHANGES[1].change);
+  const r = await backlog.bl('new', 'story', '--points', '1', '--title', 'New');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /slot-count/);
+  await backlog.ok('new', 'story', '--points', '1', '--title', 'New', '--parent', 'F-1');
+});
+
+test('after a renamed slot, bl detach and bl attach move the entry of an open story to the new slot name, and bl-validate then reports none, though the closed story keeps the old name', async () => {
+  const backlog = await changed(GRAPH_CHANGES[0].change, inGraphs);
+  assert.equal((await validate(backlog)).status, 1);
+  await backlog.ok('detach', OPEN, 'C-1');
+  await backlog.ok('attach', OPEN, 'C-1');
+  const containment = JSON.parse(readFileSync(join(backlog.backlogDir, 'graphs/containment.json'), 'utf8'));
+  assert.deepEqual(containment[OPEN], { part: 'C-1' });
+  assert.deepEqual(containment[CLOSED], { component: 'C-1', unit: 'F-1' });
+  assert.deepEqual(await validate(backlog), { status: 0, records: [], stderr: '' });
+});
+
+test('the rules that are not definition rules apply to the entry of a closed story: closed-parent refuses a write, and bl-validate reports no-item and cycle', async () => {
+  const backlog = await changed(GRAPH_CHANGES[0].change, inGraphs);
+  await backlog.ok('new', 'component', '--title', 'A closed component');
+  await backlog.ok('force', 'C-2', '/status', 'closed');
+  const attach = await backlog.bl('attach', CLOSED, 'C-2');
+  assert.notEqual(attach.status, 0);
+  assert.match(attach.stderr, /closed-parent/);
+  assert.doesNotMatch(attach.stderr, /\bslot\b/);
+  const path = join(backlog.backlogDir, 'graphs/containment.json');
+  const containment = JSON.parse(readFileSync(path, 'utf8'));
+  containment[CLOSED].gone = 'S-9';
+  containment['C-1'] = { within: CLOSED };
+  writeFileSync(path, JSON.stringify(containment));
+  const { records } = await validate(backlog, [CLOSED]);
+  const rules = records.filter(({ where }) => where === CLOSED).map(({ rule }) => rule);
+  assert.ok(rules.includes('no-item'), JSON.stringify(records));
+  assert.ok(
+    records.some(({ rule, message }) => rule === 'cycle' && message.includes(CLOSED)),
+    JSON.stringify(records),
+  );
+  assert.ok(!rules.includes('slot'), JSON.stringify(records));
 });
