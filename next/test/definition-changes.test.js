@@ -481,12 +481,17 @@ test('after a removed status that a dependency entry of an open story has as its
 
 // ---- the check before work: a flow start, bl resume, bl rank and bl depend ----
 
-test('after a new required section, bl refine and bl run on an open old story exit non-zero with its faults, start no session and make no commit', async () => {
+test('after a new required section, bl refine and bl run on an open old story exit non-zero with its faults, start no session and make no commit; once bl item set fixes it, bl run goes on to the entry checks', async () => {
   const backlog = await changed(DEFINITION_CHANGES[0].change);
   for (const entry of ['refine', 'run']) {
     const r = await refusedWithFaults(backlog, OPEN, [entry, OPEN]);
     assert.ok(r.stderr.includes(flowRefused(OPEN)), r.stderr);
   }
+  await backlog.ok('item', 'set', OPEN, 'Risk', 'Low.');
+  const run = await backlog.bl('run', OPEN);
+  assert.notEqual(run.status, 0);
+  assert.ok(!run.stderr.includes(flowRefused(OPEN)), run.stderr);
+  assert.match(run.stderr, /the status is draft; it starts only from refined/);
 });
 
 test('after a new required section, bl refine of a correct feature exits non-zero and names the open story under it that differs', async () => {
