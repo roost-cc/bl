@@ -44,6 +44,7 @@ import {
   descendantsIn,
   graphFaults,
   graphFileText,
+  graphOfEngine,
   graphs,
   parseGraph,
   checkGraphText,
@@ -344,7 +345,7 @@ export function workFindings(ctx, ids, below) {
   const list = listing(ctx);
   const pass = graphPass(ctx, list);
   if (!below) return itemFindings(ctx, ids, list, pass);
-  const file = graphs(ctx).find((graph) => graph.engine === 'containment')?.path;
+  const file = graphOfEngine(ctx, 'containment')?.path;
   const value = file === undefined ? undefined : pass.values.get(file);
   const open = value === undefined ? [] : ids.flatMap((id) => descendantsIn(value, id)).filter(openOnDisk(ctx, list));
   return itemFindings(ctx, [...ids, ...open], list, pass);
