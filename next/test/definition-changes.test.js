@@ -4,9 +4,13 @@
  * then runs the real programs on the stories that were written before the change.
  *
  * The rules: a read never fails because an item differs from its type's definition, open or
- * closed. A read gives what the item's files hold. A closed item gets no finding of a definition
- * rule, the rules that compare an item with the configuration. An open item that differs keeps
- * working: a write is refused only for a fault that it adds, and `bl-validate` reports each one.
+ * closed. A read gives what the item's files hold. An item that stays closed gets no finding of a
+ * definition rule, the rules that compare an item with the configuration. `bl-validate` reports
+ * each one of an open item. An edit command (`bl item set` and the other section writes,
+ * `bl sync --commit`) on an open item that differs is refused only for a fault that it adds, and
+ * so is a write that changes only a graph file (`bl attach`, `bl detach`). Every other write that
+ * changes a file of an open item that differs is refused, and so is a write that closes or reopens
+ * an item that differs.
  */
 
 import { test } from 'node:test';
@@ -85,6 +89,26 @@ async function validate(backlog, argv = []) {
     .filter((line) => line !== '')
     .map((line) => JSON.parse(line));
   return { status: r.status, records, stderr: r.stderr };
+}
+
+/**
+ * Assert that `bl <argv>` exits non-zero, names each fault that `bl-validate <id>` gives, and
+ * changes no backlog file and makes no commit.
+ * @param {Awaited<ReturnType<typeof changed>>} backlog
+ * @param {string} id
+ * @param {string[]} argv
+ */
+async function refusedWithFaults(backlog, id, argv) {
+  const { records } = await validate(backlog, [id]);
+  assert.notDeepEqual(records, [], `${id} has a fault`);
+  const state = () => [git(backlog.backlogDir, 'rev-parse', 'HEAD'), git(backlog.backlogDir, 'status', '--porcelain')];
+  const before = state();
+  const r = await backlog.bl(...argv);
+  assert.notEqual(r.status, 0, `bl ${argv.join(' ')}`);
+  for (const { where, message } of records) {
+    assert.ok(r.stderr.includes(`${where} ${message}`), `bl ${argv.join(' ')} names ${where} ${message}: ${r.stderr}`);
+  }
+  assert.deepEqual(state(), before);
 }
 
 /** The ids that the records of `bl-validate` name, each once, sorted. */
@@ -193,22 +217,77 @@ const DEFINITION_CHANGES = [
 ];
 
 for (const { what, change } of DEFINITION_CHANGES) {
-  test(`after ${what}, bl-validate reports each open old story and not the closed one, and writes to the old stories pass`, async () => {
+  test(`after ${what}, bl-validate reports each open old story and not the closed one, bl item append passes on both, and bl force on the open one is refused`, async () => {
     const backlog = await changed(change);
     const { status, records } = await validate(backlog);
     assert.equal(status, 1);
     assert.deepEqual(named(records), [OPEN, IN_FEATURE]);
     for (const id of [OPEN, CLOSED]) await backlog.ok('item', 'append', id, 'Summary', 'More.');
-    await backlog.ok('force', OPEN, '/status', 'refined');
+    await refusedWithFaults(backlog, OPEN, ['force', OPEN, '/status', 'refined']);
   });
 }
 
-test('after a new required section, bl item set gives an open old story the section, and bl-validate then reports it no more', async () => {
-  const backlog = await changed(DEFINITION_CHANGES[0].change);
+test('after two new required sections, bl item set gives an open old story each section in turn, and bl-validate then reports it no more', async () => {
+  const backlog = await changed((d) =>
+    d.sections.push({ name: 'Risk', required: true }, { name: 'Cost', required: true }),
+  );
   assert.equal((await validate(backlog, [OPEN])).status, 1);
   await backlog.ok('item', 'set', OPEN, 'Risk', 'Low.');
+  await backlog.ok('item', 'set', OPEN, 'Cost', 'One day.');
   assert.deepEqual(await validate(backlog, [OPEN]), { status: 0, records: [], stderr: '' });
 });
+
+/**
+ * The definition changes that bl force refuses on an open old story until it is fixed, each with the
+ * fix: the edit commands that remove the fault.
+ */
+const FIXES = [
+  {
+    what: 'a new required section',
+    change: DEFINITION_CHANGES[0].change,
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await backlog.ok('item', 'set', OPEN, 'Risk', 'Low.');
+    },
+  },
+  {
+    what: 'a renamed section',
+    change: DEFINITION_CHANGES[1].change,
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      const path = documentOf(backlog.backlogDir, OPEN);
+      writeFileSync(path, readFileSync(path, 'utf8').replace('## Notes', '## Remarks'));
+      await backlog.ok('sync', '--commit', '-m', 'docs: rename', '--item', OPEN);
+    },
+  },
+  {
+    what: 'a new required attribute',
+    change: ATTRIBUTE_CHANGES[0].change,
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      const path = join(dirname(documentOf(backlog.backlogDir, OPEN)), 'attributes.json');
+      writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), risk: 'low' }));
+      await backlog.ok('sync', '--commit', '-m', 'docs: risk', '--item', OPEN);
+    },
+  },
+  {
+    what: 'a renamed slot',
+    // GRAPH_CHANGES is defined further down the file, so it is read when the test runs.
+    change: (/** @type {Record<string, any>} */ d) => GRAPH_CHANGES[0].change(d),
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await backlog.ok('detach', OPEN, 'C-1');
+      await backlog.ok('attach', OPEN, 'C-1');
+    },
+  },
+];
+
+for (const { what, change, fix } of FIXES) {
+  test(`after ${what}, bl force on an open old story is refused with each fault until the edit commands fix it`, async () => {
+    const backlog = await changed(change);
+    await backlog.ok('item', 'append', OPEN, 'Summary', 'More.');
+    await refusedWithFaults(backlog, OPEN, ['force', OPEN, '/status', 'refined']);
+    await fix(backlog);
+    assert.deepEqual(await validate(backlog, [OPEN]), { status: 0, records: [], stderr: '' });
+    await backlog.ok('force', OPEN, '/status', 'refined');
+  });
+}
 
 /** The path of the document of the old story `id` in the backlog. */
 const documentOf = (/** @type {string} */ backlogDir, /** @type {string} */ id) => {
@@ -216,7 +295,7 @@ const documentOf = (/** @type {string} */ backlogDir, /** @type {string} */ id) 
   return join(backlogDir, 'stories', /** @type {string} */ (dir), 'index.md');
 };
 
-test('after a removed section, bl sync --commit refuses a direct edit that adds a second unknown section, names only that one, refuses a second copy of the old unknown section, and commits an edit that adds no fault', async () => {
+test('after a removed section, bl sync --commit refuses a direct edit that adds a second unknown section, names only that one, refuses a second copy of the old unknown section, and commits an edit that adds no fault and one that removes the old section', async () => {
   const backlog = await changed(DEFINITION_CHANGES[2].change);
   const path = documentOf(backlog.backlogDir, OPEN);
   const text = readFileSync(path, 'utf8');
@@ -234,25 +313,25 @@ test('after a removed section, bl sync --commit refuses a direct edit that adds 
   writeFileSync(path, text.replace(/## Summary\n\n[^\n]*\n/, '## Summary\n\nEdited by hand.\n'));
   await backlog.ok(...commit);
   assert.equal(git(backlog.backlogDir, 'status', '--porcelain', '--', path), '');
-});
-
-test('after a renamed section, bl force reopens a closed old story that differs, and bl-validate then reports it', async () => {
-  const backlog = await changed(DEFINITION_CHANGES[1].change);
-  assert.deepEqual((await validate(backlog, [CLOSED])).records, []);
-  await backlog.ok('force', CLOSED, '/status', 'draft');
-  const { status, records } = await validate(backlog, [CLOSED]);
-  assert.equal(status, 1);
-  assert.deepEqual(
-    records.map(({ where, rule }) => [where, rule]),
-    [[CLOSED, 'unknown-section']],
-  );
-});
-
-test('a write that closes an open old story that differs passes, and bl-validate then reports it no more', async () => {
-  const backlog = await changed(DEFINITION_CHANGES[1].change);
-  assert.equal((await validate(backlog, [OPEN])).status, 1);
-  await backlog.ok('force', OPEN, '/status', 'done');
+  const edited = readFileSync(path, 'utf8');
+  writeFileSync(path, edited.replace(/## Justification\n[\s\S]*?(?=## )/, ''));
+  await backlog.ok(...commit);
+  assert.equal(git(backlog.backlogDir, 'status', '--porcelain', '--', path), '');
   assert.deepEqual(await validate(backlog, [OPEN]), { status: 0, records: [], stderr: '' });
+});
+
+test('after a renamed section, bl force refuses to close an open old story that differs and to reopen a closed one; a direct edit and bl sync --commit fix the closed one, and it then reopens', async () => {
+  const backlog = await changed(DEFINITION_CHANGES[1].change);
+  await refusedWithFaults(backlog, OPEN, ['force', OPEN, '/status', 'done']);
+  assert.deepEqual((await validate(backlog, [CLOSED])).records, []);
+  const reopen = await backlog.bl('force', CLOSED, '/status', 'draft');
+  assert.notEqual(reopen.status, 0);
+  assert.match(reopen.stderr, /S-2 index\.md: unknown-section \(Notes\)/);
+  const path = documentOf(backlog.backlogDir, CLOSED);
+  writeFileSync(path, readFileSync(path, 'utf8').replace('## Notes', '## Remarks'));
+  await backlog.ok('sync', '--commit', '-m', 'docs: rename', '--item', CLOSED);
+  await backlog.ok('force', CLOSED, '/status', 'draft');
+  assert.deepEqual(await validate(backlog, [CLOSED]), { status: 0, records: [], stderr: '' });
 });
 
 test('a closed story whose repos name a repo that backlog.yaml lacks, and a closed task whose task list breaks its shape, get no record; open, they get one', async () => {
@@ -300,21 +379,23 @@ test('a missing log.jsonl and a state.json that fails its schema refuse a write 
   }
 });
 
-test('for a story whose status the definition no longer gives, bl-validate reports status, bl item append is refused, and bl force to a status of the type passes', async () => {
+test('for a story whose status the definition no longer gives and that lacks a required section, bl item append and bl force of another path are refused, bl force to a status of the type passes, and bl item set then gives the section', async () => {
   // The seed's flows and properties name each of its statuses, so the case writes a status that the
   // definition no longer gives into the story's state.json, as a removal would leave it.
-  const backlog = await changed(() => {});
+  const backlog = await changed(DEFINITION_CHANGES[0].change);
   const state = join(dirname(documentOf(backlog.backlogDir, OPEN)), 'state.json');
   writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), status: 'parked' }));
   const { records } = await validate(backlog, [OPEN]);
-  assert.ok(
-    records.some(({ rule }) => rule === 'status'),
-    JSON.stringify(records),
-  );
+  assert.deepEqual([...new Set(records.map(({ rule }) => rule))].sort(), ['missing-section', 'status']);
   const append = await backlog.bl('item', 'append', OPEN, 'Summary', 'More.');
   assert.notEqual(append.status, 0);
   assert.match(append.stderr, /state\.json: status at \/status/);
+  const run = await backlog.bl('force', OPEN, '/run', 'idle');
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /state\.json: status at \/status/);
   await backlog.ok('force', OPEN, '/status', 'draft');
+  await backlog.ok('item', 'set', OPEN, 'Risk', 'Low.');
+  assert.deepEqual(await validate(backlog, [OPEN]), { status: 0, records: [], stderr: '' });
 });
 
 /**
@@ -373,13 +454,13 @@ const GRAPH_CHANGES = [
 ];
 
 for (const { what, affected, rule, change } of GRAPH_CHANGES) {
-  test(`after ${what}, bl-validate reports the affected open story (${rule}) and not the closed one, and writes to the open story pass`, async () => {
+  test(`after ${what}, bl-validate reports the affected open story (${rule}) and not the closed one, bl item append on it passes, and bl force on it is refused`, async () => {
     const backlog = await changed(change, inGraphs);
     const { status, records } = await validate(backlog);
     assert.equal(status, 1);
     assert.deepEqual([...new Set(records.map(({ where, rule }) => `${where} ${rule}`))], [`${affected} ${rule}`]);
     await backlog.ok('item', 'append', affected, 'Summary', 'More.');
-    await backlog.ok('force', affected, '/status', 'refined');
+    await refusedWithFaults(backlog, affected, ['force', affected, '/status', 'refined']);
   });
 }
 
@@ -391,15 +472,19 @@ test('after a raised slot min, bl new story with no parent in that slot is refus
   await backlog.ok('new', 'story', '--points', '1', '--title', 'New', '--parent', 'F-1');
 });
 
-test('after a renamed slot, bl detach and bl attach move the entry of an open story to the new slot name, and bl-validate then reports none, though the closed story keeps the old name', async () => {
-  const backlog = await changed(GRAPH_CHANGES[0].change, inGraphs);
+test('after a renamed slot and a new required section, bl detach and bl attach move the entry of an open story to the new slot name, though the story lacks the section; bl item set then gives it, and bl-validate reports none, though the closed story keeps the old name', async () => {
+  const backlog = await changed((d) => {
+    GRAPH_CHANGES[0].change(d);
+    DEFINITION_CHANGES[0].change(d);
+  }, inGraphs);
   assert.equal((await validate(backlog)).status, 1);
   await backlog.ok('detach', OPEN, 'C-1');
   await backlog.ok('attach', OPEN, 'C-1');
   const containment = JSON.parse(readFileSync(join(backlog.backlogDir, 'graphs/containment.json'), 'utf8'));
   assert.deepEqual(containment[OPEN], { part: 'C-1' });
   assert.deepEqual(containment[CLOSED], { component: 'C-1', unit: 'F-1' });
-  assert.deepEqual(await validate(backlog), { status: 0, records: [], stderr: '' });
+  await backlog.ok('item', 'set', OPEN, 'Risk', 'Low.');
+  assert.deepEqual(await validate(backlog, [OPEN]), { status: 0, records: [], stderr: '' });
 });
 
 test('the rules that are not definition rules apply to the entry of a closed story: closed-parent refuses a write, and bl-validate reports no-item and cycle', async () => {
