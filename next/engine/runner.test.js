@@ -17,7 +17,14 @@ import { WITH_RANK, createItems, definedSteps, engineBacklog, setGraph } from '.
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
-import { git, gitBefore, pushedToOrigin, tempRepo, withOrigin as originOf } from '../test/helpers/git.js';
+import {
+  commitFile as commitText,
+  git,
+  gitBefore,
+  pushedToOrigin,
+  tempRepo,
+  withOrigin as originOf,
+} from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
 import { recording } from '../test/helpers/recording.js';
 import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
@@ -2161,22 +2168,12 @@ test("invoke_on_a_closed_item_commits_no_reset: runFlow with resume on a closed 
 
 /**
  * Write `text` as the `attributes.json` of the item `id` by hand, and commit it, as a direct edit
- * and a commit do. `{ "bogus": true }` gives the item a fault: a key that its type does not declare.
- * @returns {string|null} the text that the file held before, or null for no file
+ * and a commit do.
  */
-function editAttributes(/** @type {any} */ ctx, /** @type {string} */ id, /** @type {string|null} */ text) {
-  const path = join(itemPath(ctx, id), 'attributes.json');
-  let before = null;
-  try {
-    before = readFileSync(path, 'utf8');
-  } catch {}
-  if (text === null) rmSync(path, { force: true });
-  else writeFileSync(path, text);
-  git(ctx.backlogDir, 'add', '-A');
-  git(ctx.backlogDir, 'commit', '-q', '-m', `chore: edit ${id} by hand`);
-  return before;
-}
+const commitAttributes = (/** @type {any} */ ctx, /** @type {string} */ id, /** @type {string} */ text) =>
+  commitText(ctx.backlogDir, `${itemDir(ctx, id).path}/attributes.json`, text, `chore: edit ${id} by hand`);
 
+/** An `attributes.json` that gives an item a fault: a key that its type does not declare. */
 const BOGUS = '{ "bogus": true }\n';
 
 test('an invocation on an item that has a fault, or whose open child has one, throws the faults before the flow-change reset and commits nothing; once fixed, it goes on to the reset and the entry checks', async (t) => {
@@ -2191,7 +2188,7 @@ test('an invocation on an item that has a fault, or whose open child has one, th
   const { catalogue, ran } = fakeSteps();
   const start = () => runFlow(ctx, { id, by: 'operator', entry: 'close', catalogue });
   for (const broken of [id, task]) {
-    const before = editAttributes(ctx, broken, BOGUS);
+    commitAttributes(ctx, broken, BOGUS);
     const base = head(ctx);
     await assert.rejects(
       start(),
@@ -2206,7 +2203,7 @@ test('an invocation on an item that has a fault, or whose open child has one, th
     assert.equal(head(ctx), base, broken);
     assert.deepEqual(stateOf(ctx, id), state, broken);
     assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null, broken);
-    editAttributes(ctx, broken, before);
+    commitAttributes(ctx, broken, '{}\n');
   }
   // Fixed: the reset commits, and the entry's status gate refuses, as the open task holds it.
   await assert.rejects(
@@ -2224,7 +2221,7 @@ test('a suspended process whose item gets a fault wakes, and its next invocation
   const run = suspending(t, ctx, { id, resume: true, catalogue });
   await until('the suspend', () => run.lines().some((line) => line.startsWith(`${id}: suspended`)));
   const events = eventsOf(ctx, id);
-  editAttributes(ctx, id, BOGUS);
+  commitAttributes(ctx, id, BOGUS);
   const base = head(ctx);
   await assert.rejects(
     run.pending,

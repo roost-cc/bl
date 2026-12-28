@@ -12,10 +12,18 @@
  * The store write's graph checks run on the result: an id that names no item,
  * a node type that the graph does not take, a status that the item's type does
  * not have, a cycle, and an expression that does not compile as `bool`.
+ *
+ * Before it adds an entry, under the backlog lock, the op refuses when the
+ * gated item has a fault that `bl-validate <id>` reports, or the other item
+ * does and its status is not in its type's `closed` list (`refuseWork`): the
+ * gate reads only the status of a closed item. `--remove` makes no such check,
+ * so it can take out an entry that a change to the definition made wrong.
  */
 
 import { addDependency, removeDependencies } from '../../store/graphs.js';
-import { existingItem } from '../../store/items.js';
+import { statusReader } from '../../store/item-json.js';
+import { backlogText, existingItem, isClosedStatus } from '../../store/items.js';
+import { refuseWork } from '../../store/validate.js';
 import { storeWrite } from '../../store/write.js';
 import { UsageError } from '../dispatch.js';
 
@@ -44,12 +52,21 @@ export const depend = {
     if (args.remove && expression !== null) throw new UsageError('--remove takes no expression');
     if (!args.remove && expression === null) throw new UsageError('an expression is required without --remove');
     const gated = existingItem(ctx, /** @type {string} */ (args.item)).id;
-    const other = existingItem(ctx, /** @type {string} */ (args.other)).id;
+    const otherItem = existingItem(ctx, /** @type {string} */ (args.other));
+    const other = otherItem.id;
     const status = /** @type {string} */ (args.status);
     const entry = (/** @type {string} */ expr) => ({ item_id: gated, status, item: other, expression: expr });
     if (expression !== null) {
       const message = `${gated}: depend on ${other} before ${status} (bl depend)`;
       return await storeWrite(ctx, { message }, (w) => {
+        // The gate reads only the status of a closed other item, so it may differ from its definition.
+        const otherStatus = statusReader(
+          () => otherItem,
+          (path) => backlogText(ctx, path),
+        )(other);
+        const otherClosed = isClosedStatus(ctx, otherItem.type, otherStatus);
+        const worked = otherClosed ? [gated] : [gated, other];
+        refuseWork(ctx, worked, `${gated}: bl depend adds no entry while ${worked.join(' or ')} has these faults:`);
         addDependency(ctx, w, gated, status, other, expression);
         return entry(expression);
       });

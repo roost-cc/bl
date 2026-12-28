@@ -20,7 +20,7 @@ import { createItems, definedSteps, engineBacklog } from '../../test/helpers/eng
 import { withEnv } from '../../test/helpers/env.js';
 import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
 import { TASK_SUPERSEDE, UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
-import { git } from '../../test/helpers/git.js';
+import { commitFile, git } from '../../test/helpers/git.js';
 import { underPty } from '../../test/helpers/pty.js';
 import { replayEnv, scriptOf } from '../../test/helpers/replay.js';
 import { recordingWake, suspending } from '../../test/helpers/suspending.js';
@@ -206,9 +206,7 @@ for (const [what, state] of /** @type {Array<[string, Record<string, unknown>]>}
     const ctx = backlog(catalogue);
     const id = await story(ctx, { status: 'in_progress', ...state });
     // A key that the story type does not declare, by a committed hand edit.
-    writeFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'attributes.json'), '{ "bogus": true }\n');
-    git(ctx.backlogDir, 'add', '-A');
-    git(ctx.backlogDir, 'commit', '-q', '-m', 'chore: a hand edit');
+    commitFile(ctx.backlogDir, `${itemDir(ctx, id).path}/attributes.json`, '{ "bogus": true }\n', 'chore: edit');
     const base = head(ctx);
     await refusedUnderLock(
       ctx,
