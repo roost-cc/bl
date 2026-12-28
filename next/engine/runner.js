@@ -134,6 +134,10 @@
  * throws a `StoreCheckError` that lists the faults, and writes nothing. A
  * fault wakes a suspended process (`open`), as a close does, and the new
  * invocation ends it with that error.
+ * These checks, and the store write of each commit of the runner, load the
+ * configuration again (`latest`), so a change of an item definition while the
+ * process runs or waits counts as a fault too: it ends a suspended process,
+ * and refuses the commit of a box that is running.
  * Without `wake`, `runFlow` returns at the first suspend. While it holds the
  * item lock, `runFlow` keeps a SIGUSR2 listener that does nothing, so the
  * signal of `bl resume` does not end a running step.
@@ -249,9 +253,22 @@ async function alertOrReport(id, name, send) {
 }
 
 /**
+ * `ctx` with the configuration loaded again (`reload`). A flow process loads it once at its start,
+ * and it may run or wait for days, as may a session at a wait box. So the checks of the item and
+ * the store write of each flow commit judge the item by the item definitions that the backlog
+ * holds now: a definition change that gives the item a fault ends the process, and refuses a box's
+ * commit.
+ * @template {import('../store/items.js').StoreContext} C
+ * @param {C} ctx
+ * @returns {C}
+ */
+const latest = (ctx) => ({ ...ctx, config: ctx.config.reload() });
+
+/**
  * One store write of an item of the type `type` with the message `message`
  * and the trailers of the flow and, when given, of the box; the store write
- * adds `Bl-Item`. The runner,
+ * adds `Bl-Item`, and checks the write by the configuration as it is now
+ * (`latest`). The runner,
  * `bl outcome` and the session at a wait box (`openSession`) commit through it.
  * @template T
  * @param {import('../store/items.js').StoreContext} ctx
@@ -263,7 +280,7 @@ async function alertOrReport(id, name, send) {
  */
 export async function flowWrite(ctx, type, message, box, fn) {
   return await storeWrite(
-    ctx,
+    latest(ctx),
     { message, trailers: [`${TRAILER.flow}: ${type}`, ...(box === null ? [] : [`${TRAILER.step}: ${box}`])] },
     fn,
   );
@@ -406,7 +423,7 @@ export async function runFlow(
           if (closedRefusal(ctx, item.id, item.type, stored.status) !== undefined) return true;
           try {
             // An item with a fault wakes the process too, and the new invocation ends it with the faults.
-            refuseFlow(ctx, item.id);
+            refuseFlow(latest(ctx), item.id);
             return !('held' in (await wayNow(ctx, item, stored, invocation)));
           } catch {
             // The error shows again in the invocation that the wake starts.
@@ -646,7 +663,7 @@ async function invoke(
   }
   // No flow starts or goes on while the item or an open item under it has a fault. The check comes
   // before the flow-change reset, so a refused invocation writes nothing.
-  refuseFlow(ctx, id);
+  refuseFlow(latest(ctx), id);
   const reset = checkAgainstFlow(ctx, type, /** @type {any} */ (readState(ctx, item)));
   if (reset !== null) {
     await flowCommit(`${id}: reset to the ${type} flow`, null, (w) => {

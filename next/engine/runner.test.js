@@ -2233,6 +2233,55 @@ test('a suspended process whose item gets a fault wakes, and its next invocation
   assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null);
 });
 
+/**
+ * Add the required section `Risk` to the story definition in `config/items/story.yaml`, and commit
+ * it: a change of the definition that gives every open story a fault, with no change of the item.
+ */
+function commitRiskSection(/** @type {any} */ ctx) {
+  const path = join(ctx.backlogDir, 'config/items/story.yaml');
+  const definition = parse(readFileSync(path, 'utf8'));
+  definition.sections.push({ name: 'Risk', required: true });
+  commitText(ctx.backlogDir, 'config/items/story.yaml', stringify(definition), 'chore: a required section');
+}
+
+test('a definition change gives the item a fault for a process that loaded the configuration before it: it ends a suspended process, and refuses the commit of a running box', async (t) => {
+  const missing = (/** @type {string} */ id) => `\n  ${id} index.md: missing-section (Risk)`;
+  // Suspended: the commit wakes the process, and the next invocation ends it with no commit.
+  {
+    const ctx = backlog();
+    const { id } = await storyWithTask(ctx);
+    const { catalogue } = fakeSteps();
+    const run = suspending(t, ctx, { id, resume: true, catalogue });
+    await until('the suspend', () => run.lines().some((line) => line.startsWith(`${id}: suspended`)));
+    const events = eventsOf(ctx, id);
+    commitRiskSection(ctx);
+    const base = head(ctx);
+    const timeout = new Promise((done) => setTimeout(() => done('still suspended'), 3000).unref());
+    const result = await Promise.race([run.pending.catch((/** @type {any} */ error) => error), timeout]);
+    t.mock.restoreAll();
+    assert.ok(result instanceof StoreCheckError && result.message.includes(missing(id)), String(result));
+    assert.equal(head(ctx), base);
+    assert.deepEqual(eventsOf(ctx, id), events);
+    assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null);
+  }
+  // Running: the change comes while the step of close runs, so the box's commit, which would close
+  // the item, is refused, and the run crashes with the item active at the box.
+  {
+    const ctx = backlog();
+    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
+    const { catalogue } = fakeSteps({
+      close: () => {
+        commitRiskSection(ctx);
+        return 'success';
+      },
+    });
+    const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+    assert.ok(crash instanceof FlowCrash, String(crash));
+    assert.ok(crash.cause instanceof StoreCheckError && crash.cause.message.includes(missing(id)), String(crash));
+    assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'active: close', host: hostname() });
+  }
+});
+
 test('runFlow_observes_change_before_watcher_start', async (t) => {
   /** Commit the working tree at once, before the wake's watchers start. */
   const commitNow = (/** @type {any} */ ctx) => {

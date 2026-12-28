@@ -8,7 +8,7 @@
  * and parses the partials, and reads the prompts and compiles the outcome
  * schemas of the shop. It then throws `ConfigurationFaults` with every fault,
  * or returns the frozen configuration. Nothing reads a configuration file
- * after it returns.
+ * after it returns, except its `reload`, which makes the whole load again.
  */
 
 import { readFileSync, readdirSync, statSync } from 'fs';
@@ -52,6 +52,8 @@ const NO_CEL_INPUTS = Object.freeze({ predicates: Object.freeze({}) });
  * @property {(name: string) => OutcomeSchema|undefined} schema  the outcome
  *   schema `config/schemas/<name>`, `undefined` for a name it does not hold
  * @property {import('./cel.js').CelInputs} celInputs  the inputs of `bindCel`
+ * @property {() => Configuration} reload  the same load again, of the files as they are now: a
+ *   process that runs or waits long checks its item by the item definitions of today
  */
 
 /**
@@ -439,5 +441,6 @@ export function loadConfiguration({ backlogDir, operatorDir, kinds }) {
     prompt: (name) => prompts.get(name),
     schema: (name) => schemas.get(name),
     celInputs,
+    reload: () => loadConfiguration({ backlogDir, operatorDir, kinds }),
   });
 }
