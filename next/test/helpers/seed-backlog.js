@@ -69,8 +69,9 @@ export const FORGE_CHANGE = Object.freeze({ number: 3, url: 'https://forge/3' })
  * The fake forge: the four commands of `repo.change`. `change.open`
  * writes `FORGE_CHANGE` to `<dir>/change.json`, and `change.find` lists what that file holds, or
  * no change before it exists.
+ * Its `change.body_limit` is the seeds' 32768 characters.
  * @param {string} dir
- * @returns {Record<string, string>}
+ * @returns {Record<string, string|number>}
  */
 export function fakeForge(dir) {
   const file = join(dir, 'change.json');
@@ -79,6 +80,7 @@ export function fakeForge(dir) {
     'change.find': `cat ${file} 2>/dev/null || echo []`,
     'change.describe': 'true',
     'change.close': 'true',
+    'change.body_limit': 32768,
   };
 }
 

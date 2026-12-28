@@ -13,6 +13,19 @@ parents: # the containment graph
     types: [feature, story, batch]
     min: 0
     max: 1
+  - name: component
+    types: [component]
+    min: 0
+    max: 1
+  # A task with no parent in `unit` names its epic or its theme itself.
+  - name: epic
+    types: [epic]
+    min: 0
+    max: 1
+  - name: theme
+    types: [theme]
+    min: 0
+    max: 1
 attributes:
   - name: owner
     schema: { enum: [operator, bl] }

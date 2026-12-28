@@ -1,4 +1,5 @@
 # A component: a code boundary that stories name through their `component` slot. It has no flow.
+# A task names its component through its own `component` slot.
 type: component
 dir: components
 initial: open

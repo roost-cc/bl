@@ -43,6 +43,24 @@ import USAGE_ENTRY_SCHEMA from './schemas/usage-entry.schema.json' with { type: 
 export const CHANGE = 'change.md';
 
 /**
+ * The backlog-relative path of the change document of the work unit `unit`,
+ * whose item is already found.
+ * @param {Item} unit
+ * @returns {string}
+ */
+const changeFile = (unit) => `${unit.path}/${CHANGE}`;
+
+/**
+ * The backlog-relative path of the change document of the work unit `unit`.
+ * It reads no `commit`, so a step's context, whose `commit` is a function, is one too.
+ * @param {Omit<StoreContext, 'commit'>} ctx
+ * @param {string} unit
+ * @returns {string}
+ * @throws {Error} when the unit has no item directory
+ */
+export const changePath = (ctx, unit) => changeFile(existingItem(ctx, unit));
+
+/**
  * `value`, or an error that names the item file `path` when it is `null`
  * (not there): every item directory holds it.
  * @template T
@@ -114,7 +132,7 @@ export function recordReader(ctx) {
     if (dir === null) return { unit, change: '', findings: [] };
     return {
       unit,
-      change: backlogText(ctx, `${dir.path}/${CHANGE}`) ?? '',
+      change: backlogText(ctx, changeFile(dir)) ?? '',
       findings: readFindings(ctx, dir) ?? [],
     };
   };

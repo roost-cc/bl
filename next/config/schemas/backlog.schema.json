@@ -22,7 +22,7 @@
     },
     "public": {
       "type": "boolean",
-      "description": "A key of a repo entry, with no default, which its layer brings into the scope of that repo: whether the repo's code is written as public code. `true` does not say what the forge shows today: a repo that is meant to become public sets it before its visibility changes. `open_pr` reads it to choose the pull request body (the item's title in a public repo, the change document in a private one), and each repo of an agent prompt's `repos` carries it as `public`."
+      "description": "A key of a repo entry, with no default, which its layer brings into the scope of that repo: whether the repo's code is written as public code. `true` does not say what the forge shows today: a repo that is meant to become public sets it before its visibility changes. `open_pr` reads it to choose the pull request body (the item's title in a public repo, the change document in a private one, or a notice with its path when it is over `change.body_limit`), and each repo of an agent prompt's `repos` carries it as `public`."
     },
     "color_scheme": {
       "type": "string",
@@ -178,12 +178,17 @@
           "description": "The `repo.change` group, defined as a whole, or `none` for a shop with no forge. A union type, not `oneOf`, so a bad group gives one fault: `pattern` applies only to a string, and the other keywords only to an object.",
           "pattern": "^none$",
           "additionalProperties": false,
-          "required": ["change.open", "change.find", "change.describe", "change.close"],
+          "required": ["change.open", "change.find", "change.describe", "change.close", "change.body_limit"],
           "properties": {
             "change.open": { "type": "string" },
             "change.find": { "type": "string" },
             "change.describe": { "type": "string" },
-            "change.close": { "type": "string" }
+            "change.close": { "type": "string" },
+            "change.body_limit": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The most characters (Unicode code points) of the `{{body}}` of a change, with no default. Set it to at most what the forge takes: GitHub refuses a body over 65536 characters. When a private repo's change document is longer, `open_pr` passes a notice with the document's path in the backlog in its place."
+            }
           }
         }
       },
