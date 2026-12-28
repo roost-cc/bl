@@ -24,10 +24,14 @@
  *   - `backlogFindings(ctx)`: every item's checks, then `graphFindings`.
  *   - `workFindings(ctx, ids, below)`: the check before work on an item. It
  *     gives `itemFindings` of the named items and, when `below` is set, of each
- *     open item below them in the containment graph (`descendantsOf`), at any
- *     depth. An item below them is open unless its status is in its type's
- *     `closed` list. A finding of any rule counts, not only of a definition rule:
- *     no work starts on an item that `bl-validate <id>` reports.
+ *     open item below them in the containment graph (`descendantsIn`), at any
+ *     depth. It depends only on those items and their graph entries: a fault
+ *     elsewhere in the containment graph, a cycle included, is no error.
+ *     A finding of any rule counts, not only of a definition rule: no work
+ *     starts on an item that `bl-validate <id>` reports.
+ *   - `openOnDisk(ctx)`: whether an item is in the backlog and its status on
+ *     disk is not in its type's `closed` list, as `workFindings` and
+ *     `bl depend` decide which items they check.
  *   - `refuseWork(ctx, ids, lead, below)`: throws a `StoreCheckError` of
  *     `workFindings`, with the caller's lead line, when there is a finding. The
  *     flow runner, `bl resume`, `bl rank` and `bl depend` call it before they
@@ -37,11 +41,10 @@
 import { MARKER as BACKLOG_YAML } from '../config/files.js';
 import {
   checkGraphs,
-  descendantsOf,
+  descendantsIn,
   graphFaults,
   graphFileText,
   graphs,
-  graphValues,
   parseGraph,
   checkGraphText,
 } from './graphs.js';
@@ -284,15 +287,15 @@ function ofEdges(ctx, ids, values) {
  * @param {StoreContext} ctx
  * @param {string[]} ids  item ids in any form `parseId` reads
  * @param {Listing} [list]  the backlog's items (`listing`), when the caller has listed them
+ * @param {ReturnType<typeof graphPass>} [pass]  the whole graph pass (`graphPass`), when the caller has made it
  * @returns {Finding[]}
  */
-export function itemFindings(ctx, ids, list = listing(ctx)) {
+export function itemFindings(ctx, ids, list = listing(ctx), pass = graphPass(ctx, list)) {
   const found = [...new Set(ids)].map((text) => named(ctx, list, text));
   const namedIds = new Set(found.flatMap((result) => ('item' in result ? [result.item.id] : [])));
   const missing = found.flatMap((result) => ('finding' in result ? [result.finding] : []));
   // A type's `dir` that cannot be listed is why an id of that type names no item.
   const missingDirs = new Set(missing.map((finding) => finding.file));
-  const pass = graphPass(ctx, list);
   return [
     ...missing,
     ...list.findings.filter((finding) =>
@@ -308,11 +311,30 @@ export function itemFindings(ctx, ids, list = listing(ctx)) {
 }
 
 /**
+ * Whether an item is open for a check before work on it: it is in the backlog
+ * and its status on disk is not in its type's `closed` list. An item whose
+ * status cannot be read is open, so the check reports its file.
+ * @param {StoreContext} ctx
+ * @param {Listing} [list]  the backlog's items (`listing`), when the caller has listed them
+ * @returns {(id: string) => boolean}
+ */
+export function openOnDisk(ctx, list = listing(ctx)) {
+  const statusOf = statusOnDisk(ctx, list);
+  return (id) => {
+    const item = list.byId.get(id);
+    return item !== undefined && !isClosedStatus(ctx, item.type, statusOf(id));
+  };
+}
+
+/**
  * The findings that refuse work on the items `ids`: `itemFindings` of them
  * and, with `below`, of each open item below them in the containment graph
- * (`descendantsOf`). An item below them whose status is in its type's `closed`
- * list is left out; one that names no item is open, so it gets its `no-item`
- * finding. A containment cycle below them throws (`descendantsOf`).
+ * (`descendantsIn`, `openOnDisk`). An item below them that is closed is left
+ * out, and so is one that names no item: the edge check of its parent, which
+ * the list holds, reports it. The walk reads the containment value of the
+ * whole graph pass, so a fault elsewhere in the graph is no error. A cycle
+ * below them is a `cycle` finding, and a containment file that cannot be read
+ * or fails its schema gives no item below them and its own finding.
  * @param {StoreContext} ctx
  * @param {string[]} ids  item ids in their printed form
  * @param {boolean} below  whether the open items below `ids` are checked too
@@ -320,16 +342,12 @@ export function itemFindings(ctx, ids, list = listing(ctx)) {
  */
 export function workFindings(ctx, ids, below) {
   const list = listing(ctx);
-  if (!below) return itemFindings(ctx, ids, list);
-  const values = graphValues(ctx);
-  const statusOf = statusOnDisk(ctx, list);
-  const open = ids
-    .flatMap((id) => descendantsOf(values, id))
-    .filter((id) => {
-      const item = list.byId.get(id);
-      return item === undefined || !isClosedStatus(ctx, item.type, statusOf(id));
-    });
-  return itemFindings(ctx, [...ids, ...open], list);
+  const pass = graphPass(ctx, list);
+  if (!below) return itemFindings(ctx, ids, list, pass);
+  const file = graphs(ctx).find((graph) => graph.engine === 'containment')?.path;
+  const value = file === undefined ? undefined : pass.values.get(file);
+  const open = value === undefined ? [] : ids.flatMap((id) => descendantsIn(value, id)).filter(openOnDisk(ctx, list));
+  return itemFindings(ctx, [...ids, ...open], list, pass);
 }
 
 /**

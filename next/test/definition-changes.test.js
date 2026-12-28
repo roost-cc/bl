@@ -514,6 +514,20 @@ test('a containment entry that names an item that does not exist refuses a flow 
   assert.ok(r.stderr.includes(flowRefused(OPEN)), r.stderr);
 });
 
+test('a containment cycle between two items that are not under the item does not refuse a flow start on it', async () => {
+  const backlog = await changed(() => {});
+  const path = join(backlog.backlogDir, 'graphs/containment.json');
+  const containment = JSON.parse(readFileSync(path, 'utf8'));
+  containment[CLOSED] = { unit: IN_FEATURE };
+  containment[IN_FEATURE] = { unit: CLOSED };
+  writeFileSync(path, JSON.stringify(containment));
+  git(backlog.backlogDir, 'commit', '-qam', 'chore: a hand edit');
+  assert.deepEqual((await validate(backlog, [OPEN])).records, []);
+  const run = await backlog.bl('run', OPEN);
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /the status is draft; it starts only from refined/);
+});
+
 test('after a new required section, bl rank of an open loose story that differs exits non-zero with its faults; bl rank of a correct unit beside it exits 0', async () => {
   const backlog = await changed(DEFINITION_CHANGES[0].change, async (ok) => {
     await ok('rank', OPEN, '--top');

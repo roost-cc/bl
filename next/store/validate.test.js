@@ -159,6 +159,39 @@ test('workFindings gives the faults of the named items and, when asked, of each 
   assert.doesNotThrow(() => refuseWork(ctx, ['F-1'], 'lead:'));
 });
 
+test('workFindings depends only on the named items, the open items below them and their graph entries: a fault elsewhere in the containment graph is no error', async () => {
+  const ctx = await backlog();
+  // A cycle between S-2 and S-3, which are not below F-1: bl-validate F-1 gives nothing for it.
+  edit(
+    ctx,
+    'graphs/containment.json',
+    JSON.stringify({ 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'S-3' }, 'S-3': { unit: 'S-2' } }),
+  );
+  assert.deepEqual(itemFindings(ctx, ['F-1']), []);
+  assert.deepEqual(workFindings(ctx, ['F-1'], true), []);
+  assert.doesNotThrow(() => refuseWork(ctx, ['F-1'], 'lead:', true));
+  // An entry of a second shape, and a file that is not JSON: each is the finding that
+  // bl-validate F-1 gives, and refuseWork throws it with the lead line.
+  for (const text of [JSON.stringify({ 'S-1': 'F-1' }), '{ not json']) {
+    edit(ctx, 'graphs/containment.json', text);
+    const expected = itemFindings(ctx, ['F-1']);
+    assert.equal(expected.length, 1);
+    assert.deepEqual(workFindings(ctx, ['F-1'], true), expected);
+    assert.throws(
+      () => refuseWork(ctx, ['F-1'], 'lead:', true),
+      (error) => error instanceof StoreCheckError && error.message.startsWith('lead:\n'),
+    );
+  }
+});
+
+test('workFindings gives the no-item finding of a child below the named item once, as bl-validate gives it', async () => {
+  const ctx = await backlog();
+  edit(ctx, 'graphs/containment.json', JSON.stringify({ 'S-1': { unit: 'F-1' }, 'S-9': { unit: 'F-1' } }));
+  const expected = [['S-9', 'graphs/containment.json', 'no-item']];
+  assert.deepEqual(brief(itemFindings(ctx, ['F-1'])), expected);
+  assert.deepEqual(brief(workFindings(ctx, ['F-1'], true)), expected);
+});
+
 test('itemFindings gives only the findings of the named items and of their graph entries', async () => {
   const ctx = await backlog();
   breakBacklog(ctx);

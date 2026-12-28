@@ -825,7 +825,19 @@ export function* depthFirst(start, next) {
  * @returns {string[]}
  */
 export function descendantsOf(graphs, id) {
-  const value = acyclic(graphs, 'containment');
+  return descendantsIn(acyclic(graphs, 'containment'), id);
+}
+
+/**
+ * The walk of `descendantsOf` over the containment value `value`, with no
+ * check for a cycle. Each id comes once, so the walk ends on a cycle too, and
+ * a cycle away from `id` does not change its result. A check of the items
+ * below `id` uses it, so a fault elsewhere in the graph does not stop it.
+ * @param {any} value  a containment value that passes the engine's schema
+ * @param {string} id  an id in its printed form
+ * @returns {string[]}
+ */
+export function descendantsIn(value, id) {
   /** @type {Map<string, string[]>} each parent → its children, in the order of the file's keys */
   const children = new Map();
   for (const child of Object.keys(value)) {
