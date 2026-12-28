@@ -72,14 +72,15 @@ export const force = {
     // A status that the type does not give stops every other write to the item. Setting a status
     // of the type is then the first fix, so it is an edit: refused only for a definition fault that
     // it adds, unless it sets a closed status, which is refused for every fault.
-    const unknownStatus = (/** @type {{ status: string }|null} */ state) =>
-      pointer === '/status' && !statusesOf(ctx, item.type).all.includes(state?.status ?? '');
-    const edit = unknownStatus(/** @type {{ status: string }|null} */ (readState(ctx, item)));
+    const unknownStatus = (/** @type {typeof ctx} */ at, /** @type {{ status: string }|null} */ state) =>
+      pointer === '/status' && !statusesOf(at, item.type).all.includes(state?.status ?? '');
+    const edit = unknownStatus(ctx, /** @type {{ status: string }|null} */ (readState(ctx, item)));
     // The read, the checks and the write are one store write, so a write queued before it is read.
-    return await storeWrite({ ...ctx, edit }, { message: `${item.id}: force ${pointer} (bl force)` }, (w) => {
+    return await storeWrite({ ...ctx, edit }, { message: `${item.id}: force ${pointer} (bl force)` }, (w, locked) => {
       const state = /** @type {{ status: string, run: string }} */ (readState(ctx, item));
-      if (unknownStatus(state) !== edit) {
-        throw new Error(`${item.id}: its status changed while bl force ran; run bl force again`);
+      // Under the lock, by the configuration that the files hold now.
+      if (unknownStatus(locked, state) !== edit) {
+        throw new Error(`${item.id}: its status or its type's statuses changed while bl force ran; run bl force again`);
       }
       const holder = itemHolder(ctx.backlogDir, item.id);
       const { kind, arg: box } = parseRun(state.run);

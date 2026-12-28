@@ -8,6 +8,10 @@
  * `ConfigurationFaults` for a configuration fault or a fault of the flow set,
  * or the error of the step that failed. Each caller prints the error in its
  * own way (`main` as `startProcess` says; `bl-complete` prints nothing).
+ * What it gives has `current`, which makes the whole start again, with every
+ * check, after a file that the start reads has changed (`renewer`): the store
+ * write and the flow runner use it, so they never judge an item by a
+ * definition that a newer start would refuse or that the backlog no longer holds.
  *
  * `startProcess` is the start of a program that does work: `bl-next` (`main`)
  * and `bl-child` (`childFlow`). It ends the program on SIGINT and SIGTERM
@@ -17,10 +21,12 @@
  * (`historyLineFaults`).
  */
 
+import { readdirSync, statSync } from 'fs';
+import { join } from 'path';
 import { withRecorder } from '../lib/command-history.js';
 import { exitOnSignal } from '../lib/signal-exit.js';
 import { attribute, ConfigurationFaults } from '../config/check.js';
-import { findBacklogRoot, operatorDir } from '../config/files.js';
+import { findBacklogRoot, MARKER, operatorDir } from '../config/files.js';
 import { KINDS } from '../config/kinds.js';
 import { loadConfiguration } from '../config/load.js';
 import {
@@ -49,6 +55,8 @@ import { OPS } from './ops/index.js';
  *   steps and the shop's
  * @property {Record<string, string[]>} taskLists  each type's task-list sections, which the store
  *   write checks (`taskListSections`)
+ * @property {() => Started|null} current  the start again from the files as they are now, or null
+ *   when they have not changed (`renewer`)
  */
 
 /**
@@ -60,8 +68,21 @@ import { OPS } from './ops/index.js';
  * @throws {ConfigurationFaults} on a fault of the configuration or of the flow set
  */
 export function start({ ops = OPS, steps = STEPS } = {}) {
-  const backlogDir = findBacklogRoot();
-  const config = loadConfiguration({ backlogDir, operatorDir: operatorDir(), kinds: KINDS });
+  return startAt(findBacklogRoot(), { ops, steps });
+}
+
+/**
+ * `start` in the backlog `backlogDir`, with the operator's configuration in `operator`.
+ * @param {string} backlogDir
+ * @param {{ ops?: Readonly<Record<string, import('./ops/index.js').Op>>,
+ *   steps?: Readonly<Record<string, import('../engine/flow-set.js').Step>>, operator?: string }} [options]
+ * @returns {Started}
+ * @throws {ConfigurationFaults} on a fault of the configuration or of the flow set
+ */
+export function startAt(backlogDir, { ops = OPS, steps = STEPS, operator = operatorDir() } = {}) {
+  // Before the load, so a file that changes during the load counts as changed.
+  const current = renewer(backlogDir, operator, () => startAt(backlogDir, { ops, steps, operator }));
+  const config = loadConfiguration({ backlogDir, operatorDir: operator, kinds: KINDS });
   // A fault of the graph configuration stops the start, not only the first graph read.
   const graphLayers = config.layers('backlog');
   const faults = [
@@ -94,7 +115,52 @@ export function start({ ops = OPS, steps = STEPS } = {}) {
     ...entryArgFaults(config, flowSet),
   ];
   if (boxFaults.length > 0) throw new ConfigurationFaults(boxFaults, backlogDir);
-  return { backlogDir, config, flowSet, catalogue, taskLists };
+  return { backlogDir, config, flowSet, catalogue, taskLists, current };
+}
+
+/**
+ * A stamp of the files that the start reads: the path, inode, size and change times of
+ * `backlog.yaml`, of each file and directory under the backlog's `config/` and under the
+ * operator's directory `operator`. A pull or an edit of one of them gives another stamp.
+ * @param {string} backlogDir
+ * @param {string} operator
+ * @returns {string}
+ */
+function configStamp(backlogDir, operator) {
+  /** @type {string[]} */
+  const parts = [];
+  const walk = (/** @type {string} */ path) => {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    if (stat === undefined) return;
+    parts.push(`${path} ${stat.ino} ${stat.size} ${stat.mtimeMs} ${stat.ctimeMs}`);
+    if (stat.isDirectory()) for (const name of readdirSync(path).sort()) walk(join(path, name));
+  };
+  for (const path of [join(backlogDir, MARKER), join(backlogDir, 'config'), operator]) walk(path);
+  return parts.join('\n');
+}
+
+/**
+ * The `current` of a start: what `start` gives from the files as they are now, made by `again`
+ * with every check of the start, or null when no file that the start reads has changed since the
+ * call to `renewer` (`configStamp`). A process that runs or waits long, such as a flow, calls it
+ * so that its checks and its store writes judge an item by the item definitions of today; a
+ * definition that the start refuses throws its `ConfigurationFaults`. It makes the start again
+ * once for each new stamp.
+ * @param {string} backlogDir
+ * @param {string} operator  the operator's configuration directory
+ * @param {() => Started} again
+ * @returns {() => Started|null}
+ */
+export function renewer(backlogDir, operator, again) {
+  const stamp = configStamp(backlogDir, operator);
+  /** @type {{ stamp: string, started: Started }|null} */
+  let renewed = null;
+  return () => {
+    const now = configStamp(backlogDir, operator);
+    if (now === stamp) return null;
+    if (renewed?.stamp !== now) renewed = { stamp: now, started: again() };
+    return renewed.started;
+  };
 }
 
 /**

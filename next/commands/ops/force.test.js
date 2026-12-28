@@ -222,7 +222,9 @@ test('bl-next force of /status refuses with no commit when a store write changes
   release();
   await other;
   const base = head(ctx);
-  await assert.rejects(forcing, { message: `${id}: its status changed while bl force ran; run bl force again` });
+  await assert.rejects(forcing, {
+    message: `${id}: its status or its type's statuses changed while bl force ran; run bl force again`,
+  });
   assert.equal(head(ctx), base);
   assert.deepEqual(stateOf(ctx, id), { status: 'draft', run: 'idle' });
   assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');

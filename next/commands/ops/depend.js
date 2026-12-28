@@ -57,10 +57,11 @@ export const depend = {
     const entry = (/** @type {string} */ expr) => ({ item_id: gated, status, item: other, expression: expr });
     if (expression !== null) {
       const message = `${gated}: depend on ${other} before ${status} (bl depend)`;
-      return await storeWrite(ctx, { message }, (w) => {
+      return await storeWrite(ctx, { message }, (w, locked) => {
         // The gate reads only the status of a closed other item, so it may differ from its definition.
-        const worked = openOnDisk(ctx)(other) ? [gated, other] : [gated];
-        refuseWork(ctx, worked, `${gated}: bl depend adds no entry while ${worked.join(' or ')} has these faults:`);
+        // The check reads the configuration that the files hold under the lock.
+        const worked = openOnDisk(locked)(other) ? [gated, other] : [gated];
+        refuseWork(locked, worked, `${gated}: bl depend adds no entry while ${worked.join(' or ')} has these faults:`);
         addDependency(ctx, w, gated, status, other, expression);
         return entry(expression);
       });

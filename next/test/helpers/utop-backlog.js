@@ -4,15 +4,17 @@
  * `resume.test.js`).
  */
 
-import { existsSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { parse, stringify } from 'yaml';
 import { agentEnv } from '../../adapters/launch.js';
+import { renewer, startAt } from '../../commands/start.js';
 import { fixtureText } from './config-fixture.js';
 import { definedSteps, engineBacklog } from './engine-backlog.js';
 import { fakeAgentPath } from './fake-agent.js';
 import { SESSION_STEPS, UTOP_STEPS } from './flow-fixture.js';
-import { git } from './git.js';
+import { commitFile, git } from './git.js';
 import { spawnToFiles } from './spawn-files.js';
 import { utopText } from './utop-pattern.js';
 
@@ -136,4 +138,37 @@ export function utopBacklog({ flows = {}, commands, catalogue = UTOP_STEPS, file
   });
   commitAgentFiles(ctx);
   return ctx;
+}
+
+/**
+ * A `utopBacklog` with the `current` of a program's start over the step catalogue `catalogue`: after a
+ * configuration file changes, `currentContext` makes the start again, with every check, as it does
+ * in `bl-next` and `bl-child`.
+ * @param {Readonly<Record<string, any>>} catalogue
+ */
+export function startedBacklog(catalogue) {
+  const ctx = utopBacklog();
+  const operator = ctx.dirs.operatorDir;
+  return {
+    ...ctx,
+    current: renewer(ctx.backlogDir, operator, () => startAt(ctx.backlogDir, { steps: catalogue, operator })),
+  };
+}
+
+/**
+ * Change the story definition in `config/items/story.yaml` of the backlog of `ctx` with `edit`, which
+ * changes the parsed file in place, and commit it, as a pull of another clone's change would leave it.
+ * @param {{ backlogDir: string }} ctx
+ * @param {(definition: any) => void} edit
+ */
+export function commitStoryDefinition(ctx, edit) {
+  const path = join(ctx.backlogDir, 'config/items/story.yaml');
+  const definition = parse(readFileSync(path, 'utf8'));
+  edit(definition);
+  commitFile(
+    ctx.backlogDir,
+    'config/items/story.yaml',
+    stringify(definition),
+    'chore: a change of the story definition',
+  );
 }

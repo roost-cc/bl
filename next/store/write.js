@@ -2,8 +2,12 @@
  * write.js — the store write, the one way to change backlog files.
  *
  * `storeWrite(ctx, { message, trailers }, fn)` takes the backlog lock and
- * calls `fn(w)`. The operations of `w` stage changes in memory, and a later
- * operation of the same write reads what an earlier one staged. Then the
+ * calls `fn(w, locked)`, where `locked` is `ctx` with the configuration that the
+ * files hold under the lock (`currentContext`): a definition that another
+ * process pulled while this one waited for the lock counts, in `fn`'s own
+ * checks and in the store write's. The operations of `w` stage changes in
+ * memory, and a later operation of the same write reads what an earlier one
+ * staged. Then the
  * store write checks every item whose files the staged changes touch. A
  * fault of a rule that compares an item with its definition never refuses a
  * write to an item that stays closed. It refuses every other write that
@@ -91,6 +95,7 @@ import {
 import { definitionFindings } from './definition-rules.js';
 import {
   backlogText,
+  currentContext,
   idOf,
   idPrefixes,
   isClosedStatus,
@@ -610,7 +615,9 @@ function putBack(ctx, written, made) {
 /**
  * Change backlog files in one store write, under the backlog lock:
  *
- * 1. call `fn(w)`, whose operations stage changes;
+ * 1. call `fn(w, locked)`, whose operations stage changes; `locked` is `ctx` with the
+ *    configuration that the files hold under the lock (`currentContext`), and
+ *    the checks below read it too;
  * 2. check every item whose files changed, and the graph rules of every graph
  *    file that changed and of every graph entry that the write touched
  *    (`checkGraphs`), and throw a `StoreCheckError` when a check fails;
@@ -665,10 +672,11 @@ function putBack(ctx, written, made) {
  * second `w.create` on it would take the number of the first.
  *
  * @template T
- * @param {StoreContext} ctx
+ * @template {StoreContext} C
+ * @param {C} ctx
  * @param {{ message: string | ((result: T) => string), trailers?: string[] }} commit  each trailer
  *   `Key: value`
- * @param {(w: Writer) => T | Promise<T>} fn
+ * @param {(w: Writer, locked: C) => T | Promise<T>} fn
  * @returns {Promise<T>}  what `fn` returned
  */
 export async function storeWrite(ctx, commit, fn) {
@@ -680,7 +688,9 @@ export async function storeWrite(ctx, commit, fn) {
     const outer = running.getStore() ?? [];
     if (outer.includes(root)) throw new Error(`a store write to ${root} cannot start inside another store write to it`);
     const run = (queues.get(root) ?? Promise.resolve()).then(() =>
-      running.run([...outer, root], async () => withLock(ctx.backlogDir, async () => writeLocked(ctx, commit, fn))),
+      running.run([...outer, root], async () =>
+        withLock(ctx.backlogDir, async () => writeLocked(currentContext(ctx), commit, fn)),
+      ),
     );
     const done = run.then(
       () => {},
@@ -792,9 +802,10 @@ export const byId = (/** @type {string} */ a, /** @type {string} */ b) => a.loca
  * returned, and `made`, the commit it made, or null when it made none.
  *
  * @template T
- * @param {StoreContext} ctx
+ * @template {StoreContext} C
+ * @param {C} ctx  the context with the configuration that the files hold under the lock
  * @param {{ message: string | ((result: T) => string), trailers?: string[] }} commit
- * @param {(w: Writer) => T | Promise<T>} fn
+ * @param {(w: Writer, locked: C) => T | Promise<T>} fn
  * @returns {Promise<{ result: T, made: string|null }>}
  */
 async function writeLocked(ctx, { message, trailers = [] }, fn) {
@@ -802,7 +813,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
   const staged = new Map();
   /** @type {Map<string, Item>} */
   const created = new Map();
-  const result = await fn(writer(ctx, staged, created));
+  const result = await fn(writer(ctx, staged, created), ctx);
 
   const { changed, touched } = checkStaged(ctx, staged, created);
   if (changed.length === 0) return { result, made: null };

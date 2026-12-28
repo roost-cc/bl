@@ -79,11 +79,12 @@ export const rank = {
     }
     const g = graphOfEngine(ctx, RANK);
     if (g === null) throw new Error(`bl rank needs the graph of the engine ${RANK}, and backlog.yaml gives none`);
-    return await storeWrite(ctx, { message: `${ids.join(', ')}: rank --${option} (bl rank)` }, (w) => {
+    return await storeWrite(ctx, { message: `${ids.join(', ')}: rank --${option} (bl rank)` }, (w, locked) => {
       /** @type {string[]} */
       let chain = [];
-      // A unit that the call moves is worked on, so it must have no fault; its neighbours are not.
-      refuseWork(ctx, ids, `${ids.join(', ')}: bl rank moves no item that has these faults:`);
+      // A unit that the call moves is worked on, so it must have no fault; its neighbours are not. The
+      // check reads the configuration that the files hold under the lock.
+      refuseWork(locked, ids, `${ids.join(', ')}: bl rank moves no item that has these faults:`);
       w.graph(g.name, (/** @type {string[]} */ value) => {
         chain = moveInRank(value, ids, place);
         // The store write checks only the entries that change, so it would pass an id that keeps its

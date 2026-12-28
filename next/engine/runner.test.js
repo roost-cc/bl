@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from '
 import { hostname } from 'os';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
+import { ConfigurationFaults } from '../config/check.js';
 import { runChild } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
 import { itemLockPath } from '../lib/lock.js';
@@ -15,6 +16,7 @@ import { STEPS } from '../steps/index.js';
 import { StoreCheckError, storeWrite } from '../store/write.js';
 import { WITH_RANK, createItems, definedSteps, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
+import { commitStoryDefinition, startedBacklog as started } from '../test/helpers/utop-backlog.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
 import {
@@ -2234,23 +2236,19 @@ test('a suspended process whose item gets a fault wakes, and its next invocation
 });
 
 /**
- * Add the required section `Risk` to the story definition in `config/items/story.yaml`, and commit
- * it: a change of the definition that gives every open story a fault, with no change of the item.
+ * Add the required section `Risk` to the story definition, and commit it: a change of the definition
+ * that gives every open story a fault, with no change of the item.
  */
-function commitRiskSection(/** @type {any} */ ctx) {
-  const path = join(ctx.backlogDir, 'config/items/story.yaml');
-  const definition = parse(readFileSync(path, 'utf8'));
-  definition.sections.push({ name: 'Risk', required: true });
-  commitText(ctx.backlogDir, 'config/items/story.yaml', stringify(definition), 'chore: a required section');
-}
+const commitRiskSection = (/** @type {any} */ ctx) =>
+  commitStoryDefinition(ctx, (definition) => definition.sections.push({ name: 'Risk', required: true }));
 
 test('a definition change gives the item a fault for a process that loaded the configuration before it: it ends a suspended process, and refuses the commit of a running box', async (t) => {
   const missing = (/** @type {string} */ id) => `\n  ${id} index.md: missing-section (Risk)`;
   // Suspended: the commit wakes the process, and the next invocation ends it with no commit.
   {
-    const ctx = backlog();
-    const { id } = await storyWithTask(ctx);
     const { catalogue } = fakeSteps();
+    const ctx = started(catalogue);
+    const { id } = await storyWithTask(ctx);
     const run = suspending(t, ctx, { id, resume: true, catalogue });
     await until('the suspend', () => run.lines().some((line) => line.startsWith(`${id}: suspended`)));
     const events = eventsOf(ctx, id);
@@ -2267,18 +2265,96 @@ test('a definition change gives the item a fault for a process that loaded the c
   // Running: the change comes while the step of close runs, so the box's commit, which would close
   // the item, is refused, and the run crashes with the item active at the box.
   {
-    const ctx = backlog();
-    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
+    /** @type {any} */
+    let ctx;
     const { catalogue } = fakeSteps({
       close: () => {
         commitRiskSection(ctx);
         return 'success';
       },
     });
+    ctx = started(catalogue);
+    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
     const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
     assert.ok(crash instanceof FlowCrash, String(crash));
     assert.ok(crash.cause instanceof StoreCheckError && crash.cause.message.includes(missing(id)), String(crash));
     assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'active: close', host: hostname() });
+  }
+});
+
+test('an invocation decides by one definition, the one that the files hold after the pull: a new open status is no flow-change reset, and a new closed status ends a resume', async () => {
+  for (const list of /** @type {const} */ (['open', 'closed'])) {
+    const { catalogue } = fakeSteps();
+    const ctx = started(catalogue);
+    const id = await story(ctx, { status: 'draft', run: 'idle' });
+    // Another clone adds the status parked and moves the story to it.
+    commitStoryDefinition(ctx, (definition) => definition.statuses[list].push('parked'));
+    commitText(
+      ctx.backlogDir,
+      `${itemDir(ctx, id).path}/state.json`,
+      JSON.stringify({ status: 'parked', run: 'idle' }),
+      'chore: park',
+    );
+    const base = head(ctx);
+    const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+    if (list === 'closed') assert.match(String(result), new RegExp(`${id} is closed \\(status parked\\)`));
+    else assert.ok('entries' in result, String(result));
+    assert.equal(head(ctx), base, list);
+    assert.deepEqual(stateOf(ctx, id), { status: 'parked', run: 'idle' }, list);
+  }
+});
+
+test('a definition that a start refuses ends a running flow: the box commit that would close the item is refused', async () => {
+  for (const [what, edit] of /** @type {const} */ ([
+    ['implemented in both lists', (/** @type {any} */ d) => d.statuses.closed.push('implemented')],
+    [
+      'implemented moved to the closed list',
+      (/** @type {any} */ d) => {
+        d.statuses.open = d.statuses.open.filter((/** @type {string} */ s) => s !== 'implemented');
+        d.statuses.closed.push('implemented');
+      },
+    ],
+  ])) {
+    /** @type {any} */
+    let ctx;
+    const { catalogue } = fakeSteps({
+      close: () => {
+        commitStoryDefinition(ctx, (d) => {
+          d.sections.push({ name: 'Risk', required: true });
+          edit(d);
+        });
+        return 'success';
+      },
+    });
+    ctx = started(catalogue);
+    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
+    const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+    assert.ok(crash instanceof FlowCrash && crash.cause instanceof ConfigurationFaults, `${what}: ${crash}`);
+    assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'active: close', host: hostname() }, what);
+  }
+});
+
+test('a state.json that is missing or does not parse wakes a suspended process, and its next invocation ends it with the faults that bl-validate gives', async (t) => {
+  for (const [what, text] of /** @type {const} */ ([
+    ['missing', null],
+    ['not JSON', '{'],
+    ['not an object', '[]'],
+  ])) {
+    const { catalogue } = fakeSteps();
+    const ctx = started(catalogue);
+    const { id } = await storyWithTask(ctx);
+    const run = suspending(t, ctx, { id, resume: true, catalogue });
+    await until('the suspend', () => run.lines().some((line) => line.startsWith(`${id}: suspended`)));
+    const path = `${itemDir(ctx, id).path}/state.json`;
+    if (text === null) {
+      git(ctx.backlogDir, 'rm', '-q', path);
+      git(ctx.backlogDir, 'commit', '-q', '-m', 'chore: no state');
+    } else commitText(ctx.backlogDir, path, text, 'chore: a bad state');
+    const timeout = new Promise((done) => setTimeout(() => done('still suspended'), 3000).unref());
+    const result = await Promise.race([run.pending.catch((/** @type {any} */ error) => error), timeout]);
+    t.mock.restoreAll();
+    assert.ok(result instanceof StoreCheckError && result.message.includes(`${id} state.json: `), `${what}: ${result}`);
+    assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null, what);
   }
 });
 
