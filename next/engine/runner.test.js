@@ -3021,13 +3021,20 @@ test('emit gets each log entry and each usage entry of the item that a commit wr
 /**
  * Give the backlog of `ctx`, Alice's clone, a bare `origin` with what it holds. Give the origin's
  * path, and `bobPushes`, which writes the item `id`'s `state.json` in a new clone of the origin
- * (Bob's), commits it and pushes it.
+ * (Bob's), commits it and pushes it. `bobLogs` does the same for the item's `log.jsonl` with one
+ * more entry: the origin's log is the local one, so call it after `pushedToOrigin`.
  */
 function withOrigin(/** @type {any} */ ctx) {
   const { origin, bobPushes: push } = originOf(ctx.backlogDir);
   const bobPushes = (/** @type {string} */ id, /** @type {Record<string, unknown>} */ state) =>
     push(join(itemDir(ctx, id).path, 'state.json'), `${JSON.stringify(state)}\n`, `bob: ${id}`);
-  return { origin, bobPushes };
+  const bobLogs = (/** @type {string} */ id, /** @type {Record<string, unknown>} */ entry) =>
+    push(
+      join(itemDir(ctx, id).path, 'log.jsonl'),
+      `${readFileSync(join(itemPath(ctx, id), 'log.jsonl'), 'utf8')}${JSON.stringify(entry)}\n`,
+      `bob: ${id} log`,
+    );
+  return { origin, bobPushes, bobLogs };
 }
 
 test('an entry pulls the backlog first, so its checks see the status that another clone pushed', async () => {
@@ -3087,7 +3094,7 @@ test('a new invocation after a wake pulls the backlog, so it sees a gate that an
 test('the wake line names the run state read after the pull', async (t) => {
   const ctx = backlog(gatedBefore);
   const { id, task } = await storyWithTask(ctx);
-  const { bobPushes } = withOrigin(ctx);
+  const { bobPushes, bobLogs } = withOrigin(ctx);
   const { catalogue, ran } = fakeSteps();
   let wakes = 0;
   // 1. Bob writes the story back to idle in his clone, and a timer wake: the new invocation pulls
@@ -3096,6 +3103,9 @@ test('the wake line names the run state read after the pull', async (t) => {
   const wake = async (/** @type {any} */ c) => {
     if (++wakes === 1) {
       await pushedToOrigin(ctx.backlogDir);
+      // A reset entry, as a real reset writes, so that the idle run agrees with the item's log.
+      const reset = { at: AT, event: 'reset', run: 'gated before: close', status: 'implemented', note: 'by Bob' };
+      bobLogs(id, reset);
       bobPushes(id, { status: 'implemented', run: 'idle', next: 'close' });
       return /** @type {const} */ ('timer');
     }
