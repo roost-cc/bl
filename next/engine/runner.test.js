@@ -2062,14 +2062,42 @@ test('a failing step gate suspends at gated before: <box>; a burst of commits gi
     ['item("T-2").closed'],
     ['item("T-2").closed'],
   ]);
-  assert.deepEqual(
-    run.lines().filter((line) => line.includes('suspended')),
-    [
-      `${id}: suspended at gated before: close: item("T-1").closed, item("T-2").closed`,
-      `${id}: suspended at gated before: close: item("T-2").closed`,
-    ],
-  );
+  assert.deepEqual(run.suspendLines(), [
+    `${id}: suspended at gated before: close: item("T-1").closed, item("T-2").closed`,
+    `${id}: suspended at gated before: close: item("T-2").closed`,
+  ]);
   assert.equal(git(ctx.backlogDir, 'log', '-2', '--format=%s').split('\n')[1], `${id}: resumed at close`);
+});
+
+/** A step gate on `close` that holds the item until its task T-1 is closed. */
+const gatedBefore = { 'gates.yaml': 'step_gates:\n  close: [\'item("T-1").closed\']\n' };
+
+/** A wake that closes the task `task` in a commit and reports that the reflog saw it. */
+const reflogWakeClosing = async (/** @type {any} */ ctx, /** @type {string} */ task) => {
+  await closeTask(ctx, task);
+  return /** @type {const} */ ('reflog');
+};
+
+test('a wake that goes on prints the wake line once, before the first step of the new invocation', async (t) => {
+  const ctx = backlog(gatedBefore);
+  const { id, task } = await storyWithTask(ctx);
+  /** @type {string[]} the lines printed when close starts */
+  let atClose = [];
+  const { catalogue, ran } = fakeSteps({
+    close: async () => {
+      atClose = [...run.lines()];
+      return 'success';
+    },
+  });
+  const wake = (/** @type {any} */ c) => reflogWakeClosing(c, task);
+  const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
+  const result = await run.pending;
+  t.mock.restoreAll();
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.deepEqual(ran, ['close']);
+  assert.equal(atClose.at(-1), `${id}: woke (reflog), going on from gated before: close`);
+  // The first invocation is a resume that no wake started: it prints no wake line.
+  assert.equal(run.wakeLines().length, 1, run.lines().join('\n'));
 });
 
 test('SIGUSR2 to a process whose step is running does not end it', async () => {
@@ -2140,6 +2168,7 @@ test('a bl force of /run while suspended makes the process print that the run st
   t.mock.restoreAll();
   assert.deepEqual(result, { ended: 'gated: done', status: 'implemented', outcome: 'success' });
   assert.equal(run.lines().at(-1), `${id}: the run state changed to idle; this process ends`);
+  assert.deepEqual(run.wakeLines(), [], 'no wake line');
   assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null);
   assert.deepEqual(eventsOf(ctx, id), ['flow_start', 'flow_end', 'force']);
 });
@@ -2364,7 +2393,6 @@ test('runFlow_observes_change_before_watcher_start', async (t) => {
     git(ctx.backlogDir, 'add', '-A');
     git(ctx.backlogDir, 'commit', '-q', '-m', 'a change before the watchers');
   };
-  const gatedBefore = { 'gates.yaml': 'step_gates:\n  close: [\'item("T-1").closed\']\n' };
   const stop = { ended: 'stop', status: 'done', outcome: 'success' };
   for (const [name, flows, ended, change, expected] of /** @type {const} */ ([
     [
@@ -2618,10 +2646,14 @@ test("a flow that reaches self_check's wait_fix commits waiting: <box> and its f
   assert.equal(ran.length, before + 2, 'no step runs for the failure outcome');
   assert.deepEqual(eventsOf(ctx, id).slice(-3), ['outcome', 'flow_start', 'flow_end']);
   assert.deepEqual(stateOf(ctx, id), { status: 'changes_requested', run: 'idle' });
+  assert.deepEqual(run.suspendLines(), [suspended, suspended], 'the line is printed again after the process went on');
   assert.deepEqual(
-    run.lines().filter((line) => line.includes('suspended')),
-    [suspended],
-    'the line is printed again only when it changed',
+    run.wakeLines(),
+    [
+      `${id}: woke (reflog), going on from waiting: ${WAIT_FIX}`,
+      `${id}: woke (reflog), going on from waiting: ${WAIT_FIX}`,
+    ],
+    'the first invocation, from the entry, prints no wake line',
   );
 });
 
@@ -3041,6 +3073,7 @@ test('a new invocation after a wake pulls the backlog, so it sees a gate that an
     // bl-push pushes the run's commits after the store writes return; Bob clones after it.
     await pushedToOrigin(ctx.backlogDir);
     bobPushes(task, { status: 'done', run: 'idle' });
+    return 'timer';
   };
   const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
   const result = await run.pending;
@@ -3049,6 +3082,36 @@ test('a new invocation after a wake pulls the backlog, so it sees a gate that an
   assert.equal(wakes, 1);
   assert.deepEqual(ran, ['close']);
   assert.deepEqual(stateOf(ctx, task), { status: 'done', run: 'idle' });
+});
+
+test('the wake line names the run state read after the pull', async (t) => {
+  const ctx = backlog(gatedBefore);
+  const { id, task } = await storyWithTask(ctx);
+  const { bobPushes } = withOrigin(ctx);
+  const { catalogue, ran } = fakeSteps();
+  let wakes = 0;
+  // 1. Bob writes the story back to idle in his clone, and a timer wake: the new invocation pulls
+  //    it, goes on from idle and suspends at the gate again.
+  // 2. The task closes, and a reflog wake: the new invocation goes on from the gate.
+  const wake = async (/** @type {any} */ c) => {
+    if (++wakes === 1) {
+      await pushedToOrigin(ctx.backlogDir);
+      bobPushes(id, { status: 'implemented', run: 'idle', next: 'close' });
+      return /** @type {const} */ ('timer');
+    }
+    return reflogWakeClosing(c, task);
+  };
+  const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
+  const result = await run.pending;
+  t.mock.restoreAll();
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.deepEqual(ran, ['close']);
+  const suspended = `${id}: suspended at gated before: close: item("T-1").closed`;
+  assert.deepEqual(run.suspendLines(), [suspended, suspended], 'the process suspended at the gate both times');
+  assert.deepEqual(run.wakeLines(), [
+    `${id}: woke (timer), going on from idle`,
+    `${id}: woke (reflog), going on from gated before: close`,
+  ]);
 });
 
 // Every source of a wake but reflog makes the new invocation pull.
@@ -3092,6 +3155,11 @@ for (const source of /** @type {const} */ (['timer', 'signal', 'capacity', 'rech
     assert.ok(sinces[1] > sinces[0], `the ${source} wake pulled, and the next wait counts from that pull`);
     assert.equal(sinces[2], sinces[1], 'the reflog wake did not pull, and the next wait keeps its since');
     assert.deepEqual(ran, ['close']);
+    assert.deepEqual(
+      run.wakeLines(),
+      [`${id}: woke (${source}), going on from gated: done`],
+      'only the wake that goes on prints the wake line',
+    );
     assert.deepEqual(stateOf(ctx, task), { status: 'done', run: 'idle' });
   });
 }

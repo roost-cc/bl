@@ -356,4 +356,5 @@ test("a process suspended at a gate ends with closedRefusal's message when bl-ne
   assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null);
   assert.deepEqual(stateOf(ctx, id), { status: 'done', run: 'gated before: implement' });
   assert.equal(logOf(ctx, id).at(-1).event, 'force');
+  assert.deepEqual(run.wakeLines(), [], 'no wake line');
 });
