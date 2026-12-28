@@ -28,6 +28,9 @@ import { mkTempDir } from './helpers/tempdir.js';
 /** The file of the story definition, in the backlog. */
 const STORY = 'config/items/story.yaml';
 
+/** The file of the component definition, in the backlog. */
+const COMPONENT = 'config/items/component.yaml';
+
 /**
  * The ids of the old stories: an open story in the component C-1, a closed story, and an open story
  * in the feature F-1. Each was written with the category `bug`.
@@ -67,13 +70,14 @@ async function changed(change, prepare) {
 }
 
 /**
- * Change the story definition of the backlog at `backlogDir` with `change`, which takes the parsed
- * `story.yaml` and changes it in place, and write it back.
+ * Change an item definition of the backlog at `backlogDir`, by default the story's, with `change`,
+ * which takes the parsed file and changes it in place, and write it back.
  * @param {string} backlogDir
  * @param {(definition: Record<string, any>) => void} change
+ * @param {string} [file]
  */
-function editDefinition(backlogDir, change) {
-  const path = join(backlogDir, STORY);
+function editDefinition(backlogDir, change, file = STORY) {
+  const path = join(backlogDir, file);
   const definition = parseYaml(readFileSync(path, 'utf8'));
   change(definition);
   writeFileSync(path, stringifyYaml(definition));
@@ -246,8 +250,10 @@ test('after two new required sections, bl item set gives an open old story each 
 });
 
 /**
- * The definition changes that bl force refuses on an open old story until it is fixed, each with the
- * fix: the edit commands that remove the fault.
+ * The faults that bl force refuses on an open old item (`id`, by default the open story) until it is
+ * fixed, each with the fix: the edit commands that remove the fault. Each is a row of the README
+ * table "How to fix each kind of fault". Most come from a definition change; a duplicate section and
+ * a broken task list come from a hand edit, which `prepare` commits.
  */
 const FIXES = [
   {
@@ -285,6 +291,41 @@ const FIXES = [
     },
   },
   {
+    what: 'a narrowed slot types',
+    id: IN_FEATURE,
+    change: (/** @type {Record<string, any>} */ d) => GRAPH_CHANGES[2].change(d),
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await backlog.ok('detach', IN_FEATURE, 'F-1');
+      const attach = await backlog.bl('attach', IN_FEATURE, 'F-1');
+      assert.notEqual(attach.status, 0);
+      assert.match(attach.stderr, /no parent slot that takes a feature/);
+    },
+  },
+  {
+    what: 'a raised slot min',
+    change: (/** @type {Record<string, any>} */ d) => GRAPH_CHANGES[1].change(d),
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await backlog.ok('attach', OPEN, 'F-1');
+    },
+  },
+  {
+    what: 'a lowered slot max',
+    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'component').max = 0),
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await backlog.ok('detach', OPEN, 'C-1');
+    },
+  },
+  {
+    what: 'a new child limit of the component',
+    change: () => {},
+    prepare: async (/** @type {any} */ _ok, /** @type {string} */ backlogDir) => {
+      editDefinition(backlogDir, (d) => (d.child_limits = [{ types: ['story'], max: 0 }]), COMPONENT);
+    },
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await backlog.ok('detach', OPEN, 'C-1');
+    },
+  },
+  {
     what: 'a removed status that a dependency entry has as its key',
     change: (/** @type {Record<string, any>} */ d) => GRAPH_CHANGES[3].change(d),
     prepare: inGraphs,
@@ -292,16 +333,47 @@ const FIXES = [
       await backlog.ok('depend', '--remove', OPEN, GATED, IN_FEATURE);
     },
   },
+  {
+    what: 'a duplicate section from a hand edit',
+    change: () => {},
+    prepare: async (/** @type {any} */ _ok, /** @type {string} */ backlogDir) => {
+      const path = documentOf(backlogDir, OPEN);
+      writeFileSync(path, `${readFileSync(path, 'utf8')}\n## Notes\n\nTwice.\n`);
+      git(backlogDir, 'commit', '-qam', 'chore: a hand edit');
+    },
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      const path = documentOf(backlog.backlogDir, OPEN);
+      writeFileSync(path, readFileSync(path, 'utf8').replace(/\n## Notes\n\nTwice\.\n$/, ''));
+      await backlog.ok('sync', '--commit', '-m', 'docs: one Notes', '--item', OPEN);
+    },
+  },
+  {
+    what: 'a task list that breaks its shape',
+    id: 'T-1',
+    section: 'Why',
+    change: () => {},
+    prepare: async (/** @type {(...argv: string[]) => Promise<any>} */ ok, /** @type {string} */ backlogDir) => {
+      const body = join(mkTempDir('bl-task-body-'), 'task.md');
+      writeFileSync(body, '## Why\n\nA test.\n\n## Task List\n\n- [ ] `true`\n');
+      await ok('new', 'task', '--title', 'A task', '--owner', 'bl', '--parent', 'F-1', '--body-file', body);
+      const path = join(backlogDir, 'tasks', readdirSync(join(backlogDir, 'tasks'))[0], 'index.md');
+      writeFileSync(path, readFileSync(path, 'utf8').replace('- [ ] `true`', 'No list.'));
+      git(backlogDir, 'commit', '-qam', 'chore: a hand edit');
+    },
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await backlog.ok('item', 'set', 'T-1', 'Task List', '- [ ] `true`');
+    },
+  },
 ];
 
-for (const { what, change, prepare, fix } of FIXES) {
-  test(`after ${what}, bl force on an open old story is refused with each fault until the edit commands fix it`, async () => {
+for (const { what, id = OPEN, section = 'Summary', change, prepare, fix } of FIXES) {
+  test(`after ${what}, bl force on an open old item is refused with each fault until the edit commands fix it`, async () => {
     const backlog = await changed(change, prepare);
-    await backlog.ok('item', 'append', OPEN, 'Summary', 'More.');
-    await refusedWithFaults(backlog, OPEN, ['force', OPEN, '/status', 'refined']);
+    await backlog.ok('item', 'append', id, section, 'More.');
+    await refusedWithFaults(backlog, id, ['force', id, '/status', 'refined']);
     await fix(backlog);
-    assert.deepEqual(await validate(backlog, [OPEN]), { status: 0, records: [], stderr: '' });
-    await backlog.ok('force', OPEN, '/status', 'refined');
+    assert.deepEqual(await validate(backlog, [id]), { status: 0, records: [], stderr: '' });
+    await backlog.ok('force', id, '/status', 'refined');
   });
 }
 

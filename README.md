@@ -149,14 +149,19 @@ refuses every write, as before.
 
 ### How to fix each kind of fault
 
-| Fault                                                           | Fixed with                                                  |
-| --------------------------------------------------------------- | ----------------------------------------------------------- |
-| A missing section                                               | `bl item set <id> <section> <text>`                         |
-| A renamed, removed or reordered section                         | a direct edit of `index.md`, then `bl sync --commit`        |
-| An attribute                                                    | a direct edit of `attributes.json`, then `bl sync --commit` |
-| A parent slot: renamed, a narrowed type, a changed count        | `bl detach <id> <parent>`, then `bl attach <id> <parent>`   |
-| A dependency entry under a status that the type no longer gives | `bl depend --remove <id> <status> <other id>`               |
-| A status that the type no longer gives                          | `bl force <id> /status <status>`                            |
+| Fault                                                           | Fixed with                                                       |
+| --------------------------------------------------------------- | ---------------------------------------------------------------- |
+| A missing section                                               | `bl item set <id> <section> <text>`                              |
+| A renamed, removed, reordered or duplicate section              | a direct edit of `index.md`, then `bl sync --commit`             |
+| A task list in the wrong shape                                  | `bl item set <id> <section> <text>`                              |
+| An attribute                                                    | a direct edit of `attributes.json`, then `bl sync --commit`      |
+| A renamed parent slot                                           | `bl detach <id> <parent>`, then `bl attach <id> <parent>`        |
+| A parent of a type that its slot no longer takes                | `bl detach <id> <parent>`                                        |
+| A parent slot that holds fewer parents than its `min`           | `bl attach <id> <parent>`, with a parent of a type that it takes |
+| A parent slot that holds more parents than its `max`            | `bl detach <id> <parent>`                                        |
+| A parent that holds more children than its child limit          | `bl detach <id> <parent>`, for one of its children               |
+| A dependency entry under a status that the type no longer gives | `bl depend --remove <id> <status> <other id>`                    |
+| A status that the type no longer gives                          | `bl force <id> /status <status>`                                 |
 
 `bl item` writes only the sections that the definition gives. So after a section is renamed, you
 rename its heading by a direct edit. `bl` ships no program that brings open items in line after a
