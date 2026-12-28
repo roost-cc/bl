@@ -164,7 +164,7 @@ refuses every write, as before.
 | A parent slot that holds two or more parents too few or too many | a direct edit of `graphs/containment.json`, then `bl sync --commit` |
 | A parent that holds more children than its child limit           | `bl detach <id> <parent>`, for one of its children                  |
 | A dependency entry under a status that the type no longer gives  | `bl depend --remove <id> <status> <other id>`                       |
-| A status that the type no longer gives                           | `bl force <id> /status <status>`                                    |
+| A status that the type no longer gives                           | `bl force <id> /status <open status>`                               |
 
 A parent slot takes a list when its `max` is more than 1, and an id when it is 1. `bl attach`
 writes the shape that the slot takes now.
@@ -205,8 +205,9 @@ does not check it when the definition changes.
 
 An item whose status its type no longer gives counts as open. `bl-validate` reports it as
 `status`, and every write to it is refused until its status is one of its type's statuses.
-`bl force <id> /status <a status of the type>` moves it, also when the item has another fault.
-After that, the commands above fix the other faults.
+`bl force <id> /status <an open status of the type>` moves it, also when the item has another
+fault. A move to a closed status closes the item, so it needs a correct item. After the move to an
+open status, the commands above fix the other faults.
 
 To retire a status, do one of these:
 
