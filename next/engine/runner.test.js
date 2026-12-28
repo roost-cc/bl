@@ -2862,6 +2862,44 @@ test('a new invocation after a wake pulls the backlog, so it sees a gate that an
   assert.deepEqual(stateOf(ctx, task), { status: 'done', run: 'idle' });
 });
 
+test('the wake line names the run state that the new invocation read after its pull, not the one that the process suspended at', async (t) => {
+  const ctx = backlog(gatedBefore);
+  const [id] = await createItems(ctx, [
+    { type: 'story', state: { status: 'implemented', run: 'idle', next: 'close' } },
+    { type: 'task', state: { status: 'draft', run: 'idle' } },
+  ]);
+  const { bobPushes } = withOrigin(ctx);
+  const { catalogue, ran } = fakeSteps();
+  let wakes = 0;
+  // 1. Bob writes the story back to idle in his clone, and a timer wake: the new invocation pulls
+  //    it, goes on from idle and suspends at the gate again.
+  // 2. The task closes, and a reflog wake: the new invocation goes on from the gate.
+  const wake = async (/** @type {any} */ c) => {
+    if (++wakes === 1) {
+      await pushedToOrigin(ctx.backlogDir);
+      bobPushes(id, { status: 'implemented', run: 'idle', next: 'close' });
+      return /** @type {const} */ ('timer');
+    }
+    await closeTask(c, 'T-1');
+    return /** @type {const} */ ('reflog');
+  };
+  const run = suspending(t, ctx, { id, resume: true, catalogue, wake });
+  const result = await run.pending;
+  t.mock.restoreAll();
+  assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
+  assert.deepEqual(ran, ['close']);
+  const suspended = `${id}: suspended at gated before: close: item("T-1").closed`;
+  assert.deepEqual(
+    run.lines().filter((line) => line.includes('suspended')),
+    [suspended, suspended],
+    'the process suspended at the gate both times',
+  );
+  assert.deepEqual(run.wakeLines(), [
+    `${id}: woke (timer), going on from idle`,
+    `${id}: woke (reflog), going on from gated before: close`,
+  ]);
+});
+
 // Every source of a wake but reflog makes the new invocation pull.
 for (const source of /** @type {const} */ (['timer', 'signal', 'capacity', 'recheck', 'child'])) {
   test(`a new invocation after a reflog wake does not pull and keeps since; one after a ${source} wake pulls and moves since`, async (t) => {
