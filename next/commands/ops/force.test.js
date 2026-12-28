@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 import { STEPS } from '../../engine/flow-set.js';
@@ -173,6 +173,27 @@ test('bl-next force sets a status of the item definition on an item of a type wi
     ),
   });
   assert.equal(head(ctx), before);
+});
+
+test('bl-next force of /status on a story whose status its type does not give passes though the story has a definition fault; any other path is refused', async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'draft', run: 'idle' });
+  const dir = join(ctx.backlogDir, itemDir(ctx, id).path);
+  // By hand: a section that the type does not define, and a status that the type does not give.
+  writeFileSync(join(dir, 'index.md'), `${fileOf(ctx, id, 'index.md')}\n## Old\n\nx\n`);
+  writeFileSync(join(dir, 'state.json'), `${JSON.stringify({ status: 'parked', run: 'idle' })}\n`);
+  const before = head(ctx);
+  await assert.rejects(force(ctx, id, '/run', 'idle'), (error) => {
+    assert.match(error.message, /state\.json: status at \/status: 'parked' is not a status/);
+    assert.match(error.message, /index\.md: unknown-section \(Old\)/);
+    return true;
+  });
+  assert.equal(head(ctx), before);
+  const { status } = await force(ctx, id, '/status', 'draft');
+  assert.equal(status, 'draft');
+  // The status is one of the type's now, so a change of it is work, and the fault refuses it.
+  await assert.rejects(force(ctx, id, '/status', 'in_progress'), { message: /index\.md: unknown-section \(Old\)/ });
+  assert.equal(stateOf(ctx, id).status, 'draft');
 });
 
 test('bl-next force <path> null removes the value at the path, and the entry has to: null', async () => {

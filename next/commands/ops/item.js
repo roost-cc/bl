@@ -59,7 +59,8 @@ async function writeSection(action, { id, section, text, N: n }, ctx) {
       : action === 'check' || action === 'uncheck'
         ? [n]
         : [text ?? (await streamText(ctx.stdin ?? process.stdin))];
-  await storeWrite(ctx, { message: `${item}: item ${action} ${section}` }, (w) =>
+  // An edit of the item: refused only for a definition fault that it adds, so an item can be fixed one section at a time.
+  await storeWrite({ ...ctx, edit: true }, { message: `${item}: item ${action} ${section}` }, (w) =>
     /** @type {any} */ (w)[action](item, section, ...operands),
   );
   return [];
