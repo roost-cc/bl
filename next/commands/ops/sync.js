@@ -130,7 +130,8 @@ async function commitNamed(ctx, { message, ids, paths }) {
     return dirs.map((dir) => committedText(ctx.backlogDir, `${dir}${rest}`)).find((text) => text !== null) ?? null;
   };
   const exists = (/** @type {string} */ id) => itemDir(ctx, id) !== null;
-  // A commit of direct edits is an edit: refused only for a definition fault that it adds.
+  // A commit of direct edits is an edit: refused only for a definition fault that it adds, unless it
+  // closes or reopens the item, which is refused for every fault.
   const findings = items.flatMap((item) => checkItem({ ...ctx, edit: true }, item, read, baseOf(item), exists));
   if (findings.length > 0) {
     throw new StoreCheckError(findings, 'the items break these rules, so nothing was committed:');

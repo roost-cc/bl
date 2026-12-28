@@ -8,8 +8,9 @@
  * fault of a rule that compares an item with its definition never refuses a
  * write to an item that stays closed. It refuses every other write that
  * changes the item's files, except a write of an edit command (`ctx.edit`),
- * which it refuses only when the write adds the fault and leaves the item as
- * open or as closed as it was (`checkItem`). If a
+ * which it refuses only for a fault that it adds, when it leaves the item as
+ * open as it was; a write that closes or reopens the item is refused for
+ * every fault (`checkItem`). If a
  * check fails, it throws a `StoreCheckError` and writes no file. Else it
  * writes each staged file atomically and commits exactly the written paths in
  * one backlog commit (`commit.js`). If a write or the commit fails, it puts

@@ -19,8 +19,9 @@
  * change while the item does not match its definition (a definition fault),
  * with one exception: when the stored status is not a status of the item's
  * type, a change of `/status` is checked as an edit command is, and is
- * refused only for a definition fault that it adds. So that status can be
- * fixed first, and the edit commands then fix the rest.
+ * refused only for a definition fault that it adds, unless it sets a closed
+ * status, which is refused for every fault. So that status can be fixed
+ * first, and the edit commands then fix the rest.
  *
  * It refuses while the stored run state is `active: <box>` and a process
  * holds the item lock (`itemHolder`): a step runs, and its next commit would
@@ -70,7 +71,7 @@ export const force = {
     const pointer = /** @type {string} */ (path);
     // A status that the type does not give stops every other write to the item. Setting a status
     // of the type is then the first fix, so it is an edit: refused only for a definition fault that
-    // it adds.
+    // it adds, unless it sets a closed status, which is refused for every fault.
     const unknownStatus = (/** @type {{ status: string }|null} */ state) =>
       pointer === '/status' && !statusesOf(ctx, item.type).all.includes(state?.status ?? '');
     const edit = unknownStatus(/** @type {{ status: string }|null} */ (readState(ctx, item)));

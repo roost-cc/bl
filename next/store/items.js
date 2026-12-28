@@ -48,7 +48,8 @@ import { IdError, parseId, printedId } from './ids.js';
  *   `edit`, in the check of an edit command only (`bl item set` and the other section writes,
  *   `bl sync --commit`, and `bl force` of a status that the item's type does not give): the
  *   change is an edit of the item, not work on it, so it is refused only for a definition fault
- *   that it adds (`definition-rules.js`)
+ *   that it adds, unless it closes or reopens the item, which is refused for every fault
+ *   (`definition-rules.js`)
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
  * @typedef {{ items: Item[], twice: Array<{ item: Item, message: string }> }} DirListing
