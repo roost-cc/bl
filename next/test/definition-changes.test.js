@@ -264,22 +264,41 @@ const inComponents =
 
 /**
  * Assert that `bl <argv>` on the open story is refused with the `slot-count` fault that it would
- * add, then set the parents of its slot `component` to `parents` by a direct edit of
- * `graphs/containment.json`, and commit it with `bl sync --commit`.
+ * add, then set its slot `component` to `parents` (an id or a list) by a direct edit of the
+ * containment graph file `file`, and commit it with `bl sync --commit --path <file>`.
  * @param {Awaited<ReturnType<typeof changed>>} backlog
  * @param {string[]} argv
- * @param {string[]} parents
+ * @param {string|string[]} parents
+ * @param {string} [file]
  */
-async function setComponents(backlog, argv, parents) {
+async function setComponents(backlog, argv, parents, file = 'graphs/containment.json') {
   const step = await backlog.bl(...argv);
   assert.notEqual(step.status, 0, `bl ${argv.join(' ')}`);
   assert.match(step.stderr, /slot-count at \/S-1\/component/);
-  const path = join(backlog.backlogDir, 'graphs/containment.json');
+  const path = join(backlog.backlogDir, file);
   const value = JSON.parse(readFileSync(path, 'utf8'));
   value[OPEN].component = parents;
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
-  await backlog.ok('sync', '--commit', '-m', 'docs: parents', '--item', OPEN, '--path', 'graphs/containment.json');
+  await backlog.ok('sync', '--commit', '-m', 'docs: parents', '--item', OPEN, '--path', file);
 }
+
+/**
+ * Name the containment graph `parents` in `backlog.yaml`, so its file is `graphs/parents.json`, and
+ * commit the change.
+ * @param {string} backlogDir
+ */
+function renameContainment(backlogDir) {
+  const path = join(backlogDir, 'backlog.yaml');
+  writeFileSync(path, readFileSync(path, 'utf8').replace('- name: containment', '- name: parents'));
+  git(backlogDir, 'mv', 'graphs/containment.json', 'graphs/parents.json');
+  git(backlogDir, 'commit', '-qam', 'chore: rename the containment graph');
+}
+
+/** A story slot `component` that needs a parent, after `edit` changed it. */
+const required = (/** @type {(s: Record<string, any>) => void} */ edit) => (/** @type {Record<string, any>} */ d) => {
+  slot(d, 'component').min = 1;
+  edit(slot(d, 'component'));
+};
 
 /**
  * The faults that bl force refuses on an open old item (`id`, by default the open story) until it is
@@ -378,6 +397,41 @@ const FIXES = [
     prepare: inComponents(4),
     fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
       await setComponents(backlog, ['detach', OPEN, 'C-4'], ['C-1', 'C-2']);
+    },
+  },
+  {
+    what: 'a slot min raised two parents past the count, in a containment graph named parents',
+    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'component').min = 3),
+    prepare: async (/** @type {(...argv: string[]) => Promise<any>} */ ok, /** @type {string} */ backlogDir) => {
+      renameContainment(backlogDir);
+      await inComponents(1)(ok, backlogDir);
+    },
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await setComponents(backlog, ['attach', OPEN, 'C-2'], ['C-1', 'C-2', 'C-3'], 'graphs/parents.json');
+    },
+  },
+  {
+    what: 'a raised max of a slot that needs a parent, so the slot takes a list where it holds an id',
+    change: required((s) => (s.max = 4)),
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await setComponents(backlog, ['detach', OPEN, 'C-1'], ['C-1']);
+    },
+  },
+  {
+    what: 'a narrowed type of a slot that needs a parent',
+    change: required((s) => (s.types = ['feature'])),
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await setComponents(backlog, ['detach', OPEN, 'C-1'], 'F-1');
+    },
+  },
+  {
+    what: 'a new child limit of the component, for a story whose slot needs a parent',
+    change: required((s) => (s.types = ['component', 'feature'])),
+    prepare: async (/** @type {any} */ _ok, /** @type {string} */ backlogDir) => {
+      editDefinition(backlogDir, (d) => (d.child_limits = [{ types: ['story'], max: 0 }]), COMPONENT);
+    },
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await setComponents(backlog, ['detach', OPEN, 'C-1'], 'F-1');
     },
   },
   {
@@ -589,6 +643,11 @@ const GRAPH_CHANGES = [
     affected: OPEN,
     rule: 'slot-count',
     change: (/** @type {Record<string, any>} */ d) => (slot(d, 'unit').min = 1),
+    // The closed story has no parent in the slot, so the new min would give it a fault if it were open.
+    prepare: async (/** @type {(...argv: string[]) => Promise<any>} */ ok, /** @type {string} */ backlogDir) => {
+      await inGraphs(ok, backlogDir);
+      await ok('detach', CLOSED, 'F-1');
+    },
   },
   {
     what: 'a narrowed slot types',
@@ -606,9 +665,9 @@ const GRAPH_CHANGES = [
   },
 ];
 
-for (const { what, affected, rule, change } of GRAPH_CHANGES) {
+for (const { what, affected, rule, change, prepare = inGraphs } of GRAPH_CHANGES) {
   test(`after ${what}, bl-validate reports the affected open story (${rule}) and not the closed one, bl item append on it passes, and bl force on it is refused`, async () => {
-    const backlog = await changed(change, inGraphs);
+    const backlog = await changed(change, prepare);
     const { status, records } = await validate(backlog);
     assert.equal(status, 1);
     assert.deepEqual([...new Set(records.map(({ where, rule }) => `${where} ${rule}`))], [`${affected} ${rule}`]);

@@ -150,29 +150,40 @@ refuses every write, as before.
 
 ### How to fix each kind of fault
 
-| Fault                                                            | Fixed with                                                          |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------- |
-| A missing section                                                | `bl item set <id> <section> <text>`                                 |
-| A renamed, removed, reordered or duplicate section               | a direct edit of `index.md`, then `bl sync --commit`                |
-| A task list in the wrong shape                                   | `bl item set <id> <section> <text>`                                 |
-| An attribute                                                     | a direct edit of `attributes.json`, then `bl sync --commit`         |
-| A renamed parent slot                                            | `bl detach <id> <parent>`, then `bl attach <id> <parent>`           |
-| A parent slot in the wrong shape (an id or a list)               | `bl detach <id> <parent>`, then `bl attach <id> <parent>`           |
-| A parent of a type that its slot no longer takes                 | `bl detach <id> <parent>`                                           |
-| A parent slot that holds one parent fewer than its `min`         | `bl attach <id> <parent>`, with a parent of a type that it takes    |
-| A parent slot that holds one parent more than its `max`          | `bl detach <id> <parent>`                                           |
-| A parent slot that holds two or more parents too few or too many | a direct edit of `graphs/containment.json`, then `bl sync --commit` |
-| A parent that holds more children than its child limit           | `bl detach <id> <parent>`, for one of its children                  |
-| A dependency entry under a status that the type no longer gives  | `bl depend --remove <id> <status> <other id>`                       |
-| A status that the type no longer gives                           | `bl force <id> /status <open status>`                               |
+| Fault                                                                   | Fixed with                                                                 |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| A missing section                                                       | `bl item set <id> <section> <text>`                                        |
+| A renamed, removed, reordered or duplicate section                      | a direct edit of `index.md`, then `bl sync --commit`                       |
+| A task list in the wrong shape                                          | `bl item set <id> <section> <text>`                                        |
+| An attribute                                                            | a direct edit of `attributes.json`, then `bl sync --commit`                |
+| A renamed parent slot                                                   | `bl detach <id> <parent>`, then `bl attach <id> <parent>`                  |
+| A parent slot in the wrong shape (an id or a list)                      | `bl detach <id> <parent>`, then `bl attach <id> <parent>`                  |
+| A parent of a type that its slot no longer takes                        | `bl detach <id> <parent>`, then `bl attach` of a parent of a type it takes |
+| A parent slot that holds one parent fewer than its `min`                | `bl attach <id> <parent>`, with a parent of a type that it takes           |
+| A parent slot that holds one parent more than its `max`                 | `bl detach <id> <parent>`                                                  |
+| A parent that holds more children than its child limit                  | `bl detach <id> <parent>`, for one of its children                         |
+| A slot fault that one `bl attach` or `bl detach` cannot fix (see below) | a direct edit of the containment graph file, then `bl sync --commit`       |
+| A dependency entry under a status that the type no longer gives         | `bl depend --remove <id> <status> <other id>`                              |
+| A status that the type no longer gives                                  | `bl force <id> /status <open status>`                                      |
 
 A parent slot takes a list when its `max` is more than 1, and an id when it is 1. `bl attach`
 writes the shape that the slot takes now.
 
-`bl attach` and `bl detach` change the count of a slot by one. If the count is still out of the
-range after that step, the step gives a fault with another count, so `bl` refuses it as a step that
-adds a fault. Then edit `graphs/containment.json` directly, and commit it with
-`bl sync --commit --item <id> --path graphs/containment.json`. That commit checks no graph entry.
+`bl attach` and `bl detach` change a slot by one parent, and `bl` refuses a step that adds a fault.
+A step adds one when it leaves the slot's count of parents out of the range of its `min` and `max`.
+That happens in two cases:
+
+- The slot needs a parent (its `min` is 1 or more), and the fix must take one out: a slot in the
+  wrong shape, a parent of a type that the slot no longer takes, or a parent over its child limit.
+  The `bl detach` of the first step leaves too few parents.
+- The count is two or more out of the range. The step then gives a fault with another count.
+
+In these cases, fix the slot in one step:
+
+1. Edit the containment graph file that the fault names, for example `graphs/containment.json`. Its
+   name comes from the containment graph in `backlog.yaml`, so a backlog can name it otherwise.
+2. Commit it with `bl sync --commit -m <message> --item <id> --path <that file>`. That commit
+   checks no graph entry.
 
 `bl item` writes only the sections that the definition gives. So after a section is renamed, you
 rename its heading by a direct edit. `bl` ships no program that brings open items in line after a
