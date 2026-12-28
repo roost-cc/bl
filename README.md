@@ -114,14 +114,15 @@ For an open item that differs from its definition:
 
 - Reads work: `bl list`, `bl view` and `bl item get`. `bl item get` gives a section that the
   document has, also one that the definition no longer has.
-- `bl-validate` reports each fault, and `item_valid()` is false for the item.
+- `bl-validate` reports each fault, and the flow condition `item_valid()` is false for the item.
 - No flow starts or goes on. `bl refine`, `bl run`, `bl resume` and every other command that
   starts a flow check the item and each open item under it, at any depth. If one of them has a
   fault, the command starts nothing, makes no commit, exits non-zero and lists the faults as
   `bl-validate <id>` prints them. So a flow does not start on a feature while an open story under
   it has a fault.
-- `bl force` and every other write that changes a file of the item, such as `bl outcome`, are
-  refused. The one exception is a status that the type no longer gives (see "The status" below).
+- Every write by work, such as `bl force` and `bl outcome`, is refused. The edit commands of
+  "Commands that still work" below are not. `bl force` of a status that the type no longer gives
+  is the one exception (see "The status" below).
 - `bl rank` refuses to move the item. A neighbour of a moved item in the rank is not checked.
 - `bl depend` refuses to add an entry while the gated item has a fault, or while the other item
   is open and has a fault. An entry on a closed item that differs is allowed, because the entry
@@ -170,8 +171,8 @@ commands above.
 
 ### The rules that this covers
 
-The definition rules are these. They compare an item with its type's definition, or with
-`backlog.yaml`:
+The definition rules are these. They compare an item with its type's definition, with the
+task-list sections of its flows, or with `backlog.yaml`:
 
 - the sections of `index.md`: an unknown, missing, duplicate or misordered section;
 - the shape of a task list in a section that holds one;
