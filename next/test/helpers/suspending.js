@@ -10,9 +10,9 @@ import { sendUsr2 } from './sigusr2.js';
 
 /**
  * Start `runFlow` with `invocation` and `waitForWake`, or the `wake` in `invocation`, with stderr
- * caught: give its promise, the lines it printed so far, and the wake lines among them. If the
- * test ends while the flow is suspended (an assertion failed), a SIGUSR2 wakes it and its next
- * wait throws, so the flow ends and the test file does not hang.
+ * caught: give its promise, the lines it printed so far, and the suspend and wake lines among them.
+ * If the test ends while the flow is suspended (an assertion failed), a SIGUSR2 wakes it and its
+ * next wait throws, so the flow ends and the test file does not hang.
  */
 export function suspending(/** @type {any} */ t, /** @type {any} */ ctx, /** @type {any} */ invocation) {
   /** @type {string[]} */
@@ -35,9 +35,11 @@ export function suspending(/** @type {any} */ t, /** @type {any} */ ctx, /** @ty
     if (!settled) sendUsr2();
   });
   const lines = () => printed.join('').split('\n').filter(Boolean);
+  // The lines that a suspend prints: `<id>: suspended at <run state>`.
+  const suspendLines = () => lines().filter((line) => line.includes('suspended'));
   // The lines that a wake that goes on prints: `<id>: woke (<source>), going on from <run state>`.
   const wakeLines = () => lines().filter((line) => line.includes(': woke ('));
-  return { pending, lines, wakeLines };
+  return { pending, lines, suspendLines, wakeLines };
 }
 
 /** A `wake` that records each suspend's run state in `runs`, then waits with `waitForWake`. */
