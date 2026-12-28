@@ -17,19 +17,22 @@ import { OPS } from './index.js';
 
 /**
  * A backlog with the uTop flow set; the uTop story definition (`points` required, its sections);
- * a task whose slot takes two parents; a `component` type with no flow; features F-1 and F-2 and
- * a task T-1; and a `new` line in `commands.yaml`.
+ * a task whose slot takes two parents; the types `component`, `epic` and `theme` with no flow;
+ * features F-1 and F-2 and a task T-1; and a `new` line in `commands.yaml`.
  */
 async function backlog() {
   const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
-    // The uTop story's slot takes a batch too, so the batch is an item type and a node.
-    'backlog.yaml': BACKLOG_YAML.replace('T: task }', 'T: task, B: batch, C: component }').replace(
+    // The uTop story's slots take a batch, an epic and a theme too, so each is an item type, and
+    // the batch is a node.
+    'backlog.yaml': BACKLOG_YAML.replace('T: task }', 'T: task, B: batch, C: component, E: epic, TH: theme }').replace(
       'nodes: [feature, story, task] }',
       'nodes: [feature, batch, story, task] }',
     ),
     'config/items/story.yaml': utopText('config/items/story.yaml'),
     'config/items/task.yaml': `dir: tasks\n${itemStatusLines('task')}parents:\n  - { name: parent, types: [feature, story], min: 0, max: 2 }\n`,
     'config/items/component.yaml': `dir: components\n${OPEN_CLOSED_LINES}`,
+    'config/items/epic.yaml': `dir: epics\n${OPEN_CLOSED_LINES}`,
+    'config/items/theme.yaml': `dir: themes\n${OPEN_CLOSED_LINES}`,
     'config/commands.yaml': 'new: { op: new, help: make an item }\nlist: { op: list, help: list the items }\n',
   });
   const idle = (status) => ({ status, run: 'idle' });

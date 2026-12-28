@@ -36,7 +36,7 @@ import { gitTry } from '../lib/child.js';
 import { progress } from '../lib/command-history.js';
 import { readState } from '../store/item-json.js';
 import { existingItem } from '../store/items.js';
-import { CHANGE } from '../store/record.js';
+import { changePath } from '../store/record.js';
 import { now } from '../store/write.js';
 import { repoPaths, shortSha } from './worktrees.js';
 
@@ -160,7 +160,7 @@ export const release = Object.freeze({
     if (errors.length > 0) return { outcome: 'failure', note: errors.join('; ') };
 
     const title = /** @type {string} */ (ctx.record.title);
-    const change = `${existingItem(ctx, /** @type {string} */ (ctx.record.unit)).path}/${CHANGE}`;
+    const change = changePath(ctx, /** @type {string} */ (ctx.record.unit));
     const tagged = tagRepos(
       Object.entries(merged).map(([repo, commit]) => ({ repo, repo_path: repoPaths(ctx, repo).repo_path, commit })),
       ctx.id,

@@ -82,7 +82,7 @@ test('a stage of a repo that is not configured, or a definition with no command,
 
 test("stageGroup gives a group stage's map of commands, a repo's own over the top level's, null for none, and a missing one throws", () => {
   const group = (/** @type {string} */ find) =>
-    `{ change.open: open, change.find: ${find}, change.describe: describe, change.close: close }`;
+    `{ change.open: open, change.find: ${find}, change.describe: describe, change.close: close, change.body_limit: 9 }`;
   const c = load(
     fixture({
       'backlog/backlog.yaml': [
@@ -102,6 +102,7 @@ test("stageGroup gives a group stage's map of commands, a repo's own over the to
     'change.find': find,
     'change.describe': 'describe',
     'change.close': 'close',
+    'change.body_limit': 9,
   });
   assert.deepEqual(stageGroup(c, 'top', 'repo.change'), commands('top-find'));
   assert.deepEqual(stageGroup(c, 'own', 'repo.change'), commands('own-find'));
@@ -310,7 +311,7 @@ test('special_stage_kinds_come_from_the_schema', () => {
     assert.equal(stageFaultLines(`repos: {}\nplugin_registry: { stages: { ${stage}: {} } }\n`).length, 1, stage);
   }
   const special = [
-    'repo.change: { change.open: a, change.find: b, change.describe: c, change.close: d }',
+    'repo.change: { change.open: a, change.find: b, change.describe: c, change.close: d, change.body_limit: 9 }',
     'notify.terminal: echo',
   ];
   for (const definition of special) {

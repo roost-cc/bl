@@ -1,13 +1,14 @@
 // The record builder: the record of each item of a fixture backlog, checked against
 // record.schema.json with checkValue.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'fs';
 import { join } from 'path';
 import { test } from 'node:test';
 import { checkValue } from '../config/check.js';
 import RECORD_SCHEMA from '../config/schemas/record.schema.json' with { type: 'json' };
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../test/helpers/config-fixture.js';
 import { signatureEntry } from '../test/helpers/signatures.js';
-import { itemRepos, record, recordReader } from './record.js';
+import { changePath, itemRepos, record, recordReader } from './record.js';
 import { digest, signedText } from './signatures.js';
 import USAGE_ENTRY_SCHEMA from './schemas/usage-entry.schema.json' with { type: 'json' };
 
@@ -184,6 +185,16 @@ test('a loose ranked story is its own work unit, with its place as rank and no c
     { parents: r.parents, unit: r.unit, rank: r.rank, change: r.change, attribute_list: r.attribute_list },
     { parents: {}, unit: 'S-2', rank: 2, change: '', attribute_list: [] },
   );
+});
+
+test("changePath names the file that the record's change is read from, for the unit of a feature and of its story", () => {
+  const ctx = context();
+  for (const id of ['F-1', 'S-1']) {
+    const { unit, change } = record(ctx, id);
+    assert.equal(changePath(ctx, unit), 'features/F1-a-feature/change.md', id);
+    assert.equal(readFileSync(join(ctx.backlogDir, changePath(ctx, unit)), 'utf8'), change, id);
+  }
+  assert.equal(changePath(ctx, 'S-2'), 'stories/S2-loose/change.md');
 });
 
 test('an epic is of no work type: its unit is null, its rank null and its change empty', () => {
