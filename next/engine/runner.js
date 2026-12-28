@@ -122,9 +122,13 @@
  * wake checks the item once after its watchers start
  * (`open`), so a change before them wakes the process at once. That
  * invocation goes on where `wayOn` says, or finds the item
- * still held, commits nothing, and suspends again; the line is printed again
- * only when it changed. When the stored run state is no longer the one the
- * process suspended at (a `bl force`), the process prints so and returns.
+ * still held, commits nothing, and suspends again. An invocation that goes on
+ * first prints `<id>: woke (<source>), going on from <run state>`; a wake that
+ * finds the item still held prints no such line. After a wake that finds the
+ * item still held, the suspend line is printed again only when it changed;
+ * after an invocation that went on, the next suspend line is always printed.
+ * When the stored run state is no longer the one the process suspended at
+ * (a `bl force`), the process prints so and returns.
  * A resumed invocation on a closed item throws `closedRefusal`'s message and
  * writes nothing, so a `bl force` that closes the item of a suspended
  * process wakes it (`open`) and ends it with that error.
@@ -380,7 +384,8 @@ export async function runFlow(
       let shown = '';
       while (suspend !== undefined) {
         const { run, failing } = suspend;
-        // The failing entries are printed again only when they changed. A wait box has none.
+        // After a wake that finds the item still held, the failing entries are printed again only
+        // when they changed. A wait box has none.
         // At a wait box, the two ways to end the wait.
         const why =
           failing.length > 0
@@ -415,7 +420,10 @@ export async function runFlow(
         const pull = source !== 'reflog';
         if (pull) lastPull = Date.now();
         // A new invocation: it commits nothing while the item is still held.
-        ({ result, suspend } = await invoke(ctx, item, flow, { ...invocation, resume: true, pull }));
+        ({ result, suspend } = await invoke(ctx, item, flow, { ...invocation, resume: true, pull, woke: source }));
+        // The invocation went on, so the next suspend line is printed also when its text is the
+        // same: the wake line must not be the last line while the process waits.
+        if (!('held' in result)) shown = '';
       }
       return result;
     });
@@ -433,11 +441,11 @@ export async function runFlow(
  */
 /**
  * @typedef {(ctx: EngineContext, suspend: Suspend & { open: () => Promise<boolean>, since: number })
- *   => Promise<import('./wake.js').WakeSource|void>} Wake
+ *   => Promise<import('./wake.js').WakeSource>} Wake
  *   `open` gives whether the item can go on now: its run state changed, or `wayOn` no longer
  *   finds it held. `since` is the time of the last pull, in ms since the epoch, which the recheck
  *   timer counts from. It gives the source of the wake; after `reflog` the new invocation does
- *   not pull, and after any other source, or none, it does
+ *   not pull, and after any other source it does
  */
 
 /**
@@ -502,16 +510,18 @@ export async function entryRefusal(ctx, item, flow, name, stored, options) {
  * @param {Flow} flow
  * @param {{ by: string, entry?: string, resume: boolean, catalogue: Readonly<Record<string, Step>>,
  *   repoContexts: typeof itemRepoContexts, overrides: readonly import('./overrides.js').Override[],
- *   tty?: string|null, childProgram: string, emit: Emit, historyRun: string, pull: boolean }} invocation
+ *   tty?: string|null, childProgram: string, emit: Emit, historyRun: string, pull: boolean,
+ *   woke?: import('./wake.js').WakeSource }} invocation
  *   `historyRun` is the run that the command history's records name; `pull` says
- *   whether the invocation pulls the backlog first
+ *   whether the invocation pulls the backlog first; `woke` is the source of the wake that started
+ *   the invocation, absent for the first invocation
  * @returns {Promise<{ result: FlowResult | { held: FailingEntry[] } | { entries: string[] }, suspend?: Suspend }>}
  */
 async function invoke(
   ctx,
   item,
   flow,
-  { by, entry, resume, catalogue, repoContexts, overrides, tty, childProgram, emit, historyRun, pull },
+  { by, entry, resume, catalogue, repoContexts, overrides, tty, childProgram, emit, historyRun, pull, woke },
 ) {
   const { id, type } = item;
   const host = hostname();
@@ -649,6 +659,7 @@ async function invoke(
     }
     if ('entries' in way) return { result: way };
     ({ start, outcome: given } = way);
+    if (woke !== undefined) info(`${id}: woke (${woke}), going on from ${stored.run}`);
   } else {
     const name = /** @type {string} */ (entry);
     // The load checks that an entry's start names a box of its flow (`derive.js`).

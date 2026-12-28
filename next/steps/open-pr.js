@@ -9,7 +9,8 @@
  * 2. pushes the branch with `--no-verify`, since the hook already ran;
  * 3. runs `repo.change`'s `change.find`, and when it lists no open change,
  *    `change.open` with the item's `title`, and as `body` the title again in
- *    a repo whose entry sets `public: true`, else the unit's `change.md`,
+ *    a repo whose entry sets `public: true`, else the unit's `change.md`, or
+ *    a notice with its path when it is over the group's `change.body_limit`,
  *    then `change.find` again;
  * 4. commits `changes.<repo>`, the `number` and `url` of the first change
  *    that `change.find` lists, in the item's `state.json` at once
@@ -45,6 +46,7 @@ import { progress } from '../lib/command-history.js';
 import { detectGhCredentialHelper, formatGhCredentialHelperAdvisory } from '../lib/credential-helper.js';
 import { runScopedChild } from '../lib/process-scope.js';
 import { itemStagingName, makeStagingDir } from '../lib/staging.js';
+import { changePath } from '../store/record.js';
 import { runPlugin } from './plugin.js';
 import { stageFailureSummary, stageGroup, stageView } from './stage.js';
 import { commitState } from './state-fields.js';
@@ -73,7 +75,7 @@ const FOUND = {
  * with the stage view and `extras` over it; it must succeed.
  * @param {StepContext} ctx
  * @param {RepoContext} context
- * @param {Record<string, string>} group
+ * @param {Record<string, string|number>} group
  * @param {string} name  `change.find` or `change.open`
  * @param {Record<string, unknown>} [extras]
  * @returns {Promise<string>}  its stdout
@@ -81,7 +83,7 @@ const FOUND = {
  */
 async function changeCommand(ctx, context, group, name, extras = {}) {
   const view = { ...stageView(ctx, context), ...extras };
-  const ran = await runPlugin(ctx, group[name], view, context.worktree_path);
+  const ran = await runPlugin(ctx, /** @type {string} */ (group[name]), view, context.worktree_path);
   if (ran.outcome === 'failure') {
     const note = ran.note === undefined ? '' : `: ${ran.note}`;
     throw new Error(`${context.repo}: ${name} \`${group[name]}\` exited ${ran.code}${note}`);
@@ -93,7 +95,7 @@ async function changeCommand(ctx, context, group, name, extras = {}) {
  * The open changes of the branch that `change.find` lists.
  * @param {StepContext} ctx
  * @param {RepoContext} context
- * @param {Record<string, string>} group
+ * @param {Record<string, string|number>} group
  * @returns {Promise<Change[]>}
  * @throws {Error} when the command fails, or prints no JSON array of `{ number, url }`
  */
@@ -109,6 +111,40 @@ async function findChanges(ctx, context, group) {
   const [fault] = checkValue(FOUND, found);
   if (fault !== undefined) throw new Error(`${what}: ${fault.path || '/'}: ${fault.message}`);
   return found;
+}
+
+/**
+ * Whether `text` holds more than `limit` characters (Unicode code points). It
+ * stops at the character after the limit, so a long text costs no more than
+ * one at the limit, and it builds no array of the characters.
+ * @param {Iterable<string>} text
+ * @param {number} limit
+ * @returns {boolean}
+ */
+export function longerThan(text, limit) {
+  let count = 0;
+  for (const _ of text) if (++count > limit) return true;
+  return false;
+}
+
+/**
+ * The `body` of the change that the step opens in `repo`: the item's title in
+ * a repo whose entry sets `public: true`, else the unit's change document. A
+ * forge refuses a body over its length limit. So a change document of more
+ * characters (Unicode code points) than the group's `change.body_limit` is not
+ * the body: a notice with the document's path in the backlog is.
+ * @param {StepContext} ctx
+ * @param {string} repo
+ * @param {Record<string, string|number>} group
+ * @returns {string}
+ */
+function changeBody(ctx, repo, group) {
+  if (ctx.config.scope(null).repos[repo].public) return /** @type {string} */ (ctx.record.title);
+  const change = /** @type {string} */ (ctx.record.change);
+  const unit = /** @type {string} */ (ctx.record.unit);
+  const limit = /** @type {number} */ (group['change.body_limit']);
+  if (!longerThan(change, limit)) return change;
+  return `The change document is longer than the limit of ${limit} characters for the body of a change. It is \`${changePath(ctx, unit)}\` in the backlog.\n`;
 }
 
 /**
@@ -201,9 +237,7 @@ export const open_pr = Object.freeze({
       if (group === null) continue;
       let changes = await findChanges(ctx, context, group);
       if (changes.length === 0) {
-        const isPublic = ctx.config.scope(null).repos[repo].public;
-        const body = isPublic ? ctx.record.title : ctx.record.change;
-        await changeCommand(ctx, context, group, 'change.open', { body });
+        await changeCommand(ctx, context, group, 'change.open', { body: changeBody(ctx, repo, group) });
         changes = await findChanges(ctx, context, group);
         if (changes.length === 0) {
           throw new Error(`${repo}: change.find \`${group['change.find']}\` listed no open change after change.open`);
