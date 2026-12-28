@@ -2306,6 +2306,36 @@ test('runFlow_observes_change_before_watcher_start', async (t) => {
   }
 });
 
+test('a fault committed after the invocation and before the watchers start wakes the process at the recheck, and the next invocation ends it with the faults', async (t) => {
+  const ctx = backlog();
+  const { id } = await storyWithTask(ctx);
+  const { catalogue } = waitingSteps();
+  let changed = false;
+  /** @type {string|undefined} */
+  let base;
+  const emit = (/** @type {any} */ record) => {
+    if (changed || record.event !== 'flow_end' || record.ended !== 'gated: done') return;
+    changed = true;
+    commitAttributes(ctx, id, BOGUS);
+    base = head(ctx);
+  };
+  // gate_recheck_minutes is 15, and the gate still holds, so only the recheck at the wait's start
+  // can see the fault within the time below.
+  const run = suspending(t, ctx, { id, resume: true, catalogue, emit });
+  const timeout = new Promise((done) => setTimeout(() => done('still suspended'), 3000).unref());
+  const result = await Promise.race([
+    run.pending.then(
+      () => 'ended',
+      (error) => error,
+    ),
+    timeout,
+  ]);
+  t.mock.restoreAll();
+  assert.ok(changed, 'the fault was committed');
+  assert.ok(result instanceof StoreCheckError && result.message.includes(`\n  ${id} attributes.json`), String(result));
+  assert.equal(head(ctx), base);
+});
+
 test('SIGTERM to a suspended process ends it; the item keeps gated: <to>, and the log ends with that flow_end', async (t) => {
   const ctx = backlog();
   const { id } = await storyWithTask(ctx);
