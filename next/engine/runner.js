@@ -128,6 +128,12 @@
  * A resumed invocation on a closed item throws `closedRefusal`'s message and
  * writes nothing, so a `bl force` that closes the item of a suspended
  * process wakes it (`open`) and ends it with that error.
+ * Every invocation, the first and each one after a wake, then checks the item
+ * and each open item under it (`refuseFlow`), after the pull and before the
+ * flow-change reset: when one has a fault that `bl-validate <id>` reports, it
+ * throws a `StoreCheckError` that lists the faults, and writes nothing. A
+ * fault wakes a suspended process (`open`), as a close does, and the new
+ * invocation ends it with that error.
  * Without `wake`, `runFlow` returns at the first suspend. While it holds the
  * item lock, `runFlow` keeps a SIGUSR2 listener that does nothing, so the
  * signal of `bl resume` does not end a running step.
@@ -155,6 +161,7 @@ import { existingItem } from '../store/items.js';
 import { LOG, lastState, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
 import { pullBacklog, reportPull } from '../store/sync.js';
+import { refuseWork } from '../store/validate.js';
 import { checkStagedView, now, stagedView, storeWrite } from '../store/write.js';
 import { arrowsFrom, previousOf } from './arrows.js';
 import { bindConditions, closedRefusal, engineRecord, hasTerminal } from './conditions.js';
@@ -398,6 +405,8 @@ export async function runFlow(
           // A closed item wakes the process, and the new invocation ends it.
           if (closedRefusal(ctx, item.id, item.type, stored.status) !== undefined) return true;
           try {
+            // An item with a fault wakes the process too, and the new invocation ends it with the faults.
+            refuseFlow(ctx, item.id);
             return !('held' in (await wayNow(ctx, item, stored, invocation)));
           } catch {
             // The error shows again in the invocation that the wake starts.
@@ -493,6 +502,16 @@ export async function entryRefusal(ctx, item, flow, name, stored, options) {
   if (failing.length === 0) return undefined;
   return `the status gate of ${to}, which the success arrow of ${start} sets, fails: ${texts(failing)}`;
 }
+
+/**
+ * Throw a `StoreCheckError` that lists the faults when the item `id` or an
+ * open item under it has one (`refuseWork`): no flow starts or goes on on it.
+ * The runner and `bl resume` call it before they write anything.
+ * @param {EngineContext} ctx
+ * @param {string} id  the item's id in its printed form
+ */
+export const refuseFlow = (ctx, id) =>
+  refuseWork(ctx, [id], `${id}: no flow starts or goes on while it or an open item under it has these faults:`, true);
 
 /**
  * The invocation under the item lock (`runFlow`): its result, and why it
@@ -625,6 +644,9 @@ async function invoke(
     const closed = closedRefusal(ctx, id, type, /** @type {any} */ (readState(ctx, item)).status);
     if (closed !== undefined) throw new Error(closed);
   }
+  // No flow starts or goes on while the item or an open item under it has a fault. The check comes
+  // before the flow-change reset, so a refused invocation writes nothing.
+  refuseFlow(ctx, id);
   const reset = checkAgainstFlow(ctx, type, /** @type {any} */ (readState(ctx, item)));
   if (reset !== null) {
     await flowCommit(`${id}: reset to the ${type} flow`, null, (w) => {

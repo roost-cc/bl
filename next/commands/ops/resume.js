@@ -6,6 +6,9 @@
  *   - First, on a closed item, the op refuses with `closedRefusal`'s
  *     message, whatever its run state: it opens no session, signals no
  *     process and writes nothing.
+ *   - Then, when the item or an open item under it has a fault that
+ *     `bl-validate <id>` reports, the op refuses in the same way and lists the
+ *     faults (`refuseFlow`).
  *   - When the run state is `waiting: <box>` and the item's last log entry is
  *     no outcome for the box (`outcomeFor`), the op runs the interactive
  *     session at the box in its own terminal (`openSession`), whether or not
@@ -41,7 +44,7 @@
 
 import { closedRefusal } from '../../engine/conditions.js';
 import { outcomeFor } from '../../engine/continuation.js';
-import { runFlow } from '../../engine/runner.js';
+import { refuseFlow, runFlow } from '../../engine/runner.js';
 import { parseRun, readRunState } from '../../engine/run-state.js';
 import { waitForWake } from '../../engine/wake.js';
 import { openSession } from '../../engine/wait-session.js';
@@ -83,6 +86,7 @@ export const resume = {
     const state = /** @type {State} */ (readState(ctx, item));
     const closed = closedRefusal(ctx, item.id, item.type, state.status);
     if (closed !== undefined) throw new Error(closed);
+    refuseFlow(ctx, item.id);
     const box = startBox(state);
     /** The override of `--agent`, built only on the path that uses it. */
     const overrides = () => {

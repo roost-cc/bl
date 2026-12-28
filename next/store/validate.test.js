@@ -1,7 +1,6 @@
 /**
- * The passes of `bl-validate`: `itemFindings`,
- * `graphFindings` and `backlogFindings` on a backlog that store writes made and that hand edits
- * then broke.
+ * The passes of `bl-validate`: `itemFindings`, `graphFindings`, `backlogFindings` and the check
+ * before work (`workFindings`) on a backlog that store writes made and that hand edits then broke.
  */
 
 import { test } from 'node:test';
@@ -12,8 +11,8 @@ import { createItems, engineBacklog, setGraph, WITH_RANK, withItemDefinition } f
 import { listingView } from './graphs.js';
 import { itemDir } from './items.js';
 import { appendLine, LOG } from './jsonl.js';
-import { backlogFindings, graphFindings, itemFindings, listing } from './validate.js';
-import { storeWrite } from './write.js';
+import { backlogFindings, graphFindings, itemFindings, listing, refuseWork, workFindings } from './validate.js';
+import { StoreCheckError, storeWrite } from './write.js';
 
 /**
  * A backlog that passes every check: the features F-1 (open) and F-2 (closed), the stories S-1
@@ -131,6 +130,33 @@ test('a log line that names an item that does not exist is no finding of a pass'
   // A line that fails the log entry's schema is still a finding.
   append({ ...line, by: undefined });
   assert.deepEqual(brief(itemFindings(ctx, ['S-3'])), [['S-3', 'log.jsonl', 'required']]);
+});
+
+test('workFindings gives the faults of the named items and, when asked, of each open item below them, and none of a closed item below them', async () => {
+  const ctx = await backlog();
+  // The closed S-2 is in F-1 too, with a log line that fails its schema: a fault of no definition rule.
+  await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-1' } });
+  const state = `${itemDir(ctx, 'S-2').path}/state.json`;
+  edit(ctx, state, readFileSync(join(ctx.backlogDir, state), 'utf8').replace('"draft"', '"done"'));
+  const log = `${itemDir(ctx, 'S-2').path}/${LOG}`;
+  edit(ctx, log, appendLine(readFileSync(join(ctx.backlogDir, log), 'utf8'), { at: '2026-12-09T10:00:00Z' }));
+  assert.deepEqual(brief(itemFindings(ctx, ['S-2'])), [['S-2', 'log.jsonl', 'required']]);
+  assert.deepEqual(workFindings(ctx, ['F-1'], true), []);
+  assert.doesNotThrow(() => refuseWork(ctx, ['F-1'], 'lead:', true));
+  // The open S-1 under F-1 gets a fault.
+  edit(ctx, `${itemDir(ctx, 'S-1').path}/attributes.json`, '{ "bogus": true }\n');
+  const fault = [['S-1', 'attributes.json', 'additionalProperties']];
+  assert.deepEqual(workFindings(ctx, ['F-1'], false), []);
+  assert.deepEqual(brief(workFindings(ctx, ['F-1'], true)), fault);
+  assert.deepEqual(brief(workFindings(ctx, ['S-1'], false)), fault);
+  assert.throws(
+    () => refuseWork(ctx, ['F-1'], 'lead:', true),
+    (error) =>
+      error instanceof StoreCheckError &&
+      error.message.startsWith('lead:\n  S-1 attributes.json') &&
+      brief(error.findings).length === 1,
+  );
+  assert.doesNotThrow(() => refuseWork(ctx, ['F-1'], 'lead:'));
 });
 
 test('itemFindings gives only the findings of the named items and of their graph entries', async () => {

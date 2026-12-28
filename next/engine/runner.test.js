@@ -2159,6 +2159,83 @@ test("invoke_on_a_closed_item_commits_no_reset: runFlow with resume on a closed 
   }
 });
 
+/**
+ * Write `text` as the `attributes.json` of the item `id` by hand, and commit it, as a direct edit
+ * and a commit do. `{ "bogus": true }` gives the item a fault: a key that its type does not declare.
+ * @returns {string|null} the text that the file held before, or null for no file
+ */
+function editAttributes(/** @type {any} */ ctx, /** @type {string} */ id, /** @type {string|null} */ text) {
+  const path = join(itemPath(ctx, id), 'attributes.json');
+  let before = null;
+  try {
+    before = readFileSync(path, 'utf8');
+  } catch {}
+  if (text === null) rmSync(path, { force: true });
+  else writeFileSync(path, text);
+  git(ctx.backlogDir, 'add', '-A');
+  git(ctx.backlogDir, 'commit', '-q', '-m', `chore: edit ${id} by hand`);
+  return before;
+}
+
+const BOGUS = '{ "bogus": true }\n';
+
+test('an invocation on an item that has a fault, or whose open child has one, throws the faults before the flow-change reset and commits nothing; once fixed, it goes on to the reset and the entry checks', async (t) => {
+  t.mock.method(process.stderr, 'write', () => true);
+  const ctx = backlog();
+  const state = { status: 'implemented', run: 'waiting: gone' };
+  const [id, task] = await createItems(ctx, [
+    { type: 'story', state },
+    { type: 'task', state: { status: 'draft', run: 'idle' } },
+  ]);
+  await setGraph(ctx, 'containment', { [task]: { parent: id } });
+  const { catalogue, ran } = fakeSteps();
+  const start = () => runFlow(ctx, { id, by: 'operator', entry: 'close', catalogue });
+  for (const broken of [id, task]) {
+    const before = editAttributes(ctx, broken, BOGUS);
+    const base = head(ctx);
+    await assert.rejects(
+      start(),
+      (error) =>
+        error instanceof StoreCheckError &&
+        error.message.startsWith(
+          `${id}: no flow starts or goes on while it or an open item under it has these faults:`,
+        ) &&
+        error.message.includes(`\n  ${broken} attributes.json`),
+      broken,
+    );
+    assert.equal(head(ctx), base, broken);
+    assert.deepEqual(stateOf(ctx, id), state, broken);
+    assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null, broken);
+    editAttributes(ctx, broken, before);
+  }
+  // Fixed: the reset commits, and the entry's status gate refuses, as the open task holds it.
+  await assert.rejects(
+    start(),
+    (error) => !(error instanceof StoreCheckError) && /status gate of done/.test(error.message),
+  );
+  assert.deepEqual(eventsOf(ctx, id), ['reset']);
+  assert.deepEqual(ran, []);
+});
+
+test('a suspended process whose item gets a fault wakes, and its next invocation ends it with the faults and no commit', async (t) => {
+  const ctx = backlog();
+  const { id } = await storyWithTask(ctx);
+  const { catalogue } = fakeSteps();
+  const run = suspending(t, ctx, { id, resume: true, catalogue });
+  await until('the suspend', () => run.lines().some((line) => line.startsWith(`${id}: suspended`)));
+  const events = eventsOf(ctx, id);
+  editAttributes(ctx, id, BOGUS);
+  const base = head(ctx);
+  await assert.rejects(
+    run.pending,
+    (error) => error instanceof StoreCheckError && error.message.includes(`\n  ${id} attributes.json`),
+  );
+  t.mock.restoreAll();
+  assert.equal(head(ctx), base);
+  assert.deepEqual(eventsOf(ctx, id), events);
+  assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null);
+});
+
 test('runFlow_observes_change_before_watcher_start', async (t) => {
   /** Commit the working tree at once, before the wake's watchers start. */
   const commitNow = (/** @type {any} */ ctx) => {

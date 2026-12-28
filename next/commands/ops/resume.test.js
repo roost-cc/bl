@@ -15,7 +15,7 @@ import { runLongChild } from '../../lib/child.js';
 import { holderOf, release, tryLockOnce } from '../../lib/kernel-lock.js';
 import { ensureLockDir, itemLockPath } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
-import { now, storeWrite } from '../../store/write.js';
+import { StoreCheckError, now, storeWrite } from '../../store/write.js';
 import { createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { fakeAgentPath } from '../../test/helpers/fake-agent.js';
@@ -170,6 +170,20 @@ test('bl-next resume --agent refuses a start box that runs no defined step, with
   assert.equal(head(ctx), base);
 });
 
+/**
+ * Assert that `bl-next resume <id>` rejects with `expected` while this process holds the item lock
+ * with no SIGUSR2 listener, so a signal from the op would end the test.
+ */
+async function refusedUnderLock(/** @type {any} */ ctx, /** @type {string} */ id, /** @type {any} */ expected) {
+  ensureLockDir(ctx.backlogDir);
+  const lock = /** @type {{ taken: any }} */ (tryLockOnce(itemLockPath(ctx.backlogDir, id), 'the test'));
+  try {
+    await assert.rejects(resume(ctx, id), expected);
+  } finally {
+    release(lock.taken);
+  }
+}
+
 for (const [what, state] of /** @type {Array<[string, Record<string, unknown>]>} */ ([
   ['waiting', { run: 'waiting: wait_implement' }],
   ['idle with a next box', { run: 'idle', next: 'implement' }],
@@ -180,16 +194,30 @@ for (const [what, state] of /** @type {Array<[string, Record<string, unknown>]>}
     const ctx = backlog(catalogue);
     const id = await story(ctx, { status: 'done', ...state });
     const base = head(ctx);
-    // This process holds the item lock with no SIGUSR2 listener: a signal from the op would end it.
-    ensureLockDir(ctx.backlogDir);
-    const lock = /** @type {{ taken: any }} */ (tryLockOnce(itemLockPath(ctx.backlogDir, id), 'the test'));
-    try {
-      await assert.rejects(resume(ctx, id), {
-        message: `${id} is closed (status done); no flow runs on a closed item; bl force ${id} /status <open status> reopens it`,
-      });
-    } finally {
-      release(lock.taken);
-    }
+    await refusedUnderLock(ctx, id, {
+      message: `${id} is closed (status done); no flow runs on a closed item; bl force ${id} /status <open status> reopens it`,
+    });
+    assert.deepEqual(seen, []);
+    assert.equal(head(ctx), base);
+  });
+
+  test(`bl-next resume of an open item that is ${what} and has a fault refuses with the faults, opens no session, signals no process and commits nothing`, async () => {
+    const { catalogue, seen } = recordingAgents();
+    const ctx = backlog(catalogue);
+    const id = await story(ctx, { status: 'in_progress', ...state });
+    // A key that the story type does not declare, by a committed hand edit.
+    writeFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'attributes.json'), '{ "bogus": true }\n');
+    git(ctx.backlogDir, 'add', '-A');
+    git(ctx.backlogDir, 'commit', '-q', '-m', 'chore: a hand edit');
+    const base = head(ctx);
+    await refusedUnderLock(
+      ctx,
+      id,
+      (/** @type {any} */ error) =>
+        error instanceof StoreCheckError &&
+        error.message.startsWith(`${id}: no flow starts or goes on`) &&
+        error.message.includes(`\n  ${id} attributes.json`),
+    );
     assert.deepEqual(seen, []);
     assert.equal(head(ctx), base);
   });
