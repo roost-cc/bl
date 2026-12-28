@@ -127,7 +127,8 @@
  * finds the item still held prints no such line. After a wake that finds the
  * item still held, the suspend line is printed again only when it changed;
  * after an invocation that went on, the next suspend line is always printed.
- * When the stored run state is no longer the one the process suspended at (a `bl force`), the process prints so and returns.
+ * When the stored run state is no longer the one the process suspended at
+ * (a `bl force`), the process prints so and returns.
  * A resumed invocation on a closed item throws `closedRefusal`'s message and
  * writes nothing, so a `bl force` that closes the item of a suspended
  * process wakes it (`open`) and ends it with that error.
