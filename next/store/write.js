@@ -59,6 +59,7 @@ import { lstatSync, mkdirSync, rmdirSync, unlinkSync } from 'fs';
 import { dirname, join } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { outsideBox, recordingFor } from '../lib/command-history.js';
+import { isMapping } from '../config/files.js';
 import { notStatus } from '../config/item-statuses.js';
 import { repoNames } from '../config/load.js';
 import { canonical, withLock } from '../lib/lock.js';
@@ -504,10 +505,18 @@ export function checkItem(ctx, item, read, base, exists) {
       }));
     });
     const content = reader(`${item.path}/${ATTRIBUTES}`);
-    const parsedAttributes = content === null ? null : parseJson(content);
-    const value = parsedAttributes !== null && 'value' in parsedAttributes ? parsedAttributes.value : undefined;
-    const object = typeof value === 'object' && value !== null && !Array.isArray(value);
-    const attributes = content === null ? [] : findingsOf(ATTRIBUTES, jsonFile(content, attributeFaults).faults);
+    // One parse of the file: the check of its value also says whether it holds a JSON object.
+    let object = false;
+    const attributes =
+      content === null
+        ? []
+        : findingsOf(
+            ATTRIBUTES,
+            jsonFile(content, (value) => {
+              object = isMapping(value);
+              return attributeFaults(value);
+            }).faults,
+          );
     return {
       document,
       taskLists,
