@@ -250,6 +250,38 @@ test('after two new required sections, bl item set gives an open old story each 
 });
 
 /**
+ * A `prepare` that gives the story slot `component` up to 4 parents, makes the components C-2 to
+ * C-4, and puts the open story in C-1 to C-<count>, as the list that the slot then takes.
+ * @param {number} count
+ */
+const inComponents =
+  (count) => async (/** @type {(...argv: string[]) => Promise<any>} */ ok, /** @type {string} */ backlogDir) => {
+    for (const n of [2, 3, 4]) await ok('new', 'component', '--title', `Component ${n}`);
+    editDefinition(backlogDir, (d) => (slot(d, 'component').max = 4));
+    await ok('detach', OPEN, 'C-1');
+    for (let n = 1; n <= count; n++) await ok('attach', OPEN, `C-${n}`);
+  };
+
+/**
+ * Assert that `bl <argv>` on the open story is refused with the `slot-count` fault that it would
+ * add, then set the parents of its slot `component` to `parents` by a direct edit of
+ * `graphs/containment.json`, and commit it with `bl sync --commit`.
+ * @param {Awaited<ReturnType<typeof changed>>} backlog
+ * @param {string[]} argv
+ * @param {string[]} parents
+ */
+async function setComponents(backlog, argv, parents) {
+  const step = await backlog.bl(...argv);
+  assert.notEqual(step.status, 0, `bl ${argv.join(' ')}`);
+  assert.match(step.stderr, /slot-count at \/S-1\/component/);
+  const path = join(backlog.backlogDir, 'graphs/containment.json');
+  const value = JSON.parse(readFileSync(path, 'utf8'));
+  value[OPEN].component = parents;
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+  await backlog.ok('sync', '--commit', '-m', 'docs: parents', '--item', OPEN, '--path', 'graphs/containment.json');
+}
+
+/**
  * The faults that bl force refuses on an open old item (`id`, by default the open story) until it is
  * fixed, each with the fix: the edit commands that remove the fault. Each is a row of the README
  * table "How to fix each kind of fault". Most come from a definition change; a duplicate section and
@@ -313,6 +345,39 @@ const FIXES = [
     change: (/** @type {Record<string, any>} */ d) => (slot(d, 'component').max = 0),
     fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
       await backlog.ok('detach', OPEN, 'C-1');
+    },
+  },
+  {
+    what: 'a raised slot max, so the slot takes a list where it holds an id',
+    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'component').max = 4),
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await backlog.ok('detach', OPEN, 'C-1');
+      await backlog.ok('attach', OPEN, 'C-1');
+    },
+  },
+  {
+    what: 'a slot max lowered to 1, so the slot takes an id where it holds a list',
+    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'component').max = 1),
+    prepare: inComponents(1),
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await backlog.ok('detach', OPEN, 'C-1');
+      await backlog.ok('attach', OPEN, 'C-1');
+    },
+  },
+  {
+    what: 'a slot min raised two parents past the count',
+    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'component').min = 3),
+    prepare: inComponents(1),
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await setComponents(backlog, ['attach', OPEN, 'C-2'], ['C-1', 'C-2', 'C-3']);
+    },
+  },
+  {
+    what: 'a slot max lowered two parents below the count',
+    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'component').max = 2),
+    prepare: inComponents(4),
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await setComponents(backlog, ['detach', OPEN, 'C-4'], ['C-1', 'C-2']);
     },
   },
   {

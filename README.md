@@ -150,19 +150,29 @@ refuses every write, as before.
 
 ### How to fix each kind of fault
 
-| Fault                                                           | Fixed with                                                       |
-| --------------------------------------------------------------- | ---------------------------------------------------------------- |
-| A missing section                                               | `bl item set <id> <section> <text>`                              |
-| A renamed, removed, reordered or duplicate section              | a direct edit of `index.md`, then `bl sync --commit`             |
-| A task list in the wrong shape                                  | `bl item set <id> <section> <text>`                              |
-| An attribute                                                    | a direct edit of `attributes.json`, then `bl sync --commit`      |
-| A renamed parent slot                                           | `bl detach <id> <parent>`, then `bl attach <id> <parent>`        |
-| A parent of a type that its slot no longer takes                | `bl detach <id> <parent>`                                        |
-| A parent slot that holds fewer parents than its `min`           | `bl attach <id> <parent>`, with a parent of a type that it takes |
-| A parent slot that holds more parents than its `max`            | `bl detach <id> <parent>`                                        |
-| A parent that holds more children than its child limit          | `bl detach <id> <parent>`, for one of its children               |
-| A dependency entry under a status that the type no longer gives | `bl depend --remove <id> <status> <other id>`                    |
-| A status that the type no longer gives                          | `bl force <id> /status <status>`                                 |
+| Fault                                                            | Fixed with                                                          |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------- |
+| A missing section                                                | `bl item set <id> <section> <text>`                                 |
+| A renamed, removed, reordered or duplicate section               | a direct edit of `index.md`, then `bl sync --commit`                |
+| A task list in the wrong shape                                   | `bl item set <id> <section> <text>`                                 |
+| An attribute                                                     | a direct edit of `attributes.json`, then `bl sync --commit`         |
+| A renamed parent slot                                            | `bl detach <id> <parent>`, then `bl attach <id> <parent>`           |
+| A parent slot in the wrong shape (an id or a list)               | `bl detach <id> <parent>`, then `bl attach <id> <parent>`           |
+| A parent of a type that its slot no longer takes                 | `bl detach <id> <parent>`                                           |
+| A parent slot that holds one parent fewer than its `min`         | `bl attach <id> <parent>`, with a parent of a type that it takes    |
+| A parent slot that holds one parent more than its `max`          | `bl detach <id> <parent>`                                           |
+| A parent slot that holds two or more parents too few or too many | a direct edit of `graphs/containment.json`, then `bl sync --commit` |
+| A parent that holds more children than its child limit           | `bl detach <id> <parent>`, for one of its children                  |
+| A dependency entry under a status that the type no longer gives  | `bl depend --remove <id> <status> <other id>`                       |
+| A status that the type no longer gives                           | `bl force <id> /status <status>`                                    |
+
+A parent slot takes a list when its `max` is more than 1, and an id when it is 1. `bl attach`
+writes the shape that the slot takes now.
+
+`bl attach` and `bl detach` change the count of a slot by one. If the count is still out of the
+range after that step, the step gives a fault with another count, so `bl` refuses it as a step that
+adds a fault. Then edit `graphs/containment.json` directly, and commit it with
+`bl sync --commit --item <id> --path graphs/containment.json`. That commit checks no graph entry.
 
 `bl item` writes only the sections that the definition gives. So after a section is renamed, you
 rename its heading by a direct edit. `bl` ships no program that brings open items in line after a
