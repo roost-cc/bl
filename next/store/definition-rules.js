@@ -27,6 +27,8 @@
  * A finding of any other rule is not given to this module: it stays always.
  */
 
+import { unmatched } from '../lib/unmatched.js';
+
 /**
  * @typedef {{ item: string|null, file: string, rule: string, section?: string|null, path?: string,
  *   message?: string }} DefinitionFinding
@@ -62,12 +64,6 @@ export function definitionFindings({ after, closedBefore, closedAfter, asIs, edi
   if (closedBefore && closedAfter) return [];
   const mustBeCorrect = closedBefore !== closedAfter || (!edit && ownFiles);
   if (asIs || mustBeCorrect || after.length === 0) return after;
-  /** @type {Map<string, number>} each finding before the change → how many times it is still unmatched */
-  const held = new Map();
-  for (const finding of before()) held.set(key(finding), (held.get(key(finding)) ?? 0) + 1);
-  return after.filter((finding) => {
-    const left = held.get(key(finding)) ?? 0;
-    if (left > 0) held.set(key(finding), left - 1);
-    return left === 0;
-  });
+  const added = unmatched(before().map(key), after.map(key));
+  return after.filter((_, index) => added[index]);
 }
