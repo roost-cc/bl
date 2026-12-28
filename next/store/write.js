@@ -5,8 +5,11 @@
  * calls `fn(w)`. The operations of `w` stage changes in memory, and a later
  * operation of the same write reads what an earlier one staged. Then the
  * store write checks every item whose files the staged changes touch. A
- * fault of a rule that compares an item with its definition refuses the write
- * only when the write adds it, and only for an open item (`checkItem`). If a
+ * fault of a rule that compares an item with its definition never refuses a
+ * write to an item that stays closed. It refuses every other write that
+ * changes the item's files, except a write of an edit command (`ctx.edit`),
+ * which it refuses only when the write adds the fault and leaves the item as
+ * open or as closed as it was (`checkItem`). If a
  * check fails, it throws a `StoreCheckError` and writes no file. Else it
  * writes each staged file atomically and commits exactly the written paths in
  * one backlog commit (`commit.js`). If a write or the commit fails, it puts
@@ -385,11 +388,14 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  * The findings of a definition rule, which compares the files with the configuration, are the
  * document check's findings other than `no-title`, the `task-list` findings, and the findings of
  * `attributes.json` when it holds a JSON object. Of those, only the ones that
- * `definitionFindings` keeps are given: none when the `status` of `state.json`, read by `read`,
- * is closed; each one in a check of the files as they are (`ctx.asIs`); and in a check of a
- * change, each one that the same check of the files that `base` gives does not give. So a
- * change to the item definition does not stop work on the items written before it. Every other
- * finding, the `status` finding included, is given always.
+ * `definitionFindings` keeps are given, by the `status` of `state.json` before the change (read
+ * by `base`) and after it (read by `read`): none when the item is closed before and after; each
+ * one in a check of the files as they are (`ctx.asIs`), in a change that closes or reopens the
+ * item, and in a change by work (`ctx.edit` not set); and in a change by an edit command
+ * (`ctx.edit`), each one that the same check of the files that `base` gives does not give. So an
+ * edit command can fix an item that differs from a changed definition one step at a time, and
+ * other work on the item needs it fixed first. Every other finding, the `status` finding
+ * included, is given always.
  *
  * @param {StoreContext} ctx
  * @param {Item} item
@@ -509,13 +515,17 @@ export function checkItem(ctx, item, read, base, exists) {
     };
   };
   const after = files(read);
-  // The definition findings that stay (`definitionFindings`), by the status that `state.json` holds after the change.
-  const status = statusReader(() => item, read)(item.id);
+  // The definition findings that stay (`definitionFindings`), by the status that `state.json` holds before and after the change.
+  const closed = (/** @type {(path: string) => string|null} */ reader) =>
+    isClosedStatus(ctx, item.type, statusReader(() => item, reader)(item.id));
   const kept = new Set(
     definitionFindings({
       after: after.definition,
-      closed: isClosedStatus(ctx, item.type, status),
+      closedBefore: closed(base),
+      closedAfter: closed(read),
       asIs: ctx.asIs === true,
+      edit: ctx.edit === true,
+      ownFiles: true,
       before: () => files(base).definition,
     }),
   );
@@ -749,10 +759,12 @@ function checkStaged(ctx, staged, created) {
   const exists = (/** @type {string} */ id) => created.has(id) || itemDir(ctx, id) !== null;
   const graphFiles = changed.flatMap(({ graph, base, text }) => (graph === undefined ? [] : [{ graph, base, text }]));
   const ids = items.map((item) => item.id);
-  // The closed-parent rule and the definition rules read each status as the write leaves it.
+  // The closed-parent rule and the definition rules read each status as the write leaves it; the
+  // definition rules also read it as it was, which an item that the write creates does not have.
   const statusOf = statusReader((id) => findItem(ctx, created, id), read);
+  const statusBefore = statusReader((id) => findItem(ctx, created, id), base);
   const { findings: graphFindings, touched } = checkGraphs(
-    { ...ctx, statusOf, created: new Set(created.keys()) },
+    { ...ctx, statusOf, statusBefore, created: new Set(created.keys()) },
     graphFiles,
     ids,
     exists,

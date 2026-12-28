@@ -588,11 +588,14 @@ export function configureMergeDrivers(backlogDir) {
  *    each file's value before is the value itself.
  * 5. Of the findings of step 4, those of the engine's definition rules
  *    (`definitionRules`, the rules that compare an entry with an item
- *    definition) stay only as `keptFindings` says: none for the entry of a
- *    closed item, and, in a check of a change, none that the entry had
- *    before the change. So a change to an item definition refuses no write to
- *    an item whose old entry no longer fits; `bl-validate` reports the entries
- *    of open items. Every other rule applies to the entry of every item.
+ *    definition) stay only as `keptFindings` says: none for the entry of an
+ *    item that is closed before and after the change; each one in a check of
+ *    the files as they are, for an item that the change closes or reopens,
+ *    and for an item of `items` in a change by work (`ctx.edit` not set); and
+ *    else only each one that the entry did not have before the change. So
+ *    work on an open item needs its entries to fit its definition, and a
+ *    change to a graph file only (`bl attach`, `bl detach`) is refused only for
+ *    a fault that it adds. Every other rule applies to the entry of every item.
  *
  * An entry that the write did not touch gets no rule, so its fault does not
  * refuse the write; `bl-validate` reports it. A graph file that the
@@ -625,6 +628,7 @@ export function checkGraphs(ctx, files, items, exists) {
       failed.has(graph.path) ? structuredClone(graph.module.empty) : parseGraph(graph, text),
     ]),
   );
+  const ownFiles = new Set(items);
   const touched = new Set([...items, ...[...keys.values()].flat()]);
   const typeOf = (/** @type {string} */ id) => printedType(ctx, id);
   const valueOf = graphValues(ctx, (g) => values.get(g.path));
@@ -653,8 +657,12 @@ export function checkGraphs(ctx, files, items, exists) {
       return [
         ...(keys.has(g.path) ? g.module.kind(value) : []),
         ...nodeFindings,
-        ...keptFindings(ctx, g.module.definitionRules, check(value, ofNodes.filter(exists)), (ids) =>
-          check(before, ids),
+        ...keptFindings(
+          ctx,
+          g.module.definitionRules,
+          check(value, ofNodes.filter(exists)),
+          (ids) => check(before, ids),
+          ownFiles,
         ),
       ].map((finding) => ({ ...finding, file: g.path }));
     });
@@ -664,41 +672,51 @@ export function checkGraphs(ctx, files, items, exists) {
 /**
  * The findings of an engine's `check` that stay, in their order: each finding of a rule that is
  * not one of the engine's `rules`, and, of each item's findings of a definition rule, those that
- * `definitionFindings` keeps. The item is closed when its type's `closed` list holds the status
- * that `ctx.statusOf` gives. In a check of a change, the findings before the change are those of
- * `checkBefore` for the item, or none for an item of `ctx.created`. `checkBefore` runs once, on
- * the items that need it.
+ * `definitionFindings` keeps. The item is closed after the change when its type's `closed` list
+ * holds the status that `ctx.statusOf` gives, and before it by `ctx.statusBefore`. The change
+ * changes the item's own files when `ownFiles` holds its id. The findings before the change are
+ * those of `checkBefore` for the item, or none for an item of `ctx.created`. `checkBefore` runs
+ * at most once, when `definitionFindings` first reads them, on each item of a definition finding
+ * that the change does not create.
  * @template {{ item: string, rule: string }} F
  * @param {import('./engines/containment.js').GraphContext} ctx
  * @param {ReadonlySet<string>} rules  the engine's definition rules
  * @param {F[]} after  the findings of `check` as the change leaves the graph, or as it is
  * @param {(ids: string[]) => F[]} checkBefore  the findings of `check` on the value before the change
+ * @param {ReadonlySet<string>} ownFiles  the ids of the items whose files the change changes
  * @returns {F[]}
  */
-function keptFindings(ctx, rules, after, checkBefore) {
+function keptFindings(ctx, rules, after, checkBefore, ownFiles) {
   const byItem = Map.groupBy(
     after.filter(({ rule }) => rules.has(rule)),
     ({ item }) => item,
   );
   if (byItem.size === 0) return after;
-  const asIs = ctx.asIs === true;
-  const closed = (/** @type {string} */ id) =>
-    isClosedStatus(ctx, /** @type {string} */ (printedType(ctx, id)), ctx.statusOf(id));
-  // The items whose findings before the change `definitionFindings` reads: open, and not created by the change.
-  const old = new Set([...byItem.keys()].filter((id) => !asIs && !closed(id) && !ctx.created?.has(id)));
+  const closed = (/** @type {string} */ id, /** @type {import('./item-json.js').StatusOf} */ statusOf) =>
+    isClosedStatus(ctx, /** @type {string} */ (printedType(ctx, id)), statusOf(id));
+  // The items that had an entry before the change: all but the ones that the change creates.
+  const old = [...byItem.keys()].filter((id) => !ctx.created?.has(id));
   /** @type {Map<string, F[]>|undefined} */
   let earlier;
   const beforeOf = (/** @type {string} */ id) => {
-    if (!old.has(id)) return [];
+    if (ctx.created?.has(id)) return [];
     earlier ??= Map.groupBy(
-      checkBefore([...old]).filter(({ rule }) => rules.has(rule)),
+      checkBefore(old).filter(({ rule }) => rules.has(rule)),
       ({ item }) => item,
     );
     return earlier.get(id) ?? [];
   };
   const kept = new Set(
     [...byItem].flatMap(([id, findings]) =>
-      definitionFindings({ after: findings, closed: closed(id), asIs, before: () => beforeOf(id) }),
+      definitionFindings({
+        after: findings,
+        closedBefore: closed(id, ctx.statusBefore),
+        closedAfter: closed(id, ctx.statusOf),
+        asIs: ctx.asIs === true,
+        edit: ctx.edit === true,
+        ownFiles: ownFiles.has(id),
+        before: () => beforeOf(id),
+      }),
     ),
   );
   return after.filter((finding) => !rules.has(finding.rule) || kept.has(finding));

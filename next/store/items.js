@@ -26,7 +26,7 @@ import { IdError, parseId, printedId } from './ids.js';
  *   listings?: ReadonlyMap<string, () => DirListing>,
  *   graphTexts?: ReadonlyMap<string, () => string|null>,
  *   commit?: string, committed?: (path: string) => string|null,
- *   parses?: import('./parse-cache.js').Parses, asIs?: boolean }} StoreContext
+ *   parses?: import('./parse-cache.js').Parses, asIs?: boolean, edit?: boolean }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
  *   sections that its flow's `run_task_list` nodes name (`taskListSections`);
  *   `staged`, in a staged view only (`stagedView`): backlog path → the text that a box's
@@ -44,7 +44,11 @@ import { IdError, parseId, printedId } from './ids.js';
  *   `parses`, in a listing view and in the context of shell completion only: the parse cache of the
  *   view (`parse-cache.js`), from which `parsedDocument` takes the parse of an item document;
  *   `asIs`, in the passes of `validate.js` only: the check is of the files as they are, not of a
- *   change, so no rule on a change applies (`definition-rules.js`)
+ *   change, so no rule on a change applies (`definition-rules.js`);
+ *   `edit`, in the check of an edit command only (`bl item set` and the other section writes,
+ *   `bl sync --commit`, and `bl force` of a status that the item's type does not give): the
+ *   change is an edit of the item, not work on it, so it is refused only for a definition fault
+ *   that it adds (`definition-rules.js`)
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
  * @typedef {{ items: Item[], twice: Array<{ item: Item, message: string }> }} DirListing
