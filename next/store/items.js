@@ -26,7 +26,8 @@ import { IdError, parseId, printedId } from './ids.js';
  *   listings?: ReadonlyMap<string, () => DirListing>,
  *   graphTexts?: ReadonlyMap<string, () => string|null>,
  *   commit?: string, committed?: (path: string) => string|null,
- *   parses?: import('./parse-cache.js').Parses }} StoreContext
+ *   parses?: import('./parse-cache.js').Parses, asIs?: boolean, edit?: boolean,
+ *   current?: () => Current|null }} StoreContext
  *   the backlog's root, the frozen configuration, and each type's task-list sections, the
  *   sections that its flow's `run_task_list` nodes name (`taskListSections`);
  *   `staged`, in a staged view only (`stagedView`): backlog path → the text that a box's
@@ -42,13 +43,43 @@ import { IdError, parseId, printedId } from './ids.js';
  *   the commit that the view reads, and a function that gives the text of a file of that commit
  *   by backlog path, or null for none, which `backlogText` reads in place of the files on disk;
  *   `parses`, in a listing view and in the context of shell completion only: the parse cache of the
- *   view (`parse-cache.js`), from which `parsedDocument` takes the parse of an item document
+ *   view (`parse-cache.js`), from which `parsedDocument` takes the parse of an item document;
+ *   `asIs`, in the passes of `validate.js` only: the check is of the files as they are, not of a
+ *   change, so no rule on a change applies (`definition-rules.js`);
+ *   `edit`, in the check of an edit command only (`bl item set` and the other section writes,
+ *   `bl sync --commit`, and `bl force` of a status that the item's type does not give): the
+ *   change is an edit of the item, not work on it, so it is refused only for a definition fault
+ *   that it adds, unless it closes or reopens the item, which is refused for every fault
+ *   (`definition-rules.js`);
+ *   `current`, in the context of a program that started (`start.js`): the configuration as the
+ *   files hold it now, or null when they have not changed since the start (`currentContext`)
+ * @typedef {{ config: import('../config/load.js').Configuration, taskLists: Record<string, string[]>,
+ *   flowSet: unknown, catalogue: unknown }} Current
+ *   a start made again (`renewer` in `start.js`): its configuration, task-list sections, flow set
+ *   and step catalogue
  * @typedef {import('./ids.js').ItemId & { path: string }} Item
  *   `path` the item's directory, relative to the backlog's root
  * @typedef {{ items: Item[], twice: Array<{ item: Item, message: string }> }} DirListing
  *   one read of a type's `dir` (`dirListing`): every item directory, in number order, and each
  *   one whose id an earlier one has, with the message that names both (`duplicateDirs`)
  */
+
+/**
+ * `ctx` with the configuration, task-list sections, flow set and step catalogue that the files
+ * hold now (`current`), or `ctx` itself when they have not changed or `ctx` has no `current`. A
+ * check under the backlog lock, and each invocation of a flow, read the item definitions through
+ * it, so a definition that another process pulled while this one waited counts. It throws the
+ * `ConfigurationFaults` of a definition that a start would refuse.
+ * @template {StoreContext} C
+ * @param {C} ctx
+ * @returns {C}
+ */
+export function currentContext(ctx) {
+  const now = ctx.current?.() ?? null;
+  if (now === null) return ctx;
+  const { config, taskLists, flowSet, catalogue } = now;
+  return { ...ctx, config, taskLists, flowSet, catalogue };
+}
 
 /**
  * `id_prefixes`: prefix → type. A backlog that sets none has no item types.
@@ -173,6 +204,18 @@ export function statusesOf(ctx, type) {
   const { initial, statuses } = itemDefinition(ctx, type);
   return { initial, open: statuses.open, closed: statuses.closed, all: [...statuses.open, ...statuses.closed] };
 }
+
+/**
+ * Whether `status` is in the `closed` list of the type's statuses (`statusesOf`). A status that is
+ * undefined, or that the type does not give, is not closed.
+ *
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @param {string|undefined} status
+ * @returns {boolean}
+ */
+export const isClosedStatus = (ctx, type, status) =>
+  status !== undefined && statusesOf(ctx, type).closed.includes(status);
 
 /**
  * Throw when the backlog path `path` (relative to its root) leaves the

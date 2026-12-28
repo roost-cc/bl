@@ -266,7 +266,9 @@ test('readState and readAttributes give the value, null for a missing file, and 
   assert.deepEqual(readState(ctx, item), { status: 'draft', run: 'idle' });
   assert.throws(() => readAttributes(ctx, item), { message: /^stories\/S1-one\/attributes\.json: json: / });
   const bare = backlog();
-  assert.equal(readState(bare, /** @type {import('./items.js').Item} */ (itemDir(bare, 'S-1'))), null);
+  const none = /** @type {import('./items.js').Item} */ (itemDir(bare, 'S-1'));
+  assert.equal(readState(bare, none), null);
+  assert.equal(readAttributes(bare, none), null);
 });
 
 test('readState_rejects_invalid_schema', () => {
@@ -289,24 +291,23 @@ test('readState_rejects_invalid_schema', () => {
   }
 });
 
-test('readAttributes_rejects_invalid_schema', () => {
-  const ATTRIBUTES = [
-    ['[]\n', /^stories\/S1-one\/attributes\.json: type: must be object$/],
-    ['{}\n', /^stories\/S1-one\/attributes\.json: required at \/category: /],
-    [jsonText({ category: 'fix' }), /attributes\.json: enum at \/category: /],
-    [jsonText({ category: 'bug', points: -1 }), /attributes\.json: minimum at \/points: /],
-    [jsonText({ category: 'bug', owner: 'alice' }), /attributes\.json: additionalProperties at \/owner: /],
-  ];
-  for (const [text, message] of ATTRIBUTES) {
+test('readAttributes gives the JSON object that the file holds, also one that differs from the type, and an error for any other value', () => {
+  const read = (/** @type {string} */ text) => {
     const ctx = backlog({ 'attributes.json': text });
-    const item = /** @type {import('./items.js').Item} */ (itemDir(ctx, 'S-1'));
-    assert.throws(() => readAttributes(ctx, item), { message }, text);
+    return readAttributes(ctx, /** @type {import('./items.js').Item} */ (itemDir(ctx, 'S-1')));
+  };
+  // A missing required attribute, a value outside its enum or below its minimum, and an undeclared key.
+  for (const value of [{}, { category: 'fix' }, { category: 'bug', points: -1 }, { category: 'bug', owner: 'alice' }]) {
+    assert.deepEqual(read(jsonText(value)), value, JSON.stringify(value));
   }
-  const ctx = backlog({ 'attributes.json': jsonText({ category: 'bug', points: 3 }) });
-  assert.deepEqual(readAttributes(ctx, /** @type {import('./items.js').Item} */ (itemDir(ctx, 'S-1'))), {
-    category: 'bug',
-    points: 3,
-  });
+  assert.deepEqual(read(jsonText({ category: 'bug', points: 3 })), { category: 'bug', points: 3 });
+  const ERRORS = [
+    ['{ nope', /^stories\/S1-one\/attributes\.json: json: /],
+    ['[]\n', /^stories\/S1-one\/attributes\.json: type: must be object$/],
+    ['null\n', /^stories\/S1-one\/attributes\.json: type: must be object$/],
+    ['"x"\n', /^stories\/S1-one\/attributes\.json: type: must be object$/],
+  ];
+  for (const [text, message] of ERRORS) assert.throws(() => read(text), { message }, text);
 });
 
 /** Attribute schemas that the configuration load accepts and ajv's strict mode does not compile. */
@@ -323,15 +324,11 @@ test('checkAttributes_with_unknown_format_gives_a_fault_or_config_load_refuses_i
     const dirs = fixture({
       'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\nid_prefixes:\n  S: story\n',
       'backlog/config/items/story.yaml': `dir: stories\n${itemStatusLines('story')}attributes:\n  - name: due\n    schema: ${schema}\n`,
-      'backlog/stories/S1-one/index.md': '# One\n',
-      'backlog/stories/S1-one/attributes.json': '{ "due": "2026-01-01" }\n',
     });
     const ctx = storeContext(dirs);
     const faults = checkAttributes({ due: '2026-01-01' }, itemDefinition(ctx, 'story'));
     assert.deepEqual(rules(faults), ['schema '], name);
     assert.match(faults[0].message, message, name);
-    const item = /** @type {import('./items.js').Item} */ (itemDir(ctx, 'S-1'));
-    assert.throws(() => readAttributes(ctx, item), { message: /^stories\/S1-one\/attributes\.json: schema: / }, name);
   }
 });
 

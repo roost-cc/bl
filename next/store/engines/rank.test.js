@@ -1,7 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkValue } from '../../config/check.js';
-import { canonical, changed, check, empty, kind, merge, moveInRank, names, placeInRank, schema } from './rank.js';
+import {
+  canonical,
+  changed,
+  check,
+  definitionRules,
+  empty,
+  kind,
+  merge,
+  moveInRank,
+  names,
+  placeInRank,
+  schema,
+} from './rank.js';
 
 test('placeInRank puts a node that the chain does not hold first or last, and keeps one that it holds', () => {
   assert.deepEqual(placeInRank(['A', 'B'], 'C', 'first'), { chain: ['C', 'A', 'B'], placed: true });
@@ -146,4 +158,8 @@ test('merge gives null for a node that both sides added or moved after other pre
 test('merge gives null for a chain that holds a node twice', () => {
   assert.equal(merged('A B A', 'A B A', 'A B A C'), null);
   assert.equal(merged('A B', 'A B A', 'A B'), null);
+});
+
+test('the rank engine has no definition rule', () => {
+  assert.deepEqual([...definitionRules], []);
 });

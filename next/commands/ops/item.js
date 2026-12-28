@@ -59,7 +59,8 @@ async function writeSection(action, { id, section, text, N: n }, ctx) {
       : action === 'check' || action === 'uncheck'
         ? [n]
         : [text ?? (await streamText(ctx.stdin ?? process.stdin))];
-  await storeWrite(ctx, { message: `${item}: item ${action} ${section}` }, (w) =>
+  // An edit of the item: refused only for a definition fault that it adds, so an item can be fixed one section at a time.
+  await storeWrite({ ...ctx, edit: true }, { message: `${item}: item ${action} ${section}` }, (w) =>
     /** @type {any} */ (w)[action](item, section, ...operands),
   );
   return [];
@@ -171,9 +172,10 @@ export const item = {
       case 'get': {
         const { item: found, text, definition, parsed } = readItem(ctx, /** @type {string} */ (args.id));
         const name = /** @type {string} */ (args.section);
-        defined(definition, name);
         const n = /** @type {number|null} */ (args.N ?? null);
+        // A read gives a section that the document has, also one that the type no longer defines.
         const section = parsed.sections.find((s) => s.name === name);
+        if (section === undefined) defined(definition, name);
         // A defined section that the document lacks is empty, with no checkbox.
         if (section === undefined && n !== null) checkbox([], name, n);
         const content = section === undefined ? '' : sectionText(text, section, n, Boolean(args.raw));

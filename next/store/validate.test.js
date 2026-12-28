@@ -1,7 +1,6 @@
 /**
- * The passes of `bl-validate`: `itemFindings`,
- * `graphFindings` and `backlogFindings` on a backlog that store writes made and that hand edits
- * then broke.
+ * The passes of `bl-validate`: `itemFindings`, `graphFindings`, `backlogFindings` and the check
+ * before work (`workFindings`) on a backlog that store writes made and that hand edits then broke.
  */
 
 import { test } from 'node:test';
@@ -12,8 +11,8 @@ import { createItems, engineBacklog, setGraph, WITH_RANK, withItemDefinition } f
 import { listingView } from './graphs.js';
 import { itemDir } from './items.js';
 import { appendLine, LOG } from './jsonl.js';
-import { backlogFindings, graphFindings, itemFindings, listing } from './validate.js';
-import { storeWrite } from './write.js';
+import { backlogFindings, graphFindings, itemFindings, listing, refuseWork, workFindings } from './validate.js';
+import { StoreCheckError, storeWrite } from './write.js';
 
 /**
  * A backlog that passes every check: the features F-1 (open) and F-2 (closed), the stories S-1
@@ -88,6 +87,30 @@ test('backlogFindings gives one finding for a broken item file, an untouched gra
   ]);
 });
 
+test('a pass reports each definition fault of an open item, also one its last edit did not add, and none of a closed item', async () => {
+  const ctx = await backlog();
+  // The open F-1 and the closed F-2 hold a key their type does not declare, and the open S-1 held
+  // it before its last edit, which the check of an edit does not refuse.
+  for (const id of ['F-1', 'F-2', 'S-1']) edit(ctx, `${itemDir(ctx, id).path}/attributes.json`, '{ "bogus": true }\n');
+  await storeWrite({ ...ctx, edit: true }, { message: 'm' }, (w) => w.attributes('S-1', { bogus: false }));
+  const expected = [
+    ['F-1', 'attributes.json', 'additionalProperties'],
+    ['S-1', 'attributes.json', 'additionalProperties'],
+  ];
+  assert.deepEqual(brief(backlogFindings(ctx)), expected);
+  assert.deepEqual(brief(itemFindings(ctx, ['F-1', 'F-2', 'S-1'])), expected);
+});
+
+test('itemFindings reports a slot that the type does not give in the graph entry of an open item, and not in the entry of a closed one', async () => {
+  const ctx = await backlog();
+  const state = `${itemDir(ctx, 'S-2').path}/state.json`;
+  edit(ctx, state, readFileSync(join(ctx.backlogDir, state), 'utf8').replace('"draft"', '"done"'));
+  // The slot `old`, as a rename of the slot `unit` would leave the entries.
+  edit(ctx, 'graphs/containment.json', JSON.stringify({ 'S-1': { old: 'F-1' }, 'S-2': { old: 'F-1' } }));
+  assert.deepEqual(brief(itemFindings(ctx, ['S-1'])), [['S-1', 'graphs/containment.json', 'slot']]);
+  assert.deepEqual(itemFindings(ctx, ['S-2']), []);
+});
+
 test('a log line that names an item that does not exist is no finding of a pass', async () => {
   const ctx = await backlog();
   // S-3's `created` entry names S-2, which is deleted. A hand edit adds a line that names S-9,
@@ -107,6 +130,66 @@ test('a log line that names an item that does not exist is no finding of a pass'
   // A line that fails the log entry's schema is still a finding.
   append({ ...line, by: undefined });
   assert.deepEqual(brief(itemFindings(ctx, ['S-3'])), [['S-3', 'log.jsonl', 'required']]);
+});
+
+test('workFindings gives the faults of the named items and, when asked, of each open item below them, and none of a closed item below them', async () => {
+  const ctx = await backlog();
+  // The closed S-2 is in F-1 too, with a log line that fails its schema: a fault of no definition rule.
+  await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-1' } });
+  const state = `${itemDir(ctx, 'S-2').path}/state.json`;
+  edit(ctx, state, readFileSync(join(ctx.backlogDir, state), 'utf8').replace('"draft"', '"done"'));
+  const log = `${itemDir(ctx, 'S-2').path}/${LOG}`;
+  edit(ctx, log, appendLine(readFileSync(join(ctx.backlogDir, log), 'utf8'), { at: '2026-12-09T10:00:00Z' }));
+  assert.deepEqual(brief(itemFindings(ctx, ['S-2'])), [['S-2', 'log.jsonl', 'required']]);
+  assert.deepEqual(workFindings(ctx, ['F-1'], true), []);
+  assert.doesNotThrow(() => refuseWork(ctx, ['F-1'], 'lead:', true));
+  // The open S-1 under F-1 gets a fault.
+  edit(ctx, `${itemDir(ctx, 'S-1').path}/attributes.json`, '{ "bogus": true }\n');
+  const fault = [['S-1', 'attributes.json', 'additionalProperties']];
+  assert.deepEqual(workFindings(ctx, ['F-1'], false), []);
+  assert.deepEqual(brief(workFindings(ctx, ['F-1'], true)), fault);
+  assert.deepEqual(brief(workFindings(ctx, ['S-1'], false)), fault);
+  assert.throws(
+    () => refuseWork(ctx, ['F-1'], 'lead:', true),
+    (error) =>
+      error instanceof StoreCheckError &&
+      error.message.startsWith('lead:\n  S-1 attributes.json') &&
+      brief(error.findings).length === 1,
+  );
+  assert.doesNotThrow(() => refuseWork(ctx, ['F-1'], 'lead:'));
+});
+
+test('workFindings depends only on the named items, the open items below them and their graph entries: a fault elsewhere in the containment graph is no error', async () => {
+  const ctx = await backlog();
+  // A cycle between S-2 and S-3, which are not below F-1: bl-validate F-1 gives nothing for it.
+  edit(
+    ctx,
+    'graphs/containment.json',
+    JSON.stringify({ 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'S-3' }, 'S-3': { unit: 'S-2' } }),
+  );
+  assert.deepEqual(itemFindings(ctx, ['F-1']), []);
+  assert.deepEqual(workFindings(ctx, ['F-1'], true), []);
+  assert.doesNotThrow(() => refuseWork(ctx, ['F-1'], 'lead:', true));
+  // An entry of a second shape, and a file that is not JSON: each is the finding that
+  // bl-validate F-1 gives, and refuseWork throws it with the lead line.
+  for (const text of [JSON.stringify({ 'S-1': 'F-1' }), '{ not json']) {
+    edit(ctx, 'graphs/containment.json', text);
+    const expected = itemFindings(ctx, ['F-1']);
+    assert.equal(expected.length, 1);
+    assert.deepEqual(workFindings(ctx, ['F-1'], true), expected);
+    assert.throws(
+      () => refuseWork(ctx, ['F-1'], 'lead:', true),
+      (error) => error instanceof StoreCheckError && error.message.startsWith('lead:\n'),
+    );
+  }
+});
+
+test('workFindings gives the no-item finding of a child below the named item once, as bl-validate gives it', async () => {
+  const ctx = await backlog();
+  edit(ctx, 'graphs/containment.json', JSON.stringify({ 'S-1': { unit: 'F-1' }, 'S-9': { unit: 'F-1' } }));
+  const expected = [['S-9', 'graphs/containment.json', 'no-item']];
+  assert.deepEqual(brief(itemFindings(ctx, ['F-1'])), expected);
+  assert.deepEqual(brief(workFindings(ctx, ['F-1'], true)), expected);
 });
 
 test('itemFindings gives only the findings of the named items and of their graph entries', async () => {

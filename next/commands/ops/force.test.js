@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 import { STEPS } from '../../engine/flow-set.js';
 import { holderOf } from '../../lib/kernel-lock.js';
 import { itemLockPath } from '../../lib/lock.js';
 import { itemDir } from '../../store/items.js';
+import { storeWrite } from '../../store/write.js';
 import { createItems, definedSteps, engineBacklog } from '../../test/helpers/engine-backlog.js';
 import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { git } from '../../test/helpers/git.js';
@@ -173,6 +174,60 @@ test('bl-next force sets a status of the item definition on an item of a type wi
     ),
   });
   assert.equal(head(ctx), before);
+});
+
+test('bl-next force of /status on a story whose status its type does not give passes though the story has a definition fault; any other path is refused', async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'draft', run: 'idle' });
+  const dir = join(ctx.backlogDir, itemDir(ctx, id).path);
+  // By hand: a section that the type does not define, and a status that the type does not give.
+  writeFileSync(join(dir, 'index.md'), `${fileOf(ctx, id, 'index.md')}\n## Old\n\nx\n`);
+  writeFileSync(join(dir, 'state.json'), `${JSON.stringify({ status: 'parked', run: 'idle' })}\n`);
+  const before = head(ctx);
+  await assert.rejects(force(ctx, id, '/run', 'idle'), (error) => {
+    assert.match(error.message, /state\.json: status at \/status: 'parked' is not a status/);
+    assert.match(error.message, /index\.md: unknown-section \(Old\)/);
+    return true;
+  });
+  assert.equal(head(ctx), before);
+  const { status } = await force(ctx, id, '/status', 'draft');
+  assert.equal(status, 'draft');
+  // The status is one of the type's now, so a change of it is work, and the fault refuses it.
+  await assert.rejects(force(ctx, id, '/status', 'in_progress'), { message: /index\.md: unknown-section \(Old\)/ });
+  assert.equal(stateOf(ctx, id).status, 'draft');
+});
+
+test('bl-next force of /status refuses with no commit when a store write changes the status after the force read it and before it holds the backlog lock', async () => {
+  const ctx = backlog();
+  const id = await story(ctx, { status: 'draft', run: 'idle' });
+  // By hand: a status that the type does not give, so the force decides that its change is an edit.
+  const dir = join(ctx.backlogDir, itemDir(ctx, id).path);
+  writeFileSync(join(dir, 'state.json'), `${JSON.stringify({ status: 'parked', run: 'idle' })}\n`);
+  git(ctx.backlogDir, 'commit', '-qam', 'parked by hand');
+  /** @type {() => void} */
+  let entered = () => {};
+  const started = new Promise((resolve) => (entered = () => resolve(undefined)));
+  /** @type {() => void} */
+  let release = () => {};
+  const held = new Promise((resolve) => (release = () => resolve(undefined)));
+  // The other write holds the backlog lock until bl-next force has read the status, then sets a status of the type.
+  const other = storeWrite({ ...ctx, edit: true }, { message: 'status set while bl force runs' }, async (w) => {
+    entered();
+    await held;
+    w.state(id, { status: 'draft', run: 'idle' });
+  });
+  await started;
+  const forcing = force(ctx, id, '/status', 'refined');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  release();
+  await other;
+  const base = head(ctx);
+  await assert.rejects(forcing, {
+    message: `${id}: its status or its type's statuses changed while bl force ran; run bl force again`,
+  });
+  assert.equal(head(ctx), base);
+  assert.deepEqual(stateOf(ctx, id), { status: 'draft', run: 'idle' });
+  assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
 });
 
 test('bl-next force <path> null removes the value at the path, and the entry has to: null', async () => {

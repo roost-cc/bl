@@ -279,16 +279,19 @@ test("has_capacity() is true when an entry of the box's agents has capacity, thr
   assert.equal(await has(available, noReplayPath()), false);
 });
 
-test("item_valid() is true for a valid item and false after a hand edit breaks it; another item's break leaves it true", async () => {
+test("item_valid() is false after a hand edit makes an open item differ from its definition; the same edit of a closed item, or another item's, leaves it true", async () => {
   const ctx = await backlog();
   // The records are read before the edit: the record reader refuses the broken file.
   const records = Object.fromEntries(['S-1', 'S-3'].map((id) => [id, engineRecord(ctx, recordReader(ctx)(id))]));
   const valid = (/** @type {'S-1'|'S-3'} */ id) => bindConditions(ctx, id).evaluate('item_valid()', records[id]);
-  assert.equal(await valid('S-1'), true);
-  const attributes = join(ctx.backlogDir, itemDir(ctx, 'S-1').path, 'attributes.json');
-  writeFileSync(attributes, '{ "bogus": true }\n');
-  assert.equal(await valid('S-1'), false, 'a key its type does not declare');
+  const bogus = (/** @type {string} */ id) =>
+    writeFileSync(join(ctx.backlogDir, itemDir(ctx, id).path, 'attributes.json'), '{ "bogus": true }\n');
+  // S-1 is closed, S-3 open.
+  bogus('S-1');
+  assert.equal(await valid('S-1'), true, 'a closed item');
   assert.equal(await valid('S-3'), true, 'another item');
+  bogus('S-3');
+  assert.equal(await valid('S-3'), false, 'a key its type does not declare');
 });
 
 test('item_valid() is true for an item whose log names an item that was deleted since', async () => {
@@ -345,6 +348,19 @@ test('graph_valid() is true on a valid backlog and false after a hand edit adds 
     writeFileSync(join(ctx.backlogDir, `graphs/${name}.json`), JSON.stringify(value));
     assert.equal(await valid(), false, what);
   }
+});
+
+test('graph_valid() is true when only the entry of a closed item breaks a definition rule, and false when the entry of an open item does', async () => {
+  const ctx = await backlog();
+  const story = engineRecord(ctx, recordReader(ctx)('S-1'));
+  const valid = () => bindConditions(ctx, 'S-1').evaluate('graph_valid()', story);
+  const containment = join(ctx.backlogDir, 'graphs/containment.json');
+  const value = JSON.parse(readFileSync(containment, 'utf8'));
+  // A slot that the story type does not give: S-2 is superseded, S-3 in progress.
+  writeFileSync(containment, JSON.stringify({ ...value, 'S-2': { unit: 'F-1', gone: 'F-1' } }));
+  assert.equal(await valid(), true);
+  writeFileSync(containment, JSON.stringify({ ...value, 'S-3': { unit: 'F-1', gone: 'F-1' } }));
+  assert.equal(await valid(), false);
 });
 
 test('an absent key, a function outside its context, and an unknown item throw an error that names the expression', async () => {

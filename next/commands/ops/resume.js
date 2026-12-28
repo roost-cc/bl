@@ -5,7 +5,11 @@
  *
  *   - First, on a closed item, the op refuses with `closedRefusal`'s
  *     message, whatever its run state: it opens no session, signals no
- *     process and writes nothing.
+ *     process and writes nothing. A status that cannot be read is not closed.
+ *   - Then, when the item or an open item under it has a fault that
+ *     `bl-validate <id>` reports, the op refuses in the same way and lists the
+ *     faults (`refuseFlow`): a `state.json` that is missing, cannot be read or
+ *     fails its schema is one of them.
  *   - When the run state is `waiting: <box>` and the item's last log entry is
  *     no outcome for the box (`outcomeFor`), the op runs the interactive
  *     session at the box in its own terminal (`openSession`), whether or not
@@ -41,7 +45,7 @@
 
 import { closedRefusal } from '../../engine/conditions.js';
 import { outcomeFor } from '../../engine/continuation.js';
-import { runFlow } from '../../engine/runner.js';
+import { refuseFlow, runFlow } from '../../engine/runner.js';
 import { parseRun, readRunState } from '../../engine/run-state.js';
 import { waitForWake } from '../../engine/wake.js';
 import { openSession } from '../../engine/wait-session.js';
@@ -50,6 +54,7 @@ import { itemHolder, signalHolder } from '../../lib/lock.js';
 import { readState } from '../../store/item-json.js';
 import { existingItem } from '../../store/items.js';
 import { LOG, lastState, readJsonl } from '../../store/jsonl.js';
+import { statusOnDiskOf } from '../../store/validate.js';
 import { ITEM_ID } from '../args.js';
 import { ENTRY_RECORD_SCHEMA, flowRecords } from '../entry.js';
 
@@ -80,9 +85,12 @@ export const resume = {
   schema: ENTRY_RECORD_SCHEMA,
   run: ({ id, agent }, ctx) => {
     const item = existingItem(ctx, /** @type {string} */ (id));
-    const state = /** @type {State} */ (readState(ctx, item));
-    const closed = closedRefusal(ctx, item.id, item.type, state.status);
+    // A status that cannot be read is not closed: the check of the faults lists its file, before the
+    // strict read of the run state.
+    const closed = closedRefusal(ctx, item.id, item.type, statusOnDiskOf(ctx, item));
     if (closed !== undefined) throw new Error(closed);
+    refuseFlow(ctx, item.id);
+    const state = /** @type {State} */ (readState(ctx, item));
     const box = startBox(state);
     /** The override of `--agent`, built only on the path that uses it. */
     const overrides = () => {

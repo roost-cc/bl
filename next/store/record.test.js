@@ -187,6 +187,13 @@ test('a loose ranked story is its own work unit, with its place as rank and no c
   );
 });
 
+test('attributes holds what attributes.json holds, also an undeclared attribute and a value outside its schema; attribute_list holds only the declared ones', () => {
+  const ctx = context({ 'stories/S1-in-the-feature/attributes.json': '{ "points": "many", "risk": "high" }\n' });
+  const r = record(ctx, 'S-1');
+  assert.deepEqual(r.attributes, { points: 'many', risk: 'high' });
+  assert.deepEqual(r.attribute_list, [{ name: 'points', value: 'many' }]);
+});
+
 test("changePath names the file that the record's change is read from, for the unit of a feature and of its story", () => {
   const ctx = context();
   for (const id of ['F-1', 'S-1']) {

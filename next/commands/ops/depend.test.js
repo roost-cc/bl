@@ -2,10 +2,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import { join } from 'path';
+import { itemDir } from '../../store/items.js';
 import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
-import { git } from '../../test/helpers/git.js';
+import { commitFile, git } from '../../test/helpers/git.js';
 import { candidates } from '../complete.js';
 import { dispatch } from '../dispatch.js';
 import { OPS } from './index.js';
@@ -128,6 +129,53 @@ test('a status that names an Object.prototype property is refused as an unknown 
   }
   unchanged(ctx, base);
   assert.deepEqual(dependency(ctx), { 'S-1': { in_progress: [{ 'S-2': IMPLEMENTED }] } });
+});
+
+test('bl-next depend refuses an entry while the gated item, or the open other item, has a fault; a closed other item and --remove are not checked', async () => {
+  const ctx = await backlog();
+  await run(ctx, 'depend', 'S-1', 'in_progress', 'S-3', IMPLEMENTED);
+  // S-1 gets a key that the story type does not declare, by a committed hand edit.
+  commitFile(ctx.backlogDir, `${itemDir(ctx, 'S-1').path}/attributes.json`, '{ "bogus": true }\n', 'chore: edit');
+  const base = head(ctx);
+  const faulty = (/** @type {string} */ lead) => ({
+    name: 'StoreCheckError',
+    message: new RegExp(`^${lead} has these faults:\\n  S-1 attributes\\.json`),
+  });
+  await assert.rejects(
+    run(ctx, 'depend', 'S-1', 'in_progress', 'S-2', IMPLEMENTED),
+    faulty('S-1: bl depend adds no entry while S-1 or S-2'),
+  );
+  await assert.rejects(
+    run(ctx, 'depend', 'S-2', 'in_progress', 'S-1', IMPLEMENTED),
+    faulty('S-2: bl depend adds no entry while S-2 or S-1'),
+  );
+  unchanged(ctx, base);
+  await run(ctx, 'depend', '--remove', 'S-1', 'in_progress', 'S-3');
+  assert.deepEqual(dependency(ctx), {});
+  // A closed S-1 is not checked, even for a fault of no definition rule: a log line that fails its
+  // schema.
+  const dir = itemDir(ctx, 'S-1').path;
+  const state = JSON.parse(readFileSync(join(ctx.backlogDir, dir, 'state.json'), 'utf8'));
+  commitFile(ctx.backlogDir, `${dir}/state.json`, JSON.stringify({ ...state, status: 'done' }), 'chore: close');
+  const log = readFileSync(join(ctx.backlogDir, dir, 'log.jsonl'), 'utf8');
+  commitFile(ctx.backlogDir, `${dir}/log.jsonl`, `${log}{}\n`, 'chore: break the log');
+  await run(ctx, 'depend', 'S-2', 'in_progress', 'S-1', IMPLEMENTED);
+  assert.deepEqual(dependency(ctx), { 'S-2': { in_progress: [{ 'S-1': IMPLEMENTED }] } });
+});
+
+test('bl-next depend takes an other item whose status cannot be read as open, and lists its read finding as bl-validate does', async () => {
+  const ctx = await backlog();
+  const base = head(ctx);
+  const state = join(ctx.backlogDir, itemDir(ctx, 'S-2').path, 'state.json');
+  rmSync(state);
+  mkdirSync(state);
+  await assert.rejects(run(ctx, 'depend', 'S-1', 'in_progress', 'S-2', IMPLEMENTED), {
+    name: 'StoreCheckError',
+    message: /^S-1: bl depend adds no entry while S-1 or S-2 has these faults:\n {2}S-2 .*state\.json: read: EISDIR/,
+  });
+  // The hand edit is the only change: no commit and no graph file.
+  assert.equal(head(ctx), base, 'no commit');
+  assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), `D ${itemDir(ctx, 'S-2').path}/state.json`);
 });
 
 test('bl-complete gives item ids at the item and the other item of depend', async () => {

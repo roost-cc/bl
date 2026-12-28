@@ -5,6 +5,11 @@
  * each child maps slot name → parent id, or → a list of parent ids for a slot
  * whose `max` is above 1. The child's item definition gives its slots
  * (`parents`), and a parent's gives its `child_limits`.
+ *
+ * A definition rule compares an entry with the configuration, here the item definitions of the
+ * child and of its parents. So an entry that matched can break one after a change of a definition,
+ * with no change of its own. `definitionRules` names them; the check runner (`graphs.js`) gives
+ * their findings by the rules of `definition-rules.js`.
  */
 
 import SCHEMA from '../schemas/graph-containment.schema.json' with { type: 'json' };
@@ -14,10 +19,15 @@ import { byText, changedKeys, cycles, mergeByKey, sortedObject } from './keyed.j
 /**
  * @typedef {Record<string, Record<string, string|string[]>>} Containment
  * @typedef {import('../items.js').StoreContext} StoreContext
- * @typedef {StoreContext & { statusOf: import('../item-json.js').StatusOf, asIs?: boolean }} GraphContext
- *   the context of a graph check: a store context and the status of each item,
- *   which the caller of `checkGraphs` gives; `asIs` for a check of the
- *   files as they are, which makes no rule on a change (`bl-validate`)
+ * @typedef {StoreContext & { statusOf: import('../item-json.js').StatusOf,
+ *   statusBefore: import('../item-json.js').StatusOf, created?: ReadonlySet<string> }} GraphContext
+ *   the context of a graph check: a store context, the status of each item after the change
+ *   (`statusOf`) and before it (`statusBefore`, none for an item that the change creates; the
+ *   same as `statusOf` in a check of the files as they are), which the caller of `checkGraphs`
+ *   gives; the store context's `asIs` for a check of the
+ *   files as they are, which makes no rule on a change (`bl-validate`); and, for a check of a
+ *   change, `created`, the printed ids of the items that the change creates, which had no graph
+ *   entry before it
  * @typedef {{ item: string, rule: string, path: string, message: string }} Fault
  *   one broken rule; the check runner (`graphs.js`) adds the file
  */
@@ -27,6 +37,12 @@ export const schema = SCHEMA;
 
 /** The value of a missing file. */
 export const empty = Object.freeze({});
+
+/**
+ * The definition rules of `check`: those that read the child's slots and the parent's child limits.
+ * @type {ReadonlySet<string>}
+ */
+export const definitionRules = new Set(['slot', 'slot-shape', 'parent-type', 'slot-count', 'child-limit']);
 
 /**
  * The canonical form: children and slot names sorted, each list slot

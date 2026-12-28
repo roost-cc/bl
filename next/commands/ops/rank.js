@@ -9,7 +9,9 @@
  * push of its commit. The op gives every id the rank engine's own
  * check (`not-work-unit`) under the lock, also an id whose entry does not
  * change and the anchor of `--before` or `--after`, and refuses the whole call
- * if one of them is no work unit. It does not check
+ * if one of them is no work unit. Before that, under the same lock, it refuses
+ * the call when a unit that it moves has a fault that `bl-validate <id>`
+ * reports (`refuseWork`); an anchor and a neighbour are not checked. It does not check
  * `BL_HEADLESS`, so a headless agent may change the ranking. The result is
  * one record for each id, in the order given, `{ item_id, rank }`: the work
  * unit's new place from 1, or `null` after `--remove`.
@@ -18,6 +20,7 @@
 import { check, moveInRank } from '../../store/engines/rank.js';
 import { graphOfEngine, graphValues, workUnit } from '../../store/graphs.js';
 import { existingItem } from '../../store/items.js';
+import { refuseWork } from '../../store/validate.js';
 import { StoreCheckError, storeWrite } from '../../store/write.js';
 
 /** The engine of the rank chain. */
@@ -76,9 +79,12 @@ export const rank = {
     }
     const g = graphOfEngine(ctx, RANK);
     if (g === null) throw new Error(`bl rank needs the graph of the engine ${RANK}, and backlog.yaml gives none`);
-    return await storeWrite(ctx, { message: `${ids.join(', ')}: rank --${option} (bl rank)` }, (w) => {
+    return await storeWrite(ctx, { message: `${ids.join(', ')}: rank --${option} (bl rank)` }, (w, locked) => {
       /** @type {string[]} */
       let chain = [];
+      // A unit that the call moves is worked on, so it must have no fault; its neighbours are not. The
+      // check reads the configuration that the files hold under the lock.
+      refuseWork(locked, ids, `${ids.join(', ')}: bl rank moves no item that has these faults:`);
       w.graph(g.name, (/** @type {string[]} */ value) => {
         chain = moveInRank(value, ids, place);
         // The store write checks only the entries that change, so it would pass an id that keeps its

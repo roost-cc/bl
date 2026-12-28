@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from '
 import { hostname } from 'os';
 import { join } from 'path';
 import { parse, stringify } from 'yaml';
+import { ConfigurationFaults } from '../config/check.js';
 import { runChild } from '../lib/child.js';
 import { holderOf } from '../lib/kernel-lock.js';
 import { itemLockPath } from '../lib/lock.js';
@@ -15,9 +16,17 @@ import { STEPS } from '../steps/index.js';
 import { StoreCheckError, storeWrite } from '../store/write.js';
 import { WITH_RANK, createItems, definedSteps, engineBacklog, setGraph } from '../test/helpers/engine-backlog.js';
 import { startFlowChild } from '../test/helpers/flow-child-run.js';
+import { commitStoryDefinition, startedBacklog as started } from '../test/helpers/utop-backlog.js';
 import { UTOP, UTOP_STEPS } from '../test/helpers/flow-fixture.js';
 import { withEnv } from '../test/helpers/env.js';
-import { git, gitBefore, pushedToOrigin, tempRepo, withOrigin as originOf } from '../test/helpers/git.js';
+import {
+  commitFile as commitText,
+  git,
+  gitBefore,
+  pushedToOrigin,
+  tempRepo,
+  withOrigin as originOf,
+} from '../test/helpers/git.js';
 import { holdLockInChild } from '../test/helpers/hold-lock.js';
 import { recording } from '../test/helpers/recording.js';
 import { BELL_ROUTES, channel, delivered, notifyBacklog } from '../test/helpers/notify-backlog.js';
@@ -2188,6 +2197,196 @@ test("invoke_on_a_closed_item_commits_no_reset: runFlow with resume on a closed 
   }
 });
 
+/**
+ * Write `text` as the `attributes.json` of the item `id` by hand, and commit it, as a direct edit
+ * and a commit do.
+ */
+const commitAttributes = (/** @type {any} */ ctx, /** @type {string} */ id, /** @type {string} */ text) =>
+  commitText(ctx.backlogDir, `${itemDir(ctx, id).path}/attributes.json`, text, `chore: edit ${id} by hand`);
+
+/** An `attributes.json` that gives an item a fault: a key that its type does not declare. */
+const BOGUS = '{ "bogus": true }\n';
+
+test('an invocation on an item that has a fault, or whose open child has one, throws the faults before the flow-change reset and commits nothing; once fixed, it goes on to the reset and the entry checks', async (t) => {
+  t.mock.method(process.stderr, 'write', () => true);
+  const ctx = backlog();
+  const state = { status: 'implemented', run: 'waiting: gone' };
+  const [id, task] = await createItems(ctx, [
+    { type: 'story', state },
+    { type: 'task', state: { status: 'draft', run: 'idle' } },
+  ]);
+  await setGraph(ctx, 'containment', { [task]: { parent: id } });
+  const { catalogue, ran } = fakeSteps();
+  const start = () => runFlow(ctx, { id, by: 'operator', entry: 'close', catalogue });
+  for (const broken of [id, task]) {
+    commitAttributes(ctx, broken, BOGUS);
+    const base = head(ctx);
+    await assert.rejects(
+      start(),
+      (error) =>
+        error instanceof StoreCheckError &&
+        error.message.startsWith(
+          `${id}: no flow starts or goes on while it or an open item under it has these faults:`,
+        ) &&
+        error.message.includes(`\n  ${broken} attributes.json`),
+      broken,
+    );
+    assert.equal(head(ctx), base, broken);
+    assert.deepEqual(stateOf(ctx, id), state, broken);
+    assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null, broken);
+    commitAttributes(ctx, broken, '{}\n');
+  }
+  // Fixed: the reset commits, and the entry's status gate refuses, as the open task holds it.
+  await assert.rejects(
+    start(),
+    (error) => !(error instanceof StoreCheckError) && /status gate of done/.test(error.message),
+  );
+  assert.deepEqual(eventsOf(ctx, id), ['reset']);
+  assert.deepEqual(ran, []);
+});
+
+test('a suspended process whose item gets a fault wakes, and its next invocation ends it with the faults and no commit', async (t) => {
+  const ctx = backlog();
+  const { id } = await storyWithTask(ctx);
+  const { catalogue } = fakeSteps();
+  const run = suspending(t, ctx, { id, resume: true, catalogue });
+  await until('the suspend', () => run.lines().some((line) => line.startsWith(`${id}: suspended`)));
+  const events = eventsOf(ctx, id);
+  commitAttributes(ctx, id, BOGUS);
+  const base = head(ctx);
+  await assert.rejects(
+    run.pending,
+    (error) => error instanceof StoreCheckError && error.message.includes(`\n  ${id} attributes.json`),
+  );
+  t.mock.restoreAll();
+  assert.equal(head(ctx), base);
+  assert.deepEqual(eventsOf(ctx, id), events);
+  assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null);
+});
+
+/**
+ * Add the required section `Risk` to the story definition, and commit it: a change of the definition
+ * that gives every open story a fault, with no change of the item.
+ */
+const commitRiskSection = (/** @type {any} */ ctx) =>
+  commitStoryDefinition(ctx, (definition) => definition.sections.push({ name: 'Risk', required: true }));
+
+test('a definition change gives the item a fault for a process that loaded the configuration before it: it ends a suspended process, and refuses the commit of a running box', async (t) => {
+  const missing = (/** @type {string} */ id) => `\n  ${id} index.md: missing-section (Risk)`;
+  // Suspended: the commit wakes the process, and the next invocation ends it with no commit.
+  {
+    const { catalogue } = fakeSteps();
+    const ctx = started(catalogue);
+    const { id } = await storyWithTask(ctx);
+    const run = suspending(t, ctx, { id, resume: true, catalogue });
+    await until('the suspend', () => run.lines().some((line) => line.startsWith(`${id}: suspended`)));
+    const events = eventsOf(ctx, id);
+    commitRiskSection(ctx);
+    const base = head(ctx);
+    const timeout = new Promise((done) => setTimeout(() => done('still suspended'), 3000).unref());
+    const result = await Promise.race([run.pending.catch((/** @type {any} */ error) => error), timeout]);
+    t.mock.restoreAll();
+    assert.ok(result instanceof StoreCheckError && result.message.includes(missing(id)), String(result));
+    assert.equal(head(ctx), base);
+    assert.deepEqual(eventsOf(ctx, id), events);
+    assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null);
+  }
+  // Running: the change comes while the step of close runs, so the box's commit, which would close
+  // the item, is refused, and the run crashes with the item active at the box.
+  {
+    /** @type {any} */
+    let ctx;
+    const { catalogue } = fakeSteps({
+      close: () => {
+        commitRiskSection(ctx);
+        return 'success';
+      },
+    });
+    ctx = started(catalogue);
+    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
+    const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+    assert.ok(crash instanceof FlowCrash, String(crash));
+    assert.ok(crash.cause instanceof StoreCheckError && crash.cause.message.includes(missing(id)), String(crash));
+    assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'active: close', host: hostname() });
+  }
+});
+
+test('an invocation decides by one definition, the one that the files hold after the pull: a new open status is no flow-change reset, and a new closed status ends a resume', async () => {
+  for (const list of /** @type {const} */ (['open', 'closed'])) {
+    const { catalogue } = fakeSteps();
+    const ctx = started(catalogue);
+    const id = await story(ctx, { status: 'draft', run: 'idle' });
+    // Another clone adds the status parked and moves the story to it.
+    commitStoryDefinition(ctx, (definition) => definition.statuses[list].push('parked'));
+    commitText(
+      ctx.backlogDir,
+      `${itemDir(ctx, id).path}/state.json`,
+      JSON.stringify({ status: 'parked', run: 'idle' }),
+      'chore: park',
+    );
+    const base = head(ctx);
+    const result = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+    if (list === 'closed') assert.match(String(result), new RegExp(`${id} is closed \\(status parked\\)`));
+    else assert.ok('entries' in result, String(result));
+    assert.equal(head(ctx), base, list);
+    assert.deepEqual(stateOf(ctx, id), { status: 'parked', run: 'idle' }, list);
+  }
+});
+
+test('a definition that a start refuses ends a running flow: the box commit that would close the item is refused', async () => {
+  for (const [what, edit] of /** @type {const} */ ([
+    ['implemented in both lists', (/** @type {any} */ d) => d.statuses.closed.push('implemented')],
+    [
+      'implemented moved to the closed list',
+      (/** @type {any} */ d) => {
+        d.statuses.open = d.statuses.open.filter((/** @type {string} */ s) => s !== 'implemented');
+        d.statuses.closed.push('implemented');
+      },
+    ],
+  ])) {
+    /** @type {any} */
+    let ctx;
+    const { catalogue } = fakeSteps({
+      close: () => {
+        commitStoryDefinition(ctx, (d) => {
+          d.sections.push({ name: 'Risk', required: true });
+          edit(d);
+        });
+        return 'success';
+      },
+    });
+    ctx = started(catalogue);
+    const id = await story(ctx, { status: 'implemented', run: 'idle', next: 'close' });
+    const crash = await runFlow(ctx, { id, by: 'operator', resume: true, catalogue }).catch((e) => e);
+    assert.ok(crash instanceof FlowCrash && crash.cause instanceof ConfigurationFaults, `${what}: ${crash}`);
+    assert.deepEqual(stateOf(ctx, id), { status: 'implemented', run: 'active: close', host: hostname() }, what);
+  }
+});
+
+test('a state.json that is missing or does not parse wakes a suspended process, and its next invocation ends it with the faults that bl-validate gives', async (t) => {
+  for (const [what, text] of /** @type {const} */ ([
+    ['missing', null],
+    ['not JSON', '{'],
+    ['not an object', '[]'],
+  ])) {
+    const { catalogue } = fakeSteps();
+    const ctx = started(catalogue);
+    const { id } = await storyWithTask(ctx);
+    const run = suspending(t, ctx, { id, resume: true, catalogue });
+    await until('the suspend', () => run.lines().some((line) => line.startsWith(`${id}: suspended`)));
+    const path = `${itemDir(ctx, id).path}/state.json`;
+    if (text === null) {
+      git(ctx.backlogDir, 'rm', '-q', path);
+      git(ctx.backlogDir, 'commit', '-q', '-m', 'chore: no state');
+    } else commitText(ctx.backlogDir, path, text, 'chore: a bad state');
+    const timeout = new Promise((done) => setTimeout(() => done('still suspended'), 3000).unref());
+    const result = await Promise.race([run.pending.catch((/** @type {any} */ error) => error), timeout]);
+    t.mock.restoreAll();
+    assert.ok(result instanceof StoreCheckError && result.message.includes(`${id} state.json: `), `${what}: ${result}`);
+    assert.equal(holderOf(itemLockPath(ctx.backlogDir, id)), null, what);
+  }
+});
+
 test('runFlow_observes_change_before_watcher_start', async (t) => {
   /** Commit the working tree at once, before the wake's watchers start. */
   const commitNow = (/** @type {any} */ ctx) => {
@@ -2258,6 +2457,36 @@ test('runFlow_observes_change_before_watcher_start', async (t) => {
     assert.ok(changed, `${name}: the change was made`);
     assert.deepEqual(result, expected, name);
   }
+});
+
+test('a fault committed after the invocation and before the watchers start wakes the process at the recheck, and the next invocation ends it with the faults', async (t) => {
+  const ctx = backlog();
+  const { id } = await storyWithTask(ctx);
+  const { catalogue } = waitingSteps();
+  let changed = false;
+  /** @type {string|undefined} */
+  let base;
+  const emit = (/** @type {any} */ record) => {
+    if (changed || record.event !== 'flow_end' || record.ended !== 'gated: done') return;
+    changed = true;
+    commitAttributes(ctx, id, BOGUS);
+    base = head(ctx);
+  };
+  // gate_recheck_minutes is 15, and the gate still holds, so only the recheck at the wait's start
+  // can see the fault within the time below.
+  const run = suspending(t, ctx, { id, resume: true, catalogue, emit });
+  const timeout = new Promise((done) => setTimeout(() => done('still suspended'), 3000).unref());
+  const result = await Promise.race([
+    run.pending.then(
+      () => 'ended',
+      (error) => error,
+    ),
+    timeout,
+  ]);
+  t.mock.restoreAll();
+  assert.ok(changed, 'the fault was committed');
+  assert.ok(result instanceof StoreCheckError && result.message.includes(`\n  ${id} attributes.json`), String(result));
+  assert.equal(head(ctx), base);
 });
 
 test('SIGTERM to a suspended process ends it; the item keeps gated: <to>, and the log ends with that flow_end', async (t) => {
@@ -2792,13 +3021,20 @@ test('emit gets each log entry and each usage entry of the item that a commit wr
 /**
  * Give the backlog of `ctx`, Alice's clone, a bare `origin` with what it holds. Give the origin's
  * path, and `bobPushes`, which writes the item `id`'s `state.json` in a new clone of the origin
- * (Bob's), commits it and pushes it.
+ * (Bob's), commits it and pushes it. `bobLogs` does the same for the item's `log.jsonl` with one
+ * more entry: the origin's log is the local one, so call it after `pushedToOrigin`.
  */
 function withOrigin(/** @type {any} */ ctx) {
   const { origin, bobPushes: push } = originOf(ctx.backlogDir);
   const bobPushes = (/** @type {string} */ id, /** @type {Record<string, unknown>} */ state) =>
     push(join(itemDir(ctx, id).path, 'state.json'), `${JSON.stringify(state)}\n`, `bob: ${id}`);
-  return { origin, bobPushes };
+  const bobLogs = (/** @type {string} */ id, /** @type {Record<string, unknown>} */ entry) =>
+    push(
+      join(itemDir(ctx, id).path, 'log.jsonl'),
+      `${readFileSync(join(itemPath(ctx, id), 'log.jsonl'), 'utf8')}${JSON.stringify(entry)}\n`,
+      `bob: ${id} log`,
+    );
+  return { origin, bobPushes, bobLogs };
 }
 
 test('an entry pulls the backlog first, so its checks see the status that another clone pushed', async () => {
@@ -2858,7 +3094,7 @@ test('a new invocation after a wake pulls the backlog, so it sees a gate that an
 test('the wake line names the run state read after the pull', async (t) => {
   const ctx = backlog(gatedBefore);
   const { id, task } = await storyWithTask(ctx);
-  const { bobPushes } = withOrigin(ctx);
+  const { bobPushes, bobLogs } = withOrigin(ctx);
   const { catalogue, ran } = fakeSteps();
   let wakes = 0;
   // 1. Bob writes the story back to idle in his clone, and a timer wake: the new invocation pulls
@@ -2867,6 +3103,9 @@ test('the wake line names the run state read after the pull', async (t) => {
   const wake = async (/** @type {any} */ c) => {
     if (++wakes === 1) {
       await pushedToOrigin(ctx.backlogDir);
+      // A reset entry, as a real reset writes, so that the idle run agrees with the item's log.
+      const reset = { at: AT, event: 'reset', run: 'gated before: close', status: 'implemented', note: 'by Bob' };
+      bobLogs(id, reset);
       bobPushes(id, { status: 'implemented', run: 'idle', next: 'close' });
       return /** @type {const} */ ('timer');
     }

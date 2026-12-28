@@ -3,6 +3,11 @@
  * canonical form, the rules and the merge of its file. The file is keyed by
  * gated item, then by status; each status holds a list of entries, each an
  * object of one item id → one CEL expression.
+ *
+ * A definition rule compares an entry with the configuration, here the statuses of the gated
+ * item's type. So an entry that matched can break one after a change of a definition, with no
+ * change of its own. `definitionRules` names them; the check runner (`graphs.js`) gives their
+ * findings by the rules of `definition-rules.js`.
  */
 
 import { celEnvironment } from '../../config/cel.js';
@@ -18,6 +23,12 @@ export const schema = SCHEMA;
 
 /** The value of a missing file. */
 export const empty = Object.freeze({});
+
+/**
+ * The definition rules of `check`: the one that reads the statuses of the gated item's type.
+ * @type {ReadonlySet<string>}
+ */
+export const definitionRules = new Set(['status']);
 
 /**
  * The entries of one status in canonical form: sorted by item, then by

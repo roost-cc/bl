@@ -14,6 +14,7 @@
 
 import { checkValue } from '../config/check.js';
 import { pointerToken } from '../config/files.js';
+import { unmatched } from '../lib/unmatched.js';
 import { parseId } from './ids.js';
 import { parseJson, throwFaults } from './item-json.js';
 import { backlogText } from './items.js';
@@ -93,17 +94,9 @@ const linesOf = (text) => (text === '' ? [] : text.replace(/\n$/, '').split('\n'
  * @returns {Set<number>}
  */
 export function addedLines(before, after) {
-  /** @type {Map<string, number>} each line of `before` → how many times it is still unmatched */
-  const held = new Map();
-  for (const line of linesOf(before ?? '')) held.set(line, (held.get(line) ?? 0) + 1);
-  /** @type {Set<number>} */
-  const added = new Set();
-  linesOf(after).forEach((line, index) => {
-    const left = held.get(line) ?? 0;
-    if (left > 0) held.set(line, left - 1);
-    else added.add(index + 1);
-  });
-  return added;
+  const lines = linesOf(after);
+  const added = unmatched(linesOf(before ?? ''), lines);
+  return new Set(lines.flatMap((_, index) => (added[index] ? [index + 1] : [])));
 }
 
 /**

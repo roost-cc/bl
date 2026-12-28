@@ -2,9 +2,19 @@
  * write.js — the store write, the one way to change backlog files.
  *
  * `storeWrite(ctx, { message, trailers }, fn)` takes the backlog lock and
- * calls `fn(w)`. The operations of `w` stage changes in memory, and a later
- * operation of the same write reads what an earlier one staged. Then the
- * store write checks every item whose files the staged changes touch. If a
+ * calls `fn(w, locked)`, where `locked` is `ctx` with the configuration that the
+ * files hold under the lock (`currentContext`): a definition that another
+ * process pulled while this one waited for the lock counts, in `fn`'s own
+ * checks and in the store write's. The operations of `w` stage changes in
+ * memory, and a later operation of the same write reads what an earlier one
+ * staged. Then the
+ * store write checks every item whose files the staged changes touch. A
+ * fault of a rule that compares an item with its definition never refuses a
+ * write to an item that stays closed. It refuses every other write that
+ * changes the item's files, except a write of an edit command (`ctx.edit`),
+ * which it refuses only for a fault that it adds, when it leaves the item as
+ * open as it was; a write that closes or reopens the item is refused for
+ * every fault (`checkItem`). If a
  * check fails, it throws a `StoreCheckError` and writes no file. Else it
  * writes each staged file atomically and commits exactly the written paths in
  * one backlog commit (`commit.js`). If a write or the commit fails, it puts
@@ -53,6 +63,7 @@ import { lstatSync, mkdirSync, rmdirSync, unlinkSync } from 'fs';
 import { dirname, join } from 'path';
 import { atomicWriteFile } from '../lib/atomic-write.js';
 import { outsideBox, recordingFor } from '../lib/command-history.js';
+import { isMapping } from '../config/files.js';
 import { notStatus } from '../config/item-statuses.js';
 import { repoNames } from '../config/load.js';
 import { canonical, withLock } from '../lib/lock.js';
@@ -81,7 +92,19 @@ import {
   statusReader,
   throwFaults,
 } from './item-json.js';
-import { backlogText, idOf, idPrefixes, itemDefinition, itemDir, nextNumber, statusesOf, typeDir } from './items.js';
+import { definitionFindings } from './definition-rules.js';
+import {
+  backlogText,
+  currentContext,
+  idOf,
+  idPrefixes,
+  isClosedStatus,
+  itemDefinition,
+  itemDir,
+  nextNumber,
+  statusesOf,
+  typeDir,
+} from './items.js';
 import {
   LOG,
   USAGE,
@@ -369,6 +392,18 @@ const REQUIRED_FILES = [DOCUMENT, STATE, ATTRIBUTES, LOG];
  * files read from disk. A context with no `taskLists` is
  * an error.
  *
+ * The findings of a definition rule, which compares the files with the configuration, are the
+ * document check's findings other than `no-title`, the `task-list` findings, and the findings of
+ * `attributes.json` when it holds a JSON object. Of those, only the ones that
+ * `definitionFindings` keeps are given, by the `status` of `state.json` before the change (read
+ * by `base`) and after it (read by `read`): none when the item is closed before and after; each
+ * one in a check of the files as they are (`ctx.asIs`), in a change that closes or reopens the
+ * item, and in a change by work (`ctx.edit` not set); and in a change by an edit command
+ * (`ctx.edit`), each one that the same check of the files that `base` gives does not give. So an
+ * edit command can fix an item that differs from a changed definition one step at a time, and
+ * other work on the item needs it fixed first. Every other finding, the `status` finding
+ * included, is given always.
+ *
  * @param {StoreContext} ctx
  * @param {Item} item
  * @param {(path: string) => string|null} read
@@ -386,30 +421,6 @@ export function checkItem(ctx, item, read, base, exists) {
     file,
     rule: 'missing-file',
   }));
-  const text = read(`${item.path}/${DOCUMENT}`);
-  const parsed = text === null ? null : parseDocument(text);
-  const documentFindings =
-    parsed === null
-      ? []
-      : checkDocument(parsed, definition).map(({ rule, section }) => ({
-          item: item.id,
-          file: DOCUMENT,
-          rule,
-          section,
-        }));
-  // The task-list sections of the type, from the flow set. A missing one is
-  // the document check's `missing-section` when it is required.
-  const taskListFindings = (ctx.taskLists[item.type] ?? []).flatMap((name) => {
-    const section = parsed?.sections.find((s) => s.name === name);
-    if (section === undefined) return [];
-    return taskList(section).faults.map(({ message }) => ({
-      item: item.id,
-      file: DOCUMENT,
-      rule: 'task-list',
-      section: name,
-      message,
-    }));
-  });
   /**
    * The findings of faults in the item's file `file`, each with its `line`
    * in a JSON Lines file.
@@ -460,7 +471,7 @@ export function checkItem(ctx, item, read, base, exists) {
   });
   const repos = repoNames(ctx.config);
   // A name of the repos attribute that has no repo entry is a fault, beside any other fault of the file.
-  const attributes = json(ATTRIBUTES, (value) => [
+  const attributeFaults = (/** @type {any} */ value) => [
     ...checkAttributes(value, definition),
     ...(Array.isArray(value?.repos) ? value.repos : []).flatMap(
       (/** @type {unknown} */ name, /** @type {number} */ index) =>
@@ -468,7 +479,72 @@ export function checkItem(ctx, item, read, base, exists) {
           ? []
           : [{ file: ATTRIBUTES, path: `/repos/${index}`, rule: 'repo', message: `backlog.yaml has no repo ${name}` }],
     ),
-  ]);
+  ];
+  /**
+   * The findings of the document, of its task lists and of `attributes.json`, the files read by
+   * `reader`, and `definition`, those of them that a definition rule makes: each one but
+   * `no-title`, and those of `attributes.json` only when it holds a JSON object. A file that
+   * cannot be parsed or holds no object has a fault that no change of the definition causes.
+   * @param {(path: string) => string|null} reader
+   */
+  const files = (reader) => {
+    const text = reader(`${item.path}/${DOCUMENT}`);
+    const parsed = text === null ? null : parseDocument(text);
+    const document = (parsed === null ? [] : checkDocument(parsed, definition)).map(({ rule, section }) => ({
+      item: item.id,
+      file: DOCUMENT,
+      rule,
+      section,
+    }));
+    // The task-list sections of the type, from the flow set. A missing one is
+    // the document check's `missing-section` when it is required.
+    const taskLists = (ctx.taskLists[item.type] ?? []).flatMap((name) => {
+      const section = parsed?.sections.find((s) => s.name === name);
+      if (section === undefined) return [];
+      return taskList(section).faults.map(({ message }) => ({
+        item: item.id,
+        file: DOCUMENT,
+        rule: 'task-list',
+        section: name,
+        message,
+      }));
+    });
+    const content = reader(`${item.path}/${ATTRIBUTES}`);
+    // One parse of the file: the check of its value also says whether it holds a JSON object.
+    let object = false;
+    const attributes =
+      content === null
+        ? []
+        : findingsOf(
+            ATTRIBUTES,
+            jsonFile(content, (value) => {
+              object = isMapping(value);
+              return attributeFaults(value);
+            }).faults,
+          );
+    return {
+      document,
+      taskLists,
+      attributes,
+      definition: [...document.filter(({ rule }) => rule !== 'no-title'), ...taskLists, ...(object ? attributes : [])],
+    };
+  };
+  const after = files(read);
+  // The definition findings that stay (`definitionFindings`), by the status that `state.json` holds before and after the change.
+  const closed = (/** @type {(path: string) => string|null} */ reader) =>
+    isClosedStatus(ctx, item.type, statusReader(() => item, reader)(item.id));
+  const kept = new Set(
+    definitionFindings({
+      after: after.definition,
+      closedBefore: closed(base),
+      closedAfter: closed(read),
+      asIs: ctx.asIs === true,
+      edit: ctx.edit === true,
+      ownFiles: true,
+      before: () => files(base).definition,
+    }),
+  );
+  const dropped = new Set(after.definition.filter((finding) => !kept.has(finding)));
   // A line that the base holds was checked when it was added.
   const logPath = `${item.path}/${LOG}`;
   const logText = read(logPath);
@@ -482,15 +558,15 @@ export function checkItem(ctx, item, read, base, exists) {
       : findingsOf(STATE, checkStatusAndLog(state.value, lastState(log.entries)));
   return [
     ...missing,
-    ...documentFindings,
-    ...taskListFindings,
+    ...after.document,
+    ...after.taskLists,
     ...state.findings,
-    ...attributes.findings,
+    ...after.attributes,
     ...json(FINDINGS, checkFindings).findings,
     ...log.findings,
     ...jsonl(USAGE, checkUsageEntry).findings,
     ...rule,
-  ];
+  ].filter((finding) => !dropped.has(finding));
 }
 
 /**
@@ -539,7 +615,9 @@ function putBack(ctx, written, made) {
 /**
  * Change backlog files in one store write, under the backlog lock:
  *
- * 1. call `fn(w)`, whose operations stage changes;
+ * 1. call `fn(w, locked)`, whose operations stage changes; `locked` is `ctx` with the
+ *    configuration that the files hold under the lock (`currentContext`), and
+ *    the checks below read it too;
  * 2. check every item whose files changed, and the graph rules of every graph
  *    file that changed and of every graph entry that the write touched
  *    (`checkGraphs`), and throw a `StoreCheckError` when a check fails;
@@ -594,10 +672,11 @@ function putBack(ctx, written, made) {
  * second `w.create` on it would take the number of the first.
  *
  * @template T
- * @param {StoreContext} ctx
+ * @template {StoreContext} C
+ * @param {C} ctx
  * @param {{ message: string | ((result: T) => string), trailers?: string[] }} commit  each trailer
  *   `Key: value`
- * @param {(w: Writer) => T | Promise<T>} fn
+ * @param {(w: Writer, locked: C) => T | Promise<T>} fn
  * @returns {Promise<T>}  what `fn` returned
  */
 export async function storeWrite(ctx, commit, fn) {
@@ -609,7 +688,9 @@ export async function storeWrite(ctx, commit, fn) {
     const outer = running.getStore() ?? [];
     if (outer.includes(root)) throw new Error(`a store write to ${root} cannot start inside another store write to it`);
     const run = (queues.get(root) ?? Promise.resolve()).then(() =>
-      running.run([...outer, root], async () => withLock(ctx.backlogDir, async () => writeLocked(ctx, commit, fn))),
+      running.run([...outer, root], async () =>
+        withLock(ctx.backlogDir, async () => writeLocked(currentContext(ctx), commit, fn)),
+      ),
     );
     const done = run.then(
       () => {},
@@ -698,9 +779,16 @@ function checkStaged(ctx, staged, created) {
   const exists = (/** @type {string} */ id) => created.has(id) || itemDir(ctx, id) !== null;
   const graphFiles = changed.flatMap(({ graph, base, text }) => (graph === undefined ? [] : [{ graph, base, text }]));
   const ids = items.map((item) => item.id);
-  // The closed-parent rule reads each status as the write leaves it.
+  // The closed-parent rule and the definition rules read each status as the write leaves it; the
+  // definition rules also read it as it was, which an item that the write creates does not have.
   const statusOf = statusReader((id) => findItem(ctx, created, id), read);
-  const { findings: graphFindings, touched } = checkGraphs({ ...ctx, statusOf }, graphFiles, ids, exists);
+  const statusBefore = statusReader((id) => findItem(ctx, created, id), base);
+  const { findings: graphFindings, touched } = checkGraphs(
+    { ...ctx, statusOf, statusBefore, created: new Set(created.keys()) },
+    graphFiles,
+    ids,
+    exists,
+  );
   const findings = [...items.flatMap((item) => checkItem(ctx, item, read, base, exists)), ...graphFindings];
   if (findings.length > 0) throw new StoreCheckError(findings);
   return { changed, touched };
@@ -714,9 +802,10 @@ export const byId = (/** @type {string} */ a, /** @type {string} */ b) => a.loca
  * returned, and `made`, the commit it made, or null when it made none.
  *
  * @template T
- * @param {StoreContext} ctx
+ * @template {StoreContext} C
+ * @param {C} ctx  the context with the configuration that the files hold under the lock
  * @param {{ message: string | ((result: T) => string), trailers?: string[] }} commit
- * @param {(w: Writer) => T | Promise<T>} fn
+ * @param {(w: Writer, locked: C) => T | Promise<T>} fn
  * @returns {Promise<{ result: T, made: string|null }>}
  */
 async function writeLocked(ctx, { message, trailers = [] }, fn) {
@@ -724,7 +813,7 @@ async function writeLocked(ctx, { message, trailers = [] }, fn) {
   const staged = new Map();
   /** @type {Map<string, Item>} */
   const created = new Map();
-  const result = await fn(writer(ctx, staged, created));
+  const result = await fn(writer(ctx, staged, created), ctx);
 
   const { changed, touched } = checkStaged(ctx, staged, created);
   if (changed.length === 0) return { result, made: null };

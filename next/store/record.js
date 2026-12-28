@@ -111,8 +111,11 @@ const usageSums = (entries) =>
  * A function that gives the record of an item, with any id form that
  * `parseId` reads. It reads each graph file at most once, at its first use;
  * so a command that builds many records uses one reader. An id with no item
- * directory, or an item file that is not there or fails its check, is an
- * error that names it.
+ * directory, or an item file that is not there or cannot be read (a JSON file
+ * that is not JSON, a `state.json` that fails its schema, an `attributes.json`
+ * that holds no JSON object), is an error that names it. The record gives the
+ * attributes that `attributes.json` holds, also when they differ from the
+ * attributes of the item's type.
  * @param {StoreContext} ctx
  * @returns {(id: string) => ItemRecord}
  */

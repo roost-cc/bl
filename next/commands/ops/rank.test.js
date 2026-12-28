@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { checkValue } from '../../config/check.js';
 import { GITATTRIBUTES, graphOfEngine } from '../../store/graphs.js';
+import { itemDir } from '../../store/items.js';
 import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { commitFile, git, pushedToOrigin, withOrigin } from '../../test/helpers/git.js';
 import { dispatch } from '../dispatch.js';
@@ -270,6 +271,25 @@ for (const argv of [
     assert.deepEqual(chainOf(ctx), ['F-1', 'F-2', 'S-1', 'F-3']);
   });
 }
+
+test('bl-next rank of a unit that has a fault is refused with the fault, and nothing is committed; a unit put beside it moves', async () => {
+  const { ctx } = await backlog();
+  // A key that the feature type does not declare, by a committed hand edit.
+  commitFile(ctx.backlogDir, `${itemDir(ctx, 'F-2').path}/attributes.json`, '{ "bogus": true }\n', 'chore: edit');
+  const base = head(ctx);
+  await assert.rejects(
+    rank(ctx, 'F-2', '--top'),
+    (/** @type {any} */ error) =>
+      error.name === 'StoreCheckError' &&
+      error.message.startsWith('F-2: bl rank moves no item that has these faults:\n  F-2 attributes.json'),
+  );
+  await assert.rejects(ranks(ctx, 'F-3', 'F-2', '--top'), { name: 'StoreCheckError' });
+  assert.equal(head(ctx), base);
+  assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), '');
+  assert.deepEqual(await rank(ctx, 'F-3', '--before', 'F-2'), { item_id: 'F-3', rank: 2 });
+  assert.deepEqual(await rank(ctx, 'F-1', '--after', 'F-2'), { item_id: 'F-1', rank: 3 });
+  assert.deepEqual(chainOf(ctx), ['F-3', 'F-2', 'F-1']);
+});
 
 test('bl-next rank with an id after the value of --after is a usage error, and commits nothing', async () => {
   const { ctx } = await backlog();

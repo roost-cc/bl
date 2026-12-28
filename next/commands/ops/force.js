@@ -15,7 +15,13 @@
  * its record. `from` is absent when the path did not exist. The log
  * entry schema requires `note`: with no `<note>`, it is empty. The store
  * write's check (`checkItem`) refuses a status that the item definition does
- * not give, for a type with a flow and for one without.
+ * not give, for a type with a flow and for one without. It also refuses the
+ * change while the item does not match its definition (a definition fault),
+ * with one exception: when the stored status is not a status of the item's
+ * type, a change of `/status` is checked as an edit command is, and is
+ * refused only for a definition fault that it adds, unless it sets a closed
+ * status, which is refused for every fault. So that status can be fixed
+ * first, and the edit commands then fix the rest.
  *
  * It refuses while the stored run state is `active: <box>` and a process
  * holds the item lock (`itemHolder`): a step runs, and its next commit would
@@ -28,7 +34,7 @@ import jsonPatch from 'fast-json-patch';
 import { parseRun } from '../../engine/run-state.js';
 import { itemHolder } from '../../lib/lock.js';
 import { checkState, readState, STATE, throwFaults } from '../../store/item-json.js';
-import { existingItem } from '../../store/items.js';
+import { existingItem, statusesOf } from '../../store/items.js';
 import { now, storeWrite } from '../../store/write.js';
 import LOG_ENTRY_SCHEMA from '../../store/schemas/log-entry.schema.json' with { type: 'json' };
 import { ITEM_ID, yamlValue } from '../args.js';
@@ -63,9 +69,19 @@ export const force = {
     const item = existingItem(ctx, /** @type {string} */ (id));
     const to = scalar(/** @type {string} */ (text));
     const pointer = /** @type {string} */ (path);
+    // A status that the type does not give stops every other write to the item. Setting a status
+    // of the type is then the first fix, so it is an edit: refused only for a definition fault that
+    // it adds, unless it sets a closed status, which is refused for every fault.
+    const unknownStatus = (/** @type {typeof ctx} */ at, /** @type {{ status: string }|null} */ state) =>
+      pointer === '/status' && !statusesOf(at, item.type).all.includes(state?.status ?? '');
+    const edit = unknownStatus(ctx, /** @type {{ status: string }|null} */ (readState(ctx, item)));
     // The read, the checks and the write are one store write, so a write queued before it is read.
-    return await storeWrite(ctx, { message: `${item.id}: force ${pointer} (bl force)` }, (w) => {
+    return await storeWrite({ ...ctx, edit }, { message: `${item.id}: force ${pointer} (bl force)` }, (w, locked) => {
       const state = /** @type {{ status: string, run: string }} */ (readState(ctx, item));
+      // Under the lock, by the configuration that the files hold now.
+      if (unknownStatus(locked, state) !== edit) {
+        throw new Error(`${item.id}: its status or its type's statuses changed while bl force ran; run bl force again`);
+      }
       const holder = itemHolder(ctx.backlogDir, item.id);
       const { kind, arg: box } = parseRun(state.run);
       if (kind === 'active' && holder !== null) {

@@ -56,7 +56,7 @@ import { changed, clean, conflictFree } from '../steps/worktrees.js';
 import { DOCUMENT } from '../store/document.js';
 import { childrenOf, graphValues } from '../store/graphs.js';
 import { readState } from '../store/item-json.js';
-import { backlogText, existingItem, itemDefinition, itemDir, printedType, statusesOf } from '../store/items.js';
+import { backlogText, existingItem, isClosedStatus, itemDefinition, itemDir, printedType } from '../store/items.js';
 import { LOG, readJsonl } from '../store/jsonl.js';
 import { itemState, recordReader } from '../store/record.js';
 import { currentText, newestSignatures } from '../store/signatures.js';
@@ -80,7 +80,7 @@ import { readRunState } from './run-state.js';
  * @param {{ type: string, status: string }} record
  * @returns {boolean}
  */
-const isClosed = (ctx, { type, status }) => statusesOf(ctx, type).closed.includes(status);
+const isClosed = (ctx, { type, status }) => isClosedStatus(ctx, type, status);
 
 /**
  * Whether the item is closed, from its `state.json` alone: the `closed` of its engine

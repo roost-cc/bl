@@ -25,7 +25,7 @@ import { withLock } from '../../lib/lock.js';
 import { warn } from '../../lib/stderr.js';
 import { commitPaths, committedText, TRAILER } from '../../store/commit.js';
 import { readState } from '../../store/item-json.js';
-import { backlogText, existingItem, itemDir } from '../../store/items.js';
+import { backlogText, currentContext, existingItem, itemDir } from '../../store/items.js';
 import { committablePaths, markdownFiles, namedPaths, oldItemDirs, PathRefused } from '../../store/paths.js';
 import { pullBacklog, pushIfAhead, reportPull, startPush } from '../../store/sync.js';
 import { byId, checkItem, StoreCheckError } from '../../store/write.js';
@@ -130,7 +130,9 @@ async function commitNamed(ctx, { message, ids, paths }) {
     return dirs.map((dir) => committedText(ctx.backlogDir, `${dir}${rest}`)).find((text) => text !== null) ?? null;
   };
   const exists = (/** @type {string} */ id) => itemDir(ctx, id) !== null;
-  const findings = items.flatMap((item) => checkItem(ctx, item, read, baseOf(item), exists));
+  // A commit of direct edits is an edit: refused only for a definition fault that it adds, unless it
+  // closes or reopens the item, which is refused for every fault.
+  const findings = items.flatMap((item) => checkItem({ ...ctx, edit: true }, item, read, baseOf(item), exists));
   if (findings.length > 0) {
     throw new StoreCheckError(findings, 'the items break these rules, so nothing was committed:');
   }
@@ -169,7 +171,8 @@ export const sync = {
     if (ids.length === 0) throw new UsageError('--commit needs at least one --item');
     const { commit, paths: named } = await withLock(
       ctx.backlogDir,
-      async () => await commitNamed(ctx, { message, ids, paths }),
+      // The check reads the configuration that the files hold under the lock.
+      async () => await commitNamed(currentContext(ctx), { message, ids, paths }),
     );
     if (commit !== null) await startPush(ctx.backlogDir);
     return { pull: null, commit, paths: named };

@@ -64,7 +64,9 @@ shop edited, and merges each file that both changed. It makes no commit. Do thes
    dropped and you edited, keep it or delete it. `bl` refuses to run while a prompt or a partial
    has a conflict marker.
 6. Run `bl-validate`, and fix what it reports. It also finds what the new seed renamed or
-   requires and your own files still lack.
+   requires and your own files still lack. If the new seed changes an item definition, "When an
+   item definition changes" below says what `bl` does with the items that exist, and how to fix
+   each open item that `bl-validate` reports.
 7. Review the change with `git diff`, and commit it, `.seed-base/` included.
 8. If you worked in a clone, push the commit and pull it into the backlog that the sessions use.
 
@@ -80,6 +82,150 @@ names the file. Resolve the markers, then run it again.
 A formatter must not change `.seed-base/` or `config/`. A formatted file no longer equals its
 seed version, so `bl-reseed` reads it as a shop edit and merges it. If the backlog has a
 formatter, exclude these two directories from it, for example in `.prettierignore`.
+
+## When an item definition changes
+
+An item definition is a file `config/items/<type>.yaml` of the backlog. A shop edits one in place,
+or `bl-reseed` changes one. The items that exist at the change were written under the old
+definition. In short:
+
+1. A read never fails because an item differs from its definition.
+2. A closed item stays as it was. No definition rule applies to it.
+3. Work on an open item needs a correct item. `bl` refuses the work and lists the faults.
+4. The edit commands work on an open item that has a fault. `bl` refuses one only for a fault
+   that it adds.
+
+An item **has a fault** when `bl-validate <id>` prints a record for it, and is **correct** when it
+prints none. A **definition rule** is a rule whose result can change when the configuration
+changes and the item's files and graph entries stay the same. An item is **closed** when its
+status is in the `closed` list of its type.
+
+### Closed items
+
+A closed item never needs to match the current definition of its type. A change to an item
+definition needs no change to a closed item. `bl` reads a closed item as it is, and `bl-validate`
+does not report a closed item because it differs from its definition. A write that leaves the
+item closed is checked with no definition rule, so you can still add a note to it, for example
+with `bl item append <id> Notes <text>`.
+
+### Open items that no longer match
+
+For an open item that differs from its definition:
+
+- Reads work: `bl list`, `bl view` and `bl item get`. `bl item get` gives a section that the
+  document has, also one that the definition no longer has.
+- `bl-validate` reports each fault, and the flow condition `item_valid()` is false for the item.
+- No flow starts or goes on. `bl refine`, `bl run`, `bl resume` and every other command that
+  starts a flow check the item and each open item under it, at any depth. If one of them has a
+  fault, the command starts nothing, makes no commit, exits non-zero and lists the faults as
+  `bl-validate <id>` prints them. So a flow does not start on a feature while an open story under
+  it has a fault.
+- Every write by work, such as `bl force` and `bl outcome`, is refused. The edit commands of
+  "Commands that still work" below are not. `bl force` of a status that the type no longer gives
+  is the one exception (see "The status" below).
+- `bl rank` refuses to move the item. A neighbour of a moved item in the rank is not checked.
+- `bl depend` refuses to add an entry while the gated item has a fault, or while the other item
+  is open and has a fault. An entry on a closed item that differs is allowed, because the entry
+  reads only its status.
+- A change that closes the item is refused until the item is correct.
+- A closed item that differs cannot be reopened until it is correct. Fix it while it is closed,
+  where no definition rule applies, then reopen it.
+- A new item must match the current definition. `bl new` with an open parent that has a fault
+  is allowed: the new item must be correct, and the parent is not changed.
+
+### Commands that still work
+
+These commands work on an open item that has a fault, for you and for an agent:
+
+- `bl item set`, `append`, `reset`, `check` and `uncheck`;
+- `bl edit`, which also reports each fault;
+- `bl sync --commit`;
+- `bl attach` and `bl detach`;
+- `bl depend --remove`.
+
+Each one is refused only for a fault that it adds. A fault that the item had before does not stop
+it. So you can fix an item that has several faults one step at a time, and `bl sync --commit`
+still refuses a mistyped heading in a direct edit. A fault of a rule that is not a definition rule
+refuses every write, as before.
+
+### How to fix each kind of fault
+
+| Fault                                                                   | Fixed with                                                                 |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| A missing section                                                       | `bl item set <id> <section> <text>`                                        |
+| A renamed, removed, reordered or duplicate section                      | a direct edit of `index.md`, then `bl sync --commit`                       |
+| A task list in the wrong shape                                          | `bl item set <id> <section> <text>`                                        |
+| An attribute                                                            | a direct edit of `attributes.json`, then `bl sync --commit`                |
+| A renamed parent slot                                                   | `bl detach <id> <parent>`, then `bl attach <id> <parent>`                  |
+| A parent slot in the wrong shape (an id or a list)                      | `bl detach <id> <parent>`, then `bl attach <id> <parent>`                  |
+| A parent of a type that its slot no longer takes                        | `bl detach <id> <parent>`, then `bl attach` of a parent of a type it takes |
+| A parent slot that holds one parent fewer than its `min`                | `bl attach <id> <parent>`, with a parent of a type that it takes           |
+| A parent slot that holds one parent more than its `max`                 | `bl detach <id> <parent>`                                                  |
+| A parent that holds more children than its child limit                  | `bl detach <id> <parent>`, for one of its children                         |
+| A slot fault that one `bl attach` or `bl detach` cannot fix (see below) | a direct edit of the containment graph file, then `bl sync --commit`       |
+| A dependency entry under a status that the type no longer gives         | `bl depend --remove <id> <status> <other id>`                              |
+| A status that the type no longer gives                                  | `bl force <id> /status <open status>`                                      |
+
+A parent slot takes a list when its `max` is more than 1, and an id when it is 1. `bl attach`
+writes the shape that the slot takes now.
+
+`bl attach` and `bl detach` change a slot by one parent, and `bl` refuses a step that adds a fault.
+A step adds one when it leaves the slot's count of parents out of the range of its `min` and `max`.
+That happens in two cases:
+
+- The slot needs a parent (its `min` is 1 or more), and the fix must take one out: a slot in the
+  wrong shape, a parent of a type that the slot no longer takes, or a parent over its child limit.
+  The `bl detach` of the first step leaves too few parents.
+- The count is two or more out of the range. The step then gives a fault with another count.
+
+In these cases, fix the slot in one step:
+
+1. Edit the containment graph file that the fault names, for example `graphs/containment.json`. Its
+   name comes from the containment graph in `backlog.yaml`, so a backlog can name it otherwise.
+2. Commit it with `bl sync --commit -m <message> --item <id> --path <that file>`. That commit
+   checks no graph entry.
+
+`bl item` writes only the sections that the definition gives. So after a section is renamed, you
+rename its heading by a direct edit. `bl` ships no program that brings open items in line after a
+definition change. `bl-validate` lists the open items that have a fault, and you fix them with the
+commands above.
+
+### The rules that this covers
+
+The definition rules are these. They compare an item with its type's definition, with the
+task-list sections of its flows, or with `backlog.yaml`:
+
+- the sections of `index.md`: an unknown, missing, duplicate or misordered section;
+- the shape of a task list in a section that holds one;
+- the attributes of `attributes.json`, against the attribute schema of the type;
+- the `repos` attribute, against the repos of `backlog.yaml`;
+- the parent slots of an item in the containment graph: the slot name, its shape, the types of
+  its parents and the count of parents;
+- the child limits of a parent;
+- the status keys of an item's dependency entries: each must be a status of the item's type.
+
+Every other rule applies to every item, open or closed, as before. Examples are a missing file, a
+JSON file that does not parse, a document with no title, a containment cycle, a graph entry that
+names an item that does not exist, and the item's own status.
+
+### The status
+
+The status decides whether an item is closed, so `bl` cannot leave it out of the checks. An item
+definition must keep each status that an item of its type has. This rule is for the shop: `bl`
+does not check it when the definition changes.
+
+An item whose status its type no longer gives counts as open. `bl-validate` reports it as
+`status`, and every write to it is refused until its status is one of its type's statuses.
+`bl force <id> /status <an open status of the type>` moves it, also when the item has another
+fault. A move to a closed status closes the item, so it needs a correct item. After the move to an
+open status, the commands above fix the other faults.
+
+To retire a status, do one of these:
+
+- Move each item that has the status with `bl force <id> /status <new status>`, then remove the
+  status from the definition.
+- If the status is closed, keep it in the `closed` list, and change the flows so that none leads
+  to it.
 
 ## The layout
 

@@ -132,6 +132,21 @@
  * A resumed invocation on a closed item throws `closedRefusal`'s message and
  * writes nothing, so a `bl force` that closes the item of a suspended
  * process wakes it (`open`) and ends it with that error.
+ * Every invocation, the first and each one after a wake, then checks the item
+ * and each open item under it (`refuseFlow`), after the pull and before the
+ * flow-change reset: when one has a fault that `bl-validate <id>` reports, it
+ * throws a `StoreCheckError` that lists the faults, and writes nothing. A
+ * fault wakes a suspended process (`open`), as a close does, and the new
+ * invocation ends it with that error.
+ * Each invocation, and the wake check `open`, read one configuration for all
+ * of their decisions: the one that the files hold after the pull
+ * (`currentContext`), with the flow set and every check of a start. The
+ * store write of each commit reads it again under the backlog lock. So a
+ * change of an item definition while the process runs or waits counts as a
+ * fault too: it ends a suspended process, and refuses the commit of a box
+ * that is running. A definition that a start would refuse ends the process
+ * with its faults. A `state.json` that cannot be read wakes the process, and
+ * the next invocation lists its fault (`refuseFlow`).
  * Without `wake`, `runFlow` returns at the first suspend. While it holds the
  * item lock, `runFlow` keeps a SIGUSR2 listener that does nothing, so the
  * signal of `bl resume` does not end a running step.
@@ -155,10 +170,11 @@ import { sendAlert } from '../steps/notify.js';
 import { repoContexts as itemRepoContexts, snapshot as takeSnapshot } from '../steps/worktrees.js';
 import { TRAILER } from '../store/commit.js';
 import { readState } from '../store/item-json.js';
-import { existingItem } from '../store/items.js';
+import { currentContext, existingItem } from '../store/items.js';
 import { LOG, lastState, readJsonl } from '../store/jsonl.js';
 import { record as readRecord } from '../store/record.js';
 import { pullBacklog, reportPull } from '../store/sync.js';
+import { refuseWork, statusOnDiskOf } from '../store/validate.js';
 import { checkStagedView, now, stagedView, storeWrite } from '../store/write.js';
 import { arrowsFrom, previousOf } from './arrows.js';
 import { bindConditions, closedRefusal, engineRecord, hasTerminal } from './conditions.js';
@@ -246,9 +262,35 @@ async function alertOrReport(id, name, send) {
 }
 
 /**
+ * The step catalogue that goes with `fresh`, the context `currentContext` gave for `ctx`: the
+ * catalogue of the start made again, or `catalogue` when the files had not changed.
+ * @param {EngineContext} fresh
+ * @param {EngineContext} ctx
+ * @param {Readonly<Record<string, Step>>} catalogue
+ * @returns {Readonly<Record<string, Step>>}
+ */
+const catalogueOf = (fresh, ctx, catalogue) => (fresh === ctx ? catalogue : /** @type {any} */ (fresh).catalogue);
+
+/**
+ * The stored run state of the item, or undefined when its `state.json` is missing, cannot be read
+ * or fails its schema: the check of the next invocation (`refuseFlow`) lists that fault.
+ * @param {EngineContext} ctx
+ * @param {Item} item
+ * @returns {string|undefined}
+ */
+function storedRun(ctx, item) {
+  try {
+    return /** @type {import('./run-state.js').State|null} */ (readState(ctx, item))?.run;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * One store write of an item of the type `type` with the message `message`
  * and the trailers of the flow and, when given, of the box; the store write
- * adds `Bl-Item`. The runner,
+ * adds `Bl-Item`, and checks the write by the configuration that the files
+ * hold under the backlog lock (`currentContext`). The runner,
  * `bl outcome` and the session at a wait box (`openSession`) commit through it.
  * @template T
  * @param {import('../store/items.js').StoreContext} ctx
@@ -398,20 +440,29 @@ export async function runFlow(
         // Whether the item can go on now. The wake checks it after its watchers start, so an
         // outcome, a commit or a signal before them is not lost.
         const open = async () => {
-          const stored = /** @type {import('./run-state.js').State} */ (readState(ctx, item));
-          if (stored.run !== run) return true;
-          // A closed item wakes the process, and the new invocation ends it.
-          if (closedRefusal(ctx, item.id, item.type, stored.status) !== undefined) return true;
           try {
-            return !('held' in (await wayNow(ctx, item, stored, invocation)));
+            // Every check reads one configuration, the one that the files hold now.
+            const fresh = currentContext(ctx);
+            // A state.json that cannot be read wakes the process, and the new invocation lists its fault.
+            const stored = /** @type {import('./run-state.js').State} */ (readState(fresh, item));
+            if (stored.run !== run) return true;
+            // A closed item wakes the process, and the new invocation ends it.
+            if (closedRefusal(fresh, item.id, item.type, stored.status) !== undefined) return true;
+            // An item with a fault wakes the process too, and the new invocation ends it with the faults.
+            refuseFlow(fresh, item.id);
+            return !(
+              'held' in
+              (await wayNow(fresh, item, stored, { ...invocation, catalogue: catalogueOf(fresh, ctx, catalogue) }))
+            );
           } catch {
             // The error shows again in the invocation that the wake starts.
             return true;
           }
         };
         const source = await wake(ctx, { ...suspend, open, since: lastPull });
-        const now = /** @type {import('./run-state.js').State} */ (readState(ctx, item)).run;
-        if (now !== run) {
+        const now = storedRun(ctx, item);
+        // A state.json that cannot be read gives no run state: the next invocation lists its fault.
+        if (now !== undefined && now !== run) {
           // Another command (`bl force`) changed the run state that this process wrote.
           info(`${item.id}: the run state changed to ${now}; this process ends`);
           return result;
@@ -503,8 +554,21 @@ export async function entryRefusal(ctx, item, flow, name, stored, options) {
 }
 
 /**
+ * Throw a `StoreCheckError` that lists the faults when the item `id` or an
+ * open item under it has one (`refuseWork`): no flow starts or goes on on it.
+ * The runner and `bl resume` call it before they write anything.
+ * @param {EngineContext} ctx
+ * @param {string} id  the item's id in its printed form
+ */
+export const refuseFlow = (ctx, id) =>
+  refuseWork(ctx, [id], `${id}: no flow starts or goes on while it or an open item under it has these faults:`, true);
+
+/**
  * The invocation under the item lock (`runFlow`): its result, and why it
- * suspends when it ends at a gate or finds the item still held.
+ * suspends when it ends at a gate or finds the item still held. After the
+ * pull, `ctx`, `flow` and `catalogue` become the ones of the configuration
+ * that the files hold then (`currentContext`), so every decision of the
+ * invocation reads one configuration.
  * @param {EngineContext} ctx
  * @param {Item} item
  * @param {Flow} flow
@@ -629,12 +693,21 @@ async function invoke(
       );
     }
   }
+  // Every decision below reads one configuration: the one that the files hold after the pull.
+  const fresh = currentContext(ctx);
+  catalogue = catalogueOf(fresh, ctx, catalogue);
+  if (fresh !== ctx) flow = flowOf(fresh, item);
+  ctx = fresh;
   if (resume) {
     // No flow goes on on a closed item: a `bl force` that closed it ends a suspended process.
-    // The check comes before the flow-change reset, so the process writes nothing.
-    const closed = closedRefusal(ctx, id, type, /** @type {any} */ (readState(ctx, item)).status);
+    // The check comes before the flow-change reset, so the process writes nothing. A status that
+    // cannot be read is not closed, and the check below lists the fault of its file.
+    const closed = closedRefusal(ctx, id, type, statusOnDiskOf(ctx, item));
     if (closed !== undefined) throw new Error(closed);
   }
+  // No flow starts or goes on while the item or an open item under it has a fault. The check comes
+  // before the flow-change reset, so a refused invocation writes nothing.
+  refuseFlow(ctx, id);
   const reset = checkAgainstFlow(ctx, type, /** @type {any} */ (readState(ctx, item)));
   if (reset !== null) {
     await flowCommit(`${id}: reset to the ${type} flow`, null, (w) => {

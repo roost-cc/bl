@@ -2,6 +2,10 @@
  * rank.js — the rank engine: the schema, the empty value, the canonical form,
  * the rules and the merge of its file, a list of item ids, the first most
  * wanted.
+ *
+ * A definition rule compares an entry with an item definition, so that an entry that matched can
+ * break one after a change of a definition. The rank engine has none: its one rule, that each
+ * node is a work unit, applies to every entry.
  */
 
 import SCHEMA from '../schemas/graph-rank.schema.json' with { type: 'json' };
@@ -13,6 +17,12 @@ export const schema = SCHEMA;
 
 /** The value of a missing file. */
 export const empty = Object.freeze([]);
+
+/**
+ * The definition rules of `check`: none.
+ * @type {ReadonlySet<string>}
+ */
+export const definitionRules = new Set();
 
 /**
  * The canonical form: the list as it is, because its order is the rank.
