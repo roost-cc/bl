@@ -10,7 +10,10 @@
  * `bl sync --commit`) on an open item that differs is refused only for a fault that it adds, and
  * so is a write that changes only a graph file (`bl attach`, `bl detach`). Every other write that
  * changes a file of an open item that differs is refused, and so is a write that closes or reopens
- * an item that differs.
+ * an item that differs. Work on an item is refused while it has any fault that `bl-validate <id>`
+ * gives, and the error lists the faults: a flow start (`bl refine`, `bl run`) also while an open
+ * item under it has one, `bl rank` for the units that it moves, and `bl depend` for the gated item
+ * and for the other item when that one is open.
  */
 
 import { test } from 'node:test';
@@ -109,7 +112,12 @@ async function refusedWithFaults(backlog, id, argv) {
     assert.ok(r.stderr.includes(`${where} ${message}`), `bl ${argv.join(' ')} names ${where} ${message}: ${r.stderr}`);
   }
   assert.deepEqual(state(), before);
+  return r;
 }
+
+/** The line before the faults when a flow start or `bl resume` is refused on the item `id`. */
+const flowRefused = (/** @type {string} */ id) =>
+  `${id}: no flow starts or goes on while it or an open item under it has these faults:`;
 
 /** The ids that the records of `bl-validate` name, each once, sorted. */
 const named = (/** @type {Array<{ where: string }>} */ records) => [...new Set(records.map((r) => r.where))].sort();
@@ -463,6 +471,63 @@ for (const { what, affected, rule, change } of GRAPH_CHANGES) {
     await refusedWithFaults(backlog, affected, ['force', affected, '/status', 'refined']);
   });
 }
+
+test('after a removed status that a dependency entry of an open story has as its key, bl depend adds no entry for that story, under that status or under another', async () => {
+  const backlog = await changed(GRAPH_CHANGES[3].change, inGraphs);
+  for (const status of [GATED, 'in_progress']) {
+    await refusedWithFaults(backlog, OPEN, ['depend', OPEN, status, CLOSED, 'status == "done"']);
+  }
+});
+
+// ---- the check before work: a flow start, bl resume, bl rank and bl depend ----
+
+test('after a new required section, bl refine and bl run on an open old story exit non-zero with its faults, start no session and make no commit', async () => {
+  const backlog = await changed(DEFINITION_CHANGES[0].change);
+  for (const entry of ['refine', 'run']) {
+    const r = await refusedWithFaults(backlog, OPEN, [entry, OPEN]);
+    assert.ok(r.stderr.includes(flowRefused(OPEN)), r.stderr);
+  }
+});
+
+test('after a new required section, bl refine of a correct feature exits non-zero and names the open story under it that differs', async () => {
+  const backlog = await changed(DEFINITION_CHANGES[0].change);
+  assert.deepEqual((await validate(backlog, ['F-1'])).records, []);
+  const r = await refusedWithFaults(backlog, IN_FEATURE, ['refine', 'F-1']);
+  assert.ok(r.stderr.includes(flowRefused('F-1')), r.stderr);
+});
+
+test('a containment entry that names an item that does not exist refuses a flow start on its item (no-item)', async () => {
+  const backlog = await changed(() => {});
+  const path = join(backlog.backlogDir, 'graphs/containment.json');
+  const containment = JSON.parse(readFileSync(path, 'utf8'));
+  containment[OPEN].unit = 'F-9';
+  writeFileSync(path, JSON.stringify(containment));
+  git(backlog.backlogDir, 'commit', '-qam', 'chore: a hand edit');
+  const { records } = await validate(backlog, [OPEN]);
+  assert.deepEqual([...new Set(records.map(({ rule }) => rule))], ['no-item']);
+  const r = await refusedWithFaults(backlog, OPEN, ['refine', OPEN]);
+  assert.ok(r.stderr.includes(flowRefused(OPEN)), r.stderr);
+});
+
+test('after a new required section, bl rank of an open loose story that differs exits non-zero with its faults; bl rank of a correct unit beside it exits 0', async () => {
+  const backlog = await changed(DEFINITION_CHANGES[0].change, async (ok) => {
+    await ok('rank', OPEN, '--top');
+  });
+  await refusedWithFaults(backlog, OPEN, ['rank', OPEN, '--bottom']);
+  await backlog.ok('rank', 'F-1', '--before', OPEN);
+  await backlog.ok('rank', 'F-1', '--after', OPEN);
+});
+
+test('after a new required section, bl depend adds no entry while the gated story or the open other story differs; it adds one on a closed other story, and --remove passes', async () => {
+  const expression = 'status == "done"';
+  const backlog = await changed(DEFINITION_CHANGES[0].change, async (ok) => {
+    await ok('depend', OPEN, 'in_progress', IN_FEATURE, expression);
+  });
+  await refusedWithFaults(backlog, OPEN, ['depend', OPEN, 'in_progress', CLOSED, expression]);
+  await refusedWithFaults(backlog, OPEN, ['depend', 'F-1', 'in_progress', OPEN, expression]);
+  await backlog.ok('depend', 'F-1', 'in_progress', CLOSED, expression);
+  await backlog.ok('depend', '--remove', OPEN, 'in_progress', IN_FEATURE);
+});
 
 test('after a raised slot min, bl new story with no parent in that slot is refused', async () => {
   const backlog = await changed(GRAPH_CHANGES[1].change);
