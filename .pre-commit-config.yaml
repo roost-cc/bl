@@ -85,13 +85,14 @@ repos:
         exclude: ^\.rrepo-shared/
         stages: [commit-msg]
 
-  # ── Native test gate (pre-push) ──
+  # ── Test gate (pre-push): the ci gate of ci-cd when installed, else the test command ──
   - repo: local
     hooks:
       - id: test-gate
-        name: test gate (local pre-push gate)
-        entry: sh -c 'vars=$(git rev-parse --local-env-vars) || exit; unset $vars; exec "$@"' test-gate bash -c 'npm ci && npm test'
+        name: test gate (ci gate of ci-cd when installed, else the test command)
+        entry: 'sh -c ''vars=$(git rev-parse --local-env-vars) || exit; unset $vars; exec "$@"'' test-gate sh -c ''ci=${ROOST_DIR:+$ROOST_DIR/ci-cd/bin/ci}; if [ -n "$ci" ] && [ -f "$ci" ] && [ -x "$ci" ] && [ -f .ci-cd.json ]; then echo "$0: runs ci gate ($ci)" >&2; exec "$ci" gate --target local --platform linux/amd64; fi; echo "$0: runs the test command (ci gate runs only with ci-cd installed and a .ci-cd.json)" >&2; exec "$@"'' test-gate bash -c ''npm ci && npm test'''
         language: system
         stages: [pre-push]
         always_run: true
         pass_filenames: false
+        verbose: true
