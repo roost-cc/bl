@@ -32,6 +32,9 @@
  *   - `openOnDisk(ctx)`: whether an item is in the backlog and its status on
  *     disk is not in its type's `closed` list, as `workFindings` and
  *     `bl depend` decide which items they check.
+ *   - `statusOnDiskOf(ctx, item)`: the status of one item on disk, undefined
+ *     when it cannot be read, so a caller refuses a closed item and leaves a
+ *     file that cannot be read to `refuseWork`.
  *   - `refuseWork(ctx, ids, lead, below)`: throws a `StoreCheckError` of
  *     `workFindings`, with the caller's lead line, when there is a finding. The
  *     flow runner, `bl resume`, `bl rank` and `bl depend` call it before they
@@ -186,6 +189,17 @@ const statusOnDisk = (ctx, list) =>
       }
     },
   );
+
+/**
+ * The status of the item `item` as its `state.json` on disk gives it, or undefined when the file
+ * or its status cannot be read (`statusOnDisk`). A check before work reads it to refuse a closed
+ * item, so that a file that cannot be read reaches `refuseWork`, which lists its fault.
+ * @param {StoreContext} ctx
+ * @param {import('./items.js').Item} item
+ * @returns {string|undefined}
+ */
+export const statusOnDiskOf = (ctx, item) =>
+  statusOnDisk(ctx, /** @type {Listing} */ ({ byId: new Map([[item.id, item]]) }))(item.id);
 
 /**
  * The whole graph pass: `checkGraphs` with every graph file that is there as

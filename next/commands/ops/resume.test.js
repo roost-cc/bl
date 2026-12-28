@@ -184,6 +184,35 @@ async function refusedUnderLock(/** @type {any} */ ctx, /** @type {string} */ id
   }
 }
 
+for (const [what, text] of /** @type {const} */ ([
+  ['missing', null],
+  ['not JSON', '{'],
+  ['not an object', '[]'],
+  ['a run state that fails its schema', '{ "status": "in_progress", "run": "later" }'],
+])) {
+  test(`bl-next resume of an item whose state.json is ${what} refuses with the faults that bl-validate gives, and commits nothing`, async () => {
+    const { catalogue, seen } = recordingAgents();
+    const ctx = backlog(catalogue);
+    const id = await story(ctx, { status: 'in_progress', run: 'idle', next: 'implement' });
+    const path = `${itemDir(ctx, id).path}/state.json`;
+    if (text === null) {
+      git(ctx.backlogDir, 'rm', '-q', path);
+      git(ctx.backlogDir, 'commit', '-q', '-m', 'chore: no state');
+    } else commitFile(ctx.backlogDir, path, text, 'chore: a bad state');
+    const base = head(ctx);
+    await refusedUnderLock(
+      ctx,
+      id,
+      (/** @type {any} */ error) =>
+        error instanceof StoreCheckError &&
+        error.message.startsWith(`${id}: no flow starts or goes on`) &&
+        error.message.includes(`\n  ${id} state.json: `),
+    );
+    assert.deepEqual(seen, []);
+    assert.equal(head(ctx), base);
+  });
+}
+
 for (const [what, state] of /** @type {Array<[string, Record<string, unknown>]>} */ ([
   ['waiting', { run: 'waiting: wait_implement' }],
   ['idle with a next box', { run: 'idle', next: 'implement' }],
