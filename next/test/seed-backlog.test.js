@@ -14,6 +14,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
+import { mergeFile } from '../commands/reseed.js';
 import { backlogPath } from '../commands/seed-files.js';
 import { buildFlowSet, shopSteps, STEPS } from '../engine/flow-set.js';
 import { EFFORT_LEVELS } from '../steps/agent.js';
@@ -76,6 +77,22 @@ test("the seed's flow set names no replay agent, its review and verify passes ru
   for (const pattern of ['fs:read', 'fs:edit', 'git:*', 'bl:*']) assert.equal(allow[pattern], true, pattern);
 });
 
+test("a reseed merges a key that a seed adds as the first line of its last group into a shop's file with its own lines after the group, and a key added as the group's last line conflicts", () => {
+  const head = 'plugin_registry:\n  stages:\n    repo.change:\n';
+  const group = '      change.open: open\n      change.close: close\n';
+  const own = '    shop.own: echo the shop\n';
+  const old = `${head}${group}`;
+  const first = `${head}      change.limit: 9\n${group}`;
+  const merged = mergeFile('backlog.yaml', Buffer.from(old), Buffer.from(`${old}${own}`), Buffer.from(first));
+  assert.equal(merged.result, 'merged');
+  assert.equal(merged.bytes.toString(), `${first}${own}`);
+  const last = `${old}      change.limit: 9\n`;
+  assert.equal(
+    mergeFile('backlog.yaml', Buffer.from(old), Buffer.from(`${old}${own}`), Buffer.from(last)).result,
+    'conflict',
+  );
+});
+
 test("the seed's backlog.yaml, item definitions and files for people hold the stages, parent slots, templates, alerts and tenets of a new backlog", async () => {
   const { backlogDir, yaml } = await seedBacklog('roost');
   const backlog = yaml('backlog.yaml');
@@ -87,7 +104,10 @@ test("the seed's backlog.yaml, item definitions and files for people hold the st
   assert.match(stages['repo.change']['change.find'], / --state open /);
   // bl refuses a command that fills a value where the shell may not pass it as data
   // (`pluginCommand`), so each channel and change command must pass that check.
-  const commands = [...channels.map((name) => [name, stages[name]]), ...Object.entries(stages['repo.change'])];
+  // The group's commands are its strings: `change.body_limit` is a number.
+  const group = Object.entries(stages['repo.change']).filter(([, value]) => typeof value === 'string');
+  assert.equal(group.length, 4);
+  const commands = [...channels.map((name) => [name, stages[name]]), ...group];
   for (const [name, template] of commands)
     assert.doesNotThrow(() => pluginCommand(template, { item_id: 'S-1', message: 'm' }), name);
 
