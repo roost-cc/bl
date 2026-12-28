@@ -284,11 +284,19 @@ const FIXES = [
       await backlog.ok('attach', OPEN, 'C-1');
     },
   },
+  {
+    what: 'a removed status that a dependency entry has as its key',
+    change: (/** @type {Record<string, any>} */ d) => GRAPH_CHANGES[3].change(d),
+    prepare: inGraphs,
+    fix: async (/** @type {Awaited<ReturnType<typeof changed>>} */ backlog) => {
+      await backlog.ok('depend', '--remove', OPEN, GATED, IN_FEATURE);
+    },
+  },
 ];
 
-for (const { what, change, fix } of FIXES) {
+for (const { what, change, prepare, fix } of FIXES) {
   test(`after ${what}, bl force on an open old story is refused with each fault until the edit commands fix it`, async () => {
-    const backlog = await changed(change);
+    const backlog = await changed(change, prepare);
     await backlog.ok('item', 'append', OPEN, 'Summary', 'More.');
     await refusedWithFaults(backlog, OPEN, ['force', OPEN, '/status', 'refined']);
     await fix(backlog);
@@ -554,6 +562,21 @@ test('after a raised slot min, bl new story with no parent in that slot is refus
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /slot-count/);
   await backlog.ok('new', 'story', '--points', '1', '--title', 'New', '--parent', 'F-1');
+});
+
+test('after a new required attribute, bl new story without it is refused', async () => {
+  const backlog = await changed(ATTRIBUTE_CHANGES[0].change);
+  const r = await backlog.bl('new', 'story', '--points', '1', '--title', 'New');
+  assert.notEqual(r.status, 0);
+  await backlog.ok('new', 'story', '--points', '1', '--title', 'New', '--risk', 'low');
+});
+
+test('after a new required section, bl new task under an open story that differs passes, and the story still starts no flow', async () => {
+  const body = join(mkTempDir('bl-task-body-'), 'task.md');
+  writeFileSync(body, '## Why\n\nA test.\n\n## Task List\n\n- [ ] `true`\n');
+  const backlog = await changed(DEFINITION_CHANGES[0].change);
+  await backlog.ok('new', 'task', '--title', 'A task', '--owner', 'bl', '--parent', OPEN, '--body-file', body);
+  await refusedWithFaults(backlog, OPEN, ['refine', OPEN]);
 });
 
 test('after a renamed slot and a new required section, bl detach and bl attach move the entry of an open story to the new slot name, though the story lacks the section; bl item set then gives it, and bl-validate reports none, though the closed story keeps the old name', async () => {
