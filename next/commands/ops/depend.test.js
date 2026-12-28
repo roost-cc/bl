@@ -2,7 +2,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { itemDir } from '../../store/items.js';
 import { createItems, engineBacklog } from '../../test/helpers/engine-backlog.js';
@@ -161,6 +161,21 @@ test('bl-next depend refuses an entry while the gated item, or the open other it
   commitFile(ctx.backlogDir, `${dir}/log.jsonl`, `${log}{}\n`, 'chore: break the log');
   await run(ctx, 'depend', 'S-2', 'in_progress', 'S-1', IMPLEMENTED);
   assert.deepEqual(dependency(ctx), { 'S-2': { in_progress: [{ 'S-1': IMPLEMENTED }] } });
+});
+
+test('bl-next depend takes an other item whose status cannot be read as open, and lists its read finding as bl-validate does', async () => {
+  const ctx = await backlog();
+  const base = head(ctx);
+  const state = join(ctx.backlogDir, itemDir(ctx, 'S-2').path, 'state.json');
+  rmSync(state);
+  mkdirSync(state);
+  await assert.rejects(run(ctx, 'depend', 'S-1', 'in_progress', 'S-2', IMPLEMENTED), {
+    name: 'StoreCheckError',
+    message: /^S-1: bl depend adds no entry while S-1 or S-2 has these faults:\n {2}S-2 .*state\.json: read: EISDIR/,
+  });
+  // The hand edit is the only change: no commit and no graph file.
+  assert.equal(head(ctx), base, 'no commit');
+  assert.equal(git(ctx.backlogDir, 'status', '--porcelain'), `D ${itemDir(ctx, 'S-2').path}/state.json`);
 });
 
 test('bl-complete gives item ids at the item and the other item of depend', async () => {
