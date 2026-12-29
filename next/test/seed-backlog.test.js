@@ -256,23 +256,27 @@ test('on a seed backlog, bl-next creates and shows items, and an epic page lists
   assert.match(await bl('flow-chart', 'story'), /^flowchart TD\n/);
 });
 
-test('beforeRetired takes out retired: true however the YAML spells it, keeps a definition that is not retired, and puts the text back', async () => {
+test('beforeRetired takes out retired: true however the YAML spells it, keeps the values that share its anchor, leaves a definition that is not retired as it is, and puts the text back', async () => {
   const backlogDir = mkTempDir('bl-test-before-retired-');
   mkdirSync(join(backlogDir, 'config', 'items'), { recursive: true });
   const path = join(backlogDir, 'config', 'items', 'batch.yaml');
-  const spellings = [
-    ['prefix: B\nretired: true\n', undefined],
-    ['prefix: B\nretired: true # comment\n', undefined],
-    ['prefix: B\nretired:  true\n', undefined],
-    ['prefix: B\nretired: TRUE\n', undefined],
-    ['prefix: B\r\nretired: true\r\n', undefined],
-    ['prefix: B\nretired: false\n', false],
-    ['prefix: B\n', undefined],
+  // Each text, and the values that the definition holds while `make` runs.
+  const retired = [
+    ['prefix: B\nretired: true\n', { prefix: 'B' }],
+    ['prefix: B\nretired: true # comment\n', { prefix: 'B' }],
+    ['prefix: B\nretired:  true\n', { prefix: 'B' }],
+    ['prefix: B\nretired: TRUE\n', { prefix: 'B' }],
+    ['prefix: B\r\nretired: true\r\n', { prefix: 'B' }],
+    ['prefix: B\nrequired: &yes true\nretired: *yes\n', { prefix: 'B', required: true }],
+    ['prefix: B\nretired: &yes true\nrequired: *yes\n', { prefix: 'B', required: true }],
   ];
-  for (const [text, during] of spellings) {
+  const active = ['prefix: B\nretired: false\n', 'prefix: B\n', 'prefix: B\nrequired: &no false\nretired: *no\n'];
+  for (const [text, during] of [...retired, ...active.map((text) => [text, null])]) {
     writeFileSync(path, text);
-    const seen = await beforeRetired(backlogDir, 'batch', async () => parseYaml(readFileSync(path, 'utf8')));
-    assert.deepEqual(seen, { prefix: 'B', ...(during === undefined ? {} : { retired: during }) }, JSON.stringify(text));
+    const seen = await beforeRetired(backlogDir, 'batch', async () => readFileSync(path, 'utf8'));
+    // A definition that is not retired is not written at all.
+    if (during === null) assert.equal(seen, text, JSON.stringify(text));
+    else assert.deepEqual(parseYaml(seen), during, JSON.stringify(text));
     assert.equal(readFileSync(path, 'utf8'), text);
   }
 });
