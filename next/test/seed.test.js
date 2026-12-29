@@ -252,8 +252,11 @@ const FINDINGS = [
 /** The fixture record's change document: larger than one argument may be. */
 const CHANGE = `## test_unit: app\n\n${'The command `npm test` exited 1.\n'.repeat(ARGUMENT_LIMIT / 32)}`;
 
-/** The path of the fixture record's change document. */
-const CHANGE_PATH = '/shop/features/F1-a-feature/change.md';
+/**
+ * The path of the fixture record's change document. Its apostrophe would end a shell word in
+ * single quotes, so a prompt gives the path only on its own.
+ */
+const CHANGE_PATH = "/Bob's shop/features/F1-a-feature/change.md";
 
 /** The command that prints every finding of the fixture record's work unit. */
 const FINDINGS_COMMAND = '`bl findings F-1 --json`';
@@ -323,6 +326,8 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       assert.ok(Buffer.byteLength(text) < ARGUMENT_LIMIT, `${name} for ${adapter} fits in one argument`);
       if (CHANGE_PROMPTS.includes(name))
         assert.ok(text.includes(CHANGE_PATH), `${name} gives the change document's path`);
+      // The path is never a part of a shell command: each time, it is a code span of its own.
+      assert.equal(count(text, CHANGE_PATH), count(text, `\`${CHANGE_PATH}\``), `${name} gives the path on its own`);
       // The prose checks below read the text with each line break as a space.
       const prose = text.replace(/\s+/g, ' ');
       // A sibling story can add a newer failure block: the failure to fix is the one of this item.
