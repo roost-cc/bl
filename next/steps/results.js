@@ -393,13 +393,12 @@ const answers = Object.freeze({
     const applied = all.filter(({ id }) => given.includes(id));
     const ignored = all.filter(({ id }) => !given.includes(id)).map(({ id }) => id);
     const answered = new Set(applied.map(({ id }) => id));
+    /** The ids of the open findings of `findings`. */
+    const openIds = (/** @type {Finding[]} */ findings) => new Set(openFindings(findings).map(({ id }) => id));
     // A given id is unanswered only while its finding is open in the file: the operator may have
     // deferred it while the session ran. The write reads the file under the lock; a result that
     // writes nothing reads it below.
-    const unanswered = (/** @type {Finding[]} */ findings) => {
-      const open = new Set(openFindings(findings).map(({ id }) => id));
-      return given.filter((id) => open.has(id) && !answered.has(id));
-    };
+    const unanswered = (/** @type {Set<string>} */ open) => given.filter((id) => open.has(id) && !answered.has(id));
     /** @type {Applied} */
     const out = {
       unanswered: given.filter((id) => !answered.has(id)),
@@ -419,8 +418,8 @@ const answers = Object.freeze({
               /** @type {typeof applied} */
               let open = [];
               w.findings(unitId, (findings) => {
-                const still = new Set(openFindings(findings).map(({ id }) => id));
-                out.unanswered = unanswered(findings);
+                const still = openIds(findings);
+                out.unanswered = unanswered(still);
                 open = applied.filter(({ id }) => still.has(id));
                 const states = new Map(open.map(({ id, answer }) => [id, answer]));
                 return findings.map((finding) =>
@@ -439,7 +438,7 @@ const answers = Object.freeze({
     };
     // An id is given only from the unit's findings, so a unit is there when an id is unanswered.
     if (out.write === null && out.unanswered.length > 0) {
-      out.unanswered = unanswered(readFindings(ctx, existingItem(ctx, /** @type {string} */ (unit))) ?? []);
+      out.unanswered = unanswered(openIds(readFindings(ctx, existingItem(ctx, /** @type {string} */ (unit))) ?? []));
     }
     return out;
   },
