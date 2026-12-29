@@ -335,6 +335,21 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
         for (const part of [`${FINDINGS.length - OPEN_FINDINGS.length} other findings`, FINDINGS_COMMAND, CHANGE_PATH])
           assert.ok(prose.includes(part), `${name} for ${adapter} holds ${part}`);
       }
+      // A review pass reads the findings that are not open before it checks the fixes of earlier rounds.
+      if (!session && includedBy(name).has('review-pass')) {
+        const steps = text.slice(text.indexOf('## Steps'));
+        assert.ok(
+          steps.includes(FINDINGS_COMMAND) && steps.indexOf(FINDINGS_COMMAND) < steps.indexOf('make the **Checks**'),
+          `${name} for ${adapter} reads the findings before the checks`,
+        );
+      }
+      if (!session && includedBy(name).has('review-findings')) {
+        const rule = text.slice(text.indexOf('**Check the fixes of earlier rounds.**'));
+        assert.ok(
+          rule.slice(0, rule.indexOf('`fixed`')).includes(FINDINGS_COMMAND),
+          `${name} for ${adapter} names where the fixed findings are`,
+        );
+      }
       // retro.md runs no `{{#bl}}`: a long `bl timing` report as one argument fails with `spawn E2BIG`.
       if (name === 'retro.md') assert.ok(!text.includes('(bl '), `${name} for ${adapter} runs no {{#bl}} line`);
       // The prompt is system prompt text, and the operator's words are the first message.

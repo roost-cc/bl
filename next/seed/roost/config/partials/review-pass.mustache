@@ -11,11 +11,12 @@ A review pass runs headless: nobody answers a question, so do not ask one.
    of each repo, and each one in a directory above a changed file. Read the documents that they
    point to for the kind of change made.
 3. In each repo (see **Working directories**), read the change that **Checks** names.
-4. Run the tests that cover the change. Then make the **Checks**, and apply **What a finding is**
+4. Read the unit's findings that are not open: `bl findings {{unit}} --json` prints every finding
+   of the unit.
+5. Run the tests that cover the change. Then make the **Checks**, and apply **What a finding is**
    to every changed function.
-5. Read the unit's findings that are not open: `bl findings {{unit}} --json` prints every finding
-   of the unit. Then write the result file with your findings. Do not write again a finding that
-   is `open` or `rejected`: it stays as it is.
+6. Write the result file with your findings. Do not write again a finding that is `open` or
+   `rejected`: it stays as it is.
 
 ## Outcome
 
