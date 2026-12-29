@@ -122,17 +122,19 @@ const usageSums = (entries) =>
 export function recordReader(ctx) {
   const graphs = graphValues(ctx);
   /**
-   * The item's work unit, and the unit's `change.md` and `findings.json`:
-   * empty when the item has no unit or the file is not there.
+   * The item's work unit, and the unit's `change.md`, the absolute path of that file and
+   * the unit's `findings.json`: empty when the item has no unit or the file is not there.
+   * The path is `null` when the item has no unit or the unit has no directory.
    * @param {Item} item
    */
   const changeOf = (item) => {
     const unit = workUnit(ctx, graphs, item.id);
     const dir = unit === null ? null : unit === item.id ? item : itemDir(ctx, unit);
-    if (dir === null) return { unit, change: '', findings: [] };
+    if (dir === null) return { unit, change: '', change_path: null, findings: [] };
     return {
       unit,
       change: backlogText(ctx, changeFile(dir)) ?? '',
+      change_path: join(ctx.backlogDir, changeFile(dir)),
       findings: readFindings(ctx, dir) ?? [],
     };
   };

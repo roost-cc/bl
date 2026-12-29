@@ -91,6 +91,7 @@ const FIELDS = [
   'parents',
   'unit',
   'change',
+  'change_path',
   'findings',
   'rank',
   'usage',
@@ -138,6 +139,7 @@ test("a story in a feature: its unit is the feature, it has no rank, and change 
     parents: { unit: 'F-1' },
     unit: 'F-1',
     change: '# Change\n\nThe change of F-1.\n',
+    change_path: join(ctx.backlogDir, 'features/F1-a-feature/change.md'),
     findings: [],
     rank: null,
     usage: null,
@@ -197,16 +199,20 @@ test('attributes holds what attributes.json holds, also an undeclared attribute 
 test("changePath names the file that the record's change is read from, for the unit of a feature and of its story", () => {
   const ctx = context();
   for (const id of ['F-1', 'S-1']) {
-    const { unit, change } = record(ctx, id);
+    const { unit, change, change_path: path } = record(ctx, id);
     assert.equal(changePath(ctx, unit), 'features/F1-a-feature/change.md', id);
     assert.equal(readFileSync(join(ctx.backlogDir, changePath(ctx, unit)), 'utf8'), change, id);
+    assert.equal(path, join(ctx.backlogDir, changePath(ctx, unit)), id);
   }
   assert.equal(changePath(ctx, 'S-2'), 'stories/S2-loose/change.md');
 });
 
 test('an epic is of no work type: its unit is null, its rank null and its change empty', () => {
   const r = record(context(), 'E-1');
-  assert.deepEqual({ unit: r.unit, rank: r.rank, change: r.change }, { unit: null, rank: null, change: '' });
+  assert.deepEqual(
+    { unit: r.unit, rank: r.rank, change: r.change, change_path: r.change_path },
+    { unit: null, rank: null, change: '', change_path: null },
+  );
 });
 
 test('with empty graphs, each item of a work type has no parents, is its own work unit and has no rank', () => {

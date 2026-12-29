@@ -609,6 +609,7 @@ const SELF_TEST_RECORD = {
   gates: [],
   signatures: [],
   change: '',
+  change_path: '',
   usage: null,
 };
 
