@@ -215,6 +215,26 @@ test('an epic is of no work type: its unit is null, its rank null and its change
   );
 });
 
+test("change_path is the work unit's change.md also when the file is not there, and null when the work unit has no directory", () => {
+  const ctx = context({
+    'graphs/containment.json': '{ "S-3": { "unit": "F-9" } }\n',
+    'stories/S3-lost/index.md': '# Lost\n',
+    'stories/S3-lost/state.json': IDLE,
+    'stories/S3-lost/attributes.json': '{}\n',
+  });
+  const read = recordReader(ctx);
+  const s2 = read('S-2');
+  assert.deepEqual(
+    { change: s2.change, change_path: s2.change_path },
+    { change: '', change_path: join(ctx.backlogDir, 'stories/S2-loose/change.md') },
+  );
+  const s3 = read('S-3');
+  assert.deepEqual(
+    { unit: s3.unit, change: s3.change, change_path: s3.change_path },
+    { unit: 'F-9', change: '', change_path: null },
+  );
+});
+
 test('with empty graphs, each item of a work type has no parents, is its own work unit and has no rank', () => {
   const ctx = context({ 'graphs/containment.json': '{}\n', 'graphs/rank.json': '[]\n' });
   assert.deepEqual(

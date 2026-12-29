@@ -258,6 +258,29 @@ const CHANGE = `## test_unit: app\n\n${'The command `npm test` exited 1.\n'.repe
  */
 const CHANGE_PATH = "/Bob's shop/features/F1-a-feature/change.md";
 
+/**
+ * The block that each prompt of the change document reads, as its text names it. `bl` adds each
+ * block at the end of the file, so the newest block of a kind is the one of the session.
+ */
+const CHANGE_BLOCKS = {
+  'fix-test-failure.md': 'The newest such block is the failure to fix.',
+  'resolve-conflict.md': "so the repo's newest block is the one of this merge.",
+  'triage-resolution.md': 'The proposals are the newest `## Triage proposals` block of the change document',
+};
+
+/** The rules of the change document that each of its prompts gives. */
+const CHANGE_RULES = [
+  '`bl` adds each new block at its end, so the newest block of a kind is the last one.',
+  'read only the blocks that this prompt names.',
+  'Do not change the file: only `bl` writes it.',
+];
+
+/** The line of each open finding in the finding list: its id, state, category, file and text. */
+const FINDING_LINES = [
+  '- `R1-1` (open, Must fix, `src/a.js`): parse() keeps the key order\n',
+  '- `R1-2` (open, Nit): name the flag\n',
+];
+
 /** The command that prints every finding of the fixture record's work unit. */
 const FINDINGS_COMMAND = '`bl findings F-1 --json`';
 
@@ -330,6 +353,11 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       assert.equal(count(text, CHANGE_PATH), count(text, `\`${CHANGE_PATH}\``), `${name} gives the path on its own`);
       // The prose checks below read the text with each line break as a space.
       const prose = text.replace(/\s+/g, ' ');
+      // Each prompt of the change document names its newest block, and gives the rules of the file.
+      if (CHANGE_PROMPTS.includes(name)) {
+        for (const part of [CHANGE_BLOCKS[/** @type {keyof typeof CHANGE_BLOCKS} */ (name)], ...CHANGE_RULES])
+          assert.ok(prose.includes(part), `${name} for ${adapter} holds ${part}`);
+      }
       // A sibling story can add a newer failure block: the failure to fix is the one of this item.
       if (name === 'fix-test-failure.md') {
         assert.ok(prose.includes('Another story of the work unit can add a newer block of the same shape'), name);
@@ -339,6 +367,7 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       if (!session && includedBy(name).has('finding-list')) {
         for (const part of [`${FINDINGS.length - OPEN_FINDINGS.length} other findings`, FINDINGS_COMMAND, CHANGE_PATH])
           assert.ok(prose.includes(part), `${name} for ${adapter} holds ${part}`);
+        for (const line of FINDING_LINES) assert.ok(text.includes(line), `${name} for ${adapter} lists ${line}`);
       }
       // A review pass reads the findings that are not open before it checks the fixes of earlier rounds.
       if (!session && includedBy(name).has('review-pass')) {
