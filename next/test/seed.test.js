@@ -255,7 +255,7 @@ const CHANGE = `## test_unit: app\n\n${'The command `npm test` exited 1.\n'.repe
 /** The path of the fixture record's change document. */
 const CHANGE_PATH = '/shop/features/F1-a-feature/change.md';
 
-/** The command that prints every finding of the fixture record's unit. */
+/** The command that prints every finding of the fixture record's work unit. */
 const FINDINGS_COMMAND = '`bl findings F-1 --json`';
 
 /** The prompts that give the path of the record's change document: the failure, the conflicts or the proposals. */
@@ -319,7 +319,7 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       const text = await render({});
       if (!session) assert.ok(text.includes(paths.resultPath), `${name} for ${adapter} names the result path`);
       for (const choice of args.choices ?? []) assert.ok(text.includes(`\`${choice}\``), `${name} lists ${choice}`);
-      // The unit's history stays in its files: a prompt is one argument, whatever the size of the history.
+      // The work unit's history stays in its files: a prompt is one argument, whatever the size of the history.
       assert.ok(Buffer.byteLength(text) < ARGUMENT_LIMIT, `${name} for ${adapter} fits in one argument`);
       if (CHANGE_PROMPTS.includes(name))
         assert.ok(text.includes(CHANGE_PATH), `${name} gives the change document's path`);
@@ -327,7 +327,7 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       const prose = text.replace(/\s+/g, ' ');
       // A sibling story can add a newer failure block: the failure to fix is the one of this item.
       if (name === 'fix-test-failure.md') {
-        assert.ok(prose.includes('Another story of the unit can add a newer block of the same shape'), name);
+        assert.ok(prose.includes('Another story of the work unit can add a newer block of the same shape'), name);
         assert.ok(prose.includes('the command shows in the worktree of F-1'), `${name} names this item's worktree`);
       }
       // The finding list gives the number of the findings that it leaves out, and where to read them.

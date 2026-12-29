@@ -456,7 +456,7 @@ test('renderPrompt with no paths gives the view no session key', async () => {
   );
 });
 
-// A prompt lists only the open findings: the findings of a unit grow with its history.
+// A prompt lists only the open findings: the findings of a work unit grow with its history.
 test("renderPrompt gives the view the open findings and the number of the others, from the view's findings when it has them", async () => {
   const dirs = fixture({
     'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',

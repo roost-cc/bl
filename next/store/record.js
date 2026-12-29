@@ -122,9 +122,10 @@ const usageSums = (entries) =>
 export function recordReader(ctx) {
   const graphs = graphValues(ctx);
   /**
-   * The item's work unit, and the unit's `change.md`, the absolute path of that file and
-   * the unit's `findings.json`: empty when the item has no unit or the file is not there.
-   * The path is `null` when the item has no unit or the unit has no directory.
+   * The item's work unit, and the work unit's `change.md`, the absolute path of that file
+   * and the work unit's `findings.json`: empty when the item has no work unit or the file is
+   * not there. The path is `null` when the item has no work unit or the work unit has no
+   * directory.
    * @param {Item} item
    */
   const changeOf = (item) => {

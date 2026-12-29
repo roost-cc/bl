@@ -280,8 +280,8 @@ export async function inSessionDir(ctx, schemaName, sessions) {
  * render through it.
  * Each repo of `repos` also carries `public`, the key of its entry in the
  * merged `repos` map: whether the repo's code is written as public code.
- * Only the open findings go in full: the findings of a unit grow with its
- * history, and a prompt is one command-line argument.
+ * Only the open findings go in full: the findings of a work unit grow with
+ * its history, and a prompt is one command-line argument.
  * @param {StepContext} ctx
  * @param {{ prompt: string|Record<string, string>, choices?: string[] }} args  the box's `with`
  * @param {Record<string, unknown>} view  more names for the prompt
