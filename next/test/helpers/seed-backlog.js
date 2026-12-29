@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { parseDocument, parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { fakeAgent } from './fake-agent.js';
 import { commitFile, git, initRepo, withOrigin } from './git.js';
 import { pathWithout, REPLAY_BIN } from './replay.js';
@@ -166,7 +166,10 @@ export async function utopRun(script) {
 export async function beforeRetired(backlogDir, type, make) {
   const path = join(backlogDir, 'config', 'items', `${type}.yaml`);
   const text = readFileSync(path, 'utf8');
-  writeFileSync(path, text.replace(/^retired: true\n/m, ''));
+  // The key is read as YAML, as the loader reads it, so any spelling of a true value counts.
+  const definition = parseDocument(text);
+  if (definition.get('retired') === true) definition.delete('retired');
+  writeFileSync(path, String(definition));
   try {
     return await make();
   } finally {

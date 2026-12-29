@@ -9,7 +9,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +22,7 @@ import { pluginCommand } from '../steps/plugin.js';
 import { load } from './helpers/config-fixture.js';
 import { commitFile, git } from './helpers/git.js';
 import { beforeRetired, seedBacklog } from './helpers/seed-backlog.js';
+import { mkTempDir } from './helpers/tempdir.js';
 import { utopText } from './helpers/utop-pattern.js';
 
 test('bl-validate finds nothing on a fresh seed backlog, over its flow set with the real steps', async () => {
@@ -253,6 +254,27 @@ test('on a seed backlog, bl-next creates and shows items, and an epic page lists
 
   assert.match(await bl('list'), /^ID +Rank +Status +Run +Theme +Title\n/);
   assert.match(await bl('flow-chart', 'story'), /^flowchart TD\n/);
+});
+
+test('beforeRetired takes out retired: true however the YAML spells it, keeps a definition that is not retired, and puts the text back', async () => {
+  const backlogDir = mkTempDir('bl-test-before-retired-');
+  mkdirSync(join(backlogDir, 'config', 'items'), { recursive: true });
+  const path = join(backlogDir, 'config', 'items', 'batch.yaml');
+  const spellings = [
+    ['prefix: B\nretired: true\n', undefined],
+    ['prefix: B\nretired: true # comment\n', undefined],
+    ['prefix: B\nretired:  true\n', undefined],
+    ['prefix: B\nretired: TRUE\n', undefined],
+    ['prefix: B\r\nretired: true\r\n', undefined],
+    ['prefix: B\nretired: false\n', false],
+    ['prefix: B\n', undefined],
+  ];
+  for (const [text, during] of spellings) {
+    writeFileSync(path, text);
+    const seen = await beforeRetired(backlogDir, 'batch', async () => parseYaml(readFileSync(path, 'utf8')));
+    assert.deepEqual(seen, { prefix: 'B', ...(during === undefined ? {} : { retired: during }) }, JSON.stringify(text));
+    assert.equal(readFileSync(path, 'utf8'), text);
+  }
 });
 
 test('on a seed backlog, --under a component lists the work units that hold its stories, and --under a work unit lists only what is below it', async () => {
