@@ -21,7 +21,7 @@ import { EFFORT_LEVELS } from '../steps/agent.js';
 import { pluginCommand } from '../steps/plugin.js';
 import { load } from './helpers/config-fixture.js';
 import { commitFile, git } from './helpers/git.js';
-import { seedBacklog } from './helpers/seed-backlog.js';
+import { beforeRetired, seedBacklog } from './helpers/seed-backlog.js';
 import { utopText } from './helpers/utop-pattern.js';
 
 test('bl-validate finds nothing on a fresh seed backlog, over its flow set with the real steps', async () => {
@@ -256,7 +256,7 @@ test('on a seed backlog, bl-next creates and shows items, and an epic page lists
 });
 
 test('on a seed backlog, --under a component lists the work units that hold its stories, and --under a work unit lists only what is below it', async () => {
-  const { run, home } = await seedBacklog('roost');
+  const { run, home, backlogDir } = await seedBacklog('roost');
   const bl = blNext(run);
   /** The records of `bl-next <argv> --json`. */
   const records = async (/** @type {string[]} */ ...argv) =>
@@ -269,7 +269,8 @@ test('on a seed backlog, --under a component lists the work units that hold its 
 
   await bl('new', 'component', '--title', 'c');
   await bl('new', 'feature', '--title', 'f');
-  await bl('new', 'batch', '--title', 'b');
+  // The batch is a retired type of the seed: the test makes B-1 as a backlog holds one from before.
+  await beforeRetired(backlogDir, 'batch', () => bl('new', 'batch', '--title', 'b'));
   // S-1 is in the batch and S-2 in the feature, both of the component. S-3 is of no component, and S-4 is loose.
   await bl('new', 'story', '--title', 's1', '--points', '1', '--parent', 'C-1', '--parent', 'B-1');
   await bl('new', 'story', '--title', 's2', '--points', '2', '--parent', 'C-1', '--parent', 'F-1');

@@ -150,3 +150,25 @@ export async function utopRun(script) {
   const notices = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : []);
   return { ...seeded, repo, origin, bl, notices };
 }
+
+/**
+ * Run `make` while the type `type` of the backlog at `backlogDir` is not retired: take
+ * `retired: true` out of its item definition, run `make`, then put the definition back as it was.
+ * For a test that needs an item of a retired type, as a backlog holds one from the time before
+ * the type was retired. A definition that is not retired stays as it is.
+ * @template T
+ * @param {string} backlogDir
+ * @param {string} type
+ * @param {() => Promise<T>} make
+ * @returns {Promise<T>}
+ */
+export async function beforeRetired(backlogDir, type, make) {
+  const path = join(backlogDir, 'config', 'items', `${type}.yaml`);
+  const text = readFileSync(path, 'utf8');
+  writeFileSync(path, text.replace(/^retired: true\n/m, ''));
+  try {
+    return await make();
+  } finally {
+    writeFileSync(path, text);
+  }
+}

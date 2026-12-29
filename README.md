@@ -248,6 +248,11 @@ in `work_types` and in the graphs of `backlog.yaml`: `bl` reads the type's items
 
 To use the type again, delete the line.
 
+The seed `roost` retires the story batch (`config/items/batch.yaml`). Put a set of stories that
+must run and merge together under a feature: its refinement session takes stories that are
+`draft` or `refined`. A shop that still wants batches deletes the line; `bl-reseed` takes that as
+a shop edit.
+
 ## The layout
 
 A workspace is one directory holding the backlog and the code repositories:
