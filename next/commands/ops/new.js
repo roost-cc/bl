@@ -8,7 +8,9 @@
  * fixed options and one option per attribute of the type, `required` when the
  * attribute is. So `bl new --help` lists the types, `bl new <type> --help`
  * lists the type's options, and `bl-complete` offers them. `bl new` of a
- * retired type is the parser's error, which names the type. An attribute whose option would be one of the
+ * retired type is the parser's error, which names the type; the store write
+ * gives the same error when the type is retired while it waits for the lock.
+ * An attribute whose option would be one of the
  * fixed options, `--json` or `--help` (`TAKEN`) gets no option, so the fixed
  * option keeps its meaning and the parser of every command builds; `bl new`
  * of its type is then an error that names the attribute and the type

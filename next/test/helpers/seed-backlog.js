@@ -3,7 +3,8 @@
  * one maker of a seed backlog for tests. The real `next/bin/bl-init <pattern>` copies the pattern
  * into a temp directory, which becomes a git repo with one commit. `utopRun` adds to a `utop`
  * backlog what an operator's machine gives a run, and
- * `fakeForge` is the one fake forge of the tests that open a change.
+ * `fakeForge` is the one fake forge of the tests that open a change. `beforeRetired` makes an item
+ * of a retired type, as a backlog holds one from before the type was retired.
  */
 
 import assert from 'node:assert/strict';
