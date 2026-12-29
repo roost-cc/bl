@@ -14,8 +14,10 @@ import { UTOP_STEPS } from '../../test/helpers/flow-fixture.js';
 import { git } from '../../test/helpers/git.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
 import { commitStoryDefinition, startedBacklog } from '../../test/helpers/utop-backlog.js';
+import { UsageError } from '../dispatch.js';
 import { depend } from './depend.js';
 import { force } from './force.js';
+import { newItem } from './new.js';
 import { rank } from './rank.js';
 
 const head = (/** @type {{ backlogDir: string }} */ ctx) => git(ctx.backlogDir, 'rev-parse', 'HEAD');
@@ -68,4 +70,20 @@ test('a store write checks the item definitions that the files hold when it take
   // A new item is written by the definition that the files hold now.
   const [made] = await createItems(ctx, [{ type: 'story', state: { status: 'draft', run: 'idle' } }]);
   assert.match(readFileSync(join(ctx.backlogDir, itemDir(ctx, made).path, 'index.md'), 'utf8'), /^## Risk$/m);
+});
+
+test('bl new refuses a type that another process retires while it waits for the backlog lock, with the parser error that names the type, and commits nothing', async () => {
+  const ctx = startedBacklog(UTOP_STEPS);
+  const lock = holdLock(join(ctx.backlogDir, LOCK_FILE));
+  const pending = newItem.run({ action: 'story', title: 'Late' }, /** @type {any} */ (ctx)).then(
+    () => 'written',
+    (/** @type {any} */ error) => error,
+  );
+  await new Promise((done) => setTimeout(done, 200));
+  commitStoryDefinition(ctx, (definition) => Object.assign(definition, { retired: true }));
+  const retired = head(ctx);
+  lock.release();
+  const result = await pending;
+  assert.ok(result instanceof UsageError && /invalid choice: 'story'/.test(result.message), String(result));
+  assert.equal(head(ctx), retired);
 });

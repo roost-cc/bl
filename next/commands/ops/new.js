@@ -43,6 +43,7 @@ import { attachEdge } from '../../store/graphs.js';
 import { attributesOf, existingItem, isRetired, itemTypes, statusesOf } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { COMMAND_ARGS, yamlValue } from '../args.js';
+import { UsageError } from '../dispatch.js';
 
 /**
  * The sections of the body file `path`, by name → content. Text before the
@@ -206,7 +207,13 @@ export const newItem = {
       );
     }
     const by = session === undefined ? 'operator' : existingItem(ctx, session).id;
-    const id = await storeWrite(ctx, { message: (made) => `${made}: new ${type} (bl new)` }, (w) => {
+    const id = await storeWrite(ctx, { message: (made) => `${made}: new ${type} (bl new)` }, (w, locked) => {
+      // Another process can retire the type while this one waits for the lock: the error is then
+      // the parser's, as it would be had the process started after.
+      const types = newTypes(locked);
+      if (!types.includes(type)) {
+        throw new UsageError(`invalid choice: '${type}' (choose from ${types.map((t) => `'${t}'`).join(', ')})`);
+      }
       const made = w.create(type, title, {
         state: { status: statusesOf(ctx, type).initial, run: 'idle' },
         attributes,
