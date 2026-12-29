@@ -44,8 +44,9 @@ import { slotFor } from '../../store/engines/containment.js';
 import { attachEdge } from '../../store/graphs.js';
 import { attributesOf, existingItem, isRetired, itemTypes, statusesOf } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
-import { COMMAND_ARGS, yamlValue } from '../args.js';
-import { UsageError } from '../dispatch.js';
+import { COMMAND_ARGS, addOpArgs, yamlValue } from '../args.js';
+import { PROG } from '../dispatch.js';
+import { Parser } from '../parser.js';
 
 /**
  * The sections of the body file `path`, by name → content. Text before the
@@ -148,6 +149,21 @@ function refuseOverfull(ctx, made, type, parents) {
  */
 const newTypes = (ctx) => itemTypes(ctx).filter((type) => !isRetired(ctx, type));
 
+/**
+ * Refuse the type `type` when the configuration `config` gives `bl new` no action for it
+ * (`newTypes`), with the error of the parser that `dispatch` builds from `config`: its usage and
+ * `argument action: invalid choice`, exit 2. The parser throws its exit (`ParserExit`).
+ * @param {import('../../config/load.js').Configuration} config
+ * @param {string} command  the name of the command that runs the op
+ * @param {string} type
+ */
+function refuseUnmade(config, command, type) {
+  if (newTypes({ config }).includes(type)) return;
+  const parser = new Parser({ prog: `${PROG} ${command}` });
+  addOpArgs(parser, newItem.configured(config));
+  parser.parse_known_args([type]);
+}
+
 /** @type {import('./index.js').Op} */
 export const newItem = {
   args: {},
@@ -212,10 +228,7 @@ export const newItem = {
     const id = await storeWrite(ctx, { message: (made) => `${made}: new ${type} (bl new)` }, (w, locked) => {
       // Another process can retire the type while this one waits for the lock: the error is then
       // the parser's, as it would be had the process started after.
-      const types = newTypes(locked);
-      if (!types.includes(type)) {
-        throw new UsageError(`invalid choice: '${type}' (choose from ${types.map((t) => `'${t}'`).join(', ')})`);
-      }
+      refuseUnmade(locked.config, /** @type {string} */ (ctx.command), type);
       const made = w.create(type, title, {
         state: { status: statusesOf(ctx, type).initial, run: 'idle' },
         attributes,
