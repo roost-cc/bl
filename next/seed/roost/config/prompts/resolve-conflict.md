@@ -16,11 +16,7 @@ repo's newest block is the one of this merge. A repo has a conflict now only whe
 `git -C <worktree> status` shows a merge in progress. In any other repo, the merge is already
 committed, whatever block it has.
 
-The change document now:
-
-~~~~~~markdown
-{{change}}
-~~~~~~
+{{> change-document}}
 
 In a repo with a merge in progress, `MERGE_HEAD` is the base side and `HEAD` is the branch side:
 

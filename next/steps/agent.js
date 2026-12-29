@@ -270,7 +270,9 @@ export async function inSessionDir(ctx, schemaName, sessions) {
  * contexts as `repos` (`RepoContext`, each with the ref of its base as
  * `base_ref` (`baseRef`) and its `tests`, `format` and `lint` commands
  * (`repoCommands`), an empty list for an item with no repo context),
- * `view`, the session's paths as `session` and
+ * `view`, the `open` findings of the record (of `view` when it has
+ * findings) as `open_findings` and the number of its other findings as
+ * `other_findings`, the session's paths as `session` and
  * the host surface as `surface`. A session
  * with no paths (`bl session`) gets no `session` key. Each
  * `{{> name}}` takes the variant of the partial for the profile's adapter and
@@ -278,6 +280,8 @@ export async function inSessionDir(ctx, schemaName, sessions) {
  * render through it.
  * Each repo of `repos` also carries `public`, the key of its entry in the
  * merged `repos` map: whether the repo's code is written as public code.
+ * Only the open findings go in full: the findings of a unit grow with its
+ * history, and a prompt is one command-line argument.
  * @param {StepContext} ctx
  * @param {{ prompt: string|Record<string, string>, choices?: string[] }} args  the box's `with`
  * @param {Record<string, unknown>} view  more names for the prompt
@@ -288,6 +292,12 @@ export async function inSessionDir(ctx, schemaName, sessions) {
 export async function renderPrompt(ctx, { prompt, choices }, view, { paths, profile }) {
   const promptFile = fileFor(prompt, ctx.type, 'prompt', ctx.box);
   const scope = ctx.config.scope(null);
+  // A resumed session's `view` holds the record as it is now, so its findings win.
+  const { findings = [] } = /** @type {{ findings?: import('../store/findings.js').Finding[] }} */ ({
+    ...ctx.record,
+    ...view,
+  });
+  const open = findings.filter(({ state }) => state === OPEN);
   return await renderAsync(
     /** @type {string} */ (ctx.config.prompt(promptFile)),
     {
@@ -300,6 +310,8 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
         public: scope.repos[context.repo].public,
       })),
       ...view,
+      open_findings: open,
+      other_findings: findings.length - open.length,
       ...(paths === null ? {} : { session: { result_path: paths.resultPath, schema_path: paths.schemaPath } }),
       surface: surfaceOf(scope),
     },

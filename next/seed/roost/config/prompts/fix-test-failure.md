@@ -13,11 +13,10 @@ code, an excerpt of the lines around each failure marker, and the last lines of 
 newest such block is the failure to fix. A block of the `open_pr` box has the same shape: the
 repo's git pre-push hook refused the push, and its output says why.
 
-The change document now:
+{{> change-document}}
 
-~~~~~~markdown
-{{change}}
-~~~~~~
+Another story of the unit can add a newer block of the same shape while you work. The failure to
+fix is the one that the command shows in the worktree of {{item_id}} (step 2).
 
 ## Steps
 

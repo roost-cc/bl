@@ -456,6 +456,38 @@ test('renderPrompt with no paths gives the view no session key', async () => {
   );
 });
 
+// A prompt lists only the open findings: the findings of a unit grow with its history.
+test("renderPrompt gives the view the open findings and the number of the others, from the view's findings when it has them", async () => {
+  const dirs = fixture({
+    'backlog/backlog.yaml': 'color_scheme: mocha\nlanguage: en\nrepos: {}\n',
+    'backlog/config/prompts/p.md': '{{#open_findings}}{{id}} {{/open_findings}}and {{other_findings}}',
+  });
+  const finding = (/** @type {string} */ id, /** @type {string} */ state) => ({
+    id,
+    round: 1,
+    category: 'Nit',
+    text: 't',
+    file: '',
+    state,
+  });
+  const config = load(
+    dirs,
+    KINDS.filter((kind) => kind.name === 'backlog'),
+  );
+  const render = (/** @type {object} */ record, view = {}) =>
+    renderPrompt(/** @type {any} */ ({ config, type: null, box: null, record, repos: [] }), { prompt: 'p.md' }, view, {
+      paths: null,
+      profile: /** @type {any} */ ({ adapter: 'claude' }),
+    });
+  const findings = [finding('R1-1', 'open'), finding('R1-2', 'open'), finding('R1-3', 'fixed')];
+  assert.equal(await render({ findings }), 'R1-1 R1-2 and 1');
+  // A resumed session's view holds the record after the first result.
+  const now = [finding('R1-1', 'rejected'), finding('R1-2', 'open'), finding('R1-3', 'fixed')];
+  assert.equal(await render({ findings }, { findings: now }), 'R1-2 and 2');
+  // `bl session` renders with an empty record.
+  assert.equal(await render({}), 'and 0');
+});
+
 // A prompt sees the step's repo contexts, each with the ref of its base
 // (`baseRef`), its test, format and lint commands (`repoCommands`) and the
 // `public` key of its repo entry.

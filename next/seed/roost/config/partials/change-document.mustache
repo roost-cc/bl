@@ -1,0 +1,4 @@
+The change document of the unit {{unit}} is `{{change_path}}`. `bl` adds each new block at its
+end, so the newest block of a kind is the last one. The document holds the whole history of the
+unit: read only the blocks that this prompt names. `rg -n '^## ' '{{change_path}}'` lists the
+headings of the blocks with their line numbers. Do not change the file: only `bl` writes it.

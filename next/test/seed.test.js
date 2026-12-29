@@ -220,19 +220,42 @@ test('checkAgentBoxes gives no fault on the uTop flow set over the seed, and eac
 /** The prompts that `bl session` renders with an empty record and no session. */
 const SESSION_PROMPTS = ['agent.md', 'retro.md'];
 
-/** Two findings of the fixture record: an open one with a file, and one with none. */
-const FINDINGS = [
+/** The open findings of the fixture record: one with a file, and one with none. */
+const OPEN_FINDINGS = [
   { id: 'R1-1', round: 1, category: 'Must fix', text: 'parse() keeps the key order', file: 'src/a.js', state: 'open' },
   { id: 'R1-2', round: 1, category: 'Nit', text: 'name the flag', file: '', state: 'open' },
 ];
 
-/** A failing test that the fixture record's change document names. */
-const FAILING_TEST = 'parse keeps the key order';
+/**
+ * The size that one command-line argument must stay under: Linux refuses an argument of
+ * 32 pages of 4 KiB or more, its end byte included (`MAX_ARG_STRLEN`), and the spawn fails with
+ * `E2BIG`. A prompt goes to the agent CLI as one argument.
+ */
+const ARGUMENT_LIMIT = 32 * 4096;
 
-/** The fixture record's change document: the summary block of a failed `test` step. */
-const CHANGE = `## test_unit: app\n\nThe command \`npm test\` exited 1.\n\nnot ok 3 - ${FAILING_TEST}\n`;
+/**
+ * The findings of the fixture record: the open ones, and the fixed findings of a long history,
+ * whose texts together are larger than one argument may be.
+ */
+const FINDINGS = [
+  ...OPEN_FINDINGS,
+  ...Array.from({ length: 64 }, (_, n) => ({
+    id: `R1-${n + 3}`,
+    round: 1,
+    category: 'Nit',
+    text: 'a fixed finding '.repeat(ARGUMENT_LIMIT / 512),
+    file: '',
+    state: 'fixed',
+  })),
+];
 
-/** The prompts that show the record's change document: the failure, the conflicts or the proposals. */
+/** The fixture record's change document: larger than one argument may be. */
+const CHANGE = `## test_unit: app\n\n${'The command `npm test` exited 1.\n'.repeat(ARGUMENT_LIMIT / 32)}`;
+
+/** The path of the fixture record's change document. */
+const CHANGE_PATH = '/shop/features/F1-a-feature/change.md';
+
+/** The prompts that give the path of the record's change document: the failure, the conflicts or the proposals. */
 const CHANGE_PROMPTS = ['fix-test-failure.md', 'resolve-conflict.md', 'triage-resolution.md'];
 
 /** The prompts of the sessions at a `wait` box, each with its section for a failing next step gate. */
@@ -271,7 +294,15 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       box: session ? null : 'work',
       record: session
         ? {}
-        : { item_id: 'F-1', type: 'feature', title: 'A feature', unit: 'F-1', findings: FINDINGS, change: CHANGE },
+        : {
+            item_id: 'F-1',
+            type: 'feature',
+            title: 'A feature',
+            unit: 'F-1',
+            findings: FINDINGS,
+            change: CHANGE,
+            change_path: CHANGE_PATH,
+          },
       repos: session ? [] : [repo],
       bl: async (/** @type {string} */ line) => `(bl ${line})`,
     });
@@ -285,7 +316,10 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       const text = await render({});
       if (!session) assert.ok(text.includes(paths.resultPath), `${name} for ${adapter} names the result path`);
       for (const choice of args.choices ?? []) assert.ok(text.includes(`\`${choice}\``), `${name} lists ${choice}`);
-      if (CHANGE_PROMPTS.includes(name)) assert.ok(text.includes(FAILING_TEST), `${name} shows the change document`);
+      // The unit's history stays in its files: a prompt is one argument, whatever the size of the history.
+      assert.ok(Buffer.byteLength(text) < ARGUMENT_LIMIT, `${name} for ${adapter} fits in one argument`);
+      if (CHANGE_PROMPTS.includes(name))
+        assert.ok(text.includes(CHANGE_PATH), `${name} gives the change document's path`);
       // retro.md runs no `{{#bl}}`: a long `bl timing` report as one argument fails with `spawn E2BIG`.
       if (name === 'retro.md') assert.ok(!text.includes('(bl '), `${name} for ${adapter} runs no {{#bl}} line`);
       // The prompt is system prompt text, and the operator's words are the first message.
@@ -316,7 +350,7 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
         }
       }
       if (!answering.includes(name)) continue;
-      for (const { id } of FINDINGS) assert.ok(text.includes(`\`${id}\``), `${name} lists ${id}`);
+      for (const { id } of OPEN_FINDINGS) assert.ok(text.includes(`\`${id}\``), `${name} lists ${id}`);
       const resumed = await render({ unanswered: ['R1-2'] });
       assert.equal(count(resumed, '`R1-2`'), count(text, '`R1-2`') + 1, `${name} names the unanswered id`);
       assert.equal(count(resumed, '`R1-1`'), count(text, '`R1-1`'), `${name} names only the unanswered id`);
@@ -331,7 +365,7 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
   assert.deepEqual(
     CHANGE_PROMPTS.filter((name) => !PROMPTS.includes(name)),
     [],
-    'check 3 shows the change document in each prompt that reads it',
+    "check 3 checks the change document's path in each prompt that reads it",
   );
   assert.deepEqual(
     [...WAIT_PROMPTS, ...SESSION_PROMPTS].filter((name) => !PROMPTS.includes(name)),
@@ -1246,6 +1280,7 @@ test('each seed prompt includes the sub-prompts that the table of partials gives
     simplicity: WORK,
     'wait-reasons': WAIT_PROMPTS,
     'wait-outcome': WAIT_PROMPTS,
+    'change-document': CHANGE_PROMPTS,
   };
   const missing = Object.entries(rows).flatMap(([partial, prompts]) =>
     prompts.filter((name) => !includedBy(name).has(partial)).map((name) => `${partial} ${name}`),
