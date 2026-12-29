@@ -227,6 +227,27 @@ To retire a status, do one of these:
 - If the status is closed, keep it in the `closed` list, and change the flows so that none leads
   to it.
 
+## Retire an item type
+
+A retired item type takes no new items. To retire a type, set `retired: true` in its item
+definition, `config/items/<type>.yaml`:
+
+```yaml
+type: batch
+retired: true
+```
+
+`bl new` then makes no item of the type. `bl new --help` and the shell completion leave the type
+out, and `bl new <type>` ends with an error that names the type and lists the types that `bl new`
+makes.
+
+Nothing else changes. The items of the type stay in the backlog, and every other command works on
+them as before: `bl list`, `bl view`, `bl-validate`, `bl attach` and the type's flow, so an open
+item can still run to its end. Keep the type's prefix in `id_prefixes`, its flow, and its entries
+in `work_types` and in the graphs of `backlog.yaml`: `bl` reads the type's items through them.
+
+To use the type again, delete the line.
+
 ## The layout
 
 A workspace is one directory holding the backlog and the code repositories:

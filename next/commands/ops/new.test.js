@@ -300,3 +300,27 @@ test('bl-next new --help lists the item types; new story --help its options; bl-
     assert.ok(words.includes(option), `${option} in ${words.join(' ')}`);
   }
 });
+
+test('a retired type is no type of bl new: no item is made, help and bl-complete leave it out, and its items work as before', async () => {
+  // The backlog holds F-1 and F-2 from before the feature is retired.
+  const ctx = withItemDefinition(await backlog(), 'feature', (definition) => ({ ...definition, retired: true }));
+  const base = head(ctx);
+  const refused = /** @type {any} */ (await run(ctx, 'feature', '--title', 'Later'));
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /invalid choice: 'feature'/);
+  assert.equal(head(ctx), base, 'no commit');
+  const help = /** @type {any} */ (await run(ctx, '--help'));
+  assert.doesNotMatch(help.stdout, /\n {4}feature\s/);
+  assert.match(help.stdout, /\n {4}story\s/);
+  const words = candidates(['new'], '', { ...ctx, ops: OPS }).map(({ word }) => word);
+  assert.equal(words.includes('feature'), false, words.join(' '));
+  assert.ok(words.includes('story'), words.join(' '));
+  // The items that the type has are read, and one takes a new child.
+  const list = /** @type {any} */ (await dispatch(['list', '--type', 'feature'], { ...ctx, ops: OPS }));
+  assert.deepEqual(
+    list.result.map((/** @type {any} */ r) => r.item_id),
+    ['F-1', 'F-2'],
+  );
+  const { item_id: task } = await made(ctx, 'task', '--title', 'In it', '--parent', 'F-1');
+  assert.deepEqual(containment(ctx)[task], { parent: ['F-1'] });
+});

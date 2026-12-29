@@ -4,10 +4,11 @@
  * attributes, its body and its parent edges, in one store write.
  *
  * The op's arguments come from the configuration (`configured`):
- * one action per item type, each with the fixed options and one option per
- * attribute of the type, `required` when the attribute is. So `bl new --help`
- * lists the types, `bl new <type> --help` lists the type's options, and
- * `bl-complete` offers them. An attribute whose option would be one of the
+ * one action per item type that is not retired (`newTypes`), each with the
+ * fixed options and one option per attribute of the type, `required` when the
+ * attribute is. So `bl new --help` lists the types, `bl new <type> --help`
+ * lists the type's options, and `bl-complete` offers them. `bl new` of a
+ * retired type is the parser's error, which names the type. An attribute whose option would be one of the
  * fixed options, `--json` or `--help` (`TAKEN`) gets no option, so the fixed
  * option keeps its meaning and the parser of every command builds; `bl new`
  * of its type is then an error that names the attribute and the type
@@ -39,7 +40,7 @@ import { readFileSync } from 'fs';
 import { parseDocument } from '../../store/document.js';
 import { slotFor } from '../../store/engines/containment.js';
 import { attachEdge } from '../../store/graphs.js';
-import { attributesOf, existingItem, itemTypes, statusesOf } from '../../store/items.js';
+import { attributesOf, existingItem, isRetired, itemTypes, statusesOf } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { COMMAND_ARGS, yamlValue } from '../args.js';
 
@@ -136,6 +137,14 @@ function refuseOverfull(ctx, made, type, parents) {
   }
 }
 
+/**
+ * The item types that `bl new` makes: every item type that is not retired (`isRetired`), in the
+ * order of `itemTypes`.
+ * @param {import('../../store/items.js').StoreContext} ctx
+ * @returns {string[]}
+ */
+const newTypes = (ctx) => itemTypes(ctx).filter((type) => !isRetired(ctx, type));
+
 /** @type {import('./index.js').Op} */
 export const newItem = {
   args: {},
@@ -148,7 +157,7 @@ export const newItem = {
   configured: (config) => ({
     ...newItem,
     actions: Object.fromEntries(
-      itemTypes({ config }).map((type) => [
+      newTypes({ config }).map((type) => [
         type,
         {
           help: `make a ${type}`,

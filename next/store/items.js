@@ -176,6 +176,15 @@ export function itemDefinition(ctx, type) {
 }
 
 /**
+ * Whether a type is retired: its item definition sets `retired: true`. `bl new` makes no item of a
+ * retired type; every other command works on its items as before.
+ * @param {StoreContext} ctx
+ * @param {string} type
+ * @returns {boolean}
+ */
+export const isRetired = (ctx, type) => itemDefinition(ctx, type).retired === true;
+
+/**
  * The attributes of a type's item definition: none when it gives none.
  * @param {StoreContext} ctx
  * @param {string} type
