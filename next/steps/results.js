@@ -51,7 +51,7 @@
 import { categoryLiterals } from '../config/cel.js';
 import { tokensOf } from '../config/check.js';
 import { oneLine } from '../lib/follow.js';
-import { DEFERRED, OPEN, readFindings } from '../store/findings.js';
+import { DEFERRED, OPEN, openFindings, readFindings } from '../store/findings.js';
 import { existingItem } from '../store/items.js';
 import { checkbox } from '../store/sections.js';
 
@@ -397,7 +397,7 @@ const answers = Object.freeze({
     // deferred it while the session ran. The write reads the file under the lock; a result that
     // writes nothing reads it below.
     const unanswered = (/** @type {Finding[]} */ findings) => {
-      const open = new Set(findings.filter(({ state }) => state === OPEN).map(({ id }) => id));
+      const open = new Set(openFindings(findings).map(({ id }) => id));
       return given.filter((id) => open.has(id) && !answered.has(id));
     };
     /** @type {Applied} */
@@ -419,7 +419,7 @@ const answers = Object.freeze({
               /** @type {typeof applied} */
               let open = [];
               w.findings(unitId, (findings) => {
-                const still = new Set(findings.filter(({ state }) => state === OPEN).map(({ id }) => id));
+                const still = new Set(openFindings(findings).map(({ id }) => id));
                 out.unanswered = unanswered(findings);
                 open = applied.filter(({ id }) => still.has(id));
                 const states = new Map(open.map(({ id, answer }) => [id, answer]));

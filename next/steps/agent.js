@@ -56,7 +56,7 @@ import { localeOf, surfaceOf, variantPartial } from '../config/locale.js';
 import { renderAsync } from '../config/template.js';
 import { itemStagingName, makeStagingDir } from '../lib/staging.js';
 import { warn } from '../lib/stderr.js';
-import { OPEN } from '../store/findings.js';
+import { openFindings } from '../store/findings.js';
 import { readState } from '../store/item-json.js';
 import { itemDir } from '../store/items.js';
 import { record as readRecord } from '../store/record.js';
@@ -297,7 +297,7 @@ export async function renderPrompt(ctx, { prompt, choices }, view, { paths, prof
     ...ctx.record,
     ...view,
   });
-  const open = findings.filter(({ state }) => state === OPEN);
+  const open = openFindings(findings);
   return await renderAsync(
     /** @type {string} */ (ctx.config.prompt(promptFile)),
     {
@@ -643,7 +643,7 @@ async function applyResult(ctx, args, schemaFile, paths, { outcome, result }) {
   const { findings } = /** @type {{ findings: import('../store/findings.js').Finding[] }} */ (ctx.record);
   const first = await commitResult(
     result,
-    findings.filter(({ state }) => state === OPEN).map(({ id }) => id),
+    openFindings(findings).map(({ id }) => id),
     (unanswered, after) => (outcome === 'failure' || unanswered.length === 0 ? withNotes(outcome, after) : null),
   );
   if (first === null) return withNotes('failure', notes);
