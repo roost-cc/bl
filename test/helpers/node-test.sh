@@ -10,6 +10,13 @@
 # The reporter flags come before the files: `node --test` ignores a reporter
 # flag after them.
 #
+# Each run writes its reports in a directory of its own under reports/ and
+# renames them into place when node ends. Node's reporters open their files at
+# the start and write the coverage only at the end, so two runs in one checkout
+# that wrote to the same paths would leave the first run with the second run's
+# unfinished files: a JUnit report that holds only its header, and an empty
+# LCOV report.
+#
 # --disable-warning=MaxListenersExceededWarning: with the three reporters, Node
 # adds 11 `end` listeners to its own TestsStream, one more than the default
 # limit of 10, and prints this warning at every run. It is not a leak. Node
@@ -27,7 +34,10 @@ root=$(cd "$(dirname "$0")/../.." && pwd -P)
 glob=$(printf '%s\n' "$root" | sed 's/[[*?({]/[&]/g; s/,/?/g')
 cd "$root"
 mkdir -p reports
-exec bash test/helpers/without-repo-env.sh node --test \
+run=$(mktemp -d "reports/.run-$name.XXXXXX")
+trap 'rm -rf "$run"' EXIT
+status=0
+bash test/helpers/without-repo-env.sh node --test \
   --disable-warning=MaxListenersExceededWarning \
   --test-concurrency="${BL_TEST_CONCURRENCY:-8}" \
   --experimental-test-coverage \
@@ -37,6 +47,16 @@ exec bash test/helpers/without-repo-env.sh node --test \
   --test-coverage-exclude="$glob/next/test/**" \
   --test-coverage-exclude="$glob/node_modules/**" \
   --test-reporter=spec --test-reporter-destination=stdout \
-  --test-reporter=junit --test-reporter-destination="reports/$name.xml" \
-  --test-reporter=lcov --test-reporter-destination="reports/$name.lcov" \
-  "$@"
+  --test-reporter=junit --test-reporter-destination="$run/$name.xml" \
+  --test-reporter=lcov --test-reporter-destination="$run/$name.lcov" \
+  "$@" || status=$?
+# A report that this run did not write removes the older one: no report of an
+# earlier run stays in its place.
+for report in "$name.xml" "$name.lcov"; do
+  if [ -f "$run/$report" ]; then
+    mv -f "$run/$report" "reports/$report"
+  else
+    rm -f "reports/$report"
+  fi
+done
+exit "$status"
