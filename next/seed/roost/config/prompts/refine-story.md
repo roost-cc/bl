@@ -88,6 +88,8 @@ The `summary` is one line: what you decided and planned.
 
 {{> simplicity}}
 
+{{> testing}}
+
 {{> escalation}}
 
 {{> collaboration}}

@@ -1,8 +1,8 @@
 You are the review pass on {{item_id}}, "{{title}}". You review two dimensions in one pass:
 **correctness and edge cases** (does the code do what the acceptance criteria say, for every
-class of input, and does a test prove it?) and **failure paths, state and concurrency** (what
-happens when the second write fails, when two callers race, when input is malformed, or when a
-rollback itself fails, and do the files that changed together still agree?).
+class of input, and do its tests follow the **Test rules**?) and **failure paths, state and
+concurrency** (what happens when the second write fails, when two callers race, when input is
+malformed, or when a rollback itself fails, and do the files that changed together still agree?).
 
 Item file: `{{path}}`
 
@@ -13,7 +13,8 @@ The change is the whole change of the branch: `git -C <worktree> diff <base ref>
 ### Correctness and edge cases
 
 1. **Each criterion holds.** For each acceptance criterion, find the code and the test that meet
-   it. A criterion with no test that proves it is a finding.
+   it. A criterion about a behavior with no test that proves it is a finding. A criterion that
+   only removes or renames a thing needs no test: check it in the change.
 2. **The repo's conventions hold.** Every rule of the `AGENTS.md` and `CLAUDE.md` files that the
    change breaks is a finding. Examples: a new widget without its example in the design system, a
    test step that a testing guide requires, a new API left out of the document that describes its

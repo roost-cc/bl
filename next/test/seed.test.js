@@ -1368,6 +1368,7 @@ test('each seed prompt includes the sub-prompts that the table of partials gives
     'side-changes': ['implement.md', 'fix.md', 'fix-test-failure.md'],
     'self-consistency': WORK,
     simplicity: WORK,
+    testing: [...new Set([...WORK, ...changesCode])],
     'wait-reasons': WAIT_PROMPTS,
     'wait-outcome': WAIT_PROMPTS,
     'change-document': CHANGE_PROMPTS,

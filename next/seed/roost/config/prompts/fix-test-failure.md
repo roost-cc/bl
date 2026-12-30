@@ -27,10 +27,13 @@ to fix is the one that the command shows in the worktree of {{item_id}} (step 2)
 2. Run the failing command, or the one failing test, in the repo's worktree, and redirect its
    output to a scratch file. If a service that the tests run against exited at startup, read its
    log first.
-3. Fix the code, not the test. The one exception is a test that encodes an expectation that the
-   design of {{item_id}} or its work unit changes on purpose. Never delete, skip or loosen an
-   assertion to get a pass. If a test is truly obsolete, say so in the commit body, and name the
-   design decision.
+3. Fix the code, not the test. There are two exceptions. The first is a test that encodes an
+   expectation that the design of {{item_id}} or its work unit changes on purpose. The second is
+   a failing assertion that breaks a rule of **Test rules**, such as one that checks that a
+   removed thing stays gone, or one that compares a whole message where a caller depends on one
+   part: change the assertion so that it follows the rule. In each case, say so in the commit
+   body, and name the design decision or the rule. Otherwise, never delete, skip or loosen an
+   assertion to get a pass.
 4. A failure that this branch did not cause is still a bug, and it is yours to fix. That covers a
    failure that happens only sometimes, a timeout, a race, and a failure that the base has too.
    Do not stop at a label such as "flaky". Find the cause: run the test many times, run it at the
@@ -66,6 +69,8 @@ becomes `failure`.
 {{> self-consistency}}
 
 {{> simplicity}}
+
+{{> testing}}
 
 {{> escalation}}
 

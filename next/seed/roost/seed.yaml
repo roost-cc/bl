@@ -64,6 +64,7 @@ files:
   - config/partials/standalone-code.mustache
   - config/partials/task-filing.mustache
   - config/partials/task-list.mustache
+  - config/partials/testing.mustache
   - config/partials/tool-guide.mustache
   - config/partials/triage-choices.mustache
   - config/partials/wait-outcome.mustache

@@ -36,12 +36,13 @@ next push is refused again.
    2. **Make the smallest change that meets the finding.** No refactor, rename, reformat or
       cleanup beyond it. Do not edit code that the finding does not concern, unless the fix cannot
       work without that edit. The next review reads every line that you add.
-   3. **Prove the invariant.** The finding states an invariant. Add or extend a test that proves it
-      for every class of input that the finding lists, not only for the example. The test fails
-      without the fix and passes with it. Run it.
+   3. **Prove the invariant.** The finding states an invariant. Add or extend a test that proves
+      it, with one case for each distinct code path of the fix, not one for each input that the
+      finding lists (see **Test rules**). The test fails without the fix and passes with it. Run
+      it. A fix that only removes a thing, or that only changes a test, gets no new test.
    4. **Commit** the fix on its own, and name the finding's id in the message (see **Commits**).
    5. Answer `fixed`, with a reason that gives the commit, every instance of the class that you
-      fixed, and the test that proves it.
+      fixed, and the test that proves it or why the fix needs none.
 4. An instance of the class in code that the branch does not change is not part of this fix. File
    it as a story (see **Filing a defect as a story**). The exception is an instance of about one
    point in code that the branch already changes: fix it here.
@@ -95,6 +96,8 @@ next push is refused again.
 {{> self-consistency}}
 
 {{> simplicity}}
+
+{{> testing}}
 
 {{> escalation}}
 

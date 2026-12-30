@@ -126,6 +126,8 @@ The `summary` is one line: what you decided and planned, and the features that y
 
 {{> simplicity}}
 
+{{> testing}}
+
 {{> escalation}}
 
 {{> collaboration}}
