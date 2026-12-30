@@ -259,17 +259,28 @@ const CHANGE = `## test_unit: app\n\n${'The command `npm test` exited 1.\n'.repe
 const CHANGE_PATH = "/Bob's shop/features/F1-a-feature/change.md";
 
 /**
- * The block that each prompt of the change document reads, as its text names it. `bl` adds each
- * block at the end of the file, so the newest block of a kind is the one of the session.
+ * The prompts that give the path of the record's change document, each with the parts of its text
+ * that name the heading of the block that it reads and say that it reads the newest one. `bl` adds
+ * each block at the end of the file, so the newest block of a kind is the one of the session.
  */
 const CHANGE_BLOCKS = {
-  'fix-test-failure.md': 'The newest such block is the failure to fix.',
-  'resolve-conflict.md': "so the repo's newest block is the one of this merge.",
-  'triage-resolution.md': 'The proposals are the newest `## Triage proposals` block of the change document',
+  'fix-test-failure.md': [
+    'writes a summary to the change document: a block `## <box>: <repo>` with the command',
+    'The newest such block is the failure to fix.',
+  ],
+  'resolve-conflict.md': [
+    'document holds a block `## <box>: <repo>` with the files left to resolve.',
+    "so the repo's newest block is the one of this merge.",
+  ],
+  'triage-resolution.md': ['The proposals are the newest `## Triage proposals` block of the change document'],
 };
 
-/** The rules of the change document that each of its prompts gives. */
+/** The prompts that give the path of the record's change document: the failure, the conflicts or the proposals. */
+const CHANGE_PROMPTS = Object.keys(CHANGE_BLOCKS);
+
+/** The rules of the change document that each of its prompts gives, for the work unit F-1. */
 const CHANGE_RULES = [
+  'The change document of the work unit F-1 is',
   '`bl` adds each new block at its end, so the newest block of a kind is the last one.',
   'read only the blocks that this prompt names.',
   'Do not change the file: only `bl` writes it.',
@@ -284,8 +295,11 @@ const FINDING_LINES = [
 /** The command that prints every finding of the fixture record's work unit. */
 const FINDINGS_COMMAND = '`bl findings F-1 --json`';
 
-/** The prompts that give the path of the record's change document: the failure, the conflicts or the proposals. */
-const CHANGE_PROMPTS = ['fix-test-failure.md', 'resolve-conflict.md', 'triage-resolution.md'];
+/** The sentence of the finding list that gives the number of the other findings and the command for them. */
+const OTHER_FINDINGS = `The work unit has ${FINDINGS.length - OPEN_FINDINGS.length} other findings, which are not open: ${FINDINGS_COMMAND} prints every finding of the work unit, with its state and its text.`;
+
+/** The step of a review pass that reads the findings that are not open. */
+const READ_OTHER_FINDINGS = `Read the work unit's findings that are not open: ${FINDINGS_COMMAND} prints every finding of the work unit.`;
 
 /** The prompts of the sessions at a `wait` box, each with its section for a failing next step gate. */
 const WAIT_PROMPTS = Object.values(parseYaml(SEED_FILES['flows/defined-steps.yaml']).defined_steps)
@@ -312,21 +326,26 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
     base: 'main',
   };
   const paths = { dir: '/s', schemaPath: '/s/outcome.json', resultPath: '/s/result.json' };
-  const answering = agentBoxes(flowSet)
-    .filter(({ result }) => result === 'answers')
-    .flatMap(({ prompt }) => filesOf(prompt));
+  const promptsOf = (/** @type {string} */ kind) =>
+    agentBoxes(flowSet)
+      .filter(({ result }) => result === kind)
+      .flatMap(({ prompt }) => filesOf(prompt));
+  const answering = promptsOf('answers');
+  // The prompts of the review passes, which write findings.
+  const reviewing = promptsOf('findings');
   for (const name of PROMPTS) {
     const session = SESSION_PROMPTS.includes(name);
+    // A story in the feature F-1: its id is not the id of its work unit.
     const ctx = /** @type {any} */ ({
       config,
-      type: session ? null : 'feature',
+      type: session ? null : 'story',
       box: session ? null : 'work',
       record: session
         ? {}
         : {
-            item_id: 'F-1',
-            type: 'feature',
-            title: 'A feature',
+            item_id: 'S-1',
+            type: 'story',
+            title: 'A story',
             unit: 'F-1',
             findings: FINDINGS,
             change: CHANGE,
@@ -355,25 +374,27 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
       const prose = text.replace(/\s+/g, ' ');
       // Each prompt of the change document names its newest block, and gives the rules of the file.
       if (CHANGE_PROMPTS.includes(name)) {
-        for (const part of [CHANGE_BLOCKS[/** @type {keyof typeof CHANGE_BLOCKS} */ (name)], ...CHANGE_RULES])
+        for (const part of [...CHANGE_BLOCKS[/** @type {keyof typeof CHANGE_BLOCKS} */ (name)], ...CHANGE_RULES])
           assert.ok(prose.includes(part), `${name} for ${adapter} holds ${part}`);
       }
       // A sibling story can add a newer failure block: the failure to fix is the one of this item.
       if (name === 'fix-test-failure.md') {
         assert.ok(prose.includes('Another story of the work unit can add a newer block of the same shape'), name);
-        assert.ok(prose.includes('the command shows in the worktree of F-1'), `${name} names this item's worktree`);
+        assert.ok(prose.includes('the command shows in the worktree of S-1'), `${name} names this item's worktree`);
       }
-      // The finding list gives the number of the findings that it leaves out, and where to read them.
-      if (!session && includedBy(name).has('finding-list')) {
-        for (const part of [`${FINDINGS.length - OPEN_FINDINGS.length} other findings`, FINDINGS_COMMAND, CHANGE_PATH])
+      // The finding list of each prompt that answers or writes findings gives the number of the
+      // findings that it leaves out, and where to read them.
+      if (answering.includes(name) || reviewing.includes(name)) {
+        for (const part of [OTHER_FINDINGS, `change document, \`${CHANGE_PATH}\`.`])
           assert.ok(prose.includes(part), `${name} for ${adapter} holds ${part}`);
         for (const line of FINDING_LINES) assert.ok(text.includes(line), `${name} for ${adapter} lists ${line}`);
       }
       // A review pass reads the findings that are not open before it checks the fixes of earlier rounds.
-      if (!session && includedBy(name).has('review-pass')) {
-        const steps = text.slice(text.indexOf('## Steps'));
+      if (reviewing.includes(name)) {
+        const steps = text.slice(text.indexOf('## Steps')).replace(/\s+/g, ' ');
         assert.ok(
-          steps.includes(FINDINGS_COMMAND) && steps.indexOf(FINDINGS_COMMAND) < steps.indexOf('make the **Checks**'),
+          steps.includes(READ_OTHER_FINDINGS) &&
+            steps.indexOf(READ_OTHER_FINDINGS) < steps.indexOf('make the **Checks**'),
           `${name} for ${adapter} reads the findings before the checks`,
         );
       }
@@ -424,6 +445,11 @@ test('every seed prompt renders through renderPrompt for claude and codex, with 
     ['fix.md', 'review-verify.md'].filter((name) => !answering.includes(name) || !PROMPTS.includes(name)),
     [],
     'check 3 lists the findings of the answering prompts',
+  );
+  assert.deepEqual(
+    ['review.md', 'resolution-correctness.md'].filter((name) => !reviewing.includes(name) || !PROMPTS.includes(name)),
+    [],
+    'check 3 checks the finding list and the steps of the review passes',
   );
   assert.ok(includedBy('implement.md').has('tool-guide'), 'check 3 renders the repo commands of implement.md');
   assert.deepEqual(
