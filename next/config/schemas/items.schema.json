@@ -10,6 +10,10 @@
       "type": "string",
       "description": "The item type's name."
     },
+    "retired": {
+      "type": "boolean",
+      "description": "Whether the type is retired: `bl new` makes no item of it, and it is no type of `bl new`. Every other command works on the type's items as before. A definition that leaves it out is not retired."
+    },
     "initial": {
       "type": "string",
       "description": "The status of a new item: one of the `open` statuses."

@@ -262,7 +262,8 @@ export function entryArgFaults(config, flowSet) {
  * arguments, as a git alias does. A search pattern that is not a valid RegExp
  * (`matchOf`), or one given to a command whose view is not a `columns` view,
  * is a usage error, before the op runs. A `UsageError` that the op throws is
- * a usage error too. For the command of the process, a line with a `title`
+ * a usage error too, and a parser's exit (`ParserExit`) that it throws is the
+ * command's exit. For the command of the process, a line with a `title`
  * sets the tab title before the op runs.
  * @param {string[]} argv  the arguments after the program name
  * @param {Context} context
@@ -333,6 +334,8 @@ export async function dispatch(argv, context, { title = false } = {}) {
   try {
     return { name, op, args, result: await op.run(args, { ...ctx, command: name }) };
   } catch (error) {
+    // An op that parses again, by a configuration that changed while it waited for the lock.
+    if (error instanceof ParserExit) return error.exit;
     if (!(error instanceof UsageError)) throw error;
     return usageError(`${PROG} ${name}: error: ${error.message}\n`);
   }

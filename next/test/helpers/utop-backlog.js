@@ -145,9 +145,10 @@ export function utopBacklog({ flows = {}, commands, catalogue = UTOP_STEPS, file
  * configuration file changes, `currentContext` makes the start again, with every check, as it does
  * in `bl-next` and `bl-child`.
  * @param {Readonly<Record<string, any>>} catalogue
+ * @param {string} [commands]  the text of `config/commands.yaml` (`startFiles`)
  */
-export function startedBacklog(catalogue) {
-  const ctx = utopBacklog();
+export function startedBacklog(catalogue, commands) {
+  const ctx = utopBacklog({ commands });
   const operator = ctx.dirs.operatorDir;
   return {
     ...ctx,

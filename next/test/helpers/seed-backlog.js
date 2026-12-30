@@ -3,7 +3,8 @@
  * one maker of a seed backlog for tests. The real `next/bin/bl-init <pattern>` copies the pattern
  * into a temp directory, which becomes a git repo with one commit. `utopRun` adds to a `utop`
  * backlog what an operator's machine gives a run, and
- * `fakeForge` is the one fake forge of the tests that open a change.
+ * `fakeForge` is the one fake forge of the tests that open a change. `beforeRetired` makes an item
+ * of a retired type, as a backlog holds one from before the type was retired.
  */
 
 import assert from 'node:assert/strict';
@@ -149,4 +150,30 @@ export async function utopRun(script) {
   /** The lines of `notify.log`, none before a channel writes it. */
   const notices = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : []);
   return { ...seeded, repo, origin, bl, notices };
+}
+
+/**
+ * Run `make` while the type `type` of the backlog at `backlogDir` is not retired: take
+ * `retired: true` out of its item definition, run `make`, then put the definition back as it was.
+ * For a test that needs an item of a retired type, as a backlog holds one from the time before
+ * the type was retired. A definition that is not retired stays as it is.
+ * @template T
+ * @param {string} backlogDir
+ * @param {string} type
+ * @param {() => Promise<T>} make
+ * @returns {Promise<T>}
+ */
+export async function beforeRetired(backlogDir, type, make) {
+  const path = join(backlogDir, 'config', 'items', `${type}.yaml`);
+  const text = readFileSync(path, 'utf8');
+  // The values are read as the loader reads them, with each alias resolved, so any spelling of a
+  // true value counts, and a value that shares an anchor with the key keeps its value.
+  const { retired, ...active } = parseYaml(text) ?? {};
+  if (retired !== true) return await make();
+  writeFileSync(path, stringifyYaml(active));
+  try {
+    return await make();
+  } finally {
+    writeFileSync(path, text);
+  }
 }

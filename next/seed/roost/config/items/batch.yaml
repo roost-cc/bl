@@ -1,7 +1,10 @@
 # A batch: a work unit that groups stories which are already refined, with no spec of its own.
-# The operator makes the batch, then attaches the stories to it. It has no Summary and no
+# The type is retired: `bl new` makes no batch. A set of stories that must run and merge together
+# goes under a feature, whose refinement session takes stories that are draft or refined. The
+# batches that a backlog holds stay, and their flow still runs. A batch has no Summary and no
 # Acceptance: each story carries its own.
 type: batch
+retired: true
 dir: batches
 initial: approved
 statuses:
