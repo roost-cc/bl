@@ -4,10 +4,13 @@
  * attributes, its body and its parent edges, in one store write.
  *
  * The op's arguments come from the configuration (`configured`):
- * one action per item type, each with the fixed options and one option per
- * attribute of the type, `required` when the attribute is. So `bl new --help`
- * lists the types, `bl new <type> --help` lists the type's options, and
- * `bl-complete` offers them. An attribute whose option would be one of the
+ * one action per item type that is not retired (`newTypes`), each with the
+ * fixed options and one option per attribute of the type, `required` when the
+ * attribute is. So `bl new --help` lists the types, `bl new <type> --help`
+ * lists the type's options, and `bl-complete` offers them. `bl new` of a
+ * retired type is the parser's error, which names the type; the store write
+ * gives the same error when the type is retired while it waits for the lock.
+ * An attribute whose option would be one of the
  * fixed options, `--json` or `--help` (`TAKEN`) gets no option, so the fixed
  * option keeps its meaning and the parser of every command builds; `bl new`
  * of its type is then an error that names the attribute and the type
@@ -39,9 +42,11 @@ import { readFileSync } from 'fs';
 import { parseDocument } from '../../store/document.js';
 import { slotFor } from '../../store/engines/containment.js';
 import { attachEdge } from '../../store/graphs.js';
-import { attributesOf, existingItem, itemTypes, statusesOf } from '../../store/items.js';
+import { attributesOf, existingItem, isRetired, itemTypes, statusesOf } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
-import { COMMAND_ARGS, yamlValue } from '../args.js';
+import { COMMAND_ARGS, addOpArgs, yamlValue } from '../args.js';
+import { PROG } from '../dispatch.js';
+import { Parser } from '../parser.js';
 
 /**
  * The sections of the body file `path`, by name → content. Text before the
@@ -136,6 +141,29 @@ function refuseOverfull(ctx, made, type, parents) {
   }
 }
 
+/**
+ * The item types that `bl new` makes: every item type that is not retired (`isRetired`), in the
+ * order of `itemTypes`.
+ * @param {import('../../store/items.js').StoreContext} ctx
+ * @returns {string[]}
+ */
+const newTypes = (ctx) => itemTypes(ctx).filter((type) => !isRetired(ctx, type));
+
+/**
+ * Refuse the type `type` when the configuration `config` gives `bl new` no action for it
+ * (`newTypes`), with the error of the parser that `dispatch` builds from `config`: its usage and
+ * `argument action: invalid choice`, exit 2. The parser throws its exit (`ParserExit`).
+ * @param {import('../../config/load.js').Configuration} config
+ * @param {string} command  the name of the command that runs the op
+ * @param {string} type
+ */
+function refuseUnmade(config, command, type) {
+  if (newTypes({ config }).includes(type)) return;
+  const parser = new Parser({ prog: `${PROG} ${command}` });
+  addOpArgs(parser, newItem.configured(config));
+  parser.parse_known_args([type]);
+}
+
 /** @type {import('./index.js').Op} */
 export const newItem = {
   args: {},
@@ -148,7 +176,7 @@ export const newItem = {
   configured: (config) => ({
     ...newItem,
     actions: Object.fromEntries(
-      itemTypes({ config }).map((type) => [
+      newTypes({ config }).map((type) => [
         type,
         {
           help: `make a ${type}`,
@@ -197,7 +225,10 @@ export const newItem = {
       );
     }
     const by = session === undefined ? 'operator' : existingItem(ctx, session).id;
-    const id = await storeWrite(ctx, { message: (made) => `${made}: new ${type} (bl new)` }, (w) => {
+    const id = await storeWrite(ctx, { message: (made) => `${made}: new ${type} (bl new)` }, (w, locked) => {
+      // Another process can retire the type while this one waits for the lock: the error is then
+      // the parser's, as it would be had the process started after.
+      refuseUnmade(locked.config, /** @type {string} */ (ctx.command), type);
       const made = w.create(type, title, {
         state: { status: statusesOf(ctx, type).initial, run: 'idle' },
         attributes,

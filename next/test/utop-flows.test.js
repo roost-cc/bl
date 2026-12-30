@@ -16,7 +16,7 @@ import { findOnPath } from '../lib/child.js';
 import { git } from './helpers/git.js';
 import { boxes, onOrigin } from './helpers/prepare-backlog.js';
 import { replaySessions } from './helpers/replay.js';
-import { utopRun } from './helpers/seed-backlog.js';
+import { beforeRetired, utopRun } from './helpers/seed-backlog.js';
 
 /**
  * The story's body: one acceptance criterion, which the implement session ticks. The refinement
@@ -372,7 +372,9 @@ test('bl refuses to start when a set_status box of the flow names a status that 
 
 test('scenario 5: bl run and bl merge take a batch over two attached stories to done', async () => {
   const s = await utopBacklog('batch.yaml');
-  await s.bl(['new', 'batch', '--title', 'Files']);
+  // The batch is a retired type of the seed: B-1 is made as a backlog holds one from before,
+  // and its flow then runs while the type is retired.
+  await beforeRetired(s.backlogDir, 'batch', () => s.bl(['new', 'batch', '--title', 'Files']));
   for (const id of STORIES) {
     await s.story();
     await s.bl(['force', id, '/status', 'refined']);

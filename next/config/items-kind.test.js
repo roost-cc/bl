@@ -256,3 +256,14 @@ test('an id_prefixes value that is not a string is a fault that names backlog.ya
   });
   assert.deepEqual(faultLines(dirs), ['backlog.yaml: /id_prefixes/F: type: must be string']);
 });
+
+test('an item definition with retired: true loads; a retired that is no boolean is a type fault at /retired', () => {
+  const dirs = (/** @type {string} */ retired) =>
+    fixture({
+      'backlog/backlog.yaml': BACKLOG,
+      'backlog/config/items/story.yaml': `retired: ${retired}\n${STORY}`,
+      'backlog/config/items/feature.yaml': FEATURE,
+    });
+  assert.equal(load(dirs('true')).file('items', 'story.yaml').retired, true);
+  assert.deepEqual(faultLines(dirs('yes')), ['config/items/story.yaml: /retired: type: must be boolean']);
+});
