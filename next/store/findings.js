@@ -37,6 +37,13 @@ export const OPEN = 'open';
 export const DEFERRED = 'deferred';
 
 /**
+ * The findings of a list whose state is `OPEN`, in list order.
+ * @param {Finding[]} findings
+ * @returns {Finding[]}
+ */
+export const openFindings = (findings) => findings.filter(({ state }) => state === OPEN);
+
+/**
  * The faults of a `findings.json` value by the findings schema, and, for a
  * value that passes it, each id that an earlier finding has too and each id
  * whose round is not the finding's `round`: a schema cannot compare two

@@ -6,7 +6,7 @@ import { join } from 'path';
 import { fileURLToPath } from 'url';
 import FINDINGS_SCHEMA from '../config/schemas/findings.schema.json' with { type: 'json' };
 import { fixture, itemStatusLines, storeContext } from '../test/helpers/config-fixture.js';
-import { checkFindings, readFindings } from './findings.js';
+import { checkFindings, openFindings, readFindings } from './findings.js';
 import { jsonText } from './item-json.js';
 import { itemDir } from './items.js';
 
@@ -37,6 +37,21 @@ test('readFindings gives the findings of a valid file, and null when the file is
   assert.deepEqual(readFindings(empty, s1(empty)), []);
   const bare = backlog();
   assert.equal(readFindings(bare, s1(bare)), null);
+});
+
+test('openFindings keeps the findings whose state is open, in list order, and drops each other state', () => {
+  const findings = [
+    FINDING,
+    { ...FINDING, id: 'R2-2', state: 'fixed' },
+    { ...FINDING, id: 'R2-3', state: 'deferred' },
+    { ...FINDING, id: 'R2-4', state: 'rejected' },
+    { ...FINDING, id: 'R2-5' },
+  ];
+  assert.deepEqual(
+    openFindings(findings).map(({ id }) => id),
+    ['R2-1', 'R2-5'],
+  );
+  assert.deepEqual(openFindings([]), []);
 });
 
 test('an invalid findings.json is an error that names the file and each fault with its JSON pointer', () => {

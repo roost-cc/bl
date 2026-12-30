@@ -15,11 +15,7 @@ The proposals are the newest `## Triage proposals` block of the change document,
 bullet: `- <bullet>: <text> → <choice> <target>: <reason>`. An open bullet with no proposal gets
 a choice in this session too.
 
-The change document now:
-
-~~~~~~markdown
-{{change}}
-~~~~~~
+{{> change-document}}
 
 {{> triage-choices}}
 

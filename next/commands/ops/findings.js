@@ -9,7 +9,7 @@
  */
 
 import FINDINGS_SCHEMA from '../../config/schemas/findings.schema.json' with { type: 'json' };
-import { OPEN } from '../../store/findings.js';
+import { openFindings } from '../../store/findings.js';
 import { record } from '../../store/record.js';
 import { ITEM_ID } from '../args.js';
 
@@ -29,6 +29,6 @@ export const findings = {
   schema: FINDING_SCHEMA,
   run: ({ id, open }, ctx) => {
     const all = record(ctx, /** @type {string} */ (id)).findings;
-    return open ? all.filter((finding) => finding.state === OPEN) : all;
+    return open ? openFindings(all) : all;
   },
 };

@@ -48,6 +48,7 @@ const plainRecord = (overrides = {}) => ({
   gates: [{ entry: 'has_capacity()', text: 'has_capacity()' }],
   signatures: [{ section: 'Implementation Plan', principal: 'senior-eng', at: '2026-11-28T00:00:00Z', current: false }],
   change: '',
+  change_path: 'features/F1/change.md',
   usage: { input: 1, output: 2, cache_creation: 3, cache_read: 4 },
   ...overrides,
 });
@@ -100,6 +101,7 @@ test('record.schema.json holds the fields and $defs of the record, and ajv compi
     'gates',
     'signatures',
     'change',
+    'change_path',
     'usage',
     'depth',
     'closed',

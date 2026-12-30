@@ -72,6 +72,10 @@
           "type": "string",
           "description": "The text of the change.md of the item's work unit; empty when the item has no work unit or the file is not there."
         },
+        "change_path": {
+          "type": ["string", "null"],
+          "description": "The absolute path of the change.md of the item's work unit, whether or not the file is there; null when the item has no work unit or the work unit has no directory."
+        },
         "usage": {
           "type": ["object", "null"],
           "properties": {
@@ -112,6 +116,7 @@
         "checkboxes",
         "signatures",
         "change",
+        "change_path",
         "usage"
       ],
       "additionalProperties": false

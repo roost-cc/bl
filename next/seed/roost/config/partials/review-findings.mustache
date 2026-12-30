@@ -47,9 +47,11 @@ Find them by these rules:
    operation (read and write, create and roll back, acquire and release); the other callers of
    the same helper. One class is one finding that lists every instance. The fix sweeps the whole
    class, and your list is where the sweep starts.
-4. **Check the fixes of earlier rounds.** For each finding whose state is `fixed`, check
-   that the invariant holds and that no instance of its class is left. If not, write a new finding
-   that names it: "the fix of `<id>` did not close the class".
+4. **Check the fixes of earlier rounds.** The list of findings in this prompt holds only the
+   open ones: `bl findings {{unit}} --json` prints every finding of the work unit, with its state
+   and its text. For each finding whose state is `fixed`, check that the invariant holds and that
+   no instance of its class is left. If not, write a new finding that names it: "the fix of
+   `<id>` did not close the class".
 5. **Check the steps after the merge.** Read the Design of the unit {{unit}} for steps that come
    after the merge, such as a migration, a restart or a tag. Compare them with the unit's tasks,
    as `bl list --type task --under {{unit}}` lists them. A step that a command can run and that no
