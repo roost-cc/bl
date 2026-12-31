@@ -101,7 +101,7 @@ retro: { op: session, args: [retro.md, Start the retrospective.], help: Hold a r
 allow: { op: allow, help: Turn denied agent tool calls into allowed patterns }
 gc: { op: gc, help: Remove what closed items left behind }
 
-# ---- other programs (shell: sh -c in the backlog root, the caller's arguments as "$@") ----
+# ---- other programs (shell: bash -c in the backlog root, the caller's arguments as "$@") ----
 top:
   op: shell
   args: ['echo "bl top is coming soon. Until then: bl inbox, bl list, bl state."']
