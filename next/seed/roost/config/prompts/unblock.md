@@ -46,6 +46,8 @@ decision.
 
 {{> commit}}
 
+{{> testing}}
+
 {{> collaboration}}
 
 {{> working-dir}}

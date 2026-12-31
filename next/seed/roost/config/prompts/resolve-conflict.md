@@ -70,6 +70,8 @@ The `summary` is one line: what you resolved, and how.
 
 {{> simplicity}}
 
+{{> testing}}
+
 {{> escalation}}
 
 {{> working-dir}}

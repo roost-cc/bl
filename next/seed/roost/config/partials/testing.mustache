@@ -1,0 +1,38 @@
+## Test rules
+
+These rules hold for each test that you plan, write, change or review. A test is code that the
+repo keeps and that its test command runs. A check that you run once is not a test: the `verify:`
+command of a plan, or the probe or the repro of a review.
+
+1. **Build a fixture once, and copy it.** If a fixture is expensive to build, such as a git repo,
+   a seeded directory or a started service, build it once for the test file or for the run, and
+   give each test its own copy. Check in an archive only for a fixture that is meant to be fixed
+   data, such as the files that an older version wrote. Reason: the same build before every test
+   is most of the time of a slow suite, and a copy of a new build stays in step with the code.
+2. **No absence tests.** Do not test or assert that a removed, renamed or no longer required
+   thing stays gone. A change that only removes a thing needs no test. Keep a negative assertion
+   that guards a behavior of today: a refusal, a failed step that writes nothing, a secret that
+   is not printed, a safety rule. Reason: an absence test records a past change, and no caller
+   depends on it.
+3. **Check the key part.** Assert only the part of a value that a caller depends on: the id in a
+   commit subject, the count or the forbidden call in a sequence of calls, the key words of a
+   message. For error text that a person reads and acts on, check the facts in it (the id, the
+   path, the rule), not the whole sentence. Do not copy a value of the repo's configuration or
+   seed data into a test. Reason: a comparison with the exact value fails on a change that harms
+   no caller.
+4. **One end-to-end test for each behavior.** A command or a rule gets at most one end-to-end
+   test, which shows that its parts work together. Test its variants in unit tests. Run a child
+   process only where the process boundary is what the test checks: exit codes, signals, stdout
+   and stderr. Reason: an end-to-end copy of a unit test costs a process and a fixture, and
+   checks nothing more.
+5. **One case for each code path, and no fixed wait.** A loop of race or edge cases keeps one
+   case for each distinct code path: inputs that take the same path need one case. A cache that
+   the code can throw away and rebuild gets one test, in which a damaged cache is rebuilt. A test
+   waits on the event itself, with a suitable timeout, and never for a fixed time. Where no event
+   exists, the test passes a short timeout or sets the clock. The production value stays as it
+   is, and one test checks the default. Reason: a case with no new path adds time and no
+   coverage, and a fixed wait is slow and fails on a loaded machine.
+
+Apply the rules to the tests that you write or change. Leave the other tests as they are, and
+file no story for them. When you plan or review a change, these are the tests that the change
+writes or changes.

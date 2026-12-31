@@ -21,6 +21,8 @@ Item file: `{{path}}`
 
 {{> commit}}
 
+{{> testing}}
+
 {{> collaboration}}
 
 {{> working-dir}}

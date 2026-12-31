@@ -22,16 +22,28 @@ each repo against its base (see **Working directories**), with
 
 Any other defect is not a finding: file it as a story (see **Filing a defect as a story**).
 
+### Findings about tests
+
+The **Test rules** say which tests a change needs and how they are written:
+
+- A test or an assertion that breaks a rule is a `Should fix` finding. Name the rule.
+- A missing test is a finding only when a behavior of the change, or a distinct code path of it,
+  has no test. Never ask for a test that a rule forbids: a test that a removed thing stays gone,
+  a second case for a code path that has one, or an end-to-end copy of a unit test.
+- Your probes and repros are not tests. Probe every class of input, as the rules of **How to
+  write a finding** say. The fix then adds one case for each distinct code path, not one for each
+  probe.
+
 ### How to write a finding
 
 A finding has three fields:
 
 - `category`: one of **Review categories**.
 - `file`: the file that the finding is about, or the empty string when it is about no one file.
-- `text`: an invariant, not an instance. Write "`parse()` keeps the order of keys for A, B and C;
-  test `<name>` proves it", not "handle the null case". Then add, in this order: `Repro:` the
-  command, test or call that fails; `Class:` the kind of mistake, with every instance that you
-  found and where else it could live.
+- `text`: an invariant, not an instance. Write "`parse()` keeps the order of keys for A, B and
+  C", not "handle the null case". Then add, in this order: `Repro:` the command, test or call
+  that fails; `Class:` the kind of mistake, with every instance that you found and where else it
+  could live.
 
 Find them by these rules:
 
@@ -65,3 +77,5 @@ gives the question. The verify pass keeps such a finding `open` when the Design 
 answer the question, and `fix` escalates it, so that the flow waits for the operator.
 
 {{> defect-story}}
+
+{{> testing}}

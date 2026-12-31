@@ -43,7 +43,7 @@ with the operator**.
    Record the fix as a dated bullet in the Notes section, with the commit.
 7. If the plan is wrong, correct it in the story file, say why, and build the corrected plan. A
    plan that restates a source of truth is corrected, not followed (see **Self-consistent
-   designs**).
+   designs**). So is a plan that asks for a test that the **Test rules** forbid.
 8. If the change alters what one of the unit's tasks runs, update that task's Task List now.
 9. Before you end, commit every change in every worktree, and commit the backlog with
    `--item {{item_id}}` and an `--item` for each item that you created or changed. Then write the
@@ -80,6 +80,8 @@ The `summary` is one line: what the session did.
 {{> self-consistency}}
 
 {{> simplicity}}
+
+{{> testing}}
 
 {{> escalation}}
 
