@@ -101,6 +101,12 @@ const seedBacklog = (/** @type {string[]} */ omit = [], repos = SEED_REPOS) =>
     ),
   );
 
+/** @type {ReturnType<typeof seedBacklog>|undefined} */
+let builtSeed;
+
+/** The backlog of `seedBacklog()`, built once in the file, for a test that only reads it. */
+const seedOnce = () => (builtSeed ??= seedBacklog());
+
 /** The keywords that a seed schema must not use: each agent CLI gets the schema file alone. */
 const BANNED = ['$ref', '$defs', 'definitions', 'if', 'then', 'else', 'allOf', 'anyOf', 'oneOf', 'not'];
 
@@ -753,7 +759,7 @@ test("the seed's decisions about a work unit tell a story in an epic from a stor
   const inUnits = [inUnit(SEED_FILES['flows/defined-steps.yaml']), inUnit(utopText('config/flows/defined-steps.yaml'))];
   const childCheck = parseYaml(SEED_FILES['flows/story.yaml']).flows.story.steps.child_check.with[0];
   const inbox = parseYaml(SEED_FILES['commands.yaml']).inbox.args[1];
-  const cel = bindCel(seedBacklog().config.celInputs, UNBOUND);
+  const cel = bindCel(seedOnce().config.celInputs, UNBOUND);
   const story = { item_id: 'S-1', type: 'story', run: 'idle', status: 'in_review', closed: false, attributes: {} };
   const inEpic = { ...story, unit: 'S-1', parents: { parent: 'E-1' }, ancestors: { epic: 'E-1' }, work_parent: null };
   const inFeature = {
@@ -974,7 +980,7 @@ const CLAIMS = [
 
 // Each claim of a seed prompt about what the flow does next holds for the uTop flows.
 test("the seed prompts' claims about the flow hold for the uTop flow set", async () => {
-  const { flowSet } = seedBacklog();
+  const { flowSet } = seedOnce();
   const escalation = SEED_FILES[`partials/escalation${PARTIAL}`].replace(/\s+/g, ' ');
   /** @type {Map<string, Set<boolean>>} */
   const waits = new Map();
@@ -1004,7 +1010,7 @@ test("the seed prompts' claims about the flow hold for the uTop flow set", async
  * @param {{ config?: any, repos?: unknown[] }} [render]
  */
 async function assertSays(claims, render = {}) {
-  const { config: seedConfig, flowSet } = seedBacklog();
+  const { config: seedConfig, flowSet } = seedOnce();
   const { config = seedConfig, repos = [] } = render;
   const record = { item_id: 'F-1', type: 'feature', title: 'A feature', unit: 'F-1', findings: [], change: CHANGE };
   const ctx = /** @type {any} */ ({ config, type: 'feature', box: 'work', id: 'F-1', record, repos });
