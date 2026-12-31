@@ -101,10 +101,27 @@ export function graphFaults(ctx) {
 export function graphs(ctx) {
   const faults = graphFaults(ctx);
   if (faults.length > 0) throw new Error(['the graphs of backlog.yaml have faults:', ...faults].join('\n  '));
-  /** @type {Array<{ name: string, engine: keyof typeof ENGINES, nodes: string[] }>} */
+  /** @type {ConfiguredGraph[]} */
   const configured = ctx.config.scope(null).graphs ?? [];
-  return configured.map((graph) => ({ ...graph, path: `graphs/${graph.name}.json`, module: ENGINES[graph.engine] }));
+  return configured.map(configuredGraph);
 }
+
+/**
+ * @typedef {{ name: string, engine: keyof typeof ENGINES, nodes: string[] }} ConfiguredGraph
+ *   one entry of `graphs` in `backlog.yaml`
+ */
+
+/**
+ * The graph of one entry of `graphs` in `backlog.yaml`: the entry, its file's path and its engine
+ * module.
+ * @param {ConfiguredGraph} graph
+ * @returns {Graph}
+ */
+export const configuredGraph = (graph) => ({
+  ...graph,
+  path: `graphs/${graph.name}.json`,
+  module: ENGINES[graph.engine],
+});
 
 /**
  * The configured graph of the engine `engine`, or `null` when no graph has it.
