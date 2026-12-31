@@ -112,9 +112,10 @@ export function migrate(value) {
     const mixed = Object.hasOwn(slots, PARENT);
     if (mixed) cases.push(`${child}: holds the slot parent and the old slot ${old.join(', ')}`);
     // The epic and the theme of a child are evidence for the epic's theme, also when another slot
-    // of the child stops the migration: so one run names every case.
+    // of the child stops the migration: so one run names every case. A theme that holds a list is
+    // no evidence, but the epic is still checked.
     const { epic, theme } = slots;
-    if (typeof epic === 'string' && !lists.includes('theme')) {
+    if (typeof epic === 'string') {
       if (!themesOf.has(epic)) themesOf.set(epic, new Map());
       const themes = /** @type {Map<string, string>} */ (themesOf.get(epic));
       if (typeof theme === 'string' && !themes.has(theme)) themes.set(theme, child);

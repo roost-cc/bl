@@ -71,6 +71,9 @@ test('migrate stops with one error that names every case, also the cases behind 
     // E-5 names TH-1 in another slot only, which is no theme.
     'E-5': { other: 'TH-1' },
     'F-6': { epic: 'E-5' },
+    // The list in F-7's theme does not hide the list in the slot parent of its epic E-6.
+    'E-6': { parent: ['TH-1'] },
+    'F-7': { epic: 'E-6', theme: [] },
   };
   assert.throws(
     () => migrate(cases),
@@ -88,6 +91,8 @@ test('migrate stops with one error that names every case, also the cases behind 
         ['E-3:', 'TH-9', 'TH-1'],
         ['E-4:', 'parent', 'list'],
         ['E-5:', 'theme'],
+        ['F-7:', 'theme', 'list'],
+        ['E-6:', 'parent', 'list'],
       ])
         assert.ok(named(...facts), `${facts.join(' ')}\n${e.message}`);
       return true;
