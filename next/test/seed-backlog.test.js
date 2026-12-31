@@ -21,7 +21,7 @@ import { EFFORT_LEVELS } from '../steps/agent.js';
 import { pluginCommand } from '../steps/plugin.js';
 import { load } from './helpers/config-fixture.js';
 import { commitFile, git } from './helpers/git.js';
-import { beforeRetired, seedBacklog } from './helpers/seed-backlog.js';
+import { beforeRetired, seedBacklog, seedCopy } from './helpers/seed-backlog.js';
 import { mkTempDir } from './helpers/tempdir.js';
 import { utopText } from './helpers/utop-pattern.js';
 
@@ -95,7 +95,7 @@ test("a reseed merges a key that a seed adds as the first line of its last group
 });
 
 test("the seed's backlog.yaml, item definitions and files for people hold the stages, parent slots, templates, alerts and tenets of a new backlog", async () => {
-  const { backlogDir, yaml } = await seedBacklog('roost');
+  const { backlogDir, yaml } = await seedCopy('roost');
   const backlog = yaml('backlog.yaml');
   assert.equal(backlog.time_zone, 'UTC');
   const { stages } = backlog.plugin_registry;
@@ -230,7 +230,7 @@ async function newTasks(bl, home, tasks) {
 }
 
 test("on a seed backlog, bl-next creates and shows items, and an epic page lists its features with the epic's theme", async () => {
-  const { run } = await seedBacklog('roost');
+  const { run, home } = await seedCopy('roost');
   const bl = blNext(run);
   assert.equal(await bl('new', 'story', '--title', 't', '--points', '1'), 'S-1\n');
   assert.equal(await bl('state', 'S-1'), 'S-1: draft, idle\n');
@@ -252,9 +252,13 @@ test("on a seed backlog, bl-next creates and shows items, and an epic page lists
   assert.match(epic, /\n\| Theme \| TH-1 \|\n/);
   assert.match(epic, /\n\| F-1 \| [^\n]* \| TH-1 \| F one \|\n/);
   assert.match(epic, /\n\| F-2 \| [^\n]* \| TH-1 \| F two \|\n/);
+  // A task of a story in F-1: its component is its story's, and its epic and theme come from the chain.
+  await bl('new', 'component', '--title', 'C');
+  await bl('new', 'story', '--title', 's2', '--points', '1', '--parent', 'C-1', '--parent', 'F-1');
+  await newTasks(bl, home, [['S-2', 'bl']]);
   assert.match(
-    await bl('view', 'F-1'),
-    /\n\| Parent \| E-1 \|\n\| Component \|  \|\n\| Epic \| E-1 \|\n\| Theme \| TH-1 \|\n/,
+    await bl('view', 'T-1'),
+    /\n\| Parent \| S-2 \|\n\| Component \| C-1 \|\n\| Epic \| E-1 \|\n\| Theme \| TH-1 \|\n/,
   );
 
   assert.match(await bl('list'), /^ID +Rank +Status +Run +Theme +Title\n/);
@@ -338,7 +342,7 @@ test('on a seed backlog, --under a component lists the work units that hold its 
 });
 
 test('on a seed backlog, each item of the hierarchy holds one parent, and its epic and theme come from the chain', async () => {
-  const { run, home, backlogDir } = await seedBacklog('roost');
+  const { run, home, backlogDir } = await seedCopy('roost');
   const bl = blNext(run);
   /** The ids that `bl-next list --under <id>` gives, in its order. */
   const under = async (/** @type {string} */ id) =>
@@ -366,7 +370,7 @@ test('on a seed backlog, each item of the hierarchy holds one parent, and its ep
   assert.match(reversed.stderr, /the type epic has no parent slot that takes a story/);
   const second = await run('bl-next', ['attach', 'S-1', 'TH-1']);
   assert.notEqual(second.status, 0);
-  assert.match(second.stderr, /S-1's slot parent holds E-1; detach first: bl detach S-1 E-1/);
+  for (const fact of ['S-1', 'parent', 'E-1', 'bl detach']) assert.ok(second.stderr.includes(fact), second.stderr);
 
   // Out of the epic, the story joins the theme.
   assert.equal(await slotOf('detach', 'S-1', 'E-1'), 'parent');

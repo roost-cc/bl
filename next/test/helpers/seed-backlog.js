@@ -83,8 +83,16 @@ const seeds = new Map();
  */
 export async function seedCopy(pattern) {
   if (!seeds.has(pattern)) seeds.set(pattern, seedBacklog(pattern));
-  const { home: built, copied } = await /** @type {ReturnType<typeof seedBacklog>} */ (seeds.get(pattern));
-  const home = mkTempDir(`bl-seed-${pattern}-`);
+  return copySeeded(await /** @type {ReturnType<typeof seedBacklog>} */ (seeds.get(pattern)));
+}
+
+/**
+ * A copy of its own of the backlog `seeded`, which `seedBacklog` with no options gave, with the
+ * items and commits that a test added to it since.
+ * @param {{ home: string, copied: string[] }} seeded
+ */
+export function copySeeded({ home: built, copied }) {
+  const home = mkTempDir('bl-seed-copy-');
   cpSync(built, home, { recursive: true, verbatimSymlinks: true });
   return { ...backlogAt(home), copied };
 }

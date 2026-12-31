@@ -13,7 +13,7 @@ import { commandView } from './view.js';
 const STATE = { status: 'in_review', run: 'idle', next: 'deliver/self_check', counters: { self_rounds: { value: 2 } } };
 
 /** A backlog with the feature F-1 and its story S-1, and the step context of S-1. */
-async function storyContext() {
+async function buildStoryContext() {
   const ctx = engineBacklog();
   await createItems(ctx, [
     { type: 'feature', state: { status: 'draft', run: 'idle' } },
@@ -22,6 +22,12 @@ async function storyContext() {
   await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' } });
   return { ...ctx, id: 'S-1', type: 'story', record: record(ctx, 'S-1') };
 }
+
+/** @type {ReturnType<typeof buildStoryContext>|undefined} */
+let built;
+
+/** The story context, built once for the file: the tests only read it. */
+const storyContext = () => (built ??= buildStoryContext());
 
 test("commandView gives the item's state.json, its record's names, box as { name, path }, and each extras key", async () => {
   const ctx = await storyContext();

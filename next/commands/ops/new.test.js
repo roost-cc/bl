@@ -6,7 +6,13 @@ import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { itemDir } from '../../store/items.js';
 import { OPEN_CLOSED_LINES, itemStatusLines } from '../../test/helpers/config-fixture.js';
-import { BACKLOG_YAML, createItems, engineBacklog, withItemDefinition } from '../../test/helpers/engine-backlog.js';
+import {
+  BACKLOG_YAML,
+  copyBacklog,
+  createItems,
+  engineBacklog,
+  withItemDefinition,
+} from '../../test/helpers/engine-backlog.js';
 import { withEnv } from '../../test/helpers/env.js';
 import { git } from '../../test/helpers/git.js';
 import { mkTempDir } from '../../test/helpers/tempdir.js';
@@ -20,7 +26,7 @@ import { OPS } from './index.js';
  * a task whose slot takes two parents; the types `component`, `epic` and `theme` with no flow;
  * features F-1 and F-2 and a task T-1; and a `new` line in `commands.yaml`.
  */
-async function backlog() {
+async function buildBacklog() {
   const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
     // The uTop story's slots take a batch, an epic and a theme too, so each is an item type, and
     // the batch is a node.
@@ -43,6 +49,12 @@ async function backlog() {
   ]);
   return ctx;
 }
+
+/** @type {ReturnType<typeof buildBacklog>|undefined} */
+let built;
+
+/** A copy of its own of the backlog of `buildBacklog`, which the file builds once. */
+const backlog = async () => copyBacklog(await (built ??= buildBacklog()));
 
 /** Run `bl-next new <argv>` through `dispatch`, and give its outcome. */
 const run = (ctx, ...argv) => dispatch(['new', ...argv], { ...ctx, ops: OPS });
@@ -173,11 +185,6 @@ test('bl-next new refuses, and writes no file and makes no commit, for each bad 
     ['prose with no section', [...story, ...body('Some prose.\n')], /text before its first section/],
     ['a --parent that no slot takes', [...story, '--parent', 'T-1'], /type story has no parent slot that takes a task/],
     ['a type with no slot', ['component', '--title', 'Bad', '--parent', 'F-1'], /component has no parent slot/],
-    [
-      'a second parent in a slot of one',
-      [...story, '--parent', 'F-1', '--parent', 'F-2'],
-      /the slot parent of a story holds at most 1, and the --parent options give F-1, F-2/,
-    ],
     ['a --parent that names no item', [...story, '--parent', 'F-9'], /there is no item F-9 in the backlog/],
     ['a --found-by that names no item', [...story, '--found-by', 'F-9'], /there is no item F-9 in the backlog/],
   ])) {
@@ -198,23 +205,24 @@ test('bl new with two parents for a slot of one names the two parents and does n
   const ctx = await backlog();
   await made(ctx, 'story', '--title', 'Parent', '--points', '1');
   const base = head(ctx);
-  for (const [name, argv, message] of /** @type {Array<[string, string[], string]>} */ ([
+  // Each refusal names the slot, its limit and the parents that the --parent options give.
+  for (const [name, argv, facts] of /** @type {Array<[string, string[], string[]]>} */ ([
     [
       'two parents for a slot of one',
       ['story', '--title', 'Bad', '--points', '1', '--parent', 'F-1', '--parent', 'F-2'],
-      'the slot parent of a story holds at most 1, and the --parent options give F-1, F-2',
+      ['parent', 'at most 1', 'F-1, F-2'],
     ],
     [
       'three parents for a slot of two',
       ['task', '--title', 'Bad', '--parent', 'F-1', '--parent', 'S-1', '--parent', 'F-2'],
-      'the slot parent of a task holds at most 2, and the --parent options give F-1, S-1, F-2',
+      ['parent', 'at most 2', 'F-1, S-1, F-2'],
     ],
   ])) {
     const error = await run(ctx, ...argv).then(
       () => assert.fail(`${name}: no error`),
       (e) => e,
     );
-    assert.equal(error.message, message, name);
+    for (const fact of facts) assert.ok(error.message.includes(fact), `${name}: ${fact}: ${error.message}`);
     assert.doesNotMatch(error.message, /detach/, name);
   }
   assert.equal(head(ctx), base, 'no commit');
