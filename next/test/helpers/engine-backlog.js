@@ -104,17 +104,19 @@ export function engineBacklog(flows = {}, backlogYaml = 'repos: {}\n', catalogue
 }
 
 /**
- * A copy of the backlog of `ctx`, an `engineBacklog`, in a directory of its own: its files and git
- * repo are copied, and its configuration and flow set are the ones `ctx` loaded. So a test file
- * builds the backlog once and gives each test that writes a copy.
- * @template {{ backlogDir: string }} C
+ * A copy of the backlog of `ctx`, an `engineBacklog`, in a home of its own: the fixture's home,
+ * with the backlog's files and git repo, is copied, and `backlogDir` and `dirs` name the copy. Its
+ * configuration and flow set are the ones `ctx` loaded. So a test file builds the backlog once and
+ * gives each test that writes a copy.
+ * @template {{ backlogDir: string, dirs: { home: string, backlogDir: string, operatorDir: string } }} C
  * @param {C} ctx
  * @returns {C}
  */
 export function copyBacklog(ctx) {
-  const backlogDir = join(mkTempDir('bl-engine-copy-'), 'backlog');
-  cpSync(ctx.backlogDir, backlogDir, { recursive: true, verbatimSymlinks: true });
-  return { ...ctx, backlogDir };
+  const home = mkTempDir('bl-engine-copy-');
+  cpSync(ctx.dirs.home, home, { recursive: true, verbatimSymlinks: true });
+  const dirs = { home, backlogDir: join(home, 'backlog'), operatorDir: join(home, '.config', 'bl') };
+  return { ...ctx, backlogDir: dirs.backlogDir, dirs };
 }
 
 /**

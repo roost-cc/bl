@@ -94,7 +94,7 @@ export async function seedCopy(pattern) {
 export function copySeeded({ home: built, copied }) {
   const home = mkTempDir('bl-seed-copy-');
   cpSync(built, home, { recursive: true, verbatimSymlinks: true });
-  return { ...backlogAt(home), copied };
+  return { ...backlogAt(home), copied: [...copied] };
 }
 
 /** The change that the fake forge opens. */
