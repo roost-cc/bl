@@ -21,7 +21,10 @@ The task has no work unit.
 3. Check the `owner` attribute. `bl` owns a step that a command can do. The operator owns a step
    that needs the operator's own access or a decision. To change it, see **Reading and writing an
    item**. A task that `bl` owns runs only when its work unit is `merged`, so it needs a work unit:
-   if it has none, ask the operator which one, and run `bl attach {{item_id}} <unit>`.
+   if it has none, ask the operator which one. The task has one slot `parent`: if it holds an
+   epic or a theme, the task leaves it for the unit, so name that move to the operator, and run
+   `bl detach {{item_id}} <epic or theme>` first. Its component stays. Then run
+   `bl attach {{item_id}} <unit>`.
 4. Write the **Why** section: what the task does, why it is needed, and why it is not code.
 5. Write the **Task List** section (see **Writing a task list**). Read what each command does. Run
    only a command that changes nothing: this session refines the task and does not carry it out.
