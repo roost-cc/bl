@@ -75,9 +75,10 @@ finding: the code, not the hook. Commit the fix. Otherwise the next push is refu
   After the session, the flow checks both: no `Must fix` or `Should fix` finding is still open,
   and no worktree has a change that is not committed. If a check fails, the outcome becomes
   `failure`.
-- `failure`: a finding needs a decision from the operator, or a side change that your fix needs
-  is not delivered (see **Side changes**). Write the problem in the Escalation section first (see
-  **When you are blocked**).
+- `failure`: a finding needs a decision from the operator, a fix needs a rewrite of a commit that
+  is on `origin` (see **Commits**), or a side change that your fix needs is not delivered (see
+  **Side changes**). Write the problem in the Escalation section first (see **When you are
+  blocked**).
 
 {{> review-categories}}
 

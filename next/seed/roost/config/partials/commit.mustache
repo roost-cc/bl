@@ -8,6 +8,11 @@ Code and backlog changes are committed in different places.
   the flow does both. A review or verify pass changes no code, so it makes no such commit. A
   merge that `bl` left in progress is the exception to the subject rule: commit it with
   `git -C <worktree> commit --no-edit`, which keeps the message that `bl` wrote.
+- **Never rewrite a commit that is on `origin`.** The flow pushes the branch between sessions, so
+  each commit that the branch had when your session started may be there. Do not amend, rebase,
+  squash or drop such a commit, and never run `git filter-branch`: `origin` then refuses the
+  flow's next push. Correct such a commit with a new commit. If the work needs a rewrite, do not
+  make it, and do not answer `success`: the rewrite is the operator's decision.
 - **Backlog** changes, your edits to items, go in one command:
   `bl sync --commit -m "<message>" --item <id> [--item <id> …] [--path <path> …]`. Name each item
   you created or changed with its own `--item`, and any other backlog file with `--path`. The
