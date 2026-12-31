@@ -134,7 +134,7 @@ export async function statusGate(ctx, record, to) {
 /**
  * The failing entries of `entries`, dependency entries of the item of
  * `record`: each entry is evaluated over the record of the item it names
- * (`itemRecord`), in list order. `statusGate` and `bl next` call it.
+ * (`itemRecord`), in list order. `statusGate` and `unitDependencies` call it.
  * @param {EngineContext} ctx
  * @param {ItemRecord} record  the gated item's record (`engineRecord`)
  * @param {readonly { item: string, expression: string }[]} entries
