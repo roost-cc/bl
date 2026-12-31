@@ -251,31 +251,87 @@ export function ofWorkType(ctx) {
 }
 
 /**
+ * The parents of the item `id`, in the order of its type's slots and then of each slot's parents.
+ * A slot of the entry that the type does not have gives none: the `slot` rule reports it.
+ * @param {Containment} value
+ * @param {string} id  an id in its printed form, of an item type
+ * @param {StoreContext} ctx
+ * @returns {string[]}
+ */
+function slotParents(value, id, ctx) {
+  /** @type {Array<{ name: string }>} */
+  const slots = itemDefinition(ctx, /** @type {string} */ (printedType(ctx, id))).parents ?? [];
+  const entry = entryOf(value, id);
+  return slots.flatMap(({ name }) => (Object.hasOwn(entry, name) ? listOf(entry[name]) : []));
+}
+
+/**
+ * The work parent of the item `id`: its first parent of a work type (`ofWorkType`), in the order
+ * of its type's slots and then of the slot's parents. `null` when it has none, and for an item
+ * whose type is not a work type.
+ * @param {Containment} value  a value that passes `schema`
+ * @param {string} id  an id in its printed form
+ * @param {StoreContext} ctx
+ * @returns {string|null}
+ */
+export function workParent(value, id, ctx) {
+  const isWork = ofWorkType(ctx);
+  if (!isWork(id)) return null;
+  return slotParents(value, id, ctx).find(isWork) ?? null;
+}
+
+/**
+ * The nearest ancestor of each item type of the item `id`, as type → id. The walk goes up one
+ * level at a time, through every slot, and reads each item's parents in slot order
+ * (`slotParents`); of two ancestors of one type, the first that it meets is given. It reads each
+ * item once, so a containment cycle (which the kind rule refuses) ends it, and the item is not
+ * its own ancestor. A parent whose id is of no item type is left out: the check runner gives it
+ * `no-item`.
+ * @param {Containment} value  a value that passes `schema`
+ * @param {string} id  an id in its printed form, of an item type
+ * @param {StoreContext} ctx
+ * @returns {Record<string, string>}
+ */
+export function ancestors(value, id, ctx) {
+  /** @type {Record<string, string>} */
+  const found = {};
+  const seen = new Set([id]);
+  for (let level = [id]; level.length > 0;) {
+    level = level.flatMap((item) =>
+      slotParents(value, item, ctx).filter((parent) => {
+        if (seen.has(parent) || printedType(ctx, parent) === undefined) return false;
+        seen.add(parent);
+        return true;
+      }),
+    );
+    for (const item of level) {
+      const type = /** @type {string} */ (printedType(ctx, item));
+      if (!Object.hasOwn(found, type)) found[type] = item;
+    }
+  }
+  return found;
+}
+
+/**
  * The work unit of the item `id`: `null` for an item whose type is not in
- * `work_types`; the item's
- * own id when no parent is of a work type; else the work unit of its first
- * parent of a work type, in the order of its type's slots and then of the
- * slot's parents. An item that the walk meets again (a containment cycle,
- * which the kind rule refuses) has no work unit, `null`.
+ * `work_types`; the item's own id when it has no work parent (`workParent`);
+ * else the work unit of its work parent. An item that the walk meets again (a
+ * containment cycle, which the kind rule refuses) has no work unit, `null`.
  * @param {Containment} value  a value that passes `schema`
  * @param {string} id  an id in its printed form
  * @param {StoreContext} ctx
  * @returns {string|null}
  */
 export function workUnit(value, id, ctx) {
-  const isWork = ofWorkType(ctx);
-  if (!isWork(id)) return null;
+  if (!ofWorkType(ctx)(id)) return null;
   /** @type {Set<string>} */
   const seen = new Set();
   // A loop, not a recursion, so a long chain of work parents cannot fill the call stack.
   for (let item = id; ;) {
     if (seen.has(item)) return null;
     seen.add(item);
-    /** @type {Array<{ name: string }>} */
-    const slots = itemDefinition(ctx, /** @type {string} */ (printedType(ctx, item))).parents ?? [];
-    const entry = entryOf(value, item);
-    const parent = slots.flatMap(({ name }) => (Object.hasOwn(entry, name) ? listOf(entry[name]) : [])).find(isWork);
-    if (parent === undefined) return item;
+    const parent = workParent(value, item, ctx);
+    if (parent === null) return item;
     item = parent;
   }
 }

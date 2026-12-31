@@ -33,6 +33,8 @@ test("commandView gives the item's state.json, its record's names, box as { name
     title: 'story 2',
     unit: 'F-1',
     parents: { unit: 'F-1' },
+    work_parent: 'F-1',
+    ancestors: { feature: 'F-1' },
     box: { name: 'self_round_cap', path: 'deliver_child/self_round_cap' },
     ...extras,
   });
@@ -49,9 +51,9 @@ test('commandView has no box when the caller gives no box path, and a box path o
 test('the view renders a notification text by the names of the command view', async () => {
   const ctx = await storyContext();
   const text =
-    '{{item_id}}{{#parents.unit}} (in {{parents.unit}}){{/parents.unit}}: review round {{counters.self_rounds.value}} used at {{box.name}}: {{title}}';
+    '{{item_id}}{{#work_parent}} (in {{work_parent}}){{/work_parent}}: review round {{counters.self_rounds.value}} used at {{box.name}}: {{title}} [{{ancestors.feature}}{{ancestors.epic}}]';
   assert.equal(
     render(text, commandView(ctx, { box: 'deliver_child/self_round_cap' })),
-    'S-1 (in F-1): review round 2 used at self_round_cap: story 2',
+    'S-1 (in F-1): review round 2 used at self_round_cap: story 2 [F-1]',
   );
 });

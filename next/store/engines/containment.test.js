@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { checkValue } from '../../config/check.js';
 import { fixture, itemStatusLines, OPEN_CLOSED_LINES, storeContext } from '../../test/helpers/config-fixture.js';
 import {
+  ancestors,
   canonical,
   changed,
   check,
@@ -15,6 +16,7 @@ import {
   slotFor,
   withEdge,
   withoutEdge,
+  workParent,
 } from './containment.js';
 
 /**
@@ -318,4 +320,92 @@ test('withoutEdge throws when no slot of the child holds the parent', () => {
 
 test('the definition rules are those that read the child slots and the parent child limits', () => {
   assert.deepEqual([...definitionRules].sort(), ['child-limit', 'parent-type', 'slot', 'slot-count', 'slot-shape']);
+});
+
+/**
+ * A store context with the work types task, story and feature, and the types epic, theme and
+ * component. A task has a `parent` slot of a story or a feature; a story has a `component` slot,
+ * then a `unit` slot of a feature and an `epics` list slot; a feature has an `epic` slot and then
+ * a `theme` slot; an epic has a `theme` slot.
+ */
+function hierarchyContext() {
+  const slots = (/** @type {string[]} */ ...lines) => ['parents:', ...lines.map((line) => `  - ${line}`)].join('\n');
+  const files = {
+    'backlog.yaml': [
+      'color_scheme: mocha',
+      'language: en',
+      'repos: {}',
+      'id_prefixes: { T: task, S: story, F: feature, E: epic, H: theme, C: component }',
+      'work_types: [task, story, feature]',
+      '',
+    ].join('\n'),
+    'config/items/task.yaml': `dir: tasks\n${OPEN_CLOSED_LINES}${slots('{ name: parent, types: [story, feature], min: 0, max: 1 }')}\n`,
+    'config/items/story.yaml': [
+      'dir: stories',
+      itemStatusLines('story').trimEnd(),
+      slots(
+        '{ name: component, types: [component], min: 0, max: 1 }',
+        '{ name: unit, types: [feature], min: 0, max: 1 }',
+        '{ name: epics, types: [epic], min: 0, max: 2 }',
+      ),
+      '',
+    ].join('\n'),
+    'config/items/feature.yaml': `dir: features\n${itemStatusLines('feature')}${slots('{ name: epic, types: [epic], min: 0, max: 1 }', '{ name: theme, types: [theme], min: 0, max: 1 }')}\n`,
+    'config/items/epic.yaml': `dir: epics\n${OPEN_CLOSED_LINES}${slots('{ name: theme, types: [theme], min: 0, max: 1 }')}\n`,
+    'config/items/theme.yaml': `dir: themes\n${OPEN_CLOSED_LINES}`,
+    'config/items/component.yaml': `dir: components\n${OPEN_CLOSED_LINES}`,
+  };
+  return storeContext(
+    fixture(Object.fromEntries(Object.entries(files).map(([path, text]) => [`backlog/${path}`, text]))),
+  );
+}
+
+/** @type {ReturnType<typeof hierarchyContext>|undefined} */
+let built;
+
+/** The hierarchy context, built once for the file: the tests only read it. */
+const hierarchy = () => (built ??= hierarchyContext());
+
+/** A graph of the hierarchy context: a task in a story in a feature in an epic, and loose items. */
+const HIERARCHY = {
+  'T-1': { parent: 'S-1' },
+  'S-1': { component: 'C-1', unit: 'F-1' },
+  'F-1': { epic: 'E-1', theme: 'H-2' },
+  'E-1': { theme: 'H-1' },
+  'S-2': { epics: ['E-2', 'E-3'] },
+  'E-2': { theme: 'H-2' },
+  'E-3': { theme: 'H-3' },
+  'S-3': { unit: 'S-4' },
+  'S-4': { unit: 'S-3' },
+  'S-5': { unit: 'X-1' },
+};
+
+test('workParent gives the first parent of a work type in slot order, else null, and null for a type of no work', () => {
+  const ctx = hierarchy();
+  const CASES = [
+    ['T-1', 'S-1'],
+    ['S-1', 'F-1'],
+    ['F-1', null],
+    ['S-2', null],
+    ['E-1', null],
+    ['S-5', null],
+  ];
+  for (const [id, expected] of CASES) {
+    assert.equal(workParent(HIERARCHY, /** @type {string} */ (id), ctx), expected, /** @type {string} */ (id));
+  }
+});
+
+test('ancestors gives the nearest ancestor of each type, the first in slot order at one level, and reads each item once', () => {
+  const ctx = hierarchy();
+  // H-2 is the feature's own theme, one level nearer than H-1, the epic's theme.
+  const story = { component: 'C-1', feature: 'F-1', epic: 'E-1', theme: 'H-2' };
+  assert.deepEqual(ancestors(HIERARCHY, 'S-1', ctx), story);
+  assert.deepEqual(ancestors(HIERARCHY, 'T-1', ctx), { story: 'S-1', ...story });
+  // Two epics in one list slot: the first is given, and its theme before the second's.
+  assert.deepEqual(ancestors(HIERARCHY, 'S-2', ctx), { epic: 'E-2', theme: 'H-2' });
+  // A cycle ends, and the item is not its own ancestor.
+  assert.deepEqual(ancestors(HIERARCHY, 'S-3', ctx), { story: 'S-4' });
+  // A parent of no item type is left out.
+  assert.deepEqual(ancestors(HIERARCHY, 'S-5', ctx), {});
+  assert.deepEqual(ancestors(HIERARCHY, 'H-1', ctx), {});
 });

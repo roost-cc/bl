@@ -762,6 +762,28 @@ export function graphValues(ctx, staged = () => undefined) {
 export const workUnit = (ctx, graphs, id) => containment.workUnit(graphs('containment'), id, ctx);
 
 /**
+ * The work parent of the item `id` by the containment graph of `graphs`
+ * (`containment.workParent`): its first parent of a work type, or `null`. The
+ * record's `work_parent` reads it.
+ * @param {StoreContext} ctx
+ * @param {GraphValues} graphs
+ * @param {string} id  an id in its printed form
+ * @returns {string|null}
+ */
+export const workParent = (ctx, graphs, id) => containment.workParent(graphs('containment'), id, ctx);
+
+/**
+ * The nearest ancestor of each item type of the item `id` by the containment
+ * graph of `graphs` (`containment.ancestors`), as type → id. The record's
+ * `ancestors` reads it.
+ * @param {StoreContext} ctx
+ * @param {GraphValues} graphs
+ * @param {string} id  an id in its printed form, of an item type
+ * @returns {Record<string, string>}
+ */
+export const ancestorsOf = (ctx, graphs, id) => containment.ancestors(graphs('containment'), id, ctx);
+
+/**
  * The children of the item `id` by the containment graph of `graphs`
  * (`containment.childrenOf`): each item whose containment entry names it, of
  * any type. The CEL function `children(type)` reads them.

@@ -37,6 +37,8 @@ const plainRecord = (overrides = {}) => ({
   attributes: { priority: 2 },
   attribute_list: [{ name: 'priority', value: 2 }],
   parents: { feature: 'F-1' },
+  work_parent: 'F-1',
+  ancestors: { feature: 'F-1', epic: 'E-1' },
   sections: { Escalation: 'None.' },
   body: '',
   path: 'stories/S1/index.md',
@@ -90,6 +92,8 @@ test('record.schema.json holds the fields and $defs of the record, and ajv compi
     'attributes',
     'attribute_list',
     'parents',
+    'work_parent',
+    'ancestors',
     'sections',
     'body',
     'path',
@@ -330,6 +334,14 @@ test('a missing key throws at evaluation; optional access gives the default', ()
     (err) => err instanceof EvaluationError && firstLine(err.message) === 'No such key: owner',
   );
   assert.equal(bound.evaluate('attributes.?owner.orValue("")', plainRecord()), '');
+});
+
+test('a condition reads work_parent and ancestors, with a type that has no ancestor', () => {
+  const bound = bindCel({ predicates: {} }, trueHandlers());
+  assert.equal(bound.evaluate('work_parent == null', plainRecord()), false);
+  assert.equal(bound.evaluate('work_parent == null', plainRecord({ work_parent: null })), true);
+  assert.equal(bound.evaluate('ancestors.?epic.orValue("")', plainRecord()), 'E-1');
+  assert.equal(bound.evaluate('ancestors.?epic.orValue("")', plainRecord({ ancestors: {} })), '');
 });
 
 test('celSelfTest passes on the real environment', () => {

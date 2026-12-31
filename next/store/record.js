@@ -25,7 +25,7 @@
 import { join } from 'path';
 import { documentPath } from './document.js';
 import { readFindings } from './findings.js';
-import { childrenOf, graphValues, workUnit } from './graphs.js';
+import { ancestorsOf, childrenOf, graphValues, workParent, workUnit } from './graphs.js';
 import { ATTRIBUTES, STATE, readAttributes, readState } from './item-json.js';
 import { attributesOf, backlogText, existingItem, itemDir, sectionsOf } from './items.js';
 import { LOG, USAGE, readJsonl } from './jsonl.js';
@@ -179,6 +179,8 @@ export function recordReader(ctx) {
       path: join(ctx.backlogDir, documentPath(item)),
       dir: join(ctx.backlogDir, item.path),
       parents: Object.hasOwn(containment, item.id) ? containment[item.id] : {},
+      work_parent: workParent(ctx, graphs, item.id),
+      ancestors: ancestorsOf(ctx, graphs, item.id),
       ...changeOf(item),
       rank: place === -1 ? null : place + 1,
       usage: usageSums(readJsonl(ctx, item, USAGE)),
