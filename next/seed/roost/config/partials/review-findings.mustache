@@ -30,8 +30,9 @@ The **Test rules** say which tests a change needs and how they are written:
 - A missing test is a finding only when a behavior of the change, or a distinct code path of it,
   has no test. Never ask for a test that a rule forbids: a test that a removed thing stays gone,
   a second case for a code path that has one, or an end-to-end copy of a unit test.
-- Your probes and repros are not tests. Probe every class of input, as the rules below say. The
-  fix then adds one case for each distinct code path, not one for each probe.
+- Your probes and repros are not tests. Probe every class of input, as the rules of **How to
+  write a finding** say. The fix then adds one case for each distinct code path, not one for each
+  probe.
 
 ### How to write a finding
 
