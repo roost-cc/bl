@@ -20,10 +20,10 @@ next push is refused again.
 
 ## Steps
 
-1. Read the item file: its Acceptance or Acceptance Criteria, its Design and its Notes. The
-   operator's decisions are in the Design or in dated bullets under Notes. Read the change
-   document for the answers of the verify pass. A finding that is `fixed` or `rejected` is history:
-   leave it.
+1. Read the item file: its Acceptance or Acceptance Criteria, its Design or Design Notes, and its
+   Notes. Read the change document for the answers of the verify pass. A finding that is `fixed`
+   or `rejected` is history: leave it.
+   {{> recorded-decisions}}
 2. Answer only the `open` findings of the list. `bl` ignores an answer to any other id, and an id
    answered twice is an error.
 3. For each open `Must fix` and `Should fix` finding, in order:
