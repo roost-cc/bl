@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { leftovers, main, migrate } from '../../scripts/migrate-parent-slot.js';
@@ -237,6 +237,25 @@ test('main names the file and exits 1 when the configuration or the graph file h
         mkdirSync(join(dir, 'graphs', 'containment.json'));
       },
       ['graphs/containment.json', 'EISDIR'],
+    ],
+    [
+      'a backlog.yaml that links to itself',
+      {},
+      (/** @type {string} */ dir) => {
+        rmSync(join(dir, 'backlog.yaml'));
+        symlinkSync('backlog.yaml', join(dir, 'backlog.yaml'));
+      },
+      ['backlog.yaml', 'ELOOP'],
+    ],
+    [
+      'a lock directory that is a file',
+      { 'S-1': { unit: 'F-1' } },
+      (/** @type {string} */ dir) => {
+        rmSync(join(dir, dirname(LOCK_FILE)), { recursive: true, force: true });
+        mkdirSync(join(dir, dirname(dirname(LOCK_FILE))), { recursive: true });
+        writeFileSync(join(dir, dirname(LOCK_FILE)), '');
+      },
+      ['ENOTDIR'],
     ],
   ]) {
     const b = await backlogWith(graph);

@@ -30,9 +30,9 @@
  * that still holds `unit`, `epic` or `theme`.
  *
  * Exit codes: 0 done (with `--check`: no entry holds an old slot); 1 a case stopped the migration,
- * the configuration or the graph file has a fault or cannot be read, another writer changed the
- * graph file, or (with `--check`) an entry holds an old slot; 2 bad arguments, such as a `<dir>`
- * that holds no file `backlog.yaml`.
+ * the configuration or the graph file has a fault or cannot be read, the backlog lock cannot be
+ * taken, another writer changed the graph file, or (with `--check`) an entry holds an old slot;
+ * 2 bad arguments, such as a `<dir>` that holds no file `backlog.yaml`.
  */
 
 import { statSync } from 'node:fs';
@@ -182,34 +182,40 @@ export async function main(argv, { out, err }, { operator = operatorDir() } = {}
     return 2;
   }
   // An empty value would make `join` read the backlog of the current directory.
-  if (!values.backlog || !statSync(join(values.backlog, MARKER), { throwIfNoEntry: false })?.isFile()) {
-    err(`${values.backlog ? `${values.backlog}: no ${MARKER} file\n` : ''}${USAGE}`);
+  if (!values.backlog) {
+    err(USAGE);
     return 2;
   }
   const dir = values.backlog;
-  // The configuration and the graph as bl reads them: the schema of each file, one graph of each
-  // engine and of each name (`graphs`), and a graph file inside the backlog (`backlogText`).
-  /** @type {import('../next/store/items.js').StoreContext} */
-  let ctx;
-  /** @type {import('../next/store/graphs.js').Graph | null} */
-  let graph;
+  // Each failure of the file system, such as a link loop or a lock path that is no directory, and
+  // each fault of the configuration is one line on stderr and exit 1.
   try {
-    ctx = { backlogDir: dir, config: loadConfiguration({ backlogDir: dir, operatorDir: operator, kinds: KINDS }) };
-    graph = graphOfEngine(ctx, 'containment');
+    if (!statSync(join(dir, MARKER), { throwIfNoEntry: false })?.isFile()) {
+      err(`${dir}: no ${MARKER} file\n${USAGE}`);
+      return 2;
+    }
+    // The configuration and the graph as bl reads them: the schema of each file, one graph of each
+    // engine and of each name (`graphs`), and a graph file inside the backlog (`backlogText`).
+    /** @type {import('../next/store/items.js').StoreContext} */
+    const ctx = {
+      backlogDir: dir,
+      config: loadConfiguration({ backlogDir: dir, operatorDir: operator, kinds: KINDS }),
+    };
+    const graph = graphOfEngine(ctx, 'containment');
+    if (graph === null) {
+      err(`${join(dir, MARKER)}: no graph has the engine containment`);
+      return 1;
+    }
+    const check = values.check === true;
+    const run = () => migrateFile(ctx, graph, check, { out, err });
+    // `--check` only reads, so it takes no lock and writes nothing, also to a read-only backlog. The
+    // migration runs under the backlog lock, which every bl store write takes: no bl writer changes
+    // the graph file between the read and the write.
+    return check ? run() : await withLock(dir, run);
   } catch (e) {
     err(/** @type {Error} */ (e).message);
     return 1;
   }
-  if (graph === null) {
-    err(`${join(dir, MARKER)}: no graph has the engine containment`);
-    return 1;
-  }
-  const check = values.check === true;
-  const run = () => migrateFile(/** @type {typeof ctx} */ (ctx), /** @type {Graph} */ (graph), check, { out, err });
-  // `--check` only reads, so it takes no lock and writes nothing, also to a read-only backlog. The
-  // migration runs under the backlog lock, which every bl store write takes: no bl writer changes
-  // the graph file between the read and the write.
-  return check ? run() : await withLock(dir, run);
 }
 
 /**
