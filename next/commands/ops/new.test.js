@@ -106,7 +106,7 @@ test('bl-next new story makes the story, its attributes, body, created entry and
   assert.equal(log.length, 1);
   const { at: _at, ...entry } = log[0];
   assert.deepEqual(entry, { event: 'created', by: 'operator' });
-  assert.deepEqual(containment(ctx)['S-1'], { unit: 'F-1' });
+  assert.deepEqual(containment(ctx)['S-1'], { parent: 'F-1' });
 });
 
 test('bl-next new in an agent session logs the item and the box that the session works for', async () => {
@@ -176,7 +176,7 @@ test('bl-next new refuses, and writes no file and makes no commit, for each bad 
     [
       'a second parent in a slot of one',
       [...story, '--parent', 'F-1', '--parent', 'F-2'],
-      /the slot unit of a story holds at most 1, and the --parent options give F-1, F-2/,
+      /the slot parent of a story holds at most 1, and the --parent options give F-1, F-2/,
     ],
     ['a --parent that names no item', [...story, '--parent', 'F-9'], /there is no item F-9 in the backlog/],
     ['a --found-by that names no item', [...story, '--found-by', 'F-9'], /there is no item F-9 in the backlog/],
@@ -202,7 +202,7 @@ test('bl new with two parents for a slot of one names the two parents and does n
     [
       'two parents for a slot of one',
       ['story', '--title', 'Bad', '--points', '1', '--parent', 'F-1', '--parent', 'F-2'],
-      'the slot unit of a story holds at most 1, and the --parent options give F-1, F-2',
+      'the slot parent of a story holds at most 1, and the --parent options give F-1, F-2',
     ],
     [
       'three parents for a slot of two',

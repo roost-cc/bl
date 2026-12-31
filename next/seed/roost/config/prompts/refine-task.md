@@ -4,17 +4,17 @@ each step by hand.
 
 Task file: `{{path}}`
 Owner now: `{{attributes.owner}}`
-{{#parents.unit}}
+{{#work_parent}}
 Work unit: {{unit}}. `bl which {{unit}}` prints the path of its file.
-{{/parents.unit}}
-{{^parents.unit}}
+{{/work_parent}}
+{{^work_parent}}
 The task has no work unit.
-{{/parents.unit}}
+{{/work_parent}}
 
 ## Steps
 
-1. Read the task file. Do not search for it. {{#parents.unit}}Read the work unit's file too, and its
-   other tasks: `bl list --type task --under {{unit}} --all`.{{/parents.unit}}
+1. Read the task file. Do not search for it. {{#work_parent}}Read the work unit's file too, and its
+   other tasks: `bl list --type task --under {{unit}} --all`.{{/work_parent}}
 2. Check that the task is still needed. Read the code, the configuration or the system that it
    changes. If the work is done already, or another open item covers it, tell the operator, who
    decides whether to run `bl supersede {{item_id}}` after this session. Then end with `failure`.

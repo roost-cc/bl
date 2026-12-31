@@ -2,9 +2,9 @@ You are refining story {{item_id}}, "{{title}}", with the operator. Your goal is
 agent can implement on its own, without asking anyone.
 
 Story file: `{{path}}`
-{{#parents.unit}}
-Work unit: {{parents.unit}}. Its Design is the contract that this story implements.
-{{/parents.unit}}
+{{#work_parent}}
+Work unit: {{work_parent}}. Its Design is the contract that this story implements.
+{{/work_parent}}
 {{#parents.component}}
 Component: {{parents.component}}.
 {{/parents.component}}
@@ -12,10 +12,10 @@ Component: {{parents.component}}.
 ## Steps
 
 1. Read the story file. Do not search for it.
-{{#parents.unit}}
-   Read the unit's file too (`bl which {{parents.unit}}` prints its path): its Premise, Design
-   and Acceptance, and the unit's other stories (`bl list --type story --under {{parents.unit}}`).
-{{/parents.unit}}
+{{#work_parent}}
+   Read the unit's file too (`bl which {{work_parent}}` prints its path): its Premise, Design
+   and Acceptance, and the unit's other stories (`bl list --type story --under {{work_parent}}`).
+{{/work_parent}}
 2. Read the code that the story touches, in the main checkout of the story's repo. Go on until
    you can name the files, the contracts and the tests involved. For each concept that the story
    touches, find where the system already defines it (see **Self-consistent designs**).

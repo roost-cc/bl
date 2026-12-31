@@ -116,15 +116,17 @@ test("the seed's backlog.yaml, item definitions and files for people hold the st
   const slots = (/** @type {string} */ type) => (item(type).parents ?? []).map((/** @type {any} */ p) => p.name);
   const story = item('story');
   const attribute = (/** @type {string} */ name) => story.attributes.find((/** @type {any} */ a) => a.name === name);
-  assert.deepEqual(slots('story'), ['component', 'unit', 'epic', 'theme']);
-  assert.deepEqual(slots('task'), ['unit', 'component', 'epic', 'theme']);
+  assert.deepEqual(slots('story'), ['component', 'parent']);
+  assert.deepEqual(slots('task'), ['parent', 'component']);
   assert.equal(attribute('repos').schema.maxItems, 1);
   assert.deepEqual(attribute('effort').schema.enum, EFFORT_LEVELS);
-  assert.deepEqual(slots('feature'), ['epic', 'theme']);
-  for (const type of ['epic', 'theme', 'component']) {
+  for (const type of ['feature', 'batch', 'epic']) assert.deepEqual(slots(type), ['parent'], type);
+  // Each slot of the hierarchy holds at most one parent.
+  for (const type of ['story', 'task', 'feature', 'batch', 'epic'])
+    for (const slot of item(type).parents) assert.deepEqual([slot.min, slot.max], [0, 1], `${type} ${slot.name}`);
+  for (const type of ['epic', 'theme', 'component'])
     assert.deepEqual(item(type).statuses, { open: ['open'], closed: ['closed'] }, type);
-    assert.deepEqual(slots(type), [], `${type} has no parent slot, so the epic has no theme slot`);
-  }
+  for (const type of ['theme', 'component']) assert.deepEqual(slots(type), [], `${type} has no parent slot`);
 
   // Each language file gives the same names: the alert kinds and the uTop pattern's notify templates.
   const utop = Object.keys(parseYaml(utopText('config/templates/en.yaml')));
@@ -227,7 +229,7 @@ async function newTasks(bl, home, tasks) {
   }
 }
 
-test('on a seed backlog, bl-next creates and shows items, and an epic page lists its features with their themes', async () => {
+test("on a seed backlog, bl-next creates and shows items, and an epic page lists its features with the epic's theme", async () => {
   const { run } = await seedBacklog('roost');
   const bl = blNext(run);
   assert.equal(await bl('new', 'story', '--title', 't', '--points', '1'), 'S-1\n');
@@ -238,19 +240,22 @@ test('on a seed backlog, bl-next creates and shows items, and an epic page lists
   assert.match(page, /\n\| ID \| S-1 \|\n/);
   assert.match(page, /\n\| Status \| draft \|\n/);
   assert.match(page, /\n\| points \| 1 \|\n/);
-  for (const slot of ['Unit', 'Component', 'Epic', 'Theme'])
-    assert.match(page, new RegExp(`\\n\\| ${slot} \\|  \\|\\n`));
+  assert.match(page, /\n\| Parent \|  \|\n\| Component \|  \|\n\| Epic \|  \|\n\| Theme \|  \|\n/);
   assert.match(page, /\n## Children\n\n\| ID \| Rank \| Status \| Run \| Theme \| Title \|\n\| :-- [^\n]*\|\n*$/);
 
-  for (const title of ['One', 'Two']) await bl('new', 'theme', '--title', title);
-  await bl('new', 'epic', '--title', 'Epic');
-  await bl('new', 'feature', '--title', 'F one', '--parent', 'E-1', '--parent', 'TH-1');
-  await bl('new', 'feature', '--title', 'F two', '--parent', 'E-1', '--parent', 'TH-2');
+  await bl('new', 'theme', '--title', 'One');
+  await bl('new', 'epic', '--title', 'Epic', '--parent', 'TH-1');
+  await bl('new', 'feature', '--title', 'F one', '--parent', 'E-1');
+  await bl('new', 'feature', '--title', 'F two', '--parent', 'E-1');
   const epic = await bl('view', 'E-1');
+  assert.match(epic, /\n\| Parent \| TH-1 \|\n/);
+  assert.match(epic, /\n\| Theme \| TH-1 \|\n/);
   assert.match(epic, /\n\| F-1 \| [^\n]* \| TH-1 \| F one \|\n/);
-  assert.match(epic, /\n\| F-2 \| [^\n]* \| TH-2 \| F two \|\n/);
-  assert.match(epic, /\n\| Theme \|  \|\n/);
-  assert.match(await bl('view', 'F-1'), /\n\| Epic \| E-1 \|\n\| Theme \| TH-1 \|\n/);
+  assert.match(epic, /\n\| F-2 \| [^\n]* \| TH-1 \| F two \|\n/);
+  assert.match(
+    await bl('view', 'F-1'),
+    /\n\| Parent \| E-1 \|\n\| Component \|  \|\n\| Epic \| E-1 \|\n\| Theme \| TH-1 \|\n/,
+  );
 
   assert.match(await bl('list'), /^ID +Rank +Status +Run +Theme +Title\n/);
   assert.match(await bl('flow-chart', 'story'), /^flowchart TD\n/);
@@ -332,8 +337,8 @@ test('on a seed backlog, --under a component lists the work units that hold its 
   }
 });
 
-test('on a seed backlog, a loose story or a task names an epic or a theme itself', async () => {
-  const { run, home } = await seedBacklog('roost');
+test('on a seed backlog, each item of the hierarchy holds one parent, and its epic and theme come from the chain', async () => {
+  const { run, home, backlogDir } = await seedBacklog('roost');
   const bl = blNext(run);
   /** The ids that `bl-next list --under <id>` gives, in its order. */
   const under = async (/** @type {string} */ id) =>
@@ -341,6 +346,18 @@ test('on a seed backlog, a loose story or a task names an epic or a theme itself
       .split('\n')
       .filter(Boolean)
       .map((line) => JSON.parse(line).item_id);
+  /** The slot that `bl-next <attach|detach> <child> <parent>` names. */
+  const slotOf = async (/** @type {string[]} */ ...argv) => JSON.parse(await bl(...argv, '--json')).slot;
+  /** Asserts that `bl-next attach <child> <parent>` fails because the child holds `held`. */
+  const refusedSecond = async (
+    /** @type {string} */ child,
+    /** @type {string} */ parent,
+    /** @type {string} */ held,
+  ) => {
+    const { status, stderr } = await run('bl-next', ['attach', child, parent]);
+    assert.notEqual(status, 0);
+    assert.match(stderr, new RegExp(`${child}'s slot parent holds ${held}; detach first: bl detach ${child} ${held}`));
+  };
 
   await bl('new', 'theme', '--title', 'th');
   await bl('new', 'epic', '--title', 'e');
@@ -348,30 +365,62 @@ test('on a seed backlog, a loose story or a task names an epic or a theme itself
   await bl('new', 'story', '--title', 's1', '--points', '1', '--parent', 'C-1');
 
   // A loose story joins an epic, stays of its component, and stays its own work unit.
-  assert.equal(JSON.parse(await bl('attach', 'S-1', 'E-1', '--json')).slot, 'epic');
+  assert.equal(await slotOf('attach', 'S-1', 'E-1'), 'parent');
   assert.deepEqual(await under('E-1'), ['S-1']);
   assert.equal(JSON.parse(await bl('list', '--id', 'S-1', '--json')).unit, 'S-1');
   assert.match(await bl('view', 'S-1'), /\n\| Component \| C-1 \|\n\| Epic \| E-1 \|\n/);
-  // An epic is no child of a story.
+  // An epic is no child of a story, and a story in an epic takes no second parent.
   const reversed = await run('bl-next', ['attach', 'E-1', 'S-1']);
   assert.notEqual(reversed.status, 0);
   assert.match(reversed.stderr, /the type epic has no parent slot that takes a story/);
+  await refusedSecond('S-1', 'TH-1', 'E-1');
 
-  // Out of the epic, the story joins a theme, which the Theme column of the list shows.
-  assert.equal(JSON.parse(await bl('detach', 'S-1', 'E-1', '--json')).slot, 'epic');
-  assert.deepEqual(await under('E-1'), []);
-  assert.equal(JSON.parse(await bl('attach', 'S-1', 'TH-1', '--json')).slot, 'theme');
-  assert.deepEqual(await under('TH-1'), ['S-1']);
-  assert.match(await bl('list', '--id', 'S-1'), /\nS-1 [^\n]* TH-1 +s1\n/);
+  // Out of the epic, the story joins the theme.
+  assert.equal(await slotOf('detach', 'S-1', 'E-1'), 'parent');
+  assert.equal(await slotOf('attach', 'S-1', 'TH-1'), 'parent');
 
-  // A task takes a component and an epic, or a theme.
+  // The epic joins the theme, and a feature and a batch join the epic.
+  assert.equal(await slotOf('attach', 'E-1', 'TH-1'), 'parent');
+  await bl('new', 'feature', '--title', 'f', '--parent', 'E-1');
+  // The batch is a retired type of the seed: the test makes B-1 as a backlog holds one from before.
+  await beforeRetired(backlogDir, 'batch', () => bl('new', 'batch', '--title', 'b'));
+  assert.equal(await slotOf('attach', 'B-1', 'E-1'), 'parent');
+  await refusedSecond('F-1', 'TH-1', 'E-1');
+  const twoParents = await run('bl-next', ['new', 'feature', '--title', 'f2', '--parent', 'E-1', '--parent', 'TH-1']);
+  assert.notEqual(twoParents.status, 0);
+  assert.deepEqual(
+    JSON.parse(`[${(await bl('list', '--type', 'feature', '--json')).trim().split('\n')}]`).map((r) => r.item_id),
+    ['F-1'],
+  );
+  assert.deepEqual(await under('E-1'), ['B-1', 'F-1']);
+
+  // A story in each work unit, a task of the feature's story, and a task with a component and an epic.
+  await bl('new', 'story', '--title', 's2', '--points', '1', '--parent', 'C-1', '--parent', 'F-1');
+  await bl('new', 'story', '--title', 's3', '--points', '1', '--parent', 'B-1');
   await newTasks(bl, home, [
+    ['S-2', 'bl'],
     [['C-1', 'E-1'], 'bl'],
-    ['TH-1', 'bl'],
   ]);
-  assert.deepEqual(await under('E-1'), ['T-1']);
-  assert.deepEqual(await under('TH-1'), ['S-1', 'T-2']);
-  assert.match(await bl('view', 'T-1'), /\n\| Component \| C-1 \|\n\| Epic \| E-1 \|\n/);
+  await refusedSecond('T-1', 'E-1', 'S-2');
+  // The task under the story shows the story's component and the epic and theme up its chain.
+  assert.match(
+    await bl('view', 'T-1'),
+    /\n\| Parent \| S-2 \|\n\| Component \| C-1 \|\n\| Epic \| E-1 \|\n\| Theme \| TH-1 \|\n/,
+  );
+
+  // The list's Theme column shows the theme for each item below it, and --under the theme lists them all.
+  const list = await bl('list');
+  for (const [id, title] of [
+    ['E-1', 'e'],
+    ['F-1', 'f'],
+    ['B-1', 'b'],
+    ['S-1', 's1'],
+    ['S-2', 's2'],
+    ['T-1', 't'],
+    ['T-2', 't'],
+  ])
+    assert.match(list, new RegExp(`\\n${id} [^\\n]* TH-1 +${title}\\n`), id);
+  assert.deepEqual((await under('TH-1')).sort(), ['B-1', 'E-1', 'F-1', 'S-1', 'S-2', 'S-3', 'T-1', 'T-2']);
 
   const validate = await run('bl-validate');
   assert.deepEqual([validate.stdout, validate.stderr, validate.status], ['', '', 0]);

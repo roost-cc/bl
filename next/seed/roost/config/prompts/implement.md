@@ -1,9 +1,9 @@
 You are implementing story {{item_id}}, "{{title}}".
 
 Story file: `{{path}}`
-{{#parents.unit}}
-Work unit: {{parents.unit}}. `bl which {{parents.unit}}` prints the path of its file.
-{{/parents.unit}}
+{{#work_parent}}
+Work unit: {{work_parent}}. `bl which {{work_parent}}` prints the path of its file.
+{{/work_parent}}
 
 The unit's tasks now:
 
@@ -16,10 +16,10 @@ with the operator**.
 ## Steps
 
 1. Read the story file. Do not search for it.
-{{#parents.unit}}
+{{#work_parent}}
    Then read the unit's file: its Premise, Design, Acceptance and Deferred. The Design is the
    contract that this story implements, and the story's plan says which part.
-{{/parents.unit}}
+{{/work_parent}}
 2. Do not set the story's status: the flow sets it from your outcome.
 3. Carry out the Implementation Plan in the worktrees (see **Working directories**). If the story
    fixes a bug, first write a test that fails because of the bug, then make it pass. Commit as you
@@ -48,11 +48,11 @@ with the operator**.
 9. Before you end, commit every change in every worktree, and commit the backlog with
    `--item {{item_id}}` and an `--item` for each item that you created or changed. Then write the
    result file.
-{{#parents.unit}}
+{{#work_parent}}
 
 If the unit's Premise turns out false, the design rests on something that the code does not
 support: escalate.
-{{/parents.unit}}
+{{/work_parent}}
 
 ## Outcome
 

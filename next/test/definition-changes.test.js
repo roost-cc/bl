@@ -642,7 +642,7 @@ const GRAPH_CHANGES = [
     what: 'a raised slot min',
     affected: OPEN,
     rule: 'slot-count',
-    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'unit').min = 1),
+    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'parent').min = 1),
     // The closed story has no parent in the slot, so the new min would give it a fault if it were open.
     prepare: async (/** @type {(...argv: string[]) => Promise<any>} */ ok, /** @type {string} */ backlogDir) => {
       await inGraphs(ok, backlogDir);
@@ -653,7 +653,7 @@ const GRAPH_CHANGES = [
     what: 'a narrowed slot types',
     affected: IN_FEATURE,
     rule: 'parent-type',
-    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'unit').types = ['batch']),
+    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'parent').types = ['batch']),
   },
   {
     what: 'a removed status that a dependency entry has as its key',
@@ -709,7 +709,7 @@ test('a containment entry that names an item that does not exist refuses a flow 
   const backlog = await changed(() => {});
   const path = join(backlog.backlogDir, 'graphs/containment.json');
   const containment = JSON.parse(readFileSync(path, 'utf8'));
-  containment[OPEN].unit = 'F-9';
+  containment[OPEN].parent = 'F-9';
   writeFileSync(path, JSON.stringify(containment));
   git(backlog.backlogDir, 'commit', '-qam', 'chore: a hand edit');
   const { records } = await validate(backlog, [OPEN]);
@@ -722,8 +722,8 @@ test('a containment cycle between two items that are not under the item does not
   const backlog = await changed(() => {});
   const path = join(backlog.backlogDir, 'graphs/containment.json');
   const containment = JSON.parse(readFileSync(path, 'utf8'));
-  containment[CLOSED] = { unit: IN_FEATURE };
-  containment[IN_FEATURE] = { unit: CLOSED };
+  containment[CLOSED] = { parent: IN_FEATURE };
+  containment[IN_FEATURE] = { parent: CLOSED };
   writeFileSync(path, JSON.stringify(containment));
   git(backlog.backlogDir, 'commit', '-qam', 'chore: a hand edit');
   assert.deepEqual((await validate(backlog, [OPEN])).records, []);
@@ -785,7 +785,7 @@ test('after a renamed slot and a new required section, bl detach and bl attach m
   await backlog.ok('attach', OPEN, 'C-1');
   const containment = JSON.parse(readFileSync(join(backlog.backlogDir, 'graphs/containment.json'), 'utf8'));
   assert.deepEqual(containment[OPEN], { part: 'C-1' });
-  assert.deepEqual(containment[CLOSED], { component: 'C-1', unit: 'F-1' });
+  assert.deepEqual(containment[CLOSED], { component: 'C-1', parent: 'F-1' });
   await backlog.ok('item', 'set', OPEN, 'Risk', 'Low.');
   assert.deepEqual(await validate(backlog, [OPEN]), { status: 0, records: [], stderr: '' });
 });

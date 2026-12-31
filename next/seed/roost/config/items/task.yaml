@@ -9,21 +9,14 @@ properties: # closed is the closed list
   in_scope: 'status != "superseded"'
   ready: 'status in ["refined"]' # as the run entry of config/flows/task.yaml
 parents: # the containment graph
-  - name: unit
-    types: [feature, story, batch]
+  # A task with no story, feature or batch here is loose: its own work unit, which may sit in an
+  # epic or a theme.
+  - name: parent
+    types: [story, feature, batch, epic, theme]
     min: 0
     max: 1
   - name: component
     types: [component]
-    min: 0
-    max: 1
-  # A task with no parent in `unit` names its epic or its theme itself.
-  - name: epic
-    types: [epic]
-    min: 0
-    max: 1
-  - name: theme
-    types: [theme]
     min: 0
     max: 1
 attributes:

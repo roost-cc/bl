@@ -16,9 +16,8 @@ list:
       justify: left
       truncate: true
       style: 'run.startsWith("waiting") ? "waiting" : ""'
-    # A feature's theme slot; an epic's themes are its features' themes.
-    # A story or a task shows the theme of its own theme slot.
-    - { field: 'parents.?theme.orValue("")', header: Theme, justify: left, truncate: false }
+    # The nearest theme up the item's chain of parents.
+    - { field: 'ancestors.?theme.orValue("")', header: Theme, justify: left, truncate: false }
     - { field: title, header: Title, justify: left, truncate: true }
   footer: >-
     string(size(records)) + " items ("

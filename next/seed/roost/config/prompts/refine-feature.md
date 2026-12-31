@@ -18,7 +18,7 @@ The feature's stories now:
 ## Steps
 
 1. Read the feature file. Do not search for it.
-2. Read what the feature serves. {{#parents.epic}}Its epic: `bl view {{parents.epic}}`. {{/parents.epic}}{{#parents.theme}}Its theme: `bl view {{parents.theme}}`. {{/parents.theme}}Read
+2. Read what the feature serves. {{#ancestors.epic}}Its epic: `bl view {{ancestors.epic}}`. {{/ancestors.epic}}{{#ancestors.theme}}Its theme: `bl view {{ancestors.theme}}`. {{/ancestors.theme}}Read
    the road map, `roadmap.md` at the root of the backlog, if it exists. The road map gives
    the future states the project heads for, and the hazards on the way (gates such as go-live).
    It is direction, not a commitment, and `bl` never gates on it. Prefer the generic solution

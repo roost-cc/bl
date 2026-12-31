@@ -1,7 +1,7 @@
 # Notification texts in German: the keys of config/templates/en.yaml. Set `language: de` to use
 # them.
 triage_waiting: '{{item_id}} hat zurückgestellte Arbeit zu sichten: {{title}}'
-escalation_waiting: '{{item_id}}{{#parents.unit}} (in {{parents.unit}}){{/parents.unit}} braucht dich nach {{box.name}}: {{title}}'
+escalation_waiting: '{{item_id}}{{#work_parent}} (in {{work_parent}}){{/work_parent}} braucht dich nach {{box.name}}: {{title}}'
 tests_failing: '{{item_id}}: Tests schlagen nach den Korrekturrunden noch fehl ({{box.name}})'
 conflict_unresolved: '{{item_id}}: ein Merge-Konflikt braucht dich ({{box.name}})'
 children_stuck: '{{item_id}}: ein Kind-Item braucht dich, bevor die Arbeitseinheit weitergehen kann'

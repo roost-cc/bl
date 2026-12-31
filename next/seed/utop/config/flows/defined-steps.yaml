@@ -240,8 +240,9 @@ defined_steps:
     with: { type: task, entry: supersede, until: superseded, parallel: 8, pick: id }
 
   # A story on its own or in a feature has one `run` entry; this box sends a story in a feature to
-  # deliver_child and a story on its own to deliver. parents is a field of the item's record.
-  in_unit: { use: assert, with: ['has(parents.unit)'] }
+  # deliver_child and a story on its own to deliver. work_parent is a field of the item's record:
+  # its feature or batch, or null for a loose story, also one in an epic or a theme.
+  in_unit: { use: assert, with: ['work_parent != null'] }
 
   # Boxes that only carry a transition.
   close: { use: succeed }
@@ -286,7 +287,7 @@ step_gates:
     - { condition: 'item(unit).status == "merged"', class: expected }
     - { condition: 'attributes.owner == "bl"', class: should_always_be_true }
   # A batch runs only stories that are refined. That a story is in no other work unit needs no
-  # gate: a story's `unit` slot holds one parent (config/items/story.yaml max: 1), and attach
+  # gate: a story's `parent` slot holds one parent (config/items/story.yaml max: 1), and attach
   # refuses a full slot.
   # Refining a child is the operator's work, so a failure asks for it.
   cross_story_pass: [{ condition: 'children("story").all(c, c.status == "refined")', class: needs_operator_action }]

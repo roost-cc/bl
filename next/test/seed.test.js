@@ -903,9 +903,16 @@ const CLAIMS = [
   // A task under S-1, a story of F-1: its work unit is F-1, not its parent.
   {
     name: 'refine-task.md',
-    view: { item_id: 'T-1', type: 'task', parents: { unit: 'S-1' } },
+    view: { item_id: 'T-1', type: 'task', parents: { parent: 'S-1' }, work_parent: 'S-1' },
     has: ['Work unit: F-1. `bl which F-1` prints the path', '`bl list --type task --under F-1 --all`'],
     lacks: ['S-1', 'The task has no work unit'],
+  },
+  // A task in an epic is its own work unit.
+  {
+    name: 'refine-task.md',
+    view: { item_id: 'T-1', type: 'task', unit: 'T-1', parents: { parent: 'E-1' }, work_parent: null },
+    has: ['The task has no work unit.'],
+    lacks: ['Work unit:', '--under'],
   },
   {
     name: 'implement.md',
