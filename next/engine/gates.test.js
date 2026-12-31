@@ -121,7 +121,7 @@ test("the status gate gives the flow's failing entries, then the dependency entr
   );
 });
 
-test('unitDependencies gives the entries of a work unit and of the items below it that leave the unit, each with its unit and whether it is not true', async () => {
+test('unitDependencies gives the entries of a work unit and of the items below it that leave the work unit, each with its work unit and whether it is not true', async () => {
   const ctx = engineBacklog();
   const draft = { status: 'draft', ...IDLE };
   await createItems(ctx, [
@@ -132,7 +132,7 @@ test('unitDependencies gives the entries of a work unit and of the items below i
   await setGraph(ctx, 'containment', { 'S-1': { unit: 'F-1' }, 'S-2': { unit: 'F-2' } });
   await setGraph(ctx, 'dependency', {
     'F-1': { done: [{ 'S-3': 'status == "done"' }] },
-    // A story of another feature (true), an item of the same unit, a self-entry, and a task, which is of no work type.
+    // A story of another feature (true), an item of the same work unit, a self-entry, and a task, which is of no work type.
     'S-1': { done: [{ 'S-2': 'true' }, { 'F-1': 'false' }, { 'S-1': 'false' }, { 'T-1': 'false' }] },
   });
   const graphs = graphValues(ctx);

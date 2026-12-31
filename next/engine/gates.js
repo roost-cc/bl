@@ -160,7 +160,7 @@ export async function failingDependencies(ctx, record, entries) {
  * The dependency entries, under any status, of the work unit `unit` and of
  * each item below it (`descendantsOf`), closed or not, whose named item is not
  * of `unit`: in the order of the items, then of each item's entries
- * (`dependencyEntries`). So a self-entry and an entry inside the unit give no
+ * (`dependencyEntries`). So a self-entry and an entry inside the work unit give no
  * row. An entry whose evaluation throws ends the call.
  * @param {EngineContext} ctx
  * @param {import('../store/graphs.js').GraphValues} graphs

@@ -15,7 +15,7 @@
  *    units that the chain does not hold, by `id_prefix`, then `id_number`.
  * 3. Candidates: the open units in unit order; with `--after <id>`, only the
  *    work units of the items that wait for `<id>` or an item below it
- *    (`waitingUnits`), without `<id>`'s own unit.
+ *    (`waitingUnits`), without `<id>`'s own work unit.
  * 4. The reason of a candidate U: `held: <run state>` when a live process
  *    holds it: its run state is `active`, or it is `gated`,
  *    `gated before` or `waiting` and a process holds its item lock.

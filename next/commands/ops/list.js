@@ -15,7 +15,7 @@
  *    record by steps 2 and 4.
  *
  * `--tree <id>` makes no selection: steps 1 to 7 do not run. It gives what
- * blocks the work unit of `<id>` and what that unit blocks, in work units
+ * blocks the work unit of `<id>` and what that work unit blocks, in work units
  * (`unitTrees`): for an item of no work type, of each work unit under it
  * (`itemsUnder`). `--blocked-by` and `--blocks` keep one of the two trees.
  * The selection options are usage errors with it.
@@ -373,7 +373,7 @@ export const list = {
     '--tree': {
       nargs: '?',
       const: true,
-      help: 'the dependency trees of the selected items; with an id, what blocks its work unit and what that unit blocks',
+      help: 'the dependency trees of the selected items; with an id, what blocks its work unit and what that work unit blocks',
       complete: 'item',
     },
     '--blocked-by': { action: 'store_true', help: 'with --tree <id>: only the work units that block it' },

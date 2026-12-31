@@ -500,7 +500,8 @@ let unitBuilt;
 async function unitBacklog() {
   unitBuilt ??= (async () => {
     const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
-      'config/commands.yaml': 'list: { op: list, help: list the items }\nnext: { op: next, help: the next unit }\n',
+      'config/commands.yaml':
+        'list: { op: list, help: list the items }\nnext: { op: next, help: the next work unit }\n',
     });
     await createItems(ctx, [
       ...[OPEN, OPEN, OPEN, DONE].map((state) => ({ type: 'feature', state })),
@@ -599,7 +600,7 @@ test('bl-next list --tree <id> orders the rows under one row by --sort, then the
   assert.deepEqual(await rows(ctx, ['F-1', '--blocked-by', '--sort', 'has(record.leaf) ? 0 : id_number * -1']), byKey);
 });
 
-test('the rows directly under an open unit in the blocked by tree are the units of its waits for: reason in bl next', async () => {
+test('the rows directly under an open work unit in the blocked by tree are the work units of its waits for: reason in bl next', async () => {
   const ctx = await unitBacklog();
   const run = /** @type {import('../dispatch.js').Run} */ (await dispatch(['next'], { ...ctx, ops: OPS }));
   const [first] = await Array.fromAsync(/** @type {any} */ (run.result));
@@ -634,7 +635,7 @@ test('bl-next list --tree <id> builds no record of an item that it does not show
   await assert.rejects(ids(ctx, []), /attributes\.json/);
 });
 
-test('bl-next list --tree <id> --blocks builds no record of a work unit that a waiting unit also waits for', async () => {
+test('bl-next list --tree <id> --blocks builds no record of a work unit that a waiting work unit also waits for', async () => {
   const ctx = await unitBacklog();
   // S-6 waits for S-5 and for S-4 of F-3. The tree of what S-5 blocks shows S-6, and not F-3.
   await setGraph(ctx, 'dependency', {
