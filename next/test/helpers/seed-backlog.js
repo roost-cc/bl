@@ -8,7 +8,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
@@ -26,6 +26,23 @@ const bin = (/** @type {string} */ name) => fileURLToPath(new URL(`../../bin/${n
 const AGENT_PROGRAMS = Object.freeze(['claude', 'codex']);
 
 /**
+ * The backlog in `<home>/backlog`, with `run`, `env` and `yaml` as `seedBacklog` gives them.
+ * @param {string} home
+ * @param {{ path?: string[], agents?: readonly string[], env?: Record<string, string> }} [opts]
+ *   as `seedBacklog` takes them
+ */
+function backlogAt(home, { path = [], agents = AGENT_PROGRAMS, env: extra = {} } = {}) {
+  const backlogDir = join(home, 'backlog');
+  const PATH = [...path, ...agents.map((name) => fakeAgent(name).dir), pathWithout(...AGENT_PROGRAMS)].join(delimiter);
+  const env = blNextEnv(home, { ...extra, PATH, GIT_CEILING_DIRECTORIES: home });
+  const run = (/** @type {string} */ prog, /** @type {string[]} */ argv = []) =>
+    spawnToFiles(process.execPath, [bin(prog), ...argv], { cwd: backlogDir, env }).closed;
+  /** The text of a file of the backlog, parsed as YAML. */
+  const yaml = (/** @type {string} */ file) => parseYaml(readFileSync(join(backlogDir, file), 'utf8'));
+  return { home, backlogDir, env, run, yaml };
+}
+
+/**
  * A fresh backlog of the seed pattern `pattern`: `bl-init <pattern>` into `<home>/backlog`, then
  * `git init` and one commit. `run(prog, argv)` runs a program of `next/bin/` in the backlog, with
  * `blNextEnv`, the variables `env`, and `PATH`: the directories of `path` first, then a fake
@@ -35,32 +52,41 @@ const AGENT_PROGRAMS = Object.freeze(['claude', 'codex']);
  *   `path`: directories to put first on the `PATH`; `agents`: the fake agents, `claude` and
  *   `codex` by default
  */
-export async function seedBacklog(pattern, { path = [], agents = AGENT_PROGRAMS, env: extra = {} } = {}) {
+export async function seedBacklog(pattern, opts = {}) {
   const home = mkTempDir(`bl-seed-${pattern}-`);
-  const backlogDir = join(home, 'backlog');
-  mkdirSync(backlogDir);
-  initRepo(backlogDir);
-  const PATH = [...path, ...agents.map((name) => fakeAgent(name).dir), pathWithout(...AGENT_PROGRAMS)].join(delimiter);
-  const env = blNextEnv(home, { ...extra, PATH, GIT_CEILING_DIRECTORIES: home });
-  const run = (/** @type {string} */ prog, /** @type {string[]} */ argv = []) =>
-    spawnToFiles(process.execPath, [bin(prog), ...argv], { cwd: backlogDir, env }).closed;
-  const init = await run('bl-init', [pattern, backlogDir]);
+  const seeded = backlogAt(home, opts);
+  mkdirSync(seeded.backlogDir);
+  initRepo(seeded.backlogDir);
+  const init = await seeded.run('bl-init', [pattern, seeded.backlogDir]);
   assert.equal(init.status, 0, init.stderr);
-  git(backlogDir, 'add', '.');
-  git(backlogDir, 'commit', '-q', '-m', `bl-init ${pattern}`);
-  /** The text of a file of the backlog, parsed as YAML. */
-  const yaml = (/** @type {string} */ file) => parseYaml(readFileSync(join(backlogDir, file), 'utf8'));
+  git(seeded.backlogDir, 'add', '.');
+  git(seeded.backlogDir, 'commit', '-q', '-m', `bl-init ${pattern}`);
   return {
-    home,
-    backlogDir,
-    env,
-    run,
-    yaml,
+    ...seeded,
     copied: init.stdout
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line).path),
   };
+}
+
+/**
+ * Each pattern's backlog that `seedCopy` copies, built once in the process.
+ * @type {Map<string, ReturnType<typeof seedBacklog>>}
+ */
+const seeds = new Map();
+
+/**
+ * A copy of its own of the backlog of the seed pattern `pattern`, as `seedBacklog` with no options
+ * gives it. The process builds the seed backlog once, and each call copies its home.
+ * @param {string} pattern
+ */
+export async function seedCopy(pattern) {
+  if (!seeds.has(pattern)) seeds.set(pattern, seedBacklog(pattern));
+  const { home: built, copied } = await /** @type {ReturnType<typeof seedBacklog>} */ (seeds.get(pattern));
+  const home = mkTempDir(`bl-seed-${pattern}-`);
+  cpSync(built, home, { recursive: true, verbatimSymlinks: true });
+  return { ...backlogAt(home), copied };
 }
 
 /** The change that the fake forge opens. */
