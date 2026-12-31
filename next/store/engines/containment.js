@@ -293,8 +293,9 @@ export function workParent(value, id, ctx) {
  * @returns {Record<string, string>}
  */
 export function ancestors(value, id, ctx) {
-  /** @type {Record<string, string>} */
-  const found = {};
+  // A Map, not a plain object: a type named `__proto__` would set the object's prototype.
+  /** @type {Map<string, string>} */
+  const found = new Map();
   const seen = new Set([id]);
   for (let level = [id]; level.length > 0;) {
     level = level.flatMap((item) =>
@@ -306,10 +307,10 @@ export function ancestors(value, id, ctx) {
     );
     for (const item of level) {
       const type = /** @type {string} */ (printedType(ctx, item));
-      if (!Object.hasOwn(found, type)) found[type] = item;
+      if (!found.has(type)) found.set(type, item);
     }
   }
-  return found;
+  return Object.fromEntries(found);
 }
 
 /**

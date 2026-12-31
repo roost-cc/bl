@@ -335,7 +335,7 @@ function hierarchyContext() {
       'color_scheme: mocha',
       'language: en',
       'repos: {}',
-      'id_prefixes: { T: task, S: story, F: feature, E: epic, H: theme, C: component }',
+      'id_prefixes: { T: task, S: story, F: feature, E: epic, H: theme, C: component, P: __proto__ }',
       'work_types: [task, story, feature]',
       '',
     ].join('\n'),
@@ -354,6 +354,7 @@ function hierarchyContext() {
     'config/items/epic.yaml': `dir: epics\n${OPEN_CLOSED_LINES}${slots('{ name: theme, types: [theme], min: 0, max: 1 }')}\n`,
     'config/items/theme.yaml': `dir: themes\n${OPEN_CLOSED_LINES}`,
     'config/items/component.yaml': `dir: components\n${OPEN_CLOSED_LINES}`,
+    'config/items/__proto__.yaml': `dir: protos\n${OPEN_CLOSED_LINES}`,
   };
   return storeContext(
     fixture(Object.fromEntries(Object.entries(files).map(([path, text]) => [`backlog/${path}`, text]))),
@@ -377,6 +378,7 @@ const HIERARCHY = {
   'S-3': { unit: 'S-4' },
   'S-4': { unit: 'S-3' },
   'S-5': { unit: 'X-1' },
+  'S-6': { component: 'P-1' },
 };
 
 test('workParent gives the first parent of a work type in slot order, else null, and null for a type of no work', () => {
@@ -402,4 +404,6 @@ test('ancestors gives the nearest ancestor of each type, the first in slot order
   // A parent of no item type is left out.
   assert.deepEqual(ancestors(HIERARCHY, 'S-5', ctx), {});
   assert.deepEqual(ancestors(HIERARCHY, 'H-1', ctx), {});
+  // A type named __proto__ is an own key, not the prototype of the result.
+  assert.deepEqual(Object.entries(ancestors(HIERARCHY, 'S-6', ctx)), [['__proto__', 'P-1']]);
 });
