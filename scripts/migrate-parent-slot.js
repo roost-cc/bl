@@ -26,15 +26,16 @@
  * `theme`.
  *
  * Exit codes: 0 done (with `--check`: no entry holds an old slot); 1 a case stopped the migration,
- * or (with `--check`) an entry holds an old slot; 2 bad arguments.
+ * `backlog.yaml` or the graph file has a fault, or (with `--check`) an entry holds an old slot;
+ * 2 bad arguments, such as a `<dir>` that holds no `backlog.yaml`.
  */
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { parse as parseYaml } from 'yaml';
+import { MARKER, readYaml } from '../next/config/files.js';
 import { configuredGraph, parseGraph } from '../next/store/graphs.js';
-import { jsonText } from '../next/store/item-json.js';
+import { faultsText, jsonText } from '../next/store/item-json.js';
 
 /** @typedef {import('../next/store/engines/containment.js').Containment} Containment */
 
@@ -172,23 +173,40 @@ export function main(argv, { out, err }) {
     err(`${/** @type {Error} */ (e).message}\n${USAGE}`);
     return 2;
   }
-  if (values.backlog === undefined) {
-    err(USAGE);
+  // An empty value would make `join` read the backlog of the current directory.
+  if (!values.backlog || !existsSync(join(values.backlog, MARKER))) {
+    err(`${values.backlog ? `${values.backlog}: no ${MARKER}\n` : ''}${USAGE}`);
     return 2;
   }
   const dir = values.backlog;
-  /** @type {import('../next/store/graphs.js').ConfiguredGraph[]} */
-  const configured = parseYaml(readFileSync(join(dir, 'backlog.yaml'), 'utf8'))?.graphs ?? [];
-  const entry = configured.find((graph) => graph.engine === 'containment');
+  const config = join(dir, MARKER);
+  const read = readYaml(config);
+  if ('faults' in read) {
+    err(faultsText(config, read.faults));
+    return 1;
+  }
+  const configured = read.value.graphs ?? [];
+  if (!Array.isArray(configured)) {
+    err(`${config}: graphs is not a list`);
+    return 1;
+  }
+  /** @type {import('../next/store/graphs.js').ConfiguredGraph | undefined} */
+  const entry = configured.find((graph) => graph?.engine === 'containment');
   if (entry === undefined) {
-    err(`${join(dir, 'backlog.yaml')}: no graph has the engine containment`);
+    err(`${config}: no graph has the engine containment`);
     return 1;
   }
   const graph = configuredGraph(entry);
   const path = join(dir, graph.path);
   const text = existsSync(path) ? readFileSync(path, 'utf8') : null;
   /** @type {Containment} */
-  const value = parseGraph(graph, text);
+  let value;
+  try {
+    value = parseGraph(graph, text);
+  } catch (e) {
+    err(/** @type {Error} */ (e).message);
+    return 1;
+  }
 
   if (values.check) {
     const left = leftovers(value);
@@ -205,7 +223,8 @@ export function main(argv, { out, err }) {
   }
   for (const { child, slot, parent } of migrated.dropped) out(`dropped: ${child} ${slot} ${parent}`);
   const after = jsonText(graph.module.canonical(migrated.value));
-  if (after !== text) writeFileSync(path, after);
+  // With no file, the graph is empty and so is its migration: there is nothing to write.
+  if (text !== null && after !== text) writeFileSync(path, after);
   out(
     `${graph.path}: moved ${migrated.moved} entries, gave ${migrated.themed} epics a theme, dropped ${migrated.dropped.length} edges`,
   );

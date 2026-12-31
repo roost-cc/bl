@@ -5,7 +5,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { leftovers, main, migrate } from '../../scripts/migrate-parent-slot.js';
@@ -148,10 +148,42 @@ test('main writes nothing when a case stops the migration', () => {
   assert.equal(readFileSync(file, 'utf8'), before);
 });
 
-test('main without --backlog prints its usage and exits 2', () => {
-  const { status, err } = run('--check');
-  assert.equal(status, 2);
-  assert.match(err.join('\n'), /usage: .*--backlog <dir>/);
+test('main prints its usage and exits 2 without --backlog, with an unknown option, or with a --backlog that holds no backlog.yaml', () => {
+  for (const argv of [
+    ['--check'],
+    ['--bogus'],
+    ['--backlog', ''],
+    ['--backlog', join(mkTempDir('bl-migrate-none-'), 'x')],
+  ]) {
+    const { status, err } = run(...argv);
+    assert.equal(status, 2, argv.join(' '));
+    assert.match(err.join('\n'), /usage: .*--backlog <dir>/);
+  }
+});
+
+test('main names the file and exits 1 when backlog.yaml or the graph file has a fault, and writes nothing', () => {
+  for (const [yaml, graph, fault] of [
+    ['graphs: [', {}, /backlog\.yaml: yaml/],
+    ['graphs: 5', {}, /backlog\.yaml: graphs is not a list/],
+    ['graphs: []', {}, /backlog\.yaml: no graph has the engine containment/],
+    [null, { 'S-1': { unit: 5 } }, /tree\.json/],
+  ]) {
+    const { dir, file } = backlogWith(graph);
+    if (yaml !== null) writeFileSync(join(dir, 'backlog.yaml'), yaml);
+    const before = readFileSync(file, 'utf8');
+    const { status, err } = run('--backlog', dir);
+    assert.equal(status, 1, String(fault));
+    assert.match(err.join('\n'), fault);
+    assert.equal(readFileSync(file, 'utf8'), before);
+  }
+});
+
+test('main writes no graph file into a backlog that has none', () => {
+  const { dir, file } = backlogWith({});
+  rmSync(join(dir, 'graphs'), { recursive: true });
+  const { status, err } = run('--backlog', dir);
+  assert.equal(status, 0, err.join('\n'));
+  assert.equal(existsSync(file), false);
 });
 
 test('on a seed backlog, the migrated old graph passes bl-validate', async () => {
