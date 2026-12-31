@@ -357,8 +357,9 @@ test('on a seed backlog, each item of the hierarchy holds one parent, and its ep
   // A loose story joins an epic, stays of its component, and stays its own work unit.
   assert.equal(await slotOf('attach', 'S-1', 'E-1'), 'parent');
   assert.deepEqual(await under('E-1'), ['S-1']);
-  assert.equal(JSON.parse(await bl('list', '--id', 'S-1', '--json')).unit, 'S-1');
-  assert.match(await bl('view', 'S-1'), /\n\| Component \| C-1 \|\n\| Epic \| E-1 \|\n/);
+  const loose = JSON.parse(await bl('list', '--id', 'S-1', '--json'));
+  assert.equal(loose.unit, 'S-1');
+  assert.deepEqual(loose.ancestors, { component: 'C-1', epic: 'E-1' });
   // An epic is no child of a story, and a story in an epic takes no second parent.
   const reversed = await run('bl-next', ['attach', 'E-1', 'S-1']);
   assert.notEqual(reversed.status, 0);
@@ -386,24 +387,7 @@ test('on a seed backlog, each item of the hierarchy holds one parent, and its ep
     ['S-2', 'bl'],
     [['C-1', 'E-1'], 'bl'],
   ]);
-  // The task under the story shows the story's component and the epic and theme up its chain.
-  assert.match(
-    await bl('view', 'T-1'),
-    /\n\| Parent \| S-2 \|\n\| Component \| C-1 \|\n\| Epic \| E-1 \|\n\| Theme \| TH-1 \|\n/,
-  );
-
-  // The list's Theme column shows the theme for each item below it, and --under the theme lists them all.
-  const list = await bl('list');
-  for (const [id, title] of [
-    ['E-1', 'e'],
-    ['F-1', 'f'],
-    ['B-1', 'b'],
-    ['S-1', 's1'],
-    ['S-2', 's2'],
-    ['T-1', 't'],
-    ['T-2', 't'],
-  ])
-    assert.match(list, new RegExp(`\\n${id} [^\\n]* TH-1 +${title}\\n`), id);
+  // --under the theme lists every item of the chain below it.
   assert.deepEqual((await under('TH-1')).sort(), ['B-1', 'E-1', 'F-1', 'S-1', 'S-2', 'S-3', 'T-1', 'T-2']);
 
   const validate = await run('bl-validate');

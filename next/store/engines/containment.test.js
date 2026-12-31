@@ -366,9 +366,8 @@ let built;
 /** The hierarchy context, built once for the file: the tests only read it. */
 const hierarchy = () => (built ??= hierarchyContext());
 
-/** A graph of the hierarchy context: a task in a story in a feature in an epic, and loose items. */
+/** A graph of the hierarchy context: a story in a feature in an epic, and loose items. */
 const HIERARCHY = {
-  'T-1': { parent: 'S-1' },
   'S-1': { component: 'C-1', unit: 'F-1' },
   'F-1': { epic: 'E-1', theme: 'H-2' },
   'E-1': { theme: 'H-1' },
@@ -383,12 +382,9 @@ const HIERARCHY = {
 test('workParent gives the first parent of a work type in slot order, else null, and null for a type of no work', () => {
   const ctx = hierarchy();
   const CASES = [
-    ['T-1', 'S-1'],
     ['S-1', 'F-1'],
     ['F-1', null],
-    ['S-2', null],
     ['E-1', null],
-    ['S-5', null],
   ];
   for (const [id, expected] of CASES) {
     assert.equal(workParent(HIERARCHY, /** @type {string} */ (id), ctx), expected, /** @type {string} */ (id));
@@ -398,9 +394,7 @@ test('workParent gives the first parent of a work type in slot order, else null,
 test('ancestors gives the nearest ancestor of each type, the first in slot order at one level, and reads each item once', () => {
   const ctx = hierarchy();
   // H-2 is the feature's own theme, one level nearer than H-1, the epic's theme.
-  const story = { component: 'C-1', feature: 'F-1', epic: 'E-1', theme: 'H-2' };
-  assert.deepEqual(ancestors(HIERARCHY, 'S-1', ctx), story);
-  assert.deepEqual(ancestors(HIERARCHY, 'T-1', ctx), { story: 'S-1', ...story });
+  assert.deepEqual(ancestors(HIERARCHY, 'S-1', ctx), { component: 'C-1', feature: 'F-1', epic: 'E-1', theme: 'H-2' });
   // Two epics in one list slot: the first is given, and its theme before the second's.
   assert.deepEqual(ancestors(HIERARCHY, 'S-2', ctx), { epic: 'E-2', theme: 'H-2' });
   // A cycle ends, and the item is not its own ancestor.

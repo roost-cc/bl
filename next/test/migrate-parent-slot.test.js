@@ -149,13 +149,8 @@ test('main writes nothing when a case stops the migration', () => {
   assert.equal(readFileSync(file, 'utf8'), before);
 });
 
-test('main prints its usage and exits 2 without --backlog, with an unknown option, or with a --backlog that holds no backlog.yaml', () => {
-  for (const argv of [
-    ['--check'],
-    ['--bogus'],
-    ['--backlog', ''],
-    ['--backlog', join(mkTempDir('bl-migrate-none-'), 'x')],
-  ]) {
+test('main prints its usage and exits 2 with an empty --backlog, with an unknown option, or with a --backlog that holds no backlog.yaml', () => {
+  for (const argv of [['--bogus'], ['--backlog', ''], ['--backlog', join(mkTempDir('bl-migrate-none-'), 'x')]]) {
     const { status, err } = run(...argv);
     assert.equal(status, 2, argv.join(' '));
     assert.match(err.join('\n'), /usage: .*--backlog <dir>/);
