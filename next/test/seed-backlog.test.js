@@ -367,6 +367,7 @@ test('on a seed backlog, bl-next tree <id> prints what blocks a work unit throug
       .map((record) => record.item_id);
   assert.deepEqual(await starts('E-1'), ['F-1', 'F-1', 'S-3', 'S-3']);
   assert.deepEqual(await starts('E-1', '--all'), ['F-1', 'F-1', 'F-2', 'F-2', 'S-3', 'S-3']);
+  assert.deepEqual(await starts('E-1', '--sort', 'id_number * -1'), ['S-3', 'S-3', 'F-1', 'F-1']);
   // `--id` keeps the story-level forest.
   const forest = (await bl('tree', '--id', 'S-1')).split('\n');
   assert.match(forest[1], /^S-1 /);

@@ -475,10 +475,14 @@ test('list_tree_rejects_cycle_without_root: a cycle in a graph file changed by h
  * S-10; F-4 is done; the other stories are loose. F-1 waits for F-2 by two entries and for the loose
  * S-5, and F-2 waits for S-5: a chain, with S-5 under two rows. S-6 only shares the prerequisite S-5.
  * S-1 waits for S-2 inside F-1. F-1's entry on S-7 is true, and its entry on F-4 names a closed
- * unit: neither holds. F-3 and S-9 wait for each other.
+ * unit: neither holds. F-3 and S-9 wait for each other. S-1 names S-3 under two statuses, which
+ * gives the pair once.
  */
 const UNIT_DEPENDENCIES = {
-  'S-1': { done: [{ 'S-2': 'status == "done"' }, { 'S-3': 'status == "done"' }, { 'S-5': 'status == "done"' }] },
+  'S-1': {
+    in_progress: [{ 'S-3': 'status == "done"' }],
+    done: [{ 'S-2': 'status == "done"' }, { 'S-3': 'status == "done"' }, { 'S-5': 'status == "done"' }],
+  },
   'S-2': { done: [{ 'S-3': 'status == "done"' }] },
   'S-3': { done: [{ 'S-5': 'status == "done"' }] },
   'S-6': { done: [{ 'S-5': 'status == "done"' }] },
