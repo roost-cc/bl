@@ -1,10 +1,11 @@
 # bl
 
-`bl` is a file-based backlog CLI. Themes, epics, features, components and stories are markdown
-files with YAML frontmatter in one shared git repository, the **backlog**, kept beside the code
-repositories it plans work for. `bl` creates and indexes them, checks them, and drives agent
-sessions (Claude Code, Codex, Gemini, and `local`: Claude Code against a local model server) that
-refine, implement, review and merge the work, each in its own git worktree.
+`bl` is a file-based backlog CLI. Themes, epics, features, components, stories and tasks are
+items in one shared git repository, the **backlog**, kept beside the code repositories it plans
+work for. Each item is a directory that holds an `index.md`, its Markdown document, and an
+`attributes.json`. `bl` creates the items, checks them, and drives agent sessions (Claude Code,
+Codex, and `local`: Claude Code against a local model server) that refine, implement, review and
+merge the work, each in its own git worktree.
 
 ## Install
 
@@ -259,127 +260,121 @@ A workspace is one directory holding the backlog and the code repositories:
 
 ```
 acme/
-  backlog/          the backlog repo: backlog.json, stories/, components/, features/, themes/ …
-  acme-web/         a code repo, registered in backlog.json "repos"
-  worktrees/        where bl puts each unit's worktrees (backlog.json "worktrees")
+  backlog/          the backlog repo: backlog.yaml, config/, stories/, components/, features/ …
+  acme-web/         a code repo, registered under `repos` in backlog.yaml
+  worktrees/        where bl puts each unit's worktrees (the key `worktrees` in backlog.yaml)
 ```
 
 `bl` finds the backlog by walking up from the current directory. In that directory and then in
-each directory above it, bl looks for a subdirectory whose `backlog.json` has a `repos` key, and
-the nearest one wins. Two at the same level are an error. Set `BL_BACKLOG_DIR` to the backlog
-directory to use it from anywhere else, or to choose between two. Set `BL_CEILING_DIRECTORIES`,
-as git's `GIT_CEILING_DIRECTORIES`, to directories the walk must not move up into: absolute paths
-separated by `:`. bl passes the same directories to every git it starts, in
-`GIT_CEILING_DIRECTORIES`. bl's test suite sets it to its own temp directory.
+each directory above it, bl looks for a subdirectory whose `backlog.yaml` has a `repos` key, and
+the nearest one wins. Two at the same level are an error. At a level with none, a subdirectory
+whose `backlog.yaml` does not parse wins, so that bl reports the file's faults. Set
+`BL_BACKLOG_DIR` to the backlog directory to use it from anywhere else, or to choose between two.
+Set `BL_CEILING_DIRECTORIES`, as git's `GIT_CEILING_DIRECTORIES`, to directories the walk must not
+move up into: absolute paths separated by `:`. bl passes the same directories to every git it
+starts, in `GIT_CEILING_DIRECTORIES`. bl's test suite sets it to its own temp directory.
 
-## `backlog.json`
+## The configuration
 
-The backlog's configuration. A minimal one:
+`bl-init` copies a seed's files into the backlog, and the shop changes them from there on. bl
+adds no defaults, so every key that bl reads is written in these files. The head comment of each
+seed file says what its keys do. `bl-validate` checks the files. The seed `roost` gives:
 
-```json
-{
-  "title": "Acme Backlog",
-  "worktrees": "../worktrees",
-  "agent": [{ "agent": "claude" }],
-  "review_agent": [{ "agent": "codex" }],
-  "effort": { "refine": "high", "review": "high", "default": "high" },
-  "repos": {
-    "acme-web": { "path": "../acme-web", "deployable": true, "update_tests": [] }
-  }
-}
-```
+- `backlog.yaml`: the shop's top-level configuration: the id prefixes, the graphs, the worktree
+  root, the code repos under `repos`, and the stages (commands) that bl runs.
+- `config/agents.yaml`: the agent profiles. Each name maps to an adapter (`claude`, `codex`,
+  `local`) and, optionally, a model, arguments and environment.
+- `config/alerts.yaml`: which channels each alert kind and notify topic goes to.
+- `config/color-schemes/`: the styles that the views name, one file per scheme.
+- `config/commands.yaml`: every `bl <name>`. bl has no built-in commands: each line runs an
+  operation in bl's code or an entry of the item's flow.
+- `config/flows/`: the flows: the statuses of each item type, the boxes and the entries.
+- `config/items/`: the item definitions, one file per type: its directory, statuses, sections,
+  attributes and parents.
+- `config/partials/`: the Mustache partials that the prompts and views include.
+- `config/permissions.yaml`: the tools that every agent session may and may not use.
+- `config/prompts/`: the prompt of each agent session.
+- `config/schemas/`: the JSON Schema of each agent session's result file.
+- `config/templates/`: the notification texts, one file per language.
+- `config/views.yaml`: how each command prints its records.
 
-- `title` names the backlog in the `index.md` that `bl sync` writes (default `Backlog`).
-- `repos` registers each code repo, with its path relative to the backlog.
-- `agent` and `review_agent` are the agent configurations, in order of preference, for
-  implementing and for reviewing.
-- `local` (optional) is the local server, today llama-server, that the `local` agent runs
-  Claude Code against: `{ "url", "token" }`, two non-empty strings, no defaults. bl needs it
-  only when a configuration names `local`. bl reads it from the top level only; a repo's
-  `overrides` may not set it.
-- `effort` is the effort level (`low`, `medium`, `high`, `xhigh` or `max`) of refine sessions,
-  of review sessions, and of a story that sets no `effort:` of its own.
-- `plugins`, `language_dispatch` and `forge` wire in formatters, linters, test commands and the
-  forge (GitHub through `gh`, for example).
-- `session_stack` (optional) points at your own guidance for a per-session stack of services,
-  if your tests need one.
-
-`bl agents` prints the full reference.
+The operator's `config.yaml`, in `$XDG_CONFIG_HOME/bl` or else in `~/.config/bl`, is layered over
+`backlog.yaml`: a key there wins over the shop's. The same directory may hold the operator's
+`agents.yaml`, `alerts.yaml`, `permissions.yaml`, `views.yaml`, `color-schemes/` and
+`templates/`, each layered over the shop's file of that name.
 
 ### Tab titles
 
-Every `bl` command names the terminal tab, from start to exit: the tmux window under tmux, the
-terminal's window title elsewhere. The title is rendered from the fields each code path sets
-(`feature`, `story`, `status`, and `next`, the step that the operator does next), with the
-format in `BL_TAB_TITLE`:
+A command names the terminal tab while it runs when its line in `config/commands.yaml` has a
+`title:`. Under tmux the title is the window's name. Elsewhere, when stderr is a terminal, bl
+sets the terminal's window title (OSC 2). A command whose line has no `title:` leaves the tab as
+it is.
 
-```sh
-export BL_TAB_TITLE='{{feature}} : {{story}} : {{status}} {{next}}'   # the default
-export BL_TAB_TITLE='{{story}} {{status}}'                            # shorter, no next step
-export BL_TAB_TITLE=''                                                # titles off
-```
+The `title:` is a format. `{{status}}` is the command's name and then how it ended, and each other
+`{{name}}` is an argument of the command. An item id shows in the form the backlog writes, so
+`bl run s34` shows `run S-34`. A field that is not set renders as nothing, and the title is
+trimmed. The seed gives `{{status}} {{id}}` to the flow entries (`refine`, `run`, `merge` and the
+others), to `resume` and to `watch`.
 
-A field that is not set renders as nothing, and the title is trimmed: `: S-210 : implement`
-for a story with no feature, `F-123 :  : refine` for a feature.
-
-Before it does anything else, `bl` sets a start title: the status is the command (`merge`,
-`list` also for `bl ls`), with its subcommand for `task`, `inbox` and `block`
-(`inbox done`), or `help` for `bl`, `bl help` and any `--help`. The feature and
-story fields are the unit ids the arguments name (`bl run s34` shows `: S-34 : run`), and
-several ids of one kind show as `2 features` or `3 stories`. A command that knows more, such as
-`bl run` or `bl refine`, then sets its own status. `bl merge` shows its steps: `integrate`,
-`test gate`, `pull` (each repo's main), `check` (the repo's `check` plugins),
-`pre-push gate + push` (git runs the pre-push gate inside `git push`), `install` (the main
-checkout's dependencies), `cleanup`, `sync` and `tag`. A fast command such as `bl list` ends at
-once with `ended`.
-
-When `bl` exits, the last title stays on the tab until the next `bl` in that window or you
-replace it. A command that reaches an end state shows it with the next step, for example
-`F-56 :  : clean → bl merge` or `F-56 :  : escalated → fix, --resume`. The end state stays even
-when `bl` then exits non-zero, for example after an escalation. Any other exit sets the status
-from the exit code: `ended` for 0, `interrupted` for Ctrl-C or SIGTERM, `failed (exit N)`
-otherwise. Under tmux, `bl` leaves the window's automatic rename off;
-`tmux set -w automatic-rename on` gives tmux's own name back.
+When `bl` exits, the last title stays on the tab until the next command with a title in that
+window, or until you replace it. A command that reaches an end state shows it, with the step
+that you do next. Any other exit sets the status from the exit code: `ended` for 0,
+`interrupted` for Ctrl-C or SIGTERM, `failed (exit N)` otherwise. Under tmux, `bl` leaves the
+window's automatic rename off; `tmux set -w automatic-rename on` gives tmux's own name back.
 
 A title is plain text: `bl` removes control characters from it, and under tmux it doubles each
 `#`, so tmux shows `#{…}` and `#(…)` as typed. If tmux does not answer, `bl` waits for it for
 1 s in all, and then sets no more titles in that process.
 
 Two `bl` processes in one tmux window (split panes) write the same title, and the last write
-wins. So a short `bl list` beside a long `bl merge` leaves `ended` on the tab until the merge's
-next step sets its status.
+wins.
 
-`bl` sets `BL_TAB_TITLE=''` for every agent session, for the child processes that
-`bl review` starts in parallel for several targets, and for every `bl` it starts for data:
-the `bl sync` of a merge, the `bl new` of `bl side`, and the view of `bl top`. The shell
-completions run `bl inbox --json` with it too. So only the `bl` you started renames the tab.
+An empty `BL_TAB_TITLE` turns titles off; any other value changes nothing. `bl` sets
+`BL_TAB_TITLE=''` for every agent session, so a `bl` that an agent runs does not rename the tab.
+A `{{#bl}}` line of a prompt or a view, and a `bl-child` process that runs a child item's flow,
+set no title either. Shell completion runs `bl-complete`, which sets no title. So only the `bl`
+that you started renames the tab.
 
 ## Quickstart
 
 ```sh
 mkdir -p ~/acme/backlog && cd ~/acme/backlog
 git init -b main
-echo '{ "title": "Acme Backlog" }' > backlog.json
-bl init                                   # agent settings, allowed-tools.json, flow.json,
-                                          # roadmap.md, priority.yaml
-# register the code repo in backlog.json:
-#   "repos": { "acme-web": { "path": "../acme-web", "deployable": true, "update_tests": [] } }
+bl-init roost
+# In backlog.yaml, replace `repos: {}` with the code repo's entry:
+#   repos:
+#     acme-web:
+#       path: ../acme-web
+#       deployable: true
+#       public: false
+#       plugin_registry:
+#         stages:
+#           repo.pre-checkout: none
+#           repo.post-checkout: none
+#           repo.pre-agent: none
+#           repo.test:
+#             test:
+#               unit: npm test
+#               merge: npm test
+#           repo.regenerate: none
+#           repo.cleanup: none
+#           repo.format: none
+#           repo.lint: none
+bl-validate
 git add -A && git commit -m "chore: new backlog"
 
-bl new --theme web --title "Web app" --brief acme-web/README.md
-bl new --component --repo acme-web --title "Web app" --home
-bl new C00 --title "Sign-in page" --points 3
+bl new component --title "Web app"
+bl new story --title "Sign-in page" --points 3 --repos '[acme-web]'
 bl list
-bl sync
-bl validate
+bl next
 ```
 
-From there: `bl refine S-1` makes a story ready, `bl run S-1` implements it on its own branch
-and opens a pull request, and `bl merge S-1` merges it. Features group stories that ship
-together (`bl new --feature`, `bl approve`, `bl run F-1`). `priority.yaml` is your one ranked
-list of features and loose stories: `bl rank F-1 --top` stages an edit, `bl rank --commit`
-commits the staged edits, `bl next`
-prints the most important unit whose dependencies are met, and nothing automated ever writes it.
+From there, each command does what the `help:` of its line in `config/commands.yaml` says.
+`bl refine S-1` writes or improves the story's spec with an agent. `bl run S-1` takes it down its
+whole path: implement on its own branch, review, and merge. A feature groups stories that ship
+together: `bl new feature` creates one, `bl approve F-1` approves it once it is refined, and
+`bl run F-1` runs it. `bl rank F-1 --top` moves a work unit in the ranking, and `bl next` names
+the item to work on next.
 
 ## Caveat: `gh auth git-credential`
 
