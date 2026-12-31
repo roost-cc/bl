@@ -213,6 +213,18 @@ const blNext =
   };
 
 /**
+ * The records of `bl-next <argv> --json`, one JSON object per line of stdout.
+ * @param {(...argv: string[]) => Promise<string>} bl  a function of `blNext`
+ * @param {string[]} argv
+ * @returns {Promise<Record<string, any>[]>}
+ */
+const jsonRecords = async (bl, ...argv) =>
+  (await bl(...argv, '--json'))
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+
+/**
  * Creates one task with `bl`, in the given order, for each pair of parents and an owner of
  * `tasks`. The parents are one id or a list of ids. Each task's body is a step after the merge,
  * written to `<home>/task.md`.
@@ -293,12 +305,7 @@ test('beforeRetired takes out retired: true however the YAML spells it, keeps th
 test('on a seed backlog, --under a component lists the work units that hold its stories, and --under a work unit lists only what is below it', async () => {
   const { run, home, backlogDir } = await seedBacklog('roost');
   const bl = blNext(run);
-  /** The records of `bl-next <argv> --json`. */
-  const records = async (/** @type {string[]} */ ...argv) =>
-    (await bl(...argv, '--json'))
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
+  const records = (/** @type {string[]} */ ...argv) => jsonRecords(bl, ...argv);
   /** The ids that `bl-next list --under <id>` gives, in its order. */
   const under = async (/** @type {string} */ id) => (await records('list', '--under', id)).map((r) => r.item_id);
 
@@ -359,12 +366,7 @@ test('on a seed backlog, bl-next tree <id> prints what blocks a work unit throug
   assert.match(second, /^F-1 /);
   /** The ids of the rows of X, at depth 0, of `bl-next tree <argv> --json`. */
   const starts = async (/** @type {string[]} */ ...argv) =>
-    (await bl('tree', ...argv, '--json'))
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
-      .filter((record) => record.depth === 0)
-      .map((record) => record.item_id);
+    (await jsonRecords(bl, 'tree', ...argv)).filter((record) => record.depth === 0).map((record) => record.item_id);
   assert.deepEqual(await starts('E-1'), ['F-1', 'F-1', 'S-3', 'S-3']);
   assert.deepEqual(await starts('E-1', '--all'), ['F-1', 'F-1', 'F-2', 'F-2', 'S-3', 'S-3']);
   assert.deepEqual(await starts('E-1', '--sort', 'id_number * -1'), ['S-3', 'S-3', 'F-1', 'F-1']);
@@ -379,10 +381,7 @@ test('on a seed backlog, each item of the hierarchy holds one parent, and its ep
   const bl = blNext(run);
   /** The ids that `bl-next list --under <id>` gives, in its order. */
   const under = async (/** @type {string} */ id) =>
-    (await bl('list', '--under', id, '--json'))
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line).item_id);
+    (await jsonRecords(bl, 'list', '--under', id)).map((record) => record.item_id);
   /** The slot that `bl-next <attach|detach> <child> <parent>` names. */
   const slotOf = async (/** @type {string[]} */ ...argv) => JSON.parse(await bl(...argv, '--json')).slot;
 
