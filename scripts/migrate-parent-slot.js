@@ -26,8 +26,8 @@
  *   replacement of the whole file, which fails and keeps the file when another writer changed it
  *   after the script read it. A graph file that leaves the backlog through a link is an error.
  *
- * `--check` writes nothing. It prints one line for each entry that still holds `unit`, `epic` or
- * `theme`.
+ * `--check` writes nothing to the backlog and takes no lock. It prints one line for each entry
+ * that still holds `unit`, `epic` or `theme`.
  *
  * Exit codes: 0 done (with `--check`: no entry holds an old slot); 1 a case stopped the migration,
  * the configuration or the graph file has a fault or cannot be read, another writer changed the
@@ -204,11 +204,12 @@ export async function main(argv, { out, err }, { operator = operatorDir() } = {}
     err(`${join(dir, MARKER)}: no graph has the engine containment`);
     return 1;
   }
-  // Under the backlog lock, which every bl store write takes: no bl writer changes the graph file
-  // between the read and the write.
-  return await withLock(dir, () =>
-    migrateFile(/** @type {typeof ctx} */ (ctx), /** @type {Graph} */ (graph), values.check === true, { out, err }),
-  );
+  const check = values.check === true;
+  const run = () => migrateFile(/** @type {typeof ctx} */ (ctx), /** @type {Graph} */ (graph), check, { out, err });
+  // `--check` only reads, so it takes no lock and writes nothing, also to a read-only backlog. The
+  // migration runs under the backlog lock, which every bl store write takes: no bl writer changes
+  // the graph file between the read and the write.
+  return check ? run() : await withLock(dir, run);
 }
 
 /**

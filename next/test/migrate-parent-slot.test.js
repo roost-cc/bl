@@ -5,7 +5,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
@@ -157,9 +157,12 @@ async function runArgv(argv, operator) {
 
 test('main migrates the file in the canonical form, then changes nothing, and --check tells the two apart', async () => {
   const b = await backlogWith(OLD);
+  // --check only reads: it takes no lock, so it makes no .bl directory in the backlog.
+  rmSync(join(b.dir, '.bl'), { recursive: true, force: true });
   const check = await run(b, '--check');
   assert.equal(check.status, 1);
   assert.ok(check.out.includes('F-1: epic, theme'), check.out.join('\n'));
+  assert.equal(existsSync(join(b.dir, '.bl')), false);
 
   const first = await run(b);
   assert.equal(first.status, 0, first.err.join('\n'));
