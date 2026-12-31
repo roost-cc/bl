@@ -34,7 +34,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { MARKER, readYaml } from '../next/config/files.js';
-import { configuredGraph, parseGraph } from '../next/store/graphs.js';
+import { names } from '../next/store/engines/containment.js';
+import { configuredGraph, descendantsIn, parseGraph } from '../next/store/graphs.js';
 import { faultsText, jsonText } from '../next/store/item-json.js';
 
 /** @typedef {import('../next/store/engines/containment.js').Containment} Containment */
@@ -48,13 +49,19 @@ const PARENT = 'parent';
 const USAGE = 'usage: migrate-parent-slot.js --backlog <dir> [--check]';
 
 /**
+ * The old slots that an entry holds, from the lowest level to the highest.
+ * @param {Containment[string]} slots  the entry's slots
+ */
+const oldSlots = (slots) => OLD_SLOTS.filter((slot) => Object.hasOwn(slots, slot));
+
+/**
  * Each child that holds an old slot, with the names of those slots.
  * @param {Containment} value
  * @returns {Array<{ child: string, slots: string[] }>}
  */
 export const leftovers = (value) =>
   Object.entries(value).flatMap(([child, slots]) => {
-    const old = OLD_SLOTS.filter((slot) => Object.hasOwn(slots, slot));
+    const old = oldSlots(slots);
     return old.length === 0 ? [] : [{ child, slots: old }];
   });
 
@@ -83,7 +90,7 @@ export function migrate(value) {
   let moved = 0;
 
   for (const [child, slots] of Object.entries(value)) {
-    const old = OLD_SLOTS.filter((slot) => Object.hasOwn(slots, slot));
+    const old = oldSlots(slots);
     if (old.length === 0) continue;
     const lists = old.filter((slot) => typeof slots[slot] !== 'string');
     for (const slot of lists) cases.push(`${child}: the old slot ${slot} holds a list`);
@@ -104,7 +111,7 @@ export function migrate(value) {
 
   let themed = 0;
   for (const [epic, themes] of themesOf) {
-    const held = Object.hasOwn(result, epic) ? Object.values(result[epic]).flat() : [];
+    const held = names(result, epic).slice(1);
     const named = [...themes].map(([theme, child]) => `${theme} (${child})`).join(', ');
     if (themes.size > 1) cases.push(`${epic}: its children name two themes: ${named}`);
     else if (themes.size === 0) {
@@ -132,29 +139,14 @@ export function migrate(value) {
  * @returns {Edge[]}
  */
 function droppedEdges(before, after) {
-  /** @param {string} id */
-  const parentsOf = (id) => (Object.hasOwn(after, id) ? Object.values(after[id]).flat() : []);
-  /** @param {string} id */
-  const ancestorsOf = (id) => {
-    const seen = new Set();
-    const queue = parentsOf(id);
-    while (queue.length > 0) {
-      const next = /** @type {string} */ (queue.shift());
-      if (seen.has(next)) continue;
-      seen.add(next);
-      queue.push(...parentsOf(next));
-    }
-    return seen;
-  };
-  return Object.entries(before).flatMap(([child, slots]) => {
-    const kept = ancestorsOf(child);
-    return Object.entries(slots).flatMap(([slot, parents]) =>
+  return Object.entries(before).flatMap(([child, slots]) =>
+    Object.entries(slots).flatMap(([slot, parents]) =>
       [parents]
         .flat()
-        .filter((parent) => !kept.has(parent))
+        .filter((parent) => !descendantsIn(after, parent).includes(child))
         .map((parent) => ({ child, slot, parent })),
-    );
-  });
+    ),
+  );
 }
 
 /**
