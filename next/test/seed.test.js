@@ -18,6 +18,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { addOpArgs, regexArg } from '../commands/args.js';
 import { Parser } from '../commands/parser.js';
 import { newItem } from '../commands/ops/new.js';
+import { bindCel } from '../config/cel.js';
 import { render } from '../config/template.js';
 import { RULES, runHook } from '../hooks/bash-guard.js';
 import { shellWord } from '../lib/shell-word.js';
@@ -745,6 +746,43 @@ test("the seed's commands.yaml titles each entry line, resume and watch with {{s
   assert.equal(text.split('{{status}} {{id}}').length, 2, 'the file writes the title once');
 });
 
+// A story in an epic has a parent but no work parent: each seed decision that tells a story in a
+// unit from a loose story treats it as loose, as a story in a feature is not.
+test("the seed's decisions about a work unit tell a story in an epic from a story in a feature", () => {
+  const inUnit = (/** @type {string} */ text) => parseYaml(text).defined_steps.in_unit.with[0];
+  const inUnits = [inUnit(SEED_FILES['flows/defined-steps.yaml']), inUnit(utopText('config/flows/defined-steps.yaml'))];
+  const childCheck = parseYaml(SEED_FILES['flows/story.yaml']).flows.story.steps.child_check.with[0];
+  const inbox = parseYaml(SEED_FILES['commands.yaml']).inbox.args[1];
+  const handlers = Object.fromEntries(
+    ['item', 'children', 'signed', 'has_capacity', 'has_terminal', 'worktree_clean', 'worktree_unchanged']
+      .concat(['conflict_free', 'item_valid', 'graph_valid', 'predicate'])
+      .map((name) => [name, () => true]),
+  );
+  const cel = bindCel(seedBacklog().config.celInputs, handlers);
+  const story = { item_id: 'S-1', type: 'story', run: 'idle', status: 'in_review', closed: false, attributes: {} };
+  const inEpic = { ...story, unit: 'S-1', parents: { parent: 'E-1' }, ancestors: { epic: 'E-1' }, work_parent: null };
+  const inFeature = {
+    ...story,
+    unit: 'F-1',
+    parents: { parent: 'F-1' },
+    ancestors: { feature: 'F-1' },
+    work_parent: 'F-1',
+  };
+  for (const expr of [...inUnits, childCheck]) {
+    assert.deepEqual([cel.evaluate(expr, inEpic), cel.evaluate(expr, inFeature)], [false, true], expr);
+  }
+  // The inbox lists a loose story in review, and leaves a story of a unit to its unit.
+  assert.deepEqual([cel.evaluate(inbox, inEpic), cel.evaluate(inbox, inFeature)], [true, false]);
+});
+
+test("each seed language's escalation_waiting names the work unit of an item in one", () => {
+  for (const language of ['en', 'de']) {
+    const { escalation_waiting: text } = parseYaml(SEED_FILES[`templates/${language}.yaml`]);
+    const view = { item_id: 'S-1', work_parent: 'F-7', box: { name: 'b' }, title: 't' };
+    assert.ok(render(text, view).includes('F-7'), language);
+  }
+});
+
 /** Each `bl new` command of the seed's prompts and partials, with the path of its file. */
 const NEW_LINES = Object.entries(SEED_FILES)
   .filter(([path]) => !path.startsWith('schemas/'))
@@ -906,6 +944,22 @@ const CLAIMS = [
     view: { item_id: 'T-1', type: 'task', parents: { parent: 'S-1' }, work_parent: 'S-1' },
     has: ['Work unit: F-1. `bl which F-1` prints the path', '`bl list --type task --under F-1 --all`'],
     lacks: ['S-1', 'The task has no work unit'],
+  },
+  // A story in a feature names its work unit, and a feature names its epic and theme from the chain.
+  {
+    name: 'refine-story.md',
+    view: { item_id: 'S-1', type: 'story', work_parent: 'F-7' },
+    has: ['Work unit: F-7.', '`bl list --type story --under F-7`'],
+  },
+  {
+    name: 'implement.md',
+    view: { item_id: 'S-1', type: 'story', work_parent: 'F-7' },
+    has: ['Work unit: F-7. `bl which F-7`'],
+  },
+  {
+    name: 'refine-feature.md',
+    view: { ancestors: { epic: 'E-7', theme: 'TH-7' } },
+    has: ['Its epic: `bl view E-7`.', 'Its theme: `bl view TH-7`.'],
   },
   // A task in an epic is its own work unit.
   {
