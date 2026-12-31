@@ -18,7 +18,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { addOpArgs, regexArg } from '../commands/args.js';
 import { Parser } from '../commands/parser.js';
 import { newItem } from '../commands/ops/new.js';
-import { bindCel } from '../config/cel.js';
+import { bindCel, UNBOUND } from '../config/cel.js';
 import { render } from '../config/template.js';
 import { RULES, runHook } from '../hooks/bash-guard.js';
 import { shellWord } from '../lib/shell-word.js';
@@ -753,12 +753,7 @@ test("the seed's decisions about a work unit tell a story in an epic from a stor
   const inUnits = [inUnit(SEED_FILES['flows/defined-steps.yaml']), inUnit(utopText('config/flows/defined-steps.yaml'))];
   const childCheck = parseYaml(SEED_FILES['flows/story.yaml']).flows.story.steps.child_check.with[0];
   const inbox = parseYaml(SEED_FILES['commands.yaml']).inbox.args[1];
-  const handlers = Object.fromEntries(
-    ['item', 'children', 'signed', 'has_capacity', 'has_terminal', 'worktree_clean', 'worktree_unchanged']
-      .concat(['conflict_free', 'item_valid', 'graph_valid', 'predicate'])
-      .map((name) => [name, () => true]),
-  );
-  const cel = bindCel(seedBacklog().config.celInputs, handlers);
+  const cel = bindCel(seedBacklog().config.celInputs, UNBOUND);
   const story = { item_id: 'S-1', type: 'story', run: 'idle', status: 'in_review', closed: false, attributes: {} };
   const inEpic = { ...story, unit: 'S-1', parents: { parent: 'E-1' }, ancestors: { epic: 'E-1' }, work_parent: null };
   const inFeature = {
@@ -776,10 +771,10 @@ test("the seed's decisions about a work unit tell a story in an epic from a stor
 });
 
 test("each seed language's escalation_waiting names the work unit of an item in one", () => {
-  for (const language of ['en', 'de']) {
-    const { escalation_waiting: text } = parseYaml(SEED_FILES[`templates/${language}.yaml`]);
+  for (const name of namesIn('templates')) {
+    const { escalation_waiting: text } = parseYaml(SEED_FILES[`templates/${name}`]);
     const view = { item_id: 'S-1', work_parent: 'F-7', box: { name: 'b' }, title: 't' };
-    assert.ok(render(text, view).includes('F-7'), language);
+    assert.ok(render(text, view).includes('F-7'), name);
   }
 });
 
