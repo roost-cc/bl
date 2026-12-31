@@ -159,7 +159,8 @@ export function waitingUnits(ctx, graphs, waitedBy, id) {
  * each edge with `all`. Each tree expands a work unit once: a row of an edge
  * that holds and whose work unit the tree expanded before is `repeated`,
  * and a row with no row under it is a `leaf`. The rows under one row follow
- * `sorted` with `sortKeys`. The walk keeps its own stack, as `depthFirst`
+ * `sorted` with `sortKeys` on the work units' records, as the start work units
+ * do. The walk keeps its own stack, as `depthFirst`
  * does, and each work unit's entries are evaluated once.
  * @param {import('../../engine/conditions.js').EngineContext} ctx  a listing view
  * @param {string} id  the id of an existing item
@@ -265,10 +266,16 @@ async function unitTrees(ctx, id, { all, gates, sortKeys, directions }) {
         leaf: true,
       });
       const rowsUnder = async (/** @type {string} */ unit, /** @type {number} */ depth) => {
-        const edges = (await edgesOf(unit)).filter((edge) => all || edge.holds);
+        // `--sort` reads the shown records of the work units, before the rows add the fields of the tree.
+        /** @type {Map<Record<string, any>, UnitEdge>} */
+        const edges = new Map();
+        for (const edge of await edgesOf(unit)) if (all || edge.holds) edges.set(await shownOf(edge.unit), edge);
         const rows = [];
-        for (const edge of edges) rows.push(await row(edge.unit, depth, edge.via, edge.holds));
-        return sorted(rows, sortKeys);
+        for (const record of sorted([...edges.keys()], sortKeys)) {
+          const edge = /** @type {UnitEdge} */ (edges.get(record));
+          rows.push(await row(edge.unit, depth, edge.via, edge.holds));
+        }
+        return rows;
       };
       const top = await row(start, 0, [], true);
       out.push(top);

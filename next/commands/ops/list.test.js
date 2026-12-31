@@ -574,9 +574,10 @@ test('bl-next list --tree <id> --all adds a row with no row under it for each bl
 
 test('bl-next list --tree <id> orders the rows under one row by --sort, then the default order', async () => {
   const ctx = await unitBacklog();
-  assert.deepEqual(await rows(ctx, ['F-1', '--blocked-by', '--sort', 'id_number * -1']), [
-    ...['blocked_by F-1@0', 'blocked_by S-5@1 leaf', 'blocked_by F-2@1', 'blocked_by S-5@2 repeated leaf'],
-  ]);
+  const byKey = ['blocked_by F-1@0', 'blocked_by S-5@1 leaf', 'blocked_by F-2@1', 'blocked_by S-5@2 repeated leaf'];
+  assert.deepEqual(await rows(ctx, ['F-1', '--blocked-by', '--sort', 'id_number * -1']), byKey);
+  // A key reads the work unit's record of the list, without the fields of the tree.
+  assert.deepEqual(await rows(ctx, ['F-1', '--blocked-by', '--sort', 'has(record.leaf) ? 0 : id_number * -1']), byKey);
 });
 
 test('the rows directly under an open unit in the blocked by tree are the units of its waits for: reason in bl next', async () => {
