@@ -472,18 +472,19 @@ test('list_tree_rejects_cycle_without_root: a cycle in a graph file changed by h
 
 /**
  * The work units of the `--tree <id>` tests: F-1 holds S-1 and S-2, F-2 holds S-3, F-3 holds S-4 and
- * S-10; F-4 is done; the other stories are loose. F-1 waits for F-2 by two entries and for the loose
- * S-5, and F-2 waits for S-5: a chain, with S-5 under two rows. S-6 only shares the prerequisite S-5.
- * S-1 waits for S-2 inside F-1. F-1's entry on S-7 is true, and its entry on F-4 names a closed
- * unit: neither holds. F-3 and S-9 wait for each other. S-1 names S-3 under two statuses, which
- * gives the pair once.
+ * S-10; F-4 is done; the other stories are loose. F-1 waits for F-2 by three entries, which give two
+ * pairs of items, and for the loose S-5; F-2 waits for S-5: a chain, with S-5 under two rows. S-6
+ * only shares the prerequisite S-5. S-1 waits for S-2 inside F-1. F-1's entry on S-7 is true, and
+ * its entry on F-4 names a closed work unit: neither holds. F-3 and S-9 wait for each other. S-1
+ * names S-3 under two statuses, which gives the pair once. S-2's entry on S-3, the last entry from
+ * F-1 to F-2, is true: the entries of S-1 that are not true keep the block.
  */
 const UNIT_DEPENDENCIES = {
   'S-1': {
     in_progress: [{ 'S-3': 'status == "done"' }],
     done: [{ 'S-2': 'status == "done"' }, { 'S-3': 'status == "done"' }, { 'S-5': 'status == "done"' }],
   },
-  'S-2': { done: [{ 'S-3': 'status == "done"' }] },
+  'S-2': { done: [{ 'S-3': 'true' }] },
   'S-3': { done: [{ 'S-5': 'status == "done"' }] },
   'S-6': { done: [{ 'S-5': 'status == "done"' }] },
   'F-1': { done: [{ 'S-7': 'true' }, { 'F-4': 'false' }] },
@@ -557,6 +558,24 @@ test('bl-next list --tree <id> gives each row the pairs of items of its entries,
   assert.deepEqual(await via(['F-2', '--blocks']), [
     ['F-2', []],
     ['F-1', pairs],
+  ]);
+});
+
+test('bl-next list --tree <id> gives each record its gates, and none with --no-gate-check, which still evaluates the entries', async () => {
+  const ctx = await unitBacklog();
+  const gated = async (argv) =>
+    (await records(ctx, ['--tree', 'F-1', '--blocked-by', ...argv])).map((r) => [r.item_id, 'gates' in r]);
+  assert.deepEqual(await gated([]), [
+    ['F-1', true],
+    ['F-2', true],
+    ['S-5', true],
+    ['S-5', true],
+  ]);
+  assert.deepEqual(await gated(['--no-gate-check']), [
+    ['F-1', false],
+    ['F-2', false],
+    ['S-5', false],
+    ['S-5', false],
   ]);
 });
 
