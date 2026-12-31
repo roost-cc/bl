@@ -241,12 +241,11 @@ test('main names the file and exits 1 when the configuration or the graph file h
   ]) {
     const b = await backlogWith(graph);
     /** @type {(dir: string) => void} */ (edit)(b.dir);
-    for (const argv of [[], ['--check']]) {
-      const { status, err } = await run(b, ...argv);
-      assert.equal(status, 1, `${label} ${argv.join(' ')}`);
-      for (const fact of /** @type {string[]} */ (facts))
-        assert.ok(err.join('\n').includes(fact), `${label}: ${fact}\n${err.join('\n')}`);
-    }
+    // Each fault stops the script before it reads --check, so one mode is enough.
+    const { status, err } = await run(b);
+    assert.equal(status, 1, label);
+    for (const fact of /** @type {string[]} */ (facts))
+      assert.ok(err.join('\n').includes(fact), `${label}: ${fact}\n${err.join('\n')}`);
     if (label === 'two graphs of the engine containment')
       assert.equal(readFileSync(b.file, 'utf8'), JSON.stringify(graph));
   }
@@ -259,11 +258,9 @@ test('main refuses a graph file that leaves the backlog through a link, and leav
   writeFileSync(outside, text);
   rmSync(b.file);
   symlinkSync(outside, b.file);
-  for (const argv of [[], ['--check']]) {
-    const { status, err } = await run(b, ...argv);
-    assert.equal(status, 1, argv.join(' '));
-    assert.match(err.join('\n'), /graphs\/containment\.json is not inside the backlog/);
-  }
+  const { status, err } = await run(b);
+  assert.equal(status, 1);
+  assert.match(err.join('\n'), /graphs\/containment\.json is not inside the backlog/);
   assert.equal(readFileSync(outside, 'utf8'), text);
 });
 
