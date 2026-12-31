@@ -210,12 +210,12 @@ test('bl new with two parents for a slot of one names the two parents and does n
     [
       'two parents for a slot of one',
       ['story', '--title', 'Bad', '--points', '1', '--parent', 'F-1', '--parent', 'F-2'],
-      ['parent', 'at most 1', 'F-1, F-2'],
+      ['slot parent', 'at most 1', 'F-1, F-2'],
     ],
     [
       'three parents for a slot of two',
       ['task', '--title', 'Bad', '--parent', 'F-1', '--parent', 'S-1', '--parent', 'F-2'],
-      ['parent', 'at most 2', 'F-1, S-1, F-2'],
+      ['slot parent', 'at most 2', 'F-1, S-1, F-2'],
     ],
   ])) {
     const error = await run(ctx, ...argv).then(
