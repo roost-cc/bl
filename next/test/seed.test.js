@@ -1090,9 +1090,9 @@ test('fix.md acts on an Operator decision finding whose decision is recorded', a
   const DECISIONS =
     "The operator's decisions are in the dated bullets under Notes of F-1, and in the Design of a feature or the Design Notes of a story. Follow each decision that applies, also when no escalation came before this pass.";
   const READS_DECISIONS = ['implement.md'];
-  const readers = [...prompts, 'review-verify.md'];
+  const readers = [...prompts];
   const others = readers.filter((name) => !READS_DECISIONS.includes(name));
-  assert.ok(others.includes('fix.md'), 'fix.md includes the partial');
+  for (const name of ['fix.md', 'review-verify.md']) assert.ok(others.includes(name), `${name} runs after a wait box`);
   for (const name of others) assert.ok(includedBy(name).has('recorded-decisions'), name);
   await assertSays(
     readers.map((name) => ({
