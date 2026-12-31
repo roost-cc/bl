@@ -15,15 +15,14 @@ item here with a block `## open_pr: <repo>` in the change document (`bl change {
 maybe with no open finding. The newest such block of a repo says why the hook refused, also when
 other blocks follow it, such as the `## fix: answers` of an earlier session. Run the command that
 failed in its output again. If it still fails, fix the cause in that repo's worktree as you fix a
-finding: the code, not the hook. Commit the fix, and name the block in the message. Otherwise the
-next push is refused again.
+finding: the code, not the hook. Commit the fix. Otherwise the next push is refused again.
 
 ## Steps
 
-1. Read the item file: its Acceptance or Acceptance Criteria, its Design and its Notes. The
-   operator's decisions are in the Design or in dated bullets under Notes. Read the change
-   document for the answers of the verify pass. A finding that is `fixed` or `rejected` is history:
-   leave it.
+1. Read the item file: its Acceptance or Acceptance Criteria, its Design or Design Notes, and its
+   Notes. Read the change document for the answers of the verify pass. A finding that is `fixed`
+   or `rejected` is history: leave it.
+   {{> recorded-decisions}}
 2. Answer only the `open` findings of the list. `bl` ignores an answer to any other id, and an id
    answered twice is an error.
 3. For each open `Must fix` and `Should fix` finding, in order:
@@ -40,7 +39,8 @@ next push is refused again.
       it, with one case for each distinct code path of the fix, not one for each input that the
       finding lists (see **Test rules**). The test fails without the fix and passes with it. Run
       it. A fix that only removes a thing, or that only changes a test, gets no new test.
-   4. **Commit** the fix on its own, and name the finding's id in the message (see **Commits**).
+   4. **Commit** the fix on its own (see **Commits**). The message says what the fix does. It
+      does not name the finding: your answer links the two.
    5. Answer `fixed`, with a reason that gives the commit, every instance of the class that you
       fixed, and the test that proves it or why the fix needs none.
 4. An instance of the class in code that the branch does not change is not part of this fix. File
