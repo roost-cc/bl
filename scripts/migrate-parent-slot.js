@@ -20,20 +20,24 @@
  * - It prints one line for each edge that the result neither holds nor implies through the chain
  *   of parents, for example the epic of a story that also has a `unit`.
  * - It writes the file in the form that `bl` writes, and only when the text changes. So a second
- *   run changes nothing.
+ *   run changes nothing. It writes as `bl` does: it replaces the file whole, and it fails and
+ *   keeps the file when another writer changed the file after the script read it.
  *
  * `--check` writes nothing. It prints one line for each entry that still holds `unit`, `epic` or
  * `theme`.
  *
  * Exit codes: 0 done (with `--check`: no entry holds an old slot); 1 a case stopped the migration,
- * `backlog.yaml` or the graph file has a fault, or (with `--check`) an entry holds an old slot;
+ * `backlog.yaml` or the graph file has a fault, another writer changed the graph file, or (with `--check`) an entry holds an old slot;
  * 2 bad arguments, such as a `<dir>` that holds no `backlog.yaml`.
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { checkValue } from '../next/config/check.js';
 import { MARKER, readYaml } from '../next/config/files.js';
+import BACKLOG_SCHEMA from '../next/config/schemas/backlog.schema.json' with { type: 'json' };
+import { atomicWriteFile } from '../next/lib/atomic-write.js';
 import { names } from '../next/store/engines/containment.js';
 import { configuredGraph, descendantsIn, parseGraph } from '../next/store/graphs.js';
 import { faultsText, jsonText } from '../next/store/item-json.js';
@@ -45,6 +49,9 @@ const OLD_SLOTS = Object.freeze(['unit', 'epic', 'theme']);
 
 /** The one parent slot. */
 const PARENT = 'parent';
+
+/** The part of the schema of `backlog.yaml` that the script reads: its `graphs`. */
+const GRAPHS_SCHEMA = Object.freeze({ type: 'object', properties: { graphs: BACKLOG_SCHEMA.properties.graphs } });
 
 const USAGE = 'usage: migrate-parent-slot.js --backlog <dir> [--check]';
 
@@ -177,11 +184,15 @@ export function main(argv, { out, err }) {
     err(faultsText(config, read.faults));
     return 1;
   }
-  const configured = read.value.graphs ?? [];
-  if (!Array.isArray(configured)) {
-    err(`${config}: graphs is not a list`);
+  const graphs = { graphs: read.value?.graphs ?? [] };
+  // bl checks backlog.yaml against its schema at start; the script reads the file without bl, so
+  // it checks the part it reads: a graph name such as `../x` would put the graph file elsewhere.
+  const faults = checkValue(GRAPHS_SCHEMA, graphs);
+  if (faults.length > 0) {
+    err(faultsText(config, faults));
     return 1;
   }
+  const configured = graphs.graphs;
   /** @type {import('../next/store/graphs.js').ConfiguredGraph | undefined} */
   const entry = configured.find((graph) => graph?.engine === 'containment');
   if (entry === undefined) {
@@ -216,7 +227,16 @@ export function main(argv, { out, err }) {
   for (const { child, slot, parent } of migrated.dropped) out(`dropped: ${child} ${slot} ${parent}`);
   const after = jsonText(graph.module.canonical(migrated.value));
   // With no file, the graph is empty and so is its migration: there is nothing to write.
-  if (text !== null && after !== text) writeFileSync(path, after);
+  // As bl writes a backlog file: a crash leaves the old file whole, and an edit that another
+  // writer made after the read fails the write (ECHANGED) and stays.
+  if (text !== null && after !== text) {
+    try {
+      atomicWriteFile(dir, path, after, { preserve: true, unchanged: text });
+    } catch (e) {
+      err(/** @type {Error} */ (e).message);
+      return 1;
+    }
+  }
   out(
     `${graph.path}: moved ${migrated.moved} entries, gave ${migrated.themed} epics a theme, dropped ${migrated.dropped.length} edges`,
   );

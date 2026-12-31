@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import test from 'node:test';
 import { leftovers, main, migrate } from '../../scripts/migrate-parent-slot.js';
+import { _hooks } from '../lib/atomic-write.js';
 import { canonical } from '../store/engines/containment.js';
 import { jsonText } from '../store/item-json.js';
 import { seedBacklog } from './helpers/seed-backlog.js';
@@ -164,7 +165,12 @@ test('main prints its usage and exits 2 without --backlog, with an unknown optio
 test('main names the file and exits 1 when backlog.yaml or the graph file has a fault, and writes nothing', () => {
   for (const [yaml, graph, fault] of [
     ['graphs: [', {}, /backlog\.yaml: yaml/],
-    ['graphs: 5', {}, /backlog\.yaml: graphs is not a list/],
+    // The schema of backlog.yaml refuses a name that would put the graph file outside graphs/.
+    [
+      'graphs: [{ name: ../outside, engine: containment, nodes: [story] }]',
+      {},
+      /backlog\.yaml: .* at \/graphs\/0\/name/,
+    ],
     ['graphs: []', {}, /backlog\.yaml: no graph has the engine containment/],
     [null, { 'S-1': { unit: 5 } }, /tree\.json/],
   ]) {
@@ -176,6 +182,19 @@ test('main names the file and exits 1 when backlog.yaml or the graph file has a 
     assert.match(err.join('\n'), fault);
     assert.equal(readFileSync(file, 'utf8'), before);
   }
+});
+
+test('main fails, exits 1 and keeps the edit of another writer that changed the graph file after the read', (t) => {
+  const { dir, file } = backlogWith(OLD);
+  const edited = JSON.stringify({ ...OLD, 'S-9': { parent: 'F-1' } });
+  _hooks.beforeRename = () => writeFileSync(file, edited);
+  t.after(() => {
+    _hooks.beforeRename = null;
+  });
+  const { status, err } = run('--backlog', dir);
+  assert.equal(status, 1);
+  assert.match(err.join('\n'), /tree\.json changed/);
+  assert.equal(readFileSync(file, 'utf8'), edited);
 });
 
 test('main writes no graph file into a backlog that has none', () => {
