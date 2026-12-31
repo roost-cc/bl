@@ -370,10 +370,11 @@ bl next
 ```
 
 From there, each command does what the `help:` of its line in `config/commands.yaml` says.
-`bl refine S-1` writes or improves the story's spec with an agent. `bl run S-1` takes it down its
-whole path: implement on its own branch, review, and merge. A feature groups stories that ship
-together: `bl new feature` creates one, `bl approve F-1` approves it once it is refined, and
-`bl run F-1` runs it. `bl rank F-1 --top` moves a work unit in the ranking, and `bl next` names
+`bl refine S-1` writes or improves the story's spec with an agent. `bl run S-1` implements it on its
+own branch, reviews it, and stops when it is ready for merge. `bl merge S-1` then merges it. A
+feature groups stories that ship together: `bl new feature` creates one, `bl approve F-1` approves
+it once it is refined, `bl run F-1` runs it to ready for merge, and `bl merge F-1` merges it.
+`bl rank F-1 --top` moves a work unit in the ranking, and `bl next` names
 the item to work on next.
 
 ## Caveat: `gh auth git-credential`
