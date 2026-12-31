@@ -195,7 +195,7 @@ async function unitTrees(ctx, id, { all, gates, sortKeys, directions }) {
    * entry is not true. Whether a block holds is left to the edge that the walk
    * uses, so that no record of a work unit on another edge is built.
    */
-  const entriesOf = async (/** @type {string} */ unit) => {
+  const waitEntriesOf = async (/** @type {string} */ unit) => {
     if (!waits.has(unit)) {
       /** @type {Map<string, { via: UnitEdge['via'], unmet: boolean }>} */
       const byUnit = new Map();
@@ -214,7 +214,7 @@ async function unitTrees(ctx, id, { all, gates, sortKeys, directions }) {
   };
   /** The edges of "`unit` waits for". */
   const waitsOf = async (/** @type {string} */ unit) =>
-    [...(await entriesOf(unit))].map(([other, { via, unmet }]) => ({
+    [...(await waitEntriesOf(unit))].map(([other, { via, unmet }]) => ({
       unit: other,
       via,
       holds: unmet && isOpen(unit) && isOpen(other),
@@ -225,7 +225,7 @@ async function unitTrees(ctx, id, { all, gates, sortKeys, directions }) {
     const edges = [];
     for (const other of waitingUnits(ctx, graphs, waitedBy, unit)) {
       if (other === null || other === unit) continue;
-      const edge = (await entriesOf(other)).get(unit);
+      const edge = (await waitEntriesOf(other)).get(unit);
       if (edge !== undefined) {
         edges.push({ unit: other, via: edge.via, holds: edge.unmet && isOpen(other) && isOpen(unit) });
       }
