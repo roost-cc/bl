@@ -3,9 +3,11 @@
 `bl` is a file-based backlog CLI. Themes, epics, features, components, stories and tasks are
 items in one shared git repository, the **backlog**, kept beside the code repositories it plans
 work for. Each item is a directory that holds an `index.md`, its Markdown document, and an
-`attributes.json`. `bl` creates the items, checks them, and drives agent sessions (Claude Code,
-Codex, and `local`: Claude Code against a local model server) that refine, implement, review and
-merge the work, each in its own git worktree.
+`attributes.json`. `bl` creates the items, checks them, drives agent sessions (Claude Code,
+Codex, and `local`: Claude Code against a local model server) that refine, implement and review
+the work, and merges it. An agent session runs in the backlog when the work has no repo, in the
+branch's git worktree when it has one, and in the directory that holds the worktrees when it has
+several.
 
 ## Install
 
@@ -267,8 +269,9 @@ acme/
 
 `bl` finds the backlog by walking up from the current directory. In that directory and then in
 each directory above it, bl looks for a subdirectory whose `backlog.yaml` has a `repos` key, and
-the nearest one wins. Two at the same level are an error. At a level with none, a subdirectory
-whose `backlog.yaml` does not parse wins, so that bl reports the file's faults. Set
+the nearest one wins. bl skips a subdirectory whose name starts with `.`. Two at the same level
+are an error. At a level with none, a subdirectory whose `backlog.yaml` does not parse wins, so
+that bl reports the file's faults. Set
 `BL_BACKLOG_DIR` to the backlog directory to use it from anywhere else, or to choose between two.
 Set `BL_CEILING_DIRECTORIES`, as git's `GIT_CEILING_DIRECTORIES`, to directories the walk must not
 move up into: absolute paths separated by `:`. bl passes the same directories to every git it
@@ -288,7 +291,8 @@ seed file says what its keys do. `bl-validate` checks the files. The seed `roost
 - `config/color-schemes/`: the styles that the views name, one file per scheme.
 - `config/commands.yaml`: every `bl <name>`. bl has no built-in commands: each line runs an
   operation in bl's code or an entry of the item's flow.
-- `config/flows/`: the flows: the statuses of each item type, the boxes and the entries.
+- `config/flows/`: the flows: the boxes and the entries of each item type, and the gate of each
+  status that has one.
 - `config/items/`: the item definitions, one file per type: its directory, statuses, sections,
   attributes and parents.
 - `config/partials/`: the Mustache partials that the prompts and views include.
@@ -372,10 +376,10 @@ bl next
 From there, each command does what the `help:` of its line in `config/commands.yaml` says.
 `bl refine S-1` writes or improves the story's spec with an agent. `bl run S-1` implements it on its
 own branch, reviews it, and stops when it is ready for merge. `bl merge S-1` then merges it. A
-feature groups stories that ship together: `bl new feature` creates one, `bl approve F-1` approves
-it once it is refined, `bl run F-1` runs it to ready for merge, and `bl merge F-1` merges it.
-`bl rank F-1 --top` moves a work unit in the ranking, and `bl next` names
-the item to work on next.
+feature groups stories that ship together: `bl new feature --title "Sign-in"` creates one,
+`bl approve F-1` approves it once it is refined, `bl run F-1` runs it to ready for merge, and
+`bl merge F-1` merges it. `bl rank F-1 --top` moves a work unit in the ranking, and `bl next`
+names the item to work on next.
 
 ## Caveat: `gh auth git-credential`
 
