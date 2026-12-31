@@ -18,7 +18,7 @@ The feature's stories now:
 ## Steps
 
 1. Read the feature file. Do not search for it.
-2. Read what the feature serves. {{#parents.epic}}Its epic: `bl view {{parents.epic}}`. {{/parents.epic}}{{#parents.theme}}Its theme: `bl view {{parents.theme}}`. {{/parents.theme}}Read
+2. Read what the feature serves. {{#ancestors.epic}}Its epic: `bl view {{ancestors.epic}}`. {{/ancestors.epic}}{{#ancestors.theme}}Its theme: `bl view {{ancestors.theme}}`. {{/ancestors.theme}}Read
    the road map, `roadmap.md` at the root of the backlog, if it exists. The road map gives
    the future states the project heads for, and the hazards on the way (gates such as go-live).
    It is direction, not a commitment, and `bl` never gates on it. Prefer the generic solution
@@ -59,10 +59,12 @@ The feature's stories now:
    - Search for each story first, outside the feature too (see **Reading and writing an item**).
      Create each story that no item covers, with its body in a file:
      `bl new story --title "<title>" --parent {{item_id}} --parent <component> --repos '[<repo>]' --points <n> --category <feature|bug|chore> --effort <low|medium|high> --body-file <file>`.
-     If an open story outside the feature covers one, move it in with
-     `bl attach <story> {{item_id}}` when it has not started and belongs to no other unit. Else
-     leave it where it is, and give the stories that need it a dependency entry on it (next
-     bullet).
+     If an open story outside the feature covers one, move it in when it has not started and
+     belongs to no other unit. The story has one slot `parent`: if it holds an epic or a theme,
+     the story leaves it for {{item_id}}. Name that move to the operator, then run
+     `bl detach <story> <epic or theme>` before `bl attach <story> {{item_id}}`. Its component
+     stays. Else leave the story where it is, and give the stories that need it a dependency entry
+     on it (next bullet).
    - Write each order between stories once, as a dependency entry on the later story:
      `bl depend <later story> in_progress <earlier story> 'status == "implemented"'`. A
      dependency on work outside the feature must be done first, or be pulled into the feature.

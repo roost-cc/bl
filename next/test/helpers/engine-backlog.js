@@ -1,10 +1,13 @@
 // A committed backlog git repo for tests of the engine's conditions and gates (`engine/conditions.js`,
 // `engine/gates.js`): the uTop flow set, the types feature, story and task, the containment and
 // dependency graphs, and items made through `storeWrite`.
+import { cpSync } from 'node:fs';
+import { join } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { git, initRepo } from './git.js';
 import { fixture, itemStatusLines, load } from './config-fixture.js';
 import { UTOP, UTOP_STEPS, withUtopSections } from './flow-fixture.js';
+import { mkTempDir } from './tempdir.js';
 import { buildFlowSet, taskListSections } from '../../engine/flow-set.js';
 import { addDependency, attachEdge } from '../../store/graphs.js';
 import { storeWrite } from '../../store/write.js';
@@ -98,6 +101,22 @@ export function engineBacklog(flows = {}, backlogYaml = 'repos: {}\n', catalogue
   const steps = typeof catalogue === 'function' ? catalogue(config) : catalogue;
   const flowSet = buildFlowSet(config, steps, dirs.backlogDir);
   return { backlogDir: dirs.backlogDir, config, flowSet, taskLists: taskListSections(flowSet), dirs };
+}
+
+/**
+ * A copy of the backlog of `ctx`, an `engineBacklog`, in a home of its own: the fixture's home,
+ * with the backlog's files and git repo, is copied, and `backlogDir` and `dirs` name the copy. Its
+ * configuration and flow set are the ones `ctx` loaded. So a test file builds the backlog once and
+ * gives each test that writes a copy.
+ * @template {{ backlogDir: string, dirs: { home: string, backlogDir: string, operatorDir: string } }} C
+ * @param {C} ctx
+ * @returns {C}
+ */
+export function copyBacklog(ctx) {
+  const home = mkTempDir('bl-engine-copy-');
+  cpSync(ctx.dirs.home, home, { recursive: true, verbatimSymlinks: true });
+  const dirs = { home, backlogDir: join(home, 'backlog'), operatorDir: join(home, '.config', 'bl') };
+  return { ...ctx, backlogDir: dirs.backlogDir, dirs };
 }
 
 /**

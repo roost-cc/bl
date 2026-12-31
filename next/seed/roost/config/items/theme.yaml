@@ -1,5 +1,6 @@
-# A theme: a value area that never finishes. It has no flow. A feature names its
-# theme through its `theme` slot, and so does a loose story or a task with no parent in `unit`.
+# A theme: a value area that never finishes. It has no flow and no parent. An epic, a feature, a
+# batch, a loose story or a loose task names it in its `parent` slot; an item below those takes
+# its theme from the chain of parents.
 type: theme
 dir: themes
 initial: open

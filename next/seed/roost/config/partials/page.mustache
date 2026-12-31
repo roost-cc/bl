@@ -2,9 +2,9 @@
     escaping. The body starts with the item's title as a heading. The bl lambda's table renders
     as a Markdown table. This comment ends at the first pair of closing braces, so it names no
     tag.
-    One row per parent slot of the item definitions, empty when the item has none. The dotted
-    names read only `parents`, never the record's own `unit`. An epic has no theme slot, so its
-    Theme row is always empty: its features list their themes. }}
+    Parent is the item's own parent slot. Component, Epic and Theme read `ancestors`, the
+    nearest item of each type up the chain of parents, so a task shows its own component, or else
+    its story's. A row is empty when the item has none. }}
 {{body}}
 
 ## Metadata
@@ -16,10 +16,10 @@
 | Status | {{status}} |
 | Run | {{run}} |
 | Rank | {{rank}} |
-| Unit | {{parents.unit}} |
-| Component | {{parents.component}} |
-| Epic | {{parents.epic}} |
-| Theme | {{parents.theme}} |
+| Parent | {{parents.parent}} |
+| Component | {{ancestors.component}} |
+| Epic | {{ancestors.epic}} |
+| Theme | {{ancestors.theme}} |
 {{! attribute_list: the attributes in definition order. }}
 {{#attribute_list}}
 | {{name}} | {{value}} |

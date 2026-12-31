@@ -1,10 +1,10 @@
 # Notification texts in English. The keys are the names that the notify boxes in config/flows/
 # give as `template`, and the alert kinds. A text is a Mustache template over the item's
-# state.json plus item_id, type, title, box.name, box.path, unit and parents.unit; bl renders it
-# without HTML escaping and passes the result to each notify.<channel> stage as {{message}}.
+# state.json plus item_id, type, title, box.name, box.path, unit, parents, work_parent and
+# ancestors; bl renders it without HTML escaping and passes the result to each notify.<channel> stage as {{message}}.
 # config/templates/de.yaml has the same keys in German.
 triage_waiting: '{{item_id}} has deferred work to triage: {{title}}'
-escalation_waiting: '{{item_id}}{{#parents.unit}} (in {{parents.unit}}){{/parents.unit}} needs you after {{box.name}}: {{title}}'
+escalation_waiting: '{{item_id}}{{#work_parent}} (in {{work_parent}}){{/work_parent}} needs you after {{box.name}}: {{title}}'
 tests_failing: '{{item_id}}: tests still fail after the fix rounds ({{box.name}})'
 conflict_unresolved: '{{item_id}}: a merge conflict needs you ({{box.name}})'
 children_stuck: '{{item_id}}: a child item needs you before the work unit can go on'

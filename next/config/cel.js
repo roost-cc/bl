@@ -598,6 +598,8 @@ const SELF_TEST_RECORD = {
   attributes: {},
   attribute_list: [],
   parents: {},
+  work_parent: null,
+  ancestors: {},
   sections: {},
   body: '',
   path: '',

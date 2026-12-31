@@ -36,6 +36,15 @@
           },
           "description": "The item's containment entry: slot name to id, or to a list of ids for a slot whose max is above 1."
         },
+        "work_parent": {
+          "type": ["string", "null"],
+          "description": "The id of the item's first parent of a work type, in the order of its type's slots and then of the slot's parents; null when it has none, and for an item whose type is not a work type. Derived on read, never stored."
+        },
+        "ancestors": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Item type to the id of the item's nearest ancestor of that type, through every slot; of two at one level, the first in slot order. A type with no ancestor has no key, and the item is not its own ancestor. Derived on read, never stored."
+        },
         "sections": {
           "type": "object",
           "additionalProperties": { "type": "string" },
@@ -106,6 +115,8 @@
         "attributes",
         "attribute_list",
         "parents",
+        "work_parent",
+        "ancestors",
         "sections",
         "body",
         "path",

@@ -1,7 +1,6 @@
 # An epic: a large outcome that features deliver together. It has no flow.
-# A feature joins it through its `epic` slot. The epic has no `theme` slot: its themes are the set
-# of its features' themes.
-# A loose story, or a task with no parent in `unit`, joins the epic through its own `epic` slot.
+# The epic names its theme in its `parent` slot. A feature, a batch, a loose story or a loose task
+# joins the epic through its own `parent` slot, and takes the epic's theme from the chain of parents.
 type: epic
 dir: epics
 initial: open
@@ -10,7 +9,11 @@ statuses:
   closed: [closed]
 properties:
   in_scope: 'true'
-parents: []
+parents: # the containment graph
+  - name: parent
+    types: [theme]
+    min: 0
+    max: 1
 attributes: []
 sections:
   - name: Outcome

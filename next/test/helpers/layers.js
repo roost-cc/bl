@@ -37,7 +37,8 @@ const isInside = (path, dir) => path.startsWith(dir + sep);
  * @property {number|null} line  the line of the import; null for rule 4
  * @property {string|null} specifier  the import as written; null for rule 4
  * @property {1|2|4} rule      the part of the layer rule that it breaks: 1 a
- *   layer the row does not allow, 2 an import of a file out of next/, 4 a file
+ *   layer the row does not allow, 2 an import of a file out of next/ (a file of next/test/ may
+ *   import one of scripts/), 4 a file
  *   in a directory the table does not name. Rule 3 was for `src/`, which is deleted.
  */
 
@@ -52,6 +53,7 @@ const isInside = (path, dir) => path.startsWith(dir + sep);
 export function layerViolations(repoRoot) {
   const root = realOrResolved(repoRoot);
   const next = realOrResolved(join(root, 'next'));
+  const scripts = realOrResolved(join(root, 'scripts'));
   const violations = [];
   const report = (path, line, specifier, rule) =>
     violations.push({ file: relative(root, path), line, specifier, rule });
@@ -63,7 +65,9 @@ export function layerViolations(repoRoot) {
     const isTest = path.endsWith('.test.js');
     for (const { line, specifier, target } of fileImports(path)) {
       if (!isInside(target, next)) {
-        report(path, line, specifier, 2);
+        // The package ships next/ without next/test/, so a file of next/test/ may import the
+        // repo's one-time scripts of scripts/, which the package does not ship either.
+        if (!(layer === 'test' && isInside(target, scripts))) report(path, line, specifier, 2);
         continue;
       }
       if (!known || layer === 'test') continue;

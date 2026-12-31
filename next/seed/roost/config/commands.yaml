@@ -43,7 +43,7 @@ inbox:
       || (record.type == "task" && !closed
           && (attributes.owner == "operator"
               || (item(unit).status == "merged" && !run.startsWith("active"))))
-      || (!has(parents.unit) && status in ["in_review", "changes_requested", "ready_for_merge"])
+      || (work_parent == null && status in ["in_review", "changes_requested", "ready_for_merge"])
   help: What waits for you
 findings: { op: findings, help: "List a unit's review findings" }
 next: { op: next, help: Name the item to work on next }

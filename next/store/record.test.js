@@ -89,6 +89,8 @@ const FIELDS = [
   'path',
   'dir',
   'parents',
+  'work_parent',
+  'ancestors',
   'unit',
   'change',
   'change_path',
@@ -137,6 +139,8 @@ test("a story in a feature: its unit is the feature, it has no rank, and change 
     path: join(dir, 'index.md'),
     dir,
     parents: { unit: 'F-1' },
+    work_parent: 'F-1',
+    ancestors: { feature: 'F-1', epic: 'E-1' },
     unit: 'F-1',
     change: '# Change\n\nThe change of F-1.\n',
     change_path: join(ctx.backlogDir, 'features/F1-a-feature/change.md'),
@@ -173,11 +177,20 @@ test('checkboxes has a key for every section that the type defines, an empty lis
   assert.deepEqual(read('E-1').checkboxes, {});
 });
 
-test('a feature is its own work unit, with its place in the rank chain and a list slot in parents', () => {
+test('a feature is its own work unit, with its place in the rank chain, a list slot in parents, and its epic in ancestors', () => {
   const r = record(context(), 'F-1');
+  const { parents, work_parent, ancestors, unit, rank, change, counters } = r;
   assert.deepEqual(
-    { parents: r.parents, unit: r.unit, rank: r.rank, change: r.change, counters: r.counters },
-    { parents: { epics: ['E-1'] }, unit: 'F-1', rank: 1, change: '# Change\n\nThe change of F-1.\n', counters: {} },
+    { parents, work_parent, ancestors, unit, rank, change, counters },
+    {
+      parents: { epics: ['E-1'] },
+      work_parent: null,
+      ancestors: { epic: 'E-1' },
+      unit: 'F-1',
+      rank: 1,
+      change: '# Change\n\nThe change of F-1.\n',
+      counters: {},
+    },
   );
 });
 

@@ -107,7 +107,7 @@ flows:
         failure: stop # a wait inside self_check ended with failure: the operator chose another route
       child_check: # a story in a unit joins the unit's branch; a loose story waits for review
         use: assert
-        with: ['has(parents.unit)']
+        with: ['work_parent != null']
         success: join_child
         failure: { status: ready_for_review, next: stop }
       join_child:
@@ -119,7 +119,7 @@ flows:
         use: prepare
         success: { status: in_progress, next: stop }
 
-      in_unit: # assert has(parents.unit) (defined-steps.yaml)
+      in_unit: # assert work_parent != null (defined-steps.yaml)
         success: deliver_child # a story in a feature: its branch joins the feature's
         failure: deliver # a loose story: its own pull request
 

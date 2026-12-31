@@ -426,7 +426,7 @@ const ESCALATION = `{ use: notify, with: { template: escalation_waiting, topic: 
 test('a notify box runs each routed channel with the rendered text as {{message}}, box.name the box it came from', async () => {
   const { ctx, id, result } = await runNotifyTask(ESCALATION, { terminal: channel('terminal'), bell: channel('bell') });
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
-  // escalation_waiting: '{{item_id}}{{#parents.unit}} (in {{parents.unit}}){{/parents.unit}} needs you after {{box.name}}: {{title}}'
+  // escalation_waiting: '{{item_id}}{{#work_parent}} (in {{work_parent}}){{/work_parent}} needs you after {{box.name}}: {{title}}'
   const text = `${id} needs you after self_round_cap: task 1\n`;
   assert.equal(delivered(ctx, 'terminal'), text);
   assert.equal(delivered(ctx, 'bell'), text);

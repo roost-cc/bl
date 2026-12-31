@@ -22,7 +22,7 @@ import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { git } from './helpers/git.js';
-import { seedBacklog } from './helpers/seed-backlog.js';
+import { copySeeded, seedBacklog } from './helpers/seed-backlog.js';
 import { mkTempDir } from './helpers/tempdir.js';
 
 /** The file of the story definition, in the backlog. */
@@ -50,13 +50,32 @@ const IN_FEATURE = 'S-3';
  * @param {(ok: (...argv: string[]) => Promise<any>, backlogDir: string) => Promise<void>} [prepare]
  */
 async function changed(change, prepare) {
-  const seeded = await seedBacklog('roost');
+  const seeded = copySeeded(await (items ??= withItems()));
+  const { bl, ok } = commands(seeded);
+  if (prepare !== undefined) await prepare(ok, seeded.backlogDir);
+  editDefinition(seeded.backlogDir, change);
+  return { ...seeded, bl, ok };
+}
+
+/**
+ * `bl(...argv)`, which runs `bl-next` in the backlog of `seeded`, and `ok(...argv)`, which also
+ * asserts exit 0.
+ * @param {{ run: (prog: string, argv: string[]) => Promise<any> }} seeded
+ */
+function commands(seeded) {
   const bl = (/** @type {string[]} */ ...argv) => seeded.run('bl-next', argv);
   const ok = async (/** @type {string[]} */ ...argv) => {
     const r = await bl(...argv);
     assert.equal(r.status, 0, `bl ${argv.join(' ')}: ${r.stderr}`);
     return r;
   };
+  return { bl, ok };
+}
+
+/** A `roost` backlog with the component, the feature and the three old stories of `changed`. */
+async function withItems() {
+  const seeded = await seedBacklog('roost');
+  const { ok } = commands(seeded);
   await ok('new', 'component', '--title', 'A component');
   await ok('new', 'feature', '--title', 'A feature');
   const story = ['new', 'story', '--points', '1', '--category', 'bug'];
@@ -64,10 +83,14 @@ async function changed(change, prepare) {
   await ok(...story, '--title', 'Closed');
   await ok('force', CLOSED, '/status', 'done');
   await ok(...story, '--title', 'In the feature', '--parent', 'F-1');
-  if (prepare !== undefined) await prepare(ok, seeded.backlogDir);
-  editDefinition(seeded.backlogDir, change);
-  return { ...seeded, bl, ok };
+  return seeded;
 }
+
+/**
+ * The backlog of `withItems`, built once for the file: `changed` gives each test a copy.
+ * @type {ReturnType<typeof withItems>|undefined}
+ */
+let items;
 
 /**
  * Change an item definition of the backlog at `backlogDir`, by default the story's, with `change`,
@@ -642,7 +665,7 @@ const GRAPH_CHANGES = [
     what: 'a raised slot min',
     affected: OPEN,
     rule: 'slot-count',
-    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'unit').min = 1),
+    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'parent').min = 1),
     // The closed story has no parent in the slot, so the new min would give it a fault if it were open.
     prepare: async (/** @type {(...argv: string[]) => Promise<any>} */ ok, /** @type {string} */ backlogDir) => {
       await inGraphs(ok, backlogDir);
@@ -653,7 +676,7 @@ const GRAPH_CHANGES = [
     what: 'a narrowed slot types',
     affected: IN_FEATURE,
     rule: 'parent-type',
-    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'unit').types = ['batch']),
+    change: (/** @type {Record<string, any>} */ d) => (slot(d, 'parent').types = ['batch']),
   },
   {
     what: 'a removed status that a dependency entry has as its key',
@@ -709,7 +732,7 @@ test('a containment entry that names an item that does not exist refuses a flow 
   const backlog = await changed(() => {});
   const path = join(backlog.backlogDir, 'graphs/containment.json');
   const containment = JSON.parse(readFileSync(path, 'utf8'));
-  containment[OPEN].unit = 'F-9';
+  containment[OPEN].parent = 'F-9';
   writeFileSync(path, JSON.stringify(containment));
   git(backlog.backlogDir, 'commit', '-qam', 'chore: a hand edit');
   const { records } = await validate(backlog, [OPEN]);
@@ -722,8 +745,8 @@ test('a containment cycle between two items that are not under the item does not
   const backlog = await changed(() => {});
   const path = join(backlog.backlogDir, 'graphs/containment.json');
   const containment = JSON.parse(readFileSync(path, 'utf8'));
-  containment[CLOSED] = { unit: IN_FEATURE };
-  containment[IN_FEATURE] = { unit: CLOSED };
+  containment[CLOSED] = { parent: IN_FEATURE };
+  containment[IN_FEATURE] = { parent: CLOSED };
   writeFileSync(path, JSON.stringify(containment));
   git(backlog.backlogDir, 'commit', '-qam', 'chore: a hand edit');
   assert.deepEqual((await validate(backlog, [OPEN])).records, []);
@@ -785,7 +808,7 @@ test('after a renamed slot and a new required section, bl detach and bl attach m
   await backlog.ok('attach', OPEN, 'C-1');
   const containment = JSON.parse(readFileSync(join(backlog.backlogDir, 'graphs/containment.json'), 'utf8'));
   assert.deepEqual(containment[OPEN], { part: 'C-1' });
-  assert.deepEqual(containment[CLOSED], { component: 'C-1', unit: 'F-1' });
+  assert.deepEqual(containment[CLOSED], { component: 'C-1', parent: 'F-1' });
   await backlog.ok('item', 'set', OPEN, 'Risk', 'Low.');
   assert.deepEqual(await validate(backlog, [OPEN]), { status: 0, records: [], stderr: '' });
 });
