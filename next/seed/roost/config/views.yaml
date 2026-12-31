@@ -23,11 +23,21 @@ list:
     string(size(records)) + " items ("
     + string(size(records.filter(r, !(r.status in ["done", "superseded"])))) + " open)"
 
+# `bl tree`: the dependency trees of the selected items. `bl tree <id>`: what blocks the work
+# unit of the item and what it blocks. Only the records of `bl tree <id>` have `direction`,
+# `via`, `holds`, `repeated` and `leaf`.
 tree:
-  style: 'status in ["done", "superseded"] ? "closed" : ""'
+  style: 'status in ["done", "superseded"] || (has(record.holds) && !holds) ? "closed" : ""'
   columns:
     - { field: item_id, header: ID, justify: left, truncate: false, indent: depth }
     - { field: status, header: Status, justify: left, truncate: false }
+    - field: >-
+        !has(record.via) ? ""
+        : depth == 0 ? (direction == "blocked_by" ? "blocked by" : "blocks") + (leaf ? " nothing" : "")
+        : via.map(v, v.gated + " waits for " + v.item).join(", ") + (repeated ? " (see above)" : "")
+      header: Why
+      justify: left
+      truncate: false
     - { field: title, header: Title, justify: left, truncate: true }
 
 inbox:

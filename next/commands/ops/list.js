@@ -9,11 +9,16 @@
  * 6. Order: by each `--sort` key in turn, `null` last (`compareValues`), then
  *    by `id_prefix`, then `id_number`. A `--where` or `--sort`
  *    evaluation that throws is an error, never false.
- * 7. `--tree [<id>]`: whole dependency trees instead of the records,
- *    depth-first from each root, each record with `depth`. With `<id>`, the
- *    tree that holds it, with or without an edge; alone, every tree with an
- *    edge that holds a record of step 5. A tree item that the filters left
- *    out gets its record by steps 2 and 4.
+ * 7. `--tree`: whole dependency trees instead of the records, depth-first
+ *    from each root, each record with `depth`: every tree with an edge that
+ *    holds a record of step 5. A tree item that the filters left out gets its
+ *    record by steps 2 and 4.
+ *
+ * `--tree <id>` makes no selection: steps 1 to 7 do not run. It gives what
+ * blocks the work unit of `<id>` and what that unit blocks, in work units
+ * (`unitTrees`): for an item of no work type, of each work unit under it
+ * (`itemsUnder`). `--blocked-by` and `--blocks` keep one of the two trees.
+ * The selection options are usage errors with it.
  *
  * The positional pattern is not the op's: the output layer keeps the records
  * whose printed line through the command's `columns` view matches it, with
@@ -30,8 +35,20 @@
  * view (`onListingView`).
  */
 
-import { acyclic, depthFirst, graphValues, onListingView, waitsFor } from '../../store/graphs.js';
+import { itemClosed } from '../../engine/conditions.js';
+import { unitDependencies } from '../../engine/gates.js';
+import {
+  acyclic,
+  depthFirst,
+  descendantsOf,
+  graphValues,
+  itemsUnder,
+  onListingView,
+  waitsFor,
+  workUnit,
+} from '../../store/graphs.js';
 import { existingItem } from '../../store/items.js';
+import { UsageError } from '../dispatch.js';
 import {
   checkedFilters,
   compiled,
@@ -110,6 +127,169 @@ export function dependencyEdges(graphs) {
 }
 
 /**
+ * The work units (`workUnit`) of the items that wait for `id` or for an item
+ * below it (`descendantsOf`), by `waitedBy` of `dependencyEdges`. The set can
+ * hold the work unit of `id` itself, and null for an item of no work type.
+ * @param {import('../../store/items.js').StoreContext} ctx
+ * @param {import('../../store/graphs.js').GraphValues} graphs
+ * @param {Map<string, string[]>} waitedBy
+ * @param {string} id
+ * @returns {Set<string|null>}
+ */
+export function waitingUnits(ctx, graphs, waitedBy, id) {
+  return new Set(
+    [id, ...descendantsOf(graphs, id)]
+      .flatMap((item) => waitedBy.get(item) ?? [])
+      .map((item) => workUnit(ctx, graphs, item)),
+  );
+}
+
+/**
+ * @typedef {object} UnitEdge  a dependency between two work units, from one of them
+ * @property {string} unit  the other work unit
+ * @property {{ gated: string, item: string }[]} via  the pairs of items of the entries, each once
+ * @property {boolean} holds  an entry is not true and both work units are open
+ */
+
+/**
+ * The records of `--tree <id>`: for each start work unit X, in order, and
+ * for each of `directions`, a row of X at depth 0, then depth-first the work
+ * units that block X (`blocked_by`) or that X blocks (`blocks`). A row under
+ * a work unit is one edge of it (`UnitEdge`): only the edges that hold, or
+ * each edge with `all`. Each tree expands a work unit once: a row of an edge
+ * that holds and whose work unit the tree expanded before is `repeated`,
+ * and a row with no row under it is a `leaf`. The rows under one row follow
+ * `sorted` with `sortKeys`. The walk keeps its own stack, as `depthFirst`
+ * does, and each work unit's entries are evaluated once.
+ * @param {import('../../engine/conditions.js').EngineContext} ctx  a listing view
+ * @param {string} id  the id of an existing item
+ * @param {{ all: boolean, gates: boolean, sortKeys: string[], directions: ('blocked_by'|'blocks')[] }} options
+ */
+async function unitTrees(ctx, id, { all, gates, sortKeys, directions }) {
+  const graphs = graphValues(ctx);
+  const { waitedBy } = dependencyEdges(graphs);
+  const build = engineRecords(ctx);
+  /** @type {Map<string, Record<string, any>>} */
+  const engine = new Map();
+  const recordOf = (/** @type {string} */ item) => {
+    if (!engine.has(item)) engine.set(item, build(item));
+    return /** @type {Record<string, any>} */ (engine.get(item));
+  };
+  // A closed item is found before its record is built, and again by the record's `closed`.
+  const isOpen = (/** @type {string} */ unit) => !itemClosed(ctx, existingItem(ctx, unit)) && !recordOf(unit).closed;
+  /** @type {Map<string, Record<string, any>>} the shown record of each work unit, with `gates` */
+  const shown = new Map();
+  const shownOf = async (/** @type {string} */ unit) => {
+    if (!shown.has(unit)) {
+      const record = { ...recordOf(unit) };
+      if (gates) await withGates(ctx, [record]);
+      shown.set(unit, record);
+    }
+    return /** @type {Record<string, any>} */ (shown.get(unit));
+  };
+
+  /** @type {Map<string, UnitEdge[]>} */
+  const waits = new Map();
+  /** The edges of "`unit` waits for". */
+  const waitsOf = async (/** @type {string} */ unit) => {
+    if (!waits.has(unit)) {
+      /** @type {Map<string, { via: UnitEdge['via'], unmet: boolean }>} */
+      const byUnit = new Map();
+      for (const row of await unitDependencies(ctx, graphs, unit, /** @type {any} */ (recordOf))) {
+        if (row.unit === null) continue;
+        const edge = byUnit.get(row.unit) ?? { via: [], unmet: false };
+        if (!edge.via.some((v) => v.gated === row.gated && v.item === row.item)) {
+          edge.via.push({ gated: row.gated, item: row.item });
+        }
+        edge.unmet ||= row.unmet;
+        byUnit.set(row.unit, edge);
+      }
+      waits.set(
+        unit,
+        [...byUnit].map(([other, { via, unmet }]) => ({
+          unit: other,
+          via,
+          holds: unmet && isOpen(unit) && isOpen(other),
+        })),
+      );
+    }
+    return /** @type {UnitEdge[]} */ (waits.get(unit));
+  };
+  /** The edges of "waits for `unit`", each from the edge of the waiting work unit. */
+  const waitedOf = async (/** @type {string} */ unit) => {
+    /** @type {UnitEdge[]} */
+    const edges = [];
+    for (const other of waitingUnits(ctx, graphs, waitedBy, unit)) {
+      if (other === null || other === unit) continue;
+      const edge = (await waitsOf(other)).find((e) => e.unit === unit);
+      if (edge !== undefined) edges.push({ ...edge, unit: other });
+    }
+    return edges;
+  };
+
+  // The start work units: the work unit of `id`; for an item of no work type, each work unit under it.
+  const own = workUnit(ctx, graphs, id);
+  /** @type {Record<string, any>[]} */
+  const starts = [];
+  for (const item of own !== null ? [own] : itemsUnder(ctx, graphs, id)) {
+    if (own === null && (workUnit(ctx, graphs, item) !== item || !(all || isOpen(item)))) continue;
+    starts.push(await shownOf(item));
+  }
+
+  /** @type {Record<string, any>[]} */
+  const out = [];
+  for (const start of sorted(starts, sortKeys).map((record) => record.item_id)) {
+    for (const direction of directions) {
+      const edgesOf = direction === 'blocked_by' ? waitsOf : waitedOf;
+      const row = async (
+        /** @type {string} */ unit,
+        /** @type {number} */ depth,
+        /** @type {UnitEdge['via']} */ via,
+        /** @type {boolean} */ holds,
+      ) => ({
+        ...(await shownOf(unit)),
+        depth,
+        direction,
+        via,
+        holds,
+        repeated: false,
+        leaf: true,
+      });
+      const rowsUnder = async (/** @type {string} */ unit, /** @type {number} */ depth) => {
+        const edges = (await edgesOf(unit)).filter((edge) => all || edge.holds);
+        const rows = [];
+        for (const edge of edges) rows.push(await row(edge.unit, depth, edge.via, edge.holds));
+        return sorted(rows, sortKeys);
+      };
+      const top = await row(start, 0, [], true);
+      out.push(top);
+      const expanded = new Set([start]);
+      const first = await rowsUnder(start, 1);
+      top.leaf = first.length === 0;
+      const stack = [first];
+      while (stack.length > 0) {
+        const next = /** @type {Record<string, any>[]} */ (stack.at(-1)).shift();
+        if (next === undefined) {
+          stack.pop();
+          continue;
+        }
+        out.push(next);
+        if (!next.holds) continue;
+        if (expanded.has(next.item_id)) {
+          next.repeated = true;
+          continue;
+        }
+        expanded.add(next.item_id);
+        const under = await rowsUnder(next.item_id, next.depth + 1);
+        next.leaf = under.length === 0;
+        stack.push(under);
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * The items of the tree that holds `id`: the connected part of
  * the dependency graph, its edges read both ways. An item with no edge is a
  * tree of its own.
@@ -177,25 +357,49 @@ export const list = {
     '--tree': {
       nargs: '?',
       const: true,
-      help: 'whole dependency trees, depth-first: of the selected items, or the one tree of this item',
+      help: 'the dependency trees of the selected items; with an id, what blocks its work unit and what that unit blocks',
       complete: 'item',
     },
+    '--blocked-by': { action: 'store_true', help: 'with --tree <id>: only the work units that block it' },
+    '--blocks': { action: 'store_true', help: 'with --tree <id>: only the work units that it blocks' },
   },
   // The output layer filters by the pattern over the printed line, and highlights its matches.
   pattern: 'pattern',
   schema: RECORD_SCHEMA,
   run: async (
-    { id: ids, type: types, under, all, grep, no_gate_check: noGateCheck, where: whereExpr, sort, tree },
+    {
+      id: ids,
+      type: types,
+      under,
+      all,
+      grep,
+      no_gate_check: noGateCheck,
+      where: whereExpr,
+      sort,
+      tree,
+      blocked_by: blockedBy,
+      blocks,
+    },
     store,
   ) => {
+    const treeId = typeof tree === 'string' ? tree : null;
+    if ((blockedBy || blocks) && treeId === null) throw new UsageError('--blocked-by and --blocks need --tree <id>');
+    if (treeId !== null && [ids, types, under, grep, whereExpr].some((option) => option != null)) {
+      throw new UsageError('--tree <id> takes none of --id, --type, --under, --grep and --where');
+    }
     // The checks that read no directory and no graph file come before the view, which waits for the backlog lock.
     const sortKeys = /** @type {string[]} */ (sort ?? []);
     compiled('--sort', sortKeys);
-    const idTexts = [typeof tree === 'string' ? tree : null, ...(under ?? []), ...(ids ?? [])];
+    const idTexts = [treeId, ...(under ?? []), ...(ids ?? [])];
     const checked = checkedFilters(store, { grep, where: whereExpr, types, idTexts });
     // One view for the selection and the tree's records, and one check of the backlog's `HEAD` after their gates.
     return await onListingView(store, async (ctx) => {
-      const treeId = typeof tree === 'string' ? existingItem(ctx, tree).id : null;
+      if (treeId !== null) {
+        /** @type {('blocked_by'|'blocks')[]} */
+        const directions = blockedBy === blocks ? ['blocked_by', 'blocks'] : blockedBy ? ['blocked_by'] : ['blocks'];
+        const options = { all: Boolean(all), gates: !noGateCheck, sortKeys, directions };
+        return await unitTrees(ctx, existingItem(ctx, treeId).id, options);
+      }
       const selection = /** @type {any} */ ({ ids, types, under, all, grep, where: whereExpr });
       const selected = sorted(await selectRecords(ctx, { ...selection, gates: !noGateCheck }, checked), sortKeys);
       if (tree == null) return selected;
@@ -203,9 +407,9 @@ export const list = {
       const build = engineRecords(ctx);
       /** @type {Set<string>[]} */
       const trees = [];
-      for (const id of treeId === null ? selected.map((record) => record.item_id) : [treeId]) {
+      for (const id of selected.map((record) => record.item_id)) {
         const hasEdge = edges.waits.has(id) || edges.waitedBy.has(id);
-        if ((treeId === null && !hasEdge) || trees.some((t) => t.has(id))) continue;
+        if (!hasEdge || trees.some((t) => t.has(id))) continue;
         trees.push(treeOf(edges, id));
       }
       const recordOf = new Map(selected.map((record) => [record.item_id, record]));

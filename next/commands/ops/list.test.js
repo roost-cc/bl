@@ -16,7 +16,7 @@ import { ATTRIBUTES } from '../../store/item-json.js';
 import { itemDir } from '../../store/items.js';
 import { storeWrite } from '../../store/write.js';
 import { typeDirReads, typeDirs } from '../../test/helpers/dir-reads.js';
-import { createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
+import { copyBacklog, createItems, engineBacklog, setGraph, WITH_RANK } from '../../test/helpers/engine-backlog.js';
 import { git } from '../../test/helpers/git.js';
 import { holdLock } from '../../test/helpers/hold-lock.js';
 import { blNextOn as blNext, utopBacklog } from '../../test/helpers/utop-backlog.js';
@@ -221,10 +221,10 @@ test('bl-next list gives no error for an item that another session creates after
   assert.deepEqual(await ids(named, []), [...before, 'T-2']);
   // A new item in the tree of S-3, which --tree builds after the selection.
   const inTree = await viewBefore('story', (w, made) => addDependency(ctx, w, 'S-3', 'done', made, 'status == "done"'));
-  assert.deepEqual(await ids(inTree, ['--tree', 'S-3']), ['S-3']);
+  assert.deepEqual(await ids(inTree, ['--tree', '--id', 'S-3']), []);
   // The next selection gives each new item.
   assert.deepEqual(await ids(ctx, []), ['S-1', 'S-2', 'S-3', 'S-4', 'S-5', 'T-1', 'T-2']);
-  assert.deepEqual(await ids(ctx, ['--tree', 'S-3']), ['S-3', 'S-5']);
+  assert.deepEqual(await ids(ctx, ['--tree', '--id', 'S-3']), ['S-3', 'S-5']);
 });
 
 // ---------------------------------------------------------------------------
@@ -351,7 +351,7 @@ test('sort_rejects_nan_with_null_and_singleton: every --sort key is checked, com
     ['a map key in a one-record result', ['--id', 'S-1', '--sort', '{}'], '--sort {}: S-1: cannot order a map'],
     [
       'a NaN key of a tree item that the filters left out',
-      ['--tree', 'S-10', '--sort', 'item_id == "S-2" ? 0.0 / 0.0 : 1.0'],
+      ['--tree', '--id', 'S-10', '--sort', 'item_id == "S-2" ? 0.0 / 0.0 : 1.0'],
       '--sort item_id == "S-2" ? 0.0 / 0.0 : 1.0: S-2: cannot order a number that is NaN',
     ],
   ]) {
@@ -426,20 +426,11 @@ test('bl-next list --tree orders roots, children and trees by --sort, then the d
   ]);
 });
 
-test('bl-next list --tree <id> gives the tree that holds the item, also when it has no edge', async () => {
-  const ctx = await treeBacklog();
-  assert.deepEqual(await tree(ctx, ['--tree', 'S-3']), ['S-1@0', 'S-3@1', 'S-5@2']);
-  assert.deepEqual(await tree(ctx, ['--tree', 'S-4']), ['T-2@0', 'S-4@1']);
-  assert.deepEqual(await tree(ctx, ['--tree', 'F-1']), ['F-1@0']);
-  assert.deepEqual(await tree(ctx, ['--tree', 'T-1']), ['T-1@0']);
-  await assert.rejects(tree(ctx, ['--tree', 'S-99']), { message: 'there is no item S-99 in the backlog' });
-});
-
-test("bl-next list --tree <id> reads each type's dir once, also for the items of the tree that the selection left out", async (t) => {
+test("bl-next list --tree reads each type's dir once, also for the items of the tree that the selection left out", async (t) => {
   const ctx = await treeBacklog();
   const dirReads = typeDirReads(t, ctx);
-  // --type feature selects F-1 alone, so the op builds the three records of the tree after the selection.
-  assert.deepEqual(await tree(ctx, ['--tree', 'S-3', '--type', 'feature']), ['S-1@0', 'S-3@1', 'S-5@2']);
+  // --id S-3 selects S-3 alone, so the op builds the two other records of its tree after the selection.
+  assert.deepEqual(await tree(ctx, ['--tree', '--id', 'S-3']), ['S-1@0', 'S-3@1', 'S-5@2']);
   assert.deepEqual(dirReads(), typeDirs(ctx));
 });
 
@@ -473,6 +464,150 @@ test('list_tree_rejects_cycle_without_root: a cycle in a graph file changed by h
     });
   }
   assert.ok((await ids(ctx, [])).includes('S-1'));
+});
+
+// ---------------------------------------------------------------------------
+// --tree <id>: what blocks a work unit and what it blocks, in work units
+// ---------------------------------------------------------------------------
+
+/**
+ * The work units of the `--tree <id>` tests: F-1 holds S-1 and S-2, F-2 holds S-3, F-3 holds S-4 and
+ * S-10; F-4 is done; the other stories are loose. F-1 waits for F-2 by two entries and for the loose
+ * S-5, and F-2 waits for S-5: a chain, with S-5 under two rows. S-6 only shares the prerequisite S-5.
+ * S-1 waits for S-2 inside F-1. F-1's entry on S-7 is true, and its entry on F-4 names a closed
+ * unit: neither holds. F-3 and S-9 wait for each other.
+ */
+const UNIT_DEPENDENCIES = {
+  'S-1': { done: [{ 'S-2': 'status == "done"' }, { 'S-3': 'status == "done"' }, { 'S-5': 'status == "done"' }] },
+  'S-2': { done: [{ 'S-3': 'status == "done"' }] },
+  'S-3': { done: [{ 'S-5': 'status == "done"' }] },
+  'S-6': { done: [{ 'S-5': 'status == "done"' }] },
+  'F-1': { done: [{ 'S-7': 'true' }, { 'F-4': 'false' }] },
+  'S-7': { done: [{ 'S-8': 'status == "done"' }] },
+  'S-4': { done: [{ 'S-9': 'status == "done"' }] },
+  'S-9': { done: [{ 'S-10': 'status == "done"' }] },
+};
+
+/** @type {Promise<any> | undefined} */
+let unitBuilt;
+
+/** A copy of the backlog of the `--tree <id>` tests, which the file builds once. */
+async function unitBacklog() {
+  unitBuilt ??= (async () => {
+    const ctx = engineBacklog({}, 'repos: {}\n', undefined, {
+      'config/commands.yaml': 'list: { op: list, help: list the items }\nnext: { op: next, help: the next unit }\n',
+    });
+    await createItems(ctx, [
+      ...[OPEN, OPEN, OPEN, DONE].map((state) => ({ type: 'feature', state })),
+      ...Array.from({ length: 10 }, () => ({ type: 'story', state: OPEN })),
+    ]);
+    const units = { 'S-1': 'F-1', 'S-2': 'F-1', 'S-3': 'F-2', 'S-4': 'F-3', 'S-10': 'F-3' };
+    await setGraph(ctx, 'containment', Object.fromEntries(Object.entries(units).map(([s, f]) => [s, { unit: f }])));
+    await setGraph(ctx, 'dependency', UNIT_DEPENDENCIES);
+    return ctx;
+  })();
+  return copyBacklog(await unitBuilt);
+}
+
+/** Run `bl-next list --tree <argv>`, and give each record as `<direction> <id>@<depth>`, with its marks. */
+const rows = async (ctx, argv) =>
+  (await records(ctx, ['--tree', ...argv])).map(
+    (r) =>
+      `${r.direction} ${r.item_id}@${r.depth}${r.holds ? '' : ' gone'}${r.repeated ? ' repeated' : ''}${r.leaf ? ' leaf' : ''}`,
+  );
+
+test('bl-next list --tree <id> gives the work units that block it and those that it blocks, each tree from a row of it', async () => {
+  const ctx = await unitBacklog();
+  // F-2 and the loose S-5 block F-1, and S-5 blocks F-2; S-5's second row is not expanded again. S-6
+  // only shares S-5, and the entry S-1 → S-2 is inside F-1: neither gives a row.
+  const blockedBy = ['blocked_by F-1@0', 'blocked_by F-2@1', 'blocked_by S-5@2 leaf', 'blocked_by S-5@1 repeated leaf'];
+  assert.deepEqual(await rows(ctx, ['F-1']), [...blockedBy, 'blocks F-1@0 leaf']);
+  assert.deepEqual(await rows(ctx, ['F-1', '--blocked-by', '--blocks']), [...blockedBy, 'blocks F-1@0 leaf']);
+  assert.deepEqual(await rows(ctx, ['F-1', '--blocked-by']), blockedBy);
+  // S-5 blocks F-1, F-2 and S-6, and F-2 blocks F-1, which the tree expanded before.
+  assert.deepEqual(await rows(ctx, ['S-5', '--blocks']), [
+    ...['blocks S-5@0', 'blocks F-1@1 leaf', 'blocks F-2@1', 'blocks F-1@2 repeated leaf', 'blocks S-6@1 leaf'],
+  ]);
+  // A story of a feature gives the trees of the feature.
+  assert.deepEqual(await rows(ctx, ['S-3', '--blocked-by']), ['blocked_by F-2@0', 'blocked_by S-5@1 leaf']);
+  // Two work units that wait for each other: the walk ends at the second row of F-3.
+  assert.deepEqual(await rows(ctx, ['F-3', '--blocked-by']), [
+    ...['blocked_by F-3@0', 'blocked_by S-9@1', 'blocked_by F-3@2 repeated leaf'],
+  ]);
+  for (const record of await records(ctx, ['--tree', 'F-1', '--all'])) {
+    assert.deepEqual(checkValue(OPS.list.schema, record), [], record.item_id);
+  }
+});
+
+test('bl-next list --tree <id> gives each row the pairs of items of its entries, the same in both trees', async () => {
+  const ctx = await unitBacklog();
+  const via = async (argv) => (await records(ctx, ['--tree', ...argv])).map((r) => [r.item_id, r.via]);
+  const pairs = [
+    { gated: 'S-1', item: 'S-3' },
+    { gated: 'S-2', item: 'S-3' },
+  ];
+  assert.deepEqual((await via(['F-1', '--blocked-by'])).slice(0, 2), [
+    ['F-1', []],
+    ['F-2', pairs],
+  ]);
+  assert.deepEqual(await via(['F-2', '--blocks']), [
+    ['F-2', []],
+    ['F-1', pairs],
+  ]);
+});
+
+test('bl-next list --tree <id> --all adds a row with no row under it for each block that no longer holds', async () => {
+  const ctx = await unitBacklog();
+  // F-1's entry on S-7 is true, and F-4 is done. S-7 waits for S-8, which gives no row under S-7.
+  assert.deepEqual(await rows(ctx, ['F-1', '--blocked-by', '--all']), [
+    ...['blocked_by F-1@0', 'blocked_by F-2@1', 'blocked_by S-5@2 leaf', 'blocked_by F-4@1 gone leaf'],
+    ...['blocked_by S-5@1 repeated leaf', 'blocked_by S-7@1 gone leaf'],
+  ]);
+  // A closed work unit blocks nothing; with --all, its row shows what waited for it.
+  assert.deepEqual(await rows(ctx, ['F-4', '--blocks']), ['blocks F-4@0 leaf']);
+  assert.deepEqual(await rows(ctx, ['F-4', '--blocks', '--all']), ['blocks F-4@0', 'blocks F-1@1 gone leaf']);
+});
+
+test('bl-next list --tree <id> orders the rows under one row by --sort, then the default order', async () => {
+  const ctx = await unitBacklog();
+  assert.deepEqual(await rows(ctx, ['F-1', '--blocked-by', '--sort', 'id_number * -1']), [
+    ...['blocked_by F-1@0', 'blocked_by S-5@1 leaf', 'blocked_by F-2@1', 'blocked_by S-5@2 repeated leaf'],
+  ]);
+});
+
+test('the rows directly under an open unit in the blocked by tree are the units of its waits for: reason in bl next', async () => {
+  const ctx = await unitBacklog();
+  const run = /** @type {import('../dispatch.js').Run} */ (await dispatch(['next'], { ...ctx, ops: OPS }));
+  const [first] = await Array.fromAsync(/** @type {any} */ (run.result));
+  const under = (await records(ctx, ['--tree', first.item_id, '--blocked-by'])).filter((r) => r.depth === 1);
+  assert.equal(first.skipped, `waits for: ${under.map((r) => r.item_id).join(', ')}`);
+});
+
+test('bl-next list --tree <id> refuses --blocked-by or --blocks without an id, and a selection option with one, before any item is read', async () => {
+  const ctx = await unitBacklog();
+  for (const argv of [
+    ['--blocks'],
+    ['--tree', '--blocked-by'],
+    ...[
+      ['--id', 'S-1'],
+      ['--type', 'story'],
+      ['--under', 'F-1'],
+      ['--grep', 'x'],
+      ['--where', 'true'],
+    ].map((option) => ['--tree', 'S-99', ...option]),
+  ]) {
+    const exit = /** @type {any} */ (await dispatch(['list', ...argv], { ...ctx, ops: OPS }));
+    assert.equal(exit.status, 2, argv.join(' '));
+    assert.match(exit.stderr, /--blocked-by|--where/, argv.join(' '));
+  }
+});
+
+test('bl-next list --tree <id> builds no record of an item that it does not show or evaluate', async () => {
+  const ctx = await unitBacklog();
+  // An attributes.json that does not parse makes every build of S-6's record fail.
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'S-6').path, ATTRIBUTES), '{');
+  assert.equal((await rows(ctx, ['F-1'])).length, 5);
+  await assert.rejects(ids(ctx, []), /attributes\.json/);
 });
 
 // ---------------------------------------------------------------------------
@@ -563,7 +698,7 @@ test('bl-next tree prints each child indented two spaces per level through a vie
   assert.equal(stderr, '');
   assert.equal(status, 0);
   assert.equal(stdout, 'ID\nS-1\n  S-2\n    S-3\n');
-  assert.equal((await blNext(ctx, ['tree', 'S-3'])).stdout, 'ID\nS-1\n  S-2\n    S-3\n');
+  assert.equal((await blNext(ctx, ['tree', '--id', 'S-3'])).stdout, 'ID\nS-1\n  S-2\n    S-3\n');
 });
 
 test('bl-next list <pattern> prints the rows whose printed line matches, highlighted; --json and {{#bl}} keep the same records', async () => {
@@ -683,10 +818,10 @@ test('bl-next list gives the error of a wrong --grep, --where, --sort or --type,
     }
     // In the op itself, with an id of no item too: the lookup of an id reads a directory, so it comes after these checks.
     for (const [argv, message] of [
-      [['--grep', '[', '--tree', 'S-99'], /^--grep: /],
+      [['--grep', '[', '--tree', '--id', 'S-99'], /^--grep: /],
       [['--where', 'id ==', '--id', 'S-99'], /^--where: /],
-      [['--sort', '(', '--under', 'S-99'], /^--sort: /],
-      [['--type', 'epic', '--tree', 'S-99'], /^'epic' is not an item type; /],
+      [['--sort', '(', '--tree', 'S-99'], /^--sort: /],
+      [['--type', 'epic', '--under', 'S-99'], /^'epic' is not an item type; /],
     ]) {
       await assert.rejects(ids(ctx, argv), { message }, argv.join(' '));
     }

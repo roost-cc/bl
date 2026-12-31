@@ -108,13 +108,18 @@ test('record.schema.json holds the fields and $defs of the record, and ajv compi
     'change_path',
     'usage',
     'depth',
+    'direction',
+    'via',
+    'holds',
+    'repeated',
+    'leaf',
     'closed',
   ]);
-  // Every field is required but gates, which `list --no-gate-check` leaves out, and depth and
-  // closed, which are set only where they apply.
+  // Every field is required but gates, which `list --no-gate-check` leaves out, and the fields of
+  // the tree views and closed, which are set only where they apply.
   assert.deepEqual(
     Object.keys(record.properties).filter((name) => !record.required.includes(name)),
-    ['gates', 'depth', 'closed'],
+    ['gates', 'depth', 'direction', 'via', 'holds', 'repeated', 'leaf', 'closed'],
   );
   // findings is the findings file's schema, and the record has no deferred: a gate reads the
   // Deferred section's checkboxes.
