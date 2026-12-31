@@ -142,7 +142,10 @@ export function migrate(value) {
     } else if (held === undefined && themes.size === 0) cases.push(`${epic}: no child names a theme`);
     else if (held === undefined && themes.size === 1) {
       const [theme] = themes.keys();
-      result[epic] = { ...result[epic], [PARENT]: /** @type {string} */ (theme) };
+      // An own key, also for an id such as `__proto__`, which an assignment would take as the
+      // object's prototype.
+      const slots = { ...(Object.hasOwn(result, epic) ? result[epic] : {}), [PARENT]: /** @type {string} */ (theme) };
+      Object.defineProperty(result, epic, { value: slots, enumerable: true, writable: true, configurable: true });
       themed++;
     }
   }

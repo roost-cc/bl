@@ -108,11 +108,14 @@ test('migrate gives an epic the theme of its children beside its other slots, an
     'F-2': { epic: 'E-2' },
     'E-3': { other: 'TH-3' },
     'F-3': { epic: 'E-3', theme: 'TH-3' },
+    // An epic id that is also a name of Object's prototype is an entry of its own.
+    'F-4': { epic: '__proto__', theme: 'TH-4' },
   });
   assert.deepEqual(value['E-1'], { parent: 'TH-1' });
   assert.deepEqual(value['E-2'], { parent: 'TH-2' });
   assert.deepEqual(value['E-3'], { other: 'TH-3', parent: 'TH-3' });
-  assert.equal(themed, 1);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(value, '__proto__')?.value, { parent: 'TH-4' });
+  assert.equal(themed, 2);
 });
 
 /**
