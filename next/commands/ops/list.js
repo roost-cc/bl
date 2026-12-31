@@ -188,10 +188,14 @@ async function unitTrees(ctx, id, { all, gates, sortKeys, directions }) {
     return /** @type {Record<string, any>} */ (shown.get(unit));
   };
 
-  /** @type {Map<string, UnitEdge[]>} */
+  /** @type {Map<string, Map<string, { via: UnitEdge['via'], unmet: boolean }>>} */
   const waits = new Map();
-  /** The edges of "`unit` waits for". */
-  const waitsOf = async (/** @type {string} */ unit) => {
+  /**
+   * The work units that `unit` waits for, each with its pairs and whether an
+   * entry is not true. Whether a block holds is left to the edge that the walk
+   * uses, so that no record of a work unit on another edge is built.
+   */
+  const entriesOf = async (/** @type {string} */ unit) => {
     if (!waits.has(unit)) {
       /** @type {Map<string, { via: UnitEdge['via'], unmet: boolean }>} */
       const byUnit = new Map();
@@ -204,25 +208,27 @@ async function unitTrees(ctx, id, { all, gates, sortKeys, directions }) {
         edge.unmet ||= row.unmet;
         byUnit.set(row.unit, edge);
       }
-      waits.set(
-        unit,
-        [...byUnit].map(([other, { via, unmet }]) => ({
-          unit: other,
-          via,
-          holds: unmet && isOpen(unit) && isOpen(other),
-        })),
-      );
+      waits.set(unit, byUnit);
     }
-    return /** @type {UnitEdge[]} */ (waits.get(unit));
+    return /** @type {Map<string, { via: UnitEdge['via'], unmet: boolean }>} */ (waits.get(unit));
   };
-  /** The edges of "waits for `unit`", each from the edge of the waiting work unit. */
+  /** The edges of "`unit` waits for". */
+  const waitsOf = async (/** @type {string} */ unit) =>
+    [...(await entriesOf(unit))].map(([other, { via, unmet }]) => ({
+      unit: other,
+      via,
+      holds: unmet && isOpen(unit) && isOpen(other),
+    }));
+  /** The edges of "waits for `unit`", each from the entries of the waiting work unit. */
   const waitedOf = async (/** @type {string} */ unit) => {
     /** @type {UnitEdge[]} */
     const edges = [];
     for (const other of waitingUnits(ctx, graphs, waitedBy, unit)) {
       if (other === null || other === unit) continue;
-      const edge = (await waitsOf(other)).find((e) => e.unit === unit);
-      if (edge !== undefined) edges.push({ ...edge, unit: other });
+      const edge = (await entriesOf(other)).get(unit);
+      if (edge !== undefined) {
+        edges.push({ unit: other, via: edge.via, holds: edge.unmet && isOpen(other) && isOpen(unit) });
+      }
     }
     return edges;
   };

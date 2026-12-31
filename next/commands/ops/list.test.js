@@ -610,6 +610,17 @@ test('bl-next list --tree <id> builds no record of an item that it does not show
   await assert.rejects(ids(ctx, []), /attributes\.json/);
 });
 
+test('bl-next list --tree <id> --blocks builds no record of a work unit that a waiting unit also waits for', async () => {
+  const ctx = await unitBacklog();
+  // S-6 waits for S-5 and for S-4 of F-3. The tree of what S-5 blocks shows S-6, and not F-3.
+  await setGraph(ctx, 'dependency', {
+    ...UNIT_DEPENDENCIES,
+    'S-6': { done: [{ 'S-5': 'status == "done"' }, { 'S-4': 'status == "done"' }] },
+  });
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'F-3').path, ATTRIBUTES), '{');
+  assert.deepEqual((await rows(ctx, ['S-5', '--blocks'])).at(-1), 'blocks S-6@1 leaf');
+});
+
 // ---------------------------------------------------------------------------
 // bl-next as a process: the --id command lines and their views, and an invalid --grep
 // ---------------------------------------------------------------------------
