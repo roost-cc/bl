@@ -33,7 +33,9 @@
  * An empty `BL_TAB_TITLE` turns titles off; any other value changes
  * nothing. `bl` sets it so for every agent session (`agentEnv`), and
  * nothing else sets it. The tab belongs to the `bl` the operator started,
- * so a `bl` that an agent runs does not rename the window.
+ * so a `bl` that an agent runs does not rename the window. A profile's
+ * `env` goes over `agentEnv`, so a profile that sets `BL_TAB_TITLE` to a
+ * value that is not empty lets that `bl` rename it.
  *
  * The title's width only grows while the process runs: a shorter
  * title is sent with trailing spaces up to the widest title shown so far, so

@@ -5,9 +5,10 @@ items in one shared git repository, the **backlog**, kept beside the code reposi
 work for. Each item is a directory that holds an `index.md`, its Markdown document, and an
 `attributes.json`. `bl` creates the items, checks them, drives agent sessions (Claude Code,
 Codex, and `local`: Claude Code against a local model server) that refine, implement and review
-the work, and merges it. An agent session runs in the backlog when the work has no repo, in the
-branch's git worktree when it has one, and in the directory that holds the worktrees when it has
-several.
+the work, and merges it. An agent session runs in the backlog when bl has prepared no git worktree
+for the work yet (for example, a story's refinement runs before its worktrees exist), in the
+worktree when bl has prepared one, and in the directory that holds the worktrees when it has
+prepared several.
 
 ## Install
 
@@ -335,9 +336,11 @@ wins.
 
 An empty `BL_TAB_TITLE` turns titles off; any other value changes nothing. `bl` sets
 `BL_TAB_TITLE=''` for every agent session, so a `bl` that an agent runs does not rename the tab.
+An `env` of the session's profile in `config/agents.yaml` goes over that value: if it sets
+`BL_TAB_TITLE` to a value that is not empty, a `bl` that the agent runs renames the tab.
 A `{{#bl}}` line of a prompt or a view, and a `bl-child` process that runs a child item's flow,
-set no title either. Shell completion runs `bl-complete`, which sets no title. So only the `bl`
-that you started renames the tab.
+set no title either. Shell completion runs `bl-complete`, which sets no title. So, unless a
+profile sets `BL_TAB_TITLE`, only the `bl` that you started renames the tab.
 
 ## Quickstart
 
