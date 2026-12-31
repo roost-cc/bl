@@ -212,23 +212,26 @@ async function unitTrees(ctx, id, { all, gates, sortKeys, directions }) {
     }
     return /** @type {Map<string, { via: UnitEdge['via'], unmet: boolean }>} */ (waits.get(unit));
   };
+  /**
+   * The edge between the expanded work unit `unit` and `other`. A closed
+   * `unit` is found first, so that its tree builds no record of `other`.
+   */
+  const edgeOf = (
+    /** @type {string} */ unit,
+    /** @type {string} */ other,
+    /** @type {{ via: UnitEdge['via'], unmet: boolean }} */ { via, unmet },
+  ) => ({ unit: other, via, holds: unmet && isOpen(unit) && isOpen(other) });
   /** The edges of "`unit` waits for". */
   const waitsOf = async (/** @type {string} */ unit) =>
-    [...(await waitEntriesOf(unit))].map(([other, { via, unmet }]) => ({
-      unit: other,
-      via,
-      holds: unmet && isOpen(unit) && isOpen(other),
-    }));
+    [...(await waitEntriesOf(unit))].map(([other, entries]) => edgeOf(unit, other, entries));
   /** The edges of "waits for `unit`", each from the entries of the waiting work unit. */
   const waitedOf = async (/** @type {string} */ unit) => {
     /** @type {UnitEdge[]} */
     const edges = [];
     for (const other of waitingUnits(ctx, graphs, waitedBy, unit)) {
       if (other === null || other === unit) continue;
-      const edge = (await waitEntriesOf(other)).get(unit);
-      if (edge !== undefined) {
-        edges.push({ unit: other, via: edge.via, holds: edge.unmet && isOpen(other) && isOpen(unit) });
-      }
+      const entries = (await waitEntriesOf(other)).get(unit);
+      if (entries !== undefined) edges.push(edgeOf(unit, other, entries));
     }
     return edges;
   };

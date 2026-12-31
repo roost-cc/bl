@@ -625,6 +625,14 @@ test('bl-next list --tree <id> --blocks builds no record of a work unit that a w
   assert.deepEqual((await rows(ctx, ['S-5', '--blocks'])).at(-1), 'blocks S-6@1 leaf');
 });
 
+test('bl-next list --tree <id> of a closed work unit builds no record of an open work unit whose story alone waits for it', async () => {
+  const ctx = await unitBacklog();
+  // S-3 of F-2 waits for the done F-4. F-2 holds no entry, and the closed F-4 blocks nothing.
+  await setGraph(ctx, 'dependency', { ...UNIT_DEPENDENCIES, 'S-3': { done: [{ 'F-4': 'false' }] } });
+  writeFileSync(join(ctx.backlogDir, itemDir(ctx, 'F-2').path, ATTRIBUTES), '{');
+  assert.deepEqual(await rows(ctx, ['F-4']), ['blocked_by F-4@0 leaf', 'blocks F-4@0 leaf']);
+});
+
 // ---------------------------------------------------------------------------
 // bl-next as a process: the --id command lines and their views, and an invalid --grep
 // ---------------------------------------------------------------------------
