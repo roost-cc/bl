@@ -265,7 +265,7 @@ A workspace is one directory holding the backlog and the code repositories:
 acme/
   backlog/          the backlog repo: backlog.yaml, config/, stories/, components/, features/ …
   acme-web/         a code repo, registered under `repos` in backlog.yaml
-  worktrees/        where bl puts each unit's worktrees (the key `worktrees` in backlog.yaml)
+  worktrees/        where bl puts each work unit's worktrees (the key `worktrees` in backlog.yaml)
 ```
 
 `bl` finds the backlog by walking up from the current directory. In that directory and then in
