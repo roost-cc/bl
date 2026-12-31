@@ -299,9 +299,10 @@ seed file says what its keys do. `bl-validate` checks the files. The seed `roost
 - `config/views.yaml`: how each command prints its records.
 
 The operator's `config.yaml`, in `$XDG_CONFIG_HOME/bl` or else in `~/.config/bl`, is layered over
-`backlog.yaml`: a key there wins over the shop's. The same directory may hold the operator's
-`agents.yaml`, `alerts.yaml`, `permissions.yaml`, `views.yaml`, `color-schemes/` and
-`templates/`, each layered over the shop's file of that name.
+`backlog.yaml`: a key there wins over the shop's. The same directory may hold the operator's own
+copy of other configuration files and directories of the shop, such as `views.yaml` or
+`partials/`, each layered over the shop's of that name. The `operator` field of each kind in
+`next/config/kinds.js`, and `partialDirs` in `next/config/load.js`, give the full list.
 
 ### Tab titles
 
@@ -317,8 +318,7 @@ trimmed. The seed gives `{{status}} {{id}}` to the flow entries (`refine`, `run`
 others), to `resume` and to `watch`.
 
 When `bl` exits, the last title stays on the tab until the next command with a title in that
-window, or until you replace it. A command that reaches an end state shows it, with the step
-that you do next. Any other exit sets the status from the exit code: `ended` for 0,
+window, or until you replace it. The exit sets the status from the exit code: `ended` for 0,
 `interrupted` for Ctrl-C or SIGTERM, `failed (exit N)` otherwise. Under tmux, `bl` leaves the
 window's automatic rename off; `tmux set -w automatic-rename on` gives tmux's own name back.
 
