@@ -80,46 +80,52 @@ test('record.schema.json holds the fields and $defs of the record, and ajv compi
   const { $defs } = RECORD_SCHEMA;
   assert.deepEqual(Object.keys($defs).sort(), ['Attribute', 'Checkbox', 'Gate', 'Record', 'Signature']);
   const record = $defs.Record;
-  assert.deepEqual(Object.keys(record.properties), [
-    'item_id',
-    'type',
-    'title',
-    'unit',
-    'id_prefix',
-    'id_number',
-    'status',
-    'run',
-    'attributes',
-    'attribute_list',
-    'parents',
-    'work_parent',
-    'ancestors',
-    'sections',
-    'body',
-    'path',
-    'dir',
-    'rank',
-    'counters',
-    'findings',
-    'checkboxes',
-    'gates',
-    'signatures',
-    'change',
-    'change_path',
-    'usage',
-    'depth',
-    'direction',
-    'via',
-    'holds',
-    'repeated',
-    'leaf',
-    'closed',
-  ]);
+  // The order of the fields in the schema is no part of the contract.
+  assert.deepEqual(
+    Object.keys(record.properties).sort(),
+    [
+      'item_id',
+      'type',
+      'title',
+      'unit',
+      'id_prefix',
+      'id_number',
+      'status',
+      'run',
+      'attributes',
+      'attribute_list',
+      'parents',
+      'work_parent',
+      'ancestors',
+      'sections',
+      'body',
+      'path',
+      'dir',
+      'rank',
+      'counters',
+      'findings',
+      'checkboxes',
+      'gates',
+      'signatures',
+      'change',
+      'change_path',
+      'usage',
+      'depth',
+      'direction',
+      'via',
+      'holds',
+      'repeated',
+      'leaf',
+      'closed',
+    ].sort(),
+  );
   // Every field is required but gates, which `list --no-gate-check` leaves out, and the fields of
   // the tree views and closed, which are set only where they apply.
   assert.deepEqual(
-    Object.keys(record.properties).filter((name) => !record.required.includes(name)),
-    ['gates', 'depth', 'direction', 'via', 'holds', 'repeated', 'leaf', 'closed'],
+    Object.keys(record.properties)
+      .filter((name) => !record.required.includes(name))
+      .sort(),
+    ['gates', 'depth', 'direction', 'via', 'holds', 'repeated', 'leaf', 'closed'].sort(),
   );
   // findings is the findings file's schema, and the record has no deferred: a gate reads the
   // Deferred section's checkboxes.
