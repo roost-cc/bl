@@ -1,5 +1,6 @@
 // The layer rule: each file of next/ imports only the layers its
-// row of LAYERS allows, and nothing outside next/ by a relative path. The
+// row of LAYERS allows, and nothing outside next/ by a relative path but, from
+// next/test/, the repo's one-time scripts of scripts/. The
 // checker is `helpers/layers.js`; the fixture trees below show that each rule
 // fails.
 import { test } from 'node:test';
@@ -145,6 +146,17 @@ test('rule 2 holds for tests too: a test file that imports test/helpers/ outside
   });
   assert.deepEqual(layerViolations(root), [
     { file: 'next/lib/a.test.js', line: 1, specifier: '../../test/helpers/tempdir.js', rule: 2 },
+  ]);
+});
+
+test('rule 2 lets a file of next/test/ import scripts/, and no other layer', () => {
+  const root = fixture({
+    'scripts/once.js': 'export const o = 1;\n',
+    'next/test/once.test.js': "import { o } from '../../scripts/once.js';\n",
+    'next/lib/a.test.js': "import { o } from '../../scripts/once.js';\n",
+  });
+  assert.deepEqual(layerViolations(root), [
+    { file: 'next/lib/a.test.js', line: 1, specifier: '../../scripts/once.js', rule: 2 },
   ]);
 });
 
