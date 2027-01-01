@@ -26,7 +26,11 @@
  * `startPush`).
  *
  * A backlog that is not a git repo of its own is an error; today's no-repo
- * mode is not carried. The store write (`write.js`) calls `commitTexts`, and
+ * mode is not carried. Both builds refuse, before they build anything, when
+ * `HEAD` of the backlog is on no branch, as in a rebase or a `git checkout
+ * --detach` that a person did not end: a commit there is on no branch, and the
+ * end or the abort of the rebase drops it. A checkout of another branch is
+ * not refused; the commit stays on that branch. The store write (`write.js`) calls `commitTexts`, and
  * `sync --commit` (`commands/ops/sync.js`) calls `commitPaths`.
  */
 
@@ -50,7 +54,7 @@ export const TRAILER = Object.freeze({ item: 'Bl-Item', flow: 'Bl-Flow', step: '
  * Commit `paths` in one commit with `message` and one trailer for each of
  * `trailers`, in their order. Throws, and leaves `main`, the index
  * and the files as they were, when the backlog is not a git repo of its own,
- * when another process holds the main sync lock past its wait, when
+ * when its `HEAD` is on no branch, when another process holds the main sync lock past its wait, when
  * `refusals` refuses a file under `paths`, when a git command that builds the
  * commit fails, when the new tree, or `HEAD` when nothing changed, holds
  * another text for a file of `checked` (the error has the code `ECHANGED`),
@@ -103,7 +107,8 @@ export async function commitPaths(root, paths, message, trailers, checked = new 
  * `main` moves; when the callback throws, `main` does not move and its error
  * goes up as it is. When the tree is the tree of `HEAD`, it makes no commit,
  * calls `beforeMove(HEAD)` and gives null. It throws as `commitPaths` does
- * when the backlog is not a git repo of its own, when the main sync lock
+ * when the backlog is not a git repo of its own or its `HEAD` is on no
+ * branch, when the main sync lock
  * times out, when a git command that builds the commit fails, or when `main`
  * moved while bl committed; and with the code `EUNCERTAIN` when `bl` cannot
  * know whether `main` moved.
@@ -128,7 +133,8 @@ export async function commitTexts(root, texts, message, trailers, beforeMove) {
 
 /**
  * `fn` under the main sync lock, once the backlog is known to be a git repo of
- * its own. Throws when the lock times out.
+ * its own whose `HEAD` is on a branch. Throws when the lock times out, and
+ * when `HEAD` is detached; the error names the backlog and `git status`.
  * @template T
  * @param {string} root
  * @param {() => T} fn
@@ -136,7 +142,16 @@ export async function commitTexts(root, texts, message, trailers, beforeMove) {
  */
 async function withCommitLock(root, fn) {
   if (!existsSync(join(root, '.git'))) throw new Error(`the backlog ${root} is not a git repo of its own`);
-  const res = await withMainSyncLock(root, fn);
+  const res = await withMainSyncLock(root, () => {
+    if (!onBranch(root)) {
+      throw new Error(
+        `backlog commit refused: HEAD of the backlog ${root} is on no branch, so the commit would be on no ` +
+          `branch and the end of a rebase would drop it; end the rebase or the checkout that ` +
+          `git -C ${shellWord(root)} status shows, then run the command again`,
+      );
+    }
+    return fn();
+  });
   if (/** @type {any} */ (res)?.state === 'lock-timeout') {
     const { lockPath, holder } = /** @type {{ lockPath: string, holder: number|string }} */ (res);
     throw new Error(`timed out waiting for the main sync lock ${lockPath} (held by PID ${holder})`);
@@ -419,6 +434,9 @@ const objectOf = (/** @type {string} */ root, /** @type {string} */ rev) =>
 
 /** The commit `HEAD` names in `root`, or `''` before the first commit. */
 export const headOf = (/** @type {string} */ root) => objectOf(root, 'HEAD');
+
+/** Whether `HEAD` of `root` names a branch (`git symbolic-ref -q HEAD`); false on a detached `HEAD`. */
+export const onBranch = (/** @type {string} */ root) => gitAnswer(root, ['symbolic-ref', '-q', 'HEAD']).status === 0;
 
 /** The branch that `root` has checked out, or `''` on a detached `HEAD`. */
 export const checkedOutBranch = (/** @type {string} */ root) =>

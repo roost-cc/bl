@@ -971,6 +971,28 @@ test('commitTexts of the texts of HEAD makes no commit, gives null and still cal
   assert.deepEqual(seen, [head]);
 });
 
+test('commitTexts on a detached HEAD, as in a rebase that nobody ended, commits nothing and names git status', async () => {
+  const root = backlog();
+  git(root, 'checkout', '-q', '--detach');
+  const before = { head: git(root, 'rev-parse', 'HEAD'), main: git(root, 'rev-parse', 'main'), status: status(root) };
+  const seen = [];
+  await assert.rejects(
+    commitTexts(root, new Map([['a.md', 'a2\n']]), 'm', [], (made) => seen.push(made)),
+    (error) => {
+      assert.ok(error.message.includes(root), error.message);
+      assert.match(error.message, /no branch/);
+      assert.match(error.message, /git -C \S+ status/);
+      return true;
+    },
+  );
+  assert.deepEqual(seen, []);
+  assert.deepEqual(
+    { head: git(root, 'rev-parse', 'HEAD'), main: git(root, 'rev-parse', 'main'), status: status(root) },
+    before,
+  );
+  assert.equal(readFileSync(join(root, 'a.md'), 'utf8'), 'a\n');
+});
+
 test('a backlog that is not a git repo of its own is an error', async () => {
   const root = mkTempDir('bl-commit-');
   writeFileSync(join(root, 'a.md'), 'a\n');

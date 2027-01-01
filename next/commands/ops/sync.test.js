@@ -589,11 +589,24 @@ test('sync_commit_rejects_blank_message_as_usage', async () => {
   assert.equal(result.commit, head(ctx.backlogDir));
 });
 
+test('sync --commit on a detached HEAD commits nothing, keeps the edit and names git status', async () => {
+  const { ctx, ids } = await backlog();
+  git(ctx.backlogDir, 'checkout', '-q', '--detach');
+  const file = join(ctx.backlogDir, documentOf(ctx, ids[0]));
+  edit(ctx, documentOf(ctx, ids[0]));
+  const text = readFileSync(file, 'utf8');
+  const before = head(ctx.backlogDir);
+  await assert.rejects(run(ctx, 'sync', '--commit', '-m', 'detached', '--item', ids[0]), (error) => {
+    assert.ok(error.message.includes(ctx.backlogDir), error.message);
+    assert.match(error.message, /no branch.*git -C \S+ status/);
+    return true;
+  });
+  assert.equal(head(ctx.backlogDir), before);
+  assert.equal(readFileSync(file, 'utf8'), text);
+});
+
 test('sync_commit_off_main_does_not_claim_a_push', async () => {
-  for (const [checkout, branch] of [
-    [['-b', 'topic'], 'topic'],
-    [['--detach'], '(detached HEAD)'],
-  ]) {
+  for (const [checkout, branch] of [[['-b', 'topic'], 'topic']]) {
     const { ctx, ids } = await backlog();
     git(ctx.backlogDir, 'checkout', '-q', ...checkout);
     edit(ctx, documentOf(ctx, ids[0]));
