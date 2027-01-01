@@ -815,13 +815,12 @@ test('rejectConflictingSeedPathsBeforeWrite', async (t) => {
   }
 });
 
-test('next/bin/bl-init with no seed or an unknown name exits 2 and names roost on stderr', async () => {
-  for (const argv of [[], ['nope']]) {
-    const { status, stdout, stderr } = await spawnToFiles(process.execPath, [BL_INIT, ...argv], {
-      cwd: mkTempDir('bl-init-'),
-    }).closed;
-    assert.equal(status, 2, JSON.stringify(argv));
-    assert.equal(stdout, '');
-    assert.match(stderr, /^usage: bl-init <seed> \[<dir>\]\npatterns: .*\broost\b/);
-  }
+// The in-process usage test gives no seed and an unknown name; the program shows the real registry.
+test('next/bin/bl-init with an unknown name exits 2 and names roost on stderr', async () => {
+  const { status, stdout, stderr } = await spawnToFiles(process.execPath, [BL_INIT, 'nope'], {
+    cwd: mkTempDir('bl-init-'),
+  }).closed;
+  assert.equal(status, 2);
+  assert.equal(stdout, '');
+  assert.match(stderr, /^usage: bl-init <seed> \[<dir>\]\npatterns: .*\broost\b/);
 });

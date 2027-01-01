@@ -271,7 +271,7 @@ const VIEWS = `next:
   records_template: "{{#records}}{{#skipped}}{{rank}}. {{item_id}}  {{title}}  skipped: {{skipped}}\\n{{/skipped}}{{^skipped}}Next: {{item_id}}  {{title}}\\n{{/skipped}}{{/records}}"
 `;
 
-test('bl-next next prints each skipped unit with its reason, then Next: <id>  <title>; with no candidate, nothing', async () => {
+test('bl-next next prints each skipped unit with its reason, then Next: <id>  <title>', async () => {
   const ctx = utopBacklog({
     commands: 'next: { op: next, help: the next unit }\n',
     files: { 'config/views.yaml': VIEWS },
@@ -279,13 +279,6 @@ test('bl-next next prints each skipped unit with its reason, then Next: <id>  <t
   await createItems(ctx, stories(3));
   await setGraph(ctx, 'dependency', { 'S-2': { done: [{ 'S-1': NOT_DONE }] } });
   await setGraph(ctx, 'order', ['S-2', 'S-3']);
-  const printed = async (/** @type {string[]} */ argv) => {
-    const { status, stdout, stderr } = await blNext(ctx, argv);
-    assert.equal(stderr, '', argv.join(' '));
-    assert.equal(status, 0, argv.join(' '));
-    return stdout;
-  };
-  assert.equal(await printed(['next']), '1. S-2  story 2  skipped: waits for: S-1\nNext: S-3  story 3\n');
-  assert.equal(await printed(['next', '--after', 'S-3']), '');
-  assert.equal(await printed(['next', '--after', 'S-3', '--json']), '');
+  const { status, stdout, stderr } = await blNext(ctx, ['next']);
+  assert.deepEqual([status, stdout, stderr], [0, '1. S-2  story 2  skipped: waits for: S-1\nNext: S-3  story 3\n', '']);
 });

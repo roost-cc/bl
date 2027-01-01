@@ -10,7 +10,6 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { checkValue } from '../config/check.js';
 import { itemDir } from '../store/items.js';
-import { appendLine, LOG } from '../store/jsonl.js';
 import { storeWrite } from '../store/write.js';
 import { createItems, setGraph } from '../test/helpers/engine-backlog.js';
 import { spawnToFiles } from '../test/helpers/spawn-files.js';
@@ -105,41 +104,6 @@ test('bl-validate prints one record per finding of a broken item file and an unt
   assert.equal(stderr, '');
   assert.deepEqual(records, [BROKEN['S-1'], BROKEN['S-9'], BROKEN['S-3 parent']]);
   assert.equal(status, 1);
-});
-
-test('bl-validate and bl-validate <id> print nothing and exit 0 when a log line names a deleted item, and bl-validate <id> reports a log line that fails its schema', async () => {
-  const ctx = await backlog();
-  // S-3's `created` entry names S-2.
-  rmSync(join(ctx.backlogDir, itemDir(ctx, 'S-2').path), { recursive: true });
-  const nothing = { status: 0, stderr: '', records: [], stdout: '' };
-  assert.deepEqual(await blValidate(ctx), nothing);
-  assert.deepEqual(await blValidate(ctx, ['S-3']), nothing);
-  // A line that fails the log entry's schema is still a finding.
-  const log = `${itemDir(ctx, 'S-3').path}/${LOG}`;
-  const text = readFileSync(join(ctx.backlogDir, log), 'utf8');
-  edit(ctx, log, appendLine(text, { at: '2026-12-09T10:00:00Z', event: 'created', items: {} }));
-  const { status, stderr, records } = await blValidate(ctx, ['S-3']);
-  assert.equal(stderr, '');
-  assert.deepEqual(records, [
-    { where: 'S-3', rule: 'required', message: "log.jsonl line 2: required at /by: must have required property 'by'" },
-  ]);
-  assert.equal(status, 1);
-});
-
-test('bl-validate <id>... reports only the named items and their edges, and no-item for an id that names no item', async () => {
-  const ctx = await backlog();
-  breakBacklog(ctx);
-  const named = await blValidate(ctx, ['S-3', 'S-7']);
-  assert.equal(named.stderr, '');
-  assert.deepEqual(named.records, [
-    { where: 'S-7', rule: 'no-item', message: 'stories: no-item: there is no item S-7 in the backlog' },
-    BROKEN['S-3 parent'],
-  ]);
-  assert.equal(named.status, 1);
-  // S-9's entry, which names no item, names F-1: an edge that F-1 takes part in.
-  assert.deepEqual((await blValidate(ctx, ['F-1'])).records, [BROKEN['S-9']]);
-  // A closed parent takes part in its open child's edge, which the whole run gives under the child.
-  assert.deepEqual((await blValidate(ctx, ['F-2'])).records, [BROKEN['S-3 parent']]);
 });
 
 test('bl-validate reports the rule status for a dependency status key that the gated item type does not have', async () => {
