@@ -249,7 +249,9 @@ test('the warning of each kind of held path names why, and a drop command that s
   for (const [path, words] of Object.entries(why)) {
     const warning = warnings.find((w) => w.startsWith(`warning: ${path} `));
     assert.ok(warning?.includes(words), path);
-    execFileSync('sh', ['-c', /; to drop it: (.*); to keep it:/.exec(warning)[1]]);
+    execFileSync('sh', ['-c', /; to drop it: (.*); to keep it:/.exec(warning)[1]], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
   }
   await underBacklogLock(root, () => {});
   assert.equal(existsSync(join(root, JOURNAL)), false);
