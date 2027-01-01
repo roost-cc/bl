@@ -39,7 +39,10 @@
  * read the item's state through a read view (`readView`), and the commit gets
  * that view, so it fails with `ECHANGED` and writes nothing when another
  * writer changed the item's `state.json` since (a `set_status` box of another
- * item's flow changes it without the item lock); a resumed invocation keeps
+ * item's flow changes it without the item lock). A resumed start reads its
+ * gates through that view too, and on `ECHANGED` it decides again on a new
+ * view, as a box does, so a woken process does not end on another writer's
+ * commit; an entry fails instead. A resumed invocation keeps
  * there the agent `session` of its start box and the step result `applied`
  * that the box kept. A resumed start with an outcome (a logged outcome, or a
  * held transition) runs no step there: the `flow_start` goes in the commit of
@@ -792,15 +795,36 @@ async function invoke(
   // no step gate, which it passed when it ran, and no terminal: an end there would drop `applied`.
   let keptResult = given === undefined && kept.applied !== undefined;
   if (given === undefined) {
-    await flowCommit(
-      resume ? `${id}: resumed at ${start}` : `${id}: ${entry} started`,
-      start,
-      (w) => {
-        setState(w, status, `active: ${start}`, { host, ...kept });
-        w.log(id, flowStart);
-      },
-      started,
-    );
+    try {
+      await flowCommit(
+        resume ? `${id}: resumed at ${start}` : `${id}: ${entry} started`,
+        start,
+        (w) => {
+          setState(w, status, `active: ${start}`, { host, ...kept });
+          w.log(id, flowStart);
+        },
+        started,
+      );
+    } catch (error) {
+      // A typed entry that loses the race fails with "run it again". A resumed start, which often
+      // runs in a woken process that nobody restarts, decides again as a box does: another
+      // writer changed a file that its gates read, and the store write committed nothing. The
+      // new invocation reads a new view, and suspends again or commits what its gates now give.
+      if (!resume || /** @type {NodeJS.ErrnoException} */ (error).code !== 'ECHANGED') throw error;
+      return await invoke(ctx, item, flow, {
+        by,
+        entry,
+        resume,
+        catalogue,
+        repoContexts,
+        overrides,
+        tty,
+        childProgram,
+        emit,
+        historyRun,
+        pull: false,
+      });
+    }
   } else logStart = (w) => w.log(id, flowStart);
 
   /** @type {Array<{ repo: string, sha: string }>} */

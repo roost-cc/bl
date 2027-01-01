@@ -688,6 +688,41 @@ test("box_rechecks_when_a_read_file_changed: when another item's state.json chan
   assert.equal(readFileSync(join(ctx.backlogDir, '..', 'runs'), 'utf8'), 'run\nrun\n');
 });
 
+test("resumed_start_decides_again_on_a_changed_read: when another item's state.json changes after a resumed start's gates read it, the start decides again on a new view, commits, and runs the box", async () => {
+  // The second gate entry runs a command, which reads outside the view: the first time, it writes
+  // T-1's state.json again with the same value in other bytes, as another writer's commit would.
+  const predicates = [
+    'repos: {}',
+    'plugin_registry:',
+    '  predicates:',
+    "    touch_task: 'test -e ../touched || (touch ../touched && cp ../same.json */T1-*/state.json)'",
+    '',
+  ].join('\n');
+  const ctx = engineBacklog(
+    {
+      'defined-steps.yaml': definedSteps(),
+      'gates.yaml': `step_gates:\n  close: ['${DONE_GATE}', 'predicates.touch_task()']\n`,
+    },
+    predicates,
+  );
+  writeFileSync(
+    join(ctx.backlogDir, '..', 'same.json'),
+    `${JSON.stringify({ status: 'done', run: 'idle' }, null, 4)}\n`,
+  );
+  const [id, task] = await createItems(ctx, [
+    { type: 'story', state: { status: 'implemented', run: 'gated before: close' } },
+    { type: 'task', state: { status: 'done', run: 'idle' } },
+  ]);
+  await setGraph(ctx, 'containment', { [task]: { parent: id } });
+  const base = head(ctx);
+  const { catalogue, ran } = fakeSteps();
+
+  await runFlow(ctx, { id, by: 'operator', resume: true, catalogue });
+  assert.ok(existsSync(join(ctx.backlogDir, '..', 'touched')), 'the predicate changed the task while the start ran');
+  assert.ok(ran.includes('close'));
+  assert.ok(commitsSince(ctx, base).some(({ subject }) => subject === `${id}: resumed at close`));
+});
+
 test('changes, bases and counters survive every later box commit, and a staged state replaces only the fields it gives', async () => {
   const ctx = backlog();
   const id = await story(ctx, { status: 'refined', run: 'idle' });
