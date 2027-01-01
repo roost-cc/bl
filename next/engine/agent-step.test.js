@@ -367,9 +367,9 @@ async function fixFeature(
   return { ctx, id, dir: itemDir(ctx, id).path };
 }
 
-/** A result with the answers `answers`, each `[id, answer, reason]`, as YAML flow text. */
+/** A result with the answers `answers`, each `[id, answer, reason]`, as JSON text, which YAML reads as it is. */
 const answersResult = (/** @type {string} */ outcome, /** @type {string[][]} */ answers) =>
-  `{ outcome: ${outcome}, answers: [${answers.map(([id, answer, reason]) => `{ id: ${id}, answer: ${answer}, reason: '${reason}' }`).join(', ')}] }`;
+  JSON.stringify({ outcome, answers: answers.map(([id, answer, reason]) => ({ id, answer, reason })) });
 
 /** The state of each finding of `findings.json` at the commit `rev`. */
 const statesAt = (/** @type {any} */ ctx, /** @type {string} */ rev, /** @type {string} */ dir) =>
@@ -379,7 +379,7 @@ test("a result: answers box commits each answer as the finding's state and a cha
   const { ctx, id, dir } = await fixFeature();
   const answers = answersResult('success', [
     ['R1-1', 'fixed', 'the footer formats in UTC'],
-    ['R1-2', 'rejected', 'the list is never empty'],
+    ['R1-2', 'rejected', "the list can't be empty,\nby its schema"],
   ]);
   const result = await run(ctx, id, script('^Fix \\S+\\n$', answers));
   assert.deepEqual(result, { ended: 'stop', status: 'done', outcome: 'success' });
@@ -393,7 +393,7 @@ test("a result: answers box commits each answer as the finding's state and a cha
       '## first: answers',
       '',
       '- R1-1 → fixed: the footer formats in UTC',
-      '- R1-2 → rejected: the list is never empty',
+      "- R1-2 → rejected: the list can't be empty, by its schema",
     ].join('\n'),
   );
   assert.ok(!git(ctx.backlogDir, 'show', '--name-only', '--format=', 'HEAD').includes('findings.json'));
