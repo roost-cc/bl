@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { agent } from '../steps/agent.js';
 import { agentList } from '../steps/capacity.js';
 import { wait } from '../steps/wait.js';
-import { engineBacklog } from '../test/helpers/engine-backlog.js';
+import { copies, engineBacklog } from '../test/helpers/engine-backlog.js';
 import { withEnv } from '../test/helpers/env.js';
 import { fakeAgentPath } from '../test/helpers/fake-agent.js';
 import { UTOP_STEPS } from '../test/helpers/flow-fixture.js';
@@ -17,9 +17,12 @@ import { applyOverrides, overrideFaults } from './overrides.js';
 
 const CATALOGUE = { ...UTOP_STEPS, agent };
 
-/** The uTop backlog with the real agent step: its context and its story flow. */
+/** A copy of its own of the uTop backlog with the real agent step, which the file builds once. */
+const withAgent = copies(() => engineBacklog({}, undefined, CATALOGUE));
+
+/** A copy of the uTop backlog with the real agent step: its context and its story flow. */
 function story() {
-  const ctx = engineBacklog({}, undefined, CATALOGUE);
+  const ctx = withAgent();
   return { ctx, flow: ctx.flowSet.flows.story };
 }
 
